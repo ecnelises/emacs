@@ -659,6 +659,7 @@ $(pdmp): emacs$(EXEEXT) $(lispsource)/loaddefs.el $(lispsource)/loaddefs.elc
 	cp -f $@ $(bootstrap_pdmp)
 endif
 
+ifndef EMACS_TEMACS
 ## $(SOME_MACHINE_OBJECTS) comes before $(obj) because some files may
 ## or may not be included in $(obj), but they are always included in
 ## $(SOME_MACHINE_OBJECTS).  Since a file is processed when it is mentioned
@@ -666,7 +667,7 @@ endif
 ## in the contents of the DOC file.
 ##
 $(etc)/DOC: $(libsrc)/make-docfile$(EXEEXT) \
-  $(if $(EMACS_TEMACS),temacs$(EXEEXT),$(doc_obj))
+  $(doc_obj)
 	$(AM_V_GEN)$(MKDIR_P) $(etc)
 	$(AM_V_at)rm -f $(etc)/DOC
 	$(AM_V_at)$(libsrc)/make-docfile -d $(srcdir) \
@@ -691,6 +692,7 @@ gl-stamp: $(libsrc)/make-docfile$(EXEEXT) $(GLOBAL_SOURCES)
 	$(AM_V_at)echo timestamp > $@
 
 globals.h: gl-stamp; @true
+endif
 
 $(ALLOBJS): globals.h
 

@@ -1,7 +1,7 @@
 # Report the configured host sources and flags without shell evaluation.
 # CMake generates dependency files for the objects it compiles.
 DEPFLAGS =
-.PHONY: cmake-settings cmake-headers
+.PHONY: cmake-settings
 cmake-settings:
 	$(info C_SOURCES=$(strip $(VMLIMIT_OBJ:.o=.c) $(base_obj:.o=.c) $(otherobj:.o=.c)))
 	$(info OBJC_SOURCES=$(strip $(NS_OBJC_OBJ:.o=.m)))
@@ -12,6 +12,10 @@ cmake-settings:
 	$(info HOST_PDUMPER=$(HAVE_PDUMPER))
 	$(info HOST_CODESIGN=$(DO_CODESIGN))
 	$(info HOST_BUNDLE=$(filter ns-app,$(OTHER_FILES)))
+	$(info DOC_OBJECTS=$(strip $(doc_obj)))
+	$(info MACHINE_OBJECTS=$(strip $(SOME_MACHINE_OBJECTS)))
+	$(info BUILD_OBJECTS=$(strip $(ALLOBJS)))
+	$(info HOST_CHECK_STRUCTS=$(CHECK_STRUCTS))
+	$(info STRUCT_HEADERS=$(strip $(dmpstruct_headers)))
+	$(info HOST_AWK=$(AWK))
 	@true
-
-cmake-headers: globals.h buildobj.h $(if $(filter true,$(CHECK_STRUCTS)),dmpstruct.h)

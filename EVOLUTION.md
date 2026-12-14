@@ -59,17 +59,22 @@ Keep each host configuration in its own directory.
    by this bridge. The Windows editor still needs native host probes.
 2. The editor_gnulib target runs GNU Make for gnulib. CMake builds host
    programs using the configuration exported by cmake/HostTools.mk.
-   The editor_headers target uses Make for globals.h and buildobj.h.
-   The editor_objects target compiles
+   The editor_headers target generates globals.h and buildobj.h. With
+   `--enable-checking=yes,structs` it also generates dmpstruct.h with
+   the configured awk and make-fingerprint. The editor_doc target runs
+   make-docfile on all platform sources before the configured sources
+   to preserve DOC offsets. The editor_objects target compiles
    the selected C and Objective-C sources directly under CMake. Their
    invocations are available in the preset's compile_commands.json.
 3. CMake links the undumped temacs executable with the C++ core and
    gnulib. For portable dumping it runs make-fingerprint and then ad hoc
    codesign where configured. Build just this stage with
    `cmake --build --preset terminal --target temacs`.
-4. The emacs target delegates charset generation, DOC, Lisp bootstrap,
+4. The emacs target delegates charset generation, Lisp bootstrap,
    portable dump creation and development bundle skeleton to GNU Make.
    CMake then links the Cocoa resources to the matching checkout and dump.
+   The editor.data test checks the loaded dump, build-files and both
+   variable and function documentation against the active build tree.
    Use CMake as the entry point for rebuilds. Running Make directly inside
    a preset directory bypasses native dependency tracking.
 

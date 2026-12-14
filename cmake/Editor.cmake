@@ -40,7 +40,9 @@ set(host_make "${GNU_MAKE}" -C "${editor_dir}/src" -f Makefile -f "${editor_rule
 execute_process(COMMAND ${host_make} -s cmake-settings
   OUTPUT_VARIABLE settings COMMAND_ERROR_IS_FATAL ANY)
 foreach(key C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
-            HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE)
+            HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE
+            DOC_OBJECTS MACHINE_OBJECTS BUILD_OBJECTS
+            HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK)
   if(NOT settings MATCHES "(^|\n)${key}=([^\n]*)")
     message(FATAL_ERROR "Missing ${key} in editor configuration")
   endif()
@@ -54,12 +56,7 @@ if(OBJC_SOURCES)
 endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/HostTools.cmake")
-add_custom_target(editor_headers
-  COMMAND ${host_make} cmake-headers
-  WORKING_DIRECTORY "${editor_dir}"
-  BYPRODUCTS "${editor_dir}/src/globals.h"
-             "${editor_dir}/src/gl-stamp" "${editor_dir}/src/buildobj.h"
-  DEPENDS make-docfile make-fingerprint USES_TERMINAL VERBATIM)
+include("${CMAKE_CURRENT_LIST_DIR}/EditorData.cmake")
 add_library(editor_objects OBJECT)
 add_dependencies(editor_objects editor_headers)
 target_compile_definitions(editor_objects PRIVATE EMACS_CORE)
@@ -87,8 +84,6 @@ set_target_properties(temacs PROPERTIES
 separate_arguments(host_libraries UNIX_COMMAND "${HOST_LIBS}")
 target_link_options(temacs PRIVATE "SHELL:${HOST_LDFLAGS}")
 target_link_libraries(temacs PRIVATE emacs_core "${gnulib}" ${host_libraries})
-add_custom_command(TARGET temacs POST_BUILD
-  COMMAND "${CMAKE_COMMAND}" -E make_directory "${editor_dir}/etc" VERBATIM)
 if(HOST_PDUMPER STREQUAL "yes")
   set_property(TARGET temacs APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:make-fingerprint>")
   add_custom_command(TARGET temacs POST_BUILD
@@ -106,7 +101,7 @@ file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
 add_custom_target(emacs ALL
   COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
   WORKING_DIRECTORY "${editor_dir}"
-  DEPENDS temacs editor_tools
+  DEPENDS temacs editor_tools editor_doc
   USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
   add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"
