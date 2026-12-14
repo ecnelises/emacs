@@ -19,6 +19,10 @@ if(BUILD_TESTING)
   add_test(NAME tools.hexl COMMAND "${CMAKE_COMMAND}"
     "-DHEXL=$<TARGET_FILE:hexl>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl.cmake")
   set_tests_properties(tools.hexl PROPERTIES TIMEOUT 15)
+  add_executable(handles_test test/core/handles.cpp)
+  target_link_libraries(handles_test PRIVATE emacs_core)
+  add_test(NAME core.handles COMMAND handles_test)
+
   add_executable(newline_test test/core/newline.c)
   target_link_libraries(newline_test PRIVATE emacs_core)
   add_test(NAME core.newline COMMAND newline_test)

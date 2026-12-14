@@ -90,6 +90,22 @@ conservatively scanned. Static roots include read-only and synthesized
 values. Interior pointers, overlapping root ranges, global module
 references and heap edges need separate treatment before relocation.
 
+## C++ handle prototype
+
+src/core/handles.hpp gives each execution context an explicit
+`emacs::gc::HandleScope<Value>`. Stack-local `Rooted<Value>` objects register
+intrusively and must unwind in reverse order. Pass the root by reference
+and call get again after a safepoint. The visitor receives writable ranges
+and must be noexcept. The owner must be stopped during a visit.
+
+The core.handles test copies live leaf cells twice, preserves aliases,
+checks null slots and isolates two contexts. It also throws through a
+nested C++ call to verify cleanup. This is a standalone prototype.
+Never let a legacy longjmp bypass a C++ destructor. Integration requires
+trapping nonlocal exits inside the C boundary and returning an explicit
+result before unwinding C++ frames. There is no binary assumption that
+Lisp_Object has the same representation as a native pointer.
+
 ## Extension migration
 
 No Elisp configuration changes are required. The internal C function
