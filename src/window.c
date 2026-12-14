@@ -7685,10 +7685,10 @@ the return value is nil.  Otherwise the value is t.  */)
   Lisp_Object new_current_buffer;
   Lisp_Object frame;
   Lisp_Object kept_windows = Qnil;
+  Lisp_Object dead_windows = Qnil;
   Lisp_Object old_frame = selected_frame;
   struct frame *f;
   ptrdiff_t old_point = -1;
-  USE_SAFE_ALLOCA;
 
   CHECK_WINDOW_CONFIGURATION (configuration);
 
@@ -7738,12 +7738,22 @@ the return value is nil.  Otherwise the value is t.  */)
   frame = XWINDOW (SAVED_WINDOW_N (saved_windows, 0)->window)->frame;
   f = XFRAME (frame);
 
+  /* Borrow these slots before USE_SAFE_ALLOCA so SAFE_FREE only sees
+     its own allocations.  Window callbacks may enter Lisp.  */
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&configuration, 1);
+  record_gc_roots (&frame, 1);
+  record_gc_roots (&old_frame, 1);
+  record_gc_roots (&new_current_buffer, 1);
+  record_gc_roots (&kept_windows, 1);
+  record_gc_roots (&dead_windows, 1);
+  USE_SAFE_ALLOCA;
+
   /* If f is a dead frame, don't bother rebuilding its window tree.
      However, there is other stuff we should still try to do below.  */
   if (FRAME_LIVE_P (f))
     {
       Lisp_Object window;
-      Lisp_Object dead_windows = Qnil;
       Lisp_Object tem, par, pers;
       struct window *w;
       struct saved_window *p;
@@ -7765,7 +7775,12 @@ the return value is nil.  Otherwise the value is t.  */)
 	      && (NILP (Fminibufferp (p->buffer, Qnil))))
 	    /* If a window we restore gets another buffer, record the
 	       window's old buffer.  */
-	    calln (Qrecord_window_buffer, window);
+	    {
+	      calln (Qrecord_window_buffer, window);
+	      data = (struct save_window_data *) XVECTOR (configuration);
+	      saved_windows = XVECTOR (data->saved_windows);
+	      f = XFRAME (frame);
+	    }
 	}
 
       /* Disallow set_window_size_hook, temporarily.  */
@@ -8044,6 +8059,7 @@ the return value is nil.  Otherwise the value is t.  */)
 
       adjust_frame_glyphs (f);
       unblock_input ();
+      f = XFRAME (frame);
 
       /* Scan dead buffer windows.  */
       for (; CONSP (dead_windows); dead_windows = XCDR (dead_windows))
@@ -8055,6 +8071,7 @@ the return value is nil.  Otherwise the value is t.  */)
 
       /* Record the selected window's buffer here.  The window should
 	 already be the selected one from the call above.  */
+      data = (struct save_window_data *) XVECTOR (configuration);
       if (WINDOW_LIVE_P (data->current_window))
 	select_window (data->current_window, Qnil, false);
 
@@ -8063,6 +8080,7 @@ the return value is nil.  Otherwise the value is t.  */)
 	 the selected window too, but that doesn't make the call to
 	 select_window above totally superfluous; it still sets f's
 	 selected window.  */
+      data = (struct save_window_data *) XVECTOR (configuration);
       if (FRAME_LIVE_P (XFRAME (data->selected_frame)))
 	do_switch_frame (NILP (dont_set_frame)
                          ? data->selected_frame
@@ -8070,6 +8088,7 @@ the return value is nil.  Otherwise the value is t.  */)
                          , 0, 0, Qnil);
     }
 
+  f = XFRAME (frame);
   FRAME_WINDOW_CHANGE (f) = true;
 
   if (!NILP (new_current_buffer))
@@ -8094,6 +8113,7 @@ the return value is nil.  Otherwise the value is t.  */)
 	Fgoto_char (make_fixnum (old_point));
     }
 
+  data = (struct save_window_data *) XVECTOR (configuration);
   Vminibuf_scroll_window = data->minibuf_scroll_window;
   minibuf_selected_window = data->minibuf_selected_window;
 
@@ -8103,7 +8123,7 @@ the return value is nil.  Otherwise the value is t.  */)
     safe_calln (window_restore_killed_buffer_windows,
 		frame, kept_windows, Qconfiguration);
 
-  return FRAME_LIVE_P (f) ? Qt : Qnil;
+  return unbind_to (roots, FRAME_LIVE_P (XFRAME (frame)) ? Qt : Qnil);
 }
 
 void

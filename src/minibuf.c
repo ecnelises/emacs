@@ -149,40 +149,50 @@ minibuffer_ent_greater (Lisp_Object ent1, Lisp_Object ent2)
 static void
 zip_minibuffer_stacks (Lisp_Object dest_window, Lisp_Object source_window)
 {
-  struct window *dw = XWINDOW (dest_window);
-  struct window *sw = XWINDOW (source_window);
+  /* Recording a buffer calls Lisp.  Keep tagged windows live and fetch
+     their fields only after those callbacks have finished.  */
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&dest_window, 1);
+  record_gc_roots (&source_window, 1);
   Lisp_Object acc;
-  Lisp_Object d_ent;	/* Entry from dw->prev_buffers */
+  Lisp_Object d_ent;
 
-  if (!live_minibuffer_p (dw->contents)
-      && NILP (dw->prev_buffers))
+  if (!live_minibuffer_p (XWINDOW (dest_window)->contents)
+      && NILP (XWINDOW (dest_window)->prev_buffers))
     {
-      set_window_buffer (dest_window, sw->contents, 0, 0);
+      set_window_buffer (dest_window, XWINDOW (source_window)->contents, 0, 0);
       Fset_window_start (dest_window, Fwindow_start (source_window), Qnil);
       Fset_window_point (dest_window, Fwindow_point (source_window));
-      wset_prev_buffers (dw, sw->prev_buffers);
+      wset_prev_buffers (XWINDOW (dest_window),
+                         XWINDOW (source_window)->prev_buffers);
       set_window_buffer (source_window, nth_minibuffer (0), 0, 0);
-      wset_prev_buffers (sw, Qnil);
+      wset_prev_buffers (XWINDOW (source_window), Qnil);
+      unbind_to (roots, Qnil);
       return;
     }
 
   calln (Qrecord_window_buffer, dest_window);
   calln (Qrecord_window_buffer, source_window);
 
-  acc = merge_c (dw->prev_buffers, sw->prev_buffers, minibuffer_ent_greater);
+  acc = merge_c (XWINDOW (dest_window)->prev_buffers,
+                 XWINDOW (source_window)->prev_buffers,
+                 minibuffer_ent_greater);
+  record_gc_roots (&acc, 1);
 
   if (!NILP (acc))
     {
       d_ent = Fcar (acc);
+      record_gc_roots (&d_ent, 1);
       acc = Fcdr (acc);
       set_window_buffer (dest_window, Fcar (d_ent), 0, 0);
       Fset_window_start (dest_window, Fcar (Fcdr (d_ent)), Qnil);
       Fset_window_point (dest_window, Fcar (Fcdr (Fcdr (d_ent))));
     }
 
-  wset_prev_buffers (dw, acc);
-  wset_prev_buffers (sw, Qnil);
+  wset_prev_buffers (XWINDOW (dest_window), acc);
+  wset_prev_buffers (XWINDOW (source_window), Qnil);
   set_window_buffer (source_window, nth_minibuffer (0), 0, 0);
+  unbind_to (roots, Qnil);
 }
 
 /* If `minibuffer_follows_selected_frame' is t, or we're about to

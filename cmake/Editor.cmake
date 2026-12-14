@@ -51,6 +51,9 @@ if(BUILD_TESTING)
     -C "${editor_dir}/test" check-module-roots)
   set_tests_properties(editor.module-roots PROPERTIES
     SKIP_REGULAR_EXPRESSION "Skipping module roots")
+  add_test(NAME editor.window-roots COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/window-roots-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.buffer-roots COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/buffer-roots-tests.el"
     -f ert-run-tests-batch-and-exit)

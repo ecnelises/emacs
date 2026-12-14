@@ -73,7 +73,7 @@ assign (State &state, const VarDecl *var, const Expr *rhs)
 }
 
 void
-audit (FunctionDecl *fn, ASTContext &context)
+audit (FunctionDecl *fn, ASTContext &context, bool strict)
 {
   CFG::BuildOptions options;
   options.setAlwaysAdd (Stmt::MemberExprClass)
@@ -86,8 +86,7 @@ audit (FunctionDecl *fn, ASTContext &context)
 
   auto &diagnostics = context.getDiagnostics ();
   auto warning = diagnostics.getCustomDiagID (
-    diagnostics.getWarningsAsErrors () ? DiagnosticsEngine::Error
-                                      : DiagnosticsEngine::Warning,
+    strict ? DiagnosticsEngine::Error : DiagnosticsEngine::Warning,
     "GC audit: %0 may be stale after a safepoint");
   llvm::DenseMap<const CFGBlock *, State> incoming;
   llvm::DenseSet<const Expr *> reported;
@@ -149,24 +148,34 @@ audit (FunctionDecl *fn, ASTContext &context)
 
 class Consumer : public ASTConsumer
 {
+  bool strict_;
+
+public:
+  explicit Consumer (bool strict) : strict_ (strict) {}
+
   void HandleTranslationUnit (ASTContext &context) override
   {
     auto &source = context.getSourceManager ();
     for (auto decl : context.getTranslationUnitDecl ()->decls ())
       if (auto fn = dyn_cast<FunctionDecl> (decl); fn && fn->doesThisDeclarationHaveABody ()
           && source.isWrittenInMainFile (source.getExpansionLoc (fn->getLocation ())))
-        audit (fn, context);
+        audit (fn, context, strict_);
   }
 };
 
 class Action : public PluginASTAction
 {
-  bool ParseArgs (const CompilerInstance &, const std::vector<std::string> &) override
-  { return true; }
+  bool strict_ = false;
+
+  bool ParseArgs (const CompilerInstance &, const std::vector<std::string> &args) override
+  {
+    strict_ = args.size () == 1 && args[0] == "strict";
+    return args.empty () || strict_;
+  }
 
   std::unique_ptr<ASTConsumer>
   CreateASTConsumer (CompilerInstance &, llvm::StringRef) override
-  { return std::make_unique<Consumer> (); }
+  { return std::make_unique<Consumer> (strict_); }
 
   ActionType getActionType () override { return AddAfterMainAction; }
 };

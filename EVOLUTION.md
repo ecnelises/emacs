@@ -104,6 +104,12 @@ and reacquires raw buffers after callbacks. Query callbacks that already
 killed the buffer now stop further modification checks. A rejected query
 still returns nil. No changes to hook signatures or user configuration.
 
+Window restoration and minibuffer transfers also register tagged
+references. Window restoration reloads the saved vector when
+record-window-buffer returns. Tests force both GC and a nonlocal
+exit during that callback. Other raw pointers in redisplay still need
+review before a moving collector can be enabled.
+
 ## Optional Clang audit
 
 The plugin needs a matching Clang executable, LLVM and clang-cpp shared
@@ -119,7 +125,10 @@ ctest --preset terminal
 
 Set EMACS_AUDIT_FILES to a semicolon-separated list of C filenames
 relative to src. The target uses configured editor flags for syntax
-checking. Strict mode turns warnings into errors on that target.
+checking. Its default list covers 23 C files in the terminal build.
+Strict mode promotes only GC diagnostics to errors. Unrelated compiler
+warnings stay visible. To reset a cached list use
+`cmake --preset terminal -UEMACS_AUDIT_FILES`.
 It does not modify source files. Disable EMACS_GC_AUDIT for ordinary
 builds without LLVM development packages.
 

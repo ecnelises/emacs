@@ -1077,7 +1077,8 @@ adjust_frame_size (struct frame *f, int new_text_width, int new_text_height,
       /* When the top margin has changed we have to recalculate the top
 	 edges of all windows.  No such calculation is necessary for the
 	 left edges.  */
-      || WINDOW_TOP_PIXEL_EDGE (r) != FRAME_TOP_MARGIN_HEIGHT (f))
+      || WINDOW_TOP_PIXEL_EDGE (XWINDOW (FRAME_ROOT_WINDOW (f)))
+         != FRAME_TOP_MARGIN_HEIGHT (f))
     {
       resize_frame_windows (f, new_inner_height, false);
 
