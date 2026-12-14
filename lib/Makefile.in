@@ -105,10 +105,17 @@ e-%.o: %.c
 
 all: libgnu.a
 
+-include $(top_builddir)/emacs-core.mk
+ifdef EMACS_TEMACS
+# Recursive builds may request the archive, but only CMake can replace it.
+libgnu.a:
+	@test -f $@
+else
 libgnu.a: $(libgnu_a_OBJECTS)
 	$(AM_V_AR)rm -f $@
 	$(AM_V_at)$(AR) $(ARFLAGS) $@ $(libgnu_a_OBJECTS)
 	$(AM_V_at)$(RANLIB) $@
+endif
 
 ETAGS = ../lib-src/etags$(EXEEXT)
 $(ETAGS):

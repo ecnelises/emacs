@@ -57,8 +57,12 @@ Keep each host configuration in its own directory.
    script. cmake/Editor.mk reads its source selection and compiler flags.
    Native Unix hosts and single-configuration generators are supported
    by this bridge. The Windows editor still needs native host probes.
-2. The editor_gnulib target runs GNU Make for gnulib. CMake builds host
-   programs using the configuration exported by cmake/HostTools.mk.
+2. The gnulib_headers target runs the configured gnulib rules to generate
+   replacement system headers. CMake compiles the selected sources and
+   archives editor/lib/libgnu.a in the editor_gnulib target. The source
+   list includes the replacements selected by configure. Both the editor
+   and its host programs link this target. Host programs use the settings
+   exported by cmake/HostTools.mk.
    The editor_headers target generates globals.h and buildobj.h. With
    `--enable-checking=yes,structs` it also generates dmpstruct.h with
    the configured awk and make-fingerprint. The editor_doc target runs
@@ -259,8 +263,8 @@ here with the old call and its replacement.
 
 ## Remaining stages
 
-1. Move the remaining platform probes, gnulib, platform-specific helpers
-   and Lisp generation into CMake. Verify native compilation and each
+1. Move the remaining platform probes, gnulib header generation,
+   platform-specific helpers and Lisp generation into CMake. Verify native compilation and each
    platform before retiring its old build.
 2. Introduce precise roots and audit safepoints, including nonlocal exits,
    before enabling relocation. The current GC remains conservative.

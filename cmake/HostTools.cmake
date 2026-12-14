@@ -1,34 +1,11 @@
 # Host tools use gnulib's generated headers, but never globals.h.  In
 # particular make-docfile must run before any editor object can compile.
-set(gnulib "${editor_dir}/lib/libgnu.a")
-add_custom_target(editor_gnulib
-  COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" lib
-  WORKING_DIRECTORY "${editor_dir}" BYPRODUCTS "${gnulib}"
-  USES_TERMINAL VERBATIM)
-
 set(tool_dir "${editor_dir}/lib-src")
-set(tool_rules "${CMAKE_CURRENT_LIST_DIR}/HostTools.mk")
-set(tool_template "${PROJECT_SOURCE_DIR}/lib-src/Makefile.in")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${tool_rules}" "${tool_template}")
-if("${tool_template}" IS_NEWER_THAN "${tool_dir}/Makefile")
-  execute_process(COMMAND ./config.status lib-src/Makefile
-    WORKING_DIRECTORY "${editor_dir}" COMMAND_ERROR_IS_FATAL ANY)
-endif()
-execute_process(COMMAND "${GNU_MAKE}" -s -C "${tool_dir}" -f Makefile -f "${tool_rules}" cmake-tools
-  OUTPUT_VARIABLE tool_settings COMMAND_ERROR_IS_FATAL ANY)
-foreach(key TOOLS TOOL_FLAGS TOOL_LDFLAGS TOOL_LIBS ETAGS_LIBS CLIENT_LIBS
-            MAIL_FLAGS MAIL_LIBS GAME_DIR)
-  if(NOT tool_settings MATCHES "(^|\n)${key}=([^\n]*)")
-    message(FATAL_ERROR "Missing ${key} in host tool configuration")
-  endif()
-  set(${key} "${CMAKE_MATCH_2}")
-endforeach()
+read_host_settings("${tool_dir}" "${CMAKE_CURRENT_LIST_DIR}/HostTools.mk" cmake-tools
+  TOOLS TOOL_FLAGS TOOL_LDFLAGS TOOL_LIBS ETAGS_LIBS CLIENT_LIBS
+  MAIL_FLAGS MAIL_LIBS GAME_DIR)
 separate_arguments(configured_tools UNIX_COMMAND "${TOOLS}")
-string(REPLACE "-I. " "-I${tool_dir} " TOOL_FLAGS "${TOOL_FLAGS}")
-foreach(dir src lib)
-  string(REPLACE "-I../${dir} " "-I${editor_dir}/${dir} " TOOL_FLAGS "${TOOL_FLAGS}")
-endforeach()
+host_include_paths(TOOL_FLAGS "${tool_dir}" "${TOOL_FLAGS}")
 foreach(key TOOL_LIBS ETAGS_LIBS CLIENT_LIBS MAIL_LIBS)
   separate_arguments(${key} UNIX_COMMAND "${${key}}")
 endforeach()
@@ -42,10 +19,9 @@ foreach(tool IN ITEMS make-fingerprint make-docfile etags ebrowse emacsclient mo
   list(APPEND native_tools "${tool}")
   add_executable(${tool} "lib-src/${tool}.c")
   set_target_properties(${tool} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${tool_dir}")
-  add_dependencies(${tool} editor_gnulib)
   target_compile_options(${tool} PRIVATE "SHELL:${TOOL_FLAGS}")
   target_link_options(${tool} PRIVATE "SHELL:${TOOL_LDFLAGS}")
-  target_link_libraries(${tool} PRIVATE "${gnulib}" ${TOOL_LIBS})
+  target_link_libraries(${tool} PRIVATE editor_gnulib ${TOOL_LIBS})
   if(tool STREQUAL "etags")
     target_link_libraries(etags PRIVATE ${ETAGS_LIBS})
   elseif(tool STREQUAL "emacsclient")

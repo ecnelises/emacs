@@ -27,7 +27,9 @@ file(CONFIGURE OUTPUT "${editor_dir}/options" CONTENT
 set(host_configure "${CMAKE_CURRENT_SOURCE_DIR}/configure")
 set(editor_rules "${CMAKE_CURRENT_LIST_DIR}/Editor.mk")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${host_configure}" "${editor_rules}" "${CMAKE_CURRENT_SOURCE_DIR}/src/Makefile.in")
+  "${host_configure}" "${PROJECT_SOURCE_DIR}/Makefile.in"
+  "${PROJECT_SOURCE_DIR}/lib/Makefile.in" "${PROJECT_SOURCE_DIR}/lib/gnulib.mk.in"
+  "${PROJECT_SOURCE_DIR}/lib-src/Makefile.in" "${PROJECT_SOURCE_DIR}/src/Makefile.in")
 if(NOT EXISTS "${editor_dir}/src/Makefile" OR
    "${editor_dir}/options" IS_NEWER_THAN "${editor_dir}/configured" OR
    "${host_configure}" IS_NEWER_THAN "${editor_dir}/configured")
@@ -36,19 +38,39 @@ if(NOT EXISTS "${editor_dir}/src/Makefile" OR
   file(TOUCH "${editor_dir}/configured")
 endif()
 
+# Refresh all configured Makefiles together before reading their selections.
+execute_process(COMMAND "${GNU_MAKE}" -s -C "${editor_dir}" Makefile
+  COMMAND_ERROR_IS_FATAL ANY)
+
+function(read_host_settings directory rules target)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rules}")
+  execute_process(COMMAND "${GNU_MAKE}" -s -C "${directory}" -f Makefile -f "${rules}" "${target}"
+    OUTPUT_VARIABLE settings COMMAND_ERROR_IS_FATAL ANY)
+  foreach(key IN LISTS ARGN)
+    if(NOT settings MATCHES "(^|\n)${key}=([^\n]*)")
+      message(FATAL_ERROR "Missing ${key} from ${target}")
+    endif()
+    set(${key} "${CMAKE_MATCH_2}" PARENT_SCOPE)
+  endforeach()
+endfunction()
+
+# Host include flags are relative to the Makefile's build directory.
+function(host_include_paths result directory flags)
+  string(REPLACE "-I. " "-I${directory} " flags "${flags} ")
+  foreach(dir src lib)
+    string(REPLACE "-I../${dir} " "-I${editor_dir}/${dir} " flags "${flags}")
+  endforeach()
+  string(STRIP "${flags}" flags)
+  set(${result} "${flags}" PARENT_SCOPE)
+endfunction()
+
 set(host_make "${GNU_MAKE}" -C "${editor_dir}/src" -f Makefile -f "${editor_rules}")
-execute_process(COMMAND ${host_make} -s cmake-settings
-  OUTPUT_VARIABLE settings COMMAND_ERROR_IS_FATAL ANY)
-foreach(key C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
-            HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE
-            DOC_OBJECTS MACHINE_OBJECTS BUILD_OBJECTS
-            HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK
-            HOST_BUILD_DETAILS HOST_DUMPING HOST_NATIVE_COMP HOST_SYSTEM)
-  if(NOT settings MATCHES "(^|\n)${key}=([^\n]*)")
-    message(FATAL_ERROR "Missing ${key} in editor configuration")
-  endif()
-  set(${key} "${CMAKE_MATCH_2}")
-endforeach()
+read_host_settings("${editor_dir}/src" "${editor_rules}" cmake-settings
+  C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
+  HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE
+  DOC_OBJECTS MACHINE_OBJECTS BUILD_OBJECTS
+  HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK
+  HOST_BUILD_DETAILS HOST_DUMPING HOST_NATIVE_COMP HOST_SYSTEM)
 if(NOT C_SOURCES)
   message(FATAL_ERROR "Empty editor source list")
 endif()
@@ -56,6 +78,7 @@ if(OBJC_SOURCES)
   enable_language(OBJC)
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/Gnulib.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/HostTools.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/EditorData.cmake")
 add_library(editor_objects OBJECT)
@@ -67,10 +90,8 @@ foreach(lang C OBJC)
     set(editor_${lang}_sources ${sources})
     list(TRANSFORM sources PREPEND "src/")
     target_sources(editor_objects PRIVATE ${sources})
-    # Host flags are relative to editor/src. Preserve repeated -isystem
-    # pairs as one shell group to avoid CMake option deduplication.
-    string(REPLACE "-I. " "-I${editor_dir}/src " flags "${${lang}_OPTIONS}")
-    string(REPLACE "-I../lib " "-I${editor_dir}/lib " flags "${flags}")
+    # Preserve repeated -isystem pairs as one shell group.
+    host_include_paths(flags "${editor_dir}/src" "${${lang}_OPTIONS}")
     set(editor_${lang}_flags "${flags}")
     target_compile_options(editor_objects PRIVATE
       "$<$<COMPILE_LANGUAGE:${lang}>:SHELL:${flags}>")
@@ -84,7 +105,7 @@ set_target_properties(temacs PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${editor_dir}/src" LINKER_LANGUAGE CXX)
 separate_arguments(host_libraries UNIX_COMMAND "${HOST_LIBS}")
 target_link_options(temacs PRIVATE "SHELL:${HOST_LDFLAGS}")
-target_link_libraries(temacs PRIVATE emacs_core "${gnulib}" ${host_libraries})
+target_link_libraries(temacs PRIVATE emacs_core editor_gnulib ${host_libraries})
 if(HOST_PDUMPER STREQUAL "yes")
   set_property(TARGET temacs APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:make-fingerprint>")
   add_custom_command(TARGET temacs POST_BUILD

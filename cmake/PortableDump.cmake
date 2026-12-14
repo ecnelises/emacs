@@ -1,17 +1,10 @@
 # Resolve the destinations passed to loadup.el, even in a build without
 # native compilation.  A self-contained Cocoa build has its own layout.
-set(destinations "${CMAKE_CURRENT_LIST_DIR}/DumpPaths.mk")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-  "${destinations}" "${PROJECT_SOURCE_DIR}/Makefile.in")
-execute_process(COMMAND "${GNU_MAKE}" -s -C "${editor_dir}" -f Makefile
-  -f "${destinations}" cmake-destinations
-  OUTPUT_VARIABLE layout COMMAND_ERROR_IS_FATAL ANY)
-foreach(key BIN_DESTDIR ELN_DESTDIR)
-  if(NOT layout MATCHES "(^|\n)${key}=([^\n]+)")
-    message(FATAL_ERROR "Missing ${key} in dump configuration")
-  endif()
-  set(${key} "${CMAKE_MATCH_2}")
-endforeach()
+read_host_settings("${editor_dir}" "${CMAKE_CURRENT_LIST_DIR}/DumpPaths.mk"
+  cmake-destinations BIN_DESTDIR ELN_DESTDIR)
+if(NOT BIN_DESTDIR OR NOT ELN_DESTDIR)
+  message(FATAL_ERROR "Missing configured dump destinations")
+endif()
 
 set(run_clean "${CMAKE_COMMAND}" -E env --unset=EMACSDATA --unset=EMACSDOC
   --unset=EMACSLOADPATH --unset=EMACSPATH)
