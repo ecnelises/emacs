@@ -40,7 +40,7 @@ set(host_make "${GNU_MAKE}" -C "${editor_dir}/src" -f Makefile -f "${editor_rule
 execute_process(COMMAND ${host_make} -s cmake-settings
   OUTPUT_VARIABLE settings COMMAND_ERROR_IS_FATAL ANY)
 foreach(key C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
-            HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN)
+            HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE)
   if(NOT settings MATCHES "(^|\n)${key}=([^\n]*)")
     message(FATAL_ERROR "Missing ${key} in editor configuration")
   endif()
@@ -137,4 +137,23 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/search-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/cmds-tests.el"
     -f ert-run-tests-batch-and-exit)
+endif()
+
+if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
+  add_custom_command(TARGET emacs POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" "-Deditor=${editor_dir}"
+      "-Dsource_dir=${CMAKE_CURRENT_SOURCE_DIR}"
+      -P "${CMAKE_CURRENT_LIST_DIR}/CocoaBundle.cmake" VERBATIM)
+  if(BUILD_TESTING)
+    add_custom_target(check-cocoa-gui
+      COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+        -Q --no-splash -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
+        -f core-check-cocoa-and-exit
+      DEPENDS emacs USES_TERMINAL VERBATIM)
+    add_test(NAME editor.cocoa-bundle
+      COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs" -Q --batch
+        -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"
+        --eval "(unless (and (locate-library \"simple\") (file-readable-p (expand-file-name \"DOC\" doc-directory))) (kill-emacs 1))"
+        -f ert-run-tests-batch-and-exit)
+  endif()
 endif()

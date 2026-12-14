@@ -11,6 +11,7 @@ cmake-settings:
 	$(info HOST_LIBS=$(strip $(LIBES)))
 	$(info HOST_PDUMPER=$(HAVE_PDUMPER))
 	$(info HOST_CODESIGN=$(DO_CODESIGN))
+	$(info HOST_BUNDLE=$(filter ns-app,$(OTHER_FILES)))
 	@true
 
 cmake-headers: globals.h buildobj.h $(if $(filter true,$(CHECK_STRUCTS)),dmpstruct.h)

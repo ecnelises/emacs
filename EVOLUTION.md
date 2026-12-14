@@ -19,9 +19,23 @@ ctest --preset terminal
 out/terminal/editor/src/emacs -Q -nw
 ```
 
-Substitute `cocoa` for `terminal` on macOS for a GUI-capable executable.
-Run `out/cocoa/editor/src/emacs -Q` in the checkout. The development
-bundle under editor/nextstep is not a standalone installation.
+For the macOS GUI, use the application bundle so the Cocoa runtime can
+locate the Lisp libraries, DOC and helper programs even when launched
+outside the checkout.
+
+```sh
+cmake --preset cocoa
+cmake --build --preset cocoa
+ctest --preset cocoa
+cmake --build --preset cocoa --target check-cocoa-gui
+out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+```
+
+The optional check-cocoa-gui target requires a graphical login. It starts
+one isolated Emacs, checks line spacing and window restoration, and exits.
+The development bundle uses symbolic links to the checkout and build
+tree. Keep it in place. Rebuild it if the checkout moves. Do not distribute
+it or use it as an installation directory.
 Both presets disable native Elisp compilation. Nothing is installed.
 Use `core` for the portable library, hexl and their tests, including on a
 Windows developer command prompt with the compiler environment loaded.
@@ -50,7 +64,8 @@ Keep each host configuration in its own directory.
    codesign where configured. Build just this stage with
    `cmake --build --preset terminal --target temacs`.
 4. The emacs target delegates charset generation, DOC, Lisp bootstrap,
-   portable dump creation and development bundle assembly to GNU Make.
+   portable dump creation and development bundle skeleton to GNU Make.
+   CMake then links the Cocoa resources to the matching checkout and dump.
    Use CMake as the entry point for rebuilds. Running Make directly inside
    a preset directory bypasses native dependency tracking.
 
