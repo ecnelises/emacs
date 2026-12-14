@@ -28,6 +28,37 @@
 (require 'ert)
 (require 'ert-x)
 
+(ert-deftest lread-marker-stream-lifetime ()
+  (let ((marker (make-marker)))
+    (should-error (read marker) :type 'error)
+    (with-temp-buffer
+      (insert "甲 123")
+      (set-marker marker (point-min))
+      (should (eq (read marker) '甲))
+      (garbage-collect)
+      (should (equal (read marker) 123))
+      (should-error (read marker) :type 'end-of-file))
+    (should-not (marker-buffer marker))
+    (should-error (read marker) :type 'error)))
+
+(ert-deftest lread-region-callback-roots ()
+  (with-temp-buffer
+    (insert "(garbage-collect) (+ 1 2)")
+    (goto-char 3)
+    (let ((forms nil)
+          (end (point-max-marker)))
+      (should (eq (catch 'exit
+                    (eval-region (point-min) end nil
+                                 (lambda (_) (throw 'exit 'caught))))
+                  'caught))
+      (garbage-collect)
+      (eval-region (point-min) end nil
+                   (lambda (source)
+                     (garbage-collect)
+                     (car (push (read source) forms))))
+      (should (equal (nreverse forms) '((garbage-collect) (+ 1 2))))
+      (should (= (point) 3)))))
+
 (ert-deftest lread-char-number ()
   (should (equal (read "?\\N{U+A817}") #xA817)))
 

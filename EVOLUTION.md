@@ -145,7 +145,8 @@ ctest --preset terminal
 
 Set EMACS_AUDIT_FILES to a semicolon-separated list of C filenames
 relative to src. The target uses configured editor flags for syntax
-checking. Its default list covers 23 C files in the terminal build.
+checking. By default it covers every configured editor C source.
+Objective-C files, gnulib and helper programs are outside this scan.
 Strict mode promotes only GC diagnostics to errors. Unrelated compiler
 warnings stay visible. To reset a cached list use
 `cmake --preset terminal -UEMACS_AUDIT_FILES`.
@@ -180,7 +181,13 @@ Lisp_Object has the same representation as a native pointer.
 
 ## Extension migration
 
-No Elisp configuration changes are required. The internal C function
+Existing Elisp configurations need no changes. A detached marker passed
+to `read` now signals an error before accessing its buffer. Use
+`(when (marker-buffer m) (read m))` to skip detached markers, or attach
+one with `(set-marker m (point-min) (current-buffer))` first. An attached
+marker at the end of input still signals end-of-file.
+
+The internal C function
 `find_newline1` is now `find_newline_uncached` and requires a positive count.
 No Scheme host is available yet. Document each future public API change
 here with the old call and its replacement.

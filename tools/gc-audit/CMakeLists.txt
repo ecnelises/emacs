@@ -17,12 +17,11 @@ endif()
 
 if(EMACS_BUILD_EDITOR)
   option(EMACS_AUDIT_STRICT "Treat audit diagnostics as errors" OFF)
-  set(default_files
-    buffer.c search.c eval.c alloc.c thread.c emacs-module.c sort.c bytecode.c
-    data.c fns.c window.c frame.c editfns.c insdel.c fileio.c process.c keyboard.c
-    xdisp.c textprop.c marker.c minibuf.c font.c xfaces.c)
-  set(EMACS_AUDIT_FILES "${default_files}" CACHE STRING
-    "Semicolon-separated source names under src to audit")
+  set(EMACS_AUDIT_FILES "" CACHE STRING
+    "C sources under src to audit (empty means all configured C sources)")
+  if(NOT EMACS_AUDIT_FILES)
+    set(EMACS_AUDIT_FILES ${editor_C_sources})
+  endif()
   set(audit_sources)
   foreach(source IN LISTS EMACS_AUDIT_FILES)
     if(source IN_LIST editor_C_sources)

@@ -300,6 +300,8 @@ init_source (source_t *src, Lisp_Object readcharfun)
       src->get = source_marker_get;
       src->unget = source_marker_unget;
       struct buffer *buf = XMARKER (readcharfun)->buffer;
+      if (!buf)
+        error ("Marker does not point anywhere");
       src->multibyte = (BUFFER_LIVE_P (buf)
 			&& !NILP (BVAR (buf, enable_multibyte_characters)));
     }
@@ -402,7 +404,7 @@ source_marker_unget (source_t *src, int c)
 {
   Lisp_Object m = src->object;
   struct buffer *b = XMARKER (m)->buffer;
-  ptrdiff_t bytepos = XMARKER (m)->bytepos;
+  ptrdiff_t bytepos = marker_byte_position (m);
   XMARKER (m)->charpos--;
   bytepos -= src->multibyte ? buf_prev_char_len (b, bytepos) : 1;
   XMARKER (m)->bytepos = bytepos;
@@ -2166,9 +2168,8 @@ readevalloop (Lisp_Object readcharfun,
 	      Lisp_Object start, Lisp_Object end)
 {
   int c;
-  Lisp_Object val;
+  Lisp_Object val = Qnil;
   specpdl_ref count = SPECPDL_INDEX ();
-  struct buffer *b = 0;
   bool continue_reading_p;
   Lisp_Object lex_bound;
   /* True if reading an entire buffer.  */
@@ -2189,20 +2190,15 @@ readevalloop (Lisp_Object readcharfun,
        been done already.  */
     macroexpand = Qnil;
 
-  if (MARKERP (readcharfun))
-    {
-      if (NILP (start))
-	start = readcharfun;
-    }
-
-  if (BUFFERP (readcharfun))
-    b = XBUFFER (readcharfun);
-  else if (MARKERP (readcharfun))
-    b = XMARKER (readcharfun)->buffer;
-
-  /* We assume START is nil when input is not from a buffer.  */
-  if (! NILP (start) && !b)
-    emacs_abort ();
+  /* load supplies a file reader.  eval-buffer and eval-region supply
+     buffers.  Other stream types go through read_internal_start.  */
+  eassert (BUFFERP (readcharfun) || (infile0 && NILP (start)));
+  record_gc_roots (&readcharfun, 1);
+  record_gc_roots (&sourcename, 1);
+  record_gc_roots (&readfun, 1);
+  record_gc_roots (&start, 1);
+  record_gc_roots (&end, 1);
+  record_gc_roots (&val, 1);
 
   specbind (Qstandard_input, readcharfun);
 
@@ -2230,13 +2226,18 @@ readevalloop (Lisp_Object readcharfun,
 
   source_t source;
   init_source (&source, readcharfun);
+  record_gc_roots (&source.object, 1);
 
   continue_reading_p = 1;
   while (continue_reading_p)
     {
       specpdl_ref count1 = SPECPDL_INDEX ();
 
-      if (b != 0 && !BUFFER_LIVE_P (b))
+      /* Evaluating the previous form can collect or kill the source.  */
+      struct buffer *b = NULL;
+      if (BUFFERP (source.object))
+        b = XBUFFER (source.object);
+      if (b && !BUFFER_LIVE_P (b))
 	error ("Reading from killed buffer");
 
       if (!NILP (start))
@@ -2562,6 +2563,8 @@ read_internal_start (Lisp_Object stream, Lisp_Object start, Lisp_Object end,
 
   source_t source;
   init_source (&source, stream);
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&source.object, 1);
   retval = read0 (&source, locate_syms);
   if (HASH_TABLE_P (read_objects_map)
       && XHASH_TABLE (read_objects_map)->count > 0)
@@ -2569,7 +2572,7 @@ read_internal_start (Lisp_Object stream, Lisp_Object start, Lisp_Object end,
   if (HASH_TABLE_P (read_objects_completed)
       && XHASH_TABLE (read_objects_completed)->count > 0)
     read_objects_completed = Qnil;
-  return retval;
+  return unbind_to (roots, retval);
 }
 
 /* Return the scalar value that has the Unicode character name NAME.
