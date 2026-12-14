@@ -18,4 +18,21 @@ cmake-settings:
 	$(info HOST_CHECK_STRUCTS=$(CHECK_STRUCTS))
 	$(info STRUCT_HEADERS=$(strip $(dmpstruct_headers)))
 	$(info HOST_AWK=$(AWK))
+	$(info HOST_BUILD_DETAILS=$(BUILD_DETAILS))
+	$(info HOST_DUMPING=$(DUMPING))
+	$(info HOST_NATIVE_COMP=$(HAVE_NATIVE_COMP))
+	$(info HOST_SYSTEM=$(SYSTEM_TYPE))
 	@true
+
+# CMake builds both executables and drives loadup.el.  Keep the dependency
+# rules for generated Unicode data and preloaded bytecode in one place.
+.PHONY: cmake-charsets cmake-compile-first
+cmake-charsets: $(charsets) $(charscript) $(emoji-zwj)
+
+cmake-compile-first:
+	ANCIENT=yes $(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
+	$(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
+
+cmake-lisp.stamp: $(abs_top_builddir)/src/lisp.mk $(lisp) \
+  $(lispsource)/international/charprop.el $(lispsource)/loaddefs.elc $(charsets)
+	@touch $@

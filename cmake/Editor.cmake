@@ -42,7 +42,8 @@ execute_process(COMMAND ${host_make} -s cmake-settings
 foreach(key C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
             HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE
             DOC_OBJECTS MACHINE_OBJECTS BUILD_OBJECTS
-            HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK)
+            HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK
+            HOST_BUILD_DETAILS HOST_DUMPING HOST_NATIVE_COMP HOST_SYSTEM)
   if(NOT settings MATCHES "(^|\n)${key}=([^\n]*)")
     message(FATAL_ERROR "Missing ${key} in editor configuration")
   endif()
@@ -77,7 +78,7 @@ foreach(lang C OBJC)
 endforeach()
 
 # The undumped executable must be fingerprinted before signing and
-# before Make loads Lisp to create the portable dump.
+# before temacs loads Lisp to create the portable dump.
 add_executable(temacs $<TARGET_OBJECTS:editor_objects>)
 set_target_properties(temacs PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${editor_dir}/src" LINKER_LANGUAGE CXX)
@@ -94,15 +95,22 @@ if(HOST_PDUMPER STREQUAL "yes")
   endif()
 endif()
 
+if(HOST_DUMPING STREQUAL "pdumper" AND NOT HOST_NATIVE_COMP STREQUAL "yes"
+   AND NOT HOST_SYSTEM MATCHES "^(cygwin|haiku|android)$")
+  set(native_dump 1)
+  include("${CMAKE_CURRENT_LIST_DIR}/PortableDump.cmake")
+else()
+  # Native compilation has an additional bootstrap cycle for .eln files.
+  set(native_dump "")
+  add_custom_target(emacs ALL
+    COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
+    WORKING_DIRECTORY "${editor_dir}"
+    DEPENDS temacs editor_tools editor_doc
+    USES_TERMINAL VERBATIM)
+endif()
 file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
-  "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\n")
+  "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\nEMACS_NATIVE_DUMP := ${native_dump}\n")
 
-# Let Make check its own dependencies on every invocation, including Lisp.
-add_custom_target(emacs ALL
-  COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
-  WORKING_DIRECTORY "${editor_dir}"
-  DEPENDS temacs editor_tools editor_doc
-  USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
   add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"
     -C "${editor_dir}/test" check-module-roots)

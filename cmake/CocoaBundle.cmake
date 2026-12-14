@@ -3,9 +3,13 @@
 set(contents "${editor}/nextstep/Emacs.app/Contents")
 set(resources "${contents}/Resources")
 set(macos "${contents}/MacOS")
-if(NOT EXISTS "${macos}/Emacs")
-  message(FATAL_ERROR "Missing Cocoa executable in ${macos}")
-endif()
+# Assemble the skeleton without recursively asking Make to link emacs.
+# The configured tree supplies Info.plist and localized version strings.
+file(COPY "${source_dir}/nextstep/Cocoa/Emacs.base/Contents/"
+          "${editor}/nextstep/Cocoa/Emacs.base/Contents/"
+     DESTINATION "${contents}")
+file(MAKE_DIRECTORY "${macos}")
+file(COPY_FILE "${editor}/src/emacs" "${macos}/Emacs" ONLY_IF_DIFFERENT)
 
 function(link_resource source destination)
   if(IS_SYMLINK "${destination}")

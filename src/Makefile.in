@@ -627,6 +627,12 @@ ${lispintdir}/characters.elc: ${charscript:.el=.elc} ${emoji-zwj:.el=.elc}
 
 SYSTEM_TYPE = @SYSTEM_TYPE@
 
+ifdef EMACS_NATIVE_DUMP
+# Suppress implicit C link rules, including recursive requests from
+# nextstep and lisp. CMake owns these files.
+emacs$(EXEEXT) $(pdmp) bootstrap-emacs$(EXEEXT) $(bootstrap_pdmp):
+	@test -f $@
+else
 ## The dumped Emacs is as functional and more efficient than
 ## bootstrap-emacs, so we replace the latter with the former.
 ## Strictly speaking, emacs does not depend directly on all of $lisp,
@@ -658,6 +664,8 @@ $(pdmp): emacs$(EXEEXT) $(lispsource)/loaddefs.el $(lispsource)/loaddefs.elc
 		--bin-dest '$(BIN_DESTDIR)' --eln-dest '$(ELN_DESTDIR)'
 	cp -f $@ $(bootstrap_pdmp)
 endif
+
+endif # EMACS_NATIVE_DUMP
 
 ifndef EMACS_TEMACS
 ## $(SOME_MACHINE_OBJECTS) comes before $(obj) because some files may
@@ -967,6 +975,7 @@ $(lispsource)/loaddefs.el: |  		       \
 	$(MAKE) -C ../lisp autoloads EMACS="$(bootstrap_exe)"
 endif
 
+ifndef EMACS_NATIVE_DUMP
 ## Dump an Emacs executable named bootstrap-emacs containing the
 ## files from loadup.el in source form.
 
@@ -989,6 +998,8 @@ $(bootstrap_pdmp): bootstrap-emacs$(EXEEXT)
 	@: .... then use their .elcs in native compiling these and other files.
 	$(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
 endif
+
+endif # !EMACS_NATIVE_DUMP
 
 ### Flymake support (for C only)
 check-syntax:

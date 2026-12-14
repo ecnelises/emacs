@@ -70,13 +70,35 @@ Keep each host configuration in its own directory.
    gnulib. For portable dumping it runs make-fingerprint and then ad hoc
    codesign where configured. Build just this stage with
    `cmake --build --preset terminal --target temacs`.
-4. The emacs target delegates charset generation, Lisp bootstrap,
-   portable dump creation and development bundle skeleton to GNU Make.
-   CMake then links the Cocoa resources to the matching checkout and dump.
-   The editor.data test checks the loaded dump, build-files and both
+4. For the editor presets, editor_bootstrap copies the signed executable,
+   runs loadup.el in pbootstrap mode and prepares the first compiler
+   files. The editor_lisp target asks GNU Make to check the Unicode,
+   autoload and bytecode rules. The generated cmake-lisp.stamp records
+   changes to the preload list and its inputs.
+5. The emacs target publishes the executable and runs loadup.el in pdump
+   mode with the configured destination paths. CMake copies the final
+   dump to the bootstrap location and assembles the macOS development
+   bundle. The editor.data test checks the loaded dump, build-files and
    variable and function documentation against the active build tree.
-   Use CMake as the entry point for rebuilds. Running Make directly inside
-   a preset directory bypasses native dependency tracking.
+
+Use CMake as the entry point for rebuilds. Running Make directly inside
+a preset directory bypasses native dependency tracking. Native Elisp
+compilation and configurations with special platform dump rules still
+use the GNU Make bootstrap path.
+
+To inspect the stages independently, build these targets in order.
+
+```sh
+cmake --build --preset terminal --target editor_bootstrap
+cmake --build --preset terminal --target editor_lisp
+cmake --build --preset terminal --target emacs
+ctest --preset terminal -R editor.data
+```
+
+An unchanged rebuild still checks generated Lisp dependencies. A change
+to a preloaded library such as lisp/simple.el should recompile that
+library and regenerate the final dump without relinking temacs or
+regenerating the bootstrap dump.
 
 A separate Autotools build still compiles and links its own editor.
 Presets use no pre-existing build/ objects. Generated Lisp and charset
@@ -237,8 +259,9 @@ here with the old call and its replacement.
 
 ## Remaining stages
 
-1. Move remaining host utilities, platform probes and the dump process
-   into native CMake targets. Verify each platform before retiring its old build.
+1. Move the remaining platform probes, gnulib, platform-specific helpers
+   and Lisp generation into CMake. Verify native compilation and each
+   platform before retiring its old build.
 2. Introduce precise roots and audit safepoints, including nonlocal exits,
    before enabling relocation. The current GC remains conservative.
 3. Move text storage and process I/O behind language-independent interfaces.
