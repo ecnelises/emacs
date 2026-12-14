@@ -28,7 +28,7 @@ if(BUILD_TESTING)
   add_test(NAME core.newline COMMAND newline_test)
 endif()
 
-option(EMACS_BUILD_EDITOR "Build the host editor through GNU Make" OFF)
+option(EMACS_BUILD_EDITOR "Build the native editor with host configure and Lisp bootstrap" OFF)
 if(EMACS_BUILD_EDITOR)
   include(cmake/Editor.cmake)
 endif()

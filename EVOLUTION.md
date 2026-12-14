@@ -27,16 +27,36 @@ Use `core` for the portable library, hexl and their tests, including on a
 Windows developer command prompt with the compiler environment loaded.
 Plain `cmake -S . -B out/custom` also builds just the portable targets.
 
-Set `-DEMACS_MAKE_JOBS=8` to change nested Make parallelism.
-`CMAKE_BUILD_TYPE` controls native CMake targets. Configure the legacy
-objects separately, e.g. with
+Use `cmake --build --preset terminal -j 8` for the native compile and
+`-DEMACS_MAKE_JOBS=8` at configure time for nested Make parallelism.
+For the C and Objective-C editor objects the host flags come after the
+CMake build-type flags. To disable optimization for debugging, configure
+a separate build directory and pass e.g.
 `'-DEMACS_CONFIGURE_ARGS=--with-ns;--without-x;--without-native-compilation;CFLAGS=-O0 -g'`.
-Use separate build directories for different legacy compiler flags.
-CMake compiles the C++ library. The emacs target runs configure and GNU
-Make for host probes, gnulib, generated headers, legacy objects, linking,
-dumping and the development bundle. The editor bridge requires a native
-Unix host and single-configuration generator. Windows editor builds and
-cross-compilation still need a native replacement for those steps.
+Keep each host configuration in its own directory.
+
+### Build ownership
+
+1. During CMake configuration the editor presets run the host configure
+   script. cmake/Editor.mk reads its source selection and compiler flags.
+   Native Unix hosts and single-configuration generators are supported
+   by this bridge. The Windows editor still needs native host probes.
+2. The editor_headers target runs GNU Make for gnulib, remaining helper
+   programs, globals.h and buildobj.h. The editor_objects target compiles
+   the selected C and Objective-C sources directly under CMake. Their
+   invocations are available in the preset's compile_commands.json.
+3. CMake links the undumped temacs executable with the C++ core and
+   gnulib. For portable dumping it runs make-fingerprint and then ad hoc
+   codesign where configured. Build just this stage with
+   `cmake --build --preset terminal --target temacs`.
+4. The emacs target delegates charset generation, DOC, Lisp bootstrap,
+   portable dump creation and development bundle assembly to GNU Make.
+   Use CMake as the entry point for rebuilds. Running Make directly inside
+   a preset directory bypasses native dependency tracking.
+
+A separate Autotools build still compiles and links its own editor.
+Presets use no pre-existing build/ objects. Generated Lisp and charset
+files may be shared by builds of the same checkout.
 
 ## Host utilities
 
@@ -167,7 +187,7 @@ here with the old call and its replacement.
 
 ## Remaining stages
 
-1. Move host utilities, platform probes, editor objects and the dump process
+1. Move remaining host utilities, platform probes and the dump process
    into native CMake targets. Verify each platform before retiring its old build.
 2. Introduce precise roots and audit safepoints, including nonlocal exits,
    before enabling relocation. The current GC remains conservative.

@@ -23,11 +23,23 @@ if(EMACS_BUILD_EDITOR)
     xdisp.c textprop.c marker.c minibuf.c font.c xfaces.c)
   set(EMACS_AUDIT_FILES "${default_files}" CACHE STRING
     "Semicolon-separated source names under src to audit")
-  list(JOIN EMACS_AUDIT_FILES " " audit_files)
+  set(audit_sources)
+  foreach(source IN LISTS EMACS_AUDIT_FILES)
+    if(source IN_LIST editor_C_sources)
+      list(APPEND audit_sources "${PROJECT_SOURCE_DIR}/src/${source}")
+    else()
+      message(STATUS "Skipping unconfigured audit source ${source}")
+    endif()
+  endforeach()
+  if(NOT audit_sources)
+    message(FATAL_ERROR "No configured C sources selected for audit")
+  endif()
+  separate_arguments(audit_flags UNIX_COMMAND "${editor_C_flags}")
+  if(EMACS_AUDIT_STRICT)
+    list(APPEND audit_flags -Xclang -plugin-arg-emacs-gc -Xclang strict)
+  endif()
   add_custom_target(audit-editor
-    COMMAND "${GNU_MAKE}" -C "${editor_dir}/src" -f Makefile
-      -f "${CMAKE_CURRENT_SOURCE_DIR}/audit.mk" gc-audit
-      "AUDIT_CLANG=${AUDIT_CLANG}" "AUDIT_PLUGIN=$<TARGET_FILE:gc_audit>"
-      "AUDIT_FILES=${audit_files}" "AUDIT_STRICT=$<IF:$<BOOL:${EMACS_AUDIT_STRICT}>,ON,OFF>"
-    DEPENDS gc_audit emacs USES_TERMINAL VERBATIM)
+    COMMAND "${AUDIT_CLANG}" -fsyntax-only -fplugin=$<TARGET_FILE:gc_audit>
+      -DEMACS_CORE ${audit_flags} ${audit_sources}
+    DEPENDS gc_audit editor_headers USES_TERMINAL VERBATIM)
 endif()
