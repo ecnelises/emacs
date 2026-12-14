@@ -23,7 +23,7 @@ Substitute `cocoa` for `terminal` on macOS for a GUI-capable executable.
 Run `out/cocoa/editor/src/emacs -Q` in the checkout. The development
 bundle under editor/nextstep is not a standalone installation.
 Both presets disable native Elisp compilation. Nothing is installed.
-Use `core` for the portable library and its tests alone, including on a
+Use `core` for the portable library, hexl and their tests, including on a
 Windows developer command prompt with the compiler environment loaded.
 Plain `cmake -S . -B out/custom` also builds just the portable targets.
 
@@ -37,6 +37,15 @@ Make for host probes, gnulib, generated headers, legacy objects, linking,
 dumping and the development bundle. The editor bridge requires a native
 Unix host and single-configuration generator. Windows editor builds and
 cross-compilation still need a native replacement for those steps.
+
+## Host utilities
+
+CMake builds hexl as a standalone C11 executable. The editor build stages
+it under editor/lib-src for the existing hexl-program lookup. Its command
+line and dump format are unchanged. If a file cannot be opened, hexl now
+continues to the next argument and exits with failure. Tests cover all
+four grouping widths, binary round trips, error recovery, and invocation
+through hexlify-buffer and dehexlify-buffer. No Elisp settings need edits.
 
 ## Current boundary
 

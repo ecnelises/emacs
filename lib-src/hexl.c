@@ -19,14 +19,41 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.  */
 
 
-#include <config.h>
+#ifndef HEXL_STANDALONE
+# include <config.h>
+#endif
 
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <binary-io.h>
-#include <unlocked-io.h>
+#ifdef HEXL_STANDALONE
+# include <stdbool.h>
+# include <stdio.h>
+# ifdef _WIN32
+#  include <fcntl.h>
+#  include <io.h>
+# endif
+#else
+# include <binary-io.h>
+# include <unlocked-io.h>
+#endif
+
+static void
+binary_stream (FILE *stream)
+{
+#ifndef HEXL_STANDALONE
+  set_binary_mode (fileno (stream), O_BINARY);
+#elif defined _WIN32
+  if (_setmode (_fileno (stream), _O_BINARY) == -1)
+    {
+      perror ("_setmode");
+      exit (EXIT_FAILURE);
+    }
+#else
+  (void) stream;
+#endif
+}
 
 static char *progname;
 
@@ -76,7 +103,7 @@ main (int argc, char **argv)
       else if (!strcmp (*argv, "-un") || !strcmp (*argv, "-de"))
 	{
 	  un_flag = true;
-	  set_binary_mode (fileno (stdout), O_BINARY);
+	  binary_stream (stdout);
 	}
       else if (!strcmp (*argv, "-hex"))
 	/* Hex is the default and is only base supported.  */;
@@ -99,9 +126,8 @@ main (int argc, char **argv)
 	}
     }
 
-  char const *filename = *argv ? *argv++ : "-";
-
-  do
+  for (char const *filename = *argv ? *argv++ : "-"; filename;
+       filename = *argv++)
     {
       FILE *fp;
 
@@ -109,7 +135,7 @@ main (int argc, char **argv)
 	{
 	  fp = stdin;
 	  if (!un_flag)
-	    set_binary_mode (fileno (stdin), O_BINARY);
+	    binary_stream (stdin);
 	}
       else
 	{
@@ -210,10 +236,7 @@ main (int argc, char **argv)
 	  fprintf (stderr, "%s: read error\n", progname);
 	  status = EXIT_FAILURE;
 	}
-
-      filename = *argv++;
     }
-  while (filename);
 
   if (ferror (stdout) || fclose (stdout) != 0)
     output_error ();

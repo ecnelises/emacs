@@ -292,7 +292,8 @@ endif
 .PHONY: all need-blessmail maybe-blessmail
 
 LOADLIBES = ../lib/libgnu.a $(LIBS_SYSTEM)
-$(EXE_FILES): ../lib/libgnu.a
+-include $(top_builddir)/emacs-core.mk
+$(filter-out hexl$(EXEEXT),$(EXE_FILES)): ../lib/libgnu.a
 
 ## Only used if we need blessmail, but no harm in always defining.
 ## This makes the actual blessmail executable.
@@ -460,8 +461,14 @@ NTDEPS = $(NTINC)/ms-w32.h $(NTINC)/sys/stat.h $(NTINC)/inttypes.h \
 ntlib.o: ${srcdir}/ntlib.c ${srcdir}/ntlib.h $(NTDEPS)
 	$(AM_V_CC)$(CC) -c ${CPP_CFLAGS} $<
 
-hexl${EXEEXT}: ${srcdir}/hexl.c $(NTLIB) $(config_h)
+ifneq ($(EMACS_HEXL),)
+hexl${EXEEXT}: $(EMACS_HEXL)
+	$(AM_V_GEN)cp -f $< $@
+else
+hexl${EXEEXT}: ${srcdir}/hexl.c $(NTLIB) $(config_h) ../lib/libgnu.a
 	$(AM_V_CCLD)$(CC) ${ALL_CFLAGS} $< $(LOADLIBES) -o $@
+
+endif
 
 update-game-score${EXEEXT}: ${srcdir}/update-game-score.c $(NTLIB) $(config_h)
 	$(AM_V_CCLD)$(CC) ${ALL_CFLAGS} \

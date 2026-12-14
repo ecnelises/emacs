@@ -38,15 +38,18 @@ list(TRANSFORM core_libs PREPEND "-l")
 list(JOIN core_libs " " core_libs)
 
 file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
-  "EMACS_CORE := $<TARGET_FILE:emacs_core>\nEMACS_CORE_LIBS := ${core_libs}\n")
+  "EMACS_CORE := $<TARGET_FILE:emacs_core>\nEMACS_CORE_LIBS := ${core_libs}\nEMACS_HEXL := $<TARGET_FILE:hexl>\n")
 
 # Let Make check its own dependencies on every invocation, including Lisp.
 add_custom_target(emacs ALL
   COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
   WORKING_DIRECTORY "${editor_dir}"
-  DEPENDS emacs_core "${editor_dir}/configured"
+  DEPENDS emacs_core hexl "${editor_dir}/configured"
   USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
+  add_test(NAME editor.hexl COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.newline COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/newline-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/search-tests.el"

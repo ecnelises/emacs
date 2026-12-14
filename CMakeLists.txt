@@ -10,8 +10,15 @@ target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(emacs_core PUBLIC src/core)
 
+add_executable(hexl lib-src/hexl.c)
+target_compile_features(hexl PRIVATE c_std_11)
+target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
+
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME tools.hexl COMMAND "${CMAKE_COMMAND}"
+    "-DHEXL=$<TARGET_FILE:hexl>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl.cmake")
+  set_tests_properties(tools.hexl PROPERTIES TIMEOUT 15)
   add_executable(newline_test test/core/newline.c)
   target_link_libraries(newline_test PRIVATE emacs_core)
   add_test(NAME core.newline COMMAND newline_test)
