@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/DeclObjC.h"
 #include "clang/AST/Expr.h"
 #include "clang/Analysis/CFG.h"
 #include "clang/Frontend/FrontendPluginRegistry.h"
@@ -62,7 +63,8 @@ assign (State &state, const VarDecl *var, const Expr *rhs)
         {
           auto name = callee (call);
           if (name == "XBUFFER" || name == "XSTRING" || name == "XCONS"
-              || name == "XVECTOR" || name == "XWINDOW")
+              || name == "XVECTOR" || name == "XWINDOW"
+              || name == "XFRAME" || name == "XPROCESS")
             bits = fresh;
         }
     }
@@ -73,7 +75,7 @@ assign (State &state, const VarDecl *var, const Expr *rhs)
 }
 
 void
-audit (FunctionDecl *fn, ASTContext &context, bool strict)
+audit (Decl *fn, ASTContext &context, bool strict)
 {
   CFG::BuildOptions options;
   options.setAlwaysAdd (Stmt::MemberExprClass)
@@ -157,9 +159,16 @@ public:
   {
     auto &source = context.getSourceManager ();
     for (auto decl : context.getTranslationUnitDecl ()->decls ())
-      if (auto fn = dyn_cast<FunctionDecl> (decl); fn && fn->doesThisDeclarationHaveABody ()
-          && source.isWrittenInMainFile (source.getExpansionLoc (fn->getLocation ())))
-        audit (fn, context, strict_);
+      {
+        if (!source.isWrittenInMainFile (source.getExpansionLoc (decl->getLocation ())))
+          continue;
+        if (auto fn = dyn_cast<FunctionDecl> (decl); fn && fn->doesThisDeclarationHaveABody ())
+          audit (fn, context, strict_);
+        else if (auto impl = dyn_cast<ObjCImplDecl> (decl))
+          for (auto method : impl->methods ())
+            if (method->hasBody ())
+              audit (method, context, strict_);
+      }
   }
 };
 

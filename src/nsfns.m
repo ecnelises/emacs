@@ -3161,14 +3161,25 @@ ns_create_tip_frame (struct ns_display_info *dpyinfo, Lisp_Object parms)
   return unbind_to (count, frame);
 }
 
+/* Detach the timer first so a recursive hide cannot cancel it again.
+   Return false if the callback installed a replacement tip.  */
+static bool
+ns_cancel_tip_timer (void)
+{
+  if (NILP (tip_timer))
+    return true;
+
+  Lisp_Object timer = tip_timer;
+  tip_timer = Qnil;
+  calln (Qcancel_timer, timer);
+  return NILP (tip_timer);
+}
+
 static Lisp_Object
 x_hide_tip (bool delete)
 {
-  if (!NILP (tip_timer))
-    {
-      calln (Qcancel_timer, tip_timer);
-      tip_timer = Qnil;
-    }
+  if (!ns_cancel_tip_timer ())
+    return Qnil;
 
   if (!(ns_tooltip == nil || ![ns_tooltip isActive]))
     {
@@ -3314,13 +3325,22 @@ DEFUN ("x-show-tip", Fx_show_tip, Sx_show_tip, 1, 6, 0,
 	      && !NILP (Fequal (tip_last_parms, parms)))
 	    {
 	      /* Only DX and DY have changed.  */
-	      tip_f = XFRAME (tip_frame);
 	      if (!NILP (tip_timer))
 		{
-		  calln (Qcancel_timer, tip_timer);
-		  tip_timer = Qnil;
+		  /* Lisp can hide or replace the tip while cancelling.  */
+		  Lisp_Object current = tip_frame;
+		  specpdl_ref roots = SPECPDL_INDEX ();
+		  record_gc_roots (&current, 1);
+		  record_gc_roots (&parms, 1);
+		  bool cancelled = ns_cancel_tip_timer ();
+		  unbind_to (roots, Qnil);
+		  if (!cancelled || !EQ (current, tip_frame)
+		      || !FRAME_LIVE_P (XFRAME (tip_frame))
+		      || !FRAME_VISIBLE_P (XFRAME (tip_frame)))
+		    return unbind_to (count, Qnil);
 		}
 
+	      tip_f = XFRAME (tip_frame);
 	      nswindow = [FRAME_NS_VIEW (tip_f) window];
 
 	      block_input ();

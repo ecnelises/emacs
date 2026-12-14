@@ -3379,8 +3379,9 @@ set_network_socket_coding_system (Lisp_Object proc, Lisp_Object host,
 static void
 finish_after_tls_connection (Lisp_Object proc)
 {
-  struct Lisp_Process *p = XPROCESS (proc);
-  Lisp_Object contact = p->childp;
+  specpdl_ref count = SPECPDL_INDEX ();
+  record_gc_roots (&proc, 1);
+  Lisp_Object contact = XPROCESS (proc)->childp;
   Lisp_Object result = Qt;
 
   if (!NILP (Ffboundp (Qnsm_verify_connection)))
@@ -3389,6 +3390,8 @@ finish_after_tls_connection (Lisp_Object proc)
 		    plist_get (contact, QChost),
 		    plist_get (contact, QCservice));
 
+  /* Verification may run Lisp and wait for a user response.  */
+  struct Lisp_Process *p = XPROCESS (proc);
   eassert (p->outfd < FD_SETSIZE);
   if (NILP (result))
     {
@@ -3415,6 +3418,7 @@ finish_after_tls_connection (Lisp_Object proc)
 	 calling the sentinel.  */
       exec_sentinel (proc, build_string ("open\n"));
     }
+  unbind_to (count, Qnil);
 }
 #endif
 

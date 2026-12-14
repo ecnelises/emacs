@@ -1,6 +1,61 @@
 ;;; cocoa-smoke.el --- Run in an isolated graphical process -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(require 'ert)
+(require 'cl-lib)
+
+(ert-deftest core-cocoa-tip-reentry ()
+  (skip-unless (eq window-system 'ns))
+  (let ((use-system-tooltips nil)
+        (cancel (symbol-function 'cancel-timer))
+        (calls 0))
+    (unwind-protect
+        (progn
+          (x-show-tip "GC test" nil nil 30)
+          (cl-letf (((symbol-function 'cancel-timer)
+                     (lambda (timer)
+                       (funcall cancel timer)
+                       (cl-incf calls)
+                       (garbage-collect)
+                       (when (= calls 1) (x-hide-tip)))))
+            (x-show-tip "GC test" nil nil 30 10 10))
+          (should (= calls 1))
+          (should-not (x-hide-tip)))
+      (x-hide-tip))))
+
+(ert-deftest core-cocoa-delete-popup-frame ()
+  (skip-unless (eq window-system 'ns))
+  (let* ((frame (make-frame '((visibility . nil))))
+         (x-pre-popup-menu-hook
+          (list (lambda () (delete-frame frame t) (garbage-collect)))))
+    (unwind-protect
+        (progn
+          (should-not (x-popup-menu (list '(0 0) frame)
+                                    '("Title" ("Pane" ("Item" . item)))))
+          (should-not (frame-live-p frame)))
+      (when (frame-live-p frame) (delete-frame frame t)))))
+
+(ert-deftest core-cocoa-switch-frame ()
+  (skip-unless (eq window-system 'ns))
+  (let* ((original (selected-frame))
+         (frame (make-frame '((visibility . nil) (minibuffer . only))))
+         (mru (symbol-function 'get-mru-window))
+         (called nil))
+    (unwind-protect
+        (progn
+          (select-frame original)
+          (cl-letf (((symbol-function 'get-mru-window)
+                     (lambda (&rest args)
+                       (setq called t)
+                       (garbage-collect)
+                       (apply mru args))))
+            (select-frame frame))
+          (should called)
+          (should (eq (selected-frame) frame))
+          (should (eq (selected-window) (frame-selected-window frame))))
+      (select-frame original)
+      (delete-frame frame t))))
+
 ;; Cocoa may start in the home directory. Resolve tests from this file.
 (defconst core-cocoa-test-directory (file-name-directory load-file-name))
 
@@ -10,17 +65,19 @@
       (let ((dir core-cocoa-test-directory))
         (unless (and (eq window-system 'ns) (display-graphic-p))
           (error "No graphical Cocoa frame"))
-        (require 'ert)
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
-        (let ((stats (ert-run-tests-batch
-                      '(member test-line-spacing core-window-restore-callback))))
+        (load-file (expand-file-name "../src/xdisp-tests.el" dir))
+        (let* ((tests '(test-line-spacing xdisp-test-format-mode-line
+                        core-window-restore-callback core-cocoa-tip-reentry
+                        core-cocoa-delete-popup-frame core-cocoa-switch-frame))
+               (stats (ert-run-tests-batch (cons 'member tests))))
           (princ (format "Cocoa tests: %d expected, %d unexpected, %d skipped\n"
                          (ert-stats-completed-expected stats)
                          (ert-stats-completed-unexpected stats)
                          (ert-stats-skipped stats))
                  'external-debugging-output)
-          (kill-emacs (if (= 2 (ert-stats-completed-expected stats)) 0 1))))
+          (kill-emacs (if (= (length tests) (ert-stats-completed-expected stats)) 0 1))))
     (error
      (princ (error-message-string err) 'external-debugging-output)
      (kill-emacs 2))))

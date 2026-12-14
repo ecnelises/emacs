@@ -32,7 +32,9 @@ out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
 ```
 
 The optional check-cocoa-gui target requires a graphical login. It starts
-one isolated Emacs, checks line spacing and window restoration, and exits.
+one isolated Emacs and exits after checking line spacing, mode-line
+formatting, window restoration, switching to a minibuffer-only frame,
+deleting a popup's frame and hiding a tooltip during timer cancellation.
 The development bundle uses symbolic links to the checkout and build
 tree. Keep it in place. Rebuild it if the checkout moves. Do not distribute
 it or use it as an installation directory.
@@ -145,6 +147,13 @@ record-window-buffer returns. Tests force both GC and a nonlocal
 exit during that callback. Other raw pointers in redisplay still need
 review before a moving collector can be enabled.
 
+Frame switching and minibuffer resizing reacquire pointers after Lisp
+calls. Menu code abandons a popup if a hook deletes its frame. Cocoa
+detaches the tooltip timer before calling cancel-timer so a recursive
+hide cannot cancel it twice. TLS setup reacquires the process after
+nsm-verify-connection before checking the descriptor or running its
+sentinel. No hook or process callback signatures have changed.
+
 ## Optional Clang audit
 
 The plugin needs a matching Clang executable, LLVM and clang-cpp shared
@@ -158,10 +167,13 @@ cmake --build --preset terminal --target audit-editor
 ctest --preset terminal
 ```
 
-Set EMACS_AUDIT_FILES to a semicolon-separated list of C filenames
+Set EMACS_AUDIT_FILES to a semicolon-separated list of .c or .m files
 relative to src. The target uses configured editor flags for syntax
-checking. By default it covers every configured editor C source.
-Objective-C files, gnulib and helper programs are outside this scan.
+checking. By default it covers every configured editor C and Objective-C
+source. Use the audit-editor-OBJC target to scan just Cocoa. The plugin
+checks C functions and Objective-C methods, including category methods.
+It does not treat Objective-C message sends as safepoints. The scan
+excludes gnulib and helper programs.
 Strict mode promotes only GC diagnostics to errors. Unrelated compiler
 warnings stay visible. To reset a cached list use
 `cmake --preset terminal -UEMACS_AUDIT_FILES`.
@@ -169,7 +181,7 @@ It does not modify source files. Disable EMACS_GC_AUDIT for ordinary
 builds without LLVM development packages.
 
 The checker follows local pointers obtained by direct XBUFFER, XSTRING,
-XCONS, XVECTOR and XWINDOW calls, including simple assignment aliases.
+XCONS, XVECTOR, XWINDOW, XPROCESS and XFRAME calls, including simple assignment aliases.
 It joins paths at branches and iterates loops to a fixed point. After a
 listed potential safepoint it reports arrow, subscript and unary star
 uses until reassignment. See tools/gc-audit/audit.cpp for the direct

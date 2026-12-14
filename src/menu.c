@@ -1118,7 +1118,7 @@ x_popup_menu_1 (Lisp_Object position, Lisp_Object menu)
   struct frame *f;
   Lisp_Object x, y, window;
   int menuflags = 0;
-  specpdl_ref specpdl_count = SPECPDL_INDEX ();
+  specpdl_ref roots = SPECPDL_INDEX ();
 
   if (NILP (position))
     /* This is an obsolete call, which wants us to precompute the
@@ -1284,10 +1284,17 @@ x_popup_menu_1 (Lisp_Object position, Lisp_Object menu)
     XSETFRAME (Vmenu_updating_frame, f);
   }
 
+  /* Keep this invocation's frame even if a hook opens another menu.  */
+  Lisp_Object frame = Vmenu_updating_frame;
+  title = Qnil;
+  record_gc_roots (&frame, 1);
+  record_gc_roots (&position, 1);
+  record_gc_roots (&menu, 1);
+  record_gc_roots (&title, 1);
+  specpdl_ref specpdl_count = SPECPDL_INDEX ();
+
   /* Now parse the lisp menus.  */
   record_unwind_protect_void (unuse_menu_items);
-
-  title = Qnil;
 
   /* Decode the menu items from what was specified.  */
 
@@ -1367,6 +1374,12 @@ x_popup_menu_1 (Lisp_Object position, Lisp_Object menu)
     }
 
   unbind_to (specpdl_count, Qnil);
+  f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f))
+    {
+      discard_menu_items ();
+      return unbind_to (roots, Qnil);
+    }
 
 #ifdef HAVE_WINDOW_SYSTEM
   /* Hide a previous tip, if any.  */
@@ -1384,13 +1397,16 @@ x_popup_menu_1 (Lisp_Object position, Lisp_Object menu)
     {
       discard_menu_items ();
       FRAME_DISPLAY_INFO (f)->grabbed = 0;
-      return Qnil;
+      return unbind_to (roots, Qnil);
     }
 #endif
 
   record_unwind_protect_void (discard_menu_items);
 
   run_hook (Qx_pre_popup_menu_hook);
+  f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f))
+    return unbind_to (roots, Qnil);
 
 #ifdef HAVE_WINDOW_SYSTEM
   /* Cancel the hourglass timer.  Depending on how the show_menu_hook
@@ -1422,12 +1438,13 @@ x_popup_menu_1 (Lisp_Object position, Lisp_Object menu)
 			 it's actually required (i.e. there isn't a
 			 way to query the buttons currently held down
 			 after XMenuActivate). */
-  if (FRAME_W32_P (f))
+  f = XFRAME (frame);
+  if (FRAME_LIVE_P (f) && FRAME_W32_P (f))
     FRAME_DISPLAY_INFO (f)->grabbed = 0;
 #endif
 
   if (error_name) error ("%s", error_name);
-  return selection;
+  return unbind_to (roots, selection);
 }
 
 DEFUN ("x-popup-menu", Fx_popup_menu, Sx_popup_menu, 2, 2, 0,

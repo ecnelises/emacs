@@ -35,3 +35,14 @@
               (should (eq (window-buffer right) b))))
         (kill-buffer a)
         (kill-buffer b)))))
+
+(ert-deftest core-popup-unwind ()
+  (skip-unless (fboundp 'x-popup-menu))
+  (let ((x-pre-popup-menu-hook
+         (list (lambda () (garbage-collect) (throw 'popup 'caught)))))
+    (dotimes (_ 2)
+      (should (eq (catch 'popup
+                    (x-popup-menu (list '(0 0) (selected-frame))
+                                  '("Title" ("Pane" ("Item" . item)))))
+                  'caught))))
+  (garbage-collect))

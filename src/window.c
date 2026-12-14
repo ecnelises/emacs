@@ -5890,82 +5890,58 @@ resize_mini_window_apply (struct window *w, int delta)
   unblock_input ();
 }
 
-/**
- * grow_mini_window:
- *
- * Grow mini-window W by DELTA pixels.  If DELTA is negative, this may
- * shrink the minibuffer window to the minimum height to display one
- * line of text.
- */
-void
-grow_mini_window (struct window *w, int delta, int unit)
+/* Apply DELTA to W while keeping at least UNIT pixels.  A shrink to
+   minimum may still need to apply a zero adjustment to the root.  */
+static void
+adjust_mini_window (struct window *w, int delta, int unit, bool shrink)
 {
-  struct frame *f = XFRAME (w->frame);
-  int old_height = window_body_height (w, WINDOW_BODY_IN_PIXELS);
-  int min_height = unit;
-
   eassert (MINI_WINDOW_P (w));
-
-  /* Never shrink mini-window to less than its minimum height.  */
-  if (old_height + delta < min_height)
-    delta = old_height > min_height ? min_height - old_height : 0;
-
   if (delta != 0)
     {
-      Lisp_Object root = FRAME_ROOT_WINDOW (f);
-      struct window *r = XWINDOW (root);
-      Lisp_Object grow;
+      Lisp_Object window, root = FRAME_ROOT_WINDOW (XFRAME (w->frame));
+      XSETWINDOW (window, w);
+      specpdl_ref count = SPECPDL_INDEX ();
+      record_gc_roots (&window, 1);
+      record_gc_roots (&root, 1);
+      Lisp_Object grow = calln (Qwindow__resize_root_window_vertically,
+                                root, make_fixnum (-delta), Qt);
 
-      grow = calln (Qwindow__resize_root_window_vertically,
-		    root, make_fixnum (- delta), Qt);
+      /* A callback can change the window tree or delete the frame.  */
+      w = XWINDOW (window);
+      if (WINDOW_LIVE_P (window) && FRAME_LIVE_P (XFRAME (w->frame))
+          && EQ (root, FRAME_ROOT_WINDOW (XFRAME (w->frame)))
+          && FIXNUMP (grow)
+          /* Applying an impossible expansion can loop in redisplay
+             (bug#69140).  */
+          && (shrink || XFIXNUM (grow) != 0)
+          && window_resize_check (XWINDOW (root), false))
+        resize_mini_window_apply (w, -XFIXNUM (grow));
 
-      if (FIXNUMP (grow)
-	  /* It might be impossible to resize the window, in which case
-	     calling resize_mini_window_apply will set off an infinite
-	     loop where the redisplay cycle so forced returns to
-	     resize_mini_window, making endless attempts to expand the
-	     minibuffer window to this impossible size.  (bug#69140) */
-	  && XFIXNUM (grow) != 0
-	  && window_resize_check (r, false))
-	resize_mini_window_apply (w, -XFIXNUM (grow));
+      unbind_to (count, Qnil);
+      w = XWINDOW (window);
+      if (!WINDOW_LIVE_P (window) || !FRAME_LIVE_P (XFRAME (w->frame)))
+        return;
     }
-  FRAME_WINDOWS_FROZEN (f)
+  FRAME_WINDOWS_FROZEN (XFRAME (w->frame))
     = window_body_height (w, WINDOW_BODY_IN_PIXELS) > unit;
 }
 
-/**
- * shrink_mini_window:
- *
- * Shrink mini-window W to the minimum height needed to display one
- * line of text.
- */
+/* Grow W by DELTA pixels, allowing negative adjustments down to UNIT.  */
+void
+grow_mini_window (struct window *w, int delta, int unit)
+{
+  int old_height = window_body_height (w, WINDOW_BODY_IN_PIXELS);
+  if (old_height + delta < unit)
+    delta = old_height > unit ? unit - old_height : 0;
+  adjust_mini_window (w, delta, unit, false);
+}
+
+/* Shrink W to one line, or grow it after adding a scroll bar.  */
 void
 shrink_mini_window (struct window *w, int unit)
 {
-  struct frame *f = XFRAME (w->frame);
-  int delta = (window_body_height (w, WINDOW_BODY_IN_PIXELS) - unit);
-
-  eassert (MINI_WINDOW_P (w));
-
-  if (delta > 0)
-    {
-      Lisp_Object root = FRAME_ROOT_WINDOW (f);
-      struct window *r = XWINDOW (root);
-      Lisp_Object grow;
-
-      grow = calln (Qwindow__resize_root_window_vertically,
-		    root, make_fixnum (delta), Qt);
-
-      if (FIXNUMP (grow) && window_resize_check (r, false))
-	resize_mini_window_apply (w, -XFIXNUM (grow));
-    }
-  else if (delta < 0)
-    /* delta can be less than zero after adding horizontal scroll
-       bar.  */
-    grow_mini_window (w, -delta, unit);
-
-  FRAME_WINDOWS_FROZEN (f)
-    = window_body_height (w, WINDOW_BODY_IN_PIXELS) > unit;
+  int delta = unit - window_body_height (w, WINDOW_BODY_IN_PIXELS);
+  adjust_mini_window (w, delta, unit, delta < 0);
 }
 
 DEFUN ("resize-mini-window-internal", Fresize_mini_window_internal,

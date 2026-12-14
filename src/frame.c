@@ -554,8 +554,14 @@ frame_windows_min_size (Lisp_Object frame, Lisp_Object horizontal,
 			      : FRAME_COLUMN_WIDTH (f)));
     }
   else
-    retval = XFIXNUM (calln (Qframe_windows_min_size, frame, horizontal,
-			     ignore, pixelwise));
+    {
+      specpdl_ref count = SPECPDL_INDEX ();
+      record_gc_roots (&frame, 1);
+      retval = XFIXNUM (calln (Qframe_windows_min_size, frame, horizontal,
+                               ignore, pixelwise));
+      unbind_to (count, Qnil);
+      f = XFRAME (frame);
+    }
 
   /* Don't allow too small height of text-mode frames, or else cm.c
      might abort in cmcheckmagic.  */
@@ -1942,6 +1948,12 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
   else if (f == sf)
     return frame;
 
+  specpdl_ref count = SPECPDL_INDEX ();
+  Lisp_Object previous = selected_frame;
+  record_gc_roots (&previous, 1);
+  record_gc_roots (&frame, 1);
+  record_gc_roots (&norecord, 1);
+
   /* If the frame with GUI focus has had it's Emacs focus redirected
      toward the currently selected frame, we should change the
      redirection to point to the newly selected frame.  This means
@@ -1982,6 +1994,11 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
 
   if (!for_deletion && FRAME_HAS_MINIBUF_P (sf))
     resize_mini_window (XWINDOW (FRAME_MINIBUF_WINDOW (sf)), 1);
+
+  sf = XFRAME (previous);
+  f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f) || !FRAME_LIVE_P (sf))
+    return unbind_to (count, Qnil);
 
   if (is_tty_frame (f))
     {
@@ -2025,6 +2042,9 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
   sf->select_mini_window_flag = MINI_WINDOW_P (XWINDOW (sf->selected_window));
 
   move_minibuffers_onto_frame (sf, frame, for_deletion);
+  f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f))
+    return unbind_to (count, Qnil);
 
   /* If the selected window in the target frame is its mini-window, we move
      to a different window, the most recently used one, unless there is a
@@ -2035,6 +2055,8 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
       && NILP (Fminibufferp (XWINDOW (f->minibuffer_window)->contents, Qt)))
     {
       Lisp_Object w = calln (Qget_mru_window, frame);
+      if (!FRAME_LIVE_P (XFRAME (frame)))
+        return unbind_to (count, Qnil);
       if (WINDOW_LIVE_P (w)) /* W can be nil in minibuffer-only frames.  */
         Fset_frame_selected_window (frame, w, Qnil);
     }
@@ -2043,6 +2065,9 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
      state where (selected-window) != (frame-selected-window).  Until this
      invariant is restored we should be very careful not to run any Lisp.
      (bug#58343)  */
+  f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f))
+    return unbind_to (count, Qnil);
   selected_frame = frame;
 
   if (f->select_mini_window_flag
@@ -2088,11 +2113,13 @@ do_switch_frame (Lisp_Object frame, int track, int for_deletion, Lisp_Object nor
      infinitum.
 
      Let's not do that for now on ttys.  */
-  if (!is_tty_frame (f))
+  f = XFRAME (frame);
+  sf = XFRAME (previous);
+  if (FRAME_LIVE_P (f) && FRAME_LIVE_P (sf) && !is_tty_frame (f))
     if (!frame_ancestor_p (f, sf))
       internal_last_event_frame = Qnil;
 
-  return frame;
+  return unbind_to (count, frame);
 }
 
 DEFUN ("select-frame", Fselect_frame, Sselect_frame, 1, 2, "e",
