@@ -53,16 +53,13 @@ if(OBJC_SOURCES)
   enable_language(OBJC)
 endif()
 
-# GNU Make still owns generated gnulib headers and the symbol table.
-set(gnulib "${editor_dir}/lib/libgnu.a")
-set(fingerprint "${editor_dir}/lib-src/make-fingerprint")
+include("${CMAKE_CURRENT_LIST_DIR}/HostTools.cmake")
 add_custom_target(editor_headers
-  COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" lib-src
   COMMAND ${host_make} cmake-headers
   WORKING_DIRECTORY "${editor_dir}"
-  BYPRODUCTS "${gnulib}" "${fingerprint}" "${editor_dir}/src/globals.h"
+  BYPRODUCTS "${editor_dir}/src/globals.h"
              "${editor_dir}/src/gl-stamp" "${editor_dir}/src/buildobj.h"
-  DEPENDS hexl USES_TERMINAL VERBATIM)
+  DEPENDS make-docfile make-fingerprint USES_TERMINAL VERBATIM)
 add_library(editor_objects OBJECT)
 add_dependencies(editor_objects editor_headers)
 target_compile_definitions(editor_objects PRIVATE EMACS_CORE)
@@ -93,9 +90,9 @@ target_link_libraries(temacs PRIVATE emacs_core "${gnulib}" ${host_libraries})
 add_custom_command(TARGET temacs POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E make_directory "${editor_dir}/etc" VERBATIM)
 if(HOST_PDUMPER STREQUAL "yes")
-  set_property(TARGET temacs APPEND PROPERTY LINK_DEPENDS "${fingerprint}")
+  set_property(TARGET temacs APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:make-fingerprint>")
   add_custom_command(TARGET temacs POST_BUILD
-    COMMAND "${fingerprint}" "$<TARGET_FILE:temacs>" VERBATIM)
+    COMMAND make-fingerprint "$<TARGET_FILE:temacs>" VERBATIM)
   if(HOST_CODESIGN STREQUAL "yes")
     add_custom_command(TARGET temacs POST_BUILD
       COMMAND codesign -s - -f "$<TARGET_FILE:temacs>" VERBATIM)
@@ -103,13 +100,13 @@ if(HOST_PDUMPER STREQUAL "yes")
 endif()
 
 file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
-  "EMACS_TEMACS := 1\nEMACS_HEXL := $<TARGET_FILE:hexl>\n")
+  "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\n")
 
 # Let Make check its own dependencies on every invocation, including Lisp.
 add_custom_target(emacs ALL
   COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
   WORKING_DIRECTORY "${editor_dir}"
-  DEPENDS temacs
+  DEPENDS temacs editor_tools
   USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
   add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"

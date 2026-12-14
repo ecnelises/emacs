@@ -57,8 +57,10 @@ Keep each host configuration in its own directory.
    script. cmake/Editor.mk reads its source selection and compiler flags.
    Native Unix hosts and single-configuration generators are supported
    by this bridge. The Windows editor still needs native host probes.
-2. The editor_headers target runs GNU Make for gnulib, remaining helper
-   programs, globals.h and buildobj.h. The editor_objects target compiles
+2. The editor_gnulib target runs GNU Make for gnulib. CMake builds host
+   programs using the configuration exported by cmake/HostTools.mk.
+   The editor_headers target uses Make for globals.h and buildobj.h.
+   The editor_objects target compiles
    the selected C and Objective-C sources directly under CMake. Their
    invocations are available in the preset's compile_commands.json.
 3. CMake links the undumped temacs executable with the C++ core and
@@ -77,8 +79,17 @@ files may be shared by builds of the same checkout.
 
 ## Host utilities
 
-CMake builds hexl as a standalone C11 executable. The editor build stages
-it under editor/lib-src for the existing hexl-program lookup. Its command
+Build the configured helpers with
+`cmake --build --preset terminal --target editor_tools`. On Unix this
+includes make-docfile, make-fingerprint, etags, ebrowse, emacsclient and
+hexl, plus movemail and update-game-score when configured. Other
+platform-specific tools remain with Make. The executables go directly
+to editor/lib-src. No helper needs the editor executable to build.
+CTest compares make-fingerprint output with CMake SHA-256, checks
+multiple in-place replacements and verifies that a second attempt fails
+without changing the file.
+
+CMake builds hexl as a standalone C11 executable. Its command
 line and dump format are unchanged. If a file cannot be opened, hexl now
 continues to the next argument and exits with failure. Tests cover all
 four grouping widths, binary round trips, error recovery, and invocation
