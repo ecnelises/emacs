@@ -1,0 +1,38 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "core",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "terminal",
+      "inherits": "core",
+      "condition": { "type": "notEquals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": { "EMACS_BUILD_EDITOR": "ON" }
+    },
+    {
+      "name": "cocoa",
+      "inherits": "terminal",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "EMACS_CONFIGURE_ARGS": "--with-ns;--without-x;--without-native-compilation"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "core", "configurePreset": "core" },
+    { "name": "terminal", "configurePreset": "terminal" },
+    { "name": "cocoa", "configurePreset": "cocoa" }
+  ],
+  "testPresets": [
+    { "name": "core", "configurePreset": "core", "output": { "outputOnFailure": true } },
+    { "name": "terminal", "configurePreset": "terminal", "output": { "outputOnFailure": true } },
+    { "name": "cocoa", "configurePreset": "cocoa", "output": { "outputOnFailure": true } }
+  ]
+}

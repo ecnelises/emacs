@@ -1,0 +1,78 @@
+# Emacs 31 fork development
+
+This branch migrates the editor incrementally. Keep the original Autotools
+build in a separate directory as a comparison. Do not reuse its config.status
+or generated objects in a CMake build.
+
+## Build and test
+
+Use CMake 3.25 or later, Ninja, a C compiler and a C++23 compiler.
+Editor presets also need GNU Make and the platform dependencies in
+INSTALL.REPO and INSTALL. The first editor configure in a Git checkout
+runs `./autogen.sh autoconf` if the generated configuration files are missing.
+It writes generated files in the checkout. Bootstrap one preset at a time.
+
+```sh
+cmake --preset terminal
+cmake --build --preset terminal
+ctest --preset terminal
+out/terminal/editor/src/emacs -Q -nw
+```
+
+Substitute `cocoa` for `terminal` on macOS for a GUI-capable executable.
+Run `out/cocoa/editor/src/emacs -Q` in the checkout. The development
+bundle under editor/nextstep is not a standalone installation.
+Both presets disable native Elisp compilation. Nothing is installed.
+Use `core` for the portable library and its tests alone, including on a
+Windows developer command prompt with the compiler environment loaded.
+Plain `cmake -S . -B out/custom` also builds just the portable targets.
+
+Set `-DEMACS_MAKE_JOBS=8` to change nested Make parallelism.
+`CMAKE_BUILD_TYPE` controls native CMake targets. Configure the legacy
+objects separately, e.g. with
+`'-DEMACS_CONFIGURE_ARGS=--with-ns;--without-x;--without-native-compilation;CFLAGS=-O0 -g'`.
+Use separate build directories for different legacy compiler flags.
+CMake compiles the C++ library. The emacs target runs configure and GNU
+Make for host probes, gnulib, generated headers, legacy objects, linking,
+dumping and the development bundle. The editor bridge requires a native
+Unix host and single-configuration generator. Windows editor builds and
+cross-compilation still need a native replacement for those steps.
+
+## Current boundary
+
+The C API in src/core/newline.h borrows one contiguous range for the duration
+of a call. It returns byte and LF counts. Only search.c knows about gap
+positions, narrowing, byte-to-character conversion, cache invalidation and
+nonlocal exits. It stops at each LF for cache updates and quit checks,
+reacquiring the address after calls that could relocate text. Reverse scans
+still use the existing memrchr implementation. The original build uses a
+C fallback for forward scans. Both paths share the same gap traversal.
+
+The standalone C test checks each LF distribution up to ten bytes at every
+split point. The editor tests exercise narrowing, NULs, multibyte text,
+consecutive LFs, oversized counts and cache invalidation after edits.
+Run the integration tests against an independent legacy executable with
+
+```sh
+/path/to/emacs -Q --batch -l test/core/newline-tests.el -f ert-run-tests-batch-and-exit
+```
+
+## Extension migration
+
+No Elisp configuration changes are required. The internal C function
+`find_newline1` is now `find_newline_uncached` and requires a positive count.
+No Scheme host is available yet. Document each future public API change
+here with the old call and its replacement.
+
+## Remaining stages
+
+1. Move host utilities, platform probes, editor objects and the dump process
+   into native CMake targets. Verify each platform before retiring its old build.
+2. Introduce precise roots and audit safepoints, including nonlocal exits,
+   before enabling relocation. The current GC remains conservative.
+3. Move text storage and process I/O behind language-independent interfaces.
+4. Introduce the scripting host and exercise Elisp and Chez on shared buffers.
+5. Split session ownership from clients and add remote and agent sessions.
+6. Preserve fractional metrics through layout and drawing on GUI clients,
+   and keep terminal layout in cells.
+7. Retire legacy code only after its replacement covers everyday workflows.

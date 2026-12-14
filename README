@@ -5,6 +5,8 @@ See the end of the file for license conditions.
 This directory tree holds version 31.1 of GNU Emacs, the extensible,
 customizable, self-documenting real-time display editor.
 
+For this local fork, see EVOLUTION.md for CMake builds and migration notes.
+
 The file INSTALL in this directory says how to build and install GNU
 Emacs on various systems, once you have unpacked or checked out the
 entire Emacs file tree.

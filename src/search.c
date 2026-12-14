@@ -30,6 +30,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "syntax.h"
 #include "charset.h"
 #include "region-cache.h"
+#include "core/newline.h"
 #include "blockinput.h"
 #include "intervals.h"
 #include "pdumper.h"
@@ -646,6 +647,41 @@ newline_cache_on_off (struct buffer *buf)
 }
 
 
+/* Scan one contiguous buffer segment.  Stop at each LF when the caller
+   needs per-line cache updates or quit checks.  Never retain a buffer
+   pointer across either operation: the text may move.  */
+static ptrdiff_t
+scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
+                   struct buffer *buf, struct region_cache *cache,
+                   bool allow_quit)
+{
+  while (from < limit)
+    {
+      const unsigned char *data = BYTE_POS_ADDR (from);
+#ifdef EMACS_CORE
+      struct emacs_line_scan scan
+        = emacs_scan_lines (data, limit - from,
+                            cache || allow_quit ? 1 : *remaining);
+      ptrdiff_t next = from + scan.consumed;
+      ptrdiff_t found = scan.found;
+#else
+      const unsigned char *lf = memchr (data, '\n', limit - from);
+      ptrdiff_t next = lf ? from + (lf - data) + 1 : limit;
+      ptrdiff_t found = lf != NULL;
+#endif
+      if (cache && from < next - found)
+        know_region_cache (buf, cache, BYTE_TO_CHAR (from),
+                           BYTE_TO_CHAR (next - found));
+      from = next;
+      *remaining -= found;
+      if (!*remaining || !found)
+        break;
+      if (allow_quit)
+        maybe_quit ();
+    }
+  return from;
+}
+
 /* Search for COUNT newlines between START/START_BYTE and END/END_BYTE.
 
    If COUNT is positive, search forwards; END must be >= START.
@@ -671,10 +707,10 @@ newline_cache_on_off (struct buffer *buf)
    If ALLOW_QUIT, check for quitting.  That's good to do
    except when inside redisplay.  */
 
-ptrdiff_t
-find_newline (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
-	      ptrdiff_t end_byte, ptrdiff_t count, ptrdiff_t *counted,
-	      ptrdiff_t *bytepos, bool allow_quit)
+static ptrdiff_t
+find_newline_internal (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
+                       ptrdiff_t end_byte, ptrdiff_t count, ptrdiff_t *counted,
+                       ptrdiff_t *bytepos, bool allow_quit, bool use_cache)
 {
   struct region_cache *newline_cache;
   struct buffer *cache_buffer;
@@ -689,7 +725,7 @@ find_newline (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
   if (end_byte == -1)
     end_byte = CHAR_TO_BYTE (end);
 
-  newline_cache = newline_cache_on_off (current_buffer);
+  newline_cache = use_cache ? newline_cache_on_off (current_buffer) : NULL;
   if (current_buffer->base_buffer)
     cache_buffer = current_buffer->base_buffer;
   else
@@ -786,50 +822,11 @@ find_newline (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
 	tem = BUFFER_CEILING_OF (start_byte);
 	ceiling_byte = min (tem, ceiling_byte);
 
-        {
-          /* The termination address of the dumb loop.  */
-	  unsigned char *lim_addr = BYTE_POS_ADDR (ceiling_byte) + 1;
-	  ptrdiff_t lim_byte = ceiling_byte + 1;
-
-	  /* Nonpositive offsets (relative to LIM_ADDR and LIM_BYTE)
-	     of the base, the cursor, and the next line.  */
-	  ptrdiff_t base = start_byte - lim_byte;
-	  ptrdiff_t cursor, next;
-
-	  for (cursor = base; cursor < 0; cursor = next)
-	    {
-              /* The dumb loop.  */
-	      unsigned char *nl = memchr (lim_addr + cursor, '\n', - cursor);
-	      next = nl ? nl - lim_addr : 0;
-
-              /* If we're using the newline cache, cache the fact that
-                 the region we just traversed is free of newlines. */
-              if (newline_cache && cursor != next)
-		{
-		  know_region_cache (cache_buffer, newline_cache,
-				     BYTE_TO_CHAR (lim_byte + cursor),
-				     BYTE_TO_CHAR (lim_byte + next));
-		  /* know_region_cache can relocate buffer text.  */
-		  lim_addr = BYTE_POS_ADDR (ceiling_byte) + 1;
-		}
-
-              if (! nl)
-		break;
-	      next++;
-
-	      if (--count == 0)
-		{
-		  if (bytepos)
-		    *bytepos = lim_byte + next;
-		  return BYTE_TO_CHAR (lim_byte + next);
-		}
-	      if (allow_quit)
-		maybe_quit ();
-            }
-
-	  start_byte = lim_byte;
-	  start = BYTE_TO_CHAR (start_byte);
-        }
+        start_byte = scan_line_segment (start_byte, ceiling_byte + 1, &count,
+                                        cache_buffer, newline_cache, allow_quit);
+        start = BYTE_TO_CHAR (start_byte);
+        if (!count)
+          break;
       }
   else
     while (start > end)
@@ -947,6 +944,26 @@ find_newline (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
       eassert (*bytepos == CHAR_TO_BYTE (start));
     }
   return start;
+}
+
+ptrdiff_t
+find_newline (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
+	      ptrdiff_t end_byte, ptrdiff_t count, ptrdiff_t *counted,
+	      ptrdiff_t *bytepos, bool allow_quit)
+{
+  return find_newline_internal (start, start_byte, end, end_byte, count,
+                                counted, bytepos, allow_quit, true);
+}
+
+/* Scan forward without consulting or populating the newline cache.  */
+ptrdiff_t
+find_newline_uncached (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
+	      ptrdiff_t end_byte, ptrdiff_t count, ptrdiff_t *counted,
+	      ptrdiff_t *bytepos, bool allow_quit)
+{
+  eassert (count > 0);
+  return find_newline_internal (start, start_byte, end, end_byte, count,
+                                counted, bytepos, allow_quit, false);
 }
 
 /* Search for COUNT instances of a line boundary.
@@ -3202,93 +3219,6 @@ DEFUN ("regexp-quote", Fregexp_quote, Sregexp_quote, 1, 1, 0,
   return result;
 }
 
-/* Like find_newline, but doesn't use the cache, and only searches forward.  */
-ptrdiff_t
-find_newline1 (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
-	       ptrdiff_t end_byte, ptrdiff_t count, ptrdiff_t *counted,
-	       ptrdiff_t *bytepos, bool allow_quit)
-{
-  if (count > 0)
-    {
-      if (!end)
-	end = ZV, end_byte = ZV_BYTE;
-    }
-  else
-    {
-      if (!end)
-	end = BEGV, end_byte = BEGV_BYTE;
-    }
-  if (end_byte == -1)
-    end_byte = CHAR_TO_BYTE (end);
-
-  if (counted)
-    *counted = count;
-
-  if (count > 0)
-    while (start != end)
-      {
-        /* Our innermost scanning loop is very simple; it doesn't know
-           about gaps, buffer ends, or the newline cache.  ceiling is
-           the position of the last character before the next such
-           obstacle --- the last character the dumb search loop should
-           examine.  */
-	ptrdiff_t tem, ceiling_byte = end_byte - 1;
-
-	if (start_byte == -1)
-	  start_byte = CHAR_TO_BYTE (start);
-
-        /* The dumb loop can only scan text stored in contiguous
-           bytes. BUFFER_CEILING_OF returns the last character
-           position that is contiguous, so the ceiling is the
-           position after that.  */
-	tem = BUFFER_CEILING_OF (start_byte);
-	ceiling_byte = min (tem, ceiling_byte);
-
-        {
-          /* The termination address of the dumb loop.  */
-	  unsigned char *lim_addr = BYTE_POS_ADDR (ceiling_byte) + 1;
-	  ptrdiff_t lim_byte = ceiling_byte + 1;
-
-	  /* Nonpositive offsets (relative to LIM_ADDR and LIM_BYTE)
-	     of the base, the cursor, and the next line.  */
-	  ptrdiff_t base = start_byte - lim_byte;
-	  ptrdiff_t cursor, next;
-
-	  for (cursor = base; cursor < 0; cursor = next)
-	    {
-              /* The dumb loop.  */
-	      unsigned char *nl = memchr (lim_addr + cursor, '\n', - cursor);
-	      next = nl ? nl - lim_addr : 0;
-
-              if (! nl)
-		break;
-	      next++;
-
-	      if (--count == 0)
-		{
-		  if (bytepos)
-		    *bytepos = lim_byte + next;
-		  return BYTE_TO_CHAR (lim_byte + next);
-		}
-	      if (allow_quit)
-		maybe_quit ();
-            }
-
-	  start_byte = lim_byte;
-	  start = BYTE_TO_CHAR (start_byte);
-        }
-      }
-
-  if (counted)
-    *counted -= count;
-  if (bytepos)
-    {
-      *bytepos = start_byte == -1 ? CHAR_TO_BYTE (start) : start_byte;
-      eassert (*bytepos == CHAR_TO_BYTE (start));
-    }
-  return start;
-}
-
 DEFUN ("newline-cache-check", Fnewline_cache_check, Snewline_cache_check,
        0, 1, 0,
        doc: /* Check the newline cache of BUFFER against buffer contents.
@@ -3347,7 +3277,7 @@ the buffer.  If the buffer doesn't have a cache, the value is nil.  */)
     }
 
   /* Now do the same, but without using the cache.  */
-  find_newline1 (BEGV, BEGV_BYTE, ZV, ZV_BYTE,
+  find_newline_uncached (BEGV, BEGV_BYTE, ZV, ZV_BYTE,
 		 TYPE_MAXIMUM (ptrdiff_t), &nl_count_buf, NULL, true);
   buf_newlines = make_vector (nl_count_buf, make_fixnum (-1));
   if (nl_count_buf)
@@ -3356,7 +3286,7 @@ the buffer.  If the buffer doesn't have a cache, the value is nil.  */)
 	{
 	  ptrdiff_t from_byte = CHAR_TO_BYTE (from), counted;
 
-	  found = find_newline1 (from, from_byte, 0, -1, 1, &counted,
+	  found = find_newline_uncached (from, from_byte, 0, -1, 1, &counted,
 				 NULL, true);
 	  if (counted == 0 || i >= nl_count_buf)
 	    break;

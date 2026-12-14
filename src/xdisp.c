@@ -3765,7 +3765,7 @@ get_nearby_bol_pos (ptrdiff_t pos)
       start = max (pos - dist, BEGV);
       for (cur = start; cur < pos; cur = next)
 	{
-	  next = find_newline1 (cur, CHAR_TO_BYTE (cur),
+	  next = find_newline_uncached (cur, CHAR_TO_BYTE (cur),
 				pos, pos_bytepos,
 				1, &found, NULL, false);
 	  if (found)
@@ -20652,7 +20652,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       threshold = XFIXNUM (Vlong_line_threshold);
       for (cur = BEGV; cur < ZV; cur = next)
 	{
-	  next = find_newline1 (cur, CHAR_TO_BYTE (cur), 0, -1, 1,
+	  next = find_newline_uncached (cur, CHAR_TO_BYTE (cur), 0, -1, 1,
 				&found, NULL, true);
 	  if (next - cur > max) max = next - cur;
 	  if (!found || max > threshold) break;

@@ -184,6 +184,8 @@ src/gl-stamp
 *.so
 *.dylib
 core
+!/src/core/
+!/test/core/
 core.*[0-9]
 gmon.out
 native-lisp/
@@ -391,3 +393,6 @@ exec/config.h.in
 exec/config-mips.m4
 exec/configure
 exec/*.s.s
+
+# CMake preset builds
+/out/

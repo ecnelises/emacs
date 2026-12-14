@@ -512,6 +512,15 @@ all: ../native-lisp
 endif
 .PHONY: all
 
+# The CMake bridge supplies this file only in its own build directory.
+# Recursive makes (including the macOS bundle) need the same link inputs.
+-include $(top_builddir)/emacs-core.mk
+ifneq ($(EMACS_CORE),)
+search.o: CPPFLAGS += -DEMACS_CORE
+search.o: $(top_builddir)/emacs-core.mk
+endif
+search.o: $(srcdir)/core/newline.h
+
 dmpstruct_headers=$(srcdir)/lisp.h $(srcdir)/buffer.h $(srcdir)/itree.h \
 	$(srcdir)/intervals.h $(srcdir)/charset.h $(srcdir)/bignum.h
 ifeq ($(CHECK_STRUCTS),true)
@@ -703,16 +712,18 @@ endif
 ## existence when setting Vinstallation_directory (FIXME?).
 ## This goes on to affect various things, and the emacs binary fails
 ## to start if Vinstallation_directory has the wrong value.
-temacs$(EXEEXT): $(LIBXMENU) $(ALLOBJS) $(LIBEGNU_ARCHIVE) $(EMACSRES) \
+temacs$(EXEEXT): $(LIBXMENU) $(ALLOBJS) $(EMACS_CORE) $(LIBEGNU_ARCHIVE) $(EMACSRES) \
   $(charsets) $(charscript) ${emoji-zwj} $(MAKE_PDUMPER_FINGERPRINT)
 ifeq ($(HAVE_BE_APP),yes)
 	$(AM_V_CXXLD)$(CXX) -o $@.tmp \
 	  $(ALL_CFLAGS) $(TEMACS_LDFLAGS) $(LDFLAGS) \
-	  $(ALLOBJS) $(LIBEGNU_ARCHIVE) $(W32_RES_LINK) $(LIBES) -lstdc++
+	  $(ALLOBJS) $(EMACS_CORE) $(EMACS_CORE_LIBS) \
+	  $(LIBEGNU_ARCHIVE) $(W32_RES_LINK) $(LIBES) -lstdc++
 else
 	$(AM_V_CCLD)$(CC) -o $@.tmp \
 	  $(ALL_CFLAGS) $(CXXFLAGS) $(TEMACS_LDFLAGS) $(LDFLAGS) \
-	  $(ALLOBJS) $(LIBEGNU_ARCHIVE) $(W32_RES_LINK) $(LIBES)
+	  $(ALLOBJS) $(EMACS_CORE) $(EMACS_CORE_LIBS) \
+	  $(LIBEGNU_ARCHIVE) $(W32_RES_LINK) $(LIBES)
 endif
 ifeq ($(HAVE_PDUMPER),yes)
 	$(AM_V_at)$(MAKE_PDUMPER_FINGERPRINT) $@.tmp
