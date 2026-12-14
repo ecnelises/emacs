@@ -59,6 +59,18 @@
 
 ;;; Basic tests
 
+(ert-deftest mod-test-local-roots ()
+  (let ((expected (vconcat (mapcar #'number-to-string (number-sequence 0 1536)))))
+    (should (eq (catch 'exit
+                  (mod-test-local-roots (lambda () (throw 'exit 'caught))))
+                'caught))
+    (should (equal (mod-test-local-roots
+                    (lambda ()
+                      (should (equal (mod-test-local-roots #'garbage-collect)
+                                     expected))
+                      (garbage-collect)))
+                   expected))))
+
 (ert-deftest mod-test-sum-test ()
   (should (= (mod-test-sum 1 2) 3))
   (let ((descr (should-error (mod-test-sum 1 2 3))))

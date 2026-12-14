@@ -522,25 +522,24 @@ merge_init (merge_state *ms, const ptrdiff_t list_size,
 }
 
 
-/* The dynamically allocated memory may hold lisp objects during
-   merging.  MERGE_MARKMEM marks them so they aren't reaped during
-   GC.  */
+/* Temporary storage can hold the only references to keys or elements
+   while the comparator runs Lisp code.  */
 
 static void
-merge_markmem (void *arg)
+merge_visit_roots (void *arg, gc_slot_visitor visit)
 {
   merge_state *ms = arg;
   eassume (ms != NULL);
 
   if (ms->allocated_keys != NULL)
-    mark_objects (ms->allocated_keys, ms->listlen);
+    visit (ms->allocated_keys, ms->listlen);
 
   if (ms->reloc.size != NULL && *ms->reloc.size > 0)
     {
       Lisp_Object *src = (ms->reloc.src->values
 			  ? ms->reloc.src->values : ms->reloc.src->keys);
       eassume (src != NULL);
-      mark_objects (src, *ms->reloc.size);
+      visit (src, *ms->reloc.size);
     }
 }
 
@@ -591,7 +590,7 @@ static void
 merge_register_cleanup (merge_state *ms)
 {
   specpdl_ref count = SPECPDL_INDEX ();
-  record_unwind_protect_ptr_mark (cleanup_mem, ms, merge_markmem);
+  record_unwind_protect_ptr_roots (cleanup_mem, ms, merge_visit_roots);
   ms->count = count;
 }
 
@@ -1123,7 +1122,7 @@ tim_sort (Lisp_Object predicate, Lisp_Object keyfunc,
 
   merge_init (&ms, length, allocated_keys, &lo, predicate);
 
-  /* Compute keys after merge_markmem has been registered by merge_init
+  /* Compute keys after merge_visit_roots has been registered by merge_init
      (any call to keyfunc might trigger a GC).  */
   if (!NILP (keyfunc))
     for (ptrdiff_t i = 0; i < length; i++)

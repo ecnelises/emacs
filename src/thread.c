@@ -665,10 +665,10 @@ thread_select (select_func *func, int max_fds, fd_set *rfds,
 static void
 mark_one_thread (struct thread_state *thread)
 {
-  /* Get the stack top now, in case mark_specpdl changes it.  */
+  /* Get the stack top now, before traversing dynamic roots.  */
   void const *stack_top = thread->stack_top;
 
-  mark_specpdl (thread->m_specpdl, thread->m_specpdl_ptr);
+  visit_specpdl_roots (thread->m_specpdl, thread->m_specpdl_ptr, mark_objects);
 
   mark_c_stack (thread->m_stack_bottom, stack_top);
 

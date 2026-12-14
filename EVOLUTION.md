@@ -66,6 +66,30 @@ Run the integration tests against an independent legacy executable with
 /path/to/emacs -Q --batch -l test/core/newline-tests.el -f ert-run-tests-batch-and-exit
 ```
 
+## Dynamic roots
+
+The thread collector passes mark_objects to visit_specpdl_roots. This
+enumerates actual Lisp_Object slots for dynamic bindings, unwind records,
+saved excursions, backtraces, module environments and sort scratch space.
+The visitor borrows a contiguous range for one call. A zero-length range
+is legal. Do not allocate Lisp objects, run Lisp, retain the address or
+unwind in a visitor. A single field is a range of length one. Adjacent
+fields or values in separate structs do not form a C array.
+
+Internal C users of record_unwind_protect_ptr_mark should switch to
+record_unwind_protect_ptr_roots. The callback now accepts an extra
+gc_slot_visitor argument. Call it with the slot address and count instead
+of calling mark_object on a copy. Cleanup still uses the original unwind
+stack, including on signal and throw. Public module ABI is unchanged.
+
+CTest exercises sort callbacks during GC, nested module calls holding
+1,537 strings per environment, and a throw through the module boundary.
+These tests check liveness with the current collector. They do not prove
+that relocation is safe. C stacks and parts of bytecode frames remain
+conservatively scanned. Static roots include read-only and synthesized
+values. Interior pointers, overlapping root ranges, global module
+references and heap edges need separate treatment before relocation.
+
 ## Extension migration
 
 No Elisp configuration changes are required. The internal C function

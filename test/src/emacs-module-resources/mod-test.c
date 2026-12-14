@@ -86,6 +86,31 @@ Fmod_test_return_t (emacs_env *env, ptrdiff_t nargs, emacs_value args[],
   return env->intern (env, "t");
 }
 
+/* Keep distinct local values across several frame boundaries.  The
+   caller can reenter the module, trigger GC, or exit nonlocally.  */
+static emacs_value
+Fmod_test_local_roots (emacs_env *env, ptrdiff_t nargs, emacs_value args[],
+                       void *data)
+{
+  enum { count = 1537 };
+  emacs_value values[count];
+  for (int i = 0; i < count; ++i)
+    {
+      char text[16];
+      int n = snprintf (text, sizeof text, "%d", i);
+      values[i] = env->make_string (env, text, n);
+      if (env->non_local_exit_check (env) != emacs_funcall_exit_return)
+        return NULL;
+    }
+  env->funcall (env, args[0], 0, NULL);
+  if (env->non_local_exit_check (env) != emacs_funcall_exit_return)
+    return NULL;
+  emacs_value vector = env->intern (env, "vector");
+  if (env->non_local_exit_check (env) != emacs_funcall_exit_return)
+    return NULL;
+  return env->funcall (env, vector, count, values);
+}
+
 /* Expose simple sum function.  */
 static intmax_t
 sum (intmax_t a, intmax_t b)
@@ -812,6 +837,7 @@ emacs_module_init (struct emacs_runtime *ert)
   bind_function (env, lsym, \
 		 env->make_function (env, amin, amax, csym, doc, data))
 
+  DEFUN ("mod-test-local-roots", Fmod_test_local_roots, 1, 1, NULL, NULL);
   DEFUN ("mod-test-return-t", Fmod_test_return_t, 1, 1, NULL, NULL);
   DEFUN ("mod-test-sum", Fmod_test_sum, 2, 2, "Return A + B\n\n(fn a b)",
          (void *) (uintptr_t) 0x1234);

@@ -3569,6 +3569,12 @@ enum specbind_tag {
 /* struct kboard is defined in keyboard.h.  */
 typedef struct kboard KBOARD;
 
+/* Visit a contiguous range of live Lisp slots, not copies.  The range
+   is borrowed for the call only.  A visitor must not run Lisp, allocate
+   Lisp objects or unwind.  Empty ranges are allowed.  */
+typedef void (*gc_slot_visitor) (Lisp_Object *, ptrdiff_t);
+typedef void (*gc_root_enumerator) (void *, gc_slot_visitor);
+
 union specbinding
   {
     /* Aligning similar members consistently might help efficiency slightly
@@ -3589,7 +3595,7 @@ union specbinding
       ENUM_BF (specbind_tag) kind : CHAR_BIT;
       void (*func) (void *);	/* Unwind function.  */
       void *arg;
-      void (*mark) (void *);	/* GC mark function (if non-null).  */
+      gc_root_enumerator roots;
     } unwind_ptr;
     struct {
       ENUM_BF (specbind_tag) kind : CHAR_BIT;
@@ -4817,8 +4823,8 @@ extern void specbind (Lisp_Object, Lisp_Object);
 extern void record_unwind_protect (void (*) (Lisp_Object), Lisp_Object);
 extern void record_unwind_protect_array (Lisp_Object *, ptrdiff_t);
 extern void record_unwind_protect_ptr (void (*) (void *), void *);
-extern void record_unwind_protect_ptr_mark (void (*function) (void *),
-					    void *arg, void (*mark) (void *));
+extern void record_unwind_protect_ptr_roots (void (*) (void *), void *,
+                                             gc_root_enumerator);
 extern void record_unwind_protect_int (void (*) (int), int);
 extern void record_unwind_protect_intmax (void (*) (intmax_t), intmax_t);
 extern void record_unwind_protect_void (void (*) (void));
@@ -4857,7 +4863,8 @@ CHECK_KEYWORD_ARGS (ptrdiff_t nargs)
 extern void init_eval (void);
 extern void syms_of_eval (void);
 extern void prog_ignore (Lisp_Object);
-extern void mark_specpdl (union specbinding *first, union specbinding *ptr);
+extern void visit_specpdl_roots (union specbinding *, union specbinding *,
+                                 gc_slot_visitor);
 extern void get_backtrace (Lisp_Object *array, ptrdiff_t size);
 Lisp_Object backtrace_top_function (void);
 extern bool let_shadows_buffer_binding_p (struct Lisp_Symbol *symbol);
@@ -4903,7 +4910,7 @@ extern module_funcptr module_function_address
   (struct Lisp_Module_Function const *);
 extern void *module_function_data (const struct Lisp_Module_Function *);
 extern void module_finalize_function (const struct Lisp_Module_Function *);
-extern void mark_module_environment (void *);
+extern void visit_module_roots (void *, gc_slot_visitor);
 extern void finalize_runtime_unwind (void *);
 extern void finalize_environment_unwind (void *);
 extern void init_module_assertions (bool);

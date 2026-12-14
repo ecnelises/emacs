@@ -47,6 +47,14 @@ add_custom_target(emacs ALL
   DEPENDS emacs_core hexl "${editor_dir}/configured"
   USES_TERMINAL VERBATIM)
 if(BUILD_TESTING)
+  add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"
+    -C "${editor_dir}/test" check-module-roots)
+  set_tests_properties(editor.module-roots PROPERTIES
+    SKIP_REGULAR_EXPRESSION "Skipping module roots")
+  add_test(NAME editor.gc COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/fns-tests.el"
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/eval-tests.el"
+    --eval "(ert-run-tests-batch-and-exit '(member fns-tests-sort-gc eval-tests-byte-code-being-evaluated-is-protected-from-gc))")
   add_test(NAME editor.hexl COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"
     -f ert-run-tests-batch-and-exit)

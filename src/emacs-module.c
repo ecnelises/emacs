@@ -1517,9 +1517,9 @@ allocate_emacs_value (emacs_env *env, Lisp_Object obj)
 {
   struct emacs_value_storage *storage = &env->private_members->storage;
   eassert (storage->current);
-  eassert (storage->current->offset < value_frame_size);
+  eassert (storage->current->offset <= value_frame_size);
   eassert (! storage->current->next);
-  if (storage->current->offset == value_frame_size - 1)
+  if (storage->current->offset == value_frame_size)
     {
       storage->current->next = malloc (sizeof *storage->current->next);
       if (! storage->current->next)
@@ -1536,19 +1536,19 @@ allocate_emacs_value (emacs_env *env, Lisp_Object obj)
   return value;
 }
 
-/* Mark all objects allocated from local environments so that they
-   don't get garbage-collected.  */
+/* Enumerate initialized local handles and the reserved exit slots.
+   Each handle is a distinct struct, not part of a Lisp_Object array.  */
 void
-mark_module_environment (void *ptr)
+visit_module_roots (void *ptr, gc_slot_visitor visit)
 {
   emacs_env *env = ptr;
   struct emacs_env_private *priv = env->private_members;
-  mark_object (priv->non_local_exit_symbol);
-  mark_object (priv->non_local_exit_data);
+  visit (&priv->non_local_exit_symbol, 1);
+  visit (&priv->non_local_exit_data, 1);
   for (struct emacs_value_frame *frame = &priv->storage.initial; frame != NULL;
        frame = frame->next)
     for (int i = 0; i < frame->offset; ++i)
-      mark_object (frame->objects[i].v);
+      visit (&frame->objects[i].v, 1);
 }
 
 
