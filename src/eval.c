@@ -3719,6 +3719,19 @@ record_unwind_protect (void (*function) (Lisp_Object), Lisp_Object arg)
   grow_specpdl ();
 }
 
+/* Borrow initialized slots until unbind_to or a nonlocal exit.  The
+   caller must pop this entry before leaving ARRAY's storage duration.
+   Unlike record_unwind_protect_array, this does not transfer ownership.  */
+void
+record_gc_roots (Lisp_Object *array, ptrdiff_t nelts)
+{
+  eassert (nelts > 0 && array);
+  specpdl_ptr->unwind_array.kind = SPECPDL_ROOT_ARRAY;
+  specpdl_ptr->unwind_array.array = array;
+  specpdl_ptr->unwind_array.nelts = nelts;
+  grow_specpdl ();
+}
+
 void
 record_unwind_protect_array (Lisp_Object *array, ptrdiff_t nelts)
 {
@@ -3823,6 +3836,7 @@ do_one_unbind (union specbinding *this_binding, bool unwinding,
       save_excursion_restore (this_binding->unwind_excursion.marker,
 			      this_binding->unwind_excursion.window);
       break;
+    case SPECPDL_ROOT_ARRAY:
     case SPECPDL_BACKTRACE:
     case SPECPDL_NOP:
       break;
@@ -4332,6 +4346,7 @@ visit_specpdl_roots (union specbinding *first, union specbinding *ptr,
 	  visit (&pdl->unwind.arg, 1);
 	  break;
 
+	case SPECPDL_ROOT_ARRAY:
 	case SPECPDL_UNWIND_ARRAY:
 	  visit (pdl->unwind_array.array, pdl->unwind_array.nelts);
 	  break;

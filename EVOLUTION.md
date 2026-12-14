@@ -90,6 +90,49 @@ conservatively scanned. Static roots include read-only and synthesized
 values. Interior pointers, overlapping root ranges, global module
 references and heap edges need separate treatment before relocation.
 
+### Borrowed C roots
+
+Save SPECPDL_INDEX, initialize each slot, then use record_gc_roots with
+its address and count. Return via unbind_to before the slots leave scope.
+Signal and throw use the existing unwind machinery. Unlike
+record_unwind_protect_array this entry never frees the storage.
+Never leave a borrowed entry for SAFE_FREE to pop. Register before
+USE_SAFE_ALLOCA or unbind it before SAFE_FREE.
+
+kill-buffer registers its target and indirect-buffer iteration state
+and reacquires raw buffers after callbacks. Query callbacks that already
+killed the buffer now stop further modification checks. A rejected query
+still returns nil. No changes to hook signatures or user configuration.
+
+## Optional Clang audit
+
+The plugin needs a matching Clang executable, LLVM and clang-cpp shared
+libraries, headers and CMake packages. Tested with LLVM 21 on macOS.
+
+```sh
+cmake --preset terminal -DEMACS_GC_AUDIT=ON -DEMACS_AUDIT_STRICT=ON \
+  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/llvm@21
+cmake --build --preset terminal
+cmake --build --preset terminal --target audit-editor
+ctest --preset terminal
+```
+
+Set EMACS_AUDIT_FILES to a semicolon-separated list of C filenames
+relative to src. The target uses configured editor flags for syntax
+checking. Strict mode turns warnings into errors on that target.
+It does not modify source files. Disable EMACS_GC_AUDIT for ordinary
+builds without LLVM development packages.
+
+The checker follows local pointers obtained by direct XBUFFER, XSTRING,
+XCONS, XVECTOR and XWINDOW calls, including simple assignment aliases.
+It joins paths at branches and iterates loops to a fixed point. After a
+listed potential safepoint it reports arrow, subscript and unary star
+uses until reassignment. See tools/gc-audit/audit.cpp for the direct
+call list. The analysis does not model arbitrary casts, macro-expanded
+pointer arithmetic, indirect calls, escaped aliases, implicit GC in
+callees or the rooting of the source Lisp value. A clean run only
+covers the recognized patterns. Review findings before changing code.
+
 ## C++ handle prototype
 
 src/core/handles.hpp gives each execution context an explicit

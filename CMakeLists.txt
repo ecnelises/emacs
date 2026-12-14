@@ -32,3 +32,8 @@ option(EMACS_BUILD_EDITOR "Build the host editor through GNU Make" OFF)
 if(EMACS_BUILD_EDITOR)
   include(cmake/Editor.cmake)
 endif()
+
+option(EMACS_GC_AUDIT "Build the optional Clang GC audit plugin" OFF)
+if(EMACS_GC_AUDIT)
+  add_subdirectory(tools/gc-audit)
+endif()

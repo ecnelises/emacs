@@ -1927,6 +1927,11 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   if (thread_check_current_buffer (b))
     return Qnil;
 
+  /* Callbacks can reenter kill-buffer.  Register the tagged value, and
+     reacquire its raw pointer after calls into Lisp.  */
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&buffer, 1);
+
   /* Run hooks with the buffer to be killed as the current buffer.  */
   {
     specpdl_ref count = SPECPDL_INDEX ();
@@ -1942,8 +1947,12 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 	tem = CALLN (Frun_hook_with_args_until_failure,
 		     Qkill_buffer_query_functions);
 	if (NILP (tem))
-	  return unbind_to (count, Qnil);
+	  return unbind_to (roots, Qnil);
       }
+
+    b = XBUFFER (buffer);
+    if (!BUFFER_LIVE_P (b))
+      return unbind_to (roots, Qt);
 
     /* Is this a modified buffer that's visiting a file? */
     modified = !NILP (BVAR (b, filename))
@@ -1955,7 +1964,10 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 	/* Ask whether to kill the buffer, and exit if the user says
 	   "no".  */
 	if (NILP (calln (Qkill_buffer__possibly_save, buffer)))
-	  return unbind_to (count, Qnil);
+	  return unbind_to (roots, Qnil);
+	b = XBUFFER (buffer);
+	if (!BUFFER_LIVE_P (b))
+	  return unbind_to (roots, Qt);
 	/* Recheck modified.  */
 	modified = BUF_MODIFF (b) > BUF_SAVE_MODIFF (b);
       }
@@ -1978,8 +1990,9 @@ cleaning up all windows currently displaying the buffer to be killed. */)
       }
 
     /* If the hooks have killed the buffer, exit now.  */
+    b = XBUFFER (buffer);
     if (!BUFFER_LIVE_P (b))
-      return unbind_to (count, Qt);
+      return unbind_to (roots, Qt);
 
     /* Then run the hooks.  */
     if (!b->inhibit_buffer_hooks)
@@ -1988,8 +2001,9 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   }
 
   /* If the hooks have killed the buffer, exit now.  */
+  b = XBUFFER (buffer);
   if (!BUFFER_LIVE_P (b))
-    return Qt;
+    return unbind_to (roots, Qt);
 
   /* We have no more questions to ask.  Verify that it is valid
      to kill the buffer.  This must be done after the questions
@@ -1997,7 +2011,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   /* Don't kill the minibuffer now current.  */
   if (BASE_EQ (buffer, XWINDOW (minibuf_window)->contents))
-    return Qnil;
+    return unbind_to (roots, Qnil);
 
   /* When we kill an ordinary buffer which shares its buffer text
      with indirect buffer(s), we must kill indirect buffer(s) too.
@@ -2005,7 +2019,10 @@ cleaning up all windows currently displaying the buffer to be killed. */)
      ask questions or their hooks get errors.  */
   if (!b->base_buffer && b->indirections > 0)
     {
-      Lisp_Object tail, other;
+      specpdl_ref iteration = SPECPDL_INDEX ();
+      Lisp_Object tail = Qnil, other = Qnil;
+      record_gc_roots (&tail, 1);
+      record_gc_roots (&other, 1);
 
       FOR_EACH_LIVE_BUFFER (tail, other)
 	{
@@ -2013,15 +2030,19 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 	  if (obuf->base_buffer == b)
 	    {
 	      Fkill_buffer (other);
+	      obuf = XBUFFER (other);
+	      b = XBUFFER (buffer);
 	      if (BUFFER_LIVE_P (obuf))
 		error ("Unable to kill buffer whose indirect buffer `%s' cannot be killed",
 		       SDATA (BVAR (obuf, name)));
 	    }
 	}
 
+      unbind_to (iteration, Qnil);
+
       /* Exit if we now have killed the base buffer (Bug#11665).  */
       if (!BUFFER_LIVE_P (b))
-	return Qt;
+	return unbind_to (roots, Qt);
     }
 
   /* Run replace_buffer_in_windows before making another buffer current
@@ -2029,6 +2050,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
      buffer current if the selected window does not show the current
      buffer (bug#10114).  */
   replace_buffer_in_windows (buffer);
+  b = XBUFFER (buffer);
 
   /* For dead windows that have not been collected yet, remove this
      buffer from those windows' lists of previously and next shown
@@ -2039,7 +2061,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   /* Exit if replacing the buffer in windows has killed our buffer.  */
   if (!BUFFER_LIVE_P (b))
-    return Qt;
+    return unbind_to (roots, Qt);
 
   /* Make this buffer not be current.  Exit if it is the sole visible
      buffer.  */
@@ -2047,13 +2069,14 @@ cleaning up all windows currently displaying the buffer to be killed. */)
     {
       tem = Fother_buffer (buffer, Qnil, Qnil);
       Fset_buffer (tem);
+      b = XBUFFER (buffer);
       if (b == current_buffer)
-	return Qnil;
+	return unbind_to (roots, Qnil);
     }
 
   /* Check all threads again, in case a hook changed something.  */
   if (thread_check_current_buffer (b))
-    return Qnil;
+    return unbind_to (roots, Qnil);
 
   /* Clean up references to the buffer in threads.  */
   thread_all_before_buffer_killed (buffer);
@@ -2063,28 +2086,32 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   XSETBUFFER (tem, current_buffer);
   if (BASE_EQ (tem, XWINDOW (minibuf_window)->contents)
       && BASE_EQ (buffer, Fother_buffer (buffer, Qnil, Qnil)))
-    return Qnil;
+    return unbind_to (roots, Qnil);
 
   /* Now there is no question: we can kill the buffer.  */
 
   /* Unlock this buffer's file, if it is locked.  */
+  b = XBUFFER (buffer);
   unlock_buffer (b);
 
   kill_buffer_processes (buffer);
   kill_buffer_xwidgets (buffer);
+  b = XBUFFER (buffer);
 
   /* Killing buffer processes may run sentinels which may have killed
      our buffer.  */
   if (!BUFFER_LIVE_P (b))
-    return Qt;
+    return unbind_to (roots, Qt);
 
   /* These may run Lisp code and into infinite loops (if someone
      insisted on circular lists) so allow quitting here.  */
   frames_discard_buffer (buffer);
+  b = XBUFFER (buffer);
 
   clear_charpos_cache (b);
 
   tem = Vinhibit_quit;
+  record_gc_roots (&tem, 1);
   Vinhibit_quit = Qt;
   /* Once the buffer is removed from Vbuffer_alist, its undo_list field is
      not traced by the GC in the same way.  So set it to nil early.  */
@@ -2094,6 +2121,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   /* If replace_buffer_in_windows didn't do its job fix that now.  */
   replace_buffer_in_windows_safely (buffer);
   Vinhibit_quit = tem;
+  b = XBUFFER (buffer);
 
   if (b->base_buffer)
     {
@@ -2187,7 +2215,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   run_buffer_list_update_hook (b);
 
-  return Qt;
+  return unbind_to (roots, Qt);
 }
 
 /* Move association for BUFFER to the front of buffer (a)lists.  Since
