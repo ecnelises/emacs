@@ -10,6 +10,8 @@
 (require 'cl-lib)
 
 (declare-function internal--buffer-snapshot-text "editfns.c" ())
+(declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
+(declare-function internal--snapshot-replace "editfns.c" (start end text))
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
@@ -55,7 +57,7 @@ to submit edits to the original buffer.  Read-only buffers can be read."
                 (= (length (cf-emacs--snapshot-text snapshot))
                    (- (point-max) (point-min))))))))
 
-(defun cf-emacs--prepare-edits (edits size)
+(defun cf-emacs--prepare-edits-fallback (edits size)
   "Validate EDITS against SIZE and copy them into descending order."
   (unless (vectorp edits) (error "Expected an array of edits"))
   (let ((last 0) prepared)
@@ -75,8 +77,35 @@ to submit edits to the original buffer.  Read-only buffers can be read."
           edits)
     prepared))
 
+(defun cf-emacs--commit-batch (begin batch)
+  "Apply the frozen BATCH relative to BEGIN as one undoable transaction."
+  ;; A hook that rewrote the buffer must not run again during rollback.
+  (let ((inhibited inhibit-modification-hooks)
+        (inhibit-modification-hooks t))
+    (save-excursion
+      (save-restriction
+        (atomic-change-group
+          (let ((inhibit-modification-hooks inhibited)
+                (buffer-access-fontify-functions nil))
+            (with-undo-amalgamate
+              (pcase-dolist (`[,a ,b ,replacement] batch)
+                (internal--snapshot-replace (+ begin a) (+ begin b)
+                                            replacement)))))))))
+
 (defvar cf-emacs--committing nil
   "Base buffers with an active snapshot transaction on this call stack.")
+
+(defun cf-emacs--commit-edits (begin batch)
+  "Commit a frozen BATCH relative to BEGIN in the current buffer."
+  ;; A before-change function may wait for another script while
+  ;; the old tick still matches.  Include indirect buffers too.
+  (let ((base (or (buffer-base-buffer) (current-buffer))))
+    (when (memq base cf-emacs--committing)
+      (error "Snapshot transaction already in progress"))
+    (let ((cf-emacs--committing (cons base cf-emacs--committing)))
+      (undo-boundary)
+      (cf-emacs--commit-batch begin batch)
+      (undo-boundary))))
 
 (defun cf-emacs-apply-edits (snapshot edits)
   "Apply EDITS to the source of SNAPSHOT and return the edit count.
@@ -88,27 +117,15 @@ snapshots and overlapping ranges.  Commit as a single undo step."
   (unless (cf-emacs-snapshot-current-p snapshot)
     (error "Stale buffer snapshot"))
   (let ((begin (cf-emacs--snapshot-begin snapshot))
-        (batch (cf-emacs--prepare-edits
-                edits (length (cf-emacs--snapshot-text snapshot)))))
+        (batch (funcall (if (fboundp 'internal--snapshot-prepare-edits)
+                            #'internal--snapshot-prepare-edits
+                          #'cf-emacs--prepare-edits-fallback)
+                        edits (length (cf-emacs--snapshot-text snapshot)))))
     (when batch
       (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
         (barf-if-buffer-read-only)
         (when (eq buffer-undo-list t) (error "Undo disabled"))
-        ;; A before-change function may wait for another script while
-        ;; the old tick still matches.  Include indirect buffers too.
-        (let ((base (or (buffer-base-buffer) (current-buffer))))
-          (when (memq base cf-emacs--committing)
-            (error "Snapshot transaction already in progress"))
-          (let ((cf-emacs--committing (cons base cf-emacs--committing)))
-            (undo-boundary)
-            (save-excursion
-              (atomic-change-group
-                (with-undo-amalgamate
-                  (pcase-dolist (`[,a ,b ,replacement] batch)
-                    (goto-char (+ begin a))
-                    (delete-region (point) (+ begin b))
-                    (insert replacement)))))
-            (undo-boundary))))))
+        (cf-emacs--commit-edits begin batch))))
   (length edits))
 
 (provide 'cf-emacs-snapshot)

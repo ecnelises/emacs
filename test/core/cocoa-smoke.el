@@ -290,6 +290,33 @@
         (ns-text-edit event)
         (should (equal (buffer-string) "A🦋C"))))))
 
+(ert-deftest core-cocoa-replacement-hooks ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "ABC")
+      (let ((event (lambda ()
+                     (list 'ns-text-edit
+                           (vector (selected-window) (current-buffer)
+                                   (buffer-chars-modified-tick) 1 4 2 3)
+                           "文😀" t)))
+            changes)
+        (let ((after-change-functions
+               (list (lambda (&rest _) (goto-char 1) (insert "!")))))
+          (should-error (ns-text-edit (funcall event))))
+        (should (equal (buffer-string) "ABC"))
+        (should (= (point) 4))
+        (should (eq buffer-undo-list t))
+        (buffer-enable-undo)
+        (let ((after-change-functions
+               (list (lambda (&rest args) (push args changes)))))
+          (ns-text-edit (funcall event)))
+        (should (equal changes '((2 4 1))))
+        (should (= (point) 4))
+        (should (equal (buffer-string) "A文😀C"))
+        (undo-only 1)
+        (should (equal (buffer-string) "ABC"))))))
+
 (ert-deftest core-cocoa-swapped-text ()
   (save-window-excursion
     (with-temp-buffer
@@ -428,6 +455,7 @@
                           '(cf-chez-backpressure))
                         '(core-snapshot-pipe core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
+                          core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing

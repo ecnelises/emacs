@@ -55,3 +55,20 @@ emacs_snapshot_copy (unsigned char *output, size_t capacity, size_t characters,
     std::memcpy (output + left_size, right, right_size);
   return true;
 }
+
+emacs_edit_status
+emacs_plan_edit (emacs_edit_plan *plan, size_t start, size_t end,
+                 const unsigned char *text, size_t bytes, size_t characters,
+                 size_t limit)
+{
+  if (start > end || end > plan->boundary || plan->boundary > plan->characters)
+    return EMACS_EDIT_RANGE;
+  size_t kept = plan->characters - (end - start);
+  if (kept > limit || characters > limit - kept)
+    return EMACS_EDIT_OVERFLOW;
+  size_t remaining = characters;
+  if ((bytes && !text) || !consume ({text, bytes}, remaining) || remaining)
+    return EMACS_EDIT_ENCODING;
+  *plan = {start, kept + characters};
+  return EMACS_EDIT_OK;
+}

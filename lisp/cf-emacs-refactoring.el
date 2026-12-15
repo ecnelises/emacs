@@ -25,7 +25,8 @@
 (defun cf-emacs-capability-p (feature)
   "Return non-nil if FEATURE is available in this editor session."
   (pcase feature
-    ('buffer-snapshot (fboundp 'cf-emacs-apply-edits))
+    ('buffer-snapshot (and (fboundp 'cf-emacs-apply-edits)
+                           (fboundp 'internal--snapshot-replace)))
     ('buffer-utf16 (and (fboundp 'buffer-utf16-offset)
                         (fboundp 'buffer-utf16-position)))
     ('command-jank (fboundp 'command-jank-samples))

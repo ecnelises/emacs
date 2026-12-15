@@ -1701,7 +1701,92 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
     return Qnil;
   return text;
 }
+
+DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,
+       Sinternal__snapshot_prepare_edits, 2, 2, 0,
+       doc: /* Validate EDITS against SIZE and freeze a descending edit list.
+Offsets count Unicode characters from zero.  No buffer is modified.  */)
+  (Lisp_Object edits, Lisp_Object size)
+{
+  CHECK_VECTOR (edits);
+  CHECK_FIXNAT (size);
+  struct emacs_edit_plan plan = { XFIXNAT (size), XFIXNAT (size) };
+  Lisp_Object batch = Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&edits, 1);
+  record_gc_roots (&batch, 1);
+  for (ptrdiff_t i = ASIZE (edits); i > 0; --i)
+    {
+      Lisp_Object edit = AREF (edits, i - 1);
+      if (!VECTORP (edit) || ASIZE (edit) != 3
+          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1))
+          || !STRINGP (AREF (edit, 2)))
+        error ("Invalid edit");
+      Lisp_Object a = AREF (edit, 0), b = AREF (edit, 1);
+      Lisp_Object text = AREF (edit, 2);
+      switch (emacs_plan_edit (&plan, XFIXNAT (a), XFIXNAT (b), SDATA (text),
+                               SBYTES (text), SCHARS (text), BUF_BYTES_MAX))
+        {
+        case EMACS_EDIT_RANGE:
+          error ("Overlapping or out-of-range edits");
+        case EMACS_EDIT_OVERFLOW:
+          buffer_overflow ();
+        case EMACS_EDIT_ENCODING:
+          xsignal1 (Quser_error, build_string ("Expected Unicode replacement text"));
+        case EMACS_EDIT_OK:
+          break;
+        }
+      /* The first modification hook may mutate caller-owned objects.  */
+      Lisp_Object copy = Fsubstring_no_properties (text, Qnil, Qnil);
+      batch = Fcons (CALLN (Fvector, a, b, copy), batch);
+    }
+  return unbind_to (roots, Fnreverse (batch));
+}
 #endif
+
+static void
+check_snapshot_target (Lisp_Object source, modiff_count version,
+                       ptrdiff_t begin, ptrdiff_t end)
+{
+  if (!EQ (source, Fcurrent_buffer ()) || CHARS_MODIFF != version
+      || BEGV != begin || ZV != end)
+    error ("Buffer changed during snapshot edit");
+}
+
+DEFUN ("internal--snapshot-replace", Finternal__snapshot_replace,
+       Sinternal__snapshot_replace, 3, 3, 0,
+       doc: /* Replace START through END with TEXT inside a change group.
+Reject intervening character or restriction changes made by hooks.  */)
+  (Lisp_Object start, Lisp_Object end, Lisp_Object text)
+{
+  CHECK_FIXNUM (start);
+  CHECK_FIXNUM (end);
+  CHECK_STRING (text);
+  ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
+  ptrdiff_t begin = BEGV, limit = ZV, length = SCHARS (text);
+  if (from < begin || from > to || to > limit)
+    args_out_of_range (start, end);
+  if (from == to && !length)
+    return Qnil;
+
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object source = Fcurrent_buffer ();
+  record_gc_roots (&source, 1);
+  record_gc_roots (&text, 1);
+  modiff_count version = CHARS_MODIFF;
+  prepare_to_modify_buffer_1 (from, to, NULL);
+  /* A before-change callback can invalidate even the cache bounds.  */
+  check_snapshot_target (source, version, begin, limit);
+  invalidate_buffer_caches (current_buffer, from, to);
+  replace_range (from, to, text, false, false, false);
+  version = CHARS_MODIFF;
+  limit = limit - (to - from) + length;
+  signal_after_change (from, to - from, length);
+  check_snapshot_target (source, version, begin, limit);
+  update_compositions (from, from + length, CHECK_BORDER);
+  check_snapshot_target (source, version, begin, limit);
+  return unbind_to (roots, Qnil);
+}
 
 DEFUN ("buffer-substring-no-properties", Fbuffer_substring_no_properties,
        Sbuffer_substring_no_properties, 2, 2, 0,
@@ -4899,7 +4984,9 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot_text);
+  defsubr (&Sinternal__snapshot_prepare_edits);
 #endif
+  defsubr (&Sinternal__snapshot_replace);
   defsubr (&Sbuffer_substring_no_properties);
   defsubr (&Sbuffer_string);
   defsubr (&Sget_pos_property);

@@ -22,7 +22,12 @@ NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
 without installing Chez.  Both paths reject outdated responses before
-editing.  On macOS, Chez input now drains through the event loop so a
+editing.  Each snapshot or Cocoa input-method replacement reports a
+single change to Elisp hooks.  Hooks that edit the text or change the
+accessible bounds can abort the transaction.  Defer such edits until
+the command finishes.  Scheme scripts keep the same edit format.
+
+On macOS, Chez input now drains through the event loop so a
 slow script can wait while Emacs handles other events.  Snapshot capture
 still copies text on the main thread.  See EVOLUTION.md for the API,
 Scheme library and roadmap.

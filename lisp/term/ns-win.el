@@ -333,11 +333,14 @@ is currently being used."
   (interactive)
   (ns-delete-working-text))
 
+(declare-function cf-emacs--commit-edits "cf-emacs-snapshot" (begin batch))
+
 (defun ns-text-edit (event)
   "Preview or commit a Cocoa replacement described by EVENT.
 The target records the window, buffer, modification tick, narrowing
 and character bounds at the time of the native callback."
   (interactive "e")
+  (require 'cf-emacs-snapshot)
   (pcase-let ((`(ns-text-edit [,window ,buffer ,tick ,lo ,hi ,start ,end]
                              ,text ,commit) event))
     (when (and (window-live-p window)
@@ -353,13 +356,10 @@ and character bounds at the time of the native callback."
           (if commit
               (progn
                 (barf-if-buffer-read-only)
-                (undo-boundary)
-                (atomic-change-group
-                  (goto-char start)
-                  (delete-region start end)
-                  (insert text))
-                (deactivate-mark)
-                (undo-boundary))
+                (cf-emacs--commit-edits
+                 0 (list (vector start end (substring-no-properties text))))
+                (goto-char (+ start (length text)))
+                (deactivate-mark))
             (setq ns-working-overlay (make-overlay start end))
             (overlay-put ns-working-overlay 'window window)
             (overlay-put ns-working-overlay

@@ -177,6 +177,13 @@ copying. The C adapter in `editfns.c` owns the buffer positions, narrowing
 and allocation. It borrows addresses only after allocating the result.
 Neither the source buffer nor an Emacs object pointer escapes into C++.
 
+The same core plans edits from right to left with `emacs_plan_edit`.
+It checks range order, Unicode scalar counts and intermediate character
+limits before the first mutation. Insertions at the same offset retain
+their input order. The C adapter freezes the replacement strings and
+vectors. The gap buffer still enforces the actual byte limit at insertion.
+Builds without the core use the Elisp range and text validator.
+
 `core.snapshot` tests every gap position of a mixed-width string and
 invalid sequences. `editor.snapshot` moves the actual buffer gap, exercises
 process input across GC and checks cancellation and broken pipes. The
@@ -509,6 +516,20 @@ when the buffer length is unchanged. Property-only changes leave it alone.
 Check `cf-emacs-snapshot-current-p` to discard obsolete work early. The
 commit checks again. Offsets count Unicode characters from zero.
 
+Rebuild the editor before loading the updated Lisp files. Snapshot commits
+and Cocoa `ns-text-edit` commits share the native replacement primitive.
+For each nonempty operation, expect one before/after pair under normal
+hook settings. An `after-change-functions` callback receives the start,
+the new end and the old length. Handle a replacement directly instead of
+waiting for separate deletion and insertion events.
+
+Hooks can still adjust properties. Defer character edits or narrowing
+until after the command. If a hook changes the character tick or leaves
+different accessible bounds, the group aborts and rolls back text with
+modification hooks inhibited. Hook side effects such as external writes
+or private cache updates are outside the group. Check the character tick
+before reusing cached results. The Scheme protocol is unchanged.
+
 ### Chez scripts
 
 Run the following from the checkout root in an editable text buffer
@@ -596,9 +617,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend native snapshot capture to shared storage and move edit validation
-   into the C++ buffer layer. Introduce persistent rope storage and
-   asynchronous file I/O incrementally.
+4. Extend native snapshot capture to shared storage. Reuse the C++ edit
+   planner as persistent rope storage and asynchronous file I/O arrive.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

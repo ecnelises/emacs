@@ -33,5 +33,22 @@ main (void)
   for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i)
     for (size_t n = 1; n <= 4; ++n)
       CHECK (!emacs_snapshot_copy (result, n, 1, invalid[i], n, NULL, 0));
+  /* Apply from right to left.  Inserts sharing an offset keep their
+     original order after the batch has been committed.  */
+  struct emacs_edit_plan plan = {5, 5};
+  CHECK (emacs_plan_edit (&plan, 3, 5, text, sizeof text, 6, 9) == EMACS_EDIT_OK);
+  CHECK (plan.boundary == 3 && plan.characters == 9);
+  CHECK (emacs_plan_edit (&plan, 2, 4, NULL, 0, 0, 9) == EMACS_EDIT_RANGE);
+  CHECK (emacs_plan_edit (&plan, 3, 2, NULL, 0, 0, 9) == EMACS_EDIT_RANGE);
+  CHECK (emacs_plan_edit (&plan, 3, 3, text, 1, 1, 9) == EMACS_EDIT_OVERFLOW);
+  CHECK (emacs_plan_edit (&plan, 1, 2, invalid[0], 1, 1, 9) == EMACS_EDIT_ENCODING);
+  CHECK (plan.boundary == 3 && plan.characters == 9);
+  CHECK (emacs_plan_edit (&plan, 1, 3, NULL, 0, 0, 9) == EMACS_EDIT_OK);
+  CHECK (emacs_plan_edit (&plan, 1, 1, text, 1, 1, 9) == EMACS_EDIT_OK);
+  CHECK (emacs_plan_edit (&plan, 1, 1, text, 1, 1, 9) == EMACS_EDIT_OK);
+  CHECK (plan.boundary == 1 && plan.characters == 9);
+  plan.characters = (size_t) -1;
+  CHECK (emacs_plan_edit (&plan, 1, 1, text, 1, 1, (size_t) -1)
+         == EMACS_EDIT_OVERFLOW);
   return 0;
 }
