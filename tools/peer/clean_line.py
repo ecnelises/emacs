@@ -95,7 +95,9 @@ def compare():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--compare"]:
+    if sys.argv[1:] in (["--compare"], ["--v2"]):
         compare()
-    else:
+    elif sys.argv[1:] in ([], ["--v1"]):
         main()
+    else:
+        sys.exit("usage: clean_line.py [--v1|--compare|--v2]")

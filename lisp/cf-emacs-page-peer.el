@@ -64,13 +64,41 @@ base.  Conflicting changes start unchecked.  No sync or save is sent."
           (read-string (if current-prefix-arg "Trusted local v2 peer: "
                          "Trusted local peer: ")))
          (and current-prefix-arg (vector (current-buffer) (current-buffer)))))
+  (cf-emacs-page-peer--start command drafts callback))
+
+(defun cf-emacs-page-peer--start (command drafts callback &optional host)
   (unless (cf-emacs-capability-p 'page-peer) (user-error "Page peers unavailable"))
   (let ((buffers (or drafts (vector (current-buffer)))))
     (unless (and (vectorp buffers) (<= 1 (length buffers) 16))
       (user-error "Expected 1 to 16 page drafts"))
-    (mapc #'cf-emacs-page-peer--check buffers)
+    (seq-doseq (draft buffers)
+      (cf-emacs-page-peer--check draft)
+      (when host
+        (unless (equal host (cf-emacs-remote--origin-host
+                             (buffer-local-value 'cf-emacs-remote--origin draft)))
+          (user-error "All drafts must originate from SSH host %s" host))))
     (cf-emacs-rpc--start command buffers callback (and drafts t)
                          #'cf-emacs-page-peer--review)))
+
+(defun cf-emacs-ssh-peer (host &optional drafts callback)
+  "Run the trusted emacs-peer program on the original SSH HOST.
+The program can request all unsaved text in the supplied drafts.
+With a prefix argument compare two alternatives.  DRAFTS and CALLBACK
+follow `cf-emacs-remote-peer'.  Only drafts from HOST are accepted.
+No file sync or save takes place."
+  (interactive
+   (let ((host (and cf-emacs-remote--origin
+                    (cf-emacs-remote--origin-host cf-emacs-remote--origin))))
+     (unless host (user-error "Expected an SSH page draft"))
+     (cf-emacs-page-peer--check (current-buffer))
+     (unless (yes-or-no-p (format "Share the whole draft including unsaved text with emacs-peer on %s? " host))
+       (user-error "Draft sharing cancelled"))
+     (list host (and current-prefix-arg (vector (current-buffer) (current-buffer))))))
+  (unless (cf-emacs-capability-p 'ssh-page-peer) (user-error "SSH peers unavailable"))
+  (cf-emacs-page-peer--start
+   (append (cf-emacs-remote--ssh host)
+           (list "emacs-peer" (if drafts "--v2" "--v1")))
+   drafts callback host))
 
 (provide 'cf-emacs-page-peer)
 ;;; cf-emacs-page-peer.el ends here

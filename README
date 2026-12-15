@@ -111,6 +111,12 @@ M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
 and absolute path.  Install the matching emacs-remote on the remote
 PATH and configure noninteractive SSH before using it.
 
+In an SSH draft, C-c C-j runs emacs-peer --v1 on the original SSH host.
+C-u C-c C-j requests two alternatives with --v2.  Confirm only if you
+trust that program to read the entire draft, including unsaved changes.
+The peer needs a separate installation on the host.  See "SSH peer
+sessions" in EVOLUTION.md for an example.
+
 To enable reviewed saves, give either opening command a C-u prefix.
 After syncing the draft with C-c C-c, press C-c C-s to review the
 target and replacement.  In the review, q cancels and C-c C-c replaces

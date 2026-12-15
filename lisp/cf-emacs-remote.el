@@ -19,7 +19,8 @@
 ;; The draft must retain its original bytes even if its reader navigates,
 ;; evicts the page, refreshes the file or is killed entirely.
 (cl-defstruct (cf-emacs-remote--origin (:copier nil))
-  command opening target page width start size bytes)
+  command opening target page width start size bytes host)
+(defvar-local cf-emacs-remote--host nil)
 (defvar-local cf-emacs-remote--origin nil)
 (defvar-local cf-emacs-remote--recover-from nil)
 (defvar-local cf-emacs-remote--command nil)
@@ -142,6 +143,7 @@
 
 (defvar-keymap cf-emacs-remote-draft-mode-map
   "C-c C-p" #'cf-emacs-remote-peer
+  "C-c C-j" #'cf-emacs-ssh-peer
   "C-c C-c" #'cf-emacs-remote-sync
   "C-c C-r" #'cf-emacs-remote-recover
   "C-c C-s" #'cf-emacs-remote-review-save)
@@ -169,6 +171,7 @@ detaches the draft, preserving its local text."
     (let ((reader (current-buffer))
           (head cf-emacs-remote--head)
           (origin (make-cf-emacs-remote--origin
+                   :host cf-emacs-remote--host
                    :command cf-emacs-remote--command :opening cf-emacs-remote--opening
                    :target cf-emacs-remote--target :page cf-emacs-remote--page
                    :width cf-emacs-remote--width :start cf-emacs-remote--start
@@ -556,7 +559,7 @@ Retain the old display until the new file version answers."
   (when cf-emacs-remote--pending (user-error "Page request in progress"))
   (cf-emacs-remote--start-session (if first 0 (or cf-emacs-remote--page 0))))
 
-(defun cf-emacs-remote--open (command path page label &optional target)
+(defun cf-emacs-remote--open (command path page label &optional target host)
   "Launch COMMAND and return a new read-only buffer for PATH at PAGE."
   (unless (and (string-prefix-p "/" path) (not (string-search "\0" path))
                (natnump page) (<= page #x7fffffffffffffff))
@@ -564,14 +567,15 @@ Retain the old display until the new file version answers."
   (let* ((bytes (encode-coding-string (cf-emacs--unicode-text path) 'utf-8-unix))
          (opening (concat (format "ER1 %d\n" (length bytes)) bytes)))
     (when (> (length bytes) 16384) (user-error "Path exceeds 16384 bytes"))
-    (cf-emacs-remote--open-frame command opening page 1 label target)))
+    (cf-emacs-remote--open-frame command opening page 1 label target host)))
 
-(defun cf-emacs-remote--open-frame (command opening page width label target)
+(defun cf-emacs-remote--open-frame (command opening page width label target &optional host)
   (let ((buffer (generate-new-buffer (format "*Pages %s*" label))) ready)
     (unwind-protect
         (with-current-buffer buffer
           (cf-emacs-remote-mode)
-          (setq cf-emacs-remote--command command cf-emacs-remote--opening opening
+          (setq cf-emacs-remote--host host
+                cf-emacs-remote--command command cf-emacs-remote--opening opening
                 cf-emacs-remote--target target cf-emacs-remote--width width)
           (cf-emacs-remote--start-session page)
           (setq ready buffer))
@@ -591,6 +595,15 @@ With prefix EDITABLE, allow explicitly reviewed saves."
     (when (called-interactively-p 'any) (pop-to-buffer buffer))
     buffer))
 
+(defun cf-emacs-remote--ssh (host)
+  "Build the fixed SSH prefix for HOST.  Append only constant commands."
+  (let ((case-fold-search nil))
+    (unless (and (stringp host) (string-match-p "\\`[A-Za-z0-9][A-Za-z0-9_.@-]*\\'" host))
+      (user-error "Expected a host alias or user@host")))
+  (list (or (executable-find "ssh") (user-error "SSH unavailable"))
+        "-T" "-a" "-x" "-oBatchMode=yes" "-oClearAllForwardings=yes"
+        "-oStrictHostKeyChecking=yes" "--" host))
+
 (defun cf-emacs-remote-view (host path &optional page editable)
   "Open absolute UTF-8 PATH on a configured SSH HOST at zero-based PAGE.
 Requires an already trusted host key, noninteractive authentication and
@@ -598,14 +611,12 @@ emacs-remote on the remote PATH.  With prefix EDITABLE, allow reviewed saves."
   (interactive (list (read-string "SSH host alias: ") (read-string "Absolute remote path: ")
                      nil current-prefix-arg))
   (unless (cf-emacs-capability-p 'ssh-page-client) (user-error "SSH client unavailable"))
-  (let ((case-fold-search nil))
-    (unless (string-match-p "\\`[A-Za-z0-9][A-Za-z0-9_.@-]*\\'" host)
-      (user-error "Expected a host alias or user@host")))
-  (let ((buffer (cf-emacs-remote--open
-                 (list (executable-find "ssh") "-T" "-a" "-x" "-oBatchMode=yes"
-                       "-oClearAllForwardings=yes" "-oStrictHostKeyChecking=yes"
-                       "--" host "emacs-remote" (if editable "--edit" "--stdio"))
-                 path (or page 0) (concat host ":" path) (and editable (concat host ":" path)))))
+  (let* ((host (substring-no-properties host))
+         (command (append (cf-emacs-remote--ssh host)
+                          (list "emacs-remote" (if editable "--edit" "--stdio"))))
+         (buffer (cf-emacs-remote--open
+                  command path (or page 0) (concat host ":" path)
+                  (and editable (concat host ":" path)) host)))
     (when (called-interactively-p 'any) (pop-to-buffer buffer))
     buffer))
 

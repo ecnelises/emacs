@@ -38,7 +38,8 @@ After loading, use m to review recovery.  The local draft stays here."
                   (cf-emacs-remote--origin-opening origin)
                   (- page before) span
                   (format "recovery for %s" (buffer-name))
-                  (cf-emacs-remote--origin-target origin))))
+                  (cf-emacs-remote--origin-target origin)
+                  (cf-emacs-remote--origin-host origin))))
     (with-current-buffer reader
       (setq cf-emacs-remote--recover-from source
             cf-emacs-recover--relocate relocate))

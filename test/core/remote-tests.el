@@ -885,6 +885,90 @@ ask(2,'batch',[[0,'submit',1],[1,'submit',1]])")
       (kill-buffer reader)
       (should-not (process-live-p proc)))))
 
+(defun cf-page-test-ssh-peer (host)
+  "Exercise both peer protocols with an SSH reader on HOST."
+  (cf-page-test "abc"
+    (let (draft local local-reader proc one many save)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-remote-view host path 0 t)
+                  local-reader (cf-emacs-view-large-file path))
+            (with-current-buffer local-reader
+              (should (cf-page-wait))
+              (setq local (cf-emacs-remote-edit)))
+            (with-current-buffer reader
+              (should (equal "abc" (cf-page-wait)))
+              (cf-emacs-remote-refresh)
+              (should (equal "abc" (cf-page-wait)))
+              (should cf-emacs-remote--reused)
+              (setq draft (cf-emacs-remote-edit)))
+            (with-current-buffer draft
+              (insert "e\u0301😀  \n")
+              (goto-char (point-min))
+              (cl-letf (((symbol-function 'make-process)
+                         (lambda (&rest _) (ert-fail "Unexpected launch")))
+                        ((symbol-function 'yes-or-no-p) (lambda (_) nil)))
+                (should-error (call-interactively #'cf-emacs-ssh-peer) :type 'user-error)
+                (should-error (cf-emacs-ssh-peer "elsewhere") :type 'user-error)
+                (should-error (cf-emacs-ssh-peer host (vector draft local)) :type 'user-error))
+              (setq proc (cf-emacs-ssh-peer host nil (lambda (value) (setq one value))))
+              (with-timeout (6 (ert-fail "SSH v1 timeout"))
+                (while (not one) (accept-process-output nil 0.02)))
+              (should (buffer-live-p one))
+              (setq proc (cf-emacs-ssh-peer host (vector draft draft)
+                                            (lambda (value) (setq many value))))
+              (goto-char (point-max))
+              (insert "!")
+              (with-timeout (6 (ert-fail "SSH v2 timeout"))
+                (while (not many) (accept-process-output nil 0.02)))
+              (should (vectorp many))
+              (should (equal (buffer-string) "e\u0301😀  \nabc!")))
+            (with-current-buffer one (should-error (cf-emacs-review-apply)))
+            (should (equal (cl-map 'list
+                                   (lambda (review)
+                                     (with-current-buffer review
+                                       (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+                                   many)
+                           '("e\u0301😀\nabc!" "é😀\nabc!")))
+            (with-current-buffer (aref many 1) (cf-emacs-review-apply))
+            (should (equal "abc" (cf-page-disk path)))
+            (with-current-buffer draft (cf-emacs-remote-sync))
+            (with-current-buffer reader (should (cf-page-wait)))
+            (setq save (with-current-buffer draft (cf-emacs-remote-review-save)))
+            (with-current-buffer save (cf-emacs-remote-approve-save))
+            (with-current-buffer reader (cf-page-wait) (should cf-emacs-remote--saved))
+            (should (equal (encode-coding-string "é😀\nabc!" 'utf-8-unix)
+                           (cf-page-disk path)))
+            (with-current-buffer local-reader (cf-page-wait-for-change "abc")))
+        (when (and proc (process-live-p proc)) (delete-process proc))
+        (dolist (b (append (list draft local local-reader one save) (and (vectorp many) many) nil))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-ssh-peer ()
+  (skip-unless (executable-find "python3"))
+  (let* ((dir (make-temp-file "page-peer-" t))
+         (program (expand-file-name "ssh" dir))
+         (process-environment (copy-sequence process-environment))
+         (exec-path (list dir)))
+    (unwind-protect
+        (progn
+          (setenv "CF_READER" (expand-file-name "emacs-remote" exec-directory))
+          (setenv "CF_PEER" (expand-file-name "../../tools/peer/clean_line.py"
+                                               (file-name-directory
+                                                (symbol-file 'cf-page-test-ssh-peer))))
+          (with-temp-file program
+            (insert "#!/bin/sh\n"
+                    "test \"$#\" = 10 || exit 42\n"
+                    "test \"$8\" = example || exit 43\n"
+                    "shift 8\n"
+                    "case \"$*\" in\n"
+                    "'emacs-remote --edit') exec \"$CF_READER\" --edit;;\n"
+                    "'emacs-peer --v1'|'emacs-peer --v2') exec python3 -I \"$CF_PEER\" \"$2\";;\n"
+                    "*) exit 44;; esac\n"))
+          (set-file-modes program #o700)
+          (cf-page-test-ssh-peer "example"))
+      (delete-directory dir t))))
+
 (ert-deftest cf-page-ssh-arguments ()
   ;; Only this stand-in is on exec-path.  No SSH connection is made.
   (let* ((dir (make-temp-file "page-ssh-" t))

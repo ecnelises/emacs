@@ -873,6 +873,44 @@ review edits only the local draft in one undo step. Subsequent typing
 invalidates open reviews. Synchronization still enforces the UTF-8
 byte limit. Ordinary peer commands retain their stale-source checks.
 
+### SSH peer sessions
+
+Use **C-c C-j** in an attached SSH draft to run `emacs-peer --v1`
+on the original host. **C-u C-c C-j** runs `emacs-peer --v2` with
+two alternatives. Confirming grants read access to the whole draft at
+launch, including new text that has never been synchronized. The peer
+runs with your remote account's permissions. Use only a trusted program
+and host. The command opens a separate SSH session with the file
+reader's SSH options. Neither the path nor draft contents are command
+arguments. The only remote commands for this feature are the two above.
+
+Install a peer on the noninteractive SSH PATH separately from
+`emacs-remote`. For example, on a host with Python 3, place
+`tools/peer/clean_line.py` in `$HOME/.local/lib/emacs-peer/` and make
+the following script executable as `emacs-peer` on that PATH.
+
+```sh
+#!/bin/sh
+exec python3 -I "$HOME/.local/lib/emacs-peer/clean_line.py" "$@"
+```
+
+The example's v2 mode expects exactly two slots. Other implementations
+can use up to 16. The Elisp call
+`(cf-emacs-ssh-peer host drafts callback)` explicitly grants access
+without a prompt. Supply the exact original SSH alias, including any
+user prefix. Local drafts and mixed aliases are rejected before launch.
+The alias is retained through recovery and resolved by SSH on each
+connection. Keep its configuration stable. The `ssh-page-peer` capability
+checks local support only. The callback, review and conflict rules match
+those for local page peers. Approving edits changes only the local draft.
+
+The automated suite substitutes a local transport. A separate macOS
+loopback run used the OpenSSH client, temporary keys and a test SSH
+server with fixed commands. It exercised conditional refresh, both
+protocols, typing during review preparation, synchronization, reviewed
+save and local reader invalidation. Verification on separate machines
+and Linux remains open.
+
 ### Recover a detached draft
 
 Each open draft retains its original range bytes, page coordinates and
@@ -2165,7 +2203,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 6. Verify conditional transfer and idle notifications on remote hosts.
    Verify reviewed range saves and draft recovery on Linux and over SSH.
    Test shifted ranges across hosts, including duplicate boundary text.
-   Connect multiplexed editing sessions across hosts. Keep the local server,
-   remote agent and clients separate.
+   Exercise multiplexed SSH peers across machines and measure round-trip
+   costs. Keep the local server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.
