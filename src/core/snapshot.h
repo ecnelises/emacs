@@ -21,7 +21,8 @@ struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t *allocated);
 /* Byte changes are hints in chronological order, relative to the
    accessible start at the time of each change.  The caller need not
-   retain replaced text.  Every reused leaf is checked against the gap.  */
+   retain replaced text.  Recapture checks every reused leaf against
+   the gap, even if a hint predicts a matching offset.  */
 struct emacs_rope_change
 {
   size_t start, removed, inserted;
@@ -33,6 +34,16 @@ struct emacs_rope *emacs_rope_recapture (const struct emacs_rope *previous,
                                         const unsigned char *right, size_t right_size,
                                         const struct emacs_rope_change *changes,
                                         size_t change_count, size_t *allocated);
+/* For one exact, continuous splice only.  The caller guarantees that
+   bytes outside the splice are unchanged.  Revalidate the affected
+   leaves, including the two seams, and retain the unaffected leaves.  */
+struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
+                                     size_t characters,
+                                     const unsigned char *left, size_t left_size,
+                                     const unsigned char *right, size_t right_size,
+                                     struct emacs_rope_change change,
+                                     size_t *allocated);
+bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);
 /* Borrow a contiguous run beginning at byte OFFSET until root release.

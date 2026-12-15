@@ -8,20 +8,28 @@
    A history holds no text, Lisp objects or references to old roots.  */
 struct snapshot_history
 {
-  modiff_count version;
-  ptrdiff_t origin;
+  modiff_count version, exact_through;
+  ptrdiff_t origin, base_bytes;
   size_t count;
   struct emacs_rope_change changes[64];
 };
 
 /* Record byte shifts without allocating on the editing path.  Coalesce
-   contiguous typing, forward deletes and backspaces.  A missing hint
-   can only reduce sharing because capture checks the actual bytes.  */
+   contiguous typing, forward deletes and backspaces.  EXACT is reserved
+   for ordinary inserts and deletes with known byte bounds.  */
 static inline void
 record_snapshot_change (struct snapshot_history *h, ptrdiff_t byte,
-                        size_t removed, size_t inserted)
+                        size_t removed, size_t inserted, bool exact)
 {
-  if (!h || !h->version || removed == inserted)
+  if (!h || !h->version)
+    return;
+  /* Any missing transition or in-place rewrite disables local capture
+     until a new complete baseline is published.  Hints remain usable.  */
+  if (!exact || h->exact_through != CHARS_MODIFF || removed == inserted)
+    h->exact_through = 0;
+  else
+    h->exact_through = MODIFF;
+  if (removed == inserted)
     return;
   if (byte < h->origin)
     {

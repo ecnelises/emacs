@@ -111,6 +111,7 @@ struct emacs_rope
 {
   std::vector<Entry> index;
   size_t characters = 0, copied = 0;
+  bool local = false;
 
   void append (const Leaf &leaf)
   {
@@ -264,6 +265,64 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_splice (const emacs_rope *previous, size_t characters,
+                   const unsigned char *left, size_t left_size,
+                   const unsigned char *right, size_t right_size,
+                   emacs_rope_change change, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!previous || (left_size && !left) || (right_size && !right)
+        || right_size > SIZE_MAX - left_size
+        || (right_size && (right[0] & 0xc0) == 0x80))
+      return nullptr;
+    const auto &entries = previous->index;
+    size_t original = entries.empty () ? 0 : entries.back ().end;
+    size_t total = left_size + right_size;
+    if (change.start > original || change.removed > original - change.start
+        || change.inserted > total || original - change.removed != total - change.inserted)
+      return nullptr;
+
+    // Include an adjacent leaf at an exact boundary to avoid accumulating
+    // tiny leaves while typing.  Prefix entries retain both offsets.
+    auto first = std::lower_bound (entries.begin (), entries.end (), change.start,
+                                   [] (const Entry &e, size_t p) { return e.end < p; });
+    auto last = std::upper_bound (first, entries.end (), change.start + change.removed,
+                                  [] (size_t p, const Entry &e) { return p < e.end; });
+    if (last != entries.end ())
+      ++last;
+    size_t begin = first == entries.begin () ? 0 : first[-1].end;
+    size_t suffix = last == entries.end () ? 0 : original - last[-1].end;
+    size_t end = total - suffix;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    result->index.reserve ((first - entries.begin ()) + (entries.end () - last)
+                           + (end - begin) / block + 2);
+    result->index.insert (result->index.end (), entries.begin (), first);
+    if (first != entries.begin ())
+      result->characters = first[-1].character_end;
+    if (!result->fill ({{left, left_size}, {right, right_size}}, begin, end))
+      return nullptr;
+    for (; last != entries.end (); ++last)
+      result->append (last->leaf);
+    if (result->characters != characters)
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+bool
+emacs_rope_local (const emacs_rope *rope)
+{
+  return rope->local;
+}
 
 void
 emacs_rope_release (emacs_rope *rope)

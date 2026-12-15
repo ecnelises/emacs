@@ -33,8 +33,9 @@ share immutable text blocks across snapshots.  Ordinary typing, deletion
 and undo can reuse blocks between distant changes while the previous
 snapshot is live.  For edits submitted through cf-emacs-apply-edits or
 Chez, the editor verifies the resulting snapshot against the buffer
-before accepting the undo group.  Capture and verification still scan
-text on the main thread.
+before accepting the undo group.  A continuous run of ordinary typing
+or deletion in a full buffer can refresh just the affected blocks.
+Other edits may still require a full scan on the main thread.
 See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 

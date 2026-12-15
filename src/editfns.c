@@ -1695,6 +1695,8 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   if (history)
     {
       history->version = CHARS_MODIFF;
+      history->exact_through = BEGV == BEG && ZV == Z ? CHARS_MODIFF : 0;
+      history->base_bytes = s->bytes;
       history->origin = BEGV_BYTE;
       history->count = 0;
     }
@@ -1716,18 +1718,24 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   const struct emacs_rope *previous = NULL;
   struct snapshot_history *history = current_buffer->text->snapshot_history;
   size_t change_count = 0;
+  bool local = false;
   if (PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     {
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
       if (EQ (old->source, Fcurrent_buffer ()))
         {
           if (old->version == CHARS_MODIFF && old->begin == BEGV
-              && old->characters == chars)
+              && old->characters == chars && old->bytes == bytes)
             return storage;
           previous = old->rope;
           if (history && history->version == old->version
               && history->origin == BEGV_BYTE && old->begin == BEGV)
-            change_count = history->count;
+            {
+              change_count = history->count;
+              local = (change_count == 1 && BEGV == BEG && ZV == Z
+                       && old->bytes == history->base_bytes
+                       && history->exact_through == CHARS_MODIFF);
+            }
         }
     }
 
@@ -1744,11 +1752,23 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
     = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
   size_t allocated;
-  s->rope = emacs_rope_recapture (previous, chars,
-                                   BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
-                                   BYTE_POS_ADDR (split), ZV_BYTE - split,
-                                   change_count ? history->changes : NULL,
-                                   change_count, &allocated);
+  const unsigned char *left = BYTE_POS_ADDR (BEGV_BYTE);
+  const unsigned char *right = BYTE_POS_ADDR (split);
+  size_t left_size = split - BEGV_BYTE, right_size = ZV_BYTE - split;
+  s->rope = NULL;
+  if (local)
+    {
+      s->rope = emacs_rope_splice (previous, chars, left, left_size,
+                                   right, right_size, history->changes[0],
+                                   &allocated);
+      if (!s->rope && allocated == SIZE_MAX)
+        memory_full (bytes);
+    }
+  if (!s->rope)
+    s->rope = emacs_rope_recapture (previous, chars, left, left_size,
+                                     right, right_size,
+                                     change_count ? history->changes : NULL,
+                                     change_count, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -1831,6 +1851,15 @@ DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
       pos += n;
     }
   return text;
+}
+
+DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,
+       Sinternal__snapshot_local_p, 1, 1, 0,
+       doc: /* Return non-nil if STORAGE was built by a local splice.  */)
+  (Lisp_Object storage)
+{
+  return PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+    && emacs_rope_local (XSNAPSHOT (storage)->rope) ? Qt : Qnil;
 }
 
 DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
@@ -2662,8 +2691,13 @@ Both characters must have the same length of multi-byte form.  */)
 	    }
 
 	  if (NILP (noundo))
-	    record_change (pos, 1);
+	    {
+	      record_change (pos, 1);
+	      p = BYTE_POS_ADDR (pos_byte);
+	    }
 	  for (i = 0; i < len; i++) *p++ = tostr[i];
+	  if (NILP (noundo))
+	    note_in_place_change (pos);
 
 	  last_changed =  pos + 1;
 	}
@@ -2871,9 +2905,13 @@ It returns the number of characters changed.  */)
 		    = treesit_linecol_maybe (pos + 1, pos_byte + len,
 					     start_linecol);
 #endif
+		  /* Neither the table string nor the buffer address is
+		     stable across fontification in record_change.  */
+		  if (str != buf)
+		    memcpy (buf, str, str_len);
 		  record_change (pos, 1);
-		  while (str_len-- > 0)
-		    *p++ = *str++;
+		  memcpy (BYTE_POS_ADDR (pos_byte), buf, str_len);
+		  note_in_place_change (pos);
 		  signal_after_change (pos, 1, 1);
 		  update_compositions (pos, pos + 1, CHECK_BORDER);
 
@@ -5012,6 +5050,7 @@ ring.  */)
       memcpy (start1_addr + len2_byte + len_mid_byte, temp, len1_byte);
     }
   SAFE_FREE ();
+  note_in_place_change (start1);
 
   if (len1 != len2)
     /* Restore intervals of the mid.  */
@@ -5128,6 +5167,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_copied_bytes);
+  defsubr (&Sinternal__snapshot_local_p);
   defsubr (&Sinternal__snapshot_prepare_edits);
 #endif
   defsubr (&Sinternal__snapshot_replace);

@@ -885,15 +885,25 @@ count_combining_after (const unsigned char *string,
    shared UTF-16 prefix where the text tick changes, including those edits.  */
 static void
 note_text_change (ptrdiff_t first, ptrdiff_t byte, ptrdiff_t removed,
-                  ptrdiff_t inserted)
+                  ptrdiff_t inserted, bool exact)
 {
 #ifdef EMACS_CORE
   record_snapshot_change (current_buffer->text->snapshot_history, byte,
-                          removed, inserted);
+                          removed, inserted, exact);
 #endif
   CHARS_MODIFF = MODIFF;
   if (first < current_buffer->text->utf16_end)
     current_buffer->text->utf16_start = 0;
+}
+
+/* Undo recording can run fontification Lisp after modify_text has
+   advanced the tick but before the bytes are changed.  Invalidate views
+   captured there before exposing the new contents to another hook.  */
+void
+note_in_place_change (ptrdiff_t start)
+{
+  modiff_incr (&MODIFF, 1);
+  note_text_change (start, 0, 0, 0, false);
 }
 
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
@@ -944,7 +954,7 @@ insert_1_both (const char *string,
      will add up to the right stuff in the undo list.  */
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, nbytes);
+  note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
   memcpy (GPT_ADDR, string, nbytes);
 
@@ -1085,7 +1095,7 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes);
+  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes, true);
 
   GAP_SIZE -= outgoing_nbytes;
   GPT += nchars;
@@ -1197,7 +1207,7 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   invalidate_buffer_caches (current_buffer, GPT, GPT);
   record_insert (GPT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (GPT, GPT_BYTE, 0, nbytes);
+  note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
 
   insert_from_gap_1 (nchars, nbytes, text_at_gap_tail);
 
@@ -1345,7 +1355,7 @@ insert_from_buffer_1 (struct buffer *buf,
 
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes);
+  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes, true);
 
   GAP_SIZE -= outgoing_nbytes;
   GPT += nchars;
@@ -1438,7 +1448,7 @@ adjust_after_replace (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + len);
-  note_text_change (from, from_byte, nbytes_del, len_byte);
+  note_text_change (from, from_byte, nbytes_del, len_byte, false);
 }
 
 /* Record undo information, adjust markers and position keepers for an
@@ -1703,7 +1713,7 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes);
+  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, false);
 
   if (adjust_match_data)
     update_search_regs (from, to, from + inschars);
@@ -1830,7 +1840,7 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from, from_byte, nbytes_del, insbytes);
+  note_text_change (from, from_byte, nbytes_del, insbytes, false);
 }
 
 /* Delete characters in current buffer
@@ -2052,7 +2062,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   adjust_markers_for_delete (from, from_byte, to, to_byte);
 
   modiff_incr (&MODIFF, nchars_del);
-  note_text_change (from, from_byte, nbytes_del, 0);
+  note_text_change (from, from_byte, nbytes_del, 0, true);
 
   /* Relocate point as if it were a marker.  */
   if (from < PT)
@@ -2107,7 +2117,7 @@ modify_text (ptrdiff_t start, ptrdiff_t end)
   if (MODIFF <= SAVE_MODIFF)
     record_first_change ();
   modiff_incr (&MODIFF, end - start);
-  note_text_change (start, 0, 0, 0);
+  note_text_change (start, 0, 0, 0, false);
 
   bset_point_before_scroll (current_buffer, Qnil);
 }

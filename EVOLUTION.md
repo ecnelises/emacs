@@ -179,9 +179,8 @@ records its scalar count. New leaves are validated before publishing the root.
 
 With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
 latest live handle per buffer. A matching buffer identity, character tick,
-accessible start and character count allow immediate reuse. Otherwise
-capture compares whole leaves from both ends against the current text.
-Matching leaves can be shared even when an insertion shifts the suffix.
+accessible start, character count and byte count allow immediate reuse.
+Changed versions can share leaves even when an insertion shifts the suffix.
 Each version owns its index and references its leaves independently.
 Capture runs on the editor thread and can scan the entire range.
 
@@ -192,12 +191,20 @@ inhibited. Contiguous typing, backspace and forward deletion coalesce.
 Indirect buffers share the history. It stores no text and keeps no roots
 alive. Closing the base buffer releases it.
 
-At the next capture, the shifts predict where unchanged interior leaves
-moved. Each candidate must fit and match the actual bytes before reuse.
-If the history overflows or no longer matches the source version and
-visible start, capture still checks aligned leaves and the two ends.
-It rebuilds unmatched regions. This also works after ordinary undo.
-The history is a copying optimization and cannot authorize stale edits.
+When the previous and current snapshots cover the entire buffer and
+the history accounts for every character tick with a single contiguous
+run of ordinary insertions or deletions, `emacs_rope_splice` locates the
+affected leaves by binary search. It checks the byte delta, validates
+the new UTF-8 around the splice and checks the resulting character count.
+Unchanged leaves are shared without reading their bytes. The new root
+copies prefix index entries and recalculates the offsets of suffix entries.
+Index construction still takes time proportional to the number of leaves.
+
+A gap in the tick history, an in-place rewrite, multiple disjoint runs,
+narrowing or an unclassified edit selects full verification. The shifts
+then only predict where interior leaves moved. Every reused leaf must
+match the actual bytes. If the history overflows, capture still checks
+aligned leaves and the two ends. It rebuilds unmatched regions.
 
 The opaque `snapshot-storage` object traces the source buffer and owns one
 native root. Capture charges the new text and estimated index bytes to
@@ -557,6 +564,10 @@ batch from the end in one undo group. A second transaction cannot enter
 the same buffer through a modification hook, including via indirect buffers.
 A text swap or multibyte mode change advances the character tick even
 when the buffer length is unchanged. Property-only changes leave it alone.
+In-place translations, substitutions, case changes and transpositions
+invalidate snapshots taken during undo recording. Elisp hooks should
+compare ticks for equality. A single command can expose several versions
+as it runs, including one per translated character.
 Check `cf-emacs-snapshot-current-p` to discard obsolete work early. The
 commit checks again. Offsets count Unicode characters from zero.
 
@@ -663,9 +674,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Move from verified leaf reuse to incremental index updates and bounded
-   verification. Cover edits outside the ordinary insertion and deletion
-   paths before relying on change records. Introduce asynchronous file I/O.
+4. Share index pages across versions and extend bounded verification to
+   disjoint runs with complete change records. Introduce asynchronous
+   file I/O.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

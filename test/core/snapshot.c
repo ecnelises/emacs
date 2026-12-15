@@ -38,6 +38,29 @@ versions (void)
   struct emacs_rope *b = emacs_rope_capture (a, size + 1, changed, pos,
                                              changed + pos, size + 4 - pos, &allocated);
   CHECK (b && allocated < size / 2 && emacs_rope_copied (b) == 32768 + 4);
+  CHECK (!emacs_rope_local (b));
+  struct emacs_rope_change insert = {pos, 0, 4}, remove = {pos, 4, 0};
+  struct emacs_rope *local = emacs_rope_splice (a, size + 1, changed, pos,
+                                                changed + pos, size + 4 - pos,
+                                                insert, &allocated);
+  CHECK (local && emacs_rope_local (local) && matches (local, changed, size + 4));
+  CHECK (emacs_rope_copied (local) == 32768 + 4);
+  CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (local, 21, &m));
+  struct emacs_rope *restored = emacs_rope_splice (local, size, original, size,
+                                                   NULL, 0, remove, &allocated);
+  emacs_rope_release (local);
+  CHECK (restored && matches (restored, original, size));
+  emacs_rope_release (restored);
+  CHECK (!emacs_rope_splice (a, size, original, size, NULL, 0, insert, &allocated));
+  /* An invalid insertion must not escape even within a single leaf.  */
+  changed[pos] = 0x80;
+  insert.start = pos;
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, insert,
+                              &allocated));
+  changed[pos] = 0xf0;
+  insert.start = SIZE_MAX;
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, insert,
+                              &allocated));
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (b, 21, &m));
   CHECK (emacs_rope_span (a, size - 7, &n) == emacs_rope_span (b, size - 3, &m));
   CHECK (n == m && m == 7);
