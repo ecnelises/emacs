@@ -89,6 +89,8 @@ at a time.  Use n and p to turn pages, g to jump to a zero-based page,
 r to reopen at that page, C-u r to restart at page zero and q to close.
 The last eight pages can be reused after a BLAKE3 comparison.  The
 header shows Revalidated when no page body was retransmitted.
+If the file changes while you read, the helper stops and leaves the
+last page visible.  Press r to load the new version when ready.
 M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
 and absolute path.  Install the matching emacs-remote on the remote
 PATH and configure noninteractive SSH before using it.

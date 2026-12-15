@@ -13,6 +13,16 @@ if(NOT result STREQUAL "ER1 1 32775 32767 8\n😀tailER1 0 32775 0 32767\n${pref
   message(FATAL_ERROR "Unexpected UTF-8 page framing")
 endif()
 
+# Cross the input buffer boundary repeatedly, including inside a command.
+string(REPEAT "P 1\n" 800 requests)
+string(REPEAT "ER1 1 32775 32767 8\n😀tail" 800 replies)
+file(WRITE "${dir}/input" "${open}${requests}")
+execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
+  OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
+if(NOT result STREQUAL replies)
+  message(FATAL_ERROR "Lost or duplicated requests during read-ahead")
+endif()
+
 function(reject input expected)
   file(WRITE "${dir}/bad" "${input}")
   execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/bad"
@@ -24,6 +34,9 @@ endfunction()
 reject("ER1 3\nabcP 0\n" 1)
 reject("ER1 100000\n" 1)
 reject("${open}P -1\n" 1)
+reject("${open}P 0" 1)
+string(REPEAT "0" 120 oversized)
+reject("${open}P ${oversized}\n" 1)
 reject("${open}P 2\n" 7)
 reject("${open}P 9223372036854775807\n" 7)
 string(LENGTH "${dir}" dir_length)

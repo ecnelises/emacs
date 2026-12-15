@@ -741,6 +741,17 @@ device, inode, modification time and status-change time are checked on
 both the descriptor and path before and after each read. A mismatch
 stops the session and leaves the previous page visible.
 
+While waiting for a request the helper watches the open file with
+`EVFILT_VNODE` on macOS and inotify on Linux. A write, rename, deletion
+or metadata event ends the session with exit status 4, which the editor
+reports even when no request is pending. Losing a watch can also stop
+the session conservatively. Refresh explicitly with **r**. The helper
+checks the file descriptor and the path again after two seconds of
+idle time. This covers retargeted symlinks and serves as a fallback
+when a native watch cannot be installed. All checks run on the file's
+host, with no periodic SSH requests. A stalled output pipe or filesystem
+can delay detection. The watch covers one open file, not a directory tree.
+
 Each viewer holds up to eight recently used raw payloads in memory
 (at most 262,168 bytes plus object overhead). On revisits, including
 after reopening, it sends `C digest number` with a 64-digit lowercase
@@ -754,7 +765,7 @@ helper alongside the editor because older readers reject `C` requests.
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
 session and provides no authentication. There is no whole-file hash,
-continuous file watcher, shifted-block matching or write synchronization.
+shifted-block matching or write synchronization.
 The C++ core implements one-shot unkeyed BLAKE3 without a runtime LLVM
 dependency. `core.blake3` tests against independently generated LLVM
 digests at compression, chunk and page boundaries.
@@ -770,8 +781,11 @@ memory but does not provide global line numbers or editable snapshots.
 `editor.remote-pages` checks out-of-order reads, a direct jump to the
 last four bytes of a 512 MiB sparse fixture, file replacement, interrupted
 requests, malformed replies, cache eviction, revalidation after file
-replacement, truncation recovery and UTF-8 boundaries. Its SSH test uses
-a local executable stand-in. A real host connection remains unverified.
+replacement, truncation recovery and UTF-8 boundaries. It also checks
+idle invalidation after writes, deletion, path retargeting and a partial
+request. The macOS watch has run locally. The Linux helper has been
+cross-compiled but its inotify path still needs a Linux run. The SSH
+test uses a local executable stand-in. A real connection remains unverified.
 
 ### Asynchronous file insertion
 
@@ -1956,9 +1970,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Verify conditional page transfer on remote hosts, extend read-only
-   revalidation to file notifications and versioned edit synchronization,
-   and connect the multiplexed editing sessions across
-   hosts. Keep the local server, remote agent and clients separate.
+6. Verify conditional transfer and idle notifications on remote hosts.
+   Extend page revalidation to versioned edit synchronization and connect
+   multiplexed editing sessions across hosts. Keep the local server,
+   remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

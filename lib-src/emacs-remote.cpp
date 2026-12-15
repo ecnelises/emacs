@@ -2,8 +2,8 @@
 // A single read-only file session on stdin/stdout.  No path arguments,
 // shell parsing, directory traversal commands or listening sockets.
 #include "blake3.h"
-#include "file-version.h"
 #include "snapshot.h"
+#include "remote-watch.h"
 
 #include <algorithm>
 #include <array>
@@ -33,16 +33,61 @@ parse (const char *line, std::string_view prefix, off_t &value)
   return result.ec == std::errc {} && result.ptr == end && value >= 0;
 }
 
-bool
-matches (int fd, const char *path, const struct stat &version)
+// Keep read-ahead visible to the event loop.  stdio can hide a complete
+// request from poll, or block on a partial line while the file changes.
+class Requests
 {
-  struct stat st;
-  return fstat (fd, &st) == 0 && emacs_same_file_version (version, st)
-    && stat (path, &st) == 0 && emacs_same_file_version (version, st);
-}
+  char buffer[1024];
+  size_t pos = 0, used = 0;
+
+public:
+  Status read_frame (char *dest, size_t limit, bool line,
+                     const RemoteWatch *watch = nullptr)
+  {
+    for (size_t i = 0; i < limit; ++i)
+      {
+        while (pos == used)
+          {
+            if (watch)
+              switch (watch->wait ())
+                {
+                case RemoteWatch::failure: return io_error;
+                case RemoteWatch::invalidated: return changed;
+                case RemoteWatch::recheck:
+                  if (!watch->matches ())
+                    return changed;
+                  continue;
+                case RemoteWatch::input: break;
+                }
+            ssize_t n = read (STDIN_FILENO, buffer, sizeof buffer);
+            if (n < 0 && errno == EINTR)
+              continue;
+            if (n < 0)
+              return io_error;
+            if (!n)
+              {
+                dest[0] = 0;
+                return i || !watch ? protocol : ok;
+              }
+            pos = 0;
+            used = n;
+          }
+        dest[i] = buffer[pos++];
+        if (dest[i] == 0)
+          return protocol;
+        if (line && dest[i] == '\n')
+          {
+            dest[i + 1] = 0;
+            return ok;
+          }
+      }
+    dest[limit] = 0;
+    return line ? protocol : ok;
+  }
+};
 
 Status
-serve (int fd, const char *path)
+serve (int fd, const char *path, Requests &requests)
 {
   struct stat st;
   if (fstat (fd, &st) != 0)
@@ -50,9 +95,13 @@ serve (int fd, const char *path)
   if (!S_ISREG (st.st_mode) || st.st_size < 0)
     return not_regular;
   const off_t size = st.st_size;
+  RemoteWatch watch (fd, path, st);
   char line[96];
-  while (std::fgets (line, sizeof line, stdin))
+  for (;;)
     {
+      Status status = requests.read_frame (line, sizeof line - 1, true, &watch);
+      if (status != ok || !line[0])
+        return status;
       off_t page;
       std::string_view known;
       if (line[0] == 'C')
@@ -69,7 +118,7 @@ serve (int fd, const char *path)
         return protocol;
       if (page > (size ? (size - 1) / page_size : 0))
         return out_of_range;
-      if (!matches (fd, path, st))
+      if (!watch.matches ())
         return changed;
 
       // Round each interior page boundary down to the start of its
@@ -88,7 +137,7 @@ serve (int fd, const char *path)
             return n ? io_error : changed;
           done += n;
         }
-      if (!matches (fd, path, st))
+      if (!watch.matches ())
         return changed;
 
       auto boundary = [&] (off_t pos) {
@@ -117,7 +166,6 @@ serve (int fd, const char *path)
           || std::fflush (stdout) != 0)
         return io_error;
     }
-  return std::feof (stdin) ? ok : io_error;
 }
 }
 
@@ -125,19 +173,19 @@ int
 main (int argc, char **argv)
 {
   char line[64], path[16385];
+  Requests requests;
   off_t length;
   if (argc != 2 || std::strcmp (argv[1], "--stdio") != 0
-      || !std::fgets (line, sizeof line, stdin)
+      || requests.read_frame (line, sizeof line - 1, true) != ok
       || !parse (line, "ER1 ", length) || !length || length >= (off_t) sizeof path
-      || std::fread (path, 1, length, stdin) != (size_t) length
-      || path[0] != '/' || std::memchr (path, 0, length)
+      || requests.read_frame (path, length, false) != ok
+      || path[0] != '/'
       || !emacs_utf8_valid (reinterpret_cast<unsigned char *> (path), length))
     return protocol;
-  path[length] = 0;
   int fd = open (path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
   if (fd < 0)
     return inaccessible;
-  Status result = serve (fd, path);
+  Status result = serve (fd, path, requests);
   close (fd);
   return result;
 }

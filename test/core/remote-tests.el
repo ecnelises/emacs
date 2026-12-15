@@ -47,6 +47,15 @@
             (kill-buffer reader)
             (should-not (process-live-p proc))))))))
 
+(defun cf-page-wait-for-change (text)
+  ;; No further request or local polling of the file from the editor.
+  (with-timeout (6 (ert-fail "No idle file invalidation"))
+    (while cf-emacs-remote--process (accept-process-output nil 0.02)))
+  (should (string-match-p "changed" cf-emacs-remote--failure))
+  (should (equal text (buffer-string)))
+  (should-not (buffer-modified-p))
+  (should-not cf-emacs-remote--pending))
+
 (ert-deftest cf-page-revalidate ()
   (let ((first (make-string 32768 ?x)))
     (cf-page-test (concat first "tail")
@@ -61,9 +70,7 @@
         (should cf-emacs-remote--reused)
         ;; A replacement invalidates the descriptor even on a cache hit.
         (rename-file (make-temp-file "new" nil nil (concat first "changed")) path t)
-        (cf-emacs-remote-next)
-        (should-not (cf-page-wait))
-        (should (equal (buffer-string) first))
+        (cf-page-wait-for-change first)
         (cf-emacs-remote-refresh)
         (should (equal first (cf-page-wait)))
         (should cf-emacs-remote--reused)
@@ -123,20 +130,43 @@
       (should (equal (buffer-string) "localabc"))
       (should (buffer-modified-p)))))
 
-(ert-deftest cf-page-stale ()
-  (dolist (replace '(nil t))
+(ert-deftest cf-page-idle-watch ()
+  (dolist (operation '(overwrite append delete partial))
     (cf-page-test "abc"
       (setq reader (cf-emacs-view-large-file path))
       (with-current-buffer reader
         (should (equal (cf-page-wait) "abc"))
-        (if replace
-            (rename-file (make-temp-file "new" nil nil "def") path t)
-          (write-region "longer" nil path nil 'silent))
-        (cf-emacs-remote-goto 0)
-        (should-not (cf-page-wait))
-        (should (string-match-p "changed" cf-emacs-remote--failure))
-        (should (equal (buffer-string) "abc"))
-        (should-not cf-emacs-remote--process)))))
+        (pcase operation
+          ('overwrite (write-region "xyz" nil path nil 'silent))
+          ('append (write-region "xyz" nil path t 'silent))
+          ('delete (delete-file path))
+          ('partial
+           ;; Even a fragmented next request must not block invalidation.
+           (internal--process-send-frame cf-emacs-remote--process "P ")
+           (accept-process-output nil 0.05)
+           (should (process-live-p cf-emacs-remote--process))
+           (write-region "x" nil path nil 'silent)))
+        (cf-page-wait-for-change "abc")
+        (should-error (cf-emacs-remote-goto 0) :type 'user-error)))))
+
+(ert-deftest cf-page-retarget ()
+  ;; Only the path changes.  A watch on the old target gets no event.
+  (let* ((dir (make-temp-file "page-link" t))
+         (link (expand-file-name "link" dir))
+         (other (expand-file-name "other" dir)))
+    (unwind-protect
+        (cf-page-test "abc"
+          (write-region "xyz" nil other nil 'silent)
+          (make-symbolic-link path link)
+          (setq reader (cf-emacs-view-large-file link))
+          (with-current-buffer reader
+            (should (equal (cf-page-wait) "abc"))
+            (make-symbolic-link other link t)
+            (cf-page-wait-for-change "abc")
+            (cf-emacs-remote-refresh)
+            (should (equal (cf-page-wait) "xyz"))
+            (should-not cf-emacs-remote--reused)))
+      (delete-directory dir t))))
 
 (ert-deftest cf-page-empty-and-invalid ()
   (cf-page-test ""
@@ -183,7 +213,9 @@
               (should (equal (cf-page-wait) "ok"))
               (cf-emacs-remote-refresh)
               (should (equal (cf-page-wait) "ok"))
-              (should cf-emacs-remote--reused))))
+              (should cf-emacs-remote--reused)
+              (write-region "edited" nil path nil 'silent)
+              (cf-page-wait-for-change "ok"))))
       (delete-directory dir t))))
 
 (ert-deftest cf-page-bad-reply ()
