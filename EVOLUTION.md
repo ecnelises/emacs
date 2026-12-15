@@ -1090,7 +1090,7 @@ portable expected values.
 
 The planner accepts fractional logical rectangles. Current xdisp runs
 still supply integer metrics. This is a per-run plan, with no retained
-frame scene, Metal submission or new terminal renderer.
+frame scene or new terminal renderer. Metal can present the finished bitmap.
 Non-CMake and GNUstep builds retain the previous drawing dispatch.
 Elisp faces, font configuration and Chez scripts require no changes.
 
@@ -1174,8 +1174,53 @@ the same integer coordinates. Direct CoreText measurements and the
 window scale predict which samples should have identical pixels.
 The test compares incremental and full redraws for each sample.
 This verifies the current window's backing scale. Cross-display
-moves, a GPU glyph atlas and asynchronous Metal submission still
-require separate validation.
+moves and a GPU glyph atlas still require separate validation.
+
+## Experimental Metal presentation
+
+Launch the CMake Cocoa executable with the environment variable set
+for just that run. Leave it unset for the original CALayer path.
+
+```sh
+EMACS_COCOA_METAL=1 out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+```
+
+Core Graphics rasterizes on the editor thread. After unlocking its
+BGRA IOSurface, the layer hands the surface to an ARC presenter in
+`src/nsmetal.m`. A serial dispatch queue obtains CAMetalLayer drawables,
+encodes a full texture copy and submits each command buffer. It receives
+no editor or Lisp pointers. The normal path performs no GPU readback.
+The main thread still copies the last CPU image for incremental drawing.
+
+Each layer keeps up to two submitted sources and one replaceable pending
+source. The next edit starts from the latest CPU image, including pending
+changes. No surface in that set can be selected as a writer. A change
+of dimensions or backing properties detaches the presenter. Late
+completions cannot publish into its replacement. If presentation setup
+or submission fails, the layer displays its latest CPU surface directly.
+No Elisp or Scheme migration is required.
+
+With module support, a graphical login and macOS 10.15.4 or later,
+run both paths on the same display with the same fonts.
+
+```sh
+cmake --build --preset cocoa --target check-cocoa-gui
+MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-metal
+```
+
+The second target uses `EMACS_COCOA_METAL=verify`. A burst of twelve
+updates exercises coalescing. The test compares drawable readback
+against every visible byte of the source, excluding row padding. It
+also replaces a layer with work outstanding and forces a size mismatch
+to check fallback. The log reports checked frames, coalesced updates,
+window visibility, last presented serial and skipped drawables.
+A visible window requires a positive presentation time for the burst
+or a newer frame. An occluded window can receive only skipped callbacks.
+A run reporting `visible=0` and `presented-serial=0` validates GPU copies
+and callback delivery without establishing on-screen presentation.
+The text hashes in both suites sample the CPU bitmap before presentation.
+Direct Metal glyph rendering, damage tracking and latency comparisons
+remain open.
 
 ## Remaining stages
 
@@ -1201,9 +1246,10 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Continue migrating editing operations from the gap buffer.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
-   damage based on actual writes, independent in-flight resources and async
-   Metal presentation on a render thread. Preserve background, glyph and
-   decoration order. Compare full redraws with Cocoa before switching.
+   damage based on actual writes and independent in-flight resources.
+   Extend asynchronous presentation to native Metal drawing. Preserve
+   background, glyph and decoration order. Compare full redraws and
+   latency with Cocoa before switching.
 6. Separate local server, remote agent and multiple client sessions.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

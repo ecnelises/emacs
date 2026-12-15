@@ -3,6 +3,7 @@
 // This module is loaded only by the isolated graphical test process.
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
+#import <QuartzCore/CAMetalLayer.h>
 #include <emacs-module.h>
 #include <string.h>
 
@@ -277,7 +278,55 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 
 @protocol CoreBitmapLayer
 - (CGContextRef)getContext;
+- (NSArray *)metalStatus;
+- (void)releaseSurfaces;
+- (void)display;
 @end
+
+/* Force a burst without pumping the main run loop.  The renderer
+   must keep the newest pending image and protect every GPU reader.  */
+static emacs_value
+metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  for (NSWindow *window in [NSApp windows])
+    if ([window isVisible]
+        && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
+      {
+        id<CoreBitmapLayer> layer = (id)[(NSView *)[window delegate] layer];
+        if (![(id)layer respondsToSelector:@selector(metalStatus)])
+          continue;
+        if (nargs && env->eq (env, args[0], env->intern (env, "reset")))
+          [layer releaseSurfaces];
+        if (nargs && env->eq (env, args[0], env->intern (env, "mismatch")))
+          for (CALayer *child in [(CALayer *)layer sublayers])
+            if ([child isKindOfClass:NSClassFromString (@"CAMetalLayer")])
+              [(CAMetalLayer *)child setDrawableSize:CGSizeMake (8, 8)];
+        if (nargs && env->eq (env, args[0], env->intern (env, "fallback")))
+          return env->intern (env, [(CALayer *)layer contents] ? "t" : "nil");
+        if (nargs && env->is_not_nil (env, args[0]))
+          for (int i = 0; i < 12; i++)
+            {
+              CGContextRef ctx = [layer getContext];
+              if (!ctx)
+                break;
+              CGContextSaveGState (ctx);
+              CGContextSetRGBFillColor (ctx, i / 12.0, 0.25, 0.75, 1);
+              CGContextFillRect (ctx, CGRectMake (i, 0, 1, 8));
+              CGContextRestoreGState (ctx);
+              [layer display];
+            }
+        BOOL visible = ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
+        NSArray *status = [[layer metalStatus] arrayByAddingObject:@(visible)];
+        emacs_value list = env->intern (env, "nil");
+        for (NSNumber *value in [status reverseObjectEnumerator])
+          {
+            emacs_value pair[] = {env->make_integer (env, value.longLongValue), list};
+            list = env->funcall (env, env->intern (env, "cons"), 2, pair);
+          }
+        return list;
+      }
+  return env->intern (env, "nil");
+}
 
 // Sample only the upper text area in the isolated test window.  Copy
 // complete visible rows without IOSurface padding or the mode line.
@@ -421,6 +470,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-glyph-advance");
   args[1] = env->make_function (env, 3, 3, glyph_advance,
                                 "Measure a BMP character in CoreText.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-metal-probe");
+  args[1] = env->make_function (env, 0, 1, metal_probe,
+                                "Read Metal counters or submit a burst.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-text-pixels");
   args[1] = env->make_function (env, 0, 0, text_pixels,

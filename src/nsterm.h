@@ -462,6 +462,7 @@ enum ns_return_frame_mode
 
 @class EmacsToolbar;
 @class EmacsLayer;
+@class EmacsMetalPresenter;
 
 #ifdef NS_IMPL_COCOA
 @interface EmacsView : NSView <NSTextInput, NSTextInputClient, NSWindowDelegate>
@@ -756,6 +757,10 @@ enum ns_return_frame_mode
   NSMutableArray *cache;
   CGColorSpaceRef colorSpace;
   IOSurfaceRef currentSurface;
+#ifdef EMACS_CORE
+  EmacsMetalPresenter *presenter;
+  bool useMetal, verifyMetal;
+#endif
   CGContextRef context;
   bool doubleBuffered;
 }

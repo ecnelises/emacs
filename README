@@ -92,7 +92,10 @@ input to suppress text and selection details in these queries.
 
 The CMake Cocoa build uses a C++23 drawing plan for each glyph run.
 It orders backgrounds, boxes, glyphs and text decorations and clips
-overhanging text.  Cocoa still draws synchronously.
+overhanging text.  Core Graphics draws the text and decorations.
+Set EMACS_COCOA_METAL=1 before launching the CMake Cocoa app to try
+asynchronous Metal presentation of those pixels.  The default uses
+the original Cocoa layer.  Metal currently copies the full frame.
 
 For 12.5 point text on Cocoa with the mac-ct driver, try
 (set-face-attribute 'default (selected-frame) :family "Menlo" :height 125).
@@ -137,6 +140,10 @@ For a macOS Cocoa editor, run
     cmake --build --preset cocoa
     ctest --preset cocoa
     out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+
+With a graphical login and a Metal device, run the optional GPU test
+with cmake --build --preset cocoa --target check-cocoa-metal.
+See EVOLUTION.md for readback and window visibility checks.
 
 Keep the development app in place.  It links to resources in the
 checkout and build directory.  Neither preset installs anything.

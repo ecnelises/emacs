@@ -72,6 +72,9 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 
 #ifdef NS_IMPL_COCOA
 #include "macfont.h"
+#ifdef EMACS_CORE
+# include "nsmetal.h"
+#endif
 #include <Carbon/Carbon.h>
 #include <IOSurface/IOSurface.h>
 /* ApplicationServices provides the macOS accessibility Zoom API
@@ -11490,6 +11493,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   self = [super init];
   if (self)
     {
+#ifdef EMACS_CORE
+      const char *mode = getenv ("EMACS_COCOA_METAL");
+      verifyMetal = mode && !strcmp (mode, "verify");
+      useMetal = verifyMetal || (mode && !strcmp (mode, "1"));
+#endif
       [self setColorSpace:nil];
       [self setDoubleBuffered:db];
       cache = [[NSMutableArray arrayWithCapacity:(doubleBuffered ? 2 : 1)] retain];
@@ -11503,12 +11511,15 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 - (void) setColorSpace: (CGColorSpaceRef)cs
 {
-  /* We don't need to clear the cache because the new colorspace will
-     be used next time we create a new context.  */
-  if (cs)
-    colorSpace = cs;
-  else
-    colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
+#ifdef EMACS_CORE
+  if (presenter)
+    [self releaseSurfaces];
+#endif
+  CGColorSpaceRef previous = colorSpace;
+  colorSpace = cs ? CGColorSpaceRetain (cs)
+    : CGColorSpaceCreateWithName (kCGColorSpaceGenericRGB);
+  if (previous)
+    CGColorSpaceRelease (previous);
 }
 
 
@@ -11524,14 +11535,27 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 - (void) dealloc
 {
   [self releaseSurfaces];
+  CGColorSpaceRelease (colorSpace);
   [cache release];
 
   [super dealloc];
 }
 
 
+#ifdef EMACS_CORE
+- (NSArray *)metalStatus
+{
+  return [presenter status];
+}
+#endif
+
 - (void) releaseSurfaces
 {
+#ifdef EMACS_CORE
+  [presenter detach];
+  [presenter release];
+  presenter = nil;
+#endif
   [self setContents:nil];
   [self releaseContext];
 
@@ -11584,6 +11608,10 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
       for (id object in cache)
         {
+#ifdef EMACS_CORE
+          if ([presenter ownsSurface:(IOSurfaceRef)object])
+            continue;
+#endif
           if (!IOSurfaceIsInUse ((IOSurfaceRef)object))
             {
               surface = (IOSurfaceRef)object;
@@ -11592,7 +11620,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
             }
         }
 
-      if (!surface && [cache count] >= (doubleBuffered ? 2 : 1))
+      if (!surface
+#ifdef EMACS_CORE
+          && !presenter
+#endif
+          && [cache count] >= (doubleBuffered ? 2 : 1))
         {
           /* Just grab the first one off the cache.  This may result
              in tearing effects.  The alternative is to wait for one
@@ -11683,10 +11715,24 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
     {
       [self releaseContext];
 
-      /* This forces the layer to see the surface as updated even if
-         we replace it with itself.  */
-      [self setContents:nil];
-      [self setContents:(id)currentSurface];
+#ifdef EMACS_CORE
+      if (useMetal && !presenter)
+        {
+          presenter = [[EmacsMetalPresenter alloc] initWithParent:self
+                         surface:currentSurface colorSpace:colorSpace
+                         verify:verifyMetal];
+          if (!presenter)
+            useMetal = false;
+        }
+      if (presenter)
+        [presenter submit:currentSurface];
+      else
+#endif
+        {
+          /* Force an update even if the same surface is reused.  */
+          [self setContents:nil];
+          [self setContents:(id)currentSurface];
+        }
 
       /* Put currentSurface back on the end of the cache.  */
       [cache addObject:(id)currentSurface];
@@ -11701,9 +11747,15 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 - (void) copyContentsTo: (IOSurfaceRef) destination
 {
   IOReturn lockStatus;
+  /* Incremental redisplay starts from the newest CPU frame, even
+     while the GPU is presenting an earlier one.  */
   IOSurfaceRef source = (IOSurfaceRef)[self contents];
+#ifdef EMACS_CORE
+  if (presenter)
+    source = [presenter latestSurface];
+#endif
   void *sourceData, *destinationData;
-  int numBytes = IOSurfaceGetAllocSize (destination);
+  size_t numBytes = IOSurfaceGetAllocSize (destination);
 
   NSTRACE_WHEN (NSTRACE_GROUP_FOCUS, "[EmacsLayer copyContentsTo:]");
 

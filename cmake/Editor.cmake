@@ -106,6 +106,11 @@ set_target_properties(temacs PROPERTIES
 separate_arguments(host_libraries UNIX_COMMAND "${HOST_LIBS}")
 target_link_options(temacs PRIVATE "SHELL:${HOST_LDFLAGS}")
 target_link_libraries(temacs PRIVATE emacs_core editor_gnulib ${host_libraries})
+if(APPLE AND "nsterm.m" IN_LIST editor_OBJC_sources)
+  target_sources(temacs PRIVATE src/nsmetal.m)
+  set_source_files_properties(src/nsmetal.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(temacs PRIVATE "-framework Metal")
+endif()
 if(HOST_PDUMPER STREQUAL "yes")
   set_property(TARGET temacs APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:make-fingerprint>")
   add_custom_command(TARGET temacs POST_BUILD
@@ -203,6 +208,12 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
       target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText")
       set(cocoa_probe_args -l "$<TARGET_FILE:cocoa_input_probe>")
+      add_custom_target(check-cocoa-metal
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify
+          "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+          -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
+          -f core-check-cocoa-and-exit
+        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(check-cocoa-gui
       COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"

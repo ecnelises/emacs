@@ -363,6 +363,59 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(cl-defstruct (core-metal (:type list) (:constructor nil))
+  ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
+  submitted completed busy pending coalesced checked failed offered
+  presented skipped attached acknowledged visible)
+
+(ert-deftest core-cocoa-metal ()
+  (unwind-protect
+      (let ((burst (core-cocoa-metal-probe t))
+            final)
+        (should burst)
+        (should (zerop (core-metal-failed burst)))
+        (should (= (core-metal-busy burst) 2))
+        (should (= (core-metal-pending burst) 1))
+        (should (>= (core-metal-coalesced burst) 9))
+        (with-timeout (6 (ert-fail (format "Metal did not drain %S" final)))
+          (while (progn
+                   (setq final (core-cocoa-metal-probe))
+                   (should (zerop (core-metal-failed final)))
+                   (or (> (core-metal-busy final) 0)
+                       (> (core-metal-pending final) 0)
+                       (< (core-metal-acknowledged final) (core-metal-offered burst))
+                       (and (= (core-metal-visible final) 1)
+                            (< (core-metal-presented final) (core-metal-offered burst)))))
+            (read-event nil nil 0.02)))
+        (should (> (core-metal-submitted final) (core-metal-submitted burst)))
+        (should (= (core-metal-submitted final) (core-metal-completed final) (core-metal-checked final)))
+        (should (= (core-metal-attached final) 1))
+        (when (zerop (core-metal-presented final))
+          (should (zerop (core-metal-visible final)))
+          (should (> (core-metal-skipped final) 0)))
+        (princ (format "Metal checked=%d coalesced=%d visible=%d presented-serial=%d skipped=%d\n"
+                       (core-metal-checked final) (core-metal-coalesced final) (core-metal-visible final)
+                       (core-metal-presented final) (core-metal-skipped final))
+               'external-debugging-output)
+        ;; Detach with work in flight as during a backing resize.
+        (core-cocoa-metal-probe t)
+        (let ((replacement (core-cocoa-metal-probe 'reset)))
+          (should (zerop (core-metal-completed replacement)))
+          (should (= (core-metal-offered replacement) 12)))
+        (with-timeout (6 (ert-fail "Replacement Metal layer did not drain"))
+          (while (< (core-metal-acknowledged (core-cocoa-metal-probe)) 12)
+            (read-event nil nil 0.02)))
+        (should-not (core-cocoa-metal-probe 'fallback))
+        ;; Force a drawable size mismatch and check the CPU fallback.
+        (core-cocoa-metal-probe 'mismatch)
+        (with-timeout (6 (ert-fail "Missing Metal fallback"))
+          (while (zerop (core-metal-failed (core-cocoa-metal-probe)))
+            (read-event nil nil 0.02)))
+        (should (core-cocoa-metal-probe 'fallback)))
+    (core-cocoa-metal-probe 'reset)
+    (redraw-frame)
+    (redisplay t)))
+
 (ert-deftest core-cocoa-glyph-phases ()
   (save-window-excursion
     (delete-other-windows)
@@ -760,7 +813,9 @@
         (load-file (expand-file-name "services-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
-                (append (when (fboundp 'core-cocoa-input-probe)
+                (append (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+                          '(core-cocoa-metal))
+                        (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text
