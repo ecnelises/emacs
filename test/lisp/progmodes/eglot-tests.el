@@ -1068,7 +1068,7 @@ int main() {
                   (plist-get object op))))
   object)
 
-(defun eglot-tests--lsp-abiding-column-1 ()
+(defun eglot-tests--lsp-abiding-column-1 (&optional utf16-only)
   (eglot--with-fixture
       '(("project" .
          (("foo.c" . "const char write_data[] = u8\"🚂🚃🚄🚅🚆🚈🚇🚈🚉🚊🚋🚌🚎🚝🚞🚟🚠🚡🛤🛲\";"))))
@@ -1080,6 +1080,10 @@ int main() {
         (eglot--sniffing (:client-notifications c-notifs)
           (eglot--tests-connect)
           (end-of-line)
+
+          (when utf16-only
+            (should (eq eglot-current-linepos-function #'eglot-utf-16-linepos))
+            (should (= 71 (eglot-utf-16-linepos))))
 
           ;; will be 71 if utf-16 was negotiated, 51 if utf-32,
           ;; something else if utf-8
@@ -1103,6 +1107,18 @@ int main() {
   "Test basic LSP character counting logic."
   (skip-unless (executable-find "clangd"))
   (eglot-tests--lsp-abiding-column-1))
+
+(ert-deftest eglot-test-lsp-utf16-column ()
+  "Check incremental changes with a server using UTF-16 positions."
+  (skip-unless (executable-find "clangd"))
+  (let ((capabilities (symbol-function 'eglot-client-capabilities)))
+    (cl-letf (((symbol-function 'eglot-client-capabilities)
+               (lambda (server)
+                 (let ((caps (copy-tree (funcall capabilities server))))
+                   (setf (plist-get (plist-get caps :general) :positionEncodings)
+                         ["utf-16"])
+                   caps))))
+      (eglot-tests--lsp-abiding-column-1 t))))
 
 (ert-deftest eglot-test-ensure ()
   "Test basic `eglot-ensure' functionality."

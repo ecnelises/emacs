@@ -627,6 +627,8 @@ even if it is dead.  The return value is never nil.  */)
   BUF_Z_BYTE (b) = BEG_BYTE;
   BUF_MODIFF (b) = 1;
   BUF_CHARS_MODIFF (b) = 1;
+  b->text->utf16_start = b->text->utf16_end = 0;
+  b->text->utf16_units = 0;
   BUF_OVERLAY_MODIFF (b) = 1;
   BUF_SAVE_MODIFF (b) = 1;
   BUF_COMPACT (b) = 1;
@@ -2798,6 +2800,7 @@ current buffer is cleared.  */)
     error ("Changing multibyteness in a narrowed buffer");
 
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
+  current_buffer->text->utf16_start = 0;
 
   if (NILP (flag))
     {

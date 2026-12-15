@@ -21,6 +21,11 @@ trusted local scripts.  M-x cf-emacs-jank-report shows slow commands
 and their hook timings.  See EVOLUTION.md for the snapshot protocol,
 command latency samples and the revised roadmap.
 
+Cocoa input methods and Eglot share UTF-16 position conversion.
+Elisp packages can call buffer-utf16-offset and buffer-utf16-position
+in terminal and graphical builds.  See EVOLUTION.md for examples and
+the handling of offsets inside a surrogate pair.
+
 Quick start from the checkout root
 ----------------------------------
 

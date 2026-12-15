@@ -2157,14 +2157,7 @@ return value is fed through the corresponding inverse function
 (defun eglot-utf-16-linepos (&optional lbp)
   "Calculate number of UTF-16 code units from position given by LBP.
 LBP defaults to `eglot--bol'."
-  (/ (- (length (encode-coding-region (or lbp (eglot--bol))
-                                      ;; FIXME: How could `point' ever be
-                                      ;; larger than `point-max' (sounds like
-                                      ;; a bug in Emacs).
-                                      ;; Fix github#860
-                                      (min (point) (point-max)) 'utf-16 t))
-        2)
-     2))
+  (buffer-utf16-offset (min (point) (point-max)) (or lbp (eglot--bol))))
 
 (defun eglot-utf-32-linepos ()
   "Calculate number of Unicode codepoints from line beginning."
@@ -2206,15 +2199,12 @@ and Eglot will set this variable automatically.")
 
 (defun eglot-move-to-utf-16-linepos (n)
   "Move to line's Nth code unit as computed by LSP's UTF-16 criterion."
-  (let* ((bol (eglot--bol))
-         (goal-char (+ bol n))
-         (eol (line-end-position)))
-    (goto-char bol)
-    (while (and (< (point) goal-char) (< (point) eol))
-      ;; code points in the "supplementary place" use two code units
-      (when (<= #x010000 (char-after) #x10ffff) (setq goal-char (1- goal-char)))
-      (forward-char 1))
-    (point)))
+  (let ((bol (eglot--bol)) (eol (line-end-position)))
+    ;; Keep Eglot's behavior for a split pair (advance past it) and
+    ;; for an excessive column (stay at the end of the line).
+    (goto-char (or (buffer-utf16-position (max 0 n) bol eol)
+                   (buffer-utf16-position (1+ n) bol eol)
+                   eol))))
 
 (defun eglot-move-to-utf-32-linepos (n)
   "Move to line's Nth codepoint as computed by LSP's UTF-32 criterion."

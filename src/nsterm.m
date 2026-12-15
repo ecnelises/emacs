@@ -59,9 +59,6 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "window.h"
 #include "keyboard.h"
 #include "buffer.h"
-#ifdef EMACS_CORE
-#include "core/utf16.h"
-#endif
 #include "font.h"
 #include "pdumper.h"
 
@@ -7730,61 +7727,7 @@ ns_selection_bounds (struct frame *f, ptrdiff_t *start, ptrdiff_t *end)
   return b;
 }
 
-static NSUInteger
-ns_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
-{
-  NSUInteger units = end - start;
-  if (!units || NILP (BVAR (b, enable_multibyte_characters)))
-    return units;
-  ptrdiff_t pos = buf_charpos_to_bytepos (b, start);
-  ptrdiff_t stop = buf_charpos_to_bytepos (b, end);
-  if (stop - pos == end - start)
-    return units;
-  while (pos < stop)
-    {
-      ptrdiff_t limit = pos < BUF_GPT_BYTE (b) ? min (stop, BUF_GPT_BYTE (b)) : stop;
-      const unsigned char *data = BUF_BYTE_ADDRESS (b, pos);
-#ifdef EMACS_CORE
-      units += emacs_utf16_extra (data, limit - pos);
-#else
-      const unsigned char *last = data + (limit - pos);
-      while (data < last)
-        {
-          int c = string_char_advance (&data);
-          units += c > 0xffff && c <= 0x10ffff;
-        }
-#endif
-      pos = limit;
-    }
-  return units;
-}
-
 #ifdef NS_IMPL_COCOA
-/* Count in the same units as selectedRange.  Find a character boundary
-   at or before the target, leaving any unconsumed units in SKIP.  The
-   first probe is exact for BMP-only text.  Subsequent probes halve the
-   remaining interval and use the same gap-aware counter as selectedRange.  */
-static ptrdiff_t
-ns_utf16_advance (struct buffer *b, ptrdiff_t pos, ptrdiff_t end,
-                  NSUInteger *skip)
-{
-  ptrdiff_t hi = pos + min (*skip, (NSUInteger) (end - pos));
-  ptrdiff_t probe = hi;
-  while (pos < hi)
-    {
-      NSUInteger units = ns_utf16_length (b, pos, probe);
-      if (units <= *skip)
-        {
-          *skip -= units;
-          pos = probe;
-        }
-      else
-        hi = probe - 1;
-      probe = pos + (hi - pos + 1) / 2;
-    }
-  return pos;
-}
-
 /* read-passwd sets inhibit--record-char in the prompt buffer.  Query
    the buffer belonging to the view, not the dynamically current one.  */
 static bool
@@ -7843,7 +7786,7 @@ ns_target_bounds (struct frame *f, struct buffer *b, Lisp_Object target,
   NSUInteger first = range.location, last = first + range.length;
   if (workingText)
     {
-      NSUInteger anchor = ns_utf16_length (b, BUF_BEGV (b), start);
+      NSUInteger anchor = buf_utf16_length (b, BUF_BEGV (b), start);
       NSUInteger limit = anchor + [workingText length];
       if (last < anchor || first > limit)
         return Qnil;
@@ -7864,16 +7807,16 @@ ns_target_bounds (struct frame *f, struct buffer *b, Lisp_Object target,
                    [workingText substringFromIndex:[workingText length] - right]];
         }
       first = min (first, anchor);
-      NSUInteger original_end = anchor + ns_utf16_length (b, start, end);
+      NSUInteger original_end = anchor + buf_utf16_length (b, start, end);
       NSUInteger suffix = last > limit ? last - limit : 0;
       if (suffix > NSUIntegerMax - original_end)
         return Qnil;
       last = original_end + suffix;
     }
 
-  NSUInteger skip = first, length = last - first;
-  start = ns_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
-  end = ns_utf16_advance (b, start, BUF_ZV (b), &length);
+  size_t skip = first, length = last - first;
+  start = buf_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
+  end = buf_utf16_advance (b, start, BUF_ZV (b), &length);
   if (skip || length)
     return Qnil;
 
@@ -7949,7 +7892,7 @@ ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
    adding the requested location and length, which may overflow.  */
 struct ns_input_slice
 {
-  NSUInteger skip, remaining, location;
+  size_t skip, remaining, location;
   NSMutableString *text;
 };
 
@@ -7957,7 +7900,7 @@ static void
 ns_slice_buffer (struct ns_input_slice *slice, struct buffer *b,
                  ptrdiff_t start, ptrdiff_t end)
 {
-  ptrdiff_t first = ns_utf16_advance (b, start, end, &slice->skip);
+  ptrdiff_t first = buf_utf16_advance (b, start, end, &slice->skip);
   if (first == end)
     return;
   if (slice->skip)
@@ -7968,7 +7911,7 @@ ns_slice_buffer (struct ns_input_slice *slice, struct buffer *b,
       if (slice->remaining < NSUIntegerMax)
         ++slice->remaining;
     }
-  ptrdiff_t last = ns_utf16_advance (b, first, end, &slice->remaining);
+  ptrdiff_t last = buf_utf16_advance (b, first, end, &slice->remaining);
   if (last < end && slice->remaining)
     {
       ++last;
@@ -8042,10 +7985,10 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
   if (!ns_target_bounds (emacsframe, b, workingTarget, &start, &end))
     return NSMakeRange (NSNotFound, 0);
 #endif
-  NSUInteger loc = ns_utf16_length (b, BUF_BEGV (b), start);
+  NSUInteger loc = buf_utf16_length (b, BUF_BEGV (b), start);
   if (workingText && workingSelection.location != NSNotFound)
     return NSMakeRange (loc + workingSelection.location, workingSelection.length);
-  return NSMakeRange (loc, ns_utf16_length (b, start, end));
+  return NSMakeRange (loc, buf_utf16_length (b, start, end));
 }
 
 #ifdef NS_IMPL_COCOA
@@ -8083,7 +8026,7 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
       struct buffer *b = XBUFFER (w->contents);
       ptrdiff_t pt = clip_to_bounds (BUF_BEGV (b), window_point (w), BUF_ZV (b));
       NSUInteger location = workingText ? [self selectedRange].location
-        : ns_utf16_length (b, BUF_BEGV (b), pt);
+        : buf_utf16_length (b, BUF_BEGV (b), pt);
       *actual = NSMakeRange (location, 0);
     }
   if (use_echo && WINDOW_LIVE_P (echo_area_window)

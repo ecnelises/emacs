@@ -334,8 +334,44 @@ position as a zero-length range. With module support, `check-cocoa-gui`
 loads a test-only Objective-C module that exercises the AppKit input
 protocol during the event loop. It checks composition, surrogate boundaries,
 caret geometry, explicit replacements and unmarking. Actual candidate
-panels with a live input source still need visual verification. Prefix
-counting scans multibyte text and needs profiling on large documents.
+panels with a live input source still need visual verification.
+
+### UTF-16 buffer positions
+
+Cocoa and Eglot share the same conversion routines. Both terminal and
+graphical builds provide these primitives. After loading
+`cf-emacs-refactoring`, test for `(cf-emacs-capability-p 'buffer-utf16)`.
+
+- `(buffer-utf16-offset position &optional start)` counts code units
+  between two accessible character positions. Start defaults to point-min.
+- `(buffer-utf16-position offset &optional start limit)` returns a character
+  position or nil for a split surrogate pair or an out-of-range offset.
+  Limit defaults to point-max. Neither operation moves point.
+- For example, in a buffer containing only `a😺中`, offset 2 splits the
+  emoji and offset 3 maps to position 3. Raw bytes and characters above
+  U+10FFFF each occupy one unit.
+
+No init changes are needed. Eglot still advances past a split pair and
+clips excessive columns to line end. Its UTF-16 path now requires this
+fork's primitives. Recompile old eglot.elc files when reusing a checkout.
+Chez snapshot edits still use character positions.
+
+The first document-wide lookup can scan the whole multibyte prefix.
+The buffer shares one cached prefix across indirect buffers, keyed by
+the accessible start. It leaves 128 characters near the query uncached
+so nearby backspaces can reuse the count. Earlier edits and changes to
+multibyte mode invalidate it. Distant jumps can require another scan.
+
+To reproduce the warm Cocoa measurement, evaluate in an empty, visible
+scratch buffer with the Cocoa editor built by CMake. This measures
+repeated reads at one location, excluding the initial scan.
+
+```elisp
+(require 'benchmark)
+(insert (apply #'concat (make-list 250000 "中😺ae")))
+(let ((end (car (ns-text-input-range))))
+  (benchmark-run 20 (ns-text-input-substring (- end 10) 10)))
+```
 
 ### Cocoa replacement events
 

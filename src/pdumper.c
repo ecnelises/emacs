@@ -2807,6 +2807,9 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       DUMP_FIELD_COPY (out, buffer, own_text.gap_size);
       DUMP_FIELD_COPY (out, buffer, own_text.modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.chars_modiff);
+      DUMP_FIELD_COPY (out, buffer, own_text.utf16_start);
+      DUMP_FIELD_COPY (out, buffer, own_text.utf16_end);
+      DUMP_FIELD_COPY (out, buffer, own_text.utf16_units);
       DUMP_FIELD_COPY (out, buffer, own_text.save_modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.overlay_modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.compact);

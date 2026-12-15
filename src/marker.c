@@ -29,6 +29,159 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "character.h"
 #include "buffer.h"
 #include "window.h"
+#ifdef EMACS_CORE
+#include "core/utf16.h"
+#endif
+
+static size_t
+count_utf16 (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
+{
+  size_t units = end - start;
+  if (!units || NILP (BVAR (b, enable_multibyte_characters)))
+    return units;
+  ptrdiff_t pos = buf_charpos_to_bytepos (b, start);
+  ptrdiff_t stop = buf_charpos_to_bytepos (b, end);
+  if (stop - pos == end - start)
+    return units;
+  while (pos < stop)
+    {
+      ptrdiff_t limit = (pos < BUF_GPT_BYTE (b)
+                         ? min (stop, BUF_GPT_BYTE (b)) : stop);
+      const unsigned char *data = BUF_BYTE_ADDRESS (b, pos);
+#ifdef EMACS_CORE
+      units += emacs_utf16_extra (data, limit - pos);
+#else
+      const unsigned char *last = data + (limit - pos);
+      while (data < last)
+        {
+          int c = string_char_advance (&data);
+          units += c > 0xffff && c <= 0x10ffff;
+        }
+#endif
+      pos = limit;
+    }
+  return units;
+}
+
+/* Cache a prefix ending just before the active editing area.  This
+   leaves room for backspace and nearby context queries.  Store positions
+   only, so neither moving the gap nor reallocating text invalidates it.  */
+static void
+remember_utf16_prefix (struct buffer *b, ptrdiff_t start, ptrdiff_t end,
+                       size_t units)
+{
+  enum { margin = 128 };
+  struct buffer_text *t = b->text;
+  if (end - start <= 2 * margin || start != BUF_BEGV (b)
+      || (t->utf16_start == start && t->utf16_end <= end
+          && end - t->utf16_end <= 2 * margin))
+    return;
+  size_t tail = count_utf16 (b, end - margin, end);
+  eassert (tail <= units);
+  t->utf16_start = start;
+  t->utf16_end = end - margin;
+  t->utf16_units = units - tail;
+}
+
+size_t
+buf_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
+{
+  eassert (BUF_BEG (b) <= start && start <= end && end <= BUF_Z (b));
+  if (BUF_Z_BYTE (b) == BUF_Z (b))
+    return end - start;
+
+  struct buffer_text *t = b->text;
+  size_t units = (t->utf16_start == start && t->utf16_end <= end
+                  ? t->utf16_units + count_utf16 (b, t->utf16_end, end)
+                  : count_utf16 (b, start, end));
+  remember_utf16_prefix (b, start, end, units);
+  return units;
+}
+
+/* Find the last character boundary at or before SKIP UTF-16 units
+   from START.  Return unused units through SKIP for an incomplete pair
+   or a request beyond END.  The first probe is exact on BMP text.  */
+ptrdiff_t
+buf_utf16_advance (struct buffer *b, ptrdiff_t start, ptrdiff_t end,
+                   size_t *skip)
+{
+  eassert (BUF_BEG (b) <= start && start <= end && end <= BUF_Z (b));
+  if (BUF_Z_BYTE (b) == BUF_Z (b))
+    {
+      size_t taken = min (*skip, (size_t) (end - start));
+      *skip -= taken;
+      return start + taken;
+    }
+
+  struct buffer_text *t = b->text;
+  size_t requested = *skip;
+  ptrdiff_t pos = start;
+  if (t->utf16_start == start && t->utf16_end <= end
+      && t->utf16_units <= *skip)
+    {
+      pos = t->utf16_end;
+      *skip -= t->utf16_units;
+    }
+
+  ptrdiff_t hi = pos + min (*skip, (size_t) (end - pos));
+  ptrdiff_t probe = hi;
+  while (pos < hi)
+    {
+      size_t units = count_utf16 (b, pos, probe);
+      if (units <= *skip)
+        {
+          *skip -= units;
+          pos = probe;
+        }
+      else
+        hi = probe - 1;
+      probe = pos + (hi - pos + 1) / 2;
+    }
+  remember_utf16_prefix (b, start, pos, requested - *skip);
+  return pos;
+}
+
+DEFUN ("buffer-utf16-offset", Fbuffer_utf16_offset, Sbuffer_utf16_offset,
+       1, 2, 0,
+       doc: /* Return the UTF-16 offset of character position POSITION.
+Count from START, which defaults to the accessible start of the current
+buffer.  Return nil if either position is outside the accessible range
+or POSITION precedes START.  A raw byte or a character above Unicode
+counts as one replacement unit.  */)
+  (Lisp_Object position, Lisp_Object start)
+{
+  CHECK_FIXNUM_COERCE_MARKER (position);
+  if (NILP (start))
+    start = make_fixnum (BEGV);
+  CHECK_FIXNUM_COERCE_MARKER (start);
+  ptrdiff_t from = XFIXNUM (start), pos = XFIXNUM (position);
+  return from < BEGV || from > pos || pos > ZV ? Qnil
+    : make_int (buf_utf16_length (current_buffer, from, pos));
+}
+
+DEFUN ("buffer-utf16-position", Fbuffer_utf16_position, Sbuffer_utf16_position,
+       1, 3, 0,
+       doc: /* Convert zero-based UTF-16 OFFSET to a buffer position.
+Count from START without moving past LIMIT.  START and LIMIT default
+to the accessible bounds of the current buffer.  Return nil if these
+bounds are invalid, or OFFSET falls outside them or splits a surrogate
+pair.  See also `buffer-utf16-offset'.  */)
+  (Lisp_Object offset, Lisp_Object start, Lisp_Object limit)
+{
+  CHECK_INTEGER (offset);
+  if (NILP (start))
+    start = make_fixnum (BEGV);
+  if (NILP (limit))
+    limit = make_fixnum (ZV);
+  CHECK_FIXNUM_COERCE_MARKER (start);
+  CHECK_FIXNUM_COERCE_MARKER (limit);
+  ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (limit);
+  if (from < BEGV || from > to || to > ZV || !FIXNATP (offset))
+    return Qnil;
+  size_t skip = XFIXNAT (offset);
+  ptrdiff_t pos = buf_utf16_advance (current_buffer, from, to, &skip);
+  return skip ? Qnil : make_fixnum (pos);
+}
 
 /* Record one cached position found recently by
    buf_charpos_to_bytepos or buf_bytepos_to_charpos.  */
@@ -833,6 +986,8 @@ verify_bytepos (ptrdiff_t charpos)
 void
 syms_of_marker (void)
 {
+  defsubr (&Sbuffer_utf16_offset);
+  defsubr (&Sbuffer_utf16_position);
   defsubr (&Smarker_position);
   defsubr (&Smarker_last_position);
   defsubr (&Smarker_buffer);

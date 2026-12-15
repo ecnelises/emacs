@@ -259,6 +259,11 @@ struct buffer_text
 				   events for this buffer.  It is set to
 				   modiff for each such event, and never
 				   otherwise changed.  */
+    /* Number of UTF-16 units in [utf16_start, utf16_end).
+       A zero start means invalid.  Shared with indirect buffers.  */
+    ptrdiff_t utf16_start, utf16_end;
+    size_t utf16_units;
+
     modiff_count save_modiff;	/* Previous value of modiff, as of last
 				   time buffer visited or saved a file.  */
 

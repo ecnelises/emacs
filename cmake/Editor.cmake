@@ -133,6 +133,9 @@ file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
   "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\nEMACS_NATIVE_DUMP := ${native_dump}\n")
 
 if(BUILD_TESTING)
+  add_test(NAME editor.utf16 COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/utf16-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.services COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el"
     -f ert-run-tests-batch-and-exit)
