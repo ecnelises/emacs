@@ -99,14 +99,18 @@ next match or , for the previous one.  A match in the displayed range
 can be found locally without disturbing a draft.  Otherwise the file
 host receives the literal query and searches the file on disk.
 Loading a new range detaches the draft.  C-c C-k closes the reader
-during a scan.  Use r to reconnect.  Upgrade emacs-remote along with
-the editor.
+during a scan.  Use r to reconnect.
+
+If the header says Legacy helper, single-page reading and local drafts
+remain available.  Upgrade emacs-remote on the file host and press r
+to reconnect before syncing.  Refresh detaches an existing draft.
+Use C-c C-r in that draft to reopen it for recovery.  Elisp can call
+(cf-emacs-remote-capabilities) in a loaded viewer to check the session.
 
 Use e to edit the displayed range across page boundaries.  C-c C-c sends a
 versioned edit to the helper's private memory.  Widely separated changes
 can share one request without uploading unchanged text between them.
-Update emacs-remote alongside the editor for batched edits.  Sync never
-saves the file or clears the modified flag.  Reading another page,
+Sync never saves the file or clears the modified flag.  Reading another page,
 refreshing or losing the connection detaches the draft and keeps its
 local text.  To keep a copy, write the draft to a separate file.  It
 contains only the displayed range plus your edits.

@@ -462,8 +462,11 @@ main (int argc, char **argv)
   off_t length;
   bool editable = argc == 2 && std::strcmp (argv[1], "--edit") == 0;
   if (argc != 2 || (!editable && std::strcmp (argv[1], "--stdio") != 0)
-      || requests.read_frame (line, sizeof line - 1, Requests::header) != ok
-      || !parse (line, "ER1 ", length) || !length || length >= (off_t) sizeof path
+      || requests.read_frame (line, sizeof line - 1, Requests::header) != ok)
+    return protocol;
+  bool capabilities = parse (line, "ER2 ", length);
+  if ((!capabilities && !parse (line, "ER1 ", length))
+      || !length || length >= (off_t) sizeof path
       || requests.read_frame (path, length, Requests::filename) != ok
       || path[0] != '/'
       || !emacs_utf8_valid (reinterpret_cast<unsigned char *> (path), length))
@@ -471,7 +474,14 @@ main (int argc, char **argv)
   int fd = open (path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
   if (fd < 0)
     return inaccessible;
-  Status result = serve (fd, path, requests, editable);
+  // ER2 adds a single capability line to the first response.  Keep
+  // ER1 output byte-for-byte compatible with existing clients.
+  Status result = ok;
+  if (capabilities
+      && std::printf ("CAPS 2 batch find reverse%s\n", editable ? " save" : "") < 0)
+    result = io_error;
+  else
+    result = serve (fd, path, requests, editable);
   close (fd);
   return result;
 }

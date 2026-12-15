@@ -737,9 +737,37 @@ File names travel in the input pipe, including spaces and quotes.
 The helper opens a single regular file for reading and listens on no
 network port. Remote permissions are those of the SSH account.
 
-The opening frame is `ER1 length` followed by LF and exactly that
-many UTF-8 bytes of absolute path (1 to 16,384 bytes, no NUL). Each
-`P number` line requests one page. `W width number` requests a range
+#### Session capabilities and compatibility
+
+The editor sends `ER2 length`, LF, exactly that many UTF-8 bytes of
+absolute path (1 to 16,384 bytes, no NUL) and the first page request
+together. The helper prefixes the first response with one capability
+line, for example `CAPS 2 batch find reverse save` followed by LF.
+This adds no round trip or revision. ER2 guarantees single and
+multiple page reads, conditional cache validation and single edits.
+Optional flags enable batched edits, forward search, reverse search
+and reviewed saves. Without `batch` the editor sends one replacement.
+Unknown flags are ignored. A save still requires an explicit prefix
+when opening the file and approval of the reviewed replacement.
+
+Call `(cf-emacs-remote-capabilities)` in the viewer after loading.
+The result contains symbols such as `page`, `range`, `cache`, `edit`,
+`batch`, `find`, `reverse` and `save`. This describes the current
+connection. The global `cf-emacs-capability-p` checks local support.
+
+Older clients may still open with `ER1 length` and receive the original
+responses without the capability line. If an ER2 opening exits with
+protocol status 1 before sending any response bytes, the editor retries
+a single-page opening once with ER1 and `--stdio`. In this mode only
+`page` is available. Local drafts and visible matches still work.
+The editor never retries a multi-page opening, partial response, edit,
+search or save. Upgrade the helper on the file host and press **r**
+to negotiate again. Refresh detaches drafts. Use **C-c C-r** in a
+detached draft to recover its changes.
+
+#### Page frames
+
+Each `P number` line requests one page. `W width number` requests a range
 with a single-digit width (1 to 8). The response header is
 `ER1 number fileSize start payloadSize` followed by LF and the exact
 payload bytes. All numbers are decimal. Only one request can be pending.
@@ -781,7 +809,7 @@ followed immediately by the usual
 `ER1` page header and bytes. It advances the revision once. The editor
 checks the offset, range and literal match before replacing the display.
 No intermediate pages or per-block requests travel over the connection.
-Use a matching helper build. Older helpers reject this request.
+Off-page searches require the corresponding session flag.
 
 #### File watches and cached reads
 
@@ -805,8 +833,8 @@ BLAKE3-256 hex digest of the exact cached range. The helper reads and
 validates the requested range as usual. A match replaces the
 normal reply with `SAME number fileSize start payloadSize` and LF only.
 The viewer checks the range and cached length before redisplaying the
-bytes. A miss transfers the entire requested range. Upgrade the remote
-helper alongside the editor because older readers reject `C` requests.
+bytes. A miss transfers the entire requested range. A legacy connection
+always requests one full page with `P`.
 
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
@@ -892,7 +920,7 @@ continue while waiting. The next synchronization compares the new text
 to the last acknowledged proposal. Edits can span any boundaries inside
 the selected range. Expanding an existing draft in place, automatic
 retries and shared drafts remain unsupported.
-Use matching editor and helper builds for this protocol extension.
+Check for `edit` in the session capabilities before synchronizing.
 
 `tools.remote` checks stale replay even after restoring identical bytes,
 invalid ranges, incomplete bodies and disk preservation.

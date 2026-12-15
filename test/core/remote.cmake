@@ -13,6 +13,20 @@ if(NOT result STREQUAL "ER1 1 32775 32767 8\n😀tailER1 0 32775 0 32767\n${pref
   message(FATAL_ERROR "Unexpected UTF-8 page framing")
 endif()
 
+# Only ER2 requests the feature line.  Keep ER1 replies unchanged.
+foreach(mode --stdio --edit)
+  set(extra "")
+  if(mode STREQUAL "--edit")
+    set(extra " save")
+  endif()
+  file(WRITE "${dir}/input" "ER2 ${length}\n${path}P 1\nP 1\n")
+  execute_process(COMMAND "${READER}" "${mode}" INPUT_FILE "${dir}/input"
+    OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
+  if(NOT result STREQUAL "CAPS 2 batch find reverse${extra}\nER1 1 32775 32767 8\n😀tailER1 1 32775 32767 8\n😀tail")
+    message(FATAL_ERROR "Unexpected capability response for ${mode}")
+  endif()
+endforeach()
+
 # Reverse search ends at the exclusive byte boundary, even within a scalar.
 file(WRITE "${dir}/input" "${open}R 1 32770 4\n😀R 1 32771 4\n😀")
 execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"

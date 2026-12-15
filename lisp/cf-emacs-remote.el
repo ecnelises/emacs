@@ -38,6 +38,19 @@
   (* (1+ cf-emacs-remote--max-width) cf-emacs-remote--block))
 (defvar-local cf-emacs-remote--width 1)
 (defvar-local cf-emacs-remote--process nil)
+(defvar-local cf-emacs-remote--protocol nil)
+(defvar-local cf-emacs-remote--features nil)
+
+(defun cf-emacs-remote-capabilities ()
+  "Return the live helper features of this page viewer as symbols.
+A legacy connection offers only `page'.  Before the first response
+and after disconnection return nil."
+  (copy-sequence cf-emacs-remote--features))
+
+(defun cf-emacs-remote--require (feature)
+  (unless (memq feature cf-emacs-remote--features)
+    (user-error "Helper lacks %s support. Upgrade emacs-remote and refresh" feature)))
+
 (defvar-local cf-emacs-remote--stderr nil)
 (defvar-local cf-emacs-remote--page nil)
 (defvar-local cf-emacs-remote--size nil)
@@ -79,7 +92,8 @@
       (set-process-filter proc #'ignore)
       (delete-process proc)))
   (cf-emacs-remote--clear-search)
-  (setq cf-emacs-remote--process nil cf-emacs-remote--stderr nil
+  (setq cf-emacs-remote--protocol nil cf-emacs-remote--features nil
+        cf-emacs-remote--process nil cf-emacs-remote--stderr nil
         cf-emacs-remote--pending nil cf-emacs-remote--input ""
         cf-emacs-remote--incoming nil cf-emacs-remote--recover-from nil
         cf-emacs-remote--revision 0 cf-emacs-remote--head nil
@@ -115,6 +129,7 @@
                   (cf-emacs-remote--page-label) (cf-emacs-remote--last)
                   cf-emacs-remote--start cf-emacs-remote--size
                   (if cf-emacs-remote--reused "   Revalidated" ""))))
+   (if (eq cf-emacs-remote--protocol 1) "   Legacy helper: local drafts only" "")
    (if cf-emacs-remote--recover-from "   m Review recovery" "")
    "   n/p Next/previous   g Jump   / ? Find   . , Repeat   w Width   e Draft   r Refresh   q Close"))
 
@@ -156,10 +171,12 @@
       (concat (or cf-emacs-remote--outcome " Detached draft   Local text retained")
               "   C-c C-r Recover")
     (with-current-buffer cf-emacs-remote--reader
-      (format " %s   Revision %d%s   C-c C-c Sync to memory%s"
+      (format " %s   Revision %d%s%s%s"
               (cf-emacs-remote--page-label) cf-emacs-remote--revision
               (if cf-emacs-remote--pending " (busy)" "")
-              (if cf-emacs-remote--target "   C-c C-s Review save" "")))))
+              (if (memq 'edit cf-emacs-remote--features)
+                  "   C-c C-c Sync to memory" "   Local only: upgrade emacs-remote")
+              (if (memq 'save cf-emacs-remote--features) "   C-c C-s Review save" "")))))
 
 (defvar-keymap cf-emacs-remote-draft-mode-map
   "C-c C-p" #'cf-emacs-remote-peer
@@ -239,13 +256,13 @@ Return nil if comparing with REPLACEMENT exceeds the native budget."
         (when (<= (length body) cf-emacs-remote--draft-limit)
           (concat (format "B %d %d\n" (length runs) (length body)) body))))))
 
-(defun cf-emacs-remote--edit-frame (old new revision)
+(defun cf-emacs-remote--edit-frame (old new revision &optional single-only)
   "Encode changes from OLD to NEW at REVISION in one bounded frame."
   (pcase-let* ((`(,start ,end ,replacement) (cf-emacs-remote--delta old new))
                (body (encode-coding-string replacement 'utf-8-unix))
                (single (concat (format "%d %d %d\n" start end (length body)) body))
                ;; Avoid running a diff for small edits, insertions and deletions.
-               (batch (and (>= (length body) 256) (< start end)
+               (batch (and (not single-only) (>= (length body) 256) (< start end)
                            (fboundp 'internal--region-changes)
                            (cf-emacs-remote--batch old start end replacement))))
     (concat (format "E %s %d "
@@ -268,8 +285,10 @@ Leave the source file and the draft's modified flag untouched."
       (user-error "Draft exceeds 294912 UTF-8 bytes"))
     (with-current-buffer cf-emacs-remote--reader
       (when cf-emacs-remote--pending (user-error "Reader busy"))
+      (cf-emacs-remote--require 'edit)
       (let ((frame (cf-emacs-remote--edit-frame cf-emacs-remote--head text
-                                                 cf-emacs-remote--revision))
+                                                cf-emacs-remote--revision
+                                                (not (memq 'batch cf-emacs-remote--features))))
             (expected (format "EDIT %d %s\n" (1+ cf-emacs-remote--revision)
                               (internal--page-digest bytes))))
         (internal--process-send-page-edit cf-emacs-remote--process frame)
@@ -307,6 +326,7 @@ Leave the source file and the draft's modified flag untouched."
           (with-current-buffer reader
             (unless cf-emacs-remote--target
               (user-error "Reopen with a prefix argument to enable reviewed saves"))
+            (cf-emacs-remote--require 'save)
             (when cf-emacs-remote--pending (user-error "Reader busy"))
             (let* ((head cf-emacs-remote--head)
                    (base (cf-emacs-remote--cached cf-emacs-remote--page cf-emacs-remote--width))
@@ -348,7 +368,8 @@ Leave the source file and the draft's modified flag untouched."
       (user-error "Review is stale"))
     (with-current-buffer reader
       (let ((text cf-emacs-remote--head))
-        (unless (and cf-emacs-remote--target (eq proc cf-emacs-remote--process)
+        (unless (and cf-emacs-remote--target (memq 'save cf-emacs-remote--features)
+                     (eq proc cf-emacs-remote--process)
                      (process-live-p proc) (not cf-emacs-remote--pending)
                      (= version cf-emacs-remote--revision)
                      (eq draft cf-emacs-remote--draft)
@@ -438,8 +459,11 @@ Keep the old text until delivery succeeds."
   (setq width (or width cf-emacs-remote--width))
   (unless (and (integerp width) (<= 1 width cf-emacs-remote--max-width))
     (user-error "Expected 1 to 8 pages"))
+  (when (> width 1) (cf-emacs-remote--require 'range))
   (internal--process-send-frame cf-emacs-remote--process
-                                (cf-emacs-remote--request page width))
+                                (if (memq 'cache cf-emacs-remote--features)
+                                    (cf-emacs-remote--request page width)
+                                  (format "P %d\n" page)))
   (cf-emacs-remote--clear-search)
   (setq cf-emacs-remote--pending page cf-emacs-remote--width width
         cf-emacs-remote--recover-from nil)
@@ -480,6 +504,7 @@ FROM is a file byte offset.  Overlap searches can start inside a scalar."
     (user-error "Expected 1 to 4096 UTF-8 bytes"))
   (let ((hit (cf-emacs-remote--visible-hit bytes from backward)))
     (unless hit
+      (cf-emacs-remote--require (if backward 'reverse 'find))
       (internal--process-send-frame
        cf-emacs-remote--process
        (concat (format "%s %d %d %d\n" (if backward "R" "F")
@@ -598,11 +623,34 @@ to the file host if needed.  Only a new page detaches a draft."
     (when cf-emacs-remote--hit (cf-emacs-remote--show-hit))
     (force-mode-line-update t)))
 
+(defun cf-emacs-remote--receive-caps (chunk)
+  "Parse the bounded first line before accepting any page data."
+  (let* ((newline (string-search "\n" chunk))
+         (line (concat cf-emacs-remote--input (substring chunk 0 newline)))
+         (case-fold-search nil))
+    (when (> (length line) 127) (error "Oversized helper capabilities"))
+    (if (not newline)
+        (setq cf-emacs-remote--input line)
+      (unless (string-match-p "\\`CAPS 2\\(?: [a-z][a-z0-9-]*\\)*\\'" line)
+        (error "Invalid helper capabilities"))
+      ;; Never intern arbitrary input from the file host.  Save permission
+      ;; also requires an explicit local request when opening the viewer.
+      (let ((names (cddr (split-string line))))
+        (setq cf-emacs-remote--features
+              (append '(page range cache edit)
+                      (cl-loop for feature in '(batch find reverse save)
+                               when (and (member (symbol-name feature) names)
+                                         (or (not (eq feature 'save)) cf-emacs-remote--target))
+                               collect feature))))
+      (setq cf-emacs-remote--input "" cf-emacs-remote--protocol 2)
+      (cf-emacs-remote--receive-page (substring chunk (1+ newline))))))
+
 (defun cf-emacs-remote--receive (chunk)
-  (pcase cf-emacs-remote--pending
-    ((or 'edit 'save) (cf-emacs-remote--ack chunk))
-    ('find (cf-emacs-remote--receive-find chunk))
-    (_ (cf-emacs-remote--receive-page chunk))))
+  (cond
+   ((eq cf-emacs-remote--protocol 'opening) (cf-emacs-remote--receive-caps chunk))
+   ((memq cf-emacs-remote--pending '(edit save)) (cf-emacs-remote--ack chunk))
+   ((eq cf-emacs-remote--pending 'find) (cf-emacs-remote--receive-find chunk))
+   (t (cf-emacs-remote--receive-page chunk))))
 
 (defun cf-emacs-remote--receive-body (chunk)
   "Collect fragments without recopying the entire prefix at each read."
@@ -650,7 +698,9 @@ to the file host if needed.  Only a new page detaches a draft."
                          (<= (if (= limit size) limit (- limit 3)) (+ start bytes) limit)
                          (or (> bytes 0) (zerop size))
                          (if same
-                             (and (not cf-emacs-remote--hit) cached (zerop received) (= bytes (length cached)))
+                             (and (memq 'cache cf-emacs-remote--features)
+                                  (not cf-emacs-remote--hit) cached
+                                  (zerop received) (= bytes (length cached)))
                            (<= received bytes)))
               (error "Invalid page range"))
             (if same
@@ -661,6 +711,19 @@ to the file host if needed.  Only a new page detaches a draft."
               (cf-emacs-remote--receive-body (substring chunk (1+ newline))))))))))
 
 (defun cf-emacs-remote--exit (proc)
+  ;; Only an explicit protocol rejection before any response to the
+  ;; opening read may retry.  Never replay a draft, search or save.
+  (if (and (eq cf-emacs-remote--protocol 'opening)
+           (equal cf-emacs-remote--input "")
+           (eq (process-status proc) 'exit) (= 1 (process-exit-status proc)))
+      (if (> cf-emacs-remote--width 1)
+          (cf-emacs-remote--fail "Upgrade emacs-remote for multi-page ranges")
+        (let ((source cf-emacs-remote--recover-from))
+          (cf-emacs-remote--start-session cf-emacs-remote--pending t)
+          (setq cf-emacs-remote--recover-from source)))
+    (cf-emacs-remote--report-exit proc)))
+
+(defun cf-emacs-remote--report-exit (proc)
   (let ((detail (process-get cf-emacs-remote--stderr 'diagnostics)))
     (when (and (eq cf-emacs-remote--pending 'save)
                (eq (process-status proc) 'exit)
@@ -672,6 +735,7 @@ to the file host if needed.  Only a new page detaches a draft."
     (cf-emacs-remote--fail
      (if (eq (process-status proc) 'signal) "Reader interrupted"
        (pcase (process-exit-status proc)
+         (1 "Protocol rejected. Upgrade emacs-remote and refresh")
          (2 "Cannot open file") (3 "Expected a regular file")
          (4 "File changed, press r to refresh") (5 "Invalid UTF-8 page")
          (6 "File I/O error") (7 "Page outside file")
@@ -679,23 +743,30 @@ to the file host if needed.  Only a new page detaches a draft."
          (10 "Unsafe or read-only save target") (11 "Staging or replacement failed")
          (_ (if detail (string-trim detail) "Reader exited unexpectedly")))))))
 
-(defun cf-emacs-remote--start-session (page)
-  "Start a fresh file version, retaining only content candidates."
+(defun cf-emacs-remote--start-session (page &optional legacy)
+  "Open PAGE, using only single-page reads on a LEGACY retry."
   (let ((buffer (current-buffer))
-        (frame (concat cf-emacs-remote--opening
-                       (cf-emacs-remote--request page cf-emacs-remote--width))))
+        (command (if (and legacy cf-emacs-remote--target)
+                     (append (butlast cf-emacs-remote--command) '("--stdio"))
+                   cf-emacs-remote--command))
+        (frame (if legacy
+                   (concat "ER1" (substring cf-emacs-remote--opening 3) (format "P %d\n" page))
+                 (concat cf-emacs-remote--opening
+                         (cf-emacs-remote--request page cf-emacs-remote--width)))))
     (cf-emacs-remote--stop)
     (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil cf-emacs-remote--saved nil)
     (condition-case err
         (progn
           (setq cf-emacs-remote--pending page
+                cf-emacs-remote--protocol (if legacy 1 'opening)
+                cf-emacs-remote--features (and legacy '(page))
                 cf-emacs-remote--stderr
                 (make-pipe-process :name "page-stderr" :buffer nil :coding 'utf-8-unix
                                    :filter #'cf-emacs--diagnostics :sentinel #'ignore
                                    :noquery t)
                 cf-emacs-remote--process
                 (make-process
-                 :name "page-reader" :buffer nil :command cf-emacs-remote--command
+                 :name "page-reader" :buffer nil :command command
                  :connection-type 'pipe :coding 'no-conversion :noquery t
                  :stderr cf-emacs-remote--stderr
                  :filter (lambda (proc chunk)
@@ -732,7 +803,7 @@ Retain the old display until the new file version answers."
                (natnump page) (<= page #x7fffffffffffffff))
     (user-error "Expected absolute path and nonnegative page"))
   (let* ((bytes (encode-coding-string (cf-emacs--unicode-text path) 'utf-8-unix))
-         (opening (concat (format "ER1 %d\n" (length bytes)) bytes)))
+         (opening (concat (format "ER2 %d\n" (length bytes)) bytes)))
     (when (> (length bytes) 16384) (user-error "Path exceeds 16384 bytes"))
     (cf-emacs-remote--open-frame command opening page 1 label target host)))
 

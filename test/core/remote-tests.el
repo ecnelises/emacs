@@ -19,6 +19,85 @@
        (when (buffer-live-p reader) (kill-buffer reader))
        (delete-file path))))
 
+(ert-deftest cf-page-capabilities ()
+  (with-temp-buffer
+    (setq cf-emacs-remote--protocol 'opening cf-emacs-remote--pending 0)
+    (dolist (bad '("CAPS 1\n" "CAPS 2 SAVE\n" "ER1 0 4 0 4\ntest"))
+      (should-error (cf-emacs-remote--receive bad)))
+    (mapc (lambda (byte) (cf-emacs-remote--receive (string byte)))
+          "CAPS 2 find save future-1\nER1 0 4 0 4\ntest")
+    ;; An unsolicited save flag does not turn a reader into a writer.
+    (should (equal (cf-emacs-remote-capabilities) '(page range cache edit find)))
+    (should (equal (buffer-string) "test"))
+    (should (= 1 cf-emacs-remote--revision))
+    (cf-emacs-remote--stop)
+    (should-not (cf-emacs-remote-capabilities))))
+
+(ert-deftest cf-page-legacy-reader ()
+  (skip-unless (executable-find "python3"))
+  (cf-page-test "abc"
+    (let* ((script "import sys
+r=sys.stdin.buffer
+version,n=r.readline().split()
+if version==b'ER2': sys.exit(1)
+assert version==b'ER1' and sys.argv[1]=='--stdio'
+r.read(int(n))
+for line in r:
+    assert line==b'P 0\\n'
+    sys.stdout.buffer.write(b'ER1 0 3 0 3\\nabc')
+    sys.stdout.buffer.flush()")
+           (command (list "python3" "-I" "-c" script "--edit"))
+           draft)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-remote--open command path 0 "legacy" path))
+            (with-current-buffer reader
+              (should (equal "abc" (cf-page-wait)))
+              (should (equal '(page) (cf-emacs-remote-capabilities)))
+              (cf-emacs-remote-goto 0)
+              (should (equal "abc" (cf-page-wait)))
+              (setq draft (cf-emacs-remote-edit))
+              (cf-emacs-remote-find "b")
+              (should (= 2 (point)))
+              (should-error (cf-emacs-remote-width 2) :type 'user-error)
+              (should-error (cf-emacs-remote-find "missing") :type 'user-error)
+              (should-error (cf-emacs-remote-find-backward "missing") :type 'user-error)
+              (with-current-buffer draft
+                (insert "local")
+                (should-error (cf-emacs-remote-sync) :type 'user-error)
+                (should-error (cf-emacs-remote-review-save) :type 'user-error)
+                (should (cf-emacs-remote--attached-p)))
+              (should (process-live-p cf-emacs-remote--process))
+              ;; A fresh connection must discover an upgraded helper.
+              (setq cf-emacs-remote--command
+                    (list (expand-file-name "emacs-remote" exec-directory) "--edit"))
+              (cf-emacs-remote-refresh)
+              (should (equal "abc" (cf-page-wait)))
+              (should cf-emacs-remote--reused)
+              (should (memq 'save (cf-emacs-remote-capabilities)))
+              (should (equal "localabc" (with-current-buffer draft (buffer-string))))))
+        (when (buffer-live-p draft) (kill-buffer draft))))))
+
+(ert-deftest cf-page-no-protocol-replay ()
+  (skip-unless (executable-find "python3"))
+  (cf-page-test "x"
+    (dolist (reply '("C" "CAPS 2 find\\n" "CAPS 2\\nER1 0 1 0 1\\n"))
+      (let ((script (format "import sys
+assert sys.stdin.buffer.readline().startswith(b'ER2 '), 'unexpected retry'
+sys.stdout.write('%s')
+sys.exit(1)" reply))
+            (calls 0)
+            (launch (symbol-function 'make-process)))
+        (cl-letf (((symbol-function 'make-process)
+                   (lambda (&rest args)
+                     (when (equal (plist-get args :name) "page-reader") (cl-incf calls))
+                     (apply launch args))))
+          (setq reader (cf-emacs-remote--open (list "python3" "-I" "-c" script) path 0 "partial"))
+          (with-current-buffer reader
+            (should-not (cf-page-wait))
+            (should (equal calls 1)))
+          (kill-buffer reader))))))
+
 (ert-deftest cf-page-file-search ()
   ;; Split the match and its first scalar across the 256 KiB scan block.
   (let* ((start (- (* 8 32768) 2))
