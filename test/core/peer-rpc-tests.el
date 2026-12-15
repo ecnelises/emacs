@@ -106,10 +106,13 @@ ask(2,'batch',[[0,'submit',0],[1,'discard',0]])" nil buffers)))
              summary reviews)
         (unwind-protect
             (progn
+              ;; Exit status can become visible before the sentinel has
+              ;; delivered the reviews.  Wait for the observable UI result.
               (with-timeout (5 (ert-fail "No summary"))
-                (while (process-live-p proc) (accept-process-output nil 0.02)))
+                (while (not (setq summary (get-buffer "*Peer proposals*")))
+                  (accept-process-output nil 0.02)))
+              (should-not (process-live-p proc))
               (should (eq (current-buffer) source))
-              (setq summary (get-buffer "*Peer proposals*"))
               (should (buffer-live-p summary))
               (switch-to-buffer summary)
               (let* ((first (next-button (point-min)))
