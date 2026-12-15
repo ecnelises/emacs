@@ -328,6 +328,35 @@
           (with-current-buffer buffer (set-buffer-modified-p nil))
           (kill-buffer buffer))))))
 
+(ert-deftest core-file-async-panel-visit ()
+  (skip-unless (cf-emacs-capability-p 'async-file-panel))
+  ;; Supply only the panel result.  Exercise the real timer and UTF-8 worker.
+  (dolist (moved '(nil t))
+    (core-with-read-file "chosen\r\n"
+      (save-window-excursion
+        (let ((origin (current-buffer))
+              (other (generate-new-buffer " *changed*"))
+              (polls 0) buffer)
+          (unwind-protect
+              (cl-letf (((symbol-function 'ns--open-file-sheet)
+                         (lambda (action)
+                           (cond ((stringp action) t)
+                                 ((eq action t) (ert-fail "Unexpected dismissal"))
+                                 ((= (cl-incf polls) 2) path)))))
+                (switch-to-buffer origin)
+                (cf-emacs-open-file-panel)
+                (when moved (switch-to-buffer other))
+                (with-timeout (5 (ert-fail "Panel visit timed out"))
+                  (while (not (setq buffer (find-buffer-visiting path)))
+                    (accept-process-output nil 0.02)))
+                (should (= polls 2))
+                (should-not cf-emacs--panel-timer)
+                (should (equal (with-current-buffer buffer (buffer-string))
+                               "chosen\n"))
+                (should (eq (window-buffer) (if moved other buffer))))
+            (when (buffer-live-p buffer) (kill-buffer buffer))
+            (kill-buffer other)))))))
+
 (ert-deftest core-file-async-visit-window ()
   (skip-unless (display-graphic-p))
   (dolist (moved '(nil t))

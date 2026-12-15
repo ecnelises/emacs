@@ -1734,6 +1734,71 @@ ns_run_file_dialog (void)
 #define MODAL_OK_RESPONSE NSOKButton
 #endif
 
+#ifdef NS_IMPL_COCOA
+/* Only the main thread touches this slot.  Keep Lisp objects (including
+   the destination window) out of the AppKit completion block.  */
+static NSOpenPanel *ns_open_sheet;
+static NSString *ns_open_path;
+static bool ns_open_done;
+static uint64_t ns_open_generation;
+
+DEFUN ("ns--open-file-sheet", Fns_open_file_sheet, Sns_open_file_sheet, 1, 1, 0,
+       doc: /* Start or collect the Cocoa file sheet.
+A directory string ACTION starts one sheet on the selected frame.
+With nil, return nil while pending, t on dismissal or the selected path.
+With t, discard any result and dismiss the sheet.  */)
+  (Lisp_Object action)
+{
+  if (![NSThread isMainThread])
+    error ("File sheets require the main thread");
+  if (STRINGP (action))
+    {
+      if (ns_open_sheet)
+        error ("A file sheet is already active");
+      struct frame *f = SELECTED_FRAME ();
+      check_window_system (f);
+      if (!FRAME_NS_P (f) || FRAME_PARENT_FRAME (f))
+        error ("Expected a top-level Cocoa frame");
+      NSWindow *owner = [FRAME_NS_VIEW (f) window];
+      if (![owner isVisible] || [owner attachedSheet])
+        error ("Frame unavailable for a file sheet");
+      NSString *directory = [NSString stringWithLispString: action];
+      NSOpenPanel *panel = [NSOpenPanel openPanel];
+      [panel setCanChooseDirectories: NO];
+      [panel setCanChooseFiles: YES];
+      [panel setAllowsMultipleSelection: NO];
+      [panel setTreatsFilePackagesAsDirectories: YES];
+      [panel setDirectoryURL: [NSURL fileURLWithPath: directory isDirectory: YES]];
+      uint64_t generation = ++ns_open_generation;
+      ns_open_sheet = [panel retain];
+      [panel beginSheetModalForWindow: owner completionHandler:
+        ^(NSModalResponse response) {
+          /* A canceled sheet can finish after its successor starts.  */
+          if (ns_open_sheet && ns_open_generation == generation)
+            {
+              if (response == NSModalResponseOK)
+                ns_open_path = [ns_filename_from_panel (ns_open_sheet) copy];
+              ns_open_done = true;
+            }
+        }];
+      return Qt;
+    }
+  if (!ns_open_sheet)
+    return Qt;
+  if (NILP (action) && !ns_open_done)
+    return Qnil;
+  NSOpenPanel *panel = [ns_open_sheet autorelease];
+  NSString *path = [ns_open_path autorelease];
+  bool dismiss = !ns_open_done;
+  ns_open_sheet = nil;
+  ns_open_path = nil;
+  ns_open_done = false;
+  if (dismiss)
+    [panel cancel: nil];
+  return NILP (action) && path ? [path lispString] : Qt;
+}
+#endif
+
 DEFUN ("ns-read-file-name", Fns_read_file_name, Sns_read_file_name, 1, 5, 0,
        doc: /* Use a graphical panel to read a file name, using prompt PROMPT.
 Optional arg DIR, if non-nil, supplies a default directory.
@@ -4315,6 +4380,9 @@ The default value is t.  */);
   Vx_max_tooltip_size = Qnil;
 
   defsubr (&Sns_read_file_name);
+#ifdef NS_IMPL_COCOA
+  defsubr (&Sns_open_file_sheet);
+#endif
   defsubr (&Sns_get_resource);
   defsubr (&Sns_set_resource);
   defsubr (&Sxw_display_color_p); /* this and next called directly by C code */

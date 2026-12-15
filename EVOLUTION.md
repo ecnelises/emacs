@@ -635,6 +635,42 @@ reader executable and native fragment support. Existing Elisp commands
 and Chez scripts need no changes. Use the standard file commands for
 new files, coding detection, remote paths and file name handlers.
 
+### Cocoa file selection
+
+After loading `cf-emacs-refactoring`, use `M-x cf-emacs-open-file-panel`
+on a visible top-level Cocoa frame. It starts a single-file sheet in
+the local default directory, then uses the UTF-8 visit described below.
+Switching to a different buffer or window during either step prevents the
+command from selecting the result. The original frame is unavailable
+for editing while its sheet is attached. Other frames remain usable.
+
+Elisp callers that only need a path can supply a callback and an optional
+local directory. A canceled selection or a deleted frame delivers nil.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'async-file-panel)
+  (cf-emacs-read-file-panel-async
+   (lambda (path) (when path (message "Selected %s" path)))
+   "~/"))
+```
+
+Only one request can be outstanding per editor. Use
+`cf-emacs-cancel-file-panel` to discard it. The AppKit completion
+block copies the path without calling Lisp or keeping a Lisp pointer.
+While the request is pending, an Elisp timer checks every 50 ms and
+clears the request before calling the user callback. A busy editor can
+delay delivery. Once the file read starts, panel cancellation no longer
+affects it. The panel capability covers selection alone. The visit
+command also needs `async-file-visit`.
+
+The graphical suite uses real sheets for timer progress, duplicate
+requests, dismissal and frame deletion. It supplies a temporary path
+in place of an accepted selection to exercise the reader and window
+policy. Manual confirmation of a file in the system picker remains
+untested. Save dialogs, `ns-read-file-name`, existing key bindings and
+the Chez protocol are unchanged.
+
 ### Asynchronous file visits
 
 Run `M-x cf-emacs-find-file-async` to open an existing local UTF-8 file.

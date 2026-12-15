@@ -209,6 +209,17 @@ the character count on success or an error object on failure."
                     (kill-buffer-hook nil))
                 (kill-buffer buffer))))))))
 
+(defun cf-emacs--visit-reporter (window)
+  "Report the visit, displaying it only if WINDOW is still current."
+  (let ((origin (and window (window-buffer window))))
+    (lambda (result)
+      (cond ((not (bufferp result))
+             (message "%s" (error-message-string result)))
+            ((and (eq window (selected-window))
+                  (eq origin (window-buffer window)))
+             (switch-to-buffer result))
+            (t (message "Ready: %s" (buffer-name result)))))))
+
 (defun cf-emacs-find-file-async (file &optional callback)
   "Visit an existing local UTF-8 FILE, detecting BOM and line endings.
 Use LF internally for uniform CRLF or CR.  Preserve mixed line endings.
@@ -219,15 +230,7 @@ Interactive use selects the result if the original window is unchanged."
   (interactive "FVisit local UTF-8 file asynchronously: ")
   (let* ((path (cf-emacs--local-read-path file))
          (window (and (called-interactively-p 'interactive) (selected-window)))
-         (origin (and window (window-buffer window)))
-         (deliver (or callback
-                      (lambda (result)
-                        (cond ((not (bufferp result))
-                               (message "%s" (error-message-string result)))
-                              ((and (eq window (selected-window))
-                                    (eq origin (window-buffer window)))
-                               (switch-to-buffer result))
-                              (t (message "Ready: %s" (buffer-name result)))))))
+         (deliver (or callback (cf-emacs--visit-reporter window)))
          (existing (find-buffer-visiting path)))
     (if existing
         (progn (funcall deliver existing) existing)
@@ -236,6 +239,51 @@ Interactive use selects the result if the original window is unchanged."
               (cf-emacs--visit-read path fragment (cf-emacs--read-version state)
                                     (cf-emacs--read-coding state)))
        deliver t))))
+
+(declare-function ns--open-file-sheet "nsfns.m" (action))
+
+(defvar cf-emacs--panel-timer nil)
+
+(defun cf-emacs-cancel-file-panel ()
+  "Dismiss the pending file panel and notify its caller."
+  (interactive)
+  (when cf-emacs--panel-timer
+    (ns--open-file-sheet t)))
+
+(defun cf-emacs-read-file-panel-async (callback &optional directory)
+  "Choose one existing file on Cocoa, starting in DIRECTORY.
+Call CALLBACK with the path, or nil if canceled or the frame dies.
+Only one panel may be pending.  Use `cf-emacs-cancel-file-panel'
+to dismiss it before a selection is made."
+  (unless (and (eq window-system 'ns) (fboundp 'ns--open-file-sheet))
+    (user-error "Requires Cocoa file sheets"))
+  (unless (functionp callback) (user-error "Expected a callback"))
+  (when cf-emacs--panel-timer (user-error "File panel already active"))
+  (let ((frame (selected-frame))
+        (dir (cf-emacs--local-read-path (or directory default-directory)))
+        (inhibit-quit t))
+    (ns--open-file-sheet dir)
+    (unwind-protect
+        (setq cf-emacs--panel-timer
+              (run-at-time
+               0.05 0.05
+               (lambda ()
+                 (let ((result (ns--open-file-sheet (not (frame-live-p frame)))))
+                   (when result
+                     (cancel-timer cf-emacs--panel-timer)
+                     (setq cf-emacs--panel-timer nil)
+                     (funcall callback (and (stringp result) result)))))))
+      (unless cf-emacs--panel-timer (ns--open-file-sheet t))))
+  t)
+
+(defun cf-emacs-open-file-panel ()
+  "Choose and visit a local UTF-8 file asynchronously on Cocoa."
+  (interactive)
+  (unless (cf-emacs--file-reader) (user-error "File reader unavailable"))
+  (let ((deliver (cf-emacs--visit-reporter (selected-window))))
+    (cf-emacs-read-file-panel-async
+     (lambda (path)
+       (when path (cf-emacs-find-file-async path deliver))))))
 
 (provide 'cf-emacs-file)
 ;;; cf-emacs-file.el ends here

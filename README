@@ -41,6 +41,11 @@ The buffer uses LF for editing.  Mixed endings stay literal.  Use the
 insertion command above to keep the BOM and all line endings as text.
 Use ordinary find-file for other encodings and file name handlers.
 
+On Cocoa, M-x cf-emacs-open-file-panel opens a sheet on the selected
+frame and visits the chosen file asynchronously.  Other frames and
+timers keep running.  Cancel the sheet to leave the buffer alone.
+C-x C-f and the standard file dialogs keep their existing behavior.
+
 M-x cf-emacs-save-buffer-async writes a complete snapshot of a modified,
 existing local UTF-8 file.  Editing while it writes aborts the pending
 save.  The worker restores the selected UTF-8 signature and line endings.

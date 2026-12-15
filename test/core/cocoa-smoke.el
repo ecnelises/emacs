@@ -4,6 +4,34 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest core-cocoa-file-panel ()
+  (should (cf-emacs-capability-p 'async-file-panel))
+  (dolist (mode '(native cancel delete))
+    (let ((frame (make-frame)) results tick)
+      (unwind-protect
+          (with-selected-frame frame
+            (redisplay t)
+            (cf-emacs-read-file-panel-async
+             (lambda (path) (push path results)) temporary-file-directory)
+            (should-error (cf-emacs-read-file-panel-async #'ignore) :type 'user-error)
+            (garbage-collect)
+            (run-at-time 0.05 nil (lambda () (setq tick t)))
+            (with-timeout (4 (ert-fail "Sheet did not appear"))
+              (while (not (and tick (core-cocoa-sheet-probe)))
+                (accept-process-output nil 0.02)))
+            (should-not results)
+            (pcase mode
+              ('native (should (core-cocoa-sheet-probe t)))
+              ('cancel (cf-emacs-cancel-file-panel))
+              ('delete (delete-frame frame t)))
+            (with-timeout (4 (ert-fail "Sheet did not close"))
+              (while (or (null results) (core-cocoa-sheet-probe))
+                (accept-process-output nil 0.02)))
+            (should-not cf-emacs--panel-timer)
+            (should (equal results '(nil))))
+        (cf-emacs-cancel-file-panel)
+        (when (frame-live-p frame) (delete-frame frame t))))))
+
 (ert-deftest core-cocoa-toolbar ()
   (let* ((frame (selected-frame))
          (lines (frame-parameter frame 'tool-bar-lines))
@@ -452,7 +480,7 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements))
+                            core-cocoa-replacements core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure))
                         '(core-save-async-event-loop core-save-async-conflict
@@ -463,7 +491,7 @@
                           core-file-async-cancel core-file-async-visit
                           core-save-async-coding core-save-async-coding-roundtrip
                           core-file-async-visit-boundary
-                          core-file-async-visit-window
+                          core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-pipe core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text

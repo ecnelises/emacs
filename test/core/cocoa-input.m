@@ -153,6 +153,19 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                 : env->intern (env, "nil");
 }
 
+static emacs_value
+sheet_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  for (NSWindow *window in [NSApp windows])
+    if ([[window attachedSheet] isKindOfClass:[NSOpenPanel class]])
+      {
+        if (nargs)
+          [(NSOpenPanel *)[window attachedSheet] cancel:nil];
+        return env->intern (env, "t");
+      }
+  return env->intern (env, "nil");
+}
+
 /* Return native rectangles, independent of Emacs's frame bookkeeping.  */
 static emacs_value
 zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
@@ -211,6 +224,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
                                 "Set the test process appearance.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-sheet-probe");
+  args[1] = env->make_function (env, 0, 1, sheet_probe,
+                                "Detect or cancel an attached open panel.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-zoom-probe");
   args[1] = env->make_function (env, 0, 1, zoom_probe,
