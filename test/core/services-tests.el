@@ -63,6 +63,123 @@
     (undo-only 1)
     (should (equal (buffer-string) "A😀中B"))))
 
+(defun cf-test-wait-check (proc)
+  (with-timeout (5 (ert-fail "Check timed out"))
+    (while cf-emacs-review--process (accept-process-output proc 0.05)))
+  (cf-emacs-review-check-status))
+
+(ert-deftest cf-chez-review-check ()
+  (skip-unless (and (cf-emacs-capability-p 'snapshot-check)
+                    (cf-emacs-capability-p 'chez-snapshot)))
+  (require 'cf-emacs-review)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "😀 \r\n中\t\n")
+    (let* ((source (current-buffer))
+           (command (list (cf-emacs--chez) "--script"
+                          (expand-file-name "check-whitespace.ss"
+                                            (file-name-directory cf-test-script))))
+           (review (cf-emacs-review-edits (cf-emacs-buffer-snapshot)
+                                          [[1 2 ""] [5 6 ""]])))
+      (unwind-protect
+          (progn
+            (with-current-buffer review
+              (should-error (cf-emacs-review-apply t) :type 'user-error)
+              (cf-emacs-review-next)
+              (cf-emacs-review-toggle)
+              (should (eq 'failed (cf-test-wait-check (cf-emacs-review-check command))))
+              (should (equal 1 (plist-get cf-emacs-review--result :exit)))
+              (should (string-match-p "Line 2 has trailing whitespace"
+                                      (plist-get cf-emacs-review--result :output)))
+              (save-window-excursion
+                (cf-emacs-review-check-output)
+                (with-current-buffer "*Snapshot Check*"
+                  (should (string-match-p "Line 2 has trailing whitespace" (buffer-string)))
+                  (kill-buffer (current-buffer))))
+              (should-error (cf-emacs-review-apply t) :type 'user-error)
+              (cf-emacs-review-toggle)
+              (should (eq 'unchecked (cf-emacs-review-check-status)))
+              (should (eq 'passed (cf-test-wait-check (cf-emacs-review-check command))))
+              (should (equal "No trailing whitespace.\n"
+                             (plist-get cf-emacs-review--result :output)))
+              (cf-emacs-review-toggle)
+              (cf-emacs-review-toggle)
+              (should-error (cf-emacs-review-apply t) :type 'user-error)
+              (should (eq 'passed (cf-test-wait-check (cf-emacs-review-check command))))
+              (should (equal (with-current-buffer source (buffer-string)) "😀 \r\n中\t\n"))
+              (should (= 2 (cf-emacs-review-apply t))))
+            (should (equal (buffer-string) "😀\r\n中\n"))
+            (undo-only 1)
+            (should (equal (buffer-string) "😀 \r\n中\t\n")))
+        (when (buffer-live-p review) (kill-buffer review))))))
+
+(ert-deftest cf-review-check-cancellation ()
+  (skip-unless (cf-emacs-capability-p 'snapshot-check))
+  (require 'cf-emacs-review)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "abc")
+    (let ((source (current-buffer))
+          (review (cf-emacs-review-edits (cf-emacs-buffer-snapshot) [[0 1 "x"]])))
+      (unwind-protect
+          (with-current-buffer review
+            (dolist (action '(toggle cancel replace))
+              (let ((slow (cf-emacs-review-check '("sleep" "20"))))
+                (should (eq 'running (cf-emacs-review-check-status)))
+                (should-error (cf-emacs-review-apply t) :type 'user-error)
+                (pcase action
+                  ('toggle (cf-emacs-review-toggle))
+                  ('cancel (cf-emacs-review-cancel-check))
+                  ('replace
+                   (should (eq 'passed (cf-test-wait-check (cf-emacs-review-check '("cat")))))
+                   (should (equal (plist-get cf-emacs-review--result :output) "abc"))))
+                (should-not (process-live-p slow))
+                (unless (eq action 'replace)
+                  (should (eq 'unchecked (cf-emacs-review-check-status))))))
+            (let ((proc (cf-emacs-review-check '("cat"))))
+              (with-current-buffer source (insert "updated"))
+              (should (eq 'stale (cf-test-wait-check proc)))
+              (should-error (cf-emacs-review-apply t) :type 'user-error)
+              (should-error (cf-emacs-review-check '("cat")) :type 'user-error)))
+        (when (buffer-live-p review) (kill-buffer review))))
+    (let* ((review (cf-emacs-review-edits (cf-emacs-buffer-snapshot) [[0 1 "y"]]))
+           (proc (with-current-buffer review (cf-emacs-review-check '("sleep" "20")))))
+      (kill-buffer review)
+      (should-not (process-live-p proc)))))
+
+(ert-deftest cf-snapshot-check-pipe ()
+  (skip-unless (cf-emacs-capability-p 'snapshot-check))
+  (require 'cf-emacs-check)
+  (let* ((base (with-temp-buffer
+                 (insert (make-string 1000000 ?😀))
+                 (cf-emacs-buffer-snapshot)))
+         (candidate (cf-emacs-snapshot-branch base [[0 1 "中\0\r\n"]])))
+    (dolist (cmd '(("cat") ("true")))
+      (let* (results
+             (before (nth 4 (memory-use-counts)))
+             (proc (cf-emacs-snapshot-check
+                    candidate cmd (lambda (p r) (push (cons p r) results)))))
+        (unwind-protect
+            (progn
+              (should (< (- (nth 4 (memory-use-counts)) before) 1000000))
+              (garbage-collect)
+              (with-timeout (5 (ert-fail "No result"))
+                (while (not results) (accept-process-output proc 0.05)))
+              (should (= 1 (length results)))
+              (should (eq proc (caar results)))
+              (let ((result (cdar results)))
+                (if (equal (car cmd) "true")
+                    (should (eq 'incomplete (plist-get result :status)))
+                  (should (eq 'passed (plist-get result :status)))
+                  (should (plist-get result :truncated))
+                  (should (equal (cf-emacs-snapshot-text candidate 0 8192)
+                                 (plist-get result :output))))))
+          (when (process-live-p proc) (delete-process proc)))))
+    (should-error (cf-emacs-snapshot-check candidate nil #'ignore) :type 'user-error)
+    (let ((default-directory "/ssh:example.invalid:/"))
+      (should-error (cf-emacs-snapshot-check candidate '("cat") #'ignore)
+                    :type 'user-error))))
+
 (ert-deftest cf-review-frozen-preview ()
   (require 'cf-emacs-review)
   (save-window-excursion
@@ -187,7 +304,12 @@
               (should (derived-mode-p 'cf-emacs-preview-mode))
               (should (equal (buffer-string) "hi\nthere\t"))
               (should (equal (with-current-buffer source (buffer-string)) "hi \nthere\t"))
-              (execute-kbd-macro (kbd "q a"))
+              (execute-kbd-macro (kbd "q"))
+              (if (cf-emacs-capability-p 'snapshot-check)
+                  (progn
+                    (should (eq 'passed (cf-test-wait-check (cf-emacs-review-check '("cat")))))
+                    (execute-kbd-macro (kbd "C-u a")))
+                (execute-kbd-macro "a"))
               (should-not (buffer-live-p review))
               (should (equal (with-current-buffer source (buffer-string)) "hi\nthere\t")))
           (when (process-live-p proc) (delete-process proc))

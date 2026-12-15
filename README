@@ -28,6 +28,16 @@ and q to return.  Back in the review, press a to apply the checked edits
 together or q to discard the proposal.  This reviews the returned edits
 only.  The script still runs with your account permissions.
 
+In the review, c runs a trusted local checker on the entire accessible
+candidate, even for a selected-line proposal.  For example, from the
+repository root with chez on PATH, enter
+
+    chez --script tools/chez/check-whitespace.ss
+
+Use l for output, k to stop, and C-u a to require a passing check before
+applying.  Plain a still applies without requiring a check.  Changing
+the selection invalidates the result.  See EVOLUTION.md for details.
+
 Use M-x cf-emacs-chez-edit-lines with the same scripts to send only
 the full lines touched by the active region, or the current line when
 there is no region.  Script offsets start at zero in that input.

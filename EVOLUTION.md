@@ -1075,6 +1075,51 @@ text bytes. This excludes index data, temporary storage and Lisp objects.
 Opening **v** also copies the entire candidate into a separate gap buffer.
 The branch itself needs no preview buffer, file or undo history.
 
+### Checking a candidate before applying it
+
+In the review window press **c** and enter a trusted executable and its
+arguments. Double-quote arguments containing spaces. Emacs runs the
+program directly in the source buffer's local default directory. There
+is no shell expansion, temporary source file or automatic project command.
+The program runs with your account permissions and can have side effects.
+Use tools that read stdin to EOF and exit zero on success. For example,
+with Chez on PATH and the repository root as the working directory, run
+
+```sh
+chez --script tools/chez/check-whitespace.ss
+```
+
+The checker receives the **entire accessible candidate**, including
+unsaved text, even if the earlier edit script received only selected
+lines. It sees the proposed result on stdin. Opening the original file
+from disk would still read its saved contents.
+
+**l** shows the first 8,192 characters of combined stdout and stderr.
+**k** stops the checker. Toggling an edit or closing the review cancels
+any pending check. A new check replaces the previous one. Stale reviews
+cannot be applied. **C-u a** requires a passing result for the current
+selection. Plain **a** retains manual application without that requirement.
+Neither action runs a checker automatically.
+
+With `(cf-emacs-capability-p 'snapshot-check)`, Elisp can use the same
+nonblocking pipe on a captured or detached snapshot without opening a
+review. No changes to existing Chez edit scripts are required.
+
+```elisp
+(require 'cf-emacs-check)
+(cf-emacs-snapshot-check
+ (cf-emacs-buffer-snapshot)
+ '("chez" "--script" "tools/chez/check-whitespace.ss")
+ (lambda (_process result)
+   (message "%s %s" (plist-get result :status) (plist-get result :output))))
+```
+
+The callback reports `passed`, `failed`, `signal` or `incomplete`, the
+exit code or signal number in `:exit`, and a `:truncated` flag. A zero
+exit before all bytes reach the pipe is incomplete. Full delivery to
+the pipe cannot prove the tool consumed or validated every byte. API
+callers outside review mode must check source freshness themselves.
+
 ### Sending selected lines to Chez
 
 Use `M-x cf-emacs-chez-edit-lines` with `tools/chez/trim.ss` or
