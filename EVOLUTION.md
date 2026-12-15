@@ -335,7 +335,11 @@ path if Chez is installed under a name other than chez or chezscheme.
 
 Only run trusted local scripts. They execute with your account permissions
 and receive the entire accessible region, including unsaved text. The host
-copies plain text to stdin as UTF-8 with Unix line endings. One process
+copies plain text to stdin as UTF-8 without newline conversion. CR, LF,
+NUL and a leading U+FEFF count as ordinary characters. Chez's
+`utf8->string` consumes an initial UTF-8 signature, so restore that
+character as in `tools/chez/trim.ss` before computing offsets. Raw bytes,
+surrogates and characters outside Unicode are rejected. One process
 per request binds the reply to the original buffer, character modification
 tick and narrowing. Stdout must contain one JSON array of edits in ascending
 order, for example `[[0,1,"A"],[3,4,""]]`. Each triple gives a zero-based

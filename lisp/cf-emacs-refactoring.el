@@ -27,6 +27,13 @@
     ('chez-snapshot (and (cf-emacs--chez) t))
     (_ nil)))
 
+(defun cf-emacs--unicode-text (text)
+  "Reject TEXT that cannot round-trip as UTF-8 scalar values."
+  (let ((case-fold-search nil))
+    (when (string-match-p "[^\0-\ud7ff\ue000-\U0010ffff]" text)
+      (user-error "Expected Unicode text without raw bytes or surrogates")))
+  text)
+
 (defun cf-emacs--apply (tick begin end edits)
   "Apply ordered snapshot EDITS for TICK and accessible bounds BEGIN and END."
   (unless (and (= tick (buffer-chars-modified-tick))
@@ -69,7 +76,8 @@
                      (error "Chez process failed"))
                    (unless (buffer-live-p source) (error "Source buffer killed"))
                    (let ((edits (with-current-buffer output
-                                  (json-parse-string (buffer-string)))))
+                                  (json-parse-string
+                                   (cf-emacs--unicode-text (buffer-string))))))
                      (with-current-buffer source
                        (cf-emacs--apply tick begin end edits))))
                (when (buffer-live-p output) (kill-buffer output)))
@@ -93,7 +101,8 @@ CALLBACK receives the edit count or an error object.  Return the process."
          (source (current-buffer))
          (tick (buffer-chars-modified-tick))
          (begin (point-min)) (end (point-max))
-         (text (buffer-substring-no-properties begin end))
+         (text (cf-emacs--unicode-text
+                (buffer-substring-no-properties begin end)))
          (output (generate-new-buffer " *Chez edits*"))
          (output-sent nil) (proc nil))
     (unwind-protect

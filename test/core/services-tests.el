@@ -107,3 +107,24 @@
                           :type 'wrong-type-argument))
           (should (= before (length (directory-files "/dev/fd")))))
       (delete-file file))))
+
+(ert-deftest cf-snapshot-unicode ()
+  (dolist (c '(0 #xd7ff #xe000 #x10ffff))
+    (should (equal (cf-emacs--unicode-text (string c)) (string c))))
+  (dolist (c '(#xd800 #xdfff #x110000 #x3fff80))
+    (should-error (cf-emacs--unicode-text (string c)) :type 'user-error)))
+
+(ert-deftest cf-chez-literal-text ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (dolist (sample '(("" "" 0)
+                    ("\ufeffX \r\n\0 \rZ " "\ufeffX\r\n\0\rZ" 3)
+                    ("\ufeff\ufeff😀e\u0301\t" "\ufeff\ufeff😀e\u0301" 1)))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert (car sample))
+      (let* (result
+             (proc (cf-emacs-chez-edit cf-test-script (lambda (r) (setq result r)))))
+        (with-timeout (5 (ert-fail "Timed out"))
+          (while (not result) (accept-process-output proc 0.05)))
+        (should (equal result (nth 2 sample)))
+        (should (equal (buffer-string) (nth 1 sample)))))))
