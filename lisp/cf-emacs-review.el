@@ -226,7 +226,7 @@ With prefix CHECKED, require a passing check for this selection."
   "Escape line breaks and controls in TEXT while retaining Unicode."
   (decode-coding-string (json-serialize text) 'utf-8-unix))
 
-(defun cf-emacs-review--insert (snapshot index edit)
+(defun cf-emacs-review--insert (snapshot index edit conflict)
   (pcase-let* ((`[,a ,b ,text] edit)
                (start (point))
                (line (cf-emacs-snapshot-line-at snapshot a))
@@ -234,7 +234,11 @@ With prefix CHECKED, require a passing check for this selection."
                (left (max (car bounds) (- a 24)))
                (right (max b (min (cdr bounds) (+ b 24)))))
     (aset cf-emacs-review--positions index start)
-    (insert (format "[x] Line %d  [%d, %d)\n" (1+ line) a b))
+    (insert (format "[%s] Line %d  [%d, %d)\n" (if conflict " " "x") (1+ line) a b))
+    (when conflict
+      (aset cf-emacs-review--selected index nil)
+      (insert (propertize (format "Conflict   Original text  %s\n" (cf-emacs-review--quote conflict))
+                          'face 'warning)))
     (let ((prefix (cf-emacs-snapshot-text snapshot left a))
           (suffix (cf-emacs-snapshot-text snapshot b right)))
       (let ((old (cf-emacs-snapshot-text snapshot a b)))
@@ -246,7 +250,7 @@ With prefix CHECKED, require a passing check for this selection."
                             'face 'diff-added))))
     (put-text-property start (point) 'cf-review-index index)))
 
-(defun cf-emacs-review--open (snapshot batch &optional origin)
+(defun cf-emacs-review--open (snapshot batch &optional origin conflicts)
   "Create a private review for a validated descending BATCH, or return 0."
   (unless (cf-emacs-snapshot-current-p snapshot)
     (error "Stale buffer snapshot"))
@@ -271,19 +275,26 @@ With prefix CHECKED, require a passing check for this selection."
                   cf-emacs-review--selected (make-bool-vector (length cf-emacs-review--edits) t))
             (let ((inhibit-read-only t))
               (cl-loop for edit across cf-emacs-review--edits for i from 0
-                       do (cf-emacs-review--insert snapshot i edit)))
+                       do (cf-emacs-review--insert snapshot i edit
+                                                   (and conflicts (aref conflicts i)))))
             (goto-char (point-min))
             (set-buffer-modified-p nil)
             (setq cf-emacs-review--tick (buffer-chars-modified-tick)
                   ready review))
         (unless ready (kill-buffer review))))))
 
-(defun cf-emacs-review-edits (snapshot edits)
+(defun cf-emacs-review-edits (snapshot edits &optional conflicts)
   "Return a review buffer for EDITS on SNAPSHOT, or 0 for no edits.
-Use the same input format as `cf-emacs-apply-edits'.  Display the
-returned buffer with `pop-to-buffer' to select and commit edits."
+Use the same input format as `cf-emacs-apply-edits'.  Optional CONFLICTS
+is a parallel vector of nil or original text for initially unchecked edits.
+Display the returned buffer with `pop-to-buffer' to select and commit edits."
+  (when (and conflicts
+             (not (and (vectorp conflicts) (= (length conflicts) (length edits))
+                       (seq-every-p (lambda (v) (or (null v) (stringp v))) conflicts))))
+    (error "Expected one conflict annotation per edit"))
   (cf-emacs-review--open
-   snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot))))
+   snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot))
+   nil conflicts))
 
 (provide 'cf-emacs-review)
 ;;; cf-emacs-review.el ends here

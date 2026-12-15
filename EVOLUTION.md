@@ -812,9 +812,9 @@ Each reader has one attached draft for the whole range. **e** returns that
 buffer, or recreates it from the latest acknowledged text if it was
 killed. A fresh page read (including the same page), refresh, file
 change or disconnect drops the helper branch. The existing local draft
-remains editable but detached. To recover after a conflict, reopen the
-page, create a new draft and review the differences before transferring
-edits. For a durable copy, write the draft to a separate file. It holds
+remains editable but detached. Use the recovery review below to compare
+it with a new version. For a durable copy, write the draft to a separate
+file. It holds
 only the selected range and its edits.
 
 Each helper connection starts at revision zero. Every successful page
@@ -838,7 +838,7 @@ match for the proposed result advances the client base. Typing can
 continue while waiting. The next synchronization compares the new text
 to the last acknowledged proposal. Edits can span any boundaries inside
 the selected range. Expanding an existing draft in place, automatic
-retries, shared drafts and conflict merges remain unsupported.
+retries and shared drafts remain unsupported.
 Use matching editor and helper builds for this protocol extension.
 
 `tools.remote` checks stale replay even after restoring identical bytes,
@@ -846,6 +846,49 @@ invalid ranges, incomplete bodies and disk preservation.
 `editor.remote-pages` covers concurrent typing, undo, detachment, cache
 hits, split CRLF edits, eight-page replacement, fragmented responses,
 size limits and SSH argument handling through the local stand-in.
+
+### Recover a detached draft
+
+Each open draft retains its original range bytes, page coordinates and
+helper command after the reader is closed. A confirmed save updates
+that base to the saved bytes, including when more typing arrives during
+the save. Recovery is in memory only. Closing the draft loses this state.
+
+1. Press **C-c C-r** (`cf-emacs-remote-recover`) in the detached draft.
+   This starts a separate reader with the same path, width, starting page
+   and save permission. For SSH it starts a new connection. The helper
+   receives the page request only.
+2. After loading, press **m** (`cf-emacs-remote-merge`) in that viewer.
+   The editor compares the base to the current local draft and the fresh
+   file range. It creates a separate draft from disk and a review of
+   proposed local changes. Identical changes are skipped. The old draft
+   stays intact. If there are no changes to recover, only the new draft
+   opens.
+3. The review starts with independent local changes checked. Touching or
+   overlapping changes on both sides form a single conflict. These start
+   unchecked, including competing insertions at the same offset. Each
+   conflict shows the original text, the current version on the minus
+   line and the proposed local version on the plus line. **SPC** toggles
+   inclusion, **v** previews and **a** applies the selection to the new
+   draft in one undo step. **q** leaves the file version in that draft.
+   The review freezes local changes when created. Changing its destination
+   draft invalidates the proposal.
+4. Inspect the result. Synchronization and reviewed saves remain separate
+   commands. No recovery action uploads draft text or replaces the file.
+
+This uses the native comparison behind `replace-region-contents` without
+modifying either input. Each comparison has a 50 ms target and a maximum
+of 512 change runs. The time check is periodic. Ambiguous repeated text
+may align in more than one way, so inspect the preview. Partial file
+ranges require unchanged byte start, length and total file size. Recovery
+does not search for moved content. If the bounds or comparison budget
+fail, compare the buffers manually. A file that fits entirely in both
+views may grow or shrink.
+
+Elisp can test `(cf-emacs-capability-p 'page-recovery)`. The optional
+third argument to `cf-emacs-review-edits` is a vector parallel to the
+edits. A string gives the original text for a conflict, while nil keeps
+the usual checked state. Existing two-argument calls are unchanged.
 
 ### Reviewed range saves
 
@@ -2082,8 +2125,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
-   Verify reviewed range saves on Linux and over SSH, then add conflict
-   recovery for detached drafts.
+   Verify reviewed range saves and draft recovery on Linux and over SSH.
+   Investigate relocation of shifted ranges with repeated text.
    Connect multiplexed editing sessions across hosts. Keep the local server,
    remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.

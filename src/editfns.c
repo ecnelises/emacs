@@ -2443,6 +2443,25 @@ static bool compareseq_early_abort (struct context *);
 #include "minmax.h"
 #include "diffseq.h"
 
+static Lisp_Object replace_region_1 (Lisp_Object, Lisp_Object, Lisp_Object,
+                                     Lisp_Object, Lisp_Object, Lisp_Object, bool);
+
+#ifdef EMACS_CORE
+DEFUN ("internal--region-changes", Finternal__region_changes,
+       Sinternal__region_changes, 1, 1, 0,
+       doc: /* Compare accessible text with string SOURCE without editing.
+Return ascending [BEG END NEW-BEG NEW-END] ranges in zero-based
+characters, or t when the time or change count budget is exceeded.  */)
+  (Lisp_Object source)
+{
+  CHECK_STRING (source);
+  if (ZV - BEGV > EMACS_PAGE_DRAFT_BYTES || SCHARS (source) > EMACS_PAGE_DRAFT_BYTES)
+    error ("Comparison exceeds draft limit");
+  return replace_region_1 (make_fixnum (BEGV), make_fixnum (ZV), source,
+                           make_float (0.05), make_fixnum (4096), Qnil, true);
+}
+#endif
+
 DEFUN ("replace-region-contents", Freplace_region_contents,
        Sreplace_region_contents, 3, 6,
        "(list (if (use-region-p) (region-beginning) (point-min)) \
@@ -2493,6 +2512,14 @@ and with current buffer narrowed to BEG..END, and should return
 a buffer or a string.  But this is deprecated.  */)
   (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
    Lisp_Object max_secs, Lisp_Object max_costs, Lisp_Object inherit)
+{
+  return replace_region_1 (beg, end, source, max_secs, max_costs, inherit, false);
+}
+
+static Lisp_Object
+replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
+                  Lisp_Object max_secs, Lisp_Object max_costs, Lisp_Object inherit,
+                  bool compare_only)
 {
   validate_region (&beg, &end);
   ptrdiff_t min_a = XFIXNUM (beg);
@@ -2554,11 +2581,14 @@ a buffer or a string.  But this is deprecated.  */)
      empty.  */
 
   if (a_empty && b_empty)
-    return Qt;
+    return compare_only ? Qnil : Qt;
   else if (a_empty || b_empty
 	   || EQ (max_secs, make_fixnum (0))
 	   || EQ (max_costs, make_fixnum (0)))
     {
+      if (compare_only)
+        return list1 (CALLN (Fvector, make_fixnum (0), make_fixnum (size_a),
+                             make_fixnum (0), make_fixnum (size_b)));
       replace_range (min_a, min_a + size_a, source, true, false, inh);
       return Qt;
     }
@@ -2646,6 +2676,8 @@ a buffer or a string.  But this is deprecated.  */)
 
   if (early_abort)
     {
+      if (compare_only)
+        return SAFE_FREE_UNBIND_TO (count, Qt);
       Lisp_Object src = CALLN (Fvector, source_buffer,
 			       make_fixnum (BUF_BEGV (b)),
 			       make_fixnum (BUF_ZV (b)));
@@ -2654,7 +2686,10 @@ a buffer or a string.  But this is deprecated.  */)
       return Qnil;
     }
 
-  Fundo_boundary ();
+  Lisp_Object changes = Qnil;
+  int change_count = 0;
+  if (!compare_only)
+    Fundo_boundary ();
   bool modification_hooks_inhibited = false;
 
   /* We are going to make a lot of small modifications, and having the
@@ -2662,7 +2697,7 @@ a buffer or a string.  But this is deprecated.  */)
      Instead, we announce a single modification for the entire
      modified region.  But don't do that if the caller inhibited
      modification hooks, because then they don't want that.  */
-  if (!inhibit_modification_hooks)
+  if (!compare_only && !inhibit_modification_hooks)
     {
       prepare_to_modify_buffer (min_a, min_a + size_a, NULL);
       specbind (Qinhibit_modification_hooks, Qt);
@@ -2697,14 +2732,28 @@ a buffer or a string.  But this is deprecated.  */)
           eassert (beg_a <= end_a);
           eassert (beg_b <= end_b);
           eassert (beg_a < end_a || beg_b < end_b);
-          ASET (src, 1, make_fixed_natnum (beg_b));
-          ASET (src, 2, make_fixed_natnum (end_b));
-          replace_range (beg_a, end_a, src, true, false, inh);
+          if (compare_only)
+            {
+              if (++change_count > 512)
+                return SAFE_FREE_UNBIND_TO (count, Qt);
+              Lisp_Object range = CALLN (Fvector, make_fixnum (i),
+                                         make_fixnum (end_a - min_a),
+                                         make_fixnum (j), make_fixnum (end_b - min_b));
+              changes = Fcons (range, changes);
+            }
+          else
+            {
+              ASET (src, 1, make_fixed_natnum (beg_b));
+              ASET (src, 2, make_fixed_natnum (end_b));
+              replace_range (beg_a, end_a, src, true, false, inh);
+            }
 	}
       --i;
       --j;
     }
 
+  if (compare_only)
+    return SAFE_FREE_UNBIND_TO (count, changes);
   SAFE_FREE_UNBIND_TO (count, Qnil);
 
   if (modification_hooks_inhibited)
@@ -5492,6 +5541,9 @@ know how to get the kernel version on the underlying OS.  */);
 
   defsubr (&Sinsert_buffer_substring);
   defsubr (&Scompare_buffer_substrings);
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__region_changes);
+#endif
   defsubr (&Sreplace_region_contents);
   defsubr (&Ssubst_char_in_region);
   defsubr (&Stranslate_region_internal);

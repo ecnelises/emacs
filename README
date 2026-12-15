@@ -112,6 +112,13 @@ suffix on the file host.  Use r in the viewer to reload after a save.
 If the reply is lost, check the file before retrying.  See "Reviewed
 range saves" in EVOLUTION.md for conflict and filesystem limitations.
 
+From a detached draft, press C-c C-r to reopen the original range.
+Once it loads, press m in the new viewer to review recovery.  Conflicts
+start unchecked.  Use SPC to toggle an edit, v to preview, a to apply
+the selection to a new draft in one undo step, or q to discard the
+review.  The old draft stays open.  Recovery never sends edits or
+saves the file.  Synchronize and review a save separately.
+
 Build the standalone Unix helper with
 
     cmake --preset core

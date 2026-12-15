@@ -426,6 +426,176 @@
           (when (buffer-live-p review) (kill-buffer review))
           (kill-buffer draft))))))
 
+(ert-deftest cf-page-diff-readonly ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "xa😀bcdey")
+    (narrow-to-region 2 8)
+    (goto-char 4)
+    (let ((tick (buffer-chars-modified-tick))
+          (undo buffer-undo-list)
+          (buffer-read-only t)
+          (before-change-functions (list (lambda (&rest _) (ert-fail "Unexpected change")))))
+      (should (equal (internal--region-changes "a中bcdx") '([1 2 1 2] [5 6 5 6])))
+      (should (equal (internal--region-changes "") '([0 6 0 0])))
+      (should-not (internal--region-changes "a😀bcde"))
+      (should (= tick (buffer-chars-modified-tick)))
+      (should (eq undo buffer-undo-list))
+      (should (= 4 (point)))
+      (should (equal (buffer-string) "a😀bcde"))))
+  (with-temp-buffer
+    (should (equal (internal--region-changes "😀") '([0 0 0 1])))
+    (should-not (internal--region-changes ""))
+    (should-error (internal--region-changes (make-string 294913 32)))))
+
+(ert-deftest cf-page-recovery-plan ()
+  (require 'cf-emacs-recover)
+  (should (equal (cf-emacs-recover--plan "abcde" "AbcdE" "ab😀中de")
+                 '([[0 1 "A"] [5 6 "E"]] . [nil nil])))
+  (should (equal (cf-emacs-recover--plan "abc" "aLbc" "aRbc")
+                 '([[1 2 "L"]] . [""])))
+  (should (equal (cf-emacs-recover--plan "abc" "aXc" "aXc") '([] . [])))
+  (should (equal (cf-emacs-recover--plan "abc" "abc" "") '([] . [])))
+  (should (equal (cf-emacs-recover--plan "abc" "ac" "aZc")
+                 '([[1 2 ""]] . ["b"])))
+  (should (equal (cf-emacs-recover--plan "" "😀" "") '([[0 0 "😀"]] . [nil])))
+  (cl-letf (((symbol-function 'internal--region-changes) (lambda (_) t)))
+    (should-error (cf-emacs-recover--plan "x" "y" "z") :type 'user-error)))
+
+(ert-deftest cf-page-recovery-review ()
+  (cf-page-test "a-b-c-d-e"
+    (let (old fresh review save)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path 0 t))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (setq old (cf-emacs-remote-edit)))
+            (with-current-buffer old
+              (erase-buffer)
+              (insert "A-b-😀-d-E")
+              (should-error (cf-emacs-remote-recover) :type 'user-error))
+            (write-region "a-BB-X-d-e" nil path nil 'silent)
+            (with-current-buffer reader (cf-page-wait-for-change "a-b-c-d-e"))
+            (kill-buffer reader)
+            (setq reader (with-current-buffer old (cf-emacs-remote-recover)))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) "a-BB-X-d-e"))
+              (setq review (cf-emacs-remote-merge)
+                    fresh cf-emacs-remote--draft))
+            (with-current-buffer review
+              (should (string-match-p "Conflict" (buffer-string)))
+              (should (equal "A-BB-X-d-E"
+                             (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+              (cf-emacs-review-next)
+              (cf-emacs-review-toggle)
+              (should (equal "A-BB-😀-d-E"
+                             (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+              (should (= 3 (cf-emacs-review-apply))))
+            (with-current-buffer fresh
+              (should (equal (buffer-string) "A-BB-😀-d-E"))
+              (undo-only 1)
+              (should (equal (buffer-string) "a-BB-X-d-e")))
+            (with-current-buffer reader
+              (should (= cf-emacs-remote--revision 1))
+              (setq review (cf-emacs-remote-merge)))
+            (with-current-buffer review (should (= 2 (cf-emacs-review-apply))))
+            (should (equal (cf-page-disk path) "a-BB-X-d-e"))
+            (with-current-buffer fresh (cf-emacs-remote-sync))
+            (with-current-buffer reader (should (cf-page-wait)))
+            (setq save (with-current-buffer fresh (cf-emacs-remote-review-save)))
+            (with-current-buffer save (cf-emacs-remote-approve-save))
+            (with-current-buffer reader (cf-page-wait) (should cf-emacs-remote--saved))
+            (should (equal "A-BB-X-d-E" (cf-page-disk path)))
+            (with-current-buffer old
+              (should (buffer-modified-p))
+              (should (equal "A-b-😀-d-E" (buffer-string)))))
+        (dolist (b (list old fresh review save))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-recovery-keys ()
+  (save-window-excursion
+    (cf-page-test "a-b-c"
+      (let (old fresh review)
+        (unwind-protect
+            (progn
+              (setq reader (cf-emacs-view-large-file path))
+              (switch-to-buffer reader)
+              (should (cf-page-wait))
+              (execute-kbd-macro (kbd "e"))
+              (should (derived-mode-p 'cf-emacs-remote-draft-mode))
+              (setq old (current-buffer))
+              (erase-buffer)
+              (insert "A-b-C")
+              (kill-buffer reader)
+              (write-region "a-b-X" nil path nil 'silent)
+              (execute-kbd-macro (kbd "C-c C-r"))
+              (should (derived-mode-p 'cf-emacs-remote-mode))
+              (setq reader (current-buffer))
+              (should (cf-page-wait))
+              (execute-kbd-macro (kbd "m"))
+              (should (derived-mode-p 'cf-emacs-review-mode))
+              (setq review (current-buffer)
+                    fresh (buffer-local-value 'cf-emacs-remote--draft reader))
+              (execute-kbd-macro (kbd "n SPC a"))
+              (should (equal (with-current-buffer fresh (buffer-string)) "A-b-C"))
+              (should (equal (cf-page-disk path) "a-b-X")))
+          (dolist (b (list old fresh review))
+            (when (buffer-live-p b) (kill-buffer b))))))))
+
+(ert-deftest cf-page-recovery-after-save ()
+  ;; Subsequent local typing must be compared to the acknowledged file,
+  ;; not the version that preceded the save.
+  (cf-page-test "abc"
+    (let (old fresh review save)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path 0 t))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (setq old (cf-emacs-remote-edit)))
+            (with-current-buffer old (insert "X") (cf-emacs-remote-sync))
+            (with-current-buffer reader (should (cf-page-wait)))
+            (setq save (with-current-buffer old (cf-emacs-remote-review-save)))
+            (with-current-buffer save (cf-emacs-remote-approve-save))
+            (with-current-buffer old (goto-char (point-max)) (insert "!"))
+            (with-current-buffer reader (cf-page-wait) (should cf-emacs-remote--saved))
+            (kill-buffer reader)
+            (write-region "Yabc" nil path nil 'silent)
+            (setq reader (with-current-buffer old (cf-emacs-remote-recover)))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) "Yabc"))
+              (setq review (cf-emacs-remote-merge) fresh cf-emacs-remote--draft))
+            (with-current-buffer review
+              (should-not (string-match-p "Conflict" (buffer-string)))
+              (should (equal "Yabc!" (cf-emacs-snapshot-text (cf-emacs-review-snapshot)))))
+            (with-current-buffer fresh (insert "more"))
+            (with-current-buffer review (should-error (cf-emacs-review-apply)))
+            (should (equal "Yabc" (cf-page-disk path))))
+        (dolist (b (list old fresh review save))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-recovery-clipped ()
+  (cf-page-test (concat (make-string 32768 ?x) "tail")
+    (let (old)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path 1))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) "tail"))
+              (setq old (cf-emacs-remote-edit)))
+            (with-current-buffer old (insert "local"))
+            (kill-buffer reader)
+            (write-region (concat "insert" (make-string 32768 ?x) "tail") nil path nil 'silent)
+            (setq reader (with-current-buffer old (cf-emacs-remote-recover)))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (should-not cf-emacs-remote--target)
+              (should-error (cf-emacs-remote-merge) :type 'user-error)
+              (should-not cf-emacs-remote--draft))
+            (should (equal "localtail" (with-current-buffer old (buffer-string)))))
+        (when (buffer-live-p old) (kill-buffer old))))))
+
 (ert-deftest cf-page-cache-limit ()
   (cf-page-test (make-string (* 9 32768) ?x)
     (setq reader (cf-emacs-view-large-file path))

@@ -65,6 +65,9 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('page-recovery (and (fboundp 'internal--region-changes)
+                         (cf-emacs-capability-p 'edit-review)
+                         (locate-library "cf-emacs-recover") t))
     ('paged-file (and (fboundp 'internal--process-send-page-edit)
                       (fboundp 'internal--page-digest)
                       (fboundp 'internal--process-send-frame)
@@ -142,7 +145,7 @@
       (process-put pipe 'diagnostics
                    (concat previous (substring text 0 (min space (length text))))))))
 
-(declare-function cf-emacs-review--open "cf-emacs-review" (snapshot batch &optional origin))
+(declare-function cf-emacs-review--open "cf-emacs-review" (snapshot batch &optional origin conflicts))
 
 (defun cf-emacs--chez-batch (snapshot span edits)
   "Validate EDITS inside SPAN before translating to SNAPSHOT coordinates."
