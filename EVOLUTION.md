@@ -459,6 +459,40 @@ all phases, which can overlap those timings. For programmatic access,
 `(command-jank-samples nil t)` returns vectors of the form
 `[command total pre body post gcs]` without clearing the history.
 
+### Shared snapshot API
+
+After loading `cf-emacs-refactoring`, the capability `buffer-snapshot`
+is independent of Chez. Use `cf-emacs-buffer-snapshot` on the current
+buffer or pass a live buffer explicitly. It captures accessible Unicode
+text without properties. The returned object is opaque. The string from
+`cf-emacs-snapshot-text` is a copy, safe to change or keep after the source
+is killed. Read-only buffers support capture. Writes require undo and an
+editable target.
+
+```elisp
+(require 'cf-emacs-snapshot)
+(with-temp-buffer
+  (buffer-enable-undo)
+  (insert "A😀B")
+  (let ((snapshot (cf-emacs-buffer-snapshot)))
+    (cf-emacs-apply-edits snapshot [[1 2 "中"] [3 3 "!"]])
+    (list (cf-emacs-snapshot-text snapshot) (buffer-string)
+          (cf-emacs-snapshot-current-p snapshot))))
+;; => ("A😀B" "A中B!" nil)
+```
+
+`cf-emacs-apply-edits` targets the captured buffer even when another is
+current. It checks the character tick and accessible bounds, validates
+all edits, copies replacement strings without properties and applies the
+batch from the end in one undo group. A second transaction cannot enter
+the same buffer through a modification hook, including via indirect buffers.
+A text swap or multibyte mode change advances the character tick even
+when the buffer length is unchanged. Property-only changes leave it alone.
+Check `cf-emacs-snapshot-current-p` to discard obsolete work early. The
+commit checks again. Offsets count Unicode characters from zero.
+
+### Chez scripts
+
 Run the following from the checkout root in an editable text buffer
 with undo enabled. Set `cf-emacs-chez-program` to the absolute executable
 path if Chez is installed under a name other than chez or chezscheme.
@@ -472,10 +506,12 @@ path if Chez is installed under a name other than chez or chezscheme.
 Only run trusted local scripts. They execute with your account permissions
 and receive the entire accessible region, including unsaved text. The host
 copies plain text to stdin as UTF-8 without newline conversion. CR, LF,
-NUL and a leading U+FEFF count as ordinary characters. Chez's
-`utf8->string` consumes an initial UTF-8 signature, so restore that
-character as in `tools/chez/trim.ss` before computing offsets. Raw bytes,
-surrogates and characters outside Unicode are rejected. One process
+NUL and a leading U+FEFF count as ordinary characters. The library
+`tools/chez/cf/snapshot.sls` preserves that leading character and writes
+escaped JSON. Keep the `cf` directory beside the example scripts when
+copying them. Existing standalone scripts can keep their wire format.
+Raw bytes, surrogates and characters outside Unicode are rejected.
+One process
 per request binds the reply to the original buffer, character modification
 tick and narrowing. Stdout must contain one JSON array of edits in ascending
 order, for example `[[0,1,"A"],[3,4,""]]`. Each triple gives a zero-based
@@ -484,10 +520,30 @@ the accessible start, including combining marks separately. Empty ranges
 insert text. Overlap, stale replies, invalid ranges and process failures
 reject the batch. Large snapshots still require main-thread copying and
 pipe writes. The optional callback receives an edit count or error object.
+Stdout is parsed as strict UTF-8 JSON. Diagnostics on stderr are separate.
+Concurrent callbacks can arrive in either order.
+
+For a Scheme extension, put a script beside `trim.ss` and use the following
+pattern. This example inserts a prefix only when the snapshot is nonempty.
+
+```scheme
+(import (chezscheme))
+(library-directories (cons (path-parent (car (command-line))) (library-directories)))
+(import (cf snapshot))
+(define text (read-snapshot))
+(write-edits (if (zero? (string-length text)) '() (list (vector 0 0 "> "))))
+```
+
+`normalize.ss` uses NFC on each changed line, preserving line separators.
+It replaces whole changed lines, so text properties in those lines can
+be lost. Use it on plain text where canonical normalization is wanted.
 
 `(cf-emacs-capability-p 'command-jank)` checks for the native sampler.
-Unknown capabilities return nil. CTest runs the process round trip when
-Chez is on PATH and always tests validation, rollback and command sampling.
+Unknown capabilities return nil. CTest's `editor.services` covers Elisp
+validation, rollback and command sampling. `editor.chez` runs the actual
+process tests or reports a skip if Chez is absent from PATH. To select
+an executable at configure time, pass `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`.
+This CMake setting affects tests only. An invalid explicit path fails the test.
 
 ## Remaining stages
 
@@ -507,7 +563,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Move versioned snapshot and edit operations behind a common buffer API.
+4. Move the shared snapshot API from Elisp into the C++ buffer layer.
    Introduce persistent rope storage and asynchronous I/O incrementally.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,

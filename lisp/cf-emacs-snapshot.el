@@ -1,0 +1,110 @@
+;;; cf-emacs-snapshot.el --- Versioned text edits -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Capture accessible Unicode text and commit character-indexed edits.
+;; Buffer objects and ticks stay inside the editor.
+
+;;; Code:
+
+(require 'cl-lib)
+
+(cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
+                                 (:copier nil))
+  (buffer nil :read-only t)
+  (tick nil :read-only t)
+  (begin nil :read-only t)
+  (text nil :read-only t))
+
+(defun cf-emacs--unicode-text (text)
+  "Reject TEXT that cannot round-trip as UTF-8 scalar values."
+  (let ((case-fold-search nil))
+    (when (string-match-p "[^\0-\ud7ff\ue000-\U0010ffff]" text)
+      (user-error "Expected Unicode text without raw bytes or surrogates")))
+  text)
+
+(defun cf-emacs-buffer-snapshot (&optional buffer)
+  "Capture the accessible Unicode text of BUFFER, defaulting to current.
+Use `cf-emacs-snapshot-text' to read the result and `cf-emacs-apply-edits'
+to submit edits to the original buffer.  Read-only buffers can be read."
+  (with-current-buffer (or buffer (current-buffer))
+    (unless enable-multibyte-characters (user-error "Expected a text buffer"))
+    (let ((begin (point-min)))
+      (cf-emacs--snapshot-create
+       :buffer (current-buffer) :tick (buffer-chars-modified-tick) :begin begin
+       :text (cf-emacs--unicode-text
+              (buffer-substring-no-properties begin (point-max)))))))
+
+(defun cf-emacs-snapshot-text (snapshot)
+  "Return a property-free copy of the captured text of SNAPSHOT."
+  (copy-sequence (cf-emacs--snapshot-text snapshot)))
+
+(defun cf-emacs-snapshot-current-p (snapshot)
+  "Return non-nil if SNAPSHOT still matches its source text and bounds."
+  (let ((source (cf-emacs--snapshot-buffer snapshot)))
+    (and (buffer-live-p source)
+         (with-current-buffer source
+           (and enable-multibyte-characters
+                (= (cf-emacs--snapshot-tick snapshot) (buffer-chars-modified-tick))
+                (= (cf-emacs--snapshot-begin snapshot) (point-min))
+                (= (length (cf-emacs--snapshot-text snapshot))
+                   (- (point-max) (point-min))))))))
+
+(defun cf-emacs--prepare-edits (edits size)
+  "Validate EDITS against SIZE and copy them into descending order."
+  (unless (vectorp edits) (error "Expected an array of edits"))
+  (let ((last 0) prepared)
+    (mapc (lambda (edit)
+            (pcase edit
+              (`[,(and (pred integerp) a) ,(and (pred integerp) b)
+                 ,(and (pred stringp) text)]
+               (unless (<= last a b size)
+                 (error "Overlapping or out-of-range edits"))
+               ;; Do not retain caller-owned vectors, strings or properties
+               ;; across calls to buffer modification hooks.
+               (push (vector a b (substring-no-properties
+                                  (cf-emacs--unicode-text text)))
+                     prepared)
+               (setq last b))
+              (_ (error "Invalid edit"))))
+          edits)
+    prepared))
+
+(defvar cf-emacs--committing nil
+  "Base buffers with an active snapshot transaction on this call stack.")
+
+(defun cf-emacs-apply-edits (snapshot edits)
+  "Apply EDITS to the source of SNAPSHOT and return the edit count.
+EDITS is a vector of [START END TEXT] vectors in ascending order.
+Offsets count characters from zero, excluding END.  Reject stale
+snapshots and overlapping ranges.  Commit as a single undo step."
+  (unless (buffer-live-p (cf-emacs--snapshot-buffer snapshot))
+    (error "Source buffer killed"))
+  (unless (cf-emacs-snapshot-current-p snapshot)
+    (error "Stale buffer snapshot"))
+  (let ((begin (cf-emacs--snapshot-begin snapshot))
+        (batch (cf-emacs--prepare-edits
+                edits (length (cf-emacs--snapshot-text snapshot)))))
+    (when batch
+      (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
+        (barf-if-buffer-read-only)
+        (when (eq buffer-undo-list t) (error "Undo disabled"))
+        ;; A before-change function may wait for another script while
+        ;; the old tick still matches.  Include indirect buffers too.
+        (let ((base (or (buffer-base-buffer) (current-buffer))))
+          (when (memq base cf-emacs--committing)
+            (error "Snapshot transaction already in progress"))
+          (let ((cf-emacs--committing (cons base cf-emacs--committing)))
+            (undo-boundary)
+            (save-excursion
+              (atomic-change-group
+                (with-undo-amalgamate
+                  (pcase-dolist (`[,a ,b ,replacement] batch)
+                    (goto-char (+ begin a))
+                    (delete-region (point) (+ begin b))
+                    (insert replacement)))))
+            (undo-boundary))))))
+  (length edits))
+
+(provide 'cf-emacs-snapshot)
+;;; cf-emacs-snapshot.el ends here

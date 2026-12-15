@@ -136,10 +136,20 @@ if(BUILD_TESTING)
   add_test(NAME editor.utf16 COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/utf16-tests.el"
     -f ert-run-tests-batch-and-exit)
+  set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH
+      "Optional Chez executable for editor.chez, otherwise search PATH at test time")
+  set(service_tests "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el")
   add_test(NAME editor.services COMMAND "${editor_dir}/src/emacs" -Q --batch
-    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el"
-    -f ert-run-tests-batch-and-exit)
-  set_tests_properties(editor.services PROPERTIES TIMEOUT 20)
+    -l "${service_tests}"
+    --eval "(ert-run-tests-batch-and-exit '(not \"^cf-chez-\"))")
+  add_test(NAME editor.chez COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${service_tests}" -f cf-test-run-chez)
+  set_tests_properties(editor.services editor.chez PROPERTIES TIMEOUT 20)
+  set_tests_properties(editor.chez PROPERTIES SKIP_RETURN_CODE 77)
+  if(EMACS_CHEZ_EXECUTABLE)
+    set_tests_properties(editor.chez PROPERTIES
+      ENVIRONMENT "EMACS_TEST_CHEZ=${EMACS_CHEZ_EXECUTABLE}")
+  endif()
   add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"
     -C "${editor_dir}/test" check-module-roots)
   set_tests_properties(editor.module-roots PROPERTIES

@@ -16,10 +16,14 @@ Lisp calls.  See EVOLUTION.md for the checks and their limits.
 Elisp remains supported alongside an optional Chez Scheme process.
 For a working example, run M-x load-library RET cf-emacs-refactoring
 and M-x cf-emacs-chez-edit on tools/chez/trim.ss in a text buffer.
-The script removes trailing whitespace in one undo step.  Only run
-trusted local scripts.  M-x cf-emacs-jank-report shows slow commands
-and their hook timings.  See EVOLUTION.md for the snapshot protocol,
-command latency samples and the revised roadmap.
+The script removes trailing whitespace in one undo step.  The second
+example, tools/chez/normalize.ss, normalizes changed lines to Unicode
+NFC.  Only run trusted local scripts.  They receive unsaved text too.
+
+Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
+without installing Chez.  Both paths reject outdated responses before
+editing.  See EVOLUTION.md for the API, Scheme library and roadmap.
+M-x cf-emacs-jank-report shows slow commands and their hook timings.
 
 Cocoa input methods and Eglot share UTF-16 position conversion.
 Elisp packages can call buffer-utf16-offset and buffer-utf16-position

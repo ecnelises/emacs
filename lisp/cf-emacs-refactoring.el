@@ -8,6 +8,8 @@
 
 ;;; Code:
 
+(require 'cf-emacs-snapshot)
+
 (defvar cf-emacs-chez-program nil
   "Local Chez Scheme executable, or nil to discover chez or chezscheme.")
 (put 'cf-emacs-chez-program 'risky-local-variable t)
@@ -20,6 +22,7 @@
 (defun cf-emacs-capability-p (feature)
   "Return non-nil if FEATURE is available in this editor session."
   (pcase feature
+    ('buffer-snapshot (fboundp 'cf-emacs-apply-edits))
     ('buffer-utf16 (and (fboundp 'buffer-utf16-offset)
                         (fboundp 'buffer-utf16-position)))
     ('command-jank (fboundp 'command-jank-samples))
@@ -76,45 +79,15 @@
     (cf-emacs--refresh-jank))
   (pop-to-buffer cf-emacs--jank-buffer))
 
-(defun cf-emacs--unicode-text (text)
-  "Reject TEXT that cannot round-trip as UTF-8 scalar values."
-  (let ((case-fold-search nil))
-    (when (string-match-p "[^\0-\ud7ff\ue000-\U0010ffff]" text)
-      (user-error "Expected Unicode text without raw bytes or surrogates")))
-  text)
+(defun cf-emacs--diagnostics (pipe text)
+  "Keep a bounded prefix of script diagnostics separate from JSON."
+  (let* ((previous (or (process-get pipe 'diagnostics) ""))
+         (space (- 2048 (length previous))))
+    (when (> space 0)
+      (process-put pipe 'diagnostics
+                   (concat previous (substring text 0 (min space (length text))))))))
 
-(defun cf-emacs--apply (tick begin end edits)
-  "Apply ordered snapshot EDITS for TICK and accessible bounds BEGIN and END."
-  (unless (and (= tick (buffer-chars-modified-tick))
-               (= begin (point-min)) (= end (point-max)))
-    (error "Stale buffer snapshot"))
-  (unless (vectorp edits) (error "Expected an array of edits"))
-  (let ((last 0))
-    (mapc (lambda (edit)
-            (pcase edit
-              (`[,(and (pred integerp) a) ,(and (pred integerp) b)
-                 ,(pred stringp)]
-               (unless (<= last a b (- end begin))
-                 (error "Overlapping or out-of-range edits"))
-               (setq last b))
-              (_ (error "Invalid edit"))))
-          edits))
-  (when (length> edits 0)
-    (barf-if-buffer-read-only)
-    (when (eq buffer-undo-list t) (error "Undo disabled"))
-    (undo-boundary)
-    (save-excursion
-      (atomic-change-group
-        (with-undo-amalgamate
-          (mapc (pcase-lambda (`[,a ,b ,replacement])
-                  (goto-char (+ begin a))
-                  (delete-region (point) (+ begin b))
-                  (insert replacement))
-                (reverse edits)))))
-    (undo-boundary))
-  (length edits))
-
-(defun cf-emacs--finish (process output source tick begin end callback)
+(defun cf-emacs--finish (process output stderr snapshot callback)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
@@ -122,13 +95,17 @@
                  (progn
                    (unless (and (eq (process-status process) 'exit)
                                 (zerop (process-exit-status process)))
-                     (error "Chez process failed"))
-                   (unless (buffer-live-p source) (error "Source buffer killed"))
+                     (let ((detail (process-get stderr 'diagnostics)))
+                       (error "Chez process failed (%s)%s"
+                              (process-exit-status process)
+                              (if detail (concat " " (string-trim detail)) ""))))
+                   ;; The native JSON parser validates UTF-8 directly
+                   ;; from the unibyte response, including split reads.
                    (let ((edits (with-current-buffer output
-                                  (json-parse-string
-                                   (cf-emacs--unicode-text (buffer-string))))))
-                     (with-current-buffer source
-                       (cf-emacs--apply tick begin end edits))))
+                                  (json-parse-string (buffer-string))))
+                         (inhibit-read-only nil))
+                     (cf-emacs-apply-edits snapshot edits)))
+               (delete-process stderr)
                (when (buffer-live-p output) (kill-buffer output)))
            (error err))))
     (cond (callback (funcall callback result))
@@ -147,32 +124,36 @@ CALLBACK receives the edit count or an error object.  Return the process."
   (let* ((program (or (cf-emacs--chez) (user-error "Chez Scheme unavailable")))
          (path (expand-file-name script))
          (default-directory (file-name-directory path))
-         (source (current-buffer))
-         (tick (buffer-chars-modified-tick))
-         (begin (point-min)) (end (point-max))
-         (text (cf-emacs--unicode-text
-                (buffer-substring-no-properties begin end)))
+         (snapshot (cf-emacs-buffer-snapshot))
          (output (generate-new-buffer " *Chez edits*"))
-         (output-sent nil) (proc nil))
+         (output-sent nil) (proc nil) (stderr nil))
     (unwind-protect
         (progn
+          (with-current-buffer output (set-buffer-multibyte nil))
+          (setq stderr
+                (make-pipe-process
+                 :name "chez-stderr" :buffer nil :coding 'utf-8-unix :noquery t
+                 :filter #'cf-emacs--diagnostics :sentinel #'ignore))
           (setq proc
                 (make-process
-                 :name "chez-edit" :buffer output :connection-type 'pipe
+                 :name "chez-edit" :buffer output :stderr stderr
+                 :connection-type 'pipe
                  :command (list program "--script" path)
-                 :coding 'utf-8-unix :noquery t
+                 :coding '(no-conversion . utf-8-unix) :noquery t
                  :sentinel
                  (lambda (process _event)
-                   (when (memq (process-status process) '(exit signal))
-                     (cf-emacs--finish process output source tick
-                                       begin end callback)))))
-          (process-send-string proc text)
+                   (when (and output-sent
+                              (memq (process-status process) '(exit signal)))
+                     (set-process-sentinel process #'ignore)
+                     (cf-emacs--finish process output stderr snapshot callback)))))
+          (process-send-string proc (cf-emacs--snapshot-text snapshot))
           (process-send-eof proc)
           (prog1 proc (setq output-sent t)))
       (unless output-sent
         (when proc
           (set-process-sentinel proc #'ignore)
           (delete-process proc))
+        (when stderr (delete-process stderr))
         (when (buffer-live-p output) (kill-buffer output))))))
 
 (provide 'cf-emacs-refactoring)
