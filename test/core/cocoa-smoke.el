@@ -543,6 +543,7 @@
                           core-file-async-visit-boundary
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
+                          core-snapshot-lines core-snapshot-line-edit
                           core-snapshot-pipe core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks

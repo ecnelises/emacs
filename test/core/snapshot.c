@@ -167,6 +167,46 @@ versions (void)
 }
 
 static int
+lines (void)
+{
+  /* The first line ends exactly at a page boundary.  The next line
+     spans two entire pages without LF, then ends after a scalar.  */
+  enum { page = 32 * EMACS_ROPE_BLOCK_BYTES, end = 3 * page };
+  static unsigned char text[end + 6];
+  memset (text, 'x', end);
+  text[page - 1] = '\n';
+  memcpy (text + end, "\xf0\x9f\x98\x80\n\n", 6);
+  size_t allocated, line;
+  struct emacs_rope *a = emacs_rope_capture (NULL, end + 3, text, page,
+                                             text + page, sizeof text - page,
+                                             &allocated);
+  CHECK (a && emacs_rope_line_feeds (a) == 3);
+  struct emacs_rope_range r;
+  CHECK (emacs_rope_line_range (a, 1, &r));
+  CHECK (r.start.byte == page && r.start.character == page);
+  CHECK (r.end.byte == end + 5 && r.end.character == end + 2);
+  CHECK (emacs_rope_line_at (a, page - 1, &line) && line == 0);
+  CHECK (emacs_rope_line_at (a, page, &line) && line == 1);
+  CHECK (emacs_rope_line_at (a, end + 1, &line) && line == 1);
+  CHECK (emacs_rope_line_at (a, end + 3, &line) && line == 3);
+  CHECK (!emacs_rope_line_at (a, SIZE_MAX, &line) && line == 3);
+  CHECK (!emacs_rope_line_range (a, SIZE_MAX, &r) && r.start.byte == page);
+  CHECK (!emacs_rope_line_range (NULL, 0, &r));
+  CHECK (!emacs_rope_line_at (NULL, 0, &line));
+  struct emacs_rope_edit_range edit = {0, 0, (const unsigned char *) "\n\n", 2, 2};
+  struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, &allocated);
+  CHECK (b && emacs_rope_shared_pages (b) >= 2);
+  emacs_rope_release (a);
+  CHECK (emacs_rope_line_range (b, 3, &r));
+  CHECK (r.start.byte == page + 2 && r.end.character == end + 4);
+  CHECK (emacs_rope_line_at (b, 2 * page, &line) && line == 3);
+  CHECK (emacs_rope_line_range (b, 5, &r));
+  CHECK (r.start.byte == end + 8 && r.end.byte == end + 8);
+  emacs_rope_release (b);
+  return 0;
+}
+
+static int
 pages (void)
 {
   enum { size = 96 * EMACS_ROPE_BLOCK_BYTES, mid = size / 2 };
@@ -218,7 +258,10 @@ pages (void)
 int
 main (void)
 {
-  int failure = pages ();
+  int failure = lines ();
+  if (failure)
+    return failure;
+  failure = pages ();
   if (failure)
     return failure;
   failure = fragments ();

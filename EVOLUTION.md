@@ -175,7 +175,25 @@ Editing still uses the gap buffer. The C adapter in `editfns.c` lends
 `emacs_rope_recapture` two spans split at a character boundary. No editor
 pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
 cumulative byte and character counts. Each leaf holds up to 32 KiB and
-records its scalar count. New leaves are validated before publishing the root.
+records its scalar and LF counts. New leaves are validated before publishing
+the root. The page directory records the preceding LF count. Each leaf
+shares a sparse index with its future versions. Every internal KiB boundary
+has a six-byte entry for the byte, character and LF offsets at or immediately
+before that boundary, aligned to a complete scalar. A 32 KiB leaf has 31
+entries (186 bytes before allocation and ownership overhead).
+
+Line lookup binary searches the page directory, skips whole leaves by
+count and searches the sparse index. Only the boundary spans need scalar
+scans, at most 1027 bytes each. A line spanning many pages requires copying
+its bytes only when text is requested. No index references escape to Lisp.
+
+In a local Release terminal build, 262144 copies of a 64-byte row (😀,
+中, 56 ASCII letters and LF) produced a 16 MiB snapshot. Across three
+fresh processes, the median time to copy the last nonempty line 1000 times
+was 1.00 ms and the reverse lookup of its start took 0.55 ms per 1000.
+Ten uncached captures took 114 ms with GC deferred. The initial page-only
+implementation took 22.4 ms for 1000 line reads in one local run. These
+are repeated lookups on one input, not random-access latency guarantees.
 
 With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
 latest live handle per buffer. A matching buffer identity, character tick,
@@ -612,6 +630,35 @@ editable target.
           (cf-emacs-snapshot-current-p snapshot))))
 ;; => ("A😀B" "A中B!" nil)
 ```
+
+### Indexed snapshot lines
+
+With `(cf-emacs-capability-p 'snapshot-lines)`, use zero-based logical lines
+and Unicode character offsets relative to the captured accessible start.
+An LF belongs to the preceding line. CR is ordinary text. An empty document
+has one empty line and a trailing LF adds an empty line at EOF. Offsets
+through EOF are valid. Out-of-range lines and offsets signal errors.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(with-temp-buffer
+  (buffer-enable-undo)
+  (insert "😀\nold\n")
+  (let* ((s (cf-emacs-buffer-snapshot))
+         (line (cf-emacs-snapshot-line-at s 2))
+         (span (cf-emacs-snapshot-line-range s line)))
+    (cf-emacs-apply-edits s (vector (vector (car span) (cdr span) "new\n")))
+    (list (cf-emacs-snapshot-line-count s) span
+          (cf-emacs-snapshot-line-text s line) (buffer-string))))
+;; => (3 (2 . 6) "old\n" "😀\nnew\n")
+```
+
+The end of a range is exclusive. Line reads return property-free copies
+and remain valid after edits or buffer deletion. The original version
+checks still apply to writes. Rebuild the CMake editor and load the matching
+Lisp files for these functions. The Chez wire format remains unchanged.
+
+### Applying snapshot edits
 
 `cf-emacs-apply-edits` targets the captured buffer even when another is
 current. It checks the character tick and accessible bounds, validates

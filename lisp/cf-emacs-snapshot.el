@@ -10,6 +10,8 @@
 (require 'cl-lib)
 
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
+(declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
+(declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
 (declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
@@ -63,6 +65,30 @@ to submit edits to the original buffer.  Read-only buffers can be read."
     (if (stringp storage)
         (copy-sequence storage)
       (internal--snapshot-copy-text storage))))
+
+(defun cf-emacs-snapshot-line-count (snapshot)
+  "Count logical lines in SNAPSHOT, including an empty final line.
+An empty snapshot has one line.  Only LF starts a new line."
+  (internal--snapshot-line (cf-emacs--snapshot-storage snapshot)))
+
+(defun cf-emacs-snapshot-line-range (snapshot line)
+  "Return (START . END) for zero-based LINE in SNAPSHOT.
+Offsets count characters from the captured accessible start.  END
+is exclusive and follows the terminating LF when present.  Use these
+offsets directly with `cf-emacs-apply-edits'."
+  (cl-check-type line natnum)
+  (internal--snapshot-line (cf-emacs--snapshot-storage snapshot) line))
+
+(defun cf-emacs-snapshot-line-text (snapshot line)
+  "Copy zero-based LINE of SNAPSHOT, including any terminating LF.
+The result contains no text properties.  No other lines are copied."
+  (cl-check-type line natnum)
+  (internal--snapshot-line (cf-emacs--snapshot-storage snapshot) line t))
+
+(defun cf-emacs-snapshot-line-at (snapshot offset)
+  "Return the zero-based logical line at character OFFSET in SNAPSHOT.
+The LF belongs to the line it terminates.  The end offset is valid."
+  (internal--snapshot-line-at (cf-emacs--snapshot-storage snapshot) offset))
 
 (defun cf-emacs-snapshot-current-p (snapshot)
   "Return non-nil if SNAPSHOT still matches its source text and bounds."

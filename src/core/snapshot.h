@@ -48,6 +48,21 @@ struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      size_t count, size_t *allocated);
 /* Count LF bytes in the editor representation, including shared pages.  */
 size_t emacs_rope_line_feeds (const struct emacs_rope *);
+/* Logical lines and offsets are zero-based.  Ranges include the LF.
+   EOF belongs to the final (possibly empty) line.  On failure the output
+   is unchanged.  No allocation and no borrowed pointers in the result.  */
+struct emacs_rope_position
+{
+  size_t byte, character;
+};
+struct emacs_rope_range
+{
+  struct emacs_rope_position start, end;
+};
+bool emacs_rope_line_range (const struct emacs_rope *, size_t line,
+                            struct emacs_rope_range *range);
+bool emacs_rope_line_at (const struct emacs_rope *, size_t character,
+                         size_t *line);
 size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);

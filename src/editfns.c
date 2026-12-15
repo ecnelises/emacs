@@ -1899,14 +1899,16 @@ Verify the edited text against the current buffer before publishing.  */)
 /* Copy only after allocating the destination.  No Lisp calls may
    intervene while the destination points into the gap or a string.  */
 static void
-copy_snapshot_bytes (const struct Lisp_Snapshot *s, unsigned char *dest)
+copy_snapshot_range (const struct Lisp_Snapshot *s, unsigned char *dest,
+                     size_t start, size_t end)
 {
-  for (size_t pos = 0; pos < (size_t) s->bytes; )
+  for (size_t pos = start; pos < end; )
     {
       size_t n;
       const unsigned char *data = emacs_rope_span (s->rope, pos, &n);
       eassert (data && n);
-      memcpy (dest + pos, data, n);
+      n = min (n, end - pos);
+      memcpy (dest + (pos - start), data, n);
       pos += n;
     }
 }
@@ -1938,7 +1940,7 @@ Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
     current_buffer->text->snapshot_history = xzalloc (sizeof (struct snapshot_history));
   if (bytes)
     {
-      copy_snapshot_bytes (XSNAPSHOT (fragment), GPT_ADDR);
+      copy_snapshot_range (XSNAPSHOT (fragment), GPT_ADDR, 0, bytes);
       insert_from_gap (XSNAPSHOT (fragment)->characters, bytes, false, false);
     }
   struct Lisp_Snapshot *s
@@ -1951,6 +1953,52 @@ Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
   return unbind_to (roots, publish_snapshot (s, allocated));
 }
 
+static Lisp_Object
+snapshot_string (Lisp_Object storage, size_t start, size_t end, size_t characters)
+{
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&storage, 1);
+  Lisp_Object text = make_uninit_multibyte_string (characters, end - start);
+  copy_snapshot_range (XSNAPSHOT (storage), SDATA (text), start, end);
+  return unbind_to (roots, text);
+}
+
+DEFUN ("internal--snapshot-line", Finternal__snapshot_line,
+       Sinternal__snapshot_line, 1, 3, 0,
+       doc: /* Return the logical line count of STORAGE.
+With zero-based LINE, return its half-open character range as a cons.
+With non-nil TEXT copy just that line, including any terminating LF.  */)
+  (Lisp_Object storage, Lisp_Object line, Lisp_Object text)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  if (NILP (line))
+    return make_int (emacs_rope_line_feeds (XSNAPSHOT (storage)->rope) + 1);
+  CHECK_FIXNAT (line);
+  struct emacs_rope_range range;
+  if (!emacs_rope_line_range (XSNAPSHOT (storage)->rope, XFIXNAT (line), &range))
+    args_out_of_range (storage, line);
+  if (NILP (text))
+    return Fcons (make_fixnum (range.start.character),
+                  make_fixnum (range.end.character));
+  return snapshot_string (storage, range.start.byte, range.end.byte,
+                          range.end.character - range.start.character);
+}
+
+DEFUN ("internal--snapshot-line-at", Finternal__snapshot_line_at,
+       Sinternal__snapshot_line_at, 2, 2, 0,
+       doc: /* Return the zero-based line at character OFFSET in STORAGE.  */)
+  (Lisp_Object storage, Lisp_Object offset)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  CHECK_FIXNAT (offset);
+  size_t line;
+  if (!emacs_rope_line_at (XSNAPSHOT (storage)->rope, XFIXNAT (offset), &line))
+    args_out_of_range (storage, offset);
+  return make_fixnum (line);
+}
+
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
        Sinternal__snapshot_copy_text, 1, 1, 0,
        doc: /* Return a fresh mutable copy of the text in STORAGE.  */)
@@ -1958,11 +2006,8 @@ DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
-  ptrdiff_t bytes = XSNAPSHOT (storage)->bytes;
-  Lisp_Object text = make_uninit_multibyte_string (XSNAPSHOT (storage)->characters,
-                                                   bytes);
-  copy_snapshot_bytes (XSNAPSHOT (storage), SDATA (text));
-  return text;
+  size_t bytes = XSNAPSHOT (storage)->bytes;
+  return snapshot_string (storage, 0, bytes, XSNAPSHOT (storage)->characters);
 }
 
 DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,
@@ -5278,6 +5323,8 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__buffer_snapshot);
   defsubr (&Sinternal__snapshot_load);
   defsubr (&Sinternal__snapshot_copy_text);
+  defsubr (&Sinternal__snapshot_line);
+  defsubr (&Sinternal__snapshot_line_at);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_copied_bytes);

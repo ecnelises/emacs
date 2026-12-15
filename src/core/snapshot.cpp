@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -100,11 +101,33 @@ struct Gap
   }
 };
 
+// Anchor each KiB at a scalar boundary.  A prefix fits in six bytes
+// and follows the immutable leaf across page splits and reused versions.
+constexpr size_t stride = 1024;
+static_assert (block <= UINT16_MAX);
+struct Prefix
+{
+  uint16_t byte, character, line_feeds;
+};
+
 struct Leaf
 {
   std::shared_ptr<const unsigned char[]> data;
+  std::shared_ptr<const Prefix[]> prefixes;
   size_t size, characters, line_feeds;
   Bytes bytes () const { return {data.get (), size}; }
+
+  Prefix prefix (size_t target, auto member) const
+  {
+    if (!prefixes)
+      return {};
+    auto first = prefixes.get ();
+    auto next = std::upper_bound (first, first + (size - 1) / stride, target,
+                                  [=] (size_t n, const Prefix &p) {
+                                    return n < p.*member;
+                                  });
+    return next == first ? Prefix {} : next[-1];
+  }
 };
 
 struct Entry
@@ -122,7 +145,7 @@ class Index
   struct Ref
   {
     std::shared_ptr<const Page> page;
-    size_t first, byte, character, line_feeds;
+    size_t first, byte, character, line_start, line_feeds;
   };
   std::vector<Ref> pages;
   std::shared_ptr<Page> tail;
@@ -189,13 +212,81 @@ public:
     return ref.first + (it - ref.page->begin ());
   }
 
+  // Find the page containing the preceding LF.  Several pages may
+  // start on the same line, including pages after its last byte.
+  emacs_rope_position line_start (size_t line) const
+  {
+    if (!line)
+      return {0, 0};
+    auto next = std::lower_bound (pages.begin (), pages.end (), line,
+                                  [] (const Ref &r, size_t n) {
+                                    return r.line_start < n;
+                                  });
+    const auto &ref = next[-1];
+    line -= ref.line_start;
+    for (const auto &entry : *ref.page)
+      {
+        const auto &leaf = entry.leaf;
+        if (line > leaf.line_feeds)
+          {
+            line -= leaf.line_feeds;
+            continue;
+          }
+        auto base = leaf.prefix (line - 1, &Prefix::line_feeds);
+        line -= base.line_feeds;
+        size_t byte = ref.byte + entry.end - leaf.size + base.byte;
+        size_t character = ref.character + entry.character_end - leaf.characters
+          + base.character;
+        for (unsigned char c : leaf.bytes ().subspan (base.byte))
+          {
+            ++byte;
+            character += (c & 0xc0) != 0x80;
+            if (c == '\n' && --line == 0)
+              return {byte, character};
+          }
+      }
+    std::abort (); // A published root must match its leaf counts.
+  }
+
+  size_t line_at (size_t character) const
+  {
+    if (character == chars)
+      return lfs;
+    const auto &ref = page_for (locate (character, true));
+    size_t line = ref.line_start;
+    character -= ref.character;
+    for (const auto &entry : *ref.page)
+      {
+        const auto &leaf = entry.leaf;
+        if (character >= entry.character_end)
+          {
+            line += leaf.line_feeds;
+            continue;
+          }
+        size_t remaining = character - (entry.character_end - leaf.characters);
+        auto base = leaf.prefix (remaining, &Prefix::character);
+        line += base.line_feeds;
+        remaining -= base.character;
+        if (leaf.line_feeds != base.line_feeds)
+          for (unsigned char c : leaf.bytes ().subspan (base.byte))
+            {
+              if (!remaining)
+                break;
+              remaining -= (c & 0xc0) != 0x80;
+              line += c == '\n';
+            }
+        break;
+      }
+    return line;
+  }
+
   void append (const Leaf &leaf)
   {
     if (!tail || tail->size () == width)
       {
         seal ();
         tail = std::make_shared<Page> ();
-        pages.push_back ({tail, slots, length, chars, 0});
+        pages.push_back ({tail, slots, length, chars, lfs, 0});
       }
     length += leaf.size;
     chars += leaf.characters;
@@ -229,7 +320,7 @@ public:
         if (n == page.size () && n >= width / 4)
           {
             seal ();
-            pages.push_back ({ref.page, slots, length, chars, ref.line_feeds});
+            pages.push_back ({ref.page, slots, length, chars, lfs, ref.line_feeds});
             lfs += ref.line_feeds;
             ++shared;
             slots += n;
@@ -248,12 +339,12 @@ public:
 struct emacs_rope
 {
   Index index;
-  size_t copied = 0;
+  size_t copied = 0, prefix_bytes = 0;
   bool local = false;
 
   void append (const Leaf &leaf) { index.append (leaf); }
 
-  size_t allocation () { return sizeof *this + index.finish () + copied; }
+  size_t allocation () { return sizeof *this + index.finish () + copied + prefix_bytes; }
 
   bool fill (Gap gap, size_t pos, size_t end)
   {
@@ -278,11 +369,27 @@ struct emacs_rope
           std::memcpy (data.get () + i, source, count);
           return true;
         });
-        size_t unused = n;
-        if (!consume ({data.get (), n}, unused))
-          return false;
-        size_t lfs = std::count (data.get (), data.get () + n, '\n');
-        append ({std::move (data), n, n - unused, lfs});
+        size_t unused = n, lfs = 0, begin = 0;
+        size_t count = (n - 1) / stride;
+        std::shared_ptr<Prefix[]> prefixes;
+        if (count)
+          // Allocate the six-byte entries separately.  Some libc++ versions
+          // round the combined control block and array down to whole words.
+          prefixes.reset (new Prefix[count]);
+        for (size_t i = 0; i <= count; ++i)
+          {
+            size_t stop = i == count ? n : (i + 1) * stride;
+            while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
+              --stop;
+            if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused))
+              return false;
+            lfs += std::count (data.get () + begin, data.get () + stop, '\n');
+            if (i < count)
+              prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs)};
+            begin = stop;
+          }
+        prefix_bytes += count * sizeof (Prefix);
+        append ({std::move (data), std::move (prefixes), n, n - unused, lfs});
         copied += n;
         pos += n;
       }
@@ -504,6 +611,28 @@ size_t
 emacs_rope_line_feeds (const emacs_rope *rope)
 {
   return rope ? rope->index.line_feeds () : 0;
+}
+
+bool
+emacs_rope_line_range (const emacs_rope *rope, size_t line, emacs_rope_range *range)
+{
+  if (!rope || !range || line > rope->index.line_feeds ())
+    return false;
+  const auto &index = rope->index;
+  range->start = index.line_start (line);
+  range->end = line == index.line_feeds ()
+    ? emacs_rope_position {index.bytes (), index.characters ()}
+    : index.line_start (line + 1);
+  return true;
+}
+
+bool
+emacs_rope_line_at (const emacs_rope *rope, size_t character, size_t *line)
+{
+  if (!rope || !line || character > rope->index.characters ())
+    return false;
+  *line = rope->index.line_at (character);
+  return true;
 }
 
 size_t

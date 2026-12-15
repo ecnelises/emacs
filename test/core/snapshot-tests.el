@@ -4,6 +4,77 @@
 (require 'ert)
 (require 'cf-emacs-refactoring)
 
+(ert-deftest core-snapshot-lines ()
+  (should (cf-emacs-capability-p 'snapshot-lines))
+  (dolist (text '("" "\n" "a\n\n" "😀中\r\n\0e\u0301\n😸" "abc\rdef"))
+    (let ((s (with-temp-buffer
+               (insert "X" (propertize text 'face 'bold) "Y")
+               (narrow-to-region 2 (1- (point-max)))
+               (cf-emacs-buffer-snapshot)))
+          (start 0) (line 0))
+      (garbage-collect)
+      (should-not (cf-emacs-snapshot-current-p s))
+      (dotimes (offset (1+ (length text)))
+        (should (= line (cf-emacs-snapshot-line-at s offset)))
+        (when (or (= offset (length text)) (= (aref text offset) ?\n))
+          (let* ((end (min (length text) (1+ offset)))
+                 (copy (cf-emacs-snapshot-line-text s line)))
+            (should (equal (cf-emacs-snapshot-line-range s line) (cons start end)))
+            (should (equal-including-properties copy (substring text start end)))
+            (when (< start end)
+              (put-text-property 0 1 'face 'italic copy)
+              (when (< (aref copy 0) 128) (aset copy 0 ?!))
+              (should (equal-including-properties
+                       (cf-emacs-snapshot-line-text s line)
+                       (substring text start end))))
+            (setq start end line (1+ line)))))
+      (should (= line (cf-emacs-snapshot-line-count s)))
+      (dolist (bad (list line -1 nil 0.5 most-positive-fixnum))
+        (should-error (cf-emacs-snapshot-line-range s bad))
+        (should-error (cf-emacs-snapshot-line-text s bad)))
+      (should-error (cf-emacs-snapshot-line-at s (1+ (length text)))))))
+
+(ert-deftest core-snapshot-line-prefixes ()
+  ;; Shift a four-byte scalar across each possible KiB boundary and
+  ;; exercise repeated LF counts in successive prefixes.
+  (with-temp-buffer
+    (let ((starts nil))
+      (dotimes (i 160)
+        (push (1- (point)) starts)
+        (insert (make-string (- 1024 (% i 4)) ?a) "😀中"
+                (make-string (+ 2040 (% i 4)) ?b) "\n"))
+      (insert "last")
+      (let ((s (cf-emacs-buffer-snapshot)))
+        (cl-loop for start in (nreverse starts) for i from 0
+                 for end = (+ start 3067)
+                 do (should (equal (cons start end)
+                                   (cf-emacs-snapshot-line-range s i)))
+                 (should (equal (buffer-substring (1+ start) (1+ end))
+                                (cf-emacs-snapshot-line-text s i)))
+                 (dolist (delta '(0 1021 1022 1023 1024 1025 1026 2048 3066))
+                   (should (= i (cf-emacs-snapshot-line-at s (+ start delta)))))
+                 (should (= (1+ i) (cf-emacs-snapshot-line-at s end))))))))
+
+(ert-deftest core-snapshot-line-edit ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let ((long (concat (make-string 40000 ?中) "😀\n")))
+      (insert "a\n" long "tail")
+      (undo-boundary)
+      (let* ((s (cf-emacs-buffer-snapshot))
+             (range (cf-emacs-snapshot-line-range s 1))
+             (edit (vector (vector (car range) (cdr range) "x\ny\n"))))
+        (should (equal (cf-emacs-snapshot-line-text s 1) long))
+        (cf-emacs-apply-edits s edit)
+        (let ((next (cf-emacs-buffer-snapshot)))
+          (should (= 4 (cf-emacs-snapshot-line-count next)))
+          (should (equal "tail" (cf-emacs-snapshot-line-text next 3)))
+          (should-error (cf-emacs-apply-edits s edit))
+          (undo-only 1)
+          (should (equal long (cf-emacs-snapshot-line-text
+                               (cf-emacs-buffer-snapshot) 1)))
+          (should (equal "y\n" (cf-emacs-snapshot-line-text next 2))))))))
+
 (ert-deftest core-snapshot-gap ()
   (should (cf-emacs-capability-p 'shared-snapshot))
   (with-temp-buffer
