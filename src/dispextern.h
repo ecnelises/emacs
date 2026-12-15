@@ -559,6 +559,10 @@ struct glyph
      w32_char_font_type.  Otherwise it equals FONT_TYPE_UNKNOWN.  */
   unsigned font_type : 3;
 
+  /* Horizontal ink origin relative to the snapped cell boundary, in
+     1/256 logical pixels.  Used for characters and compositions.  */
+  signed subpixel_x : 9;
+
   /* A union of sub-structures for different glyph types.  */
   union
   {
@@ -659,6 +663,8 @@ struct glyph
 #define GLYPH_EQUAL_P(X, Y)					\
      ((X)->type == (Y)->type					\
       && (X)->u.val == (Y)->u.val				\
+      && (((X)->type != CHAR_GLYPH && (X)->type != COMPOSITE_GLYPH) \
+	  || (X)->subpixel_x == (Y)->subpixel_x)		\
       && GLYPH_SLICE_EQUAL_P (X, Y)				\
       && (X)->face_id == (Y)->face_id				\
       && (X)->frame == (Y)->frame				\
@@ -682,6 +688,7 @@ struct glyph
 #define SET_CHAR_GLYPH(FRAME, GLYPH, CODE, FACE_ID, PADDING_P)	\
      do							\
        {						\
+         (GLYPH).subpixel_x = 0;				\
          (GLYPH).u.ch = (CODE);				\
          (GLYPH).face_id = (FACE_ID);			\
          (GLYPH).frame = (FRAME);			\

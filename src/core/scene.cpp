@@ -67,6 +67,15 @@ emacs_plan_run (const emacs_run *run)
   return plan (*run);
 }
 
+emacs_glyph_phase
+emacs_glyph_phase_for (int offset, double scale)
+{
+  // Nearest quarter, with half-way cases rounded toward positive X.
+  double quarters = std::floor (offset * scale / 64 + 0.5);
+  int pixel = static_cast<int> (std::floor (quarters / 4));
+  return {pixel, static_cast<unsigned> (quarters - 4 * pixel)};
+}
+
 int
 emacs_cell_width (double advance, double *remainder)
 {

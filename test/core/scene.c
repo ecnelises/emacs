@@ -19,6 +19,17 @@ sequence (struct emacs_scene scene, const char *ops, size_t body)
 int
 main (void)
 {
+  for (int scale = 1; scale <= 3; ++scale)
+    for (int offset = -128; offset <= 128; ++offset)
+      {
+        struct emacs_glyph_phase p = emacs_glyph_phase_for (offset, scale);
+        CHECK (p.phase < 4);
+        int error = p.pixel * 256 + (int) p.phase * 64 - offset * scale;
+        CHECK (error > -32 && error <= 32);
+      }
+  CHECK (emacs_glyph_phase_for (-32, 2).pixel == -1);
+  CHECK (emacs_glyph_phase_for (-32, 2).phase == 3);
+
   double remainder = 0;
   int x = 0;
   for (int i = 1; i <= 10000; ++i)

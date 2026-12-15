@@ -2999,6 +2999,7 @@ ns_compute_glyph_string_overhangs (struct glyph_string *s)
 		  struct font_metrics m;
 		  composition_gstring_width (gstring, g->slice.cmp.from,
 					     g->slice.cmp.to + 1, &m);
+		  font_include_subpixel_shift (&m, g->subpixel_x);
 		  metrics.lbearing = min (metrics.lbearing, x + m.lbearing);
 		  metrics.rbearing = max (metrics.rbearing, x + m.rbearing);
 		  x += g->pixel_width;
@@ -11644,6 +11645,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
           return nil;
         }
 
+#ifdef EMACS_CORE
+      CGContextSetAllowsFontSubpixelPositioning (context, true);
+#endif
       CGContextTranslateCTM(context, 0, IOSurfaceGetHeight (surface));
       CGContextScaleCTM(context, scale, -scale);
     }

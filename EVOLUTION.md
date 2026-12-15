@@ -1136,8 +1136,7 @@ cluster. Explicit compositions, multiple advancing glyphs, adjusted
 base glyphs and stretched spaces retain their original metrics and
 end the sequence. So do jumps in X and new rows. Screen fonts and
 synthetic monospace fonts use the integer path. Frame sizing still
-uses nominal columns. Physical subpixel positioning and a glyph
-atlas remain future work.
+uses nominal columns.
 
 The C ABI test covers 10,000 cells and tab boundaries. The Cocoa
 `core-cocoa-cell-advance` test checks measured width, each position
@@ -1149,6 +1148,34 @@ fonts in a separate test module, measures each glyph directly via
 CoreText and checks positions, hit testing and range width across
 Menlo, Chinese fallback and Helvetica. `core-cocoa-accent-advance`
 compares precomposed and decomposed accented text in Menlo.
+
+## Quarter-pixel positioning on Cocoa
+
+The CMake build stores the horizontal difference between the native
+origin and the snapped cell edge in each character or composition glyph,
+in units of 1/256 logical pixel. A reversed row uses the reflected end
+boundary. The offset participates in glyph equality, so a partial
+redisplay can invalidate ink even if its character, face and integer
+width are unchanged. Overhang calculations allow for ink moving across
+a cell boundary. Cursor rectangles and mouse hits still use the cell.
+
+At paint time `emacs_glyph_phase_for` uses the graphics context's
+horizontal scale. It returns a signed backing pixel displacement and
+one of four fractions (0, 1/4, 1/2, 3/4). A shift of -1/4 backing pixel
+therefore uses pixel -1 and phase 3. Combining marks share their base's
+shift. The Cocoa renderer supplies these positions to Core Graphics
+for antialiased outline text. Color bitmap fonts and non-antialiased
+drawing skip phase selection. No Elisp or Chez changes are required.
+
+`core.scene` checks every stored offset from -128 to 128 at 1x, 2x
+and 3x. In the real test window, `core-cocoa-glyph-phases` varies a
+leading space's native advance while the following letter stays at
+the same integer coordinates. Direct CoreText measurements and the
+window scale predict which samples should have identical pixels.
+The test compares incremental and full redraws for each sample.
+This verifies the current window's backing scale. Cross-display
+moves, a GPU glyph atlas and asynchronous Metal submission still
+require separate validation.
 
 ## Remaining stages
 

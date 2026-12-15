@@ -363,6 +363,42 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-glyph-phases ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil)
+      ;; The space always snaps to eight pixels.  Only its remainder
+      ;; changes the ink origin of the M.  Keep line height constant.
+      (insert (propertize " " 'face '(:family "Menlo" :height 133))
+              (propertize "M" 'face '(:family "Menlo" :height 199)))
+      (goto-char 1)
+      (redraw-frame)
+      (redisplay t)
+      (let ((origin (posn-x-y (posn-at-point 2)))
+            (scale (core-cocoa-zoom-probe 'scale))
+            (samples (make-hash-table)))
+        (dolist (height (append (number-sequence 125 140) '(125)))
+          (put-text-property 1 2 'face `(:family "Menlo" :height ,height))
+          (redisplay t)
+          (should (equal origin (posn-x-y (posn-at-point 2))))
+          (let* ((space (font-at 1))
+                 (advance (core-cocoa-glyph-advance
+                           (font-get space :core-text-name)
+                           (font-get space :core-text-size) ?\s))
+                 (quarter (floor (+ 0.5 (* 4 scale (- advance 8)))))
+                 (update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+            (redraw-frame)
+            (redisplay t)
+            (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+            (when-let* ((old (gethash quarter samples)))
+              (should (equal old update)))
+            (puthash quarter update samples)))
+        (should (>= (hash-table-count samples) 4))
+        (should (= (hash-table-count samples)
+                   (length (delete-dups (hash-table-values samples)))))))))
+
 (ert-deftest core-cocoa-accent-advance ()
   (save-window-excursion
     (delete-other-windows)
@@ -730,7 +766,7 @@
                             core-cocoa-replacements core-cocoa-ax-text
                             core-cocoa-default-size core-cocoa-font-size
                             core-cocoa-cell-advance core-cocoa-mixed-advances
-                            core-cocoa-accent-advance
+                            core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))

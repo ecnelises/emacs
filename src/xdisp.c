@@ -31338,6 +31338,7 @@ gui_get_glyph_overhangs (struct glyph *glyph, struct frame *f, int *left, int *r
 	      if (face->overstrike)
 		pcm->rbearing++;
 
+	      font_include_subpixel_shift (pcm, glyph->subpixel_x);
 	      int width = face->font->cell_advance
 		? min (pcm->width, glyph->pixel_width) : pcm->width;
 	      if (pcm->rbearing > width)
@@ -31383,6 +31384,7 @@ gui_get_glyph_overhangs (struct glyph *glyph, struct frame *f, int *left, int *r
 	  if (face->overstrike)
 	    metrics.rbearing++;
 
+	  font_include_subpixel_shift (&metrics, glyph->subpixel_x);
 	  if (XFONT_OBJECT (LGSTRING_FONT (gstring))->cell_advance)
 	    metrics.width = min (metrics.width, glyph->pixel_width);
 	  if (metrics.rbearing > metrics.width)
@@ -32205,7 +32207,7 @@ font_for_underline_metrics (struct glyph_string *s)
    Called from gui_produce_glyphs when IT->glyph_row is non-null.  */
 
 static void
-append_glyph (struct it *it)
+append_glyph (struct it *it, int subpixel_x)
 {
   struct glyph *glyph;
   enum glyph_row_area area = it->area;
@@ -32246,6 +32248,7 @@ append_glyph (struct it *it)
       glyph->descent = it->descent;
       glyph->voffset = it->voffset;
       glyph->type = CHAR_GLYPH;
+      glyph->subpixel_x = subpixel_x;
       glyph->avoid_cursor_p = it->avoid_cursor_p;
       glyph->multibyte_p = it->multibyte_p;
       if (it->glyph_row->reversed_p && area == TEXT_AREA)
@@ -32288,7 +32291,7 @@ append_glyph (struct it *it)
    Called from gui_produce_glyphs when IT->glyph_row is non-null.  */
 
 static void
-append_composite_glyph (struct it *it)
+append_composite_glyph (struct it *it, int subpixel_x)
 {
   struct glyph *glyph;
   enum glyph_row_area area = it->area;
@@ -32317,6 +32320,7 @@ append_composite_glyph (struct it *it)
       glyph->descent = it->descent;
       glyph->voffset = it->voffset;
       glyph->type = COMPOSITE_GLYPH;
+      glyph->subpixel_x = subpixel_x;
       if (it->cmp_it.ch < 0)
 	{
 	  glyph->u.cmp.automatic = false;
@@ -33592,6 +33596,23 @@ produce_glyphless_glyph (struct it *it, bool for_no_font, Lisp_Object acronym)
     } while (false)
 
 #ifdef EMACS_CORE
+/* A reversed row grows leftward.  The left edge of its new cell is
+   the reflected end boundary, not the start boundary.  */
+static int
+layout_native_glyph (struct it *it, struct font_metrics *metrics,
+		     double advance, double *remainder)
+{
+  double start = *remainder;
+  it->pixel_width = emacs_cell_width (advance, remainder);
+  metrics->width = it->pixel_width;
+  if (!it->glyph_row)
+    return 0;
+  double shift = it->glyph_row->reversed_p ? -*remainder : start;
+  int offset = floor (256 * shift);
+  font_include_subpixel_shift (metrics, offset);
+  return offset;
+}
+
 /* Recover the native advance of an automatically composed base with
    zero or more non-advancing marks.  Keep the shaper's width whenever
    it adjusts the base or positions multiple advancing glyphs.  */
@@ -33634,6 +33655,7 @@ gui_produce_glyphs (struct it *it)
   int extra_line_spacing_above = it->extra_line_spacing_above;
 
   it->glyph_not_available_p = false;
+  int subpixel_x = 0;
 
 #ifdef EMACS_CORE
   /* Measuring and drawing use copies of the same iterator.  A new row
@@ -33759,9 +33781,9 @@ gui_produce_glyphs (struct it *it)
 	    {
 	      /* Carry the remainder across face and fallback font changes.
 		 A glyph's own advance can differ from the space advance.  */
-	      it->pixel_width = emacs_cell_width (pcm->advance, &remainder);
+	      subpixel_x = layout_native_glyph (it, pcm, pcm->advance,
+						&remainder);
 	      fractional = true;
-	      pcm->width = it->pixel_width;
 	    }
 #endif
 
@@ -33795,7 +33817,7 @@ gui_produce_glyphs (struct it *it)
 					it->ascent + it->descent, ascent);
 		}
 	      else
-		append_glyph (it);
+		append_glyph (it, subpixel_x);
 
 	      /* If characters with lbearing or rbearing are displayed
 		 in this line, record that fact in a flag of the
@@ -34344,7 +34366,7 @@ gui_produce_glyphs (struct it *it)
 	it->descent = 0;
 
       if (it->glyph_row && cmp->glyph_len > 0)
-	append_composite_glyph (it);
+	append_composite_glyph (it, 0);
     }
   else if (it->what == IT_COMPOSITION)
     {
@@ -34375,8 +34397,8 @@ gui_produce_glyphs (struct it *it)
 		(gstring, it->cmp_it.from, it->cmp_it.to, it->pixel_width);
 	      if (advance >= 1 && advance < SHRT_MAX)
 		{
-		  it->pixel_width = emacs_cell_width (advance, &remainder);
-		  metrics.width = it->pixel_width;
+		  subpixel_x = layout_native_glyph (it, &metrics, advance,
+						    &remainder);
 		  fractional = true;
 		}
 	    }
@@ -34400,7 +34422,7 @@ gui_produce_glyphs (struct it *it)
 	it->descent = 0;
 
       if (it->glyph_row)
-	append_composite_glyph (it);
+	append_composite_glyph (it, subpixel_x);
     }
   else if (it->what == IT_GLYPHLESS)
     produce_glyphless_glyph (it, false, Qnil);

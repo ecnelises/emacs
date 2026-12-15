@@ -1583,6 +1583,7 @@ append_glyph (struct it *it)
        ++i)
     {
       glyph->type = CHAR_GLYPH;
+      glyph->subpixel_x = 0;
       glyph->pixel_width = 1;
       glyph->u.ch = it->char_to_display;
       glyph->frame = it->f;
@@ -1803,6 +1804,7 @@ append_composite_glyph (struct it *it)
 	  glyph = it->glyph_row->glyphs[it->area];
 	}
       glyph->type = COMPOSITE_GLYPH;
+      glyph->subpixel_x = 0;
       eassert (it->pixel_width <= SHRT_MAX);
       glyph->pixel_width = it->pixel_width;
       glyph->u.cmp.id = it->cmp_it.id;
@@ -1913,6 +1915,7 @@ append_glyphless_glyph (struct it *it, int face_id, const char *str)
   if (glyph >= end)
     return;
   glyph->type = CHAR_GLYPH;
+  glyph->subpixel_x = 0;
   glyph->pixel_width = 1;
   glyph->avoid_cursor_p = it->avoid_cursor_p;
   glyph->multibyte_p = it->multibyte_p;

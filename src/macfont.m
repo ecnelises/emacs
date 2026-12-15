@@ -34,6 +34,9 @@ Original author: YAMAMOTO Mitsuharu
 #include "nsgui.h"
 #include "nsterm.h"
 #include "macfont.h"
+#ifdef EMACS_CORE
+# include "core/scene.h"
+#endif
 #include "macuvs.h"
 #include "pdumper.h"
 
@@ -1337,6 +1340,8 @@ macfont_glyph_extents (struct font *font, CGGlyph glyph,
           switch (macfont_info->spacing)
             {
             case MACFONT_SPACING_PROPORTIONAL:
+              if (font->cell_advance)
+                break;
               bounds.origin.x += - (cache->width_frac
                                     / (CGFloat) (WIDTH_FRAC_SCALE * 2));
               break;
@@ -2922,7 +2927,10 @@ macfont_measure (struct font *font, const unsigned int *code, int nglyphs,
   block_input ();
   width = macfont_glyph_extents (font, code[0], metrics, NULL, 0);
   if (run)
-    width = macfont_run_width (run, 0);
+    {
+      font_include_subpixel_shift (metrics, run->first_glyph->subpixel_x);
+      width = macfont_run_width (run, 0);
+    }
   for (i = 1; i < nglyphs; i++)
     {
       struct font_metrics m;
@@ -2931,6 +2939,8 @@ macfont_measure (struct font *font, const unsigned int *code, int nglyphs,
 
       if (metrics)
         {
+          if (run)
+            font_include_subpixel_shift (&m, run->first_glyph[i].subpixel_x);
           if (width + m.lbearing < metrics->lbearing)
             metrics->lbearing = width + m.lbearing;
           if (width + m.rbearing > metrics->rbearing)
@@ -2989,6 +2999,28 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
   else
     background_rect = CGRectNull;
 
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101000
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
+  if ([[NSGraphicsContext currentContext] respondsToSelector:@selector(CGContext)])
+#endif
+    context = [[NSGraphicsContext currentContext] CGContext];
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
+  else
+#endif
+#endif
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
+    context = [[NSGraphicsContext currentContext] graphicsPort];
+#endif
+
+#ifdef EMACS_CORE
+  const struct glyph *cluster = s->first_glyph;
+  bool automatic = (cluster->type == COMPOSITE_GLYPH
+                    && cluster->u.cmp.automatic);
+  double scale = (!no_antialias_p && s->font->cell_advance
+                  && !macfont_info->color_bitmap_p
+                  && (cluster->type == CHAR_GLYPH || automatic)
+                  ? fabs (CGContextGetCTM (context).a) : 0);
+#endif
   text_position = CGPointMake (x, -y);
   glyphs = xmalloc (sizeof (CGGlyph) * len);
   {
@@ -3002,32 +3034,38 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
         int width;
 
         glyphs[i] = s->char2b[from + i];
-        width = (s->padding_p ? 1
-                 : macfont_glyph_extents (s->font, glyphs[i],
-                                          NULL, &advance_delta,
-                                          no_antialias_p));
         /* Use the same snapped boundaries as hit testing and cursor
            redraw, even if a face change splits the run.  */
         if (s->font->cell_advance && s->first_glyph->type == CHAR_GLYPH)
           width = macfont_run_width (s, from + i);
+        else
+          width = (s->padding_p ? 1
+                   : macfont_glyph_extents (s->font, glyphs[i],
+                                            NULL, &advance_delta,
+                                            no_antialias_p));
         positions[i].x = total_width + advance_delta;
+#ifdef EMACS_CORE
+        if (scale > 0 && !s->padding_p)
+          {
+            if (automatic)
+              {
+                while (from + i > cluster->slice.cmp.to)
+                  cluster++;
+              }
+            else
+              cluster = s->first_glyph + from + i;
+            /* The old centering correction is for rounded advances.
+               Each mark shares the origin correction of its base.  */
+            struct emacs_glyph_phase p
+              = emacs_glyph_phase_for (cluster->subpixel_x, scale);
+            positions[i].x = total_width + (p.pixel + p.phase * 0.25) / scale;
+          }
+#endif
         positions[i].y = 0;
         total_width += width;
       }
   }
 
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101000
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
-  if ([[NSGraphicsContext currentContext] respondsToSelector:@selector(CGContext)])
-#endif
-    context = [[NSGraphicsContext currentContext] CGContext];
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
-  else
-#endif
-#endif
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 101000
-    context = [[NSGraphicsContext currentContext] graphicsPort];
-#endif
   CGContextSaveGState (context);
 
   if (!CGRectIsNull (background_rect))
@@ -3101,6 +3139,13 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
           CGContextSetFontSmoothingStyle(context, 16);
         }
 
+#ifdef EMACS_CORE
+      if (scale > 0)
+        {
+          CGContextSetShouldSubpixelPositionFonts (context, true);
+          CGContextSetShouldSubpixelQuantizeFonts (context, false);
+        }
+#endif
       CGContextSetTextMatrix (context, atfm);
       CGContextSetTextPosition (context, text_position.x, text_position.y);
 

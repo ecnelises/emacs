@@ -101,9 +101,11 @@ inspect the native size.  The :size property of an opened font is
 still integral.  In the CMake Cocoa build, fractional advances now
 accumulate across font changes, including Chinese fallback fonts,
 proportional text and simple combining accents.  Adjacent cells of a
-monospace font can differ by one logical pixel.  Use posn-at-point for
-displayed coordinates and window-text-pixel-size for buffer ranges.
-Terminal rendering is unchanged.
+monospace font can differ by one logical pixel.  Cocoa places
+antialiased outline glyphs at quarter-pixel intervals on the backing
+surface.  Use posn-at-point for displayed cell coordinates and
+window-text-pixel-size for buffer ranges.  Terminal rendering is
+unchanged.
 
 Cocoa keeps fractional trackpad movement per frame.  Enable
 pixel-scroll-precision-mode to scroll by whole pixels as they accumulate.

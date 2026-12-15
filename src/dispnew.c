@@ -3703,6 +3703,7 @@ produce_box_glyphs (enum box box, struct glyph_row *row, int x, int n,
   for (int i = 0; i < n; ++i, ++glyph)
     {
       glyph->type = CHAR_GLYPH;
+      glyph->subpixel_x = 0;
       glyph->u.ch = GLYPH_CHAR (g);
       glyph->charpos = -1;
       glyph->pixel_width = 1;

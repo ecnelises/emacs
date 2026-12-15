@@ -58,6 +58,16 @@ struct emacs_scene emacs_plan_run (const struct emacs_run *run);
    ADVANCE is at least one logical pixel.  */
 int emacs_cell_width (double advance, double *remainder);
 int emacs_tab_width (int x, int columns, double advance, double *remainder);
+
+/* Split an origin offset in 1/256 logical pixels into an integer
+   backing pixel and a phase in [0, 3].  Negative offsets borrow a
+   pixel so the phase can index a four-entry raster cache.  */
+struct emacs_glyph_phase
+{
+  int pixel;
+  unsigned phase;
+};
+struct emacs_glyph_phase emacs_glyph_phase_for (int offset, double scale);
 #ifdef __cplusplus
 }
 #endif

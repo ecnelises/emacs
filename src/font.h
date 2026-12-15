@@ -424,6 +424,19 @@ struct font_metrics
   float advance;
 };
 
+/* A shifted ink edge can cross into the adjacent logical pixel.
+   Keep damage conservative at any backing scale, including when the
+   window changes displays after the row was laid out.  */
+static inline void
+font_include_subpixel_shift (struct font_metrics *m, int offset)
+{
+  if (m->lbearing != m->rbearing)
+    {
+      m->lbearing -= offset < 0;
+      m->rbearing += offset > 0;
+    }
+}
+
 struct font_bitmap
 {
   int bits_per_pixel;
