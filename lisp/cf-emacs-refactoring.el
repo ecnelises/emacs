@@ -60,6 +60,9 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('edit-review (and (cf-emacs-capability-p 'snapshot-lines)
+                       (fboundp 'internal--snapshot-prepare-edits)
+                       (locate-library "cf-emacs-review") t))
     ('chez-lines (and (cf-emacs-capability-p 'chez-snapshot)
                       (cf-emacs-capability-p 'snapshot-lines)
                       (cf-emacs-capability-p 'async-snapshot-input)
@@ -112,21 +115,27 @@
       (process-put pipe 'diagnostics
                    (concat previous (substring text 0 (min space (length text))))))))
 
-(defun cf-emacs--apply-chez-edits (snapshot span edits)
-  "Validate EDITS relative to SPAN, then commit to the complete SNAPSHOT."
-  (if (null span)
+(declare-function cf-emacs-review--open "cf-emacs-review" (snapshot batch &optional origin))
+
+(defun cf-emacs--apply-chez-edits (snapshot span edits review)
+  "Validate EDITS relative to SPAN, then commit or stage for REVIEW."
+  (if (and (null span) (not review))
       (cf-emacs-apply-edits snapshot edits)
     ;; Validate before translation so a script cannot address adjacent
     ;; lines with a negative offset or a range past the transmitted end.
-    (let* ((base (car span))
-           (batch (internal--snapshot-prepare-edits edits (- (cdr span) base))))
-      (dolist (edit batch)
-        (aset edit 0 (+ base (aref edit 0)))
-        (aset edit 1 (+ base (aref edit 1))))
-      (cf-emacs--apply-batch snapshot batch)
-      (length edits))))
+    (let* ((base (or (car span) 0))
+           (limit (or (cdr span) (cf-emacs--snapshot-size snapshot)))
+           (batch (internal--snapshot-prepare-edits edits (- limit base))))
+      (when span
+        (dolist (edit batch)
+          (aset edit 0 (+ base (aref edit 0)))
+          (aset edit 1 (+ base (aref edit 1)))))
+      (if review
+          (cf-emacs-review--open snapshot batch review)
+        (cf-emacs--apply-batch snapshot batch)
+        (length edits)))))
 
-(defun cf-emacs--finish (process output stderr snapshot span async callback)
+(defun cf-emacs--finish (process output stderr snapshot span async callback review)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
@@ -145,11 +154,15 @@
                    (let ((edits (with-current-buffer output
                                   (json-parse-string (buffer-string))))
                          (inhibit-read-only nil))
-                     (cf-emacs--apply-chez-edits snapshot span edits)))
+                     (cf-emacs--apply-chez-edits snapshot span edits review)))
                (delete-process stderr)
                (when (buffer-live-p output) (kill-buffer output)))
            (error err))))
     (cond (callback (funcall callback result))
+          ((bufferp result)
+           (display-buffer result '(nil (inhibit-same-window . t)))
+           (message "Edits ready in %s" (buffer-name result)))
+          ((and review (eq result 0)) (message "No edits proposed"))
           ((integerp result) (message "Applied %d edits" result))
           (t (message "%s" (error-message-string result))))))
 
@@ -171,6 +184,19 @@ input.  CALLBACK and the return value are as in `cf-emacs-chez-edit'."
     (user-error "Requires Chez and native snapshot range delivery"))
   (cf-emacs--run-chez script callback (cons first limit)))
 
+(defun cf-emacs-chez-review (script &optional lines callback)
+  "Review edits from trusted local Chez SCRIPT before applying them.
+With prefix LINES, send only the lines touched by the active region
+or the current line.  Otherwise send the entire accessible snapshot.
+Return the process.  CALLBACK receives a review buffer, 0 for no
+changes, or an error object.  Without CALLBACK, show the review."
+  (interactive "fTrusted local Chez script to review: \nP")
+  (unless (and (cf-emacs-capability-p 'edit-review)
+               (or (not lines) (cf-emacs-capability-p 'chez-lines)))
+    (user-error "Snapshot review unavailable"))
+  (require 'cf-emacs-review)
+  (cf-emacs--run-chez script callback (and lines (cons nil nil)) t))
+
 (defun cf-emacs--chez-span (snapshot lines)
   "Resolve LINES against SNAPSHOT before starting the process."
   (let ((first (car lines)) (limit (cdr lines)))
@@ -187,7 +213,7 @@ input.  CALLBACK and the return value are as in `cf-emacs-chez-edit'."
     (cons (car (cf-emacs-snapshot-line-range snapshot first))
           (cdr (cf-emacs-snapshot-line-range snapshot (1- limit))))))
 
-(defun cf-emacs--run-chez (script callback lines)
+(defun cf-emacs--run-chez (script callback lines &optional review)
   "Send the accessible snapshot or its LINES to SCRIPT and notify CALLBACK."
   (when (file-remote-p (expand-file-name script)) (user-error "Select a local script"))
   (unless enable-multibyte-characters (user-error "Expected a text buffer"))
@@ -219,7 +245,8 @@ input.  CALLBACK and the return value are as in `cf-emacs-chez-edit'."
                    (when (and started
                               (memq (process-status process) '(exit signal)))
                      (set-process-sentinel process #'ignore)
-                     (cf-emacs--finish process output stderr snapshot span async callback)))))
+                     (cf-emacs--finish process output stderr snapshot span async
+                                       callback (and review path))))))
           (cond
            (span (internal--process-send-snapshot-range
                   proc (cf-emacs--snapshot-storage snapshot) (car span) (cdr span)))

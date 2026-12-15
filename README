@@ -20,6 +20,13 @@ The script removes trailing whitespace in one undo step.  The second
 example, tools/chez/normalize.ss, normalizes changed lines to Unicode
 NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
+To inspect changes first, use M-x cf-emacs-chez-review.  Add C-u before
+M-x to send only selected lines or the current line.  Switch to the
+review window, move with n and p, and press SPC to exclude or include
+an edit.  Press a to apply the checked edits together or q to discard
+the proposal.  This reviews the returned edits only.  The script still
+runs with your account permissions.
+
 Use M-x cf-emacs-chez-edit-lines with the same scripts to send only
 the full lines touched by the active region, or the current line when
 there is no region.  Script offsets start at zero in that input.

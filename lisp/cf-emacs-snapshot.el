@@ -12,7 +12,7 @@
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
-(declare-function internal--snapshot-copy-text "editfns.c" (storage))
+(declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
 (declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
@@ -59,12 +59,17 @@ to submit edits to the original buffer.  Read-only buffers can be read."
          (cf-emacs--unicode-text
           (buffer-substring-no-properties begin (point-max))))))))
 
-(defun cf-emacs-snapshot-text (snapshot)
-  "Return a property-free copy of the captured text of SNAPSHOT."
+(defun cf-emacs-snapshot-text (snapshot &optional start end)
+  "Copy SNAPSHOT text from START to END without properties.
+Offsets count characters from zero, excluding END.  Default to the
+whole accessible text as captured, even after the source changes."
   (let ((storage (cf-emacs--snapshot-storage snapshot)))
     (if (stringp storage)
-        (copy-sequence storage)
-      (internal--snapshot-copy-text storage))))
+        (progn
+          (unless (<= 0 (or start 0) (or end (length storage)) (length storage))
+            (signal 'args-out-of-range (list start end)))
+          (substring storage (or start 0) end))
+      (internal--snapshot-copy-text storage start end))))
 
 (defun cf-emacs-snapshot-line-count (snapshot)
   "Count logical lines in SNAPSHOT, including an empty final line.

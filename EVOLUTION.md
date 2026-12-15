@@ -996,6 +996,47 @@ The `cf-chez-backpressure` integration test gates a four-million-byte
 reader on an Emacs timer. With a live snapshot it checks that starting
 the script allocates fewer string characters than a full text copy.
 
+### Reviewing proposals
+
+After loading `cf-emacs-refactoring`, run `M-x cf-emacs-chez-review` on
+a trusted local script such as `tools/chez/trim.ss`. A prefix argument
+selects the same lines as `cf-emacs-chez-edit-lines`. The script sees
+unsaved text and retains normal process permissions, including file
+access. Review controls only the edits returned through stdout.
+
+Each nonempty reply opens its own read-only review without selecting
+the window. In that window, move with **n** and **p**, toggle an edit
+with **SPC**, apply checked edits with **a**, or discard with **q**.
+Each pair of rows shows the original and proposed text in JSON quotes
+with up to 24 nearby characters on each side within the starting line.
+Line numbers start at one. The half-open character offsets start at
+zero relative to the accessible snapshot. Each row pair describes an
+independent change against that snapshot, even on a shared line.
+Check dependencies between edits before accepting only a subset.
+
+The callback in `(cf-emacs-chez-review script lines callback)` receives
+a review buffer instead of displaying it, 0 for no changes, or an error
+object. Existing direct edit commands and the Scheme protocol are unchanged.
+Elisp callers can create a proposal without launching a process.
+
+```elisp
+(require 'cf-emacs-review)
+;; In a writable text buffer with undo enabled.
+(let* ((snapshot (cf-emacs-buffer-snapshot))
+       (review (cf-emacs-review-edits snapshot [[0 0 "Proposed heading\\n"]])))
+  (when (bufferp review) (pop-to-buffer review)))
+```
+
+Use `(cf-emacs-capability-p 'edit-review)` to check native support.
+`(cf-emacs-snapshot-text snapshot start end)` copies just the requested
+character range from the rope. Omit both offsets for a full copy. Review
+creation still formats all edits on the editor thread, and an open review
+retains its base snapshot. Source changes invalidate outstanding replies
+and open proposals. Applying a selection checks the source again and
+creates one undo step. Concurrent proposals do not rebase automatically.
+This is local review with independent selections, without remote sessions
+or isolation for script side effects.
+
 ### Sending selected lines to Chez
 
 Use `M-x cf-emacs-chez-edit-lines` with `tools/chez/trim.ss` or

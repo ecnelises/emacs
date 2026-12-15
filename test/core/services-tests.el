@@ -63,6 +63,125 @@
     (undo-only 1)
     (should (equal (buffer-string) "A😀中B"))))
 
+(ert-deftest cf-review-independent-selections ()
+  (require 'cf-emacs-review)
+  (should (cf-emacs-capability-p 'edit-review))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "X😀中\nZ")
+    (narrow-to-region 2 5)
+    (let* ((snapshot (cf-emacs-buffer-snapshot))
+           (text (copy-sequence "ok"))
+           (edits (vector (vector 0 1 text) [1 2 "NO"] [3 3 "!"] [3 3 "?"]))
+           (review (cf-emacs-review-edits snapshot edits)))
+      (unwind-protect
+          (progn
+            (aset text 0 ?z)
+            (aset edits 1 nil)
+            (should (equal 0 (cf-emacs-review-edits snapshot [])))
+            (should-error (cf-emacs-review-edits snapshot [[0 2 ""] [1 1 ""]]))
+            (with-current-buffer review
+              (should buffer-read-only)
+              (should (search-forward "😀中\\n" nil t))
+              (cf-emacs-review-next)
+              (cf-emacs-review-toggle)
+              (should (looking-at-p (regexp-quote "[ ] Line 1")))
+              (cf-emacs-review-previous)
+              (should (= 1 (point)))
+              (should (= 3 (cf-emacs-review-apply))))
+            (should-not (buffer-live-p review))
+            (widen)
+            (should (equal "Xok中\n!?Z" (buffer-string)))
+            (undo-only 1)
+            (should (equal "X😀中\nZ" (buffer-string))))
+        (when (buffer-live-p review) (kill-buffer review))))))
+
+(ert-deftest cf-review-reject-modified-or-protected ()
+  (require 'cf-emacs-review)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "one")
+    (let ((review (cf-emacs-review-edits (cf-emacs-buffer-snapshot) [[0 3 "two"]])))
+      (unwind-protect
+          (progn
+            (setq buffer-read-only t)
+            (with-current-buffer review
+              (should-error (cf-emacs-review-apply) :type 'buffer-read-only))
+            (setq buffer-read-only nil)
+            (with-current-buffer review
+              (cf-emacs-review-toggle)
+              (should-error (cf-emacs-review-apply) :type 'user-error)
+              (cf-emacs-review-toggle)
+              (let ((inhibit-read-only t)) (insert "forged"))
+              (should-error (cf-emacs-review-apply) :type 'user-error))
+            (should (equal (buffer-string) "one")))
+        (kill-buffer review)))))
+
+(ert-deftest cf-chez-review-display ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (buffer-enable-undo)
+      (insert "hi \nthere\t")
+      (let* ((source (current-buffer))
+             (window (selected-window))
+             (proc (cf-emacs-chez-review cf-test-script))
+             review)
+        (unwind-protect
+            (progn
+              (with-timeout (5 (ert-fail "No review window"))
+                (while (not (setq review
+                                  (cl-find-if
+                                   (lambda (buf)
+                                     (and (eq (buffer-local-value 'major-mode buf)
+                                              'cf-emacs-review-mode)
+                                          (get-buffer-window buf)))
+                                   (buffer-list))))
+                  (accept-process-output proc 0.05)))
+              (should (eq window (selected-window)))
+              (should (eq source (window-buffer window)))
+              (should (string-match-p "trim\\.ss" (buffer-name review)))
+              (select-window (get-buffer-window review))
+              (execute-kbd-macro (kbd "n SPC a"))
+              (should-not (buffer-live-p review))
+              (should (equal (with-current-buffer source (buffer-string)) "hi\nthere\t")))
+          (when (process-live-p proc) (delete-process proc))
+          (when (buffer-live-p review) (kill-buffer review)))))))
+
+(ert-deftest cf-chez-review-concurrent ()
+  (skip-unless (cf-emacs-capability-p 'chez-lines))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "😀  \n中\t\nend ")
+    (goto-char 5)
+    (let* (full line
+           (before buffer-undo-list)
+           (one (cf-emacs-chez-review cf-test-script nil (lambda (r) (setq full r))))
+           (two (cf-emacs-chez-review cf-test-script t (lambda (r) (setq line r)))))
+      (unwind-protect
+          (progn
+            (with-timeout (5 (ert-fail "No review results"))
+              (while (not (and full line)) (accept-process-output nil 0.05)))
+            (should (bufferp full))
+            (should (bufferp line))
+            (should-not (eq full line))
+            (should (eq before buffer-undo-list))
+            (should (equal (buffer-string) "😀  \n中\t\nend "))
+            (with-current-buffer line
+              (should (looking-at-p (regexp-quote "[x] Line 2  [5, 6)")))
+              (should (= 1 (cf-emacs-review-apply))))
+            (with-current-buffer full
+              (should (equal (should-error (cf-emacs-review-apply))
+                             '(error "Stale buffer snapshot"))))
+            (should (equal (buffer-string) "😀  \n中\nend "))
+            (undo-only 1)
+            (should (equal (buffer-string) "😀  \n中\t\nend ")))
+        (dolist (proc (list one two))
+          (when (process-live-p proc) (delete-process proc)))
+        (dolist (buffer (list line full))
+          (when (buffer-live-p buffer) (kill-buffer buffer)))))))
+
 (ert-deftest cf-chez-round-trip ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   (dolist (stale '(nil t))

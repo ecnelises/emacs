@@ -1993,14 +1993,34 @@ DEFUN ("internal--snapshot-line-at", Finternal__snapshot_line_at,
 }
 
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
-       Sinternal__snapshot_copy_text, 1, 1, 0,
-       doc: /* Return a fresh mutable copy of the text in STORAGE.  */)
-  (Lisp_Object storage)
+       Sinternal__snapshot_copy_text, 1, 3, 0,
+       doc: /* Return a fresh mutable copy of the text in STORAGE.
+Optional START and END are zero-based character offsets, END exclusive.  */)
+  (Lisp_Object storage, Lisp_Object start, Lisp_Object end)
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
-  size_t bytes = XSNAPSHOT (storage)->bytes;
-  return snapshot_string (storage, 0, bytes, XSNAPSHOT (storage)->characters);
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  size_t first = 0, limit = s->bytes;
+  if (NILP (start))
+    start = make_fixnum (0);
+  else
+    {
+      CHECK_FIXNAT (start);
+      if (!emacs_rope_byte_offset (s->rope, XFIXNAT (start), &first))
+        args_out_of_range (storage, start);
+    }
+  if (NILP (end))
+    end = make_fixnum (s->characters);
+  else
+    {
+      CHECK_FIXNAT (end);
+      if (!emacs_rope_byte_offset (s->rope, XFIXNAT (end), &limit))
+        args_out_of_range (storage, end);
+    }
+  if (first > limit)
+    args_out_of_range (start, end);
+  return snapshot_string (storage, first, limit, XFIXNAT (end) - XFIXNAT (start));
 }
 
 DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,
