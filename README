@@ -37,7 +37,13 @@ whole file in memory and applies the final edit synchronously.
 Use M-x cf-emacs-find-file-async to visit an existing local UTF-8 file.
 It reuses an open buffer, including unsaved edits.  BOM and CR characters
 stay in the text.  Use ordinary find-file for automatic coding detection
-and file name handlers.  Saving still uses the usual save-buffer command.
+and file name handlers.
+
+M-x cf-emacs-save-buffer-async writes a complete snapshot of a modified,
+existing local UTF-8 file.  Editing while it writes aborts the pending
+save.  The command checks for disk changes before replacing the file.
+Backups and hooks still run synchronously.  Use ordinary save-buffer for
+links, custom writers and other encodings.  C-x C-s is unchanged.
 
 On macOS, Chez input now drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds

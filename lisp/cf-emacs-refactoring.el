@@ -10,6 +10,7 @@
 
 (require 'cf-emacs-snapshot)
 (require 'cf-emacs-file)
+(require 'cf-emacs-save)
 
 (declare-function internal--process-send-snapshot "process.c" (process text))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
@@ -46,6 +47,7 @@
     ('cocoa-text-ranges (and (eq window-system 'ns)
                              (fboundp 'ns-text-input-range)
                              (fboundp 'ns-accessibility-text)))
+    ('async-file-save (and (cf-emacs--file-writer) t))
     ('async-file-visit (and (cf-emacs--file-reader)
                             (fboundp 'internal--snapshot-load)
                             (fboundp 'files--finish-visit)))

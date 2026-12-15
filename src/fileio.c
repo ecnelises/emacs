@@ -103,6 +103,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <filename.h>
 #include <fsusage.h>
 #include <stat-time.h>
+#ifdef EMACS_CORE
+# include "core/file-version.h"
+#endif
 #include <tempname.h>
 
 #include <binary-io.h>
@@ -2720,6 +2723,68 @@ is case-insensitive.  */)
       filename = parent;
     }
 }
+
+#ifdef EMACS_CORE
+/* Check both names immediately before rename.  Unlike rename-file, this
+   operation cannot fall back to copying across file systems.  */
+static bool
+save_file_version_p (Lisp_Object path, Lisp_Object version, struct stat *st)
+{
+  char header[EMACS_FILE_VERSION_SIZE];
+  if (emacs_fstatat (AT_FDCWD, SSDATA (path), st, AT_SYMLINK_NOFOLLOW) != 0
+      || !S_ISREG (st->st_mode) || st->st_nlink != 1)
+    return false;
+  int len = emacs_file_version (header, st);
+  return len && len == SBYTES (version)
+    && memcmp (header, SDATA (version), len) == 0;
+}
+
+DEFUN ("internal--commit-staged-file", Finternal__commit_staged_file,
+       Sinternal__commit_staged_file, 4, 4, 0,
+       doc: /* Install STAGED for the current buffer's full SNAPSHOT.
+SEALED and EXPECTED identify the staged and visited files respectively.
+Signal an error on conflict.  Record the staged file's own modtime.  */)
+  (Lisp_Object staged, Lisp_Object snapshot, Lisp_Object sealed, Lisp_Object expected)
+{
+  CHECK_STRING (staged);
+  CHECK_STRING (sealed);
+  CHECK_STRING (expected);
+  Lisp_Object name = BVAR (current_buffer, filename);
+  CHECK_STRING (name);
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&snapshot, 1);
+  record_gc_roots (&staged, 1);
+  record_gc_roots (&sealed, 1);
+  record_gc_roots (&expected, 1);
+  record_gc_roots (&name, 1);
+  Lisp_Object source = ENCODE_FILE (staged);
+  record_gc_roots (&source, 1);
+  Lisp_Object target = ENCODE_FILE (name);
+  CHECK_STRING_NULL_BYTES (source);
+  CHECK_STRING_NULL_BYTES (target);
+  if (!PSEUDOVECTORP (snapshot, PVEC_SNAPSHOT)
+      || !EQ (XSNAPSHOT (snapshot)->source, Fcurrent_buffer ())
+      || XSNAPSHOT (snapshot)->version != CHARS_MODIFF
+      || XSNAPSHOT (snapshot)->begin != BEG
+      || XSNAPSHOT (snapshot)->characters != Z - BEG
+      || XSNAPSHOT (snapshot)->bytes != Z_BYTE - BEG_BYTE
+      || !EQ (BVAR (current_buffer, filename), name))
+    error ("Buffer changed before save");
+  struct stat pending, old;
+  if (!save_file_version_p (source, sealed, &pending)
+      || pending.st_size != XSNAPSHOT (snapshot)->bytes)
+    error ("Staged file changed before save");
+  if (!save_file_version_p (target, expected, &old)
+      || old.st_dev != pending.st_dev || old.st_uid != pending.st_uid
+      || old.st_gid != pending.st_gid || old.st_mode != pending.st_mode)
+    error ("Visited file changed before save");
+  if (emacs_rename (SSDATA (source), SSDATA (target)) != 0)
+    report_file_error ("Installing staged file", list1 (name));
+  current_buffer->modtime = get_stat_mtime (&pending);
+  current_buffer->modtime_size = pending.st_size;
+  return unbind_to (roots, Qt);
+}
+#endif
 
 DEFUN ("rename-file", Frename_file, Srename_file, 2, 3,
        "fRename file: \nGRename %s to file: \np",
@@ -7010,6 +7075,9 @@ This includes interactive calls to `delete-file' and
   defsubr (&Sdelete_directory_internal);
   defsubr (&Sdelete_file_internal);
   defsubr (&Sfile_name_case_insensitive_p);
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__commit_staged_file);
+#endif
   defsubr (&Srename_file);
   defsubr (&Sadd_name_to_file);
   defsubr (&Smake_symbolic_link);

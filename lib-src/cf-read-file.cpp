@@ -2,6 +2,7 @@
 // One local file per process.  A successful exit commits the byte stream.
 // Never invoke Lisp or inherit pointers to a buffer in this worker.
 #include "snapshot.h"
+#include "file-version.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -52,19 +53,9 @@ stream (int fd, const char *path, const struct stat &before)
     return changed;
   // Bind the payload to the exact version opened, including replacement
   // between worker exit and publication of an editor buffer.
-#ifdef __APPLE__
-  auto m = before.st_mtimespec, c = before.st_ctimespec;
-#else
-  auto m = before.st_mtim, c = before.st_ctim;
-#endif
-  char header[192];
-  int len = std::snprintf (header, sizeof header, "%lld %llu %lld %lld %ld %lld %ld\n",
-                           static_cast<long long> (before.st_size),
-                           static_cast<unsigned long long> (before.st_ino),
-                           static_cast<long long> (before.st_dev),
-                           static_cast<long long> (m.tv_sec), m.tv_nsec,
-                           static_cast<long long> (c.tv_sec), c.tv_nsec);
-  if (len <= 0 || static_cast<size_t> (len) >= sizeof header
+  char header[EMACS_FILE_VERSION_SIZE];
+  int len = emacs_file_version (header, &before);
+  if (!len
       || !send_bytes (reinterpret_cast<unsigned char *> (header), len))
     return io_error;
 

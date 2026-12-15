@@ -214,6 +214,11 @@ This tuple of numbers uniquely identifies the file.
 If the buffer is visiting a new file, the value is nil.")
 (put 'buffer-file-number 'permanent-local t)
 
+(defvar-local files--visited-ctime nil
+  "File status-change time at the last visit, revert or save.
+Used by asynchronous saves to detect writes that restore mtime.")
+(put 'files--visited-ctime 'permanent-local t)
+
 (defvar buffer-file-numbers-unique (not (memq system-type '(windows-nt)))
   "Non-nil means that `buffer-file-number' uniquely identifies files.")
 
@@ -2581,6 +2586,7 @@ the various files."
 	     (truename (abbreviate-file-name (file-truename filename)))
 	     (attributes (file-attributes truename))
 	     (number (file-attribute-file-identifier attributes))
+             (ctime (file-attribute-status-change-time attributes))
 	     ;; Find any buffer for a file that has same truename.
 	     (other (and (not buf)
                          (find-buffer-visiting
@@ -2703,13 +2709,13 @@ Do you want to save the file, and visit it normally instead? ")))
 			  (progn
 			    (save-buffer)
 			    (find-file-noselect-1 buf filename nowarn
-						  rawfile truename number))
+						  rawfile truename number ctime))
 			(if (y-or-n-p
 			     (if rawfile "\
 Do you want to discard your changes, and visit the file literally now? " "\
 Do you want to discard your changes, and visit the file normally now? "))
 			    (find-file-noselect-1 buf filename nowarn
-						  rawfile truename number)
+						  rawfile truename number ctime)
 			  (error (if rawfile "File already visited non-literally"
 				   "File already visited literally"))))
 		    (if (let ((help-form
@@ -2730,7 +2736,7 @@ but Emacs can visit a file in only one way at a time.")
 Do you want to revisit the file literally now? " "\
 Do you want to revisit the file normally now? ")))
 			(find-file-noselect-1 buf filename nowarn
-					      rawfile truename number)
+					      rawfile truename number ctime)
 		      (error (if rawfile "File already visited non-literally"
 			       "File already visited literally"))))))
 	      ;; Return the buffer we are using.
@@ -2739,9 +2745,9 @@ Do you want to revisit the file normally now? ")))
 	  (setq buf (create-file-buffer filename))
 	  ;; find-file-noselect-1 may use a different buffer.
 	  (find-file-noselect-1 buf filename nowarn
-				rawfile truename number))))))
+				rawfile truename number ctime))))))
 
-(defun find-file-noselect-1 (buf filename nowarn rawfile truename number)
+(defun find-file-noselect-1 (buf filename nowarn rawfile truename number &optional ctime)
   (let (error)
     (with-current-buffer buf
       (kill-local-variable 'find-file-literally)
@@ -2781,6 +2787,7 @@ Do you want to revisit the file normally now? ")))
 	   (or (run-hook-with-args-until-success 'find-file-not-found-functions)
 	       ;; If they fail too, set error.
 	       (setq error t)))))
+      (setq files--visited-ctime ctime)
       (files--finish-visit filename truename number error nowarn rawfile))))
 
 (defun files--finish-visit (filename truename number error nowarn rawfile)
@@ -6185,9 +6192,6 @@ Before and after saving the buffer, this function runs
 	      (if save-buffer-coding-system
 		  (setq save-buffer-coding-system last-coding-system-used)
 	        (setq buffer-file-coding-system last-coding-system-used))
-	      (setq buffer-file-number
-		    (file-attribute-file-identifier
-                     (file-attributes buffer-file-name)))
 	      (if setmodes
 		  (condition-case ()
 		      (progn
@@ -6197,6 +6201,9 @@ Before and after saving the buffer, this function runs
 			  (set-file-extended-attributes buffer-file-name
 						        (nth 1 setmodes))))
 		    (error nil)))
+              (let ((attrs (file-attributes buffer-file-name)))
+                (setq buffer-file-number (file-attribute-file-identifier attrs)
+                      files--visited-ctime (file-attribute-status-change-time attrs)))
               ;; Support VC `implicit' locking.
 	      (vc-after-save))
             ;; If the auto-save file was recent before this command,
@@ -7287,6 +7294,10 @@ Revert from auto-save file? ")))
                ;; have changed the truename.
                (setq buffer-file-truename
                      (abbreviate-file-name (file-truename buffer-file-name)))
+               (unless (or auto-save-p (file-remote-p buffer-file-name))
+                 (let ((attrs (file-attributes buffer-file-truename)))
+                   (setq buffer-file-number (file-attribute-file-identifier attrs)
+                         files--visited-ctime (file-attribute-status-change-time attrs))))
                (after-find-file nil nil t nil revert-buffer-preserve-modes)
                ;; Run after-revert-hook as it was before we reverted.
                (setq-default revert-buffer-internal-hook global-hook)

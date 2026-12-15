@@ -633,7 +633,7 @@ size. The final string copy, hooks and buffer write remain synchronous.
 Rebuild the editor with the Lisp files. The capability requires both the
 reader executable and native fragment support. Existing Elisp commands
 and Chez scripts need no changes. Use the standard file commands for
-saving, coding detection, remote paths and file name handlers.
+new files, coding detection, remote paths and file name handlers.
 
 ### Asynchronous file visits
 
@@ -675,6 +675,59 @@ and the buffer stays available to preserve any edits. Path lookups,
 buffer publication and mode hooks still run on the editor thread.
 Rebuild the editor and reader together for the new header format.
 Existing Elisp and Scheme callers need no migration.
+
+### Asynchronous local saves
+
+After rebuilding the editor and its helpers, load `cf-emacs-refactoring`
+and run `M-x cf-emacs-save-buffer-async` in a modified buffer visiting
+an existing local UTF-8 file. The command saves the entire buffer even
+when narrowed. The normal `C-x C-s` binding is unchanged.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'async-file-save)
+  (cf-emacs-save-buffer-async
+   (lambda (result)
+     (if (eq result t)
+         (message "Save committed")
+       (message "%s" (error-message-string result))))))
+```
+
+Setup errors signal immediately. The return value is a process. Cancel a
+pending write with `delete-process`. A second request on the same buffer
+is refused until completion. The callback receives t on success or a
+condition on failure. Capture the source buffer yourself if the callback
+needs it. A successful save can already have new unsaved changes from
+`after-save-hook`.
+
+The editor runs newline handling, `before-save-hook`, VC preparation and
+any configured backup synchronously. Backups use copying so cancellation
+leaves the original in place. Preparation edits and backup copies survive
+cancellation. The native nonblocking pipe sends immutable UTF-8 leaves to
+`cf-stage-file`. It writes a new file in a private directory next to the
+original, preserves metadata and calls fsync. The worker cannot publish
+a save. The editor rechecks the full snapshot, path, permissions, identity,
+size and nanosecond modification and status-change times before a single
+rename. There is no cross-device copy fallback. It updates the visited
+file identity, clears the modified flag and runs VC and post-save hooks
+only after the rename. Post-save hook errors are reported separately.
+
+Editing during a save, killing the buffer, changing the visited path,
+or a detected conflict prevents publication. Even a permissions change
+can require revisiting the file. The final checks and rename are separate
+system calls. An unrelated writer can still race the last check. A change
+detected just after rename reports an error and leaves the buffer dirty.
+The containing directory is not synced for crash durability. An abrupt
+editor exit can leave a private `.cf-save-*` directory beside the file.
+
+Use `save-buffer` for new files, links, remote paths, indirect buffers,
+custom writers, annotations or format conversion. This command supports
+owned, writable, singly linked regular files with `utf-8-unix` or
+`undecided-unix` coding and writes UTF-8. It rejects special permission
+bits. macOS uses copyfile metadata copying. The Linux path refuses extended
+attributes and has not been verified on Linux. Existing public Elisp and
+Chez calls require no changes. Advice on the internal `find-file-noselect-1`
+should accept and forward its new optional trailing ctime argument.
 
 ### Measuring local reads
 
@@ -786,9 +839,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend asynchronous local UTF-8 insertion and visits to saving files.
-   Keep coding, buffer identity, cancellation and stale results explicit.
-   Bound memory use and measure main-thread latency on large reads.
+4. Extend local UTF-8 insertion, visits and saves to more coding systems.
+   Keep buffer identity, cancellation and stale results explicit. Move
+   backup I/O off the main thread, bound memory use and measure latency.
    Continue migrating editing operations from the gap buffer.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
