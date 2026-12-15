@@ -49,6 +49,17 @@ or cf-emacs-peer-chez repeatedly, then cf-emacs-peer-review to inspect
 the combined proposal.  See "Local editing sessions" in EVOLUTION.md.
 There is no network listener or remote agent in this interface.
 
+To try a separate client process, load cf-emacs-refactoring and use
+M-x cf-emacs-peer-run in a local text buffer.  With the repository
+root as the buffer's default directory, enter
+
+    python3 -I tools/peer/clean_line.py
+
+The example requests the current line, trims trailing spaces and tabs,
+and normalizes it to NFC.  Review the combined proposal before applying
+it.  Only start trusted programs.  They run with your account permissions
+and can request any accessible text, including unsaved changes.
+
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
 without installing Chez.  Both paths reject outdated responses before
 editing.  Each snapshot or Cocoa input-method replacement reports a

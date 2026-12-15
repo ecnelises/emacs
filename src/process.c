@@ -4825,7 +4825,7 @@ snapshot_pending (struct Lisp_Process *p)
          || PSEUDOVECTORP (p->snapshot_input, PVEC_SNAPSHOT);
 }
 
-/* A one-shot UTF-8 snapshot uses a dedicated nonblocking stdin pipe.
+/* Snapshot input and framed replies use a dedicated nonblocking stdin pipe.
    No Lisp runs in the writable callback.  Look up the process via its
    rooted input channel instead of retaining pointers into GC storage.  */
 #if defined F_SETNOSIGPIPE || (defined __linux__ && defined HAVE_PTHREAD_SIGMASK)
@@ -4903,12 +4903,15 @@ write_snapshot_input (int fd, void *data)
     }
   delete_write_fd (fd);
   pset_snapshot_input (p, left ? Qfailed : Qt);
+  if (!left && p->snapshot_keep_open)
+    return;
   p->outfd = -1;
   close_process_fd (&p->open_fd[WRITE_TO_SUBPROCESS]);
 }
 
 static Lisp_Object
-queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start, ptrdiff_t end)
+queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start,
+                ptrdiff_t end, bool keep_open)
 {
   CHECK_PROCESS (process);
   struct Lisp_Process *p = XPROCESS (process);
@@ -4917,7 +4920,9 @@ queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start, ptrdiff_
   if (p->pid <= 0 || !EQ (p->childp, Qt) || !EQ (p->status, Qrun)
       || p->infd < 0 || fd < 0 || p->infd == fd || p->pty_in
       || fd != p->open_fd[WRITE_TO_SUBPROCESS] || fd_callback_info[fd].flags
-      || !NILP (p->write_queue) || !NILP (p->snapshot_input)
+      || !NILP (p->write_queue)
+      || (!NILP (p->snapshot_input)
+          && !(keep_open && p->snapshot_keep_open && EQ (p->snapshot_input, Qt)))
       || fstat (fd, &st) < 0 || !S_ISFIFO (st.st_mode))
     error ("Expected a fresh child process input pipe");
   int flags = fcntl (fd, F_GETFL);
@@ -4927,8 +4932,9 @@ queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start, ptrdiff_
   if (fcntl (fd, F_SETNOSIGPIPE, 1) < 0)
     report_file_error ("Configuring input pipe", Qnil);
 #endif
-  /* Root the handle until EOF.  Caller-owned strings can still change
+  /* Root the handle until delivery.  Caller-owned strings can still change
      before the next event loop and need a private copy.  */
+  p->snapshot_keep_open = keep_open;
   p->snapshot_offset = start;
   p->snapshot_end = end;
   if (!STRINGP (text))
@@ -4953,13 +4959,26 @@ No other writes may be made to PROCESS.  */)
 {
 #ifdef EMACS_CORE
   if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
-    return queue_snapshot (process, text, 0, XSNAPSHOT (text)->bytes);
+    return queue_snapshot (process, text, 0, XSNAPSHOT (text)->bytes, false);
 #endif
   CHECK_STRING (text);
-  return queue_snapshot (process, text, 0, SBYTES (text));
+  return queue_snapshot (process, text, 0, SBYTES (text), false);
 }
 
 #ifdef EMACS_CORE
+DEFUN ("internal--process-send-frame", Finternal__process_send_frame,
+       Sinternal__process_send_frame, 2, 2, 0,
+       doc: /* Queue one literal unibyte FRAME on child PROCESS's stdin pipe.
+Reserve the pipe until exit.  Only one frame can be pending at once.
+Use `internal--process-snapshot-sent-p' to check delivery.  */)
+  (Lisp_Object process, Lisp_Object frame)
+{
+  CHECK_STRING (frame);
+  if (STRING_MULTIBYTE (frame) || !SBYTES (frame) || SBYTES (frame) > 65536)
+    error ("Expected 1 to 65536 frame bytes");
+  return queue_snapshot (process, frame, 0, SBYTES (frame), true);
+}
+
 DEFUN ("internal--process-send-snapshot-range", Finternal__process_send_snapshot_range,
        Sinternal__process_send_snapshot_range, 4, 4, 0,
        doc: /* Queue STORAGE characters START to END on a fresh PROCESS pipe.
@@ -4976,7 +4995,7 @@ Offsets are zero-based, END exclusive.  Close stdin after writing.  */)
       || !emacs_rope_byte_offset (rope, XFIXNAT (start), &first)
       || !emacs_rope_byte_offset (rope, XFIXNAT (end), &limit))
     args_out_of_range (start, end);
-  return queue_snapshot (process, storage, first, limit);
+  return queue_snapshot (process, storage, first, limit, false);
 }
 #endif
 
@@ -9246,6 +9265,7 @@ sentinel or a process filter function has an error.  */);
   defsubr (&Sinternal__process_send_snapshot);
 # ifdef EMACS_CORE
   defsubr (&Sinternal__process_send_snapshot_range);
+  defsubr (&Sinternal__process_send_frame);
 # endif
   defsubr (&Sinternal__process_snapshot_sent_p);
 #endif

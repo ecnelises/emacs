@@ -180,6 +180,10 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/peer-tests.el"
     -f ert-run-tests-batch-and-exit)
   set_tests_properties(editor.snapshot editor.peer PROPERTIES TIMEOUT 20)
+  add_test(NAME editor.peer-pipe COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/peer-rpc-tests.el"
+    -f cf-rpc-test-run)
+  set_tests_properties(editor.peer-pipe PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
   add_test(NAME editor.file-async COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/file-async-tests.el"
     -f ert-run-tests-batch-and-exit)

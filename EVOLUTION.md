@@ -1129,6 +1129,61 @@ These sessions run inside the editor. Trusted Elisp and local Chez
 programs retain their normal process permissions. Network transport,
 remote execution and automatic conflict resolution remain open work.
 
+### Local peer pipe protocol v1
+
+The `peer-pipe` capability connects a trusted local child to a private
+session. After loading `cf-emacs-refactoring`, use `M-x cf-emacs-peer-run`
+or evaluate the following from a local buffer in the repository root.
+
+```elisp
+(cf-emacs-peer-run '("python3" "-I" "tools/peer/clean_line.py"))
+```
+
+The example uses only the Python standard library. It reads the line at
+the virtual cursor in chunks, trims trailing spaces and tabs, then
+normalizes the body to NFC. A replacement must fit in one request.
+Existing Chez scripts and the local Elisp session API are unchanged.
+
+The editor launches the argument list directly. It opens no listening
+socket. Each process gets one session over its stdin and stdout. The
+process runs with the user's permissions and can request the entire
+accessible region including unsaved text. The protocol exposes no
+command to execute Lisp, start a checker or apply edits to the source.
+This limits the protocol surface only. It does not sandbox the program.
+
+The child writes one UTF-8 JSON array followed by LF to stdout, flushes,
+then reads one reply from stdin before writing again. Each frame,
+including LF, is at most 65,536 bytes. Write diagnostics to stderr.
+Sequence numbers start at 0 and increase by one per request. After the
+handshake use the revision returned by the last reply. Character offsets
+are zero-based relative to the current branch, with exclusive ends.
+
+| Child request | Result value |
+| --- | --- |
+| `[0,"hello",1]` | `null`, initial revision 0 |
+| `[id,"line",rev]` | `[start,end]` of the cursor line, including any LF |
+| `[id,"read",rev,start,end]` | Text, up to 8,192 characters |
+| `[id,"move",rev,offset]` | `null`, cursor and revision updated |
+| `[id,"edit",rev,[[start,end,text],...]]` | `null`, ascending batch staged, revision advanced |
+| `[id,"submit",rev]` | `null`, final reply |
+
+Replies have the form `[id,revision,cursor,characterCount,value]`.
+Read the last reply and exit successfully. A clean exit after submission
+and delivery to the pipe lets the host create a frozen review against
+the original source. A stale revision, invalid frame, unfinished session,
+nonzero exit or changed source discards the proposal. No partial batch
+is written to the source. The nonblocking writer holds one reply per
+child and keeps stdin open between replies. Existing one-shot snapshot
+writers still close stdin at EOF.
+
+The optional second argument to `cf-emacs-peer-run` receives a review
+buffer, 0 for no proposed edits or an error object. Without a callback
+the editor displays the result. Cancel using `delete-process` on the
+returned process or the process list. There is no automatic timeout.
+The CMake test `editor.peer-pipe` exercises two concurrent clients,
+fragmented UTF-8, backpressure, cancellation, bad frames and stale
+versions. It skips when Python 3 or native pipe support is absent.
+
 ### Checking a candidate before applying it
 
 In the review window press **c** and enter a trusted executable and its
@@ -1754,7 +1809,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Extend the in-process local editing sessions across a transport
-   boundary. Separate the local server, remote agent and clients.
+6. Extend the local peer pipes to multiplexed sessions. Separate the
+   local server, remote agent and clients.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

@@ -143,6 +143,8 @@ struct Lisp_Process
     int outfd;
     /* Next byte and exclusive end of the queued snapshot range.  */
     ptrdiff_t snapshot_offset, snapshot_end;
+    /* Keep the pipe reserved for another nonblocking protocol frame.  */
+    bool snapshot_keep_open;
     /* Descriptors that were created for this process and that need
        closing.  Unused entries are negative.  */
     int open_fd[PROCESS_OPEN_FDS];
