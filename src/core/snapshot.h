@@ -25,6 +25,22 @@ size_t emacs_rope_copied (const struct emacs_rope *);
 const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,
                                       size_t *available);
 
+/* Character ranges refer to the original root, in ascending order.
+   Replacement data is borrowed only during emacs_rope_edit.  */
+struct emacs_rope_edit_range
+{
+  size_t start, end;
+  const unsigned char *text;
+  size_t bytes, characters;
+};
+
+struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
+                                   const struct emacs_rope_edit_range *edits,
+                                   size_t count, size_t *allocated);
+bool emacs_rope_matches (const struct emacs_rope *rope, size_t characters,
+                         const unsigned char *left, size_t left_size,
+                         const unsigned char *right, size_t right_size);
+
 /* Validate edits in the order they will be executed, from right to
    left.  Initialize both fields to the accessible character count.
    The suffix already planned can never shift an earlier edit.  */

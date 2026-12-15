@@ -333,7 +333,7 @@ is currently being used."
   (interactive)
   (ns-delete-working-text))
 
-(declare-function cf-emacs--commit-edits "cf-emacs-snapshot" (begin batch))
+(declare-function cf-emacs--commit-edits "cf-emacs-snapshot" (begin batch &optional storage))
 
 (defun ns-text-edit (event)
   "Preview or commit a Cocoa replacement described by EVENT.

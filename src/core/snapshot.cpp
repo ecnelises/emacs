@@ -103,7 +103,7 @@ struct Leaf
 struct Entry
 {
   Leaf leaf;
-  size_t end;
+  size_t end, character_end;
 };
 }
 
@@ -115,8 +115,13 @@ struct emacs_rope
   void append (const Leaf &leaf)
   {
     size_t start = index.empty () ? 0 : index.back ().end;
-    index.push_back ({leaf, start + leaf.size});
     characters += leaf.characters;
+    index.push_back ({leaf, start + leaf.size, characters});
+  }
+
+  size_t allocation () const
+  {
+    return sizeof *this + index.capacity () * sizeof (Entry) + copied;
   }
 
   bool fill (Gap gap, size_t pos, size_t end)
@@ -205,8 +210,7 @@ try
       result->append (previous->index[i].leaf);
     if (result->characters != characters)
       return nullptr;
-    *allocated = sizeof (emacs_rope) + result->index.capacity () * sizeof (Entry)
-                 + result->copied;
+    *allocated = result->allocation ();
     return result.release ();
   }
 catch (...)
@@ -239,4 +243,146 @@ emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
     }
   *available = it->end - offset;
   return it->leaf.data.get () + (it->leaf.size - *available);
+}
+
+namespace {
+// One forward pass over the source.  Retain whole leaves between edits,
+// and pack adjacent fragments together so dense edits do not produce
+// one leaf per character.  The scratch buffer holds at most two blocks.
+struct Editor
+{
+  const emacs_rope &source;
+  emacs_rope &result;
+  size_t slot = 0, character = 0, offset = 0;
+  std::vector<unsigned char> pending;
+
+  bool flush ()
+  {
+    if (!result.fill ({pending, {}}, 0, pending.size ()))
+      return false;
+    pending.clear ();
+    return true;
+  }
+
+  bool write (Bytes bytes)
+  {
+    if (bytes.empty ())
+      return true;
+    if (bytes.size () > block)
+      return flush () && result.fill ({bytes, {}}, 0, bytes.size ());
+    pending.insert (pending.end (), bytes.begin (), bytes.end ());
+    return pending.size () < block || flush ();
+  }
+
+  bool advance (size_t target, bool keep)
+  {
+    const auto &entries = source.index;
+    if (!keep && character < target && entries[slot].character_end <= target)
+      {
+        // Skip even a large deletion without decoding its interior.
+        auto next = std::upper_bound (entries.begin () + slot, entries.end (), target,
+                                      [] (size_t pos, const Entry &e) {
+                                        return pos < e.character_end;
+                                      });
+        slot = next - entries.begin ();
+        character = entries[slot - 1].character_end;
+        offset = 0;
+      }
+    while (character < target)
+      {
+        const auto &entry = entries[slot];
+        const auto &leaf = entry.leaf;
+        if (entry.character_end <= target)
+          {
+            if (keep && !offset && leaf.size >= block / 4)
+              {
+                if (!flush ())
+                  return false;
+                result.append (leaf);
+              }
+            else if (keep && !write (leaf.bytes ().subspan (offset)))
+              return false;
+            character = entry.character_end;
+            ++slot;
+            offset = 0;
+          }
+        else
+          {
+            // The source contains validated scalars.  Continue from the
+            // previous endpoint when several edits occupy the same leaf.
+            size_t begin = offset;
+            if (leaf.characters == leaf.size)
+              offset += target - character;
+            else
+              for (size_t i = character; i < target; ++i)
+                {
+                  unsigned char lead = leaf.data[offset];
+                  offset += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+                }
+            if (keep && !write (leaf.bytes ().subspan (begin, offset - begin)))
+              return false;
+            character = target;
+          }
+      }
+    return true;
+  }
+};
+}
+
+emacs_rope *
+emacs_rope_edit (const emacs_rope *source, const emacs_rope_edit_range *edits,
+                 size_t count, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || (count && !edits))
+      return nullptr;
+    emacs_edit_plan plan {source->characters, source->characters};
+    for (size_t i = count; i > 0; --i)
+      {
+        const auto &e = edits[i - 1];
+        if (emacs_plan_edit (&plan, e.start, e.end, e.text, e.bytes,
+                             e.characters, SIZE_MAX / 4) != EMACS_EDIT_OK)
+          return nullptr;
+      }
+    auto root = std::make_unique<emacs_rope> ();
+    root->index.reserve (std::min (source->index.size (),
+                                   plan.characters / (block / 4) + 1));
+    Editor editor {*source, *root, 0, 0, 0, {}};
+    for (size_t i = 0; i < count; ++i)
+      {
+        const auto &e = edits[i];
+        if (!editor.advance (e.start, true) || !editor.advance (e.end, false)
+            || !editor.write ({e.text, e.bytes}))
+          return nullptr;
+      }
+    if (!editor.advance (source->characters, true) || !editor.flush ()
+        || root->characters != plan.characters)
+      return nullptr;
+    *allocated = root->allocation ();
+    return root.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+bool
+emacs_rope_matches (const emacs_rope *rope, size_t characters,
+                    const unsigned char *left, size_t left_size,
+                    const unsigned char *right, size_t right_size)
+{
+  if (!rope || characters != rope->characters || (left_size && !left)
+      || (right_size && !right) || right_size > SIZE_MAX - left_size
+      || (right_size && (right[0] & 0xc0) == 0x80))
+    return false;
+  size_t bytes = rope->index.empty () ? 0 : rope->index.back ().end;
+  if (bytes != left_size + right_size)
+    return false;
+  Gap gap {{left, left_size}, {right, right_size}};
+  for (const auto &entry : rope->index)
+    if (!gap.matches (entry.end - entry.leaf.size, entry.leaf.bytes ()))
+      return false;
+  return true;
 }

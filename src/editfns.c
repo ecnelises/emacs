@@ -1682,6 +1682,20 @@ use `buffer-substring-no-properties' instead.  */)
 }
 
 #ifdef EMACS_CORE
+static Lisp_Object
+publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+{
+  consing_until_gc -= (ptrdiff_t) allocated;
+  s->source = Fcurrent_buffer ();
+  s->characters = ZV - BEGV;
+  s->bytes = ZV_BYTE - BEGV_BYTE;
+  s->version = CHARS_MODIFF;
+  s->begin = BEGV;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
+  return result;
+}
+
 DEFUN ("internal--buffer-snapshot", Finternal__buffer_snapshot,
        Sinternal__buffer_snapshot, 0, 1, 0,
        doc: /* Capture accessible Unicode text, reusing matching STORAGE.
@@ -1722,14 +1736,60 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
         memory_full (bytes);
       return unbind_to (roots, Qnil);
     }
-  consing_until_gc -= (ptrdiff_t) allocated;
-  s->source = Fcurrent_buffer ();
-  s->characters = chars;
-  s->bytes = bytes;
-  s->version = CHARS_MODIFF;
-  s->begin = BEGV;
-  XSETPSEUDOVECTOR (storage, s, PVEC_SNAPSHOT);
-  return unbind_to (roots, storage);
+  return unbind_to (roots, publish_snapshot (s, allocated));
+}
+
+DEFUN ("internal--snapshot-after-edits", Finternal__snapshot_after_edits,
+       Sinternal__snapshot_after_edits, 2, 2, 0,
+       doc: /* Derive a new snapshot from STORAGE and descending BATCH.
+Verify the edited text against the current buffer before publishing.  */)
+  (Lisp_Object storage, Lisp_Object batch)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+      || !EQ (XSNAPSHOT (storage)->source, Fcurrent_buffer ())
+      || XSNAPSHOT (storage)->begin != BEGV
+      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Snapshot source changed");
+  CHECK_LIST (batch);
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&storage, 1);
+  record_gc_roots (&batch, 1);
+  ptrdiff_t count = XFIXNAT (Flength (batch));
+  USE_SAFE_ALLOCA;
+  struct emacs_rope_edit_range *edits;
+  SAFE_NALLOCA (edits, 1, count);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  /* Borrow string data only after all allocations.  The editor commits
+     right to left, while the rope builder streams in source order.  */
+  Lisp_Object tail = batch;
+  for (ptrdiff_t i = count; i > 0; --i, tail = XCDR (tail))
+    {
+      Lisp_Object edit = XCAR (tail);
+      if (!VECTORP (edit) || ASIZE (edit) != 3
+          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1))
+          || !STRINGP (AREF (edit, 2)))
+        error ("Invalid edit");
+      Lisp_Object text = AREF (edit, 2);
+      edits[i - 1] = (struct emacs_rope_edit_range) {
+        XFIXNAT (AREF (edit, 0)), XFIXNAT (AREF (edit, 1)),
+        SDATA (text), SBYTES (text), SCHARS (text)
+      };
+    }
+  size_t allocated;
+  s->rope = emacs_rope_edit (XSNAPSHOT (storage)->rope, edits, count, &allocated);
+  if (!s->rope && allocated == SIZE_MAX)
+    memory_full (ZV_BYTE - BEGV_BYTE);
+  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
+  if (!emacs_rope_matches (s->rope, ZV - BEGV,
+                           BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
+                           BYTE_POS_ADDR (split), ZV_BYTE - split))
+    {
+      emacs_rope_release (s->rope);
+      s->rope = NULL;
+      error ("Snapshot edit disagrees with buffer text");
+    }
+  return SAFE_FREE_UNBIND_TO (roots, publish_snapshot (s, allocated));
 }
 
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
@@ -5047,6 +5107,7 @@ know how to get the kernel version on the underlying OS.  */);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
   defsubr (&Sinternal__snapshot_copy_text);
+  defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_prepare_edits);
 #endif

@@ -12,6 +12,7 @@
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
+(declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
 
 (defvar cf-emacs--snapshot-cache
@@ -94,8 +95,8 @@ to submit edits to the original buffer.  Read-only buffers can be read."
           edits)
     prepared))
 
-(defun cf-emacs--commit-batch (begin batch)
-  "Apply the frozen BATCH relative to BEGIN as one undoable transaction."
+(defun cf-emacs--commit-batch (begin batch storage)
+  "Apply BATCH relative to BEGIN, updating native STORAGE when present."
   ;; A hook that rewrote the buffer must not run again during rollback.
   (let ((inhibited inhibit-modification-hooks)
         (inhibit-modification-hooks t))
@@ -107,13 +108,18 @@ to submit edits to the original buffer.  Read-only buffers can be read."
             (with-undo-amalgamate
               (pcase-dolist (`[,a ,b ,replacement] batch)
                 (internal--snapshot-replace (+ begin a) (+ begin b)
-                                            replacement)))))))))
+                                            replacement)))
+            ;; A mismatch must abort while rollback is still possible.
+            (when (and storage (not (stringp storage)))
+              (puthash (current-buffer)
+                       (internal--snapshot-after-edits storage batch)
+                       cf-emacs--snapshot-cache))))))))
 
 (defvar cf-emacs--committing nil
   "Base buffers with an active snapshot transaction on this call stack.")
 
-(defun cf-emacs--commit-edits (begin batch)
-  "Commit a frozen BATCH relative to BEGIN in the current buffer."
+(defun cf-emacs--commit-edits (begin batch &optional storage)
+  "Commit BATCH relative to BEGIN and derive the next version of STORAGE."
   ;; A before-change function may wait for another script while
   ;; the old tick still matches.  Include indirect buffers too.
   (let ((base (or (buffer-base-buffer) (current-buffer))))
@@ -121,7 +127,7 @@ to submit edits to the original buffer.  Read-only buffers can be read."
       (error "Snapshot transaction already in progress"))
     (let ((cf-emacs--committing (cons base cf-emacs--committing)))
       (undo-boundary)
-      (cf-emacs--commit-batch begin batch)
+      (cf-emacs--commit-batch begin batch storage)
       (undo-boundary))))
 
 (defun cf-emacs-apply-edits (snapshot edits)
@@ -142,7 +148,7 @@ snapshots and overlapping ranges.  Commit as a single undo step."
       (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
         (barf-if-buffer-read-only)
         (when (eq buffer-undo-list t) (error "Undo disabled"))
-        (cf-emacs--commit-edits begin batch))))
+        (cf-emacs--commit-edits begin batch (cf-emacs--snapshot-storage snapshot)))))
   (length edits))
 
 (provide 'cf-emacs-snapshot)

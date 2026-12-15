@@ -45,6 +45,31 @@ versions (void)
   CHECK (!emacs_rope_capture (b, size, changed, size + 4, NULL, 0, &allocated));
   CHECK (!emacs_rope_capture (b, size + 1, changed, pos + 1,
                               changed + pos + 1, size + 3 - pos, &allocated));
+  /* Inserting text at both ends must preserve all interior leaves,
+     including a leaf containing a supplementary scalar.  */
+  const unsigned char marker[] = {0, 'x'};
+  struct emacs_rope_edit_range edits[] = {
+    {0, 0, marker, 1, 1}, {0, 0, marker + 1, 1, 1},
+    {size + 1, size + 1, marker, 2, 2}
+  };
+  struct emacs_rope *p = emacs_rope_edit (b, edits, 3, &allocated);
+  CHECK (p && emacs_rope_copied (p) == 4);
+  CHECK (emacs_rope_span (p, pos + 2, &n) == emacs_rope_span (b, pos, &m));
+  CHECK (!memcmp (emacs_rope_span (p, 0, &n), marker, 2));
+  CHECK (n == 2);
+  CHECK (!memcmp (emacs_rope_span (p, size + 6, &n), marker, 2));
+  struct emacs_rope_edit_range cut = {2, size + 3, NULL, 0, 0};
+  struct emacs_rope *q = emacs_rope_edit (p, &cut, 1, &allocated);
+  emacs_rope_release (p);
+  CHECK (q && emacs_rope_matches (q, 4, marker, 2, marker, 2));
+  CHECK (!emacs_rope_matches (q, 4, marker, 2, changed, 2));
+  CHECK (!emacs_rope_matches (q, 3, marker, 2, marker, 2));
+  emacs_rope_release (q);
+  edits[0].end = 1;
+  CHECK (!emacs_rope_edit (b, edits, 3, &allocated));
+  edits[0].characters = 2;
+  CHECK (!emacs_rope_edit (b, edits, 1, &allocated));
+  CHECK (!emacs_rope_edit (b, NULL, 1, &allocated));
   emacs_rope_release (a);
   struct emacs_rope *c = emacs_rope_capture (b, size, original, 12,
                                              original + 12, size - 12, &allocated);

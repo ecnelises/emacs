@@ -174,8 +174,8 @@ The CMake editor uses a two-level persistent rope for read-only snapshots.
 Editing still uses the gap buffer. The C adapter in `editfns.c` lends
 `emacs_rope_capture` two spans split at a character boundary. No editor
 pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
-cumulative byte ends. Each leaf holds up to 32 KiB and records its scalar
-count. New leaves are validated before publishing the root.
+cumulative byte and character counts. Each leaf holds up to 32 KiB and
+records its scalar count. New leaves are validated before publishing the root.
 
 With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
 latest live handle per buffer. A matching buffer identity, character tick,
@@ -183,8 +183,9 @@ accessible start and character count allow immediate reuse. Otherwise
 capture compares whole leaves from both ends against the current text.
 Matching leaves can be shared even when an insertion shifts the suffix.
 Each version owns its index and references its leaves independently.
-The comparison can scan the entire range. Distant changes may require
-copying all intervening text. Capture runs on the editor thread.
+The comparison can scan the entire range. For ordinary buffer changes
+outside the snapshot API, distant changes may still require copying all
+intervening text. Capture runs on the editor thread.
 
 The opaque `snapshot-storage` object traces the source buffer and owns one
 native root. Capture charges the new text and estimated index bytes to
@@ -199,6 +200,20 @@ limits before the first mutation. Insertions at the same offset retain
 their input order. The C adapter freezes the replacement strings and
 vectors. The gap buffer still enforces the actual byte limit at insertion.
 Builds without the core use the Elisp range and text validator.
+
+For Elisp and Chez snapshot batches, `emacs_rope_edit` reads the frozen
+edits in ascending source order. Its cursor decodes partial leaves once,
+skips large deletions using the character index, retains whole interior
+leaves and packs adjacent fragments together. The original root remains
+readable. A new index is built for each result.
+
+Before accepting the undo group, the C adapter compares the resulting
+rope with the accessible gap-buffer spans, including the character count.
+Any mismatch aborts the transaction. This full comparison is linear in
+the visible byte count. The weak cache can reuse the verified root until
+GC reclaims it. Ordinary editing and undo still modify the gap buffer.
+`core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
+flat-string implementation.
 
 `core.snapshot` tests every gap position of a mixed-width string and
 invalid sequences. `editor.snapshot` moves the actual buffer gap, exercises
@@ -636,9 +651,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend the snapshot rope to support indexed character edits and
-   incremental updates from the editor. Reuse the C++ edit planner and
-   introduce asynchronous file I/O.
+4. Extend incremental rope updates beyond snapshot batches to ordinary
+   editing and undo. Track changed ranges so verification and index
+   updates can avoid full-buffer work. Introduce asynchronous file I/O.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async
