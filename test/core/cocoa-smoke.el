@@ -363,6 +363,49 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-default-size ()
+  (let ((frame (make-frame '((visibility . nil)))))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'default frame :family "Menlo" :height 125)
+          (should (= (face-attribute 'default :height frame) 125))
+          (let ((font (face-attribute 'default :font frame)))
+            (should (= (font-get font :core-text-size) 12.5))
+            (should (= (font-get font :size) 13))))
+      (delete-frame frame))))
+
+(ert-deftest core-cocoa-font-size ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil)
+      (dolist (height '(120 125 130 125))
+        (insert (propertize "M" 'face `(:family "Menlo" :height ,height))))
+      (goto-char (point-min))
+      (redisplay t)
+      (let ((fonts (mapcar #'font-at '(1 2 3 4))))
+        (should (equal (mapcar (lambda (font) (font-get font :core-text-size))
+                               fonts)
+                       '(12.0 12.5 13.0 12.5)))
+        (should (eq (nth 1 fonts) (nth 3 fonts)))
+        (should-not (eq (nth 1 fonts) (nth 2 fonts))))
+      (put-text-property 1 5 'face
+                         (list :font (font-spec :family "Menlo" :size 12.5)))
+      (redisplay t)
+      (should (= (font-get (font-at 1) :core-text-size) 12.5))
+      (let (hashes)
+        (dolist (height '(120 125 130 125))
+          (put-text-property 1 5 'face `(:family "Menlo" :height ,height))
+          (redisplay t)
+          (let ((update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+            (redraw-frame)
+            (redisplay t)
+            (push (secure-hash 'sha256 (core-cocoa-text-pixels)) hashes)
+            (should (equal update (car hashes)))))
+        (should (equal (car hashes) (nth 2 hashes)))
+        (should (= 3 (length (delete-dups hashes))))))))
+
 (ert-deftest core-cocoa-scene ()
   (save-window-excursion
     (delete-other-windows)
@@ -564,7 +607,9 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
+                            core-cocoa-replacements core-cocoa-ax-text
+                            core-cocoa-default-size core-cocoa-font-size
+                            core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))
                         '(core-save-async-event-loop core-save-async-conflict

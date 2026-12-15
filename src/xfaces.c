@@ -2215,7 +2215,9 @@ set_lface_from_font (struct frame *f, Lisp_Object lface,
 
   if (force_p || UNSPECIFIEDP (LFACE_HEIGHT (lface)))
     {
-      int pt = PIXEL_TO_POINT (font->pixel_size * 10, FRAME_RES (f));
+      double pixels = (font->exact_pixel_size > 0
+		       ? font->exact_pixel_size : font->pixel_size);
+      int pt = PIXEL_TO_POINT (pixels * 10, FRAME_RES (f));
 
       eassert (pt > 0);
       ASET (lface, LFACE_HEIGHT_INDEX, make_fixnum (pt));

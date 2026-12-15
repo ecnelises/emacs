@@ -224,6 +224,7 @@ font_make_object (int size, Lisp_Object entity, int pixelsize)
   /* GC can happen before the driver is set up,
      so avoid dangling pointer here (Bug#17771).  */
   font->driver = NULL;
+  font->exact_pixel_size = 0;
   XSETFONT (font_object, font);
 
   if (! NILP (entity))
@@ -278,7 +279,7 @@ font_build_object (int vectorsize, Lisp_Object type,
 #endif /* HAVE_XFT || HAVE_FREETYPE || HAVE_NS */
 
 static int font_pixel_size (struct frame *f, Lisp_Object);
-static Lisp_Object font_open_entity (struct frame *, Lisp_Object, int);
+static Lisp_Object font_open_entity (struct frame *, Lisp_Object, int, double);
 static Lisp_Object font_matching_entity (struct frame *, Lisp_Object *,
                                          Lisp_Object);
 static unsigned font_encode_char (Lisp_Object, int);
@@ -2928,11 +2929,12 @@ font_matching_entity (struct frame *f, Lisp_Object *attrs, Lisp_Object spec)
 }
 
 
-/* Open a font of ENTITY and PIXEL_SIZE on frame F, and return the
-   opened font object.  */
+/* Open ENTITY on F.  EXACT_SIZE preserves the unrounded request for
+   drivers that support it.  Zero selects the integer PIXEL_SIZE.  */
 
 static Lisp_Object
-font_open_entity (struct frame *f, Lisp_Object entity, int pixel_size)
+font_open_entity (struct frame *f, Lisp_Object entity, int pixel_size,
+		  double exact_size)
 {
   struct font_driver_list *driver_list;
   Lisp_Object objlist, size, val, font_object;
@@ -2942,7 +2944,10 @@ font_open_entity (struct frame *f, Lisp_Object entity, int pixel_size)
   eassert (FONT_ENTITY_P (entity));
   size = AREF (entity, FONT_SIZE_INDEX);
   if (XFIXNUM (size) != 0)
-    pixel_size = XFIXNUM (size);
+    {
+      pixel_size = XFIXNUM (size);
+      exact_size = pixel_size;
+    }
 
   val = AREF (entity, FONT_TYPE_INDEX);
   for (driver_list = f->font_driver_list;
@@ -2951,15 +2956,22 @@ font_open_entity (struct frame *f, Lisp_Object entity, int pixel_size)
   if (! driver_list)
     return Qnil;
 
+  struct font_driver const *driver = driver_list->driver;
+  if (driver->open_font_exact && exact_size > 0)
+    pixel_size = exact_size + 0.5;
+  else
+    exact_size = pixel_size;
+
   for (objlist = AREF (entity, FONT_OBJLIST_INDEX); CONSP (objlist);
        objlist = XCDR (objlist))
     {
       Lisp_Object fn = XCAR (objlist);
       if (! NILP (AREF (fn, FONT_TYPE_INDEX))
-          && XFONT_OBJECT (fn)->pixel_size == pixel_size)
+          && XFONT_OBJECT (fn)->pixel_size == pixel_size
+          && (!driver->open_font_exact
+              || XFONT_OBJECT (fn)->exact_pixel_size == exact_size))
         {
-          if (driver_list->driver->cached_font_ok == NULL
-              || driver_list->driver->cached_font_ok (f, fn, entity))
+          if (!driver->cached_font_ok || driver->cached_font_ok (f, fn, entity))
             return fn;
         }
     }
@@ -2968,7 +2980,10 @@ font_open_entity (struct frame *f, Lisp_Object entity, int pixel_size)
      width and height.  */
   for (psize = pixel_size; ; psize++)
     {
-      font_object = driver_list->driver->open_font (f, entity, psize);
+      font_object = (driver->open_font_exact
+                     ? driver->open_font_exact (f, entity,
+                                                exact_size + (psize - pixel_size))
+                     : driver->open_font (f, entity, psize));
       if (NILP (font_object))
 	return Qnil;
       font = XFONT_OBJECT (font_object);
@@ -3384,6 +3399,7 @@ Lisp_Object
 font_open_for_lface (struct frame *f, Lisp_Object entity, Lisp_Object *attrs, Lisp_Object spec)
 {
   int size;
+  double exact_size = 0;
 
   if (FIXNUMP (AREF (entity, FONT_SIZE_INDEX))
       && XFIXNUM (AREF (entity, FONT_SIZE_INDEX)) > 0)
@@ -3391,7 +3407,18 @@ font_open_for_lface (struct frame *f, Lisp_Object entity, Lisp_Object *attrs, Li
   else
     {
       if (FONT_SPEC_P (spec) && ! NILP (AREF (spec, FONT_SIZE_INDEX)))
-	size = font_pixel_size (f, spec);
+	{
+	  size = font_pixel_size (f, spec);
+	  Lisp_Object val = AREF (spec, FONT_SIZE_INDEX);
+	  if (FLOATP (val))
+	    {
+	      Lisp_Object dpi = AREF (spec, FONT_DPI_INDEX);
+	      double res = FIXNUMP (dpi) ? XFIXNUM (dpi) : FRAME_RES (f);
+	      exact_size = XFLOAT_DATA (val) * (res / PT_PER_INCH);
+	    }
+	  else
+	    exact_size = size;
+	}
       else
 	{
 	  double pt;
@@ -3410,21 +3437,22 @@ font_open_for_lface (struct frame *f, Lisp_Object entity, Lisp_Object *attrs, Li
 	    }
 
 	  pt /= 10;
-	  size = POINT_TO_PIXEL (pt, FRAME_RES (f));
 #ifdef HAVE_NS
-	  if (size == 0)
+	  if ((int) POINT_TO_PIXEL (pt, FRAME_RES (f)) == 0)
 	    {
 	      Lisp_Object ffsize = get_frame_param (f, Qfontsize);
-	      size = (NUMBERP (ffsize)
-		      ? POINT_TO_PIXEL (XFLOATINT (ffsize), FRAME_RES (f))
-		      : 0);
+	      pt = NUMBERP (ffsize) ? XFLOATINT (ffsize) : 0;
 	    }
 #endif
+	  exact_size = pt * (FRAME_RES (f) / PT_PER_INCH);
+	  size = POINT_TO_PIXEL (pt, FRAME_RES (f));
 	}
-      size *= font_rescale_ratio (entity);
+      double ratio = font_rescale_ratio (entity);
+      size *= ratio;
+      exact_size *= ratio;
     }
 
-  return font_open_entity (f, entity, size);
+  return font_open_entity (f, entity, size, exact_size);
 }
 
 
@@ -5262,7 +5290,7 @@ DEFUN ("open-font", Fopen_font, Sopen_font, 1, 3, 0,
       if (isize == 0)
 	isize = 120;
     }
-  return font_open_entity (f, font_entity, isize);
+  return font_open_entity (f, font_entity, isize, 0);
 }
 
 DEFUN ("close-font", Fclose_font, Sclose_font, 1, 2, 0,
@@ -5656,13 +5684,13 @@ If the named font cannot be opened and loaded, return nil.  */)
   else if (FONT_OBJECT_P (name))
     font_object = name;
   else if (FONT_ENTITY_P (name))
-    font_object = font_open_entity (f, name, 0);
+    font_object = font_open_entity (f, name, 0, 0);
   else
     {
       struct face *face = FACE_FROM_ID (f, DEFAULT_FACE_ID);
       Lisp_Object entity = font_matching_entity (f, face->lface, name);
 
-      font_object = ! NILP (entity) ? font_open_entity (f, entity, 0) : Qnil;
+      font_object = ! NILP (entity) ? font_open_entity (f, entity, 0, 0) : Qnil;
     }
   if (NILP (font_object))
     return Qnil;

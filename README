@@ -92,8 +92,13 @@ input to suppress text and selection details in these queries.
 
 The CMake Cocoa build uses a C++23 drawing plan for each glyph run.
 It orders backgrounds, boxes, glyphs and text decorations and clips
-overhanging text.  Cocoa still draws synchronously.  Font advances and
-terminal rendering are unchanged.
+overhanging text.  Cocoa still draws synchronously.
+
+For 12.5 point text on Cocoa with the mac-ct driver, try
+(set-face-attribute 'default (selected-frame) :family "Menlo" :height 125).
+Use (font-get (font-at (point)) :core-text-size) on displayed text to
+inspect the native size.  The :size property of an opened font and the
+editor's cell widths remain integral.  Terminal rendering is unchanged.
 
 Cocoa keeps fractional trackpad movement per frame.  Enable
 pixel-scroll-precision-mode to scroll by whole pixels as they accumulate.

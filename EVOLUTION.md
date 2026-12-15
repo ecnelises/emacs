@@ -1090,9 +1090,26 @@ portable expected values.
 
 The planner accepts fractional logical rectangles. Current xdisp runs
 still supply integer metrics. This is a per-run plan, with no retained
-frame scene, Metal submission, font size change or new terminal renderer.
+frame scene, Metal submission or new terminal renderer.
 Non-CMake and GNUstep builds retain the previous drawing dispatch.
 Elisp faces, font configuration and Chez scripts require no changes.
+
+## Fractional CoreText sizes
+
+The Cocoa `mac-ct` driver accepts the unrounded size of a scalable face.
+For example, `:height 125` and `(font-spec :family "Menlo" :size 12.5)`
+request 12.5 points at the default resolution. The open-font cache checks
+the native size as well as the integer pixel size. An opened font reports
+the result of `CTFontGetSize` through `(font-get font :core-text-size)`.
+Use that property when inspecting the rendered size on this backend.
+The existing `:size` property on the opened object reports 13 in this
+example. Face height is reconstructed from the native size.
+
+The `core-cocoa-default-size` and `core-cocoa-font-size` GUI tests cover
+the default face, explicit font specs, cache reuse and separation, and
+12, 12.5 and 13 point Menlo pixels after incremental and full redraws.
+Glyph advances, cursor positions and line heights in xdisp still use
+integer pixels. No Elisp or Chez migration is required.
 
 ## Remaining stages
 

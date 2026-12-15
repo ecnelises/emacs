@@ -1758,7 +1758,7 @@ static Lisp_Object macfont_list (struct frame *, Lisp_Object);
 static Lisp_Object macfont_match (struct frame *, Lisp_Object);
 static Lisp_Object macfont_list_family (struct frame *);
 static void macfont_free_entity (Lisp_Object);
-static Lisp_Object macfont_open (struct frame *, Lisp_Object, int);
+static Lisp_Object macfont_open (struct frame *, Lisp_Object, double);
 static void macfont_close (struct font *);
 static int macfont_has_char (Lisp_Object, int);
 static unsigned macfont_encode_char (struct font *, int);
@@ -1778,7 +1778,7 @@ static struct font_driver macfont_driver =
   .match = macfont_match,
   .list_family = macfont_list_family,
   .free_entity = macfont_free_entity,
-  .open_font = macfont_open,
+  .open_font_exact = macfont_open,
   .close_font = macfont_close,
   .has_char = macfont_has_char,
   .encode_char = macfont_encode_char,
@@ -2659,7 +2659,7 @@ macfont_free_entity (Lisp_Object entity)
 }
 
 static Lisp_Object
-macfont_open (struct frame * f, Lisp_Object entity, int pixel_size)
+macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
 {
   Lisp_Object val, font_object;
   CFStringRef font_name;
@@ -2679,25 +2679,20 @@ macfont_open (struct frame * f, Lisp_Object entity, int pixel_size)
   font_name = xmint_pointer (XCAR (XCDR (val)));
   sym_traits = XFIXNUM (XCDR (XCDR (val)));
 
-  size = XFIXNUM (AREF (entity, FONT_SIZE_INDEX));
-  if (size == 0)
-    size = pixel_size;
-
   block_input ();
-  macfont = CTFontCreateWithName (font_name, size, NULL);
+  macfont = CTFontCreateWithName (font_name, pixel_size, NULL);
   if (macfont)
-    {
-      int fontsize = (int) [((NSFont *) macfont) pointSize];
-      if (fontsize != size) size = fontsize;
-    }
+    pixel_size = CTFontGetSize (macfont);
   unblock_input ();
   if (! macfont)
     return Qnil;
 
+  size = pixel_size + 0.5;
   font_object = font_build_object (VECSIZE (struct macfont_info),
                                    Qmac_ct, entity, size);
   font = XFONT_OBJECT (font_object);
   font->pixel_size = size;
+  font->exact_pixel_size = pixel_size;
   font->driver = &macfont_driver;
   font->encoding_charset = font->repertory_charset = -1;
   /* Clear font->space_width so macfont_monospace_width_multiplier may
@@ -2713,7 +2708,7 @@ macfont_open (struct frame * f, Lisp_Object entity, int pixel_size)
   val = assq_no_quit (QCdestination, AREF (entity, FONT_EXTRA_INDEX));
   if (CONSP (val) && BASE_EQ (XCDR (val), make_fixnum (1)))
     macfont_info->screen_font = mac_screen_font_create_with_name (font_name,
-                                                                  size);
+                                                                  pixel_size);
   else
     macfont_info->screen_font = NULL;
   macfont_info->cache = macfont_lookup_cache (font_name);
@@ -2754,7 +2749,7 @@ macfont_open (struct frame * f, Lisp_Object entity, int pixel_size)
     font->space_width = macfont_glyph_extents (font, glyph, NULL, NULL, 0);
   else
     /* dirty workaround */
-    font->space_width = pixel_size;
+    font->space_width = size;
 
   total_width = font->space_width;
   for (i = 1; i < 95; i++)
@@ -2817,6 +2812,7 @@ macfont_open (struct frame * f, Lisp_Object entity, int pixel_size)
   font->default_ascent = 0;
   font->vertical_centering = 0;
 
+  font_put_extra (font_object, QCcore_text_size, make_float (pixel_size));
   return font_object;
 }
 
@@ -4226,6 +4222,7 @@ syms_of_macfont (void)
 {
   /* Core Text, for macOS.  */
   DEFSYM (Qmac_ct, "mac-ct");
+  DEFSYM (QCcore_text_size, ":core-text-size");
 
   /* The font property key specifying the font design destination.  The
      value is an unsigned integer code: 0 for WYSIWYG, and 1 for Video

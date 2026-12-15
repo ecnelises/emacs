@@ -295,6 +295,9 @@ struct font
   /* By which pixel size the font is opened.  */
   int pixel_size;
 
+  /* Native size for drivers with fractional metrics, zero otherwise.  */
+  double exact_pixel_size;
+
   /* Height of the font.  On X window system, this is the same as
      (font->ascent + font->descent).  */
   int height;
@@ -644,6 +647,10 @@ struct font_driver
      scalable, open it with PIXEL_SIZE.  */
   Lisp_Object (*open_font) (struct frame *f, Lisp_Object font_entity,
                             int pixel_size);
+
+  /* Alternative to open_font for scalable fonts with subpixel sizes.
+     Set exact_pixel_size to the native size before returning.  */
+  Lisp_Object (*open_font_exact) (struct frame *, Lisp_Object, double);
 
   /* Close FONT.  NOTE: this can be called by GC.  */
   void (*close_font) (struct font *font);
