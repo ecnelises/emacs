@@ -33,6 +33,79 @@
       (should (equal (ns-text-input-range) '(7 . 0)))
       (should (equal (ns-accessibility-text nil t) "")))))
 
+(ert-deftest core-cocoa-input-substrings ()
+  (skip-unless (eq window-system 'ns))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((text "😀中e\u0301😺\0a𝄞")
+             (offsets (vconcat (cons 0 (cl-loop with n = 0 for c across text
+                                                  collect (cl-incf n (if (> c #xffff) 2 1))))))
+             (units (aref offsets (length text))))
+        (insert "X" text "Y")
+        (narrow-to-region 2 (1- (point-max)))
+        (dotimes (gap (1+ (length text)))
+          (goto-char (+ gap (point-min)))
+          (insert ".")
+          (delete-char -1)
+          (should (equal (ns-text-input-range) (cons (aref offsets gap) 0)))
+          (dotimes (start (+ units 2))
+            (dotimes (len (+ units 2))
+              (let* ((end (min units (+ start len)))
+                     (expected
+                      (when (and (> len 0) (< start units))
+                        (let ((first (cl-position-if (lambda (n) (<= n start))
+                                                     offsets :from-end t))
+                              (last (cl-position-if (lambda (n) (>= n end)) offsets)))
+                          (list (aref offsets first)
+                                (- (aref offsets last) (aref offsets first))
+                                (substring text first last))))))
+                (should (equal (ns-text-input-substring start len) expected))))))
+        (should (equal (ns-text-input-substring 1 most-positive-fixnum)
+                       (list 0 units text)))
+        (should-not (ns-text-input-substring most-positive-fixnum 1))
+        (should-error (ns-text-input-substring -1 2) :type 'wrong-type-argument)
+        (with-temp-buffer
+          (insert "Unrelated")
+          (should (equal (ns-text-input-substring 0 units) (list 0 units text)))))
+      (widen)
+      (erase-buffer)
+      (should-not (ns-text-input-substring 0 1))
+      (set-buffer-multibyte nil)
+      (insert "abc")
+      (should (equal (ns-text-input-substring 1 10) '(1 2 "bc"))))))
+
+(ert-deftest core-cocoa-private-input ()
+  (skip-unless (eq window-system 'ns))
+  (let (checked context value)
+    (let ((unread-command-events (list ?\r)))
+      (minibuffer-with-setup-hook
+          (lambda ()
+            (insert "ordinary")
+            (setq context (ns-text-input-substring 0 100)
+                  value (ns-accessibility-text)
+                  checked t))
+        (read-from-minibuffer "Test prompt ")))
+    (should checked)
+    (should-not context)
+    (should (string-suffix-p "ordinary" value)))
+  (let ((unread-command-events (list ?\r))
+        password-value)
+    (minibuffer-with-setup-hook
+        (lambda ()
+          (insert "dummy")
+          (with-temp-buffer
+            (setq password-value (ns-accessibility-text))))
+      (read-passwd "Test password "))
+    (should (equal password-value "")))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "private")
+      (setq-local text-conversion-style 'password)
+      (should-not (ns-text-input-substring 0 20))
+      (should (equal (ns-accessibility-text) "")))))
+
 (ert-deftest core-cocoa-tip-reentry ()
   (skip-unless (eq window-system 'ns))
   (let ((use-system-tooltips nil)
@@ -97,10 +170,20 @@
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
-        (let* ((tests '(core-cocoa-text-ranges test-line-spacing xdisp-test-format-mode-line
+        (let* ((tests '(core-cocoa-input-substrings core-cocoa-private-input
+                        core-cocoa-text-ranges test-line-spacing xdisp-test-format-mode-line
                         core-window-restore-callback core-cocoa-tip-reentry
                         core-cocoa-delete-popup-frame core-cocoa-switch-frame))
                (stats (ert-run-tests-batch (cons 'member tests))))
+          (dolist (name tests)
+            (let* ((test (ert-get-test name))
+                   (result (ert-test-most-recent-result test)))
+              (unless (ert-test-result-expected-p test result)
+                (princ (format "%s failed with %S\n" name
+                               (if (ert-test-result-with-condition-p result)
+                                   (ert-test-result-with-condition-condition result)
+                                 result))
+                       'external-debugging-output))))
           (princ (format "Cocoa tests: %d expected, %d unexpected, %d skipped\n"
                          (ert-stats-completed-expected stats)
                          (ert-stats-completed-unexpected stats)

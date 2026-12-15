@@ -310,6 +310,23 @@ selected window, even when another buffer is current. Use
 `(ns-accessibility-text nil t)` for just the selection. Both reads skip
 the gap and respect narrowing. The GUI tests cover both selection directions,
 combining characters, emoji, detached marks and a gap within the selection.
+
+Check `(cf-emacs-capability-p 'cocoa-input-context)` before calling
+`(ns-text-input-substring location length)`. This queries the same virtual
+text as Cocoa input methods. Marked text replaces the active selection in
+the query without changing buffer contents. Results have the form
+`(actual-location actual-length text)`, with both numbers in UTF-16 units.
+The range expands to include complete surrogate pairs and clips at the
+accessible end. Empty or out-of-range requests return nil. For example,
+requesting `(ns-text-input-substring 1 1)` in a buffer starting with
+an emoji such as 😀 returns `(0 2 "😀")`.
+
+Input context excludes minibuffers. Normal minibuffer prompts remain
+readable through accessibility. Both text interfaces suppress password
+input and buffers that inhibit input recording. For a sensitive custom
+prompt, set `(setq-local text-conversion-style 'password)` in its buffer.
+This only controls these text queries. It does not conceal text on screen.
+
 Composition now tracks the selection inside marked text. Live IME candidate
 placement and replacement ranges still need work. Prefix counting scans
 multibyte text and needs profiling on large documents.

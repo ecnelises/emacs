@@ -21,6 +21,8 @@
   "Return non-nil if FEATURE is available in this editor session."
   (pcase feature
     ('command-jank (fboundp 'command-jank-samples))
+    ('cocoa-input-context (and (eq window-system 'ns)
+                               (fboundp 'ns-text-input-substring)))
     ('cocoa-text-ranges (and (eq window-system 'ns)
                              (fboundp 'ns-text-input-range)
                              (fboundp 'ns-accessibility-text)))

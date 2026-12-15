@@ -7424,13 +7424,6 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
   [self setMarkedText: string selectedRange: selectedRange];
 }
 
-- (nullable NSAttributedString *)
-  attributedSubstringForProposedRange: (NSRange) range
-			  actualRange: (nullable NSRangePointer) actualRange
-{
-  return nil;
-}
-
 - (NSRect) firstRectForCharacterRange: (NSRange) range
 			  actualRange: (nullable NSRangePointer) actualRange
 {
@@ -7767,6 +7760,163 @@ ns_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   return units;
 }
 
+#ifdef NS_IMPL_COCOA
+/* Count in the same units as selectedRange.  Find a character boundary
+   at or before the target, leaving any unconsumed units in SKIP.  The
+   first probe is exact for BMP-only text.  Subsequent probes halve the
+   remaining interval and use the same gap-aware counter as selectedRange.  */
+static ptrdiff_t
+ns_utf16_advance (struct buffer *b, ptrdiff_t pos, ptrdiff_t end,
+                  NSUInteger *skip)
+{
+  ptrdiff_t hi = pos + min (*skip, (NSUInteger) (end - pos));
+  ptrdiff_t probe = hi;
+  while (pos < hi)
+    {
+      NSUInteger units = ns_utf16_length (b, pos, probe);
+      if (units <= *skip)
+        {
+          *skip -= units;
+          pos = probe;
+        }
+      else
+        hi = probe - 1;
+      probe = pos + (hi - pos + 1) / 2;
+    }
+  return pos;
+}
+
+/* read-passwd sets inhibit--record-char in the prompt buffer.  Query
+   the buffer belonging to the view, not the dynamically current one.  */
+static bool
+ns_private_input_p (struct buffer *b)
+{
+  Lisp_Object buffer;
+  XSETBUFFER (buffer, b);
+  return EQ (BVAR (b, text_conversion_style), Qpassword)
+    || !NILP (buffer_local_value (Qinhibit_record_char, buffer));
+}
+
+/* Copy only the requested span.  Directly indexing the current buffer
+   here would give the wrong text while a process filter is running.  */
+static NSString *
+ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
+{
+  ptrdiff_t first = buf_charpos_to_bytepos (b, start);
+  ptrdiff_t last = buf_charpos_to_bytepos (b, end);
+  ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
+  Lisp_Object str = NILP (BVAR (b, enable_multibyte_characters))
+    ? make_uninit_string (end - start)
+    : make_uninit_multibyte_string (end - start, last - first);
+  memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
+  memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
+          last - split);
+  return [NSString stringWithLispString:str];
+}
+
+/* Read a virtual document consisting of the prefix, marked text in
+   place of the selection, and the suffix.  Consume each segment without
+   adding the requested location and length, which may overflow.  */
+struct ns_input_slice
+{
+  NSUInteger skip, remaining, location;
+  NSMutableString *text;
+};
+
+static void
+ns_slice_buffer (struct ns_input_slice *slice, struct buffer *b,
+                 ptrdiff_t start, ptrdiff_t end)
+{
+  ptrdiff_t first = ns_utf16_advance (b, start, end, &slice->skip);
+  if (first == end)
+    return;
+  if (slice->skip)
+    {
+      /* The request starts on the low surrogate of a pair.  */
+      --slice->location;
+      slice->skip = 0;
+      if (slice->remaining < NSUIntegerMax)
+        ++slice->remaining;
+    }
+  ptrdiff_t last = ns_utf16_advance (b, first, end, &slice->remaining);
+  if (last < end && slice->remaining)
+    {
+      ++last;
+      slice->remaining = 0;
+    }
+  [slice->text appendString:ns_buffer_text (b, first, last)];
+}
+
+static bool
+ns_inside_surrogate_pair (NSString *text, NSUInteger offset)
+{
+  return offset && offset < [text length]
+    && UTF_16_HIGH_SURROGATE_P ([text characterAtIndex:offset - 1])
+    && UTF_16_LOW_SURROGATE_P ([text characterAtIndex:offset]);
+}
+
+static void
+ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
+{
+  NSUInteger length = [marked length];
+  if (slice->skip >= length)
+    {
+      slice->skip -= length;
+      return;
+    }
+  NSUInteger first = slice->skip;
+  NSUInteger take = min (slice->remaining, length - first);
+  NSUInteger last = first + take;
+  slice->skip = 0;
+  slice->remaining -= take;
+  if (ns_inside_surrogate_pair (marked, first))
+    {
+      --slice->location;
+      --first;
+    }
+  if (ns_inside_surrogate_pair (marked, last))
+    ++last;
+  NSRange part = NSMakeRange (first, last - first);
+  [slice->text appendString:[marked substringWithRange:part]];
+}
+
+- (nullable NSAttributedString *)
+  attributedSubstringForProposedRange: (NSRange) range
+                          actualRange: (nullable NSRangePointer) actualRange
+{
+  if (actualRange)
+    *actualRange = NSMakeRange (NSNotFound, 0);
+  if (range.location == NSNotFound || !range.length)
+    return nil;
+
+  ptrdiff_t start, end;
+  struct buffer *b = ns_selection_bounds (emacsframe, &start, &end);
+  if (!b || ns_private_input_p (b)
+      || MINI_WINDOW_P (XWINDOW (FRAME_SELECTED_WINDOW (emacsframe))))
+    return nil;
+
+  struct ns_input_slice slice = {
+    range.location, range.length, range.location, [NSMutableString string]
+  };
+  if (workingText)
+    {
+      ns_slice_buffer (&slice, b, BUF_BEGV (b), start);
+      if (slice.remaining)
+        ns_slice_marked (&slice, workingText);
+      if (slice.remaining)
+        ns_slice_buffer (&slice, b, end, BUF_ZV (b));
+    }
+  else
+    ns_slice_buffer (&slice, b, BUF_BEGV (b), BUF_ZV (b));
+
+  if (![slice.text length])
+    return nil;
+  if (actualRange)
+    *actualRange = NSMakeRange (slice.location, [slice.text length]);
+  return [[[NSAttributedString alloc] initWithString:slice.text] autorelease];
+}
+#endif
+
 - (NSRange)selectedRange
 {
   ptrdiff_t start, end;
@@ -7793,11 +7943,11 @@ ns_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
 
 - (NSAttributedString *)attributedSubstringFromRange: (NSRange)theRange
 {
-  static NSAttributedString *str = nil;
-  if (str == nil) str = [NSAttributedString new];
-  if (NS_KEYLOG)
-    NSLog (@"attributedSubstringFromRange request");
-  return str;
+#ifdef NS_IMPL_COCOA
+  return [self attributedSubstringForProposedRange:theRange actualRange:NULL];
+#else
+  return nil;
+#endif
 }
 
 /* End <NSTextInput> implementation.  */
@@ -10186,16 +10336,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
               start = BUF_BEGV (b);
               end = BUF_ZV (b);
             }
-          ptrdiff_t first = buf_charpos_to_bytepos (b, start);
-          ptrdiff_t last = buf_charpos_to_bytepos (b, end);
-          ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
-          Lisp_Object str = NILP (BVAR (b, enable_multibyte_characters))
-            ? make_uninit_string (end - start)
-            : make_uninit_multibyte_string (end - start, last - first);
-          memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
-          memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
-                  last - split);
-          return [NSString stringWithLispString:str];
+          if (ns_private_input_p (b))
+            return @"";
+          return ns_buffer_text (b, start, end);
         }
     }
   return [super accessibilityAttributeValue:attribute];
@@ -11788,6 +11931,8 @@ respectively.  */);
   DEFSYM (Qreverse_italic, "reverse-italic");
   DEFSYM (Qexpanded, "expanded");
   DEFSYM (Qns_in_echo_area, "ns-in-echo-area");
+  DEFSYM (Qinhibit_record_char, "inhibit--record-char");
+  DEFSYM (Qpassword, "password");
 
 #ifdef NS_IMPL_COCOA
   Fprovide (Qcocoa, Qnil);

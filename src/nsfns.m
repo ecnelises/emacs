@@ -3649,6 +3649,29 @@ FRAME defaults to the selected frame.  */)
     : Fcons (make_fixnum (range.location), make_fixnum (range.length));
 }
 
+DEFUN ("ns-text-input-substring", Fns_text_input_substring,
+       Sns_text_input_substring, 2, 3, 0,
+       doc: /* Query FRAME's Cocoa input context at LOCATION for LENGTH units.
+Return (ACTUAL-LOCATION ACTUAL-LENGTH TEXT), or nil for an empty or
+unavailable range.  Offsets are zero-based UTF-16 units.  A partial
+surrogate pair expands to the whole character.  FRAME defaults to the
+selected frame.  */)
+  (Lisp_Object location, Lisp_Object length, Lisp_Object frame)
+{
+  CHECK_FIXNAT (location);
+  CHECK_FIXNAT (length);
+  struct frame *f = decode_live_frame (frame);
+  if (!FRAME_NS_P (f) || !FRAME_NS_VIEW (f))
+    return Qnil;
+  NSRange requested = NSMakeRange (XFIXNAT (location), XFIXNAT (length));
+  NSRange actual;
+  NSAttributedString *text
+    = [FRAME_NS_VIEW (f) attributedSubstringForProposedRange:requested
+                                               actualRange:&actual];
+  return text ? list3 (make_fixnum (actual.location), make_fixnum (actual.length),
+                       [[text string] lispString]) : Qnil;
+}
+
 DEFUN ("ns-accessibility-text", Fns_accessibility_text, Sns_accessibility_text,
        0, 2, 0,
        doc: /* Return the text exposed by FRAME to Cocoa accessibility.
@@ -4319,6 +4342,7 @@ The default value is t.  */);
   defsubr (&Sns_display_monitor_attributes_list);
 #ifdef NS_IMPL_COCOA
   defsubr (&Sns_text_input_range);
+  defsubr (&Sns_text_input_substring);
   defsubr (&Sns_accessibility_text);
 #endif
   defsubr (&Sns_frame_geometry);
