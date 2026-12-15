@@ -39,6 +39,22 @@ char *UP, *BC, PC;
 
 extern char *tparm (const char *str, ...);
 
+/* Accept only a Sync capability that expands to the pair we can
+   also emit during emergency terminal reset.  Compare each result
+   before calling tparm again, as it may reuse its return buffer.  */
+int
+terminfo_has_sync_output (void)
+{
+  const char *sync = tigetstr ("Sync");
+  if (!sync || sync == (char *) (intptr_t) -1 || !*sync)
+    return 0;
+  const char *start = tparm (sync, 1, 0, 0, 0, 0, 0, 0, 0, 0);
+  if (!start || strcmp (start, TTY_SYNC_BEGIN))
+    return 0;
+  const char *end = tparm (sync, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  return end && !strcmp (end, TTY_SYNC_END);
+}
+
 
 char *
 tparam (const char *string, char *outstring, int len,

@@ -146,6 +146,65 @@ static Lisp_Object last_mouse_frame;
 static int last_mouse_x, last_mouse_y;
 #endif /* HAVE_GPM */
 
+/* Keep synchronized output scoped to a complete matrix and its cursor.
+   A nested write on the same device belongs to the outer transaction.  */
+static void
+tty_sync_output (struct tty_display_info *tty, bool start)
+{
+  const char *sequence = start ? TTY_SYNC_BEGIN : TTY_SYNC_END;
+  tty->sync_output_active = start;
+  fputs (sequence, tty->output);
+  if (tty->termscript)
+    fputs (sequence, tty->termscript);
+}
+
+static void
+tty_end_sync_output (Lisp_Object object)
+{
+  struct terminal *terminal = XTERMINAL (object);
+  if (!terminal->name)
+    return;
+  struct tty_display_info *tty = terminal->display_info.tty;
+  if (tty->output && tty->sync_output_active)
+    {
+      tty_sync_output (tty, false);
+      fflush (tty->output);
+      if (tty->termscript)
+        fflush (tty->termscript);
+    }
+}
+
+bool
+tty_sync_output_p (struct frame *f)
+{
+#if !defined DOS_NT && !defined HAVE_ANDROID
+  return (FRAME_TERMCAP_P (f) && FRAME_TTY (f)->output
+          && !NILP (CDR_SAFE (assq_no_quit (Qtty_synchronized_output,
+                                           FRAME_TERMINAL (f)->param_alist))));
+#else
+  return false;
+#endif
+}
+
+specpdl_ref
+tty_begin_sync_output (struct frame *f)
+{
+  if (tty_sync_output_p (f) && !FRAME_TTY (f)->sync_output_active)
+    {
+      struct terminal *terminal = FRAME_TERMINAL (f);
+      struct tty_display_info *tty = FRAME_TTY (f);
+      /* Install cleanup before emitting anything.  The terminal may
+         be suspended or deleted during a nonlocal exit.  */
+      Lisp_Object object;
+      XSETTERMINAL (object, terminal);
+      specpdl_ref depth = SPECPDL_INDEX ();
+      record_unwind_protect (tty_end_sync_output, object);
+      tty_sync_output (tty, true);
+      return depth;
+    }
+  return make_invalid_specpdl_ref ();
+}
+
 #ifndef HAVE_ANDROID
 
 /* Ring the bell on a tty. */
@@ -234,6 +293,8 @@ tty_reset_terminal_modes (struct terminal *terminal)
 
   if (tty->output)
     {
+      if (tty->sync_output_active)
+        tty_sync_output (tty, false);
       tty_send_additional_strings (terminal, Qtty_mode_reset_strings);
       tty_turn_off_highlight (tty);
       tty_turn_off_insert (tty);
@@ -259,7 +320,8 @@ tty_update_end (struct frame *f)
     tty_show_cursor (tty);
   tty_turn_off_insert (tty);
   tty_background_highlight (tty);
-  fflush (tty->output);
+  if (!tty->sync_output_active)
+    fflush (tty->output);
 }
 
 /* The implementation of set_terminal_window for termcap frames. */
@@ -4395,6 +4457,12 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
   tty->TS_exit_alt_charset_mode = tgetstr ("ae", address);
   tty->TS_exit_attribute_mode = tgetstr ("me", address);
 #ifdef TERMINFO
+  if (terminfo_has_sync_output ())
+    {
+      Lisp_Object object;
+      XSETTERMINAL (object, terminal);
+      Fset_terminal_parameter (object, Qtty_synchronized_output, Qt);
+    }
   tty->TS_enter_strike_through_mode = tigetstr ("smxx");
   if (tty->TS_enter_strike_through_mode == (char *) (intptr_t) -1)
     tty->TS_enter_strike_through_mode = NULL;
@@ -5114,6 +5182,7 @@ non-nil to enable this optimization.  */);
   encode_terminal_dst = NULL;
 #endif
 
+  DEFSYM (Qtty_synchronized_output, "tty-synchronized-output");
   DEFSYM (Qtty_mode_set_strings, "tty-mode-set-strings");
   DEFSYM (Qtty_mode_reset_strings, "tty-mode-reset-strings");
 

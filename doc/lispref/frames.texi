@@ -2847,6 +2847,15 @@ terminal.  @xref{DEL Does Not Delete,,, emacs, The Emacs Manual}.
 @item terminal-initted
 After the terminal is initialized, this is set to the
 terminal-specific initialization function.
+@item tty-synchronized-output
+A non-@code{nil} value asks a Unix text terminal to present each
+matrix update and its final cursor position together using DEC private
+mode 2026.  Emacs enables this when the terminfo @samp{Sync} capability
+provides both the set and reset sequences for that mode.  You can
+override this per terminal with @code{set-terminal-parameter}.  Enable
+it only if the terminal and any intervening multiplexer support it.
+When enabled, @code{redraw-frame} delays the physical clear until the
+frame's next update.
 @item tty-mode-set-strings
 When present, a list of strings containing escape sequences that Emacs
 will output while configuring a tty for rendering.  Emacs emits these

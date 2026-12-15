@@ -986,6 +986,8 @@ extern int cursorY (struct tty_display_info *);
 #define cursorY(t)  curY(t)
 #endif
 
+bool tty_sync_output_p (struct frame *);
+specpdl_ref tty_begin_sync_output (struct frame *);
 void tty_hide_cursor (struct tty_display_info *tty);
 void tty_show_cursor (struct tty_display_info *tty);
 

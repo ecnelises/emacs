@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+xterm-cf-sync|xterm with mode 2026,
+    Sync=\E[?2026%?%p1%th%el%;,
+    use=xterm-256color,
+xterm-cf-invalid|xterm without matching end,
+    Sync=\E[?2026h,
+    use=xterm-256color,
+xterm-cf-absent|xterm without Sync,
+    Sync@,
+    use=xterm-256color,

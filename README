@@ -148,6 +148,14 @@ starts an isolated 80-column editor and leaves your session alone.
 
     cmake --build --preset terminal --target check-tty-layout
 
+On Unix, Emacs uses synchronized output for full terminal updates when
+the terminfo Sync capability supplies both DEC mode 2026 sequences.
+If your terminal supports this mode but its entry lacks Sync, evaluate
+(set-terminal-parameter nil 'tty-synchronized-output t) on that terminal.
+Use nil in place of t to disable it. With tic, test detection using
+
+    cmake --build --preset terminal --target check-tty-sync
+
 For a macOS Cocoa editor, run
 
     cmake --preset cocoa

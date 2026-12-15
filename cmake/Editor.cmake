@@ -143,6 +143,18 @@ if(BUILD_TESTING)
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
       -f core-tty-check
     DEPENDS emacs USES_TERMINAL VERBATIM)
+  find_program(EMACS_TIC_EXECUTABLE tic)
+  if(EMACS_TIC_EXECUTABLE)
+    set(test_terminfo "${CMAKE_CURRENT_BINARY_DIR}/test-terminfo")
+    add_custom_target(check-tty-sync
+      COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-sync.ti"
+      COMMAND "${CMAKE_COMMAND}" -E env "TERMINFO=${test_terminfo}"
+        "${editor_dir}/src/emacs" -Q --batch
+        -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
+        -f core-tty-check-sync
+      DEPENDS emacs USES_TERMINAL VERBATIM)
+  endif()
   add_test(NAME editor.snapshot COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
     -f ert-run-tests-batch-and-exit)

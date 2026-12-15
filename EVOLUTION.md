@@ -1117,6 +1117,40 @@ They exclude the terminal emulator and display. Short rows leave more
 blank cells to batch. In a separate 80-column split-window comparison
 with colored margins and an indicator, all 14,740 output bytes matched.
 
+### Synchronized terminal output
+
+On Unix a terminal with a terminfo `Sync` string that expands to
+`CSI ? 2026 h` for 1 and `CSI ? 2026 l` for 0 starts with the
+`tty-synchronized-output` terminal parameter enabled. Testing both
+expansions requires no interactive query. Missing and one-sided entries
+leave it off. For a known compatible terminal, including the entire
+path through any multiplexer, Elisp can override the setting immediately.
+
+```elisp
+(set-terminal-parameter nil 'tty-synchronized-output t)
+(set-terminal-parameter nil 'tty-synchronized-output nil)
+```
+
+Use one of these forms on the intended terminal. No existing Elisp or
+Chez code needs to change. The parameter belongs to a terminal shared by
+its frames. The physical clear requested by `redraw-frame` is pending
+on that specific frame until its next matrix write. The terminal enters
+synchronized mode only when the matrix is ready. The update includes
+the clear, matrix output and final cursor placement, including cursor
+visibility adjustments for child frames. A menu matrix uses the same
+boundary. Nested writes reuse the outer pair. Unwinding the update or
+resetting terminal modes closes an active pair. Direct writes such as
+`send-string-to-terminal` do not start an update.
+
+With PTY access and a `tic` that supports extended capabilities, run
+`cmake --build --preset terminal --target check-tty-sync` or use the
+`cocoa` preset. This builds a private terminfo database under the build
+directory and checks valid, one-sided and absent capabilities. The
+layout test switches the parameter on, off and on again and checks the
+order and balance of the control sequences in a terminal transcript.
+This tests output bytes. Visible flicker and latency depend on the
+terminal emulator and its handling of synchronized output.
+
 ### Ordered Cocoa drawing
 
 The CMake Cocoa build passes each glyph run through `emacs_plan_run`

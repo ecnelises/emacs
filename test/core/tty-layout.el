@@ -17,6 +17,48 @@
     (unless (and (equal actual size) (equal xy positions))
       (error "%S gave %S %S, expected %S %S" text actual xy size positions))))
 
+(defun core-tty-sync ()
+  "Check clear, matrix and final cursor ordering in the terminal trace."
+  (let ((trace (make-temp-file "tty-sync-"))
+        (original (terminal-parameter nil 'tty-synchronized-output))
+        (start "\e[?2026h")
+        (end "\e[?2026l"))
+    (unwind-protect
+        (progn
+          (pcase (getenv "TERM")
+            ("xterm-cf-sync" (unless original (error "Sync not recognized")))
+            ((or "xterm-cf-invalid" "xterm-cf-absent")
+             (when original (error "Broken or absent Sync accepted"))))
+          (dolist (mode '(t nil t))
+            (set-terminal-parameter nil 'tty-synchronized-output mode)
+            (erase-buffer)
+            (insert "SYNC-PAYLOAD")
+            (goto-char 4)
+            (open-termscript trace)
+            (unwind-protect
+                (progn (redraw-frame) (redisplay t))
+              (open-termscript nil))
+            (with-temp-buffer
+              (insert-file-contents-literally trace)
+              (goto-char (point-min))
+              (if mode
+                  (progn
+                    (unless (and (search-forward start nil t)
+                                 (search-forward "\e[2J" nil t)
+                                 (search-forward "SYNC-PAYLOAD" nil t)
+                                 (search-forward "\e[2;4H" nil t)
+                                 (search-forward end nil t))
+                      (error "Incomplete synchronized redraw %S" (buffer-string)))
+                    (goto-char (point-min))
+                    (dolist (marker (list start end))
+                      (unless (= 1 (how-many (regexp-quote marker)
+                                             (point-min) (point-max)))
+                        (error "Unbalanced sync marker %S" marker))))
+                (when (or (search-forward start nil t) (search-forward end nil t))
+                  (error "Sync active while disabled"))))))
+      (set-terminal-parameter nil 'tty-synchronized-output original)
+      (delete-file trace))))
+
 (defun core-tty-fill ()
   "Exercise reversed row padding, split-window borders and margin fills."
   (setq-local display-fill-column-indicator-character ?%
@@ -59,6 +101,9 @@
                (unless (and (null window-system) (= (window-body-width) 80)
                             (= (char-width ?界) 2))
                  (error "Expected an 80-column UTF-8 terminal"))
+               (unless (equal (tty-type) (getenv "TERM"))
+                 (error "Unexpected terminal type %s" (tty-type)))
+               (core-tty-sync)
                (core-tty-case "A界\tZ" '(9 . 1)
                               '((0 . 0) (1 . 0) (3 . 0) (8 . 0) (9 . 0)))
                (core-tty-case "12345678\tX" '(17 . 1)
@@ -79,7 +124,7 @@
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
 
-(defun core-tty-check ()
+(defun core-tty-check (&optional type)
   "Run the same executable interactively under a PTY with a bounded wait."
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
@@ -88,7 +133,7 @@
         child)
     (unwind-protect
         (progn
-          (setenv "TERM" "xterm-256color")
+          (setenv "TERM" (or type "xterm-256color"))
           (setenv "LC_ALL" "en_US.UTF-8")
           (setenv "EMACS_TTY_OUTPUT" file)
           (setenv "COLUMNS" "80")
@@ -106,8 +151,13 @@
                          (equal (buffer-string) "ok"))
               (error "TTY layout %s (%s): %s" (process-status child)
                      (process-exit-status child) (buffer-string))))
-          (message "TTY layout passed"))
+          (message "TTY layout passed for %s" (getenv "TERM")))
       (when (and child (process-live-p child)) (delete-process child))
       (delete-file file))))
+
+(defun core-tty-check-sync ()
+  "Run the layout checks against the private terminfo test database."
+  (dolist (type '("xterm-cf-sync" "xterm-cf-invalid" "xterm-cf-absent"))
+    (core-tty-check type)))
 
 ;;; tty-layout.el ends here

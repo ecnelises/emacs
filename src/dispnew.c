@@ -3228,7 +3228,18 @@ redraw_frame (struct frame *f)
   /* clear_frame is actually a "clear_terminal", i.e.
      it clears the entire screen.  */
   if (!FRAME_PARENT_FRAME (f))
-    clear_frame (f);
+    {
+      /* Never leave mode 2026 open while waiting for redisplay.
+         Delay just the physical clear, local to this frame.  */
+      if (tty_sync_output_p (f))
+        f->output_data.tty->clear_pending = true;
+      else
+        {
+          if (FRAME_TERMCAP_P (f))
+            f->output_data.tty->clear_pending = false;
+          clear_frame (f);
+        }
+    }
   clear_current_matrices (f);
   update_end (f);
   fset_redisplay (f);
@@ -3906,9 +3917,27 @@ update_initial_frame (struct frame *f)
   set_window_update_flags (root_window, false);
 }
 
-static void
-flush_terminal (struct frame *f)
+static specpdl_ref
+begin_tty_update (struct frame *f)
 {
+  specpdl_ref depth = tty_begin_sync_output (f);
+  update_begin (f);
+  if (FRAME_TERMCAP_P (f) && f->output_data.tty->clear_pending)
+    {
+      clear_frame (f);
+      f->output_data.tty->clear_pending = false;
+    }
+  return depth;
+}
+
+static void
+finish_tty_update (struct frame *f, specpdl_ref sync_depth)
+{
+  if (specpdl_ref_valid_p (sync_depth))
+    {
+      unbind_to (sync_depth, Qnil);
+      return;
+    }
   if (FRAME_TTY (f)->termscript)
     fflush (FRAME_TTY (f)->termscript);
   fflush (FRAME_TTY (f)->output);
@@ -4083,7 +4112,7 @@ combine_updates_for_frame (struct frame *f, bool inhibit_scrolling)
 	copy_child_glyphs (root, topmost_child);
     }
 
-  update_begin (root);
+  specpdl_ref sync_depth = begin_tty_update (root);
   write_matrix (root, inhibit_scrolling, false);
   make_matrix_current (root);
   update_end (root);
@@ -4102,7 +4131,7 @@ combine_updates_for_frame (struct frame *f, bool inhibit_scrolling)
      "shine through" the child.  Avoid that because it's confusing.  */
   if (topmost_child)
     terminal_cursor_magic (root, topmost_child);
-  flush_terminal (root);
+  finish_tty_update (root, sync_depth);
 
   for (Lisp_Object tail = z_order; CONSP (tail); tail = XCDR (tail))
     {
@@ -4170,7 +4199,7 @@ update_frame_with_menu (struct frame *f, int row, int col)
   eassert (FRAME_TERMCAP_P (f));
 
   /* Update the display.  */
-  update_begin (f);
+  specpdl_ref sync_depth = begin_tty_update (f);
   write_matrix (f, true, true);
   make_matrix_current (f);
   clear_desired_matrices (f);
@@ -4181,7 +4210,7 @@ update_frame_with_menu (struct frame *f, int row, int col)
   else
     tty_set_cursor (f);
   update_end (f);
-  flush_terminal (f);
+  finish_tty_update (f, sync_depth);
 
   /* Check window matrices for lost pointers.  */
 #if GLYPH_DEBUG

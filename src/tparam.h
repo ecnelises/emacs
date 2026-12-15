@@ -41,7 +41,11 @@ extern char PC;
 extern char *BC;
 extern char *UP;
 
+#define TTY_SYNC_BEGIN "\033[?2026h"
+#define TTY_SYNC_END "\033[?2026l"
+
 #ifdef TERMINFO
+int terminfo_has_sync_output (void);
 int tigetflag (const char *);
 char *tigetstr (const char *);
 #endif

@@ -31,7 +31,8 @@ struct tty_output
   /* The Emacs structure for the tty device this frame is on. */
   struct tty_display_info *display_info;
 
-  /* There is nothing else here at the moment... */
+  /* A full redraw should clear and repaint in the same update.  */
+  bool clear_pending;
 };
 
 enum { TERMCAP_BUFFER_SIZE = 4096 };
@@ -57,6 +58,9 @@ struct tty_display_info
      BUFIZE.  If non-zero, also minimize writes to the tty by avoiding
      calls to flush.  */
   size_t output_buffer_size;
+
+  /* True while the outermost matrix write owns DEC mode 2026.  */
+  bool_bf sync_output_active : 1;
 
   FILE *termscript;             /* If nonzero, send all terminal output
                                    characters to this stream also.  */
