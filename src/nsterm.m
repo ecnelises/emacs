@@ -647,123 +647,22 @@ ns_menu_bar_should_be_hidden (void)
 }
 
 
-struct EmacsMargins
+/* AppKit accounts for the Dock, menu bar and per-display safe areas.
+   The menu bar may still be present in visibleFrame immediately after
+   hiding it.  Only override that edge when Emacs hides it explicitly.  */
+static NSRect
+ns_zoom_area (NSScreen *screen)
 {
-  CGFloat top;
-  CGFloat bottom;
-  CGFloat left;
-  CGFloat right;
-};
-
-
-static struct EmacsMargins
-ns_screen_margins (NSScreen *screen)
-/* The parts of SCREEN used by the operating system.  */
-{
-  NSTRACE ("ns_screen_margins");
-
-  struct EmacsMargins margins;
-
-  NSRect screenFrame = [screen frame];
-  NSRect screenVisibleFrame = [screen visibleFrame];
-
-  /* Sometimes, visibleFrame isn't up-to-date with respect to a hidden
-     menu bar, check this explicitly.  */
-  if (ns_menu_bar_should_be_hidden())
-    {
-      margins.top = 0;
-    }
-  else
-    {
-      CGFloat frameTop = screenFrame.origin.y + screenFrame.size.height;
-      CGFloat visibleFrameTop = (screenVisibleFrame.origin.y
-                                 + screenVisibleFrame.size.height);
-
-      margins.top = frameTop - visibleFrameTop;
-    }
-
-  {
-    CGFloat frameRight = screenFrame.origin.x + screenFrame.size.width;
-    CGFloat visibleFrameRight = (screenVisibleFrame.origin.x
-                                 + screenVisibleFrame.size.width);
-    margins.right = frameRight - visibleFrameRight;
-  }
-
-  margins.bottom = screenVisibleFrame.origin.y - screenFrame.origin.y;
-  margins.left   = screenVisibleFrame.origin.x - screenFrame.origin.x;
-
-  NSTRACE_MSG ("left:%g right:%g top:%g bottom:%g",
-               margins.left,
-               margins.right,
-               margins.top,
-               margins.bottom);
-
-  return margins;
+  NSRect area = [screen visibleFrame];
+  if (ns_menu_bar_should_be_hidden ())
+    area.size.height = NSMaxY ([screen frame]) - NSMinY (area);
+  return area;
 }
-
-
-/* A screen margin between 1 and DOCK_IGNORE_LIMIT (inclusive) is
-   assumed to contain a hidden dock.  macOS currently use 4 pixels for
-   this, however, to be future compatible, a larger value is used.  */
-#define DOCK_IGNORE_LIMIT 6
-
-static struct EmacsMargins
-ns_screen_margins_ignoring_hidden_dock (NSScreen *screen)
-/* The parts of SCREEN used by the operating system, excluding the parts
-   reserved for a hidden dock.  */
-{
-  NSTRACE ("ns_screen_margins_ignoring_hidden_dock");
-
-  struct EmacsMargins margins = ns_screen_margins(screen);
-
-  /* macOS (currently) reserved 4 pixels along the edge where a hidden
-     dock is located.  Unfortunately, it's not possible to find the
-     location and information about if the dock is hidden.  Instead,
-     it is assumed that if the margin of an edge is less than
-     DOCK_IGNORE_LIMIT, it contains a hidden dock.  */
-  if (margins.left <= DOCK_IGNORE_LIMIT)
-    {
-      margins.left = 0;
-    }
-  if (margins.right <= DOCK_IGNORE_LIMIT)
-    {
-      margins.right = 0;
-    }
-  if (margins.top <= DOCK_IGNORE_LIMIT)
-    {
-      margins.top = 0;
-    }
-  /* Note: This doesn't occur in current versions of macOS, but
-     included for completeness and future compatibility.  */
-  if (margins.bottom <= DOCK_IGNORE_LIMIT)
-    {
-      margins.bottom = 0;
-    }
-
-  NSTRACE_MSG ("left:%g right:%g top:%g bottom:%g",
-               margins.left,
-               margins.right,
-               margins.top,
-               margins.bottom);
-
-  return margins;
-}
-
 
 static CGFloat
 ns_menu_bar_height (NSScreen *screen)
-/* The height of the menu bar, if visible.
-
-   Note: Don't use this when fullscreen is enabled -- the screen
-   sometimes includes, sometimes excludes the menu bar area.  */
 {
-  struct EmacsMargins margins = ns_screen_margins(screen);
-
-  CGFloat res = margins.top;
-
-  NSTRACE ("ns_menu_bar_height " NSTRACE_FMT_RETURN " %.0f", res);
-
-  return res;
+  return NSMaxY ([screen frame]) - NSMaxY (ns_zoom_area (screen));
 }
 
 
@@ -1903,8 +1802,6 @@ ns_set_window_size (struct frame *f, bool change_gravity,
   frameRect.origin = [window frame].origin;
   frameRect.origin.y += NSHeight ([view frame]) - height;
 
-  if (f->output_data.ns->zooming)
-    f->output_data.ns->zooming = 0;
 
   /* Usually it seems safe to delay changing the frame size, but when a
      series of actions are taken with no redisplay between them then we
@@ -1945,8 +1842,6 @@ ns_set_window_size_and_position (struct frame *f,
 								 bottomLeft.y,
 								 width,
 								 height)];
-  if (f->output_data.ns->zooming)
-    f->output_data.ns->zooming = 0;
   /* Usually it seems safe to delay changing the frame size, but when a
      series of actions are taken with no redisplay between them then we
      can end up using old values so don't delay here.  */
@@ -8651,7 +8546,7 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
             old_title = 0;
           }
       }
-    else if (fs_state == FULLSCREEN_NONE && ! maximizing_resize
+    else if (fs_state == FULLSCREEN_NONE && [self inLiveResize]
              && [[self window] title] != NULL)
       {
         char *size_title;
@@ -8719,7 +8614,6 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
       xfree (old_title);
       old_title = 0;
     }
-  maximizing_resize = NO;
 }
 #endif /* NS_IMPL_COCOA */
 
@@ -8950,7 +8844,6 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 
 #ifdef NS_IMPL_COCOA
   old_title = 0;
-  maximizing_resize = NO;
 #if MAC_OS_X_VERSION_MAX_ALLOWED >= 140000
   /* Restore to default before macOS 14 (bug#72440).  */
   [self setClipsToBounds: YES];
@@ -9005,28 +8898,12 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 }
 
 
-/* Called AFTER method below, but before our windowWillResize call there leads
-   to windowDidResize -> ns_set_window_size.  Update emacs' notion of frame
-   location so set_window_size moves the frame.  */
-- (BOOL)windowShouldZoom: (NSWindow *)sender toFrame: (NSRect)newFrame
-{
-  NSTRACE (("[EmacsView windowShouldZoom:toFrame:" NSTRACE_FMT_RECT "]"
-            NSTRACE_FMT_RETURN "YES"),
-           NSTRACE_ARG_RECT (newFrame));
-
-  emacsframe->output_data.ns->zooming = 1;
-  return YES;
-}
-
-
 /* Override to do something slightly nonstandard, but nice.  First click on
    zoom button will zoom vertically.  Second will zoom completely.  Third
    returns to original.  */
 - (NSRect)windowWillUseStandardFrame:(NSWindow *)sender
                         defaultFrame:(NSRect)defaultFrame
 {
-  // TODO: Rename to "currentFrame" and assign "result" properly in
-  // all paths.
   NSRect result = [sender frame];
 
   NSTRACE (("[EmacsView windowWillUseStandardFrame:defaultFrame:"
@@ -9062,77 +8939,55 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 
       NSTRACE_RECT ("ns_userRect (2)", ns_userRect);
 
-      if (next_maximized == FULLSCREEN_HEIGHT
-          || (next_maximized == -1
-              && abs ((int)(defaultFrame.size.height - result.size.height))
-              > FRAME_LINE_HEIGHT (emacsframe)))
+      /* Explicit requests from handleFS take priority over the click
+         cycle.  Do not infer the current state solely from the frame
+         size: the usable area may change between clicks.  */
+      int target = next_maximized;
+      if (target == -1)
         {
-          /* first click */
-          NSTRACE_MSG ("FULLSCREEN_HEIGHT");
-          maximized_height = result.size.height = defaultFrame.size.height;
-          maximized_width = -1;
+          if (fs_state == FULLSCREEN_MAXIMIZED)
+            target = FULLSCREEN_NONE;
+          else if (fs_state == FULLSCREEN_HEIGHT || fs_state == FULLSCREEN_WIDTH)
+            target = FULLSCREEN_MAXIMIZED;
+          else if (fabs (NSHeight (defaultFrame) - NSHeight (result))
+                   > FRAME_LINE_HEIGHT (emacsframe))
+            target = FULLSCREEN_HEIGHT;
+          else if (fabs (NSWidth (defaultFrame) - NSWidth (result))
+                   > FRAME_COLUMN_WIDTH (emacsframe))
+            target = FULLSCREEN_MAXIMIZED;
+          else
+            target = FULLSCREEN_NONE;
+        }
+
+      if (!NSIsEmptyRect (ns_userRect))
+        result = ns_userRect;
+      if (target == FULLSCREEN_HEIGHT || target == FULLSCREEN_MAXIMIZED)
+        {
           result.origin.y = defaultFrame.origin.y;
-          if (ns_userRect.size.height != 0)
-            {
-              result.origin.x = ns_userRect.origin.x;
-              result.size.width = ns_userRect.size.width;
-            }
-          [self setFSValue: FULLSCREEN_HEIGHT];
-#ifdef NS_IMPL_COCOA
-          maximizing_resize = YES;
-#endif
+          result.size.height = defaultFrame.size.height;
         }
-      else if (next_maximized == FULLSCREEN_WIDTH)
+      if (target == FULLSCREEN_WIDTH || target == FULLSCREEN_MAXIMIZED)
         {
-          NSTRACE_MSG ("FULLSCREEN_WIDTH");
-          maximized_width = result.size.width = defaultFrame.size.width;
-          maximized_height = -1;
           result.origin.x = defaultFrame.origin.x;
-          if (ns_userRect.size.width != 0)
-            {
-              result.origin.y = ns_userRect.origin.y;
-              result.size.height = ns_userRect.size.height;
-            }
-          [self setFSValue: FULLSCREEN_WIDTH];
+          result.size.width = defaultFrame.size.width;
         }
-      else if (next_maximized == FULLSCREEN_MAXIMIZED
-               || (next_maximized == -1
-                   && abs ((int)(defaultFrame.size.width - result.size.width))
-                   > FRAME_COLUMN_WIDTH (emacsframe)))
-        {
-          NSTRACE_MSG ("FULLSCREEN_MAXIMIZED");
+      if (target == FULLSCREEN_NONE)
+        ns_userRect = NSZeroRect;
 
-          result = defaultFrame; /* second click */
-          maximized_width = result.size.width;
-          maximized_height = result.size.height;
-          [self setFSValue: FULLSCREEN_MAXIMIZED];
-#ifdef NS_IMPL_COCOA
-          maximizing_resize = YES;
-#endif
-        }
-      else
-        {
-          /* restore */
-          NSTRACE_MSG ("Restore");
-          result = ns_userRect.size.height ? ns_userRect : result;
-          NSTRACE_RECT ("restore (2)", result);
-          ns_userRect = NSMakeRect (0, 0, 0, 0);
-#ifdef NS_IMPL_COCOA
-          maximizing_resize = fs_state != FULLSCREEN_NONE;
-#endif
-          [self setFSValue: FULLSCREEN_NONE];
-          maximized_width = maximized_height = -1;
-        }
+      maximized_width = (target == FULLSCREEN_MAXIMIZED
+                         || target == FULLSCREEN_WIDTH) ? NSWidth (result) : -1;
+      maximized_height = (target == FULLSCREEN_MAXIMIZED
+                          || target == FULLSCREEN_HEIGHT) ? NSHeight (result) : -1;
+      [self setFSValue:target];
+      next_maximized = -1;
     }
-
-  if (fs_before_fs == -1) next_maximized = -1;
 
   NSTRACE_RECT   ("Final ns_userRect", ns_userRect);
   NSTRACE_MSG    ("Final maximized_width: %d", maximized_width);
   NSTRACE_MSG    ("Final maximized_height: %d", maximized_height);
   NSTRACE_FSTYPE ("Final next_maximized", next_maximized);
 
-  [self windowWillResize: sender toSize: result.size];
+  [self windowWillResize:sender toSize:result.size];
 
   NSTRACE_RETURN_RECT (result);
 
@@ -10613,103 +10468,20 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 }
 
 
-- (void)performZoom:(id)sender
-{
-  NSTRACE ("[EmacsWindow performZoom:]");
-
-  return [super performZoom:sender];
-}
-
 - (void)zoom:(id)sender
 {
   NSTRACE ("[EmacsWindow zoom:]");
-
-  ns_update_auto_hide_menu_bar();
-
-  // Below are three zoom implementations.  In the final commit, the
-  // idea is that the last should be included.
-
-#if 0
-  // Native zoom done using the standard zoom animation.  Size of the
-  // resulting frame reduced to accommodate the Dock and, if present,
-  // the menu-bar.
-  [super zoom:sender];
-
-#elif 0
-  // Native zoom done using the standard zoom animation, plus an
-  // explicit resize to cover the full screen, except the menu-bar and
-  // dock, if present.
-  [super zoom:sender];
-
-  // After the native zoom, resize the resulting frame to fill the
-  // entire screen, except the menu-bar.
-  //
-  // This works for all practical purposes.  (The only minor oddity is
-  // when transiting from full-height frame to a maximized, the
-  // animation reduces the height of the frame slightly (to the 4
-  // pixels needed to accommodate the Doc) before it snaps back into
-  // full height.  The user would need a very trained eye to spot
-  // this.)
-  NSScreen * screen = [self screen];
-  if (screen != nil)
+  ns_update_auto_hide_menu_bar ();
+  NSScreen *screen = [self screen];
+  if (!screen)
+    return;
+  NSRect area = ns_zoom_area (screen);
+  if (!NSIsEmptyRect (area))
     {
-      int fs_state = [(EmacsView *)[self delegate] fullscreenState];
-
-      NSTRACE_FSTYPE ("fullscreenState", fs_state);
-
-      NSRect sr = [screen frame];
-      struct EmacsMargins margins
-        = ns_screen_margins_ignoring_hidden_dock(screen);
-
-      NSRect wr = [self frame];
-      NSTRACE_RECT ("Rect after zoom", wr);
-
-      NSRect newWr = wr;
-
-      if (fs_state == FULLSCREEN_MAXIMIZED
-          || fs_state == FULLSCREEN_HEIGHT)
-        {
-          newWr.origin.y = sr.origin.y + margins.bottom;
-          newWr.size.height = sr.size.height - margins.top - margins.bottom;
-        }
-
-      if (fs_state == FULLSCREEN_MAXIMIZED
-          || fs_state == FULLSCREEN_WIDTH)
-        {
-          newWr.origin.x = sr.origin.x + margins.left;
-          newWr.size.width = sr.size.width - margins.right - margins.left;
-        }
-
-      if (newWr.size.width     != wr.size.width
-          || newWr.size.height != wr.size.height
-          || newWr.origin.x    != wr.origin.x
-          || newWr.origin.y    != wr.origin.y)
-        {
-          NSTRACE_MSG ("New frame different");
-          [self setFrame: newWr display: NO];
-        }
+      NSRect rect = [[self delegate] windowWillUseStandardFrame:self
+                                                  defaultFrame:area];
+      [self setFrame:rect display:NO];
     }
-#else
-  // Non-native zoom which is done instantaneously.  The resulting
-  // frame covers the entire screen, except the menu-bar and dock, if
-  // present.
-  NSScreen * screen = [self screen];
-  if (screen != nil)
-    {
-      NSRect sr = [screen frame];
-      struct EmacsMargins margins
-        = ns_screen_margins_ignoring_hidden_dock(screen);
-
-      sr.size.height -= (margins.top + margins.bottom);
-      sr.size.width  -= (margins.left + margins.right);
-      sr.origin.x += margins.left;
-      sr.origin.y += margins.bottom;
-
-      sr = [[self delegate] windowWillUseStandardFrame:self
-                                          defaultFrame:sr];
-      [self setFrame: sr display: NO];
-    }
-#endif
 }
 
 - (void)setAppearance

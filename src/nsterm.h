@@ -470,7 +470,6 @@ enum ns_return_frame_mode
 {
 #ifdef NS_IMPL_COCOA
   char *old_title;
-  BOOL maximizing_resize;
 #endif
   BOOL font_panel_active;
   NSFont *font_panel_result;
@@ -1005,9 +1004,6 @@ struct ns_output
 
   /* This is the Emacs structure for the NS display this frame is on.  */
   struct ns_display_info *display_info;
-
-  /* Non-zero if we are zooming (maximizing) the frame.  */
-  int zooming;
 
   /* Non-zero if we are doing an animation, e.g. toggling the tool bar.  */
   int in_animation;

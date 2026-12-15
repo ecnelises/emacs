@@ -4,6 +4,37 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest core-cocoa-zoom ()
+  (let* ((frame (selected-frame))
+         (original (frame-parameters frame))
+         (frame-resize-pixelwise t)
+         (ns-auto-hide-menu-bar nil))
+    (unwind-protect
+        (progn
+          (set-frame-size frame 50 14)
+          (redisplay t)
+          (pcase-let* ((`(,x ,y ,w ,h ,sx ,sy ,sw ,sh) (core-cocoa-zoom-probe))
+                       (start (list x y w h))
+                       (tall (list x sy w sh))
+                       (wide (list sx y sw h))
+                       (full (list sx sy sw sh)))
+            (should (< w sw))
+            (should (< h sh))
+            (dolist (step `((fullheight ,tall) (maximized ,full) (nil ,start)))
+              (should (equal (cl-subseq (core-cocoa-zoom-probe t) 0 4)
+                             (cadr step)))
+              (should (eq (frame-parameter frame 'fullscreen) (car step))))
+            (dolist (step `((fullwidth ,wide) (fullheight ,tall)
+                            (maximized ,full) (fullwidth ,wide) (nil ,start)))
+              (set-frame-parameter frame 'fullscreen (car step))
+              (redisplay t)
+              (should (equal (cl-subseq (core-cocoa-zoom-probe) 0 4)
+                             (cadr step)))
+              (should (eq (frame-parameter frame 'fullscreen) (car step))))))
+      (set-frame-parameter frame 'fullscreen nil)
+      (set-frame-size frame (alist-get 'width original) (alist-get 'height original))
+      (set-frame-position frame (alist-get 'left original) (alist-get 'top original)))))
+
 (ert-deftest core-cocoa-appearance ()
   (require 'cf-emacs-refactoring)
   (should (cf-emacs-capability-p 'cocoa-appearance))
@@ -320,7 +351,7 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-appearance core-cocoa-composition
+                          '(core-cocoa-zoom core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements))
                         '(core-cocoa-queued-text core-cocoa-input-substrings
                           core-cocoa-private-input

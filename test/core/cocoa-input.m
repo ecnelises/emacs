@@ -153,6 +153,30 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                 : env->intern (env, "nil");
 }
 
+/* Return native rectangles, independent of Emacs's frame bookkeeping.  */
+static emacs_value
+zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  for (NSWindow *window in [NSApp windows])
+    if ([window isVisible]
+        && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
+      {
+        if (nargs && env->is_not_nil (env, args[0]))
+          [window performZoom:nil];
+        NSRect frame = [window frame];
+        NSRect area = [[window screen] visibleFrame];
+        CGFloat values[] = { NSMinX (frame), NSMinY (frame),
+                             NSWidth (frame), NSHeight (frame),
+                             NSMinX (area), NSMinY (area),
+                             NSWidth (area), NSHeight (area) };
+        emacs_value coords[8];
+        for (int i = 0; i < 8; ++i)
+          coords[i] = env->make_float (env, values[i]);
+        return env->funcall (env, env->intern (env, "list"), 8, coords);
+      }
+  return env->intern (env, "nil");
+}
+
 /* Limit the override to this process.  Nil restores inheritance.  */
 static emacs_value
 set_appearance (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
@@ -180,6 +204,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
                                 "Set the test process appearance.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-zoom-probe");
+  args[1] = env->make_function (env, 0, 1, zoom_probe,
+                                "Optionally zoom and return window and screen bounds.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   return env->non_local_exit_check (env) == emacs_funcall_exit_return ? 0 : 1;
 }

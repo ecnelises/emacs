@@ -296,6 +296,20 @@ it with the first element of callback events. It no longer equals the
 OS file descriptor. Removing a watch permanently invalidates that ID.
 Users of `file-notify-add-watch` need no changes.
 
+## Cocoa window zoom
+
+The zoom button cycles from a normal frame to full height, maximized
+and back to the original rectangle. A frame already near full height
+can skip the first step. Explicit `fullscreen` requests for `fullwidth`,
+`fullheight`, `maximized` or nil use the same saved rectangle. Native
+full screen (`fullboth`) is separate.
+
+Zoom uses the current screen's AppKit visible frame. This respects even
+small reserved areas along the edges, including space for a hidden Dock.
+Emacs still accounts for an explicitly auto-hidden menu bar. No init
+changes are needed. The GUI suite compares native window coordinates
+with the screen's visible frame and verifies restoration by both routes.
+
 ## Cocoa appearance
 
 After loading `cf-emacs-refactoring`, check
