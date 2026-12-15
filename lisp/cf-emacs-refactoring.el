@@ -13,6 +13,8 @@
 (require 'cf-emacs-save)
 
 (declare-function internal--process-send-snapshot "process.c" (process text))
+(declare-function internal--process-send-snapshot-range "process.c"
+                  (process storage start end))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
 
 (defvar cf-emacs-chez-program nil
@@ -58,6 +60,10 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('chez-lines (and (cf-emacs-capability-p 'chez-snapshot)
+                      (cf-emacs-capability-p 'snapshot-lines)
+                      (cf-emacs-capability-p 'async-snapshot-input)
+                      (fboundp 'internal--process-send-snapshot-range)))
     ('chez-snapshot (and (cf-emacs--chez) t))
     (_ nil)))
 
@@ -106,7 +112,21 @@
       (process-put pipe 'diagnostics
                    (concat previous (substring text 0 (min space (length text))))))))
 
-(defun cf-emacs--finish (process output stderr snapshot async callback)
+(defun cf-emacs--apply-chez-edits (snapshot span edits)
+  "Validate EDITS relative to SPAN, then commit to the complete SNAPSHOT."
+  (if (null span)
+      (cf-emacs-apply-edits snapshot edits)
+    ;; Validate before translation so a script cannot address adjacent
+    ;; lines with a negative offset or a range past the transmitted end.
+    (let* ((base (car span))
+           (batch (internal--snapshot-prepare-edits edits (- (cdr span) base))))
+      (dolist (edit batch)
+        (aset edit 0 (+ base (aref edit 0)))
+        (aset edit 1 (+ base (aref edit 1))))
+      (cf-emacs--apply-batch snapshot batch)
+      (length edits))))
+
+(defun cf-emacs--finish (process output stderr snapshot span async callback)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
@@ -125,7 +145,7 @@
                    (let ((edits (with-current-buffer output
                                   (json-parse-string (buffer-string))))
                          (inhibit-read-only nil))
-                     (cf-emacs-apply-edits snapshot edits)))
+                     (cf-emacs--apply-chez-edits snapshot span edits)))
                (delete-process stderr)
                (when (buffer-live-p output) (kill-buffer output)))
            (error err))))
@@ -138,6 +158,37 @@
 Apply its JSON edits as one undo step if the snapshot is still current.
 CALLBACK receives the edit count or an error object.  Return the process."
   (interactive "fTrusted local Chez script: ")
+  (cf-emacs--run-chez script callback nil))
+
+(defun cf-emacs-chez-edit-lines (script &optional first limit callback)
+  "Run trusted local SCRIPT on logical lines FIRST up to but excluding LIMIT.
+Line numbers start at zero in the accessible buffer.  Omit both to use
+the lines touched by the active region, or the current line.  Include
+each terminating LF.  SCRIPT counts characters from the start of its
+input.  CALLBACK and the return value are as in `cf-emacs-chez-edit'."
+  (interactive "fTrusted local Chez script for selected lines: ")
+  (unless (cf-emacs-capability-p 'chez-lines)
+    (user-error "Requires Chez and native snapshot range delivery"))
+  (cf-emacs--run-chez script callback (cons first limit)))
+
+(defun cf-emacs--chez-span (snapshot lines)
+  "Resolve LINES against SNAPSHOT before starting the process."
+  (let ((first (car lines)) (limit (cdr lines)))
+    (unless (or first limit)
+      (let* ((region (use-region-p))
+             (lo (if region (region-beginning) (point)))
+             (hi (if region (max lo (1- (region-end))) lo))
+             (base (cf-emacs--snapshot-begin snapshot)))
+        (setq first (cf-emacs-snapshot-line-at snapshot (- lo base))
+              limit (1+ (cf-emacs-snapshot-line-at snapshot (- hi base))))))
+    (unless (and (natnump first) (natnump limit)
+                 (< first limit) (<= limit (cf-emacs-snapshot-line-count snapshot)))
+      (user-error "Invalid snapshot line range"))
+    (cons (car (cf-emacs-snapshot-line-range snapshot first))
+          (cdr (cf-emacs-snapshot-line-range snapshot (1- limit))))))
+
+(defun cf-emacs--run-chez (script callback lines)
+  "Send the accessible snapshot or its LINES to SCRIPT and notify CALLBACK."
   (when (file-remote-p (expand-file-name script)) (user-error "Select a local script"))
   (unless enable-multibyte-characters (user-error "Expected a text buffer"))
   (when (eq buffer-undo-list t) (user-error "Enable undo first"))
@@ -146,6 +197,7 @@ CALLBACK receives the edit count or an error object.  Return the process."
          (path (expand-file-name script))
          (default-directory (file-name-directory path))
          (snapshot (cf-emacs-buffer-snapshot))
+         (span (and lines (cf-emacs--chez-span snapshot lines)))
          (output (generate-new-buffer " *Chez edits*"))
          (async (cf-emacs-capability-p 'async-snapshot-input))
          (started nil) (proc nil) (stderr nil))
@@ -167,12 +219,14 @@ CALLBACK receives the edit count or an error object.  Return the process."
                    (when (and started
                               (memq (process-status process) '(exit signal)))
                      (set-process-sentinel process #'ignore)
-                     (cf-emacs--finish process output stderr snapshot async callback)))))
-          (if async
-              (internal--process-send-snapshot
-               proc (cf-emacs--snapshot-storage snapshot))
-            (process-send-string proc (cf-emacs-snapshot-text snapshot))
-            (process-send-eof proc))
+                     (cf-emacs--finish process output stderr snapshot span async callback)))))
+          (cond
+           (span (internal--process-send-snapshot-range
+                  proc (cf-emacs--snapshot-storage snapshot) (car span) (cdr span)))
+           (async (internal--process-send-snapshot
+                   proc (cf-emacs--snapshot-storage snapshot)))
+           (t (process-send-string proc (cf-emacs-snapshot-text snapshot))
+              (process-send-eof proc)))
           (prog1 proc (setq started t)))
       (unless started
         (when proc

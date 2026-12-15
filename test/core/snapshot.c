@@ -167,6 +167,38 @@ versions (void)
 }
 
 static int
+byte_offsets (void)
+{
+  /* Compare sparse seeks with a linear walk over every scalar boundary,
+     including sequences straddling KiB anchors and rope block edges.  */
+  enum { count = 100000 };
+  static unsigned char data[4 * count];
+  static const unsigned char samples[][4] =
+    {{0}, {0xc2, 0x80}, {0xe4, 0xb8, 0xad}, {0xf0, 0x9f, 0x98, 0x80}};
+  size_t n = 0, allocated, byte;
+  for (size_t i = 0; i < count; ++i)
+    {
+      size_t k = (i * 47 % 71) % 4;
+      memcpy (data + n, samples[k], k + 1);
+      n += k + 1;
+    }
+  struct emacs_rope *rope = emacs_rope_capture (NULL, count, data, n, NULL, 0,
+                                                &allocated);
+  CHECK (rope);
+  size_t character = 0;
+  for (size_t i = 0; i < n; ++i)
+    if ((data[i] & 0xc0) != 0x80)
+      CHECK (emacs_rope_byte_offset (rope, character++, &byte) && byte == i);
+  CHECK (emacs_rope_byte_offset (rope, count, &byte) && byte == n);
+  CHECK (!emacs_rope_byte_offset (rope, count + 1, &byte) && byte == n);
+  CHECK (!emacs_rope_byte_offset (rope, SIZE_MAX, &byte) && byte == n);
+  CHECK (!emacs_rope_byte_offset (NULL, 0, &byte));
+  CHECK (!emacs_rope_byte_offset (rope, 0, NULL));
+  emacs_rope_release (rope);
+  return 0;
+}
+
+static int
 lines (void)
 {
   /* The first line ends exactly at a page boundary.  The next line
@@ -258,7 +290,10 @@ pages (void)
 int
 main (void)
 {
-  int failure = lines ();
+  int failure = byte_offsets ();
+  if (failure)
+    return failure;
+  failure = lines ();
   if (failure)
     return failure;
   failure = pages ();

@@ -141,8 +141,8 @@ struct Lisp_Process
     uintmax_t nbytes_read;
     /* Descriptor by which we write to this process.  */
     int outfd;
-    /* Bytes already sent from snapshot_input.  */
-    ptrdiff_t snapshot_offset;
+    /* Next byte and exclusive end of the queued snapshot range.  */
+    ptrdiff_t snapshot_offset, snapshot_end;
     /* Descriptors that were created for this process and that need
        closing.  Unused entries are negative.  */
     int open_fd[PROCESS_OPEN_FDS];

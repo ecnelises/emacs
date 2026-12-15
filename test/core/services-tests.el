@@ -245,6 +245,77 @@
     (should-not (buffer-live-p (process-buffer proc)))
     result))
 
+(defun cf-test-chez-lines (script first limit &optional during)
+  (let* (answers
+         (proc (cf-emacs-chez-edit-lines script first limit
+                                        (lambda (r) (push r answers)))))
+    (when during (funcall during))
+    (garbage-collect)
+    (with-timeout (5 (ert-fail "Chez lines timeout"))
+      (while (not answers) (accept-process-output proc 0.05)))
+    (should (= 1 (length answers)))
+    (should-not (buffer-live-p (process-buffer proc)))
+    (car answers)))
+
+(ert-deftest cf-chez-lines ()
+  (skip-unless (cf-emacs-capability-p 'chez-lines))
+  (dolist (mode '(explicit point forward backward stale))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (let ((prefix "中😀  \n") (body "\ufeff😀  \n文\t\n") (suffix "end  "))
+        (insert "<" prefix body suffix ">")
+        (narrow-to-region 2 (1- (point-max)))
+        (goto-char (+ (point-min) (length prefix) 1))
+        (when (memq mode '(forward backward))
+          (set-mark (+ (point-min) (length prefix) (length body)))
+          (setq mark-active t)
+          (when (eq mode 'backward) (exchange-point-and-mark)))
+        (let* ((transient-mark-mode t)
+               (result
+                (pcase mode
+                  ('explicit (cf-test-chez-lines cf-test-script 1 3))
+                  ('stale (cf-test-chez-lines cf-test-script 1 3
+                                              (lambda () (goto-char (point-max))
+                                                (insert "new"))))
+                  (_ (cf-test-chez-lines cf-test-script nil nil)))))
+          (if (eq mode 'stale)
+              (progn
+                (should (equal result '(error "Stale buffer snapshot")))
+                (should (equal (buffer-string) (concat prefix body suffix "new"))))
+            (should (= result (if (eq mode 'point) 1 2)))
+            (should (equal (buffer-string)
+                           (concat prefix "\ufeff😀\n文" (if (eq mode 'point) "\t" "")
+                                   "\n" suffix)))
+            (widen)
+            (undo-only 1)
+            (should (equal (buffer-string) (concat "<" prefix body suffix ">")))))))))
+
+(ert-deftest cf-chez-lines-bounds ()
+  (skip-unless (cf-emacs-capability-p 'chez-lines))
+  (let ((script (make-temp-file "cf-lines-" nil ".ss")))
+    (unwind-protect
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert "outside\nA\nmore\n")
+          (dolist (span '((-1 1) (0 0) (1 0) (1 nil) (nil 1) (0 5)))
+            (should-error (apply #'cf-emacs-chez-edit-lines script span)
+                          :type 'user-error))
+          ;; The first edit is legal.  The second would hit the next
+          ;; line if checked against the full document instead of stdin.
+          (with-temp-file script
+            (insert "(import (chezscheme))\n(get-bytevector-all (standard-input-port))\n"
+                    "(display \"[[0,1,\\\"x\\\"],[2,3,\\\"y\\\"]]\")"))
+          (should (equal (cf-test-chez-lines script 1 2)
+                         '(error "Overlapping or out-of-range edits")))
+          (should (equal (buffer-string) "outside\nA\nmore\n"))
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    "(unless (eof-object? (get-bytevector-all (standard-input-port))) (exit 1))\n"
+                    "(display \"[[0,0,\\\"EOF\\\"]]\")"))
+          (should (= 1 (cf-test-chez-lines script 3 4)))
+          (should (equal (buffer-string) "outside\nA\nmore\nEOF")))
+      (delete-file script))))
+
 (ert-deftest cf-chez-normalize ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   (let ((script (expand-file-name "normalize.ss" (file-name-directory cf-test-script)))

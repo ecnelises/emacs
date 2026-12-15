@@ -59,6 +59,9 @@ struct emacs_rope_range
 {
   struct emacs_rope_position start, end;
 };
+/* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
+bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
+                             size_t *byte);
 bool emacs_rope_line_range (const struct emacs_rope *, size_t line,
                             struct emacs_rope_range *range);
 bool emacs_rope_line_at (const struct emacs_rope *, size_t character,

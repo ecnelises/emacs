@@ -337,6 +337,31 @@
     (should (eq (process-status proc) 'exit))
     (should (zerop (process-exit-status proc)))))
 
+(ert-deftest core-snapshot-pipe-range ()
+  (skip-unless (fboundp 'internal--process-send-snapshot-range))
+  (let* ((text (concat "X中" (make-string 120000 ?😀) "\0\r\n\ufeff文Y"))
+         (n (length text))
+         (storage (with-temp-buffer (insert text) (internal--buffer-snapshot))))
+    (dolist (span (list '(0 0) '(1 1) '(1 2) '(255 257) '(8192 8195)
+                        (list 2 (- n 2)) (list (- n 5) n) (list n n)))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (let ((proc (core-snapshot-child "cat")))
+          (unwind-protect
+              (progn
+                (should-error (internal--process-send-snapshot-range proc storage -1 0))
+                (should-error (internal--process-send-snapshot-range proc storage 2 1))
+                (should-error (internal--process-send-snapshot-range proc storage 0 (1+ n)))
+                (should-error (internal--process-send-snapshot-range proc text 0 1))
+                (apply #'internal--process-send-snapshot-range proc storage span)
+                (garbage-collect)
+                (core-snapshot-wait proc)
+                (should (internal--process-snapshot-sent-p proc))
+                (should (equal (buffer-string)
+                               (encode-coding-string (apply #'substring text span)
+                                                     'utf-8-unix))))
+            (delete-process proc)))))))
+
 (ert-deftest core-snapshot-pipe ()
   (skip-unless (cf-emacs-capability-p 'async-snapshot-input))
   (dolist (text (list "" (copy-sequence "a\0\ufeff\r\n") (make-string 300000 ?😀)))

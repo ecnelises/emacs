@@ -944,9 +944,10 @@ path if Chez is installed under a name other than chez or chezscheme.
   (cf-emacs-chez-edit (expand-file-name "tools/chez/trim.ss")))
 ```
 
-Only run trusted local scripts. They execute with your account permissions
-and receive the entire accessible region, including unsaved text. The host
-copies plain text to stdin as UTF-8 without newline conversion. CR, LF,
+Only run trusted local scripts. They execute with your account permissions.
+`cf-emacs-chez-edit` sends the entire accessible region, including unsaved
+text. The host streams plain text to stdin as UTF-8 without newline
+conversion. CR, LF,
 NUL and a leading U+FEFF count as ordinary characters. The library
 `tools/chez/cf/snapshot.sls` preserves that leading character and writes
 escaped JSON. Keep the `cf` directory beside the example scripts when
@@ -980,6 +981,49 @@ inputs still require a defensive copy.
 The `cf-chez-backpressure` integration test gates a four-million-byte
 reader on an Emacs timer. With a live snapshot it checks that starting
 the script allocates fewer string characters than a full text copy.
+
+### Sending selected lines to Chez
+
+Use `M-x cf-emacs-chez-edit-lines` with `tools/chez/trim.ss` or
+`tools/chez/normalize.ss`. An active region expands to the logical lines
+it touches, including their terminating LF when present. Ending the region
+at the start of another line excludes that line. Without a region the
+command uses the current line. Explicit Elisp line numbers are zero-based
+relative to the accessible start and the upper limit is exclusive.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'chez-lines)
+  ;; Process the second and third lines of a buffer with at least three.
+  (cf-emacs-chez-edit-lines (expand-file-name "tools/chez/trim.ss") 1 3))
+```
+
+Pass a callback as the fourth argument, using nil for both line numbers
+to follow the interactive selection. As with the whole-buffer command,
+the return value is a process. Existing Scheme scripts count characters
+from zero in the input they receive. They need no offset adjustment.
+A script that depends on surrounding context should use the whole-buffer
+command. Limiting stdin does not sandbox the script.
+
+The editor resolves both endpoints on one immutable snapshot. The C++
+index maps scalar offsets to UTF-8 byte boundaries. The nonblocking writer
+caps each borrowed leaf span at the requested end, including when the end
+is inside a leaf. The empty final line sends immediate EOF. A missing
+native range writer disables this command. It never falls back to sending
+the entire document. The editor validates edits against the transmitted
+length before adding the starting offset. Insertion at either boundary
+is allowed. Out-of-range edits reject the entire reply. Edits anywhere
+in the source or a change of accessible bounds can invalidate the reply.
+
+The editor still captures the full accessible snapshot and verifies the
+whole edited result. In a local macOS terminal run with a live 16 MiB
+snapshot, a test script counted stdin bytes and proposed inserting the
+count. Three alternating runs gave median launch-to-callback times of
+35.9 ms for 16777216 bytes and 26.3 ms for the last nonempty 64-byte
+line. These times include process startup and one edit. They exclude
+initial snapshot capture and undo.
+
+### Writing a Chez script
 
 For a Scheme extension, put a script beside `trim.ss` and use the following
 pattern. This example inserts a prefix only when the snapshot is nonempty.

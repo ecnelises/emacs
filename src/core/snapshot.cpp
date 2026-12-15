@@ -117,6 +117,29 @@ struct Leaf
   size_t size, characters, line_feeds;
   Bytes bytes () const { return {data.get (), size}; }
 
+  // Start near the target for random seeks.  Dense edits can instead
+  // supply their most recent scalar and byte positions in this leaf.
+  size_t byte_at (size_t target, size_t character = 0, size_t byte = 0) const
+  {
+    if (characters == size)
+      return target;
+    if (target - character > stride / 4)
+      {
+        auto base = prefix (target, &Prefix::character);
+        if (base.character > character)
+          {
+            byte = base.byte;
+            character = base.character;
+          }
+      }
+    for (; character < target; ++character)
+      {
+        unsigned char lead = data[byte];
+        byte += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+      }
+    return byte;
+  }
+
   Prefix prefix (size_t target, auto member) const
   {
     if (!prefixes)
@@ -614,6 +637,23 @@ emacs_rope_line_feeds (const emacs_rope *rope)
 }
 
 bool
+emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
+{
+  if (!rope || !byte || character > rope->index.characters ())
+    return false;
+  const auto &index = rope->index;
+  if (character == index.characters ())
+    *byte = index.bytes ();
+  else
+    {
+      auto entry = index[index.locate (character, true)];
+      size_t first = entry.character_end - entry.leaf.characters;
+      *byte = entry.end - entry.leaf.size + entry.leaf.byte_at (character - first);
+    }
+  return true;
+}
+
+bool
 emacs_rope_line_range (const emacs_rope *rope, size_t line, emacs_rope_range *range)
 {
   if (!rope || !range || line > rope->index.line_feeds ())
@@ -739,14 +779,8 @@ struct Editor
             // The source contains validated scalars.  Continue from the
             // previous endpoint when several edits occupy the same leaf.
             size_t begin = offset;
-            if (leaf.characters == leaf.size)
-              offset += target - character;
-            else
-              for (size_t i = character; i < target; ++i)
-                {
-                  unsigned char lead = leaf.data[offset];
-                  offset += lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
-                }
+            size_t first = entry.character_end - leaf.characters;
+            offset = leaf.byte_at (target - first, character - first, offset);
             if (keep && !write (leaf.bytes ().subspan (begin, offset - begin)))
               return false;
             character = target;

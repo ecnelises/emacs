@@ -532,7 +532,7 @@
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
-                          '(cf-chez-backpressure))
+                          '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))
                         '(core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-save-async-backup-copy core-save-async-backup-conflicts
@@ -544,7 +544,7 @@
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-lines core-snapshot-line-edit
-                          core-snapshot-pipe core-snapshot-pipe-cancel
+                          core-snapshot-pipe core-snapshot-pipe-range core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings

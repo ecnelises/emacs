@@ -4870,20 +4870,19 @@ write_snapshot_input (int fd, void *data)
   struct Lisp_Process *p = XPROCESS (proc);
   eassert (p->outfd == fd && snapshot_pending (p));
   Lisp_Object input = p->snapshot_input;
-  ptrdiff_t left;
+  ptrdiff_t left = p->snapshot_end - p->snapshot_offset;
   const unsigned char *bytes;
   size_t available;
 #ifdef EMACS_CORE
   if (PSEUDOVECTORP (input, PVEC_SNAPSHOT))
     {
-      left = XSNAPSHOT (input)->bytes - p->snapshot_offset;
       bytes = emacs_rope_span (XSNAPSHOT (input)->rope, p->snapshot_offset,
                                &available);
+      available = min (available, (size_t) left);
     }
   else
 #endif
     {
-      left = SBYTES (input) - p->snapshot_offset;
       bytes = SDATA (input) + p->snapshot_offset;
       available = left;
     }
@@ -4908,18 +4907,10 @@ write_snapshot_input (int fd, void *data)
   close_process_fd (&p->open_fd[WRITE_TO_SUBPROCESS]);
 }
 
-DEFUN ("internal--process-send-snapshot", Finternal__process_send_snapshot,
-       Sinternal__process_send_snapshot, 2, 2, 0,
-       doc: /* Queue the literal bytes of TEXT on a fresh child PROCESS pipe.
-TEXT is snapshot storage or a string containing validated UTF-8.
-Close stdin after writing.
-No other writes may be made to PROCESS.  */)
-  (Lisp_Object process, Lisp_Object text)
+static Lisp_Object
+queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start, ptrdiff_t end)
 {
   CHECK_PROCESS (process);
-  bool shared = PSEUDOVECTORP (text, PVEC_SNAPSHOT);
-  if (!shared)
-    CHECK_STRING (text);
   struct Lisp_Process *p = XPROCESS (process);
   int fd = p->outfd;
   struct stat st;
@@ -4938,7 +4929,9 @@ No other writes may be made to PROCESS.  */)
 #endif
   /* Root the handle until EOF.  Caller-owned strings can still change
      before the next event loop and need a private copy.  */
-  if (shared)
+  p->snapshot_offset = start;
+  p->snapshot_end = end;
+  if (!STRINGP (text))
     pset_snapshot_input (p, text);
   else
     {
@@ -4949,6 +4942,43 @@ No other writes may be made to PROCESS.  */)
   add_write_fd (fd, write_snapshot_input, &chan_process[p->infd]);
   return Qnil;
 }
+
+DEFUN ("internal--process-send-snapshot", Finternal__process_send_snapshot,
+       Sinternal__process_send_snapshot, 2, 2, 0,
+       doc: /* Queue the literal bytes of TEXT on a fresh child PROCESS pipe.
+TEXT is snapshot storage or a string containing validated UTF-8.
+Close stdin after writing.
+No other writes may be made to PROCESS.  */)
+  (Lisp_Object process, Lisp_Object text)
+{
+#ifdef EMACS_CORE
+  if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+    return queue_snapshot (process, text, 0, XSNAPSHOT (text)->bytes);
+#endif
+  CHECK_STRING (text);
+  return queue_snapshot (process, text, 0, SBYTES (text));
+}
+
+#ifdef EMACS_CORE
+DEFUN ("internal--process-send-snapshot-range", Finternal__process_send_snapshot_range,
+       Sinternal__process_send_snapshot_range, 4, 4, 0,
+       doc: /* Queue STORAGE characters START to END on a fresh PROCESS pipe.
+Offsets are zero-based, END exclusive.  Close stdin after writing.  */)
+  (Lisp_Object process, Lisp_Object storage, Lisp_Object start, Lisp_Object end)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  CHECK_FIXNAT (start);
+  CHECK_FIXNAT (end);
+  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
+  size_t first, limit;
+  if (XFIXNAT (start) > XFIXNAT (end)
+      || !emacs_rope_byte_offset (rope, XFIXNAT (start), &first)
+      || !emacs_rope_byte_offset (rope, XFIXNAT (end), &limit))
+    args_out_of_range (start, end);
+  return queue_snapshot (process, storage, first, limit);
+}
+#endif
 
 DEFUN ("internal--process-snapshot-sent-p", Finternal__process_snapshot_sent_p,
        Sinternal__process_snapshot_sent_p, 1, 1, 0,
@@ -9214,6 +9244,9 @@ sentinel or a process filter function has an error.  */);
   defsubr (&Sprocess_send_region);
 #ifdef HAVE_SNAPSHOT_PIPE
   defsubr (&Sinternal__process_send_snapshot);
+# ifdef EMACS_CORE
+  defsubr (&Sinternal__process_send_snapshot_range);
+# endif
   defsubr (&Sinternal__process_snapshot_sent_p);
 #endif
   defsubr (&Sprocess_send_string);

@@ -20,6 +20,11 @@ The script removes trailing whitespace in one undo step.  The second
 example, tools/chez/normalize.ss, normalizes changed lines to Unicode
 NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
+Use M-x cf-emacs-chez-edit-lines with the same scripts to send only
+the full lines touched by the active region, or the current line when
+there is no region.  Script offsets start at zero in that input.
+Changes anywhere in the source invalidate an outstanding reply.
+
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
 without installing Chez.  Both paths reject outdated responses before
 editing.  Each snapshot or Cocoa input-method replacement reports a
