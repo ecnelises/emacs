@@ -1222,6 +1222,39 @@ The text hashes in both suites sample the CPU bitmap before presentation.
 Direct Metal glyph rendering and end-to-end latency comparisons remain
 open.
 
+### Four-phase Metal glyph atlas
+
+Run the offscreen renderer independently on a Mac with Metal support.
+The `check-cocoa-metal` target also runs this check before its window tests.
+
+```sh
+MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-atlas
+```
+
+`src/nsglyphatlas.m` rasterizes grayscale CoreText masks on demand and
+draws instanced quads with premultiplied source-over blending. A page
+holds 256 fixed 64 by 64 alpha slots (1 MiB) for one retained CTFont
+and backing scale. The glyph ID and quarter-pixel phase select a slot.
+Color and clipping belong to the draw, so different colors reuse masks.
+A full page can still serve hits. A miss on a full page retries the
+whole run on a fresh page before emitting any geometry. Previously
+encoded commands retain the old buffer. Use a serial owner and command
+buffers with retained references. Split runs longer than 256 glyphs.
+Color fonts and oversized masks require a fallback.
+
+The test compares GPU pixels with an independent full-size CoreText
+alpha bitmap for Menlo at 12.5 and 15.5 points, covering 1x and 2x
+backing scales, scissoring, negative origin corrections and four
+distinct phases. Single-layer coverage must match exactly. Overlapping
+blue and red glyphs allow one byte of rounding in blended channels.
+The test fills a page before command submission to exercise lifetime
+across rollover. Only the test waits for GPU completion.
+
+This renderer is currently offscreen. The editor still uses Core
+Graphics for glyphs. Feeding ordered runs to the window renderer
+requires preserving backgrounds, intervening scroll copies, clipping
+and decorations, including when pending frames coalesce.
+
 ### Measuring CPU surface repair
 
 Each cached Metal surface tracks up to 64 by 64 stale tiles in 512 bytes.

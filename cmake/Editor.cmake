@@ -203,6 +203,15 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       "-Dsource_dir=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_LIST_DIR}/CocoaBundle.cmake" VERBATIM)
   if(BUILD_TESTING)
+    add_executable(glyph_atlas_test EXCLUDE_FROM_ALL
+      test/core/glyph-atlas.m src/nsglyphatlas.m)
+    target_include_directories(glyph_atlas_test PRIVATE src)
+    target_compile_options(glyph_atlas_test PRIVATE -fobjc-arc)
+    target_link_libraries(glyph_atlas_test PRIVATE emacs_core
+      "-framework Cocoa" "-framework CoreText" "-framework Metal")
+    add_custom_target(check-cocoa-atlas
+      COMMAND "$<TARGET_FILE:glyph_atlas_test>"
+      DEPENDS glyph_atlas_test USES_TERMINAL VERBATIM)
     if("emacs-module.c" IN_LIST editor_C_sources)
       add_library(cocoa_input_probe MODULE EXCLUDE_FROM_ALL test/core/cocoa-input.m)
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
@@ -213,7 +222,7 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
           "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
           -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
           -f core-check-cocoa-and-exit
-        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+        DEPENDS emacs cocoa_input_probe check-cocoa-atlas USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(check-cocoa-gui
       COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"

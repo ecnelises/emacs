@@ -1,0 +1,143 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#import "nsglyphatlas.h"
+#include "core/scene.h"
+#include <stdio.h>
+
+#define CHECK(x) do { if (!(x)) { fprintf (stderr, "atlas failure at line %d: %s\n", __LINE__, #x); return 1; } } while (0)
+
+enum { width = 256, height = 144 };
+static unsigned char reference[height][width], pixels[height][width][4];
+
+static int
+exercise (void)
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
+  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device];
+  CHECK (atlas);
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    width:width height:height mipmapped:NO];
+  desc.usage = MTLTextureUsageRenderTarget;
+  desc.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> target = [device newTextureWithDescriptor:desc];
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = target;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake (0, 0, 0, 0);
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> command = [queue commandBuffer];
+  id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+  CHECK (encoder);
+  MTLScissorRect clip = {6, 0, width - 12, height};
+  [encoder setScissorRect:clip];
+  MTLSize size = MTLSizeMake (width, height, 1);
+  CGContextRef ctx = CGBitmapContextCreate (reference, width, height, 8, width,
+                                            NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+  CHECK (ctx);
+  CGContextSetAllowsFontSubpixelPositioning (ctx, true);
+  CGContextSetShouldSubpixelPositionFonts (ctx, true);
+  CGContextSetShouldSubpixelQuantizeFonts (ctx, false);
+  CGContextSetShouldSmoothFonts (ctx, false);
+  CGContextClipToRect (ctx, CGRectMake (6, 0, width - 12, height));
+  for (int row = 0; row < 3; row++)
+    {
+      CGFloat scale = row ? 2 : 1;
+      CTFontRef font = CTFontCreateWithName (CFSTR ("Menlo"), row == 2 ? 15.5 : 12.5, NULL);
+      UniChar c = 'g';
+      CGGlyph glyph;
+      CHECK (CTFontGetGlyphsForCharacters (font, &c, &glyph, 1));
+      struct EmacsAtlasGlyph run[8];
+      CGContextSaveGState (ctx);
+      CGContextScaleCTM (ctx, scale, scale);
+      for (int i = 0; i < 8; i++)
+        {
+          struct emacs_glyph_phase p = emacs_glyph_phase_for ((i % 4 - 2) * 64 / scale, scale);
+          int x = 1 + i * 35 + p.pixel, baseline = 34 + row * 48;
+          run[i] = (struct EmacsAtlasGlyph){glyph, p.phase, x, baseline};
+          CGPoint pos = {(x + p.phase * 0.25) / scale, (height - baseline) / scale};
+          CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
+        }
+      CGContextRestoreGState (ctx);
+      vector_float4 ink = {1, 0, 0, 1};
+      CHECK ([atlas draw:run count:8 font:font scale:scale color:ink size:size encoder:encoder]);
+      if (row == 2)
+        {
+          CHECK (atlas.hits == 12 && atlas.misses == 12 && atlas.pages == 3);
+          /* Reuse the masks with a second color, then exhaust this page
+             before submitting.  Earlier draws must retain the old bytes.  */
+          vector_float4 blue = {0, 0, 1, 1};
+          CHECK ([atlas draw:run count:8 font:font scale:scale color:blue size:size encoder:encoder]);
+          CHECK (atlas.hits == 20);
+          struct EmacsAtlasGlyph fill[256];
+          for (int i = 0; i < 256; i++)
+            {
+              UniChar letter = '!' + i / 4;
+              CGGlyph other;
+              CHECK (CTFontGetGlyphsForCharacters (font, &letter, &other, 1));
+              fill[i] = (struct EmacsAtlasGlyph){other, i % 4, -100, 0};
+            }
+          CHECK ([atlas draw:fill count:256 font:font scale:scale color:ink size:size encoder:encoder]);
+          CHECK (atlas.pages == 4 && atlas.misses == 12 + 252 + 256);
+        }
+      run[0].phase = 4;
+      CHECK (![atlas draw:run count:1 font:font scale:scale color:ink size:size encoder:encoder]);
+      CFRelease (font);
+    }
+  CGContextRelease (ctx);
+  [encoder endEncoding];
+  id<MTLBuffer> buffer = [device newBufferWithLength:sizeof pixels
+                                            options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+  [blit copyFromTexture:target sourceSlice:0 sourceLevel:0
+           sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:size
+               toBuffer:buffer destinationOffset:0 destinationBytesPerRow:width * 4
+  destinationBytesPerImage:sizeof pixels];
+  [blit endEncoding];
+  [command commit];
+  [command waitUntilCompleted];
+  CHECK (command.status == MTLCommandBufferStatusCompleted);
+  memcpy (pixels, buffer.contents, sizeof pixels);
+  int inked = 0;
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++)
+      {
+        unsigned char *p = pixels[y][x];
+        unsigned char alpha = reference[y][x];
+        int blue = y >= 96 ? alpha : 0;
+        int red = (alpha * (255 - blue) + 127) / 255;
+        if (p[0] != blue || p[1] || abs (p[2] - red) > (blue ? 1 : 0)
+            || abs (p[3] - red - blue) > (blue ? 1 : 0))
+          {
+            fprintf (stderr, "%d,%d expected %d got %d %d %d %d\n",
+                     x, y, alpha, p[0], p[1], p[2], p[3]);
+            return 1;
+          }
+        inked += alpha != 0;
+      }
+  CHECK (inked > 500);
+  /* Normalise the borrowed pixel for the two negative offsets.  A
+     renderer that rounds all four phases to an integer must fail.  */
+  for (int i = 1; i <= 4; i++)
+    for (int j = i + 1; j <= 4; j++)
+      {
+        int a = 1 + 35 * i - (i % 4 < 2);
+        int b = 1 + 35 * j - (j % 4 < 2);
+        bool distinct = false;
+        for (int y = 48; y < 96; y++)
+          if (memcmp (&reference[y][a], &reference[y][b], 24))
+            distinct = true;
+        CHECK (distinct);
+      }
+  printf ("Metal glyph atlas: %d inked pixels, 20 hits, 520 misses, 4 pages\n", inked);
+  return 0;
+}
+
+int
+main (void)
+{
+  @autoreleasepool
+    {
+      return exercise ();
+    }
+}

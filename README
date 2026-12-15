@@ -97,7 +97,8 @@ Set EMACS_COCOA_METAL=1 before launching the CMake Cocoa app to try
 asynchronous Metal presentation of those pixels.  The default uses
 the original Cocoa layer.  The Metal path repairs only changed tiles
 when reusing CPU buffers and skips identical frames.  Each submitted
-frame still requires a full GPU copy.  See EVOLUTION.md for tests.
+frame still requires a full GPU copy.  The four-phase Metal glyph atlas
+runs offscreen in check-cocoa-atlas.  See EVOLUTION.md for tests.
 
 For 12.5 point text on Cocoa with the mac-ct driver, try
 (set-face-attribute 'default (selected-frame) :family "Menlo" :height 125).
