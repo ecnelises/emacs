@@ -6452,9 +6452,10 @@ make_lispy_event (struct input_event *event)
 
 #ifdef HAVE_NS
     case NS_TEXT_EVENT:
-      return list1 (intern (event->code == KEY_NS_PUT_WORKING_TEXT
-                            ? "ns-put-working-text"
-                            : "ns-unput-working-text"));
+      if (event->code == KEY_NS_TEXT_EDIT)
+        return Fcons (Qns_text_edit, event->arg);
+      return list1 (event->code == KEY_NS_PUT_WORKING_TEXT
+                    ? Qns_put_working_text : Qns_unput_working_text);
 
       /* NS_NONKEY_EVENTs are just like NON_ASCII_KEYSTROKE_EVENTs,
 	 except that they are non-key events (last-nonmenu-event is nil).  */
@@ -12221,10 +12222,9 @@ Only 'input_event' slots KIND and ARG are set.  */)
      : EQ (XCAR (event), Qend_session) ? END_SESSION_EVENT
 #endif
 #ifdef HAVE_NS
-     : EQ (XCAR (event), Qns_put_working_text) ? KEY_NS_PUT_WORKING_TEXT
-#endif
-#ifdef HAVE_NS
-     : EQ (XCAR (event), Qns_unput_working_text) ? KEY_NS_UNPUT_WORKING_TEXT
+     : (EQ (XCAR (event), Qns_put_working_text)
+        || EQ (XCAR (event), Qns_unput_working_text)
+        || EQ (XCAR (event), Qns_text_edit)) ? NS_TEXT_EVENT
 #endif
      : EQ (XCAR (event), Qiconify_frame) ? ICONIFY_EVENT
      : EQ (XCAR (event), Qmake_frame_visible) ? DEICONIFY_EVENT
@@ -12248,6 +12248,12 @@ Only 'input_event' slots KIND and ARG are set.  */)
      : EQ (XCAR (event), Qmove_frame) ? MOVE_FRAME_EVENT
      : EQ (XCAR (event), Qsleep_event) ? SLEEP_EVENT
      : (signal_error ("Invalid special event kind", XCAR (event)), NO_EVENT));
+#ifdef HAVE_NS
+  if (ie.kind == NS_TEXT_EVENT)
+    ie.code = (EQ (XCAR (event), Qns_text_edit) ? KEY_NS_TEXT_EDIT
+               : EQ (XCAR (event), Qns_put_working_text) ? KEY_NS_PUT_WORKING_TEXT
+               : KEY_NS_UNPUT_WORKING_TEXT);
+#endif
   ie.frame_or_window = Qnil;
   ie.arg = CDR (event);
 
@@ -14595,6 +14601,7 @@ operation to work at all.  */);
 
   DEFSYM (Qactivate_mark_hook, "activate-mark-hook");
 #ifdef HAVE_NS
+  DEFSYM (Qns_text_edit, "ns-text-edit");
   DEFSYM (Qns_put_working_text, "ns-put-working-text");
   DEFSYM (Qns_unput_working_text, "ns-unput-working-text");
 #endif

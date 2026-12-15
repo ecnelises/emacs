@@ -477,6 +477,7 @@ enum ns_return_frame_mode
   BOOL windowClosing;
   NSString *workingText;
   NSRange workingSelection;
+  Lisp_Object workingTarget;
   BOOL processingCompose;
   int fs_state, fs_before_fs, next_maximized;
   int maximized_width, maximized_height;
@@ -805,6 +806,7 @@ extern EmacsMenu *svcsMenu;
 #define KEY_NS_NEW_FRAME               ((1<<28)|(0<<16)|12)
 #define KEY_NS_TOGGLE_TOOLBAR          ((1<<28)|(0<<16)|13)
 #define KEY_NS_SHOW_PREFS              ((1<<28)|(0<<16)|14)
+#define KEY_NS_TEXT_EDIT               ((1<<28)|(0<<16)|15)
 
 /* Could use list to store these, but rest of emacs has a big infrastructure
    for managing a table of bitmap "records".  */

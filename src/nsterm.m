@@ -7408,20 +7408,9 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
 
 #ifdef NS_IMPL_COCOA
 
-- (void) insertText: (id) string
-   replacementRange: (NSRange) replacementRange
+- (void)markWorkingTarget
 {
-  if ([string isKindOfClass:[NSAttributedString class]])
-    string = [string string];
-  [self unmarkText];
-  [self insertText:string];
-}
-
-- (void) setMarkedText: (id) string
-	 selectedRange: (NSRange) selectedRange
-      replacementRange: (NSRange) replacementRange
-{
-  [self setMarkedText: string selectedRange: selectedRange];
+  mark_object (workingTarget);
 }
 
 - (NSRect)accessibilityFrame
@@ -7552,7 +7541,16 @@ ns_marked_selection (NSString *text, NSRange proposed)
   ns_working_text = [workingText lispString];
 
   emacs_event->kind = NS_TEXT_EVENT;
-  emacs_event->code = KEY_NS_PUT_WORKING_TEXT;
+  if (NILP (workingTarget))
+    emacs_event->code = KEY_NS_PUT_WORKING_TEXT;
+  else
+    {
+      emacs_event->code = KEY_NS_TEXT_EDIT;
+      /* Lisp can retain and mutate the event.  Keep the active target
+         private until the composition has finished.  */
+      emacs_event->arg = list3 (Fcopy_sequence (workingTarget),
+                                ns_working_text, Qnil);
+    }
   EV_TRAILER ((id)nil);
 }
 
@@ -7568,6 +7566,7 @@ ns_marked_selection (NSString *text, NSRange proposed)
     NSLog(@"deleteWorkingText len =%lu\n", (unsigned long)[workingText length]);
   [workingText release];
   workingText = nil;
+  workingTarget = Qnil;
   processingCompose = NO;
 
   if (!emacs_event)
@@ -7797,6 +7796,137 @@ ns_private_input_p (struct buffer *b)
     || !NILP (buffer_local_value (Qinhibit_record_char, buffer));
 }
 
+/* A replacement is relative to the original narrowed document.  Keep
+   its identity and version through composition and event dispatch.  */
+enum ns_target_slot
+  {
+    NS_TARGET_WINDOW, NS_TARGET_BUFFER, NS_TARGET_TICK,
+    NS_TARGET_BEGV, NS_TARGET_ZV, NS_TARGET_START, NS_TARGET_END
+  };
+
+static bool
+ns_target_bounds (struct frame *f, struct buffer *b, Lisp_Object target,
+                  ptrdiff_t *start, ptrdiff_t *end)
+{
+  if (NILP (target))
+    return true;
+  Lisp_Object window = FRAME_SELECTED_WINDOW (f);
+  if (!EQ (AREF (target, NS_TARGET_WINDOW), window)
+      || !EQ (AREF (target, NS_TARGET_BUFFER), XWINDOW (window)->contents)
+      || !EQ (AREF (target, NS_TARGET_TICK), modiff_to_integer (BUF_CHARS_MODIFF (b)))
+      || XFIXNUM (AREF (target, NS_TARGET_BEGV)) != BUF_BEGV (b)
+      || XFIXNUM (AREF (target, NS_TARGET_ZV)) != BUF_ZV (b))
+    return false;
+  *start = XFIXNUM (AREF (target, NS_TARGET_START));
+  *end = XFIXNUM (AREF (target, NS_TARGET_END));
+  return true;
+}
+
+/* Reject invalid writes instead of clipping them as for text queries.
+   A range spanning the marked text maps back to its original buffer span.
+   A subrange of the composition retains the untouched marked characters.  */
+- (Lisp_Object)replacementTarget:(NSRange)range
+                           text:(NSString **)text
+                      selection:(NSRangePointer)selection
+{
+  ptrdiff_t start, end;
+  struct buffer *b = ns_selection_bounds (emacsframe, &start, &end);
+  if (!b || ns_private_input_p (b)
+      || ![*text canBeConvertedToEncoding:NSUTF8StringEncoding]
+      || !ns_target_bounds (emacsframe, b, workingTarget, &start, &end))
+    return Qnil;
+  if (range.location == NSNotFound)
+    return workingTarget;
+  if (range.length > NSUIntegerMax - range.location)
+    return Qnil;
+
+  NSUInteger first = range.location, last = first + range.length;
+  if (workingText)
+    {
+      NSUInteger anchor = ns_utf16_length (b, BUF_BEGV (b), start);
+      NSUInteger limit = anchor + [workingText length];
+      if (last < anchor || first > limit)
+        return Qnil;
+      NSUInteger left = first > anchor ? first - anchor : 0;
+      NSUInteger right = last < limit ? limit - last : 0;
+      if (ns_inside_surrogate_pair (workingText, left)
+          || ns_inside_surrogate_pair (workingText, [workingText length] - right))
+        return Qnil;
+      if (left || right)
+        {
+          if (selection)
+            {
+              *selection = ns_marked_selection (*text, *selection);
+              selection->location += left;
+            }
+          *text = [NSString stringWithFormat:@"%@%@%@",
+                   [workingText substringToIndex:left], *text,
+                   [workingText substringFromIndex:[workingText length] - right]];
+        }
+      first = min (first, anchor);
+      NSUInteger original_end = anchor + ns_utf16_length (b, start, end);
+      NSUInteger suffix = last > limit ? last - limit : 0;
+      if (suffix > NSUIntegerMax - original_end)
+        return Qnil;
+      last = original_end + suffix;
+    }
+
+  NSUInteger skip = first, length = last - first;
+  start = ns_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
+  end = ns_utf16_advance (b, start, BUF_ZV (b), &length);
+  if (skip || length)
+    return Qnil;
+
+  Lisp_Object window = FRAME_SELECTED_WINDOW (emacsframe);
+  return CALLN (Fvector, window, XWINDOW (window)->contents,
+                modiff_to_integer (BUF_CHARS_MODIFF (b)),
+                make_fixnum (BUF_BEGV (b)), make_fixnum (BUF_ZV (b)),
+                make_fixnum (start), make_fixnum (end));
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)range
+{
+  NSString *text = [string isKindOfClass:[NSAttributedString class]]
+    ? [string string] : string;
+  if (range.location == NSNotFound && NILP (workingTarget))
+    {
+      [self unmarkText];
+      [self insertText:text];
+      return;
+    }
+  if (!emacs_event)
+    return;
+  Lisp_Object target = [self replacementTarget:range text:&text selection:NULL];
+  [self unmarkText];
+  if (NILP (target))
+    return;
+  emacs_event->kind = NS_TEXT_EVENT;
+  emacs_event->code = KEY_NS_TEXT_EDIT;
+  emacs_event->arg = list3 (target, [text lispString], Qt);
+  EV_TRAILER ((id)nil);
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selection
+     replacementRange:(NSRange)range
+{
+  if (!emacs_event)
+    return;
+  NSString *text = [string isKindOfClass:[NSAttributedString class]]
+    ? [string string] : string;
+  if (range.location != NSNotFound || !NILP (workingTarget))
+    {
+      Lisp_Object target = [self replacementTarget:range text:&text
+                                          selection:&selection];
+      if (NILP (target) || ![text length])
+        {
+          [self deleteWorkingText];
+          return;
+        }
+      workingTarget = target;
+    }
+  [self setMarkedText:text selectedRange:selection];
+}
+
 /* Copy only the requested span.  Directly indexing the current buffer
    here would give the wrong text while a process filter is running.  */
 static NSString *
@@ -7876,6 +8006,7 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
   ptrdiff_t start, end;
   struct buffer *b = ns_selection_bounds (emacsframe, &start, &end);
   if (!b || ns_private_input_p (b)
+      || !ns_target_bounds (emacsframe, b, workingTarget, &start, &end)
       || MINI_WINDOW_P (XWINDOW (FRAME_SELECTED_WINDOW (emacsframe))))
     return nil;
 
@@ -7907,6 +8038,10 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
   struct buffer *b = ns_selection_bounds (emacsframe, &start, &end);
   if (!b)
     return NSMakeRange (NSNotFound, 0);
+#ifdef NS_IMPL_COCOA
+  if (!ns_target_bounds (emacsframe, b, workingTarget, &start, &end))
+    return NSMakeRange (NSNotFound, 0);
+#endif
   NSUInteger loc = ns_utf16_length (b, BUF_BEGV (b), start);
   if (workingText && workingSelection.location != NSNotFound)
     return NSMakeRange (loc + workingSelection.location, workingSelection.length);
@@ -8793,6 +8928,7 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 
   FRAME_NS_VIEW (f) = self;
   emacsframe = f;
+  workingTarget = Qnil;
 
 #ifdef NS_IMPL_COCOA
   /* macOS Accessibility Zoom Support.  */
@@ -11698,6 +11834,17 @@ void
 mark_nsterm (void)
 {
   NSTRACE ("mark_nsterm");
+  /* Events held outside the keyboard queue can now own replacement
+     strings and target buffers.  Keep them live until transfer.  */
+  for (int i = 0; i < hold_event_q.nr; ++i)
+    {
+      struct input_event *event = &hold_event_q.q[i];
+      mark_object (event->frame_or_window);
+      mark_object (event->arg);
+      mark_object (event->x);
+      mark_object (event->y);
+      mark_object (event->device);
+    }
   Lisp_Object tail, frame;
   FOR_EACH_FRAME (tail, frame)
     {
@@ -11705,6 +11852,9 @@ mark_nsterm (void)
       if (FRAME_NS_P (f))
 	{
 	  NSArray *subviews = [[FRAME_NS_VIEW (f) superview] subviews];
+#ifdef NS_IMPL_COCOA
+          [FRAME_NS_VIEW (f) markWorkingTarget];
+#endif
 	  for (int i = [subviews count] - 1; i >= 0; --i)
 	    {
 	      id scroller = [subviews objectAtIndex: i];

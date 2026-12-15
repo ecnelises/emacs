@@ -75,6 +75,103 @@
       (insert "abc")
       (should (equal (ns-text-input-substring 1 10) '(1 2 "bc"))))))
 
+(defun core-cocoa-run-input (action)
+  "Drive ACTION from AppKit and dispatch the resulting input events."
+  (let (result)
+    (core-cocoa-input-probe action)
+    (with-timeout (5 (ert-fail "AppKit input timeout"))
+      (while (not (setq result (core-cocoa-input-probe)))
+        (accept-process-output nil 0.02)))
+    (should (equal result "ok"))
+    (garbage-collect)
+    (with-timeout (5 (ert-fail "AppKit dispatch timeout"))
+      (while (read-event nil nil 0.03)))))
+
+(ert-deftest core-cocoa-replacements ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (buffer-enable-undo)
+      (insert "XA😀旧BY")
+      (narrow-to-region 2 6)
+      (goto-char (point-max))
+      (setq mark-active nil)
+      (redisplay t)
+      (let ((tick (buffer-chars-modified-tick)))
+        (core-cocoa-run-input 'invalid)
+        (should (= tick (buffer-chars-modified-tick)))
+        (core-cocoa-run-input 'preview)
+        (should (overlayp ns-working-overlay))
+        (should (equal (overlay-get ns-working-overlay 'display) "中😺文"))
+        (should (equal (list (overlay-start ns-working-overlay)
+                             (overlay-end ns-working-overlay)) '(3 5)))
+        (should (= tick (buffer-chars-modified-tick)))
+        (core-cocoa-run-input 'commit)
+        (should-not ns-working-overlay)
+        (should (equal (buffer-string) "A新文B"))
+        (should (= (point) 5))
+        (undo-only 1)
+        (should (equal (buffer-string) "A😀旧B"))
+        (core-cocoa-run-input 'preview)
+        (core-cocoa-run-input 'partial)
+        (should (equal (buffer-string) "A中新文B"))
+        (undo-only 1)
+        (should (equal (buffer-string) "A😀旧B"))
+        (core-cocoa-run-input 'preview)
+        (core-cocoa-run-input 'cancel)
+        (should-not ns-working-overlay)
+        (should (equal (buffer-string) "A😀旧B"))
+        (core-cocoa-run-input 'preview)
+        (goto-char (point-max))
+        (insert "!")
+        (core-cocoa-run-input 'commit)
+        (should (equal (buffer-string) "A😀旧B!"))
+        (should-not ns-working-overlay)
+        (core-cocoa-run-input 'direct)
+        (widen)
+        (should (equal (buffer-string) "XA新文B!Y"))))))
+
+(ert-deftest core-cocoa-queued-text ()
+  (require 'cf-emacs-refactoring)
+  (should (cf-emacs-capability-p 'cocoa-replacement))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "ABC")
+      (let* ((target (vector (selected-window) (current-buffer)
+                             (buffer-chars-modified-tick) 1 4 2 3))
+             (event (list 'ns-text-edit target "🦋" t)))
+        ;; Raw NS key codes and input-event kinds are separate enums.
+        (let ((ns-working-text "work"))
+          (insert-special-event '(ns-put-working-text))
+          (read-event nil nil 0.03)
+          (should (overlayp ns-working-overlay))
+          (insert-special-event '(ns-unput-working-text))
+          (read-event nil nil 0.03)
+          (should-not ns-working-overlay))
+        ;; Do not apply a queued replacement to another window buffer.
+        (insert-special-event event)
+        (save-window-excursion
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (insert "DEF")
+            (read-event nil nil 0.03)
+            (should (equal (buffer-string) "DEF"))))
+        (should (equal (buffer-string) "ABC"))
+        (insert-special-event event)
+        (save-restriction
+          (narrow-to-region 2 4)
+          (read-event nil nil 0.03))
+        (should (equal (buffer-string) "ABC"))
+        (let ((buffer-read-only t))
+          (should-error (ns-text-edit event) :type 'buffer-read-only))
+        (insert-special-event event)
+        (garbage-collect)
+        (read-event nil nil 0.03)
+        (should (equal (buffer-string) "A🦋C"))
+        (ns-text-edit event)
+        (should (equal (buffer-string) "A🦋C"))))))
+
 (ert-deftest core-cocoa-composition ()
   (save-window-excursion
     (with-temp-buffer
@@ -84,12 +181,8 @@
       (set-mark 3)
       (setq mark-active t)
       (redisplay t)
-      (let ((tick (buffer-chars-modified-tick)) result)
-        (core-cocoa-input-probe t)
-        (with-timeout (5 (ert-fail "AppKit composition timeout"))
-          (while (not (setq result (core-cocoa-input-probe)))
-            (accept-process-output nil 0.02)))
-        (should (equal result "ok"))
+      (let ((tick (buffer-chars-modified-tick)))
+        (core-cocoa-run-input 'composition)
         (should (equal (buffer-string) "A旧B"))
         (should (= tick (buffer-chars-modified-tick)))))))
 
@@ -190,8 +283,9 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-composition))
-                        '(core-cocoa-input-substrings core-cocoa-private-input
+                          '(core-cocoa-composition core-cocoa-replacements))
+                        '(core-cocoa-queued-text core-cocoa-input-substrings
+                          core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback
                           core-cocoa-tip-reentry core-cocoa-delete-popup-frame

@@ -325,17 +325,35 @@ Input context excludes minibuffers. Normal minibuffer prompts remain
 readable through accessibility. Both text interfaces suppress password
 input and buffers that inhibit input recording. For a sensitive custom
 prompt, set `(setq-local text-conversion-style 'password)` in its buffer.
-This only controls these text queries. It does not conceal text on screen.
+This also suppresses explicit Cocoa range edits. It does not conceal
+text on screen or disable ordinary key events.
 
 Composition tracks the selection inside marked text. The candidate window
 anchor uses the physical cursor row height and returns the insertion
 position as a zero-length range. With module support, `check-cocoa-gui`
 loads a test-only Objective-C module that exercises the AppKit input
 protocol during the event loop. It checks composition, surrogate boundaries,
-caret geometry and unmarking without editing the buffer. Actual candidate
-panels with a live input source still need visual verification. Explicit
-replacement ranges remain unsupported. Prefix counting scans multibyte
-text and needs profiling on large documents.
+caret geometry, explicit replacements and unmarking. Actual candidate
+panels with a live input source still need visual verification. Prefix
+counting scans multibyte text and needs profiling on large documents.
+
+### Cocoa replacement events
+
+No init change is required. Use `(cf-emacs-capability-p 'cocoa-replacement)`
+to check the native backend and special-event binding. If your init
+replaces `special-event-map`, preserve the `[ns-text-edit]` binding to
+`ns-text-edit`. An explicit replacement is a single edit, so extensions
+that need to see every text change should use `after-change-functions`.
+Plain typing without a replacement target continues through key bindings.
+
+The native callback maps UTF-16 ranges to editor character positions.
+The preview is a window-specific overlay. The commit replaces the original
+span as one undo step when undo is enabled. A partial replacement inside
+marked text keeps the rest of that text. A range disjoint from an active
+composition, a write that splits a surrogate pair or a write outside the
+accessible bounds is rejected. Unlike substring queries, writes never clip.
+Queued events are discarded if the selected window, displayed buffer,
+character modification tick or narrowing no longer matches the target.
 
 ## Command latency and optional Chez scripts
 

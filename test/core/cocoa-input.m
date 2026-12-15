@@ -66,11 +66,62 @@ check_composition (id<NSTextInputClient> view)
   return "ok";
 }
 
+enum input_action { composition, preview, commit, direct, invalid, partial, cancel };
+
+static const char *
+check_replacement (id<NSTextInputClient> view, enum input_action action)
+{
+  NSRange implicit = NSMakeRange (NSNotFound, 0);
+  switch (action)
+    {
+    case preview:
+      [view setMarkedText:@"中😺文" selectedRange:NSMakeRange (1, 2)
+          replacementRange:NSMakeRange (1, 3)];
+      if (!NSEqualRanges ([view markedRange], NSMakeRange (1, 4))
+          || !NSEqualRanges ([view selectedRange], NSMakeRange (2, 2)))
+        return "wrong explicit preview range";
+      if (![[[view attributedSubstringForProposedRange:NSMakeRange (0, 10)
+                                          actualRange:NULL] string]
+            isEqualToString:@"A中😺文B"])
+        return "wrong preview document";
+      break;
+    case commit:
+      if (![view hasMarkedText])
+        return "lost composition";
+      [view insertText:@"新文" replacementRange:implicit];
+      break;
+    case direct:
+      [view insertText:@"新文" replacementRange:NSMakeRange (1, 3)];
+      break;
+    case invalid:
+      [view insertText:@"bad" replacementRange:NSMakeRange (2, 1)];
+      [view insertText:@"bad" replacementRange:NSMakeRange (1, 1)];
+      [view insertText:@"bad" replacementRange:NSMakeRange (9, 1)];
+      [view insertText:@"bad" replacementRange:NSMakeRange (1, NSUIntegerMax)];
+      break;
+    case partial:
+      [view insertText:@"新" replacementRange:NSMakeRange (2, 2)];
+      break;
+    case cancel:
+      [view unmarkText];
+      break;
+    case composition:
+      return check_composition (view);
+    }
+  return "ok";
+}
+
 static emacs_value
 probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
   if (nargs && env->is_not_nil (env, args[0]))
     {
+      enum input_action action = composition;
+      const char *names[] = { "composition", "preview", "commit", "direct",
+                              "invalid", "partial", "cancel" };
+      for (int i = 0; i <= cancel; ++i)
+        if (env->eq (env, args[0], env->intern (env, names[i])))
+          action = i;
       result = NULL;
       [NSTimer scheduledTimerWithTimeInterval:0.001 repeats:NO
         block:^(NSTimer *timer) {
@@ -89,11 +140,11 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
             }
           @try
             {
-              result = check_composition (view);
+              result = check_replacement (view, action);
             }
           @finally
             {
-              if ([view hasMarkedText])
+              if (action != preview && [view hasMarkedText])
                 [view unmarkText];
             }
         }];

@@ -333,6 +333,41 @@ is currently being used."
   (interactive)
   (ns-delete-working-text))
 
+(defun ns-text-edit (event)
+  "Preview or commit a Cocoa replacement described by EVENT.
+The target records the window, buffer, modification tick, narrowing
+and character bounds at the time of the native callback."
+  (interactive "e")
+  (pcase-let ((`(ns-text-edit [,window ,buffer ,tick ,lo ,hi ,start ,end]
+                             ,text ,commit) event))
+    (when (and (window-live-p window)
+               (eq window (selected-window))
+               (eq buffer (window-buffer window)))
+      (with-current-buffer buffer
+        (when (and (= tick (buffer-chars-modified-tick))
+                   (= lo (point-min)) (= hi (point-max))
+                   (<= lo start end hi)
+                   (not (eq text-conversion-style 'password))
+                   (not inhibit--record-char))
+          (ns-delete-working-text)
+          (if commit
+              (progn
+                (barf-if-buffer-read-only)
+                (undo-boundary)
+                (atomic-change-group
+                  (goto-char start)
+                  (delete-region start end)
+                  (insert text))
+                (deactivate-mark)
+                (undo-boundary))
+            (setq ns-working-overlay (make-overlay start end))
+            (overlay-put ns-working-overlay 'window window)
+            (overlay-put ns-working-overlay
+                         (if (= start end) 'after-string 'display)
+                         (propertize text 'face 'ns-working-text-face))))))))
+
+(define-key special-event-map [ns-text-edit] #'ns-text-edit)
+
 (defun ns-insert-working-text ()
   "Insert contents of `ns-working-text' as UTF-8 string and mark with
 `ns-working-overlay'.  Any previously existing working text is cleared first.
