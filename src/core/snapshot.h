@@ -8,13 +8,22 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Copy two character-aligned spans into caller-owned storage.  Reject
-   non-scalar UTF-8 or an inconsistent size without publishing a snapshot.
-   The output must not overlap either input.  No pointers escape.  */
-bool emacs_snapshot_copy (unsigned char *output, size_t capacity,
-                          size_t characters,
-                          const unsigned char *left, size_t left_size,
-                          const unsigned char *right, size_t right_size);
+/* Persistent two-level rope.  The optional previous version is borrowed
+   only during capture.  Shared leaves outlive either root independently.
+   Return NULL on invalid input, setting *allocated to SIZE_MAX on OOM.
+   Otherwise *allocated estimates new heap usage for GC scheduling.  */
+struct emacs_rope;
+struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
+                                      size_t characters,
+                                      const unsigned char *left, size_t left_size,
+                                      const unsigned char *right, size_t right_size,
+                                      size_t *allocated);
+void emacs_rope_release (struct emacs_rope *);
+size_t emacs_rope_copied (const struct emacs_rope *);
+/* Borrow a contiguous run beginning at byte OFFSET until root release.
+   Return NULL and zero available bytes at or beyond EOF.  */
+const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,
+                                      size_t *available);
 
 /* Validate edits in the order they will be executed, from right to
    left.  Initialize both fields to the accessible character count.

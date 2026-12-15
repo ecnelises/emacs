@@ -34,6 +34,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #endif
 
 #include "lisp.h"
+#ifdef EMACS_CORE
+# include "core/snapshot.h"
+#endif
 #include "bignum.h"
 #include "dispextern.h"
 #include "intervals.h"
@@ -3092,6 +3095,11 @@ cleanup_vector (struct Lisp_Vector *vector)
 	xfree (ol->interval);
       }
       break;
+    case PVEC_SNAPSHOT:
+#ifdef EMACS_CORE
+      emacs_rope_release (PSEUDOVEC_STRUCT (vector, Lisp_Snapshot)->rope);
+#endif
+      break;
     case PVEC_FINALIZER:
       unchain_finalizer (PSEUDOVEC_STRUCT (vector, Lisp_Finalizer));
       break;
@@ -3225,7 +3233,6 @@ cleanup_vector (struct Lisp_Vector *vector)
     case PVEC_XWIDGET:
     case PVEC_XWIDGET_VIEW:
     case PVEC_TS_NODE:
-    case PVEC_SNAPSHOT:
     case PVEC_SQLITE:
     case PVEC_CLOSURE:
     case PVEC_CHAR_TABLE:

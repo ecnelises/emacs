@@ -31,6 +31,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <fcntl.h>
 
 #include "lisp.h"
+#ifdef EMACS_CORE
+# include "core/snapshot.h"
+#endif
 
 /* Only MS-DOS does not define `subprocesses'.  */
 #ifdef subprocesses
@@ -4815,6 +4818,13 @@ returned from the lookup.  */)
   return addresses;
 }
 
+static bool
+snapshot_pending (struct Lisp_Process *p)
+{
+  return STRINGP (p->snapshot_input)
+         || PSEUDOVECTORP (p->snapshot_input, PVEC_SNAPSHOT);
+}
+
 /* A one-shot UTF-8 snapshot uses a dedicated nonblocking stdin pipe.
    No Lisp runs in the writable callback.  Look up the process via its
    rooted input channel instead of retaining pointers into GC storage.  */
@@ -4858,13 +4868,30 @@ write_snapshot_input (int fd, void *data)
 {
   Lisp_Object proc = *(Lisp_Object *) data;
   struct Lisp_Process *p = XPROCESS (proc);
-  eassert (p->outfd == fd && STRINGP (p->snapshot_input));
-  ptrdiff_t left = SBYTES (p->snapshot_input) - p->snapshot_offset;
+  eassert (p->outfd == fd && snapshot_pending (p));
+  Lisp_Object input = p->snapshot_input;
+  ptrdiff_t left;
+  const unsigned char *bytes;
+  size_t available;
+#ifdef EMACS_CORE
+  if (PSEUDOVECTORP (input, PVEC_SNAPSHOT))
+    {
+      left = XSNAPSHOT (input)->bytes - p->snapshot_offset;
+      bytes = emacs_rope_span (XSNAPSHOT (input)->rope, p->snapshot_offset,
+                               &available);
+    }
+  else
+#endif
+    {
+      left = SBYTES (input) - p->snapshot_offset;
+      bytes = SDATA (input) + p->snapshot_offset;
+      available = left;
+    }
   if (left)
     {
       /* Bound each dispatch so a fast reader cannot monopolize the loop.  */
-      ssize_t n = snapshot_write (fd, SDATA (p->snapshot_input) + p->snapshot_offset,
-                                  min (left, 65536));
+      eassert (available && bytes);
+      ssize_t n = snapshot_write (fd, bytes, min (available, 65536));
       if (n < 0 && (errno == EINTR || would_block (errno)))
         return;
       if (n > 0)
@@ -4909,10 +4936,10 @@ No other writes may be made to PROCESS.  */)
   if (fcntl (fd, F_SETNOSIGPIPE, 1) < 0)
     report_file_error ("Configuring input pipe", Qnil);
 #endif
-  /* The process roots the private string independently of the handle.
-     Caller-owned strings can still change before the next event loop.  */
+  /* Root the handle until EOF.  Caller-owned strings can still change
+     before the next event loop and need a private copy.  */
   if (shared)
-    pset_snapshot_input (p, XSNAPSHOT (text)->text);
+    pset_snapshot_input (p, text);
   else
     {
       Lisp_Object copy = make_uninit_string (SBYTES (text));
@@ -4956,7 +4983,7 @@ deactivate_process (Lisp_Object proc)
     }
 
   /* Stop callbacks before the OS can reuse the descriptor.  */
-  if (STRINGP (p->snapshot_input))
+  if (snapshot_pending (p))
     {
       delete_write_fd (p->outfd);
       pset_snapshot_input (p, Qfailed);
@@ -5743,7 +5770,7 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 	    break;
 	  FD_SET (wait_proc->infd, &Available);
 	  check_delay = 0;
-          check_write = STRINGP (wait_proc->snapshot_input);
+          check_write = snapshot_pending (wait_proc);
           if (check_write)
             FD_SET (wait_proc->outfd, &Writeok);
 	}

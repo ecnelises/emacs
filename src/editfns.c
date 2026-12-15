@@ -1692,27 +1692,40 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
     return Qnil;
 
   ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
+  const struct emacs_rope *previous = NULL;
   if (PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     {
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
-      if (EQ (old->source, Fcurrent_buffer ()) && old->version == CHARS_MODIFF
-          && old->begin == BEGV && SCHARS (old->text) == chars)
-        return storage;
+      if (EQ (old->source, Fcurrent_buffer ()))
+        {
+          if (old->version == CHARS_MODIFF && old->begin == BEGV
+              && old->characters == chars)
+            return storage;
+          previous = old->rope;
+        }
     }
 
-  Lisp_Object text = make_uninit_multibyte_string (chars, bytes);
-  /* Borrow gap-buffer addresses only after allocating the result.  */
-  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
-  if (!emacs_snapshot_copy (SDATA (text), bytes, chars,
-                            BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
-                            BYTE_POS_ADDR (split), ZV_BYTE - split))
-    return Qnil;
   specpdl_ref roots = SPECPDL_INDEX ();
-  record_gc_roots (&text, 1);
+  record_gc_roots (&storage, 1);
+  /* Allocate the GC owner before entering C++.  No Lisp allocation or
+     nonlocal exit can intervene before the new root is attached.  */
   struct Lisp_Snapshot *s
-    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, text, PVEC_SNAPSHOT);
+    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
+  size_t allocated;
+  s->rope = emacs_rope_capture (previous, chars,
+                                BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
+                                BYTE_POS_ADDR (split), ZV_BYTE - split, &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return unbind_to (roots, Qnil);
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
   s->source = Fcurrent_buffer ();
-  s->text = text;
+  s->characters = chars;
+  s->bytes = bytes;
   s->version = CHARS_MODIFF;
   s->begin = BEGV;
   XSETPSEUDOVECTOR (storage, s, PVEC_SNAPSHOT);
@@ -1726,7 +1739,29 @@ DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
-  return Fcopy_sequence (XSNAPSHOT (storage)->text);
+  ptrdiff_t bytes = XSNAPSHOT (storage)->bytes;
+  Lisp_Object text = make_uninit_multibyte_string (XSNAPSHOT (storage)->characters,
+                                                   bytes);
+  for (size_t pos = 0; pos < (size_t) bytes; )
+    {
+      size_t n;
+      const unsigned char *data = emacs_rope_span (XSNAPSHOT (storage)->rope,
+                                                   pos, &n);
+      eassert (data && n);
+      memcpy (SDATA (text) + pos, data, n);
+      pos += n;
+    }
+  return text;
+}
+
+DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
+       Sinternal__snapshot_copied_bytes, 1, 1, 0,
+       doc: /* Return the number of new text bytes allocated to create STORAGE.  */)
+  (Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  return make_int (emacs_rope_copied (XSNAPSHOT (storage)->rope));
 }
 
 DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,
@@ -5012,6 +5047,7 @@ know how to get the kernel version on the underlying OS.  */);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
   defsubr (&Sinternal__snapshot_copy_text);
+  defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_prepare_edits);
 #endif
   defsubr (&Sinternal__snapshot_replace);

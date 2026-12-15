@@ -60,6 +60,30 @@
     (garbage-collect)
     (should (equal (internal--snapshot-copy-text storage) "中😀"))))
 
+(ert-deftest core-snapshot-versions ()
+  (with-temp-buffer
+    ;; The first 32 KiB boundary falls inside the emoji.
+    (insert (make-string 32767 ?a) "😀" (make-string 120000 ?中) "end")
+    (let* ((original (buffer-string))
+           (first (cf-emacs-buffer-snapshot))
+           (latest first))
+      (should (= (string-bytes original)
+                 (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage first))))
+      (dotimes (i 40)
+        (goto-char (+ 2 (mod (* i 32767) (- (buffer-size) 4))))
+        (if (zerop (% i 3)) (delete-char 2) (insert "x😀"))
+        (let ((next (cf-emacs-buffer-snapshot)))
+          (should-not (cf-emacs-snapshot-current-p latest))
+          (should (< (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage next))
+                     100000))
+          (setq latest next))
+        (when (zerop (% i 5)) (garbage-collect))
+        (should (equal (cf-emacs-snapshot-text latest) (buffer-string))))
+      (erase-buffer)
+      (garbage-collect)
+      (should (equal original (cf-emacs-snapshot-text first)))
+      (should (equal "" (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)))))))
+
 (defun core-snapshot-child (&rest command)
   (make-process :name "snapshot-test" :command command
                 :buffer (current-buffer) :coding 'no-conversion
@@ -122,10 +146,11 @@
 (ert-deftest core-snapshot-pipe-cancel ()
   (skip-unless (cf-emacs-capability-p 'async-snapshot-input))
   (with-temp-buffer
-    (let ((text (make-string 200000 ?中)))
-      (dotimes (_ 8)
+    (let* ((text (make-string 200000 ?中))
+           (storage (with-temp-buffer (insert text) (internal--buffer-snapshot))))
+      (dotimes (i 8)
         (let ((proc (core-snapshot-child "cat")))
-          (internal--process-send-snapshot proc text)
+          (internal--process-send-snapshot proc (if (zerop (% i 2)) storage text))
           (delete-process proc)
           (should-not (internal--process-snapshot-sent-p proc)))
         ;; The next process may reuse both descriptors.

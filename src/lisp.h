@@ -4147,15 +4147,14 @@ elogb (unsigned long long int n)
    generate better code if EMACS_INT is 64 bits.  */
 typedef intmax_t modiff_count;
 
-/* Private validated UTF-8.  Both Lisp slots are traced.  Never expose
-   text itself to Lisp or retain SDATA across a possible collection.  */
+/* Only the source is traced.  GC releases the immutable native root.  */
 struct Lisp_Snapshot
 {
   union vectorlike_header header;
   Lisp_Object source;
-  Lisp_Object text;
+  struct emacs_rope *rope;
   modiff_count version;
-  ptrdiff_t begin;
+  ptrdiff_t begin, characters, bytes;
 };
 
 INLINE struct Lisp_Snapshot *
