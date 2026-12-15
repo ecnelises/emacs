@@ -2,49 +2,109 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; One host-created session per trusted child.  Requests and responses
+;; Host-selected sessions for a trusted child.  Requests and responses
 ;; are UTF-8 JSON arrays terminated by LF.  Only the host opens reviews.
 
 ;;; Code:
 (require 'cf-emacs-peer)
+(require 'button)
 
 (declare-function internal--process-send-frame "process.c" (process frame))
 
 (cl-defstruct (cf-emacs-rpc--channel (:constructor cf-emacs-rpc--channel-create))
-  peer stderr callback (sequence 0) chunks (bytes 0) submitted done)
+  peers multi sealed stderr callback (sequence 0) chunks (bytes 0) submitted done)
+
+(defun cf-emacs-rpc--reply (peer id value)
+  (vector id (cf-emacs-peer-revision peer) (cf-emacs-peer-cursor peer)
+          (cf-emacs--snapshot-size (cf-emacs-peer-snapshot peer)) value))
+
+(defun cf-emacs-rpc--operation (channel slot request budget)
+  "Run a revision-checked REQUEST on SLOT with a read BUDGET in characters."
+  (let* ((peer (aref (cf-emacs-rpc--channel-peers channel) slot))
+         (snapshot (cf-emacs-peer-snapshot peer))
+         (rev (cf-emacs-peer-revision peer))
+         (value :null))
+    (unless (eql rev (aref request 2)) (error "Stale peer revision"))
+    (pcase request
+      (`[,_ "read" ,_ ,a ,b]
+       (unless (and (natnump a) (natnump b) (<= a b (cf-emacs--snapshot-size snapshot))
+                    (<= (- b a) budget))
+         (error "Invalid peer read range"))
+       (setq value (cf-emacs-snapshot-text snapshot a b)))
+      (`[,_ "line" ,_]
+       (let* ((line (cf-emacs-snapshot-line-at snapshot (cf-emacs-peer-cursor peer)))
+              (range (cf-emacs-snapshot-line-range snapshot line)))
+         (setq value (vector (car range) (cdr range)))))
+      (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
+      (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
+      (`[,_ "submit" ,_] (aset (cf-emacs-rpc--channel-sealed channel) slot 'submit))
+      (`[,_ "discard" ,_]
+       (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
+       (aset (cf-emacs-rpc--channel-sealed channel) slot 'discard))
+      (_ (error "Invalid peer operation")))
+    (cf-emacs-rpc--reply peer (aref request 0) value)))
+
+(defun cf-emacs-rpc--batch (channel requests)
+  "Route one round of REQUESTS, preserving request order in the reply."
+  (let* ((peers (cf-emacs-rpc--channel-peers channel))
+         (sealed (cf-emacs-rpc--channel-sealed channel))
+         (count (length peers))
+         (seen (make-bool-vector count nil))
+         (budget 8192))
+    (unless (and (vectorp requests) (<= 1 (length requests) count))
+      (error "Invalid peer round size"))
+    (vconcat
+     (mapcar
+      (lambda (request)
+        (unless (and (vectorp request) (>= (length request) 3))
+          (error "Invalid peer request"))
+        (let ((slot (aref request 0)))
+          (unless (and (natnump slot) (< slot count) (not (aref seen slot)))
+            (error "Invalid or duplicate peer slot"))
+          (aset seen slot t)
+          (let ((peer (aref peers slot)))
+            (cond
+             ((aref sealed slot) (vector slot :null :null :null ["error" "closed"]))
+             ((not (eql (aref request 2) (cf-emacs-peer-revision peer)))
+              (cf-emacs-rpc--reply peer slot ["error" "stale"]))
+             (t
+              (condition-case nil
+                  (let* ((reply (cf-emacs-rpc--operation channel slot request budget))
+                         (value (aref reply 4)))
+                    (when (stringp value) (cl-decf budget (length value)))
+                    (when (eq (aref sealed slot) 'discard) (cf-emacs-peer-close peer))
+                    reply)
+                (error (cf-emacs-rpc--reply peer slot ["error" "invalid"]))))))))
+      requests))))
 
 (defun cf-emacs-rpc--request (channel request)
   "Execute one REQUEST on CHANNEL and return a response vector."
-  (let* ((peer (cf-emacs-rpc--channel-peer channel))
+  (let* ((peers (cf-emacs-rpc--channel-peers channel))
+         (multi (cf-emacs-rpc--channel-multi channel))
          (id (cf-emacs-rpc--channel-sequence channel))
-         (snapshot (cf-emacs-peer-snapshot peer))
-         (size (cf-emacs--snapshot-size snapshot))
-         (rev (cf-emacs-peer-revision peer))
-         (value :null))
+         reply)
     (unless (and (vectorp request) (>= (length request) 3)
                  (eql id (aref request 0)))
       (error "Invalid peer request sequence"))
-    (cond
-     ((zerop id)
-      (unless (equal request [0 "hello" 1]) (error "Expected peer protocol version 1")))
-     ((not (eql rev (aref request 2))) (error "Stale peer revision"))
-     (t
-      (pcase request
-        (`[,_ "read" ,_ ,a ,b]
-         (unless (and (natnump a) (natnump b) (<= a b size) (<= (- b a) 8192))
-           (error "Invalid peer read range"))
-         (setq value (cf-emacs-snapshot-text snapshot a b)))
-        (`[,_ "line" ,_]
-         (let* ((line (cf-emacs-snapshot-line-at snapshot (cf-emacs-peer-cursor peer)))
-                (range (cf-emacs-snapshot-line-range snapshot line)))
-           (setq value (vector (car range) (cdr range)))))
-        (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
-        (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
-        (`[,_ "submit" ,_] (setf (cf-emacs-rpc--channel-submitted channel) t))
-        (_ (error "Invalid peer operation")))))
+    (setq reply
+          (cond
+           ((zerop id)
+            (unless (equal request (vector 0 "hello" (if multi 2 1)))
+              (error "Unexpected peer protocol version"))
+            (if multi
+                (vector 0 (cl-map 'vector
+                                  (lambda (peer slot) (cf-emacs-rpc--reply peer slot :null))
+                                  peers (number-sequence 0 (1- (length peers)))))
+              (cf-emacs-rpc--reply (aref peers 0) 0 :null)))
+           (multi
+            (unless (and (= (length request) 3) (equal (aref request 1) "batch"))
+              (error "Expected peer batch"))
+            (vector id (cf-emacs-rpc--batch channel (aref request 2))))
+           (t (cf-emacs-rpc--operation channel 0 request 8192))))
+    (setf (cf-emacs-rpc--channel-submitted channel)
+          (seq-every-p #'identity (cf-emacs-rpc--channel-sealed channel)))
     (cl-incf (cf-emacs-rpc--channel-sequence channel))
-    (vector id (cf-emacs-peer-revision peer) (cf-emacs-peer-cursor peer)
-            (cf-emacs--snapshot-size (cf-emacs-peer-snapshot peer)) value)))
+    reply))
 
 (defun cf-emacs-rpc--receive (channel process chunk)
   "Accumulate raw bytes until one complete request arrives."
@@ -66,13 +126,52 @@
             (cf-emacs-rpc--channel-chunks channel) nil)
       (internal--process-send-frame process (concat (json-serialize reply) "\n")))))
 
+(defun cf-emacs-rpc--reviews (channel)
+  "Freeze each submitted slot independently after a clean transport exit."
+  (let ((peers (cf-emacs-rpc--channel-peers channel)))
+    (if (cf-emacs-rpc--channel-multi channel)
+        (cl-map 'vector
+                (lambda (peer state)
+                  (if (eq state 'discard) :discarded
+                    (condition-case err
+                        (cf-emacs-peer-review peer (cf-emacs-peer-revision peer))
+                      (error err))))
+                peers (cf-emacs-rpc--channel-sealed channel))
+      (let ((peer (aref peers 0)))
+        (cf-emacs-peer-review peer (cf-emacs-peer-revision peer))))))
+
+(defun cf-emacs-rpc--show-reviews (results)
+  "List RESULTS without selecting a window or applying any edits."
+  (let ((summary (generate-new-buffer "*Peer proposals*")))
+    (with-current-buffer summary
+      (special-mode)
+      (let ((inhibit-read-only t))
+        (insert "Select a proposal with RET.  Each review applies separately.\n\n")
+        (cl-loop for result across results for slot from 0 do
+                 (insert (format "Session %d    " slot))
+                 (cond
+                  ((bufferp result)
+                   (insert-text-button
+                    (buffer-name result) 'follow-link t 'review result
+                    'action (lambda (button)
+                              (let ((review (button-get button 'review)))
+                                (unless (buffer-live-p review) (user-error "Review closed"))
+                                (pop-to-buffer review)))))
+                  ((eq result 0) (insert "No changes"))
+                  ((eq result :discarded) (insert "Discarded"))
+                  (t (insert (error-message-string result))))
+                 (insert "\n"))
+        (goto-char (point-min))
+        (set-buffer-modified-p nil)))
+    (display-buffer summary '(nil (inhibit-same-window . t)))))
+
 (defun cf-emacs-rpc--finish (channel process &optional failure)
-  "Deliver at most one frozen review, discarding a partial or failed session."
+  "Deliver reviews once, discarding all slots on transport failure."
   (unless (cf-emacs-rpc--channel-done channel)
     (setf (cf-emacs-rpc--channel-done channel) t)
     (set-process-sentinel process #'ignore)
     (set-process-filter process #'ignore)
-    (let* ((peer (cf-emacs-rpc--channel-peer channel))
+    (let* ((peers (cf-emacs-rpc--channel-peers channel))
            (stderr (cf-emacs-rpc--channel-stderr channel))
            (callback (cf-emacs-rpc--channel-callback channel))
            (result
@@ -87,12 +186,13 @@
                           (unless (and (cf-emacs-rpc--channel-submitted channel)
                                        (internal--process-snapshot-sent-p process))
                             (error "Incomplete peer submission"))
-                          (cf-emacs-peer-review peer (cf-emacs-peer-revision peer)))
+                          (cf-emacs-rpc--reviews channel))
                       (error err)))
               (when (process-live-p process) (delete-process process))
               (delete-process stderr)
-              (cf-emacs-peer-close peer))))
+              (mapc #'cf-emacs-peer-close peers))))
       (cond (callback (funcall callback result))
+            ((vectorp result) (cf-emacs-rpc--show-reviews result))
             ((bufferp result)
              (display-buffer result '(nil (inhibit-same-window . t)))
              (message "Peer edits ready in %s" (buffer-name result)))
@@ -107,6 +207,24 @@ Return the process.  Use `delete-process' to cancel.  On completion
 CALLBACK receives a review buffer, 0 for no edits, or an error object.
 With no CALLBACK display the result without selecting the review."
   (interactive (list (split-string-and-unquote (read-string "Trusted peer program: "))))
+  (cf-emacs-rpc--start command (vector (current-buffer)) callback nil))
+
+(defun cf-emacs-peer-run-many (command buffers &optional callback)
+  "Launch trusted local COMMAND with one private branch per entry in BUFFERS.
+BUFFERS is a vector of 1 to 16 live buffers.  Repeating a buffer creates
+alternative branches.  Interactively compare two branches of this buffer.
+The program can read all accessible text in every supplied buffer.
+CALLBACK receives a vector of reviews, zeros, :discarded or errors in
+buffer order, or a single error on transport failure.  Without CALLBACK
+display a summary.  Return the process as in `cf-emacs-peer-run'."
+  (interactive (list (split-string-and-unquote (read-string "Trusted v2 peer program: "))
+                     (vector (current-buffer) (current-buffer))))
+  (unless (and (vectorp buffers) (<= 1 (length buffers) 16)
+               (seq-every-p #'buffer-live-p buffers))
+    (user-error "Expected 1 to 16 live buffers"))
+  (cf-emacs-rpc--start command buffers callback t))
+
+(defun cf-emacs-rpc--start (command buffers callback multi)
   (unless (cf-emacs-capability-p 'peer-pipe) (user-error "Peer pipes unavailable"))
   (unless (and (consp command) (proper-list-p command) (seq-every-p #'stringp command)
                (not (string-empty-p (car command))))
@@ -114,8 +232,15 @@ With no CALLBACK display the result without selecting the review."
   (when (or (file-remote-p default-directory) (file-remote-p (car command)))
     (user-error "Choose a local directory and program"))
   (when (and callback (not (functionp callback))) (user-error "Expected a callback"))
-  (let* ((peer (cf-emacs-peer-open (file-name-nondirectory (car command))))
-         (channel (cf-emacs-rpc--channel-create :peer peer :callback callback))
+  (let* ((name (file-name-nondirectory (car command)))
+         (peers (cl-map 'vector
+                        (lambda (buffer slot)
+                          (cf-emacs-peer-open
+                           (if multi (format "%s #%d" name slot) name) buffer))
+                        buffers (number-sequence 0 (1- (length buffers)))))
+         (channel (cf-emacs-rpc--channel-create
+                   :peers peers :multi multi :callback callback
+                   :sealed (make-vector (length buffers) nil)))
          stderr started)
     (unwind-protect
         (progn
@@ -136,7 +261,7 @@ With no CALLBACK display the result without selecting the review."
                                (cf-emacs-rpc--finish channel proc))))))
       (unless started
         (when stderr (delete-process stderr))
-        (cf-emacs-peer-close peer)))))
+        (mapc #'cf-emacs-peer-close peers)))))
 
 (provide 'cf-emacs-peer-rpc)
 ;;; cf-emacs-peer-rpc.el ends here

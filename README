@@ -60,6 +60,17 @@ and normalizes it to NFC.  Review the combined proposal before applying
 it.  Only start trusted programs.  They run with your account permissions
 and can request any accessible text, including unsaved changes.
 
+To compare two alternatives on the same text, use M-x cf-emacs-peer-run-many
+with this command from the repository root
+
+    python3 -I tools/peer/clean_line.py --compare
+
+In *Peer proposals*, press RET on a review to inspect it.  Session 0
+trims the line.  Session 1 also normalizes Unicode and is discarded if
+the results would be identical.  Applying one alternative invalidates
+the other.  The Elisp API can also supply distinct buffers to one child.
+See "Multiplexed peer pipe protocol v2" in EVOLUTION.md.
+
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
 without installing Chez.  Both paths reject outdated responses before
 editing.  Each snapshot or Cocoa input-method replacement reports a

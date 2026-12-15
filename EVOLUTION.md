@@ -1184,6 +1184,68 @@ The CMake test `editor.peer-pipe` exercises two concurrent clients,
 fragmented UTF-8, backpressure, cancellation, bad frames and stale
 versions. It skips when Python 3 or native pipe support is absent.
 
+### Multiplexed peer pipe protocol v2
+
+The `peer-multiplex` capability lets a trusted child interleave work
+on several host-selected sessions. Each session has a private cursor,
+revision and branch. The existing v1 command, Elisp session API and
+Chez scripts keep their original behavior.
+
+Use `M-x cf-emacs-peer-run-many` to compare two alternatives on the
+current buffer. From the repository root enter
+
+```sh
+python3 -I tools/peer/clean_line.py --compare
+```
+
+The example trims trailing whitespace in session 0. Session 1 also
+normalizes the line to NFC, unless that would duplicate session 0's
+result. Select a proposal with **RET** in `*Peer proposals*`. Applying
+one alternative invalidates outstanding proposals on the same source.
+The example assumes both sessions started on the same line.
+
+For an explicit set of buffers, call
+`(cf-emacs-peer-run-many command buffers callback)`. Supply a vector
+of 1 to 16 live buffers. A repeated buffer gives independent alternatives.
+Each slot grants access to that buffer's accessible text, including
+unsaved changes. Only supply buffers the program may read. The protocol
+does not enumerate other buffers or accept a path to open. As with v1,
+the child itself runs with the user's local permissions.
+
+Use the same UTF-8 JSON framing, 65,536-byte limit and sequential
+round trips as v1. Send `[0,"hello",2]`. The reply is
+`[0,[[slot,revision,cursor,characterCount,null],...]]` in host order.
+Slots start at zero. Send `[id,"batch",requests]` with consecutive
+round IDs starting at 1. Each nonempty round can address a subset of
+slots, at most once per slot. Use v1 operations with the slot in place
+of the request ID. The total successful reads per round are limited
+to 8,192 characters. The following rounds read two ranges and then
+submit one edited branch while discarding the other.
+
+```json
+[1,"batch",[[0,"read",0,0,3],[1,"read",0,0,3]]]
+[2,"batch",[[0,"edit",0,[[0,1,"A"]]],[1,"discard",0]]]
+[3,"batch",[[0,"submit",1]]]
+```
+
+Replies are `[id,[[slot,revision,cursor,characterCount,value],...]]`
+in request order. The value follows v1 on success. An operation error
+returns `["error","stale"]` for a revision mismatch or
+`["error","invalid"]` for an invalid operation, leaving that slot
+unchanged. Other slots can advance in the same round. After `submit`
+or `discard` the slot is sealed. Further operations on it report
+`["error","closed"]` with null metadata while other slots remain open.
+
+Seal every slot, read the final reply and exit zero. Invalid framing,
+a duplicate or unknown slot, an unfinished round of submissions or a
+failed process discards all results. On clean completion, freshness is
+checked separately for each source. The callback receives a vector in
+host order containing review buffers, 0 for no changes, `:discarded`
+or per-source errors. A transport failure yields one error object.
+Without a callback the host displays a summary. Each review requires
+its own application. There is no cross-buffer atomic commit or network
+listener.
+
 ### Checking a candidate before applying it
 
 In the review window press **c** and enter a trusted executable and its
@@ -1809,7 +1871,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Extend the local peer pipes to multiplexed sessions. Separate the
-   local server, remote agent and clients.
+6. Build on the multiplexed local pipe sessions to separate the local
+   server, remote agent and clients across hosts.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

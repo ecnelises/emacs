@@ -18,6 +18,7 @@
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
 
 (autoload 'cf-emacs-peer-run "cf-emacs-peer-rpc" nil t)
+(autoload 'cf-emacs-peer-run-many "cf-emacs-peer-rpc" nil t)
 
 (defvar cf-emacs-chez-program nil
   "Local Chez Scheme executable, or nil to discover chez or chezscheme.")
@@ -62,6 +63,8 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('peer-multiplex (and (cf-emacs-capability-p 'peer-pipe)
+                          (fboundp 'cf-emacs-peer-run-many)))
     ('peer-pipe (and (cf-emacs-capability-p 'local-peer)
                      (fboundp 'internal--process-send-frame)
                      (locate-library "cf-emacs-peer-rpc") t))

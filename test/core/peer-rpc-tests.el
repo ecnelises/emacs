@@ -20,10 +20,12 @@
                 "    return json.loads(sys.stdin.buffer.readline())\n"
                 body)))
 
-(defun cf-rpc-test-call (body &optional during)
+(defun cf-rpc-test-call (body &optional during buffers)
   (let* (results
-         (proc (cf-emacs-peer-run (cf-rpc-command body)
-                                  (lambda (result) (push result results)))))
+         (callback (lambda (result) (push result results)))
+         (proc (if buffers
+                   (cf-emacs-peer-run-many (cf-rpc-command body) buffers callback)
+                 (cf-emacs-peer-run (cf-rpc-command body) callback))))
     (unwind-protect
         (progn
           (when during (funcall during proc))
@@ -33,6 +35,100 @@
           (should-not (process-live-p proc))
           (car results))
       (when (process-live-p proc) (delete-process proc)))))
+
+(ert-deftest cf-rpc-multi-isolation ()
+  (should (cf-emacs-capability-p 'peer-multiplex))
+  (with-temp-buffer
+    (insert "XabcY")
+    (narrow-to-region 2 5)
+    (goto-char 2)
+    (let ((first (current-buffer)))
+      (with-temp-buffer
+        (buffer-enable-undo)
+        (insert "😀中")
+        (let ((results
+               (cf-rpc-test-call
+                "assert ask(0,'hello',2)==[0,[[0,0,0,3,None],[1,0,2,2,None],[2,0,2,2,None]]]
+r=ask(1,'batch',[[1,'read',0,0,2],[0,'read',0,0,3],[2,'discard',0]])[1]
+assert [x[4] for x in r]==['😀中','abc',None]
+r=ask(2,'batch',[[0,'move',0,1],[1,'edit',0,[[1,2,'text']]],[2,'line',0]])[1]
+assert r==[[0,1,1,3,None],[1,1,5,5,None],[2,None,None,None,['error','closed']]]
+r=ask(3,'batch',[[0,'edit',0,[[1,2,'x']]],[1,'edit',1,[[0,6,'oops']]]])[1]
+assert r==[[0,1,1,3,['error','stale']],[1,1,5,5,['error','invalid']]]
+r=ask(4,'batch',[[1,'submit',1],[0,'edit',1,[[1,2,'x']]]])[1]
+assert r==[[1,1,5,5,None],[0,2,2,3,None]]
+assert ask(5,'batch',[[1,'read',1,0,1],[0,'read',2,0,3]])[1][1][4]=='axc'
+ask(6,'batch',[[0,'submit',2]])"
+                (lambda (_) (with-current-buffer first (insert "new")))
+                (vector first (current-buffer) (current-buffer)))))
+          (should (vectorp results))
+          (unwind-protect
+              (progn
+                (should (equal (aref results 0) '(error "Stale buffer snapshot")))
+                (should (eq (aref results 2) :discarded))
+                (should (equal "😀中" (buffer-string)))
+                (with-current-buffer (aref results 1) (cf-emacs-review-apply))
+                (should (equal "😀text" (buffer-string)))
+                (should (equal "newabc" (with-current-buffer first (buffer-string)))))
+            (mapc (lambda (r) (when (buffer-live-p r) (kill-buffer r))) results)))))))
+
+(ert-deftest cf-rpc-multi-limits ()
+  (with-temp-buffer
+    (insert (make-string 8192 0))
+    (let ((buffers (make-vector 2 (current-buffer))))
+      (should-error (cf-emacs-peer-run-many '("unused") []) :type 'user-error)
+      (should-error (cf-emacs-peer-run-many '("unused") (make-vector 17 (current-buffer)))
+                    :type 'user-error)
+      (should
+       (equal [0 :discarded]
+              (cf-rpc-test-call
+               "ask(0,'hello',2)
+r=ask(1,'batch',[[0,'read',0,0,8192],[1,'read',0,0,1]])[1]
+assert r[0][4]==chr(0)*8192 and r[1][4]==['error','invalid']
+ask(2,'batch',[[0,'submit',0],[1,'discard',0]])" nil buffers)))
+      (dolist (body '("ask(0,'hello',1)"
+                      "ask(0,'hello',2);ask(1,'batch',[[2,'line',0]])"
+                      "ask(0,'hello',2);ask(1,'batch',[[0,'submit',0],[0,'line',0]])"
+                      "ask(0,'hello',2);ask(1,'batch',[[0,'submit',0]])"
+                      "ask(0,'hello',2);ask(1,'batch',[[0,'submit',0],[1,'discard',0]]);sys.exit(2)"))
+        (should (eq 'error (car (cf-rpc-test-call body nil buffers))))))))
+
+(ert-deftest cf-rpc-multi-compare ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (buffer-enable-undo)
+      (insert "e\u0301😀  \r\n")
+      (goto-char 1)
+      (let* ((source (current-buffer))
+             (proc (cf-emacs-peer-run-many (list "python3" "-I" cf-rpc-example "--compare")
+                                           (vector source source)))
+             summary reviews)
+        (unwind-protect
+            (progn
+              (with-timeout (5 (ert-fail "No summary"))
+                (while (process-live-p proc) (accept-process-output nil 0.02)))
+              (should (eq (current-buffer) source))
+              (setq summary (get-buffer "*Peer proposals*"))
+              (should (buffer-live-p summary))
+              (switch-to-buffer summary)
+              (let* ((first (next-button (point-min)))
+                     (second (next-button (button-end first))))
+                (setq reviews (list (button-get first 'review) (button-get second 'review)))
+                (should (equal (mapcar (lambda (r)
+                                         (with-current-buffer r
+                                           (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+                                       reviews)
+                               '("e\u0301😀\r\n" "é😀\r\n")))
+                (goto-char (button-start second))
+                (execute-kbd-macro (kbd "RET"))
+                (should (eq (current-buffer) (cadr reviews)))
+                (cf-emacs-review-apply)
+                (with-current-buffer (car reviews) (should-error (cf-emacs-review-apply)))
+                (should (equal "é😀\r\n" (with-current-buffer source (buffer-string))))))
+          (when (process-live-p proc) (delete-process proc))
+          (dolist (buffer (cons summary reviews))
+            (when (buffer-live-p buffer) (kill-buffer buffer))))))))
 
 (ert-deftest cf-rpc-example-review ()
   (with-temp-buffer
