@@ -2740,11 +2740,14 @@ save_file_version_p (Lisp_Object path, Lisp_Object version, struct stat *st)
 }
 
 DEFUN ("internal--commit-staged-file", Finternal__commit_staged_file,
-       Sinternal__commit_staged_file, 4, 4, 0,
+       Sinternal__commit_staged_file, 4, 5, 0,
        doc: /* Install STAGED for the current buffer's full SNAPSHOT.
 SEALED and EXPECTED identify the staged and visited files respectively.
+Optional BACKUP is [STAGED-BACKUP DESTINATION SEALED-VERSION OLD-VERSION].
+A nil OLD-VERSION requires creating a new backup without overwriting.
 Signal an error on conflict.  Record the staged file's own modtime.  */)
-  (Lisp_Object staged, Lisp_Object snapshot, Lisp_Object sealed, Lisp_Object expected)
+  (Lisp_Object staged, Lisp_Object snapshot, Lisp_Object sealed,
+   Lisp_Object expected, Lisp_Object backup)
 {
   CHECK_STRING (staged);
   CHECK_STRING (sealed);
@@ -2757,6 +2760,21 @@ Signal an error on conflict.  Record the staged file's own modtime.  */)
   record_gc_roots (&sealed, 1);
   record_gc_roots (&expected, 1);
   record_gc_roots (&name, 1);
+  record_gc_roots (&backup, 1);
+  Lisp_Object copy = Qnil, destination = Qnil;
+  record_gc_roots (&copy, 1);
+  record_gc_roots (&destination, 1);
+  if (!NILP (backup))
+    {
+      if (!VECTORP (backup) || ASIZE (backup) != 4)
+        error ("Invalid backup plan");
+      CHECK_STRING (AREF (backup, 0));
+      CHECK_STRING (AREF (backup, 1));
+      copy = ENCODE_FILE (AREF (backup, 0));
+      destination = ENCODE_FILE (AREF (backup, 1));
+      CHECK_STRING_NULL_BYTES (copy);
+      CHECK_STRING_NULL_BYTES (destination);
+    }
   Lisp_Object source = ENCODE_FILE (staged);
   record_gc_roots (&source, 1);
   Lisp_Object target = ENCODE_FILE (name);
@@ -2778,6 +2796,42 @@ Signal an error on conflict.  Record the staged file's own modtime.  */)
       || old.st_dev != pending.st_dev || old.st_uid != pending.st_uid
       || old.st_gid != pending.st_gid || old.st_mode != pending.st_mode)
     error ("Visited file changed before save");
+  if (!NILP (backup))
+    {
+      Lisp_Object saved = AREF (backup, 2), previous = AREF (backup, 3);
+      struct stat backup_st, previous_st;
+      CHECK_STRING (saved);
+      if (!save_file_version_p (copy, saved, &backup_st)
+          || backup_st.st_size != old.st_size || backup_st.st_uid != old.st_uid
+          || backup_st.st_gid != old.st_gid || backup_st.st_mode != old.st_mode)
+        error ("Staged backup changed before save");
+      if (!NILP (previous))
+        {
+          CHECK_STRING (previous);
+          if (!save_file_version_p (destination, previous, &previous_st)
+              || previous_st.st_uid != old.st_uid
+              || (previous_st.st_dev == old.st_dev && previous_st.st_ino == old.st_ino))
+            error ("Backup destination changed before save");
+        }
+      int status = NILP (previous)
+        ? emacs_renameat_noreplace (AT_FDCWD, SSDATA (copy),
+                                    AT_FDCWD, SSDATA (destination))
+        : emacs_rename (SSDATA (copy), SSDATA (destination));
+      if (status != 0)
+        report_file_error ("Installing staged backup", list1 (AREF (backup, 1)));
+      /* The two renames are separate.  A late conflict must leave the
+         visited file alone, even if a new backup is already visible.  */
+      struct stat installed;
+      if (emacs_fstatat (AT_FDCWD, SSDATA (destination), &installed,
+                         AT_SYMLINK_NOFOLLOW) != 0
+          || installed.st_ino != backup_st.st_ino
+          || installed.st_dev != backup_st.st_dev
+          || installed.st_size != backup_st.st_size
+          || timespec_cmp (get_stat_mtime (&installed), get_stat_mtime (&backup_st))
+          || !save_file_version_p (source, sealed, &pending)
+          || !save_file_version_p (target, expected, &old))
+        error ("File changed while installing backup");
+    }
   if (emacs_rename (SSDATA (source), SSDATA (target)) != 0)
     report_file_error ("Installing staged file", list1 (name));
   current_buffer->modtime = get_stat_mtime (&pending);

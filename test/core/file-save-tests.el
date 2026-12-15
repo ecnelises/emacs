@@ -189,6 +189,95 @@
         (should (equal (core-saved-bytes path) "old\nnew\n"))
         (should (string-match-p "post-save" (buffer-string)))))))
 
+(defmacro core-with-async-backup (&rest body)
+  (declare (indent 0))
+  `(core-with-save-file
+     (let ((make-backup-files t)
+           (backup-inhibited nil)
+           (backup-directory-alist nil)
+           (version-control 'never)
+           (backup (concat path "~")))
+       (insert "new")
+       ,@body)))
+
+(ert-deftest core-save-async-backup-copy ()
+  (core-with-async-backup
+    (let ((time (visited-file-modtime)))
+      (write-region "prior" nil backup nil 'silent)
+      (cl-letf (((symbol-function 'backup-buffer-copy)
+                 (lambda (&rest _) (ert-fail "Synchronous backup copy"))))
+        (should (eq t (core-save-result
+                       (lambda (p)
+                         (should (= 5 (length (process-command p))))
+                         (should-not buffer-backed-up)
+                         (should (equal (core-saved-bytes backup) "prior")))))))
+      (should buffer-backed-up)
+      (should (equal (core-saved-bytes backup) "old\n"))
+      (should (time-equal-p time (file-attribute-modification-time
+                                  (file-attributes backup))))
+      (insert "again")
+      (should (eq t (core-save-result
+                     (lambda (p) (should (= 4 (length (process-command p))))))))
+      (should (equal (core-saved-bytes backup) "old\n")))))
+
+(ert-deftest core-save-async-backup-conflicts ()
+  (dolist (action '(cancel edit appear replace stage))
+    (core-with-async-backup
+      (unless (eq action 'appear)
+        (write-region "prior" nil backup nil 'silent))
+      (let ((result
+             (core-save-result
+              (lambda (p)
+                (pcase action
+                  ('cancel (delete-process p))
+                  ('edit (insert "dirty"))
+                  ((or 'appear 'replace) (write-region "external" nil backup nil 'silent))
+                  ('stage
+                   (let ((sentinel (process-sentinel p)))
+                     (set-process-sentinel
+                      p (lambda (proc event)
+                          (write-region "bad\n" nil
+                                        (expand-file-name "data" (nth 4 (process-command proc)))
+                                        nil 'silent)
+                          (funcall sentinel proc event))))))))))
+        (should (consp result))
+        (should (buffer-modified-p))
+        (should-not buffer-backed-up)
+        (should (equal (core-saved-bytes path) "old\n"))
+        (should (equal (core-saved-bytes backup)
+                       (if (memq action '(appear replace)) "external" "prior")))))))
+
+(ert-deftest core-save-async-backup-versions ()
+  (core-with-async-backup
+    (let* ((version-control t)
+           (backup-directory-alist '(("." . "versions")))
+           (kept-old-versions 0)
+           (kept-new-versions 1)
+           (delete-old-versions t)
+           (first (car (find-backup-file-name path)))
+           (second (progn (write-region "first" nil first nil 'silent)
+                          (car (find-backup-file-name path))))
+           (third (progn (write-region "second" nil second nil 'silent)
+                         (car (find-backup-file-name path)))))
+      (should (consp (core-save-result #'delete-process)))
+      (should (file-exists-p first))
+      (should (file-exists-p second))
+      (should-not (file-exists-p third))
+      (should (eq t (core-save-result
+                     (lambda (_) (write-region "changed" nil second nil 'silent)))))
+      (should-not (file-exists-p first))
+      (should (equal (core-saved-bytes second) "changed"))
+      (should (equal (core-saved-bytes third) "old\n"))
+      (should-not (directory-files (file-name-directory third) nil "\\`\\.cf-save-")))))
+
+(ert-deftest core-save-async-backup-link ()
+  (core-with-async-backup
+    (make-symbolic-link path backup)
+    (should-error (cf-emacs-save-buffer-async) :type 'user-error)
+    (should (file-symlink-p backup))
+    (should (equal (core-saved-bytes path) "old\n"))
+    (should-not cf-emacs--saving)))
+
 (ert-deftest core-save-async-guards ()
   (core-with-save-file
     (should-error (cf-emacs-save-buffer-async) :type 'user-error)

@@ -42,8 +42,10 @@ and file name handlers.
 M-x cf-emacs-save-buffer-async writes a complete snapshot of a modified,
 existing local UTF-8 file.  Editing while it writes aborts the pending
 save.  The command checks for disk changes before replacing the file.
-Backups and hooks still run synchronously.  Use ordinary save-buffer for
-links, custom writers and other encodings.  C-x C-s is unchanged.
+The worker stages backups in the background and tries copy-on-write
+cloning on macOS.  Hooks and backup naming still run synchronously.
+Use ordinary save-buffer for links, custom writers and other encodings.
+C-x C-s is unchanged.
 
 On macOS, Chez input now drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds

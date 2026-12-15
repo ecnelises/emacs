@@ -1,7 +1,8 @@
-;;; file-async-benchmark.el --- Time one local read -*- lexical-binding: t; -*-
+;;; file-async-benchmark.el --- Time local reads and saves -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-file)
+(declare-function cf-emacs-save-buffer-async "cf-emacs-save" (&optional callback))
 
 (defun core-benchmark-file-visit ()
   "Measure opening the next command-line argument in a fresh editor."
@@ -43,5 +44,45 @@
                          (* 1000 longest) (* 1000 (- end finish))
                          (* 1000 (- end start)))))
           (when (process-live-p process) (delete-process process)))))))
+
+(defun core-benchmark-file-backup ()
+  "Measure the first save of a small replacement for a 32 MiB file."
+  (require 'cf-emacs-save)
+  (let* ((dir (make-temp-file "cf-backup-test-" t))
+         (path (expand-file-name "input.txt" dir))
+         (backup (concat path "~"))
+         (version-control 'never) (backup-directory-alist nil)
+         (make-backup-files t) (create-lockfiles nil)
+         (large-file-warning-threshold nil)
+         (size (* 32 1024 1024))
+         buffer process result)
+    (unwind-protect
+        (progn
+          (write-region (make-string size ?a) nil path nil 'silent)
+          (setq buffer (find-file-noselect path))
+          (with-current-buffer buffer
+            (setq backup-inhibited nil)
+            (erase-buffer)
+            (insert "new\n")
+            (garbage-collect)
+            (let ((start (float-time)) launch end)
+              (setq process (cf-emacs-save-buffer-async (lambda (r) (setq result r)))
+                    launch (float-time))
+              (with-timeout (30 (error "Save timed out"))
+                (while (not result) (accept-process-output process 0.05)))
+              (setq end (float-time))
+              (unless (eq result t) (signal (car result) (cdr result)))
+              (unless (and (= size (file-attribute-size (file-attributes backup)))
+                           (= 4 (file-attribute-size (file-attributes path))))
+                (error "Unexpected file sizes"))
+              (message "32 MiB backup, launch %.2f ms, total %.2f ms"
+                       (* 1000 (- launch start)) (* 1000 (- end start))))))
+      (when (and process (process-live-p process)) (delete-process process))
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer (set-buffer-modified-p nil))
+        (kill-buffer buffer))
+      (delete-file backup)
+      (delete-file path)
+      (delete-directory dir))))
 
 ;;; file-async-benchmark.el ends here

@@ -2,8 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; The worker writes only a new staging file.  The editor checks that
-;; the snapshot and both files still match before replacing the target.
+;; The worker stages new text and any backup in private directories.
+;; The editor checks their versions and publishes the backup first.
 
 ;;; Code:
 
@@ -11,7 +11,7 @@
 
 (declare-function internal--process-send-snapshot "process.c" (process text))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
-(declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected))
+(declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected &optional backup))
 
 (defvar-local cf-emacs--saving nil "Non-nil during an asynchronous save.")
 (put 'cf-emacs--saving 'permanent-local t)
@@ -55,8 +55,45 @@
       (user-error "File status changed since visit or save"))
     version))
 
+(cl-defstruct (cf-emacs--backup (:constructor cf-emacs--make-backup))
+  path previous prune)
+
+(defun cf-emacs--version-header (version)
+  "Serialize VERSION exactly as the native workers do."
+  (concat (mapconcat #'number-to-string version " ") "\n"))
+
+(defun cf-emacs--backup-plan (path)
+  "Capture the backup destination and approved retention policy for PATH."
+  (when (and make-backup-files (not backup-inhibited) (not buffer-backed-up))
+    (when-let* ((info (find-backup-file-name (file-chase-links path)))
+                (target (expand-file-name (car info))))
+      (when (or (file-remote-p target) (find-file-name-handler target 'rename-file)
+                (file-equal-p target path))
+        (user-error "Use save-buffer for this backup destination"))
+      (let ((attrs (file-attributes target 'integer))
+            (old (files--backup-prune-list path (cdr info)))
+            prune)
+        (when (and attrs
+                   (not (and (eq (aref (file-attribute-modes attrs) 0) ?-)
+                             (= 1 (file-attribute-link-number attrs))
+                             (= (user-uid) (file-attribute-user-id attrs)))))
+          (user-error "Unsafe backup destination"))
+        ;; Keep a replacement made during the save, even if its name
+        ;; was previously approved for deletion.
+        (dolist (file old)
+          (let ((prior (file-attributes file 'integer)))
+            (when (and prior (eq (aref (file-attribute-modes prior) 0) ?-)
+                       (= (user-uid) (file-attribute-user-id prior))
+                       (not (file-equal-p file path))
+                       (not (equal file target)))
+              (push (cons file (cf-emacs--file-version prior)) prune))))
+        (cf-emacs--make-backup
+         :path target :prune prune
+         :previous (and attrs (cf-emacs--version-header
+                               (cf-emacs--file-version attrs))))))))
+
 (defun cf-emacs--prepare-save (path)
-  "Run save hooks and copy any required backup without moving PATH."
+  "Run save hooks and capture the version of PATH to be replaced."
   (let ((version (cf-emacs--save-version path)))
     (when (and (> (point-max) (point-min))
                (/= (char-before (point-max)) ?\n) require-final-newline)
@@ -67,12 +104,12 @@
     (vc-before-save)
     (unless (equal version (cf-emacs--save-version path))
       (error "File changed during save preparation"))
-    (let ((backup-by-copying t)) (backup-buffer))
-    (concat (mapconcat #'number-to-string version " ") "\n")))
+    (cf-emacs--version-header version)))
 
-(defun cf-emacs--finish-save (process snapshot path staged sealed expected)
-  "Check PROCESS and install STAGED for SNAPSHOT at PATH.
-SEALED and EXPECTED identify the completed output and original file."
+(defun cf-emacs--finish-save (process snapshot path stages sealed expected backup)
+  "Check PROCESS and install STAGES for SNAPSHOT at PATH.
+SEALED and EXPECTED identify the completed output and original file.
+If BACKUP was planned, publish it before installing the new text."
   (unless (eq (process-status process) 'exit)
     (error "File save cancelled or interrupted"))
   (pcase (process-exit-status process)
@@ -83,7 +120,13 @@ SEALED and EXPECTED identify the completed output and original file."
     (_ (error "Writing staged file failed")))
   (unless (internal--process-snapshot-sent-p process)
     (error "Incomplete file save"))
-  (let ((buffer (cf-emacs--snapshot-buffer snapshot)))
+  (let* ((buffer (cf-emacs--snapshot-buffer snapshot))
+         (split (string-search "\n" sealed))
+         (backup-header (and split (substring sealed (1+ split)))))
+    (unless (and split (if backup (length> backup-header 0)
+                         (zerop (length backup-header))))
+      (error "Incomplete staging response"))
+    (setq sealed (substring sealed 0 (1+ split)))
     (unless (buffer-live-p buffer) (error "Save buffer killed"))
     (with-current-buffer buffer
       (save-restriction
@@ -93,8 +136,13 @@ SEALED and EXPECTED identify the completed output and original file."
         (cf-emacs--save-version path)
         (let ((recent (recent-auto-save-p))
               (inhibit-quit t))
-          (internal--commit-staged-file staged (cf-emacs--snapshot-storage snapshot)
-                                        sealed expected)
+          (internal--commit-staged-file
+           (expand-file-name "data" (caar stages))
+           (cf-emacs--snapshot-storage snapshot) sealed expected
+           (when backup
+             (vector (expand-file-name "data" (caadr stages))
+                     (cf-emacs--backup-path backup) backup-header
+                     (cf-emacs--backup-previous backup))))
           ;; The rename has committed.  Never claim a different version
           ;; as saved if an outside writer immediately changes it again.
           (let* ((attrs (file-attributes path))
@@ -107,23 +155,36 @@ SEALED and EXPECTED identify the completed output and original file."
             (setq files--visited-ctime (file-attribute-status-change-time attrs)
                   buffer-file-number (file-attribute-file-identifier attrs)
                   buffer-file-coding-system 'utf-8-unix))
+          (when backup (setq buffer-backed-up t))
           (set-buffer-modified-p nil)
           (delete-auto-save-file-if-necessary recent)
           (set-buffer-auto-saved))
+        (when backup
+          (dolist (entry (cf-emacs--backup-prune backup))
+            (with-demoted-errors "File saved, backup cleanup failed: %S"
+              (when (equal (cdr entry) (cf-emacs--file-version (file-attributes (car entry))))
+                (delete-file (car entry))))))
         (with-demoted-errors "File saved, post-save error: %S"
           (vc-after-save)
           (run-hooks 'after-save-hook))
         t))))
 
-(defun cf-emacs--clear-save (buffer directory identity)
-  "Release BUFFER's pending save and remove only our own DIRECTORY by IDENTITY."
+(defun cf-emacs--save-stage (target)
+  "Create a private directory beside TARGET and return its name and identity."
+  (let* ((dir (make-temp-file (expand-file-name ".cf-save-" (file-name-directory target)) t))
+         (id (file-attribute-file-identifier (file-attributes dir))))
+    (unless id (error "Cannot identify staging directory"))
+    (cons dir id)))
+
+(defun cf-emacs--clear-save (buffer stages)
+  "Release BUFFER's pending save and remove only our own STAGES."
   (when (buffer-live-p buffer)
     (with-current-buffer buffer (setq cf-emacs--saving nil)))
-  (when (and identity (equal identity (file-attribute-file-identifier
-                                      (file-attributes directory))))
+  (pcase-dolist (`(,directory . ,identity) stages)
     (with-demoted-errors "Save staging cleanup failed: %S"
-      (delete-file (expand-file-name "data" directory))
-      (delete-directory directory))))
+      (when (equal identity (file-attribute-file-identifier (file-attributes directory)))
+        (delete-file (expand-file-name "data" directory))
+        (delete-directory directory)))))
 
 (defun cf-emacs-save-buffer-async (&optional callback)
   "Save the complete modified buffer to its existing local UTF-8 file.
@@ -136,25 +197,27 @@ Any intervening text edit aborts the save, leaving the disk file intact."
   (let ((path (cf-emacs--local-read-path buffer-file-name))
         (writer (or (cf-emacs--file-writer) (user-error "File writer unavailable")))
         (buffer (current-buffer))
-        (sealed "") directory identity process started)
+        (sealed "") stages process started)
     (setq cf-emacs--saving t)
     (unwind-protect
         (save-restriction
           (widen)
           (let* ((expected (save-current-buffer (cf-emacs--prepare-save path)))
+                 (backup (cf-emacs--backup-plan path))
                  (snapshot (progn (widen) (cf-emacs-buffer-snapshot)))
                  (default-directory exec-directory))
-            (setq directory (make-temp-file (expand-file-name ".cf-save-"
-                                                              (file-name-directory path)) t)
-                  identity (file-attribute-file-identifier (file-attributes directory)))
-            (unless identity (error "Cannot identify staging directory"))
+            (setq stages (list (cf-emacs--save-stage path)))
+            (when backup
+              (let ((stage (cf-emacs--save-stage (cf-emacs--backup-path backup))))
+                (setq stages (list (car stages) stage))))
             (setq process
                   (make-process
                    :name "cf-stage-file" :buffer nil :connection-type 'pipe
-                   :command (list writer path directory expected)
+                   :command (append (list writer path (caar stages) expected)
+                                    (and backup (list (caadr stages))))
                    :noquery t :coding '(no-conversion . utf-8-unix)
                    :filter (lambda (_p text)
-                             (when (< (length sealed) 192)
+                             (when (< (length sealed) 384)
                                (setq sealed (concat sealed text))))
                    :sentinel
                    (lambda (p _event)
@@ -165,10 +228,9 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                               (unwind-protect
                                   (condition-case err
                                       (cf-emacs--finish-save
-                                       p snapshot path (expand-file-name "data" directory)
-                                       sealed expected)
+                                       p snapshot path stages sealed expected backup)
                                     ((error quit) err))
-                                (cf-emacs--clear-save buffer directory identity))))
+                                (cf-emacs--clear-save buffer stages))))
                          (cond (callback (funcall callback result))
                                ((eq result t) (message "Saved %s" path))
                                (t (message "%s" (error-message-string result)))))))))
@@ -177,7 +239,7 @@ Any intervening text edit aborts the save, leaving the disk file intact."
             process))
       (unless started
         (when process (delete-process process))
-        (cf-emacs--clear-save buffer directory identity)))))
+        (cf-emacs--clear-save buffer stages)))))
 
 (provide 'cf-emacs-save)
 ;;; cf-emacs-save.el ends here

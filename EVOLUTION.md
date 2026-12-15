@@ -700,17 +700,31 @@ condition on failure. Capture the source buffer yourself if the callback
 needs it. A successful save can already have new unsaved changes from
 `after-save-hook`.
 
-The editor runs newline handling, `before-save-hook`, VC preparation and
-any configured backup synchronously. Backups use copying so cancellation
-leaves the original in place. Preparation edits and backup copies survive
-cancellation. The native nonblocking pipe sends immutable UTF-8 leaves to
-`cf-stage-file`. It writes a new file in a private directory next to the
-original, preserves metadata and calls fsync. The worker cannot publish
-a save. The editor rechecks the full snapshot, path, permissions, identity,
-size and nanosecond modification and status-change times before a single
-rename. There is no cross-device copy fallback. It updates the visited
-file identity, clears the modified flag and runs VC and post-save hooks
-only after the rename. Post-save hook errors are reported separately.
+The editor runs newline handling, `before-save-hook`, VC preparation,
+backup naming and retention prompts synchronously. Preparation edits
+survive cancellation. The native nonblocking pipe sends immutable UTF-8
+leaves to `cf-stage-file`. The worker writes the new text and any backup
+in private directories beside their respective destinations. It preserves
+metadata and calls fsync on each file. Only the editor publishes files.
+
+Backup naming uses `find-backup-file-name`, including numbered versions
+and `backup-directory-alist`. The worker reads the original through the
+descriptor checked at startup. On macOS it first tries a same-volume
+copy-on-write clone with ACLs. Otherwise it copies at most 64 KiB per
+read, bounded by the original size. The editor checks the full snapshot,
+path, permissions, identity, size and nanosecond modification and status
+change times. A new backup name must still be free. An existing backup
+must be an unchanged, owned, singly linked regular file. If a required
+backup cannot be installed, the save fails without falling back to a
+different backup location.
+
+The editor installs the backup first and rechecks both the installed
+backup and the original before replacing the visited file. These are
+separate renames. A late conflict can leave a completed backup beside
+the unchanged original. Only after the main rename does the editor update
+the visited file identity, mark the buffer saved and backed up, prune
+approved versions that still match their recorded metadata, and run VC
+and post-save hooks. Post-save hook errors are reported separately.
 
 Editing during a save, killing the buffer, changing the visited path,
 or a detected conflict prevents publication. Even a permissions change
@@ -718,7 +732,7 @@ can require revisiting the file. The final checks and rename are separate
 system calls. An unrelated writer can still race the last check. A change
 detected just after rename reports an error and leaves the buffer dirty.
 The containing directory is not synced for crash durability. An abrupt
-editor exit can leave a private `.cf-save-*` directory beside the file.
+editor exit can leave a private `.cf-save-*` directory beside either file.
 
 Use `save-buffer` for new files, links, remote paths, indirect buffers,
 custom writers, annotations or format conversion. This command supports
@@ -729,7 +743,17 @@ attributes and has not been verified on Linux. Existing public Elisp and
 Chez calls require no changes. Advice on the internal `find-file-noselect-1`
 should accept and forward its new optional trailing ctime argument.
 
-### Measuring local reads
+### Measuring backup and read latency
+
+To isolate backup costs, this command replaces a temporary 32 MiB file
+with four bytes, checks both resulting sizes and cleans up. Launch time
+ends when the save returns a process. Total time ends at callback delivery.
+The file creation and initial visit are outside the measurement.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
+  -f core-benchmark-file-backup
+```
 
 To measure a 16 MiB mixed UTF-8 read from the checkout root:
 
@@ -840,8 +864,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
 4. Extend local UTF-8 insertion, visits and saves to more coding systems.
-   Keep buffer identity, cancellation and stale results explicit. Move
-   backup I/O off the main thread, bound memory use and measure latency.
+   Keep buffer identity, cancellation and stale results explicit. Bound
+   memory use and measure latency including synchronous metadata checks.
    Continue migrating editing operations from the gap buffer.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,

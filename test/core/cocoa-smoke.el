@@ -457,6 +457,8 @@
                           '(cf-chez-backpressure))
                         '(core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
+                          core-save-async-backup-copy core-save-async-backup-conflicts
+                          core-save-async-backup-versions
                           core-file-async-event-loop core-file-async-insert
                           core-file-async-cancel core-file-async-visit
                           core-file-async-visit-window

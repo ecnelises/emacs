@@ -5373,6 +5373,14 @@ Value is t if the function succeeds in setting the attributes."
 
     result))
 
+(defun files--backup-prune-list (file targets)
+  "Return old backup TARGETS approved for deletion after backing up FILE."
+  (and targets
+       (booleanp delete-old-versions)
+       (or delete-old-versions
+           (y-or-n-p (format "Delete excess backup versions of %s? " file)))
+       targets))
+
 (defun backup-buffer ()
   "Make a backup of the disk file visited by the current buffer, if appropriate.
 This is normally done before saving the buffer the first time.
@@ -5401,17 +5409,7 @@ BACKUPNAME is the backup file name, which is the old file renamed."
 	  (when backup-info
 	    (let* ((backupname (car backup-info))
 		   (targets (cdr backup-info))
-		   (old-versions
-		    ;; If have old versions to maybe delete,
-		    ;; ask the user to confirm now, before doing anything.
-		    ;; But don't actually delete til later.
-		    (and targets
-			 (booleanp delete-old-versions)
-			 (or delete-old-versions
-			     (y-or-n-p
-			      (format "Delete excess backup versions of %s? "
-				      real-file-name)))
-			 targets))
+		   (old-versions (files--backup-prune-list real-file-name targets))
 		   (modes (file-modes buffer-file-name))
 		   (extended-attributes
 		    (file-extended-attributes buffer-file-name))
