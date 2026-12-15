@@ -48,6 +48,7 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "nsterm.h"
 #ifdef EMACS_CORE
 # include "core/scene.h"
+# include "core/damage.h"
 #endif
 #include "systime.h"
 #include "character.h"
@@ -1142,6 +1143,16 @@ ns_update_end (struct frame *f)
   ns_updating_frame = NULL;
 }
 
+/* The clip bounds which rows can change.  Actual changed tiles are
+   determined from pixels once the complete update is flushed.  */
+static inline void
+ns_note_write (struct frame *f, NSRect rect)
+{
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+  [(EmacsLayer *)[FRAME_NS_VIEW (f) layer] noteWrite:rect];
+#endif
+}
+
 static void
 ns_focus (struct frame *f, NSRect *r, int n)
 /* --------------------------------------------------------------------------
@@ -1171,8 +1182,12 @@ ns_focus (struct frame *f, NSRect *r, int n)
       NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
       [ctx saveGraphicsState];
 #ifdef NS_IMPL_COCOA
+      ns_note_write (f, r[0]);
       if (n == 2)
-        NSRectClipList (r, 2);
+        {
+          ns_note_write (f, r[1]);
+          NSRectClipList (r, 2);
+        }
       else
         NSRectClip (*r);
 #else
@@ -2867,6 +2882,7 @@ ns_clear_under_internal_border (struct frame *f)
         return;
 
       ns_focus (f, NULL, 1);
+      ns_note_write (f, NSMakeRect (0, 0, width, height));
       [[NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)] set];
       NSRectFill (NSMakeRect (0, margin, width, border));
       NSRectFill (NSMakeRect (0, 0, border, height));
@@ -3331,6 +3347,7 @@ ns_draw_window_cursor (struct window *w, struct glyph_row *glyph_row,
 #endif
 
   ns_focus (f, NULL, 0);
+  ns_note_write (f, r);
 
   NSGraphicsContext *ctx = [NSGraphicsContext currentContext];
   [ctx saveGraphicsState];
@@ -4972,6 +4989,7 @@ ns_draw_glyph_string (struct glyph_string *s)
 	    NSRect r = NSMakeRect (s->x, s->y, s->width, s->height);
 	    NSRect rc;
 	    get_glyph_string_clip_rect (s, &rc);
+	    ns_note_write (s->f, r);
 	    [[NSGraphicsContext currentContext] saveGraphicsState];
 	    NSRectClip (r);
 	    if (n)
@@ -5013,6 +5031,7 @@ ns_draw_glyph_string (struct glyph_string *s)
 	    NSRect r = NSMakeRect (s->x, s->y, s->width, s->height);
 	    NSRect rc;
 	    get_glyph_string_clip_rect (s, &rc);
+	    ns_note_write (s->f, r);
 	    [[NSGraphicsContext currentContext] saveGraphicsState];
 	    NSRectClip (r);
 	    NSRectClip (rc);
@@ -9779,7 +9798,7 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 {
   NSTRACE ("[EmacsView lockFocus]");
 
-  CGContextRef context = [(EmacsLayer*)[self layer] getContext];
+  CGContextRef context = [(EmacsLayer*)[self layer] getTrackedContext];
 
   [NSGraphicsContext
         setCurrentContext:[NSGraphicsContext
@@ -9824,7 +9843,8 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
                                NSHeight (srcRect));
 
 #if defined (NS_IMPL_COCOA) && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
-  CGContextRef context = [(EmacsLayer *)[self layer] getContext];
+  CGContextRef context = [(EmacsLayer *)[self layer] getTrackedContext];
+  ns_note_write (emacsframe, dstRect);
   CGContextFlush (context);
 
   double scale = [[self window] backingScaleFactor];
@@ -11557,7 +11577,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   presenter = nil;
 #endif
   [self setContents:nil];
-  [self releaseContext];
+  [self releaseContextForDisplay:NO];
 
   if (currentSurface)
     {
@@ -11591,6 +11611,31 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 /* Return a CGContextRef that can be used for drawing to the screen.  */
 - (CGContextRef) getContext
+{
+  CGContextRef result = [self getTrackedContext];
+#ifdef EMACS_CORE
+  /* A raw context can be written anywhere.  */
+  scanBands = UINT64_MAX;
+#endif
+  return result;
+}
+
+#ifdef EMACS_CORE
+- (void)noteWrite:(NSRect)rect
+{
+  if (!useMetal || !currentSurface || scanBands == UINT64_MAX)
+    return;
+  size_t height = IOSurfaceGetHeight (currentSurface);
+  CGFloat scale = [self contentsScale];
+  /* View coordinates and the backing rows both start at the top.  */
+  CGFloat top = floor (NSMinY (rect) * scale);
+  CGFloat bottom = ceil (NSMaxY (rect) * scale);
+  if (top < height && bottom > 0)
+    scanBands |= emacs_damage_bands (height, MAX (0, top), MIN (height, bottom));
+}
+#endif
+
+- (CGContextRef) getTrackedContext
 {
   CGFloat scale = [self contentsScale];
 
@@ -11653,9 +11698,18 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
       IOReturn lockStatus = IOSurfaceLock (surface, 0, nil);
       if (lockStatus != kIOReturnSuccess)
-        NSLog (@"Failed to lock surface: %x", (unsigned int)lockStatus);
+        {
+          NSLog (@"Failed to lock surface: %x", (unsigned int)lockStatus);
+          [cache addObject:(id)surface];
+          return nil;
+        }
 
-      [self copyContentsTo:surface];
+      if (![self copyContentsTo:surface])
+        {
+          IOSurfaceUnlock (surface, 0, nil);
+          [cache addObject:(id)surface];
+          return nil;
+        }
 
       currentSurface = surface;
 
@@ -11678,6 +11732,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
         }
 
 #ifdef EMACS_CORE
+      scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif
       CGContextTranslateCTM(context, 0, IOSurfaceGetHeight (surface));
@@ -11690,20 +11745,27 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 /* Releases the CGGraphicsContext and unlocks the associated
    IOSurface, so it will be sent to VRAM.  */
-- (void) releaseContext
+- (BOOL) releaseContextForDisplay:(BOOL)displaying
 {
   NSTRACE_WHEN (NSTRACE_GROUP_FOCUS, "[EmacsLayer releaseContext]");
 
   if (!context)
-    return;
+    return NO;
 
   CGContextFlush (context);
   CGContextRelease (context);
   context = NULL;
 
+  BOOL changed = YES;
+#ifdef EMACS_CORE
+  if (displaying && presenter)
+    changed = [presenter recordChanges:currentSurface
+                     bands:scanBands ? scanBands : UINT64_MAX];
+#endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)
     NSLog (@"Failed to unlock surface: %x", (unsigned int)lockStatus);
+  return changed;
 }
 
 
@@ -11713,8 +11775,6 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
   if (context && context != [[NSGraphicsContext currentContext] CGContext])
     {
-      [self releaseContext];
-
 #ifdef EMACS_CORE
       if (useMetal && !presenter)
         {
@@ -11724,8 +11784,14 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
           if (!presenter)
             useMetal = false;
         }
+#endif
+      BOOL changed = [self releaseContextForDisplay:YES];
+#ifdef EMACS_CORE
       if (presenter)
-        [presenter submit:currentSurface];
+        {
+          if (changed)
+            [presenter submit:currentSurface];
+        }
       else
 #endif
         {
@@ -11744,7 +11810,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 /* Copy the contents of lastSurface to DESTINATION.  This is required
    every time we want to use an IOSurface as its contents are probably
    blanks (if it's new), or stale.  */
-- (void) copyContentsTo: (IOSurfaceRef) destination
+- (BOOL) copyContentsTo: (IOSurfaceRef) destination
 {
   IOReturn lockStatus;
   /* Incremental redisplay starts from the newest CPU frame, even
@@ -11760,24 +11826,29 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   NSTRACE_WHEN (NSTRACE_GROUP_FOCUS, "[EmacsLayer copyContentsTo:]");
 
   if (!source || source == destination)
-    return;
+    return YES;
 
   lockStatus = IOSurfaceLock (source, kIOSurfaceLockReadOnly, nil);
   if (lockStatus != kIOReturnSuccess)
-    NSLog (@"Failed to lock source surface: %x",
-	   (unsigned int) lockStatus);
+    {
+      NSLog (@"Failed to lock source surface: %x", (unsigned int)lockStatus);
+      return NO;
+    }
 
   sourceData = IOSurfaceGetBaseAddress (source);
   destinationData = IOSurfaceGetBaseAddress (destination);
 
-  /* Since every IOSurface should have the exact same settings, a
-     memcpy seems like the fastest way to copy the data from one to
-     the other.  */
-  memcpy (destinationData, sourceData, numBytes);
+#ifdef EMACS_CORE
+  if (presenter)
+    [presenter repair:destination];
+  else
+#endif
+    memcpy (destinationData, sourceData, numBytes);
 
   lockStatus = IOSurfaceUnlock (source, kIOSurfaceLockReadOnly, nil);
   if (lockStatus != kIOReturnSuccess)
     NSLog (@"Failed to unlock source surface: %x", (unsigned int)lockStatus);
+  return YES;
 }
 
 #undef CACHE_MAX_SIZE

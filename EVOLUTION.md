@@ -1190,7 +1190,7 @@ BGRA IOSurface, the layer hands the surface to an ARC presenter in
 `src/nsmetal.m`. A serial dispatch queue obtains CAMetalLayer drawables,
 encodes a full texture copy and submits each command buffer. It receives
 no editor or Lisp pointers. The normal path performs no GPU readback.
-The main thread still copies the last CPU image for incremental drawing.
+The main thread repairs reusable CPU images before incremental drawing.
 
 Each layer keeps up to two submitted sources and one replaceable pending
 source. The next edit starts from the latest CPU image, including pending
@@ -1219,8 +1219,42 @@ or a newer frame. An occluded window can receive only skipped callbacks.
 A run reporting `visible=0` and `presented-serial=0` validates GPU copies
 and callback delivery without establishing on-screen presentation.
 The text hashes in both suites sample the CPU bitmap before presentation.
-Direct Metal glyph rendering, damage tracking and latency comparisons
-remain open.
+Direct Metal glyph rendering and end-to-end latency comparisons remain
+open.
+
+### Measuring CPU surface repair
+
+Each cached Metal surface tracks up to 64 by 64 stale tiles in 512 bytes.
+Drawing clips and scroll destinations select horizontal bands to inspect.
+A raw context or an update without recorded bounds requests a full scan.
+After Core Graphics flushes, the editor compares visible BGRA pixels in
+those bands with the latest image. It merges changed tiles into every
+older surface's mask, including surfaces still in flight. Identical
+updates leave any pending submission intact. A new writer gets a full
+copy. A returning writer copies adjacent stale tiles in spans, ignoring
+row padding. A failed comparison lock discards the masks so subsequent
+writers get a full copy.
+
+The Metal verification target repeats the comparison across all rows and
+checks repaired pixels against the complete source. Its burst reports CPU
+bytes copied on reuse alongside the equivalent full copies. This excludes
+initial copies, comparison reads and GPU traffic.
+
+Run the portable CPU microbenchmark separately from CTest.
+
+```sh
+cmake --preset core
+cmake --build --preset core --target damage_bench
+out/core/damage_bench
+```
+
+Two buffers alternate for 160 updates, with the first ten excluded from
+timings. The benchmark checks final image equality. In one local Release
+run at 3840 by 2160, changing one byte on each of 16 rows took a median
+419 µs with a full copy and 15 µs with repair and comparison. Replacing
+all pixels took 706 µs and 731 µs respectively. The scan can cost more
+than it saves on large updates. These timings exclude IOSurface locks,
+Core Graphics, GPU work and display scheduling.
 
 ## Remaining stages
 

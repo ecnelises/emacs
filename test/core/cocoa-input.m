@@ -278,6 +278,8 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 
 @protocol CoreBitmapLayer
 - (CGContextRef)getContext;
+- (CGContextRef)getTrackedContext;
+- (void)noteWrite:(NSRect)rect;
 - (NSArray *)metalStatus;
 - (void)releaseSurfaces;
 - (void)display;
@@ -303,15 +305,25 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
               [(CAMetalLayer *)child setDrawableSize:CGSizeMake (8, 8)];
         if (nargs && env->eq (env, args[0], env->intern (env, "fallback")))
           return env->intern (env, [(CALayer *)layer contents] ? "t" : "nil");
-        if (nargs && env->is_not_nil (env, args[0]))
+        static unsigned burst;
+        if (nargs && env->eq (env, args[0], env->intern (env, "repeat")))
+          {
+            if ([layer getContext])
+              [layer display];
+          }
+        else if (nargs && env->is_not_nil (env, args[0]))
           for (int i = 0; i < 12; i++)
             {
-              CGContextRef ctx = [layer getContext];
+              CGContextRef ctx = [layer getTrackedContext];
               if (!ctx)
                 break;
               CGContextSaveGState (ctx);
-              CGContextSetRGBFillColor (ctx, i / 12.0, 0.25, 0.75, 1);
-              CGContextFillRect (ctx, CGRectMake (i, 0, 1, 8));
+              if (i == 0)
+                burst++;
+              CGContextSetRGBFillColor (ctx, i / 12.0, burst % 2, 0.75, 1);
+              NSRect rect = NSMakeRect (i * 13, (i % 3) * 17, 1, 8);
+              [layer noteWrite:rect];
+              CGContextFillRect (ctx, rect);
               CGContextRestoreGState (ctx);
               [layer display];
             }

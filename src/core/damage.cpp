@@ -1,0 +1,111 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "damage.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+
+namespace {
+size_t
+band_height (size_t height)
+{
+  return std::max<size_t> (8, height / 64 + (height % 64 != 0));
+}
+
+struct grid
+{
+  size_t row_bytes, tile_bytes, tile_height, columns;
+  uint64_t all;
+
+  explicit grid (emacs_surface_layout layout)
+    : row_bytes (layout.width * 4),
+      tile_bytes (((row_bytes - 1) / 4096 + 1) * 64),
+      tile_height (band_height (layout.height)),
+      columns ((row_bytes - 1) / tile_bytes + 1),
+      all (columns == 64 ? UINT64_MAX : (uint64_t (1) << columns) - 1)
+  {}
+};
+}
+
+uint64_t
+emacs_damage_bands (size_t height, size_t top, size_t bottom)
+{
+  bottom = std::min (height, bottom);
+  if (top >= bottom)
+    return 0;
+  size_t step = band_height (height);
+  size_t last = (bottom - 1) / step;
+  return (UINT64_MAX << (top / step)) & (UINT64_MAX >> (63 - last));
+}
+
+bool
+emacs_surface_diff (emacs_surface_layout layout, const void *previous,
+                    const void *current, uint64_t bands, emacs_damage *out)
+{
+  const grid g (layout);
+  auto old = static_cast<const unsigned char *> (previous);
+  auto now = static_cast<const unsigned char *> (current);
+  *out = {};
+  bool changed = false;
+  for (; bands; bands &= bands - 1)
+    {
+      const unsigned band = std::countr_zero (bands);
+      auto &mask = out->rows[band];
+      const size_t first = band * g.tile_height;
+      const size_t end = std::min (layout.height, first + g.tile_height);
+      for (size_t y = first; y < end && mask != g.all; ++y)
+        {
+          const size_t start = y * layout.stride;
+          if (!std::memcmp (old + start, now + start, g.row_bytes))
+            continue;
+          changed = true;
+          // A single difference suffices to invalidate the whole tile.
+          for (uint64_t todo = g.all & ~mask; todo; todo &= todo - 1)
+            {
+              const size_t x = std::countr_zero (todo) * g.tile_bytes;
+              if (std::memcmp (old + start + x, now + start + x,
+                               std::min (g.tile_bytes, g.row_bytes - x)))
+                mask |= todo & -todo;
+            }
+        }
+    }
+  return changed;
+}
+
+void
+emacs_damage_merge (emacs_damage *stale, const emacs_damage *changes)
+{
+  for (size_t i = 0; i < 64; ++i)
+    stale->rows[i] |= changes->rows[i];
+}
+
+size_t
+emacs_surface_repair (emacs_surface_layout layout, const void *latest,
+                      void *writer, const emacs_damage *stale)
+{
+  const grid g (layout);
+  auto src = static_cast<const unsigned char *> (latest);
+  auto dst = static_cast<unsigned char *> (writer);
+  size_t bytes = 0;
+  for (size_t y = 0; y < layout.height; y += g.tile_height)
+    {
+      uint64_t mask = stale ? stale->rows[y / g.tile_height] & g.all : g.all;
+      const size_t height = std::min (g.tile_height, layout.height - y);
+      while (mask)
+        {
+          // Adjacent dirty tiles make one span per scan line.
+          const unsigned first = std::countr_zero (mask);
+          const unsigned end = first + std::countr_one (mask >> first);
+          mask = end == 64 ? 0 : mask & (UINT64_MAX << end);
+          const size_t x = first * g.tile_bytes;
+          const size_t count = std::min (g.row_bytes, end * g.tile_bytes) - x;
+          for (size_t row = y; row < y + height; ++row)
+            {
+              const size_t offset = row * layout.stride + x;
+              std::memcpy (dst + offset, src + offset, count);
+            }
+          bytes += count * height;
+        }
+    }
+  return bytes;
+}

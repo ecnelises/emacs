@@ -760,6 +760,7 @@ enum ns_return_frame_mode
 #ifdef EMACS_CORE
   EmacsMetalPresenter *presenter;
   bool useMetal, verifyMetal;
+  uint64_t scanBands;
 #endif
   CGContextRef context;
   bool doubleBuffered;
@@ -768,6 +769,10 @@ enum ns_return_frame_mode
 - (void) setColorSpace: (CGColorSpaceRef)cs;
 - (void) setDoubleBuffered: (bool)db;
 - (CGContextRef) getContext;
+- (CGContextRef) getTrackedContext;
+#ifdef EMACS_CORE
+- (void)noteWrite:(NSRect)rect;
+#endif
 @end
 #endif
 

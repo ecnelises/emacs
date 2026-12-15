@@ -9,6 +9,10 @@
                        surface:(IOSurfaceRef)surface
                     colorSpace:(CGColorSpaceRef)space
                         verify:(BOOL)verify;
+/* The writer is locked for both calls.  Repair runs before any drawing
+   with the latest source read-locked.  Record runs after CGContextFlush.  */
+- (void)repair:(IOSurfaceRef)writer;
+- (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands;
 - (void)submit:(IOSurfaceRef)surface;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
 - (IOSurfaceRef)latestSurface;

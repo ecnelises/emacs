@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #import "nsmetal.h"
+#include "core/damage.h"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 /* Each presenter belongs to one size and backing scale.  A resize
    detaches the entire generation, including any outstanding drawables.
    Only the main thread mutates the source list and the pending flag.  */
+/* Verification spans resizes, which replace the presenter.  */
+static NSUInteger repairErrors;
+
 @implementation EmacsMetalPresenter
 {
   __weak CALayer *parent;
@@ -14,6 +18,8 @@
   dispatch_queue_t render;
   NSMutableArray *busy;
   id latest;
+  NSMapTable<id, NSMutableData *> *stale;
+  NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify;
   NSUInteger offered, submitted, completed, coalesced, checked, presented, skipped, acknowledged;
 }
@@ -33,6 +39,7 @@
     return nil;
   parent = owner;
   busy = [NSMutableArray array];
+  stale = [NSMapTable strongToStrongObjectsMapTable];
   render = dispatch_queue_create ("org.gnu.Emacs.metal", DISPATCH_QUEUE_SERIAL);
   verify = check;
   layer = [CAMetalLayer layer];
@@ -66,13 +73,96 @@
   parent = nil;
   pending = NO;
   latest = nil;
+  [stale removeAllObjects];
 }
 
 - (NSArray *)status
 {
   return @[@(submitted), @(completed), @(busy.count), @(pending),
            @(coalesced), @(checked), @(failed), @(offered), @(presented), @(skipped),
-           @(layer.superlayer == parent), @(acknowledged)];
+           @(layer.superlayer == parent), @(acknowledged), @(reused),
+           @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors)];
+}
+
+static struct emacs_surface_layout
+surface_layout (IOSurfaceRef surface)
+{
+  return (struct emacs_surface_layout) {
+    IOSurfaceGetWidth (surface), IOSurfaceGetHeight (surface),
+    IOSurfaceGetBytesPerRow (surface)
+  };
+}
+
+/* A mask lives only while the corresponding surface is in the cache.
+   The first use of any new writer always copies the entire image.  */
+- (void)repair:(IOSurfaceRef)writer
+{
+  id key = (__bridge id)writer;
+  NSMutableData *mask = [stale objectForKey:key];
+  struct emacs_surface_layout layout = surface_layout (writer);
+  const char *src = IOSurfaceGetBaseAddress (self.latestSurface);
+  char *dst = IOSurfaceGetBaseAddress (writer);
+  size_t bytes = emacs_surface_repair (layout, src, dst, mask.bytes);
+  if (mask)
+    {
+      [stale removeObjectForKey:key];
+      reused++;
+      copiedBytes += bytes;
+      fullBytes += layout.width * layout.height * 4;
+      if (verify)
+        for (size_t y = 0; y < layout.height; ++y)
+          if (memcmp (src + y * layout.stride, dst + y * layout.stride,
+                      layout.width * 4))
+            {
+              repairErrors++;
+              emacs_surface_repair (layout, src, dst, NULL);
+              break;
+            }
+    }
+}
+
+/* Compare final pixels instead of inferring writes from redisplay
+   requests.  Every older surface accumulates the changes, even for
+   frames coalesced before they reach the render queue.  */
+- (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
+{
+  IOSurfaceRef previous = self.latestSurface;
+  struct emacs_damage changes;
+  BOOL changed = YES;
+  if (previous)
+    {
+      if (IOSurfaceLock (previous, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
+        {
+          changed = emacs_surface_diff (surface_layout (writer),
+                                        IOSurfaceGetBaseAddress (previous),
+                                        IOSurfaceGetBaseAddress (writer),
+                                        bands, &changes);
+          if (verify)
+            {
+              struct emacs_damage all;
+              emacs_surface_diff (surface_layout (writer),
+                                  IOSurfaceGetBaseAddress (previous),
+                                  IOSurfaceGetBaseAddress (writer), UINT64_MAX, &all);
+              if (memcmp (&changes, &all, sizeof all))
+                {
+                  repairErrors++;
+                  changes = all;
+                  changed = YES;
+                }
+            }
+          IOSurfaceUnlock (previous, kIOSurfaceLockReadOnly, NULL);
+          if (changed)
+            for (NSMutableData *mask in stale.objectEnumerator)
+              emacs_damage_merge (mask.mutableBytes, &changes);
+          else
+            unchanged++;
+        }
+      else
+        [stale removeAllObjects];
+    }
+  [stale setObject:[NSMutableData dataWithLength:sizeof (struct emacs_damage)]
+            forKey:(__bridge id)writer];
+  return changed;
 }
 
 - (void)finish:(id)source success:(BOOL)success

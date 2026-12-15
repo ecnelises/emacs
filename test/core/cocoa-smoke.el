@@ -366,7 +366,7 @@
 (cl-defstruct (core-metal (:type list) (:constructor nil))
   ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
   submitted completed busy pending coalesced checked failed offered
-  presented skipped attached acknowledged visible)
+  presented skipped attached acknowledged reused copied full unchanged errors visible)
 
 (ert-deftest core-cocoa-metal ()
   (unwind-protect
@@ -377,6 +377,9 @@
         (should (= (core-metal-busy burst) 2))
         (should (= (core-metal-pending burst) 1))
         (should (>= (core-metal-coalesced burst) 9))
+        (let ((same (core-cocoa-metal-probe 'repeat)))
+          (should (= (core-metal-offered same) (core-metal-offered burst)))
+          (should (= (core-metal-unchanged same) (1+ (core-metal-unchanged burst)))))
         (with-timeout (6 (ert-fail (format "Metal did not drain %S" final)))
           (while (progn
                    (setq final (core-cocoa-metal-probe))
@@ -390,6 +393,7 @@
         (should (> (core-metal-submitted final) (core-metal-submitted burst)))
         (should (= (core-metal-submitted final) (core-metal-completed final) (core-metal-checked final)))
         (should (= (core-metal-attached final) 1))
+        (should (zerop (core-metal-errors final)))
         (when (zerop (core-metal-presented final))
           (should (zerop (core-metal-visible final)))
           (should (> (core-metal-skipped final) 0)))
@@ -401,7 +405,15 @@
         (core-cocoa-metal-probe t)
         (let ((replacement (core-cocoa-metal-probe 'reset)))
           (should (zerop (core-metal-completed replacement)))
-          (should (= (core-metal-offered replacement) 12)))
+          (should (= (core-metal-offered replacement) 12))
+          (should (zerop (core-metal-errors replacement)))
+          (should (>= (core-metal-reused replacement) 8))
+          (should (< 0 (core-metal-copied replacement)
+                     (/ (core-metal-full replacement) 10)))
+          (princ (format "Metal repair %d of %d bytes on %d reuses\n"
+                         (core-metal-copied replacement) (core-metal-full replacement)
+                         (core-metal-reused replacement))
+                 'external-debugging-output))
         (with-timeout (6 (ert-fail "Replacement Metal layer did not drain"))
           (while (< (core-metal-acknowledged (core-cocoa-metal-probe)) 12)
             (read-event nil nil 0.02)))
@@ -813,9 +825,7 @@
         (load-file (expand-file-name "services-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
-                (append (when (equal (getenv "EMACS_COCOA_METAL") "verify")
-                          '(core-cocoa-metal))
-                        (when (fboundp 'core-cocoa-input-probe)
+                (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text
@@ -845,7 +855,9 @@
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback
                           core-cocoa-tip-reentry core-cocoa-delete-popup-frame
-                          core-cocoa-switch-frame)))
+                          core-cocoa-switch-frame)
+                        (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+                          '(core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)
             (let* ((test (ert-get-test name))

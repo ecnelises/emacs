@@ -6,7 +6,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
 endif()
 
 add_library(emacs_core STATIC src/core/newline.cpp src/core/utf16.cpp
-                              src/core/snapshot.cpp src/core/scene.cpp)
+                              src/core/snapshot.cpp src/core/scene.cpp
+                              src/core/damage.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(emacs_core PUBLIC src/core)
@@ -23,6 +24,12 @@ if(BUILD_TESTING)
   add_executable(handles_test test/core/handles.cpp)
   target_link_libraries(handles_test PRIVATE emacs_core)
   add_test(NAME core.handles COMMAND handles_test)
+
+  add_executable(damage_test test/core/damage.c)
+  target_link_libraries(damage_test PRIVATE emacs_core)
+  add_test(NAME core.damage COMMAND damage_test)
+  add_executable(damage_bench EXCLUDE_FROM_ALL test/core/damage-bench.cpp)
+  target_link_libraries(damage_bench PRIVATE emacs_core)
 
   add_executable(scene_test test/core/scene.c)
   target_link_libraries(scene_test PRIVATE emacs_core)
