@@ -14,6 +14,10 @@
 (declare-function internal--page-digest "editfns.c" (data))
 
 (defvar-local cf-emacs-remote--command nil)
+(defvar-local cf-emacs-remote--target nil)
+(defvar-local cf-emacs-remote--saved nil)
+(defvar-local cf-emacs-remote--outcome nil)
+(defvar-local cf-emacs-remote--approval nil)
 (defvar-local cf-emacs-remote--opening nil)
 (defvar-local cf-emacs-remote--cache nil)
 (defvar-local cf-emacs-remote--reused nil)
@@ -42,6 +46,10 @@
 
 (defun cf-emacs-remote--stop ()
   "Release the file session and any stderr pipe."
+  (when (and (eq cf-emacs-remote--pending 'save)
+             (buffer-live-p cf-emacs-remote--draft))
+    (with-current-buffer cf-emacs-remote--draft
+      (setq cf-emacs-remote--outcome "Save unconfirmed. Reopen and verify before retrying")))
   (dolist (proc (list cf-emacs-remote--process cf-emacs-remote--stderr))
     (when proc
       (set-process-sentinel proc #'ignore)
@@ -73,6 +81,8 @@
 (defun cf-emacs-remote--header ()
   (concat
    (cond (cf-emacs-remote--failure (format " Stopped: %s" cf-emacs-remote--failure))
+         (cf-emacs-remote--saved " Saved   Previous view   r Reload")
+         ((eq cf-emacs-remote--pending 'save) " Saving reviewed range")
          ((eq cf-emacs-remote--pending 'edit) " Syncing draft")
          (cf-emacs-remote--pending (format " Loading page %d" cf-emacs-remote--pending))
          (cf-emacs-remote--page
@@ -111,14 +121,16 @@
 
 (defun cf-emacs-remote--draft-header ()
   (if (not (cf-emacs-remote--attached-p))
-      " Detached draft   Local text retained   No file written"
+      (or cf-emacs-remote--outcome " Detached draft   Local text retained")
     (with-current-buffer cf-emacs-remote--reader
-      (format " %s   Helper revision %d%s   C-c C-c Sync to memory only"
+      (format " %s   Revision %d%s   C-c C-c Sync to memory%s"
               (cf-emacs-remote--page-label) cf-emacs-remote--revision
-              (if cf-emacs-remote--pending " (busy)" "")))))
+              (if cf-emacs-remote--pending " (busy)" "")
+              (if cf-emacs-remote--target "   C-c C-s Review save" "")))))
 
 (defvar-keymap cf-emacs-remote-draft-mode-map
-  "C-c C-c" #'cf-emacs-remote-sync)
+  "C-c C-c" #'cf-emacs-remote-sync
+  "C-c C-s" #'cf-emacs-remote-review-save)
 
 (define-derived-mode cf-emacs-remote-draft-mode fundamental-mode "Page Draft"
   "Edit the displayed range locally.  Synchronization never saves the file."
@@ -155,19 +167,24 @@ detaches the draft, preserving its local text."
     (when (called-interactively-p 'interactive) (pop-to-buffer draft))
     draft))
 
-(defun cf-emacs-remote--edit-frame (old new revision)
-  "Encode one scalar-indexed replacement from OLD to NEW at REVISION."
+(defun cf-emacs-remote--delta (old new)
+  "Return the changed scalar interval in OLD and replacement from NEW."
   (let ((comparison (compare-strings old nil nil new nil nil)))
     (when (eq comparison t) (user-error "No changes to synchronize"))
     (let* ((start (1- (abs comparison)))
            (back (compare-strings (reverse old) nil nil (reverse new) nil nil))
            (suffix (min (1- (abs back)) (- (min (length old) (length new)) start)))
-           (body (encode-coding-string
-                  (substring new start (- (length new) suffix)) 'utf-8-unix)))
-      (concat (format "E %s %d %d %d %d\n"
-                      (internal--page-digest (encode-coding-string old 'utf-8-unix))
-                      revision start (- (length old) suffix) (length body))
-              body))))
+           (body (substring new start (- (length new) suffix))))
+      (list start (- (length old) suffix) body))))
+
+(defun cf-emacs-remote--edit-frame (old new revision)
+  "Encode one scalar-indexed replacement from OLD to NEW at REVISION."
+  (pcase-let* ((`(,start ,end ,replacement) (cf-emacs-remote--delta old new))
+               (body (encode-coding-string replacement 'utf-8-unix)))
+    (concat (format "E %s %d %d %d %d\n"
+                    (internal--page-digest (encode-coding-string old 'utf-8-unix))
+                    revision start end (length body))
+            body)))
 
 (defun cf-emacs-remote-sync ()
   "Send this draft's changes to the helper's in-memory rope.
@@ -193,6 +210,105 @@ Leave the source file and the draft's modified flag untouched."
               cf-emacs-remote--pending 'edit)
         (force-mode-line-update t)))))
 
+(defvar-keymap cf-emacs-remote-save-mode-map
+  :parent special-mode-map
+  "C-c C-c" #'cf-emacs-remote-approve-save
+  "q" #'cf-emacs-remote-cancel-save)
+
+(defun cf-emacs-remote-cancel-save ()
+  "Invalidate this review without sending a save request."
+  (interactive)
+  (setq cf-emacs-remote--approval nil)
+  (when (called-interactively-p 'interactive) (quit-window t)))
+
+(define-derived-mode cf-emacs-remote-save-mode special-mode "Review Range"
+  "Review an acknowledged draft before replacing a file."
+  (setq-local header-line-format " C-c C-c Replace file   q Leave without saving"))
+
+(defun cf-emacs-remote--draft-matches (text)
+  (and (not buffer-file-name) enable-multibyte-characters
+       (not (buffer-narrowed-p)) (= (buffer-size) (length text))
+       (equal text (buffer-substring-no-properties (point-min) (point-max)))))
+
+(defun cf-emacs-remote-review-save ()
+  "Show the synchronized replacement.  No write occurs until approval."
+  (interactive)
+  (unless (cf-emacs-remote--attached-p) (user-error "Draft is detached"))
+  (let* ((draft (current-buffer))
+         (reader cf-emacs-remote--reader)
+         (review
+          (with-current-buffer reader
+            (unless cf-emacs-remote--target
+              (user-error "Reopen with a prefix argument to enable reviewed saves"))
+            (when cf-emacs-remote--pending (user-error "Reader busy"))
+            (let* ((head cf-emacs-remote--head)
+                   (base (cf-emacs-remote--cached cf-emacs-remote--page cf-emacs-remote--width))
+                   (old (decode-coding-string base 'utf-8-unix))
+                   (target cf-emacs-remote--target)
+                   (version cf-emacs-remote--revision)
+                   (process cf-emacs-remote--process)
+                   (offset cf-emacs-remote--start))
+              (unless (with-current-buffer draft (cf-emacs-remote--draft-matches head))
+                (user-error "Synchronize the complete draft with C-c C-c first"))
+              (pcase-let* ((`(,start ,end ,replacement) (cf-emacs-remote--delta old head))
+                           (buffer (generate-new-buffer "*Review range save*")))
+                (with-current-buffer buffer
+                  (cf-emacs-remote-save-mode)
+                  (let ((inhibit-read-only t) (print-escape-newlines t)
+                        (print-escape-control-characters t) (print-length nil)
+                        (print-level nil))
+                    (insert (format "Replace file %S without backup\n" target)
+                            (format "File bytes [%d, %d)   Revision %d\n"
+                                    offset (+ offset (length base)) version)
+                            (format "Changed characters [%d, %d) within range\n\n" start end)
+                            (propertize (format "- %S\n" (substring old start end)) 'face 'error)
+                            (propertize (format "+ %S\n" replacement) 'face 'success)))
+                  (goto-char (point-min))
+                  (set-buffer-modified-p nil)
+                  (setq cf-emacs-remote--approval
+                        (list reader process draft version (buffer-chars-modified-tick))))
+                buffer)))))
+    (when (called-interactively-p 'interactive) (pop-to-buffer review))
+    review))
+
+(defun cf-emacs-remote-approve-save ()
+  "Write the exact reviewed range through its original helper session."
+  (interactive)
+  (unless cf-emacs-remote--approval (user-error "No pending review"))
+  (pcase-let ((`(,reader ,proc ,draft ,version ,tick) cf-emacs-remote--approval))
+    (unless (and (= tick (buffer-chars-modified-tick)) (not (buffer-narrowed-p))
+                 (buffer-live-p reader) (buffer-live-p draft))
+      (user-error "Review is stale"))
+    (with-current-buffer reader
+      (let ((text cf-emacs-remote--head))
+        (unless (and cf-emacs-remote--target (eq proc cf-emacs-remote--process)
+                     (process-live-p proc) (not cf-emacs-remote--pending)
+                     (= version cf-emacs-remote--revision)
+                     (eq draft cf-emacs-remote--draft)
+                     (with-current-buffer draft
+                       (and (cf-emacs-remote--attached-p)
+                            (cf-emacs-remote--draft-matches text))))
+          (user-error "Draft or session changed since review"))
+        (let ((hash (internal--page-digest (encode-coding-string text 'utf-8-unix))))
+          (internal--process-send-frame proc (format "S %s %d\n" hash version))
+          (setq cf-emacs-remote--pending 'save
+                cf-emacs-remote--sent (cons (format "SAVED %d %s\n" version hash) text))
+          (force-mode-line-update t))))
+    (setq cf-emacs-remote--approval nil)
+    (when (called-interactively-p 'interactive) (quit-window t))))
+
+(defun cf-emacs-remote--finish-save ()
+  (let ((draft cf-emacs-remote--draft) (text cf-emacs-remote--head))
+    (setq cf-emacs-remote--pending nil cf-emacs-remote--saved t)
+    (when (buffer-live-p draft)
+      (with-current-buffer draft
+        (when (cf-emacs-remote--attached-p)
+          (when (cf-emacs-remote--draft-matches text)
+            (set-buffer-modified-p nil))
+          (setq cf-emacs-remote--outcome " Reviewed version saved   Draft detached"))))
+    (cf-emacs-remote--stop)
+    (message "Saved reviewed range in %s" cf-emacs-remote--target)))
+
 (defun cf-emacs-remote--ack (chunk)
   "Check the complete revision and content digest before advancing."
   (let ((expected (car cf-emacs-remote--sent)))
@@ -200,11 +316,13 @@ Leave the source file and the draft's modified flag untouched."
     (unless (string-prefix-p cf-emacs-remote--input expected)
       (error "Draft revision or digest mismatch"))
     (when (equal cf-emacs-remote--input expected)
-      (setq cf-emacs-remote--head (cdr cf-emacs-remote--sent)
-            cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
-            cf-emacs-remote--sent nil cf-emacs-remote--pending nil
-            cf-emacs-remote--input "")
-      (force-mode-line-update t))))
+      (if (eq cf-emacs-remote--pending 'save)
+          (cf-emacs-remote--finish-save)
+        (setq cf-emacs-remote--head (cdr cf-emacs-remote--sent)
+              cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
+              cf-emacs-remote--sent nil cf-emacs-remote--pending nil
+              cf-emacs-remote--input "")
+        (force-mode-line-update t)))))
 
 (defun cf-emacs-remote--cached (page width)
   (cdr (assoc (cons page width) cf-emacs-remote--cache)))
@@ -283,7 +401,7 @@ Keep the old text until delivery succeeds."
     (force-mode-line-update t)))
 
 (defun cf-emacs-remote--receive (chunk)
-  (if (eq cf-emacs-remote--pending 'edit)
+  (if (memq cf-emacs-remote--pending '(edit save))
       (cf-emacs-remote--ack chunk)
     (cf-emacs-remote--receive-page chunk)))
 
@@ -345,6 +463,13 @@ Keep the old text until delivery succeeds."
 
 (defun cf-emacs-remote--exit (proc)
   (let ((detail (process-get cf-emacs-remote--stderr 'diagnostics)))
+    (when (and (eq cf-emacs-remote--pending 'save)
+               (eq (process-status proc) 'exit)
+               (memq (process-exit-status proc) '(4 8 10 11)))
+      (setq cf-emacs-remote--pending nil)
+      (when (buffer-live-p cf-emacs-remote--draft)
+        (with-current-buffer cf-emacs-remote--draft
+          (setq cf-emacs-remote--outcome " Save rejected   Local draft retained"))))
     (cf-emacs-remote--fail
      (if (eq (process-status proc) 'signal) "Reader interrupted"
        (pcase (process-exit-status proc)
@@ -352,6 +477,7 @@ Keep the old text until delivery succeeds."
          (4 "File changed, press r to refresh") (5 "Invalid UTF-8 page")
          (6 "File I/O error") (7 "Page outside file")
          (8 "Stale draft revision or digest") (9 "Invalid draft edit")
+         (10 "Unsafe or read-only save target") (11 "Staging or replacement failed")
          (_ (if detail (string-trim detail) "Reader exited unexpectedly")))))))
 
 (defun cf-emacs-remote--start-session (page)
@@ -360,7 +486,7 @@ Keep the old text until delivery succeeds."
         (frame (concat cf-emacs-remote--opening
                        (cf-emacs-remote--request page cf-emacs-remote--width))))
     (cf-emacs-remote--stop)
-    (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil)
+    (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil cf-emacs-remote--saved nil)
     (condition-case err
         (progn
           (setq cf-emacs-remote--pending page
@@ -401,7 +527,7 @@ Retain the old display until the new file version answers."
   (when cf-emacs-remote--pending (user-error "Page request in progress"))
   (cf-emacs-remote--start-session (if first 0 (or cf-emacs-remote--page 0))))
 
-(defun cf-emacs-remote--open (command path page label)
+(defun cf-emacs-remote--open (command path page label &optional target)
   "Launch COMMAND and return a new read-only buffer for PATH at PAGE."
   (unless (and (string-prefix-p "/" path) (not (string-search "\0" path))
                (natnump page) (<= page #x7fffffffffffffff))
@@ -413,28 +539,32 @@ Retain the old display until the new file version answers."
       (unwind-protect
           (with-current-buffer buffer
             (cf-emacs-remote-mode)
-            (setq cf-emacs-remote--command command cf-emacs-remote--opening opening)
+            (setq cf-emacs-remote--command command cf-emacs-remote--opening opening
+                  cf-emacs-remote--target target)
             (cf-emacs-remote--start-session page)
             (setq ready buffer))
         (unless ready (kill-buffer buffer))))))
 
-(defun cf-emacs-view-large-file (file &optional page)
-  "Open a local UTF-8 FILE in a paged viewer starting at zero-based PAGE."
-  (interactive "fLocal UTF-8 file: ")
+(defun cf-emacs-view-large-file (file &optional page editable)
+  "Open local UTF-8 FILE at zero-based PAGE.
+With prefix EDITABLE, allow explicitly reviewed saves."
+  (interactive (list (read-file-name "Local UTF-8 file: " nil nil t) nil current-prefix-arg))
   (unless (cf-emacs-capability-p 'paged-file) (user-error "Page reader unavailable"))
   (when (file-remote-p (expand-file-name file))
     (user-error "Use cf-emacs-remote-view for SSH"))
   (let ((buffer (cf-emacs-remote--open
-                 (list (expand-file-name "emacs-remote" exec-directory) "--stdio")
-                 (expand-file-name file) (or page 0) (file-name-nondirectory file))))
+                 (list (expand-file-name "emacs-remote" exec-directory) (if editable "--edit" "--stdio"))
+                 (expand-file-name file) (or page 0) (file-name-nondirectory file)
+                 (and editable (expand-file-name file)))))
     (when (called-interactively-p 'interactive) (pop-to-buffer buffer))
     buffer))
 
-(defun cf-emacs-remote-view (host path &optional page)
+(defun cf-emacs-remote-view (host path &optional page editable)
   "Open absolute UTF-8 PATH on a configured SSH HOST at zero-based PAGE.
 Requires an already trusted host key, noninteractive authentication and
-emacs-remote on the remote PATH.  Return the new read-only buffer."
-  (interactive "sSSH host alias: \nsAbsolute remote path: ")
+emacs-remote on the remote PATH.  With prefix EDITABLE, allow reviewed saves."
+  (interactive (list (read-string "SSH host alias: ") (read-string "Absolute remote path: ")
+                     nil current-prefix-arg))
   (unless (cf-emacs-capability-p 'ssh-page-client) (user-error "SSH client unavailable"))
   (let ((case-fold-search nil))
     (unless (string-match-p "\\`[A-Za-z0-9][A-Za-z0-9_.@-]*\\'" host)
@@ -442,8 +572,8 @@ emacs-remote on the remote PATH.  Return the new read-only buffer."
   (let ((buffer (cf-emacs-remote--open
                  (list (executable-find "ssh") "-T" "-a" "-x" "-oBatchMode=yes"
                        "-oClearAllForwardings=yes" "-oStrictHostKeyChecking=yes"
-                       "--" host "emacs-remote" "--stdio")
-                 path (or page 0) (concat host ":" path))))
+                       "--" host "emacs-remote" (if editable "--edit" "--stdio"))
+                 path (or page 0) (concat host ":" path) (and editable (concat host ":" path)))))
     (when (called-interactively-p 'interactive) (pop-to-buffer buffer))
     buffer))
 

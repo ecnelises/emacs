@@ -1,37 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Stage the snapshot and optional backup beside their destinations.
 // Only the editor can publish either file.
-#include "file-version.h"
-
-#include <cerrno>
-#include <cstring>
-#include <fcntl.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <copyfile.h>
-#include <sys/clonefile.h>
-#elif defined __linux__
-#include <sys/xattr.h>
-#endif
+#include "file-stage.h"
 
 namespace {
 enum Status { ok, usage, unsafe_file, create_error, write_error, metadata_error };
 
-bool
-send_all (int fd, const char *bytes, size_t count)
-{
-  while (count)
-    {
-      ssize_t n = write (fd, bytes, count);
-      if (n < 0 && errno == EINTR)
-        continue;
-      if (n <= 0)
-        return false;
-      bytes += n;
-      count -= n;
-    }
-  return true;
-}
+using emacs_stage::send_all;
 
 Status
 seal (int output, const struct stat &original, bool backup)
@@ -96,23 +71,7 @@ stage (int source, int output, const struct stat &original, bool backup, int cod
       else if (!send_all (output, data, n))
         return write_error;
     }
-#ifdef __APPLE__
-  if (fcopyfile (source, output, nullptr, COPYFILE_METADATA) < 0)
-    return metadata_error;
-#elif defined __linux__
-  // Do not silently drop an ACL or inherit a new one on replacement.
-  if (flistxattr (source, nullptr, 0) != 0 || flistxattr (output, nullptr, 0) != 0)
-    return metadata_error;
-#else
-  return metadata_error;
-#endif
-#ifdef __APPLE__
-  const timespec times[] = {original.st_atimespec, original.st_mtimespec};
-#else
-  const timespec times[] = {original.st_atim, original.st_mtim};
-#endif
-  if (fchmod (output, original.st_mode & 0777) < 0
-      || futimens (output, backup ? times : nullptr) < 0)
+  if (!emacs_stage::preserve_metadata (source, output, original, backup))
     return metadata_error;
   return seal (output, original, backup);
 }

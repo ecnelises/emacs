@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A single read-only file session on stdin/stdout.  No path arguments,
+// A single file on stdin/stdout, read-only by default.  No path arguments,
 // shell parsing, directory traversal commands or listening sockets.
 #include "blake3.h"
 #include "snapshot.h"
-#include "remote-watch.h"
+#include "remote-save.h"
 
 #include <algorithm>
 #include <array>
@@ -20,7 +20,7 @@
 namespace {
 constexpr off_t page_size = EMACS_ROPE_BLOCK_BYTES;
 enum Status { ok, protocol, inaccessible, not_regular, changed, invalid_utf8,
-              io_error, out_of_range, stale_edit, invalid_edit };
+              io_error, out_of_range, stale_edit, invalid_edit, save_refused, save_failed };
 
 bool
 parse (const char *line, std::string_view prefix, off_t &value)
@@ -96,6 +96,7 @@ class PageBranch
   static constexpr size_t capacity = EMACS_PAGE_DRAFT_BYTES;
   std::array<unsigned char, capacity> bytes;
   size_t length = 0;
+  off_t first = 0, last = 0;
   unsigned long long revision = 0;
   std::unique_ptr<emacs_rope, decltype (&emacs_rope_release)> root
     {nullptr, emacs_rope_release};
@@ -107,12 +108,40 @@ class PageBranch
   }
 
 public:
-  void reset (const unsigned char *data, size_t count)
+  void reset (const unsigned char *data, size_t count, off_t offset)
   {
+    first = offset;
+    last = offset + count;
     root.reset ();
     std::copy_n (data, count, bytes.begin ());
     length = count;
     ++revision;
+  }
+
+  Status save (std::string_view request, int fd, const char *path,
+               const struct stat &st, const RemoteWatch &watch) const
+  {
+    if (!root)
+      return stale_edit;
+    char digest[65], expected[112];
+    emacs_blake3_hex (bytes.data (), length, digest);
+    std::snprintf (expected, sizeof expected, "S %s %llu\n", digest, revision);
+    if (request != expected)
+      return stale_edit;
+    using emacs_stage::Save;
+    switch (emacs_stage::replace_range (fd, path, st, watch, first, last,
+                                       bytes.data (), length))
+      {
+      case Save::conflict: return changed;
+      case Save::refused: return save_refused;
+      case Save::failed: return save_failed;
+      case Save::saved:
+        if (std::printf ("SAVED %llu %s\n", revision, digest) < 0
+            || std::fflush (stdout) != 0)
+          return io_error;
+        return ok;
+      }
+    return io_error;
   }
 
   Status edit (std::string_view request, Requests &requests, const RemoteWatch &watch)
@@ -176,7 +205,7 @@ public:
 };
 
 Status
-serve (int fd, const char *path, Requests &requests)
+serve (int fd, const char *path, Requests &requests, bool editable)
 {
   struct stat st;
   if (fstat (fd, &st) != 0)
@@ -196,6 +225,8 @@ serve (int fd, const char *path, Requests &requests)
       Status status = requests.read_frame (line, sizeof line - 1, Requests::header, &watch);
       if (status != ok || !line[0])
         return status;
+      if (line[0] == 'S')
+        return editable ? branch->save (line, fd, path, st, watch) : save_refused;
       if (line[0] == 'E')
         {
           status = branch->edit (line, requests, watch);
@@ -268,7 +299,7 @@ serve (int fd, const char *path, Requests &requests)
           || !emacs_utf8_valid (data.get () + first, last - first))
         return invalid_utf8;
       size_t count = last - first;
-      branch->reset (data.get () + first, count);
+      branch->reset (data.get () + first, count, base + first);
       bool same = false;
       if (!known.empty ())
         {
@@ -292,7 +323,8 @@ main (int argc, char **argv)
   char line[64], path[16385];
   Requests requests;
   off_t length;
-  if (argc != 2 || std::strcmp (argv[1], "--stdio") != 0
+  bool editable = argc == 2 && std::strcmp (argv[1], "--edit") == 0;
+  if (argc != 2 || (!editable && std::strcmp (argv[1], "--stdio") != 0)
       || requests.read_frame (line, sizeof line - 1, Requests::header) != ok
       || !parse (line, "ER1 ", length) || !length || length >= (off_t) sizeof path
       || requests.read_frame (path, length, Requests::filename) != ok
@@ -302,7 +334,7 @@ main (int argc, char **argv)
   int fd = open (path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
   if (fd < 0)
     return inaccessible;
-  Status result = serve (fd, path, requests);
+  Status result = serve (fd, path, requests, editable);
   close (fd);
   return result;
 }

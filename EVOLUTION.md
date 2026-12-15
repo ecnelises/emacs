@@ -728,10 +728,11 @@ ctest --preset core -R tools.remote
 The editor build places its local helper under `editor/lib-src`.
 The executable links the C++23 core statically. On macOS it still
 uses the system C++ and C libraries. No automatic upload, Windows
-helper, remote save or remote shell prompt handling is implemented.
+helper or remote shell prompt handling is implemented.
 SSH uses batch mode, strict host key checking, no PTY and disables
 agent, X11 and port forwarding. Set up the host key and authentication
-separately. The remote command is fixed at `emacs-remote --stdio`.
+separately. The remote command is `emacs-remote --stdio` by default
+or `emacs-remote --edit` for explicitly save-enabled sessions.
 File names travel in the input pipe, including spaces and quotes.
 The helper opens a single regular file for reading and listens on no
 network port. Remote permissions are those of the SSH account.
@@ -773,7 +774,7 @@ helper alongside the editor because older readers reject `C` requests.
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
 session and provides no authentication. There is no whole-file hash,
-shifted-block matching or disk write synchronization.
+shifted-block matching or automatic disk synchronization.
 The C++ core implements one-shot unkeyed BLAKE3 without a runtime LLVM
 dependency. `core.blake3` tests against independently generated LLVM
 digests at compression, chunk and page boundaries.
@@ -837,15 +838,65 @@ match for the proposed result advances the client base. Typing can
 continue while waiting. The next synchronization compares the new text
 to the last acknowledged proposal. Edits can span any boundaries inside
 the selected range. Expanding an existing draft in place, automatic
-retries, shared drafts, disk writes and conflict merges remain unsupported.
+retries, shared drafts and conflict merges remain unsupported.
 Use matching editor and helper builds for this protocol extension.
 
 `tools.remote` checks stale replay even after restoring identical bytes,
 invalid ranges, incomplete bodies and disk preservation.
 `editor.remote-pages` covers concurrent typing, undo, detachment, cache
 hits, split CRLF edits, eight-page replacement, fragmented responses,
-size limits and SSH argument handling
-through the local stand-in.
+size limits and SSH argument handling through the local stand-in.
+
+### Reviewed range saves
+
+Use **C-u M-x cf-emacs-view-large-file** or **C-u M-x cf-emacs-remote-view**
+to enable replacement on the selected file host. Elisp callers can pass
+`t` as the last argument of `(cf-emacs-view-large-file file page t)`
+or `(cf-emacs-remote-view host path page t)`. Existing calls keep their
+read-only helper. No Scheme change is required.
+
+1. Choose the range, press **e**, edit and synchronize with **C-c C-c**.
+2. In the draft, **C-c C-s** (`cf-emacs-remote-review-save`) opens a
+   read-only review of the target, original byte interval, helper revision
+   and changed text. The review shows the replacement relative to the
+   initial file contents, including all synchronized changes.
+3. Press **q** to cancel or **C-c C-c** (`cf-emacs-remote-approve-save`)
+   in the review to **replace the file without a backup**. A changed
+   review, mismatched draft, refreshed session or newer revision requires
+   another review. The helper does not run Emacs save hooks or coding
+   conversion. The exact UTF-8 bytes in the draft replace the range.
+4. After acknowledgment the session ends. The viewer retains its previous
+   text until **r** reloads it. The detached draft becomes clean only if
+   it still contains the saved text. Later input stays local. A missing
+   reply may mean the rename already happened. Check the file before
+   retrying. Closing the viewer after approval cannot revoke the write.
+
+Only `--edit` accepts `S digest revision` followed by LF after an edit.
+The helper checks the acknowledged BLAKE3 digest and revision, takes a
+nonblocking advisory lock on the source and checks its identity and
+timestamps. It creates an exclusive sibling file and streams the unchanged
+prefix and suffix locally in 64 KiB blocks around the replacement.
+Temporary space and host I/O may approach the entire file size. It syncs
+the staged file, verifies its identity, size, ownership and mode, checks
+the original descriptor and path again and publishes with `renameat`.
+The final reply is `SAVED revision digest` followed by LF. Status 4
+indicates a conflict or unavailable lock, 10 a refused target or mode
+and 11 a staging or publication failure.
+
+This path is for trusted directories and regular files owned and writable
+by the helper account. It rejects final symlinks, multiple hard links,
+special mode bits and group/world-writable parent directories without
+the sticky bit. Metadata handling is shared with the local staging tool.
+macOS copies metadata with `fcopyfile`. Linux rejects extended attributes
+including ACLs it cannot preserve. The rename is atomic on a supporting
+filesystem. A writer ignoring the advisory lock can still race the last
+check and rename. Directory sync is best effort. Abrupt termination may
+leave a sibling named `.emacs-range-*`.
+
+Tests use disposable files. Coverage includes cancellation, stale approvals,
+post-approval typing, missed acknowledgment, metadata checks, unchanged
+surrounding bytes and both SSH command modes via a local stand-in. Live
+SSH and Linux runtime behavior still need verification.
 
 ### Asynchronous file insertion
 
@@ -2031,7 +2082,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
-   Add reviewed saves for versioned range drafts and check conflicts.
+   Verify reviewed range saves on Linux and over SSH, then add conflict
+   recovery for detached drafts.
    Connect multiplexed editing sessions across hosts. Keep the local server,
    remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.

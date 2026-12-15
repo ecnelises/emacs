@@ -303,6 +303,129 @@
                   (should (equal (buffer-string) replacement))))
             (kill-buffer draft)))))))
 
+(defun cf-page-disk (path)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally path)
+    (buffer-string)))
+
+(ert-deftest cf-page-reviewed-save ()
+  (dolist (typing '(nil t))
+    (let* ((prefix (make-string 32767 ?p))
+           (middle (concat "😀" (make-string 65533 ?m)))
+           (tail (concat (make-string 70000 0) "tail"))
+           (original (encode-coding-string (concat prefix middle tail) 'utf-8-unix))
+           (replacement "中\0\r\n")
+           draft review)
+      (cf-page-test original
+        (unwind-protect
+            (progn
+              (set-file-modes path #o640)
+              (setq reader (cf-emacs-view-large-file path 1 t))
+              (with-current-buffer reader
+                (should (cf-page-wait))
+                (cf-emacs-remote-width 2)
+                (should (equal (cf-page-wait) middle))
+                (setq draft (cf-emacs-remote-edit)))
+              (with-current-buffer draft
+                (erase-buffer)
+                (insert replacement)
+                (should-error (cf-emacs-remote-review-save) :type 'user-error)
+                (cf-emacs-remote-sync))
+              (with-current-buffer reader (should (cf-page-wait)))
+              (setq review (with-current-buffer draft (cf-emacs-remote-review-save)))
+              (with-current-buffer review
+                (should buffer-read-only)
+                (should (search-forward "File bytes [32767, 98304)" nil t))
+                (should (search-forward "中" nil t))
+                (should (equal (cf-page-disk path) original))
+                (cf-emacs-remote-approve-save)
+                (should-error (cf-emacs-remote-approve-save) :type 'user-error))
+              (when typing (with-current-buffer draft (insert "more")))
+              (with-current-buffer reader
+                (cf-page-wait)
+                (should-not cf-emacs-remote--failure)
+                (should cf-emacs-remote--saved)
+                (should-not cf-emacs-remote--process))
+              (should (= (file-modes path) #o640))
+              (should (equal (cf-page-disk path)
+                             (encode-coding-string (concat prefix replacement tail) 'utf-8-unix)))
+              (with-current-buffer draft
+                (should-not (cf-emacs-remote--attached-p))
+                (should (eq (buffer-modified-p) typing))
+                (should (equal (buffer-string) (concat replacement (if typing "more" "")))))
+              (with-current-buffer reader
+                (cf-emacs-remote-refresh)
+                (should (string-prefix-p replacement (cf-page-wait)))))
+          (dolist (buf (list draft review)) (when (buffer-live-p buf) (kill-buffer buf))))))))
+
+(ert-deftest cf-page-review-guards ()
+  (dolist (case '(readonly cancel review-edit draft-edit stale link))
+    (cf-page-test "abc"
+      (let (draft review link)
+        (unwind-protect
+            (progn
+              (when (eq case 'link)
+                (setq link (concat path ".link"))
+                (make-symbolic-link path link))
+              (setq reader (cf-emacs-view-large-file (or link path) 0 (not (eq case 'readonly))))
+              (with-current-buffer reader
+                (should (cf-page-wait))
+                (setq draft (cf-emacs-remote-edit)))
+              (with-current-buffer draft (insert "x") (cf-emacs-remote-sync))
+              (with-current-buffer reader (should (cf-page-wait)))
+              (if (eq case 'readonly)
+                  (with-current-buffer draft
+                    (should-error (cf-emacs-remote-review-save) :type 'user-error))
+                (setq review (with-current-buffer draft (cf-emacs-remote-review-save)))
+                (pcase case
+                  ('cancel (with-current-buffer review
+                             (cf-emacs-remote-cancel-save)
+                             (should-error (cf-emacs-remote-approve-save) :type 'user-error)))
+                  ('review-edit (with-current-buffer review (let ((inhibit-read-only t)) (insert "x"))))
+                  ('draft-edit (with-current-buffer draft (insert "more")))
+                  ('stale
+                   (write-region "external" nil path nil 'silent)
+                   (with-current-buffer reader (cf-page-wait-for-change "abc")))
+                  ('link
+                   (with-current-buffer review (cf-emacs-remote-approve-save))
+                   (with-current-buffer reader
+                     (should-not (cf-page-wait))
+                     (should (string-match-p "Unsafe" cf-emacs-remote--failure)))
+                   (should (file-symlink-p link))))
+                (when (memq case '(review-edit draft-edit stale))
+                  (with-current-buffer review
+                    (should-error (cf-emacs-remote-approve-save) :type 'user-error))))
+              (should (equal (cf-page-disk path) (if (eq case 'stale) "external" "abc")))
+              (with-current-buffer draft (should (buffer-modified-p))))
+          (when link (delete-file link))
+          (dolist (buf (list draft review)) (when (buffer-live-p buf) (kill-buffer buf))))))))
+
+(ert-deftest cf-page-save-missing-ack ()
+  (cf-page-test "abc"
+    (setq reader (cf-emacs-view-large-file path 0 t))
+    (with-current-buffer reader
+      (should (cf-page-wait))
+      (let ((draft (cf-emacs-remote-edit)) review)
+        (unwind-protect
+            (progn
+              (with-current-buffer draft (insert "x") (cf-emacs-remote-sync))
+              (should (cf-page-wait))
+              (setq review (with-current-buffer draft (cf-emacs-remote-review-save)))
+              ;; Drop the save request before delivery.  The client must
+              ;; also handle a lost reply after rename the same way.
+              (cl-letf (((symbol-function 'internal--process-send-frame)
+                         (lambda (_proc _frame) nil)))
+                (with-current-buffer review (cf-emacs-remote-approve-save)))
+              (cf-emacs-remote--receive "SAVED ")
+              (cf-emacs-remote--stop)
+              (should-not cf-emacs-remote--saved)
+              (with-current-buffer draft
+                (should (buffer-modified-p))
+                (should (string-match-p "unconfirmed" (cf-emacs-remote--draft-header)))))
+          (when (buffer-live-p review) (kill-buffer review))
+          (kill-buffer draft))))))
+
 (ert-deftest cf-page-cache-limit ()
   (cf-page-test (make-string (* 9 32768) ?x)
     (setq reader (cf-emacs-view-large-file path))
@@ -439,7 +562,32 @@
                       (should (equal cf-emacs-remote--head "中ok")))
                   (kill-buffer draft)))
               (write-region "edited" nil path nil 'silent)
-              (cf-page-wait-for-change "ok"))))
+              (cf-page-wait-for-change "ok")))
+          ;; The only difference in the save-capable command is the
+          ;; constant mode argument.  The path still travels on stdin.
+          (with-temp-file program
+            (insert "#!/bin/sh\n"
+                    "test \"$*\" = '-T -a -x -oBatchMode=yes -oClearAllForwardings=yes -oStrictHostKeyChecking=yes -- example emacs-remote --edit' || exit 43\n"
+                    "exec \"$CF_READER\" --edit\n"))
+          (set-file-modes program #o700)
+          (cf-page-test "abc"
+            (setq reader (cf-emacs-remote-view "example" path 0 t))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) "abc"))
+              (let ((draft (cf-emacs-remote-edit)) review)
+                (unwind-protect
+                    (progn
+                      (with-current-buffer draft (insert "x") (cf-emacs-remote-sync))
+                      (should (cf-page-wait))
+                      (setq review (with-current-buffer draft (cf-emacs-remote-review-save)))
+                      (with-current-buffer review
+                        (should (search-forward (concat "example:" path) nil t))
+                        (cf-emacs-remote-approve-save))
+                      (cf-page-wait)
+                      (should cf-emacs-remote--saved)
+                      (should (equal (cf-page-disk path) "xabc")))
+                  (when (buffer-live-p review) (kill-buffer review))
+                  (kill-buffer draft))))))
       (delete-directory dir t))))
 
 (ert-deftest cf-page-range-fragments ()
