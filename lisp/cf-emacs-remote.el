@@ -11,6 +11,7 @@
 (declare-function internal--process-send-frame "process.c" (process frame))
 
 (declare-function internal--process-send-page-edit "process.c" (process frame))
+(declare-function internal--region-changes "editfns.c" (source))
 (declare-function internal--page-digest "editfns.c" (data))
 
 (autoload 'cf-emacs-remote-recover "cf-emacs-recover" nil t)
@@ -201,14 +202,37 @@ detaches the draft, preserving its local text."
            (body (substring new start (- (length new) suffix))))
       (list start (- (length old) suffix) body))))
 
+(defun cf-emacs-remote--batch (old start end replacement)
+  "Encode separated changes to OLD between START and END as one body.
+Return nil if comparing with REPLACEMENT exceeds the native budget."
+  (let ((runs (with-temp-buffer
+                (insert (substring old start end))
+                (internal--region-changes replacement))))
+    (when (and (consp runs) (cdr runs))
+      (let ((body
+             (mapconcat
+              (pcase-lambda (`[,a ,b ,from ,to])
+                (let ((bytes (encode-coding-string
+                              (substring replacement from to) 'utf-8-unix)))
+                  (concat (format "%d %d %d\n" (+ start a) (+ start b) (length bytes))
+                          bytes)))
+              runs "")))
+        (when (<= (length body) cf-emacs-remote--draft-limit)
+          (concat (format "B %d %d\n" (length runs) (length body)) body))))))
+
 (defun cf-emacs-remote--edit-frame (old new revision)
-  "Encode one scalar-indexed replacement from OLD to NEW at REVISION."
+  "Encode changes from OLD to NEW at REVISION in one bounded frame."
   (pcase-let* ((`(,start ,end ,replacement) (cf-emacs-remote--delta old new))
-               (body (encode-coding-string replacement 'utf-8-unix)))
-    (concat (format "E %s %d %d %d %d\n"
+               (body (encode-coding-string replacement 'utf-8-unix))
+               (single (concat (format "%d %d %d\n" start end (length body)) body))
+               ;; Avoid running a diff for small edits, insertions and deletions.
+               (batch (and (>= (length body) 256) (< start end)
+                           (fboundp 'internal--region-changes)
+                           (cf-emacs-remote--batch old start end replacement))))
+    (concat (format "E %s %d "
                     (internal--page-digest (encode-coding-string old 'utf-8-unix))
-                    revision start end (length body))
-            body)))
+                    revision)
+            (if (and batch (< (length batch) (length single))) batch single))))
 
 (defun cf-emacs-remote-sync ()
   "Send this draft's changes to the helper's in-memory rope.

@@ -35,6 +35,18 @@ parse (const char *line, std::string_view prefix, off_t &value)
   return result.ec == std::errc {} && result.ptr == end && value >= 0;
 }
 
+// Consume exactly one unsigned decimal field, even in a binary payload.
+bool
+field (std::string_view &input, auto &value, char delimiter)
+{
+  auto end = input.data () + input.size ();
+  auto result = std::from_chars (input.data (), end, value);
+  if (result.ec != std::errc {} || result.ptr == end || *result.ptr != delimiter)
+    return false;
+  input.remove_prefix (result.ptr - input.data () + 1);
+  return true;
+}
+
 // Keep read-ahead visible to the event loop.  stdio can hide a complete
 // request from poll, or block on a partial line while the file changes.
 class Requests
@@ -150,18 +162,20 @@ public:
       return protocol;
     auto known = request.substr (2, 64);
     request.remove_prefix (67);
-    auto number = [&] (auto &value, char delimiter) {
-      auto end = request.data () + request.size ();
-      auto result = std::from_chars (request.data (), end, value);
-      if (result.ec != std::errc {} || result.ptr == end || *result.ptr != delimiter)
-        return false;
-      request.remove_prefix (result.ptr - request.data () + 1);
-      return true;
-    };
     unsigned long long expected;
-    size_t start, end, count;
-    if (!number (expected, ' ') || !number (start, ' ') || !number (end, ' ')
-        || !number (count, '\n') || !request.empty () || count > capacity)
+    if (!field (request, expected, ' '))
+      return protocol;
+    bool batch = request.starts_with ("B ");
+    size_t start = 0, end = 0, count, ranges = 1;
+    if (batch)
+      {
+        request.remove_prefix (2);
+        if (!field (request, ranges, ' ') || ranges < 2 || ranges > 512)
+          return protocol;
+      }
+    else if (!field (request, start, ' ') || !field (request, end, ' '))
+      return protocol;
+    if (!field (request, count, '\n') || !request.empty () || count > capacity)
       return protocol;
     if (!revision || expected != revision)
       return stale_edit;
@@ -178,15 +192,32 @@ public:
       return status;
     if (!watch.matches ())
       return changed;
-    auto data = reinterpret_cast<const unsigned char *> (body.get ());
+    // All replacements borrow the same bounded body and use coordinates
+    // of the acknowledged root.  Validate the whole plan before publishing.
+    std::unique_ptr<emacs_rope_edit_range[]> edits
+      (new (std::nothrow) emacs_rope_edit_range[ranges]);
+    if (!edits)
+      return io_error;
+    std::string_view input (body.get (), count);
+    for (size_t i = 0; i < ranges; ++i)
+      {
+        size_t n = count;
+        if (batch && (!field (input, start, ' ') || !field (input, end, ' ')
+                      || !field (input, n, '\n') || n > input.size ()))
+          return protocol;
+        auto data = reinterpret_cast<const unsigned char *> (input.data ());
+        edits[i] = {start, end, data, n, characters (data, n)};
+        input.remove_prefix (n);
+      }
+    if (!input.empty ())
+      return protocol;
     size_t allocated;
     if (!root)
       root.reset (emacs_rope_capture (nullptr, characters (bytes.data (), length),
                                       bytes.data (), length, nullptr, 0, &allocated));
     if (!root)
       return io_error;
-    emacs_rope_edit_range range {start, end, data, count, characters (data, count)};
-    decltype (root) next (emacs_rope_edit (root.get (), &range, 1, &allocated),
+    decltype (root) next (emacs_rope_edit (root.get (), edits.get (), ranges, &allocated),
                           emacs_rope_release);
     if (!next || emacs_rope_end (next.get ()).byte > capacity)
       return invalid_edit;

@@ -823,9 +823,25 @@ the revision. An edit increments it again. The request is
 `E digest revision start end length` followed by LF and exactly
 `length` UTF-8 bytes. The BLAKE3 digest identifies the acknowledged
 base. The half-open range uses zero-based Unicode scalar offsets within
-that base. The client removes the common prefix and suffix and sends
-one replacement covering the remaining changes. Both replacement and
-result must fit in 294,912 UTF-8 bytes (288 KiB). The dedicated
+that base. The client removes the common prefix and suffix. When the
+remaining replacement spans at least 256 bytes and replaces nonempty
+text, the client also tries a bounded comparison (50 ms target and
+512 runs). It sends a batch only when smaller. A comparison that
+exceeds its budget falls back to the single replacement.
+
+A batch begins with `E digest revision B count length` and LF. Exactly
+`length` bytes follow, comprising 2 to 512 records. Each record has
+`start end bytes`, LF and exactly that many raw UTF-8 bytes, including
+any embedded NUL or LF. Ranges are ascending and nonoverlapping in
+the same original text. One rope operation validates the entire batch
+and builds a new root. The helper replies once and advances one
+revision. Malformed records or invalid edits terminate the session
+without a partial acknowledgement. The eight-page regression changes
+two characters separated by 262,140 ASCII characters. The request
+occupies 105 bytes including the digest and headers, before SSH framing.
+
+Both the request body and the resulting draft must fit in 294,912
+bytes (288 KiB). The dedicated
 `internal--process-send-page-edit` accepts the full edit plus up to 128
 header bytes. It shares the existing nonblocking pipe slot and writes
 at most 64 KiB per dispatch. Ordinary peer frames retain their 64 KiB

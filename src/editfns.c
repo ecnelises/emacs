@@ -2422,6 +2422,7 @@ determines whether case is significant or ignored.  */)
   /* Whether each buffer is unibyte/plain-ASCII or not.  */ \
   bool a_unibyte;				\
   bool b_unibyte;				\
+  int *chars_a, *chars_b;                      \
   /* Bit vectors recording for each character whether it was deleted
      or inserted.  */                           \
   unsigned char *deletions;                     \
@@ -2442,6 +2443,20 @@ static bool compareseq_early_abort (struct context *);
 
 #include "minmax.h"
 #include "diffseq.h"
+
+/* Avoid rescanning variable-width text on each diagonal of a bounded
+   draft comparison.  Byte positions are logical and can cross the gap.  */
+static void
+copy_diff_chars (struct buffer *buf, ptrdiff_t start, ptrdiff_t size, int *out)
+{
+  ptrdiff_t pos = buf_charpos_to_bytepos (buf, start);
+  bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
+  for (ptrdiff_t i = 0; i < size; ++i)
+    {
+      out[i] = BUF_FETCH_CHAR_AS_MULTIBYTE (buf, pos);
+      pos += multi ? BYTES_BY_CHAR_HEAD (BUF_FETCH_BYTE (buf, pos)) : 1;
+    }
+}
 
 static Lisp_Object replace_region_1 (Lisp_Object, Lisp_Object, Lisp_Object,
                                      Lisp_Object, Lisp_Object, Lisp_Object, bool);
@@ -2666,6 +2681,16 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
     .time_limit = time_limit,
   };
 
+  if (compare_only && (!ctx.a_unibyte || !ctx.b_unibyte))
+    {
+      /* Only internal--region-changes bounds both inputs to one draft.
+         Leave general replace-region-contents memory use unchanged.  */
+      SAFE_NALLOCA (ctx.chars_a, 1, size_a + size_b);
+      ctx.chars_b = ctx.chars_a + size_a;
+      copy_diff_chars (a, min_a, size_a, ctx.chars_a);
+      copy_diff_chars (b, min_b, size_b, ctx.chars_b);
+    }
+
   /* compareseq requires indices to be zero-based.  We add BEGV back
      later.  */
   bool early_abort;
@@ -2808,6 +2833,9 @@ buffer_chars_equal (struct context *ctx,
       if (compareseq_early_abort (ctx))
 	sys_longjmp (ctx->jmp, 1);
     }
+
+  if (ctx->chars_a)
+    return ctx->chars_a[pos_a] == ctx->chars_b[pos_b];
 
   pos_a += ctx->beg_a;
   pos_b += ctx->beg_b;

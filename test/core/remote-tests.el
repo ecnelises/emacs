@@ -273,6 +273,82 @@
                   (should (equal (buffer-string) edited))))
             (kill-buffer draft)))))))
 
+(ert-deftest cf-page-sparse-sync ()
+  (let* ((middle (make-string 262140 ?x))
+         (source (concat "ab" middle "cd"))
+         (changed (concat "a😀" middle "中d"))
+         (send (symbol-function 'internal--process-send-page-edit))
+         frame draft save)
+    (cf-page-test source
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path 0 t))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (cf-emacs-remote-width 8)
+              (should (equal source (cf-page-wait)))
+              (setq draft (cf-emacs-remote-edit)))
+            (with-current-buffer draft
+              (erase-buffer)
+              (insert changed)
+              (cl-letf (((symbol-function 'internal--process-send-page-edit)
+                         (lambda (process bytes)
+                           (setq frame bytes)
+                           (funcall send process bytes))))
+                (cf-emacs-remote-sync)))
+            (should-not (multibyte-string-p frame))
+            (should (= 105 (length frame)))
+            (should (string-suffix-p
+                     (encode-coding-string " 2 B 2 29\n1 2 4\n😀262142 262143 3\n中" 'utf-8-unix)
+                     frame))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (should (= 3 cf-emacs-remote--revision))
+              (should (equal changed cf-emacs-remote--head)))
+            (should (equal source (cf-page-disk path)))
+            (setq save (with-current-buffer draft (cf-emacs-remote-review-save)))
+            (with-current-buffer save (cf-emacs-remote-approve-save))
+            (with-current-buffer reader (cf-page-wait) (should cf-emacs-remote--saved))
+            (should (equal (encode-coding-string changed 'utf-8-unix) (cf-page-disk path))))
+        (dolist (b (list draft save))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-sync-multibyte-runs ()
+  ;; Offset headers count scalars.  Payload lengths count bytes,
+  ;; including NUL and embedded record-looking text.
+  (let* ((span (make-string 12000 ?中))
+         (old (concat "😀a" span "b" span "c" span "d!"))
+         (new (concat "😀A" span "\0\n" span "1 2 3\n" span "😀!"))
+         (frame (cf-emacs-remote--edit-frame old new 42)))
+    (should-not (multibyte-string-p frame))
+    (should (string-suffix-p
+             (encode-coding-string
+              "1 2 1\nA12002 12003 2\n\0\n24003 24004 6\n1 2 3\n36004 36005 4\n😀"
+              'utf-8-unix)
+             frame))
+    (with-temp-buffer
+      (insert "前" old "后")
+      (goto-char 17000)
+      (insert "移")
+      (delete-char -1)
+      (narrow-to-region 2 (1- (point-max)))
+      (should (equal (internal--region-changes new)
+                     '([1 2 1 2] [12002 12003 12002 12004]
+                       [24003 24004 24004 24010] [36004 36005 36010 36011]))))))
+
+(ert-deftest cf-page-sync-fallback ()
+  (let* ((middle (make-string 400 ?x))
+         (source (concat "a" middle "b"))
+         (changed (concat "A" middle "B")))
+    (cl-letf (((symbol-function 'internal--region-changes) (lambda (_) t)))
+      (should (string-suffix-p (concat " 1 0 402 402\n" changed)
+                               (cf-emacs-remote--edit-frame source changed 1))))
+    ;; Many tiny changes would cost more than one replacement.
+    (let ((a (apply #'concat (make-list 150 "ax")))
+          (b (apply #'concat (make-list 150 "bx"))))
+      (should (string-suffix-p (concat " 1 0 299 299\n" (substring b 0 -1))
+                               (cf-emacs-remote--edit-frame a b 1))))))
+
 (ert-deftest cf-page-eight-page-draft ()
   ;; Both outer boundaries split different four-byte scalars.  Replace
   ;; the whole range, exercising multiple asynchronous writes in one edit.

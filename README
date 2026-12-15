@@ -94,11 +94,13 @@ If the file changes while you read, the helper stops and leaves the
 last page visible.  Press r to load the new version when ready.
 
 Use e to edit the displayed range across page boundaries.  C-c C-c sends a
-versioned edit to the helper's private memory.  It never saves the file
-or clears the modified flag.  Reading another page, refreshing or losing
-the connection detaches the draft and keeps its local text.  To keep a
-copy, write the draft to a separate file.  It contains only the displayed
-range plus your edits.
+versioned edit to the helper's private memory.  Widely separated changes
+can share one request without uploading unchanged text between them.
+Update emacs-remote alongside the editor for batched edits.  Sync never
+saves the file or clears the modified flag.  Reading another page,
+refreshing or losing the connection detaches the draft and keeps its
+local text.  To keep a copy, write the draft to a separate file.  It
+contains only the displayed range plus your edits.
 
 In an attached draft, C-c C-p runs a trusted local peer.  Use the
 clean_line.py example above, or C-u C-c C-p with --compare for two
