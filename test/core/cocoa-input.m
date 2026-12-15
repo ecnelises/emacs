@@ -274,6 +274,42 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                 : env->intern (env, "nil");
 }
 
+@protocol CoreBitmapLayer
+- (CGContextRef)getContext;
+@end
+
+// Sample only the upper text area in the isolated test window.  Copy
+// complete visible rows without IOSurface padding or the mode line.
+static emacs_value
+text_pixels (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  for (NSWindow *window in [NSApp windows])
+    if ([window isVisible]
+        && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
+      {
+        id<CoreBitmapLayer> layer = (id)[(NSView *)[window delegate] layer];
+        if (![(id)layer respondsToSelector:@selector(getContext)])
+          continue;
+        CGContextRef context = [layer getContext];
+        if (!context || CGBitmapContextGetBitsPerPixel (context) != 32)
+          continue;
+        CGContextFlush (context);
+        size_t scale = [window backingScaleFactor];
+        size_t width = 340 * scale, height = 86 * scale;
+        size_t rows = CGBitmapContextGetHeight (context);
+        if (CGBitmapContextGetWidth (context) < width || rows < height)
+          continue;
+        size_t stride = CGBitmapContextGetBytesPerRow (context);
+        const unsigned char *src = CGBitmapContextGetData (context);
+        NSMutableData *pixels = [NSMutableData dataWithLength:height * width * 4];
+        for (size_t y = 0; y < height; ++y)
+          memcpy ((unsigned char *)[pixels mutableBytes] + y * width * 4,
+                  src + y * stride, width * 4);
+        return env->make_unibyte_string (env, [pixels bytes], [pixels length]);
+      }
+  return env->intern (env, "nil");
+}
+
 static emacs_value
 sheet_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
@@ -345,6 +381,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
                                 "Set the test process appearance.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-text-pixels");
+  args[1] = env->make_function (env, 0, 0, text_pixels,
+                                "Copy the test view's upper text pixels.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-sheet-probe");
   args[1] = env->make_function (env, 0, 1, sheet_probe,

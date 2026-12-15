@@ -1061,6 +1061,39 @@ process tests or reports a skip if Chez is absent from PATH. To select
 an executable at configure time, pass `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`.
 This CMake setting affects tests only. An invalid explicit path fails the test.
 
+### Ordered Cocoa drawing
+
+The CMake Cocoa build passes each glyph run through `emacs_plan_run`
+in `src/core/scene.cpp`. The C interface takes values only. The result
+fits in four commands on the stack and owns no editor, Lisp or graphics
+pointers. Cocoa consumes the plan immediately while the glyph string,
+font and face are live. It still handles colors, cursor inversion,
+stipple masks, font drawing and the contents of images and widgets.
+
+Boxed text paints the background and box under the original clip before
+drawing the glyphs and decorations. Stretch runs draw the box after the
+fill and before decorations. Overlap passes skip text backgrounds and
+decorations. The planner intersects both row clips with the run when
+neighboring highlights differ. The overhang prepass uses the clip and
+background of each affected neighbor. Ordinary backgrounds may still
+be drawn by the font driver together with the glyphs.
+
+Run `ctest --preset core -R core.scene` to check the C ABI, paint order,
+fractional coordinates and split clipping. With module support,
+`check-cocoa-gui` samples a 340 by 86 point text area in the test
+window's backing bitmap. It changes a face, checks that pixels changed
+and compares the update with a full redraw. The fixture includes boxes,
+a stretch space, combining text, CJK, emoji and decorations. Compare the
+two printed SHA-256 values across builds on the same machine with the
+same fonts and display settings. They are local comparison data, not
+portable expected values.
+
+The planner accepts fractional logical rectangles. Current xdisp runs
+still supply integer metrics. This is a per-run plan, with no retained
+frame scene, Metal submission, font size change or new terminal renderer.
+Non-CMake and GNUstep builds retain the previous drawing dispatch.
+Elisp faces, font configuration and Chez scripts require no changes.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

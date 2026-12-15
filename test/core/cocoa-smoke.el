@@ -363,6 +363,40 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-scene ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil)
+      (insert (propertize "Box A" 'face '(:foreground "#102040" :background "#ddeeff"
+                                         :box "red" :underline t))
+              (propertize "   " 'display '(space :width 4)
+                          'face '(:background "#bbcccc" :box "black" :overline t))
+              "e\u0301 中😀\n"
+              (propertize "Underline" 'face '(:underline (:style wave :color "blue")))
+              (propertize " Old" 'face '(:strike-through t :overline t))
+              "\n")
+      (goto-char (point-min))
+      (redraw-frame)
+      (redisplay t)
+      (let ((before (core-cocoa-text-pixels)))
+        (should (stringp before))
+        (put-text-property 2 4 'face '(:foreground "green" :background "black"
+                                      :strike-through t :box "blue"))
+        (redisplay t)
+        (let ((after (core-cocoa-text-pixels)))
+          (should (stringp after))
+          (redraw-frame)
+          (redisplay t)
+          (should-not (equal (secure-hash 'sha256 before)
+                             (secure-hash 'sha256 after)))
+          (should (equal (secure-hash 'sha256 after)
+                         (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (princ (format "Cocoa text pixels %s %s\n"
+                         (secure-hash 'sha256 before) (secure-hash 'sha256 after))
+                 'external-debugging-output))))))
+
 (ert-deftest core-cocoa-scroll ()
   (dolist (mode '(lines pixels suppressed))
     (let ((mwheel-coalesce-scroll-events (eq mode 'lines))
@@ -530,7 +564,7 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-scroll core-cocoa-file-panel))
+                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))
                         '(core-save-async-event-loop core-save-async-conflict

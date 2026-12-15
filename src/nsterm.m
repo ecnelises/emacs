@@ -46,6 +46,9 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "blockinput.h"
 #include "sysselect.h"
 #include "nsterm.h"
+#ifdef EMACS_CORE
+# include "core/scene.h"
+#endif
 #include "systime.h"
 #include "character.h"
 #include "xwidget.h"
@@ -4307,7 +4310,7 @@ ns_dumpglyphs_image (struct glyph_string *s, NSRect r)
 
 
 static void
-ns_draw_stretch_glyph_string (struct glyph_string *s)
+ns_draw_stretch_glyph_string (struct glyph_string *s, bool defer_decoration)
 {
   struct face *face;
   NSColor *fg_color;
@@ -4448,7 +4451,7 @@ ns_draw_stretch_glyph_string (struct glyph_string *s)
      decorations will be drawn after drawing the box in
      ns_draw_glyph_string, in order to prevent them from being
      overwritten by the box.  */
-  if (s->face->box == FACE_NO_BOX)
+  if (!defer_decoration && s->face->box == FACE_NO_BOX)
     {
       fg_color = [NSColor colorWithUnsignedLong:
 			    NS_FACE_FOREGROUND (s->face)];
@@ -4692,6 +4695,91 @@ ns_set_glyph_string_gc (struct glyph_string *s)
     emacs_abort ();
 }
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+/* Keep the lifetime of a glyph string inside this synchronous adapter.
+   Only values enter the portable planner.  */
+static int
+ns_draw_scene (struct glyph_string *s)
+{
+  enum emacs_run_kind kind;
+  switch (s->first_glyph->type)
+    {
+    case CHAR_GLYPH: kind = EMACS_RUN_TEXT; break;
+    case COMPOSITE_GLYPH: kind = EMACS_RUN_COMPOSITE; break;
+    case GLYPHLESS_GLYPH: kind = EMACS_RUN_GLYPHLESS; break;
+    case STRETCH_GLYPH: kind = EMACS_RUN_STRETCH; break;
+    case IMAGE_GLYPH: kind = EMACS_RUN_IMAGE; break;
+    case XWIDGET_GLYPH: kind = EMACS_RUN_WIDGET; break;
+    default: emacs_abort ();
+    }
+  struct emacs_run run = {
+    .kind = kind, .x = s->x, .y = s->y, .width = s->width,
+    .height = s->height, .background_width = s->background_width,
+    .boxed = s->face->box != FACE_NO_BOX, .overlap = s->for_overlaps,
+    .continuation = kind == EMACS_RUN_COMPOSITE && s->cmp_from > 0
+      && !s->first_glyph->u.cmp.automatic,
+    .decorated = s->face->underline || s->face->overline_p || s->face->strike_through_p,
+    .clip_overhang = !s->clip_head && !s->clip_tail
+      && ((s->prev && s->prev->hl != s->hl && s->left_overhang)
+          || (s->next && s->next->hl != s->hl && s->right_overhang))
+  };
+  NSRect clips[2];
+  int n = ns_get_glyph_string_clip_rect (s, clips);
+  for (int j = 0; j < n; ++j)
+    run.clips[j] = (struct emacs_rect) { NSMinX (clips[j]), NSMinY (clips[j]),
+                                         NSWidth (clips[j]), NSHeight (clips[j]) };
+  const struct emacs_scene scene = emacs_plan_run (&run);
+  for (size_t i = 0; i < scene.count; ++i)
+    {
+      if (i == 0 || i == scene.body)
+        {
+          if (i)
+            ns_unfocus (s->f);
+          if (i == scene.body && run.clip_overhang)
+            for (int j = 0; j < n; ++j)
+              {
+                struct emacs_rect r = scene.body_clips[j];
+                clips[j] = NSMakeRect (r.x, r.y, r.width, r.height);
+              }
+          ns_focus (s->f, clips, n);
+        }
+      const struct emacs_paint *paint = &scene.commands[i];
+      switch (paint->op)
+        {
+        case EMACS_PAINT_BACKGROUND:
+          ns_maybe_dumpglyphs_background (s, i < scene.body || kind == EMACS_RUN_COMPOSITE);
+          break;
+        case EMACS_PAINT_BOX:
+          ns_dumpglyphs_box_or_relief (s);
+          break;
+        case EMACS_PAINT_GLYPHS:
+          if (scene.suppress_background)
+            s->background_filled_p = 1;
+          switch (kind)
+            {
+            case EMACS_RUN_TEXT: ns_draw_glyph_string_foreground (s); break;
+            case EMACS_RUN_COMPOSITE: ns_draw_composite_glyph_string_foreground (s); break;
+            case EMACS_RUN_GLYPHLESS: ns_draw_glyphless_glyph_string_foreground (s); break;
+            case EMACS_RUN_STRETCH: ns_draw_stretch_glyph_string (s, true); break;
+            case EMACS_RUN_IMAGE: ns_dumpglyphs_image (s, clips[0]); break;
+            case EMACS_RUN_WIDGET: x_draw_xwidget_glyph_string (s); break;
+            }
+          break;
+        case EMACS_PAINT_DECORATIONS:
+          {
+            unsigned long fg = NS_FACE_FOREGROUND (s->face);
+            NSColor *color = fg || kind == EMACS_RUN_STRETCH
+              ? [NSColor colorWithUnsignedLong:fg] : FRAME_FOREGROUND_COLOR (s->f);
+            ns_draw_text_decoration (s, s->face, color, paint->width, paint->x);
+          }
+          break;
+        }
+    }
+  ns_unfocus (s->f);
+  return n;
+}
+#endif
+
 static void
 ns_draw_glyph_string (struct glyph_string *s)
 /* --------------------------------------------------------------------------
@@ -4701,9 +4789,6 @@ ns_draw_glyph_string (struct glyph_string *s)
   /* TODO (optimize): focus for box and contents draw */
   NSRect r[2];
   int n;
-  char box_drawn_p = 0;
-  struct font *font = s->face->font;
-  if (! font) font = FRAME_FONT (s->f);
 
   NSTRACE ("ns_draw_glyph_string (hl = %u)", s->hl);
 
@@ -4718,12 +4803,12 @@ ns_draw_glyph_string (struct glyph_string *s)
 	if (next->first_glyph->type != IMAGE_GLYPH)
           {
 	    ns_set_glyph_string_gc (next);
-	    n = ns_get_glyph_string_clip_rect (s->next, r);
+	    n = ns_get_glyph_string_clip_rect (next, r);
 	    ns_focus (s->f, r, n);
             if (next->first_glyph->type != STRETCH_GLYPH)
-	      ns_maybe_dumpglyphs_background (s->next, 1);
+	      ns_maybe_dumpglyphs_background (next, 1);
 	    else
-	      ns_draw_stretch_glyph_string (s->next);
+	      ns_draw_stretch_glyph_string (next, false);
 	    ns_unfocus (s->f);
             next->num_clips = 0;
           }
@@ -4731,6 +4816,10 @@ ns_draw_glyph_string (struct glyph_string *s)
 
   ns_set_glyph_string_gc (s);
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  n = ns_draw_scene (s);
+#else
+  char box_drawn_p = 0;
   if (!s->for_overlaps && s->face->box != FACE_NO_BOX
         && (s->first_glyph->type == CHAR_GLYPH
 	    || s->first_glyph->type == COMPOSITE_GLYPH))
@@ -4765,7 +4854,7 @@ ns_draw_glyph_string (struct glyph_string *s)
       break;
 
     case STRETCH_GLYPH:
-      ns_draw_stretch_glyph_string (s);
+      ns_draw_stretch_glyph_string (s, false);
       break;
 
     case CHAR_GLYPH:
@@ -4827,6 +4916,7 @@ ns_draw_glyph_string (struct glyph_string *s)
     }
 
   ns_unfocus (s->f);
+#endif
 
   /* Draw surrounding overhangs. */
   if (s->prev)

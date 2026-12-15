@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "scene.h"
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
+
+/* Check command order through the same C ABI used by Cocoa.  */
+static bool
+sequence (struct emacs_scene scene, const char *ops, size_t body)
+{
+  if (scene.count != strlen (ops) || scene.body != body)
+    return false;
+  for (size_t i = 0; i < scene.count; ++i)
+    if ("BFGD"[scene.commands[i].op] != ops[i])
+      return false;
+  return true;
+}
+
+int
+main (void)
+{
+  struct emacs_run run = {
+    .kind = EMACS_RUN_TEXT, .x = -0.25, .y = 2.5, .width = 10.5,
+    .height = 12, .background_width = 13, .decorated = true,
+    .clips = {{-10, 0, 30, 6}, {1, 9, 20, 12}}
+  };
+  struct emacs_scene scene = emacs_plan_run (&run);
+  CHECK (sequence (scene, "BGD", 0));
+  CHECK (scene.commands[0].width == 13 && scene.commands[1].width == 10.5);
+  CHECK (scene.commands[2].x == -0.25 && scene.commands[2].y == 2.5);
+  CHECK (scene.body_clips[0].x == -10 && scene.body_clips[1].height == 12);
+  run.boxed = run.clip_overhang = true;
+  scene = emacs_plan_run (&run);
+  CHECK (sequence (scene, "BFGD", 2));
+  CHECK (scene.body_clips[0].x == -0.25 && scene.body_clips[0].width == 10.5);
+  CHECK (scene.body_clips[0].y == 2.5 && scene.body_clips[0].height == 3.5);
+  CHECK (scene.body_clips[1].width == 9.25 && scene.body_clips[1].height == 5.5);
+  CHECK (run.clips[1].width == 20);
+  run.clips[1].x = 10.25;
+  run.overlap = true;
+  scene = emacs_plan_run (&run);
+  CHECK (sequence (scene, "G", 0) && scene.suppress_background);
+  CHECK (scene.body_clips[1].width == 0);
+  run.overlap = run.boxed = false;
+  run.kind = EMACS_RUN_COMPOSITE;
+  run.continuation = true;
+  scene = emacs_plan_run (&run);
+  CHECK (sequence (scene, "GD", 0) && scene.suppress_background);
+  run.continuation = false;
+  CHECK (sequence (emacs_plan_run (&run), "BGD", 0));
+  run.kind = EMACS_RUN_STRETCH;
+  CHECK (sequence (emacs_plan_run (&run), "GD", 0));
+  run.boxed = true;
+  scene = emacs_plan_run (&run);
+  CHECK (sequence (scene, "GFD", 0) && scene.commands[2].width == 13);
+  run.kind = EMACS_RUN_GLYPHLESS;
+  CHECK (sequence (emacs_plan_run (&run), "BGF", 0));
+  run.kind = EMACS_RUN_IMAGE;
+  CHECK (sequence (emacs_plan_run (&run), "GF", 0));
+  run.kind = EMACS_RUN_WIDGET;
+  CHECK (sequence (emacs_plan_run (&run), "GF", 0));
+
+  for (int kind = EMACS_RUN_TEXT; kind <= EMACS_RUN_WIDGET; ++kind)
+    for (unsigned flags = 0; flags < 32; ++flags)
+      {
+        run.kind = kind;
+        run.boxed = flags & 1;
+        run.overlap = flags & 2;
+        run.continuation = flags & 4;
+        run.decorated = flags & 8;
+        run.clip_overhang = flags & 16;
+        scene = emacs_plan_run (&run);
+        CHECK (scene.count <= 4 && scene.body < scene.count);
+        int glyphs = 0, boxes = 0;
+        for (size_t i = 0; i < scene.count; ++i)
+          {
+            glyphs += scene.commands[i].op == EMACS_PAINT_GLYPHS;
+            boxes += scene.commands[i].op == EMACS_PAINT_BOX;
+            if (scene.commands[i].op == EMACS_PAINT_DECORATIONS)
+              CHECK (i + 1 == scene.count && run.decorated && !run.overlap);
+          }
+        CHECK (glyphs == 1 && boxes == (run.boxed && !run.overlap));
+      }
+  return 0;
+}
