@@ -156,6 +156,13 @@ Use nil in place of t to disable it. With tic, test detection using
 
     cmake --build --preset terminal --target check-tty-sync
 
+For a terminal and multiplexer supporting Kitty keyboard flag 1, use
+M-x tty-kitty-keyboard-mode in the Unix CMake build. This is opt-in.
+Bind <tab> separately from C-i. See EVOLUTION.md for more examples.
+To test with a simulated terminal, run
+
+    cmake --build --preset terminal --target check-tty-keyboard
+
 For a macOS Cocoa editor, run
 
     cmake --preset cocoa

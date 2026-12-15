@@ -6441,10 +6441,15 @@ make_lispy_event (struct input_event *event)
 	c |= (event->modifiers
 	      & (meta_modifier | alt_modifier
 		 | hyper_modifier | super_modifier | ctrl_modifier));
-	/* Distinguish Shift-SPC from SPC.  */
-	if ((event->code) == 040
-	    && event->modifiers & shift_modifier)
-	  c |= shift_modifier;
+	/* Kitty flag 1 supplies an unshifted base key.  Keep Shift on
+           punctuation without guessing a keyboard layout.  Letters
+           already carry case, and Shift-SPC is distinct on every GUI.  */
+        if ((event->modifiers & shift_modifier)
+            && (event->code == ' '
+                || (FRAMEP (event->frame_or_window)
+                    && FRAME_TERMCAP_P (XFRAME (event->frame_or_window))
+                    && !uppercasep (event->code) && !lowercasep (event->code))))
+          c |= shift_modifier;
 	button_down_time = 0;
 	XSETFASTINT (lispy_c, c);
 	return lispy_c;
@@ -8264,6 +8269,41 @@ gobble_input (void)
   return nread;
 }
 
+#if defined EMACS_CORE && !defined DOS_NT && !defined HAVE_ANDROID
+/* Translate before queuing, so encoded C-g can interrupt running Lisp.
+   As in the xterm keymap, the terminal Alt key acts as Emacs Meta.  */
+static void
+tty_key_event (struct input_event *event, struct emacs_tty_key key)
+{
+  unsigned flags = key.modifiers;
+  event->modifiers = ((flags & EMACS_TTY_SHIFT ? shift_modifier : 0)
+                      | (flags & EMACS_TTY_CTRL ? ctrl_modifier : 0)
+                      | (flags & EMACS_TTY_SUPER ? super_modifier : 0)
+                      | (flags & EMACS_TTY_HYPER ? hyper_modifier : 0)
+                      | (flags & (EMACS_TTY_ALT | EMACS_TTY_META)
+                         ? meta_modifier : 0));
+  event->code = key.code;
+  if (key.kind == EMACS_TTY_FUNCTION)
+    event->kind = NON_ASCII_KEYSTROKE_EVENT;
+  else if (key.code >= 128)
+    event->kind = MULTIBYTE_CHAR_KEYSTROKE_EVENT;
+  else
+    {
+      event->kind = ASCII_KEYSTROKE_EVENT;
+      if ((flags & EMACS_TTY_SHIFT) && 'a' <= key.code && key.code <= 'z')
+        event->code -= 'a' - 'A';
+      /* Preserve the ordinary tty rule of ignoring bytes read after
+         the interrupt, including additional key repeats.  */
+      if (event->modifiers == ctrl_modifier
+          && make_ctrl_char (event->code) == quit_char)
+        {
+          event->code = quit_char;
+          event->modifiers = 0;
+        }
+    }
+}
+#endif
+
 /* This is the tty way of reading available input.
 
    Note that each terminal device has its own `struct terminal' object,
@@ -8360,20 +8400,26 @@ tty_read_avail_input (struct terminal *terminal,
 #elif defined USG || defined CYGWIN
   /* Read some input if available, but don't wait.  */
   n_to_read = sizeof cbuf;
-  fcntl (fileno (tty->input), F_SETFL, O_NONBLOCK);
 #else
 # error "Cannot read without possibly delaying"
 #endif
 
+  /* A partial key can still become an ordinary byte sequence.  Leave
+     space for every retained byte in both cbuf and the event queue.  */
+  int pending = tty->kitty_pending;
+  n_to_read = min (n_to_read, (int) sizeof cbuf - pending);
 #ifdef subprocesses
-  /* Don't read more than we can store.  */
-  if (n_to_read > buffer_free)
-    n_to_read = buffer_free;
-#endif	/* subprocesses */
+  n_to_read = min (n_to_read, buffer_free - pending);
+#endif
+  if (n_to_read <= 0)
+    return 0;
 
   /* Now read; for one reason or another, this will not block.
      NREAD is set to the number of chars read.  */
-  nread = emacs_read (fileno (tty->input), (char *) cbuf, n_to_read);
+#if !defined USABLE_FIONREAD && (defined USG || defined CYGWIN)
+  fcntl (fileno (tty->input), F_SETFL, O_NONBLOCK);
+#endif
+  nread = emacs_read (fileno (tty->input), (char *) cbuf + pending, n_to_read);
   /* POSIX infers that processes which are not in the session leader's
      process group won't get SIGHUPs at logout time.  BSDI adheres to
      this part standard and returns -1 from read (0) with errno==EIO
@@ -8399,6 +8445,12 @@ tty_read_avail_input (struct terminal *terminal,
   if (nread <= 0)
     return nread;
 
+  if (pending)
+    {
+      memcpy (cbuf, tty->kitty_prefix, pending);
+      nread += pending;
+      tty->kitty_pending = 0;
+    }
 #endif /* not MSDOS */
 #endif /* not WINDOWSNT */
 
@@ -8406,14 +8458,38 @@ tty_read_avail_input (struct terminal *terminal,
     {
       struct input_event buf;
       EVENT_INIT (buf);
-      buf.kind = ASCII_KEYSTROKE_EVENT;
-      buf.modifiers = 0;
-      if (tty->meta_key == 1 && (cbuf[i] & 0x80))
-        buf.modifiers = meta_modifier;
-      if (tty->meta_key < 2)
-        cbuf[i] &= ~0x80;
-
-      buf.code = cbuf[i];
+#if defined EMACS_CORE && !defined DOS_NT && !defined HAVE_ANDROID
+      struct emacs_tty_key key = { .kind = EMACS_TTY_RAW };
+      if (tty->kitty_active)
+        {
+          key = emacs_decode_tty_key (cbuf + i, nread - i, tty->kitty_pasting);
+          if (!key.length)
+            {
+              eassert (nread - i < EMACS_TTY_PREFIX_MAX);
+              memcpy (tty->kitty_prefix, cbuf + i, nread - i);
+              tty->kitty_pending = nread - i;
+              break;
+            }
+          if (key.kind == EMACS_TTY_PASTE_BEGIN || key.kind == EMACS_TTY_PASTE_END)
+            /* Leave both delimiters and pasted bytes to xterm.el.  */
+            tty->kitty_pasting = key.kind == EMACS_TTY_PASTE_BEGIN;
+        }
+      if (key.kind == EMACS_TTY_CHAR || key.kind == EMACS_TTY_FUNCTION)
+        {
+          tty_key_event (&buf, key);
+          i += key.length - 1;
+        }
+      else
+#endif
+        {
+          buf.kind = ASCII_KEYSTROKE_EVENT;
+          buf.modifiers = 0;
+          if (tty->meta_key == 1 && (cbuf[i] & 0x80))
+            buf.modifiers = meta_modifier;
+          if (tty->meta_key < 2)
+            cbuf[i] &= ~0x80;
+          buf.code = cbuf[i];
+        }
       /* Set the frame corresponding to the active tty.  Note that the
          value of selected_frame is not reliable here, redisplay tends
          to temporarily change it.  However, if the selected frame is a

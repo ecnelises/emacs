@@ -21,6 +21,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #include <stdio.h>
 #include "dispextern.h"
+#include "core/ttykey.h"
 
 /* Each termcap frame points to its own struct tty_output object in
    the output_data.tty field.  The tty_output structure contains the
@@ -61,6 +62,11 @@ struct tty_display_info
 
   /* True while the outermost matrix write owns DEC mode 2026.  */
   bool_bf sync_output_active : 1;
+
+  /* Kitty flag 1 is scoped to a terminal, even with multiple frames.  */
+  bool kitty_enabled, kitty_active, kitty_pasting;
+  unsigned char kitty_prefix[EMACS_TTY_PREFIX_MAX];
+  unsigned char kitty_pending;
 
   FILE *termscript;             /* If nonzero, send all terminal output
                                    characters to this stream also.  */

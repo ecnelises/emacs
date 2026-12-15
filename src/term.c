@@ -223,6 +223,21 @@ tty_ring_bell (struct frame *f)
     }
 }
 
+/* Push only while using this terminal's alternate screen.  */
+static void
+tty_kitty_set_active (struct tty_display_info *tty, bool active)
+{
+  if (tty->kitty_active == active)
+    return;
+  const char *sequence = active ? "\033[>1u" : "\033[<u";
+  fputs (sequence, tty->output);
+  if (tty->termscript)
+    fputs (sequence, tty->termscript);
+  tty->kitty_active = active;
+  tty->kitty_pasting = false;
+  tty->kitty_pending = 0;
+}
+
 /* Set up termcap modes for Emacs. */
 
 static void
@@ -280,6 +295,7 @@ tty_set_terminal_modes (struct terminal *terminal)
       OUTPUT_IF (tty, tty->TS_keypad_mode);
       losecursor (tty);
       tty_send_additional_strings (terminal, Qtty_mode_set_strings);
+      tty_kitty_set_active (tty, tty->kitty_enabled);
       fflush (tty->output);
     }
 }
@@ -295,6 +311,7 @@ tty_reset_terminal_modes (struct terminal *terminal)
     {
       if (tty->sync_output_active)
         tty_sync_output (tty, false);
+      tty_kitty_set_active (tty, false);
       tty_send_additional_strings (terminal, Qtty_mode_reset_strings);
       tty_turn_off_highlight (tty);
       tty_turn_off_insert (tty);
@@ -2471,6 +2488,37 @@ frame's terminal). */)
 }
 
 #ifndef HAVE_ANDROID
+
+#if defined EMACS_CORE && !defined DOS_NT
+DEFUN ("tty-kitty-keyboard-mode", Ftty_kitty_keyboard_mode,
+       Stty_kitty_keyboard_mode, 0, 2, "P", doc: /* Toggle Kitty keyboard disambiguation on TTY.
+With a positive prefix argument ARG enable it, otherwise disable it.
+With no ARG toggle it.  Return non-nil if enabled.
+TTY defaults to the selected frame's terminal.  Enable only when
+the terminal and any multiplexer support Kitty keyboard flag 1.
+Use the symbol `status' as ARG to read the setting without changing it.  */)
+  (Lisp_Object arg, Lisp_Object tty)
+{
+  struct terminal *terminal = decode_tty_terminal (tty);
+  if (!terminal)
+    error ("Not a tty terminal");
+  struct tty_display_info *display = terminal->display_info.tty;
+  if (!EQ (arg, Qstatus))
+    {
+      bool enable = NILP (arg) ? !display->kitty_enabled
+                    : XFIXNUM (Fprefix_numeric_value (arg)) > 0;
+      block_input ();
+      display->kitty_enabled = enable;
+      if (display->output && display->term_initted)
+        {
+          tty_kitty_set_active (display, enable);
+          fflush (display->output);
+        }
+      unblock_input ();
+    }
+  return display->kitty_enabled ? Qt : Qnil;
+}
+#endif
 
 DEFUN ("tty--set-output-buffer-size", Ftty__set_output_buffer_size,
        Stty__set_output_buffer_size, 1, 2, 0, doc:
@@ -5154,6 +5202,9 @@ non-nil to enable this optimization.  */);
   defsubr (&Ssuspend_tty);
   defsubr (&Sresume_tty);
 #ifndef HAVE_ANDROID
+#if defined EMACS_CORE && !defined DOS_NT
+  defsubr (&Stty_kitty_keyboard_mode);
+#endif
   defsubr (&Stty__set_output_buffer_size);
   defsubr (&Stty__output_buffer_size);
 #endif /* !HAVE_ANDROID */
@@ -5182,6 +5233,7 @@ non-nil to enable this optimization.  */);
   encode_terminal_dst = NULL;
 #endif
 
+  DEFSYM (Qstatus, "status");
   DEFSYM (Qtty_synchronized_output, "tty-synchronized-output");
   DEFSYM (Qtty_mode_set_strings, "tty-mode-set-strings");
   DEFSYM (Qtty_mode_reset_strings, "tty-mode-reset-strings");

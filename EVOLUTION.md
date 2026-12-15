@@ -1117,6 +1117,55 @@ They exclude the terminal emulator and display. Short rows leave more
 blank cells to batch. In a separate 80-column split-window comparison
 with colored margins and an indicator, all 14,740 output bytes matched.
 
+### Kitty keyboard disambiguation
+
+The Unix CMake editor supports the disambiguation flag of the
+[Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
+It starts disabled. In a terminal that supports flag 1 throughout the
+connection, including any multiplexer, use `M-x tty-kitty-keyboard-mode`
+or evaluate the following in the intended terminal frame.
+
+```elisp
+(tty-kitty-keyboard-mode 1)
+(keymap-global-set "<tab>" #'indent-for-tab-command)
+(keymap-global-set "C-i" #'completion-at-point)
+(keymap-global-set "C-;" #'comment-line)
+(keymap-global-set "s-a" #'mark-whole-buffer)
+```
+
+The bindings are examples and affect all frames. The mode itself is
+per terminal. Query it with `(tty-kitty-keyboard-mode 'status)`, disable
+with `(tty-kitty-keyboard-mode -1)`, or pass a frame or terminal as
+the second argument. No Elisp or Chez changes are required by default.
+When enabled, replace bindings to raw CSI bytes with bindings to events.
+Physical Tab, Return, Backspace and Escape produce named keys. Explicit
+bindings for those events take precedence over Emacs function-key
+fallbacks. Control-i still produces character 9. Alt and Meta both
+map to Emacs Meta. Super and Hyper retain their own bits.
+
+The parser in `src/core/ttykey.cpp` runs before the input queue so an
+encoded Control-g can request a quit during Lisp execution. Incomplete
+sequences use bounded per-terminal storage. Ordinary text, bracketed
+paste payloads and unrecognized sequences continue through the normal
+byte path. The editor pushes flag 1 on activation and pops it on
+disable, suspend or terminal reset. Resume pushes it again when enabled.
+Mode transitions and input discard clear partial sequences.
+
+There is no automatic negotiation. On unsupported terminals a standalone
+ESC can be held as an incomplete prefix. Disable the mode before switching
+to an incompatible path. This implementation does not request key release
+events, alternate key codes, associated text or all-keys reporting. It
+handles common navigation, function and keypad codes, with no dedicated
+mapping for media keys. A compositor or terminal can intercept shortcuts
+before Emacs sees them.
+
+Run `ctest --preset core -R core.ttykey` for parser boundaries, invalid
+inputs and all modifier values. Run `cmake --build --preset terminal
+--target check-tty-keyboard` or use the `cocoa` preset for a PTY test
+with synthetic input, split writes, distinct Tab and Control-i bindings,
+paste, a busy Lisp loop, suspend/resume and balanced push/pop output.
+The PTY test does not verify a physical keyboard or terminal emulator.
+
 ### Synchronized terminal output
 
 On Unix a terminal with a terminfo `Sync` string that expands to

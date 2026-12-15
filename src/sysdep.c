@@ -376,6 +376,8 @@ discard_tty_input (void)
       {
         if (tty->input)         /* Is the device suspended? */
           {
+            tty->kitty_pending = 0;
+            tty->kitty_pasting = false;
             emacs_get_tty (fileno (tty->input), &buf);
             emacs_set_tty (fileno (tty->input), &buf, 0);
           }

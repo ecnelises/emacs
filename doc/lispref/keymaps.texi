@@ -1980,6 +1980,21 @@ the terminal, the terminal emits the character sequence @kbd{C-c
 keyboard input (via the input coding system specified by
 @code{keyboard-coding-system}).  @xref{Terminal I/O Encoding}.
 
+@defun tty-kitty-keyboard-mode &optional arg tty
+In Unix CMake builds, toggle Kitty keyboard disambiguation on the
+text terminal @var{tty}, which defaults to the selected frame's
+terminal.  A positive numeric @var{arg} enables the mode, zero or a
+negative number disables it, and the symbol @code{status} queries it.
+The return value is non-@code{nil} if enabled.
+
+The default is off.  Enable it only on terminals supporting Kitty
+keyboard flag 1, including any intervening multiplexer.  Emacs then
+decodes recognized sequences before @code{input-decode-map}.  Bind
+@code{[tab]} for the physical @key{TAB} key and @code{[9]} for
+@kbd{C-i}.  The usual function-key fallback can still apply if the
+named key has no binding.
+@end defun
+
 @defvar input-decode-map
 This variable holds a keymap that describes the character sequences sent
 by function keys on an ordinary character terminal.
