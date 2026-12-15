@@ -17,6 +17,38 @@
     (unless (and (equal actual size) (equal xy positions))
       (error "%S gave %S %S, expected %S %S" text actual xy size positions))))
 
+(defun core-tty-fill ()
+  "Exercise reversed row padding, split-window borders and margin fills."
+  (setq-local display-fill-column-indicator-character ?%
+              display-fill-column-indicator-column 12)
+  (display-fill-column-indicator-mode 1)
+  (set-window-margins nil 3 3)
+  (core-tty-case "אבג\tד" '(9 . 1)
+                 '((73 . 0) (72 . 0) (71 . 0) (70 . 0) (65 . 0) (64 . 0)))
+  (set-window-margins nil 0 0)
+  (set-face-background 'margin "red")
+  (split-window-right)
+  (set-window-margins nil 2 3)
+  (let ((trace (make-temp-file "tty-fill-")))
+    (unwind-protect
+        (progn
+          (open-termscript trace)
+          (unwind-protect
+              (progn
+                (core-tty-case "אבג\tד" '(9 . 1)
+                               '((34 . 0) (33 . 0) (32 . 0) (31 . 0) (26 . 0) (25 . 0)))
+                (core-tty-case "A界\tZ" '(9 . 1)
+                               '((0 . 0) (1 . 0) (3 . 0) (8 . 0) (9 . 0)))
+                (core-tty-case "אב界ג" '(5 . 1)
+                               '((34 . 0) (33 . 0) (32 . 0) (30 . 0) (29 . 0))))
+            (open-termscript nil))
+          (with-temp-buffer
+            (insert-file-contents-literally trace)
+            (goto-char (point-min))
+            (unless (search-forward "%" nil t)
+              (error "Missing fill-column indicator in terminal output"))))
+      (delete-file trace))))
+
 (defun core-tty-child ()
   (let ((result
          (condition-case err
@@ -41,6 +73,7 @@
                               '(7 . 1) '((0 . 0) (1 . 0) (6 . 0) (7 . 0)))
                (core-tty-case (concat (make-string 77 ?x) "\tZ") '(79 . 2)
                               '((77 . 0) (1 . 1) (2 . 1)))
+               (core-tty-fill)
                "ok")
            (error (error-message-string err)))))
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))

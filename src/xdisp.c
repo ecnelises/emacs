@@ -24340,6 +24340,32 @@ append_space_for_newline (struct it *it, bool default_face_p)
   return false;
 }
 
+/* Fill COUNT terminal columns, leaving the iterator as if the last
+   space had just been produced.  Run the normal dispatch once for
+   bidi direction, face lifetime, box flags and one-cell metrics.
+   Batch the remaining spaces before advancing the logical position,
+   even if the row has no more physical slots.  */
+static void
+tty_fill_blanks (struct it *it, int count)
+{
+  if (count <= 0)
+    return;
+
+  eassert (it->what == IT_CHARACTER && it->char_to_display == ' ');
+  PRODUCE_GLYPHS (it);
+  if (--count > 0)
+    {
+      tty_append_spaces (it, count);
+      /* As in produce_glyphs, margins have no effect on text X.  */
+      if (it->area == TEXT_AREA)
+        {
+          it->current_x += count;
+          if (it->continuation_lines_width && it->string_from_prefix_prop_p)
+            it->wrap_prefix_width = it->current_x;
+        }
+    }
+}
+
  /* Extend the face of the last glyph in the text area of IT->glyph_row
     to the end of the display line.  Also fill the window margins with
     the 'margin' face.  If the text area is empty, a space glyph is
@@ -24703,7 +24729,7 @@ extend_face_to_end_of_line (struct it *it)
       /* Save some values that must not be changed.  */
       int saved_x = it->current_x;
       struct text_pos saved_pos = it->position;
-      Lisp_Object saved_object = it->object;;
+      Lisp_Object saved_object = it->object;
       enum display_element_type saved_what = it->what;
 
       it->what = IT_CHARACTER;
@@ -24735,16 +24761,8 @@ extend_face_to_end_of_line (struct it *it)
 
 	  it->area = LEFT_MARGIN_AREA;
 	  it->face_id = margin_fill_face_id;
-	  while (it->glyph_row->used[LEFT_MARGIN_AREA]
-		 < WINDOW_LEFT_MARGIN_WIDTH (it->w)
-		 && g < it->glyph_row->glyphs[TEXT_AREA])
-	    {
-	      PRODUCE_GLYPHS (it);
-	      /* term.c:produce_glyphs advances it->current_x only for
-		 TEXT_AREA.  */
-	      it->current_x += it->pixel_width;
-	      g++;
-	    }
+	  tty_fill_blanks (it, WINDOW_LEFT_MARGIN_WIDTH (it->w)
+			   - it->glyph_row->used[LEFT_MARGIN_AREA]);
 
 	  it->current_x = saved_x;
 	  it->area = TEXT_AREA;
@@ -24772,25 +24790,24 @@ extend_face_to_end_of_line (struct it *it)
       const int indicator_column =
 	fill_column_indicator_column (it, 1) - it->first_visible_x;
 
-      /* Display fill-column indicator if needed.  */
-      while (it->current_x <= it->last_visible_x)
-	{
-	  if (it->current_x != indicator_column)
-	    PRODUCE_GLYPHS (it);
-	  else
-	    {
-	      int saved_face_id = it->face_id;
-	      it->face_id
-		= merge_faces (it->w, Qfill_column_indicator, 0, extend_face_id);
-	      it->c = it->char_to_display
-		= XFIXNAT (Vdisplay_fill_column_indicator_character);
-
-	      PRODUCE_GLYPHS (it);
-
-	      it->face_id = saved_face_id;
-	      it->c = it->char_to_display = ' ';
-	    }
-	}
+      /* Split at most once for the indicator.  Advancing through a
+         run one space at a time repeatedly shifts the whole RTL row
+         and also walks invisible columns in hscrolled windows.  */
+      if (it->current_x <= indicator_column
+          && indicator_column <= it->last_visible_x)
+        {
+          tty_fill_blanks (it, indicator_column - it->current_x);
+          int saved_face_id = it->face_id;
+          it->face_id
+            = merge_faces (it->w, Qfill_column_indicator, 0, extend_face_id);
+          it->c = it->char_to_display
+            = XFIXNAT (Vdisplay_fill_column_indicator_character);
+          PRODUCE_GLYPHS (it);
+          it->face_id = saved_face_id;
+          it->c = it->char_to_display = ' ';
+        }
+      if (it->current_x <= it->last_visible_x)
+        tty_fill_blanks (it, it->last_visible_x - it->current_x + 1);
 
       if (WINDOW_RIGHT_MARGIN_WIDTH (it->w) > 0
 	  && (it->glyph_row->used[RIGHT_MARGIN_AREA]
@@ -24800,22 +24817,10 @@ extend_face_to_end_of_line (struct it *it)
 	      || FACE_FROM_ID (f, margin_fill_face_id)->background
 	      != FRAME_BACKGROUND_PIXEL (f)))
 	{
-	  struct glyph *g = it->glyph_row->glyphs[RIGHT_MARGIN_AREA];
-	  struct glyph *e = g + it->glyph_row->used[RIGHT_MARGIN_AREA];
-
-	  for ( ; g < e; g++)
-	    it->current_x += g->pixel_width;
-
 	  it->area = RIGHT_MARGIN_AREA;
 	  it->face_id = margin_fill_face_id;
-	  while (it->glyph_row->used[RIGHT_MARGIN_AREA]
-		 < WINDOW_RIGHT_MARGIN_WIDTH (it->w)
-		 && g < it->glyph_row->glyphs[LAST_AREA])
-	    {
-	      PRODUCE_GLYPHS (it);
-	      it->current_x += it->pixel_width;
-	      g++;
-	    }
+	  tty_fill_blanks (it, WINDOW_RIGHT_MARGIN_WIDTH (it->w)
+			   - it->glyph_row->used[RIGHT_MARGIN_AREA]);
 
 	  it->area = TEXT_AREA;
 	}

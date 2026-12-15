@@ -1089,9 +1089,33 @@ cmake --build --preset cocoa --target check-tty-layout
 Each target launches its own editor with `-Q -nw` on an 80 by 24 PTY.
 It compares text extents and cursor positions with the pre-refactor
 layout for CJK, combining accents, Hebrew, stretch spaces and tabs,
-including a tab split across two rows. This requires PTY access,
-xterm-256color and the en_US.UTF-8 locale. These checks cover the editor's
-layout. A terminal emulator may render specific fonts differently.
+including a tab split across two rows. It also checks split windows,
+colored margins and the fill-column indicator in terminal output.
+This requires PTY access, xterm-256color and the en_US.UTF-8 locale.
+A terminal emulator may render specific fonts differently.
+
+End-of-line and margin fills dispatch one space normally to establish
+the iterator state and emit the rest together. The fill-column indicator
+splits the blanks into at most two runs. For reversed rows the number
+of moves per blank run is now bounded by two regardless of window width.
+Actual text can still require one move per character.
+
+A local macOS measurement used a 320 by 24 PTY with 20 rows of repeated
+Hebrew aleph, no mode line and no fill-column indicator. After an initial
+redisplay, each sample alternated the buffer's face between bold and
+italic 150 times, forcing redisplay after each change. Median elapsed
+milliseconds over three samples per length were
+
+| Characters per row | 9337f126200 | Batched fills |
+| ---: | ---: | ---: |
+| 3 | 114 | 26 |
+| 120 | 178 | 97 |
+| 260 | 246 | 222 |
+
+These times include changing text properties and writing to the PTY.
+They exclude the terminal emulator and display. Short rows leave more
+blank cells to batch. In a separate 80-column split-window comparison
+with colored margins and an indicator, all 14,740 output bytes matched.
 
 ### Ordered Cocoa drawing
 
