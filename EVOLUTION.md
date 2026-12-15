@@ -323,6 +323,13 @@ No init file changes are required. Completed commands taking at least
 nested commands and waits for user input. They exclude the next redisplay.
 A slow sample alone does not establish a rendering stall.
 
+After loading `cf-emacs-refactoring`, use `M-x cf-emacs-jank-report`
+and refresh with `g`. The Pre and Post columns measure command hooks.
+Body includes dispatch and bookkeeping. GCs counts collections across
+all phases, which can overlap those timings. For programmatic access,
+`(command-jank-samples nil t)` returns vectors of the form
+`[command total pre body post gcs]` without clearing the history.
+
 Run the following from the checkout root in an editable text buffer
 with undo enabled. Set `cf-emacs-chez-program` to the absolute executable
 path if Chez is installed under a name other than chez or chezscheme.

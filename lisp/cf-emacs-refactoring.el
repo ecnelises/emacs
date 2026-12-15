@@ -27,6 +27,43 @@
     ('chez-snapshot (and (cf-emacs--chez) t))
     (_ nil)))
 
+(declare-function command-jank-samples "keyboard.c" (&optional clear details))
+
+(defun cf-emacs--refresh-jank (&rest _ignored)
+  "Refresh the current latency report."
+  (let ((inhibit-read-only t)
+        (samples (command-jank-samples nil t)))
+    (erase-buffer)
+    (insert "Slow commands in milliseconds, newest first.  g refreshes, q quits.\n"
+            "Times include nested input waits and exclude the next redisplay.\n\n")
+    (insert (format "%10s %9s %9s %9s %4s  %s\n"
+                    "Total" "Pre" "Body" "Post" "GCs" "Command"))
+    (unless samples (insert "No samples recorded.\n"))
+    (pcase-dolist (`[,command ,total ,pre ,body ,post ,gcs] samples)
+      (insert (format "%10.2f %9.2f %9.2f %9.2f %4d  %s\n"
+                      total pre body post gcs
+                      (if command (prin1-to-string command) "<anonymous>"))))
+    (goto-char (point-min))
+    (set-buffer-modified-p nil)))
+
+(defvar cf-emacs--jank-buffer nil)
+
+(defun cf-emacs-jank-report ()
+  "Show slow commands, hook timings and collection counts."
+  (interactive)
+  (unless (cf-emacs-capability-p 'command-jank)
+    (user-error "No command latency sampler in this editor"))
+  (unless (and (buffer-live-p cf-emacs--jank-buffer)
+               (eq (buffer-local-value 'revert-buffer-function cf-emacs--jank-buffer)
+                   #'cf-emacs--refresh-jank))
+    (setq cf-emacs--jank-buffer (generate-new-buffer "*Command Latency*"))
+    (with-current-buffer cf-emacs--jank-buffer
+      (special-mode)
+      (setq-local revert-buffer-function #'cf-emacs--refresh-jank)))
+  (with-current-buffer cf-emacs--jank-buffer
+    (cf-emacs--refresh-jank))
+  (pop-to-buffer cf-emacs--jank-buffer))
+
 (defun cf-emacs--unicode-text (text)
   "Reject TEXT that cannot round-trip as UTF-8 scalar values."
   (let ((case-fold-search nil))

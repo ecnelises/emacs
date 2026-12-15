@@ -1310,40 +1310,77 @@ some_mouse_moved (void)
    retain command symbols, never key sequences, closures or buffer text.  */
 enum { JANK_CAPACITY = 64 };
 static Lisp_Object jank_commands;
-static double jank_ms[JANK_CAPACITY];
+struct command_timing
+{
+  struct timespec start, after_pre, before_post;
+  EMACS_INT collections;
+};
+
+struct jank_sample
+{
+  double total, pre, body, post;
+  EMACS_INT collections;
+};
+
+static struct jank_sample jank_samples[JANK_CAPACITY];
 static int jank_next, jank_count;
 
-static void
-record_command_latency (struct timespec start, Lisp_Object command)
+static double
+command_elapsed_ms (struct timespec start, struct timespec end)
 {
-  double ms = 1000 * timespectod (timespec_sub (monotonic_coarse_timespec (),
-                                               start));
+  return 1000 * timespectod (timespec_sub (end, start));
+}
+
+static void
+record_command_latency (const struct command_timing *t, Lisp_Object command)
+{
+  struct timespec end = monotonic_coarse_timespec ();
+  double ms = command_elapsed_ms (t->start, end);
   if (command_jank_threshold <= 0 || ms < command_jank_threshold)
     return;
 
   ASET (jank_commands, jank_next, SYMBOLP (command) ? command : Qnil);
-  jank_ms[jank_next] = ms;
+  jank_samples[jank_next] = (struct jank_sample) {
+    ms,
+    command_elapsed_ms (t->start, t->after_pre),
+    command_elapsed_ms (t->after_pre, t->before_post),
+    command_elapsed_ms (t->before_post, end),
+    /* Lisp can reset or rebind gcs-done during a command.  */
+    (0 <= t->collections && t->collections <= gcs_done
+     ? gcs_done - t->collections : 0)
+  };
   jank_next = (jank_next + 1) % JANK_CAPACITY;
   if (jank_count < JANK_CAPACITY)
     ++jank_count;
 }
 
 DEFUN ("command-jank-samples", Fcommand_jank_samples, Scommand_jank_samples,
-       0, 1, 0,
+       0, 2, 0,
        doc: /* Return up to 64 slow commands, most recently completed first.
 Each entry is (COMMAND . MILLISECONDS).  COMMAND is the remapped command
 symbol or nil for non-symbol bindings.  Elapsed time includes command
 hooks and nested waits.  Only normally completed commands are sampled.
+With non-nil DETAILS, each entry is instead the vector
+[COMMAND TOTAL PRE BODY POST GCS].  Times are in milliseconds.  PRE and
+POST measure the respective hooks, BODY includes command dispatch and
+bookkeeping, and GCS counts collections across all three phases.
 With non-nil CLEAR, also discard the samples after reading them.
 See `command-jank-threshold'.  */)
-  (Lisp_Object clear)
+  (Lisp_Object clear, Lisp_Object details)
 {
   Lisp_Object result = Qnil;
   for (int i = jank_count; i > 0; --i)
     {
       int slot = (jank_next + JANK_CAPACITY - i) % JANK_CAPACITY;
-      result = Fcons (Fcons (AREF (jank_commands, slot),
-                             make_float (jank_ms[slot])), result);
+      struct jank_sample sample = jank_samples[slot];
+      Lisp_Object command = AREF (jank_commands, slot);
+      Lisp_Object total = make_float (sample.total);
+      Lisp_Object entry = NILP (details)
+        ? Fcons (command, total)
+        : CALLN (Fvector, command, total, make_float (sample.pre),
+                 make_float (sample.body), make_float (sample.post),
+                 make_fixnum (sample.collections));
+      result = Fcons (entry, result);
     }
   if (!NILP (clear))
     {
@@ -1555,16 +1592,20 @@ command_loop_1 (void)
       Vreal_this_command = cmd;
 
       bool measure_command = command_jank_threshold > 0;
-      struct timespec command_start = { 0 };
+      struct command_timing timing = { 0 };
       specpdl_ref command_depth = SPECPDL_INDEX ();
       if (measure_command)
         {
           record_gc_roots (&cmd, 1);
-          command_start = monotonic_coarse_timespec ();
+          timing.collections = gcs_done;
+          timing.start = monotonic_coarse_timespec ();
         }
 
       safe_run_hooks_maybe_narrowed (Qpre_command_hook,
 				     XWINDOW (selected_window));
+
+      if (measure_command)
+        timing.after_pre = monotonic_coarse_timespec ();
 
       if (NILP (Vthis_command))
 	/* nil means key is undefined.  */
@@ -1617,12 +1658,14 @@ command_loop_1 (void)
       last_point_position = last_pt;
       kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg);
 
+      if (measure_command)
+        timing.before_post = monotonic_coarse_timespec ();
       safe_run_hooks_maybe_narrowed (Qpost_command_hook,
 				     XWINDOW (selected_window));
 
       if (measure_command)
         {
-          record_command_latency (command_start, cmd);
+          record_command_latency (&timing, cmd);
           unbind_to (command_depth, Qnil);
         }
 
