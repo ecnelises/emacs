@@ -37,6 +37,8 @@ check_composition (id<NSTextInputClient> view)
   if (![[text string] isEqualToString:@"A中😺B"]
       || !NSEqualRanges (actual, NSMakeRange (0, 5)))
     return "virtual composition";
+  if (![[((NSView *)view) accessibilityValue] isEqual:@"A旧B"])
+    return "composition exposed as committed text";
 
   text = [view attributedSubstringForProposedRange:NSMakeRange (3, 2)
                                        actualRange:&actual];
@@ -66,7 +68,84 @@ check_composition (id<NSTextInputClient> view)
   return "ok";
 }
 
-enum input_action { composition, preview, commit, direct, invalid, partial, cancel };
+static const char *
+check_accessibility (NSView *view, bool hidden)
+{
+  if (![view isAccessibilityElement]
+      || ![[view accessibilityRole] isEqual:NSAccessibilityTextAreaRole])
+    return "missing text area";
+  if ([view isAccessibilitySelectorAllowed:@selector(setAccessibilityValue:)]
+      || [view isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedText:)]
+      || [view isAccessibilitySelectorAllowed:@selector(setAccessibilitySelectedTextRange:)])
+    return "writable text";
+  if (hidden)
+    {
+      if ([[view accessibilityValue] length] || [[view accessibilitySelectedText] length]
+          || [view accessibilityNumberOfCharacters]
+          || [view accessibilitySelectedTextRange].location != NSNotFound
+          || [[view accessibilitySelectedTextRanges] count]
+          || [view accessibilityStringForRange:NSMakeRange (0, 1)]
+          || [view accessibilityLineForIndex:0] != NSNotFound
+          || [view accessibilityRangeForLine:0].location != NSNotFound
+          || [view accessibilityInsertionPointLineNumber] != NSNotFound)
+        return "private text metadata";
+      return "ok";
+    }
+  if (![[view accessibilityValue] isEqual:@"😀\n中e\u0301\n"]
+      || [view accessibilityNumberOfCharacters] != 7
+      || ![[view accessibilitySelectedText] isEqual:@"😀\n中"]
+      || !NSEqualRanges ([view accessibilitySelectedTextRange], NSMakeRange (0, 4))
+      || ![[view accessibilitySelectedTextRanges]
+            isEqual:@[[NSValue valueWithRange:NSMakeRange (0, 4)]]])
+    return "text selection";
+  if (![[view accessibilityStringForRange:NSMakeRange (0, 6)] isEqual:@"😀\n中e\u0301"]
+      || ![[view accessibilityStringForRange:NSMakeRange (7, 0)] isEqual:@""]
+      || [view accessibilityStringForRange:NSMakeRange (1, 2)]
+      || [view accessibilityStringForRange:NSMakeRange (0, 1)]
+      || [view accessibilityStringForRange:NSMakeRange (8, 0)]
+      || [view accessibilityStringForRange:NSMakeRange (2, NSUIntegerMax)])
+    return "text range";
+  if ([view accessibilityInsertionPointLineNumber] != 1
+      || [view accessibilityLineForIndex:1] != 0
+      || [view accessibilityLineForIndex:2] != 0
+      || [view accessibilityLineForIndex:3] != 1
+      || [view accessibilityLineForIndex:7] != 2
+      || [view accessibilityLineForIndex:8] != NSNotFound
+      || [view accessibilityLineForIndex:-1] != NSNotFound
+      || !NSEqualRanges ([view accessibilityRangeForLine:0], NSMakeRange (0, 3))
+      || !NSEqualRanges ([view accessibilityRangeForLine:1], NSMakeRange (3, 4))
+      || !NSEqualRanges ([view accessibilityRangeForLine:2], NSMakeRange (7, 0))
+      || [view accessibilityRangeForLine:3].location != NSNotFound
+      || [view accessibilityRangeForLine:-1].location != NSNotFound)
+    return "line mapping";
+  /* Exercise named attributes as well as the modern protocol.  */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+  if (![[view accessibilityAttributeNames] containsObject:NSAccessibilitySelectedTextRangeAttribute]
+      || ![[view accessibilityParameterizedAttributeNames]
+            containsObject:NSAccessibilityRangeForLineParameterizedAttribute]
+      || ![[view accessibilityAttributeValue:NSAccessibilityRangeForLineParameterizedAttribute
+                                forParameter:@1]
+            isEqual:[NSValue valueWithRange:NSMakeRange (3, 4)]]
+      || ![[view accessibilityAttributeValue:NSAccessibilityLineForIndexParameterizedAttribute
+                                forParameter:@7] isEqual:@2]
+      || [view accessibilityAttributeValue:NSAccessibilityStringForRangeParameterizedAttribute
+                               forParameter:@1]
+      || [view accessibilityIsAttributeSettable:NSAccessibilitySelectedTextAttribute]
+      || [view accessibilityIsAttributeSettable:NSAccessibilityValueAttribute]
+      || ![[view accessibilityAttributeValue:NSAccessibilitySelectedTextAttribute]
+         isEqual:@"😀\n中"]
+      || ![[view accessibilityAttributeValue:NSAccessibilityNumberOfCharactersAttribute]
+            isEqual:@7]
+      || ![[view accessibilityAttributeValue:NSAccessibilityStringForRangeParameterizedAttribute
+                                forParameter:[NSValue valueWithRange:NSMakeRange (3, 3)]]
+            isEqual:@"中e\u0301"])
+    return "AppKit attribute bridge";
+#pragma clang diagnostic pop
+  return "ok";
+}
+
+enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private };
 
 static const char *
 check_replacement (id<NSTextInputClient> view, enum input_action action)
@@ -74,6 +153,9 @@ check_replacement (id<NSTextInputClient> view, enum input_action action)
   NSRange implicit = NSMakeRange (NSNotFound, 0);
   switch (action)
     {
+    case ax:
+    case ax_private:
+      return check_accessibility ((NSView *)view, action == ax_private);
     case preview:
       [view setMarkedText:@"中😺文" selectedRange:NSMakeRange (1, 2)
           replacementRange:NSMakeRange (1, 3)];
@@ -118,8 +200,8 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     {
       enum input_action action = composition;
       const char *names[] = { "composition", "preview", "commit", "direct",
-                              "invalid", "partial", "cancel" };
-      for (int i = 0; i <= cancel; ++i)
+                              "invalid", "partial", "cancel", "ax", "ax-private" };
+      for (int i = 0; i <= ax_private; ++i)
         if (env->eq (env, args[0], env->intern (env, names[i])))
           action = i;
       result = NULL;

@@ -73,6 +73,11 @@ Elisp packages can call buffer-utf16-offset and buffer-utf16-position
 in terminal and graphical builds.  See EVOLUTION.md for examples and
 the handling of offsets inside a surrogate pair.
 
+Cocoa exposes the selected window's narrowed text, selection and logical
+lines to accessibility clients for reading.  Custom password prompts
+should set (setq-local text-conversion-style 'password) before reading
+input to suppress text and selection details in these queries.
+
 On macOS, toolkit-theme tracks the application appearance.
 Use ns-effective-appearance to include a frame's override.  The
 ns-toggle-toolbar command now affects one frame.  Use tool-bar-mode

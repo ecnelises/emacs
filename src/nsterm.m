@@ -7376,8 +7376,9 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
 
 - (NSRect)accessibilityFrame
 {
-  EmacsView *view = FRAME_NS_VIEW (emacsframe);
-  return [[view window] convertRectToScreen: ns_UAZoom_cursor_rect_new];
+  if (windowClosing || !emacsframe)
+    return NSZeroRect;
+  return [[self window] convertRectToScreen: ns_UAZoom_cursor_rect_new];
 }
 
 #endif /* NS_IMPL_COCOA */
@@ -7849,6 +7850,215 @@ ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
           last - split);
   return [NSString stringWithLispString:str];
+}
+
+/* Accessibility reads the committed document, even during composition.
+   Resolve the owner for every request.  AppKit may retain a detached view.  */
+- (struct buffer *)accessibleBufferFrom:(ptrdiff_t *)start to:(ptrdiff_t *)end
+{
+  if (windowClosing || ![NSThread isMainThread])
+    return NULL;
+  ptrdiff_t a, z;
+  struct buffer *b = ns_selection_bounds (emacsframe, &a, &z);
+  if (!b || ns_private_input_p (b))
+    return NULL;
+  if (start) *start = a;
+  if (end) *end = z;
+  return b;
+}
+
+- (BOOL)isAccessibilityElement
+{
+  return !windowClosing && emacsframe != NULL;
+}
+
+- (NSString *)accessibilityRole
+{
+  return NSAccessibilityTextAreaRole;
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector
+{
+  if (selector == @selector (setAccessibilityValue:)
+      || selector == @selector (setAccessibilitySelectedText:)
+      || selector == @selector (setAccessibilitySelectedTextRange:)
+      || selector == @selector (setAccessibilitySelectedTextRanges:)
+      || selector == @selector (setAccessibilityVisibleCharacterRange:))
+    return NO;
+  return [super isAccessibilitySelectorAllowed:selector];
+}
+
+- (id)accessibilityValue
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  return b ? ns_buffer_text (b, BUF_BEGV (b), BUF_ZV (b)) : @"";
+}
+
+- (NSInteger)accessibilityNumberOfCharacters
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  return b ? buf_utf16_length (b, BUF_BEGV (b), BUF_ZV (b)) : 0;
+}
+
+- (NSString *)accessibilitySelectedText
+{
+  ptrdiff_t start, end;
+  struct buffer *b = [self accessibleBufferFrom:&start to:&end];
+  return b ? ns_buffer_text (b, start, end) : @"";
+}
+
+- (NSRange)accessibilitySelectedTextRange
+{
+  ptrdiff_t start, end;
+  struct buffer *b = [self accessibleBufferFrom:&start to:&end];
+  return b ? NSMakeRange (buf_utf16_length (b, BUF_BEGV (b), start),
+                          buf_utf16_length (b, start, end))
+    : NSMakeRange (NSNotFound, 0);
+}
+
+- (NSArray<NSValue *> *)accessibilitySelectedTextRanges
+{
+  NSRange range = [self accessibilitySelectedTextRange];
+  return range.location == NSNotFound ? @[] : @[[NSValue valueWithRange:range]];
+}
+
+- (NSString *)accessibilityStringForRange:(NSRange)range
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  if (!b || range.location == NSNotFound)
+    return nil;
+  /* AX has no actualRange output.  Reject partial surrogate pairs and
+     oversized requests instead of silently returning a different span.  */
+  size_t skip = range.location, length = range.length;
+  ptrdiff_t start = buf_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
+  if (skip)
+    return nil;
+  ptrdiff_t end = buf_utf16_advance (b, start, BUF_ZV (b), &length);
+  return length ? nil : ns_buffer_text (b, start, end);
+}
+
+/* Advance POS in bytes through at most COUNT logical line endings.
+   LF is a single byte even in multibyte buffers.  Never cross the gap
+   in one search or switch the current buffer during an AppKit call.  */
+static ptrdiff_t
+ns_ax_lines (struct buffer *b, ptrdiff_t *pos, ptrdiff_t limit, ptrdiff_t count)
+{
+  ptrdiff_t lines = 0;
+  while (*pos < limit && lines < count)
+    {
+      ptrdiff_t stop = *pos < BUF_GPT_BYTE (b)
+        ? min (limit, BUF_GPT_BYTE (b)) : limit;
+      const unsigned char *p = BUF_BYTE_ADDRESS (b, *pos);
+      const unsigned char *lf = memchr (p, '\n', stop - *pos);
+      if (lf)
+        {
+          *pos += lf - p + 1;
+          ++lines;
+        }
+      else
+        *pos = stop;
+    }
+  return lines;
+}
+
+- (NSRange)accessibilityRangeForLine:(NSInteger)line
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  if (!b || line < 0)
+    return NSMakeRange (NSNotFound, 0);
+  ptrdiff_t pos = BUF_BEGV_BYTE (b);
+  if (ns_ax_lines (b, &pos, BUF_ZV_BYTE (b), line) != line)
+    return NSMakeRange (NSNotFound, 0);
+  ptrdiff_t start = buf_bytepos_to_charpos (b, pos);
+  ns_ax_lines (b, &pos, BUF_ZV_BYTE (b), 1);
+  ptrdiff_t end = buf_bytepos_to_charpos (b, pos);
+  return NSMakeRange (buf_utf16_length (b, BUF_BEGV (b), start),
+                      buf_utf16_length (b, start, end));
+}
+
+- (NSInteger)accessibilityLineForIndex:(NSInteger)index
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  if (!b || index < 0)
+    return NSNotFound;
+  size_t skip = index;
+  ptrdiff_t at = buf_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
+  if (skip && at == BUF_ZV (b))
+    return NSNotFound;
+  ptrdiff_t pos = BUF_BEGV_BYTE (b);
+  return ns_ax_lines (b, &pos, buf_charpos_to_bytepos (b, at), PTRDIFF_MAX);
+}
+
+- (NSInteger)accessibilityInsertionPointLineNumber
+{
+  struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
+  if (!b)
+    return NSNotFound;
+  ptrdiff_t point = window_point (XWINDOW (FRAME_SELECTED_WINDOW (emacsframe)));
+  point = clip_to_bounds (BUF_BEGV (b), point, BUF_ZV (b));
+  ptrdiff_t pos = BUF_BEGV_BYTE (b);
+  return ns_ax_lines (b, &pos, buf_charpos_to_bytepos (b, point), PTRDIFF_MAX);
+}
+
+/* Older clients ask for named attributes.  NSView does not forward all
+   such calls to the corresponding NSAccessibility protocol methods.  */
+- (NSArray *)accessibilityAttributeNames
+{
+  NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSetWithArray:
+                                    [super accessibilityAttributeNames]];
+  [names addObjectsFromArray:@[NSAccessibilityRoleAttribute,
+                               NSAccessibilityValueAttribute,
+                               NSAccessibilitySelectedTextAttribute,
+                               NSAccessibilitySelectedTextRangeAttribute,
+                               NSAccessibilitySelectedTextRangesAttribute,
+                               NSAccessibilityNumberOfCharactersAttribute,
+                               NSAccessibilityInsertionPointLineNumberAttribute]];
+  return [names array];
+}
+
+- (NSArray *)accessibilityParameterizedAttributeNames
+{
+  NSMutableOrderedSet *names = [NSMutableOrderedSet orderedSetWithArray:
+                                    [super accessibilityParameterizedAttributeNames]];
+  [names addObjectsFromArray:@[NSAccessibilityStringForRangeParameterizedAttribute,
+                               NSAccessibilityLineForIndexParameterizedAttribute,
+                               NSAccessibilityRangeForLineParameterizedAttribute]];
+  return [names array];
+}
+
+- (id)accessibilityAttributeValue:(NSString *)attribute
+{
+  if ([attribute isEqual:NSAccessibilityRoleAttribute])
+    return [self accessibilityRole];
+  if ([attribute isEqual:NSAccessibilityValueAttribute])
+    return [self accessibilityValue];
+  if ([attribute isEqual:NSAccessibilitySelectedTextAttribute])
+    return [self accessibilitySelectedText];
+  if ([attribute isEqual:NSAccessibilitySelectedTextRangeAttribute])
+    return [NSValue valueWithRange:[self accessibilitySelectedTextRange]];
+  if ([attribute isEqual:NSAccessibilitySelectedTextRangesAttribute])
+    return [self accessibilitySelectedTextRanges];
+  if ([attribute isEqual:NSAccessibilityNumberOfCharactersAttribute])
+    return @([self accessibilityNumberOfCharacters]);
+  if ([attribute isEqual:NSAccessibilityInsertionPointLineNumberAttribute])
+    return @([self accessibilityInsertionPointLineNumber]);
+  return [super accessibilityAttributeValue:attribute];
+}
+
+- (id)accessibilityAttributeValue:(NSString *)attribute forParameter:(id)param
+{
+  if ([attribute isEqual:NSAccessibilityStringForRangeParameterizedAttribute])
+    return [param isKindOfClass:[NSValue class]]
+      && strcmp ([param objCType], @encode (NSRange)) == 0
+      ? [self accessibilityStringForRange:[param rangeValue]] : nil;
+  if ([attribute isEqual:NSAccessibilityLineForIndexParameterizedAttribute])
+    return [param isKindOfClass:[NSNumber class]]
+      ? @([self accessibilityLineForIndex:[param integerValue]]) : nil;
+  if ([attribute isEqual:NSAccessibilityRangeForLineParameterizedAttribute])
+    return [param isKindOfClass:[NSNumber class]]
+      ? [NSValue valueWithRange:[self accessibilityRangeForLine:[param integerValue]]]
+      : nil;
+  return [super accessibilityAttributeValue:attribute forParameter:param];
 }
 
 /* Read a virtual document consisting of the prefix, marked text in
@@ -10357,20 +10567,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   if (selected || [attribute isEqualToString:NSAccessibilityValueAttribute])
     {
       EmacsView *view = (EmacsView *) [self delegate];
-      ptrdiff_t start, end;
-      struct buffer *b = view && [view isKindOfClass:[EmacsView class]]
-        ? ns_selection_bounds (view->emacsframe, &start, &end) : NULL;
-      if (b)
-        {
-          if (!selected)
-            {
-              start = BUF_BEGV (b);
-              end = BUF_ZV (b);
-            }
-          if (ns_private_input_p (b))
-            return @"";
-          return ns_buffer_text (b, start, end);
-        }
+      if ([view isKindOfClass:[EmacsView class]])
+        return selected ? [view accessibilitySelectedText] : [view accessibilityValue];
     }
   return [super accessibilityAttributeValue:attribute];
 }

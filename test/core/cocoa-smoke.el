@@ -363,6 +363,32 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-ax-text ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "X😀\n中e\u0301\nY")
+      (goto-char 4)
+      (insert ".")
+      (delete-char -1)
+      (narrow-to-region 2 8)
+      (goto-char 5)
+      (set-mark 2)
+      (setq mark-active t)
+      (redisplay t)
+      (let ((tick (buffer-chars-modified-tick)))
+        (with-temp-buffer
+          (insert "Wrong buffer")
+          (core-cocoa-run-input 'ax))
+        (setq-local text-conversion-style 'password)
+        (core-cocoa-run-input 'ax-private)
+        (setq-local text-conversion-style nil)
+        (setq-local inhibit--record-char t)
+        (core-cocoa-run-input 'ax-private)
+        (should (= tick (buffer-chars-modified-tick)))
+        (should (= (point) 5))
+        (should (= (mark) 2))))))
+
 (ert-deftest core-cocoa-composition ()
   (save-window-excursion
     (with-temp-buffer
@@ -480,7 +506,7 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements core-cocoa-file-panel))
+                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure))
                         '(core-save-async-event-loop core-save-async-conflict

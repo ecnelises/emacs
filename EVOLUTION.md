@@ -446,6 +446,26 @@ selected window, even when another buffer is current. Use
 the gap and respect narrowing. The GUI tests cover both selection directions,
 combining characters, emoji, detached marks and a gap within the selection.
 
+The Cocoa view exposes a read-only AX text area for the selected window.
+Both the AppKit protocol and named attributes report committed text, its
+UTF-16 length, selected text and ranges, and the insertion point's line.
+These queries use the narrowed document even during input composition.
+Password prompts and buffers with `inhibit--record-char` expose empty text,
+zero length, no selection and no line information through this interface.
+
+AX string queries require exact UTF-16 boundaries. A range splitting a
+surrogate pair or extending past the accessible end returns nil. Line
+numbers start at zero. Each logical line includes its terminating LF,
+and a trailing LF creates an empty final line. An index at the accessible
+end identifies the last line. Display wrapping does not create new lines.
+Line lookup scans from the narrowed start across the buffer gap without
+copying the document. Repeated lookups far into a large file can be costly.
+
+The Cocoa test module checks the protocol and named attributes in the
+AppKit event loop. External VoiceOver navigation, notifications and
+on-screen bounds for arbitrary ranges remain unverified. Existing Elisp
+and Chez code can keep using character positions.
+
 Check `(cf-emacs-capability-p 'cocoa-input-context)` before calling
 `(ns-text-input-substring location length)`. This queries the same virtual
 text as Cocoa input methods. Marked text replaces the active selection in
