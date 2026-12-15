@@ -1,4 +1,4 @@
-;;; cf-emacs-remote.el --- Read-only UTF-8 pages over a helper pipe -*- lexical-binding: t; -*-
+;;; cf-emacs-remote.el --- UTF-8 pages and private drafts over a helper pipe -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -17,6 +17,7 @@
 (defvar-local cf-emacs-remote--cache nil)
 (defvar-local cf-emacs-remote--reused nil)
 (defconst cf-emacs-remote--block 32768)
+(defconst cf-emacs-remote--draft-limit (- 65536 128))
 (defvar-local cf-emacs-remote--process nil)
 (defvar-local cf-emacs-remote--stderr nil)
 (defvar-local cf-emacs-remote--page nil)
@@ -25,6 +26,12 @@
 (defvar-local cf-emacs-remote--pending nil)
 (defvar-local cf-emacs-remote--input "")
 (defvar-local cf-emacs-remote--failure nil)
+;; The version counts accepted page reads and draft edits on this pipe.
+(defvar-local cf-emacs-remote--revision 0)
+(defvar-local cf-emacs-remote--head nil)
+(defvar-local cf-emacs-remote--draft nil)
+(defvar-local cf-emacs-remote--sent nil)
+(defvar-local cf-emacs-remote--reader nil)
 
 (defun cf-emacs-remote--stop ()
   "Release the file session and any stderr pipe."
@@ -34,7 +41,10 @@
       (set-process-filter proc #'ignore)
       (delete-process proc)))
   (setq cf-emacs-remote--process nil cf-emacs-remote--stderr nil
-        cf-emacs-remote--pending nil cf-emacs-remote--input ""))
+        cf-emacs-remote--pending nil cf-emacs-remote--input ""
+        cf-emacs-remote--revision 0 cf-emacs-remote--head nil
+        cf-emacs-remote--sent nil cf-emacs-remote--draft nil)
+  (force-mode-line-update t))
 
 (defun cf-emacs-remote--fail (reason)
   (cf-emacs-remote--stop)
@@ -48,19 +58,21 @@
 (defun cf-emacs-remote--header ()
   (concat
    (cond (cf-emacs-remote--failure (format " Stopped: %s" cf-emacs-remote--failure))
+         ((eq cf-emacs-remote--pending 'edit) " Syncing draft")
          (cf-emacs-remote--pending (format " Loading page %d" cf-emacs-remote--pending))
          (cf-emacs-remote--page
           (format " Page %d/%d   Byte %d of %d%s"
                   cf-emacs-remote--page (cf-emacs-remote--last)
                   cf-emacs-remote--start cf-emacs-remote--size
                   (if cf-emacs-remote--reused "   Revalidated" ""))))
-   "   n/p Next/previous   g Jump   r Refresh   q Close"))
+   "   n/p Next/previous   g Jump   e Draft   r Refresh   q Close"))
 
 (defvar-keymap cf-emacs-remote-mode-map
   :parent special-mode-map
   "n" #'cf-emacs-remote-next
   "p" #'cf-emacs-remote-previous
   "g" #'cf-emacs-remote-goto
+  "e" #'cf-emacs-remote-edit
   "r" #'cf-emacs-remote-refresh
   "q" #'cf-emacs-remote-quit)
 
@@ -75,6 +87,108 @@
   "Close the reader and its local or SSH process."
   (interactive)
   (quit-window t))
+
+(defun cf-emacs-remote--attached-p ()
+  (and (buffer-live-p cf-emacs-remote--reader)
+       (eq (current-buffer)
+           (buffer-local-value 'cf-emacs-remote--draft cf-emacs-remote--reader))))
+
+(defun cf-emacs-remote--draft-header ()
+  (if (not (cf-emacs-remote--attached-p))
+      " Detached draft   Local text retained   No file written"
+    (with-current-buffer cf-emacs-remote--reader
+      (format " Page %d   Helper revision %d%s   C-c C-c Sync to memory only"
+              cf-emacs-remote--page cf-emacs-remote--revision
+              (if cf-emacs-remote--pending " (busy)" "")))))
+
+(defvar-keymap cf-emacs-remote-draft-mode-map
+  "C-c C-c" #'cf-emacs-remote-sync)
+
+(define-derived-mode cf-emacs-remote-draft-mode fundamental-mode "Page Draft"
+  "Edit one page locally.  Synchronization never saves the file."
+  (setq-local header-line-format '(:eval (cf-emacs-remote--draft-header)))
+  (add-hook 'kill-buffer-query-functions
+            (lambda ()
+              (or noninteractive (not (buffer-modified-p))
+                  (yes-or-no-p "Discard unsaved page draft? ")))
+            nil t))
+
+(defun cf-emacs-remote-edit ()
+  "Return a separate editable buffer for the current page's memory branch.
+Interactively, display that buffer.  Another page request or a refresh
+detaches the draft, preserving its local text."
+  (interactive)
+  (unless (and cf-emacs-remote--process cf-emacs-remote--head
+               (not cf-emacs-remote--pending) (not (buffer-modified-p)))
+    (user-error "Expected a loaded, unchanged page"))
+  (unless (and (buffer-live-p cf-emacs-remote--draft)
+               (with-current-buffer cf-emacs-remote--draft
+                 (cf-emacs-remote--attached-p)))
+    (let ((reader (current-buffer))
+          (head cf-emacs-remote--head)
+          (base (cdr (assq cf-emacs-remote--page cf-emacs-remote--cache))))
+      (setq cf-emacs-remote--draft
+            (generate-new-buffer (format "*Draft %s p%d*" (buffer-name) cf-emacs-remote--page)))
+      (with-current-buffer cf-emacs-remote--draft
+        (cf-emacs-remote-draft-mode)
+        (setq cf-emacs-remote--reader reader)
+        (let ((buffer-undo-list t)) (insert head))
+        (goto-char (point-min))
+        (set-buffer-modified-p (not (equal base (encode-coding-string head 'utf-8-unix)))))))
+  (let ((draft cf-emacs-remote--draft))
+    (when (called-interactively-p 'interactive) (pop-to-buffer draft))
+    draft))
+
+(defun cf-emacs-remote--edit-frame (old new revision)
+  "Encode one scalar-indexed replacement from OLD to NEW at REVISION."
+  (let ((comparison (compare-strings old nil nil new nil nil)))
+    (when (eq comparison t) (user-error "No changes to synchronize"))
+    (let* ((start (1- (abs comparison)))
+           (back (compare-strings (reverse old) nil nil (reverse new) nil nil))
+           (suffix (min (1- (abs back)) (- (min (length old) (length new)) start)))
+           (body (encode-coding-string
+                  (substring new start (- (length new) suffix)) 'utf-8-unix)))
+      (concat (format "E %s %d %d %d %d\n"
+                      (internal--page-digest (encode-coding-string old 'utf-8-unix))
+                      revision start (- (length old) suffix) (length body))
+              body))))
+
+(defun cf-emacs-remote-sync ()
+  "Send this draft's changes to the helper's in-memory rope.
+Leave the source file and the draft's modified flag untouched."
+  (interactive)
+  (unless (cf-emacs-remote--attached-p) (user-error "Draft is detached"))
+  (unless (and enable-multibyte-characters (not (buffer-narrowed-p))
+               (<= (buffer-size) cf-emacs-remote--draft-limit))
+    (user-error "Expected a complete Unicode draft of at most 65408 bytes"))
+  (let* ((text (cf-emacs--unicode-text (buffer-substring-no-properties
+                                       (point-min) (point-max))))
+         (bytes (encode-coding-string text 'utf-8-unix)))
+    (when (> (length bytes) cf-emacs-remote--draft-limit)
+      (user-error "Draft exceeds 65408 UTF-8 bytes"))
+    (with-current-buffer cf-emacs-remote--reader
+      (when cf-emacs-remote--pending (user-error "Reader busy"))
+      (let ((frame (cf-emacs-remote--edit-frame cf-emacs-remote--head text
+                                                 cf-emacs-remote--revision))
+            (expected (format "EDIT %d %s\n" (1+ cf-emacs-remote--revision)
+                              (internal--page-digest bytes))))
+        (internal--process-send-frame cf-emacs-remote--process frame)
+        (setq cf-emacs-remote--sent (cons expected text)
+              cf-emacs-remote--pending 'edit)
+        (force-mode-line-update t)))))
+
+(defun cf-emacs-remote--ack (chunk)
+  "Check the complete revision and content digest before advancing."
+  (let ((expected (car cf-emacs-remote--sent)))
+    (setq cf-emacs-remote--input (concat cf-emacs-remote--input chunk))
+    (unless (string-prefix-p cf-emacs-remote--input expected)
+      (error "Draft revision or digest mismatch"))
+    (when (equal cf-emacs-remote--input expected)
+      (setq cf-emacs-remote--head (cdr cf-emacs-remote--sent)
+            cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
+            cf-emacs-remote--sent nil cf-emacs-remote--pending nil
+            cf-emacs-remote--input "")
+      (force-mode-line-update t))))
 
 (defun cf-emacs-remote--request (page)
   "Offer a cached page for content comparison by the helper."
@@ -120,13 +234,20 @@
       (setq cf-emacs-remote--cache (cons (cons page payload) cache))
       (when (nthcdr 8 cf-emacs-remote--cache)
         (setcdr (nthcdr 7 cf-emacs-remote--cache) nil)))
-    (setq cf-emacs-remote--reused reused
+    (setq cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
+          cf-emacs-remote--draft nil cf-emacs-remote--head text
+          cf-emacs-remote--reused reused
           cf-emacs-remote--page page cf-emacs-remote--size size
           cf-emacs-remote--start start cf-emacs-remote--input ""
           cf-emacs-remote--pending nil)
-    (force-mode-line-update)))
+    (force-mode-line-update t)))
 
 (defun cf-emacs-remote--receive (chunk)
+  (if (eq cf-emacs-remote--pending 'edit)
+      (cf-emacs-remote--ack chunk)
+    (cf-emacs-remote--receive-page chunk)))
+
+(defun cf-emacs-remote--receive-page (chunk)
   "Validate framed bytes before replacing the displayed page."
   (unless cf-emacs-remote--pending (error "Unexpected page data"))
   (when (> (+ (length chunk) (length cf-emacs-remote--input))
@@ -170,6 +291,7 @@
          (2 "Cannot open file") (3 "Expected a regular file")
          (4 "File changed, press r to refresh") (5 "Invalid UTF-8 page")
          (6 "File I/O error") (7 "Page outside file")
+         (8 "Stale draft revision or digest") (9 "Invalid draft edit")
          (_ (if detail (string-trim detail) "Reader exited unexpectedly")))))))
 
 (defun cf-emacs-remote--start-session (page)

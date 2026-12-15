@@ -91,6 +91,13 @@ The last eight pages can be reused after a BLAKE3 comparison.  The
 header shows Revalidated when no page body was retransmitted.
 If the file changes while you read, the helper stops and leaves the
 last page visible.  Press r to load the new version when ready.
+
+Use e to edit a copy of the page.  In that draft, C-c C-c sends a
+versioned edit to the helper's private memory.  It never saves the file
+or clears the modified flag.  Reading another page, refreshing or losing
+the connection detaches the draft and keeps its local text.  To keep a
+copy, write the draft to a separate file.  It contains only one page.
+
 M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
 and absolute path.  Install the matching emacs-remote on the remote
 PATH and configure noninteractive SSH before using it.

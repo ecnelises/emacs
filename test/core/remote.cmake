@@ -57,3 +57,29 @@ reject("${open}C ${digest} 1\n" 7)
 reject("${open}C abc 0\n" 1)
 string(REPEAT "z" 64 bad)
 reject("${open}C ${bad} 0\n" 1)
+
+# The draft starts at page revision 1.  Delete all three characters,
+# then insert them again.  Replaying revision 1 must fail even though
+# the content digest matches again.
+set(empty "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
+set(deletion "E ${digest} 1 0 3 0\n")
+set(insert "E ${empty} 2 0 0 3\nabc")
+set(page "ER1 0 3 0 3\nabc")
+function(check_edit frames expected status)
+  file(WRITE "${dir}/input" "${open}P 0\n${frames}")
+  execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
+    OUTPUT_VARIABLE result RESULT_VARIABLE code TIMEOUT 4)
+  file(READ "${path}" disk)
+  if(NOT code STREQUAL status OR NOT result STREQUAL "${page}${expected}"
+     OR NOT disk STREQUAL "abc")
+    message(FATAL_ERROR "Unexpected draft response or disk write, status ${code}")
+  endif()
+endfunction()
+check_edit("${deletion}${insert}${deletion}" "EDIT 2 ${empty}\nEDIT 3 ${digest}\n" 8)
+check_edit("${deletion}P 0\n${insert}" "EDIT 2 ${empty}\n${page}" 8)
+check_edit("E ${miss} 1 0 3 0\n" "" 8)
+check_edit("E ${digest} 1 0 4 0\n" "" 9)
+check_edit("E ${digest} 1 0 1 65409\n" "" 1)
+check_edit("E ${digest} 1 0 1 4\nabc" "" 1)
+string(REPEAT "x" 65406 too_long)
+check_edit("E ${digest} 1 0 0 65406\n${too_long}" "" 9)

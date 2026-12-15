@@ -1953,7 +1953,7 @@ DEFUN ("internal--page-digest", Finternal__page_digest,
   (Lisp_Object data)
 {
   CHECK_STRING (data);
-  if (STRING_MULTIBYTE (data) || SBYTES (data) > EMACS_ROPE_BLOCK_BYTES + 3)
+  if (STRING_MULTIBYTE (data) || SBYTES (data) > EMACS_PAGE_DRAFT_BYTES)
     error ("Expected a bounded unibyte page");
   char digest[65];
   emacs_blake3_hex (SDATA (data), SBYTES (data), digest);

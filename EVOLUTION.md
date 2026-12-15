@@ -765,7 +765,7 @@ helper alongside the editor because older readers reject `C` requests.
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
 session and provides no authentication. There is no whole-file hash,
-shifted-block matching or write synchronization.
+shifted-block matching or disk write synchronization.
 The C++ core implements one-shot unkeyed BLAKE3 without a runtime LLVM
 dependency. `core.blake3` tests against independently generated LLVM
 digests at compression, chunk and page boundaries.
@@ -775,7 +775,7 @@ UTF-8 scalar boundary. A read needs at most three preceding bytes and
 one lookahead byte. BOM, CR, LF and NUL are preserved. Only requested
 pages are validated. Lines, CRLF pairs and grapheme clusters can span
 pages. An empty file has page zero. Paging limits transfer and display
-memory but does not provide global line numbers or editable snapshots.
+memory. The viewer has no global line numbers or whole-file snapshot.
 
 `tools.remote` exercises the standalone framing and range checks.
 `editor.remote-pages` checks out-of-order reads, a direct jump to the
@@ -786,6 +786,51 @@ idle invalidation after writes, deletion, path retargeting and a partial
 request. The macOS watch has run locally. The Linux helper has been
 cross-compiled but its inotify path still needs a Linux run. The SSH
 test uses a local executable stand-in. A real connection remains unverified.
+
+### Versioned page drafts
+
+After a page loads, **e** (`cf-emacs-remote-edit`) opens a separate
+Unicode buffer with normal local undo. In that buffer use **C-c C-c**
+(`cf-emacs-remote-sync`) to send the current changes to the helper.
+This is an explicit transfer of draft text to the selected host, even
+when the page was opened over SSH. The helper retains a private rope in
+memory. The source file stays read-only, the viewer continues showing
+its original page and synchronization leaves the modified flag alone.
+
+One page can have one attached draft per reader. **e** returns that
+buffer, or recreates it from the latest acknowledged text if it was
+killed. A fresh page read (including the same page), refresh, file
+change or disconnect drops the helper branch. The existing local draft
+remains editable but detached. To recover after a conflict, reopen the
+page, create a new draft and review the differences before transferring
+edits. For a durable copy, write the draft to a separate file. It holds
+only one page and cannot replace the original document.
+
+Each helper connection starts at revision zero. Every successful page
+request, including a cache hit, sets the base to that page and increments
+the revision. An edit increments it again. The request is
+`E digest revision start end length` followed by LF and exactly
+`length` UTF-8 bytes. The BLAKE3 digest identifies the acknowledged
+base. The half-open range uses zero-based Unicode scalar offsets within
+that base. The client removes the common prefix and suffix and sends
+one replacement covering the remaining changes. Both replacement and
+result must fit in 65,408 bytes, leaving room for the header in the
+64 KiB pipe frame. The helper checks the file version, revision, digest,
+UTF-8 and range before acknowledging the new rope. Exit status 8 means
+a stale base and 9 means an invalid edit.
+
+The response is `EDIT revision digest` followed by LF. Only an exact
+match for the proposed result advances the client base. Typing can
+continue while waiting. The next synchronization compares the new text
+to the last acknowledged proposal. No automatic retries, cross-page
+splices, shared drafts, disk writes or conflict merges are implemented.
+Use matching editor and helper builds for this protocol extension.
+
+`tools.remote` checks stale replay even after restoring identical bytes,
+invalid ranges, incomplete bodies and disk preservation.
+`editor.remote-pages` covers concurrent typing, undo, detachment, cache
+hits, fragmented acknowledgments, size limits and SSH argument handling
+through the local stand-in.
 
 ### Asynchronous file insertion
 
@@ -1971,8 +2016,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
-   Extend page revalidation to versioned edit synchronization and connect
-   multiplexed editing sessions across hosts. Keep the local server,
+   Extend versioned page drafts to cross-page edits and reviewed saves.
+   Connect multiplexed editing sessions across hosts. Keep the local server,
    remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

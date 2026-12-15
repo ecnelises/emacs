@@ -16,6 +16,8 @@ bool emacs_utf8_valid (const unsigned char *data, size_t bytes);
    Return NULL on invalid input, setting *allocated to SIZE_MAX on OOM.
    Otherwise *allocated estimates new heap usage for GC scheduling.  */
 enum { EMACS_ROPE_BLOCK_BYTES = 32768 };
+/* Leave space for the edit header in a 64 KiB process frame.  */
+enum { EMACS_PAGE_DRAFT_BYTES = 65536 - 128 };
 struct emacs_rope;
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,

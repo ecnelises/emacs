@@ -86,6 +86,123 @@
         (should (equal "short" (cf-page-wait)))
         (should-not cf-emacs-remote--reused)))))
 
+(ert-deftest cf-page-draft-sync ()
+  (let* ((base "中😀\0abc\r\n")
+         (bytes (encode-coding-string base 'utf-8-unix))
+         draft)
+    (cf-page-test bytes
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) base))
+              (cf-emacs-remote-goto 0)
+              (should (equal (cf-page-wait) base))
+              (should cf-emacs-remote--reused)
+              (setq draft (cf-emacs-remote-edit))
+              (should (eq draft (cf-emacs-remote-edit))))
+            (with-current-buffer draft
+              (should-not buffer-file-name)
+              (should-not (buffer-modified-p))
+              (should-error (cf-emacs-remote-sync) :type 'user-error)
+              (forward-char 2)
+              (insert "好\0")
+              (undo-boundary)
+              (cf-emacs-remote-sync)
+              (insert "!")
+              (should-error (cf-emacs-remote-sync) :type 'user-error))
+            (with-current-buffer reader
+              (should-error (cf-emacs-remote-refresh) :type 'user-error)
+              (should (equal (cf-page-wait) base))
+              (should (= cf-emacs-remote--revision 3))
+              (should (equal cf-emacs-remote--head "中😀好\0\0abc\r\n")))
+            (with-current-buffer draft
+              (should (equal (buffer-string) "中😀好\0!\0abc\r\n"))
+              (should (buffer-modified-p))
+              (cf-emacs-remote-sync))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) base))
+              (should (equal cf-emacs-remote--head "中😀好\0!\0abc\r\n")))
+            (with-current-buffer draft
+              (undo-boundary)
+              (undo-only)
+              (should (equal (buffer-string) "中😀好\0\0abc\r\n"))
+              (cf-emacs-remote-sync))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) base))
+              (should (= cf-emacs-remote--revision 5))
+              (should (equal cf-emacs-remote--head "中😀好\0\0abc\r\n"))
+              (cf-emacs-remote-refresh)
+              (should (equal (cf-page-wait) base))
+              (should (equal cf-emacs-remote--head base)))
+            (with-current-buffer draft
+              (should-error (cf-emacs-remote-sync) :type 'user-error)
+              (should (buffer-modified-p))
+              (should (equal (buffer-string) "中😀好\0\0abc\r\n")))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert-file-contents-literally path)
+              (should (equal bytes (buffer-string)))))
+        (when (buffer-live-p draft) (kill-buffer draft))))))
+
+(ert-deftest cf-page-draft-stale ()
+  (cf-page-test "old"
+    (setq reader (cf-emacs-view-large-file path))
+    (with-current-buffer reader
+      (should (equal (cf-page-wait) "old"))
+      (let ((draft (cf-emacs-remote-edit)))
+        (unwind-protect
+            (progn
+              (with-current-buffer draft (insert "new"))
+              (write-region "external" nil path nil 'silent)
+              (cf-page-wait-for-change "old")
+              (with-current-buffer draft
+                (should (buffer-modified-p))
+                (should (equal (buffer-string) "newold"))
+                (should-error (cf-emacs-remote-sync) :type 'user-error)))
+          (kill-buffer draft))))))
+
+(ert-deftest cf-page-draft-ack ()
+  (with-temp-buffer
+    (setq cf-emacs-remote--pending 'edit cf-emacs-remote--head "old"
+          cf-emacs-remote--revision 1 cf-emacs-remote--sent '("EDIT 2 abc\n" . "new"))
+    (cf-emacs-remote--receive "EDIT ")
+    (should-error (cf-emacs-remote--receive "2 xyz\n"))
+    (should (equal cf-emacs-remote--head "old"))
+    (should (= cf-emacs-remote--revision 1))
+    (setq cf-emacs-remote--input "")
+    (cf-emacs-remote--receive "EDIT 2 a")
+    (cf-emacs-remote--receive "bc\n")
+    (should (equal cf-emacs-remote--head "new"))
+    (should (= cf-emacs-remote--revision 2))))
+
+(ert-deftest cf-page-draft-boundaries ()
+  (let ((old (make-string 32768 ?a)))
+    (should (string-suffix-p " 1 32768 32768 1\na"
+                             (cf-emacs-remote--edit-frame old (concat old "a") 1)))
+    (should (string-suffix-p " 2 32767 32768 0\n"
+                             (cf-emacs-remote--edit-frame old (substring old 1) 2)))
+    (cf-page-test old
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (equal old (cf-page-wait)))
+        (let ((draft (cf-emacs-remote-edit)))
+          (unwind-protect
+              (progn
+                (with-current-buffer draft
+                  (insert "😀" (make-string 32637 ?b))
+                  (should-error (cf-emacs-remote-sync) :type 'user-error)
+                  (delete-char -1)
+                  (cf-emacs-remote-sync))
+                (should (equal old (cf-page-wait)))
+                (should (equal cf-emacs-remote--head (concat "😀" (make-string 32636 ?b) old)))
+                (with-current-buffer draft
+                  (erase-buffer)
+                  (cf-emacs-remote-sync))
+                (should (equal old (cf-page-wait)))
+                (should (equal cf-emacs-remote--head "")))
+            (kill-buffer draft)))))))
+
 (ert-deftest cf-page-cache-limit ()
   (cf-page-test (make-string (* 9 32768) ?x)
     (setq reader (cf-emacs-view-large-file path))
@@ -104,7 +221,7 @@
   (should (equal (internal--page-digest "abc")
                  "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"))
   (should-error (internal--page-digest "😀"))
-  (should-error (internal--page-digest (make-string 32772 ?x))))
+  (should-error (internal--page-digest (make-string 65409 ?x))))
 
 (ert-deftest cf-page-sparse ()
   (cf-page-test ""
@@ -214,6 +331,13 @@
               (cf-emacs-remote-refresh)
               (should (equal (cf-page-wait) "ok"))
               (should cf-emacs-remote--reused)
+              (let ((draft (cf-emacs-remote-edit)))
+                (unwind-protect
+                    (progn
+                      (with-current-buffer draft (insert "中") (cf-emacs-remote-sync))
+                      (should (equal (cf-page-wait) "ok"))
+                      (should (equal cf-emacs-remote--head "中ok")))
+                  (kill-buffer draft)))
               (write-region "edited" nil path nil 'silent)
               (cf-page-wait-for-change "ok"))))
       (delete-directory dir t))))

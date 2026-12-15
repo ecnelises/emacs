@@ -12,13 +12,14 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <memory>
 #include <string_view>
 #include <unistd.h>
 
 namespace {
 constexpr off_t page_size = EMACS_ROPE_BLOCK_BYTES;
 enum Status { ok, protocol, inaccessible, not_regular, changed, invalid_utf8,
-              io_error, out_of_range };
+              io_error, out_of_range, stale_edit, invalid_edit };
 
 bool
 parse (const char *line, std::string_view prefix, off_t &value)
@@ -41,7 +42,8 @@ class Requests
   size_t pos = 0, used = 0;
 
 public:
-  Status read_frame (char *dest, size_t limit, bool line,
+  enum Format { header, filename, payload };
+  Status read_frame (char *dest, size_t limit, Format format,
                      const RemoteWatch *watch = nullptr)
   {
     for (size_t i = 0; i < limit; ++i)
@@ -67,22 +69,106 @@ public:
             if (!n)
               {
                 dest[0] = 0;
-                return i || !watch ? protocol : ok;
+                return i || !watch || format != header ? protocol : ok;
               }
             pos = 0;
             used = n;
           }
         dest[i] = buffer[pos++];
-        if (dest[i] == 0)
+        if (format != payload && dest[i] == 0)
           return protocol;
-        if (line && dest[i] == '\n')
+        if (format == header && dest[i] == '\n')
           {
             dest[i + 1] = 0;
             return ok;
           }
       }
     dest[limit] = 0;
-    return line ? protocol : ok;
+    return format == header ? protocol : ok;
+  }
+};
+
+// One private branch per helper.  Reading a page starts a new base,
+// including on a SAME reply.  Revisions never repeat within this pipe.
+class PageBranch
+{
+  static constexpr size_t capacity = EMACS_PAGE_DRAFT_BYTES;
+  std::array<unsigned char, capacity> bytes;
+  size_t length = 0;
+  unsigned long long revision = 0;
+  std::unique_ptr<emacs_rope, decltype (&emacs_rope_release)> root
+    {nullptr, emacs_rope_release};
+
+  static size_t characters (const unsigned char *data, size_t count)
+  {
+    return std::count_if (data, data + count,
+                          [] (unsigned char c) { return (c & 0xc0) != 0x80; });
+  }
+
+public:
+  void reset (const unsigned char *data, size_t count)
+  {
+    root.reset ();
+    std::copy_n (data, count, bytes.begin ());
+    length = count;
+    ++revision;
+  }
+
+  Status edit (std::string_view request, Requests &requests, const RemoteWatch &watch)
+  {
+    if (!request.starts_with ("E ") || request.size () < 75 || request[66] != ' ')
+      return protocol;
+    auto known = request.substr (2, 64);
+    request.remove_prefix (67);
+    auto number = [&] (auto &value, char delimiter) {
+      auto end = request.data () + request.size ();
+      auto result = std::from_chars (request.data (), end, value);
+      if (result.ec != std::errc {} || result.ptr == end || *result.ptr != delimiter)
+        return false;
+      request.remove_prefix (result.ptr - request.data () + 1);
+      return true;
+    };
+    unsigned long long expected;
+    size_t start, end, count;
+    if (!number (expected, ' ') || !number (start, ' ') || !number (end, ' ')
+        || !number (count, '\n') || !request.empty () || count > capacity)
+      return protocol;
+    if (!revision || expected != revision)
+      return stale_edit;
+    char digest[65];
+    emacs_blake3_hex (bytes.data (), length, digest);
+    if (known != digest)
+      return stale_edit;
+
+    std::array<char, capacity + 1> body;
+    auto status = requests.read_frame (body.data (), count, Requests::payload, &watch);
+    if (status != ok)
+      return status;
+    if (!watch.matches ())
+      return changed;
+    auto data = reinterpret_cast<const unsigned char *> (body.data ());
+    size_t allocated;
+    if (!root)
+      root.reset (emacs_rope_capture (nullptr, characters (bytes.data (), length),
+                                      bytes.data (), length, nullptr, 0, &allocated));
+    if (!root)
+      return io_error;
+    emacs_rope_edit_range range {start, end, data, count, characters (data, count)};
+    decltype (root) next (emacs_rope_edit (root.get (), &range, 1, &allocated),
+                          emacs_rope_release);
+    if (!next || emacs_rope_end (next.get ()).byte > capacity)
+      return invalid_edit;
+    length = emacs_rope_end (next.get ()).byte;
+    if (!emacs_rope_copy (next.get (), 0, length, bytes.data ()))
+      return io_error;
+    emacs_blake3_hex (bytes.data (), length, digest);
+    if (!watch.matches ())
+      return changed;
+    root.swap (next);
+    if (std::printf ("EDIT %llu %s\n", ++revision, digest) < 0
+        || std::fflush (stdout) != 0)
+      return io_error;
+    return ok;
   }
 };
 
@@ -96,12 +182,20 @@ serve (int fd, const char *path, Requests &requests)
     return not_regular;
   const off_t size = st.st_size;
   RemoteWatch watch (fd, path, st);
-  char line[96];
+  PageBranch branch;
+  char line[112];
   for (;;)
     {
-      Status status = requests.read_frame (line, sizeof line - 1, true, &watch);
+      Status status = requests.read_frame (line, sizeof line - 1, Requests::header, &watch);
       if (status != ok || !line[0])
         return status;
+      if (line[0] == 'E')
+        {
+          status = branch.edit (line, requests, watch);
+          if (status != ok)
+            return status;
+          continue;
+        }
       off_t page;
       std::string_view known;
       if (line[0] == 'C')
@@ -152,6 +246,7 @@ serve (int fd, const char *path, Requests &requests)
           || !emacs_utf8_valid (data.data () + first, last - first))
         return invalid_utf8;
       size_t count = last - first;
+      branch.reset (data.data () + first, count);
       bool same = false;
       if (!known.empty ())
         {
@@ -176,9 +271,9 @@ main (int argc, char **argv)
   Requests requests;
   off_t length;
   if (argc != 2 || std::strcmp (argv[1], "--stdio") != 0
-      || requests.read_frame (line, sizeof line - 1, true) != ok
+      || requests.read_frame (line, sizeof line - 1, Requests::header) != ok
       || !parse (line, "ER1 ", length) || !length || length >= (off_t) sizeof path
-      || requests.read_frame (path, length, false) != ok
+      || requests.read_frame (path, length, Requests::filename) != ok
       || path[0] != '/'
       || !emacs_utf8_valid (reinterpret_cast<unsigned char *> (path), length))
     return protocol;
