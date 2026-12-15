@@ -11,7 +11,8 @@ BOOL emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
                          CGContextRef context, uint64_t ink,
                          CTFontRef font, CGFloat scale,
                          CGPoint origin, const CGGlyph *glyphs,
-                         const CGPoint *positions, int count);
+                         const CGPoint *positions, int count,
+                         void (*draw) (void *), void *opaque);
 
 /* Called on the main thread after the Core Graphics writer unlocks
    its surface.  No editor objects cross the render queue boundary.  */

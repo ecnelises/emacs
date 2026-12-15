@@ -1281,13 +1281,19 @@ differs from the original text run.
 
 ### Reusing text on the editor thread
 
-In atlas mode, a repeated run can skip Core Graphics glyph rasterization.
-The presenter keeps at most 64 recent samples with a combined 8 MiB
-limit on retained pixel data per layer generation. Each sample contains
-the complete input clip and the output from its first through last
-changed row. The editor checks the font, scale, foreground, color mode,
-clip dimensions, glyphs and relative positions including phase. It then
-compares every input row before copying the cached output. Relative
+In atlas mode, a repeated run can skip foreground color conversion,
+font setup and Core Graphics glyph rasterization. Set
+`EMACS_COCOA_RASTER_CACHE=0` to disable CPU text reuse in this mode.
+Verification always enables it.
+
+The C++23 cache in `src/core/raster.cpp` keeps at most 64 recent samples
+with a combined 8 MiB limit on retained pixels per layer generation.
+When all input rows are identical, it keeps one reference row. Otherwise
+it stores the full input clip. Output storage spans the first through
+last changed row. A geometry hash rejects misses. Hits require equality
+of font identity, scale, foreground, color mode, clip dimensions, glyphs
+and relative positions including phase. Every input row must also match
+before replay. Bitmap row padding never enters the comparison. Relative
 positions allow a whole line to move by integral backing pixels. Other
 writes still see a complete CPU image, including during scrolling and
 presentation fallback. Detaching the layer drops its samples.
@@ -1304,17 +1310,21 @@ Run the following comparison from a graphical login with module support.
 cmake --build --preset cocoa --target bench-cocoa-repaint
 ```
 
-The benchmark loads 40 identical or individually numbered lines in
-separate full-copy and atlas processes. It reports median and 95th
-percentile synchronous redraw times for the last 90 of 100 iterations,
-plus replay counts across all 100. The atlas path adds recording,
-lookups and pixel copies. A hit count alone cannot establish a speedup.
-In one local Release run the full-copy and atlas medians were 1132 and
-1138 µs for identical lines and 1118 and 1176 µs for numbered lines.
-The atlas replayed 57048 and 55188 glyphs respectively. In this workload
-the avoided rasterization did not offset the extra work. These timings
-exclude waiting for GPU completion and visible display. The default
-Cocoa path and the full-copy Metal mode are unchanged.
+The benchmark loads 40 identical or individually numbered lines in three
+separate processes. It reports median and 95th percentile synchronous
+redraw times for the last 90 of 100 iterations, replay counts across all
+100 and retained sample bytes at the end. One local Release run gave
+these median times in microseconds.
+
+| Lines | Full copy | Atlas without CPU cache | Atlas with CPU cache | Cached pixel bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Identical | 1096 | 1126 | 1141 | 210560 |
+| Numbered | 1107 | 1135 | 1136 | 3265920 |
+
+These results show no median speedup. The benchmark includes recording,
+lookups and pixel copies and excludes waiting for GPU completion and
+visible display. The default Cocoa path and full-copy Metal mode remain
+unchanged.
 
 ### Measuring CPU surface repair
 

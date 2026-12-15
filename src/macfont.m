@@ -2974,6 +2974,119 @@ macfont_run_extents (struct glyph_string *s, struct font_metrics *metrics)
   macfont_measure (s->font, s->char2b, s->nchars, metrics, s);
 }
 
+/* A synchronous foreground draw.  The Metal cache calls this only
+   for misses or verification.  None of the pointers outlive macfont_draw.  */
+struct macfont_paint
+{
+  struct glyph_string *s;
+  CGContextRef context;
+  CGGlyph *glyphs;
+  CGPoint *positions;
+  CGPoint text_position;
+  int len;
+  bool no_antialias_p;
+  CGFloat scale;
+};
+
+static void
+macfont_paint_foreground (void *opaque)
+{
+  const struct macfont_paint *paint = opaque;
+  struct glyph_string *s = paint->s;
+  struct frame *f = s->f;
+  struct face *face = s->face;
+  struct macfont_info *macfont_info = (struct macfont_info *)s->font;
+  CGFloat font_size = CTFontGetSize (macfont_info->macfont);
+  CGContextRef context = paint->context;
+  CGGlyph *glyphs = paint->glyphs;
+  CGPoint *positions = paint->positions;
+  CGPoint text_position = paint->text_position;
+  int len = paint->len;
+  bool no_antialias_p = paint->no_antialias_p;
+  CGAffineTransform atfm;
+
+  if (s->hl == DRAW_CURSOR)
+    {
+      if (face && (NS_FACE_BACKGROUND (face)
+                   == [(NSColor *) FRAME_CURSOR_COLOR (f)
+                                   unsignedLong]))
+        CG_SET_FILL_COLOR_WITH_FACE_BACKGROUND (context, face);
+      else
+        CG_SET_FILL_COLOR_WITH_FRAME_BACKGROUND (context, f);
+    }
+  else
+    CG_SET_FILL_COLOR_WITH_FACE_FOREGROUND (context, face);
+  if (macfont_info->synthetic_italic_p)
+    atfm = synthetic_italic_atfm;
+  else
+    atfm = CGAffineTransformIdentity;
+  if (macfont_info->synthetic_bold_p && ! no_antialias_p)
+    {
+      CGContextSetTextDrawingMode (context, kCGTextFillStroke);
+
+      /* Stroke line width for text drawing is not correctly
+         scaled on Retina display/HiDPI mode when drawn to screen
+         (whereas it is correctly scaled when drawn to bitmaps),
+         and synthetic bold looks thinner on such environments.
+         Apple says there are no plans to address this issue
+         (rdar://11644870) currently.  So we add a workaround.  */
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1070
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
+      if ([[FRAME_NS_VIEW(f) window] respondsToSelector:
+                                       @selector(backingScaleFactor)])
+#endif
+        CGContextSetLineWidth (context, synthetic_bold_factor * font_size
+                               * [[FRAME_NS_VIEW(f) window] backingScaleFactor]);
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
+      else
+#endif
+#endif
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
+        CGContextSetLineWidth (context, synthetic_bold_factor * font_size);
+#endif
+      CG_SET_STROKE_COLOR_WITH_FACE_FOREGROUND (context, face);
+    }
+  if (no_antialias_p)
+    CGContextSetShouldAntialias (context, false);
+
+  if (!NILP (ns_use_thin_smoothing))
+    {
+      CGContextSetShouldSmoothFonts(context, YES);
+      CGContextSetFontSmoothingStyle(context, 16);
+    }
+
+#ifdef EMACS_CORE
+  if (paint->scale > 0)
+    {
+      CGContextSetShouldSubpixelPositionFonts (context, true);
+      CGContextSetShouldSubpixelQuantizeFonts (context, false);
+    }
+#endif
+  CGContextSetTextMatrix (context, atfm);
+  CGContextSetTextPosition (context, text_position.x, text_position.y);
+
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1070
+  if (macfont_info->color_bitmap_p
+#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
+      && CTFontDrawGlyphs != NULL
+#endif
+      )
+    {
+      if (len > 0)
+        {
+          CTFontDrawGlyphs (macfont_info->macfont, glyphs, positions, len,
+                            context);
+        }
+    }
+  else
+#endif	/* MAC_OS_X_VERSION_MAX_ALLOWED >= 1070 */
+    {
+      CGContextSetFont (context, macfont_info->cgfont);
+      CGContextSetFontSize (context, font_size);
+      CGContextShowGlyphsAtPositions (context, glyphs, positions, len);
+    }
+}
+
 static int
 macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
               bool with_background)
@@ -3015,11 +3128,12 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
     context = [[NSGraphicsContext currentContext] graphicsPort];
 #endif
 
+  double scale = 0;
 #ifdef EMACS_CORE
   const struct glyph *cluster = s->first_glyph;
   bool automatic = (cluster->type == COMPOSITE_GLYPH
                     && cluster->u.cmp.automatic);
-  double scale = (!no_antialias_p && s->font->cell_advance
+  scale = (!no_antialias_p && s->font->cell_advance
                   && !macfont_info->color_bitmap_p
                   && (cluster->type == CHAR_GLYPH || automatic)
                   ? fabs (CGContextGetCTM (context).a) : 0);
@@ -3089,112 +3203,34 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
 
   if (macfont_info->cgfont)
     {
-      CGAffineTransform atfm;
-
       CGContextScaleCTM (context, 1, -1);
-      if (s->hl == DRAW_CURSOR)
-        {
-          if (face && (NS_FACE_BACKGROUND (face)
-                       == [(NSColor *) FRAME_CURSOR_COLOR (f)
-                                       unsignedLong]))
-            CG_SET_FILL_COLOR_WITH_FACE_BACKGROUND (context, face);
-          else
-            CG_SET_FILL_COLOR_WITH_FRAME_BACKGROUND (context, f);
-        }
-      else
-        CG_SET_FILL_COLOR_WITH_FACE_FOREGROUND (context, face);
-      if (macfont_info->synthetic_italic_p)
-        atfm = synthetic_italic_atfm;
-      else
-        atfm = CGAffineTransformIdentity;
-      if (macfont_info->synthetic_bold_p && ! no_antialias_p)
-        {
-          CGContextSetTextDrawingMode (context, kCGTextFillStroke);
-
-          /* Stroke line width for text drawing is not correctly
-             scaled on Retina display/HiDPI mode when drawn to screen
-             (whereas it is correctly scaled when drawn to bitmaps),
-             and synthetic bold looks thinner on such environments.
-             Apple says there are no plans to address this issue
-             (rdar://11644870) currently.  So we add a workaround.  */
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1070
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-          if ([[FRAME_NS_VIEW(f) window] respondsToSelector:
-                                           @selector(backingScaleFactor)])
-#endif
-            CGContextSetLineWidth (context, synthetic_bold_factor * font_size
-                                   * [[FRAME_NS_VIEW(f) window] backingScaleFactor]);
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-          else
-#endif
-#endif
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-            CGContextSetLineWidth (context, synthetic_bold_factor * font_size);
-#endif
-          CG_SET_STROKE_COLOR_WITH_FACE_FOREGROUND (context, face);
-        }
-      if (no_antialias_p)
-        CGContextSetShouldAntialias (context, false);
-
-      if (!NILP (ns_use_thin_smoothing))
-        {
-          CGContextSetShouldSmoothFonts(context, YES);
-          CGContextSetFontSmoothingStyle(context, 16);
-        }
-
-#ifdef EMACS_CORE
-      if (scale > 0)
-        {
-          CGContextSetShouldSubpixelPositionFonts (context, true);
-          CGContextSetShouldSubpixelQuantizeFonts (context, false);
-        }
-#endif
-      CGContextSetTextMatrix (context, atfm);
-      CGContextSetTextPosition (context, text_position.x, text_position.y);
-
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1070
-      if (macfont_info->color_bitmap_p
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-          && CTFontDrawGlyphs != NULL
-#endif
-          )
-        {
-          if (len > 0)
-            {
-              CTFontDrawGlyphs (macfont_info->macfont, glyphs, positions, len,
-                                context);
-            }
-        }
-      else
-#endif	/* MAC_OS_X_VERSION_MAX_ALLOWED >= 1070 */
-        {
-          CGContextSetFont (context, macfont_info->cgfont);
-          CGContextSetFontSize (context, font_size);
-          bool drawn = false;
+      struct macfont_paint paint = {s, context, glyphs, positions, text_position,
+                                    len, no_antialias_p, scale};
+      bool drawn = false;
 #if defined EMACS_CORE && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
-          if (scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
-              && !automatic && !macfont_info->synthetic_italic_p
-              && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
+      if (scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
+          && !automatic && !macfont_info->synthetic_italic_p
+          && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
+        {
+          EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
+          NSMutableArray *runs = [layer glyphRunsForContext:context];
+          if (runs)
             {
-              EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
-              NSMutableArray *runs = [layer glyphRunsForContext:context];
-              if (runs)
-                {
-                  /* Overlap draws can have a two-rectangle clip.  */
-                  EmacsMetalPresenter *presenter = s->for_overlaps ? nil
-                    : [layer metalPresenter];
-                  uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
-                    | ((uint64_t) ns_use_srgb_colorspace << 32);
-                  drawn = emacs_metal_record (runs, presenter, context, ink,
-                                              macfont_info->macfont, scale,
-                                              CGPointMake (x, y), glyphs,
-                                              positions, len);
-                }
+              /* Overlap draws can have a two-rectangle clip.  */
+              EmacsMetalPresenter *presenter = s->for_overlaps ? nil
+                : [layer metalPresenter];
+              uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
+                | ((uint64_t) ns_use_srgb_colorspace << 32);
+              drawn = emacs_metal_record (runs, presenter, context, ink,
+                                          macfont_info->macfont, scale,
+                                          CGPointMake (x, y), glyphs,
+                                          positions, len,
+                                          macfont_paint_foreground, &paint);
             }
-#endif
-          if (!drawn)
-            CGContextShowGlyphsAtPositions (context, glyphs, positions, len);
         }
+#endif
+      if (!drawn)
+        macfont_paint_foreground (&paint);
     }
 
 

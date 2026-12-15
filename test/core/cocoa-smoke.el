@@ -396,10 +396,18 @@
                   (when (> i 9)
                     (push (* 1000000.0 (float-time (time-since start))) samples))))
               (setq samples (sort samples #'<))
-              (princ (format "Repaint %s %s p50 %.0f p95 %.0f us replayed %s\n"
-                             (getenv "EMACS_COCOA_METAL") kind (nth 45 samples) (nth 85 samples)
-                             (- (core-metal-replayed (core-cocoa-metal-probe)) old))
-                     'external-debugging-output))))
+              (let* ((status (core-cocoa-metal-probe))
+                     (atlas (equal (getenv "EMACS_COCOA_METAL") "atlas"))
+                     (cached (and atlas (not (equal (getenv "EMACS_COCOA_RASTER_CACHE") "0"))))
+                     (hits (- (core-metal-replayed status) old)))
+                (unless (and status (zerop (core-metal-failed status))
+                             (or cached (zerop hits)))
+                  (error "Unexpected presenter state %S" status))
+                (princ (format "Repaint %s %s p50 %.0f p95 %.0f us replayed %d bytes %d\n"
+                               (cond (cached "atlas+cache") (atlas "atlas") (t "copy"))
+                               kind (nth 45 samples) (nth 85 samples)
+                               hits (core-metal-sample-bytes status))
+                       'external-debugging-output)))))
         (kill-emacs 0))
     (error
      (princ (format "Repaint failed: %S\n" err) 'external-debugging-output)
@@ -457,8 +465,12 @@
                            (core-metal-sample-bytes after))
                    'external-debugging-output)
             (should (zerop (core-metal-errors after)))
-            (should (<= 1 (core-metal-sample-bytes after) (* 8 1024 1024)))
-            (should (>= delta 45)))
+            (if (and (not verified) (equal (getenv "EMACS_COCOA_RASTER_CACHE") "0"))
+                (progn
+                  (should (zerop (core-metal-sample-bytes after)))
+                  (should (zerop delta)))
+              (should (<= 1 (core-metal-sample-bytes after) (* 8 1024 1024)))
+              (should (>= delta 45))))
           (dolist (colors '(("red" "white") ("black" "yellow") ("black" "white")))
             (put-text-property (point-min) (point-max) 'face
                                `(:family "Menlo" :height 125

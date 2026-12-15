@@ -223,7 +223,10 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
         -f core-cocoa-repaint-and-exit)
       add_custom_target(bench-cocoa-repaint
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=1 ${repaint_command}
-        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas ${repaint_command}
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas
+          EMACS_COCOA_RASTER_CACHE=0 ${repaint_command}
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas
+          EMACS_COCOA_RASTER_CACHE=1 ${repaint_command}
         DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
       add_custom_target(check-cocoa-metal
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify

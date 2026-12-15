@@ -100,8 +100,9 @@ when reusing CPU buffers and skips identical frames.  To try the
 four-phase glyph atlas in an editor window, use EMACS_COCOA_METAL=atlas.
 Metal draws matching text rectangles and copies the remainder.  Both
 modes keep a complete CPU image.  Atlas mode can reuse previously
-rasterized text on repeated redraws.  See EVOLUTION.md for coverage
-limits, tests and the bench-cocoa-repaint target.
+rasterized text on repeated redraws.  Set EMACS_COCOA_RASTER_CACHE=0
+alongside EMACS_COCOA_METAL=atlas to compare without CPU text reuse.
+See EVOLUTION.md for limits, tests and the bench-cocoa-repaint target.
 
 For 12.5 point text on Cocoa with the mac-ct driver, try
 (set-face-attribute 'default (selected-frame) :family "Menlo" :height 125).
