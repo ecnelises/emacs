@@ -887,8 +887,10 @@ idle invalidation after writes, deletion, path retargeting and a partial
 request. The macOS watch has run locally. In the ARM64 Linux guest,
 `tools.remote-live` exercised idle changes and partial edit frames
 over pipes. The guest's `/proc` fdinfo showed an active inotify watch.
-The automated SSH test uses a stand-in. Separate OpenSSH loopback
-runs on macOS covered current and legacy helper connections.
+The automated SSH tests use a stand-in. Separate OpenSSH loopback
+runs on macOS covered current and legacy helper connections. A macOS
+editor also exercised [concurrent recovery](#concurrent-ssh-recovery)
+against the Linux helper in a guest.
 
 ### Versioned page drafts
 
@@ -1018,8 +1020,18 @@ The automated suite substitutes a local transport. A separate macOS
 loopback run used the OpenSSH client, temporary keys and a test SSH
 server with fixed commands. It exercised conditional refresh, both
 protocols, typing during review preparation, synchronization, reviewed
-save and local reader invalidation. Verification on separate machines
-and Linux remains open.
+save and local reader invalidation.
+
+A separate integration run connected the macOS terminal build to
+an ARM64 Linux 6.12.28 QEMU guest using a temporary OpenSSH master
+connection. A fixed test program in the guest ran the v2 protocol on
+two independent page drafts. It requested two small ranges per round
+for 20 rounds, then edited and submitted both branches. Both proposals
+applied locally, retaining text typed during the exchange. The median
+interval between consecutive read requests at the editor was 0.633 ms
+over 19 intervals. This includes processing on both ends of the local
+virtual link and excludes SSH startup. Physical hosts, WAN latency and
+the Python example on Linux remain untested.
 
 ### Recover a detached draft
 
@@ -1030,7 +1042,8 @@ the save. Recovery is in memory only. Closing the draft loses this state.
 
 1. Press **C-c C-r** (`cf-emacs-remote-recover`) in the detached draft.
    This starts a separate reader with the same path, width, starting page
-   and save permission. For SSH it starts a new connection. The helper
+   and save permission. For SSH it starts a new session, which can
+   reuse an existing OpenSSH master connection. The helper
    receives the page request only.
 2. After loading, press **m** (`cf-emacs-remote-merge`) in that viewer.
    The editor compares the base to the current local draft and the fresh
@@ -1075,6 +1088,25 @@ Elisp can test `(cf-emacs-capability-p 'page-recovery)`. The optional
 third argument to `cf-emacs-review-edits` is a vector parallel to the
 edits. A string gives the original text for a conflict, while nil keeps
 the usual checked state. Existing two-argument calls are unchanged.
+
+#### Concurrent SSH recovery
+
+The `cf-page-ssh-recovery` regression runs two readers on one disposable
+file. One holds a synchronized draft and pending save review. The other
+inserts a multibyte prefix and changes text within the first draft's
+range, then saves. The first reader must detect the change and refuse
+the stale approval. Recovery locates the shifted text and leaves the
+overlapping edit unchecked. A fresh reader verifies the saved result.
+A second case duplicates the leading boundary. It must refuse recovery
+and preserve both the other writer's file and the original local draft.
+
+Both cases also ran from macOS against a Linux guest over SSH. Each
+session launched a separate helper on the guest. The test server
+accepted only temporary keys and fixed commands. Two runs with fresh
+TCP connections saw a reset during SSH setup for the second case.
+Both cases passed together over a shared OpenSSH connection. The
+underlying cause of the resets remains undetermined. The editor
+does not create a master socket or retry a failed save.
 
 ### Reviewed range saves
 
@@ -2316,9 +2348,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
-   Verify draft recovery with a Linux editor and reviewed saves across hosts.
-   Test shifted ranges across hosts, including duplicate boundary text.
-   Exercise multiplexed SSH peers across machines and measure round-trip
-   costs. Keep the local server, remote agent and clients separate.
+   Verify draft recovery with a Linux editor and reviewed saves between
+   physical machines. Investigate independent SSH connection resets.
+   Measure peer round-trip costs on higher-latency links. Keep the local
+   server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

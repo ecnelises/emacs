@@ -1264,6 +1264,94 @@ ask(2,'batch',[[0,'submit',1],[1,'submit',1]])")
           (cf-page-test-ssh-peer "example"))
       (delete-directory dir t))))
 
+(defun cf-page-test-ssh-recovery (host path &optional duplicate)
+  "Replace the disposable fixture at HOST and PATH from two SSH sessions.
+With DUPLICATE, create an ambiguous boundary and expect recovery to stop."
+  (let* ((prefix (make-string 32768 ?p))
+         (left (make-string 32 ?a))
+         (right (make-string 32 ?b))
+         (base (concat left "x-y-z" right))
+         (local (concat left "😀-L-z" right))
+         (shift (if duplicate (concat left "中") "中"))
+         (disk (concat shift prefix left "x-R-Z" right))
+         (merged (concat shift prefix left "😀-R-Z" right))
+         reader writer old other stale save recovery review fresh verify)
+    (unwind-protect
+        (progn
+          (setq reader (cf-emacs-remote-view host path 1 t)
+                writer (cf-emacs-remote-view host path 0 t))
+          (with-current-buffer reader
+            (should (equal base (cf-page-wait)))
+            (setq old (cf-emacs-remote-edit)))
+          (with-current-buffer old
+            (erase-buffer)
+            (insert local)
+            (cf-emacs-remote-sync))
+          (with-current-buffer reader (should (cf-page-wait)))
+          (setq stale (with-current-buffer old (cf-emacs-remote-review-save)))
+          (with-current-buffer writer
+            (should (equal prefix (cf-page-wait)))
+            (cf-emacs-remote-width 2)
+            (should (equal (concat prefix base) (cf-page-wait)))
+            (setq other (cf-emacs-remote-edit)))
+          (with-current-buffer other
+            (erase-buffer)
+            (insert disk)
+            (cf-emacs-remote-sync))
+          (with-current-buffer writer (should (cf-page-wait)))
+          (setq save (with-current-buffer other (cf-emacs-remote-review-save)))
+          (with-current-buffer save (cf-emacs-remote-approve-save))
+          (with-current-buffer writer (cf-page-wait) (should cf-emacs-remote--saved))
+          (with-current-buffer reader (cf-page-wait-for-change base))
+          (with-current-buffer stale
+            (should-error (cf-emacs-remote-approve-save) :type 'user-error))
+          (setq recovery (with-current-buffer old (cf-emacs-remote-recover t)))
+          (with-current-buffer recovery
+            (should (equal disk (cf-page-wait)))
+            (should (equal host cf-emacs-remote--host))
+            (if duplicate
+                (progn
+                  (should-error (cf-emacs-remote-merge) :type 'user-error)
+                  (should-not cf-emacs-remote--draft))
+              (setq review (cf-emacs-remote-merge) fresh cf-emacs-remote--draft)
+              (with-current-buffer review
+                (should (string-match-p "Conflict" (buffer-string)))
+                (should (equal merged (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+                (should (= 1 (cf-emacs-review-apply))))
+              (with-current-buffer fresh (cf-emacs-remote-sync))
+              (should (cf-page-wait))
+              (setq save (with-current-buffer fresh (cf-emacs-remote-review-save)))
+              (with-current-buffer save (cf-emacs-remote-approve-save))
+              (cf-page-wait)
+              (should cf-emacs-remote--saved)))
+          (setq verify (cf-emacs-remote-view host path))
+          (with-current-buffer verify
+            (should (cf-page-wait))
+            (cf-emacs-remote-width 2)
+            (should (equal (if duplicate disk merged) (cf-page-wait))))
+          (with-current-buffer old
+            (should (buffer-modified-p))
+            (should (equal local (buffer-string)))))
+      (dolist (buf (list reader writer old other stale save recovery review fresh verify))
+        (when (buffer-live-p buf) (kill-buffer buf))))))
+
+(ert-deftest cf-page-ssh-recovery ()
+  (let* ((dir (make-temp-file "page-recovery-" t))
+         (exec-path (list dir))
+         (program (expand-file-name "ssh" dir))
+         (process-environment (copy-sequence process-environment)))
+    (unwind-protect
+        (progn
+          (setenv "CF_READER" (expand-file-name "emacs-remote" exec-directory))
+          (with-temp-file program
+            (insert "#!/bin/sh\nshift 8\nexec \"$CF_READER\" \"$2\"\n"))
+          (set-file-modes program #o700)
+          (dolist (duplicate '(nil t))
+            (cf-page-test (concat (make-string 32768 ?p) (make-string 32 ?a)
+                                  "x-y-z" (make-string 32 ?b))
+              (cf-page-test-ssh-recovery "example" path duplicate))))
+      (delete-directory dir t))))
+
 (ert-deftest cf-page-ssh-arguments ()
   ;; Only this stand-in is on exec-path.  No SSH connection is made.
   (let* ((dir (make-temp-file "page-ssh-" t))

@@ -124,7 +124,10 @@ local draft.  Sync and save separately.
 
 M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
 and absolute path.  Install the matching emacs-remote on the remote
-PATH and configure noninteractive SSH before using it.
+PATH and configure noninteractive SSH before using it.  Each viewer
+starts its own SSH session.  OpenSSH can reuse an existing connection
+when configured for that alias.  A save in another viewer invalidates
+the old file version and leaves your unsaved draft available for recovery.
 
 In an SSH draft, C-c C-j runs emacs-peer --v1 on the original SSH host.
 C-u C-c C-j requests two alternatives with --v2.  Confirm only if you
