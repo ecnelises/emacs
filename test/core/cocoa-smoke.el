@@ -444,6 +444,7 @@
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "snapshot-tests.el" dir))
+        (load-file (expand-file-name "file-async-tests.el" dir))
         (load-file (expand-file-name "services-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
@@ -453,7 +454,9 @@
                             core-cocoa-replacements))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure))
-                        '(core-snapshot-pipe core-snapshot-pipe-cancel
+                        '(core-file-async-event-loop core-file-async-insert
+                          core-file-async-cancel
+                          core-snapshot-pipe core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings

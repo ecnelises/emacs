@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'cf-emacs-snapshot)
+(require 'cf-emacs-file)
 
 (declare-function internal--process-send-snapshot "process.c" (process text))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
@@ -45,6 +46,7 @@
     ('cocoa-text-ranges (and (eq window-system 'ns)
                              (fboundp 'ns-text-input-range)
                              (fboundp 'ns-accessibility-text)))
+    ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
     ('chez-snapshot (and (cf-emacs--chez) t))

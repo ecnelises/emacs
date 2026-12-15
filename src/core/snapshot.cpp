@@ -43,6 +43,13 @@ consume (std::span<const unsigned char> bytes, size_t &remaining)
 }
 }
 
+bool
+emacs_utf8_valid (const unsigned char *data, size_t bytes)
+{
+  size_t limit = bytes;
+  return (!bytes || data) && consume ({data, bytes}, limit);
+}
+
 emacs_edit_status
 emacs_plan_edit (emacs_edit_plan *plan, size_t start, size_t end,
                  const unsigned char *text, size_t bytes, size_t characters,

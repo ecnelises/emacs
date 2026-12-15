@@ -592,6 +592,43 @@ modification hooks inhibited. Hook side effects such as external writes
 or private cache updates are outside the group. Check the character tick
 before reusing cached results. The Scheme protocol is unchanged.
 
+### Asynchronous file insertion
+
+Build the terminal or Cocoa editor with CMake. In an editable multibyte
+text buffer with undo enabled, run `M-x cf-emacs-insert-file-async` after
+loading `cf-emacs-refactoring`. To try the Elisp API from the checkout root:
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'async-file-insert)
+  (cf-emacs-insert-file-async
+   "README"
+   (lambda (result)
+     (if (integerp result)
+         (message "Inserted %d characters" result)
+       (message "%s" (error-message-string result))))))
+```
+
+The call returns a process. Use `delete-process` to cancel a pending read.
+Setup errors signal immediately. The callback receives the character count
+or an error object on completion. Moving point or switching buffers leaves
+the destination fixed. Changes to the character tick, accessible bounds
+or visited file name invalidate the result. The target must still be live,
+writable and undoable. A successful nonempty insertion takes one undo step.
+
+The C++ helper `cf-read-file` reads regular local files in 64 KiB chunks.
+It validates UTF-8, preserving BOM, NUL, CR and LF. The editor checks the
+byte count and exit status before applying the edit. The worker compares
+file identity, size and modification and status-change times at open and
+after streaming, including a final lookup by path. This can detect a
+replacement during the read. It cannot detect changes after the last check.
+
+The editor still captures the target snapshot, decodes and accumulates
+the full response and performs the final edit on its main thread. Large
+files can require several copies in memory. Use the standard file commands
+for visiting, saving, coding detection, remote paths and file name handlers.
+Existing Elisp commands and Chez scripts require no changes for this feature.
+
 ### Chez scripts
 
 Run the following from the checkout root in an editable text buffer
@@ -681,8 +718,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Introduce asynchronous file I/O using immutable versions. Keep
-   file coding, buffer identity, cancellation and stale results explicit.
+4. Extend asynchronous local UTF-8 insertion to visiting and saving files.
+   Keep coding, buffer identity, cancellation and stale results explicit.
+   Bound memory use and measure main-thread latency on large reads.
    Continue migrating editing operations from the gap buffer.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,

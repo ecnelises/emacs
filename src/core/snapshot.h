@@ -8,6 +8,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Validate a complete run of Unicode scalar values in UTF-8.  */
+bool emacs_utf8_valid (const unsigned char *data, size_t bytes);
+
 /* Persistent paged rope.  The optional previous version is borrowed
    only during capture.  Shared leaves outlive either root independently.
    Return NULL on invalid input, setting *allocated to SIZE_MAX on OOM.

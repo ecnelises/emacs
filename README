@@ -27,6 +27,12 @@ single change to Elisp hooks.  Hooks that edit the text or change the
 accessible bounds can abort the transaction.  Defer such edits until
 the command finishes.  Scheme scripts keep the same edit format.
 
+After loading cf-emacs-refactoring, try M-x cf-emacs-insert-file-async
+in an editable text buffer with undo enabled.  It reads a local UTF-8
+file in a helper process and inserts it at the original point in one
+undo step.  Changing the target text while it reads cancels the edit.
+The editor still buffers the full response and applies it synchronously.
+
 On macOS, Chez input now drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
 share immutable text blocks across snapshots.  Ordinary typing, deletion
