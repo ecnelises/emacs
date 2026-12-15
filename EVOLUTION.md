@@ -168,6 +168,24 @@ Run the integration tests against an independent legacy executable with
 /path/to/emacs -Q --batch -l test/core/newline-tests.el -f ert-run-tests-batch-and-exit
 ```
 
+### Snapshot storage and transport
+
+The CMake editor calls `emacs_snapshot_copy` in `src/core/snapshot.cpp`.
+The caller supplies storage and two spans split at a character boundary.
+The C++ code checks the UTF-8 scalar values and character count before
+copying. The C adapter in `editfns.c` owns the buffer positions, narrowing
+and allocation. It borrows addresses only after allocating the result.
+Neither the source buffer nor an Emacs object pointer escapes into C++.
+
+`core.snapshot` tests every gap position of a mixed-width string and
+invalid sequences. `editor.snapshot` moves the actual buffer gap, exercises
+process input across GC and checks cancellation and broken pipes. The
+asynchronous writer uses the existing descriptor loop. A queued string
+is held by the process's GC-scanned slots and a byte offset tracks partial
+writes. Each readiness notification writes at most 64 KiB. Cleanup removes
+the callback before closing the descriptor. Batch mode protects the writer
+from SIGPIPE without changing the process-wide signal disposition.
+
 ## Dynamic roots
 
 The thread collector passes mark_objects to visit_specpdl_roots. This
@@ -518,10 +536,25 @@ order, for example `[[0,1,"A"],[3,4,""]]`. Each triple gives a zero-based
 start, exclusive end and replacement string. Count Unicode characters from
 the accessible start, including combining marks separately. Empty ranges
 insert text. Overlap, stale replies, invalid ranges and process failures
-reject the batch. Large snapshots still require main-thread copying and
-pipe writes. The optional callback receives an edit count or error object.
+reject the batch. The optional callback receives an edit count or error object.
 Stdout is parsed as strict UTF-8 JSON. Diagnostics on stderr are separate.
 Concurrent callbacks can arrive in either order.
+
+Check `(cf-emacs-capability-p 'async-snapshot-input)` for nonblocking
+input delivery. When available, the command returns with the input queued.
+Let the event loop run and use the callback for completion. The returned
+process owns its stdin until EOF. Use `delete-process` to cancel it.
+Replies from a child that exits before all bytes reach the pipe are
+discarded. A successful write only confirms that the pipe accepted the
+data. The host cannot tell how much the script actually read.
+
+This path has been exercised on macOS. Linux has a separate SIGPIPE
+handling path awaiting native verification. Other builds fall back to
+`process-send-string` if the native writer is unavailable. Snapshot
+capture, a private copy for the writer, JSON parsing and edit application
+still run on the editor thread. Peak memory includes both text copies.
+The `cf-chez-backpressure` integration test gates a four-million-byte
+reader on an Emacs timer to check responsiveness without timing thresholds.
 
 For a Scheme extension, put a script beside `trim.ss` and use the following
 pattern. This example inserts a prefix only when the snapshot is nonempty.
@@ -563,8 +596,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Move the shared snapshot API from Elisp into the C++ buffer layer.
-   Introduce persistent rope storage and asynchronous I/O incrementally.
+4. Extend native snapshot capture to shared storage and move edit validation
+   into the C++ buffer layer. Introduce persistent rope storage and
+   asynchronous file I/O incrementally.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

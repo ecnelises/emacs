@@ -9,6 +9,8 @@
 
 (require 'cl-lib)
 
+(declare-function internal--buffer-snapshot-text "editfns.c" ())
+
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
   (buffer nil :read-only t)
@@ -32,8 +34,11 @@ to submit edits to the original buffer.  Read-only buffers can be read."
     (let ((begin (point-min)))
       (cf-emacs--snapshot-create
        :buffer (current-buffer) :tick (buffer-chars-modified-tick) :begin begin
-       :text (cf-emacs--unicode-text
-              (buffer-substring-no-properties begin (point-max)))))))
+       :text (if (fboundp 'internal--buffer-snapshot-text)
+                 (or (internal--buffer-snapshot-text)
+                     (user-error "Expected Unicode text without raw bytes or surrogates"))
+               (cf-emacs--unicode-text
+                (buffer-substring-no-properties begin (point-max))))))))
 
 (defun cf-emacs-snapshot-text (snapshot)
   "Return a property-free copy of the captured text of SNAPSHOT."

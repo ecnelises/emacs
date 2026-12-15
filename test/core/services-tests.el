@@ -343,3 +343,60 @@
             (undo-only 1)
             (should (equal (buffer-string) "abc")))
         (kill-buffer other)))))
+
+(ert-deftest cf-chez-truncated-input ()
+  (skip-unless (and (cf-emacs-capability-p 'chez-snapshot)
+                    (cf-emacs-capability-p 'async-snapshot-input)))
+  ;; Exit successfully without reading stdin.  Even a well-formed response
+  ;; must not apply to the buffer when the request was incomplete.
+  (let ((script (make-temp-file "cf-short-" nil ".ss")))
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "(import (chezscheme))\n(display \"[[0,1,\\\"X\\\"]]\")\n"))
+          (with-temp-buffer
+            (buffer-enable-undo)
+            (insert (make-string 1000000 ?😀))
+            (let ((tick (buffer-chars-modified-tick)))
+              (should (equal (cf-test-run-script script)
+                             '(error "Chez exited before snapshot delivery")))
+              (should (= tick (buffer-chars-modified-tick))))))
+      (delete-file script))))
+
+(ert-deftest cf-chez-backpressure ()
+  (skip-unless (and (cf-emacs-capability-p 'chez-snapshot)
+                    (cf-emacs-capability-p 'async-snapshot-input)))
+  (let* ((dir (make-temp-file "cf-backpressure-" t))
+         (script (expand-file-name "reader.ss" dir))
+         (gate (expand-file-name "ready" dir)))
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "(import (chezscheme))
+(let loop ((n 500))
+  (unless (file-exists? \"ready\")
+    (when (zero? n) (exit 3))
+    (sleep (make-time 'time-duration 10000000 0))
+    (loop (- n 1))))
+(unless (= (bytevector-length (get-bytevector-all (standard-input-port))) 4000000)
+  (exit 2))
+(display \"[[0,1,\\\"X\\\"]]\")\n"))
+          (with-temp-buffer
+            (buffer-enable-undo)
+            (insert (make-string 1000000 ?😀))
+            (let* (result
+                   (proc (cf-emacs-chez-edit script (lambda (r) (setq result r))))
+                   (timer (run-at-time 0.02 nil (lambda () (with-temp-file gate)))))
+              (unwind-protect
+                  (progn
+                    (should-not (internal--process-snapshot-sent-p proc))
+                    (garbage-collect)
+                    (with-timeout (6 (ert-fail "Timed out waiting for slow reader"))
+                      (while (not result) (accept-process-output proc 0.05)))
+                    (should (equal result 1))
+                    (should (eq (char-after 1) ?X)))
+                (cancel-timer timer)
+                (when (process-live-p proc) (delete-process proc))))))
+      (when (file-exists-p gate) (delete-file gate))
+      (delete-file script)
+      (delete-directory dir))))

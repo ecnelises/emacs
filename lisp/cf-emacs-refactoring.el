@@ -10,6 +10,9 @@
 
 (require 'cf-emacs-snapshot)
 
+(declare-function internal--process-send-snapshot "process.c" (process text))
+(declare-function internal--process-snapshot-sent-p "process.c" (process))
+
 (defvar cf-emacs-chez-program nil
   "Local Chez Scheme executable, or nil to discover chez or chezscheme.")
 (put 'cf-emacs-chez-program 'risky-local-variable t)
@@ -39,6 +42,8 @@
     ('cocoa-text-ranges (and (eq window-system 'ns)
                              (fboundp 'ns-text-input-range)
                              (fboundp 'ns-accessibility-text)))
+    ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
+                                (fboundp 'internal--process-snapshot-sent-p)))
     ('chez-snapshot (and (cf-emacs--chez) t))
     (_ nil)))
 
@@ -87,7 +92,7 @@
       (process-put pipe 'diagnostics
                    (concat previous (substring text 0 (min space (length text))))))))
 
-(defun cf-emacs--finish (process output stderr snapshot callback)
+(defun cf-emacs--finish (process output stderr snapshot async callback)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
@@ -99,6 +104,8 @@
                        (error "Chez process failed (%s)%s"
                               (process-exit-status process)
                               (if detail (concat " " (string-trim detail)) ""))))
+                   (when (and async (not (internal--process-snapshot-sent-p process)))
+                     (error "Chez exited before snapshot delivery"))
                    ;; The native JSON parser validates UTF-8 directly
                    ;; from the unibyte response, including split reads.
                    (let ((edits (with-current-buffer output
@@ -126,7 +133,8 @@ CALLBACK receives the edit count or an error object.  Return the process."
          (default-directory (file-name-directory path))
          (snapshot (cf-emacs-buffer-snapshot))
          (output (generate-new-buffer " *Chez edits*"))
-         (output-sent nil) (proc nil) (stderr nil))
+         (async (cf-emacs-capability-p 'async-snapshot-input))
+         (started nil) (proc nil) (stderr nil))
     (unwind-protect
         (progn
           (with-current-buffer output (set-buffer-multibyte nil))
@@ -142,14 +150,16 @@ CALLBACK receives the edit count or an error object.  Return the process."
                  :coding '(no-conversion . utf-8-unix) :noquery t
                  :sentinel
                  (lambda (process _event)
-                   (when (and output-sent
+                   (when (and started
                               (memq (process-status process) '(exit signal)))
                      (set-process-sentinel process #'ignore)
-                     (cf-emacs--finish process output stderr snapshot callback)))))
-          (process-send-string proc (cf-emacs--snapshot-text snapshot))
-          (process-send-eof proc)
-          (prog1 proc (setq output-sent t)))
-      (unless output-sent
+                     (cf-emacs--finish process output stderr snapshot async callback)))))
+          (if async
+              (internal--process-send-snapshot proc (cf-emacs--snapshot-text snapshot))
+            (process-send-string proc (cf-emacs--snapshot-text snapshot))
+            (process-send-eof proc))
+          (prog1 proc (setq started t)))
+      (unless started
         (when proc
           (set-process-sentinel proc #'ignore)
           (delete-process proc))

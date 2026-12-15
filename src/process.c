@@ -424,6 +424,11 @@ pset_write_queue (struct Lisp_Process *p, Lisp_Object val)
   p->write_queue = val;
 }
 static void
+pset_snapshot_input (struct Lisp_Process *p, Lisp_Object val)
+{
+  p->snapshot_input = val;
+}
+static void
 pset_stderrproc (struct Lisp_Process *p, Lisp_Object val)
 {
   p->stderrproc = val;
@@ -4810,6 +4815,115 @@ returned from the lookup.  */)
   return addresses;
 }
 
+/* A one-shot UTF-8 snapshot uses a dedicated nonblocking stdin pipe.
+   No Lisp runs in the writable callback.  Look up the process via its
+   rooted input channel instead of retaining pointers into GC storage.  */
+#if defined F_SETNOSIGPIPE || (defined __linux__ && defined HAVE_PTHREAD_SIGMASK)
+# define HAVE_SNAPSHOT_PIPE 1
+
+static ssize_t
+snapshot_write (int fd, const unsigned char *data, size_t size)
+{
+#ifdef F_SETNOSIGPIPE
+  return write (fd, data, size);
+#else
+  /* Batch Emacs leaves SIGPIPE at its default disposition.  Block it
+     only on this thread and consume only a newly generated signal.  */
+  sigset_t set, old, pending;
+  sigemptyset (&set);
+  sigaddset (&set, SIGPIPE);
+  int err = pthread_sigmask (SIG_BLOCK, &set, &old);
+  if (err)
+    {
+      errno = err;
+      return -1;
+    }
+  bool already = sigpending (&pending) || sigismember (&pending, SIGPIPE);
+  ssize_t n = write (fd, data, size);
+  err = errno;
+  if (n < 0 && err == EPIPE && !already)
+    {
+      struct timespec zero = {0};
+      while (sigtimedwait (&set, NULL, &zero) < 0 && errno == EINTR)
+        continue;
+    }
+  pthread_sigmask (SIG_SETMASK, &old, NULL);
+  errno = err;
+  return n;
+#endif
+}
+
+static void
+write_snapshot_input (int fd, void *data)
+{
+  Lisp_Object proc = *(Lisp_Object *) data;
+  struct Lisp_Process *p = XPROCESS (proc);
+  eassert (p->outfd == fd && STRINGP (p->snapshot_input));
+  ptrdiff_t left = SBYTES (p->snapshot_input) - p->snapshot_offset;
+  if (left)
+    {
+      /* Bound each dispatch so a fast reader cannot monopolize the loop.  */
+      ssize_t n = snapshot_write (fd, SDATA (p->snapshot_input) + p->snapshot_offset,
+                                  min (left, 65536));
+      if (n < 0 && (errno == EINTR || would_block (errno)))
+        return;
+      if (n > 0)
+        {
+          p->snapshot_offset += n;
+          if (n < left)
+            return;
+          left = 0;
+        }
+    }
+  delete_write_fd (fd);
+  pset_snapshot_input (p, left ? Qfailed : Qt);
+  p->outfd = -1;
+  close_process_fd (&p->open_fd[WRITE_TO_SUBPROCESS]);
+}
+
+DEFUN ("internal--process-send-snapshot", Finternal__process_send_snapshot,
+       Sinternal__process_send_snapshot, 2, 2, 0,
+       doc: /* Queue the literal bytes of TEXT on a fresh child PROCESS pipe.
+TEXT must already contain validated UTF-8.  Close stdin after writing.
+No other writes may be made to PROCESS.  */)
+  (Lisp_Object process, Lisp_Object text)
+{
+  CHECK_PROCESS (process);
+  CHECK_STRING (text);
+  struct Lisp_Process *p = XPROCESS (process);
+  int fd = p->outfd;
+  struct stat st;
+  if (p->pid <= 0 || !EQ (p->childp, Qt) || !EQ (p->status, Qrun)
+      || p->infd < 0 || fd < 0 || p->infd == fd || p->pty_in
+      || fd != p->open_fd[WRITE_TO_SUBPROCESS] || fd_callback_info[fd].flags
+      || !NILP (p->write_queue) || !NILP (p->snapshot_input)
+      || fstat (fd, &st) < 0 || !S_ISFIFO (st.st_mode))
+    error ("Expected a fresh child process input pipe");
+  int flags = fcntl (fd, F_GETFL);
+  if (flags < 0 || !(flags & O_NONBLOCK))
+    error ("Expected nonblocking process input");
+#ifdef F_SETNOSIGPIPE
+  if (fcntl (fd, F_SETNOSIGPIPE, 1) < 0)
+    report_file_error ("Configuring input pipe", Qnil);
+#endif
+  /* The caller may mutate its string before the next event loop.  */
+  Lisp_Object copy = make_uninit_string (SBYTES (text));
+  memcpy (SDATA (copy), SDATA (text), SBYTES (text));
+  pset_snapshot_input (p, copy);
+  add_write_fd (fd, write_snapshot_input, &chan_process[p->infd]);
+  return Qnil;
+}
+
+DEFUN ("internal--process-snapshot-sent-p", Finternal__process_snapshot_sent_p,
+       Sinternal__process_snapshot_sent_p, 1, 1, 0,
+       doc: /* Return non-nil once PROCESS's entire snapshot reached the pipe.  */)
+  (Lisp_Object process)
+{
+  CHECK_PROCESS (process);
+  return EQ (XPROCESS (process)->snapshot_input, Qt) ? Qt : Qnil;
+}
+#endif
+
 /* Turn off input and output for process PROC.  */
 
 static void
@@ -4830,6 +4944,13 @@ deactivate_process (Lisp_Object proc)
 	process_output_delay_count = 0;
       p->read_output_delay = 0;
       p->read_output_skip = 0;
+    }
+
+  /* Stop callbacks before the OS can reuse the descriptor.  */
+  if (STRINGP (p->snapshot_input))
+    {
+      delete_write_fd (p->outfd);
+      pset_snapshot_input (p, Qfailed);
     }
 
   /* Beware SIGCHLD hereabouts.  */
@@ -5606,13 +5727,16 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 
       /* Wait till there is something to do.  */
 
+      FD_ZERO (&Writeok);
       if (wait_proc && just_wait_proc)
 	{
 	  if (wait_proc->infd < 0)  /* Terminated.  */
 	    break;
 	  FD_SET (wait_proc->infd, &Available);
 	  check_delay = 0;
-          check_write = 0;
+          check_write = STRINGP (wait_proc->snapshot_input);
+          if (check_write)
+            FD_SET (wait_proc->outfd, &Writeok);
 	}
       else if (!NILP (wait_for_cell))
 	{
@@ -6734,6 +6858,8 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
     error ("Output file descriptor of %s is closed", SDATA (p->name));
 
   eassert (p->outfd < FD_SETSIZE);
+  if (!NILP (p->snapshot_input))
+    error ("Process input reserved for a snapshot");
   coding = proc_encode_coding_system[p->outfd];
   Vlast_coding_system_used = CODING_ID_NAME (coding->id);
 
@@ -7447,6 +7573,8 @@ process has been transmitted to the serial port.  */)
     return process;
 
 
+  if (!NILP (XPROCESS (proc)->snapshot_input))
+    error ("Process input reserved for a snapshot");
   outfd = XPROCESS (proc)->outfd;
   eassert (outfd < FD_SETSIZE);
   if (outfd >= 0)
@@ -9048,6 +9176,10 @@ sentinel or a process filter function has an error.  */);
 #endif
   defsubr (&Saccept_process_output);
   defsubr (&Sprocess_send_region);
+#ifdef HAVE_SNAPSHOT_PIPE
+  defsubr (&Sinternal__process_send_snapshot);
+  defsubr (&Sinternal__process_snapshot_sent_p);
+#endif
   defsubr (&Sprocess_send_string);
   defsubr (&Sinternal_default_interrupt_process);
   defsubr (&Sinterrupt_process);

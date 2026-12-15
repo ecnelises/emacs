@@ -416,13 +416,18 @@
           (error "No graphical Cocoa frame"))
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
+        (load-file (expand-file-name "snapshot-tests.el" dir))
+        (load-file (expand-file-name "services-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements))
-                        '(core-cocoa-toolbar-local core-cocoa-queued-text
+                        (when (cf-emacs-capability-p 'chez-snapshot)
+                          '(cf-chez-backpressure))
+                        '(core-snapshot-pipe core-snapshot-pipe-cancel
+                          core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-swapped-text core-cocoa-input-substrings
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing

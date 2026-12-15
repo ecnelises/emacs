@@ -5,7 +5,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-tree build, e.g. cmake -S . -B out")
 endif()
 
-add_library(emacs_core STATIC src/core/newline.cpp src/core/utf16.cpp)
+add_library(emacs_core STATIC src/core/newline.cpp src/core/utf16.cpp
+                              src/core/snapshot.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(emacs_core PUBLIC src/core)
@@ -26,6 +27,10 @@ if(BUILD_TESTING)
   add_executable(utf16_test test/core/utf16.c)
   target_link_libraries(utf16_test PRIVATE emacs_core)
   add_test(NAME core.utf16 COMMAND utf16_test)
+
+  add_executable(snapshot_test test/core/snapshot.c)
+  target_link_libraries(snapshot_test PRIVATE emacs_core)
+  add_test(NAME core.snapshot COMMAND snapshot_test)
 
   add_executable(newline_test test/core/newline.c)
   target_link_libraries(newline_test PRIVATE emacs_core)

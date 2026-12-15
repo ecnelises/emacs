@@ -119,6 +119,9 @@ struct Lisp_Process
     Lisp_Object gnutls_boot_parameters;
 #endif
 
+    /* Queued literal input, t once sent, failed if interrupted.  */
+    Lisp_Object snapshot_input;
+
     /* Pipe process attached to the standard error of this process.  */
     Lisp_Object stderrproc;
 
@@ -138,6 +141,8 @@ struct Lisp_Process
     uintmax_t nbytes_read;
     /* Descriptor by which we write to this process.  */
     int outfd;
+    /* Bytes already sent from snapshot_input.  */
+    ptrdiff_t snapshot_offset;
     /* Descriptors that were created for this process and that need
        closing.  Unused entries are negative.  */
     int open_fd[PROCESS_OPEN_FDS];

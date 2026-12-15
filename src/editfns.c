@@ -52,6 +52,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "systime.h"
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+#include "core/snapshot.h"
+#endif
 #include "window.h"
 #include "blockinput.h"
 #include "coding.h"
@@ -1677,6 +1680,28 @@ use `buffer-substring-no-properties' instead.  */)
 
   return make_buffer_string (b, e, 1);
 }
+
+#ifdef EMACS_CORE
+DEFUN ("internal--buffer-snapshot-text", Finternal__buffer_snapshot_text,
+       Sinternal__buffer_snapshot_text, 0, 0, 0,
+       doc: /* Copy accessible Unicode text without properties.
+Return nil for unibyte buffers or characters outside Unicode.  */)
+  (void)
+{
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return Qnil;
+
+  ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
+  Lisp_Object text = make_uninit_multibyte_string (chars, bytes);
+  /* Borrow gap-buffer addresses only after allocating the result.  */
+  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
+  if (!emacs_snapshot_copy (SDATA (text), bytes, chars,
+                            BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
+                            BYTE_POS_ADDR (split), ZV_BYTE - split))
+    return Qnil;
+  return text;
+}
+#endif
 
 DEFUN ("buffer-substring-no-properties", Fbuffer_substring_no_properties,
        Sbuffer_substring_no_properties, 2, 2, 0,
@@ -4872,6 +4897,9 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Schar_to_string);
   defsubr (&Sbyte_to_string);
   defsubr (&Sbuffer_substring);
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__buffer_snapshot_text);
+#endif
   defsubr (&Sbuffer_substring_no_properties);
   defsubr (&Sbuffer_string);
   defsubr (&Sget_pos_property);
