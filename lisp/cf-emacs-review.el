@@ -10,6 +10,8 @@
 (require 'cf-emacs-snapshot)
 (require 'diff-mode)
 
+(declare-function internal--snapshot-load "editfns.c" (fragment))
+
 (defvar-local cf-emacs-review--snapshot nil)
 (defvar-local cf-emacs-review--edits nil)
 (defvar-local cf-emacs-review--selected nil)
@@ -21,6 +23,7 @@
   "n" #'cf-emacs-review-next
   "p" #'cf-emacs-review-previous
   "SPC" #'cf-emacs-review-toggle
+  "v" #'cf-emacs-review-preview
   "a" #'cf-emacs-review-apply
   "q" #'kill-current-buffer)
 
@@ -28,7 +31,7 @@
   "Inspect snapshot edits.  Use SPC to toggle, a to apply and q to discard."
   (setq-local bidi-paragraph-direction 'left-to-right)
   (setq-local header-line-format
-              " n/p Move    SPC Include/exclude    a Apply selected    q Discard"))
+              " n/p Move   SPC Toggle   v Preview   a Apply selected   q Discard"))
 
 (defun cf-emacs-review--index ()
   (unless (and cf-emacs-review--snapshot
@@ -70,17 +73,68 @@
     (setq cf-emacs-review--tick (buffer-chars-modified-tick))
     (set-buffer-modified-p nil)))
 
-(defun cf-emacs-review-apply ()
-  "Apply included edits in one undo step and close this review on success."
-  (interactive)
+(defun cf-emacs-review--batch ()
+  "Collect included edits in descending order for either preview or commit."
   (cf-emacs-review--index)
-  (let ((review (current-buffer))
-        (inhibit-read-only nil)
-        batch)
-    ;; Push in display order to restore the descending commit order.
+  (let (batch)
     (cl-loop for edit across cf-emacs-review--edits
              for selected across cf-emacs-review--selected
              when selected do (push edit batch))
+    batch))
+
+(defun cf-emacs-review-snapshot ()
+  "Return a detached snapshot with exactly the currently checked edits.
+This remains available for inspection even when the proposal is stale."
+  (cf-emacs--branch-batch cf-emacs-review--snapshot (cf-emacs-review--batch)))
+
+(defvar-keymap cf-emacs-preview-mode-map
+  :parent special-mode-map
+  "q" #'cf-emacs-review-close-preview)
+
+(define-derived-mode cf-emacs-preview-mode special-mode "Edit Preview"
+  "Read a frozen selection from a proposal."
+  (setq-local header-line-format " Frozen preview    q Return to review"))
+
+(defun cf-emacs-review-preview ()
+  "Show the full candidate at the current edit in a read-only buffer.
+Each preview freezes the current selection.  Use q to return to review."
+  (interactive)
+  (let* ((index (cf-emacs-review--index))
+         (offset (aref (aref cf-emacs-review--edits index) 0))
+         (candidate (cf-emacs-review-snapshot))
+         (name (format "*Preview %s*" (buffer-name)))
+         (preview (generate-new-buffer name))
+         ready)
+    (unwind-protect
+        (progn
+          ;; Earlier checked edits shift the current edit in the candidate.
+          (dotimes (i index)
+            (when (aref cf-emacs-review--selected i)
+              (pcase-let ((`[,a ,b ,text] (aref cf-emacs-review--edits i)))
+                (cl-incf offset (+ (- a b) (length text))))))
+          (with-current-buffer preview
+            (buffer-disable-undo)
+            (puthash preview
+                     (internal--snapshot-load (cf-emacs--snapshot-storage candidate))
+                     cf-emacs--snapshot-cache)
+            (set-buffer-modified-p nil)
+            (goto-char (1+ offset))
+            (cf-emacs-preview-mode))
+          (pop-to-buffer-same-window preview)
+          (setq ready preview))
+      (unless ready (kill-buffer preview)))))
+
+(defun cf-emacs-review-close-preview ()
+  "Close the frozen candidate."
+  (interactive)
+  (quit-window t))
+
+(defun cf-emacs-review-apply ()
+  "Apply included edits in one undo step and close this review on success."
+  (interactive)
+  (let ((review (current-buffer))
+        (inhibit-read-only nil)
+        (batch (cf-emacs-review--batch)))
     (unless batch (user-error "No edits selected"))
     (cf-emacs--apply-batch cf-emacs-review--snapshot batch)
     (kill-buffer review)

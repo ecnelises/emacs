@@ -654,6 +654,13 @@ catch (...)
     return nullptr;
   }
 
+emacs_rope_position
+emacs_rope_end (const emacs_rope *rope)
+{
+  return rope ? emacs_rope_position {rope->index.bytes (), rope->index.characters ()}
+              : emacs_rope_position {};
+}
+
 size_t
 emacs_rope_line_feeds (const emacs_rope *rope)
 {

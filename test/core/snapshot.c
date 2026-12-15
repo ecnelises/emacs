@@ -9,10 +9,15 @@
 static bool
 matches (const struct emacs_rope *rope, const unsigned char *text, size_t length)
 {
-  size_t n, feeds = 0;
+  size_t n, feeds = 0, chars = 0;
   for (size_t i = 0; i < length; ++i)
-    feeds += text[i] == '\n';
-  if (emacs_rope_line_feeds (rope) != feeds)
+    {
+      feeds += text[i] == '\n';
+      chars += (text[i] & 0xc0) != 0x80;
+    }
+  struct emacs_rope_position end = emacs_rope_end (rope);
+  if (end.byte != length || end.character != chars
+      || emacs_rope_line_feeds (rope) != feeds)
     return false;
   for (size_t i = 0; i < length; )
     {

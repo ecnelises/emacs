@@ -1037,6 +1037,44 @@ creates one undo step. Concurrent proposals do not rebase automatically.
 This is local review with independent selections, without remote sessions
 or isolation for script side effects.
 
+### Detached snapshot branches
+
+Use **v** in a review to inspect the full accessible text with all
+checked changes applied together. Point follows the start of the
+current edit, adjusted for earlier checked edits. **q** closes the
+read-only preview and returns to the review. Each preview freezes its
+selection. Reopen it to inspect a different selection. Even a stale
+proposal can be inspected, but applying it still requires a current
+source snapshot.
+
+Elisp can use `(cf-emacs-review-snapshot)` in the review buffer to
+obtain the candidate without displaying it. With the `snapshot-branch`
+capability, derive additional versions directly from any captured root.
+
+```elisp
+(require 'cf-emacs-snapshot)
+(let* ((base (with-temp-buffer
+               (insert "a中b")
+               (cf-emacs-buffer-snapshot)))
+       (one (cf-emacs-snapshot-branch base [[1 2 "😀"]]))
+       (two (cf-emacs-snapshot-branch one [[3 3 "!"]])))
+  (mapcar #'cf-emacs-snapshot-text (list base one two)))
+;; => ("a中b" "a😀b" "a😀b!")
+```
+
+Offsets refer to the parent version. The branch has no live source,
+so `cf-emacs-snapshot-current-p` returns nil and `cf-emacs-apply-edits`
+rejects it. Use the original review to commit. Existing Scheme scripts
+and direct edit commands require no changes.
+
+The C++ builder retains unchanged leaves and reads the resulting byte
+and character counts from the index. It leaves pending source edit
+history intact. In one local test replacing the middle ASCII character
+of a million-character buffer with an emoji allocated 32,771 new rope
+text bytes. This excludes index data, temporary storage and Lisp objects.
+Opening **v** also copies the entire candidate into a separate gap buffer.
+The branch itself needs no preview buffer, file or undo history.
+
 ### Sending selected lines to Chez
 
 Use `M-x cf-emacs-chez-edit-lines` with `tools/chez/trim.ss` or

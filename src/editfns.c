@@ -1778,6 +1778,26 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   return unbind_to (roots, publish_snapshot (s, allocated));
 }
 
+/* Detached roots own their leaves independently of any source buffer.
+   Use the index totals for both concatenated fragments and branches.  */
+static Lisp_Object
+detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+{
+  struct emacs_rope_position end = emacs_rope_end (s->rope);
+  if (end.byte > STRING_BYTES_BOUND)
+    {
+      emacs_rope_release (s->rope);
+      s->rope = NULL;
+      buffer_overflow ();
+    }
+  s->bytes = end.byte;
+  s->characters = end.character;
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
+  return result;
+}
+
 DEFUN ("internal--snapshot-fragment", Finternal__snapshot_fragment,
        Sinternal__snapshot_fragment, 1, 1, 0,
        doc: /* Freeze Unicode TEXT or concatenate a vector of frozen fragments.
@@ -1802,7 +1822,6 @@ The resulting storage is detached from any buffer.  */)
           if (p->bytes > STRING_BYTES_BOUND - bytes)
             buffer_overflow ();
           bytes += p->bytes;
-          chars += p->characters;
           parts[i] = p->rope;
         }
     }
@@ -1824,24 +1843,19 @@ The resulting storage is detached from any buffer.  */)
         memory_full (bytes);
       error ("Invalid Unicode fragment");
     }
-  s->characters = chars;
-  s->bytes = bytes;
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object result;
-  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
-  return SAFE_FREE_UNBIND_TO (roots, result);
+  return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, allocated));
 }
 
-DEFUN ("internal--snapshot-after-edits", Finternal__snapshot_after_edits,
-       Sinternal__snapshot_after_edits, 2, 2, 0,
-       doc: /* Derive a new snapshot from STORAGE and descending BATCH.
-Verify the edited text against the current buffer before publishing.  */)
-  (Lisp_Object storage, Lisp_Object batch)
+/* A detached root never updates a buffer's capture history.  */
+static Lisp_Object
+derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
 {
-  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
-      || !EQ (XSNAPSHOT (storage)->source, Fcurrent_buffer ())
-      || XSNAPSHOT (storage)->begin != BEGV
-      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  if (!detached
+      && (!EQ (XSNAPSHOT (storage)->source, Fcurrent_buffer ())
+          || XSNAPSHOT (storage)->begin != BEGV
+          || NILP (BVAR (current_buffer, enable_multibyte_characters))))
     error ("Snapshot source changed");
   CHECK_LIST (batch);
   specpdl_ref roots = SPECPDL_INDEX ();
@@ -1882,8 +1896,15 @@ Verify the edited text against the current buffer before publishing.  */)
   s->rope = fragment
     ? emacs_rope_insert (previous, edits[0].start, &fragment, 1, &allocated)
     : emacs_rope_edit (previous, edits, count, &allocated);
-  if (!s->rope && allocated == SIZE_MAX)
-    memory_full (ZV_BYTE - BEGV_BYTE);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (XSNAPSHOT (storage)->bytes);
+      error ("Invalid snapshot edits");
+    }
+  if (detached)
+    return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, allocated));
+
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
   if (!emacs_rope_matches (s->rope, ZV - BEGV,
                            BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
@@ -1894,6 +1915,25 @@ Verify the edited text against the current buffer before publishing.  */)
       error ("Snapshot edit disagrees with buffer text");
     }
   return SAFE_FREE_UNBIND_TO (roots, publish_snapshot (s, allocated));
+}
+
+DEFUN ("internal--snapshot-after-edits", Finternal__snapshot_after_edits,
+       Sinternal__snapshot_after_edits, 2, 2, 0,
+       doc: /* Derive a new snapshot from STORAGE and descending BATCH.
+Verify the edited text against the current buffer before publishing.  */)
+  (Lisp_Object storage, Lisp_Object batch)
+{
+  return derive_snapshot (storage, batch, false);
+}
+
+DEFUN ("internal--snapshot-branch", Finternal__snapshot_branch,
+       Sinternal__snapshot_branch, 2, 2, 0,
+       doc: /* Apply descending BATCH to STORAGE without touching any buffer.
+Return (CHARACTER-COUNT . DETACHED-STORAGE) for the new root.  */)
+  (Lisp_Object storage, Lisp_Object batch)
+{
+  Lisp_Object result = derive_snapshot (storage, batch, true);
+  return Fcons (make_fixnum (XSNAPSHOT (result)->characters), result);
 }
 
 /* Copy only after allocating the destination.  No Lisp calls may
@@ -5354,6 +5394,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_line_at);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
+  defsubr (&Sinternal__snapshot_branch);
   defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_local_p);
   defsubr (&Sinternal__snapshot_prepare_edits);

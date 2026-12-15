@@ -14,6 +14,7 @@
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
+(declare-function internal--snapshot-branch "editfns.c" (storage batch))
 (declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
 
@@ -70,6 +71,20 @@ whole accessible text as captured, even after the source changes."
             (signal 'args-out-of-range (list start end)))
           (substring storage (or start 0) end))
       (internal--snapshot-copy-text storage start end))))
+
+(defun cf-emacs--branch-batch (snapshot batch)
+  "Derive an independent root from SNAPSHOT and a validated descending BATCH."
+  (pcase-let ((`(,size . ,storage)
+               (internal--snapshot-branch (cf-emacs--snapshot-storage snapshot) batch)))
+    (cf-emacs--snapshot-create :size size :storage storage)))
+
+(defun cf-emacs-snapshot-branch (snapshot edits)
+  "Return a detached snapshot containing EDITS on SNAPSHOT.
+Use the character ranges of `cf-emacs-apply-edits'.  The original source
+may have changed or been killed.  The result supports reading, indexed
+lines and further branches.  It has no source buffer to commit to."
+  (cf-emacs--branch-batch
+   snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot))))
 
 (defun cf-emacs-snapshot-line-count (snapshot)
   "Count logical lines in SNAPSHOT, including an empty final line.
@@ -176,6 +191,8 @@ snapshots and overlapping ranges.  Commit as a single undo step."
 
 (defun cf-emacs--apply-batch (snapshot batch)
   "Commit a validated, private descending BATCH to SNAPSHOT."
+  (unless (cf-emacs--snapshot-buffer snapshot)
+    (error "Cannot commit to a detached snapshot"))
   (unless (buffer-live-p (cf-emacs--snapshot-buffer snapshot))
     (error "Source buffer killed"))
   (unless (cf-emacs-snapshot-current-p snapshot)

@@ -55,6 +55,8 @@ struct emacs_rope_position
 {
   size_t byte, character;
 };
+/* Cached UTF-8 and character lengths.  A null root is empty.  */
+struct emacs_rope_position emacs_rope_end (const struct emacs_rope *);
 struct emacs_rope_range
 {
   struct emacs_rope_position start, end;
