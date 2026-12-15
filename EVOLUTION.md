@@ -1,8 +1,25 @@
 # Emacs 31 fork development
 
-This branch migrates the editor incrementally. Keep the original Autotools
-build in a separate directory as a comparison. Do not reuse its config.status
-or generated objects in a CMake build.
+The [README](README) gives the shortest path to a running editor.
+This guide covers the build stages, [extension changes](#extension-migration)
+and [remaining work](#remaining-stages) on `qcf/evolution-31`.
+
+## Platform and feature status
+
+| Preset | Output | Verification |
+| --- | --- | --- |
+| `core` | C++23 library, hexl and standalone tests | Tested on macOS with Clang and GCC |
+| `terminal` | Terminal Emacs with portable dump | Built and tested on macOS, including a clean source tree |
+| `cocoa` | Development Emacs.app | Built and tested on macOS, including graphical frames |
+
+Linux still needs an independent build and test run. On Windows only
+the portable preset is offered and it has not been verified there.
+The full editor depends on Unix host configuration. The current
+editor uses the gap buffer, Elisp and conservative GC. The C++ handle
+tests simulate relocation. Scheme and a moving collector remain future work.
+
+Keep the original Autotools build in a separate directory as a comparison.
+Do not reuse its config.status or generated objects in a CMake build.
 
 ## Build and test
 
@@ -39,9 +56,15 @@ The development bundle uses symbolic links to the checkout and build
 tree. Keep it in place. Rebuild it if the checkout moves. Do not distribute
 it or use it as an installation directory.
 Both presets disable native Elisp compilation. Nothing is installed.
-Use `core` for the portable library, hexl and their tests, including on a
-Windows developer command prompt with the compiler environment loaded.
-Plain `cmake -S . -B out/custom` also builds just the portable targets.
+
+For the portable targets, run the following from a shell with the compiler
+environment loaded. Plain `cmake -S . -B out/custom` selects the same targets.
+
+```sh
+cmake --preset core
+cmake --build --preset core
+ctest --preset core
+```
 
 Use `cmake --build --preset terminal -j 8` for the native compile and
 `-DEMACS_MAKE_JOBS=8` at configure time for nested Make parallelism.
@@ -250,11 +273,19 @@ Lisp_Object has the same representation as a native pointer.
 
 ## Extension migration
 
-Existing Elisp configurations need no changes. A detached marker passed
-to `read` now signals an error before accessing its buffer. Use
-`(when (marker-buffer m) (read m))` to skip detached markers, or attach
-one with `(set-marker m (point-min) (current-buffer))` first. An attached
-marker at the end of input still signals end-of-file.
+The public module ABI and existing hook signatures are unchanged.
+Check Elisp code that uses markers as input streams. Passing a detached
+marker to `read` now signals an error before accessing its buffer.
+If a detached marker means there is nothing to read, guard the call.
+
+```elisp
+(when (marker-buffer m)
+  (read m))
+```
+
+If the intended input is the current buffer, attach the marker first
+with `(set-marker m (point-min) (current-buffer))`. An attached marker
+at the end of input still signals `end-of-file`.
 
 The internal C function
 `find_newline1` is now `find_newline_uncached` and requires a positive count.
@@ -264,8 +295,8 @@ here with the old call and its replacement.
 ## Remaining stages
 
 1. Move the remaining platform probes, gnulib header generation,
-   platform-specific helpers and Lisp generation into CMake. Verify native compilation and each
-   platform before retiring its old build.
+   platform-specific helpers and Lisp generation into CMake. Verify
+   native compilation and each platform before retiring its old build.
 2. Introduce precise roots and audit safepoints, including nonlocal exits,
    before enabling relocation. The current GC remains conservative.
 3. Move text storage and process I/O behind language-independent interfaces.

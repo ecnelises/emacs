@@ -1,5 +1,21 @@
 	     Building and Installing Emacs from the Repository
 
+Building this fork with CMake
+
+    git clone --branch qcf/evolution-31 https://github.com/ecnelises/emacs.git
+    cd emacs
+
+Follow the quick start in README.  For a full editor, choose the
+terminal or cocoa preset.  Plain CMake builds only the portable targets.
+The editor presets run configure and use GNU Make for generated headers
+and Lisp dependencies.  The tools listed below are still needed.
+
+Use a separate build directory for an Autotools comparison.  Run
+CMake builds from the checkout root and leave out/ to the presets.
+See EVOLUTION.md for detailed commands and platform coverage.
+
+Building upstream GNU Emacs with Autotools
+
 The Emacs repository is hosted on Savannah.  The following Git command
 will clone the repository to the 'emacs' subdirectory of the current
 directory on your local machine:

@@ -5,7 +5,50 @@ See the end of the file for license conditions.
 This directory tree holds version 31.1 of GNU Emacs, the extensible,
 customizable, self-documenting real-time display editor.
 
-For this local fork, see EVOLUTION.md for CMake builds and migration notes.
+Emacs 31 development fork (qcf/evolution-31)
+--------------------------------------------
+
+This branch builds Emacs with CMake and a C++23 core.  The editor
+still runs Emacs Lisp and uses the conservative garbage collector.
+The optional Clang plugin checks selected pointer lifetimes across
+Lisp calls.  See EVOLUTION.md for the checks and their limits.
+
+Quick start from the checkout root
+----------------------------------
+
+Use CMake 3.25 or newer, Ninja, C and C++23 compilers, GNU Make and
+the build dependencies listed in INSTALL.REPO and INSTALL.  Build
+one editor preset at a time because they share generated Lisp files.
+
+For a terminal editor on a Unix host, run
+
+    cmake --preset terminal
+    cmake --build --preset terminal
+    ctest --preset terminal
+    out/terminal/editor/src/emacs -Q -nw
+
+For a macOS Cocoa editor, run
+
+    cmake --preset cocoa
+    cmake --build --preset cocoa
+    ctest --preset cocoa
+    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+
+Keep the development app in place.  It links to resources in the
+checkout and build directory.  Neither preset installs anything.
+Both use byte-compiled Lisp with native Lisp compilation disabled.
+The core preset builds only the portable library, hexl and tests.
+
+See EVOLUTION.md for platform status, graphical tests, build stages
+and extension migration.  In particular, check (marker-buffer m)
+before calling (read m) if the marker might be detached.
+
+Upstream GNU Emacs documentation
+--------------------------------
+
+The following instructions describe the original build and upstream
+project.  For bugs specific to this fork, report them to the fork's
+maintainer.  Verify a bug on upstream Emacs before reporting it there.
 
 The file INSTALL in this directory says how to build and install GNU
 Emacs on various systems, once you have unpacked or checked out the
@@ -63,6 +106,10 @@ this script will help you distribute your version to others.
 
 There are several subdirectories:
 
+'cmake'     contains the fork's editor build and packaging rules.
+'src/core'  holds the C++23 code and its C interface.
+'test/core' contains regression tests for the fork.
+'tools/gc-audit' contains the optional Clang plugin and its tests.
 'src'       holds the C code for Emacs (the Emacs Lisp interpreter and
             its primitives, the redisplay code, and some basic editing
             functions).

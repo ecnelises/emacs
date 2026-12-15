@@ -4,6 +4,10 @@ Inc.
 See the end of the file for license conditions.
 
 
+For a CMake development build of the qcf/evolution-31 fork, start
+with README and EVOLUTION.md.  The installation steps below apply
+to the separate Autotools build.
+
 This file contains general information on building GNU Emacs.  If you
 are building an Emacs release tarball on a Unix or a GNU system, the
 instructions in this file should be sufficient.  For other
