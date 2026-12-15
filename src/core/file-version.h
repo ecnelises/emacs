@@ -5,7 +5,25 @@
 #include <stdio.h>
 #include <sys/stat.h>
 
-/* Shared by both file workers and the editor's final rename check.
+#ifdef __cplusplus
+inline bool
+emacs_same_file_version (const struct stat &a, const struct stat &b)
+{
+#ifdef __APPLE__
+  auto am = a.st_mtimespec, bm = b.st_mtimespec;
+  auto ac = a.st_ctimespec, bc = b.st_ctimespec;
+#else
+  auto am = a.st_mtim, bm = b.st_mtim;
+  auto ac = a.st_ctim, bc = b.st_ctim;
+#endif
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
+    && am.tv_sec == bm.tv_sec && am.tv_nsec == bm.tv_nsec
+    && ac.tv_sec == bc.tv_sec && ac.tv_nsec == bc.tv_nsec;
+}
+
+#endif
+
+/* Shared by the file workers and the editor's final rename check.
    Include status-change time so restoring mtime does not hide a write.  */
 enum { EMACS_FILE_VERSION_SIZE = 192 };
 

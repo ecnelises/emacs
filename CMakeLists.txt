@@ -13,12 +13,23 @@ target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(emacs_core PUBLIC src/core)
 
+if(UNIX)
+  add_executable(emacs-remote lib-src/emacs-remote.cpp)
+  target_link_libraries(emacs-remote PRIVATE emacs_core)
+  target_compile_definitions(emacs-remote PRIVATE _FILE_OFFSET_BITS=64)
+endif()
+
 add_executable(hexl lib-src/hexl.c)
 target_compile_features(hexl PRIVATE c_std_11)
 target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 
 include(CTest)
 if(BUILD_TESTING)
+  if(TARGET emacs-remote)
+    add_test(NAME tools.remote COMMAND "${CMAKE_COMMAND}"
+      "-DREADER=$<TARGET_FILE:emacs-remote>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/remote.cmake")
+    set_tests_properties(tools.remote PROPERTIES TIMEOUT 15)
+  endif()
   add_test(NAME tools.hexl COMMAND "${CMAKE_COMMAND}"
     "-DHEXL=$<TARGET_FILE:hexl>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl.cmake")
   set_tests_properties(tools.hexl PROPERTIES TIMEOUT 15)

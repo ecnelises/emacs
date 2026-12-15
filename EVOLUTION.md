@@ -688,6 +688,69 @@ modification hooks inhibited. Hook side effects such as external writes
 or private cache updates are outside the group. Check the character tick
 before reusing cached results. The Scheme protocol is unchanged.
 
+### Paged UTF-8 file access
+
+Use `M-x cf-emacs-view-large-file` for a local file or
+`M-x cf-emacs-remote-view` for a configured SSH host alias and an
+absolute path. Both commands are available after loading
+`cf-emacs-refactoring`. Use **n** and **p** for adjacent pages, **g**
+for a zero-based page number and **q** to close the process and buffer.
+The buffer is a read-only view with no visited file or undo history.
+To start directly at a known page from Elisp, use
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'paged-file)
+  (pop-to-buffer (cf-emacs-view-large-file (read-file-name "File: ") 0)))
+```
+
+`(cf-emacs-remote-view host path page)` likewise returns a buffer while
+the first request is pending. The `ssh-page-client` capability checks
+local support only. Build the helper for the **target** Unix platform
+from a checkout there, then make `out/core/emacs-remote` available as
+`emacs-remote` on the noninteractive SSH command path.
+
+```sh
+cmake --preset core
+cmake --build --preset core --target emacs-remote
+ctest --preset core -R tools.remote
+```
+
+The editor build places its local helper under `editor/lib-src`.
+The executable links the C++23 core statically. On macOS it still
+uses the system C++ and C libraries. No automatic upload, Windows
+helper, remote save or remote shell prompt handling is implemented.
+SSH uses batch mode, strict host key checking, no PTY and disables
+agent, X11 and port forwarding. Set up the host key and authentication
+separately. The remote command is fixed at `emacs-remote --stdio`.
+File names travel in the input pipe, including spaces and quotes.
+The helper opens a single regular file for reading and listens on no
+network port. Remote permissions are those of the SSH account.
+
+The opening frame is `ER1 length` followed by LF and exactly that
+many UTF-8 bytes of absolute path (1 to 16,384 bytes, no NUL). Each
+`P number` line requests one page. The response header is
+`ER1 number fileSize start payloadSize` followed by LF and the exact
+payload bytes. All numbers are decimal. Only one request can be pending.
+The process retains the descriptor until the session closes. File size,
+device, inode, modification time and status-change time are checked on
+both the descriptor and path before and after each read. A mismatch
+stops the session and leaves the previous page visible. There is no
+continuous file watcher or content hash check.
+
+Page boundaries are at multiples of 32,768 bytes rounded down to a
+UTF-8 scalar boundary. A read needs at most three preceding bytes and
+one lookahead byte. BOM, CR, LF and NUL are preserved. Only requested
+pages are validated. Lines, CRLF pairs and grapheme clusters can span
+pages. An empty file has page zero. Paging limits transfer and display
+memory but does not provide global line numbers or editable snapshots.
+
+`tools.remote` exercises the standalone framing and range checks.
+`editor.remote-pages` checks out-of-order reads, a direct jump to the
+last four bytes of a 512 MiB sparse fixture, file replacement, interrupted
+requests, malformed replies and UTF-8 boundaries. Its SSH test uses
+a local executable stand-in. A real host connection remains unverified.
+
 ### Asynchronous file insertion
 
 Build the terminal or Cocoa editor with CMake. In an editable multibyte
@@ -1871,7 +1934,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Build on the multiplexed local pipe sessions to separate the local
-   server, remote agent and clients across hosts.
+6. Verify the SSH page reader on remote hosts, add versioned chunk
+   synchronization and connect the multiplexed editing sessions across
+   hosts. Keep the local server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

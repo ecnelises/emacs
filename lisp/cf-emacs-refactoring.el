@@ -17,6 +17,8 @@
                   (process storage start end))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
 
+(autoload 'cf-emacs-view-large-file "cf-emacs-remote" nil t)
+(autoload 'cf-emacs-remote-view "cf-emacs-remote" nil t)
 (autoload 'cf-emacs-peer-run "cf-emacs-peer-rpc" nil t)
 (autoload 'cf-emacs-peer-run-many "cf-emacs-peer-rpc" nil t)
 
@@ -63,6 +65,10 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('paged-file (and (fboundp 'internal--process-send-frame)
+                      (file-executable-p (expand-file-name "emacs-remote" exec-directory))))
+    ('ssh-page-client (and (fboundp 'internal--process-send-frame)
+                           (executable-find "ssh") t))
     ('peer-multiplex (and (cf-emacs-capability-p 'peer-pipe)
                           (fboundp 'cf-emacs-peer-run-many)))
     ('peer-pipe (and (cf-emacs-capability-p 'local-peer)

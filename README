@@ -83,6 +83,21 @@ for the first line, including its terminating LF if present.  The
 snapshot-lines capability also provides a line count, character ranges
 for edits and lookup by character offset.  See EVOLUTION.md for examples.
 
+For large UTF-8 files, load cf-emacs-refactoring and run
+M-x cf-emacs-view-large-file.  The read-only viewer requests one page
+at a time.  Use n and p to turn pages, g to jump to a zero-based page
+and q to close the session.  M-x cf-emacs-remote-view uses the same
+viewer over SSH with a host alias and absolute path.  The remote host
+must already have emacs-remote on PATH and support noninteractive SSH.
+
+Build the standalone Unix helper with
+
+    cmake --preset core
+    cmake --build --preset core --target emacs-remote
+    ctest --preset core -R tools.remote
+
+See "Paged UTF-8 file access" in EVOLUTION.md for deployment limits.
+
 After loading cf-emacs-refactoring, try M-x cf-emacs-insert-file-async
 in an editable text buffer with undo enabled.  It reads a local UTF-8
 file in a helper process and inserts it at the original point in one

@@ -16,21 +16,6 @@ namespace {
 enum Status { ok, usage, inaccessible, not_regular, changed, invalid_utf8, io_error };
 
 bool
-same_version (const struct stat &a, const struct stat &b)
-{
-#ifdef __APPLE__
-  auto am = a.st_mtimespec, bm = b.st_mtimespec;
-  auto ac = a.st_ctimespec, bc = b.st_ctimespec;
-#else
-  auto am = a.st_mtim, bm = b.st_mtim;
-  auto ac = a.st_ctim, bc = b.st_ctim;
-#endif
-  return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
-    && am.tv_sec == bm.tv_sec && am.tv_nsec == bm.tv_nsec
-    && ac.tv_sec == bc.tv_sec && ac.tv_nsec == bc.tv_nsec;
-}
-
-bool
 send_bytes (const unsigned char *data, size_t size)
 {
   while (size)
@@ -102,7 +87,7 @@ Status
 stream (int fd, const char *path, const struct stat &before, bool visit)
 {
   struct stat current;
-  if (fstat (fd, &current) != 0 || !same_version (before, current))
+  if (fstat (fd, &current) != 0 || !emacs_same_file_version (before, current))
     return changed;
   // Bind the payload to the exact version opened, including replacement
   // between worker exit and publication of an editor buffer.
@@ -180,8 +165,8 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
   if (extra || decoded)
     return changed;
   // Detect both writes through the open file and replacement at PATH.
-  if (fstat (fd, &current) != 0 || !same_version (before, current)
-      || stat (path, &current) != 0 || !same_version (before, current))
+  if (fstat (fd, &current) != 0 || !emacs_same_file_version (before, current)
+      || stat (path, &current) != 0 || !emacs_same_file_version (before, current))
     return changed;
   return ok;
 }

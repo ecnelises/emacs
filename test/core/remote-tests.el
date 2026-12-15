@@ -1,0 +1,146 @@
+;;; remote-tests.el --- Paged reader integration -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(require 'ert)
+(require 'cf-emacs-remote)
+
+(defun cf-page-wait ()
+  (with-timeout (4 (ert-fail "Page request timed out"))
+    (while cf-emacs-remote--pending (accept-process-output nil 0.02)))
+  (unless cf-emacs-remote--failure (buffer-string)))
+
+(defmacro cf-page-test (data &rest body)
+  (declare (indent 1))
+  `(let ((path (make-temp-file "page 中 '$-")) reader)
+     (unwind-protect
+         (progn
+           (let ((coding-system-for-write 'no-conversion))
+             (write-region ,data nil path nil 'silent))
+           ,@body)
+       (when (buffer-live-p reader) (kill-buffer reader))
+       (delete-file path))))
+
+(ert-deftest cf-page-boundaries ()
+  (should (cf-emacs-capability-p 'paged-file))
+  (dolist (split '(1 2 3))
+    (let* ((text (concat "\ufeff" (make-string (- 32768 split 3) ?x)
+                         "😀中\n\0\r\n" (make-string 32768 ?y) "e\u0301"))
+           (bytes (encode-coding-string text 'utf-8-unix)))
+      (cf-page-test bytes
+        (setq reader (cf-emacs-view-large-file path))
+        (with-current-buffer reader
+          (should-error (cf-emacs-remote-next) :type 'user-error)
+          (let ((first (cf-page-wait)) (proc cf-emacs-remote--process))
+            (should (= cf-emacs-remote--size (length bytes)))
+            (should-not buffer-file-name)
+            (should buffer-read-only)
+            (should (eq buffer-undo-list t))
+            (should-error (cf-emacs-remote-previous))
+            (cf-emacs-remote-goto 2)
+            (let ((last (cf-page-wait)))
+              (should-error (cf-emacs-remote-next))
+              (cf-emacs-remote-previous)
+              (should (equal bytes (encode-coding-string
+                                    (concat first (cf-page-wait) last) 'utf-8-unix)))
+              (should (= cf-emacs-remote--start (- 32768 split)))
+              (should (= (char-after (point-min)) ?😀))
+              (should-not (buffer-modified-p)))
+            (kill-buffer reader)
+            (should-not (process-live-p proc))))))))
+
+(ert-deftest cf-page-sparse ()
+  (cf-page-test ""
+    (let ((coding-system-for-write 'no-conversion)
+          (offset (* 512 1024 1024)))
+      (write-region "tail" nil path offset 'silent)
+      (should (= (+ offset 4) (file-attribute-size (file-attributes path))))
+      (let ((before (nth 4 (memory-use-counts))))
+        (setq reader (cf-emacs-view-large-file path 16384))
+        (with-current-buffer reader
+          (should (equal (cf-page-wait) "tail"))
+          (should (= cf-emacs-remote--start offset))
+          (should (< (- (nth 4 (memory-use-counts)) before) 1000000)))))))
+
+(ert-deftest cf-page-intervening-edit ()
+  (cf-page-test "abc"
+    (setq reader (cf-emacs-view-large-file path))
+    (with-current-buffer reader
+      (should (equal (cf-page-wait) "abc"))
+      (cf-emacs-remote-goto 0)
+      (let ((inhibit-read-only t)) (insert "local"))
+      (should-not (cf-page-wait))
+      (should (equal (buffer-string) "localabc"))
+      (should (buffer-modified-p)))))
+
+(ert-deftest cf-page-stale ()
+  (dolist (replace '(nil t))
+    (cf-page-test "abc"
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (equal (cf-page-wait) "abc"))
+        (if replace
+            (rename-file (make-temp-file "new" nil nil "def") path t)
+          (write-region "longer" nil path nil 'silent))
+        (cf-emacs-remote-goto 0)
+        (should-not (cf-page-wait))
+        (should (string-match-p "changed" cf-emacs-remote--failure))
+        (should (equal (buffer-string) "abc"))
+        (should-not cf-emacs-remote--process)))))
+
+(ert-deftest cf-page-empty-and-invalid ()
+  (cf-page-test ""
+    (setq reader (cf-emacs-view-large-file path))
+    (with-current-buffer reader
+      (should (equal "" (cf-page-wait)))
+      (should-error (cf-emacs-remote-next))))
+  (cf-page-test (unibyte-string 255)
+    (setq reader (cf-emacs-view-large-file path))
+    (with-current-buffer reader
+      (should-not (cf-page-wait))
+      (should (string-match-p "UTF-8" cf-emacs-remote--failure))))
+  (cf-page-test "cancel"
+    (setq reader (cf-emacs-view-large-file path))
+    (let ((proc (buffer-local-value 'cf-emacs-remote--process reader)))
+      (kill-buffer reader)
+      (should-not (process-live-p proc)))))
+
+(ert-deftest cf-page-ssh-arguments ()
+  ;; Only this stand-in is on exec-path.  No SSH connection is made.
+  (let* ((dir (make-temp-file "page-ssh-" t))
+         (exec-path (list dir))
+         (program (expand-file-name "ssh" dir))
+         (process-environment (copy-sequence process-environment)))
+    (unwind-protect
+        (progn
+          (setenv "CF_READER" (expand-file-name "emacs-remote" exec-directory))
+          (with-temp-file program
+            (insert "#!/bin/sh\n"
+                    "test \"$#\" = 10 || exit 42\n"
+                    "test \"$*\" = '-T -a -x -oBatchMode=yes -oClearAllForwardings=yes -oStrictHostKeyChecking=yes -- example emacs-remote --stdio' || exit 43\n"
+                    "exec \"$CF_READER\" --stdio\n"))
+          (set-file-modes program #o700)
+          (should (equal (executable-find "ssh") program))
+          (should-error (cf-emacs-remote-view "-opt" "/a") :type 'user-error)
+          (should-error (cf-emacs-remote-view "bad host" "/a") :type 'user-error)
+          (should-error (cf-emacs-remote-view "example" "relative") :type 'user-error)
+          (cf-page-test "ok"
+            (setq reader (cf-emacs-remote-view "example" path))
+            (with-current-buffer reader (should (equal (cf-page-wait) "ok")))))
+      (delete-directory dir t))))
+
+(ert-deftest cf-page-bad-reply ()
+  (with-temp-buffer
+    (setq cf-emacs-remote--pending 0)
+    (dolist (bad '("bad\n" "ER1 0 3 0 3\nmore" "ER1 0 99999 0 1\na"
+                   "ER1 1 1 0 1\na" "ER1 0 5 0 4\n1234"))
+      (setq cf-emacs-remote--input "")
+      (should-error (cf-emacs-remote--receive bad))
+      (should (zerop (buffer-size))))
+    (setq cf-emacs-remote--input "")
+    (cf-emacs-remote--receive "ER1 0 4 0 4\n")
+    (let ((bytes (encode-coding-string "😀" 'utf-8-unix)))
+      (cf-emacs-remote--receive (substring bytes 0 1))
+      (should (zerop (buffer-size)))
+      (cf-emacs-remote--receive (substring bytes 1))
+      (should (equal (buffer-string) "😀")))))
+
+;;; remote-tests.el ends here
