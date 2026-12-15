@@ -4,6 +4,56 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest core-cocoa-toolbar ()
+  (let* ((frame (selected-frame))
+         (lines (frame-parameter frame 'tool-bar-lines))
+         (tool-bar-mode nil)
+         (frame-inhibit-implied-resize '(tool-bar-lines)))
+    (unwind-protect
+        (progn
+          (set-frame-parameter frame 'tool-bar-lines 0)
+          (dolist (state '(nil fullheight maximized))
+            ;; Zoom alone must prevent a height change even without
+            ;; an explicit resize restriction.
+            (setq frame-inhibit-implied-resize (unless state '(tool-bar-lines)))
+            (set-frame-parameter frame 'fullscreen state)
+            (redisplay t)
+            (let ((rect (core-cocoa-zoom-probe)))
+              (dotimes (_ 2)
+                (ns-toggle-toolbar frame)
+                (redisplay t)
+                (should (> (core-cocoa-zoom-probe 'toolbar) 0))
+                (should (equal rect (core-cocoa-zoom-probe)))
+                (should (eq state (frame-parameter frame 'fullscreen)))
+                (ns-toggle-toolbar frame)
+                (redisplay t)
+                (should-not (core-cocoa-zoom-probe 'toolbar))
+                (should (eq state (frame-parameter frame 'fullscreen)))
+                (should (equal rect (core-cocoa-zoom-probe)))
+                (should-not tool-bar-mode)))))
+      (set-frame-parameter frame 'fullscreen nil)
+      (set-frame-parameter frame 'tool-bar-lines lines))))
+
+(ert-deftest core-cocoa-toolbar-local ()
+  (let* ((first (selected-frame))
+         (lines (frame-parameter first 'tool-bar-lines))
+         (frame-inhibit-implied-resize t)
+         (default-frame-alist '((tool-bar-lines . 0)))
+         (tool-bar-mode nil)
+         (other (make-frame '((visibility . nil)))))
+    (unwind-protect
+        (progn
+          (set-frame-parameter first 'tool-bar-lines 0)
+          (ns-toggle-toolbar other)
+          (should (= 1 (frame-parameter other 'tool-bar-lines)))
+          (should (= 0 (frame-parameter first 'tool-bar-lines)))
+          (should (= 0 (alist-get 'tool-bar-lines default-frame-alist)))
+          (should-not tool-bar-mode)
+          (ns-toggle-toolbar other)
+          (should (= 0 (frame-parameter other 'tool-bar-lines))))
+      (delete-frame other t)
+      (set-frame-parameter first 'tool-bar-lines lines))))
+
 (ert-deftest core-cocoa-zoom ()
   (let* ((frame (selected-frame))
          (original (frame-parameters frame))
@@ -351,9 +401,10 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-zoom core-cocoa-appearance core-cocoa-composition
+                          '(core-cocoa-toolbar core-cocoa-zoom
+                            core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements))
-                        '(core-cocoa-queued-text core-cocoa-input-substrings
+                        '(core-cocoa-toolbar-local core-cocoa-queued-text core-cocoa-input-substrings
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback

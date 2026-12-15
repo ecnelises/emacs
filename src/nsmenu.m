@@ -1094,24 +1094,12 @@ ns_menu_show (struct frame *f, int x, int y, int menuflags,
 
 void
 free_frame_tool_bar (struct frame *f)
-/* --------------------------------------------------------------------------
-    Under NS we just hide the toolbar until it might be needed again.
-   -------------------------------------------------------------------------- */
 {
-  EmacsView *view = FRAME_NS_VIEW (f);
-
   NSTRACE ("free_frame_tool_bar");
-
   block_input ();
-
-  /* Note: This triggers an animation, which calls windowDidResize
-     repeatedly.  */
-  f->output_data.ns->in_animation = 1;
-  [[[view window] toolbar] setVisible:NO];
-  f->output_data.ns->in_animation = 0;
-
-  [[view window] setToolbar:nil];
-
+  NSWindow *window = [FRAME_NS_VIEW (f) window];
+  [[window toolbar] setVisible:NO];
+  [window setToolbar:nil];
   unblock_input ();
 }
 

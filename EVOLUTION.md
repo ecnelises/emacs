@@ -296,6 +296,20 @@ it with the first element of callback events. It no longer equals the
 OS file descriptor. Removing a watch permanently invalidates that ID.
 Users of `file-notify-add-watch` need no changes.
 
+## Cocoa toolbar
+
+`(ns-toggle-toolbar frame)` now toggles only that frame, even when
+`tool-bar-mode` is disabled. Omit the argument for the selected frame.
+If your init previously relied on the global side effect, call
+`(tool-bar-mode 1)` or `(tool-bar-mode -1)` explicitly instead.
+
+Full-height and maximized windows keep their outer bounds when the
+toolbar changes. To keep ordinary windows fixed as well, include
+`tool-bar-lines` in the list `frame-inhibit-implied-resize`, or set
+that option to t to inhibit all implicit resizes. The text area then
+absorbs the toolbar's height. The default still allows ordinary windows
+to grow to accommodate the toolbar.
+
 ## Cocoa window zoom
 
 The zoom button cycles from a normal frame to full height, maximized

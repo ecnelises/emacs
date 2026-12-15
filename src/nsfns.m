@@ -722,50 +722,31 @@ ns_set_tab_bar_lines (struct frame *f, Lisp_Object value, Lisp_Object oldval)
 static void
 ns_set_tool_bar_lines (struct frame *f, Lisp_Object value, Lisp_Object oldval)
 {
-  /* Currently, when the tool bar changes state, the frame is resized.
-
-     TODO: It would be better if this didn't occur when 1) the frame
-     is full height or maximized or 2) when specified by
-     `frame-inhibit-implied-resize'.  */
-  int nlines;
-
   NSTRACE ("ns_set_tool_bar_lines");
 
   if (FRAME_MINIBUF_ONLY_P (f))
     return;
 
-  if (RANGED_FIXNUMP (0, value, INT_MAX))
-    nlines = XFIXNAT (value);
-  else
-    nlines = 0;
+  bool show = RANGED_FIXNUMP (1, value, INT_MAX);
+  NSWindow *window = [FRAME_NS_VIEW (f) window];
+  bool preserve = window && frame_inhibit_resize (f, false, Qtool_bar_lines);
+  NSRect bounds = preserve ? [window frame] : NSZeroRect;
 
-  if (nlines)
+  if (show)
     {
       FRAME_EXTERNAL_TOOL_BAR (f) = 1;
       update_frame_tool_bar (f);
     }
-  else
+  else if (FRAME_EXTERNAL_TOOL_BAR (f))
     {
-      if (FRAME_EXTERNAL_TOOL_BAR (f))
-        {
-          free_frame_tool_bar (f);
-          FRAME_EXTERNAL_TOOL_BAR (f) = 0;
-
-          {
-            EmacsView *view = FRAME_NS_VIEW (f);
-            int fs_state = [view fullscreenState];
-
-            if (fs_state == FULLSCREEN_MAXIMIZED)
-              {
-                [view setFSValue:FULLSCREEN_WIDTH];
-              }
-            else if (fs_state == FULLSCREEN_HEIGHT)
-              {
-                [view setFSValue:FULLSCREEN_NONE];
-              }
-          }
-       }
+      FRAME_EXTERNAL_TOOL_BAR (f) = 0;
+      free_frame_tool_bar (f);
     }
+
+  /* AppKit changes the outer frame to preserve the content size.
+     When the height is fixed, let the text area absorb the change.  */
+  if (preserve && !NSEqualRects (bounds, [window frame]))
+    [window setFrame:bounds display:NO];
 
   adjust_frame_size (f, -1, -1, 2, false, Qtool_bar_lines);
 }
@@ -1496,8 +1477,6 @@ DEFUN ("x-create-frame", Fx_create_frame, Sx_create_frame,
   FRAME_DISPLAY_INFO (f)->horizontal_scroll_bar_cursor
      = [NSCursor arrowCursor];
   f->output_data.ns->current_pointer = f->output_data.ns->text_cursor;
-
-  f->output_data.ns->in_animation = NO;
 
 #ifdef NS_IMPL_COCOA
   /* If the app has previously been disabled, start it up again.  */

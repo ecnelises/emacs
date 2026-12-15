@@ -26,6 +26,11 @@ Elisp packages can call buffer-utf16-offset and buffer-utf16-position
 in terminal and graphical builds.  See EVOLUTION.md for examples and
 the handling of offsets inside a surrogate pair.
 
+On macOS, toolkit-theme tracks the application appearance.
+Use ns-effective-appearance to include a frame's override.  The
+ns-toggle-toolbar command now affects one frame.  Use tool-bar-mode
+to change all graphical frames.
+
 Quick start from the checkout root
 ----------------------------------
 

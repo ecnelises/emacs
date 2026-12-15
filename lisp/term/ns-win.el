@@ -639,20 +639,19 @@ string dropped into the current buffer."
 ;; FIXME: Sounds like we're working around a bug in the underlying code.
 (add-hook 'after-make-frame-functions 'select-frame)
 
-(defvar tool-bar-mode)
-(declare-function tool-bar-mode "tool-bar" (&optional arg))
+(declare-function tool-bar-setup "tool-bar" ())
 
 ;; Based on a function by David Reitter <dreitter@inf.ed.ac.uk> ;
 ;; see https://lists.gnu.org/r/emacs-devel/2005-09/msg00681.html .
 (defun ns-toggle-toolbar (&optional frame)
   "Switch the tool bar on and off in frame FRAME.
-If FRAME is nil, the change applies to the selected frame."
+If FRAME is nil, use the selected frame.  This leaves the global
+`tool-bar-mode' and other frames unchanged."
   (interactive)
-  (modify-frame-parameters
-   frame (list (cons 'tool-bar-lines
-		       (if (> (or (frame-parameter frame 'tool-bar-lines) 0) 0)
-				   0 1)) ))
-  (if (not tool-bar-mode) (tool-bar-mode t)))
+  (let ((show (zerop (or (frame-parameter frame 'tool-bar-lines) 0))))
+    (when (and show (= 1 (length (default-value 'tool-bar-map))))
+      (tool-bar-setup))
+    (set-frame-parameter frame 'tool-bar-lines (if show 1 0))))
 
 
 ;;;; Dialog-related functions.

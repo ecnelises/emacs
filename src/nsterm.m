@@ -9938,11 +9938,6 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 }
 
 
-- (int) fullscreenState
-{
-  return fs_state;
-}
-
 @end  /* EmacsView */
 
 
@@ -10098,6 +10093,7 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 
   [self setToolbar:toolbar];
   update_frame_tool_bar_1 (f, toolbar);
+  [toolbar release];  /* The window owns the attached toolbar.  */
 
 #ifdef NS_IMPL_COCOA
   {
@@ -10113,10 +10109,7 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 {
   NSTRACE ("[EmacsWindow dealloc]");
 
-  /* We need to release the toolbar ourselves.  */
-  [[self toolbar] release];
-  [self setToolbar: nil];
-
+  [self setToolbar:nil];
 
   /* Also the last button press event .  */
   if (last_drag_event)

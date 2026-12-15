@@ -161,6 +161,13 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     if ([window isVisible]
         && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
       {
+        if (nargs && env->eq (env, args[0], env->intern (env, "toolbar")))
+          {
+            NSToolbar *toolbar = [window toolbar];
+            return [toolbar isVisible]
+              ? env->make_integer (env, [[toolbar items] count])
+              : env->intern (env, "nil");
+          }
         if (nargs && env->is_not_nil (env, args[0]))
           [window performZoom:nil];
         NSRect frame = [window frame];
@@ -207,7 +214,7 @@ emacs_module_init (struct emacs_runtime *runtime)
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-zoom-probe");
   args[1] = env->make_function (env, 0, 1, zoom_probe,
-                                "Optionally zoom and return window and screen bounds.", NULL);
+                                "Return window and screen bounds, zoom with t, or count items with toolbar.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   return env->non_local_exit_check (env) == emacs_funcall_exit_return ? 0 : 1;
 }

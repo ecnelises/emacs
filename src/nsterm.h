@@ -514,7 +514,6 @@ enum ns_return_frame_mode
 - (void)windowDidMove: (id)sender;
 #endif
 - (Lisp_Object) showFontPanel;
-- (int)fullscreenState;
 
 #if defined (NS_IMPL_COCOA) && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
 - (void)lockFocus;
@@ -999,14 +998,8 @@ struct ns_output
   /* The height of the titlebar decoration (included in NSWindow's frame).  */
   int titlebar_height;
 
-  /* The height of the toolbar if displayed, else 0.  */
-  int toolbar_height;
-
   /* This is the Emacs structure for the NS display this frame is on.  */
   struct ns_display_info *display_info;
-
-  /* Non-zero if we are doing an animation, e.g. toggling the tool bar.  */
-  int in_animation;
 
 #if defined (NS_IMPL_COCOA) && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
   /* Is the frame double buffered?  */
