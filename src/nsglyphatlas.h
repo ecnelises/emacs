@@ -8,9 +8,10 @@
 struct EmacsAtlasGlyph
 {
   CGGlyph glyph;
-  unsigned phase;
+  uint16_t phase;
   int x, baseline;
 };
+_Static_assert (sizeof (struct EmacsAtlasGlyph) == 12, "geometry keys must have no padding");
 
 @interface EmacsGlyphAtlas : NSObject
 - (instancetype)initWithDevice:(id<MTLDevice>)device;

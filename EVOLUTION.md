@@ -1279,11 +1279,42 @@ Blits fill only the remaining parts of the drawable. This keeps scroll
 copies, cursor changes and decorations intact even when the final image
 differs from the original text run.
 
-This path still pays for CPU rasterization, comparison and GPU rendering.
-It establishes pixel equivalence for eligible runs. Removing redundant
-CPU work requires tracking subsequent writes and preserving incremental
-redisplay across coalesced frames. End-to-end latency remains unmeasured.
-The default Cocoa path and the full-copy Metal mode are unchanged.
+### Reusing text on the editor thread
+
+In atlas mode, a repeated run can skip Core Graphics glyph rasterization.
+The presenter keeps at most 64 recent samples with a combined 8 MiB
+limit on retained pixel data per layer generation. Each sample contains
+the complete input clip and the output from its first through last
+changed row. The editor checks the font, scale, foreground, color mode,
+clip dimensions, glyphs and relative positions including phase. It then
+compares every input row before copying the cached output. Relative
+positions allow a whole line to move by integral backing pixels. Other
+writes still see a complete CPU image, including during scrolling and
+presentation fallback. Detaching the layer drops its samples.
+
+Runs shorter than eight glyphs, overlap draws, fractional clips and
+input clips larger than 512 KiB go through normal drawing. Verification
+rerasterizes hits, compares all rows before replay and keeps the native
+result on mismatch. The window tests exercise repeated redraws, face
+color changes, scrolling and cache reset on layer replacement.
+
+Run the following comparison from a graphical login with module support.
+
+```sh
+cmake --build --preset cocoa --target bench-cocoa-repaint
+```
+
+The benchmark loads 40 identical or individually numbered lines in
+separate full-copy and atlas processes. It reports median and 95th
+percentile synchronous redraw times for the last 90 of 100 iterations,
+plus replay counts across all 100. The atlas path adds recording,
+lookups and pixel copies. A hit count alone cannot establish a speedup.
+In one local Release run the full-copy and atlas medians were 1132 and
+1138 µs for identical lines and 1118 and 1176 µs for numbered lines.
+The atlas replayed 57048 and 55188 glyphs respectively. In this workload
+the avoided rasterization did not offset the extra work. These timings
+exclude waiting for GPU completion and visible display. The default
+Cocoa path and the full-copy Metal mode are unchanged.
 
 ### Measuring CPU surface repair
 

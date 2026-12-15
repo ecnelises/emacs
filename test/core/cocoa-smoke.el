@@ -366,14 +366,51 @@
 (cl-defstruct (core-metal (:type list) (:constructor nil))
   ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
   submitted completed busy pending coalesced checked failed offered
-  presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs visible)
+  presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
+  replayed validated sample-bytes visible)
+
+(defun core-cocoa-repaint-and-exit ()
+  "Measure synchronous redisplay in a dedicated Cocoa process."
+  (condition-case err
+      (progn
+        (let ((gc-cons-threshold most-positive-fixnum)
+              (inhibit-message t))
+          (delete-other-windows)
+          (switch-to-buffer (get-buffer-create "*repaint*"))
+          (setq-local cursor-type nil mode-line-format nil)
+          (dolist (kind '(same unique))
+            (erase-buffer)
+            (dotimes (i 40)
+              (insert (propertize (format "   Menlo %02d Hello World 123456789 ABCDEFGHIJKLMN 0123456789\n"
+                                          (if (eq kind 'same) 0 i))
+                                  'face '(:family "Menlo" :height 125))))
+            (goto-char (point-min))
+            (redraw-frame)
+            (redisplay t)
+            (read-event nil nil 0.1)
+            (let ((samples nil) (old (core-metal-replayed (core-cocoa-metal-probe))))
+              (dotimes (i 100)
+                (let ((start (current-time)))
+                  (redraw-frame)
+                  (redisplay t)
+                  (when (> i 9)
+                    (push (* 1000000.0 (float-time (time-since start))) samples))))
+              (setq samples (sort samples #'<))
+              (princ (format "Repaint %s %s p50 %.0f p95 %.0f us replayed %s\n"
+                             (getenv "EMACS_COCOA_METAL") kind (nth 45 samples) (nth 85 samples)
+                             (- (core-metal-replayed (core-cocoa-metal-probe)) old))
+                     'external-debugging-output))))
+        (kill-emacs 0))
+    (error
+     (princ (format "Repaint failed: %S\n" err) 'external-debugging-output)
+     (kill-emacs 1))))
 
 (ert-deftest core-cocoa-window-atlas ()
   (save-window-excursion
     (delete-other-windows)
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
-      (setq-local cursor-type nil)
+      (setq-local cursor-type nil mode-line-format nil)
       (redraw-frame)
       (redisplay t)
       (let (previous)
@@ -406,7 +443,49 @@
           (princ (format "Window atlas %d runs, %d glyphs\n" runs glyphs)
                  'external-debugging-output)
           (should (>= runs 2))
-          (should (>= glyphs 45)))))))
+          (should (>= glyphs 45)))
+        (let* ((original (secure-hash 'sha256 (core-cocoa-text-pixels)))
+               (verified (equal (getenv "EMACS_COCOA_METAL") "verify"))
+               (counter (if verified #'core-metal-validated #'core-metal-replayed)))
+          (redraw-frame)
+          (redisplay t)
+          (should (equal original (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (let* ((after (core-cocoa-metal-probe))
+                 (delta (- (funcall counter after) (funcall counter status))))
+            (princ (format "Text cache %d %s glyphs, %d bytes\n" delta
+                           (if verified "validated" "replayed")
+                           (core-metal-sample-bytes after))
+                   'external-debugging-output)
+            (should (zerop (core-metal-errors after)))
+            (should (<= 1 (core-metal-sample-bytes after) (* 8 1024 1024)))
+            (should (>= delta 45)))
+          (dolist (colors '(("red" "white") ("black" "yellow") ("black" "white")))
+            (put-text-property (point-min) (point-max) 'face
+                               `(:family "Menlo" :height 125
+                                 :foreground ,(car colors) :background ,(cadr colors)))
+            (redraw-frame)
+            (redisplay t)
+            (should (eq (equal original (secure-hash 'sha256 (core-cocoa-text-pixels)))
+                        (equal colors '("black" "white")))))
+          ;; Move the second run up by exactly one line.  Compare the
+          ;; incremental scroll with a repaint, then restore the viewport.
+          (goto-char (point-max))
+          (insert (make-string 120 ?\n))
+          (goto-char (point-min))
+          (forward-line 1)
+          (set-window-start (selected-window) (point))
+          (redisplay t)
+          (let ((scrolled (secure-hash 'sha256 (core-cocoa-text-pixels))))
+            (should-not (equal scrolled original))
+            (redraw-frame)
+            (redisplay t)
+            (should (equal scrolled (secure-hash 'sha256 (core-cocoa-text-pixels)))))
+          (goto-char (point-min))
+          (set-window-start (selected-window) (point))
+          (redraw-frame)
+          (redisplay t)
+          (should (equal original (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (should (zerop (core-metal-errors (core-cocoa-metal-probe)))))))))
 
 (ert-deftest core-cocoa-metal ()
   (unwind-protect
@@ -447,6 +526,7 @@
           (should (zerop (core-metal-completed replacement)))
           (should (= (core-metal-offered replacement) 12))
           (should (zerop (core-metal-errors replacement)))
+          (should (zerop (core-metal-sample-bytes replacement)))
           (should (>= (core-metal-reused replacement) 8))
           (should (< 0 (core-metal-copied replacement)
                      (/ (core-metal-full replacement) 10)))

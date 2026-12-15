@@ -3170,7 +3170,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
         {
           CGContextSetFont (context, macfont_info->cgfont);
           CGContextSetFontSize (context, font_size);
-          CGContextShowGlyphsAtPositions (context, glyphs, positions, len);
+          bool drawn = false;
 #if defined EMACS_CORE && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
           if (scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
               && !automatic && !macfont_info->synthetic_italic_p
@@ -3179,10 +3179,21 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
               EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
               NSMutableArray *runs = [layer glyphRunsForContext:context];
               if (runs)
-                emacs_metal_record (runs, macfont_info->macfont, scale,
-                                    CGPointMake (x, y), glyphs, positions, len);
+                {
+                  /* Overlap draws can have a two-rectangle clip.  */
+                  EmacsMetalPresenter *presenter = s->for_overlaps ? nil
+                    : [layer metalPresenter];
+                  uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
+                    | ((uint64_t) ns_use_srgb_colorspace << 32);
+                  drawn = emacs_metal_record (runs, presenter, context, ink,
+                                              macfont_info->macfont, scale,
+                                              CGPointMake (x, y), glyphs,
+                                              positions, len);
+                }
             }
 #endif
+          if (!drawn)
+            CGContextShowGlyphsAtPositions (context, glyphs, positions, len);
         }
     }
 

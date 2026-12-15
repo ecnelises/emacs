@@ -11574,6 +11574,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   return ctx == context ? metalRuns : nil;
 }
 
+- (EmacsMetalPresenter *)metalPresenter
+{
+  return presenter;
+}
+
 - (NSArray *)metalStatus
 {
   return [presenter status];

@@ -774,6 +774,7 @@ enum ns_return_frame_mode
 #ifdef EMACS_CORE
 - (void)noteWrite:(NSRect)rect;
 - (NSMutableArray *)glyphRunsForContext:(CGContextRef)ctx;
+- (EmacsMetalPresenter *)metalPresenter;
 #endif
 @end
 #endif

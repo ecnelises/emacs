@@ -4,8 +4,12 @@
 
 #import <CoreText/CoreText.h>
 
-/* Copy just the font and backing positions while the editor owns them.  */
-void emacs_metal_record (NSMutableArray *runs, CTFontRef font, CGFloat scale,
+@class EmacsMetalPresenter;
+/* Snapshot positions and optionally service a single rectangular clip.
+   YES means the bitmap already contains the text.  */
+BOOL emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
+                         CGContextRef context, uint64_t ink,
+                         CTFontRef font, CGFloat scale,
                          CGPoint origin, const CGGlyph *glyphs,
                          const CGPoint *positions, int count);
 

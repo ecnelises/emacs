@@ -14,28 +14,49 @@ enum { maxRuns = 128 };
 @implementation EmacsMetalRun
 @end
 
-void
-emacs_metal_record (NSMutableArray *runs, CTFontRef font, CGFloat scale,
+/* One layer generation fixes the target color space and bitmap layout.
+   Compare the entire input clip, including any earlier decorations.
+   Keep these pixels on the main thread, separate from submitted runs.  */
+@interface EmacsTextSample : NSObject
+@property (strong) id font;
+@property (strong) NSData *geometry, *before, *after;
+@property uint64_t ink;
+@property CGFloat scale;
+@property size_t rowBytes, height, firstRow;
+@end
+@implementation EmacsTextSample
+@end
+
+@interface EmacsMetalPresenter ()
+- (BOOL)paint:(EmacsMetalRun *)run context:(CGContextRef)ctx ink:(uint64_t)ink
+       glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions;
+@end
+
+BOOL
+emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
+                    CGContextRef context, uint64_t ink, CTFontRef font, CGFloat scale,
                     CGPoint origin, const CGGlyph *glyphs,
                     const CGPoint *positions, int count)
 {
   if (count < 1 || count > 256 || runs.count >= maxRuns)
-    return;
-  struct EmacsAtlasGlyph batch[256] = {0};
+    return NO;
+  struct EmacsAtlasGlyph batch[256];
   for (int i = 0; i < count; i++)
     {
       double x = (origin.x + positions[i].x) * scale;
       double y = (origin.y - positions[i].y) * scale;
       if (!(x >= -64 && x <= 65536 && y >= 0 && y <= 65536)
           || y != floor (y) || x * 4 != floor (x * 4))
-        return;
-      batch[i] = (struct EmacsAtlasGlyph){glyphs[i], (x - floor (x)) * 4, floor (x), y};
+        return NO;
+      batch[i] = (struct EmacsAtlasGlyph){glyphs[i], (x - floor (x)) * 4,
+                                          floor (x), y};
     }
   EmacsMetalRun *run = [EmacsMetalRun new];
   run.font = (__bridge id)font;
   run.scale = scale;
   run.glyphs = [NSData dataWithBytes:batch length:sizeof *batch * count];
   [runs addObject:run];
+  return [presenter paint:run context:context ink:ink glyphs:glyphs positions:positions];
 }
 
 static void
@@ -67,6 +88,8 @@ static NSUInteger repairErrors;
   NSArray *latestRuns;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates;
+  NSMutableArray<EmacsTextSample *> *samples;
+  NSUInteger sampleBytes, replayed, validated;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify;
@@ -105,6 +128,157 @@ static NSUInteger repairErrors;
   return self;
 }
 
+/* The mac-ct context has already flipped its text axis.  Map a single
+   integral clip back to top-down backing rows.  Fail open to the font
+   driver for unusual transforms and large or very short runs.  */
+- (BOOL)paint:(EmacsMetalRun *)run context:(CGContextRef)ctx ink:(uint64_t)ink
+       glyphs:(const CGGlyph *)glyphs positions:(const CGPoint *)positions
+{
+  enum { budget = 8 * 1024 * 1024, maxEntries = 64 };
+  size_t count = run.glyphs.length / sizeof (struct EmacsAtlasGlyph);
+  if (failed || count < 8)
+    return NO;
+  CGAffineTransform t = CGContextGetCTM (ctx);
+  size_t height = CGBitmapContextGetHeight (ctx);
+  if (t.a != run.scale || t.d != t.a || t.b || t.c || t.tx || t.ty != height)
+    return NO;
+  CGRect clip = CGContextConvertRectToDeviceSpace (ctx, CGContextGetClipBoundingBox (ctx));
+  if (CGRectIsEmpty (clip) || !CGRectEqualToRect (clip, CGRectIntegral (clip))
+      || CGRectGetMinX (clip) < 0 || CGRectGetMinY (clip) < 0
+      || CGRectGetMaxX (clip) > CGBitmapContextGetWidth (ctx)
+      || CGRectGetMaxY (clip) > height || clip.size.width > 16384
+      || clip.size.height > 256 || CGBitmapContextGetBitsPerPixel (ctx) != 32)
+    return NO;
+  /* ConvertRectToDeviceSpace already includes the bitmap device flip.
+     Inverting Y again would cache unrelated rows near the bottom.  */
+  size_t x = clip.origin.x, y = clip.origin.y;
+  size_t row = clip.size.width * 4, rows = clip.size.height;
+  size_t bytes = row * rows;
+  if (!bytes || bytes > budget / 16)
+    return NO;
+
+  /* Pixel-integral translations preserve the subpixel phase.  A line
+     moved by scrolling can therefore reuse the same sample.  */
+  struct EmacsAtlasGlyph relative[256];
+  memcpy (relative, run.glyphs.bytes, run.glyphs.length);
+  for (size_t i = 0; i < count; i++)
+    {
+      relative[i].x -= (int)x;
+      relative[i].baseline -= (int)y;
+    }
+  if (relative[0].baseline < 0 || (size_t)relative[0].baseline > rows)
+    return NO;
+  CGContextFlush (ctx);
+  size_t stride = CGBitmapContextGetBytesPerRow (ctx);
+  unsigned char *base = CGBitmapContextGetData (ctx);
+  if (!base)
+    return NO;
+  base += y * stride + x * 4;
+  EmacsTextSample *hit = nil;
+  for (NSUInteger k = samples.count; k; k--)
+    {
+      EmacsTextSample *entry = samples[k - 1];
+      if (entry.font != run.font || entry.scale != run.scale || entry.ink != ink
+          || entry.rowBytes != row || entry.height != rows
+          || entry.geometry.length != run.glyphs.length
+          || memcmp (entry.geometry.bytes, relative, run.glyphs.length))
+        continue;
+      const unsigned char *before = entry.before.bytes;
+      size_t j = 0;
+      while (j < rows && !memcmp (base + j * stride, before + j * row, row))
+        j++;
+      if (j == rows)
+        {
+          hit = entry;
+          break;
+        }
+    }
+  if (hit && hit != samples.lastObject)
+    {
+      [samples removeObjectIdenticalTo:hit];
+      [samples addObject:hit];
+    }
+  NSMutableData *before = nil;
+  if (!hit)
+    {
+      before = [[NSMutableData alloc] initWithLength:bytes];
+      unsigned char *dst = before.mutableBytes;
+      for (size_t j = 0; j < rows; j++)
+        memcpy (dst + j * row, base + j * stride, row);
+    }
+  if (!hit || verify)
+    {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+      CGContextShowGlyphsAtPositions (ctx, glyphs, positions, count);
+#pragma clang diagnostic pop
+      CGContextFlush (ctx);
+    }
+  if (hit)
+    {
+      const unsigned char *after = hit.after.bytes;
+      size_t first = hit.firstRow, end = first + hit.after.length / row;
+      if (verify)
+        {
+          const unsigned char *input = hit.before.bytes;
+          for (size_t j = 0; j < rows; j++)
+            {
+              const unsigned char *expected = j >= first && j < end
+                ? after + (j - first) * row : input + j * row;
+              if (memcmp (base + j * stride, expected, row))
+                {
+                  repairErrors++;
+                  [samples removeAllObjects];
+                  sampleBytes = 0;
+                  return YES;
+                }
+            }
+          validated += count;
+        }
+      for (size_t j = first; j < end; j++)
+        memcpy (base + j * stride, after + (j - first) * row, row);
+      replayed += count;
+      return YES;
+    }
+
+  /* Retain and replay only the output rows that changed.  The input
+     comparison covers the full clip, even if its original background
+     made some pixels of the glyph invisible.  */
+  const unsigned char *input = before.bytes;
+  size_t first = 0, end = rows;
+  while (first < end && !memcmp (base + first * stride, input + first * row, row))
+    first++;
+  if (first == end)
+    return YES;
+  while (!memcmp (base + (end - 1) * stride, input + (end - 1) * row, row))
+    end--;
+  size_t changed = (end - first) * row;
+  NSMutableData *after = [[NSMutableData alloc] initWithLength:changed];
+  unsigned char *output = after.mutableBytes;
+  for (size_t j = first; j < end; j++)
+    memcpy (output + (j - first) * row, base + j * stride, row);
+  EmacsTextSample *entry = [EmacsTextSample new];
+  entry.font = run.font;
+  entry.scale = run.scale;
+  entry.ink = ink;
+  entry.rowBytes = row;
+  entry.height = rows;
+  entry.firstRow = first;
+  entry.geometry = [NSData dataWithBytes:relative length:run.glyphs.length];
+  entry.before = before;
+  entry.after = after;
+  if (!samples)
+    samples = [NSMutableArray array];
+  while (sampleBytes + bytes + changed > budget || samples.count >= maxEntries)
+    {
+      sampleBytes -= samples.firstObject.before.length + samples.firstObject.after.length;
+      [samples removeObjectAtIndex:0];
+    }
+  sampleBytes += bytes + changed;
+  [samples addObject:entry];
+  return YES;
+}
+
 - (IOSurfaceRef)latestSurface
 {
   return (__bridge IOSurfaceRef)latest;
@@ -123,6 +297,8 @@ static NSUInteger repairErrors;
   pending = NO;
   latest = nil;
   latestRuns = nil;
+  samples = nil;
+  sampleBytes = 0;
   [stale removeAllObjects];
 }
 
@@ -132,7 +308,8 @@ static NSUInteger repairErrors;
            @(coalesced), @(checked), @(failed), @(offered), @(presented), @(skipped),
            @(layer.superlayer == parent), @(acknowledged), @(reused),
            @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors),
-           @(candidates), @(drawnRuns), @(drawnGlyphs)];
+           @(candidates), @(drawnRuns), @(drawnGlyphs),
+           @(replayed), @(validated), @(sampleBytes)];
 }
 
 static struct emacs_surface_layout

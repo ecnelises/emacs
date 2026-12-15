@@ -217,6 +217,14 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
       target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText")
       set(cocoa_probe_args -l "$<TARGET_FILE:cocoa_input_probe>")
+      set(repaint_command
+        "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+        -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
+        -f core-cocoa-repaint-and-exit)
+      add_custom_target(bench-cocoa-repaint
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=1 ${repaint_command}
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas ${repaint_command}
+        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
       add_custom_target(check-cocoa-metal
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=verify
           "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
