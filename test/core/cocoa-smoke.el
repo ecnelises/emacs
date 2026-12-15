@@ -455,7 +455,9 @@
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure))
                         '(core-file-async-event-loop core-file-async-insert
-                          core-file-async-cancel
+                          core-file-async-cancel core-file-async-visit
+                          core-file-async-visit-window
+                          core-file-async-visit-replaced-after-exit
                           core-snapshot-pipe core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks

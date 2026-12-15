@@ -633,7 +633,50 @@ size. The final string copy, hooks and buffer write remain synchronous.
 Rebuild the editor with the Lisp files. The capability requires both the
 reader executable and native fragment support. Existing Elisp commands
 and Chez scripts need no changes. Use the standard file commands for
-visiting, saving, coding detection, remote paths and file name handlers.
+saving, coding detection, remote paths and file name handlers.
+
+### Asynchronous file visits
+
+Run `M-x cf-emacs-find-file-async` to open an existing local UTF-8 file.
+The command selects the result only if the original window is still
+selected and shows the same buffer. Elisp callers can handle completion
+without selecting a window:
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'async-file-visit)
+  (cf-emacs-find-file-async
+   "README"
+   (lambda (result)
+     (if (bufferp result)
+         (message "Opened %s" (buffer-name result))
+       (message "%s" (error-message-string result))))))
+```
+
+The return value is a process cancellable with `delete-process`, except
+when a visiting buffer already exists. In that case the callback runs
+immediately and the function returns the buffer. If another visit wins
+the race during a successful read, the callback receives that buffer
+with its edits intact. Neither path reloads a visiting buffer.
+
+For a new visit, the editor copies the immutable leaves directly into
+an empty gap buffer and shares them with its first snapshot. The load
+leaves no undo record. Before running file hooks it compares the size,
+inode, device and nanosecond modification and status-change times with
+the worker's header. This also checks for replacement after worker exit.
+A failed check discards the unpublished buffer. Changes after that check
+remain subject to ordinary visited-file modification checks.
+
+Visits use `utf-8-unix` with literal BOM and CR characters. They bypass
+format decoding and `after-insert-file-functions`. Major mode selection,
+read-only handling, local variables and `find-file-hook` use the normal
+visit path. If a hook signals an error, the callback receives the error
+and the buffer stays available to preserve any edits. Path lookups,
+buffer publication and mode hooks still run on the editor thread.
+Rebuild the editor and reader together for the new header format.
+Existing Elisp and Scheme callers need no migration.
+
+### Measuring local reads
 
 To measure a 16 MiB mixed UTF-8 read from the checkout root:
 
@@ -647,6 +690,8 @@ To measure a 16 MiB mixed UTF-8 read from the checkout root:
 )
 ```
 
+Replace `core-benchmark-file-read` with `core-benchmark-file-visit` to
+measure a visit including mode initialization in a fresh process.
 Compare several fresh runs. The longest filter call measures a single
 delivery, the sentinel includes the final edit, and total time includes
 launch, I/O, decoding and garbage collection. These timings do not measure
@@ -741,7 +786,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend asynchronous local UTF-8 insertion to visiting and saving files.
+4. Extend asynchronous local UTF-8 insertion and visits to saving files.
    Keep coding, buffer identity, cancellation and stale results explicit.
    Bound memory use and measure main-thread latency on large reads.
    Continue migrating editing operations from the gap buffer.

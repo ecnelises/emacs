@@ -50,9 +50,20 @@ stream (int fd, const char *path, const struct stat &before)
   struct stat current;
   if (fstat (fd, &current) != 0 || !same_version (before, current))
     return changed;
-  char header[48];
-  int len = std::snprintf (header, sizeof header, "%lld\n",
-                           static_cast<long long> (before.st_size));
+  // Bind the payload to the exact version opened, including replacement
+  // between worker exit and publication of an editor buffer.
+#ifdef __APPLE__
+  auto m = before.st_mtimespec, c = before.st_ctimespec;
+#else
+  auto m = before.st_mtim, c = before.st_ctim;
+#endif
+  char header[192];
+  int len = std::snprintf (header, sizeof header, "%lld %llu %lld %lld %ld %lld %ld\n",
+                           static_cast<long long> (before.st_size),
+                           static_cast<unsigned long long> (before.st_ino),
+                           static_cast<long long> (before.st_dev),
+                           static_cast<long long> (m.tv_sec), m.tv_nsec,
+                           static_cast<long long> (c.tv_sec), c.tv_nsec);
   if (len <= 0 || static_cast<size_t> (len) >= sizeof header
       || !send_bytes (reinterpret_cast<unsigned char *> (header), len))
     return io_error;

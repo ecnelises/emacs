@@ -16,10 +16,12 @@
              ,@body))
        (delete-file path))))
 
-(defun core-read-result (path &optional during)
+(defun core-read-result (path &optional during visit)
   "Launch a read, run DURING before yielding, and check single delivery."
   (let* (answers
-         (process (cf-emacs-insert-file-async path (lambda (r) (push r answers)))))
+         (process (funcall (if visit #'cf-emacs-find-file-async
+                             #'cf-emacs-insert-file-async)
+                           path (lambda (r) (push r answers)))))
     (unwind-protect
         (progn
           (should-not answers)
@@ -50,7 +52,7 @@
 
 (ert-deftest core-file-async-framing ()
   (let ((state (cf-emacs--make-read)))
-    (dolist (s '("1" "1" "\n中" "😀" "1234"))
+    (dolist (s '("1" "1 2 3" " 4 5 6 7" "\n中" "😀" "1234"))
       (cf-emacs--receive-read state s))
     (should (= 11 (cf-emacs--read-bytes state)))
     (should (= 6 (cf-emacs--read-characters state)))
@@ -182,5 +184,155 @@
       (should fired)
       (should (equal 4000000 answer))
       (should (= 4000000 (buffer-size))))))
+
+(ert-deftest core-file-async-visit ()
+  (should (cf-emacs-capability-p 'async-file-visit))
+  (dolist (text '("" "\ufeff中😀\0\r\nline\r\n"))
+    (core-with-read-file (encode-coding-string text 'utf-8-unix)
+      (let* ((calls 0)
+             (find-file-hook (list (lambda () (cl-incf calls))))
+             (cf-emacs--snapshot-cache (make-hash-table :test 'eq))
+             (buffer (core-read-result path nil t)))
+        (should (bufferp buffer))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (= calls 1))
+              (should (eq major-mode 'text-mode))
+              (should (eq buffer-file-coding-system 'utf-8-unix))
+              (should (equal (buffer-string) text))
+              (should (equal (point) 1))
+              (should-not buffer-undo-list)
+              (should-not (buffer-modified-p))
+              (should (equal buffer-file-name path))
+              (should (equal default-directory (file-name-directory path)))
+              (should (equal buffer-file-number
+                             (file-attribute-file-identifier (file-attributes path))))
+              (should (verify-visited-file-modtime buffer))
+              (let ((root (gethash buffer cf-emacs--snapshot-cache)))
+                (should (zerop (internal--snapshot-copied-bytes root)))
+                (garbage-collect)
+                (should (equal (internal--snapshot-copy-text root) text)))
+              (goto-char (point-max))
+              (insert "end\n")
+              (should (buffer-modified-p))
+              (let ((make-backup-files nil))
+                (save-buffer))
+              (should (equal (with-temp-buffer
+                               (set-buffer-multibyte nil)
+                               (insert-file-contents-literally path)
+                               (buffer-string))
+                             (encode-coding-string (concat text "end\n") 'utf-8-unix))))
+          (when (buffer-live-p buffer)
+            (with-current-buffer buffer (set-buffer-modified-p nil))
+            (kill-buffer buffer)))))))
+
+(ert-deftest core-file-async-visit-race ()
+  (core-with-read-file "from disk"
+    (let (existing callback)
+      (unwind-protect
+          (progn
+            (should
+             (eq (core-read-result
+                  path (lambda (_)
+                         (setq existing (find-file-noselect path))
+                         (with-current-buffer existing (insert "dirty "))) t)
+                 existing))
+            (should (eq existing (cf-emacs-find-file-async path (lambda (r) (setq callback r)))))
+            (should (eq callback existing))
+            (with-current-buffer existing
+              (should (buffer-modified-p))
+              (should (equal (buffer-string) "dirty from disk"))))
+        (when (buffer-live-p existing)
+          (with-current-buffer existing (set-buffer-modified-p nil))
+          (kill-buffer existing))))))
+
+(ert-deftest core-file-async-visit-replaced-after-exit ()
+  (core-with-read-file "first"
+    (let* ((timestamp (file-attribute-modification-time (file-attributes path)))
+           (result
+            (core-read-result
+             path (lambda (process)
+                    (let ((sentinel (process-sentinel process)))
+                      (set-process-sentinel
+                       process
+                       (lambda (p event)
+                         (let ((other (make-temp-file "cf-new-" nil nil "other")))
+                           (set-file-times other timestamp)
+                           (rename-file other path t))
+                         (funcall sentinel p event))))) t)))
+      (should (string-match-p "changed before visit" (error-message-string result)))
+      (should-not (find-buffer-visiting path)))))
+
+(ert-deftest core-file-async-visit-failure ()
+  (core-with-read-file (unibyte-string #xff)
+    (should (consp (core-read-result path nil t)))
+    (should-not (find-buffer-visiting path)))
+  (core-with-read-file (make-string 4000000 ?x)
+    (should (consp (core-read-result path #'delete-process t)))
+    (should-not (find-buffer-visiting path))))
+
+(ert-deftest core-file-async-visit-link ()
+  (core-with-read-file "protected"
+    (let ((link (concat path ".link")) buffer)
+      (unwind-protect
+          (progn
+            (make-symbolic-link path link)
+            (set-file-modes path #o444)
+            (setq buffer (core-read-result link nil t))
+            (should (bufferp buffer))
+            (with-current-buffer buffer
+              (should buffer-read-only)
+              (should (equal buffer-file-truename (abbreviate-file-name (file-truename path))))
+              (should (eq buffer (cf-emacs-find-file-async path #'ignore)))))
+        (when (buffer-live-p buffer) (kill-buffer buffer))
+        (delete-file link)))))
+
+(ert-deftest core-file-async-visit-hook-error ()
+  (core-with-read-file "disk"
+    (let ((find-file-hook (list (lambda () (insert "edit ") (error "Hook failed"))))
+          buffer)
+      (unwind-protect
+          (let ((result (core-read-result path nil t)))
+            (setq buffer (find-buffer-visiting path))
+            (should (string-match-p "Hook failed" (error-message-string result)))
+            (with-current-buffer buffer
+              (should (buffer-modified-p))
+              (should (equal (buffer-string) "edit disk"))))
+        (when (buffer-live-p buffer)
+          (with-current-buffer buffer (set-buffer-modified-p nil))
+          (kill-buffer buffer))))))
+
+(ert-deftest core-file-async-visit-window ()
+  (skip-unless (display-graphic-p))
+  (dolist (moved '(nil t))
+    (core-with-read-file "visible"
+      (save-window-excursion
+        (let ((other (generate-new-buffer " *another*")) buffer)
+          (unwind-protect
+              (progn
+                (switch-to-buffer (current-buffer))
+                (let ((p (funcall-interactively #'cf-emacs-find-file-async path)))
+                  (when moved (switch-to-buffer other))
+                  (with-timeout (8 (ert-fail "Visit timed out"))
+                    (while (process-live-p p) (accept-process-output p 0.05))
+                    (accept-process-output p 0.01)))
+                (setq buffer (find-buffer-visiting path))
+                (should (buffer-live-p buffer))
+                (should (eq (window-buffer) (if moved other buffer))))
+            (when (buffer-live-p buffer) (kill-buffer buffer))
+            (kill-buffer other)))))))
+
+(ert-deftest core-file-async-load-guards ()
+  (with-temp-buffer
+    (let ((fragment (internal--snapshot-fragment "中😀")))
+      (buffer-enable-undo)
+      (should-error (internal--snapshot-load fragment))
+      (buffer-disable-undo)
+      (let ((buffer-read-only t))
+        (should-error (internal--snapshot-load fragment)))
+      (should-error (internal--snapshot-load (internal--buffer-snapshot)))
+      (insert "keep")
+      (should-error (internal--snapshot-load fragment))
+      (should (equal "keep" (buffer-string))))))
 
 ;;; file-async-tests.el ends here

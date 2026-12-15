@@ -1,4 +1,4 @@
-;;; cf-emacs-file.el --- Asynchronous local file insertion -*- lexical-binding: t; -*-
+;;; cf-emacs-file.el --- Asynchronous local file reads -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -11,8 +11,10 @@
 
 (declare-function internal--snapshot-fragment "editfns.c" (text))
 
+(declare-function internal--snapshot-load "editfns.c" (fragment))
+
 (cl-defstruct (cf-emacs--read (:constructor cf-emacs--make-read))
-  (header "") expected (bytes 0) (characters 0)
+  (header "") version expected (bytes 0) (characters 0)
   (pending 0) chunks fragments failure)
 
 (defun cf-emacs--freeze-read (state)
@@ -28,16 +30,22 @@
   "Parse the byte count and stage complete Unicode chunks from TEXT."
   (unless (cf-emacs--read-expected state)
     (let* ((end (string-search "\n" text))
-           (digits (concat (cf-emacs--read-header state) (substring text 0 end))))
-      (unless (and (<= (length digits) 20)
-                   (string-match-p "\\`[0-9]*\\'" digits))
-        (error "Invalid file length"))
+           (header (concat (cf-emacs--read-header state) (substring text 0 end))))
+      (unless (and (< (length header) 192)
+                   (string-match-p "\\`[-0-9 ]*\\'" header)
+                   (not (string-match-p "[0-9]\\{21\\}" header)))
+        (error "Invalid file header"))
       (if end
-          (progn
-            (when (zerop (length digits)) (error "Missing file length"))
-            (setf (cf-emacs--read-expected state) (string-to-number digits))
+          (let ((fields (split-string header " ")))
+            (unless (and (= (length fields) 7)
+                         (seq-every-p (lambda (field)
+                                        (string-match-p "\\`-?[0-9]+\\'" field))
+                                      fields))
+              (error "Invalid file version"))
+            (setf (cf-emacs--read-version state) (mapcar #'string-to-number fields)
+                  (cf-emacs--read-expected state) (car (cf-emacs--read-version state)))
             (setq text (substring text (1+ end))))
-        (setf (cf-emacs--read-header state) digits)
+        (setf (cf-emacs--read-header state) header)
         (setq text ""))))
   (unless (zerop (length text))
     (cl-incf (cf-emacs--read-bytes state) (string-bytes text))
@@ -55,8 +63,8 @@
     (and (fboundp 'internal--snapshot-fragment)
          (file-regular-p reader) (file-executable-p reader) reader)))
 
-(defun cf-emacs--insert-read-result (process state snapshot offset visited)
-  "Check PROCESS and insert STATE's text at OFFSET in SNAPSHOT's VISITED buffer."
+(defun cf-emacs--read-result (process state)
+  "Check PROCESS and join the validated fragments from STATE."
   (unless (eq (process-status process) 'exit)
     (error "File read cancelled or interrupted"))
   (pcase (process-exit-status process)
@@ -66,21 +74,45 @@
     (4 (error "File changed while reading"))
     (5 (error "File contains invalid UTF-8"))
     (_ (error "File reader failed")))
-  (unless (and (cf-emacs-snapshot-current-p snapshot)
-               (equal visited (buffer-local-value
-                               'buffer-file-name (cf-emacs--snapshot-buffer snapshot))))
-    (error "File insertion target changed"))
   (when-let* ((failure (cf-emacs--read-failure state)))
     (signal (car failure) (cdr failure)))
   (unless (equal (cf-emacs--read-expected state) (cf-emacs--read-bytes state))
     (error "Incomplete file read"))
   (cf-emacs--freeze-read state)
-  (let* ((parts (cf-emacs--read-fragments state))
-         (fragment (if (and parts (null (cdr parts))) (car parts)
-                     (internal--snapshot-fragment (vconcat (nreverse parts)))))
-         (inhibit-read-only nil))
-    (cf-emacs--apply-batch snapshot (list (vector offset offset fragment)))
-    (cf-emacs--read-characters state)))
+  (let ((parts (cf-emacs--read-fragments state)))
+    (if (and parts (null (cdr parts))) (car parts)
+      (internal--snapshot-fragment (vconcat (nreverse parts))))))
+
+(defun cf-emacs--local-read-path (file)
+  "Expand FILE and reject paths requiring file handlers."
+  (let ((path (expand-file-name file)))
+    (when (or (file-remote-p path) (find-file-name-handler path 'insert-file-contents)
+              (string-search "\0" path))
+      (user-error "Expected a plain local file name"))
+    path))
+
+(defun cf-emacs--read-file (path finish callback)
+  "Read PATH, run FINISH with storage and state, and deliver to CALLBACK."
+  (let ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
+        (default-directory exec-directory)
+        (state (cf-emacs--make-read)))
+    (make-process
+     :name "cf-read-file" :buffer nil :command (list reader path)
+     :connection-type 'pipe :coding '(utf-8-unix . utf-8-unix) :noquery t
+     :filter (lambda (_process text)
+               (unless (cf-emacs--read-failure state)
+                 (condition-case err
+                     (cf-emacs--receive-read state text)
+                   (error (setf (cf-emacs--read-failure state) err)))))
+     :sentinel
+     (lambda (process _event)
+       (when (memq (process-status process) '(exit signal))
+         (set-process-sentinel process #'ignore)
+         (set-process-filter process #'ignore)
+         (funcall callback
+                  (condition-case err
+                      (funcall finish (cf-emacs--read-result process state) state)
+                    ((error quit) err))))))))
 
 (defun cf-emacs-insert-file-async (file &optional callback)
   "Insert local UTF-8 FILE at the current point when reading finishes.
@@ -92,36 +124,100 @@ the character count on success or an error object on failure."
   (interactive "FInsert local UTF-8 file asynchronously: ")
   (barf-if-buffer-read-only)
   (when (eq buffer-undo-list t) (user-error "Enable undo first"))
-  (let* ((path (expand-file-name file))
-         (reader (or (cf-emacs--file-reader) (user-error "File reader unavailable"))))
-    (when (or (file-remote-p path) (find-file-name-handler path 'insert-file-contents)
-              (string-search "\0" path))
-      (user-error "Expected a plain local file name"))
-    (let ((snapshot (cf-emacs-buffer-snapshot))
-          (offset (- (point) (point-min)))
-          (visited buffer-file-name)
-          (default-directory exec-directory)
-          (state (cf-emacs--make-read)))
-      (make-process
-       :name "cf-read-file" :buffer nil :command (list reader path)
-       :connection-type 'pipe :coding '(utf-8-unix . utf-8-unix) :noquery t
-       :filter (lambda (_process text)
-                 (unless (cf-emacs--read-failure state)
-                   (condition-case err
-                       (cf-emacs--receive-read state text)
-                     (error (setf (cf-emacs--read-failure state) err)))))
-       :sentinel
-       (lambda (process _event)
-         (when (memq (process-status process) '(exit signal))
-           (set-process-sentinel process #'ignore)
-           (set-process-filter process #'ignore)
-           (let ((result (condition-case err
-                             (cf-emacs--insert-read-result
-                              process state snapshot offset visited)
-                           (error err))))
-             (cond (callback (funcall callback result))
-                   ((integerp result) (message "Inserted %d characters" result))
-                   (t (message "%s" (error-message-string result)))))))))))
+  (let ((path (cf-emacs--local-read-path file))
+        (snapshot (cf-emacs-buffer-snapshot))
+        (offset (- (point) (point-min)))
+        (visited buffer-file-name))
+    (cf-emacs--read-file
+     path
+     (lambda (fragment state)
+       (unless (and (cf-emacs-snapshot-current-p snapshot)
+                    (equal visited (buffer-local-value
+                                    'buffer-file-name (cf-emacs--snapshot-buffer snapshot))))
+         (error "File insertion target changed"))
+       (let ((inhibit-read-only nil))
+         (cf-emacs--apply-batch snapshot (list (vector offset offset fragment))))
+       (cf-emacs--read-characters state))
+     (or callback
+         (lambda (result)
+           (if (integerp result) (message "Inserted %d characters" result)
+             (message "%s" (error-message-string result))))))))
+
+(defun cf-emacs--file-version (attributes)
+  "Return the reader's version tuple for local file ATTRIBUTES."
+  (when attributes
+    (let ((mtime (time-convert (file-attribute-modification-time attributes) 1000000000))
+          (ctime (time-convert (file-attribute-status-change-time attributes) 1000000000)))
+      (list (file-attribute-size attributes)
+            (file-attribute-inode-number attributes)
+            (file-attribute-device-number attributes)
+            (floor (car mtime) (cdr mtime)) (mod (car mtime) (cdr mtime))
+            (floor (car ctime) (cdr ctime)) (mod (car ctime) (cdr ctime))))))
+
+(defun cf-emacs--visit-read (path fragment version)
+  "Visit PATH using FRAGMENT only if VERSION still matches the file."
+  (or (find-buffer-visiting path)
+      (let ((buffer (create-file-buffer path))
+            published)
+        (unwind-protect
+            (with-current-buffer buffer
+              (set-buffer-multibyte t)
+              (let ((buffer-undo-list t))
+                (puthash buffer (internal--snapshot-load fragment)
+                         cf-emacs--snapshot-cache))
+              (set-buffer-modified-p nil)
+              (set-buffer-auto-saved)
+              (setq buffer-file-name path)
+              (set-visited-file-modtime)
+              (let* ((true (file-truename path))
+                     (attrs (file-attributes true)))
+                (unless (and (equal version (cf-emacs--file-version attrs))
+                             (time-equal-p (visited-file-modtime)
+                                           (file-attribute-modification-time attrs)))
+                  (error "File changed before visit"))
+                (let ((coding-system-for-read 'utf-8-unix)
+                      (last-coding-system-used 'utf-8-unix))
+                  (after-insert-file-set-coding (buffer-size) t))
+                ;; From here hooks may edit or display the buffer.  Keep
+                ;; those edits even if a later hook signals an error.
+                (setq published t)
+                (files--finish-visit path (abbreviate-file-name true)
+                                     (file-attribute-file-identifier attrs)
+                                     nil nil nil)
+                (unless (buffer-live-p buffer) (error "Visiting buffer killed"))
+                buffer))
+          (unless (or published (not (buffer-live-p buffer)))
+            (with-current-buffer buffer
+              (setq buffer-file-name nil)
+              (let ((kill-buffer-query-functions nil)
+                    (kill-buffer-hook nil))
+                (kill-buffer buffer))))))))
+
+(defun cf-emacs-find-file-async (file &optional callback)
+  "Visit an existing local UTF-8 FILE, preserving BOM and CR literally.
+Return a process, cancellable with `delete-process'.  CALLBACK receives
+a visiting buffer or an error object.  If FILE is already visited,
+deliver and return that buffer immediately without reloading it.
+Interactive use selects the result if the original window is unchanged."
+  (interactive "FVisit local UTF-8 file asynchronously: ")
+  (let* ((path (cf-emacs--local-read-path file))
+         (window (and (called-interactively-p 'interactive) (selected-window)))
+         (origin (and window (window-buffer window)))
+         (deliver (or callback
+                      (lambda (result)
+                        (cond ((not (bufferp result))
+                               (message "%s" (error-message-string result)))
+                              ((and (eq window (selected-window))
+                                    (eq origin (window-buffer window)))
+                               (switch-to-buffer result))
+                              (t (message "Ready: %s" (buffer-name result)))))))
+         (existing (find-buffer-visiting path)))
+    (if existing
+        (progn (funcall deliver existing) existing)
+      (cf-emacs--read-file
+       path (lambda (fragment state)
+              (cf-emacs--visit-read path fragment (cf-emacs--read-version state)))
+       deliver))))
 
 (provide 'cf-emacs-file)
 ;;; cf-emacs-file.el ends here

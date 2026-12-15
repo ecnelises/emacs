@@ -2781,29 +2781,35 @@ Do you want to revisit the file normally now? ")))
 	   (or (run-hook-with-args-until-success 'find-file-not-found-functions)
 	       ;; If they fail too, set error.
 	       (setq error t)))))
-      ;; Record the file's truename, and maybe use that as visited name.
-      (setq buffer-file-truename
-            (if (equal filename buffer-file-name)
-                truename
-	      (abbreviate-file-name (file-truename buffer-file-name))))
-      (setq buffer-file-number number)
-      (if find-file-visit-truename
-	  (setq buffer-file-name (expand-file-name buffer-file-truename)))
-      ;; Set buffer's default directory to that of the file.
-      (setq default-directory (file-name-directory buffer-file-name))
-      ;; Turn off backup files for certain file names.  Since
-      ;; this is a permanent local, the major mode won't eliminate it.
-      (and backup-enable-predicate
-	   (not (funcall backup-enable-predicate buffer-file-name))
-           (setq-local backup-inhibited t))
-      (if rawfile
-	  (let ((enable-local-variables nil))
-	    (set-buffer-multibyte nil)
-	    (setq buffer-file-coding-system 'no-conversion)
-	    (set-buffer-major-mode buf)
-	    (setq-local find-file-literally t))
-	(after-find-file error (not nowarn)))
-      (current-buffer))))
+      (files--finish-visit filename truename number error nowarn rawfile))))
+
+(defun files--finish-visit (filename truename number error nowarn rawfile)
+  "Finish visiting FILENAME in the current buffer after loading the text.
+TRUENAME and NUMBER identify the file.  ERROR, NOWARN and RAWFILE
+have the same meanings as in the synchronous file reader."
+  ;; Record the file's truename, and maybe use that as visited name.
+  (setq buffer-file-truename
+        (if (equal filename buffer-file-name)
+            truename
+          (abbreviate-file-name (file-truename buffer-file-name))))
+  (setq buffer-file-number number)
+  (if find-file-visit-truename
+      (setq buffer-file-name (expand-file-name buffer-file-truename)))
+  ;; Set buffer's default directory to that of the file.
+  (setq default-directory (file-name-directory buffer-file-name))
+  ;; Turn off backup files for certain file names.  Since
+  ;; this is a permanent local, the major mode won't eliminate it.
+  (and backup-enable-predicate
+       (not (funcall backup-enable-predicate buffer-file-name))
+       (setq-local backup-inhibited t))
+  (if rawfile
+      (let ((enable-local-variables nil))
+        (set-buffer-multibyte nil)
+        (setq buffer-file-coding-system 'no-conversion)
+        (set-buffer-major-mode (current-buffer))
+        (setq-local find-file-literally t))
+    (after-find-file error (not nowarn)))
+  (current-buffer))
 
 (defun insert-file-contents-literally (filename &optional visit beg end replace)
   "Like `insert-file-contents', but only read in the file literally.

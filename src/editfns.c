@@ -1896,6 +1896,61 @@ Verify the edited text against the current buffer before publishing.  */)
   return SAFE_FREE_UNBIND_TO (roots, publish_snapshot (s, allocated));
 }
 
+/* Copy only after allocating the destination.  No Lisp calls may
+   intervene while the destination points into the gap or a string.  */
+static void
+copy_snapshot_bytes (const struct Lisp_Snapshot *s, unsigned char *dest)
+{
+  for (size_t pos = 0; pos < (size_t) s->bytes; )
+    {
+      size_t n;
+      const unsigned char *data = emacs_rope_span (s->rope, pos, &n);
+      eassert (data && n);
+      memcpy (dest + pos, data, n);
+      pos += n;
+    }
+}
+
+DEFUN ("internal--snapshot-load", Finternal__snapshot_load,
+       Sinternal__snapshot_load, 1, 1, 0,
+       doc: /* Load detached FRAGMENT into an empty, unvisited text buffer.
+Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
+  (Lisp_Object fragment)
+{
+  if (!PSEUDOVECTORP (fragment, PVEC_SNAPSHOT)
+      || !NILP (XSNAPSHOT (fragment)->source))
+    error ("Expected detached snapshot");
+  if (BEG != Z || current_buffer->base_buffer
+      || !NILP (BVAR (current_buffer, filename))
+      || !NILP (BVAR (current_buffer, read_only))
+      || NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || !EQ (BVAR (current_buffer, undo_list), Qt))
+    error ("Expected empty unvisited text buffer with undo disabled");
+
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&fragment, 1);
+  ptrdiff_t bytes = XSNAPSHOT (fragment)->bytes;
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  if (bytes > GAP_SIZE)
+    make_gap (bytes - GAP_SIZE);
+  if (bytes > EMACS_ROPE_BLOCK_BYTES && !current_buffer->text->snapshot_history)
+    current_buffer->text->snapshot_history = xzalloc (sizeof (struct snapshot_history));
+  if (bytes)
+    {
+      copy_snapshot_bytes (XSNAPSHOT (fragment), GPT_ADDR);
+      insert_from_gap (XSNAPSHOT (fragment)->characters, bytes, false, false);
+    }
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  const struct emacs_rope *part = XSNAPSHOT (fragment)->rope;
+  size_t allocated;
+  s->rope = emacs_rope_insert (NULL, 0, &part, 1, &allocated);
+  if (!s->rope)
+    memory_full (bytes);
+  return unbind_to (roots, publish_snapshot (s, allocated));
+}
+
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
        Sinternal__snapshot_copy_text, 1, 1, 0,
        doc: /* Return a fresh mutable copy of the text in STORAGE.  */)
@@ -1906,15 +1961,7 @@ DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
   ptrdiff_t bytes = XSNAPSHOT (storage)->bytes;
   Lisp_Object text = make_uninit_multibyte_string (XSNAPSHOT (storage)->characters,
                                                    bytes);
-  for (size_t pos = 0; pos < (size_t) bytes; )
-    {
-      size_t n;
-      const unsigned char *data = emacs_rope_span (XSNAPSHOT (storage)->rope,
-                                                   pos, &n);
-      eassert (data && n);
-      memcpy (SDATA (text) + pos, data, n);
-      pos += n;
-    }
+  copy_snapshot_bytes (XSNAPSHOT (storage), SDATA (text));
   return text;
 }
 
@@ -5229,6 +5276,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__snapshot_load);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
