@@ -2116,6 +2116,31 @@ ns_set_z_group (struct frame *f, Lisp_Object new_value, Lisp_Object old_value)
 }
 
 #ifdef NS_IMPL_COCOA
+/* Use AppKit's best match so increased-contrast and vibrant variants
+   map to the same two themes as the other toolkit backends.  A null
+   frame requests the application appearance, independent of overrides.  */
+Lisp_Object
+ns_effective_appearance (struct frame *f)
+{
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 101400
+  if (@available (macOS 10.14, *))
+    {
+      NSAppearance *appearance = f ? [[FRAME_NS_VIEW (f) window] effectiveAppearance]
+                                   : [NSApp effectiveAppearance];
+      NSString *match = [appearance bestMatchFromAppearancesWithNames:
+                                      @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+      if ([match isEqualToString:NSAppearanceNameDarkAqua])
+        return Qdark;
+      if ([match isEqualToString:NSAppearanceNameAqua])
+        return Qlight;
+    }
+#endif
+  return Qnil;
+}
+
+static char ns_appearance_context;
+static bool ns_last_dark;
+
 void
 ns_set_appearance_1 (struct frame *f, Lisp_Object new_value)
 {
@@ -6150,6 +6175,16 @@ ns_term_init (Lisp_Object display_name)
 #endif
 
 #ifdef NS_IMPL_COCOA
+  /* NSApp and its observer live for the entire GUI session.  Supply
+     the initial value before init files run, without firing a hook.  */
+  Vtoolkit_theme = ns_effective_appearance (NULL);
+  if (!NILP (Vtoolkit_theme))
+    {
+      ns_last_dark = EQ (Vtoolkit_theme, Qdark);
+      [NSApp addObserver:NSApp forKeyPath:@"effectiveAppearance"
+                 options:0 context:&ns_appearance_context];
+    }
+
   /* Begin listening for display reconfiguration, so we can run the
      appropriate hooks.  FIXME: is this called when the resolution of
      a monitor changes?  */
@@ -6532,6 +6567,40 @@ ns_term_shutdown (int sig)
   macfont_update_antialias_threshold ();
 #endif
 }
+
+#ifdef NS_IMPL_COCOA
+- (void)emacsAppearanceChanged:(id)unused
+{
+  Lisp_Object theme = ns_effective_appearance (NULL);
+  if (NILP (theme) || ns_last_dark == EQ (theme, Qdark))
+    return;
+  ns_last_dark = EQ (theme, Qdark);
+
+  /* The keyboard loop runs Lisp hooks outside the AppKit callback.  */
+  struct input_event ie;
+  EVENT_INIT (ie);
+  ie.kind = TOOLKIT_THEME_CHANGED_EVENT;
+  ie.arg = theme;
+  kbd_buffer_store_event (&ie);
+  ns_send_appdefined (-1);
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context
+{
+  if (context != &ns_appearance_context)
+    {
+      [super observeValueForKeyPath:keyPath ofObject:object
+                             change:change context:context];
+      return;
+    }
+  if ([NSThread isMainThread])
+    [self emacsAppearanceChanged:nil];
+  else
+    [self performSelectorOnMainThread:@selector (emacsAppearanceChanged:)
+                           withObject:nil waitUntilDone:NO];
+}
+#endif
 
 /* Sleep event notification.  */
 

@@ -153,6 +153,21 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                 : env->intern (env, "nil");
 }
 
+/* Limit the override to this process.  Nil restores inheritance.  */
+static emacs_value
+set_appearance (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  NSAppearance *appearance = nil;
+  if (env->is_not_nil (env, args[0]))
+    {
+      bool dark = env->eq (env, args[0], env->intern (env, "dark"));
+      appearance = [NSAppearance appearanceNamed:
+                      dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    }
+  [NSApp setAppearance:appearance];
+  return args[0];
+}
+
 int
 emacs_module_init (struct emacs_runtime *runtime)
 {
@@ -161,6 +176,10 @@ emacs_module_init (struct emacs_runtime *runtime)
     env->intern (env, "core-cocoa-input-probe"),
     env->make_function (env, 0, 1, probe, "Start or poll the composition test.", NULL)
   };
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-set-appearance");
+  args[1] = env->make_function (env, 1, 1, set_appearance,
+                                "Set the test process appearance.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   return env->non_local_exit_check (env) == emacs_funcall_exit_return ? 0 : 1;
 }

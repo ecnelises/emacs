@@ -2494,6 +2494,21 @@ The ``vibrant dark'' theme can be used to set the toolbar and
 scrollbars to a dark appearance when using an Emacs theme with a dark
 background.
 
+@defun ns-effective-appearance &optional frame
+Return @code{light} or @code{dark} for the native appearance of
+@var{frame}, defaulting to the selected frame, or @code{nil} if
+unavailable.  This respects the @code{ns-appearance} frame parameter.
+@end defun
+
+@vindex toolkit-theme
+@vindex toolkit-theme-set-functions
+On Cocoa, @code{toolkit-theme} reflects the application's appearance,
+independently of individual frames.  When this value changes, Emacs
+calls each function on @code{toolkit-theme-set-functions} with the new
+value.  The initial value is available when the display opens.  To
+synchronize a custom theme, apply the initial value and install a hook
+for later changes.
+
 @vindex ns-transparent-titlebar@r{, a frame parameter}
 @item ns-transparent-titlebar
 Only available on macOS, if non-@code{nil}, set the titlebar and

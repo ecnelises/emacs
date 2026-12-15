@@ -7926,7 +7926,8 @@ Either the symbol `light' or the symbol `dark', reflecting the system's
 current theme preference.  This variable is updated automatically when
 the system theme changes.
 
-This variable is only set on PGTK, Android, and MS-Windows builds.  */);
+On Cocoa, this reports the application's appearance independently of
+frame overrides.  Also available on PGTK, Android, and MS-Windows.  */);
   Vtoolkit_theme = Qnil;
   DEFSYM (Qlight, "light");
   DEFSYM (Qdark, "dark");

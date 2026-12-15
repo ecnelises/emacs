@@ -4,6 +4,43 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest core-cocoa-appearance ()
+  (require 'cf-emacs-refactoring)
+  (should (cf-emacs-capability-p 'cocoa-appearance))
+  (let* ((initial toolkit-theme)
+         (opposite (if (eq initial 'dark) 'light 'dark))
+         (window (selected-frame))
+         (pinned (make-frame `((visibility . nil) (ns-appearance . ,initial))))
+         (themes custom-enabled-themes)
+         (calls nil)
+         (toolkit-theme-set-functions
+          (list (lambda (theme) (push (list theme toolkit-theme) calls)))))
+    (unwind-protect
+        (progn
+          (should (memq initial '(light dark)))
+          (should (eq initial (ns-effective-appearance window)))
+          (core-cocoa-set-appearance opposite)
+          (core-cocoa-set-appearance opposite)
+          (should-not calls)
+          (garbage-collect)
+          (read-event nil nil 0.1)
+          (should (equal calls (list (list opposite opposite))))
+          (should (eq opposite (ns-effective-appearance window)))
+          (should (eq initial (ns-effective-appearance pinned)))
+          (set-frame-parameter pinned 'ns-appearance opposite)
+          (should (eq opposite (ns-effective-appearance pinned)))
+          (core-cocoa-set-appearance initial)
+          (read-event nil nil 0.1)
+          (should (equal calls (list (list initial initial)
+                                    (list opposite opposite))))
+          (should (eq opposite (ns-effective-appearance pinned)))
+          (set-frame-parameter pinned 'ns-appearance nil)
+          (should (eq initial (ns-effective-appearance pinned)))
+          (should (equal themes custom-enabled-themes)))
+      (core-cocoa-set-appearance nil)
+      (read-event nil nil 0.05)
+      (delete-frame pinned t))))
+
 (ert-deftest core-cocoa-text-ranges ()
   (skip-unless (eq window-system 'ns))
   (save-window-excursion
@@ -283,7 +320,8 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-composition core-cocoa-replacements))
+                          '(core-cocoa-appearance core-cocoa-composition
+                            core-cocoa-replacements))
                         '(core-cocoa-queued-text core-cocoa-input-substrings
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing

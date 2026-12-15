@@ -296,6 +296,30 @@ it with the first element of callback events. It no longer equals the
 OS file descriptor. Removing a watch permanently invalidates that ID.
 Users of `file-notify-add-watch` need no changes.
 
+## Cocoa appearance
+
+After loading `cf-emacs-refactoring`, check
+`(cf-emacs-capability-p 'cocoa-appearance)`. The application follows
+macOS. Cocoa initializes `toolkit-theme` when opening the display and
+queues changes for the normal Emacs event loop. The hook runs after the
+variable changes. A frame with `ns-appearance` set to `dark` or `light`
+keeps its override. Query `(ns-effective-appearance frame)` to include
+the override, or set the parameter to nil to resume following the app.
+
+No configuration change is required. Emacs leaves custom themes alone.
+For example, to report the initial appearance and future changes in a
+graphical session, use the existing cross-platform hook.
+
+```elisp
+(defun my-report-appearance (appearance)
+  (message "Native appearance is %s" appearance))
+(add-hook 'toolkit-theme-set-functions #'my-report-appearance)
+(when toolkit-theme (my-report-appearance toolkit-theme))
+```
+
+The isolated GUI test changes only the test application's appearance.
+It checks hook delivery and frame overrides without editing macOS settings.
+
 ## Cocoa text ranges
 
 After loading `cf-emacs-refactoring`, check

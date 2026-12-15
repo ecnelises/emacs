@@ -4086,7 +4086,7 @@ light modes for drawing the GTK toolbar and widgets, automatically
 toggling between them.
 
 *** 'toolkit-theme-set-functions' called when the toolkit theme is set for Emacs.
-When the theme is set on PGTK, Android, or MS-Windows systems,
+When the theme is set on Cocoa, PGTK, Android, or MS-Windows systems,
 'toolkit-theme-set-functions' is called.  The result is stored in the
 variable 'toolkit-theme' as either symbol 'dark' or 'light', but may be
 extended to encompass other toolkit-specific symbols in the future.

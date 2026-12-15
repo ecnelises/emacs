@@ -3634,6 +3634,19 @@ frame_geometry (Lisp_Object frame, Lisp_Object attribute)
 }
 
 #ifdef NS_IMPL_COCOA
+DEFUN ("ns-effective-appearance", Fns_effective_appearance,
+       Sns_effective_appearance, 0, 1, 0,
+       doc: /* Return the effective Cocoa appearance of FRAME as `light' or `dark'.
+FRAME defaults to the selected frame.  Return nil if unavailable.
+This takes the frame parameter `ns-appearance' into account.  For the
+application appearance see `toolkit-theme'.  */)
+  (Lisp_Object frame)
+{
+  struct frame *f = decode_live_frame (frame);
+  return FRAME_NS_P (f) && FRAME_NS_VIEW (f)
+    ? ns_effective_appearance (f) : Qnil;
+}
+
 DEFUN ("ns-text-input-range", Fns_text_input_range, Sns_text_input_range,
        0, 1, 0,
        doc: /* Return FRAME's Cocoa selection as (LOCATION . LENGTH) or nil.
@@ -4341,6 +4354,7 @@ The default value is t.  */);
   defsubr (&Sx_display_pixel_height);
   defsubr (&Sns_display_monitor_attributes_list);
 #ifdef NS_IMPL_COCOA
+  defsubr (&Sns_effective_appearance);
   defsubr (&Sns_text_input_range);
   defsubr (&Sns_text_input_substring);
   defsubr (&Sns_accessibility_text);
