@@ -273,6 +273,21 @@ pages (void)
   CHECK (matches (verified, edited, size + 5));
   emacs_rope_release (verified);
   CHECK (matches (b, edited, size + 5));
+  static unsigned char copy[size + 7];
+  memset (copy, 0xff, sizeof copy);
+  CHECK (!emacs_rope_copy (b, 2, 1, copy));
+  CHECK (!emacs_rope_copy (b, 1, SIZE_MAX, copy));
+  CHECK (!emacs_rope_copy (b, 0, 1, NULL));
+  CHECK (!emacs_rope_copy (NULL, 0, 0, copy));
+  CHECK (emacs_rope_copy (b, size + 5, size + 5, NULL));
+  CHECK (copy[0] == 0xff);
+  /* Partial first and last leaves, including a shared middle page.  */
+  CHECK (emacs_rope_copy (b, 2, size - 1, copy + 1));
+  CHECK (copy[0] == 0xff && copy[size - 2] == 0xff);
+  CHECK (!memcmp (copy + 1, edited + 2, size - 3));
+  CHECK (emacs_rope_copy (b, 0, size + 5, copy + 1));
+  CHECK (!memcmp (copy + 1, edited, size + 5));
+  CHECK (copy[0] == 0xff && copy[size + 6] == 0xff);
   struct emacs_rope_edit_range cuts[] = {
     {0, 1, NULL, 0, 0}, {size + 1, size + 2, NULL, 0, 0}
   };

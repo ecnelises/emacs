@@ -319,6 +319,30 @@ public:
     tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
   }
 
+  // The caller has checked that [start, end) is nonempty and in bounds.
+  // Seek once, then walk immutable pages without allocating or retaining.
+  void copy (size_t start, size_t end, unsigned char *dest) const
+  {
+    size_t slot = locate (start);
+    const Ref *ref = &page_for (slot);
+    while (start < end)
+      {
+        const auto &page = *ref->page;
+        for (size_t i = slot - ref->first; i < page.size () && start < end; ++i)
+          {
+            const auto &entry = page[i];
+            size_t limit = ref->byte + entry.end;
+            size_t offset = entry.leaf.size - (limit - start);
+            size_t n = std::min (limit, end) - start;
+            std::memcpy (dest, entry.leaf.data.get () + offset, n);
+            start += n;
+            dest += n;
+            ++slot;
+          }
+        ++ref;
+      }
+  }
+
   bool matches (Gap gap) const
   {
     for (const auto &ref : pages)
@@ -697,6 +721,17 @@ size_t
 emacs_rope_copied (const emacs_rope *rope)
 {
   return rope->copied;
+}
+
+bool
+emacs_rope_copy (const emacs_rope *rope, size_t start, size_t end,
+                 unsigned char *dest)
+{
+  if (!rope || start > end || end > rope->index.bytes () || (!dest && start != end))
+    return false;
+  if (start < end)
+    rope->index.copy (start, end, dest);
+  return true;
 }
 
 const unsigned char *

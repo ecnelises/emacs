@@ -70,6 +70,10 @@ size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);
+/* Copy [START, END) in bytes to a disjoint destination in one pass.
+   Invalid bounds leave DEST untouched.  An empty range accepts NULL.  */
+bool emacs_rope_copy (const struct emacs_rope *, size_t start, size_t end,
+                      unsigned char *dest);
 /* Borrow a contiguous run beginning at byte OFFSET until root release.
    Return NULL and zero available bytes at or beyond EOF.  */
 const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,

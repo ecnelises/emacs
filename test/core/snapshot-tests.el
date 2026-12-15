@@ -535,6 +535,57 @@
       (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)) "xbc"))
       (should (equal (internal--snapshot-copy-text old) "abc")))))
 
+(ert-deftest core-snapshot-direct-fragment ()
+  ;; Force a gap expansion, a shared page and GC in both callbacks.
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert (propertize "a😀" 'face 'bold) (propertize "中z" 'face 'italic))
+    (let* ((original (buffer-string))
+           (part (internal--snapshot-fragment (make-string 300000 ?😸)))
+           (fragment (internal--snapshot-fragment (vector part part)))
+           (s (cf-emacs-buffer-snapshot))
+           (left (copy-marker 3))
+           (right (copy-marker 3 t))
+           calls)
+      (goto-char 1)
+      (let ((before-change-functions
+             (list (lambda (a b) (garbage-collect) (push (list a b) calls))))
+            (after-change-functions
+             (list (lambda (a b n) (garbage-collect) (push (list a b n) calls))))
+            (before (nth 4 (memory-use-counts))))
+        (cf-emacs--apply-batch s (list (vector 2 2 fragment)))
+        ;; Allow transaction bookkeeping but no full-sized Lisp string.
+        (should (< (- (nth 4 (memory-use-counts)) before) 300000)))
+      (should (equal calls '((3 600003 0) (3 3))))
+      (should (= 1 (point)))
+      (should (= left 3))
+      (should (= right 600003))
+      (should (eq (get-text-property 2 'face) 'bold))
+      (should-not (get-text-property 3 'face))
+      (should (eq (get-text-property right 'face) 'italic))
+      (should (equal (buffer-substring-no-properties left right)
+                     (make-string 600000 ?😸)))
+      (undo-only 1)
+      (should (equal-including-properties original (buffer-string)))
+      (should (= left right 3)))))
+
+(ert-deftest core-snapshot-fragment-guards ()
+  (let ((fragment (internal--snapshot-fragment "😀")))
+    (with-temp-buffer
+      (insert "ab")
+      (should-error (internal--snapshot-replace 1 1 fragment))
+      (buffer-enable-undo)
+      (should-error (internal--snapshot-replace 1 2 fragment))
+      (should-error (internal--snapshot-replace 1 1 (internal--buffer-snapshot)))
+      (let ((before-change-functions (list (lambda (&rest _) (buffer-disable-undo)))))
+        (should-error (internal--snapshot-replace 1 1 fragment)))
+      (should (equal (buffer-string) "ab")))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (buffer-enable-undo)
+      (should-error (internal--snapshot-replace 1 1 fragment))
+      (should (zerop (buffer-size))))))
+
 (ert-deftest core-snapshot-single-notification ()
   (with-temp-buffer
     (buffer-enable-undo)

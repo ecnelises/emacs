@@ -721,10 +721,24 @@ replacement during the read. It cannot detect changes after the last check.
 
 The editor decodes the stream on its main thread and freezes pending
 strings into immutable rope fragments when they reach 2 MiB. On success
-it joins the fragments, makes one string for the gap buffer and shares
-the inserted leaves with the new snapshot. The final comparison against
-the buffer still runs inside the undo group. Peak memory grows with file
-size. The final string copy, hooks and buffer write remain synchronous.
+it joins the fragments and shares the inserted leaves with the new
+snapshot. The transaction passes detached storage to `replace_range`.
+After the before-change hook, the editor checks that the destination
+still accepts a multibyte insertion with undo. It grows the gap once
+if needed. `emacs_rope_copy` seeks to the first leaf and walks consecutive
+pages directly into the gap without allocating a file-sized Lisp string.
+The normal replacement path handles markers, text properties, tree-sitter
+updates and undo. Hooks see one insertion. The final comparison against
+the buffer still runs inside the undo group.
+
+The gap write, hooks and verification remain synchronous. Peak memory
+still grows with file size because both the snapshot and buffer hold
+the text. In three fresh macOS terminal processes per build using the
+16 MiB mixed UTF-8 benchmark below, median peak resident memory fell
+from 88.3 to 73.0 MiB (child ru_maxrss). Median completion sentinel time
+fell from 5.47 to 1.34 ms. Total times varied, including a 352 ms outlier
+on the first run after rebuilding. These measurements describe the
+memory and final copy costs, not an end-to-end speed guarantee.
 
 Rebuild the editor with the Lisp files. The capability requires both the
 reader executable and native fragment support. Existing Elisp commands

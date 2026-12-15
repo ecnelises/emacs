@@ -133,12 +133,8 @@ The LF belongs to the line it terminates.  The end offset is valid."
                 (buffer-access-fontify-functions nil))
             (with-undo-amalgamate
               (pcase-dolist (`[,a ,b ,replacement] batch)
-                ;; A streamed insertion already owns immutable storage.
-                ;; Materialize it only for the gap buffer write.
-                (internal--snapshot-replace
-                 (+ begin a) (+ begin b)
-                 (if (stringp replacement) replacement
-                   (internal--snapshot-copy-text replacement)))))
+                ;; Pass detached fragments through to the gap writer.
+                (internal--snapshot-replace (+ begin a) (+ begin b) replacement)))
             ;; A mismatch must abort while rollback is still possible.
             (when (and storage (not (stringp storage)))
               (puthash (current-buffer)

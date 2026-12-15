@@ -1902,15 +1902,8 @@ static void
 copy_snapshot_range (const struct Lisp_Snapshot *s, unsigned char *dest,
                      size_t start, size_t end)
 {
-  for (size_t pos = start; pos < end; )
-    {
-      size_t n;
-      const unsigned char *data = emacs_rope_span (s->rope, pos, &n);
-      eassert (data && n);
-      n = min (n, end - pos);
-      memcpy (dest + (pos - start), data, n);
-      pos += n;
-    }
+  if (!emacs_rope_copy (s->rope, start, end, dest))
+    emacs_abort ();
 }
 
 DEFUN ("internal--snapshot-load", Finternal__snapshot_load,
@@ -2083,14 +2076,28 @@ check_snapshot_target (Lisp_Object source, modiff_count version,
 DEFUN ("internal--snapshot-replace", Finternal__snapshot_replace,
        Sinternal__snapshot_replace, 3, 3, 0,
        doc: /* Replace START through END with TEXT inside a change group.
+TEXT can be a string or, for insertion, a detached snapshot fragment.
 Reject intervening character or restriction changes made by hooks.  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object text)
 {
   CHECK_FIXNUM (start);
   CHECK_FIXNUM (end);
-  CHECK_STRING (text);
   ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
-  ptrdiff_t begin = BEGV, limit = ZV, length = SCHARS (text);
+  ptrdiff_t begin = BEGV, limit = ZV, length;
+#ifdef EMACS_CORE
+  if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+    {
+      if (from != to || !NILP (XSNAPSHOT (text)->source)
+          || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Expected detached insertion into a multibyte buffer");
+      length = XSNAPSHOT (text)->characters;
+    }
+  else
+#endif
+    {
+      CHECK_STRING (text);
+      length = SCHARS (text);
+    }
   if (from < begin || from > to || to > limit)
     args_out_of_range (start, end);
   if (from == to && !length)

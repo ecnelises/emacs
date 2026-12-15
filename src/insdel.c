@@ -1475,7 +1475,9 @@ adjust_after_insert (ptrdiff_t from, ptrdiff_t from_byte,
    replacement text NEW.  NEW could either be a string, a buffer, or
    a vector [BUFFER BEG END], where BUFFER is the buffer with the replacement
    text and BEG and END are buffer positions in BUFFER that give the
-   replacement text beginning and end.
+   replacement text beginning and end.  Snapshot transactions can also
+   insert a detached UTF-8 fragment at FROM == TO after running their
+   own preparation hooks.
    If PREPARE, call prepare_to_modify_buffer.
    If INHERIT, the newly inserted text should inherit text properties
    from the surrounding non-deleted text.
@@ -1495,6 +1497,24 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
+#ifdef EMACS_CORE
+  bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
+  if (fragment)
+    {
+      /* The caller roots NEW across hooks.  A hook can change the
+         destination mode or disable undo before we get here.  */
+      if (from != to || run_mod_hooks || !NILP (XSNAPSHOT (new)->source)
+          || NILP (BVAR (current_buffer, enable_multibyte_characters))
+          || EQ (BVAR (current_buffer, undo_list), Qt))
+        error ("Invalid snapshot insertion target");
+      if (XSNAPSHOT (new)->bytes > BUF_BYTES_MAX - Z_BYTE)
+        buffer_overflow ();
+      insbuf = NULL;
+      insbeg = 0;
+      inschars = XSNAPSHOT (new)->characters;
+    }
+  else
+#endif
   if (STRINGP (new))
     {
       insbuf = NULL;
@@ -1563,6 +1583,15 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t insbytes;
   unsigned char *insbeg_ptr;
   bool new_is_multibyte;
+#ifdef EMACS_CORE
+  if (fragment)
+    {
+      new_is_multibyte = true;
+      insbytes = XSNAPSHOT (new)->bytes;
+      insbeg_ptr = NULL;
+    }
+  else
+#endif
   if (!insbuf)
     {
       new_is_multibyte = STRING_MULTIBYTE (new);
@@ -1640,11 +1669,18 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (GAP_SIZE < outgoing_insbytes)
     make_gap (outgoing_insbytes - GAP_SIZE);
 
-  /* Copy the string text into the buffer, perhaps converting
-     between single-byte and multibyte.  */
-  copy_text (insbeg_ptr, GPT_ADDR, insbytes,
-	     new_is_multibyte,
-	     ! NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  /* A validated fragment is already in the destination encoding.
+     Write all leaves before exposing any of them to the editor.  */
+#ifdef EMACS_CORE
+  if (fragment)
+    {
+      if (!emacs_rope_copy (XSNAPSHOT (new)->rope, 0, insbytes, GPT_ADDR))
+        emacs_abort ();
+    }
+  else
+#endif
+    copy_text (insbeg_ptr, GPT_ADDR, insbytes, new_is_multibyte,
+               !NILP (BVAR (current_buffer, enable_multibyte_characters)));
 
 #ifdef BYTE_COMBINING_DEBUG
   /* We have copied text into the gap, but we have not marked
@@ -1686,9 +1722,9 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   /* Get the intervals for the part of the string we are inserting--
      not including the combined-before bytes.  */
-  INTERVAL intervals
-    = (!insbuf ? string_intervals (new)
-       : copy_intervals (buffer_intervals (insbuf), insbeg, inschars));
+  INTERVAL intervals = (insbuf
+                        ? copy_intervals (buffer_intervals (insbuf), insbeg, inschars)
+                        : STRINGP (new) ? string_intervals (new) : NULL);
 
   /* Insert those intervals.  */
   graft_intervals_into_buffer (intervals, from, inschars,
