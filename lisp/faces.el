@@ -2408,6 +2408,7 @@ If you set `term-file-prefix' to nil, this function does nothing."
 (declare-function w32-tty-setup-colors "term/w32console" ())
 (defun tty-set-up-initial-frame-faces ()
   (progn
+    (tty--ensure-color-palette)
     (when (and (eq system-type 'windows-nt)
                (featurep 'term/w32console))
       (w32-tty-setup-colors))

@@ -34,20 +34,20 @@
 ;; rest of Emacs from including special code for this case.
 
 ;; Here's how it works.  The support for terminal and MSDOS frames
-;; maintains an alist, called `tty-defined-color-alist', which
+;; maintains an alist, returned by `tty-color-alist', which
 ;; associates colors supported by the terminal driver with small
 ;; integers.  (These small integers are passed to the library
 ;; functions which set the color, and are effectively indices of the
 ;; colors in the supported color palette.)  When Emacs needs to send a
 ;; color command to the terminal, the color name is first looked up in
-;; `tty-defined-color-alist'.  If not found, functions from this file
+;; `tty-color-alist'.  If not found, functions from this file
 ;; can be used to map the color to one of the supported colors.
 ;; Specifically, the X RGB values of the requested color are extracted
 ;; from `color-name-rgb-alist' and then the supported color is found
 ;; with the minimal distance in the RGB space from the requested
 ;; color.
 
-;; `tty-defined-color-alist' is created at startup by calling the
+;; The default palette is created at startup by calling the
 ;; function `tty-register-default-colors', defined below, which in
 ;; turn calls `tty-color-define', passing it each supported color, its
 ;; index, and its RGB values.  The standard list of colors supported
@@ -769,7 +769,39 @@
     (24bit . 16777216))
   "An alist of supported standard tty color modes and their aliases.")
 
-(defun tty-color-alist (&optional _frame)
+(defun tty--local-palette-p (frame)
+  "Return non-nil if FRAME uses a palette stored on its terminal."
+  (and (not noninteractive)
+       (not (memq system-type '(windows-nt ms-dos)))
+       (eq (terminal-live-p frame) t)))
+
+(defun tty--color-slot (frame &optional create)
+  "Return the (CELLS . PALETTE) slot for a Unix tty FRAME.
+With CREATE, install a missing slot.  Keep the global fallback for
+batch mode and platforms with a single console palette."
+  (when (tty--local-palette-p frame)
+    (let* ((cells (tty-display-color-cells frame))
+           (palettes (terminal-parameter frame 'tty--color-palettes)))
+      (or (assq cells palettes)
+          (when create
+            (let ((slot (list cells)))
+              (set-terminal-parameter frame 'tty--color-palettes
+                                      (cons slot palettes))
+              slot))))))
+
+(declare-function xterm-register-default-colors "term/xterm" (colors))
+
+(defun tty--ensure-color-palette ()
+  "Initialize a newly selected tty color depth before realizing faces."
+  (when (and (tty--local-palette-p nil)
+             (tty-display-color-p)
+             (not (tty--color-slot nil)))
+    (let ((colors (terminal-parameter nil 'tty--xterm-colors)))
+      (if (and colors (fboundp 'xterm-register-default-colors))
+          (xterm-register-default-colors colors)
+        (tty-register-default-colors)))))
+
+(defun tty-color-alist (&optional frame)
   "Return an alist of colors supported by FRAME's terminal.
 FRAME defaults to the selected frame.
 Each element of the returned alist is of the form:
@@ -783,7 +815,10 @@ The file `etc/rgb.txt' in the Emacs distribution lists the standard
 RGB values of the X colors.  If RGB is nil, this color will not be
 considered by `tty-color-translate' as an approximation to another
 color."
-  tty-defined-color-alist)
+  (let ((slot (tty--color-slot frame)))
+    (cond (slot (cdr slot))
+          ((tty--local-palette-p frame) nil)
+          (t tty-defined-color-alist))))
 
 (defun tty-modify-color-alist (elt &optional frame)
   "Put the association ELT into the alist of terminal colors for FRAME.
@@ -794,16 +829,15 @@ modified to specify (INDEX R G B) as its cdr.  Otherwise, ELT is
 appended to the end of the color alist.
 If FRAME is unspecified or nil, it defaults to the selected frame.
 Value is the modified color alist for FRAME."
-  (let* ((entry (assoc (car elt) (tty-color-alist frame))))
+  (let* ((slot (tty--color-slot frame t))
+         (colors (if slot (cdr slot) tty-defined-color-alist))
+         (entry (assoc (car elt) colors)))
     (if entry
-	(setcdr entry (cdr elt))
+        (setcdr entry (cdr elt))
       ;; Keep the colors in the order they are registered.
-      (setq entry
-	    (list (append (list (car elt)
-				(cadr elt))
-			  (copy-sequence (cddr elt)))))
-      (setq tty-defined-color-alist (nconc tty-defined-color-alist entry)))
-    tty-defined-color-alist))
+      (setq colors (nconc colors (list (copy-sequence elt))))
+      (if slot (setcdr slot colors) (setq tty-defined-color-alist colors)))
+    colors))
 
 (defun tty-register-default-colors ()
   "Register the default set of colors for a character terminal."
@@ -830,7 +864,7 @@ A canonicalized color name is all-lower case, with any blanks removed."
   "Return 24-bit color pixel value for RGB value on DISPLAY.
 DISPLAY can be a display name or a frame, and defaults to the
 selected frame's display.
-If DISPLAY is not on a 24-but TTY terminal, return nil."
+If DISPLAY is not on a 24-bit TTY terminal, return nil."
   (when (and rgb (= (display-color-cells display) 16777216))
     (let ((r (ash (car rgb) -8))
 	  (g (ash (cadr rgb) -8))
@@ -858,10 +892,11 @@ If FRAME is not specified or is nil, it defaults to the selected frame."
 	   rgb)
    frame))
 
-(defun tty-color-clear (&optional _frame)
+(defun tty-color-clear (&optional frame)
   "Clear the list of supported tty colors for frame FRAME.
 If FRAME is unspecified or nil, it defaults to the selected frame."
-  (setq tty-defined-color-alist nil))
+  (let ((slot (tty--color-slot frame t)))
+    (if slot (setcdr slot nil) (setq tty-defined-color-alist nil))))
 
 (defun tty-color-off-gray-diag (r g b)
   "Compute the angle between the color given by R,G,B and the gray diagonal.

@@ -33,6 +33,8 @@ cmake-compile-first:
 	ANCIENT=yes $(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
 	$(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
 
-cmake-lisp.stamp: $(abs_top_builddir)/src/lisp.mk $(lisp) \
+# The xterm driver is loaded after startup, outside the preloaded list.
+# Keep its bytecode in sync with the dumped palette implementation.
+cmake-lisp.stamp: $(lispsource)/term/xterm.elc $(abs_top_builddir)/src/lisp.mk $(lisp) \
   $(lispsource)/international/charprop.el $(lispsource)/loaddefs.elc $(charsets)
 	@touch $@

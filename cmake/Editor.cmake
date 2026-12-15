@@ -143,6 +143,11 @@ if(BUILD_TESTING)
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-keyboard.el"
       -f core-keyboard-check
     DEPENDS emacs USES_TERMINAL VERBATIM)
+  add_custom_target(check-tty-colors
+    COMMAND "${editor_dir}/src/emacs" -Q --batch
+      -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-colors.el"
+      -f core-tty-color-check
+    DEPENDS emacs USES_TERMINAL VERBATIM)
   add_custom_target(check-tty-layout
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"

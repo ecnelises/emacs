@@ -5886,12 +5886,13 @@ are used by Emacs.
   Several of these functions use or return @dfn{rgb values}, described
 in @ref{Color Names}.
 
-  These functions accept a display (either a frame or the name of a
-terminal) as an optional argument.  We hope in the future to make
-Emacs support different colors on different text terminals; then this
-argument will specify which terminal to operate on (the default being
-the selected frame's terminal; @pxref{Input Focus}).  At present,
-though, the @var{frame} argument has no effect.
+  On interactive Unix text terminals, @var{frame} selects the terminal
+whose palette to use.  It defaults to the selected frame.  Frames on
+one terminal share a palette for each color depth.  Changing
+@code{tty-color-mode} selects the palette for the new depth, and
+returning to a previous depth restores its definitions.  Use
+@code{tty-color-alist} and @code{tty-color-define} instead of accessing
+@code{tty-defined-color-alist} directly.
 
 @defun tty-color-define name number &optional rgb frame
 This function associates the color name @var{name} with
@@ -5905,7 +5906,8 @@ Emacs will not know what it looks like.
 @end defun
 
 @defun tty-color-clear &optional frame
-This function clears the table of defined colors for a text terminal.
+This function clears the table of defined colors for the current
+color depth on the text terminal of @var{frame}.
 @end defun
 
 @defun tty-color-alist &optional frame

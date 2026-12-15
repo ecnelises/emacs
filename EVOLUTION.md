@@ -1117,6 +1117,30 @@ They exclude the terminal emulator and display. Short rows leave more
 blank cells to batch. In a separate 80-column split-window comparison
 with colored margins and an indicator, all 14,740 output bytes matched.
 
+### Terminal colors
+
+Each Unix tty remembers its own detected color commands and its own
+palette at each depth. A client can supply COLORTERM=truecolor or
+COLORTERM=24bit when opening a terminal. Switching back to `auto` restores
+that terminal's original capabilities. `display-planes` reports 24 for
+true color regardless of how many named colors are registered.
+
+For Elisp, replace direct access to `tty-defined-color-alist` with
+`(tty-color-alist frame)`. Use `(tty-color-define "accent" 42 '(0 65535 32768) frame)`
+on a 256-color terminal. Define aliases separately for each depth you use.
+`(tty-color-clear frame)` clears only the active palette on that terminal.
+No Scheme API changes.
+
+```sh
+cmake --build --preset terminal --target check-tty-colors
+cmake --build --preset cocoa --target check-tty-colors
+```
+
+The PTY test captures foreground and background commands for RGB, ANSI
+and indexed modes, disables color and restores detection. It also opens a
+second terminal with a different environment and checks palette isolation
+at the same depth. It cannot verify a physical terminal's rendering.
+
 ### Kitty keyboard disambiguation
 
 The Unix CMake editor supports the disambiguation flag of the

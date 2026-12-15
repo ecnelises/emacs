@@ -124,7 +124,7 @@
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
 
-(defun core-tty-check (&optional type)
+(defun core-tty-run (source entry &optional type)
   "Run the same executable interactively under a PTY with a bounded wait."
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
@@ -139,21 +139,24 @@
           (setenv "COLUMNS" "80")
           (setenv "LINES" "24")
           (setq child (start-process "layout" nil exe "-Q" "-nw" "--no-splash"
-                                     "-l" core-tty-source "-f" "core-tty-child"))
+                                     "-l" source "-f" entry))
           (set-process-window-size child 24 80)
           (let ((deadline (+ 15 (float-time))))
             (while (and (process-live-p child) (< (float-time) deadline))
-              (accept-process-output child 0.1)))
+              (accept-process-output nil 0.1)))
           (with-temp-buffer
             (insert-file-contents file)
             (unless (and (eq (process-status child) 'exit)
                          (zerop (process-exit-status child))
                          (equal (buffer-string) "ok"))
-              (error "TTY layout %s (%s): %s" (process-status child)
+              (error "TTY test %s (%s): %s" (process-status child)
                      (process-exit-status child) (buffer-string))))
-          (message "TTY layout passed for %s" (getenv "TERM")))
+          (message "%s passed for %s" entry (getenv "TERM")))
       (when (and child (process-live-p child)) (delete-process child))
       (delete-file file))))
+
+(defun core-tty-check (&optional type)
+  (core-tty-run core-tty-source "core-tty-child" type))
 
 (defun core-tty-check-sync ()
   "Run the layout checks against the private terminfo test database."

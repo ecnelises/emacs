@@ -553,11 +553,10 @@ Used by the @code{cd} command to search for the directory you specify,
 when you specify a relative directory.
 @item COLORTERM
 @vindex COLORTERM@r{, environment variable}
-If this variable is set to the value @samp{truecolor}, it tells Emacs
-to use 24-bit true color on text-mode displays even if the terminfo
-database is not installed.  Emacs will use built-in commands to
-request true color by RGB values instead of the missing terminfo
-information.
+On Unix systems with terminfo, @samp{truecolor} and @samp{24bit}
+request 24-bit color when opening a text terminal.  If the terminal
+entry provides a color reset command but lacks direct RGB commands,
+Emacs can send built-in RGB escape sequences.
 @item DBUS_SESSION_BUS_ADDRESS
 @vindex DBUS_SESSION_BUS_ADDRESS@r{, environment variable}
 Used by D-Bus when Emacs is compiled with it.  Usually, there is no
@@ -1030,13 +1029,11 @@ colored display.
 Turn on the color support unconditionally, and use color commands
 specified by the ANSI escape sequences for the 8 standard colors.
 @item 8bit
-Turn on support for 8-bit (256 color) display if available.
-Currently this option is effective on MS-Windows (10+) only.
-On other systems, maximal color support is enabled automatically.
+Use 256 indexed colors on Unix with terminfo or MS-Windows 10 and later.
 @item 24bit
-Turn on support for 24-bit (true color) display if available.
-Currently this option is effective on MS-Windows (10+) only.
-On other systems, 24-bit color is enabled automatically if supported.
+Use 24-bit true color on Unix with terminfo or MS-Windows 10 and later.
+On Unix both @samp{8bit} and @samp{24bit} force escape sequences
+without checking whether the terminal or multiplexer supports them.
 @item @var{num}
 Use color mode for @var{num} colors.  If @var{num} is @minus{}1, turn off
 color support (equivalent to @samp{never}); if it is 0, use the

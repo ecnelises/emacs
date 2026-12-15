@@ -176,6 +176,13 @@ struct tty_display_info
      If unset, they take 1 param ("AF"/"AB" or "Sf"/"Sb" -- ANSI or SVr4r). */
   int TF_rgb_separate;
 
+  /* Owned copies.  A later terminal may reuse terminfo's storage.  */
+  struct
+  {
+    char *orig_pair, *foreground, *background;
+    int max_colors, no_color_video, rgb_separate;
+  } color_defaults;
+
   int TF_hazeltine;             /* termcap hz flag. */
   int TF_insmode_motion;        /* termcap mi flag: can move while in insert mode. */
   int TF_standout_motion;       /* termcap mi flag: can move while in standout mode. */

@@ -1127,9 +1127,9 @@ tty_lookup_color (struct frame *f, Lisp_Object color, Emacs_Color *tty_color,
 
       return true;
     }
-  else if (NILP (Fsymbol_value (Qtty_defined_color_alist)))
+  else if (NILP (calln (Qtty_color_alist, frame)))
     /* We were called early during startup, and the colors are not
-       yet set up in tty-defined-color-alist.  Don't return a failure
+       yet set up for this terminal.  Don't return a failure
        indication, since this produces the annoying "Unable to
        load color" messages in the *Messages* buffer.  */
     return true;
@@ -6640,11 +6640,11 @@ map_tty_color (struct frame *f, struct face *face, Lisp_Object color,
 
   if (STRINGP (color)
       && SCHARS (color)
-      && CONSP (Vtty_defined_color_alist)
+      && !NILP (Ffboundp (Qtty_color_alist))
       && (def = assoc_no_quit (color, calln (Qtty_color_alist, frame)),
 	  CONSP (def)))
     {
-      /* Associations in tty-defined-color-alist are of the form
+      /* Associations in tty-color-alist are of the form
 	 (NAME INDEX R G B).  We need the INDEX part.  */
       pixel = XFIXNUM (XCAR (XCDR (def)));
     }
@@ -7566,7 +7566,6 @@ syms_of_xfaces (void)
 
   /* The name of the function used to compute colors on TTYs.  */
   DEFSYM (Qtty_color_alist, "tty-color-alist");
-  DEFSYM (Qtty_defined_color_alist, "tty-defined-color-alist");
 
   Vface_alternative_font_family_alist = Qnil;
   staticpro (&Vface_alternative_font_family_alist);
@@ -7631,7 +7630,8 @@ See `set-face-stipple' for possible values for this variable.  */);
   Vface_default_stipple = build_string ("gray3");
 
   DEFVAR_LISP ("tty-defined-color-alist", Vtty_defined_color_alist,
-   doc: /* An alist of defined terminal colors and their RGB values.
+   doc: /* Fallback color list for batch mode and single-console platforms.
+On Unix text terminals use `tty-color-alist' and `tty-color-define'.
 See the docstring of `tty-color-alist' for the details.  */);
   Vtty_defined_color_alist = Qnil;
 

@@ -2129,38 +2129,41 @@ TERMINAL does not refer to a text terminal.  */)
 
 #if !defined MSDOS && !defined HAVE_ANDROID
 
-/* Declare here rather than in the function, as in the rest of Emacs,
-   to work around an HPUX compiler bug (?). See
-   https://lists.gnu.org/r/emacs-devel/2007-08/msg00410.html  */
-static int default_max_colors;
-static int default_no_color_video;
-static char *default_orig_pair;
-static char *default_set_foreground;
-static char *default_set_background;
-
-/* Save or restore the default color-related capabilities of this
-   terminal.  */
+/* Save the detected capabilities once, then use the terminal's own
+   copies for both the initial mode and subsequent restores.  */
 static void
-tty_default_color_capabilities (struct tty_display_info *tty, bool save)
+tty_restore_colors (struct tty_display_info *tty)
 {
-
-  if (save)
-    {
-      dupstring (&default_orig_pair, tty->TS_orig_pair);
-      dupstring (&default_set_foreground, tty->TS_set_foreground);
-      dupstring (&default_set_background, tty->TS_set_background);
-      default_max_colors = tty->TN_max_colors;
-      default_no_color_video = tty->TN_no_color_video;
-    }
-  else
-    {
-      tty->TS_orig_pair = default_orig_pair;
-      tty->TS_set_foreground = default_set_foreground;
-      tty->TS_set_background = default_set_background;
-      tty->TN_max_colors = default_max_colors;
-      tty->TN_no_color_video = default_no_color_video;
-    }
+  tty->TS_orig_pair = tty->color_defaults.orig_pair;
+  tty->TS_set_foreground = tty->color_defaults.foreground;
+  tty->TS_set_background = tty->color_defaults.background;
+  tty->TN_max_colors = tty->color_defaults.max_colors;
+  tty->TN_no_color_video = tty->color_defaults.no_color_video;
+  tty->TF_rgb_separate = tty->color_defaults.rgb_separate;
 }
+
+static void
+tty_save_colors (struct tty_display_info *tty)
+{
+  dupstring (&tty->color_defaults.orig_pair, tty->TS_orig_pair);
+  dupstring (&tty->color_defaults.foreground, tty->TS_set_foreground);
+  dupstring (&tty->color_defaults.background, tty->TS_set_background);
+  tty->color_defaults.max_colors = tty->TN_max_colors;
+  tty->color_defaults.no_color_video = tty->TN_no_color_video;
+  tty->color_defaults.rgb_separate = tty->TF_rgb_separate;
+  tty_restore_colors (tty);
+}
+
+#if defined TERMINFO && !defined DOS_NT
+static void
+tty_direct_colors (struct tty_display_info *tty)
+{
+  tty->TS_set_foreground = "\033[38;2;%p1%d;%p2%d;%p3%dm";
+  tty->TS_set_background = "\033[48;2;%p1%d;%p2%d;%p3%dm";
+  tty->TN_max_colors = 16777216;
+  tty->TF_rgb_separate = 1;
+}
+#endif
 
 /* Setup one of the standard tty color schemes according to MODE.
    MODE's value is generally the number of colors which we want to
@@ -2169,6 +2172,7 @@ tty_default_color_capabilities (struct tty_display_info *tty, bool save)
 void
 tty_setup_colors (struct tty_display_info *tty, int mode)
 {
+  tty->TF_rgb_separate = 0;
   /* Canonicalize all negative values of MODE.  */
   if (mode < -1)
     mode = -1;
@@ -2182,7 +2186,7 @@ tty_setup_colors (struct tty_display_info *tty, int mode)
 	break;
       case 0:	 /* default colors, if any */
       default:
-	tty_default_color_capabilities (tty, 0);
+	tty_restore_colors (tty);
 	break;
       case 8:	/* 8 standard ANSI colors */
 	tty->TS_orig_pair = "\033[0m";
@@ -2200,7 +2204,20 @@ tty_setup_colors (struct tty_display_info *tty, int mode)
 	tty->TN_max_colors = 8;
 	tty->TN_no_color_video = 0;
 	break;
-#ifdef WINDOWSNT
+#if defined TERMINFO && !defined DOS_NT
+      case 256:
+        tty->TS_orig_pair = "\033[39;49m";
+        tty->TS_set_foreground = "\033[38;5;%p1%dm";
+        tty->TS_set_background = "\033[48;5;%p1%dm";
+        tty->TN_max_colors = mode;
+        tty->TN_no_color_video = 0;
+        break;
+      case 16777216:
+        tty->TS_orig_pair = "\033[39;49m";
+        tty_direct_colors (tty);
+        tty->TN_no_color_video = 0;
+        break;
+#elif defined WINDOWSNT
       case 16:
 	tty->TN_max_colors = 16;
 	tty->TS_set_foreground = "\x1b[%lum";
@@ -4583,14 +4600,10 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
 	   if Tc is set (de-facto standard introduced by tmux) or if
 	   requested by the COLORTERM environment variable.  */
 	else if ((tigetflag ("Tc") > 0)
-		 || ((bg = getenv ("COLORTERM")) != NULL
-		     && strcasecmp (bg, "truecolor") == 0))
-	  {
-	    tty->TS_set_foreground = "\033[38;2;%p1%d;%p2%d;%p3%d%;m";
-	    tty->TS_set_background = "\033[48;2;%p1%d;%p2%d;%p3%d%;m";
-	    tty->TN_max_colors = 16777216;
-	    tty->TF_rgb_separate = 1;
-	  }
+		 || ((bg = egetenv ("COLORTERM")) != NULL
+                     && (strcasecmp (bg, "truecolor") == 0
+                         || strcasecmp (bg, "24bit") == 0)))
+          tty_direct_colors (tty);
       }
 #endif
 
@@ -4599,7 +4612,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
         tty->TN_no_color_video = 0;
     }
 
-  tty_default_color_capabilities (tty, 1);
+  tty_save_colors (tty);
 
   MagicWrap (tty) = tgetflag ("xn");
   /* Since we make MagicWrap terminals look like AutoWrap, we need to have
@@ -4649,7 +4662,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
     tty->TS_set_background = "\x1b[48;2;%lu;%lu;%lum";
 
     /* Save default color capabilities */
-    tty_default_color_capabilities (tty, 1);
+    tty_save_colors (tty);
 
     tty->TS_enter_bold_mode = "\x1b[1m";
     tty->TS_enter_italic_mode = "\x1b[3m";
@@ -4944,6 +4957,9 @@ delete_tty (struct terminal *terminal)
 
   delete_terminal (terminal);
 
+  xfree (tty->color_defaults.orig_pair);
+  xfree (tty->color_defaults.foreground);
+  xfree (tty->color_defaults.background);
   xfree (tty->name);
   xfree (tty->type);
 
@@ -5221,12 +5237,6 @@ non-nil to enable this optimization.  */);
   defsubr (&Stty_frame_restack);
   defsubr (&Stty_display_pixel_width);
   defsubr (&Stty_display_pixel_height);
-
-#if !defined MSDOS && !defined HAVE_ANDROID
-  default_orig_pair = NULL;
-  default_set_foreground = NULL;
-  default_set_background = NULL;
-#endif /* !MSDOS && !HAVE_ANDROID */
 
 #ifndef HAVE_ANDROID
   encode_terminal_src = NULL;

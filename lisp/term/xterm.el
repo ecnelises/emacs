@@ -1219,6 +1219,8 @@ for the currently selected frame.  The first (16) colors are taken from
 COLORS, which see, while the rest are computed assuming
 either the 88- or 256-color standard color scheme supported by latest
 versions of xterm."
+  ;; Reuse this terminal's base colors when switching to a new depth.
+  (set-terminal-parameter nil 'tty--xterm-colors colors)
   (let* ((ncolors (display-color-cells))
 	 (color (car colors)))
     (if (> ncolors 0)
