@@ -155,10 +155,12 @@ with v before applying.  Copies outside the loaded pages are invisible.
 Build the standalone Unix helper with
 
     cmake --preset core
-    cmake --build --preset core --target emacs-remote
+    cmake --build --preset core --target emacs-remote remote-live
     ctest --preset core -R tools.remote
 
-See "Paged UTF-8 file access" in EVOLUTION.md for deployment limits.
+On macOS and Linux, remote-live tests the helper through pipes using
+disposable files.  See "Paged UTF-8 file access" in EVOLUTION.md for
+deployment limits and static Linux cross-builds with Zig.
 
 After loading cf-emacs-refactoring, try M-x cf-emacs-insert-file-async
 in an editable text buffer with undo enabled.  It reads a local UTF-8

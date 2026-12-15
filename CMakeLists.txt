@@ -28,6 +28,13 @@ if(BUILD_TESTING)
   if(TARGET emacs-remote)
     add_test(NAME tools.remote COMMAND "${CMAKE_COMMAND}"
       "-DREADER=$<TARGET_FILE:emacs-remote>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/remote.cmake")
+    if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+      add_executable(remote-live test/core/remote-live.cpp)
+      target_link_libraries(remote-live PRIVATE emacs_core)
+      add_dependencies(remote-live emacs-remote)
+      add_test(NAME tools.remote-live COMMAND remote-live "$<TARGET_FILE:emacs-remote>")
+      set_tests_properties(tools.remote-live PROPERTIES TIMEOUT 30)
+    endif()
     set_tests_properties(tools.remote PROPERTIES TIMEOUT 15)
   endif()
   add_test(NAME tools.hexl COMMAND "${CMAKE_COMMAND}"

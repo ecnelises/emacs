@@ -12,8 +12,10 @@ and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 | `terminal` | Terminal Emacs with portable dump | Built and tested on macOS, including a clean source tree |
 | `cocoa` | Development Emacs.app | Built and tested on macOS, including graphical frames |
 
-Linux still needs an independent build and test run. On Windows only
-the portable preset is offered and it has not been verified there.
+The standalone helper and eleven core tests ran in an ARM64 Linux
+guest after a [static cross-build](#static-linux-helper). A native Linux
+editor build and test run remain open. On Windows only the portable
+preset is offered and it has not been verified there.
 The full editor depends on Unix host configuration. The current
 editor uses the gap buffer, Elisp and conservative GC. The C++ handle
 tests simulate relocation. The collector does not relocate objects.
@@ -721,7 +723,7 @@ from a checkout there, then make `out/core/emacs-remote` available as
 
 ```sh
 cmake --preset core
-cmake --build --preset core --target emacs-remote
+cmake --build --preset core --target emacs-remote remote-live
 ctest --preset core -R tools.remote
 ```
 
@@ -736,6 +738,31 @@ or `emacs-remote --edit` for explicitly save-enabled sessions.
 File names travel in the input pipe, including spaces and quotes.
 The helper opens a single regular file for reading and listens on no
 network port. Remote permissions are those of the SSH account.
+
+#### Static Linux helper
+
+For a cross-build, put Zig, Ninja, `llvm-ar` and `llvm-ranlib` on PATH.
+Use a fresh build directory for each architecture. The toolchain
+selects musl and LLVM archive tools so a Mach-O host can assemble
+the ELF objects. The example targets ARM64. Use `x86_64` for AMD64.
+
+```sh
+cmake -S . -B out/linux-arm64 -G Ninja --toolchain cmake/zig-linux.cmake \
+  -DEMACS_LINUX_ARCH=aarch64 -DCMAKE_BUILD_TYPE=Release
+cmake --build out/linux-arm64 --target emacs-remote remote-live
+```
+
+Copy both executables to a test directory on the target and run
+`./remote-live ./emacs-remote` there. It needs a writable local
+temporary directory supporting file locks and atomic rename. Only
+`emacs-remote` is needed for deployment. This toolchain covers the
+portable core and helper. Building a native editor still requires
+host configuration and bootstrap tools.
+
+Both architectures linked statically using Zig 0.16.0. The ARM64
+executables ran under QEMU with Linux 6.12.28, including the eleven
+`core.*` test programs. The guest used temporary filesystems and had
+no network. The x86-64 binaries have only been cross-compiled.
 
 #### Session capabilities and compatibility
 
@@ -857,9 +884,11 @@ last four bytes of a 512 MiB sparse fixture, file replacement, interrupted
 requests, malformed replies, cache eviction, revalidation after file
 replacement, truncation recovery and UTF-8 boundaries. It also checks
 idle invalidation after writes, deletion, path retargeting and a partial
-request. The macOS watch has run locally. The Linux helper has been
-cross-compiled but its inotify path still needs a Linux run. The SSH
-test uses a local executable stand-in. A real connection remains unverified.
+request. The macOS watch has run locally. In the ARM64 Linux guest,
+`tools.remote-live` exercised idle changes and partial edit frames
+over pipes. The guest's `/proc` fdinfo showed an active inotify watch.
+The automated SSH test uses a stand-in. Separate OpenSSH loopback
+runs on macOS covered current and legacy helper connections.
 
 ### Versioned page drafts
 
@@ -1095,8 +1124,13 @@ leave a sibling named `.emacs-range-*`.
 
 Tests use disposable files. Coverage includes cancellation, stale approvals,
 post-approval typing, missed acknowledgment, metadata checks, unchanged
-surrounding bytes and both SSH command modes via a local stand-in. Live
-SSH and Linux runtime behavior still need verification.
+surrounding bytes and both SSH command modes via a local stand-in.
+The ARM64 Linux guest passed conditional reads, batched edits, lock
+conflicts and reviewed saves on tmpfs and a temporary disk mounted
+with the ext4 driver. The latter also verified that a failed save
+preserved user extended attributes and the original file. This check
+is conditional on filesystem support. Separate machines and a full
+Linux editor session remain unverified.
 
 ### Asynchronous file insertion
 
@@ -2282,7 +2316,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
-   Verify reviewed range saves and draft recovery on Linux and over SSH.
+   Verify draft recovery with a Linux editor and reviewed saves across hosts.
    Test shifted ranges across hosts, including duplicate boundary text.
    Exercise multiplexed SSH peers across machines and measure round-trip
    costs. Keep the local server, remote agent and clients separate.
