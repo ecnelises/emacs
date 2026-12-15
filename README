@@ -155,6 +155,11 @@ palette isolation between two terminals in one editor, run
 
     cmake --build --preset terminal --target check-tty-colors
 
+With tic installed, also check dark RGB colors on terminals that
+reserve the first eight values for ANSI palette entries.
+
+    cmake --build --preset terminal --target check-tty-rgb
+
 On Unix, Emacs uses synchronized output for full terminal updates when
 the terminfo Sync capability supplies both DEC mode 2026 sequences.
 If your terminal supports this mode but its entry lacks Sync, evaluate

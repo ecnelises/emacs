@@ -1929,6 +1929,42 @@ produce_glyphless_glyph (struct it *it, Lisp_Object acronym)
    ? (tty->TN_no_color_video & (ATTR)) == 0             \
    : 1)
 
+/* Emit one specified color, after accounting for standout mode.  */
+static void
+tty_output_color (struct tty_display_info *tty, unsigned long color,
+                  bool background)
+{
+  const char *cap = background ? tty->TS_set_background : tty->TS_set_foreground;
+  if (!cap || !face_tty_specified_color (color))
+    return;
+
+  char *command = (tty->TF_rgb_separate
+                   ? tparam (cap, NULL, 0, color >> 16, (color >> 8) & 255,
+                             color & 255, 0)
+                   : tparam (cap, NULL, 0, color, 0, 0, 0));
+
+  /* Some packed RGB entries reserve 0..7 for ANSI palette commands.
+     Only override an actual indexed expansion.  Other terminals may
+     already encode these pixels correctly in their own RGB syntax.  */
+  if (color < 8 && tty->TN_max_colors == 16777216 && !tty->TF_rgb_separate)
+    {
+      int base = background ? 40 : 30;
+      char indexed[16];
+      snprintf (indexed, sizeof indexed, "\033[%dm", base + (int) color);
+      if (strcmp (command, indexed) == 0)
+        {
+          char direct[32];
+          snprintf (direct, sizeof direct, "\033[%d;2;0;0;%lum",
+                    base + 8, color);
+          OUTPUT (tty, direct);
+          xfree (command);
+          return;
+        }
+    }
+  OUTPUT (tty, command);
+  xfree (command);
+}
+
 /* Turn appearances of face FACE_ID on tty frame F on.
    FACE_ID is a realized face ID number, in the face cache.  */
 
@@ -1982,38 +2018,16 @@ turn_on_face (struct frame *f, struct face *face)
 
   if (tty->TN_max_colors > 0)
     {
-      const char *ts;
-      char *p;
+      tty_output_color (tty, fg, tty->standout_mode);
+      tty_output_color (tty, bg, !tty->standout_mode);
 
-      ts = tty->standout_mode ? tty->TS_set_background : tty->TS_set_foreground;
-      if (face_tty_specified_color (fg) && ts)
-	{
-	  if (tty->TF_rgb_separate)
-	    p = tparam (ts, NULL, 0, fg >> 16, (fg >> 8) & 0xFF, fg & 0xFF, 0);
-	  else
-	    p = tparam (ts, NULL, 0, fg, 0, 0, 0);
-	  OUTPUT (tty, p);
-	  xfree (p);
-	}
-
-      ts = tty->standout_mode ? tty->TS_set_foreground : tty->TS_set_background;
-      if (face_tty_specified_color (bg) && ts)
-	{
-	  if (tty->TF_rgb_separate)
-	    p = tparam (ts, NULL, 0, bg >> 16, (bg >> 8) & 0xFF, bg & 0xFF, 0);
-	  else
-	    p = tparam (ts, NULL, 0, bg, 0, 0, 0);
-	  OUTPUT (tty, p);
-	  xfree (p);
-	}
-
-	ts = tty->TF_set_underline_color;
-	if (ts && face->underline_color)
-	  {
-	    p = tparam (ts, NULL, 0, face->underline_color, 0, 0, 0);
-	    OUTPUT (tty, p);
-	    xfree (p);
-	  }
+      if (tty->TF_set_underline_color && face->underline_color)
+        {
+          char *p = tparam (tty->TF_set_underline_color, NULL, 0,
+                            face->underline_color, 0, 0, 0);
+          OUTPUT (tty, p);
+          xfree (p);
+        }
     }
 }
 
@@ -4589,12 +4603,6 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
 	       signed values, tgetnum("Co") and tigetnum("colors")
 	       could return 32767.  */
 	    tty->TN_max_colors = 16777216;
-
-	    /* FIXME: When the RGB terminfo capability is given, we
-	       should avoid trying to use colors 000000 to 000007 as if
-	       they were RGB values.  The escape sequences given by
-	       setaf and setab treat them as the first eight indexed
-	       ANSI colors. */
 	  }
 	/* Fall back to direct colour by RGB value (semicolon version)
 	   if Tc is set (de-facto standard introduced by tmux) or if

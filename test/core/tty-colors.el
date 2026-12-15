@@ -11,7 +11,7 @@
   (unless (and (= cells (display-color-cells)) (= planes (display-planes)))
     (error "%s gave %s cells, %s planes" mode (display-color-cells) (display-planes))))
 
-(defun core-tty-color-output (mode cells planes expected)
+(defun core-tty-color-output (mode cells planes &rest patterns)
   (let ((trace (make-temp-file "tty-color-")))
     (unwind-protect
         (progn
@@ -21,9 +21,10 @@
             (open-termscript nil))
           (with-temp-buffer
             (insert-file-contents-literally trace)
-            (goto-char (point-min))
-            (unless (search-forward expected nil t)
-              (error "%s missing %S in %S" mode expected (buffer-string)))))
+            (dolist (expected patterns)
+              (goto-char (point-min))
+              (unless (search-forward expected nil t)
+                (error "%s missing %S in %S" mode expected (buffer-string))))))
       (delete-file trace))))
 
 (defun core-tty-color-peer ()
@@ -77,6 +78,35 @@
            (error (error-message-string err)))))
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
+
+(defun core-tty-rgb-child ()
+  (let ((result
+         (condition-case err
+             (progn
+               (switch-to-buffer (get-buffer-create "*rgb*"))
+               (let (patterns)
+                 (dotimes (i 8)
+                   (let ((j (- 7 i)))
+                     (insert (propertize (format "D%d" i) 'face
+                                         (list :foreground (format "#%06x" i)
+                                               :background (format "#%06x" j))))
+                     (push (format "\e[38;2;0;0;%dm\e[48;2;0;0;%dmD%d" i j i)
+                           patterns)))
+                 (insert (propertize "EDGE" 'face
+                                     '(:foreground "#000008" :background "#000001")))
+                 (apply #'core-tty-color-output 'auto 16777216 24 patterns))
+               (core-tty-color-output '8bit 256 8 "\e[38;5;0m")
+               (core-tty-color-output 'auto 16777216 24
+                                      "\e[38:2::0:0:8m\e[48;2;0;0;1mEDGE")
+               "ok")
+           (error (error-message-string err)))))
+    (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
+    (kill-emacs (if (equal result "ok") 0 1))))
+
+(defun core-tty-rgb-check ()
+  (let ((process-environment (copy-sequence process-environment)))
+    (setenv "COLORTERM" nil)
+    (core-tty-run core-tty-color-source "core-tty-rgb-child" "xterm-cf-rgb")))
 
 (defun core-tty-color-check ()
   ;; The parent drains both terminals while the editor writes to them.

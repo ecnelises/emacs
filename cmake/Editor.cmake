@@ -156,6 +156,14 @@ if(BUILD_TESTING)
   find_program(EMACS_TIC_EXECUTABLE tic)
   if(EMACS_TIC_EXECUTABLE)
     set(test_terminfo "${CMAKE_CURRENT_BINARY_DIR}/test-terminfo")
+    add_custom_target(check-tty-rgb
+      COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-rgb.ti"
+      COMMAND "${CMAKE_COMMAND}" -E env "TERMINFO=${test_terminfo}"
+        "${editor_dir}/src/emacs" -Q --batch
+        -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-colors.el"
+        -f core-tty-rgb-check
+      DEPENDS emacs USES_TERMINAL VERBATIM)
     add_custom_target(check-tty-sync
       COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-sync.ti"

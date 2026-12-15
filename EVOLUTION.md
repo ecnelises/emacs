@@ -1141,6 +1141,17 @@ and indexed modes, disables color and restores detection. It also opens a
 second terminal with a different environment and checks palette isolation
 at the same depth. It cannot verify a physical terminal's rendering.
 
+For packed RGB terminfo entries, the values #000000 through #000007
+can expand to ANSI palette slots. The output path replaces the matching
+SGR 30–37 and 40–47 commands with explicit RGB for those pixels.
+Indexed modes and other RGB expansions keep their original commands.
+With `tic` installed, run the boundary and mode-switch tests using
+
+```sh
+cmake --build --preset terminal --target check-tty-rgb
+cmake --build --preset cocoa --target check-tty-rgb
+```
+
 ### Kitty keyboard disambiguation
 
 The Unix CMake editor supports the disambiguation flag of the
