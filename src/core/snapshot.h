@@ -67,6 +67,12 @@ struct emacs_rope_edit_range
 struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, size_t *allocated);
+/* Insert immutable PARTS at character OFFSET, retaining their leaves.
+   A null SOURCE denotes an empty document for concatenation.  */
+struct emacs_rope *emacs_rope_insert (const struct emacs_rope *source,
+                                     size_t offset,
+                                     const struct emacs_rope *const *parts,
+                                     size_t count, size_t *allocated);
 bool emacs_rope_matches (const struct emacs_rope *rope, size_t characters,
                          const unsigned char *left, size_t left_size,
                          const unsigned char *right, size_t right_size);

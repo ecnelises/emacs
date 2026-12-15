@@ -107,8 +107,12 @@ to submit edits to the original buffer.  Read-only buffers can be read."
                 (buffer-access-fontify-functions nil))
             (with-undo-amalgamate
               (pcase-dolist (`[,a ,b ,replacement] batch)
-                (internal--snapshot-replace (+ begin a) (+ begin b)
-                                            replacement)))
+                ;; A streamed insertion already owns immutable storage.
+                ;; Materialize it only for the gap buffer write.
+                (internal--snapshot-replace
+                 (+ begin a) (+ begin b)
+                 (if (stringp replacement) replacement
+                   (internal--snapshot-copy-text replacement)))))
             ;; A mismatch must abort while rollback is still possible.
             (when (and storage (not (stringp storage)))
               (puthash (current-buffer)
@@ -135,21 +139,26 @@ to submit edits to the original buffer.  Read-only buffers can be read."
 EDITS is a vector of [START END TEXT] vectors in ascending order.
 Offsets count characters from zero, excluding END.  Reject stale
 snapshots and overlapping ranges.  Commit as a single undo step."
+  (cf-emacs--apply-batch
+   snapshot
+   (funcall (if (fboundp 'internal--snapshot-prepare-edits)
+                #'internal--snapshot-prepare-edits
+              #'cf-emacs--prepare-edits-fallback)
+            edits (cf-emacs--snapshot-size snapshot)))
+  (length edits))
+
+(defun cf-emacs--apply-batch (snapshot batch)
+  "Commit a validated, private descending BATCH to SNAPSHOT."
   (unless (buffer-live-p (cf-emacs--snapshot-buffer snapshot))
     (error "Source buffer killed"))
   (unless (cf-emacs-snapshot-current-p snapshot)
     (error "Stale buffer snapshot"))
-  (let ((begin (cf-emacs--snapshot-begin snapshot))
-        (batch (funcall (if (fboundp 'internal--snapshot-prepare-edits)
-                            #'internal--snapshot-prepare-edits
-                          #'cf-emacs--prepare-edits-fallback)
-                        edits (cf-emacs--snapshot-size snapshot))))
-    (when batch
-      (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
-        (barf-if-buffer-read-only)
-        (when (eq buffer-undo-list t) (error "Undo disabled"))
-        (cf-emacs--commit-edits begin batch (cf-emacs--snapshot-storage snapshot)))))
-  (length edits))
+  (when batch
+    (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
+      (barf-if-buffer-read-only)
+      (when (eq buffer-undo-list t) (error "Undo disabled"))
+      (cf-emacs--commit-edits (cf-emacs--snapshot-begin snapshot)
+                              batch (cf-emacs--snapshot-storage snapshot)))))
 
 (provide 'cf-emacs-snapshot)
 ;;; cf-emacs-snapshot.el ends here

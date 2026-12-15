@@ -623,11 +623,34 @@ file identity, size and modification and status-change times at open and
 after streaming, including a final lookup by path. This can detect a
 replacement during the read. It cannot detect changes after the last check.
 
-The editor still captures the target snapshot, decodes and accumulates
-the full response and performs the final edit on its main thread. Large
-files can require several copies in memory. Use the standard file commands
-for visiting, saving, coding detection, remote paths and file name handlers.
-Existing Elisp commands and Chez scripts require no changes for this feature.
+The editor decodes the stream on its main thread and freezes pending
+strings into immutable rope fragments when they reach 2 MiB. On success
+it joins the fragments, makes one string for the gap buffer and shares
+the inserted leaves with the new snapshot. The final comparison against
+the buffer still runs inside the undo group. Peak memory grows with file
+size. The final string copy, hooks and buffer write remain synchronous.
+
+Rebuild the editor with the Lisp files. The capability requires both the
+reader executable and native fragment support. Existing Elisp commands
+and Chez scripts need no changes. Use the standard file commands for
+visiting, saving, coding detection, remote paths and file name handlers.
+
+To measure a 16 MiB mixed UTF-8 read from the checkout root:
+
+```sh
+(
+  input=$(mktemp) || exit 1
+  trap 'rm -f "$input"' EXIT
+  python3 -c 'import sys; sys.stdout.buffer.write(("aaaaaaaa中😀\n".encode()) * 1048576)' > "$input"
+  out/terminal/editor/src/emacs -Q --batch -l test/core/file-async-benchmark.el \
+    -f core-benchmark-file-read "$input"
+)
+```
+
+Compare several fresh runs. The longest filter call measures a single
+delivery, the sentinel includes the final edit, and total time includes
+launch, I/O, decoding and garbage collection. These timings do not measure
+frame presentation or all delays between event loop iterations.
 
 ### Chez scripts
 

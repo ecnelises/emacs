@@ -21,6 +21,35 @@ matches (const struct emacs_rope *rope, const unsigned char *text, size_t length
 }
 
 static int
+fragments (void)
+{
+  size_t allocated, n, m;
+  static const unsigned char text[] = "a\xe4\xb8\xad" "b";
+  static const unsigned char emoji[] = "\xf0\x9f\x98\x80";
+  static const unsigned char expected[] = "a\xe4\xb8\xad"
+    "\xf0\x9f\x98\x80\xf0\x9f\x98\x80" "b";
+  struct emacs_rope *a = emacs_rope_capture (NULL, 3, text, 5, NULL, 0, &allocated);
+  struct emacs_rope *b = emacs_rope_capture (NULL, 1, emoji, 4, NULL, 0, &allocated);
+  CHECK (a && b);
+  const struct emacs_rope *parts[] = {b, b, NULL};
+  CHECK (!emacs_rope_insert (a, 4, parts, 2, &allocated));
+  CHECK (!emacs_rope_insert (a, 0, parts, 3, &allocated));
+  CHECK (!emacs_rope_insert (NULL, 0, NULL, 1, &allocated));
+  struct emacs_rope *both = emacs_rope_insert (NULL, 0, parts, 2, &allocated);
+  CHECK (both && !emacs_rope_copied (both));
+  parts[0] = both;
+  struct emacs_rope *result = emacs_rope_insert (a, 2, parts, 1, &allocated);
+  CHECK (result && emacs_rope_copied (result) == 5);
+  CHECK (emacs_rope_span (result, 4, &n) == emacs_rope_span (b, 0, &m));
+  emacs_rope_release (both);
+  emacs_rope_release (a);
+  emacs_rope_release (b);
+  CHECK (matches (result, expected, sizeof expected - 1));
+  emacs_rope_release (result);
+  return 0;
+}
+
+static int
 versions (void)
 {
   enum { size = 32768 * 8, pos = 100001 };
@@ -185,6 +214,9 @@ int
 main (void)
 {
   int failure = pages ();
+  if (failure)
+    return failure;
+  failure = fragments ();
   if (failure)
     return failure;
   failure = versions ();

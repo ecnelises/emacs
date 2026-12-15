@@ -1778,6 +1778,60 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   return unbind_to (roots, publish_snapshot (s, allocated));
 }
 
+DEFUN ("internal--snapshot-fragment", Finternal__snapshot_fragment,
+       Sinternal__snapshot_fragment, 1, 1, 0,
+       doc: /* Freeze Unicode TEXT or concatenate a vector of frozen fragments.
+The resulting storage is detached from any buffer.  */)
+  (Lisp_Object text)
+{
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&text, 1);
+  USE_SAFE_ALLOCA;
+  ptrdiff_t bytes = 0, chars = 0, count = 0;
+  const struct emacs_rope **parts = NULL;
+  if (VECTORP (text))
+    {
+      count = ASIZE (text);
+      SAFE_NALLOCA (parts, 1, count);
+      for (ptrdiff_t i = 0; i < count; ++i)
+        {
+          Lisp_Object part = AREF (text, i);
+          if (!PSEUDOVECTORP (part, PVEC_SNAPSHOT))
+            error ("Expected snapshot fragment");
+          struct Lisp_Snapshot *p = XSNAPSHOT (part);
+          if (p->bytes > STRING_BYTES_BOUND - bytes)
+            buffer_overflow ();
+          bytes += p->bytes;
+          chars += p->characters;
+          parts[i] = p->rope;
+        }
+    }
+  else
+    {
+      CHECK_STRING (text);
+      chars = SCHARS (text);
+      bytes = SBYTES (text);
+    }
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = VECTORP (text)
+    ? emacs_rope_insert (NULL, 0, parts, count, &allocated)
+    : emacs_rope_capture (NULL, chars, SDATA (text), bytes, NULL, 0, &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      error ("Invalid Unicode fragment");
+    }
+  s->characters = chars;
+  s->bytes = bytes;
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
+  return SAFE_FREE_UNBIND_TO (roots, result);
+}
+
 DEFUN ("internal--snapshot-after-edits", Finternal__snapshot_after_edits,
        Sinternal__snapshot_after_edits, 2, 2, 0,
        doc: /* Derive a new snapshot from STORAGE and descending BATCH.
@@ -1802,21 +1856,32 @@ Verify the edited text against the current buffer before publishing.  */)
   /* Borrow string data only after all allocations.  The editor commits
      right to left, while the rope builder streams in source order.  */
   Lisp_Object tail = batch;
+  const struct emacs_rope *fragment = NULL;
   for (ptrdiff_t i = count; i > 0; --i, tail = XCDR (tail))
     {
       Lisp_Object edit = XCAR (tail);
       if (!VECTORP (edit) || ASIZE (edit) != 3
-          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1))
-          || !STRINGP (AREF (edit, 2)))
+          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1)))
         error ("Invalid edit");
       Lisp_Object text = AREF (edit, 2);
+      if (count == 1 && EQ (AREF (edit, 0), AREF (edit, 1))
+          && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+        {
+          fragment = XSNAPSHOT (text)->rope;
+          edits[0].start = XFIXNAT (AREF (edit, 0));
+          break;
+        }
+      CHECK_STRING (text);
       edits[i - 1] = (struct emacs_rope_edit_range) {
         XFIXNAT (AREF (edit, 0)), XFIXNAT (AREF (edit, 1)),
         SDATA (text), SBYTES (text), SCHARS (text)
       };
     }
   size_t allocated;
-  s->rope = emacs_rope_edit (XSNAPSHOT (storage)->rope, edits, count, &allocated);
+  const struct emacs_rope *previous = XSNAPSHOT (storage)->rope;
+  s->rope = fragment
+    ? emacs_rope_insert (previous, edits[0].start, &fragment, 1, &allocated)
+    : emacs_rope_edit (previous, edits, count, &allocated);
   if (!s->rope && allocated == SIZE_MAX)
     memory_full (ZV_BYTE - BEGV_BYTE);
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
@@ -5165,6 +5230,7 @@ know how to get the kernel version on the underlying OS.  */);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
   defsubr (&Sinternal__snapshot_copy_text);
+  defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_local_p);

@@ -657,6 +657,43 @@ catch (...)
     return nullptr;
   }
 
+emacs_rope *
+emacs_rope_insert (const emacs_rope *source, size_t offset,
+                   const emacs_rope *const *parts, size_t count, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    const emacs_rope empty;
+    if (!source)
+      source = &empty;
+    size_t original = source->index.characters ();
+    if (offset > original || (count && !parts))
+      return nullptr;
+    size_t bytes = source->index.bytes ();
+    for (size_t i = 0; i < count; ++i)
+      {
+        if (!parts[i] || parts[i]->index.bytes () > SIZE_MAX - bytes)
+          return nullptr;
+        bytes += parts[i]->index.bytes ();
+      }
+    auto root = std::make_unique<emacs_rope> ();
+    Editor editor {*source, *root, 0, 0, 0, {}};
+    if (!editor.advance (offset, true) || !editor.flush ())
+      return nullptr;
+    for (size_t i = 0; i < count; ++i)
+      root->index.retain (parts[i]->index, 0, parts[i]->index.size ());
+    if (!editor.advance (original, true) || !editor.flush ()
+        || root->index.bytes () != bytes)
+      return nullptr;
+    *allocated = root->allocation ();
+    return root.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 bool
 emacs_rope_matches (const emacs_rope *rope, size_t characters,
                     const unsigned char *left, size_t left_size,
