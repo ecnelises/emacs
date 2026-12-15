@@ -43,6 +43,16 @@
 (defvar-local cf-emacs-remote--size nil)
 (defvar-local cf-emacs-remote--start nil)
 (defvar-local cf-emacs-remote--pending nil)
+(defvar-local cf-emacs-remote--query nil)
+(defvar-local cf-emacs-remote--from nil)
+(defvar-local cf-emacs-remote--hit nil)
+(defvar-local cf-emacs-remote--highlight nil)
+
+(defun cf-emacs-remote--clear-search ()
+  (when cf-emacs-remote--highlight (delete-overlay cf-emacs-remote--highlight))
+  (setq cf-emacs-remote--highlight nil cf-emacs-remote--query nil
+        cf-emacs-remote--hit nil cf-emacs-remote--from nil))
+
 (defvar-local cf-emacs-remote--input "")
 (defvar-local cf-emacs-remote--incoming nil)
 (cl-defstruct (cf-emacs-remote--body (:copier nil))
@@ -66,6 +76,7 @@
       (set-process-sentinel proc #'ignore)
       (set-process-filter proc #'ignore)
       (delete-process proc)))
+  (cf-emacs-remote--clear-search)
   (setq cf-emacs-remote--process nil cf-emacs-remote--stderr nil
         cf-emacs-remote--pending nil cf-emacs-remote--input ""
         cf-emacs-remote--incoming nil cf-emacs-remote--recover-from nil
@@ -95,6 +106,7 @@
          (cf-emacs-remote--saved " Saved   Previous view   r Reload")
          ((eq cf-emacs-remote--pending 'save) " Saving reviewed range")
          ((eq cf-emacs-remote--pending 'edit) " Syncing draft")
+         ((eq cf-emacs-remote--pending 'find) " Searching file   C-c C-k Stop")
          (cf-emacs-remote--pending (format " Loading page %d" cf-emacs-remote--pending))
          (cf-emacs-remote--page
           (format " %s/%d   Byte %d of %d%s"
@@ -102,13 +114,16 @@
                   cf-emacs-remote--start cf-emacs-remote--size
                   (if cf-emacs-remote--reused "   Revalidated" ""))))
    (if cf-emacs-remote--recover-from "   m Review recovery" "")
-   "   n/p Next/previous   g Jump   w Width   e Draft   r Refresh   q Close"))
+   "   n/p Next/previous   g Jump   / Find   . Repeat   w Width   e Draft   r Refresh   q Close"))
 
 (defvar-keymap cf-emacs-remote-mode-map
   :parent special-mode-map
   "n" #'cf-emacs-remote-next
   "p" #'cf-emacs-remote-previous
   "g" #'cf-emacs-remote-goto
+  "/" #'cf-emacs-remote-find
+  "." #'cf-emacs-remote-find-next
+  "C-c C-k" #'cf-emacs-remote-cancel-find
   "w" #'cf-emacs-remote-width
   "m" #'cf-emacs-remote-merge
   "e" #'cf-emacs-remote-edit
@@ -421,9 +436,74 @@ Keep the old text until delivery succeeds."
     (user-error "Expected 1 to 8 pages"))
   (internal--process-send-frame cf-emacs-remote--process
                                 (cf-emacs-remote--request page width))
+  (cf-emacs-remote--clear-search)
   (setq cf-emacs-remote--pending page cf-emacs-remote--width width
         cf-emacs-remote--recover-from nil)
   (force-mode-line-update))
+
+(defun cf-emacs-remote--find (bytes from)
+  "Search disk for literal BYTES starting at file byte FROM."
+  (unless (and cf-emacs-remote--process cf-emacs-remote--size
+               (not cf-emacs-remote--pending) (not (buffer-modified-p)))
+    (user-error "Expected a loaded, unchanged page"))
+  (unless (<= 1 (length bytes) 4096)
+    (user-error "Expected 1 to 4096 UTF-8 bytes"))
+  (internal--process-send-frame
+   cf-emacs-remote--process
+   (concat (format "F %d %d %d\n" cf-emacs-remote--width from (length bytes)) bytes))
+  (cf-emacs-remote--clear-search)
+  (setq cf-emacs-remote--pending 'find cf-emacs-remote--query bytes
+        cf-emacs-remote--from from)
+  (force-mode-line-update))
+
+(defun cf-emacs-remote-find (text &optional beginning)
+  "Search the file on its host for exact TEXT from point, including point.
+With prefix BEGINNING start at byte zero.  A hit opens the matching
+range and detaches any draft.  SSH sends the query to the file host."
+  (interactive (list (read-string "Literal on file host: ") current-prefix-arg))
+  (unless cf-emacs-remote--start (user-error "No page loaded"))
+  (cf-emacs-remote--find
+   (encode-coding-string (cf-emacs--unicode-text text) 'utf-8-unix)
+   (if beginning 0 (+ cf-emacs-remote--start (1- (position-bytes (point)))))))
+
+(defun cf-emacs-remote-find-next ()
+  "Find the next occurrence, including overlapping matches."
+  (interactive)
+  (unless cf-emacs-remote--hit (user-error "No previous match"))
+  (cf-emacs-remote--find cf-emacs-remote--query (1+ cf-emacs-remote--hit)))
+
+(defun cf-emacs-remote-cancel-find ()
+  "Close the searching helper and keep the current page visible."
+  (interactive)
+  (unless (eq cf-emacs-remote--pending 'find) (user-error "No search in progress"))
+  (cf-emacs-remote--fail "Search cancelled, press r to refresh"))
+
+(defun cf-emacs-remote--receive-find (chunk)
+  "Check the search result line before accepting the following page."
+  (let* ((newline (string-search "\n" chunk))
+         (line (concat cf-emacs-remote--input (substring chunk 0 newline)))
+         (case-fold-search nil))
+    (when (> (length line) 24) (error "Oversized search result"))
+    (cond
+     ((not newline) (setq cf-emacs-remote--input line))
+     ((equal line "MISS")
+      (unless (= (1+ newline) (length chunk)) (error "Unexpected search payload"))
+      (setq cf-emacs-remote--pending nil cf-emacs-remote--input "")
+      (cf-emacs-remote--clear-search)
+      (force-mode-line-update)
+      (message "No further match"))
+     ((string-match "\\`HIT \\([0-9]+\\)\\'" line)
+      (let* ((hit (string-to-number (match-string 1 line)))
+             (block cf-emacs-remote--block)
+             (n (length cf-emacs-remote--query)))
+        (unless (<= cf-emacs-remote--from hit (- cf-emacs-remote--size n))
+          (error "Match outside search range"))
+        (when (> (+ (% hit block) n) block)
+          (setq cf-emacs-remote--width (max 2 cf-emacs-remote--width)))
+        (setq cf-emacs-remote--input "" cf-emacs-remote--hit hit
+              cf-emacs-remote--pending (/ hit block) cf-emacs-remote--recover-from nil)
+        (cf-emacs-remote--receive-page (substring chunk (1+ newline)))))
+     (t (error "Invalid search result")))))
 
 (defun cf-emacs-remote-next ()
   "Request the following page."
@@ -442,10 +522,22 @@ Keep the old text until delivery succeeds."
          (inhibit-read-only t))
     (unless (equal payload (encode-coding-string text 'utf-8-unix))
       (error "Invalid UTF-8 payload"))
+    (when cf-emacs-remote--hit
+      (let* ((offset (- cf-emacs-remote--hit start))
+             (end (+ offset (length cf-emacs-remote--query))))
+        (unless (and (<= 0 offset end (length payload))
+                     (equal cf-emacs-remote--query (substring payload offset end)))
+          (error "Search result does not match file range"))))
     (widen)
     (erase-buffer)
     (insert text)
     (goto-char (point-min))
+    (when cf-emacs-remote--hit
+      (let ((byte (1+ (- cf-emacs-remote--hit start))))
+        (goto-char (byte-to-position byte))
+        (setq cf-emacs-remote--highlight
+              (make-overlay (point) (byte-to-position (+ byte (length cf-emacs-remote--query)))))
+        (overlay-put cf-emacs-remote--highlight 'face 'match)))
     (set-buffer-modified-p nil)
     (cf-emacs-remote--remember page payload)
     (setq cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
@@ -457,9 +549,10 @@ Keep the old text until delivery succeeds."
     (force-mode-line-update t)))
 
 (defun cf-emacs-remote--receive (chunk)
-  (if (memq cf-emacs-remote--pending '(edit save))
-      (cf-emacs-remote--ack chunk)
-    (cf-emacs-remote--receive-page chunk)))
+  (pcase cf-emacs-remote--pending
+    ((or 'edit 'save) (cf-emacs-remote--ack chunk))
+    ('find (cf-emacs-remote--receive-find chunk))
+    (_ (cf-emacs-remote--receive-page chunk))))
 
 (defun cf-emacs-remote--receive-body (chunk)
   "Collect fragments without recopying the entire prefix at each read."
@@ -507,7 +600,7 @@ Keep the old text until delivery succeeds."
                          (<= (if (= limit size) limit (- limit 3)) (+ start bytes) limit)
                          (or (> bytes 0) (zerop size))
                          (if same
-                             (and cached (zerop received) (= bytes (length cached)))
+                             (and (not cf-emacs-remote--hit) cached (zerop received) (= bytes (length cached)))
                            (<= received bytes)))
               (error "Invalid page range"))
             (if same

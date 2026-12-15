@@ -14,11 +14,13 @@
 #include <fcntl.h>
 #include <memory>
 #include <new>
+#include <poll.h>
 #include <string_view>
 #include <unistd.h>
 
 namespace {
 constexpr off_t page_size = EMACS_ROPE_BLOCK_BYTES;
+constexpr size_t max_query = 4096;
 enum Status { ok, protocol, inaccessible, not_regular, changed, invalid_utf8,
               io_error, out_of_range, stale_edit, invalid_edit, save_refused, save_failed };
 
@@ -235,6 +237,61 @@ public:
   }
 };
 
+// A prefix table carries partial matches across pread boundaries.  Reuse
+// the page buffer so search space is independent of the file size.
+Status
+find_literal (int fd, off_t size, off_t from, std::string_view needle,
+              unsigned char *data, const RemoteWatch &watch, off_t &hit)
+{
+  std::array<size_t, max_query> prefix;
+  prefix[0] = 0;
+  for (size_t i = 1, k = 0; i < needle.size (); ++i)
+    {
+      while (k && needle[i] != needle[k])
+        k = prefix[k - 1];
+      if (needle[i] == needle[k])
+        ++k;
+      prefix[i] = k;
+    }
+
+  size_t matched = 0;
+  while (from < size)
+    {
+      if (!watch.matches ())
+        return changed;
+      // A closed output pipe cancels a long scan even with no results.
+      pollfd output {STDOUT_FILENO, POLLOUT, 0};
+      if (poll (&output, 1, 0) > 0
+          && (output.revents & (POLLHUP | POLLERR | POLLNVAL)))
+        return io_error;
+      auto want = std::min<off_t> (size - from, EMACS_PAGE_RANGE_MAX * page_size);
+      ssize_t n = pread (fd, data, want, from);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n <= 0)
+        return n ? io_error : changed;
+      std::string_view chunk (reinterpret_cast<const char *> (data), n);
+      for (size_t i = 0; i < chunk.size (); ++i)
+        {
+          if (!matched)
+            {
+              i = chunk.find (needle.front (), i);
+              if (i == chunk.npos)
+                break;
+            }
+          while (matched && chunk[i] != needle[matched])
+            matched = prefix[matched - 1];
+          if (chunk[i] == needle[matched] && ++matched == needle.size ())
+            {
+              hit = from + static_cast<off_t> (i + 1) - static_cast<off_t> (matched);
+              return ok;
+            }
+        }
+      from += n;
+    }
+  return watch.matches () ? ok : changed;
+}
+
 Status
 serve (int fd, const char *path, Requests &requests, bool editable)
 {
@@ -265,9 +322,41 @@ serve (int fd, const char *path, Requests &requests, bool editable)
             return status;
           continue;
         }
-      off_t page, width = 1;
+      off_t page, width = 1, hit = -1;
       std::string_view known;
-      if (line[0] == 'C' || line[0] == 'W')
+      if (line[0] == 'F')
+        {
+          std::string_view request (line);
+          if (!request.starts_with ("F "))
+            return protocol;
+          request.remove_prefix (2);
+          off_t from;
+          char needle[max_query + 1];
+          size_t length;
+          if (!field (request, width, ' ') || width < 1 || width > EMACS_PAGE_RANGE_MAX
+              || !field (request, from, ' ') || from < 0 || from > size
+              || !field (request, length, '\n') || !request.empty ()
+              || !length || length >= sizeof needle)
+            return protocol;
+          status = requests.read_frame (needle, length, Requests::payload, &watch);
+          if (status != ok)
+            return status;
+          if (!emacs_utf8_valid (reinterpret_cast<unsigned char *> (needle), length))
+            return invalid_utf8;
+          status = find_literal (fd, size, from, {needle, length}, data.get (), watch, hit);
+          if (status != ok)
+            return status;
+          if (hit < 0)
+            {
+              if (std::puts ("MISS") < 0 || std::fflush (stdout) != 0)
+                return io_error;
+              continue;
+            }
+          page = hit / page_size;
+          if (hit % page_size + static_cast<off_t> (length) > page_size)
+            width = std::max<off_t> (width, 2);
+        }
+      else if (line[0] == 'C' || line[0] == 'W')
         {
           std::string_view request (line);
           if (request.starts_with ("C ") && request.size () >= 69 && request[66] == ' ')
@@ -338,6 +427,8 @@ serve (int fd, const char *path, Requests &requests, bool editable)
           emacs_blake3_hex (data.get () + first, count, digest);
           same = known == digest;
         }
+      if (hit >= 0 && std::printf ("HIT %lld\n", (long long) hit) < 0)
+        return io_error;
       if (std::printf ("%s %lld %lld %lld %zu\n", same ? "SAME" : "ER1",
                        (long long) page, (long long) size,
                        (long long) (base + first), count) < 0

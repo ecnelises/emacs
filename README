@@ -93,6 +93,12 @@ header shows Revalidated when no page body was retransmitted.
 If the file changes while you read, the helper stops and leaves the
 last page visible.  Press r to load the new version when ready.
 
+Press / to search from point, C-u / to start at byte zero, and . to
+find the next match.  This sends the literal query to the file host.
+Search reads the file on disk.  A hit opens the matching range and
+detaches any draft.  C-c C-k stops a scan by closing the reader.
+Use r to reconnect.  Upgrade emacs-remote along with the editor.
+
 Use e to edit the displayed range across page boundaries.  C-c C-c sends a
 versioned edit to the helper's private memory.  Widely separated changes
 can share one request without uploading unchanged text between them.

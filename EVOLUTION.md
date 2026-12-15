@@ -748,6 +748,32 @@ device, inode, modification time and status-change time are checked on
 both the descriptor and path before and after each read. A mismatch
 stops the session and leaves the previous page visible.
 
+#### Find text outside the current range
+
+Use **/** (`cf-emacs-remote-find`) for a case-sensitive literal search
+from point inclusive, **C-u /** from byte zero, and **.** for the next
+occurrence, including overlaps. There is no wrap or normalization.
+SSH sends the query to the original file host. Search covers the open
+file on disk, excluding changes in memory. A hit moves point to the
+highlighted match. Like navigation, it detaches a draft. The viewer
+widens a one-page range to two pages when the match crosses a boundary.
+A miss leaves the current range and draft revision intact. During a
+scan **C-c C-k** closes the reader, detaching any draft. Use **r** to
+reopen. A blocked read or delayed SSH disconnect may delay helper exit.
+
+The request is `F width from length` plus LF and exactly 1 to 4,096
+UTF-8 query bytes. `from` is an absolute byte offset. The helper runs a
+linear prefix-table search across 256 KiB reads, checking file identity
+between reads. Skipped regions are scanned as bytes. The returned range
+undergoes normal UTF-8 validation. A miss returns `MISS` and LF only.
+A hit returns `HIT offset` and LF followed immediately by the usual
+`ER1` page header and bytes. It advances the revision once. The editor
+checks the offset, range and literal match before replacing the display.
+No intermediate pages or per-block requests travel over the connection.
+Use a matching helper build. Older helpers reject this request.
+
+#### File watches and cached reads
+
 While waiting for a request the helper watches the open file with
 `EVFILT_VNODE` on macOS and inotify on Linux. A write, rename, deletion
 or metadata event ends the session with exit status 4, which the editor
