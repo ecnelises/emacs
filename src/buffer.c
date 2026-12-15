@@ -1665,8 +1665,8 @@ DEFUN ("buffer-chars-modified-tick", Fbuffer_chars_modified_tick,
        doc: /* Return BUFFER's character-change tick counter.
 Each buffer has a character-change tick counter, which is set to the
 value of the buffer's tick counter (see `buffer-modified-tick'), each
-time text in that buffer is inserted or deleted.  By comparing the
-values returned by two individual calls of `buffer-chars-modified-tick',
+time text is inserted, deleted, swapped or its multibyte mode changes.
+By comparing the values returned by two calls of this function,
 you can tell whether a character change occurred in that buffer in
 between these calls.  No argument or nil as argument means use current
 buffer as BUFFER.  */)
@@ -2681,10 +2681,12 @@ results, see Info node `(elisp)Swapping Text'.  */)
   swapfield (ts_linecol_zv, struct ts_linecol);
 #endif
 
-  modiff_incr (&current_buffer->text->modiff, 1);
-  modiff_incr (&other_buffer->text->modiff, 1);
-  modiff_incr (&current_buffer->text->chars_modiff, 1);
-  modiff_incr (&other_buffer->text->chars_modiff, 1);
+  /* The counters moved with own_text.  Simply incrementing the incoming
+     tick can reproduce an earlier version of the receiving buffer.  */
+  modiff_count version = max (MODIFF, BUF_MODIFF (other_buffer));
+  modiff_incr (&version, 1);
+  MODIFF = CHARS_MODIFF = version;
+  BUF_MODIFF (other_buffer) = BUF_CHARS_MODIFF (other_buffer) = version;
   modiff_incr (&current_buffer->text->overlay_modiff, 1);
   modiff_incr (&other_buffer->text->overlay_modiff, 1);
   current_buffer->text->beg_unchanged = current_buffer->text->gpt;
@@ -2784,6 +2786,10 @@ current buffer is cleared.  */)
   if (NILP (flag) == NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return flag;
 
+  /* Reject before replacing the undo list.  */
+  if (narrowed)
+    error ("Changing multibyteness in a narrowed buffer");
+
   /* Don't record these buffer changes.  We will put a special undo entry
      instead.  */
   bset_undo_list (current_buffer, Qt);
@@ -2796,11 +2802,15 @@ current buffer is cleared.  */)
   else
     begv = BEGV, zv = ZV;
 
-  if (narrowed)
-    error ("Changing multibyteness in a narrowed buffer");
-
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
+
+  /* The same bytes may now name different characters.  Invalidate
+     pending edits even when conversion requires no insertions.  */
+  modiff_incr (&MODIFF, 1);
+  CHARS_MODIFF = MODIFF;
+  if (!modified_p)
+    SAVE_MODIFF = MODIFF;
 
   if (NILP (flag))
     {

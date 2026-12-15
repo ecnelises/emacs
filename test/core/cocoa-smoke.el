@@ -290,6 +290,24 @@
         (ns-text-edit event)
         (should (equal (buffer-string) "A🦋C"))))))
 
+(ert-deftest core-cocoa-swapped-text ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "x")
+      (insert "yz")
+      (let ((original (current-buffer)))
+        (insert-special-event
+         (list 'ns-text-edit (vector (selected-window) original
+                                     (buffer-chars-modified-tick) 1 4 2 3)
+               "!" t))
+        (with-temp-buffer
+          (insert "abc")
+          (buffer-swap-text original)
+          (with-current-buffer original
+            (read-event nil nil 0.05)
+            (should (equal (buffer-string) "abc"))))))))
+
 (ert-deftest core-cocoa-composition ()
   (save-window-excursion
     (with-temp-buffer
@@ -404,7 +422,8 @@
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements))
-                        '(core-cocoa-toolbar-local core-cocoa-queued-text core-cocoa-input-substrings
+                        '(core-cocoa-toolbar-local core-cocoa-queued-text
+                          core-cocoa-swapped-text core-cocoa-input-substrings
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback

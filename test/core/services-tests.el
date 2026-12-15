@@ -75,6 +75,24 @@
           (undo-only 1)
           (should (equal (buffer-string) before)))))))
 
+(ert-deftest cf-chez-swap-during-request ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "x")
+    (insert "y ")
+    (let* ((source (current-buffer))
+           result
+           (proc (cf-emacs-chez-edit cf-test-script (lambda (r) (setq result r)))))
+      (with-temp-buffer
+        (buffer-enable-undo)
+        (insert "abc")
+        (buffer-swap-text source)
+        (with-timeout (5 (ert-fail "Timed out"))
+          (while (not result) (accept-process-output proc 0.05)))
+        (should (equal result '(error "Stale buffer snapshot")))
+        (should (equal (with-current-buffer source (buffer-string)) "abc"))))))
+
 (ert-deftest cf-kqueue-watch-lifetime ()
   (skip-unless (featurep 'kqueue))
   (let* ((file (make-temp-file "emacs-kqueue-"))
