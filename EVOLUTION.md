@@ -879,11 +879,23 @@ the save. Recovery is in memory only. Closing the draft loses this state.
 This uses the native comparison behind `replace-region-contents` without
 modifying either input. Each comparison has a 50 ms target and a maximum
 of 512 change runs. The time check is periodic. Ambiguous repeated text
-may align in more than one way, so inspect the preview. Partial file
-ranges require unchanged byte start, length and total file size. Recovery
-does not search for moved content. If the bounds or comparison budget
-fail, compare the buffers manually. A file that fits entirely in both
-views may grow or shrink.
+may align in more than one way, so inspect the preview. By default a
+partial range requires unchanged byte start, length and total file size.
+A file that fits entirely in both views may grow or shrink.
+
+For a shifted range, use **C-u C-c C-r** or
+`(cf-emacs-remote-recover t)`, then **m**. This adds one page before
+the original range when possible and one after it, subject to the same
+eight-page total limit. The first and last 32 Unicode characters of
+the saved base must each occur exactly once in the loaded window,
+in order and without overlap. Missing, changed or repeated boundaries
+and originals shorter than 64 characters can prevent recovery. Copies
+outside the window cannot be detected. Inspect **v** to verify the match.
+
+Only the text between and including these boundaries enters comparison.
+The destination draft and any later reviewed save cover the wider window.
+Neighboring text comes from the fresh read. If matching or comparison
+fails, the original draft remains available for manual comparison.
 
 Elisp can test `(cf-emacs-capability-p 'page-recovery)`. The optional
 third argument to `cf-emacs-review-edits` is a vector parallel to the
@@ -2126,7 +2138,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
    Verify reviewed range saves and draft recovery on Linux and over SSH.
-   Investigate relocation of shifted ranges with repeated text.
+   Test shifted ranges across hosts, including duplicate boundary text.
    Connect multiplexed editing sessions across hosts. Keep the local server,
    remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.

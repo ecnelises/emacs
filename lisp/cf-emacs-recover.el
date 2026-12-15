@@ -2,7 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Reopen only the original range.  Compare both versions to a common
+;; Reopen the range and optionally its neighbors.  Compare to a common
 ;; base locally, then review changes against a fresh, undoable draft.
 
 ;;; Code:
@@ -12,24 +12,36 @@
 
 (declare-function internal--region-changes "editfns.c" (source))
 
-(defun cf-emacs-remote-recover ()
+(defvar-local cf-emacs-recover--relocate nil)
+(defconst cf-emacs-recover--anchor-length 32)
+
+(defun cf-emacs-remote-recover (&optional relocate)
   "Reopen this detached draft's original range in an independent viewer.
+With prefix argument RELOCATE, include adjacent pages to locate a
+shifted range by its original first and last 32 characters.
 After loading, use m to review recovery.  The local draft stays here."
-  (interactive)
+  (interactive "P")
   (unless (cf-emacs-capability-p 'page-recovery)
     (user-error "Page recovery unavailable"))
   (unless (and cf-emacs-remote--origin (not (cf-emacs-remote--attached-p)))
     (user-error "Expected a detached page draft"))
   (let* ((origin cf-emacs-remote--origin)
          (source (current-buffer))
+         (page (cf-emacs-remote--origin-page origin))
+         (width (cf-emacs-remote--origin-width origin))
+         (before (if (and relocate (> page 0)) 1 0))
+         (span (+ width before (if relocate 1 0)))
+         (_ (when (> span cf-emacs-remote--max-width)
+              (user-error "Recovery with adjacent pages exceeds the eight-page limit")))
          (reader (cf-emacs-remote--open-frame
                   (cf-emacs-remote--origin-command origin)
                   (cf-emacs-remote--origin-opening origin)
-                  (cf-emacs-remote--origin-page origin)
-                  (cf-emacs-remote--origin-width origin)
+                  (- page before) span
                   (format "recovery for %s" (buffer-name))
                   (cf-emacs-remote--origin-target origin))))
-    (with-current-buffer reader (setq cf-emacs-remote--recover-from source))
+    (with-current-buffer reader
+      (setq cf-emacs-remote--recover-from source
+            cf-emacs-recover--relocate relocate))
     (when (called-interactively-p 'any) (pop-to-buffer reader))
     reader))
 
@@ -87,6 +99,31 @@ Keep edits from DISK unless an explicitly selected conflict replaces them."
                           (= (length base) (length bytes)))))
       (user-error "Page boundaries changed. Compare the ranges manually"))))
 
+(defun cf-emacs-recover--unique (anchor text)
+  "Return the sole exact offset of ANCHOR in TEXT, counting overlaps."
+  (let ((at (string-search anchor text)))
+    (unless at (user-error "Original boundary missing from nearby pages"))
+    (when (string-search anchor text (1+ at))
+      (user-error "Original boundary repeated in nearby pages"))
+    at))
+
+(defun cf-emacs-recover--relocated-plan (base local disk)
+  "Compare BASE and LOCAL to a uniquely bounded slice of DISK."
+  (let ((n cf-emacs-recover--anchor-length))
+    (when (< (length base) (* 2 n))
+      (user-error "Original range too short for two independent boundaries"))
+    (let ((start (cf-emacs-recover--unique (substring base 0 n) disk))
+          (last (cf-emacs-recover--unique (substring base (- n)) disk)))
+      (when (> (+ start n) last)
+        (user-error "Original boundaries overlap or changed order"))
+      ;; Diff only the matched text.  The review and subsequent save use
+      ;; the entire fresh window, with offsets in characters throughout.
+      (let ((plan (cf-emacs-recover--plan base local (substring disk start (+ last n)))))
+        (seq-doseq (edit (car plan))
+          (cl-incf (aref edit 0) start)
+          (cl-incf (aref edit 1) start))
+        plan))))
+
 (defun cf-emacs-remote-merge ()
   "Review a detached draft against this freshly loaded file range.
 Use SPC to select conflicts and a to apply selected edits to the new
@@ -106,9 +143,12 @@ draft.  No edits are sent to the helper.  Return the review or zero."
                       (user-error "Expected an intact detached draft"))
                     (cf-emacs--unicode-text
                      (buffer-substring-no-properties (point-min) (point-max))))))
-      (cf-emacs-recover--check-range origin bytes)
+      (unless cf-emacs-recover--relocate
+        (cf-emacs-recover--check-range origin bytes))
       (let* ((base (decode-coding-string (cf-emacs-remote--origin-bytes origin) 'utf-8-unix))
-             (plan (cf-emacs-recover--plan base local cf-emacs-remote--head))
+             (plan (if cf-emacs-recover--relocate
+                       (cf-emacs-recover--relocated-plan base local cf-emacs-remote--head)
+                     (cf-emacs-recover--plan base local cf-emacs-remote--head)))
              (draft (cf-emacs-remote-edit))
              (review
               (with-current-buffer draft

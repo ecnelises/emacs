@@ -119,6 +119,11 @@ the selection to a new draft in one undo step, or q to discard the
 review.  The old draft stays open.  Recovery never sends edits or
 saves the file.  Synchronize and review a save separately.
 
+If earlier edits shifted the range, use C-u C-c C-r followed by m.
+This includes neighboring pages and requires unique matches for the
+first and last 32 characters of the original range.  Check the location
+with v before applying.  Copies outside the loaded pages are invisible.
+
 Build the standalone Unix helper with
 
     cmake --preset core
