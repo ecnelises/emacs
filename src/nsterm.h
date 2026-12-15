@@ -760,6 +760,7 @@ enum ns_return_frame_mode
 #ifdef EMACS_CORE
   EmacsMetalPresenter *presenter;
   bool useMetal, verifyMetal;
+  NSMutableArray *metalRuns;
   uint64_t scanBands;
 #endif
   CGContextRef context;
@@ -772,6 +773,7 @@ enum ns_return_frame_mode
 - (CGContextRef) getTrackedContext;
 #ifdef EMACS_CORE
 - (void)noteWrite:(NSRect)rect;
+- (NSMutableArray *)glyphRunsForContext:(CGContextRef)ctx;
 #endif
 @end
 #endif

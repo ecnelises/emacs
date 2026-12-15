@@ -36,6 +36,9 @@ Original author: YAMAMOTO Mitsuharu
 #include "macfont.h"
 #ifdef EMACS_CORE
 # include "core/scene.h"
+# if MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+#  include "nsmetal.h"
+# endif
 #endif
 #include "macuvs.h"
 #include "pdumper.h"
@@ -3168,6 +3171,18 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
           CGContextSetFont (context, macfont_info->cgfont);
           CGContextSetFontSize (context, font_size);
           CGContextShowGlyphsAtPositions (context, glyphs, positions, len);
+#if defined EMACS_CORE && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+          if (scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
+              && !automatic && !macfont_info->synthetic_italic_p
+              && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
+            {
+              EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
+              NSMutableArray *runs = [layer glyphRunsForContext:context];
+              if (runs)
+                emacs_metal_record (runs, macfont_info->macfont, scale,
+                                    CGPointMake (x, y), glyphs, positions, len);
+            }
+#endif
         }
     }
 

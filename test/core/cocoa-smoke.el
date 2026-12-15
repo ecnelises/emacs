@@ -366,7 +366,47 @@
 (cl-defstruct (core-metal (:type list) (:constructor nil))
   ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
   submitted completed busy pending coalesced checked failed offered
-  presented skipped attached acknowledged reused copied full unchanged errors visible)
+  presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs visible)
+
+(ert-deftest core-cocoa-window-atlas ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil)
+      (redraw-frame)
+      (redisplay t)
+      (let (previous)
+        (with-timeout (6 (ert-fail "Waiting for initial Metal frame"))
+          (while (progn
+                   (read-event nil nil 0.05)
+                   (setq previous (core-cocoa-metal-probe))
+                   (or (> (core-metal-busy previous) 0)
+                       (> (core-metal-pending previous) 0))))))
+      (insert (propertize "   Metal glyph atlas 12345\n   Menlo text 56789\n"
+                          'face '(:family "Menlo" :height 125
+                                  :foreground "black" :background "white")))
+      (goto-char 1)
+      (let ((before (core-cocoa-metal-probe)) status)
+        (redraw-frame)
+        (redisplay t)
+        (with-timeout (6 (ert-fail (format "Atlas did not drain %S" status)))
+          (while (progn
+                   (read-event nil nil 0.05)
+                   (setq status (core-cocoa-metal-probe))
+                   (or (> (core-metal-busy status) 0)
+                       (> (core-metal-pending status) 0)
+                       (<= (core-metal-offered status) (core-metal-offered before))))))
+        (should (zerop (core-metal-failed status)))
+        (should (= (core-metal-checked status)
+                   (if (equal (getenv "EMACS_COCOA_METAL") "verify")
+                       (core-metal-completed status) 0)))
+        (let ((runs (- (core-metal-runs status) (core-metal-runs before)))
+              (glyphs (- (core-metal-glyphs status) (core-metal-glyphs before))))
+          (princ (format "Window atlas %d runs, %d glyphs\n" runs glyphs)
+                 'external-debugging-output)
+          (should (>= runs 2))
+          (should (>= glyphs 45)))))))
 
 (ert-deftest core-cocoa-metal ()
   (unwind-protect
@@ -856,6 +896,9 @@
                           xdisp-test-format-mode-line core-window-restore-callback
                           core-cocoa-tip-reentry core-cocoa-delete-popup-frame
                           core-cocoa-switch-frame)
+                        (when (and (fboundp 'core-cocoa-metal-probe)
+                                   (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
+                          '(core-cocoa-window-atlas))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))

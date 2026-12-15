@@ -23,6 +23,14 @@ struct EmacsAtlasGlyph
        color:(vector_float4)color
         size:(MTLSize)size
      encoder:(id<MTLRenderCommandEncoder>)encoder;
+/* Encode a byte-exact opaque rectangle using a per-run color table.
+   Pixels must be read-locked BGRA.  AFTER excludes prior rows.  */
+- (BOOL)drawMatching:(const struct EmacsAtlasGlyph *)glyphs
+               count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
+              pixels:(const unsigned char *)pixels stride:(size_t)stride
+                size:(MTLSize)size after:(NSUInteger)top
+             encoder:(id<MTLRenderCommandEncoder>)encoder
+              region:(MTLScissorRect *)region;
 @property (readonly) NSUInteger hits;
 @property (readonly) NSUInteger misses;
 @property (readonly) NSUInteger pages;

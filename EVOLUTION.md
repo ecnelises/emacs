@@ -1219,8 +1219,9 @@ or a newer frame. An occluded window can receive only skipped callbacks.
 A run reporting `visible=0` and `presented-serial=0` validates GPU copies
 and callback delivery without establishing on-screen presentation.
 The text hashes in both suites sample the CPU bitmap before presentation.
-Direct Metal glyph rendering and end-to-end latency comparisons remain
-open.
+Verification also enables window glyph rendering. The test drains old
+frames, inserts two lines of 12.5 point Menlo and requires new GPU
+glyph draws as well as matching readback.
 
 ### Four-phase Metal glyph atlas
 
@@ -1250,10 +1251,39 @@ blue and red glyphs allow one byte of rounding in blended channels.
 The test fills a page before command submission to exercise lifetime
 across rollover. Only the test waits for GPU completion.
 
-This renderer is currently offscreen. The editor still uses Core
-Graphics for glyphs. Feeding ordered runs to the window renderer
-requires preserving backgrounds, intervening scroll copies, clipping
-and decorations, including when pending frames coalesce.
+### Window glyph rendering
+
+Use the experimental atlas without GPU readback for one session or
+run its GUI regression suite.
+
+```sh
+EMACS_COCOA_METAL=atlas out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q
+EMACS_COCOA_METAL=atlas cmake --build --preset cocoa --target check-cocoa-gui
+```
+
+The mac-ct driver records up to 128 ordinary text runs per update.
+Each contains at most 256 glyph IDs, backing positions, phases, scale
+and a retained font. The presenter snapshots these records with their
+source surface. Coalescing replaces the pair together. The render queue
+uses the font of the topmost candidate to limit page churn. It builds
+coverage masks with the editor's bitmap smoothing because alpha-only
+CoreText contexts can produce different edges.
+
+For each candidate the renderer checks that a single opaque BGRA
+color per coverage level reproduces every pixel in the final ink
+rectangle. The resulting palette accounts for display color conversion.
+Overlapping ink, conflicting colors, missing full coverage or a rectangle
+overlapping earlier accepted rows cause a fallback. Metal draws the
+background and indexed glyphs inside each accepted scissor rectangle.
+Blits fill only the remaining parts of the drawable. This keeps scroll
+copies, cursor changes and decorations intact even when the final image
+differs from the original text run.
+
+This path still pays for CPU rasterization, comparison and GPU rendering.
+It establishes pixel equivalence for eligible runs. Removing redundant
+CPU work requires tracking subsequent writes and preserving incremental
+redisplay across coalesced frames. End-to-end latency remains unmeasured.
+The default Cocoa path and the full-copy Metal mode are unchanged.
 
 ### Measuring CPU surface repair
 

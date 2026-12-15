@@ -11516,7 +11516,10 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
       const char *mode = getenv ("EMACS_COCOA_METAL");
       verifyMetal = mode && !strcmp (mode, "verify");
-      useMetal = verifyMetal || (mode && !strcmp (mode, "1"));
+      bool atlasMode = mode && !strcmp (mode, "atlas");
+      useMetal = verifyMetal || atlasMode || (mode && !strcmp (mode, "1"));
+      if (verifyMetal || atlasMode)
+        metalRuns = [[NSMutableArray alloc] init];
 #endif
       [self setColorSpace:nil];
       [self setDoubleBuffered:db];
@@ -11557,12 +11560,20 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   [self releaseSurfaces];
   CGColorSpaceRelease (colorSpace);
   [cache release];
+#ifdef EMACS_CORE
+  [metalRuns release];
+#endif
 
   [super dealloc];
 }
 
 
 #ifdef EMACS_CORE
+- (NSMutableArray *)glyphRunsForContext:(CGContextRef)ctx
+{
+  return ctx == context ? metalRuns : nil;
+}
+
 - (NSArray *)metalStatus
 {
   return [presenter status];
@@ -11732,6 +11743,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
         }
 
 #ifdef EMACS_CORE
+      [metalRuns removeAllObjects];
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif
@@ -11790,7 +11802,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (presenter)
         {
           if (changed)
-            [presenter submit:currentSurface];
+            [presenter submit:currentSurface runs:metalRuns];
         }
       else
 #endif

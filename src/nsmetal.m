@@ -1,8 +1,54 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #import "nsmetal.h"
+#import "nsglyphatlas.h"
 #include "core/damage.h"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+
+enum { maxRuns = 128 };
+@interface EmacsMetalRun : NSObject
+@property (strong) id font;
+@property CGFloat scale;
+@property (strong) NSData *glyphs;
+@end
+@implementation EmacsMetalRun
+@end
+
+void
+emacs_metal_record (NSMutableArray *runs, CTFontRef font, CGFloat scale,
+                    CGPoint origin, const CGGlyph *glyphs,
+                    const CGPoint *positions, int count)
+{
+  if (count < 1 || count > 256 || runs.count >= maxRuns)
+    return;
+  struct EmacsAtlasGlyph batch[256] = {0};
+  for (int i = 0; i < count; i++)
+    {
+      double x = (origin.x + positions[i].x) * scale;
+      double y = (origin.y - positions[i].y) * scale;
+      if (!(x >= -64 && x <= 65536 && y >= 0 && y <= 65536)
+          || y != floor (y) || x * 4 != floor (x * 4))
+        return;
+      batch[i] = (struct EmacsAtlasGlyph){glyphs[i], (x - floor (x)) * 4, floor (x), y};
+    }
+  EmacsMetalRun *run = [EmacsMetalRun new];
+  run.font = (__bridge id)font;
+  run.scale = scale;
+  run.glyphs = [NSData dataWithBytes:batch length:sizeof *batch * count];
+  [runs addObject:run];
+}
+
+static void
+copy_region (id<MTLBlitCommandEncoder> blit, id<MTLTexture> source,
+             id<MTLTexture> target, size_t x, size_t y, size_t w, size_t h)
+{
+  if (!w || !h)
+    return;
+  MTLOrigin origin = MTLOriginMake (x, y, 0);
+  [blit copyFromTexture:source sourceSlice:0 sourceLevel:0
+           sourceOrigin:origin sourceSize:MTLSizeMake (w, h, 1) toTexture:target
+       destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
+}
 
 /* Each presenter belongs to one size and backing scale.  A resize
    detaches the entire generation, including any outstanding drawables.
@@ -18,6 +64,9 @@ static NSUInteger repairErrors;
   dispatch_queue_t render;
   NSMutableArray *busy;
   id latest;
+  NSArray *latestRuns;
+  EmacsGlyphAtlas *atlas; /* Render queue only.  */
+  NSUInteger drawnRuns, drawnGlyphs, candidates;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify;
@@ -73,6 +122,7 @@ static NSUInteger repairErrors;
   parent = nil;
   pending = NO;
   latest = nil;
+  latestRuns = nil;
   [stale removeAllObjects];
 }
 
@@ -81,7 +131,8 @@ static NSUInteger repairErrors;
   return @[@(submitted), @(completed), @(busy.count), @(pending),
            @(coalesced), @(checked), @(failed), @(offered), @(presented), @(skipped),
            @(layer.superlayer == parent), @(acknowledged), @(reused),
-           @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors)];
+           @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors),
+           @(candidates), @(drawnRuns), @(drawnGlyphs)];
 }
 
 static struct emacs_surface_layout
@@ -209,7 +260,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
-- (BOOL)encode:(id)source serial:(NSUInteger)serial
+- (BOOL)encode:(id)source runs:(NSArray *)runs serial:(NSUInteger)serial
 {
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
   size_t width = IOSurfaceGetWidth (surface), height = IOSurfaceGetHeight (surface);
@@ -233,14 +284,71 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
         return NO;
     }
   id<MTLCommandBuffer> command = [commands commandBuffer];
+  MTLScissorRect regions[maxRuns];
+  NSUInteger n = 0, glyphCount = 0;
+  MTLSize extent = MTLSizeMake (width, height, 1);
+  if (runs.count && !atlas)
+    atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device];
+  if (runs.count && atlas
+      && IOSurfaceLock (surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
+    {
+      MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+      pass.colorAttachments[0].texture = drawable.texture;
+      pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+      pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+      id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+      NSUInteger top = 0;
+      id selectedFont = nil;
+      /* Mode lines may arrive before the text area.  Limit each frame
+         to one font to avoid allocating a fresh page per face.  */
+      int firstBaseline = INT_MAX;
+      for (EmacsMetalRun *run in runs)
+        {
+          const struct EmacsAtlasGlyph *g = run.glyphs.bytes;
+          if (g->baseline < firstBaseline)
+            {
+              firstBaseline = g->baseline;
+              selectedFont = run.font;
+            }
+        }
+      for (EmacsMetalRun *run in runs)
+        {
+          if (!encoder || n == maxRuns)
+            break;
+          if (selectedFont != run.font)
+            continue;
+          NSUInteger count = run.glyphs.length / sizeof (struct EmacsAtlasGlyph);
+          if ([atlas drawMatching:run.glyphs.bytes count:count
+                             font:(__bridge CTFontRef)run.font scale:run.scale
+                           pixels:IOSurfaceGetBaseAddress (surface) stride:stride
+                             size:extent after:top encoder:encoder region:&regions[n]])
+            {
+              top = regions[n].y + regions[n].height;
+              glyphCount += count;
+              n++;
+            }
+        }
+      [encoder endEncoding];
+      IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
+    }
+
+  /* Copy the complement of the disjoint horizontal bands.  No source
+     pixel inside an accepted text rectangle reaches the drawable.  */
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
   if (!blit)
     return NO;
+  size_t top = 0;
+  for (NSUInteger i = 0; i < n; i++)
+    {
+      MTLScissorRect r = regions[i];
+      copy_region (blit, texture, drawable.texture, 0, top, width, r.y - top);
+      copy_region (blit, texture, drawable.texture, 0, r.y, r.x, r.height);
+      size_t right = r.x + r.width;
+      copy_region (blit, texture, drawable.texture, right, r.y, width - right, r.height);
+      top = r.y + r.height;
+    }
+  copy_region (blit, texture, drawable.texture, 0, top, width, height - top);
   MTLOrigin origin = MTLOriginMake (0, 0, 0);
-  MTLSize extent = MTLSizeMake (width, height, 1);
-  [blit copyFromTexture:texture sourceSlice:0 sourceLevel:0
-           sourceOrigin:origin sourceSize:extent toTexture:drawable.texture
-       destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
   if (readback)
     [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0
              sourceOrigin:origin sourceSize:extent toBuffer:readback
@@ -272,6 +380,12 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
     BOOL ok = result.status == MTLCommandBufferStatusCompleted
       && (!readback || matches_source (readback, (__bridge IOSurfaceRef)source));
     dispatch_async (dispatch_get_main_queue (), ^{
+      if (ok)
+        {
+          self->candidates += runs.count;
+          self->drawnRuns += n;
+          self->drawnGlyphs += glyphCount;
+        }
       [self finish:source success:ok];
     });
   }];
@@ -282,6 +396,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 - (void)enqueueLatest
 {
   id source = latest;
+  NSArray *runs = latestRuns;
   NSUInteger serial = offered;
   [busy addObject:source];
   pending = NO;
@@ -289,7 +404,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source serial:serial])
+        if (![self encode:source runs:runs serial:serial])
           dispatch_async (dispatch_get_main_queue (), ^{
             [self finish:source success:NO];
           });
@@ -297,8 +412,9 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   });
 }
 
-- (void)submit:(IOSurfaceRef)surface
+- (void)submit:(IOSurfaceRef)surface runs:(NSArray *)runs
 {
+  latestRuns = [runs copy];
   offered++;
   latest = (__bridge id)surface;
   if (failed)

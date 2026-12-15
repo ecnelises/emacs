@@ -329,10 +329,17 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
             }
         BOOL visible = ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
         NSArray *status = [[layer metalStatus] arrayByAddingObject:@(visible)];
+        /* Lisp calls can drain the autorelease pool mid-enumeration.  */
+        intmax_t values[32];
+        NSUInteger count = status.count;
+        if (count > sizeof values / sizeof *values)
+          return env->intern (env, "nil");
+        for (NSUInteger i = 0; i < count; i++)
+          values[i] = [status[i] longLongValue];
         emacs_value list = env->intern (env, "nil");
-        for (NSNumber *value in [status reverseObjectEnumerator])
+        while (count)
           {
-            emacs_value pair[] = {env->make_integer (env, value.longLongValue), list};
+            emacs_value pair[] = {env->make_integer (env, values[--count]), list};
             list = env->funcall (env, env->intern (env, "cons"), 2, pair);
           }
         return list;
