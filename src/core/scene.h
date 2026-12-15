@@ -49,7 +49,16 @@ struct emacs_scene
 };
 
 #ifdef __cplusplus
-extern "C"
+extern "C" {
 #endif
 struct emacs_scene emacs_plan_run (const struct emacs_run *run);
+
+/* Round boundaries, carrying the signed remainder between adjacent
+   cells.  For a tab, X is relative to the logical line origin.
+   ADVANCE is at least one logical pixel.  */
+int emacs_cell_width (double advance, double *remainder);
+int emacs_tab_width (int x, int columns, double advance, double *remainder);
+#ifdef __cplusplus
+}
+#endif
 #endif

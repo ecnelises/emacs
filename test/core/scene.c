@@ -19,6 +19,25 @@ sequence (struct emacs_scene scene, const char *ops, size_t body)
 int
 main (void)
 {
+  double remainder = 0;
+  int x = 0;
+  for (int i = 1; i <= 10000; ++i)
+    {
+      x += emacs_cell_width (7.2, &remainder);
+      CHECK (x == (int) (7.2 * i + 0.5));
+    }
+  remainder = 0;
+  x = 0;
+  for (int i = 0; i < 7; ++i)
+    x += emacs_cell_width (7.5, &remainder);
+  CHECK (x == 53);
+  x += emacs_tab_width (x, 8, 7.5, &remainder);
+  CHECK (x == 60 && remainder == 0);
+  CHECK (emacs_tab_width (60, 8, 7.5, &remainder) == 60);
+  CHECK (emacs_tab_width (57, 8, 7.5, &remainder) == 63);
+  CHECK (emacs_tab_width (0, 8, 6.8, &remainder) == 54);
+  CHECK (emacs_cell_width (6.8, &remainder) == 7);
+
   struct emacs_run run = {
     .kind = EMACS_RUN_TEXT, .x = -0.25, .y = 2.5, .width = 10.5,
     .height = 12, .background_width = 13, .decorated = true,

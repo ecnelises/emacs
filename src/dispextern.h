@@ -2835,6 +2835,13 @@ struct it
      pixel_width with each call to produce_glyphs.  */
   int current_x;
 
+#ifdef EMACS_CORE
+  /* Fractional part lost when snapping the previous cell boundary.
+     Valid only when continuing from cell_end_x on the same row.  */
+  double cell_remainder;
+  int cell_end_x;
+#endif
+
   /* Pixel position within a display line with a wrap prefix.  Updated
      to reflect current_x in produce_glyphs when producing glyphs from
      a prefix string and continuation_lines_width > 0, which is to

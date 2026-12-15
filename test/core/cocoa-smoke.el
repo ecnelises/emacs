@@ -363,6 +363,55 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-cell-advance ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil tab-width 8)
+      (insert (propertize (concat (make-string 41 ?M) "\n1234567\tM\tM\n"
+                                  (make-string 41 ?M))
+                          'face '(:family "Menlo" :height 125)))
+      (goto-char 1)
+      (redraw-frame)
+      (redisplay t)
+      (let* ((advance (font-get (font-at 1) :core-text-advance))
+             (origin (car (posn-x-y (posn-at-point 1)))))
+        (should (floatp advance))
+        (should (/= advance (round advance)))
+        (dotimes (i 41)
+          (let* ((pos (1+ i))
+                 (xy (posn-x-y (posn-at-point pos)))
+                 (x (+ origin (floor (+ 0.5 (* i advance))))))
+            (should (= (car xy) x))
+            (should (= (posn-point (posn-at-x-y (1+ x) (+ 2 (cdr xy)))) pos))))
+        (should (= (car (window-text-pixel-size nil 1 41))
+                   (floor (+ 0.5 (* 40 advance)))))
+        (forward-line 1)
+        (dolist (item '((8 . 8) (10 . 16)))
+          (should (= (car (posn-x-y (posn-at-point (+ (point) (car item)))))
+                     (+ origin (floor (+ 0.5 (* (cdr item) advance)))))))
+        (forward-line 1)
+        (should (= (car (posn-x-y (posn-at-point (+ (point) 40))))
+                   (+ origin (floor (+ 0.5 (* 40 advance))))))
+        (add-face-text-property 5 17 '(:foreground "red"))
+        (add-face-text-property 18 30 '(:slant italic))
+        (redisplay t)
+        (should (= (car (posn-x-y (posn-at-point 41)))
+                   (+ origin (floor (+ 0.5 (* 40 advance))))))
+        (let ((update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (redraw-frame)
+          (redisplay t)
+          (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (setq-local cursor-type 'box)
+          (dolist (pos '(7 19 23 29 31 39))
+            (goto-char pos)
+            (redisplay t))
+          (should-not (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+          (setq-local cursor-type nil)
+          (redisplay t)
+          (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))
+
 (ert-deftest core-cocoa-default-size ()
   (let ((frame (make-frame '((visibility . nil)))))
     (unwind-protect
@@ -609,6 +658,7 @@
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text
                             core-cocoa-default-size core-cocoa-font-size
+                            core-cocoa-cell-advance
                             core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))

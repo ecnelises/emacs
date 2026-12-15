@@ -1108,8 +1108,36 @@ example. Face height is reconstructed from the native size.
 The `core-cocoa-default-size` and `core-cocoa-font-size` GUI tests cover
 the default face, explicit font specs, cache reuse and separation, and
 12, 12.5 and 13 point Menlo pixels after incremental and full redraws.
-Glyph advances, cursor positions and line heights in xdisp still use
-integer pixels. No Elisp or Chez migration is required.
+No Elisp or Chez migration is required.
+
+## Monospace cell boundaries
+
+In CMake Cocoa builds the CoreText driver records the native fractional
+space advance for monospace fonts using normal CoreText metrics. Inspect
+it with `(font-get (font-at (point)) :core-text-advance)` on displayed
+text. A nil value means this font uses the existing integer path.
+
+For printable ASCII matching the space width in the text area, the
+display iterator carries the rounding remainder to the next cell.
+The C++ helpers in `src/core/scene.cpp` snap cumulative boundaries and
+tab stops to logical pixels. A 7.2 pixel advance occupies 576 pixels
+over 80 columns. A change of color can split a drawing run without
+losing the remainder. Cocoa uses the resulting glyph widths for both
+drawing and overhang measurement. The glyph matrix, cursor coordinates
+and line heights remain integral. Use `posn-at-point` for visible
+positions and `window-text-pixel-size` to measure a buffer range.
+
+New rows and jumps in X start fresh. Compositions, non-ASCII glyphs,
+stretched spaces and proportional fonts still use their original metrics
+and end the sequence. Frame sizing still uses nominal columns. This
+does not implement physical subpixel positioning or a glyph atlas.
+
+The C ABI test covers 10,000 cells and tab boundaries. The Cocoa
+`core-cocoa-cell-advance` test checks measured width, each position
+and mouse hit across 41 characters, tabs, row resets, face changes,
+italic text, cursor cleanup and full versus incremental redraws.
+The mixed text fixture's hashes can change when the default font has
+a fractional advance.
 
 ## Remaining stages
 

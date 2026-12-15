@@ -2751,6 +2751,16 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
     /* dirty workaround */
     font->space_width = size;
 
+#ifdef EMACS_CORE
+  if (glyph != kCGFontIndexInvalid && !macfont_info->screen_font
+      && macfont_info->spacing == MACFONT_SPACING_MONO)
+    {
+      double advance = mac_font_get_advance_width_for_glyph (macfont, glyph);
+      if (advance >= 1 && advance < SHRT_MAX && advance != font->space_width)
+        font->cell_advance = advance;
+    }
+#endif
+
   total_width = font->space_width;
   for (i = 1; i < 95; i++)
     {
@@ -2813,6 +2823,9 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   font->vertical_centering = 0;
 
   font_put_extra (font_object, QCcore_text_size, make_float (pixel_size));
+  if (font->cell_advance)
+    font_put_extra (font_object, QCcore_text_advance,
+                    make_float (font->cell_advance));
   return font_object;
 }
 
@@ -2882,14 +2895,27 @@ macfont_encode_char (struct font *font, int c)
   return glyph != kCGFontIndexInvalid ? glyph : FONT_INVALID_CODE;
 }
 
+/* The drawing origin already accounts for a leading box edge.  */
+static int
+macfont_run_width (struct glyph_string *s, int index)
+{
+  struct glyph *g = s->first_glyph + index;
+  return g->pixel_width - (g->left_box_line_p
+                           ? max (0, s->face->box_vertical_line_width) : 0);
+}
+
+/* When measuring a laid-out run, use the positions that macfont_draw
+   will use, including for glyphs overhanging their neighbors.  */
 static void
-macfont_text_extents (struct font *font, const unsigned int *code, int nglyphs,
-                      struct font_metrics *metrics)
+macfont_measure (struct font *font, const unsigned int *code, int nglyphs,
+                 struct font_metrics *metrics, struct glyph_string *run)
 {
   int width, i;
 
   block_input ();
   width = macfont_glyph_extents (font, code[0], metrics, NULL, 0);
+  if (run)
+    width = macfont_run_width (run, 0);
   for (i = 1; i < nglyphs; i++)
     {
       struct font_metrics m;
@@ -2907,12 +2933,25 @@ macfont_text_extents (struct font *font, const unsigned int *code, int nglyphs,
           if (m.descent > metrics->descent)
             metrics->descent = m.descent;
         }
-      width += w;
+      width += run ? macfont_run_width (run, i) : w;
     }
   unblock_input ();
 
   if (metrics)
     metrics->width = width;
+}
+
+static void
+macfont_text_extents (struct font *font, const unsigned int *code, int nglyphs,
+                      struct font_metrics *metrics)
+{
+  macfont_measure (font, code, nglyphs, metrics, NULL);
+}
+
+void
+macfont_run_extents (struct glyph_string *s, struct font_metrics *metrics)
+{
+  macfont_measure (s->font, s->char2b, s->nchars, metrics, s);
 }
 
 static int
@@ -2960,6 +2999,10 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
                  : macfont_glyph_extents (s->font, glyphs[i],
                                           NULL, &advance_delta,
                                           no_antialias_p));
+        /* Use the same snapped boundaries as hit testing and cursor
+           redraw, even if a face change splits the run.  */
+        if (s->font->cell_advance && s->first_glyph->type == CHAR_GLYPH)
+          width = macfont_run_width (s, from + i);
         positions[i].x = total_width + advance_delta;
         positions[i].y = 0;
         total_width += width;
@@ -4223,6 +4266,7 @@ syms_of_macfont (void)
   /* Core Text, for macOS.  */
   DEFSYM (Qmac_ct, "mac-ct");
   DEFSYM (QCcore_text_size, ":core-text-size");
+  DEFSYM (QCcore_text_advance, ":core-text-advance");
 
   /* The font property key specifying the font design destination.  The
      value is an unsigned integer code: 0 for WYSIWYG, and 1 for Video

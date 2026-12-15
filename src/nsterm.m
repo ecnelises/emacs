@@ -2975,7 +2975,12 @@ ns_compute_glyph_string_overhangs (struct glyph_string *s)
       if (s->first_glyph->type == CHAR_GLYPH)
 	{
 	  struct font *font = s->font;
-	  font->driver->text_extents (font, s->char2b, s->nchars, &metrics);
+#ifdef NS_IMPL_COCOA
+	  if (font->cell_advance)
+	    macfont_run_extents (s, &metrics);
+	  else
+#endif
+	    font->driver->text_extents (font, s->char2b, s->nchars, &metrics);
 	}
       else
 	{

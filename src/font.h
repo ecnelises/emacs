@@ -298,6 +298,9 @@ struct font
   /* Native size for drivers with fractional metrics, zero otherwise.  */
   double exact_pixel_size;
 
+  /* Unrounded monospace advance, or zero for integer layout.  */
+  double cell_advance;
+
   /* Height of the font.  On X window system, this is the same as
      (font->ascent + font->descent).  */
   int height;

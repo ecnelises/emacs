@@ -97,8 +97,12 @@ overhanging text.  Cocoa still draws synchronously.
 For 12.5 point text on Cocoa with the mac-ct driver, try
 (set-face-attribute 'default (selected-frame) :family "Menlo" :height 125).
 Use (font-get (font-at (point)) :core-text-size) on displayed text to
-inspect the native size.  The :size property of an opened font and the
-editor's cell widths remain integral.  Terminal rendering is unchanged.
+inspect the native size.  The :size property of an opened font is
+still integral.  In the CMake Cocoa build, printable ASCII in native
+monospace fonts can alternate between adjacent pixel widths to follow
+the fractional advance across a line.  Use posn-at-point for displayed
+coordinates instead of multiplying a column by frame-char-width.
+Terminal rendering is unchanged.
 
 Cocoa keeps fractional trackpad movement per frame.  Enable
 pixel-scroll-precision-mode to scroll by whole pixels as they accumulate.

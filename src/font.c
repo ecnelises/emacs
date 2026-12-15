@@ -225,6 +225,7 @@ font_make_object (int size, Lisp_Object entity, int pixelsize)
      so avoid dangling pointer here (Bug#17771).  */
   font->driver = NULL;
   font->exact_pixel_size = 0;
+  font->cell_advance = 0;
   XSETFONT (font_object, font);
 
   if (! NILP (entity))

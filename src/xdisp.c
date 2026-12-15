@@ -494,6 +494,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "coding.h"
 #include "region-cache.h"
 #include "font.h"
+#ifdef EMACS_CORE
+# include "core/scene.h"
+#endif
 #include "fontset.h"
 #include "blockinput.h"
 #include "xwidget.h"
@@ -31335,8 +31338,10 @@ gui_get_glyph_overhangs (struct glyph *glyph, struct frame *f, int *left, int *r
 	      if (face->overstrike)
 		pcm->rbearing++;
 
-	      if (pcm->rbearing > pcm->width)
-		*right = pcm->rbearing - pcm->width;
+	      int width = face->font->cell_advance
+		? min (pcm->width, glyph->pixel_width) : pcm->width;
+	      if (pcm->rbearing > width)
+		*right = pcm->rbearing - width;
 	      if (pcm->lbearing < 0)
 		*left = -pcm->lbearing;
 	    }
@@ -33597,6 +33602,14 @@ gui_produce_glyphs (struct it *it)
 
   it->glyph_not_available_p = false;
 
+#ifdef EMACS_CORE
+  /* Measuring and drawing use copies of the same iterator.  A new row
+     or a jump in X starts a fresh sequence of snapped cells.  */
+  double remainder = (it->current_x && it->current_x == it->cell_end_x
+                      ? it->cell_remainder : 0);
+  bool fractional = false;
+#endif
+
   if (it->what == IT_CHARACTER)
     {
       unsigned char2b;
@@ -33707,6 +33720,16 @@ gui_produce_glyphs (struct it *it)
 	    = it->char_to_display == ' ' && !NILP (it->space_width);
 	  if (stretched_p)
 	    it->pixel_width *= XFLOATINT (it->space_width);
+#ifdef EMACS_CORE
+	  else if (font->cell_advance && pcm && it->area == TEXT_AREA
+		   && pcm->width == font->space_width
+		   && it->char_to_display >= ' ' && it->char_to_display <= '~')
+	    {
+	      it->pixel_width = emacs_cell_width (font->cell_advance, &remainder);
+	      fractional = true;
+	      pcm->width = it->pixel_width;
+	    }
+#endif
 
 	  IT_APPLY_FACE_BOX(it, face);
 
@@ -33877,13 +33900,22 @@ gui_produce_glyphs (struct it *it)
 		    x += it->stretch_adjust;
 		}
 
-	      int next_tab_x = ((1 + x + tab_width - 1) / tab_width) * tab_width;
-
-	      /* If the distance from the current position to the next tab
-		 stop is less than a space character width, use the
-		 tab stop after that.  */
-	      if (next_tab_x - x < font->space_width)
-		next_tab_x += tab_width;
+	      int next_tab_x;
+#ifdef EMACS_CORE
+	      if (font->cell_advance && it->area == TEXT_AREA)
+		{
+		  next_tab_x = x + emacs_tab_width (x, it->tab_width,
+						    font->cell_advance, &remainder);
+		  fractional = true;
+		}
+	      else
+#endif
+		{
+		  next_tab_x = ((1 + x + tab_width - 1) / tab_width) * tab_width;
+		  /* Skip a stop less than one space away.  */
+		  if (next_tab_x - x < font->space_width)
+		    next_tab_x += tab_width;
+		}
 	      if (!NILP (Vdisplay_line_numbers) && it->line_number_produced_p)
 		{
 		  next_tab_x += it->lnum_pixel_width;
@@ -34339,6 +34371,10 @@ gui_produce_glyphs (struct it *it)
   if (it->area == TEXT_AREA)
     {
       it->current_x += it->pixel_width;
+#ifdef EMACS_CORE
+      it->cell_end_x = it->current_x;
+      it->cell_remainder = fractional ? remainder : 0;
+#endif
 
       if (it->continuation_lines_width
 	  && it->string_from_prefix_prop_p)

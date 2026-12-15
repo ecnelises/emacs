@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <iterator>
+#include <cmath>
+#include <climits>
 
 namespace {
 constexpr emacs_rect
@@ -63,4 +65,28 @@ emacs_scene
 emacs_plan_run (const emacs_run *run)
 {
   return plan (*run);
+}
+
+int
+emacs_cell_width (double advance, double *remainder)
+{
+  double sum = advance + *remainder;
+  int width = static_cast<int> (sum + 0.5);
+  *remainder = sum - width;
+  return width;
+}
+
+int
+emacs_tab_width (int x, int columns, double advance, double *remainder)
+{
+  double interval = advance * columns;
+  double start = x + *remainder;
+  double stop = (std::floor (start / interval) + 1) * interval;
+  // Compare snapped boundaries so a full last cell still fits even
+  // when it is one pixel narrower than the rounded space width.
+  if (std::floor (stop + 0.5) < std::floor (start + advance + 0.5))
+    stop += interval;
+  double width = std::floor (stop + 0.5) - x;
+  *remainder = stop - (x + width);
+  return static_cast<int> (std::min (width, double (INT_MAX)));
 }
