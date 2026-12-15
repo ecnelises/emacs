@@ -9,16 +9,22 @@
 
 (require 'cl-lib)
 
-(declare-function internal--buffer-snapshot-text "editfns.c" ())
+(declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
+(declare-function internal--snapshot-copy-text "editfns.c" (storage))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
+
+(defvar cf-emacs--snapshot-cache
+  (make-hash-table :test 'eq :weakness 'key-and-value)
+  "Latest live storage per buffer.  Native capture checks the version.")
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
   (buffer nil :read-only t)
   (tick nil :read-only t)
   (begin nil :read-only t)
-  (text nil :read-only t))
+  (size nil :read-only t)
+  (storage nil :read-only t))
 
 (defun cf-emacs--unicode-text (text)
   "Reject TEXT that cannot round-trip as UTF-8 scalar values."
@@ -36,15 +42,26 @@ to submit edits to the original buffer.  Read-only buffers can be read."
     (let ((begin (point-min)))
       (cf-emacs--snapshot-create
        :buffer (current-buffer) :tick (buffer-chars-modified-tick) :begin begin
-       :text (if (fboundp 'internal--buffer-snapshot-text)
-                 (or (internal--buffer-snapshot-text)
-                     (user-error "Expected Unicode text without raw bytes or surrogates"))
-               (cf-emacs--unicode-text
-                (buffer-substring-no-properties begin (point-max))))))))
+       :size (- (point-max) begin)
+       :storage
+       (if (fboundp 'internal--buffer-snapshot)
+           (let* ((source (current-buffer))
+                  (old (gethash source cf-emacs--snapshot-cache))
+                  (new (internal--buffer-snapshot old)))
+             (unless new
+               (user-error "Expected Unicode text without raw bytes or surrogates"))
+             (unless (eq old new)
+               (puthash source new cf-emacs--snapshot-cache))
+             new)
+         (cf-emacs--unicode-text
+          (buffer-substring-no-properties begin (point-max))))))))
 
 (defun cf-emacs-snapshot-text (snapshot)
   "Return a property-free copy of the captured text of SNAPSHOT."
-  (copy-sequence (cf-emacs--snapshot-text snapshot)))
+  (let ((storage (cf-emacs--snapshot-storage snapshot)))
+    (if (stringp storage)
+        (copy-sequence storage)
+      (internal--snapshot-copy-text storage))))
 
 (defun cf-emacs-snapshot-current-p (snapshot)
   "Return non-nil if SNAPSHOT still matches its source text and bounds."
@@ -54,7 +71,7 @@ to submit edits to the original buffer.  Read-only buffers can be read."
            (and enable-multibyte-characters
                 (= (cf-emacs--snapshot-tick snapshot) (buffer-chars-modified-tick))
                 (= (cf-emacs--snapshot-begin snapshot) (point-min))
-                (= (length (cf-emacs--snapshot-text snapshot))
+                (= (cf-emacs--snapshot-size snapshot)
                    (- (point-max) (point-min))))))))
 
 (defun cf-emacs--prepare-edits-fallback (edits size)
@@ -120,7 +137,7 @@ snapshots and overlapping ranges.  Commit as a single undo step."
         (batch (funcall (if (fboundp 'internal--snapshot-prepare-edits)
                             #'internal--snapshot-prepare-edits
                           #'cf-emacs--prepare-edits-fallback)
-                        edits (length (cf-emacs--snapshot-text snapshot)))))
+                        edits (cf-emacs--snapshot-size snapshot))))
     (when batch
       (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
         (barf-if-buffer-read-only)

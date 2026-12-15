@@ -4884,12 +4884,15 @@ write_snapshot_input (int fd, void *data)
 DEFUN ("internal--process-send-snapshot", Finternal__process_send_snapshot,
        Sinternal__process_send_snapshot, 2, 2, 0,
        doc: /* Queue the literal bytes of TEXT on a fresh child PROCESS pipe.
-TEXT must already contain validated UTF-8.  Close stdin after writing.
+TEXT is snapshot storage or a string containing validated UTF-8.
+Close stdin after writing.
 No other writes may be made to PROCESS.  */)
   (Lisp_Object process, Lisp_Object text)
 {
   CHECK_PROCESS (process);
-  CHECK_STRING (text);
+  bool shared = PSEUDOVECTORP (text, PVEC_SNAPSHOT);
+  if (!shared)
+    CHECK_STRING (text);
   struct Lisp_Process *p = XPROCESS (process);
   int fd = p->outfd;
   struct stat st;
@@ -4906,10 +4909,16 @@ No other writes may be made to PROCESS.  */)
   if (fcntl (fd, F_SETNOSIGPIPE, 1) < 0)
     report_file_error ("Configuring input pipe", Qnil);
 #endif
-  /* The caller may mutate its string before the next event loop.  */
-  Lisp_Object copy = make_uninit_string (SBYTES (text));
-  memcpy (SDATA (copy), SDATA (text), SBYTES (text));
-  pset_snapshot_input (p, copy);
+  /* The process roots the private string independently of the handle.
+     Caller-owned strings can still change before the next event loop.  */
+  if (shared)
+    pset_snapshot_input (p, XSNAPSHOT (text)->text);
+  else
+    {
+      Lisp_Object copy = make_uninit_string (SBYTES (text));
+      memcpy (SDATA (copy), SDATA (text), SBYTES (text));
+      pset_snapshot_input (p, copy);
+    }
   add_write_fd (fd, write_snapshot_input, &chan_process[p->infd]);
   return Qnil;
 }

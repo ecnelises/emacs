@@ -1010,6 +1010,7 @@ enum pvec_type
   PVEC_TS_NODE,
   PVEC_TS_COMPILED_QUERY,
   PVEC_SQLITE,
+  PVEC_SNAPSHOT,
 
   /* These should be last, for internal_equal and sxhash_obj.  */
   PVEC_CLOSURE,
@@ -4145,6 +4146,24 @@ elogb (unsigned long long int n)
    in practice, and the code below assumes this so a compiler can
    generate better code if EMACS_INT is 64 bits.  */
 typedef intmax_t modiff_count;
+
+/* Private validated UTF-8.  Both Lisp slots are traced.  Never expose
+   text itself to Lisp or retain SDATA across a possible collection.  */
+struct Lisp_Snapshot
+{
+  union vectorlike_header header;
+  Lisp_Object source;
+  Lisp_Object text;
+  modiff_count version;
+  ptrdiff_t begin;
+};
+
+INLINE struct Lisp_Snapshot *
+XSNAPSHOT (Lisp_Object value)
+{
+  eassert (PSEUDOVECTORP (value, PVEC_SNAPSHOT));
+  return XUNTAG (value, Lisp_Vectorlike, struct Lisp_Snapshot);
+}
 
 INLINE modiff_count
 modiff_incr (modiff_count *a, ptrdiff_t len)

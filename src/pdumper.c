@@ -3079,6 +3079,7 @@ dump_vectorlike (struct dump_context *ctx,
     case PVEC_USER_PTR:
     case PVEC_MUTEX:
     case PVEC_CONDVAR:
+    case PVEC_SNAPSHOT:
     case PVEC_SQLITE:
     case PVEC_MODULE_FUNCTION:
     case PVEC_SYMBOL_WITH_POS:

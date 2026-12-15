@@ -1682,16 +1682,24 @@ use `buffer-substring-no-properties' instead.  */)
 }
 
 #ifdef EMACS_CORE
-DEFUN ("internal--buffer-snapshot-text", Finternal__buffer_snapshot_text,
-       Sinternal__buffer_snapshot_text, 0, 0, 0,
-       doc: /* Copy accessible Unicode text without properties.
+DEFUN ("internal--buffer-snapshot", Finternal__buffer_snapshot,
+       Sinternal__buffer_snapshot, 0, 1, 0,
+       doc: /* Capture accessible Unicode text, reusing matching STORAGE.
 Return nil for unibyte buffers or characters outside Unicode.  */)
-  (void)
+  (Lisp_Object storage)
 {
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
 
   ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
+  if (PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    {
+      struct Lisp_Snapshot *old = XSNAPSHOT (storage);
+      if (EQ (old->source, Fcurrent_buffer ()) && old->version == CHARS_MODIFF
+          && old->begin == BEGV && SCHARS (old->text) == chars)
+        return storage;
+    }
+
   Lisp_Object text = make_uninit_multibyte_string (chars, bytes);
   /* Borrow gap-buffer addresses only after allocating the result.  */
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
@@ -1699,7 +1707,26 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
                             BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
                             BYTE_POS_ADDR (split), ZV_BYTE - split))
     return Qnil;
-  return text;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&text, 1);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, text, PVEC_SNAPSHOT);
+  s->source = Fcurrent_buffer ();
+  s->text = text;
+  s->version = CHARS_MODIFF;
+  s->begin = BEGV;
+  XSETPSEUDOVECTOR (storage, s, PVEC_SNAPSHOT);
+  return unbind_to (roots, storage);
+}
+
+DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
+       Sinternal__snapshot_copy_text, 1, 1, 0,
+       doc: /* Return a fresh mutable copy of the text in STORAGE.  */)
+  (Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  return Fcopy_sequence (XSNAPSHOT (storage)->text);
 }
 
 DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,
@@ -4983,7 +5010,8 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbyte_to_string);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
-  defsubr (&Sinternal__buffer_snapshot_text);
+  defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_prepare_edits);
 #endif
   defsubr (&Sinternal__snapshot_replace);

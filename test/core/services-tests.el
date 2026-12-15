@@ -385,11 +385,20 @@
             (buffer-enable-undo)
             (insert (make-string 1000000 ?😀))
             (let* (result
+                   (held (when (cf-emacs-capability-p 'shared-snapshot)
+                           (cf-emacs-buffer-snapshot)))
+                   (before (nth 4 (memory-use-counts)))
                    (proc (cf-emacs-chez-edit script (lambda (r) (setq result r))))
+                   (allocated (- (nth 4 (memory-use-counts)) before))
                    (timer (run-at-time 0.02 nil (lambda () (with-temp-file gate)))))
               (unwind-protect
                   (progn
                     (should-not (internal--process-snapshot-sent-p proc))
+                    ;; Count string characters, allowing for subprocess setup
+                    ;; but excluding even one more copy of the source.
+                    (when held
+                      (should (cf-emacs-snapshot-current-p held))
+                      (should (< allocated (buffer-size))))
                     (garbage-collect)
                     (with-timeout (6 (ert-fail "Timed out waiting for slow reader"))
                       (while (not result) (accept-process-output proc 0.05)))

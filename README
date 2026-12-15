@@ -28,9 +28,10 @@ accessible bounds can abort the transaction.  Defer such edits until
 the command finishes.  Scheme scripts keep the same edit format.
 
 On macOS, Chez input now drains through the event loop so a
-slow script can wait while Emacs handles other events.  Snapshot capture
-still copies text on the main thread.  See EVOLUTION.md for the API,
-Scheme library and roadmap.
+slow script can wait while Emacs handles other events.  CMake builds
+share one immutable text copy between concurrent readers of the same
+buffer version and range.  The first capture still copies text on the
+main thread.  See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 
 Cocoa input methods and Eglot share UTF-16 position conversion.

@@ -235,6 +235,7 @@ a fixed set of types.  */)
 	case PVEC_MARKER: return Qmarker;
 	case PVEC_SYMBOL_WITH_POS: return Qsymbol_with_pos;
 	case PVEC_OVERLAY: return Qoverlay;
+	case PVEC_SNAPSHOT: return Qsnapshot_storage;
 	case PVEC_FINALIZER: return Qfinalizer;
 	case PVEC_USER_PTR: return Quser_ptr;
         case PVEC_WINDOW_CONFIGURATION: return Qwindow_configuration;
@@ -4202,6 +4203,7 @@ syms_of_data (void)
   DEFSYM (Qmarker, "marker");
   DEFSYM (Qsymbol_with_pos, "symbol-with-pos");
   DEFSYM (Qoverlay, "overlay");
+  DEFSYM (Qsnapshot_storage, "snapshot-storage");
   DEFSYM (Qfinalizer, "finalizer");
   DEFSYM (Qmodule_function, "module-function");
   DEFSYM (Qnative_comp_unit, "native-comp-unit");

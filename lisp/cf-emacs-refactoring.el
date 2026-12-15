@@ -27,6 +27,8 @@
   (pcase feature
     ('buffer-snapshot (and (fboundp 'cf-emacs-apply-edits)
                            (fboundp 'internal--snapshot-replace)))
+    ('shared-snapshot (and (fboundp 'internal--buffer-snapshot)
+                           (fboundp 'internal--snapshot-copy-text)))
     ('buffer-utf16 (and (fboundp 'buffer-utf16-offset)
                         (fboundp 'buffer-utf16-position)))
     ('command-jank (fboundp 'command-jank-samples))
@@ -156,8 +158,9 @@ CALLBACK receives the edit count or an error object.  Return the process."
                      (set-process-sentinel process #'ignore)
                      (cf-emacs--finish process output stderr snapshot async callback)))))
           (if async
-              (internal--process-send-snapshot proc (cf-emacs--snapshot-text snapshot))
-            (process-send-string proc (cf-emacs--snapshot-text snapshot))
+              (internal--process-send-snapshot
+               proc (cf-emacs--snapshot-storage snapshot))
+            (process-send-string proc (cf-emacs-snapshot-text snapshot))
             (process-send-eof proc))
           (prog1 proc (setq started t)))
       (unless started

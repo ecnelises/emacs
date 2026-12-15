@@ -3225,6 +3225,7 @@ cleanup_vector (struct Lisp_Vector *vector)
     case PVEC_XWIDGET:
     case PVEC_XWIDGET_VIEW:
     case PVEC_TS_NODE:
+    case PVEC_SNAPSHOT:
     case PVEC_SQLITE:
     case PVEC_CLOSURE:
     case PVEC_CHAR_TABLE:

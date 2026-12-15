@@ -177,6 +177,16 @@ copying. The C adapter in `editfns.c` owns the buffer positions, narrowing
 and allocation. It borrows addresses only after allocating the result.
 Neither the source buffer nor an Emacs object pointer escapes into C++.
 
+With `(cf-emacs-capability-p 'shared-snapshot)`, an opaque
+`snapshot-storage` object holds the private string and its source.
+Both slots are traced by GC. A weak table remembers the latest live
+handle per buffer. The native code checks buffer identity, character
+tick, accessible start and character count before reuse. Narrowing or
+text edits can require a fresh copy. Property changes alone do not.
+Earlier readers keep their content even after the source is killed.
+Calling `cf-emacs-snapshot-text` explicitly creates a mutable copy.
+Rebuild the executable and dump together for the new object type.
+
 The same core plans edits from right to left with `emacs_plan_edit`.
 It checks range order, Unicode scalar counts and intermediate character
 limits before the first mutation. Insertions at the same offset retain
@@ -572,10 +582,12 @@ data. The host cannot tell how much the script actually read.
 This path has been exercised on macOS. Linux has a separate SIGPIPE
 handling path awaiting native verification. Other builds fall back to
 `process-send-string` if the native writer is unavailable. Snapshot
-capture, a private copy for the writer, JSON parsing and edit application
-still run on the editor thread. Peak memory includes both text copies.
+capture, JSON parsing and edit application still run on the editor thread.
+The native writer roots the shared string directly and tracks its own
+offset. Plain string inputs still require a defensive copy.
 The `cf-chez-backpressure` integration test gates a four-million-byte
-reader on an Emacs timer to check responsiveness without timing thresholds.
+reader on an Emacs timer. With a live snapshot it checks that starting
+the script allocates fewer string characters than a full text copy.
 
 For a Scheme extension, put a script beside `trim.ss` and use the following
 pattern. This example inserts a prefix only when the snapshot is nonempty.
@@ -617,8 +629,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend native snapshot capture to shared storage. Reuse the C++ edit
-   planner as persistent rope storage and asynchronous file I/O arrive.
+4. Share unchanged portions across different versions using persistent
+   rope storage. Reuse the C++ edit planner and introduce asynchronous
+   file I/O. Current sharing covers identical versions and ranges.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

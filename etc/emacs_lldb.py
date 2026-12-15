@@ -68,6 +68,7 @@ class Lisp_Object:
         "PVEC_CONDVAR": "Lisp_CondVar",
         "PVEC_MODULE_FUNCTION": "struct Lisp_Module_Function",
         "PVEC_NATIVE_COMP_UNIT": "struct Lisp_Native_Comp_Unit",
+        "PVEC_SNAPSHOT": "struct Lisp_Snapshot",
         "PVEC_SQLITE": "struct Lisp_Sqlite",
         "PVEC_CLOSURE": "struct Lisp_Vector",
         "PVEC_CHAR_TABLE": "struct Lisp_Vector",
