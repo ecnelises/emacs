@@ -47,6 +47,58 @@
             (kill-buffer reader)
             (should-not (process-live-p proc))))))))
 
+(ert-deftest cf-page-revalidate ()
+  (let ((first (make-string 32768 ?x)))
+    (cf-page-test (concat first "tail")
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (equal first (cf-page-wait)))
+        (should-not cf-emacs-remote--reused)
+        (cf-emacs-remote-next)
+        (should (equal "tail" (cf-page-wait)))
+        (cf-emacs-remote-previous)
+        (should (equal first (cf-page-wait)))
+        (should cf-emacs-remote--reused)
+        ;; A replacement invalidates the descriptor even on a cache hit.
+        (rename-file (make-temp-file "new" nil nil (concat first "changed")) path t)
+        (cf-emacs-remote-next)
+        (should-not (cf-page-wait))
+        (should (equal (buffer-string) first))
+        (cf-emacs-remote-refresh)
+        (should (equal first (cf-page-wait)))
+        (should cf-emacs-remote--reused)
+        (should (= cf-emacs-remote--size 32775))
+        (cf-emacs-remote-next)
+        (should (equal "changed" (cf-page-wait)))
+        (should-not cf-emacs-remote--reused)
+        (write-region "short" nil path nil 'silent)
+        (cf-emacs-remote-refresh)
+        (should-not (cf-page-wait))
+        (should (equal "changed" (buffer-string)))
+        (cf-emacs-remote-refresh t)
+        (should (equal "short" (cf-page-wait)))
+        (should-not cf-emacs-remote--reused)))))
+
+(ert-deftest cf-page-cache-limit ()
+  (cf-page-test (make-string (* 9 32768) ?x)
+    (setq reader (cf-emacs-view-large-file path))
+    (with-current-buffer reader
+      (dotimes (i 9)
+        (unless (zerop i) (cf-emacs-remote-next))
+        (should (= (length (cf-page-wait)) 32768))
+        (should-not cf-emacs-remote--reused))
+      (should (= (length cf-emacs-remote--cache) 8))
+      (should-not (assq 0 cf-emacs-remote--cache))
+      (cf-emacs-remote-goto 0)
+      (should (cf-page-wait))
+      (should-not cf-emacs-remote--reused))))
+
+(ert-deftest cf-page-digest ()
+  (should (equal (internal--page-digest "abc")
+                 "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"))
+  (should-error (internal--page-digest "😀"))
+  (should-error (internal--page-digest (make-string 32772 ?x))))
+
 (ert-deftest cf-page-sparse ()
   (cf-page-test ""
     (let ((coding-system-for-write 'no-conversion)
@@ -91,6 +143,9 @@
     (setq reader (cf-emacs-view-large-file path))
     (with-current-buffer reader
       (should (equal "" (cf-page-wait)))
+      (cf-emacs-remote-refresh)
+      (should (equal "" (cf-page-wait)))
+      (should cf-emacs-remote--reused)
       (should-error (cf-emacs-remote-next))))
   (cf-page-test (unibyte-string 255)
     (setq reader (cf-emacs-view-large-file path))
@@ -124,13 +179,17 @@
           (should-error (cf-emacs-remote-view "example" "relative") :type 'user-error)
           (cf-page-test "ok"
             (setq reader (cf-emacs-remote-view "example" path))
-            (with-current-buffer reader (should (equal (cf-page-wait) "ok")))))
+            (with-current-buffer reader
+              (should (equal (cf-page-wait) "ok"))
+              (cf-emacs-remote-refresh)
+              (should (equal (cf-page-wait) "ok"))
+              (should cf-emacs-remote--reused))))
       (delete-directory dir t))))
 
 (ert-deftest cf-page-bad-reply ()
   (with-temp-buffer
     (setq cf-emacs-remote--pending 0)
-    (dolist (bad '("bad\n" "ER1 0 3 0 3\nmore" "ER1 0 99999 0 1\na"
+    (dolist (bad '("SAME 0 0 0 0\n" "SAME 0 3 0 3\nabc" "bad\n" "ER1 0 3 0 3\nmore" "ER1 0 99999 0 1\na"
                    "ER1 1 1 0 1\na" "ER1 0 5 0 4\n1234"))
       (setq cf-emacs-remote--input "")
       (should-error (cf-emacs-remote--receive bad))

@@ -54,6 +54,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "buffer.h"
 #ifdef EMACS_CORE
 #include "snapshot-history.h"
+#include "core/blake3.h"
 #endif
 #include "window.h"
 #include "blockinput.h"
@@ -1944,6 +1945,19 @@ copy_snapshot_range (const struct Lisp_Snapshot *s, unsigned char *dest,
 {
   if (!emacs_rope_copy (s->rope, start, end, dest))
     emacs_abort ();
+}
+
+DEFUN ("internal--page-digest", Finternal__page_digest,
+       Sinternal__page_digest, 1, 1, 0,
+       doc: /* Return the BLAKE3 hex digest of unibyte page DATA.  */)
+  (Lisp_Object data)
+{
+  CHECK_STRING (data);
+  if (STRING_MULTIBYTE (data) || SBYTES (data) > EMACS_ROPE_BLOCK_BYTES + 3)
+    error ("Expected a bounded unibyte page");
+  char digest[65];
+  emacs_blake3_hex (SDATA (data), SBYTES (data), digest);
+  return make_unibyte_string (digest, 64);
 }
 
 DEFUN ("internal--snapshot-load", Finternal__snapshot_load,
@@ -5388,6 +5402,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__page_digest);
   defsubr (&Sinternal__snapshot_load);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);

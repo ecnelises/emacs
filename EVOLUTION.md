@@ -695,6 +695,10 @@ Use `M-x cf-emacs-view-large-file` for a local file or
 absolute path. Both commands are available after loading
 `cf-emacs-refactoring`. Use **n** and **p** for adjacent pages, **g**
 for a zero-based page number and **q** to close the process and buffer.
+Press **r** to reopen at the current page after a change or disconnect.
+Use **C-u r** to reopen at page zero if the file has shrunk. Reopening
+creates a new helper process and, for SSH, a new SSH invocation. The
+previous text stays visible until the new page arrives.
 The buffer is a read-only view with no visited file or undo history.
 To start directly at a known page from Elisp, use
 
@@ -735,8 +739,25 @@ payload bytes. All numbers are decimal. Only one request can be pending.
 The process retains the descriptor until the session closes. File size,
 device, inode, modification time and status-change time are checked on
 both the descriptor and path before and after each read. A mismatch
-stops the session and leaves the previous page visible. There is no
-continuous file watcher or content hash check.
+stops the session and leaves the previous page visible.
+
+Each viewer holds up to eight recently used raw payloads in memory
+(at most 262,168 bytes plus object overhead). On revisits, including
+after reopening, it sends `C digest number` with a 64-digit lowercase
+BLAKE3-256 hex digest of the cached bytes at that page number. The helper
+reads and validates the requested page as usual. A match replaces the
+normal reply with `SAME number fileSize start payloadSize` and LF only.
+The viewer checks the range and cached length before redisplaying the
+bytes. A miss transfers the entire requested page. Upgrade the remote
+helper alongside the editor because older readers reject `C` requests.
+
+This saves transfer on unchanged pages. It still costs a round trip and
+a disk read per request. The digest compares content within a trusted
+session and provides no authentication. There is no whole-file hash,
+continuous file watcher, shifted-block matching or write synchronization.
+The C++ core implements one-shot unkeyed BLAKE3 without a runtime LLVM
+dependency. `core.blake3` tests against independently generated LLVM
+digests at compression, chunk and page boundaries.
 
 Page boundaries are at multiples of 32,768 bytes rounded down to a
 UTF-8 scalar boundary. A read needs at most three preceding bytes and
@@ -748,7 +769,8 @@ memory but does not provide global line numbers or editable snapshots.
 `tools.remote` exercises the standalone framing and range checks.
 `editor.remote-pages` checks out-of-order reads, a direct jump to the
 last four bytes of a 512 MiB sparse fixture, file replacement, interrupted
-requests, malformed replies and UTF-8 boundaries. Its SSH test uses
+requests, malformed replies, cache eviction, revalidation after file
+replacement, truncation recovery and UTF-8 boundaries. Its SSH test uses
 a local executable stand-in. A real host connection remains unverified.
 
 ### Asynchronous file insertion
@@ -1934,8 +1956,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Verify the SSH page reader on remote hosts, add versioned chunk
-   synchronization and connect the multiplexed editing sessions across
+6. Verify conditional page transfer on remote hosts, extend read-only
+   revalidation to file notifications and versioned edit synchronization,
+   and connect the multiplexed editing sessions across
    hosts. Keep the local server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

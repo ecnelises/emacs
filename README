@@ -85,10 +85,13 @@ for edits and lookup by character offset.  See EVOLUTION.md for examples.
 
 For large UTF-8 files, load cf-emacs-refactoring and run
 M-x cf-emacs-view-large-file.  The read-only viewer requests one page
-at a time.  Use n and p to turn pages, g to jump to a zero-based page
-and q to close the session.  M-x cf-emacs-remote-view uses the same
-viewer over SSH with a host alias and absolute path.  The remote host
-must already have emacs-remote on PATH and support noninteractive SSH.
+at a time.  Use n and p to turn pages, g to jump to a zero-based page,
+r to reopen at that page, C-u r to restart at page zero and q to close.
+The last eight pages can be reused after a BLAKE3 comparison.  The
+header shows Revalidated when no page body was retransmitted.
+M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
+and absolute path.  Install the matching emacs-remote on the remote
+PATH and configure noninteractive SSH before using it.
 
 Build the standalone Unix helper with
 

@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-tree build, e.g. cmake -S . -B out")
 endif()
 
-add_library(emacs_core STATIC src/core/newline.cpp src/core/utf16.cpp
+add_library(emacs_core STATIC src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/scene.cpp
                               src/core/damage.cpp src/core/raster.cpp
                               src/core/regions.cpp src/core/ttykey.cpp)
@@ -33,6 +33,10 @@ if(BUILD_TESTING)
   add_test(NAME tools.hexl COMMAND "${CMAKE_COMMAND}"
     "-DHEXL=$<TARGET_FILE:hexl>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl.cmake")
   set_tests_properties(tools.hexl PROPERTIES TIMEOUT 15)
+  add_executable(blake3_test test/core/blake3.cpp)
+  target_link_libraries(blake3_test PRIVATE emacs_core)
+  add_test(NAME core.blake3 COMMAND blake3_test)
+
   add_executable(handles_test test/core/handles.cpp)
   target_link_libraries(handles_test PRIVATE emacs_core)
   add_test(NAME core.handles COMMAND handles_test)

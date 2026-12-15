@@ -28,3 +28,19 @@ reject("${open}P 2\n" 7)
 reject("${open}P 9223372036854775807\n" 7)
 string(LENGTH "${dir}" dir_length)
 reject("ER1 ${dir_length}\n${dir}P 0\n" 3)
+
+# Conditional requests must still check the range.  Only a matching
+# BLAKE3 digest can omit the payload, with no separator before the next frame.
+file(WRITE "${path}" "abc")
+set(digest "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+string(REPEAT "0" 64 miss)
+file(WRITE "${dir}/input" "${open}C ${digest} 0\nC ${miss} 0\n")
+execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
+  OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
+if(NOT result STREQUAL "SAME 0 3 0 3\nER1 0 3 0 3\nabc")
+  message(FATAL_ERROR "Unexpected conditional reply: ${result}")
+endif()
+reject("${open}C ${digest} 1\n" 7)
+reject("${open}C abc 0\n" 1)
+string(REPEAT "z" 64 bad)
+reject("${open}C ${bad} 0\n" 1)

@@ -10,6 +10,12 @@
 (require 'cf-emacs-refactoring)
 (declare-function internal--process-send-frame "process.c" (process frame))
 
+(declare-function internal--page-digest "editfns.c" (data))
+
+(defvar-local cf-emacs-remote--command nil)
+(defvar-local cf-emacs-remote--opening nil)
+(defvar-local cf-emacs-remote--cache nil)
+(defvar-local cf-emacs-remote--reused nil)
 (defconst cf-emacs-remote--block 32768)
 (defvar-local cf-emacs-remote--process nil)
 (defvar-local cf-emacs-remote--stderr nil)
@@ -44,16 +50,18 @@
    (cond (cf-emacs-remote--failure (format " Stopped: %s" cf-emacs-remote--failure))
          (cf-emacs-remote--pending (format " Loading page %d" cf-emacs-remote--pending))
          (cf-emacs-remote--page
-          (format " Page %d/%d   Byte %d of %d"
+          (format " Page %d/%d   Byte %d of %d%s"
                   cf-emacs-remote--page (cf-emacs-remote--last)
-                  cf-emacs-remote--start cf-emacs-remote--size)))
-   "   n/p Next/previous   g Jump   q Close"))
+                  cf-emacs-remote--start cf-emacs-remote--size
+                  (if cf-emacs-remote--reused "   Revalidated" ""))))
+   "   n/p Next/previous   g Jump   r Refresh   q Close"))
 
 (defvar-keymap cf-emacs-remote-mode-map
   :parent special-mode-map
   "n" #'cf-emacs-remote-next
   "p" #'cf-emacs-remote-previous
   "g" #'cf-emacs-remote-goto
+  "r" #'cf-emacs-remote-refresh
   "q" #'cf-emacs-remote-quit)
 
 (define-derived-mode cf-emacs-remote-mode special-mode "File Page"
@@ -68,6 +76,13 @@
   (interactive)
   (quit-window t))
 
+(defun cf-emacs-remote--request (page)
+  "Offer a cached page for content comparison by the helper."
+  (let ((entry (assq page cf-emacs-remote--cache)))
+    (if entry
+        (format "C %s %d\n" (internal--page-digest (cdr entry)) page)
+      (format "P %d\n" page))))
+
 (defun cf-emacs-remote-goto (page)
   "Request zero-based PAGE.  Keep the old text until delivery succeeds."
   (interactive "nPage (from 0): ")
@@ -76,7 +91,7 @@
   (when cf-emacs-remote--pending (user-error "Page request in progress"))
   (unless (and (natnump page) (<= page (cf-emacs-remote--last)))
     (user-error "Page outside file"))
-  (internal--process-send-frame cf-emacs-remote--process (format "P %d\n" page))
+  (internal--process-send-frame cf-emacs-remote--process (cf-emacs-remote--request page))
   (setq cf-emacs-remote--pending page)
   (force-mode-line-update))
 
@@ -90,7 +105,7 @@
   (interactive)
   (cf-emacs-remote-goto (1- (or cf-emacs-remote--page 0))))
 
-(defun cf-emacs-remote--publish (page size start payload)
+(defun cf-emacs-remote--publish (page size start payload reused)
   (when (buffer-modified-p) (error "Page has local edits"))
   (let* ((text (cf-emacs--unicode-text (decode-coding-string payload 'utf-8-unix)))
          (inhibit-read-only t))
@@ -101,7 +116,12 @@
     (insert text)
     (goto-char (point-min))
     (set-buffer-modified-p nil)
-    (setq cf-emacs-remote--page page cf-emacs-remote--size size
+    (let ((cache (assq-delete-all page cf-emacs-remote--cache)))
+      (setq cf-emacs-remote--cache (cons (cons page payload) cache))
+      (when (nthcdr 8 cf-emacs-remote--cache)
+        (setcdr (nthcdr 7 cf-emacs-remote--cache) nil)))
+    (setq cf-emacs-remote--reused reused
+          cf-emacs-remote--page page cf-emacs-remote--size size
           cf-emacs-remote--start start cf-emacs-remote--input ""
           cf-emacs-remote--pending nil)
     (force-mode-line-update)))
@@ -118,10 +138,12 @@
     (when newline
       (let ((header (substring data 0 newline))
             (case-fold-search nil))
-        (unless (string-match "\\`ER1 [0-9]+ [0-9]+ [0-9]+ [0-9]+\\'" header)
+        (unless (string-match "\\`\\(?:ER1\\|SAME\\) [0-9]+ [0-9]+ [0-9]+ [0-9]+\\'" header)
           (error "Invalid page header"))
         (pcase-let* ((`(,page ,size ,start ,bytes)
                       (mapcar #'string-to-number (cdr (split-string header))))
+                     (same (string-prefix-p "SAME " header))
+                     (cached (and same (assq page cf-emacs-remote--cache)))
                      (nominal (* page cf-emacs-remote--block))
                      (limit (min size (+ nominal cf-emacs-remote--block)))
                      (received (- (length data) newline 1)))
@@ -132,10 +154,13 @@
                        (<= (- nominal 3) start nominal)
                        (<= (if (= limit size) limit (- limit 3)) (+ start bytes) limit)
                        (or (> bytes 0) (zerop size))
-                       (<= received bytes))
+                       (if same
+                           (and cached (zerop received) (= bytes (length (cdr cached))))
+                         (<= received bytes)))
             (error "Invalid page range"))
-          (when (= received bytes)
-            (cf-emacs-remote--publish page size start (substring data (1+ newline)))))))))
+          (when (or same (= received bytes))
+            (cf-emacs-remote--publish
+             page size start (if same (cdr cached) (substring data (1+ newline))) same)))))))
 
 (defun cf-emacs-remote--exit (proc)
   (let ((detail (process-get cf-emacs-remote--stderr 'diagnostics)))
@@ -143,9 +168,55 @@
      (if (eq (process-status proc) 'signal) "Reader interrupted"
        (pcase (process-exit-status proc)
          (2 "Cannot open file") (3 "Expected a regular file")
-         (4 "File changed, reopen to refresh") (5 "Invalid UTF-8 page")
+         (4 "File changed, press r to refresh") (5 "Invalid UTF-8 page")
          (6 "File I/O error") (7 "Page outside file")
          (_ (if detail (string-trim detail) "Reader exited unexpectedly")))))))
+
+(defun cf-emacs-remote--start-session (page)
+  "Start a fresh file version, retaining only content candidates."
+  (let ((buffer (current-buffer))
+        (frame (concat cf-emacs-remote--opening (cf-emacs-remote--request page))))
+    (cf-emacs-remote--stop)
+    (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil)
+    (condition-case err
+        (progn
+          (setq cf-emacs-remote--pending page
+                cf-emacs-remote--stderr
+                (make-pipe-process :name "page-stderr" :buffer nil :coding 'utf-8-unix
+                                   :filter #'cf-emacs--diagnostics :sentinel #'ignore
+                                   :noquery t)
+                cf-emacs-remote--process
+                (make-process
+                 :name "page-reader" :buffer nil :command cf-emacs-remote--command
+                 :connection-type 'pipe :coding 'no-conversion :noquery t
+                 :stderr cf-emacs-remote--stderr
+                 :filter (lambda (proc chunk)
+                           (when (buffer-live-p buffer)
+                             (with-current-buffer buffer
+                               (when (eq proc cf-emacs-remote--process)
+                                 (condition-case err
+                                     (cf-emacs-remote--receive chunk)
+                                   (error (cf-emacs-remote--fail (error-message-string err))))))))
+                 :sentinel (lambda (proc _)
+                             (when (and (buffer-live-p buffer)
+                                        (memq (process-status proc) '(signal exit)))
+                               (with-current-buffer buffer
+                                 (when (eq proc cf-emacs-remote--process)
+                                   (cf-emacs-remote--exit proc)))))))
+          (internal--process-send-frame cf-emacs-remote--process frame)
+          (force-mode-line-update))
+      (error
+       (cf-emacs-remote--fail (error-message-string err))
+       (signal (car err) (cdr err))))))
+
+(defun cf-emacs-remote-refresh (&optional first)
+  "Reopen the file at this page, or page zero with prefix FIRST.
+Retain the old display until the new file version answers."
+  (interactive "P")
+  (unless cf-emacs-remote--command (user-error "No file session"))
+  (when (buffer-modified-p) (user-error "Page has local edits"))
+  (when cf-emacs-remote--pending (user-error "Page request in progress"))
+  (cf-emacs-remote--start-session (if first 0 (or cf-emacs-remote--page 0))))
 
 (defun cf-emacs-remote--open (command path page label)
   "Launch COMMAND and return a new read-only buffer for PATH at PAGE."
@@ -153,36 +224,14 @@
                (natnump page) (<= page #x7fffffffffffffff))
     (user-error "Expected absolute path and nonnegative page"))
   (let* ((bytes (encode-coding-string (cf-emacs--unicode-text path) 'utf-8-unix))
-         (frame (concat (format "ER1 %d\n" (length bytes)) bytes (format "P %d\n" page))))
+         (opening (concat (format "ER1 %d\n" (length bytes)) bytes)))
     (when (> (length bytes) 16384) (user-error "Path exceeds 16384 bytes"))
     (let ((buffer (generate-new-buffer (format "*Pages %s*" label))) ready)
       (unwind-protect
           (with-current-buffer buffer
             (cf-emacs-remote-mode)
-            (setq cf-emacs-remote--pending page
-                  cf-emacs-remote--stderr
-                  (make-pipe-process :name "page-stderr" :buffer nil :coding 'utf-8-unix
-                                     :filter #'cf-emacs--diagnostics :sentinel #'ignore
-                                     :noquery t)
-                  cf-emacs-remote--process
-                  (make-process
-                   :name "page-reader" :buffer nil :command command
-                   :connection-type 'pipe :coding 'no-conversion :noquery t
-                   :stderr cf-emacs-remote--stderr
-                   :filter (lambda (proc chunk)
-                             (when (buffer-live-p buffer)
-                               (with-current-buffer buffer
-                                 (when (eq proc cf-emacs-remote--process)
-                                   (condition-case err
-                                       (cf-emacs-remote--receive chunk)
-                                     (error (cf-emacs-remote--fail (error-message-string err))))))))
-                   :sentinel (lambda (proc _)
-                               (when (and (buffer-live-p buffer)
-                                          (memq (process-status proc) '(signal exit)))
-                                 (with-current-buffer buffer
-                                   (when (eq proc cf-emacs-remote--process)
-                                     (cf-emacs-remote--exit proc)))))))
-            (internal--process-send-frame cf-emacs-remote--process frame)
+            (setq cf-emacs-remote--command command cf-emacs-remote--opening opening)
+            (cf-emacs-remote--start-session page)
             (setq ready buffer))
         (unless ready (kill-buffer buffer))))))
 

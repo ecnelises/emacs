@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A single read-only file session on stdin/stdout.  No path arguments,
 // shell parsing, directory traversal commands or listening sockets.
+#include "blake3.h"
 #include "file-version.h"
 #include "snapshot.h"
 
@@ -49,11 +50,22 @@ serve (int fd, const char *path)
   if (!S_ISREG (st.st_mode) || st.st_size < 0)
     return not_regular;
   const off_t size = st.st_size;
-  char line[64];
+  char line[96];
   while (std::fgets (line, sizeof line, stdin))
     {
       off_t page;
-      if (!parse (line, "P ", page))
+      std::string_view known;
+      if (line[0] == 'C')
+        {
+          std::string_view request (line);
+          if (!request.starts_with ("C ") || request.size () < 69
+              || request[66] != ' ' || !parse (line + 67, "", page))
+            return protocol;
+          known = request.substr (2, 64);
+          if (known.find_first_not_of ("0123456789abcdef") != known.npos)
+            return protocol;
+        }
+      else if (!parse (line, "P ", page))
         return protocol;
       if (page > (size ? (size - 1) / page_size : 0))
         return out_of_range;
@@ -91,9 +103,17 @@ serve (int fd, const char *path)
           || !emacs_utf8_valid (data.data () + first, last - first))
         return invalid_utf8;
       size_t count = last - first;
-      if (std::printf ("ER1 %lld %lld %lld %zu\n", (long long) page,
-                       (long long) size, (long long) (base + first), count) < 0
-          || std::fwrite (data.data () + first, 1, count, stdout) != count
+      bool same = false;
+      if (!known.empty ())
+        {
+          char digest[65];
+          emacs_blake3_hex (data.data () + first, count, digest);
+          same = known == digest;
+        }
+      if (std::printf ("%s %lld %lld %lld %zu\n", same ? "SAME" : "ER1",
+                       (long long) page, (long long) size,
+                       (long long) (base + first), count) < 0
+          || (!same && std::fwrite (data.data () + first, 1, count, stdout) != count)
           || std::fflush (stdout) != 0)
         return io_error;
     }
