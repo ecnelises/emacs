@@ -1061,6 +1061,38 @@ process tests or reports a skip if Chez is absent from PATH. To select
 an executable at configure time, pass `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`.
 This CMake setting affects tests only. An invalid explicit path fails the test.
 
+### Terminal cell layout
+
+The terminal and GUI iterators share the logical tab origin, including
+continuations and wrap prefixes. In CMake builds the C++ tab calculation
+uses integer remainders for unit cells. A tab at a stop advances a full
+tab width. The 64-bit origin keeps long lines from overflowing when adding
+the widths of previous screen lines.
+
+The inline planner in `src/core/scene.h` clips each terminal run to its
+glyph area and leaves room for a window separator where needed. A wide
+character has padding cells, a composition uses one slot, and stretch
+spaces and glyphless labels have individually addressable cells. Tabs
+and stretches now prepend a whole run with at most one move of the
+existing right-to-left row. Separate runs can still trigger separate
+moves. Output encoding and terminal escape sequences remain in the
+terminal backend. Elisp and Chez configurations need no migration.
+
+Run `ctest --preset core -R core.scene` for the bounds and tab arithmetic.
+For an interactive check with either editor build, run
+
+```sh
+cmake --build --preset terminal --target check-tty-layout
+cmake --build --preset cocoa --target check-tty-layout
+```
+
+Each target launches its own editor with `-Q -nw` on an 80 by 24 PTY.
+It compares text extents and cursor positions with the pre-refactor
+layout for CJK, combining accents, Hebrew, stretch spaces and tabs,
+including a tab split across two rows. This requires PTY access,
+xterm-256color and the en_US.UTF-8 locale. These checks cover the editor's
+layout. A terminal emulator may render specific fonts differently.
+
 ### Ordered Cocoa drawing
 
 The CMake Cocoa build passes each glyph run through `emacs_plan_run`

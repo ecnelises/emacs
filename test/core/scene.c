@@ -30,7 +30,31 @@ main (void)
   CHECK (emacs_glyph_phase_for (-32, 2).pixel == -1);
   CHECK (emacs_glyph_phase_for (-32, 2).phase == 3);
 
+  for (size_t cap = 0; cap <= 12; ++cap)
+    for (size_t used = 0; used <= cap; ++used)
+      for (int flags = 0; flags < 4; ++flags)
+        for (int kind = EMACS_RUN_TEXT; kind <= EMACS_RUN_WIDGET; ++kind)
+          for (int width = 0; width <= 16; ++width)
+            {
+              bool border = flags & 1, rtl = flags & 2;
+              struct emacs_terminal_span span
+                = emacs_plan_terminal_run (kind, width, used, cap, border, rtl);
+              size_t slots = kind == EMACS_RUN_COMPOSITE ? 1
+                             : kind >= EMACS_RUN_IMAGE ? 0 : width;
+              size_t count = 0;
+              while (count < slots && used + count + border < cap)
+                ++count;
+              CHECK (span.count == count);
+              CHECK (span.offset == (rtl ? 0 : used));
+              CHECK (span.move_count == (rtl && count ? used : 0));
+              CHECK (span.padding == (kind == EMACS_RUN_TEXT && count > 1));
+            }
+
   double remainder = 0;
+  CHECK (emacs_tab_width (INT64_MAX, 8, 1, &remainder) == 1);
+  CHECK (emacs_tab_width (INT64_MIN, 8, 1, &remainder) == 8);
+  CHECK (emacs_tab_width (-9, 8, 1, &remainder) == 1);
+  CHECK (emacs_tab_width (INT64_C (4294967298), 8, 1, &remainder) == 6);
   int x = 0;
   for (int i = 1; i <= 10000; ++i)
     {

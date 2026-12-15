@@ -86,8 +86,14 @@ emacs_cell_width (double advance, double *remainder)
 }
 
 int
-emacs_tab_width (int x, int columns, double advance, double *remainder)
+emacs_tab_width (int64_t x, int columns, double advance, double *remainder)
 {
+  // Terminal cells need no floating-point rounding or next-stop sum.
+  if (advance == 1 && *remainder == 0)
+    {
+      int residual = x % columns;
+      return residual < 0 ? -residual : columns - residual;
+    }
   double interval = advance * columns;
   double start = x + *remainder;
   double stop = (std::floor (start / interval) + 1) * interval;

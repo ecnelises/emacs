@@ -32983,7 +32983,6 @@ produce_stretch_glyph (struct it *it)
       Lisp_Object o_object = it->object;
       Lisp_Object object =
 	it->sp > 0 ? it->stack[it->sp - 1].string : it->string;
-      int n = width;
 
       if (!STRINGP (object))
 	object = it->w->contents;
@@ -32994,10 +32993,7 @@ produce_stretch_glyph (struct it *it)
 #endif
 	{
 	  it->object = object;
-	  it->char_to_display = ' ';
-	  it->pixel_width = it->len = 1;
-	  while (n--)
-	    tty_append_glyph (it);
+	  tty_append_spaces (it, width);
 	  it->object = o_object;
 	}
     }
@@ -33933,20 +33929,7 @@ gui_produce_glyphs (struct it *it)
 	  if (font->space_width > 0)
 	    {
 	      int tab_width = it->tab_width * font->space_width;
-	      /* wrap-prefix strings are prepended to continuation
-		 lines, so the width of tab characters inside should
-		 be computed from the start of this screen line rather
-		 than as a product of the total width of the physical
-		 line being wrapped.  */
-	      int x = it->current_x + (it->string_from_prefix_prop_p
-				       /* Subtract the width of the
-					  prefix from it->current_x if
-					  it exists.  */
-				       ? 0 : (it->continuation_lines_width
-					      ? (it->continuation_lines_width
-						 - it->wrap_prefix_width)
-					      : 0));
-	      int x0 = x;
+	      int64_t x = display_tab_origin (it), x0 = x;
 	      /* Adjust for line numbers, if needed.   */
 	      if (!NILP (Vdisplay_line_numbers) && it->line_number_produced_p)
 		{
@@ -33956,7 +33939,7 @@ gui_produce_glyphs (struct it *it)
 		    x += it->stretch_adjust;
 		}
 
-	      int next_tab_x;
+	      int64_t next_tab_x;
 #ifdef EMACS_CORE
 	      if (font->cell_advance && it->area == TEXT_AREA)
 		{

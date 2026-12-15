@@ -4,6 +4,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /* One synchronous run.  No editor, font or graphics-context pointers
    cross this interface.  Coordinates are in logical display units.  */
@@ -12,6 +13,38 @@ enum emacs_run_kind
   EMACS_RUN_TEXT, EMACS_RUN_COMPOSITE, EMACS_RUN_GLYPHLESS,
   EMACS_RUN_STRETCH, EMACS_RUN_IMAGE, EMACS_RUN_WIDGET
 };
+
+/* Terminal rows store a composition in one slot regardless of its
+   cell width.  Only wide text needs padding slots.  Keep this inline
+   so standalone C builds use the same bounds as the C++ core.  */
+struct emacs_terminal_span
+{
+  size_t offset, count, move_count;
+  bool padding;
+};
+
+static inline struct emacs_terminal_span
+emacs_plan_terminal_run (enum emacs_run_kind kind, int width,
+                         size_t used, size_t capacity,
+                         bool reserve_border, bool reversed)
+{
+  if (reserve_border && capacity)
+    --capacity;
+  size_t available = capacity > used ? capacity - used : 0;
+  size_t slots = 0;
+  if (kind == EMACS_RUN_COMPOSITE)
+    slots = 1;
+  else if (width > 0 && (kind == EMACS_RUN_TEXT || kind == EMACS_RUN_STRETCH
+                         || kind == EMACS_RUN_GLYPHLESS))
+    slots = width;
+  if (slots > available)
+    slots = available;
+  struct emacs_terminal_span span = {
+    reversed ? 0 : used, slots, reversed && slots ? used : 0,
+    kind == EMACS_RUN_TEXT && slots > 1
+  };
+  return span;
+}
 
 struct emacs_rect
 {
@@ -57,7 +90,7 @@ struct emacs_scene emacs_plan_run (const struct emacs_run *run);
    cells.  For a tab, X is relative to the logical line origin.
    ADVANCE is at least one logical pixel.  */
 int emacs_cell_width (double advance, double *remainder);
-int emacs_tab_width (int x, int columns, double advance, double *remainder);
+int emacs_tab_width (int64_t x, int columns, double advance, double *remainder);
 
 /* Split an origin offset in 1/256 logical pixels into an integer
    backing pixel and a phase in [0, 3].  Negative offsets borrow a

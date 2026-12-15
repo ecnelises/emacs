@@ -3952,7 +3952,19 @@ extern bool tty_capable_p (struct tty_display_info *, unsigned);
 extern void set_tty_color_mode (struct tty_display_info *, struct frame *);
 extern void create_tty_output (struct frame *);
 extern struct terminal *init_tty (const char *, const char *, bool);
-extern void tty_append_glyph (struct it *);
+extern void tty_append_spaces (struct it *, int);
+
+/* Tabs in a wrap prefix are relative to this screen line.  Other tabs
+   include the preceding visual lines but exclude the wrap prefix.  */
+static inline int64_t
+display_tab_origin (const struct it *it)
+{
+  int64_t x = it->current_x;
+  if (!it->string_from_prefix_prop_p && it->continuation_lines_width)
+    x += (int64_t) it->continuation_lines_width - it->wrap_prefix_width;
+  return x;
+}
+
 
 /* All scrolling costs measured in characters.
    So no cost can exceed the area of a frame, measured in characters.

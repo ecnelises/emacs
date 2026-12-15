@@ -40,6 +40,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "disptab.h"
 #include "termhooks.h"
 #include "dispextern.h"
+#include "core/scene.h"
 #include "window.h"
 #include "keymap.h"
 #include "blockinput.h"
@@ -1527,94 +1528,84 @@ term_get_fkeys_1 (void)
    Org, the bootstrap) require that window text measurements be
    available from the initial frame as in batch mode.  */
 
-static void append_glyph (struct it *);
-static void append_composite_glyph (struct it *);
 static void produce_composite_glyph (struct it *);
-static void append_glyphless_glyph (struct it *, int, const char *);
 static void produce_glyphless_glyph (struct it *, Lisp_Object);
 
-/* Append glyphs to IT's glyph_row.  Called from produce_glyphs for
-   terminal frames if IT->glyph_row != NULL.  IT->char_to_display is
-   the character for which to produce glyphs; IT->face_id contains the
-   character's face.  Padding glyphs are appended if IT->c has a
-   IT->pixel_width > 1.  */
+/* Reserve a whole run before writing.  Even in a reversed text row
+   the cells of each run are written left to right.  STR supplies the
+   printable bytes of a glyphless character.  */
+static void
+tty_emit_run (struct it *it, enum emacs_run_kind kind, int width,
+              int face_id, const char *str)
+{
+  struct glyph_row *row = it->glyph_row;
+  eassert (row);
+  struct glyph *base = row->glyphs[it->area];
+  bool text = it->area == TEXT_AREA;
+  bool border = (text && !row->full_width_p && !WINDOW_RIGHTMOST_P (it->w)
+                 && WINDOW_RIGHT_MARGIN_WIDTH (it->w) == 0);
+  struct emacs_terminal_span span
+    = emacs_plan_terminal_run (kind, width, row->used[it->area],
+                               row->glyphs[it->area + 1] - base,
+                               border, text && row->reversed_p);
+  if (!span.count)
+    return;
+  if (span.move_count)
+    memmove (base + span.count, base, span.move_count * sizeof *base);
+
+  struct glyph *glyph = base + span.offset;
+  glyph->subpixel_x = 0;
+  glyph->frame = it->f;
+  glyph->face_id = face_id;
+  glyph->avoid_cursor_p = it->avoid_cursor_p;
+  glyph->multibyte_p = it->multibyte_p;
+  glyph->padding_p = false;
+  glyph->charpos = CHARPOS (it->position);
+  glyph->object = it->object;
+  eassert (!it->bidi_p || (it->bidi_it.type & 7) == it->bidi_it.type);
+  glyph->resolved_level = it->bidi_p ? it->bidi_it.resolved_level : 0;
+  glyph->bidi_type = it->bidi_p ? it->bidi_it.type : UNKNOWN_BT;
+  if (kind == EMACS_RUN_COMPOSITE)
+    {
+      eassert (width <= SHRT_MAX);
+      glyph->type = COMPOSITE_GLYPH;
+      glyph->pixel_width = width;
+      glyph->u.cmp.id = it->cmp_it.id;
+      glyph->u.cmp.automatic = it->cmp_it.ch >= 0;
+      if (glyph->u.cmp.automatic)
+        {
+          glyph->slice.cmp.from = it->cmp_it.from;
+          glyph->slice.cmp.to = it->cmp_it.to - 1;
+        }
+    }
+  else
+    {
+      glyph->type = CHAR_GLYPH;
+      glyph->pixel_width = 1;
+      glyph->u.ch = str ? str[0] : it->char_to_display;
+      for (size_t i = 1; i < span.count; ++i)
+        {
+          glyph[i] = *glyph;
+          glyph[i].padding_p = span.padding;
+          if (str)
+            glyph[i].u.ch = str[i];
+        }
+    }
+  row->used[it->area] += span.count;
+}
 
 static void
 append_glyph (struct it *it)
 {
-  struct glyph *glyph, *end;
-  int i;
-
-  eassert (it->glyph_row);
-  glyph = (it->glyph_row->glyphs[it->area]
-	   + it->glyph_row->used[it->area]);
-  /* The last glyph of TEXT_AREA in all windows but the rightmost one is
-     the border glyph, except when the window has the right margin.  */
-  int reserve_last =
-    it->area == TEXT_AREA
-    /* Exclude mode/header/tab lines and menu/tool bars.  */
-    && !it->glyph_row->full_width_p
-    && !WINDOW_RIGHTMOST_P (it->w)
-    && WINDOW_RIGHT_MARGIN_WIDTH (it->w) == 0;
-  end = it->glyph_row->glyphs[1 + it->area] - reserve_last;
-
-  /* If the glyph row is reversed, we need to prepend the glyph rather
-     than append it.  */
-  if (it->glyph_row->reversed_p && it->area == TEXT_AREA)
-    {
-      struct glyph *g;
-      int move_by = it->pixel_width;
-
-      /* Make room for the new glyphs.  */
-      if (move_by > end - glyph) /* don't overstep end of this area */
-	move_by = end - glyph;
-      for (g = glyph - 1; g >= it->glyph_row->glyphs[it->area]; g--)
-	g[move_by] = *g;
-      glyph = it->glyph_row->glyphs[it->area];
-      end = glyph + move_by;
-    }
-
-  /* BIDI Note: we put the glyphs of a "multi-pixel" character left to
-     right, even in the REVERSED_P case, since (a) all of its u.ch are
-     identical, and (b) the PADDING_P flag needs to be set for the
-     leftmost one, because we write to the terminal left-to-right.  */
-  for (i = 0;
-       i < it->pixel_width && glyph < end;
-       ++i)
-    {
-      glyph->type = CHAR_GLYPH;
-      glyph->subpixel_x = 0;
-      glyph->pixel_width = 1;
-      glyph->u.ch = it->char_to_display;
-      glyph->frame = it->f;
-      glyph->face_id = it->face_id;
-      glyph->avoid_cursor_p = it->avoid_cursor_p;
-      glyph->multibyte_p = it->multibyte_p;
-      glyph->padding_p = i > 0;
-      glyph->charpos = CHARPOS (it->position);
-      glyph->object = it->object;
-      if (it->bidi_p)
-	{
-	  glyph->resolved_level = it->bidi_it.resolved_level;
-	  eassert ((it->bidi_it.type & 7) == it->bidi_it.type);
-	  glyph->bidi_type = it->bidi_it.type;
-	}
-      else
-	{
-	  glyph->resolved_level = 0;
-	  glyph->bidi_type = UNKNOWN_BT;
-	}
-
-      ++it->glyph_row->used[it->area];
-      ++glyph;
-    }
+  tty_emit_run (it, EMACS_RUN_TEXT, it->pixel_width, it->face_id, NULL);
 }
 
-/* For external use.  */
 void
-tty_append_glyph (struct it *it)
+tty_append_spaces (struct it *it, int width)
 {
-  append_glyph (it);
+  it->char_to_display = ' ';
+  it->pixel_width = it->len = 1;
+  tty_emit_run (it, EMACS_RUN_STRETCH, width, it->face_id, NULL);
 }
 
 /* Produce glyphs for the display element described by IT.  *IT
@@ -1675,49 +1666,18 @@ produce_glyphs (struct it *it)
     it->pixel_width = it->nglyphs = 0;
   else if (it->char_to_display == '\t')
     {
-      /* wrap-prefix strings are prepended to continuation lines, so
-	 the width of tab characters inside should be computed from
-	 the start of this screen line rather than as a product of the
-	 total width of the physical line being wrapped.  */
-      int absolute_x = (it->current_x
-			+ (it->string_from_prefix_prop_p
-			   /* Subtract the width of the
-			      prefix from it->current_x if
-			      it exists.  */
-			   ? 0 : (it->continuation_lines_width
-				  ? (it->continuation_lines_width
-				     - it->wrap_prefix_width)
-				  : 0)));
-      int x0 = absolute_x;
-      /* Adjust for line numbers.  */
+      int64_t x = display_tab_origin (it);
       if (!NILP (Vdisplay_line_numbers) && it->line_number_produced_p)
-	absolute_x -= it->lnum_pixel_width;
-      int next_tab_x
-	= (((1 + absolute_x + it->tab_width - 1)
-	    / it->tab_width)
-	   * it->tab_width);
-      if (!NILP (Vdisplay_line_numbers) && it->line_number_produced_p)
-	next_tab_x += it->lnum_pixel_width;
-      int nspaces;
-
-      /* If part of the TAB has been displayed on the previous line
-	 which is continued now, continuation_lines_width will have
-	 been incremented already by the part that fitted on the
-	 continued line.  So, we will get the right number of spaces
-	 here.  */
-      nspaces = next_tab_x - x0;
-
+        x -= it->lnum_pixel_width;
+#ifdef EMACS_CORE
+      double remainder = 0;
+      int nspaces = emacs_tab_width (x, it->tab_width, 1, &remainder);
+#else
+      int residual = x % it->tab_width;
+      int nspaces = residual < 0 ? -residual : it->tab_width - residual;
+#endif
       if (it->glyph_row)
-	{
-	  int n = nspaces;
-
-	  it->char_to_display = ' ';
-	  it->pixel_width = it->len = 1;
-
-	  while (n--)
-	    append_glyph (it);
-	}
-
+        tty_append_spaces (it, nspaces);
       it->pixel_width = nspaces;
       it->nglyphs = nspaces;
     }
@@ -1770,82 +1730,6 @@ produce_glyphs (struct it *it)
   it->descent = it->max_descent = it->phys_descent = it->max_phys_descent = 1;
 }
 
-/* Append glyphs to IT's glyph_row for the composition IT->cmp_id.
-   Called from produce_composite_glyph for terminal frames if
-   IT->glyph_row != NULL.  IT->face_id contains the character's
-   face.  */
-
-static void
-append_composite_glyph (struct it *it)
-{
-  struct glyph *glyph;
-
-  eassert (it->glyph_row);
-  glyph = it->glyph_row->glyphs[it->area] + it->glyph_row->used[it->area];
-  /* The last glyph of TEXT_AREA in all windows but the rightmost one is
-     the border glyph, except when the window has the right margin.  */
-  int reserve_last =
-    it->area == TEXT_AREA
-    /* Exclude mode/header/tab lines and menu/tool bars.  */
-    && !it->glyph_row->full_width_p
-    && !WINDOW_RIGHTMOST_P (it->w)
-    && WINDOW_RIGHT_MARGIN_WIDTH (it->w) == 0;
-  if (glyph < it->glyph_row->glyphs[1 + it->area] - reserve_last)
-    {
-      /* If the glyph row is reversed, we need to prepend the glyph
-	 rather than append it.  */
-      if (it->glyph_row->reversed_p && it->area == TEXT_AREA)
-	{
-	  struct glyph *g;
-
-	  /* Make room for the new glyph.  */
-	  for (g = glyph - 1; g >= it->glyph_row->glyphs[it->area]; g--)
-	    g[1] = *g;
-	  glyph = it->glyph_row->glyphs[it->area];
-	}
-      glyph->type = COMPOSITE_GLYPH;
-      glyph->subpixel_x = 0;
-      eassert (it->pixel_width <= SHRT_MAX);
-      glyph->pixel_width = it->pixel_width;
-      glyph->u.cmp.id = it->cmp_it.id;
-      if (it->cmp_it.ch < 0)
-	{
-	  glyph->u.cmp.automatic = 0;
-	  glyph->u.cmp.id = it->cmp_it.id;
-	}
-      else
-	{
-	  glyph->u.cmp.automatic = 1;
-	  glyph->u.cmp.id = it->cmp_it.id;
-	  glyph->slice.cmp.from = it->cmp_it.from;
-	  glyph->slice.cmp.to = it->cmp_it.to - 1;
-	}
-
-      glyph->avoid_cursor_p = it->avoid_cursor_p;
-      glyph->multibyte_p = it->multibyte_p;
-      glyph->frame = it->f;
-      glyph->face_id = it->face_id;
-      glyph->padding_p = false;
-      glyph->charpos = CHARPOS (it->position);
-      glyph->object = it->object;
-      if (it->bidi_p)
-	{
-	  glyph->resolved_level = it->bidi_it.resolved_level;
-	  eassert ((it->bidi_it.type & 7) == it->bidi_it.type);
-	  glyph->bidi_type = it->bidi_it.type;
-	}
-      else
-	{
-	  glyph->resolved_level = 0;
-	  glyph->bidi_type = UNKNOWN_BT;
-	}
-
-      ++it->glyph_row->used[it->area];
-      ++glyph;
-    }
-}
-
-
 /* Produce a composite glyph for iterator IT.  IT->cmp_id is the ID of
    the composition.  We simply produces components of the composition
    assuming that the terminal has a capability to layout/render it
@@ -1869,85 +1753,9 @@ produce_composite_glyph (struct it *it)
     }
   it->nglyphs = 1;
   if (it->glyph_row)
-    append_composite_glyph (it);
+    tty_emit_run (it, EMACS_RUN_COMPOSITE, it->pixel_width, it->face_id, NULL);
 }
 
-
-/* Append a glyph for a glyphless character to IT->glyph_row.  FACE_ID
-   is a face ID to be used for the glyph.  What is actually appended
-   are glyphs of type CHAR_GLYPH whose characters are in STR (which
-   comes from it->nglyphs bytes).  */
-
-static void
-append_glyphless_glyph (struct it *it, int face_id, const char *str)
-{
-  struct glyph *glyph, *end;
-  int i;
-
-  eassert (it->glyph_row);
-  glyph = it->glyph_row->glyphs[it->area] + it->glyph_row->used[it->area];
-  /* The last glyph of TEXT_AREA in all windows but the rightmost one is
-     the border glyph, except when the window has the right margin.  */
-  int reserve_last =
-    it->area == TEXT_AREA
-    /* Exclude mode/header/tab lines and menu/tool bars.  */
-    && !it->glyph_row->full_width_p
-    && !WINDOW_RIGHTMOST_P (it->w)
-    && WINDOW_RIGHT_MARGIN_WIDTH (it->w) == 0;
-  end = it->glyph_row->glyphs[1 + it->area] - reserve_last;
-
-  /* If the glyph row is reversed, we need to prepend the glyph rather
-     than append it.  */
-  if (it->glyph_row->reversed_p && it->area == TEXT_AREA)
-    {
-      struct glyph *g;
-      int move_by = it->pixel_width;
-
-      /* Make room for the new glyphs.  */
-      if (move_by > end - glyph) /* don't overstep end of this area */
-	move_by = end - glyph;
-      for (g = glyph - 1; g >= it->glyph_row->glyphs[it->area]; g--)
-	g[move_by] = *g;
-      glyph = it->glyph_row->glyphs[it->area];
-      end = glyph + move_by;
-    }
-
-  if (glyph >= end)
-    return;
-  glyph->type = CHAR_GLYPH;
-  glyph->subpixel_x = 0;
-  glyph->pixel_width = 1;
-  glyph->avoid_cursor_p = it->avoid_cursor_p;
-  glyph->multibyte_p = it->multibyte_p;
-  glyph->frame = it->f;
-  glyph->face_id = face_id;
-  glyph->padding_p = false;
-  glyph->charpos = CHARPOS (it->position);
-  glyph->object = it->object;
-  if (it->bidi_p)
-    {
-      glyph->resolved_level = it->bidi_it.resolved_level;
-      eassert ((it->bidi_it.type & 7) == it->bidi_it.type);
-      glyph->bidi_type = it->bidi_it.type;
-    }
-  else
-    {
-      glyph->resolved_level = 0;
-      glyph->bidi_type = UNKNOWN_BT;
-    }
-
-  /* BIDI Note: we put the glyphs of characters left to right, even in
-     the REVERSED_P case because we write to the terminal
-     left-to-right.  */
-  for (i = 0; i < it->nglyphs && glyph < end; ++i)
-    {
-      if (i > 0)
-	glyph[0] = glyph[-1];
-      glyph->u.ch = str[i];
-      ++it->glyph_row->used[it->area];
-      ++glyph;
-    }
-}
 
 /* Produce glyphs for a glyphless character for iterator IT.
    IT->glyphless_method specifies which method to use for displaying
@@ -2023,7 +1831,7 @@ produce_glyphless_glyph (struct it *it, Lisp_Object acronym)
   it->pixel_width = len;
   it->nglyphs = len;
   if (it->glyph_row)
-    append_glyphless_glyph (it, face_id, str);
+    tty_emit_run (it, EMACS_RUN_GLYPHLESS, it->nglyphs, face_id, str);
 }
 
 

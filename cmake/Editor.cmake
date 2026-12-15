@@ -138,6 +138,11 @@ file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
   "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\nEMACS_NATIVE_DUMP := ${native_dump}\n")
 
 if(BUILD_TESTING)
+  add_custom_target(check-tty-layout
+    COMMAND "${editor_dir}/src/emacs" -Q --batch
+      -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
+      -f core-tty-check
+    DEPENDS emacs USES_TERMINAL VERBATIM)
   add_test(NAME editor.snapshot COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
     -f ert-run-tests-batch-and-exit)
