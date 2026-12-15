@@ -327,9 +327,15 @@ input and buffers that inhibit input recording. For a sensitive custom
 prompt, set `(setq-local text-conversion-style 'password)` in its buffer.
 This only controls these text queries. It does not conceal text on screen.
 
-Composition now tracks the selection inside marked text. Live IME candidate
-placement and replacement ranges still need work. Prefix counting scans
-multibyte text and needs profiling on large documents.
+Composition tracks the selection inside marked text. The candidate window
+anchor uses the physical cursor row height and returns the insertion
+position as a zero-length range. With module support, `check-cocoa-gui`
+loads a test-only Objective-C module that exercises the AppKit input
+protocol during the event loop. It checks composition, surrogate boundaries,
+caret geometry and unmarking without editing the buffer. Actual candidate
+panels with a live input source still need visual verification. Explicit
+replacement ranges remain unsupported. Prefix counting scans multibyte
+text and needs profiling on large documents.
 
 ## Command latency and optional Chez scripts
 

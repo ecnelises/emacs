@@ -7424,12 +7424,6 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
   [self setMarkedText: string selectedRange: selectedRange];
 }
 
-- (NSRect) firstRectForCharacterRange: (NSRange) range
-			  actualRange: (nullable NSRangePointer) actualRange
-{
-  return [self firstRectForCharacterRange: range];
-}
-
 - (NSRect)accessibilityFrame
 {
   EmacsView *view = FRAME_NS_VIEW (emacsframe);
@@ -7503,6 +7497,31 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
 }
 
 
+static bool
+ns_inside_surrogate_pair (NSString *text, NSUInteger offset)
+{
+  return offset && offset < [text length]
+    && UTF_16_HIGH_SURROGATE_P ([text characterAtIndex:offset - 1])
+    && UTF_16_LOW_SURROGATE_P ([text characterAtIndex:offset]);
+}
+
+/* Keep a caret collapsed and move it to the start of a split pair.
+   Nonempty selections expand outwards to cover the whole scalar.  */
+static NSRange
+ns_marked_selection (NSString *text, NSRange proposed)
+{
+  NSUInteger length = [text length];
+  NSUInteger first = min (proposed.location, length);
+  NSUInteger last = first + min (proposed.length, length - first);
+  if (ns_inside_surrogate_pair (text, first))
+    --first;
+  if (!proposed.length)
+    last = first;
+  else if (ns_inside_surrogate_pair (text, last))
+    ++last;
+  return NSMakeRange (first, last - first);
+}
+
 /* <NSTextInput>: inserts display of composing characters.  */
 - (void)setMarkedText: (id)aString selectedRange: (NSRange)selRange
 {
@@ -7529,10 +7548,7 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
   processingCompose = YES;
   [workingText release];
   workingText = [str copy];
-  NSUInteger length = [workingText length];
-  workingSelection = selRange.location <= length
-    ? NSMakeRange (selRange.location, min (selRange.length, length - selRange.location))
-    : NSMakeRange (length, 0);
+  workingSelection = ns_marked_selection (workingText, selRange);
   ns_working_text = [workingText lispString];
 
   emacs_event->kind = NS_TEXT_EVENT;
@@ -7629,6 +7645,9 @@ ns_in_echo_area (void)
 /* Used to position char selection windows, etc.  */
 - (NSRect)firstRectForCharacterRange: (NSRange)theRange
 {
+#ifdef NS_IMPL_COCOA
+  return [self firstRectForCharacterRange:theRange actualRange:NULL];
+#else
   NSRect rect;
   NSPoint pt;
   struct window *win;
@@ -7651,29 +7670,10 @@ ns_in_echo_area (void)
 
   pt = [self convertPoint: pt toView: nil];
 
-#if MAC_OS_X_VERSION_MAX_ALLOWED >= 1070
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-  if ([[self window] respondsToSelector: @selector(convertRectToScreen:)])
-    {
-#endif
-      rect.origin = pt;
-      rect = [(EmacsWindow *) [self window] convertRectToScreen: rect];
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070
-    }
-  else
-#endif
-#endif /* MAC_OS_X_VERSION_MAX_ALLOWED >= 1070 */
-#if MAC_OS_X_VERSION_MIN_REQUIRED < 1070 \
-  || defined (NS_IMPL_GNUSTEP)
-    {
-      pt = [[self window] convertBaseToScreen: pt];
-      rect.origin = pt;
-    }
-#endif
-
+  rect.origin = [[self window] convertBaseToScreen: pt];
   return rect;
+#endif
 }
-
 
 - (NSInteger)conversationIdentifier
 {
@@ -7847,14 +7847,6 @@ ns_slice_buffer (struct ns_input_slice *slice, struct buffer *b,
   [slice->text appendString:ns_buffer_text (b, first, last)];
 }
 
-static bool
-ns_inside_surrogate_pair (NSString *text, NSUInteger offset)
-{
-  return offset && offset < [text length]
-    && UTF_16_HIGH_SURROGATE_P ([text characterAtIndex:offset - 1])
-    && UTF_16_LOW_SURROGATE_P ([text characterAtIndex:offset]);
-}
-
 static void
 ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
 {
@@ -7864,19 +7856,11 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
       slice->skip -= length;
       return;
     }
-  NSUInteger first = slice->skip;
-  NSUInteger take = min (slice->remaining, length - first);
-  NSUInteger last = first + take;
+  NSUInteger take = min (slice->remaining, length - slice->skip);
+  NSRange part = ns_marked_selection (marked, NSMakeRange (slice->skip, take));
+  slice->location -= slice->skip - part.location;
   slice->skip = 0;
   slice->remaining -= take;
-  if (ns_inside_surrogate_pair (marked, first))
-    {
-      --slice->location;
-      --first;
-    }
-  if (ns_inside_surrogate_pair (marked, last))
-    ++last;
-  NSRange part = NSMakeRange (first, last - first);
   [slice->text appendString:[marked substringWithRange:part]];
 }
 
@@ -7928,6 +7912,57 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
     return NSMakeRange (loc + workingSelection.location, workingSelection.length);
   return NSMakeRange (loc, ns_utf16_length (b, start, end));
 }
+
+#ifdef NS_IMPL_COCOA
+/* The display matrix tracks the physical caret, not a glyph rectangle
+   for each possible UTF-16 range.  Report the insertion point we can
+   locate rather than multiplying UTF-16 units by the default cell width.  */
+- (NSRect)firstRectForCharacterRange: (NSRange)range
+                         actualRange: (nullable NSRangePointer)actual
+{
+  if (actual)
+    *actual = NSMakeRange (NSNotFound, 0);
+  if (!emacsframe || !FRAME_LIVE_P (emacsframe))
+    return NSZeroRect;
+
+  /* ns-in-echo-area can execute Lisp and change or delete the frame.  */
+  Lisp_Object frame;
+  XSETFRAME (frame, emacsframe);
+  bool use_echo = false;
+  if (EQ (frame, selected_frame) && WINDOWP (echo_area_window))
+    {
+      specpdl_ref depth = SPECPDL_INDEX ();
+      record_gc_roots (&frame, 1);
+      [[self retain] autorelease];
+      use_echo = ns_in_echo_area ();
+      unbind_to (depth, Qnil);
+    }
+
+  struct frame *f = XFRAME (frame);
+  if (!FRAME_LIVE_P (f) || FRAME_NS_VIEW (f) != self
+      || !WINDOW_LIVE_P (FRAME_SELECTED_WINDOW (f)))
+    return NSZeroRect;
+  struct window *w = XWINDOW (FRAME_SELECTED_WINDOW (f));
+  if (actual)
+    {
+      struct buffer *b = XBUFFER (w->contents);
+      ptrdiff_t pt = clip_to_bounds (BUF_BEGV (b), window_point (w), BUF_ZV (b));
+      NSUInteger location = workingText ? [self selectedRange].location
+        : ns_utf16_length (b, BUF_BEGV (b), pt);
+      *actual = NSMakeRange (location, 0);
+    }
+  if (use_echo && WINDOW_LIVE_P (echo_area_window)
+      && EQ (WINDOW_FRAME (XWINDOW (echo_area_window)), frame))
+    w = XWINDOW (echo_area_window);
+
+  int height = (w->phys_cursor_height > 0
+                ? w->phys_cursor_height : FRAME_LINE_HEIGHT (f));
+  NSRect caret = NSMakeRect (WINDOW_TEXT_TO_FRAME_PIXEL_X (w, w->phys_cursor.x),
+                             WINDOW_TO_FRAME_PIXEL_Y (w, w->phys_cursor.y),
+                             1, height);
+  return [[self window] convertRectToScreen:[self convertRect:caret toView:nil]];
+}
+#endif
 
 #if defined (NS_IMPL_COCOA) || GNUSTEP_GUI_MAJOR_VERSION > 0 || \
     GNUSTEP_GUI_MINOR_VERSION > 22

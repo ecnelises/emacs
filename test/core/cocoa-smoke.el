@@ -75,6 +75,24 @@
       (insert "abc")
       (should (equal (ns-text-input-substring 1 10) '(1 2 "bc"))))))
 
+(ert-deftest core-cocoa-composition ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "A旧B")
+      (goto-char 2)
+      (set-mark 3)
+      (setq mark-active t)
+      (redisplay t)
+      (let ((tick (buffer-chars-modified-tick)) result)
+        (core-cocoa-input-probe t)
+        (with-timeout (5 (ert-fail "AppKit composition timeout"))
+          (while (not (setq result (core-cocoa-input-probe)))
+            (accept-process-output nil 0.02)))
+        (should (equal result "ok"))
+        (should (equal (buffer-string) "A旧B"))
+        (should (= tick (buffer-chars-modified-tick)))))))
+
 (ert-deftest core-cocoa-private-input ()
   (skip-unless (eq window-system 'ns))
   (let (checked context value)
@@ -170,10 +188,14 @@
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
-        (let* ((tests '(core-cocoa-input-substrings core-cocoa-private-input
-                        core-cocoa-text-ranges test-line-spacing xdisp-test-format-mode-line
-                        core-window-restore-callback core-cocoa-tip-reentry
-                        core-cocoa-delete-popup-frame core-cocoa-switch-frame))
+        (let* ((tests
+                (append (when (fboundp 'core-cocoa-input-probe)
+                          '(core-cocoa-composition))
+                        '(core-cocoa-input-substrings core-cocoa-private-input
+                          core-cocoa-text-ranges test-line-spacing
+                          xdisp-test-format-mode-line core-window-restore-callback
+                          core-cocoa-tip-reentry core-cocoa-delete-popup-frame
+                          core-cocoa-switch-frame)))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)
             (let* ((test (ert-get-test name))
