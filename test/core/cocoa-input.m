@@ -2,6 +2,7 @@
 // Exercise the public NSTextInputClient protocol while AppKit is running.
 // This module is loaded only by the isolated graphical test process.
 #import <Cocoa/Cocoa.h>
+#import <CoreText/CoreText.h>
 #include <emacs-module.h>
 #include <string.h>
 
@@ -354,6 +355,39 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return env->intern (env, "nil");
 }
 
+/* Independently measure one BMP character without using the editor's
+   glyph cache, layout iterator or snapped widths.  */
+static emacs_value
+glyph_advance (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  char name[256];
+  ptrdiff_t size = sizeof name;
+  emacs_value none = env->intern (env, "nil");
+  if (!env->copy_string_contents (env, args[0], name, &size))
+    return none;
+  double points = env->extract_float (env, args[1]);
+  intmax_t code = env->extract_integer (env, args[2]);
+  if (env->non_local_exit_check (env) != emacs_funcall_exit_return
+      || code < 0 || code > UINT16_MAX)
+    return none;
+  NSString *postscript = [NSString stringWithUTF8String:name];
+  CTFontRef font = CTFontCreateWithName ((CFStringRef) postscript, points, NULL);
+  if (!font)
+    return none;
+  CFStringRef actual = CTFontCopyPostScriptName (font);
+  UniChar character = code;
+  CGGlyph glyph;
+  double width = 0;
+  if (actual && CFEqual (actual, (CFStringRef) postscript)
+      && CTFontGetGlyphsForCharacters (font, &character, &glyph, 1))
+    width = CTFontGetAdvancesForGlyphs (font, kCTFontOrientationDefault,
+                                        &glyph, NULL, 1);
+  if (actual)
+    CFRelease (actual);
+  CFRelease (font);
+  return width > 0 ? env->make_float (env, width) : none;
+}
+
 /* Limit the override to this process.  Nil restores inheritance.  */
 static emacs_value
 set_appearance (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
@@ -381,6 +415,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
                                 "Set the test process appearance.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-glyph-advance");
+  args[1] = env->make_function (env, 3, 3, glyph_advance,
+                                "Measure a BMP character in CoreText.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-text-pixels");
   args[1] = env->make_function (env, 0, 0, text_pixels,

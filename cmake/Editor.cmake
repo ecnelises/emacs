@@ -201,7 +201,7 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
     if("emacs-module.c" IN_LIST editor_C_sources)
       add_library(cocoa_input_probe MODULE EXCLUDE_FROM_ALL test/core/cocoa-input.m)
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
-      target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa")
+      target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText")
       set(cocoa_probe_args -l "$<TARGET_FILE:cocoa_input_probe>")
     endif()
     add_custom_target(check-cocoa-gui

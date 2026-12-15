@@ -2986,7 +2986,27 @@ ns_compute_glyph_string_overhangs (struct glyph_string *s)
 	{
 	  Lisp_Object gstring = composition_gstring_from_id (s->cmp_id);
 
-	  composition_gstring_width (gstring, s->cmp_from, s->cmp_to, &metrics);
+	  if (!s->font->cell_advance)
+	    composition_gstring_width (gstring, s->cmp_from, s->cmp_to, &metrics);
+	  else
+	    {
+	      /* Cluster origins come from the row.  The shaper still
+		 determines all offsets within each cluster.  */
+	      int x = 0;
+	      metrics.lbearing = metrics.rbearing = 0;
+	      for (struct glyph *g = s->first_glyph; ; g++)
+		{
+		  struct font_metrics m;
+		  composition_gstring_width (gstring, g->slice.cmp.from,
+					     g->slice.cmp.to + 1, &m);
+		  metrics.lbearing = min (metrics.lbearing, x + m.lbearing);
+		  metrics.rbearing = max (metrics.rbearing, x + m.rbearing);
+		  x += g->pixel_width;
+		  if (g->slice.cmp.to + 1 == s->cmp_to)
+		    break;
+		}
+	      metrics.width = x;
+	    }
 	}
       s->right_overhang = (metrics.rbearing > metrics.width
 			   ? metrics.rbearing - metrics.width : 0);
@@ -4486,6 +4506,16 @@ ns_draw_glyph_string_foreground (struct glyph_string *s)
 
 
 static void
+ns_draw_composite_span (struct glyph_string *s, int from, int to, int x, int y)
+{
+  if (from >= to)
+    return;
+  s->font->driver->draw (s, from, to, x, y, false);
+  if (s->face->overstrike)
+    s->font->driver->draw (s, from, to, x + 1, y, false);
+}
+
+static void
 ns_draw_composite_glyph_string_foreground (struct glyph_string *s)
 {
   int i, j, x;
@@ -4526,9 +4556,7 @@ ns_draw_composite_glyph_string_foreground (struct glyph_string *s)
 	    int xx = x + s->cmp->offsets[j * 2];
 	    int yy = y - s->cmp->offsets[j * 2 + 1];
 
-	    font->driver->draw (s, j, j + 1, xx, yy, false);
-	    if (s->face->overstrike)
-	      font->driver->draw (s, j, j + 1, xx + 1, yy, false);
+	    ns_draw_composite_span (s, j, j + 1, xx, yy);
 	  }
     }
   else
@@ -4537,41 +4565,40 @@ ns_draw_composite_glyph_string_foreground (struct glyph_string *s)
       Lisp_Object glyph;
       int y = s->ybase;
       int width = 0;
+      struct glyph *cluster = s->first_glyph;
+      int cluster_x = s->x;
 
       for (i = j = s->cmp_from; i < s->cmp_to; i++)
 	{
+	  if (font->cell_advance && i > cluster->slice.cmp.to)
+	    {
+	      cluster_x += cluster->pixel_width;
+	      cluster++;
+	      if (x + width != cluster_x)
+		{
+		  /* Finish the span before moving to the next snapped
+		     origin.  Never shift marks within a cluster.  */
+		  ns_draw_composite_span (s, j, i, x, y);
+		  x = cluster_x;
+		  width = 0;
+		  j = i;
+		}
+	    }
 	  glyph = LGSTRING_GLYPH (gstring, i);
 	  if (NILP (LGLYPH_ADJUSTMENT (glyph)))
 	    width += LGLYPH_WIDTH (glyph);
 	  else
 	    {
-	      int xoff, yoff, wadjust;
-
-	      if (j < i)
-		{
-		  font->driver->draw (s, j, i, x, y, false);
-		  if (s->face->overstrike)
-		    font->driver->draw (s, j, i, x + 1, y, false);
-		  x += width;
-		}
-	      xoff = LGLYPH_XOFF (glyph);
-	      yoff = LGLYPH_YOFF (glyph);
-	      wadjust = LGLYPH_WADJUST (glyph);
-	      font->driver->draw (s, i, i + 1, x + xoff, y + yoff, false);
-	      if (s->face->overstrike)
-		font->driver->draw (s, i, i + 1, x + xoff + 1, y + yoff,
-				    false);
-	      x += wadjust;
+	      ns_draw_composite_span (s, j, i, x, y);
+	      x += width;
+	      ns_draw_composite_span (s, i, i + 1, x + LGLYPH_XOFF (glyph),
+				      y + LGLYPH_YOFF (glyph));
+	      x += LGLYPH_WADJUST (glyph);
 	      j = i + 1;
 	      width = 0;
 	    }
 	}
-      if (j < i)
-	{
-	  font->driver->draw (s, j, i, x, y, false);
-	  if (s->face->overstrike)
-	    font->driver->draw (s, j, i, x + 1, y, false);
-	}
+      ns_draw_composite_span (s, j, i, x, y);
     }
 }
 

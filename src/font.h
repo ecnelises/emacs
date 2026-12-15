@@ -298,7 +298,7 @@ struct font
   /* Native size for drivers with fractional metrics, zero otherwise.  */
   double exact_pixel_size;
 
-  /* Unrounded monospace advance, or zero for integer layout.  */
+  /* Unrounded space advance for tabs, or zero for integer layout.  */
   double cell_advance;
 
   /* Height of the font.  On X window system, this is the same as
@@ -420,6 +420,8 @@ enum font_spacing
 struct font_metrics
 {
   short lbearing, rbearing, width, ascent, descent;
+  /* Native advance for a single glyph when cell_advance is enabled.  */
+  float advance;
 };
 
 struct font_bitmap

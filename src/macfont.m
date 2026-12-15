@@ -1179,6 +1179,9 @@ struct macfont_metrics
      unit character.  For synthetic monospace fonts, they represent
      the advance delta for centering instead of the glyph width.  */
   signed width_frac : WIDTH_FRAC_BITS, width_int : 16 - WIDTH_FRAC_BITS;
+  /* Keep the original advance separate from the centering adjustment
+     and the rounded metrics used for compositions.  */
+  float advance;
 };
 
 #define METRICS_VALUE(metrics, member)                          \
@@ -1217,7 +1220,7 @@ macfont_monospace_width_multiplier (struct font *font, CGFloat width)
       && font->space_width != 0)
     {
       multiplier = lround (width / font->space_width);
-      if (multiplier == 1
+      if (multiplier <= 1
 	  || lround (width / multiplier) != font->space_width)
 	multiplier = 0;
     }
@@ -1269,6 +1272,7 @@ macfont_glyph_extents (struct font *font, CGGlyph glyph,
       else
         fwidth = mac_font_get_advance_width_for_glyph (macfont, glyph);
 
+      cache->advance = fwidth;
       if (macfont_info->spacing == MACFONT_SPACING_MONO)
 	{
 	  /* Some monospace fonts for programming languages contain
@@ -1363,6 +1367,7 @@ macfont_glyph_extents (struct font *font, CGGlyph glyph,
       metrics->lbearing = METRICS_VALUE (cache, lbearing);
       metrics->rbearing = METRICS_VALUE (cache, rbearing);
       metrics->width = width;
+      metrics->advance = cache->advance;
       metrics->ascent = METRICS_VALUE (cache, ascent);
       metrics->descent = METRICS_VALUE (cache, descent);
     }
@@ -2753,10 +2758,10 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
 
 #ifdef EMACS_CORE
   if (glyph != kCGFontIndexInvalid && !macfont_info->screen_font
-      && macfont_info->spacing == MACFONT_SPACING_MONO)
+      && macfont_info->spacing != MACFONT_SPACING_SYNTHETIC_MONO)
     {
       double advance = mac_font_get_advance_width_for_glyph (macfont, glyph);
-      if (advance >= 1 && advance < SHRT_MAX && advance != font->space_width)
+      if (advance >= 1 && advance < SHRT_MAX)
         font->cell_advance = advance;
     }
 #endif
@@ -2823,6 +2828,8 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   font->vertical_centering = 0;
 
   font_put_extra (font_object, QCcore_text_size, make_float (pixel_size));
+  font_put_extra (font_object, QCcore_text_name,
+                  cfstring_to_lisp_nodecode (font_name));
   if (font->cell_advance)
     font_put_extra (font_object, QCcore_text_advance,
                     make_float (font->cell_advance));
@@ -4266,6 +4273,7 @@ syms_of_macfont (void)
   /* Core Text, for macOS.  */
   DEFSYM (Qmac_ct, "mac-ct");
   DEFSYM (QCcore_text_size, ":core-text-size");
+  DEFSYM (QCcore_text_name, ":core-text-name");
   DEFSYM (QCcore_text_advance, ":core-text-advance");
 
   /* The font property key specifying the font design destination.  The

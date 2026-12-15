@@ -31383,6 +31383,8 @@ gui_get_glyph_overhangs (struct glyph *glyph, struct frame *f, int *left, int *r
 	  if (face->overstrike)
 	    metrics.rbearing++;
 
+	  if (XFONT_OBJECT (LGSTRING_FONT (gstring))->cell_advance)
+	    metrics.width = min (metrics.width, glyph->pixel_width);
 	  if (metrics.rbearing > metrics.width)
 	    *right = metrics.rbearing - metrics.width;
 	  if (metrics.lbearing < 0)
@@ -33589,6 +33591,37 @@ produce_glyphless_glyph (struct it *it, bool for_no_font, Lisp_Object acronym)
       }								\
     } while (false)
 
+#ifdef EMACS_CORE
+/* Recover the native advance of an automatically composed base with
+   zero or more non-advancing marks.  Keep the shaper's width whenever
+   it adjusts the base or positions multiple advancing glyphs.  */
+static double
+composition_base_advance (Lisp_Object gstring, int from, int to, int width)
+{
+  struct font *font = XFONT_OBJECT (LGSTRING_FONT (gstring));
+  if (!font->cell_advance)
+    return 0;
+
+  double advance = 0;
+  for (int i = from; i < to; i++)
+    {
+      Lisp_Object glyph = LGSTRING_GLYPH (gstring, i);
+      int step = NILP (LGLYPH_ADJUSTMENT (glyph))
+	? LGLYPH_WIDTH (glyph) : LGLYPH_WADJUST (glyph);
+      if (!step)
+	continue;
+      if (advance || step != width || !NILP (LGLYPH_ADJUSTMENT (glyph)))
+	return 0;
+      unsigned code = LGLYPH_CODE (glyph);
+      struct font_metrics *m = get_per_char_metric (font, &code);
+      if (!m || m->width != width)
+	return 0;
+      advance = m->advance;
+    }
+  return advance;
+}
+#endif
+
 /* RIF:
    Produce glyphs/get display metrics for the display element IT is
    loaded with.  See the description of struct it in dispextern.h
@@ -33722,10 +33755,11 @@ gui_produce_glyphs (struct it *it)
 	    it->pixel_width *= XFLOATINT (it->space_width);
 #ifdef EMACS_CORE
 	  else if (font->cell_advance && pcm && it->area == TEXT_AREA
-		   && pcm->width == font->space_width
-		   && it->char_to_display >= ' ' && it->char_to_display <= '~')
+		   && pcm->advance >= 1 && pcm->advance < SHRT_MAX)
 	    {
-	      it->pixel_width = emacs_cell_width (font->cell_advance, &remainder);
+	      /* Carry the remainder across face and fallback font changes.
+		 A glyph's own advance can differ from the space advance.  */
+	      it->pixel_width = emacs_cell_width (pcm->advance, &remainder);
 	      fractional = true;
 	      pcm->width = it->pixel_width;
 	    }
@@ -34334,6 +34368,19 @@ gui_produce_glyphs (struct it *it)
 	}
       else
 	{
+#ifdef EMACS_CORE
+	  if (it->area == TEXT_AREA)
+	    {
+	      double advance = composition_base_advance
+		(gstring, it->cmp_it.from, it->cmp_it.to, it->pixel_width);
+	      if (advance >= 1 && advance < SHRT_MAX)
+		{
+		  it->pixel_width = emacs_cell_width (advance, &remainder);
+		  metrics.width = it->pixel_width;
+		  fractional = true;
+		}
+	    }
+#endif
 	  if (it->glyph_row
 	      && (metrics.lbearing < 0 || metrics.rbearing > metrics.width))
 	    it->glyph_row->contains_overlapping_glyphs_p = true;
