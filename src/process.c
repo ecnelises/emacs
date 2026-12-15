@@ -4979,6 +4979,21 @@ Use `internal--process-snapshot-sent-p' to check delivery.  */)
   return queue_snapshot (process, frame, 0, SBYTES (frame), true);
 }
 
+DEFUN ("internal--process-send-page-edit", Finternal__process_send_page_edit,
+       Sinternal__process_send_page_edit, 2, 2, 0,
+       doc: /* Queue a bounded page edit FRAME on child PROCESS's pipe.
+Allow a complete draft plus its header.  Each dispatch still writes at
+most 64 KiB and occupies the same single slot as other pipe frames.  */)
+  (Lisp_Object process, Lisp_Object frame)
+{
+  CHECK_STRING (frame);
+  if (STRING_MULTIBYTE (frame) || SBYTES (frame) < 2
+      || SBYTES (frame) > EMACS_PAGE_DRAFT_BYTES + 128
+      || memcmp (SDATA (frame), "E ", 2) != 0)
+    error ("Expected a bounded page edit frame");
+  return queue_snapshot (process, frame, 0, SBYTES (frame), true);
+}
+
 DEFUN ("internal--process-send-snapshot-range", Finternal__process_send_snapshot_range,
        Sinternal__process_send_snapshot_range, 4, 4, 0,
        doc: /* Queue STORAGE characters START to END on a fresh PROCESS pipe.
@@ -9266,6 +9281,7 @@ sentinel or a process filter function has an error.  */);
 # ifdef EMACS_CORE
   defsubr (&Sinternal__process_send_snapshot_range);
   defsubr (&Sinternal__process_send_frame);
+  defsubr (&Sinternal__process_send_page_edit);
 # endif
   defsubr (&Sinternal__process_snapshot_sent_p);
 #endif

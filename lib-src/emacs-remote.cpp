@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <new>
 #include <string_view>
 #include <unistd.h>
 
@@ -140,13 +141,15 @@ public:
     if (known != digest)
       return stale_edit;
 
-    std::array<char, capacity + 1> body;
-    auto status = requests.read_frame (body.data (), count, Requests::payload, &watch);
+    std::unique_ptr<char[]> body (new (std::nothrow) char[count + 1]);
+    if (!body)
+      return io_error;
+    auto status = requests.read_frame (body.get (), count, Requests::payload, &watch);
     if (status != ok)
       return status;
     if (!watch.matches ())
       return changed;
-    auto data = reinterpret_cast<const unsigned char *> (body.data ());
+    auto data = reinterpret_cast<const unsigned char *> (body.get ());
     size_t allocated;
     if (!root)
       root.reset (emacs_rope_capture (nullptr, characters (bytes.data (), length),
@@ -182,7 +185,11 @@ serve (int fd, const char *path, Requests &requests)
     return not_regular;
   const off_t size = st.st_size;
   RemoteWatch watch (fd, path, st);
-  PageBranch branch;
+  std::unique_ptr<PageBranch> branch (new (std::nothrow) PageBranch);
+  constexpr size_t max_bytes = EMACS_PAGE_RANGE_MAX * page_size;
+  std::unique_ptr<unsigned char[]> data (new (std::nothrow) unsigned char[max_bytes + 4]);
+  if (!branch || !data)
+    return io_error;
   char line[112];
   for (;;)
     {
@@ -191,21 +198,37 @@ serve (int fd, const char *path, Requests &requests)
         return status;
       if (line[0] == 'E')
         {
-          status = branch.edit (line, requests, watch);
+          status = branch->edit (line, requests, watch);
           if (status != ok)
             return status;
           continue;
         }
-      off_t page;
+      off_t page, width = 1;
       std::string_view known;
-      if (line[0] == 'C')
+      if (line[0] == 'C' || line[0] == 'W')
         {
           std::string_view request (line);
-          if (!request.starts_with ("C ") || request.size () < 69
-              || request[66] != ' ' || !parse (line + 67, "", page))
+          if (request.starts_with ("C ") && request.size () >= 69 && request[66] == ' ')
+            {
+              known = request.substr (2, 64);
+              if (known.find_first_not_of ("0123456789abcdef") != known.npos)
+                return protocol;
+              request.remove_prefix (67);
+            }
+          else if (request.starts_with ("W "))
+            request.remove_prefix (2);
+          else
             return protocol;
-          known = request.substr (2, 64);
-          if (known.find_first_not_of ("0123456789abcdef") != known.npos)
+          // C digest page remains the single-page form.
+          if (known.empty () || request.contains (' '))
+            {
+              if (request.size () < 4 || request[1] != ' '
+                  || request[0] < '1' || request[0] > '0' + EMACS_PAGE_RANGE_MAX)
+                return protocol;
+              width = request[0] - '0';
+              request.remove_prefix (2);
+            }
+          if (!parse (request.data (), "", page))
             return protocol;
         }
       else if (!parse (line, "P ", page))
@@ -218,13 +241,12 @@ serve (int fd, const char *path, Requests &requests)
       // Round each interior page boundary down to the start of its
       // scalar.  Adjacent requests agree even when served out of order.
       const off_t start = page * page_size;
-      const off_t end = start + std::min (size - start, page_size);
+      const off_t end = start + std::min (size - start, width * page_size);
       const off_t base = std::max<off_t> (0, start - 3);
       const size_t need = end - base + (end < size);
-      std::array<unsigned char, page_size + 4> data;
       for (size_t done = 0; done < need; )
         {
-          ssize_t n = pread (fd, data.data () + done, need - done, base + done);
+          ssize_t n = pread (fd, data.get () + done, need - done, base + done);
           if (n < 0 && errno == EINTR)
             continue;
           if (n <= 0)
@@ -243,21 +265,21 @@ serve (int fd, const char *path, Requests &requests)
       };
       size_t first = boundary (start), last = boundary (end);
       if (end - base - (off_t) last > 3 || last < first || (size && first == last)
-          || !emacs_utf8_valid (data.data () + first, last - first))
+          || !emacs_utf8_valid (data.get () + first, last - first))
         return invalid_utf8;
       size_t count = last - first;
-      branch.reset (data.data () + first, count);
+      branch->reset (data.get () + first, count);
       bool same = false;
       if (!known.empty ())
         {
           char digest[65];
-          emacs_blake3_hex (data.data () + first, count, digest);
+          emacs_blake3_hex (data.get () + first, count, digest);
           same = known == digest;
         }
       if (std::printf ("%s %lld %lld %lld %zu\n", same ? "SAME" : "ER1",
                        (long long) page, (long long) size,
                        (long long) (base + first), count) < 0
-          || (!same && std::fwrite (data.data () + first, 1, count, stdout) != count)
+          || (!same && std::fwrite (data.get () + first, 1, count, stdout) != count)
           || std::fflush (stdout) != 0)
         return io_error;
     }

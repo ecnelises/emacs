@@ -190,17 +190,117 @@
           (unwind-protect
               (progn
                 (with-current-buffer draft
-                  (insert "😀" (make-string 32637 ?b))
+                  (insert "😀" (make-string 262141 ?b))
                   (should-error (cf-emacs-remote-sync) :type 'user-error)
                   (delete-char -1)
                   (cf-emacs-remote-sync))
                 (should (equal old (cf-page-wait)))
-                (should (equal cf-emacs-remote--head (concat "😀" (make-string 32636 ?b) old)))
+                (should (equal cf-emacs-remote--head (concat "😀" (make-string 262140 ?b) old)))
                 (with-current-buffer draft
                   (erase-buffer)
                   (cf-emacs-remote-sync))
                 (should (equal old (cf-page-wait)))
                 (should (equal cf-emacs-remote--head "")))
+            (kill-buffer draft)))))))
+
+(ert-deftest cf-page-range-navigation ()
+  (let* ((first (make-string 32767 ?x))
+         (second (concat "😀" (make-string 32765 ?y)))
+         (text (concat first second "tail")))
+    (cf-page-test (encode-coding-string text 'utf-8-unix)
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (equal (cf-page-wait) first))
+        (dolist (width '(0 -1 1.5 9))
+          (should-error (cf-emacs-remote-width width) :type 'user-error))
+        (cf-emacs-remote-width 2)
+        (should (equal (cf-page-wait) (concat first second)))
+        (should-not cf-emacs-remote--reused)
+        (should (equal (cf-emacs-remote--page-label) "Pages 0-1"))
+        (cf-emacs-remote-next)
+        (should (equal (cf-page-wait) "tail"))
+        (should (= cf-emacs-remote--page 2))
+        (should-error (cf-emacs-remote-next) :type 'user-error)
+        (cf-emacs-remote-previous)
+        (should (equal (cf-page-wait) (concat first second)))
+        (should cf-emacs-remote--reused)
+        (cf-emacs-remote-width 1)
+        (should (equal (cf-page-wait) first))
+        (should cf-emacs-remote--reused)
+        (cf-emacs-remote-goto 1 8)
+        (should (equal (cf-page-wait) (concat second "tail")))
+        (should (= cf-emacs-remote--start 32767))
+        (should (= (length cf-emacs-remote--cache) 1))
+        (cf-emacs-remote-refresh)
+        (should (equal (cf-page-wait) (concat second "tail")))
+        (should cf-emacs-remote--reused)))))
+
+(ert-deftest cf-page-cross-boundary-edit ()
+  (let* ((left (make-string 32767 ?l))
+         (right (make-string 32767 ?r))
+         (source (concat left "\r\n" right))
+         (edited (concat left "😀中" right)))
+    (cf-page-test source
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (cf-page-wait))
+        (cf-emacs-remote-width 2)
+        (should (equal (cf-page-wait) source))
+        (let ((draft (cf-emacs-remote-edit)))
+          (unwind-protect
+              (progn
+                (with-current-buffer draft
+                  (goto-char 32768)
+                  (delete-char 2)
+                  (insert "😀中")
+                  (undo-boundary)
+                  (cf-emacs-remote-sync))
+                (should (equal (cf-page-wait) source))
+                (should (equal cf-emacs-remote--head edited))
+                (with-current-buffer draft
+                  (undo-only)
+                  (should (equal (buffer-string) source))
+                  (cf-emacs-remote-sync))
+                (should (equal (cf-page-wait) source))
+                (should (equal cf-emacs-remote--head source))
+                (with-current-buffer draft
+                  (erase-buffer)
+                  (insert edited))
+                (write-region "changed" nil path nil 'silent)
+                (cf-page-wait-for-change source)
+                (with-current-buffer draft
+                  (should-error (cf-emacs-remote-sync) :type 'user-error)
+                  (should (equal (buffer-string) edited))))
+            (kill-buffer draft)))))))
+
+(ert-deftest cf-page-eight-page-draft ()
+  ;; Both outer boundaries split different four-byte scalars.  Replace
+  ;; the whole range, exercising multiple asynchronous writes in one edit.
+  (let* ((prefix (make-string 32765 ?a))
+         (range (concat "😀" (make-string (- (* 8 32768) 2) ?b)))
+         (source (concat prefix range "😀tail"))
+         (replacement (make-string (* 8 32768) ?c)))
+    (cf-page-test (encode-coding-string source 'utf-8-unix)
+      (setq reader (cf-emacs-view-large-file path 1))
+      (with-current-buffer reader
+        (should (cf-page-wait))
+        (cf-emacs-remote-width 8)
+        (should (equal (cf-page-wait) range))
+        (should (= cf-emacs-remote--start 32765))
+        (let ((draft (cf-emacs-remote-edit)))
+          (unwind-protect
+              (progn
+                (with-current-buffer draft
+                  (erase-buffer)
+                  (insert replacement)
+                  (cf-emacs-remote-sync))
+                (should (equal (cf-page-wait) range))
+                (should (equal cf-emacs-remote--head replacement))
+                (cf-emacs-remote-next)
+                (should (equal (cf-page-wait) "😀tail"))
+                (with-current-buffer draft
+                  (should-not (cf-emacs-remote--attached-p))
+                  (should (equal (buffer-string) replacement))))
             (kill-buffer draft)))))))
 
 (ert-deftest cf-page-cache-limit ()
@@ -212,7 +312,7 @@
         (should (= (length (cf-page-wait)) 32768))
         (should-not cf-emacs-remote--reused))
       (should (= (length cf-emacs-remote--cache) 8))
-      (should-not (assq 0 cf-emacs-remote--cache))
+      (should-not (cf-emacs-remote--cached 0 1))
       (cf-emacs-remote-goto 0)
       (should (cf-page-wait))
       (should-not cf-emacs-remote--reused))))
@@ -221,7 +321,7 @@
   (should (equal (internal--page-digest "abc")
                  "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"))
   (should-error (internal--page-digest "😀"))
-  (should-error (internal--page-digest (make-string 65409 ?x))))
+  (should-error (internal--page-digest (make-string 294913 ?x))))
 
 (ert-deftest cf-page-sparse ()
   (cf-page-test ""
@@ -341,6 +441,30 @@
               (write-region "edited" nil path nil 'silent)
               (cf-page-wait-for-change "ok"))))
       (delete-directory dir t))))
+
+(ert-deftest cf-page-range-fragments ()
+  (let* ((text (concat (make-string 32767 ?x) "😀中\0tail"))
+         (body (encode-coding-string text 'utf-8-unix))
+         (header (format "ER1 0 %d 0 %d\n" (length body) (length body))))
+    (with-temp-buffer
+      (setq cf-emacs-remote--pending 0 cf-emacs-remote--width 2)
+      (dotimes (i (length header))
+        (cf-emacs-remote--receive (substring header i (1+ i))))
+      (let ((pos 0))
+        (while (< pos (length body))
+          (let ((end (min (+ pos 31) (length body))))
+            (cf-emacs-remote--receive (substring body pos end))
+            (setq pos end))))
+      (should (equal (buffer-string) text))
+      (should-not cf-emacs-remote--incoming))
+    (with-temp-buffer
+      (setq cf-emacs-remote--pending 0 cf-emacs-remote--width 2)
+      (cf-emacs-remote--receive header)
+      (cf-emacs-remote--receive (substring body 0 -1))
+      (should-error (cf-emacs-remote--receive "xx"))
+      (should (zerop (buffer-size)))
+      (cf-emacs-remote--stop)
+      (should-not cf-emacs-remote--incoming))))
 
 (ert-deftest cf-page-bad-reply ()
   (with-temp-buffer
