@@ -13,6 +13,14 @@ if(NOT result STREQUAL "ER1 1 32775 32767 8\n😀tailER1 0 32775 0 32767\n${pref
   message(FATAL_ERROR "Unexpected UTF-8 page framing")
 endif()
 
+# Reverse search ends at the exclusive byte boundary, even within a scalar.
+file(WRITE "${dir}/input" "${open}R 1 32770 4\n😀R 1 32771 4\n😀")
+execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
+  OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
+if(NOT result STREQUAL "MISS\nHIT 32767\nER1 0 32775 0 32775\n${prefix}😀tail")
+  message(FATAL_ERROR "Reverse search lost a scalar at the page boundary")
+endif()
+
 # Cross the input buffer boundary repeatedly, including inside a command.
 string(REPEAT "P 1\n" 800 requests)
 string(REPEAT "ER1 1 32775 32767 8\n😀tail" 800 replies)
@@ -38,6 +46,8 @@ reject("${open}W 9 0\n" 1)
 reject("${open}W 2 2\n" 7)
 reject("${open}W 2 -1\n" 1)
 reject("${open}W 2\n" 1)
+reject("${open}R 1 -1 1\na" 1)
+reject("${open}R 1 32776 1\na" 1)
 reject("${open}F 0 0 1\na" 1)
 reject("${open}F 1 0 0\n" 1)
 reject("${open}F 1 0 4097\n" 1)

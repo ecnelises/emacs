@@ -45,13 +45,15 @@
 (defvar-local cf-emacs-remote--pending nil)
 (defvar-local cf-emacs-remote--query nil)
 (defvar-local cf-emacs-remote--from nil)
+(defvar-local cf-emacs-remote--backward nil)
 (defvar-local cf-emacs-remote--hit nil)
 (defvar-local cf-emacs-remote--highlight nil)
 
 (defun cf-emacs-remote--clear-search ()
   (when cf-emacs-remote--highlight (delete-overlay cf-emacs-remote--highlight))
   (setq cf-emacs-remote--highlight nil cf-emacs-remote--query nil
-        cf-emacs-remote--hit nil cf-emacs-remote--from nil))
+        cf-emacs-remote--hit nil cf-emacs-remote--from nil
+        cf-emacs-remote--backward nil))
 
 (defvar-local cf-emacs-remote--input "")
 (defvar-local cf-emacs-remote--incoming nil)
@@ -114,7 +116,7 @@
                   cf-emacs-remote--start cf-emacs-remote--size
                   (if cf-emacs-remote--reused "   Revalidated" ""))))
    (if cf-emacs-remote--recover-from "   m Review recovery" "")
-   "   n/p Next/previous   g Jump   / Find   . Repeat   w Width   e Draft   r Refresh   q Close"))
+   "   n/p Next/previous   g Jump   / ? Find   . , Repeat   w Width   e Draft   r Refresh   q Close"))
 
 (defvar-keymap cf-emacs-remote-mode-map
   :parent special-mode-map
@@ -122,7 +124,9 @@
   "p" #'cf-emacs-remote-previous
   "g" #'cf-emacs-remote-goto
   "/" #'cf-emacs-remote-find
+  "?" #'cf-emacs-remote-find-backward
   "." #'cf-emacs-remote-find-next
+  "," #'cf-emacs-remote-find-previous
   "C-c C-k" #'cf-emacs-remote-cancel-find
   "w" #'cf-emacs-remote-width
   "m" #'cf-emacs-remote-merge
@@ -441,36 +445,85 @@ Keep the old text until delivery succeeds."
         cf-emacs-remote--recover-from nil)
   (force-mode-line-update))
 
-(defun cf-emacs-remote--find (bytes from)
-  "Search disk for literal BYTES starting at file byte FROM."
+(defun cf-emacs-remote--show-hit ()
+  "Highlight the last verified match using its absolute file byte offset."
+  (let ((byte (1+ (- cf-emacs-remote--hit cf-emacs-remote--start))))
+    (goto-char (byte-to-position byte))
+    (setq cf-emacs-remote--highlight
+          (make-overlay (point) (byte-to-position (+ byte (length cf-emacs-remote--query)))))
+    (overlay-put cf-emacs-remote--highlight 'face 'match)))
+
+(defun cf-emacs-remote--visible-hit (bytes from backward)
+  "Return an absolute match within the displayed range, if conclusive.
+FROM is a file byte offset.  Overlap searches can start inside a scalar."
+  (let ((byte (1+ (- from cf-emacs-remote--start))))
+    (when (and (not (buffer-narrowed-p)) (<= 1 byte (position-bytes (point-max))))
+      (save-excursion
+        (save-match-data
+          (goto-char (byte-to-position byte))
+          ;; byte-to-position rounds down.  Exclude a partial first
+          ;; character in either direction.
+          (when (and (not backward) (< (position-bytes (point)) byte))
+            (forward-char))
+          (let ((case-fold-search nil)
+                (search-spaces-regexp nil)
+                (text (decode-coding-string bytes 'utf-8-unix)))
+            (when (if backward (search-backward text nil t) (search-forward text nil t))
+              (+ cf-emacs-remote--start (1- (position-bytes (match-beginning 0)))))))))))
+
+(defun cf-emacs-remote--find (bytes from &optional backward)
+  "Search the displayed file for BYTES from FROM, optionally BACKWARD."
   (unless (and cf-emacs-remote--process cf-emacs-remote--size
                (not cf-emacs-remote--pending) (not (buffer-modified-p)))
     (user-error "Expected a loaded, unchanged page"))
   (unless (<= 1 (length bytes) 4096)
     (user-error "Expected 1 to 4096 UTF-8 bytes"))
-  (internal--process-send-frame
-   cf-emacs-remote--process
-   (concat (format "F %d %d %d\n" cf-emacs-remote--width from (length bytes)) bytes))
-  (cf-emacs-remote--clear-search)
-  (setq cf-emacs-remote--pending 'find cf-emacs-remote--query bytes
-        cf-emacs-remote--from from)
-  (force-mode-line-update))
+  (let ((hit (cf-emacs-remote--visible-hit bytes from backward)))
+    (unless hit
+      (internal--process-send-frame
+       cf-emacs-remote--process
+       (concat (format "%s %d %d %d\n" (if backward "R" "F")
+                       cf-emacs-remote--width from (length bytes)) bytes)))
+    (cf-emacs-remote--clear-search)
+    (setq cf-emacs-remote--query bytes cf-emacs-remote--from from
+          cf-emacs-remote--hit hit cf-emacs-remote--backward backward)
+    (if hit (cf-emacs-remote--show-hit)
+      (setq cf-emacs-remote--pending 'find))
+    (force-mode-line-update)))
 
 (defun cf-emacs-remote-find (text &optional beginning)
   "Search the file on its host for exact TEXT from point, including point.
-With prefix BEGINNING start at byte zero.  A hit opens the matching
-range and detaches any draft.  SSH sends the query to the file host."
+With prefix BEGINNING start at byte zero.  Only a new page detaches
+a draft.  SSH sends the query to the file host if needed."
   (interactive (list (read-string "Literal on file host: ") current-prefix-arg))
   (unless cf-emacs-remote--start (user-error "No page loaded"))
   (cf-emacs-remote--find
    (encode-coding-string (cf-emacs--unicode-text text) 'utf-8-unix)
    (if beginning 0 (+ cf-emacs-remote--start (1- (position-bytes (point)))))))
 
+(defun cf-emacs-remote-find-backward (text &optional end)
+  "Find the last literal TEXT ending at or before point.
+With prefix END search from the end of the file.  SSH sends the query
+to the file host if needed.  Only a new page detaches a draft."
+  (interactive (list (read-string "Backward literal on file host: ") current-prefix-arg))
+  (unless cf-emacs-remote--start (user-error "No page loaded"))
+  (cf-emacs-remote--find
+   (encode-coding-string (cf-emacs--unicode-text text) 'utf-8-unix)
+   (if end cf-emacs-remote--size
+     (+ cf-emacs-remote--start (1- (position-bytes (point))))) t))
+
 (defun cf-emacs-remote-find-next ()
   "Find the next occurrence, including overlapping matches."
   (interactive)
   (unless cf-emacs-remote--hit (user-error "No previous match"))
   (cf-emacs-remote--find cf-emacs-remote--query (1+ cf-emacs-remote--hit)))
+
+(defun cf-emacs-remote-find-previous ()
+  "Find the preceding occurrence, including overlapping matches."
+  (interactive)
+  (unless cf-emacs-remote--hit (user-error "No previous match"))
+  (cf-emacs-remote--find cf-emacs-remote--query
+                         (+ cf-emacs-remote--hit (length cf-emacs-remote--query) -1) t))
 
 (defun cf-emacs-remote-cancel-find ()
   "Close the searching helper and keep the current page visible."
@@ -496,7 +549,9 @@ range and detaches any draft.  SSH sends the query to the file host."
       (let* ((hit (string-to-number (match-string 1 line)))
              (block cf-emacs-remote--block)
              (n (length cf-emacs-remote--query)))
-        (unless (<= cf-emacs-remote--from hit (- cf-emacs-remote--size n))
+        (unless (if cf-emacs-remote--backward
+                    (<= (+ hit n) cf-emacs-remote--from)
+                  (<= cf-emacs-remote--from hit (- cf-emacs-remote--size n)))
           (error "Match outside search range"))
         (when (> (+ (% hit block) n) block)
           (setq cf-emacs-remote--width (max 2 cf-emacs-remote--width)))
@@ -532,12 +587,6 @@ range and detaches any draft.  SSH sends the query to the file host."
     (erase-buffer)
     (insert text)
     (goto-char (point-min))
-    (when cf-emacs-remote--hit
-      (let ((byte (1+ (- cf-emacs-remote--hit start))))
-        (goto-char (byte-to-position byte))
-        (setq cf-emacs-remote--highlight
-              (make-overlay (point) (byte-to-position (+ byte (length cf-emacs-remote--query)))))
-        (overlay-put cf-emacs-remote--highlight 'face 'match)))
     (set-buffer-modified-p nil)
     (cf-emacs-remote--remember page payload)
     (setq cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
@@ -546,6 +595,7 @@ range and detaches any draft.  SSH sends the query to the file host."
           cf-emacs-remote--page page cf-emacs-remote--size size
           cf-emacs-remote--start start cf-emacs-remote--input ""
           cf-emacs-remote--pending nil)
+    (when cf-emacs-remote--hit (cf-emacs-remote--show-hit))
     (force-mode-line-update t)))
 
 (defun cf-emacs-remote--receive (chunk)

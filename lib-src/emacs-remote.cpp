@@ -241,7 +241,7 @@ public:
 // the page buffer so search space is independent of the file size.
 Status
 find_literal (int fd, off_t size, off_t from, std::string_view needle,
-              unsigned char *data, const RemoteWatch &watch, off_t &hit)
+              unsigned char *data, const RemoteWatch &watch, bool backward, off_t &hit)
 {
   std::array<size_t, max_query> prefix;
   prefix[0] = 0;
@@ -255,7 +255,7 @@ find_literal (int fd, off_t size, off_t from, std::string_view needle,
     }
 
   size_t matched = 0;
-  while (from < size)
+  while (backward ? from > 0 : from < size)
     {
       if (!watch.matches ())
         return changed;
@@ -264,13 +264,22 @@ find_literal (int fd, off_t size, off_t from, std::string_view needle,
       if (poll (&output, 1, 0) > 0
           && (output.revents & (POLLHUP | POLLERR | POLLNVAL)))
         return io_error;
-      auto want = std::min<off_t> (size - from, EMACS_PAGE_RANGE_MAX * page_size);
-      ssize_t n = pread (fd, data, want, from);
-      if (n < 0 && errno == EINTR)
-        continue;
-      if (n <= 0)
-        return n ? io_error : changed;
-      std::string_view chunk (reinterpret_cast<const char *> (data), n);
+      auto want = std::min<off_t> (backward ? from : size - from,
+                                   EMACS_PAGE_RANGE_MAX * page_size);
+      off_t base = backward ? from - want : from;
+      // Short reads must still cover the high end of a backward block.
+      for (off_t done = 0; done < want; )
+        {
+          ssize_t n = pread (fd, data + done, want - done, base + done);
+          if (n < 0 && errno == EINTR)
+            continue;
+          if (n <= 0)
+            return n ? io_error : changed;
+          done += n;
+        }
+      if (backward)
+        std::reverse (data, data + want);
+      std::string_view chunk (reinterpret_cast<const char *> (data), want);
       for (size_t i = 0; i < chunk.size (); ++i)
         {
           if (!matched)
@@ -283,11 +292,13 @@ find_literal (int fd, off_t size, off_t from, std::string_view needle,
             matched = prefix[matched - 1];
           if (chunk[i] == needle[matched] && ++matched == needle.size ())
             {
-              hit = from + static_cast<off_t> (i + 1) - static_cast<off_t> (matched);
+              auto consumed = static_cast<off_t> (i + 1);
+              hit = backward ? from - consumed
+                             : from + consumed - static_cast<off_t> (matched);
               return ok;
             }
         }
-      from += n;
+      from = backward ? base : from + want;
     }
   return watch.matches () ? ok : changed;
 }
@@ -324,10 +335,11 @@ serve (int fd, const char *path, Requests &requests, bool editable)
         }
       off_t page, width = 1, hit = -1;
       std::string_view known;
-      if (line[0] == 'F')
+      if (line[0] == 'F' || line[0] == 'R')
         {
+          bool backward = line[0] == 'R';
           std::string_view request (line);
-          if (!request.starts_with ("F "))
+          if (request[1] != ' ')
             return protocol;
           request.remove_prefix (2);
           off_t from;
@@ -343,7 +355,10 @@ serve (int fd, const char *path, Requests &requests, bool editable)
             return status;
           if (!emacs_utf8_valid (reinterpret_cast<unsigned char *> (needle), length))
             return invalid_utf8;
-          status = find_literal (fd, size, from, {needle, length}, data.get (), watch, hit);
+          if (backward)
+            std::reverse (needle, needle + length);
+          status = find_literal (fd, size, from, {needle, length}, data.get (),
+                                 watch, backward, hit);
           if (status != ok)
             return status;
           if (hit < 0)
