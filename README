@@ -43,6 +43,12 @@ the full lines touched by the active region, or the current line when
 there is no region.  Script offsets start at zero in that input.
 Changes anywhere in the source invalidate an outstanding reply.
 
+For multi-step changes, load cf-emacs-peer.  Each local session has an
+independent cursor and a private text branch.  Use cf-emacs-peer-edit
+or cf-emacs-peer-chez repeatedly, then cf-emacs-peer-review to inspect
+the combined proposal.  See "Local editing sessions" in EVOLUTION.md.
+There is no network listener or remote agent in this interface.
+
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits
 without installing Chez.  Both paths reject outdated responses before
 editing.  Each snapshot or Cocoa input-method replacement reports a

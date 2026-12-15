@@ -60,6 +60,8 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('local-peer (and (cf-emacs-capability-p 'edit-review)
+                      (locate-library "cf-emacs-peer") t))
     ('snapshot-check (and (cf-emacs-capability-p 'async-snapshot-input)
                           (cf-emacs-capability-p 'shared-snapshot)
                           (locate-library "cf-emacs-check") t))
@@ -124,25 +126,28 @@
 
 (declare-function cf-emacs-review--open "cf-emacs-review" (snapshot batch &optional origin))
 
+(defun cf-emacs--chez-batch (snapshot span edits)
+  "Validate EDITS inside SPAN before translating to SNAPSHOT coordinates."
+  (let* ((base (or (car span) 0))
+         (limit (or (cdr span) (cf-emacs--snapshot-size snapshot)))
+         (batch (internal--snapshot-prepare-edits edits (- limit base))))
+    (when span
+      (dolist (edit batch)
+        (aset edit 0 (+ base (aref edit 0)))
+        (aset edit 1 (+ base (aref edit 1)))))
+    batch))
+
 (defun cf-emacs--apply-chez-edits (snapshot span edits review)
-  "Validate EDITS relative to SPAN, then commit or stage for REVIEW."
+  "Commit EDITS to SNAPSHOT or stage for REVIEW."
   (if (and (null span) (not review))
       (cf-emacs-apply-edits snapshot edits)
-    ;; Validate before translation so a script cannot address adjacent
-    ;; lines with a negative offset or a range past the transmitted end.
-    (let* ((base (or (car span) 0))
-           (limit (or (cdr span) (cf-emacs--snapshot-size snapshot)))
-           (batch (internal--snapshot-prepare-edits edits (- limit base))))
-      (when span
-        (dolist (edit batch)
-          (aset edit 0 (+ base (aref edit 0)))
-          (aset edit 1 (+ base (aref edit 1)))))
+    (let ((batch (cf-emacs--chez-batch snapshot span edits)))
       (if review
           (cf-emacs-review--open snapshot batch review)
         (cf-emacs--apply-batch snapshot batch)
         (length edits)))))
 
-(defun cf-emacs--finish (process output stderr snapshot span async callback review)
+(defun cf-emacs--finish (process output stderr async consume callback review)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
@@ -161,7 +166,7 @@
                    (let ((edits (with-current-buffer output
                                   (json-parse-string (buffer-string))))
                          (inhibit-read-only nil))
-                     (cf-emacs--apply-chez-edits snapshot span edits review)))
+                     (funcall consume edits)))
                (delete-process stderr)
                (when (buffer-live-p output) (kill-buffer output)))
            (error err))))
@@ -222,15 +227,25 @@ changes, or an error object.  Without CALLBACK, show the review."
 
 (defun cf-emacs--run-chez (script callback lines &optional review)
   "Send the accessible snapshot or its LINES to SCRIPT and notify CALLBACK."
-  (when (file-remote-p (expand-file-name script)) (user-error "Select a local script"))
   (unless enable-multibyte-characters (user-error "Expected a text buffer"))
   (when (eq buffer-undo-list t) (user-error "Enable undo first"))
   (barf-if-buffer-read-only)
+  (let* ((snapshot (cf-emacs-buffer-snapshot))
+         (span (and lines (cf-emacs--chez-span snapshot lines)))
+         (origin (and review (expand-file-name script))))
+    (cf-emacs--start-chez
+     script snapshot span
+     (lambda (edits) (cf-emacs--apply-chez-edits snapshot span edits origin))
+     callback review)))
+
+(defun cf-emacs--start-chez (script snapshot span consume callback &optional review)
+  "Send SNAPSHOT or SPAN to SCRIPT and pass parsed edits to CONSUME.
+Deliver its result or error to CALLBACK, or display it for an interactive
+edit or REVIEW.  CONSUME determines which version may accept the edits."
+  (when (file-remote-p (expand-file-name script)) (user-error "Select a local script"))
   (let* ((program (or (cf-emacs--chez) (user-error "Chez Scheme unavailable")))
          (path (expand-file-name script))
          (default-directory (file-name-directory path))
-         (snapshot (cf-emacs-buffer-snapshot))
-         (span (and lines (cf-emacs--chez-span snapshot lines)))
          (output (generate-new-buffer " *Chez edits*"))
          (async (cf-emacs-capability-p 'async-snapshot-input))
          (started nil) (proc nil) (stderr nil))
@@ -252,8 +267,8 @@ changes, or an error object.  Without CALLBACK, show the review."
                    (when (and started
                               (memq (process-status process) '(exit signal)))
                      (set-process-sentinel process #'ignore)
-                     (cf-emacs--finish process output stderr snapshot span async
-                                       callback (and review path))))))
+                     (cf-emacs--finish process output stderr async consume
+                                       callback review)))))
           (cond
            (span (internal--process-send-snapshot-range
                   proc (cf-emacs--snapshot-storage snapshot) (car span) (cdr span)))

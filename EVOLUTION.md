@@ -1075,6 +1075,60 @@ text bytes. This excludes index data, temporary storage and Lisp objects.
 Opening **v** also copies the entire candidate into a separate gap buffer.
 The branch itself needs no preview buffer, file or undo history.
 
+### Local editing sessions
+
+With `(cf-emacs-capability-p 'local-peer)`, one editor can host multiple
+independent local sessions on a buffer. Each session captures the
+accessible region at open time and starts at point relative to that
+region. Its cursor, revision, detached text and pending Chez processes
+belong to that session. Opening and editing do not move the user's
+point or record source undo entries.
+
+Evaluate the following in a writable text buffer with undo enabled.
+It inserts a heading on a private branch, revises part of that heading
+and displays one combined proposal.
+
+```elisp
+(require 'cf-emacs-peer)
+(let ((peer (cf-emacs-peer-open "heading")))
+  (unwind-protect
+      (progn
+        (cf-emacs-peer-move peer 0 0)
+        (cf-emacs-peer-edit peer 1 [[0 0 "Draft title\n"]])
+        (cf-emacs-peer-edit peer 2 [[0 5 "New"]])
+        (pop-to-buffer (cf-emacs-peer-review peer 3)))
+    (cf-emacs-peer-close peer)))
+```
+
+Use `cf-emacs-peer-revision`, `cf-emacs-peer-cursor` and
+`cf-emacs-peer-snapshot` to inspect a session. Pass the revision you
+read when submitting a move or edit. Each successful operation returns
+the next revision, including an empty edit batch. Edits are ascending
+character ranges relative to that revision. The cursor follows inserted
+text at its position and moves to the end of a replacement covering it.
+Failed validation leaves the entire previous state intact.
+
+`(cf-emacs-peer-chez peer revision script callback t)` sends the virtual
+cursor's logical line to a trusted local Chez script. Omit the final
+argument to send all branch text. Existing scripts need no protocol
+changes. The returned process runs asynchronously. The callback receives
+a new revision or an error object. If another operation advanced that
+session before the response arrived, the old response is rejected.
+Closing a session cancels its pending processes.
+
+Each revision tracks the runs of original text still present alongside
+the rope. Review copies the changed ranges between these runs, combining
+adjacent changes and changes inside prior insertions. This preserves
+separate review choices for distant edits. The map is scanned once per
+batch and can grow with the number of disjoint edits. A frozen review
+remains usable after the session advances or closes. Changes to the live
+source prevent review or application against the old base. Applying one
+proposal therefore invalidates its siblings on the same base.
+
+These sessions run inside the editor. Trusted Elisp and local Chez
+programs retain their normal process permissions. Network transport,
+remote execution and automatic conflict resolution remain open work.
+
 ### Checking a candidate before applying it
 
 In the review window press **c** and enter a trusted executable and its
@@ -1700,6 +1754,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Separate local server, remote agent and multiple client sessions.
+6. Extend the in-process local editing sessions across a transport
+   boundary. Separate the local server, remote agent and clients.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.
