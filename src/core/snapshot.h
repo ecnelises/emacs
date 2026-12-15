@@ -12,12 +12,27 @@ extern "C" {
    only during capture.  Shared leaves outlive either root independently.
    Return NULL on invalid input, setting *allocated to SIZE_MAX on OOM.
    Otherwise *allocated estimates new heap usage for GC scheduling.  */
+enum { EMACS_ROPE_BLOCK_BYTES = 32768 };
 struct emacs_rope;
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
                                       const unsigned char *left, size_t left_size,
                                       const unsigned char *right, size_t right_size,
                                       size_t *allocated);
+/* Byte changes are hints in chronological order, relative to the
+   accessible start at the time of each change.  The caller need not
+   retain replaced text.  Every reused leaf is checked against the gap.  */
+struct emacs_rope_change
+{
+  size_t start, removed, inserted;
+};
+
+struct emacs_rope *emacs_rope_recapture (const struct emacs_rope *previous,
+                                        size_t characters,
+                                        const unsigned char *left, size_t left_size,
+                                        const unsigned char *right, size_t right_size,
+                                        const struct emacs_rope_change *changes,
+                                        size_t change_count, size_t *allocated);
 void emacs_rope_release (struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);
 /* Borrow a contiguous run beginning at byte OFFSET until root release.

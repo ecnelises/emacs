@@ -53,7 +53,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "character.h"
 #include "buffer.h"
 #ifdef EMACS_CORE
-#include "core/snapshot.h"
+#include "snapshot-history.h"
 #endif
 #include "window.h"
 #include "blockinput.h"
@@ -1691,6 +1691,13 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   s->bytes = ZV_BYTE - BEGV_BYTE;
   s->version = CHARS_MODIFF;
   s->begin = BEGV;
+  struct snapshot_history *history = current_buffer->text->snapshot_history;
+  if (history)
+    {
+      history->version = CHARS_MODIFF;
+      history->origin = BEGV_BYTE;
+      history->count = 0;
+    }
   Lisp_Object result;
   XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
   return result;
@@ -1707,6 +1714,8 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
 
   ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
   const struct emacs_rope *previous = NULL;
+  struct snapshot_history *history = current_buffer->text->snapshot_history;
+  size_t change_count = 0;
   if (PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     {
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
@@ -1716,20 +1725,30 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
               && old->characters == chars)
             return storage;
           previous = old->rope;
+          if (history && history->version == old->version
+              && history->origin == BEGV_BYTE && old->begin == BEGV)
+            change_count = history->count;
         }
     }
 
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
+  if (!history && bytes > EMACS_ROPE_BLOCK_BYTES)
+    {
+      history = xzalloc (sizeof *history);
+      current_buffer->text->snapshot_history = history;
+    }
   /* Allocate the GC owner before entering C++.  No Lisp allocation or
      nonlocal exit can intervene before the new root is attached.  */
   struct Lisp_Snapshot *s
     = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
   size_t allocated;
-  s->rope = emacs_rope_capture (previous, chars,
-                                BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
-                                BYTE_POS_ADDR (split), ZV_BYTE - split, &allocated);
+  s->rope = emacs_rope_recapture (previous, chars,
+                                   BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
+                                   BYTE_POS_ADDR (split), ZV_BYTE - split,
+                                   change_count ? history->changes : NULL,
+                                   change_count, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)

@@ -84,6 +84,59 @@
       (should (equal original (cf-emacs-snapshot-text first)))
       (should (equal "" (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)))))))
 
+(ert-deftest core-snapshot-ordinary-undo ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "<" (apply #'concat (make-list 24000 "a中😀bcd")) ">")
+    (narrow-to-region 2 (1- (point-max)))
+    (undo-boundary)
+    (let* ((before (cf-emacs-buffer-snapshot))
+           (original (buffer-string))
+           (inhibit-modification-hooks t))
+      (goto-char (1+ (point-min)))
+      ;; A contiguous typing run should occupy just one history entry.
+      (dotimes (_ 100) (insert "文"))
+      (goto-char (1- (point-max)))
+      (insert "😀")
+      (undo-boundary)
+      (let ((after (cf-emacs-buffer-snapshot)))
+        (should (< (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage after))
+                   80000))
+        (should (equal (cf-emacs-snapshot-text after) (buffer-string)))
+        (undo-only 1)
+        (let ((restored (cf-emacs-buffer-snapshot)))
+          (should (< (internal--snapshot-copied-bytes
+                      (cf-emacs--snapshot-storage restored)) 100000))
+          (should (equal original (cf-emacs-snapshot-text restored)))
+          (should (equal original (cf-emacs-snapshot-text before)))
+          (should-not (cf-emacs-snapshot-current-p after)))))))
+
+(ert-deftest core-snapshot-indirect-history ()
+  (with-temp-buffer
+    (insert (apply #'concat (make-list 24000 "a中😀bcd")))
+    (let ((before (cf-emacs-buffer-snapshot))
+          (other (make-indirect-buffer (current-buffer) " *snapshot-other*")))
+      (unwind-protect
+          (with-current-buffer other
+            (goto-char 201)
+            (dotimes (_ 90) (delete-char -1))
+            (goto-char (- (point-max) 200))
+            (dotimes (_ 90) (delete-char 1)))
+        (kill-buffer other))
+      (garbage-collect)
+      (let ((after (cf-emacs-buffer-snapshot)))
+        (should-not (cf-emacs-snapshot-current-p before))
+        (should (< (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage after))
+                   80000))
+        (should (equal (cf-emacs-snapshot-text after) (buffer-string)))
+        ;; Exhaust the bounded history with separate edits.
+        (dotimes (i 100)
+          (goto-char (1+ (* 1100 i)))
+          (insert "x"))
+        (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot))
+                       (buffer-string)))
+        (should-not (cf-emacs-snapshot-current-p after))))))
+
 (defun core-snapshot-child (&rest command)
   (make-process :name "snapshot-test" :command command
                 :buffer (current-buffer) :coding 'no-conversion

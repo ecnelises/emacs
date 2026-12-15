@@ -629,6 +629,7 @@ even if it is dead.  The return value is never nil.  */)
   BUF_CHARS_MODIFF (b) = 1;
   b->text->utf16_start = b->text->utf16_end = 0;
   b->text->utf16_units = 0;
+  b->text->snapshot_history = NULL;
   BUF_OVERLAY_MODIFF (b) = 1;
   BUF_SAVE_MODIFF (b) = 1;
   BUF_COMPACT (b) = 1;
@@ -4710,6 +4711,8 @@ free_buffer_text (struct buffer *b)
 {
   block_input ();
 
+  xfree (b->text->snapshot_history);
+  b->text->snapshot_history = NULL;
   if (!pdumper_object_p (b->text->beg))
     {
 #if defined USE_MMAP_FOR_BUFFERS

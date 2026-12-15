@@ -62,7 +62,7 @@ emacs_plan_edit (emacs_edit_plan *plan, size_t start, size_t end,
 
 namespace {
 using Bytes = std::span<const unsigned char>;
-constexpr size_t block = 32768;
+constexpr size_t block = EMACS_ROPE_BLOCK_BYTES;
 
 // Borrow both gap-buffer spans only while the editor is stopped in capture.
 struct Gap
@@ -163,10 +163,39 @@ emacs_rope_capture (const emacs_rope *previous, size_t characters,
                     const unsigned char *left, size_t left_size,
                     const unsigned char *right, size_t right_size,
                     size_t *allocated)
+{
+  return emacs_rope_recapture (previous, characters, left, left_size, right,
+                               right_size, nullptr, 0, allocated);
+}
+
+// Translate a leaf start through edits in successive coordinate spaces.
+// Even an incomplete history is safe: this only predicts where to compare.
+static bool
+relocate (size_t &pos, std::span<const emacs_rope_change> changes)
+{
+  for (const auto &change : changes)
+    if (change.start <= pos)
+      {
+        if (pos - change.start < change.removed)
+          return false;
+        pos -= change.removed;
+        if (change.inserted > SIZE_MAX - pos)
+          return false;
+        pos += change.inserted;
+      }
+  return true;
+}
+
+emacs_rope *
+emacs_rope_recapture (const emacs_rope *previous, size_t characters,
+                      const unsigned char *left, size_t left_size,
+                      const unsigned char *right, size_t right_size,
+                      const emacs_rope_change *changes, size_t change_count,
+                      size_t *allocated)
 try
   {
     *allocated = 0;
-    if ((left_size && !left) || (right_size && !right)
+    if ((change_count && !changes) || (left_size && !left) || (right_size && !right)
         || right_size > SIZE_MAX - left_size
         || (right_size && (right[0] & 0xc0) == 0x80))
       return nullptr;
@@ -193,6 +222,7 @@ try
         end -= leaf.size;
         --suffix;
       }
+    size_t interior_begin = prefix, interior_end = suffix;
     // Merge small edits at existing boundaries with an adjacent leaf.
     if (end > begin && end - begin < block / 2)
       {
@@ -204,6 +234,22 @@ try
     result->index.reserve (prefix + (count - suffix) + (end - begin) / block + 2);
     for (size_t i = 0; i < prefix; ++i)
       result->append (previous->index[i].leaf);
+    // Reuse interior leaves after ordinary editing and undo.  Only
+    // accept disjoint hits and rebuild the text between them.
+    for (size_t i = interior_begin; i < interior_end; ++i)
+      {
+        const auto &entry = previous->index[i];
+        const auto &leaf = entry.leaf;
+        size_t pos = entry.end - leaf.size;
+        if (leaf.size < block / 4 || !relocate (pos, {changes, change_count})
+            || pos < begin || pos > end || leaf.size > end - pos
+            || !gap.matches (pos, leaf.bytes ()))
+          continue;
+        if (!result->fill (gap, begin, pos))
+          return nullptr;
+        result->append (leaf);
+        begin = pos + leaf.size;
+      }
     if (!result->fill (gap, begin, end))
       return nullptr;
     for (size_t i = suffix; i < count; ++i)

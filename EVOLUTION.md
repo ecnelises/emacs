@@ -172,7 +172,7 @@ Run the integration tests against an independent legacy executable with
 
 The CMake editor uses a two-level persistent rope for read-only snapshots.
 Editing still uses the gap buffer. The C adapter in `editfns.c` lends
-`emacs_rope_capture` two spans split at a character boundary. No editor
+`emacs_rope_recapture` two spans split at a character boundary. No editor
 pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
 cumulative byte and character counts. Each leaf holds up to 32 KiB and
 records its scalar count. New leaves are validated before publishing the root.
@@ -183,9 +183,21 @@ accessible start and character count allow immediate reuse. Otherwise
 capture compares whole leaves from both ends against the current text.
 Matching leaves can be shared even when an insertion shifts the suffix.
 Each version owns its index and references its leaves independently.
-The comparison can scan the entire range. For ordinary buffer changes
-outside the snapshot API, distant changes may still require copying all
-intervening text. Capture runs on the editor thread.
+Capture runs on the editor thread and can scan the entire range.
+
+For captures larger than 32 KiB, the shared buffer text can keep up to
+64 recent byte shifts. The insertion, replacement and deletion paths
+record them alongside the character tick, even with modification hooks
+inhibited. Contiguous typing, backspace and forward deletion coalesce.
+Indirect buffers share the history. It stores no text and keeps no roots
+alive. Closing the base buffer releases it.
+
+At the next capture, the shifts predict where unchanged interior leaves
+moved. Each candidate must fit and match the actual bytes before reuse.
+If the history overflows or no longer matches the source version and
+visible start, capture still checks aligned leaves and the two ends.
+It rebuilds unmatched regions. This also works after ordinary undo.
+The history is a copying optimization and cannot authorize stale edits.
 
 The opaque `snapshot-storage` object traces the source buffer and owns one
 native root. Capture charges the new text and estimated index bytes to
@@ -651,9 +663,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend incremental rope updates beyond snapshot batches to ordinary
-   editing and undo. Track changed ranges so verification and index
-   updates can avoid full-buffer work. Introduce asynchronous file I/O.
+4. Move from verified leaf reuse to incremental index updates and bounded
+   verification. Cover edits outside the ordinary insertion and deletion
+   paths before relying on change records. Introduce asynchronous file I/O.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

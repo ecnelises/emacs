@@ -27,6 +27,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "intervals.h"
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
 #include "window.h"
 #include "region-cache.h"
 #include "pdumper.h"
@@ -881,8 +884,13 @@ count_combining_after (const unsigned char *string,
 /* Some internal edits omit prepare_to_modify_buffer.  Invalidate the
    shared UTF-16 prefix where the text tick changes, including those edits.  */
 static void
-note_text_change (ptrdiff_t first)
+note_text_change (ptrdiff_t first, ptrdiff_t byte, ptrdiff_t removed,
+                  ptrdiff_t inserted)
 {
+#ifdef EMACS_CORE
+  record_snapshot_change (current_buffer->text->snapshot_history, byte,
+                          removed, inserted);
+#endif
   CHARS_MODIFF = MODIFF;
   if (first < current_buffer->text->utf16_end)
     current_buffer->text->utf16_start = 0;
@@ -936,7 +944,7 @@ insert_1_both (const char *string,
      will add up to the right stuff in the undo list.  */
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT);
+  note_text_change (PT, PT_BYTE, 0, nbytes);
 
   memcpy (GPT_ADDR, string, nbytes);
 
@@ -1077,7 +1085,7 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT);
+  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes);
 
   GAP_SIZE -= outgoing_nbytes;
   GPT += nchars;
@@ -1189,7 +1197,7 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   invalidate_buffer_caches (current_buffer, GPT, GPT);
   record_insert (GPT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (GPT);
+  note_text_change (GPT, GPT_BYTE, 0, nbytes);
 
   insert_from_gap_1 (nchars, nbytes, text_at_gap_tail);
 
@@ -1337,7 +1345,7 @@ insert_from_buffer_1 (struct buffer *buf,
 
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (PT);
+  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes);
 
   GAP_SIZE -= outgoing_nbytes;
   GPT += nchars;
@@ -1430,7 +1438,7 @@ adjust_after_replace (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + len);
-  note_text_change (from);
+  note_text_change (from, from_byte, nbytes_del, len_byte);
 }
 
 /* Record undo information, adjust markers and position keepers for an
@@ -1695,7 +1703,7 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from);
+  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes);
 
   if (adjust_match_data)
     update_search_regs (from, to, from + inschars);
@@ -1822,7 +1830,7 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from);
+  note_text_change (from, from_byte, nbytes_del, insbytes);
 }
 
 /* Delete characters in current buffer
@@ -2044,7 +2052,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   adjust_markers_for_delete (from, from_byte, to, to_byte);
 
   modiff_incr (&MODIFF, nchars_del);
-  note_text_change (from);
+  note_text_change (from, from_byte, nbytes_del, 0);
 
   /* Relocate point as if it were a marker.  */
   if (from < PT)
@@ -2099,7 +2107,7 @@ modify_text (ptrdiff_t start, ptrdiff_t end)
   if (MODIFF <= SAVE_MODIFF)
     record_first_change ();
   modiff_incr (&MODIFF, end - start);
-  note_text_change (start);
+  note_text_change (start, 0, 0, 0);
 
   bset_point_before_scroll (current_buffer, Qnil);
 }

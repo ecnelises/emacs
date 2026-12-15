@@ -2810,6 +2810,8 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       DUMP_FIELD_COPY (out, buffer, own_text.utf16_start);
       DUMP_FIELD_COPY (out, buffer, own_text.utf16_end);
       DUMP_FIELD_COPY (out, buffer, own_text.utf16_units);
+      /* A runtime snapshot history is meaningful only with a live root.  */
+      out->own_text.snapshot_history = NULL;
       DUMP_FIELD_COPY (out, buffer, own_text.save_modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.overlay_modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.compact);

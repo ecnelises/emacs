@@ -264,6 +264,9 @@ struct buffer_text
     ptrdiff_t utf16_start, utf16_end;
     size_t utf16_units;
 
+    /* Allocated for large snapshots, shared by indirect buffers.  */
+    struct snapshot_history *snapshot_history;
+
     modiff_count save_modiff;	/* Previous value of modiff, as of last
 				   time buffer visited or saved a file.  */
 

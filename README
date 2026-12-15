@@ -29,12 +29,12 @@ the command finishes.  Scheme scripts keep the same edit format.
 
 On macOS, Chez input now drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
-share immutable text blocks across snapshots.  After a local edit,
-a new snapshot can reuse unchanged blocks at both ends of a live
-snapshot.  Edits submitted through cf-emacs-apply-edits or Chez can
-also reuse blocks between changes.  The editor verifies the resulting
-snapshot against the buffer before accepting the undo group.  Capture
-and verification still scan text on the main thread.
+share immutable text blocks across snapshots.  Ordinary typing, deletion
+and undo can reuse blocks between distant changes while the previous
+snapshot is live.  For edits submitted through cf-emacs-apply-edits or
+Chez, the editor verifies the resulting snapshot against the buffer
+before accepting the undo group.  Capture and verification still scan
+text on the main thread.
 See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 

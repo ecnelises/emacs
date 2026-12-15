@@ -70,6 +70,32 @@ versions (void)
   edits[0].characters = 2;
   CHECK (!emacs_rope_edit (b, edits, 1, &allocated));
   CHECK (!emacs_rope_edit (b, NULL, 1, &allocated));
+  /* Two ordinary insertions shift the interior by one byte.  The
+     second offset is in the coordinate system after the first edit.  */
+  static unsigned char scattered[size + 2];
+  scattered[0] = 'x';
+  memcpy (scattered + 1, original, size);
+  scattered[size + 1] = 'y';
+  struct emacs_rope_change shifts[] = {{0, 0, 1}, {size + 1, 0, 1}};
+  struct emacs_rope *r = emacs_rope_recapture (a, size + 2, scattered, pos,
+                                               scattered + pos, size + 2 - pos,
+                                               shifts, 2, &allocated);
+  CHECK (r && matches (r, scattered, size + 2) && emacs_rope_copied (r) == 2);
+  CHECK (emacs_rope_span (a, pos, &n) == emacs_rope_span (r, pos + 1, &m));
+  emacs_rope_release (r);
+  /* A later untracked change, an overflowing shift, and an invalid
+     scalar must never be hidden by a stale hint.  */
+  scattered[pos] = 'z';
+  shifts[0].inserted = SIZE_MAX;
+  r = emacs_rope_recapture (a, size + 2, scattered, size + 2, NULL, 0,
+                            shifts, 2, &allocated);
+  CHECK (r && matches (r, scattered, size + 2));
+  emacs_rope_release (r);
+  shifts[0].inserted = 1;
+  scattered[pos] = 0x80;
+  CHECK (!emacs_rope_recapture (a, size + 2, scattered, size + 2, NULL, 0,
+                                shifts, 2, &allocated));
+  CHECK (!allocated);
   emacs_rope_release (a);
   struct emacs_rope *c = emacs_rope_capture (b, size, original, 12,
                                              original + 12, size - 12, &allocated);
