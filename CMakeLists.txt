@@ -24,6 +24,10 @@ if(BUILD_TESTING)
   target_link_libraries(handles_test PRIVATE emacs_core)
   add_test(NAME core.handles COMMAND handles_test)
 
+  add_executable(scroll_test test/core/scroll.cpp)
+  target_link_libraries(scroll_test PRIVATE emacs_core)
+  add_test(NAME core.scroll COMMAND scroll_test)
+
   add_executable(utf16_test test/core/utf16.c)
   target_link_libraries(utf16_test PRIVATE emacs_core)
   add_test(NAME core.utf16 COMMAND utf16_test)

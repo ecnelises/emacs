@@ -33,6 +33,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
    versions.
    On Cocoa >= 10.5, functions expect CGFloat *.  Make compatible type.  */
 #ifdef NS_IMPL_COCOA
+#include "core/scroll.h"
 typedef CGFloat EmacsCGFloat;
 #elif GNUSTEP_GUI_MAJOR_VERSION > 0 || GNUSTEP_GUI_MINOR_VERSION >= 22
 typedef CGFloat EmacsCGFloat;
@@ -470,6 +471,7 @@ enum ns_return_frame_mode
 {
 #ifdef NS_IMPL_COCOA
   char *old_title;
+  struct emacs_scroll_state scrollState;
 #endif
   BOOL font_panel_active;
   NSFont *font_panel_result;

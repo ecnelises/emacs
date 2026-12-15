@@ -363,6 +363,30 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
+(ert-deftest core-cocoa-scroll ()
+  (dolist (mode '(lines pixels suppressed))
+    (let ((mwheel-coalesce-scroll-events (eq mode 'lines))
+          (ns-use-mwheel-momentum (not (eq mode 'suppressed)))
+          (ns-scroll-event-delta-factor (if (eq mode 'lines) 1.0 0.5))
+          (ns-mwheel-line-height (if (eq mode 'lines) 4 0))
+          events event)
+      (core-cocoa-input-probe 'wheel)
+      (with-timeout (3 (ert-fail "Wheel input timeout"))
+        (while (not (core-cocoa-input-probe))
+          (accept-process-output nil 0.01)))
+      (while (setq event (read-event nil nil 0.05))
+        (when (consp event)
+          (let ((type (event-basic-type event)))
+            (when (memq type '(wheel-up wheel-down wheel-left wheel-right touch-end))
+              (push (list type (nth 3 event) (nth 4 event)) events)))))
+      (should (equal (nreverse events)
+                     (pcase mode
+                       ('lines '((wheel-down 1 (0.0 . -4.0))))
+                       ('pixels '((wheel-down 0 (0.0 . -1.0))
+                                  (wheel-down 0 (0.0 . -1.0))))
+                       ('suppressed '((wheel-down 0 (0.0 . -1.0))
+                                      (touch-end nil nil)))))))))
+
 (ert-deftest core-cocoa-ax-text ()
   (save-window-excursion
     (with-temp-buffer
@@ -506,7 +530,7 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-file-panel))
+                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure))
                         '(core-save-async-event-loop core-save-async-conflict

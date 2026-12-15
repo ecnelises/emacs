@@ -196,12 +196,20 @@ while after the user has lifted their fingers off the trackpad.
 @item ns-mwheel-line-height
 This variable controls the sensitivity of scrolling with the trackpad.
 Apple trackpads scroll by pixels, not lines, so Emacs converts the
-system's pixel values into lines.  When set to a number, this variable
-sets the number of pixels Emacs will consider as one line.  When
-@code{nil} or a non-number the default line height is used.
+system's pixel values into lines.  Set this variable to a positive
+integer up to 2147483647 to specify the number of pixels in one line.
+Other values use the default line height.  Each frame accumulates
+fractional motion until it reaches a full line.
 
 Setting a lower number makes the trackpad more sensitive, and a higher
 number makes the trackpad less sensitive.
+
+@vindex ns-scroll-event-delta-factor
+@item ns-scroll-event-delta-factor
+This variable scales pixel distances in scrolling events.  Its default
+is 1.0.  With @code{pixel-scroll-precision-mode} enabled, fractional
+trackpad movement accumulates after scaling until it reaches a whole
+pixel.  This factor does not change the line threshold above.
 @end table
 
 @c  To make the setting permanent, use @samp{Save Options} in the

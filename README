@@ -78,6 +78,11 @@ lines to accessibility clients for reading.  Custom password prompts
 should set (setq-local text-conversion-style 'password) before reading
 input to suppress text and selection details in these queries.
 
+Cocoa keeps fractional trackpad movement per frame.  Enable
+pixel-scroll-precision-mode to scroll by whole pixels as they accumulate.
+Custom wheel handlers can still read the (dx . dy) pair in (nth 4 event).
+A single event can now represent several small movements.
+
 On macOS, toolkit-theme tracks the application appearance.
 Use ns-effective-appearance to include a frame's override.  The
 ns-toggle-toolbar command now affects one frame.  Use tool-bar-mode

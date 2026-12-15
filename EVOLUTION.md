@@ -491,6 +491,35 @@ protocol during the event loop. It checks composition, surrogate boundaries,
 caret geometry, explicit replacements and unmarking. Actual candidate
 panels with a live input source still need visual verification.
 
+### Trackpad scrolling
+
+Cocoa keeps the two fractional axes in each EmacsView. A new gesture,
+cancellation, discrete wheel input or a change of scale, line height or
+precision mode clears the previous remainder. Lifting a finger preserves
+the remainder for the following momentum phase. With
+`ns-use-mwheel-momentum` nil, the first momentum sample emits one
+`touch-end` instead. Cocoa then suppresses the remaining momentum samples.
+
+With `mwheel-coalesce-scroll-events` enabled, reaching one line exactly
+emits an event. Set `ns-mwheel-line-height` to a positive integer up to
+INT_MAX or use nil for the default line height. In
+`pixel-scroll-precision-mode`, scaling by `ns-scroll-event-delta-factor`
+happens before whole pixels are extracted. Both modes send only the
+dominant axis and retain its fractional remainder. A tie favors vertical
+motion. Discrete wheel clicks still use the frame's cell dimensions.
+
+Elisp wheel handlers can keep reading the line count in `(nth 3 event)`
+and the signed pixel pair in `(nth 4 event)`. A line event reports only
+the distance consumed by complete lines, scaled by the delta factor.
+Do not count events as device samples or add a second fractional
+accumulator. Pixel events may have a zero line count. Chez scripts are
+unaffected.
+
+The C++23 core test checks independent views, signed distance conservation,
+mode changes and gesture boundaries. The graphical suite sends synthetic
+samples through a real Cocoa view and checks events with `read-event`.
+Physical trackpad feel and momentum at buffer limits remain unverified.
+
 ### UTF-16 buffer positions
 
 Cocoa and Eglot share the same conversion routines. Both terminal and

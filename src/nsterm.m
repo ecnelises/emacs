@@ -8271,137 +8271,68 @@ ns_slice_marked (struct ns_input_slice *slice, NSString *marked)
       if ([theEvent respondsToSelector:@selector(hasPreciseScrollingDeltas)])
         {
 #endif
-          /* If the input device is a touchpad or similar, use precise
-           * scrolling deltas.  These are measured in pixels, so we
-           * have to add them up until they exceed one line height,
-           * then we can send a scroll wheel event.
-           *
-           * If the device only has coarse scrolling deltas, like a
-           * real mousewheel, the deltas represent a ratio of whole
-           * lines, so round up the number of lines.  This means we
-           * always send one scroll event per click, but can still
-           * scroll more than one line if the OS tells us to.
-           */
-          bool horizontal;
-          int lines = 0;
-          int x = 0, y = 0;
-          int scrollUp = NO;
-
-	  static bool end_flag = false;
-
-	  if (!ns_use_mwheel_momentum && !end_flag
-	      && [theEvent momentumPhase] != NSEventPhaseNone)
-	    {
-	      emacs_event->kind = TOUCH_END_EVENT;
-	      emacs_event->arg = Qnil;
-	      end_flag = [theEvent momentumPhase] != NSEventPhaseNone;
-	      XSETINT (emacs_event->x, lrint (p.x));
-	      XSETINT (emacs_event->y, lrint (p.y));
-	      EV_TRAILER (theEvent);
-	      return;
-	    }
-
-	  end_flag = [theEvent momentumPhase] != NSEventPhaseNone;
-
-          /* FIXME: At the top or bottom of the buffer we should
-           * ignore momentum-phase events.  */
-          if (! ns_use_mwheel_momentum
-              && [theEvent momentumPhase] != NSEventPhaseNone)
-            return;
-
+          bool horizontal, scrollUp;
+          int lines;
+          double x, y;
+          double scale = NUMBERP (Vns_scroll_event_delta_factor)
+            ? XFLOATINT (Vns_scroll_event_delta_factor) : 1;
           if ([theEvent hasPreciseScrollingDeltas])
             {
-              static int totalDeltaX, totalDeltaY;
-              int lineHeight;
-
-              if (FIXNUMP (ns_mwheel_line_height))
-                lineHeight = XFIXNUM (ns_mwheel_line_height);
-              else
-                {
-                  /* FIXME: Use actual line height instead of the default.  */
-                  lineHeight = default_line_pixel_height
+              int height = RANGED_FIXNUMP (1, ns_mwheel_line_height, INT_MAX)
+                ? XFIXNUM (ns_mwheel_line_height)
+                : default_line_pixel_height
                     (XWINDOW (FRAME_SELECTED_WINDOW (emacsframe)));
-                }
-
-              if ([theEvent phase] == NSEventPhaseBegan)
+              NSEventPhase momentum = [theEvent momentumPhase];
+              NSEventPhase phase = momentum ?: [theEvent phase];
+              struct emacs_scroll_event sample = {
+                .x = [theEvent scrollingDeltaX],
+                .y = [theEvent scrollingDeltaY],
+                .height = max (1, height),
+                .scale = scale,
+                .phase = (phase & NSEventPhaseCancelled ? SCROLL_CANCEL
+                          : phase & NSEventPhaseBegan ? SCROLL_BEGIN
+                          : phase & NSEventPhaseEnded ? SCROLL_END
+                          : phase ? SCROLL_CHANGE : SCROLL_NONE),
+                .momentum = momentum != NSEventPhaseNone,
+                .allow_momentum = ns_use_mwheel_momentum,
+                .pixels = !mwheel_coalesce_scroll_events,
+                .accelerate = ns_use_mwheel_acceleration
+              };
+              struct emacs_scroll_result scroll
+                = emacs_scroll_update (&scrollState, sample);
+              if (scroll.kind == SCROLL_SKIP)
+                return;
+              if (scroll.kind == SCROLL_TOUCH_END)
                 {
-                  totalDeltaX = 0;
-                  totalDeltaY = 0;
+                  emacs_event->kind = TOUCH_END_EVENT;
+                  emacs_event->arg = Qnil;
+                  XSETINT (emacs_event->x, lrint (p.x));
+                  XSETINT (emacs_event->y, lrint (p.y));
+                  EV_TRAILER (theEvent);
+                  return;
                 }
-
-              totalDeltaX += [theEvent scrollingDeltaX];
-              totalDeltaY += [theEvent scrollingDeltaY];
-
-              /* Calculate the number of lines, if any, to scroll, and
-               * reset the total delta for the direction we're NOT
-               * scrolling so that small movements don't add up.  */
-              if (abs (totalDeltaX) > abs (totalDeltaY)
-                  && (!mwheel_coalesce_scroll_events
-		      || abs (totalDeltaX) > lineHeight))
-                {
-                  horizontal = YES;
-                  scrollUp = totalDeltaX > 0;
-
-                  lines = abs (totalDeltaX / lineHeight);
-		  x = totalDeltaX;
-		  if (!mwheel_coalesce_scroll_events)
-		    totalDeltaX = 0;
-		  else
-		    totalDeltaX = totalDeltaX % lineHeight;
-                  totalDeltaY = 0;
-                }
-              else if (abs (totalDeltaY) >= abs (totalDeltaX)
-                       && (!mwheel_coalesce_scroll_events
-			   || abs (totalDeltaY) > lineHeight))
-                {
-                  horizontal = NO;
-                  scrollUp = totalDeltaY > 0;
-
-                  lines = abs (totalDeltaY / lineHeight);
-		  y = totalDeltaY;
-		  if (!mwheel_coalesce_scroll_events)
-		    totalDeltaY = 0;
-		  else
-		    totalDeltaY = totalDeltaY % lineHeight;
-                  totalDeltaX = 0;
-                }
-
-              if (lines > 1 && ! ns_use_mwheel_acceleration)
-                lines = 1;
+              horizontal = scroll.horizontal;
+              scrollUp = scroll.positive;
+              lines = scroll.lines;
+              x = scroll.x;
+              y = scroll.y;
             }
           else
             {
-              CGFloat delta;
-
-              if ([theEvent scrollingDeltaY] == 0)
-                {
-                  horizontal = YES;
-                  delta = [theEvent scrollingDeltaX];
-                }
-              else
-                {
-                  horizontal = NO;
-                  delta = [theEvent scrollingDeltaY];
-                }
-
-              lines = (ns_use_mwheel_acceleration)
-                ? ceil (fabs (delta)) : 1;
-
+              /* A discrete wheel click always represents at least one line.  */
+              scrollState = (struct emacs_scroll_state) {0};
+              double dx = [theEvent scrollingDeltaX];
+              double dy = [theEvent scrollingDeltaY];
+              horizontal = dy == 0;
+              double delta = horizontal ? dx : dy;
+              x = dx * FRAME_COLUMN_WIDTH (emacsframe) * scale;
+              y = dy * FRAME_LINE_HEIGHT (emacsframe) * scale;
+              if (!delta || !isfinite (x) || !isfinite (y))
+                return;
+              lines = ns_use_mwheel_acceleration
+                ? min (ceil (fabs (delta)), INT_MAX) : 1;
               scrollUp = delta > 0;
-	      x = ([theEvent scrollingDeltaX]
-		   * FRAME_COLUMN_WIDTH (emacsframe));
-	      y = ([theEvent scrollingDeltaY]
-		   * FRAME_LINE_HEIGHT (emacsframe));
             }
-
-          if (lines == 0 && mwheel_coalesce_scroll_events)
-            return;
-
-	  if (NUMBERP (Vns_scroll_event_delta_factor))
-	    {
-	      x *= XFLOATINT (Vns_scroll_event_delta_factor);
-	      y *= XFLOATINT (Vns_scroll_event_delta_factor);
-	    }
 
           emacs_event->kind = horizontal ? HORIZ_WHEEL_EVENT : WHEEL_EVENT;
           emacs_event->arg = list3 (make_fixnum (lines),
@@ -12021,7 +11952,7 @@ This variable is ignored on macOS < 10.7 and GNUstep.  Default is t.  */);
 
   DEFVAR_LISP ("ns-mwheel-line-height", ns_mwheel_line_height,
                doc: /* The number of pixels touchpad scrolling considers one line.
-Nil or a non-number means use the default frame line height.
+Use a positive integer up to INT_MAX.  Other values use the default line height.
 This variable is ignored on macOS < 10.7 and GNUstep.  Default is nil.  */);
   ns_mwheel_line_height = Qnil;
 
@@ -12065,8 +11996,8 @@ only a single click is needed.  */);
 
   DEFVAR_LISP ("ns-scroll-event-delta-factor", Vns_scroll_event_delta_factor,
 	       doc: /* A factor to apply to pixel deltas reported in scroll events.
- This is only effective for pixel deltas generated from touch pads or
- mice with smooth scrolling capability.  */);
+In precision mode, fractional scaled trackpad motion accumulates until
+it reaches a whole pixel.  Line thresholds use unscaled device motion.  */);
   Vns_scroll_event_delta_factor = make_float (1.0);
 
   DEFVAR_LISP ("ns-drag-motion-function", Vns_drag_motion_function,

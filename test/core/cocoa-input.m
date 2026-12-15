@@ -145,7 +145,43 @@ check_accessibility (NSView *view, bool hidden)
   return "ok";
 }
 
-enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private };
+// NSEvent's public constructors cannot specify fractional scroll phases.
+// Supply only the selectors consumed by the real scrollWheel: handler.
+@interface CoreScrollSample : NSObject <NSCopying>
+@property NSEventPhase phase;
+@property NSEventPhase momentumPhase;
+@property CGFloat scrollingDeltaY;
+@end
+
+@implementation CoreScrollSample
+- (NSEventType)type { return NSEventTypeScrollWheel; }
+- (NSEventModifierFlags)modifierFlags { return 0; }
+- (NSTimeInterval)timestamp { return 42; }
+- (BOOL)hasPreciseScrollingDeltas { return YES; }
+- (CGFloat)scrollingDeltaX { return 0; }
+- (NSPoint)locationInWindow { return NSMakePoint (100, 100); }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+@end
+
+static void
+send_scroll (NSView *view)
+{
+  for (int i = 0; i < 10; ++i)
+    {
+      CoreScrollSample *sample = [CoreScrollSample new];
+      NSEventPhase phase = i % 5 == 0 ? NSEventPhaseBegan
+        : i % 5 == 4 ? NSEventPhaseEnded : NSEventPhaseChanged;
+      if (i < 5)
+        sample.phase = phase;
+      else
+        sample.momentumPhase = phase;
+      sample.scrollingDeltaY = i % 5 == 4 ? 0 : -.5;
+      [view scrollWheel:(NSEvent *)sample];
+      [sample release];
+    }
+}
+
+enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private, wheel };
 
 static const char *
 check_replacement (id<NSTextInputClient> view, enum input_action action)
@@ -153,6 +189,9 @@ check_replacement (id<NSTextInputClient> view, enum input_action action)
   NSRange implicit = NSMakeRange (NSNotFound, 0);
   switch (action)
     {
+    case wheel:
+      send_scroll ((NSView *)view);
+      break;
     case ax:
     case ax_private:
       return check_accessibility ((NSView *)view, action == ax_private);
@@ -200,8 +239,8 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     {
       enum input_action action = composition;
       const char *names[] = { "composition", "preview", "commit", "direct",
-                              "invalid", "partial", "cancel", "ax", "ax-private" };
-      for (int i = 0; i <= ax_private; ++i)
+                              "invalid", "partial", "cancel", "ax", "ax-private", "wheel" };
+      for (int i = 0; i <= wheel; ++i)
         if (env->eq (env, args[0], env->intern (env, names[i])))
           action = i;
       result = NULL;
