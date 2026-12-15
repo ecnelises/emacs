@@ -16,7 +16,7 @@ Linux still needs an independent build and test run. On Windows only
 the portable preset is offered and it has not been verified there.
 The full editor depends on Unix host configuration. The current
 editor uses the gap buffer, Elisp and conservative GC. The C++ handle
-tests simulate relocation. Scheme and a moving collector remain future work.
+tests simulate relocation. The collector does not relocate objects.
 
 Keep the original Autotools build in a separate directory as a comparison.
 Do not reuse its config.status or generated objects in a CMake build.
@@ -289,19 +289,67 @@ at the end of input still signals `end-of-file`.
 
 The internal C function
 `find_newline1` is now `find_newline_uncached` and requires a positive count.
-No Scheme host is available yet. Document each future public API change
-here with the old call and its replacement.
+
+## Command latency and optional Chez scripts
+
+No init file changes are required. Completed commands taking at least
+50 ms appear in `(command-jank-samples)` as up to 64 newest-first
+`(command . milliseconds)` pairs. Pass t to read and clear. Set
+`command-jank-threshold` to zero to disable. Times include pre/post hooks,
+nested commands and waits for user input. They exclude the next redisplay.
+A slow sample alone does not establish a rendering stall.
+
+Run the following from the checkout root in an editable text buffer
+with undo enabled. Set `cf-emacs-chez-program` to the absolute executable
+path if Chez is installed under a name other than chez or chezscheme.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'chez-snapshot)
+  (cf-emacs-chez-edit (expand-file-name "tools/chez/trim.ss")))
+```
+
+Only run trusted local scripts. They execute with your account permissions
+and receive the entire accessible region, including unsaved text. The host
+copies plain text to stdin as UTF-8 with Unix line endings. One process
+per request binds the reply to the original buffer, character modification
+tick and narrowing. Stdout must contain one JSON array of edits in ascending
+order, for example `[[0,1,"A"],[3,4,""]]`. Each triple gives a zero-based
+start, exclusive end and replacement string. Count Unicode characters from
+the accessible start, including combining marks separately. Empty ranges
+insert text. Overlap, stale replies, invalid ranges and process failures
+reject the batch. Large snapshots still require main-thread copying and
+pipe writes. The optional callback receives an edit count or error object.
+
+`(cf-emacs-capability-p 'command-jank)` checks for the native sampler.
+Unknown capabilities return nil. CTest runs the process round trip when
+Chez is on PATH and always tests validation, rollback and command sampling.
 
 ## Remaining stages
 
-1. Move the remaining platform probes, gnulib header generation,
-   platform-specific helpers and Lisp generation into CMake. Verify
-   native compilation and each platform before retiring its old build.
-2. Introduce precise roots and audit safepoints, including nonlocal exits,
-   before enabling relocation. The current GC remains conservative.
-3. Move text storage and process I/O behind language-independent interfaces.
-4. Introduce the scripting host and exercise Elisp and Chez on shared buffers.
-5. Split session ownership from clients and add remote and agent sessions.
-6. Preserve fractional metrics through layout and drawing on GUI clients,
-   and keep terminal layout in cells.
-7. Retire legacy code only after its replacement covers everyday workflows.
+Develop on `qcf/evolution-31`. Implement features independently here.
+Keep existing Elisp packages and personal configurations usable. Expose
+shared buffer, window, process and I/O services through a language-neutral
+API for Elisp and Chez Scheme. GUI and terminal clients are equal targets.
+There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
+
+1. Maintain the CMake and C++23 core, precise root slots, HandleScope and
+   Clang audit. Migrate remaining host probes, headers and Lisp generation
+   and verify each platform before retiring its old build.
+2. Add capability discovery and continuous jank measurements. Prioritize
+   Cocoa IME and UTF-16 ranges, appearance, zoom, toolbar, kqueue and coding
+   correctness. Follow with asynchronous file dialogs, read-only accessibility
+   and trackpad gesture and momentum accumulation.
+3. In parallel with stage 2, run real Chez programs out of process on
+   immutable snapshots. Reject stale proposals and commit valid edits in
+   one undo step. This can ship with the existing gap buffer and collector.
+4. Move versioned snapshot and edit operations behind a common buffer API.
+   Introduce persistent rope storage and asynchronous I/O incrementally.
+5. Build an ordered C++ display scene with fractional GUI metrics (including
+   half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
+   damage based on actual writes, independent in-flight resources and async
+   Metal presentation on a render thread. Preserve background, glyph and
+   decoration order. Compare full redraws with Cocoa before switching.
+6. Separate local server, remote agent and multiple client sessions.
+7. Explore in-process Chez interoperability and shared object lifetimes.
+   Benchmark cons sweep changes and audit nonlocal exits before moving GC.

@@ -133,6 +133,10 @@ file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
   "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\nEMACS_NATIVE_DUMP := ${native_dump}\n")
 
 if(BUILD_TESTING)
+  add_test(NAME editor.services COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el"
+    -f ert-run-tests-batch-and-exit)
+  set_tests_properties(editor.services PROPERTIES TIMEOUT 20)
   add_test(NAME editor.module-roots COMMAND "${GNU_MAKE}"
     -C "${editor_dir}/test" check-module-roots)
   set_tests_properties(editor.module-roots PROPERTIES

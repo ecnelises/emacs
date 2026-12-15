@@ -1306,6 +1306,54 @@ some_mouse_moved (void)
 }
 
 
+/* Keep the command loop allocation-free on the sampling path.  Only
+   retain command symbols, never key sequences, closures or buffer text.  */
+enum { JANK_CAPACITY = 64 };
+static Lisp_Object jank_commands;
+static double jank_ms[JANK_CAPACITY];
+static int jank_next, jank_count;
+
+static void
+record_command_latency (struct timespec start, Lisp_Object command)
+{
+  double ms = 1000 * timespectod (timespec_sub (monotonic_coarse_timespec (),
+                                               start));
+  if (command_jank_threshold <= 0 || ms < command_jank_threshold)
+    return;
+
+  ASET (jank_commands, jank_next, SYMBOLP (command) ? command : Qnil);
+  jank_ms[jank_next] = ms;
+  jank_next = (jank_next + 1) % JANK_CAPACITY;
+  if (jank_count < JANK_CAPACITY)
+    ++jank_count;
+}
+
+DEFUN ("command-jank-samples", Fcommand_jank_samples, Scommand_jank_samples,
+       0, 1, 0,
+       doc: /* Return up to 64 slow commands, most recently completed first.
+Each entry is (COMMAND . MILLISECONDS).  COMMAND is the remapped command
+symbol or nil for non-symbol bindings.  Elapsed time includes command
+hooks and nested waits.  Only normally completed commands are sampled.
+With non-nil CLEAR, also discard the samples after reading them.
+See `command-jank-threshold'.  */)
+  (Lisp_Object clear)
+{
+  Lisp_Object result = Qnil;
+  for (int i = jank_count; i > 0; --i)
+    {
+      int slot = (jank_next + JANK_CAPACITY - i) % JANK_CAPACITY;
+      result = Fcons (Fcons (AREF (jank_commands, slot),
+                             make_float (jank_ms[slot])), result);
+    }
+  if (!NILP (clear))
+    {
+      for (int i = 0; i < jank_count; ++i)
+        ASET (jank_commands, i, Qnil);
+      jank_count = jank_next = 0;
+    }
+  return result;
+}
+
 /* This is the actual command reading loop,
    sans error-handling encapsulation.  */
 
@@ -1506,6 +1554,15 @@ command_loop_1 (void)
       Vthis_command = cmd;
       Vreal_this_command = cmd;
 
+      bool measure_command = command_jank_threshold > 0;
+      struct timespec command_start = { 0 };
+      specpdl_ref command_depth = SPECPDL_INDEX ();
+      if (measure_command)
+        {
+          record_gc_roots (&cmd, 1);
+          command_start = monotonic_coarse_timespec ();
+        }
+
       safe_run_hooks_maybe_narrowed (Qpre_command_hook,
 				     XWINDOW (selected_window));
 
@@ -1562,6 +1619,12 @@ command_loop_1 (void)
 
       safe_run_hooks_maybe_narrowed (Qpost_command_hook,
 				     XWINDOW (selected_window));
+
+      if (measure_command)
+        {
+          record_command_latency (command_start, cmd);
+          unbind_to (command_depth, Qnil);
+        }
 
       /* If displaying a message, resize the echo area window to fit
 	 that message's size exactly.  Do this only if the echo area
@@ -13646,6 +13709,13 @@ This is effective only in `noninteractive' sessions.  */);
 
   recent_keys = make_nil_vector (lossage_limit);
   staticpro (&recent_keys);
+  jank_commands = make_nil_vector (JANK_CAPACITY);
+  staticpro (&jank_commands);
+  DEFVAR_INT ("command-jank-threshold", command_jank_threshold,
+              doc: /* Minimum elapsed milliseconds for `command-jank-samples'.
+A nonpositive value disables sampling.  */);
+  command_jank_threshold = 50;
+  defsubr (&Scommand_jank_samples);
 
   this_command_keys = make_nil_vector (40);
   staticpro (&this_command_keys);

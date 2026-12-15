@@ -1,0 +1,118 @@
+;;; cf-emacs-refactoring.el --- Fork services and snapshot edits -*- lexical-binding: t; -*-
+
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; Run a trusted local Chez script on the accessible text of a buffer.
+;; The process receives plain text and returns data only.  See EVOLUTION.md.
+
+;;; Code:
+
+(defvar cf-emacs-chez-program nil
+  "Local Chez Scheme executable, or nil to discover chez or chezscheme.")
+(put 'cf-emacs-chez-program 'risky-local-variable t)
+
+(defun cf-emacs--chez ()
+  (if cf-emacs-chez-program
+      (executable-find cf-emacs-chez-program)
+    (or (executable-find "chez") (executable-find "chezscheme"))))
+
+(defun cf-emacs-capability-p (feature)
+  "Return non-nil if FEATURE is available in this editor session."
+  (pcase feature
+    ('command-jank (fboundp 'command-jank-samples))
+    ('chez-snapshot (and (cf-emacs--chez) t))
+    (_ nil)))
+
+(defun cf-emacs--apply (tick begin end edits)
+  "Apply ordered snapshot EDITS for TICK and accessible bounds BEGIN and END."
+  (unless (and (= tick (buffer-chars-modified-tick))
+               (= begin (point-min)) (= end (point-max)))
+    (error "Stale buffer snapshot"))
+  (unless (vectorp edits) (error "Expected an array of edits"))
+  (let ((last 0))
+    (mapc (lambda (edit)
+            (pcase edit
+              (`[,(and (pred integerp) a) ,(and (pred integerp) b)
+                 ,(pred stringp)]
+               (unless (<= last a b (- end begin))
+                 (error "Overlapping or out-of-range edits"))
+               (setq last b))
+              (_ (error "Invalid edit"))))
+          edits))
+  (when (length> edits 0)
+    (barf-if-buffer-read-only)
+    (when (eq buffer-undo-list t) (error "Undo disabled"))
+    (undo-boundary)
+    (save-excursion
+      (atomic-change-group
+        (with-undo-amalgamate
+          (mapc (pcase-lambda (`[,a ,b ,replacement])
+                  (goto-char (+ begin a))
+                  (delete-region (point) (+ begin b))
+                  (insert replacement))
+                (reverse edits)))))
+    (undo-boundary))
+  (length edits))
+
+(defun cf-emacs--finish (process output source tick begin end callback)
+  "Validate the completed PROCESS response and deliver the result."
+  (let ((result
+         (condition-case err
+             (unwind-protect
+                 (progn
+                   (unless (and (eq (process-status process) 'exit)
+                                (zerop (process-exit-status process)))
+                     (error "Chez process failed"))
+                   (unless (buffer-live-p source) (error "Source buffer killed"))
+                   (let ((edits (with-current-buffer output
+                                  (json-parse-string (buffer-string)))))
+                     (with-current-buffer source
+                       (cf-emacs--apply tick begin end edits))))
+               (when (buffer-live-p output) (kill-buffer output)))
+           (error err))))
+    (cond (callback (funcall callback result))
+          ((integerp result) (message "Applied %d edits" result))
+          (t (message "%s" (error-message-string result))))))
+
+(defun cf-emacs-chez-edit (script &optional callback)
+  "Run trusted local SCRIPT asynchronously on accessible buffer text.
+Apply its JSON edits as one undo step if the snapshot is still current.
+CALLBACK receives the edit count or an error object.  Return the process."
+  (interactive "fTrusted local Chez script: ")
+  (when (file-remote-p (expand-file-name script)) (user-error "Select a local script"))
+  (unless enable-multibyte-characters (user-error "Expected a text buffer"))
+  (when (eq buffer-undo-list t) (user-error "Enable undo first"))
+  (barf-if-buffer-read-only)
+  (let* ((program (or (cf-emacs--chez) (user-error "Chez Scheme unavailable")))
+         (path (expand-file-name script))
+         (default-directory (file-name-directory path))
+         (source (current-buffer))
+         (tick (buffer-chars-modified-tick))
+         (begin (point-min)) (end (point-max))
+         (text (buffer-substring-no-properties begin end))
+         (output (generate-new-buffer " *Chez edits*"))
+         (output-sent nil) (proc nil))
+    (unwind-protect
+        (progn
+          (setq proc
+                (make-process
+                 :name "chez-edit" :buffer output :connection-type 'pipe
+                 :command (list program "--script" path)
+                 :coding 'utf-8-unix :noquery t
+                 :sentinel
+                 (lambda (process _event)
+                   (when (memq (process-status process) '(exit signal))
+                     (cf-emacs--finish process output source tick
+                                       begin end callback)))))
+          (process-send-string proc text)
+          (process-send-eof proc)
+          (prog1 proc (setq output-sent t)))
+      (unless output-sent
+        (when proc
+          (set-process-sentinel proc #'ignore)
+          (delete-process proc))
+        (when (buffer-live-p output) (kill-buffer output))))))
+
+(provide 'cf-emacs-refactoring)
+;;; cf-emacs-refactoring.el ends here
