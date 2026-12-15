@@ -476,6 +476,7 @@ enum ns_return_frame_mode
   NSFont *font_panel_result;
   BOOL windowClosing;
   NSString *workingText;
+  NSRange workingSelection;
   BOOL processingCompose;
   int fs_state, fs_before_fs, next_maximized;
   int maximized_width, maximized_height;

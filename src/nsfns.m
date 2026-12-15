@@ -3633,6 +3633,39 @@ frame_geometry (Lisp_Object frame, Lisp_Object attribute)
 		    make_fixnum (internal_border_width)));
 }
 
+#ifdef NS_IMPL_COCOA
+DEFUN ("ns-text-input-range", Fns_text_input_range, Sns_text_input_range,
+       0, 1, 0,
+       doc: /* Return FRAME's Cocoa selection as (LOCATION . LENGTH) or nil.
+Both values use UTF-16 units relative to the accessible buffer start.
+FRAME defaults to the selected frame.  */)
+  (Lisp_Object frame)
+{
+  struct frame *f = decode_live_frame (frame);
+  if (!FRAME_NS_P (f) || !FRAME_NS_VIEW (f))
+    return Qnil;
+  NSRange range = [FRAME_NS_VIEW (f) selectedRange];
+  return range.location == NSNotFound ? Qnil
+    : Fcons (make_fixnum (range.location), make_fixnum (range.length));
+}
+
+DEFUN ("ns-accessibility-text", Fns_accessibility_text, Sns_accessibility_text,
+       0, 2, 0,
+       doc: /* Return the text exposed by FRAME to Cocoa accessibility.
+With SELECTED non-nil, return only the selected text.
+FRAME defaults to the selected frame.  */)
+  (Lisp_Object frame, Lisp_Object selected)
+{
+  struct frame *f = decode_live_frame (frame);
+  if (!FRAME_NS_P (f) || !FRAME_NS_VIEW (f))
+    return Qnil;
+  NSString *attr = NILP (selected) ? NSAccessibilityValueAttribute
+    : NSAccessibilitySelectedTextAttribute;
+  id value = [[FRAME_NS_VIEW (f) window] accessibilityAttributeValue:attr];
+  return [value isKindOfClass:[NSString class]] ? [value lispString] : Qnil;
+}
+#endif
+
 DEFUN ("ns-frame-geometry", Fns_frame_geometry, Sns_frame_geometry, 0, 1, 0,
        doc: /* Return geometric attributes of FRAME.
 FRAME must be a live frame and defaults to the selected one.  The return
@@ -4284,6 +4317,10 @@ The default value is t.  */);
   defsubr (&Sx_display_pixel_width);
   defsubr (&Sx_display_pixel_height);
   defsubr (&Sns_display_monitor_attributes_list);
+#ifdef NS_IMPL_COCOA
+  defsubr (&Sns_text_input_range);
+  defsubr (&Sns_accessibility_text);
+#endif
   defsubr (&Sns_frame_geometry);
   defsubr (&Sns_frame_edges);
   defsubr (&Sns_frame_list_z_order);

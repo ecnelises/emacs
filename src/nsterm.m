@@ -59,6 +59,9 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "window.h"
 #include "keyboard.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+#include "core/utf16.h"
+#endif
 #include "font.h"
 #include "pdumper.h"
 
@@ -7533,6 +7536,10 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
   processingCompose = YES;
   [workingText release];
   workingText = [str copy];
+  NSUInteger length = [workingText length];
+  workingSelection = selRange.location <= length
+    ? NSMakeRange (selRange.location, min (selRange.length, length - selRange.location))
+    : NSMakeRange (length, 0);
   ns_working_text = [workingText lispString];
 
   emacs_event->kind = NS_TEXT_EVENT;
@@ -7575,8 +7582,14 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
 {
   NSTRACE ("[EmacsView markedRange]");
 
-  NSRange rng = workingText != nil
-    ? NSMakeRange (0, [workingText length]) : NSMakeRange (NSNotFound, 0);
+  NSRange rng = NSMakeRange (NSNotFound, 0);
+  if (workingText)
+    {
+      NSRange selected = [self selectedRange];
+      if (selected.location != NSNotFound)
+        rng = NSMakeRange (selected.location - workingSelection.location,
+                           [workingText length]);
+    }
   if (NS_KEYLOG)
     NSLog (@"markedRange request");
   return rng;
@@ -7703,28 +7716,67 @@ ns_in_echo_area (void)
   return arr;
 }
 
+/* Return accessible character positions for the window that owns the
+   view, even when another buffer is current or the mark is narrowed out.  */
+static struct buffer *
+ns_selection_bounds (struct frame *f, ptrdiff_t *start, ptrdiff_t *end)
+{
+  if (!f || !FRAME_LIVE_P (f) || !WINDOWP (FRAME_SELECTED_WINDOW (f)))
+    return NULL;
+  struct window *w = XWINDOW (FRAME_SELECTED_WINDOW (f));
+  if (!BUFFERP (w->contents) || !MARKERP (w->pointm))
+    return NULL;
+  struct buffer *b = XBUFFER (w->contents);
+  ptrdiff_t lo = BUF_BEGV (b), hi = BUF_ZV (b);
+  ptrdiff_t pt = clip_to_bounds (lo, window_point (w), hi);
+  Lisp_Object m = BVAR (b, mark);
+  ptrdiff_t mark = (!NILP (BVAR (b, mark_active)) && MARKERP (m)
+                    && XMARKER (m)->buffer == b
+                    ? clip_to_bounds (lo, marker_position (m), hi) : pt);
+  *start = min (pt, mark);
+  *end = max (pt, mark);
+  return b;
+}
+
+static NSUInteger
+ns_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
+{
+  NSUInteger units = end - start;
+  if (!units || NILP (BVAR (b, enable_multibyte_characters)))
+    return units;
+  ptrdiff_t pos = buf_charpos_to_bytepos (b, start);
+  ptrdiff_t stop = buf_charpos_to_bytepos (b, end);
+  if (stop - pos == end - start)
+    return units;
+  while (pos < stop)
+    {
+      ptrdiff_t limit = pos < BUF_GPT_BYTE (b) ? min (stop, BUF_GPT_BYTE (b)) : stop;
+      const unsigned char *data = BUF_BYTE_ADDRESS (b, pos);
+#ifdef EMACS_CORE
+      units += emacs_utf16_extra (data, limit - pos);
+#else
+      const unsigned char *last = data + (limit - pos);
+      while (data < last)
+        {
+          int c = string_char_advance (&data);
+          units += c > 0xffff && c <= 0x10ffff;
+        }
+#endif
+      pos = limit;
+    }
+  return units;
+}
+
 - (NSRange)selectedRange
 {
-  if (NS_KEYLOG)
-    NSLog (@"selectedRange request");
-
-  struct window *w = XWINDOW (FRAME_SELECTED_WINDOW (emacsframe));
-  struct buffer *buf = XBUFFER (w->contents);
-  ptrdiff_t point = BUF_PT (buf);
-
-  if (NILP (BVAR (buf, mark_active)))
-    {
-      NSUInteger selection_location = point - BUF_BEGV (buf);
-      return NSMakeRange (selection_location, 0);
-    }
-
-  ptrdiff_t mark = marker_position (BVAR (buf, mark));
-  ptrdiff_t region_start = min (point, mark);
-  ptrdiff_t region_end = max (point, mark);
-  NSUInteger selection_location = region_start - BUF_BEGV (buf);
-  NSUInteger selection_length = region_end - region_start;
-
-  return NSMakeRange (selection_location, selection_length);
+  ptrdiff_t start, end;
+  struct buffer *b = ns_selection_bounds (emacsframe, &start, &end);
+  if (!b)
+    return NSMakeRange (NSNotFound, 0);
+  NSUInteger loc = ns_utf16_length (b, BUF_BEGV (b), start);
+  if (workingText && workingSelection.location != NSNotFound)
+    return NSMakeRange (loc + workingSelection.location, workingSelection.length);
+  return NSMakeRange (loc, ns_utf16_length (b, start, end));
 }
 
 #if defined (NS_IMPL_COCOA) || GNUSTEP_GUI_MAJOR_VERSION > 0 || \
@@ -10117,56 +10169,35 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef NS_IMPL_COCOA
 - (id)accessibilityAttributeValue:(NSString *)attribute
 {
-  Lisp_Object str = Qnil;
-  struct frame *f = SELECTED_FRAME ();
-  struct buffer *curbuf = XBUFFER (XWINDOW (f->selected_window)->contents);
-
-  NSTRACE ("[EmacsWindow accessibilityAttributeValue:]");
-
   if ([attribute isEqualToString:NSAccessibilityRoleAttribute])
     return NSAccessibilityWindowRole;
 
-  if ([attribute isEqualToString:NSAccessibilitySelectedTextAttribute]
-      && curbuf && ! NILP (BVAR (curbuf, mark_active)))
+  BOOL selected = [attribute isEqualToString:NSAccessibilitySelectedTextAttribute];
+  if (selected || [attribute isEqualToString:NSAccessibilityValueAttribute])
     {
-      str = ns_get_local_selection (QPRIMARY, QUTF8_STRING);
-    }
-  else if (curbuf && [attribute isEqualToString:NSAccessibilityValueAttribute])
-    {
-      if (! NILP (BVAR (curbuf, mark_active)))
-          str = ns_get_local_selection (QPRIMARY, QUTF8_STRING);
-
-      if (NILP (str))
+      EmacsView *view = (EmacsView *) [self delegate];
+      ptrdiff_t start, end;
+      struct buffer *b = view && [view isKindOfClass:[EmacsView class]]
+        ? ns_selection_bounds (view->emacsframe, &start, &end) : NULL;
+      if (b)
         {
-          ptrdiff_t start_byte = BUF_BEGV_BYTE (curbuf);
-          ptrdiff_t byte_range = BUF_ZV_BYTE (curbuf) - start_byte;
-          ptrdiff_t range = BUF_ZV (curbuf) - BUF_BEGV (curbuf);
-
-          if (! NILP (BVAR (curbuf, enable_multibyte_characters)))
-            str = make_uninit_multibyte_string (range, byte_range);
-          else
-            str = make_uninit_string (range);
-          /* To check: This returns emacs-utf-8, which is a superset of utf-8.
-             Is this a problem?  */
-          memcpy (SDATA (str), BYTE_POS_ADDR (start_byte), byte_range);
-        }
-    }
-
-
-  if (! NILP (str))
-    {
-      if (CONSP (str) && SYMBOLP (XCAR (str)))
-        {
-          str = XCDR (str);
-          if (CONSP (str) && NILP (XCDR (str)))
-            str = XCAR (str);
-        }
-      if (STRINGP (str))
-        {
+          if (!selected)
+            {
+              start = BUF_BEGV (b);
+              end = BUF_ZV (b);
+            }
+          ptrdiff_t first = buf_charpos_to_bytepos (b, start);
+          ptrdiff_t last = buf_charpos_to_bytepos (b, end);
+          ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
+          Lisp_Object str = NILP (BVAR (b, enable_multibyte_characters))
+            ? make_uninit_string (end - start)
+            : make_uninit_multibyte_string (end - start, last - first);
+          memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
+          memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
+                  last - split);
           return [NSString stringWithLispString:str];
         }
     }
-
   return [super accessibilityAttributeValue:attribute];
 }
 #endif /* NS_IMPL_COCOA */

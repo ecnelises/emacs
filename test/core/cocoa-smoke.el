@@ -4,6 +4,35 @@
 (require 'ert)
 (require 'cl-lib)
 
+(ert-deftest core-cocoa-text-ranges ()
+  (skip-unless (eq window-system 'ns))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "X😀中e\u0301😺Y")
+      ;; Leave the gap between the two supplementary characters.
+      (goto-char 4)
+      (insert ".")
+      (delete-char -1)
+      (narrow-to-region 2 7)
+      (setq mark-active nil)
+      (should (equal (ns-text-input-range) '(3 . 0)))
+      (set-mark 7)
+      (setq mark-active t)
+      (should (equal (ns-text-input-range) '(3 . 4)))
+      (should (equal (ns-accessibility-text nil t) "e\u0301😺"))
+      (exchange-point-and-mark)
+      (should (equal (ns-text-input-range) '(3 . 4)))
+      (set-marker (mark-marker) 1)
+      (should (equal (ns-text-input-range) '(0 . 7)))
+      (with-temp-buffer
+        (insert "Wrong buffer")
+        (should (equal (ns-accessibility-text) "😀中e\u0301😺"))
+        (should (equal (ns-accessibility-text nil t) "😀中e\u0301😺")))
+      (set-marker (mark-marker) nil)
+      (should (equal (ns-text-input-range) '(7 . 0)))
+      (should (equal (ns-accessibility-text nil t) "")))))
+
 (ert-deftest core-cocoa-tip-reentry ()
   (skip-unless (eq window-system 'ns))
   (let ((use-system-tooltips nil)
@@ -68,7 +97,7 @@
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
-        (let* ((tests '(test-line-spacing xdisp-test-format-mode-line
+        (let* ((tests '(core-cocoa-text-ranges test-line-spacing xdisp-test-format-mode-line
                         core-window-restore-callback core-cocoa-tip-reentry
                         core-cocoa-delete-popup-frame core-cocoa-switch-frame))
                (stats (ert-run-tests-batch (cons 'member tests))))

@@ -290,6 +290,24 @@ at the end of input still signals `end-of-file`.
 The internal C function
 `find_newline1` is now `find_newline_uncached` and requires a positive count.
 
+## Cocoa text ranges
+
+After loading `cf-emacs-refactoring`, check
+`(cf-emacs-capability-p 'cocoa-text-ranges)` on the selected frame.
+`(ns-text-input-range)` returns zero-based (location . length) in UTF-16
+units from the accessible start. Continue using ordinary character positions
+for Elisp editing and Chez proposals. A supplementary character takes two
+units in Cocoa and one character in the editor.
+
+`(ns-accessibility-text)` returns the accessible text for the frame's
+selected window, even when another buffer is current. Use
+`(ns-accessibility-text nil t)` for just the selection. Both reads skip
+the gap and respect narrowing. The GUI tests cover both selection directions,
+combining characters, emoji, detached marks and a gap within the selection.
+Composition now tracks the selection inside marked text. Live IME candidate
+placement and replacement ranges still need work. Prefix counting scans
+multibyte text and needs profiling on large documents.
+
 ## Command latency and optional Chez scripts
 
 No init file changes are required. Completed commands taking at least
