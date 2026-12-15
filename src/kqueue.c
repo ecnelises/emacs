@@ -35,8 +35,34 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 /* File handle for kqueue.  */
 static int kqueuefd = -1;
 
-/* This is a list, elements are (DESCRIPTOR FILE FLAGS CALLBACK [DIRLIST]).  */
+/* Each entry is (FD DESCRIPTOR FILE FLAGS CALLBACK [DIRLIST]).
+   The kernel may reuse FD immediately.  Never reuse the public descriptor
+   since previously queued Lisp events can still refer to it.  */
+static EMACS_INT last_watch_id;
 static Lisp_Object watch_list;
+
+static Lisp_Object
+kqueue_find_watch (Lisp_Object descriptor)
+{
+  for (Lisp_Object rest = watch_list; CONSP (rest); rest = XCDR (rest))
+    {
+      Lisp_Object entry = XCAR (rest);
+      if (EQ (XCAR (XCDR (entry)), descriptor))
+        return entry;
+    }
+  return Qnil;
+}
+
+static void
+kqueue_close_if_unused (void)
+{
+  if (NILP (watch_list) && kqueuefd >= 0)
+    {
+      delete_read_fd (kqueuefd);
+      emacs_close (kqueuefd);
+      kqueuefd = -1;
+    }
+}
 
 /* Generate a list from the directory_files_internal output.
    Items are (INODE FILE-NAME LAST-MOD LAST-STATUS-MOD SIZE).  */
@@ -278,7 +304,7 @@ kqueue_compare_dir_list (Lisp_Object watch_object)
 static void
 kqueue_callback (int fd, void *data)
 {
-  for (;;) {
+  while (kqueuefd == fd) {
     struct kevent kev;
     static const struct timespec nullts = { 0, 0 };
     Lisp_Object descriptor, watch_object, file, actions;
@@ -291,12 +317,12 @@ kqueue_callback (int fd, void *data)
     }
 
     /* Determine descriptor and file name.  */
-    descriptor = make_fixnum (kev.ident);
-    watch_object = assq_no_quit (descriptor, watch_list);
-    if (CONSP (watch_object))
-      file = XCAR (XCDR (watch_object));
-    else
+    Lisp_Object entry = assq_no_quit (make_fixnum (kev.ident), watch_list);
+    if (NILP (entry))
       continue;
+    watch_object = XCDR (entry);
+    descriptor = XCAR (watch_object);
+    file = XCAR (XCDR (watch_object));
 
     /* Determine event actions.  */
     actions = Qnil;
@@ -341,8 +367,9 @@ DEFUN ("kqueue-add-watch", Fkqueue_add_watch, Skqueue_add_watch, 3, 3, 0,
 This arranges for filesystem events pertaining to FILE to be reported
 to Emacs.  Use `kqueue-rm-watch' to cancel the watch.
 
-Returned value is a descriptor for the added watch.  If the file cannot be
-watched for some reason, this function signals a `file-notify-error' error.
+The return value is an opaque watch ID, independent of the underlying
+file descriptor.  If the file cannot be watched, this function signals
+a `file-notify-error' error.
 
 FLAGS is a list of events to be watched for.  It can include the
 following symbols:
@@ -370,7 +397,8 @@ only when the upper directory of the renamed file is watched.  */)
   (Lisp_Object file, Lisp_Object flags, Lisp_Object callback)
 {
   Lisp_Object watch_object, dir_list;
-  int maxfd, fd, oflags;
+  uintmax_t maxfd;
+  int fd, oflags;
   u_short fflags = 0;
   struct kevent kev;
 #ifdef HAVE_GETRLIMIT
@@ -398,12 +426,16 @@ only when the upper directory of the renamed file is watched.  */)
 
   /* We assume 50 file descriptors are sufficient for the rest of Emacs.  */
   ptrdiff_t watch_list_len = list_length (watch_list);
-  if (maxfd - 50 < watch_list_len)
+  if (maxfd < 50 || maxfd - 50 <= (uintmax_t) watch_list_len)
     xsignal2
       (Qfile_notify_error,
        build_string ("File watching not possible, no file descriptor left"),
        make_fixnum (watch_list_len));
 
+  /* Roll back both resources if a file handler or directory scan exits
+     nonlocally before the new watch has been published.  */
+  specpdl_ref depth = SPECPDL_INDEX ();
+  record_unwind_protect_void (kqueue_close_if_unused);
   if (kqueuefd < 0)
     {
       /* Create kqueue descriptor.  */
@@ -434,6 +466,9 @@ only when the upper directory of the renamed file is watched.  */)
   if (fd == -1)
     report_file_error ("File cannot be opened", file);
 
+  specpdl_ref fd_depth = SPECPDL_INDEX ();
+  record_unwind_protect_int (close_file_unwind, fd);
+
   /* Assemble filter flags  */
   if (! NILP (Fmember (Qdelete, flags))) fflags |= NOTE_DELETE;
   if (! NILP (Fmember (Qwrite, flags)))  fflags |= NOTE_WRITE;
@@ -452,13 +487,12 @@ only when the upper directory of the renamed file is watched.  */)
 	  fflags, 0, NULL);
 
   if (kevent (kqueuefd, &kev, 1, NULL, 0, NULL) < 0)
-    {
-      emacs_close (fd);
-      report_file_error ("Cannot watch file", file);
-    }
+    report_file_error ("Cannot watch file", file);
 
   /* Store watch object in watch list.  */
-  Lisp_Object watch_descriptor = make_fixnum (fd);
+  if (last_watch_id == MOST_POSITIVE_FIXNUM)
+    xsignal1 (Qfile_notify_error, build_string ("Watch IDs exhausted"));
+  Lisp_Object watch_descriptor = make_fixnum (++last_watch_id);
   if (NILP (Ffile_directory_p (file)))
     watch_object = list4 (watch_descriptor, file, flags, callback);
   else
@@ -467,9 +501,9 @@ only when the upper directory of the renamed file is watched.  */)
 					   Qnil);
       watch_object = list5 (watch_descriptor, file, flags, callback, dir_list);
     }
-  watch_list = Fcons (watch_object, watch_list);
-
-  return watch_descriptor;
+  watch_list = Fcons (Fcons (make_fixnum (fd), watch_object), watch_list);
+  clear_unwind_protect (fd_depth);
+  return unbind_to (depth, watch_descriptor);
 }
 
 DEFUN ("kqueue-rm-watch", Fkqueue_rm_watch, Skqueue_rm_watch, 1, 1, 0,
@@ -478,27 +512,14 @@ DEFUN ("kqueue-rm-watch", Fkqueue_rm_watch, Skqueue_rm_watch, 1, 1, 0,
 WATCH-DESCRIPTOR should be an object returned by `kqueue-add-watch'.  */)
      (Lisp_Object watch_descriptor)
 {
-  Lisp_Object watch_object = assq_no_quit (watch_descriptor, watch_list);
-
-  if (! CONSP (watch_object))
+  Lisp_Object entry = kqueue_find_watch (watch_descriptor);
+  if (NILP (entry))
     xsignal2 (Qfile_notify_error, build_string ("Not a watch descriptor"),
-	      watch_descriptor);
+              watch_descriptor);
 
-  eassert (FIXNUMP (watch_descriptor));
-  int fd = XFIXNUM (watch_descriptor);
-  if ( fd >= 0)
-    emacs_close (fd);
-
-  /* Remove watch descriptor from watch list.  */
-  watch_list = Fdelq (watch_object, watch_list);
-
-  if (NILP (watch_list) && (kqueuefd >= 0))
-    {
-      delete_read_fd (kqueuefd);
-      emacs_close (kqueuefd);
-      kqueuefd = -1;
-    }
-
+  emacs_close (XFIXNUM (XCAR (entry)));
+  watch_list = Fdelq (entry, watch_list);
+  kqueue_close_if_unused ();
   return Qt;
 }
 
@@ -513,7 +534,7 @@ reason.  Removing the watch by calling `kqueue-rm-watch' also makes it
 invalid.  */)
      (Lisp_Object watch_descriptor)
 {
-  return NILP (assq_no_quit (watch_descriptor, watch_list)) ? Qnil : Qt;
+  return NILP (kqueue_find_watch (watch_descriptor)) ? Qnil : Qt;
 }
 
 

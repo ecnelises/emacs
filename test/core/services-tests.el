@@ -74,3 +74,36 @@
           (should (equal (buffer-string) "😀中\n#.(error)\nlast"))
           (undo-only 1)
           (should (equal (buffer-string) before)))))))
+
+(ert-deftest cf-kqueue-watch-lifetime ()
+  (skip-unless (featurep 'kqueue))
+  (let* ((file (make-temp-file "emacs-kqueue-"))
+         (first nil)
+         (second nil))
+    (unwind-protect
+        (progn
+          (setq first (kqueue-add-watch file '(write) #'ignore))
+          (kqueue-rm-watch first)
+          (setq second (kqueue-add-watch file '(write) #'ignore))
+          (should-not (equal first second))
+          (should-not (kqueue-valid-p first))
+          (should-error (kqueue-rm-watch first) :type 'file-notify-error)
+          (should (kqueue-valid-p second))
+          ;; Bad flags signal after opening the fd.  Keep the other watch.
+          (should-error (kqueue-add-watch file '(write . 1) #'ignore)
+                        :type 'wrong-type-argument)
+          (should (kqueue-valid-p second)))
+      (dolist (id (list first second))
+        (when (kqueue-valid-p id) (kqueue-rm-watch id)))
+      (delete-file file))))
+
+(ert-deftest cf-kqueue-error-cleanup ()
+  (skip-unless (and (featurep 'kqueue) (eq system-type 'darwin)))
+  (let ((file (make-temp-file "emacs-kqueue-")))
+    (unwind-protect
+        (let ((before (length (directory-files "/dev/fd"))))
+          (dotimes (_ 8)
+            (should-error (kqueue-add-watch file '(write . 1) #'ignore)
+                          :type 'wrong-type-argument))
+          (should (= before (length (directory-files "/dev/fd")))))
+      (delete-file file))))

@@ -290,6 +290,12 @@ at the end of input still signals `end-of-file`.
 The internal C function
 `find_newline1` is now `find_newline_uncached` and requires a positive count.
 
+On kqueue hosts, treat the result of `kqueue-add-watch` as an opaque
+integer. Save it for `kqueue-valid-p` and `kqueue-rm-watch` and compare
+it with the first element of callback events. It no longer equals the
+OS file descriptor. Removing a watch permanently invalidates that ID.
+Users of `file-notify-add-watch` need no changes.
+
 ## Cocoa text ranges
 
 After loading `cf-emacs-refactoring`, check
