@@ -141,6 +141,7 @@
               (if cf-emacs-remote--target "   C-c C-s Review save" "")))))
 
 (defvar-keymap cf-emacs-remote-draft-mode-map
+  "C-c C-p" #'cf-emacs-remote-peer
   "C-c C-c" #'cf-emacs-remote-sync
   "C-c C-r" #'cf-emacs-remote-recover
   "C-c C-s" #'cf-emacs-remote-review-save)

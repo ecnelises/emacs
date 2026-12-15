@@ -100,6 +100,13 @@ the connection detaches the draft and keeps its local text.  To keep a
 copy, write the draft to a separate file.  It contains only the displayed
 range plus your edits.
 
+In an attached draft, C-c C-p runs a trusted local peer.  Use the
+clean_line.py example above, or C-u C-c C-p with --compare for two
+alternatives.  The program can read the whole draft, including unsaved
+text from an SSH session.  Keep typing while it works.  Conflicts with
+your changes start unchecked.  Applying a proposal changes only the
+local draft.  Sync and save separately.
+
 M-x cf-emacs-remote-view uses the same viewer over SSH with a host alias
 and absolute path.  Install the matching emacs-remote on the remote
 PATH and configure noninteractive SSH before using it.

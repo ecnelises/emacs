@@ -52,14 +52,15 @@ After loading, use m to review recovery.  The local draft stays here."
       (user-error "Too many differences to recover safely. Compare the drafts manually"))
     (mapcar (lambda (range) (cons side range)) ranges)))
 
-(defun cf-emacs-recover--plan (base local disk)
+(defun cf-emacs-recover--plan (base local disk &optional local-runs)
   "Return (EDITS . CONFLICTS) relative to DISK for a three-way review.
+LOCAL-RUNS can supply known tagged changes from BASE to LOCAL.
 Coalesce touching changes, including insertions at the same offset.
 Keep edits from DISK unless an explicitly selected conflict replaces them."
   (let ((runs
          (with-temp-buffer
            (insert base)
-           (sort (nconc (cf-emacs-recover--changes local 'local)
+           (sort (nconc (or local-runs (cf-emacs-recover--changes local 'local))
                         (cf-emacs-recover--changes disk 'disk))
                  (lambda (a b) (< (aref (cdr a) 0) (aref (cdr b) 0))))))
         (local-shift 0) (disk-shift 0) edits conflicts)

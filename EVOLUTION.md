@@ -847,6 +847,32 @@ invalid ranges, incomplete bodies and disk preservation.
 hits, split CRLF edits, eight-page replacement, fragmented responses,
 size limits and SSH argument handling through the local stand-in.
 
+### Run peers on page drafts
+
+In an attached draft, **C-c C-p** starts a trusted local v1 program.
+**C-u C-c C-p** supplies two independent branches to a v2 program.
+Try the `clean_line.py` examples in the peer sections below. The child
+runs locally with your account permissions even when the draft came
+from SSH. It may read the entire draft, including unsynchronized text.
+It receives no file helper connection through the peer protocol.
+
+Elisp can check `(cf-emacs-capability-p 'page-peer)` and call
+`(cf-emacs-remote-peer command drafts callback)`. Omit drafts or pass
+nil for a single current draft. A vector supplies 1 to 16 complete
+attached drafts, possibly from different readers, with the callback
+and slot semantics of `cf-emacs-peer-run-many`. A draft that closes,
+detaches or becomes narrowed before submission fails its own slot.
+
+The child works against the text at launch. On clean submission the
+editor compares concurrent typing with that base, using the peer's
+recorded edit positions even in repeated text. The comparison has the
+same limits as recovery below, with at most 512 net peer changes when
+merging. Inspect the preview if local typing could align in several
+places. Overlapping or touching changes start unchecked. Applying a
+review edits only the local draft in one undo step. Subsequent typing
+invalidates open reviews. Synchronization still enforces the UTF-8
+byte limit. Ordinary peer commands retain their stale-source checks.
+
 ### Recover a detached draft
 
 Each open draft retains its original range bytes, page coordinates and

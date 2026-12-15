@@ -448,6 +448,132 @@
     (should-not (internal--region-changes ""))
     (should-error (internal--region-changes (make-string 294913 32)))))
 
+(defun cf-page-peer-command (body)
+  (list "python3" "-I" "-c"
+        (concat "import json,sys\n"
+                "def ask(*args):\n"
+                "    print(json.dumps(args),flush=True)\n"
+                "    return json.loads(sys.stdin.buffer.readline())\n"
+                body)))
+
+(ert-deftest cf-page-peer-concurrent ()
+  (skip-unless (executable-find "python3"))
+  (should (cf-emacs-capability-p 'page-peer))
+  (cf-page-test "a-b-c-d-e"
+    (let (draft proc review)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path 0 t))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (setq draft (cf-emacs-remote-edit)))
+            (with-current-buffer draft
+              (should (eq (key-binding (kbd "C-c C-p")) #'cf-emacs-remote-peer))
+              (insert "!")
+              (setq proc
+                    (cf-emacs-remote-peer
+                     (cf-page-peer-command
+                      "ask(0,'hello',1)
+assert ask(1,'read',0,0,2)[4]=='!a'
+ask(2,'edit',0,[[1,2,'AA'],[5,6,'X']])
+ask(3,'edit',1,[[10,11,'E']])
+ask(4,'submit',2)")
+                     nil (lambda (result) (setq review result))))
+              (search-forward "b-c")
+              (replace-match "中😀-Y")
+              (let ((at (point)))
+                (with-timeout (5 (ert-fail "No peer proposal"))
+                  (while (not review) (accept-process-output nil 0.02)))
+                (should (= (point) at)))
+              (should (equal (buffer-string) "!a-中😀-Y-d-e")))
+            (should (buffer-live-p review))
+            (with-current-buffer review
+              (should (string-match-p "Conflict" (buffer-string)))
+              (should (equal (cf-emacs-snapshot-text (cf-emacs-review-snapshot))
+                             "!AA-中😀-Y-d-E"))
+              (cf-emacs-review-next)
+              (cf-emacs-review-toggle)
+              (should (= 3 (cf-emacs-review-apply))))
+            (with-current-buffer draft
+              (should (equal (buffer-string) "!AA-中😀-X-d-E"))
+              (undo-only 1)
+              (should (equal (buffer-string) "!a-中😀-Y-d-e")))
+            (with-current-buffer reader
+              (should (= 1 cf-emacs-remote--revision))
+              (should-not cf-emacs-remote--pending))
+            (should (equal (cf-page-disk path) "a-b-c-d-e")))
+        (when (and proc (process-live-p proc)) (delete-process proc))
+        (dolist (b (list draft review))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-peer-repeated-text ()
+  ;; Deleting any one of the four letters produces "aaa".  Preserve
+  ;; the actual deletion at offset zero when the user edits that letter.
+  (require 'cf-emacs-page-peer)
+  (cf-page-test "aaaa"
+    (let (draft peer review)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (setq draft (cf-emacs-remote-edit)))
+            (with-current-buffer draft
+              (setq peer (cf-emacs-peer-open "repeat"))
+              (cf-emacs-peer-edit peer 0 [[0 1 ""]])
+              (delete-char 1)
+              (insert "X")
+              (save-restriction
+                (narrow-to-region 1 3)
+                (should-error (cf-emacs-page-peer--review peer 1) :type 'user-error))
+              (setq review (cf-emacs-page-peer--review peer 1)))
+            (with-current-buffer review
+              (should (string-match-p "Conflict" (buffer-string)))
+              (should-error (cf-emacs-review-apply) :type 'user-error)
+              (cf-emacs-review-toggle)
+              (should (= 1 (cf-emacs-review-apply))))
+            (should (equal (with-current-buffer draft (buffer-string)) "aaa")))
+        (when peer (cf-emacs-peer-close peer))
+        (dolist (b (list draft review))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
+(ert-deftest cf-page-peer-multi-detach ()
+  (skip-unless (executable-find "python3"))
+  (cf-page-test "abcd"
+    (let (other first second proc results)
+      (unwind-protect
+          (progn
+            (setq reader (cf-emacs-view-large-file path)
+                  other (cf-emacs-view-large-file path))
+            (with-current-buffer reader
+              (should (cf-page-wait))
+              (setq first (cf-emacs-remote-edit)))
+            (with-current-buffer other
+              (should (cf-page-wait))
+              (setq second (cf-emacs-remote-edit)))
+            (setq proc
+                  (cf-emacs-remote-peer
+                   (cf-page-peer-command
+                    "ask(0,'hello',2)
+ask(1,'batch',[[0,'edit',0,[[0,1,'A']]],[1,'edit',0,[[3,4,'D']]]])
+ask(2,'batch',[[0,'submit',1],[1,'submit',1]])")
+                   (vector first second) (lambda (value) (setq results value))))
+            (kill-buffer reader)
+            (with-current-buffer second (insert "😀"))
+            (with-timeout (5 (ert-fail "No peer proposals"))
+              (while (not results) (accept-process-output nil 0.02)))
+            (should (vectorp results))
+            (should (eq (car (aref results 0)) 'user-error))
+            (with-current-buffer (aref results 1)
+              (should (equal "😀abcD" (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+              (with-current-buffer second (insert "x"))
+              (should-error (cf-emacs-review-apply)))
+            (should (equal "abcd" (with-current-buffer first (buffer-string))))
+            (should (equal "😀xabcd" (with-current-buffer second (buffer-string)))))
+        (when (and proc (process-live-p proc)) (delete-process proc))
+        (dolist (b (list first second other (and (vectorp results) (aref results 1))))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
 (ert-deftest cf-page-recovery-plan ()
   (require 'cf-emacs-recover)
   (should (equal (cf-emacs-recover--plan "abcde" "AbcdE" "ab😀中de")

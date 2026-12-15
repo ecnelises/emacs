@@ -19,6 +19,7 @@
 
 (autoload 'cf-emacs-view-large-file "cf-emacs-remote" nil t)
 (autoload 'cf-emacs-remote-view "cf-emacs-remote" nil t)
+(autoload 'cf-emacs-remote-peer "cf-emacs-page-peer" nil t)
 (autoload 'cf-emacs-peer-run "cf-emacs-peer-rpc" nil t)
 (autoload 'cf-emacs-peer-run-many "cf-emacs-peer-rpc" nil t)
 
@@ -65,6 +66,9 @@
     ('async-file-insert (and (cf-emacs--file-reader) t))
     ('async-snapshot-input (and (fboundp 'internal--process-send-snapshot)
                                 (fboundp 'internal--process-snapshot-sent-p)))
+    ('page-peer (and (cf-emacs-capability-p 'page-recovery)
+                     (cf-emacs-capability-p 'peer-multiplex)
+                     (locate-library "cf-emacs-page-peer") t))
     ('page-recovery (and (fboundp 'internal--region-changes)
                          (cf-emacs-capability-p 'edit-review)
                          (locate-library "cf-emacs-recover") t))

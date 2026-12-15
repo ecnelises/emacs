@@ -12,7 +12,7 @@
 (declare-function internal--process-send-frame "process.c" (process frame))
 
 (cl-defstruct (cf-emacs-rpc--channel (:constructor cf-emacs-rpc--channel-create))
-  peers multi sealed stderr callback (sequence 0) chunks (bytes 0) submitted done)
+  peers multi sealed stderr callback reviewer (sequence 0) chunks (bytes 0) submitted done)
 
 (defun cf-emacs-rpc--reply (peer id value)
   (vector id (cf-emacs-peer-revision peer) (cf-emacs-peer-cursor peer)
@@ -128,17 +128,18 @@
 
 (defun cf-emacs-rpc--reviews (channel)
   "Freeze each submitted slot independently after a clean transport exit."
-  (let ((peers (cf-emacs-rpc--channel-peers channel)))
+  (let ((peers (cf-emacs-rpc--channel-peers channel))
+        (review (cf-emacs-rpc--channel-reviewer channel)))
     (if (cf-emacs-rpc--channel-multi channel)
         (cl-map 'vector
                 (lambda (peer state)
                   (if (eq state 'discard) :discarded
                     (condition-case err
-                        (cf-emacs-peer-review peer (cf-emacs-peer-revision peer))
+                        (funcall review peer (cf-emacs-peer-revision peer))
                       (error err))))
                 peers (cf-emacs-rpc--channel-sealed channel))
       (let ((peer (aref peers 0)))
-        (cf-emacs-peer-review peer (cf-emacs-peer-revision peer))))))
+        (funcall review peer (cf-emacs-peer-revision peer))))))
 
 (defun cf-emacs-rpc--show-reviews (results)
   "List RESULTS without selecting a window or applying any edits."
@@ -219,12 +220,15 @@ buffer order, or a single error on transport failure.  Without CALLBACK
 display a summary.  Return the process as in `cf-emacs-peer-run'."
   (interactive (list (split-string-and-unquote (read-string "Trusted v2 peer program: "))
                      (vector (current-buffer) (current-buffer))))
+  (cf-emacs-rpc--start command buffers callback t))
+
+(defun cf-emacs-rpc--start (command buffers callback multi &optional reviewer)
+  "Run COMMAND for BUFFERS and send final reviews to CALLBACK.
+MULTI selects v2.  REVIEWER defaults to `cf-emacs-peer-review' and
+takes the same arguments.  Only the host chooses this function."
   (unless (and (vectorp buffers) (<= 1 (length buffers) 16)
                (seq-every-p #'buffer-live-p buffers))
     (user-error "Expected 1 to 16 live buffers"))
-  (cf-emacs-rpc--start command buffers callback t))
-
-(defun cf-emacs-rpc--start (command buffers callback multi)
   (unless (cf-emacs-capability-p 'peer-pipe) (user-error "Peer pipes unavailable"))
   (unless (and (consp command) (proper-list-p command) (seq-every-p #'stringp command)
                (not (string-empty-p (car command))))
@@ -240,6 +244,7 @@ display a summary.  Return the process as in `cf-emacs-peer-run'."
                         buffers (number-sequence 0 (1- (length buffers)))))
          (channel (cf-emacs-rpc--channel-create
                    :peers peers :multi multi :callback callback
+                   :reviewer (or reviewer #'cf-emacs-peer-review)
                    :sealed (make-vector (length buffers) nil)))
          stderr started)
     (unwind-protect
