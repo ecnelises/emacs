@@ -1237,19 +1237,24 @@ draws instanced quads with premultiplied source-over blending. A page
 holds 256 fixed 64 by 64 alpha slots (1 MiB) for one retained CTFont
 and backing scale. The glyph ID and quarter-pixel phase select a slot.
 Color and clipping belong to the draw, so different colors reuse masks.
-A full page can still serve hits. A miss on a full page retries the
-whole run on a fresh page before emitting any geometry. Previously
-encoded commands retain the old buffer. Use a serial owner and command
-buffers with retained references. Split runs longer than 256 glyphs.
-Color fonts and oversized masks require a fallback.
+The render queue retains up to four pages in least-recently-used order.
+Each page has a font identity, scale and rasterization mode. A full page
+can still serve hits. A miss on a full page retries the whole run on a
+fresh page before emitting any geometry. Call `beginFrame` once per
+command buffer. Each frame may allocate up to four new pages. Once
+that budget is exhausted, resident pages can still serve draws. Earlier
+commands retain their own buffers until completion, so total in-flight
+memory can exceed the 4 MiB resident mask pool. Runs longer than 256
+glyphs, color fonts and oversized masks use the CPU fallback.
 
 The test compares GPU pixels with an independent full-size CoreText
 alpha bitmap for Menlo at 12.5 and 15.5 points, covering 1x and 2x
 backing scales, scissoring, negative origin corrections and four
 distinct phases. Single-layer coverage must match exactly. Overlapping
 blue and red glyphs allow one byte of rounding in blended channels.
-The test fills a page before command submission to exercise lifetime
-across rollover. Only the test waits for GPU completion.
+The test fills a page, exhausts the allocation budget and returns to
+an earlier font. A second command buffer exercises eviction and reuse
+without waiting for the first. Only the test waits for GPU completion.
 
 ### Window glyph rendering
 
@@ -1265,19 +1270,28 @@ The mac-ct driver records up to 128 ordinary text runs per update.
 Each contains at most 256 glyph IDs, backing positions, phases, scale
 and a retained font. The presenter snapshots these records with their
 source surface. Coalescing replaces the pair together. The render queue
-uses the font of the topmost candidate to limit page churn. It builds
-coverage masks with the editor's bitmap smoothing because alpha-only
-CoreText contexts can produce different edges.
+visits runs in redisplay order and switches pages as the font changes.
+It builds coverage masks with the editor's bitmap smoothing because
+alpha-only CoreText contexts can produce different edges.
 
 For each candidate the renderer checks that a single opaque BGRA
 color per coverage level reproduces every pixel in the final ink
 rectangle. The resulting palette accounts for display color conversion.
-Overlapping ink, conflicting colors, missing full coverage or a rectangle
-overlapping earlier accepted rows cause a fallback. Metal draws the
-background and indexed glyphs inside each accepted scissor rectangle.
-Blits fill only the remaining parts of the drawable. This keeps scroll
-copies, cursor changes and decorations intact even when the final image
-differs from the original text run.
+Overlapping ink, conflicting colors, missing full coverage or an actual
+intersection with an accepted rectangle cause a fallback. Disjoint runs
+can share the same rows. The mixed-font window test requires two font
+switches on one baseline, from regular Menlo to bold and back.
+
+Metal draws the background and indexed glyphs inside each accepted
+scissor rectangle. The C++ planner in `src/core/regions.cpp` sweeps the
+top and bottom edges to find the remaining pixels. A top edge splits
+one uncovered interval. A bottom edge joins two. Unaffected intervals
+continue vertically, limiting blits to at most three per accepted run
+plus one. Adjacent rectangles can touch without leaving a gap. The
+`core.regions` test checks that every pixel is drawn or copied exactly
+once across shuffled tiles and 300 randomized layouts. Whole-frame
+GPU readback checks the combined result, including scroll copies,
+cursor changes and decorations.
 
 ### Reusing text on the editor thread
 

@@ -6,7 +6,6 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-enum { maxRuns = 128 };
 @interface EmacsMetalRun : NSObject
 @property (strong) id font;
 @property CGFloat scale;
@@ -49,7 +48,7 @@ emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
                     const CGPoint *positions, int count,
                     void (*draw) (void *), void *opaque)
 {
-  if (count < 1 || count > 256 || runs.count >= maxRuns)
+  if (count < 1 || count > 256 || runs.count >= EMACS_MAX_REGIONS)
     return NO;
   struct EmacsAtlasGlyph batch[256];
   for (int i = 0; i < count; i++)
@@ -99,7 +98,7 @@ static NSUInteger repairErrors;
   id latest;
   NSArray *latestRuns;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
-  NSUInteger drawnRuns, drawnGlyphs, candidates;
+  NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches;
   struct emacs_raster_cache *samples;
   NSUInteger replayed, validated;
   NSMapTable<id, NSMutableData *> *stale;
@@ -238,7 +237,8 @@ static NSUInteger repairErrors;
            @(layer.superlayer == parent), @(acknowledged), @(reused),
            @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors),
            @(candidates), @(drawnRuns), @(drawnGlyphs),
-           @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples))];
+           @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
+           @(mixedSwitches)];
 }
 
 static struct emacs_surface_layout
@@ -378,7 +378,8 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   if (!texture)
     return NO;
   id<CAMetalDrawable> drawable = [layer nextDrawable];
-  if (!drawable || drawable.texture.width != width || drawable.texture.height != height)
+  if (!drawable || drawable.texture.width != width || drawable.texture.height != height
+      || width > UINT32_MAX || height > UINT32_MAX)
     return NO;
   size_t stride = IOSurfaceGetBytesPerRow (surface);
   id<MTLBuffer> readback = nil;
@@ -390,8 +391,8 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
         return NO;
     }
   id<MTLCommandBuffer> command = [commands commandBuffer];
-  MTLScissorRect regions[maxRuns];
-  NSUInteger n = 0, glyphCount = 0;
+  struct emacs_regions regions = {.width = width, .height = height};
+  NSUInteger glyphCount = 0, mixed = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   if (runs.count && !atlas)
     atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device];
@@ -403,57 +404,50 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
       pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
       id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
-      NSUInteger top = 0;
-      id selectedFont = nil;
-      /* Mode lines may arrive before the text area.  Limit each frame
-         to one font to avoid allocating a fresh page per face.  */
-      int firstBaseline = INT_MAX;
+      [atlas beginFrame];
+      id previousFont = nil;
+      int previousBaseline = -1;
       for (EmacsMetalRun *run in runs)
         {
-          const struct EmacsAtlasGlyph *g = run.glyphs.bytes;
-          if (g->baseline < firstBaseline)
-            {
-              firstBaseline = g->baseline;
-              selectedFont = run.font;
-            }
-        }
-      for (EmacsMetalRun *run in runs)
-        {
-          if (!encoder || n == maxRuns)
-            break;
-          if (selectedFont != run.font)
-            continue;
           NSUInteger count = run.glyphs.length / sizeof (struct EmacsAtlasGlyph);
           if ([atlas drawMatching:run.glyphs.bytes count:count
                              font:(__bridge CTFontRef)run.font scale:run.scale
                            pixels:IOSurfaceGetBaseAddress (surface) stride:stride
-                             size:extent after:top encoder:encoder region:&regions[n]])
+                             size:extent regions:&regions encoder:encoder])
             {
-              top = regions[n].y + regions[n].height;
+              const struct EmacsAtlasGlyph *g = run.glyphs.bytes;
+              if (previousBaseline == g->baseline && previousFont != run.font)
+                mixed++;
+              previousFont = run.font;
+              previousBaseline = g->baseline;
               glyphCount += count;
-              n++;
             }
         }
       [encoder endEncoding];
       IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
     }
 
-  /* Copy the complement of the disjoint horizontal bands.  No source
-     pixel inside an accepted text rectangle reaches the drawable.  */
+  /* Rectangles may share rows and arrive in redisplay order.  A
+     malformed plan falls back to the complete reference image.  */
+  struct emacs_pixel_rect copies[EMACS_MAX_COPIES];
+  size_t count = emacs_regions_copies (&regions, copies);
+  NSUInteger n = regions.count;
+  if (count == SIZE_MAX)
+    {
+      if (verify)
+        return NO;
+      copies[0] = (struct emacs_pixel_rect){0, 0, width, height};
+      count = 1;
+      n = glyphCount = mixed = 0;
+    }
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
   if (!blit)
     return NO;
-  size_t top = 0;
-  for (NSUInteger i = 0; i < n; i++)
+  for (size_t i = 0; i < count; i++)
     {
-      MTLScissorRect r = regions[i];
-      copy_region (blit, texture, drawable.texture, 0, top, width, r.y - top);
-      copy_region (blit, texture, drawable.texture, 0, r.y, r.x, r.height);
-      size_t right = r.x + r.width;
-      copy_region (blit, texture, drawable.texture, right, r.y, width - right, r.height);
-      top = r.y + r.height;
+      struct emacs_pixel_rect r = copies[i];
+      copy_region (blit, texture, drawable.texture, r.x, r.y, r.width, r.height);
     }
-  copy_region (blit, texture, drawable.texture, 0, top, width, height - top);
   MTLOrigin origin = MTLOriginMake (0, 0, 0);
   if (readback)
     [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0
@@ -491,6 +485,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
           self->candidates += runs.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
+          self->mixedSwitches += mixed;
         }
       [self finish:source success:ok];
     });

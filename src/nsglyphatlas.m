@@ -4,7 +4,7 @@
 /* Fixed slots keep each mask on separate cache lines.  Once encoded,
    a slot remains immutable until all commands retaining its buffer
    complete.  A full page is replaced, never overwritten.  */
-enum { side = 64, capacity = 256 };
+enum { side = 64, capacity = 256, pageLimit = 4 };
 struct quad
 {
   int x, y;
@@ -34,16 +34,32 @@ static NSString *const shader =
   " float a = ink.a * float(coverage) / 255;"
   " return float4(ink.rgb * a, a); }";
 
+@interface EmacsGlyphPage : NSObject
+{
+@public
+  id<MTLBuffer> buffer;
+  struct quad metrics[capacity];
+  id font;
+  CGFloat scale;
+  BOOL bitmap;
+  NSMutableDictionary<NSNumber *, NSNumber *> *slots;
+}
+@end
+@implementation EmacsGlyphPage
+@end
+
 @implementation EmacsGlyphAtlas
 {
   id<MTLRenderPipelineState> pipeline;
-  id<MTLBuffer> page;
-  struct quad metrics[capacity];
-  id currentFont;
-  CGFloat currentScale;
-  BOOL currentBitmap;
+  NSMutableArray<EmacsGlyphPage *> *pool;
+  EmacsGlyphPage *current;
+  NSUInteger allocations;
   NSMutableData *scratch;
-  NSMutableDictionary<NSNumber *, NSNumber *> *slots;
+}
+
+- (void)beginFrame
+{
+  allocations = 0;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
@@ -73,7 +89,7 @@ static NSString *const shader =
       NSLog (@"Glyph pipeline failed: %@", error);
       return nil;
     }
-  slots = [NSMutableDictionary dictionary];
+  pool = [NSMutableArray arrayWithCapacity:pageLimit];
   return self;
 }
 
@@ -148,24 +164,49 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       || (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait))
     return NO;
 
-  /* Reserve enough slots for a complete run before encoding any quads.
-     On overflow retry once with an empty page, preserving hot pages
-     for runs consisting entirely of hits.  */
+  /* Keep the most recently used page at the end.  Switching fonts
+     within a line must not discard the previous font's slots.  */
+  current = nil;
+  for (EmacsGlyphPage *candidate in pool)
+    if (candidate->font == (__bridge id)font && candidate->scale == scale
+        && candidate->bitmap == bitmap)
+      {
+        current = candidate;
+        break;
+      }
+  if (current && current != pool.lastObject)
+    {
+      [pool removeObjectIdenticalTo:current];
+      [pool addObject:current];
+    }
+
+  /* Retry a full page once.  Bound new allocations even if fonts
+     alternate faster than the pool can retain them.  */
   for (unsigned attempt = 0; attempt < 2; attempt++)
     {
-      if (!page || currentFont != (__bridge id)font || currentScale != scale
-          || currentBitmap != bitmap || attempt)
+      if (!current || attempt)
         {
-          page = [pipeline.device newBufferWithLength:capacity * side * side
-                                 options:MTLResourceStorageModeShared];
-          if (!page)
+          if (allocations >= pageLimit)
             return NO;
+          EmacsGlyphPage *fresh = [EmacsGlyphPage new];
+          fresh->buffer = [pipeline.device newBufferWithLength:capacity * side * side
+                                          options:MTLResourceStorageModeShared];
+          if (!fresh->buffer)
+            return NO;
+          fresh->font = (__bridge id)font;
+          fresh->scale = scale;
+          fresh->bitmap = bitmap;
+          fresh->slots = [NSMutableDictionary dictionary];
+          if (current)
+            [pool removeLastObject];
+          if (pool.count == pageLimit)
+            [pool removeObjectAtIndex:0];
+          [pool addObject:fresh];
+          current = fresh;
+          allocations++;
           _pages++;
-          [slots removeAllObjects];
-          currentFont = (__bridge id)font;
-          currentScale = scale;
-          currentBitmap = bitmap;
         }
+      NSMutableDictionary *slots = current->slots;
       NSUInteger i;
       for (i = 0; i < count; i++)
         {
@@ -191,16 +232,16 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
                 return NO;
               unsigned index = slots.count;
               unsigned offset = index * side * side;
-              unsigned char *dst = (unsigned char *)page.contents + offset;
+              unsigned char *dst = (unsigned char *)current->buffer.contents + offset;
               if (!(bitmap
                     ? rasterize_bitmap (font, scale, g.glyph, g.phase, origin, dst)
                     : rasterize (font, scale, g.glyph, g.phase, origin, dst)))
                 return NO;
               _misses++;
-              metrics[index] = (struct quad){origin.x, origin.y, offset, w, h};
+              current->metrics[index] = (struct quad){origin.x, origin.y, offset, w, h};
               slots[key] = slot = @(index);
             }
-          struct quad q = metrics[slot.unsignedIntValue];
+          struct quad q = current->metrics[slot.unsignedIntValue];
           if (__builtin_add_overflow (g.x, q.x, &q.x)
               || __builtin_add_overflow (g.baseline, q.y, &q.y))
             return NO;
@@ -221,7 +262,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   [encoder setRenderPipelineState:pipeline];
   [encoder setVertexBytes:quads length:sizeof *quads * count atIndex:0];
   [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
-  [encoder setFragmentBuffer:page offset:0 atIndex:0];
+  [encoder setFragmentBuffer:current->buffer offset:0 atIndex:0];
   [encoder setFragmentBytes:&color length:sizeof color atIndex:1];
   [encoder setFragmentBytes:&dimension length:sizeof dimension atIndex:2];
   [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
@@ -249,12 +290,11 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
 - (BOOL)drawMatching:(const struct EmacsAtlasGlyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
               pixels:(const unsigned char *)pixels stride:(size_t)stride
-                size:(MTLSize)size after:(NSUInteger)top
+                size:(MTLSize)size regions:(struct emacs_regions *)regions
              encoder:(id<MTLRenderCommandEncoder>)encoder
-              region:(MTLScissorRect *)region
 {
   struct quad q[capacity];
-  if (!encoder || !pixels || !region || !size.width || !size.height
+  if (!encoder || !pixels || !regions || !size.width || !size.height
       || size.width > stride / 4 || size.height > SIZE_MAX / stride
       || ![self prepare:glyphs count:count font:font scale:scale bitmap:YES quads:q])
     return NO;
@@ -287,7 +327,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   int x0 = right, x1 = left, y0 = last, y1 = first;
   for (NSUInteger i = 0; i < count; i++)
     {
-      const unsigned char *src = (const unsigned char *)page.contents + q[i].offset;
+      const unsigned char *src = (const unsigned char *)current->buffer.contents + q[i].offset;
       for (int y = 0; y < q[i].height; y++)
         {
           unsigned char *dst = mask + (q[i].y + y - first) * span + (q[i].x - left);
@@ -304,7 +344,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
               }
         }
     }
-  if (x0 >= x1 || (NSUInteger)y0 < top)
+  if (x0 >= x1)
     return NO;
   /* Capture the actual destination color transform once per coverage
      level.  Conflicting colors at any level disqualify the entire run.  */
@@ -325,8 +365,10 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   if (!palette[0] || !palette[255] || palette[0] == palette[255])
     return NO;
   vector_float4 indexed = {0, 0, 0, -1};
-  *region = (MTLScissorRect){x0, y0, x1 - x0, y1 - y0};
-  [encoder setScissorRect:*region];
+  struct emacs_pixel_rect rect = {x0, y0, x1 - x0, y1 - y0};
+  if (!emacs_regions_add (regions, rect))
+    return NO;
+  [encoder setScissorRect:(MTLScissorRect){rect.x, rect.y, rect.width, rect.height}];
   [encoder setFragmentBytes:palette length:sizeof palette atIndex:3];
   struct quad background = {x0, y0, UINT_MAX, x1 - x0, y1 - y0};
   [self encode:&background count:1 color:indexed size:size encoder:encoder];

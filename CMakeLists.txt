@@ -7,7 +7,8 @@ endif()
 
 add_library(emacs_core STATIC src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/scene.cpp
-                              src/core/damage.cpp src/core/raster.cpp)
+                              src/core/damage.cpp src/core/raster.cpp
+                              src/core/regions.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
 target_include_directories(emacs_core PUBLIC src/core)
@@ -24,6 +25,10 @@ if(BUILD_TESTING)
   add_executable(handles_test test/core/handles.cpp)
   target_link_libraries(handles_test PRIVATE emacs_core)
   add_test(NAME core.handles COMMAND handles_test)
+
+  add_executable(regions_test test/core/regions.c)
+  target_link_libraries(regions_test PRIVATE emacs_core)
+  add_test(NAME core.regions COMMAND regions_test)
 
   add_executable(raster_test test/core/raster.c)
   target_link_libraries(raster_test PRIVATE emacs_core)

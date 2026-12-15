@@ -367,7 +367,7 @@
   ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
   submitted completed busy pending coalesced checked failed offered
   presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
-  replayed validated sample-bytes visible)
+  replayed validated sample-bytes mixed-switches visible)
 
 (defun core-cocoa-repaint-and-exit ()
   "Measure synchronous redisplay in a dedicated Cocoa process."
@@ -413,6 +413,19 @@
      (princ (format "Repaint failed: %S\n" err) 'external-debugging-output)
      (kill-emacs 1))))
 
+(defun core-cocoa-drain-atlas (&optional previous)
+  (let (status)
+    (with-timeout (6 (ert-fail (format "Atlas did not drain %S" status)))
+      (while (progn
+               (read-event nil nil 0.05)
+               (setq status (core-cocoa-metal-probe))
+               (should (zerop (core-metal-failed status)))
+               (or (> (core-metal-busy status) 0)
+                   (> (core-metal-pending status) 0)
+                   (and previous (<= (core-metal-offered status)
+                                     (core-metal-offered previous)))))))
+    status))
+
 (ert-deftest core-cocoa-window-atlas ()
   (save-window-excursion
     (delete-other-windows)
@@ -421,13 +434,7 @@
       (setq-local cursor-type nil mode-line-format nil)
       (redraw-frame)
       (redisplay t)
-      (let (previous)
-        (with-timeout (6 (ert-fail "Waiting for initial Metal frame"))
-          (while (progn
-                   (read-event nil nil 0.05)
-                   (setq previous (core-cocoa-metal-probe))
-                   (or (> (core-metal-busy previous) 0)
-                       (> (core-metal-pending previous) 0))))))
+      (core-cocoa-drain-atlas)
       (insert (propertize "   Metal glyph atlas 12345\n   Menlo text 56789\n"
                           'face '(:family "Menlo" :height 125
                                   :foreground "black" :background "white")))
@@ -435,14 +442,7 @@
       (let ((before (core-cocoa-metal-probe)) status)
         (redraw-frame)
         (redisplay t)
-        (with-timeout (6 (ert-fail (format "Atlas did not drain %S" status)))
-          (while (progn
-                   (read-event nil nil 0.05)
-                   (setq status (core-cocoa-metal-probe))
-                   (or (> (core-metal-busy status) 0)
-                       (> (core-metal-pending status) 0)
-                       (<= (core-metal-offered status) (core-metal-offered before))))))
-        (should (zerop (core-metal-failed status)))
+        (setq status (core-cocoa-drain-atlas before))
         (should (= (core-metal-checked status)
                    (if (equal (getenv "EMACS_COCOA_METAL") "verify")
                        (core-metal-completed status) 0)))
@@ -498,6 +498,35 @@
           (redisplay t)
           (should (equal original (secure-hash 'sha256 (core-cocoa-text-pixels))))
           (should (zerop (core-metal-errors (core-cocoa-metal-probe)))))))))
+
+(ert-deftest core-cocoa-mixed-window-atlas ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (redraw-frame)
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)))
+        (dolist (weight '(normal bold normal))
+          (insert (propertize "  Metal 1234  " 'face
+                              `(:family "Menlo" :height 125 :weight ,weight
+                                :foreground "black" :background "white"))))
+        (goto-char 1)
+        (redraw-frame)
+        (redisplay t)
+        (let* ((after (core-cocoa-drain-atlas before))
+               (switches (- (core-metal-mixed-switches after)
+                            (core-metal-mixed-switches before)))
+               (runs (- (core-metal-runs after) (core-metal-runs before))))
+          (princ (format "Window atlas mixed %d runs, %d same-line font switches\n"
+                         runs switches)
+                 'external-debugging-output)
+          (should (>= runs 3))
+          (should (>= switches 2))
+          (should (zerop (core-metal-errors after)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
 (ert-deftest core-cocoa-metal ()
   (unwind-protect
@@ -990,7 +1019,7 @@
                           core-cocoa-switch-frame)
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
-                          '(core-cocoa-window-atlas))
+                          '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))

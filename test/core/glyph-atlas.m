@@ -14,6 +14,8 @@ exercise (void)
   id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
   EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device];
   CHECK (atlas);
+  [atlas beginFrame];
+  CTFontRef firstFont = NULL;
   MTLTextureDescriptor *desc = [MTLTextureDescriptor
     texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
     width:width height:height mipmapped:NO];
@@ -44,6 +46,8 @@ exercise (void)
     {
       CGFloat scale = row ? 2 : 1;
       CTFontRef font = CTFontCreateWithName (CFSTR ("Menlo"), row == 2 ? 15.5 : 12.5, NULL);
+      if (!row)
+        firstFont = CFRetain (font);
       UniChar c = 'g';
       CGGlyph glyph;
       CHECK (CTFontGetGlyphsForCharacters (font, &c, &glyph, 1));
@@ -79,6 +83,14 @@ exercise (void)
             }
           CHECK ([atlas draw:fill count:256 font:font scale:scale color:ink size:size encoder:encoder]);
           CHECK (atlas.pages == 4 && atlas.misses == 12 + 252 + 256);
+          /* A fifth allocation must fall back, but returning to the
+             original font and scale can still hit the first page.  */
+          struct EmacsAtlasGlyph offscreen = {glyph, 0, -100, 0};
+          CHECK (![atlas draw:&offscreen count:1 font:font scale:1
+                        color:ink size:size encoder:encoder]);
+          CHECK ([atlas draw:&offscreen count:1 font:firstFont scale:1
+                       color:ink size:size encoder:encoder]);
+          CHECK (atlas.pages == 4 && atlas.hits == 21);
         }
       run[0].phase = 4;
       CHECK (![atlas draw:run count:1 font:font scale:scale color:ink size:size encoder:encoder]);
@@ -95,8 +107,33 @@ exercise (void)
   destinationBytesPerImage:sizeof pixels];
   [blit endEncoding];
   [command commit];
-  [command waitUntilCompleted];
+  /* Begin a second frame without waiting for the first.  Two new
+     fonts fill the fourth slot and evict the oldest page.  The most
+     recently used font from the first frame must still be cached.  */
+  [atlas beginFrame];
+  id<MTLCommandBuffer> next = [queue commandBuffer];
+  pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+  encoder = [next renderCommandEncoderWithDescriptor:pass];
+  CHECK (encoder);
+  for (int i = 0; i < 3; i++)
+    {
+      CTFontRef font = i == 2 ? firstFont
+        : CTFontCreateWithName (CFSTR ("Menlo"), 16.5 + i, NULL);
+      UniChar c = 'g';
+      CGGlyph glyph;
+      CHECK (CTFontGetGlyphsForCharacters (font, &c, &glyph, 1));
+      struct EmacsAtlasGlyph run = {glyph, 0, -100, 0};
+      vector_float4 ink = {1, 0, 0, 1};
+      CHECK ([atlas draw:&run count:1 font:font scale:1
+                   color:ink size:size encoder:encoder]);
+      CFRelease (font);
+    }
+  CHECK (atlas.pages == 6 && atlas.misses == 522 && atlas.hits == 22);
+  [encoder endEncoding];
+  [next commit];
+  [next waitUntilCompleted];
   CHECK (command.status == MTLCommandBufferStatusCompleted);
+  CHECK (next.status == MTLCommandBufferStatusCompleted);
   memcpy (pixels, buffer.contents, sizeof pixels);
   int inked = 0;
   for (int y = 0; y < height; y++)
@@ -129,7 +166,7 @@ exercise (void)
             distinct = true;
         CHECK (distinct);
       }
-  printf ("Metal glyph atlas: %d inked pixels, 20 hits, 520 misses, 4 pages\n", inked);
+  printf ("Metal glyph atlas: %d inked pixels, 22 hits, 522 misses, 6 pages\n", inked);
   return 0;
 }
 
