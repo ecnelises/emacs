@@ -42,24 +42,24 @@ versions (void)
   struct emacs_rope_change insert = {pos, 0, 4}, remove = {pos, 4, 0};
   struct emacs_rope *local = emacs_rope_splice (a, size + 1, changed, pos,
                                                 changed + pos, size + 4 - pos,
-                                                insert, &allocated);
+                                                &insert, 1, &allocated);
   CHECK (local && emacs_rope_local (local) && matches (local, changed, size + 4));
   CHECK (emacs_rope_copied (local) == 32768 + 4);
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (local, 21, &m));
   struct emacs_rope *restored = emacs_rope_splice (local, size, original, size,
-                                                   NULL, 0, remove, &allocated);
+                                                   NULL, 0, &remove, 1, &allocated);
   emacs_rope_release (local);
   CHECK (restored && matches (restored, original, size));
   emacs_rope_release (restored);
-  CHECK (!emacs_rope_splice (a, size, original, size, NULL, 0, insert, &allocated));
+  CHECK (!emacs_rope_splice (a, size, original, size, NULL, 0, &insert, 1, &allocated));
   /* An invalid insertion must not escape even within a single leaf.  */
   changed[pos] = 0x80;
   insert.start = pos;
-  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, insert,
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, &insert, 1,
                               &allocated));
   changed[pos] = 0xf0;
   insert.start = SIZE_MAX;
-  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, insert,
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, &insert, 1,
                               &allocated));
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (b, 21, &m));
   CHECK (emacs_rope_span (a, size - 7, &n) == emacs_rope_span (b, size - 3, &m));
@@ -133,10 +133,61 @@ versions (void)
   return 0;
 }
 
+static int
+pages (void)
+{
+  enum { size = 96 * EMACS_ROPE_BLOCK_BYTES, mid = size / 2 };
+  static unsigned char text[size], edited[size + 5];
+  for (size_t i = 0; i < size; ++i)
+    text[i] = i % 127;
+  size_t allocated, n, m;
+  struct emacs_rope *a = emacs_rope_capture (NULL, size, text, size, NULL, 0,
+                                             &allocated);
+  CHECK (a && !emacs_rope_shared_pages (a));
+  const unsigned char emoji[] = {0xf0, 0x9f, 0x98, 0x80};
+  memcpy (edited, emoji, 4);
+  memcpy (edited + 4, text, size);
+  edited[size + 4] = '!';
+  /* Insert at the end first, then at the beginning.  Only the directory
+     offsets of the middle page change, by different byte and scalar deltas.  */
+  struct emacs_rope_change changes[] = {{size, 0, 1}, {0, 0, 4}};
+  struct emacs_rope *b = emacs_rope_splice (a, size + 2, edited, mid,
+                                          edited + mid, size + 5 - mid,
+                                          changes, 2, &allocated);
+  CHECK (b && emacs_rope_local (b) && emacs_rope_shared_pages (b) == 1);
+  CHECK (emacs_rope_copied (b) == 2 * EMACS_ROPE_BLOCK_BYTES + 5);
+  CHECK (emacs_rope_span (a, mid, &n) == emacs_rope_span (b, mid + 4, &m));
+  CHECK (n == m);
+  CHECK (matches (a, text, size));
+  struct emacs_rope *verified
+    = emacs_rope_recapture (a, size + 2, edited, mid, edited + mid, size + 5 - mid,
+                            changes, 2, &allocated);
+  CHECK (verified && emacs_rope_shared_pages (verified) == 3);
+  emacs_rope_release (a);
+  CHECK (matches (verified, edited, size + 5));
+  emacs_rope_release (verified);
+  CHECK (matches (b, edited, size + 5));
+  struct emacs_rope_edit_range cuts[] = {
+    {0, 1, NULL, 0, 0}, {size + 1, size + 2, NULL, 0, 0}
+  };
+  struct emacs_rope *c = emacs_rope_edit (b, cuts, 2, &allocated);
+  CHECK (c && emacs_rope_shared_pages (c) >= 1);
+  emacs_rope_release (b);
+  CHECK (matches (c, text, size));
+  changes[1].removed = SIZE_MAX;
+  CHECK (!emacs_rope_splice (c, size, text, size, NULL, 0, changes, 2, &allocated));
+  CHECK (!allocated);
+  emacs_rope_release (c);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = versions ();
+  int failure = pages ();
+  if (failure)
+    return failure;
+  failure = versions ();
   if (failure)
     return failure;
   size_t allocated;

@@ -170,7 +170,7 @@ Run the integration tests against an independent legacy executable with
 
 ### Snapshot storage and transport
 
-The CMake editor uses a two-level persistent rope for read-only snapshots.
+The CMake editor uses a persistent rope with a paged index for snapshots.
 Editing still uses the gap buffer. The C adapter in `editfns.c` lends
 `emacs_rope_recapture` two spans split at a character boundary. No editor
 pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
@@ -181,8 +181,12 @@ With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
 latest live handle per buffer. A matching buffer identity, character tick,
 accessible start, character count and byte count allow immediate reuse.
 Changed versions can share leaves even when an insertion shifts the suffix.
-Each version owns its index and references its leaves independently.
-Capture runs on the editor thread and can scan the entire range.
+Each root owns a directory of pages with up to 32 leaves per page. Byte
+and character offsets within a page are relative to its start. When
+an edit shifts a whole page, its new directory entry carries the offset
+change. Roots share the page and its leaves. Partial pages and pages
+with fewer than eight leaves are repacked during an update to limit
+fragmentation. Capture still runs on the editor thread.
 
 For captures larger than 32 KiB, the shared buffer text can keep up to
 64 recent byte shifts. The insertion, replacement and deletion paths
@@ -191,17 +195,20 @@ inhibited. Contiguous typing, backspace and forward deletion coalesce.
 Indirect buffers share the history. It stores no text and keeps no roots
 alive. Closing the base buffer releases it.
 
-When the previous and current snapshots cover the entire buffer and
-the history accounts for every character tick with a single contiguous
-run of ordinary insertions or deletions, `emacs_rope_splice` locates the
-affected leaves by binary search. It checks the byte delta, validates
-the new UTF-8 around the splice and checks the resulting character count.
-Unchanged leaves are shared without reading their bytes. The new root
-copies prefix index entries and recalculates the offsets of suffix entries.
-Index construction still takes time proportional to the number of leaves.
+When both snapshots cover the entire buffer and ordinary insertions and
+deletions account for every character tick, `emacs_rope_splice` maps
+surviving source ranges through the changes in chronological order.
+Each edit uses the coordinates in effect at that step. This handles
+distant changes, edits inside inserted text and deletions that cross
+earlier changes. The builder locates each surviving range by binary
+search, shares its whole interior leaves without reading their bytes
+and validates UTF-8 at the seams and in all new text. It checks the
+byte deltas and resulting character count. The directory is rebuilt
+for each version. Mapping can take quadratic time in the number of
+recorded shifts, bounded by the 64-entry history.
 
-A gap in the tick history, an in-place rewrite, multiple disjoint runs,
-narrowing or an unclassified edit selects full verification. The shifts
+A gap in the tick history, an in-place rewrite, narrowing or an
+unclassified edit selects full verification. The shifts
 then only predict where interior leaves moved. Every reused leaf must
 match the actual bytes. If the history overflows, capture still checks
 aligned leaves and the two ends. It rebuilds unmatched regions.
@@ -224,7 +231,7 @@ For Elisp and Chez snapshot batches, `emacs_rope_edit` reads the frozen
 edits in ascending source order. Its cursor decodes partial leaves once,
 skips large deletions using the character index, retains whole interior
 leaves and packs adjacent fragments together. The original root remains
-readable. A new index is built for each result.
+readable. The result also shares complete index pages where possible.
 
 Before accepting the undo group, the C adapter compares the resulting
 rope with the accessible gap-buffer spans, including the character count.
@@ -674,9 +681,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Share index pages across versions and extend bounded verification to
-   disjoint runs with complete change records. Introduce asynchronous
-   file I/O.
+4. Introduce asynchronous file I/O using immutable versions. Keep
+   file coding, buffer identity, cancellation and stale results explicit.
+   Continue migrating editing operations from the gap buffer.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes, independent in-flight resources and async

@@ -1732,7 +1732,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
               && history->origin == BEGV_BYTE && old->begin == BEGV)
             {
               change_count = history->count;
-              local = (change_count == 1 && BEGV == BEG && ZV == Z
+              local = (change_count > 0 && BEGV == BEG && ZV == Z
                        && old->bytes == history->base_bytes
                        && history->exact_through == CHARS_MODIFF);
             }
@@ -1759,8 +1759,8 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   if (local)
     {
       s->rope = emacs_rope_splice (previous, chars, left, left_size,
-                                   right, right_size, history->changes[0],
-                                   &allocated);
+                                   right, right_size, history->changes,
+                                   change_count, &allocated);
       if (!s->rope && allocated == SIZE_MAX)
         memory_full (bytes);
     }

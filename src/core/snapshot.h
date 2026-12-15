@@ -8,7 +8,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Persistent two-level rope.  The optional previous version is borrowed
+/* Persistent paged rope.  The optional previous version is borrowed
    only during capture.  Shared leaves outlive either root independently.
    Return NULL on invalid input, setting *allocated to SIZE_MAX on OOM.
    Otherwise *allocated estimates new heap usage for GC scheduling.  */
@@ -34,15 +34,16 @@ struct emacs_rope *emacs_rope_recapture (const struct emacs_rope *previous,
                                         const unsigned char *right, size_t right_size,
                                         const struct emacs_rope_change *changes,
                                         size_t change_count, size_t *allocated);
-/* For one exact, continuous splice only.  The caller guarantees that
-   bytes outside the splice are unchanged.  Revalidate the affected
-   leaves, including the two seams, and retain the unaffected leaves.  */
+/* For exact chronological splices only.  The caller guarantees that
+   bytes outside the splices are unchanged.  Revalidate the affected
+   leaves and seams and retain unaffected index pages.  */
 struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      size_t characters,
                                      const unsigned char *left, size_t left_size,
                                      const unsigned char *right, size_t right_size,
-                                     struct emacs_rope_change change,
-                                     size_t *allocated);
+                                     const struct emacs_rope_change *changes,
+                                     size_t count, size_t *allocated);
+size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);

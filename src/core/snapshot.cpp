@@ -105,25 +105,144 @@ struct Entry
   Leaf leaf;
   size_t end, character_end;
 };
+
+// Page entries are relative to their page, so a splice before a shared
+// page only changes its directory entry.  Published roots are immutable.
+class Index
+{
+  static constexpr size_t width = 32;
+  using Page = std::vector<Entry>;
+  struct Ref
+  {
+    std::shared_ptr<const Page> page;
+    size_t first, byte, character;
+  };
+  std::vector<Ref> pages;
+  std::shared_ptr<Page> tail;
+  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0;
+
+  void seal ()
+  {
+    if (tail)
+      {
+        owned += sizeof (Page) + tail->capacity () * sizeof (Entry);
+        tail.reset ();
+      }
+  }
+
+  const Ref &page_for (size_t slot) const
+  {
+    auto next = std::upper_bound (pages.begin (), pages.end (), slot,
+                                  [] (size_t i, const Ref &r) { return i < r.first; });
+    return next[-1];
+  }
+
+public:
+  struct View
+  {
+    const Leaf &leaf;
+    size_t end, character_end;
+  };
+
+  size_t size () const { return slots; }
+  size_t bytes () const { return length; }
+  size_t characters () const { return chars; }
+  size_t shared_pages () const { return shared; }
+  void reserve (size_t leaves) { pages.reserve (leaves / width + 1); }
+
+  size_t finish ()
+  {
+    seal ();
+    return owned + pages.capacity () * sizeof (Ref);
+  }
+
+  View operator[] (size_t slot) const
+  {
+    const auto &ref = page_for (slot);
+    const auto &e = (*ref.page)[slot - ref.first];
+    return {e.leaf, ref.byte + e.end, ref.character + e.character_end};
+  }
+
+  // Return the leaf containing POS or size() at EOF.
+  size_t locate (size_t pos, bool by_character = false) const
+  {
+    if (pos >= (by_character ? chars : length))
+      return slots;
+    auto next = std::upper_bound (pages.begin (), pages.end (), pos,
+                                  [=] (size_t p, const Ref &r) {
+                                    return p < (by_character ? r.character : r.byte);
+                                  });
+    const auto &ref = next[-1];
+    pos -= by_character ? ref.character : ref.byte;
+    auto it = std::upper_bound (ref.page->begin (), ref.page->end (), pos,
+                                [=] (size_t p, const Entry &e) {
+                                  return p < (by_character ? e.character_end : e.end);
+                                });
+    return ref.first + (it - ref.page->begin ());
+  }
+
+  void append (const Leaf &leaf)
+  {
+    if (!tail || tail->size () == width)
+      {
+        seal ();
+        tail = std::make_shared<Page> ();
+        pages.push_back ({tail, slots, length, chars});
+      }
+    length += leaf.size;
+    chars += leaf.characters;
+    ++slots;
+    tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
+  }
+
+  bool matches (Gap gap) const
+  {
+    for (const auto &ref : pages)
+      for (const auto &entry : *ref.page)
+        if (!gap.matches (ref.byte + entry.end - entry.leaf.size, entry.leaf.bytes ()))
+          return false;
+    return true;
+  }
+
+  void retain (const Index &source, size_t first, size_t last)
+  {
+    if (first == last)
+      return;
+    const Ref *next = &source.page_for (first);
+    while (first < last)
+      {
+        const auto &ref = *next++;
+        const auto &page = *ref.page;
+        size_t start = first - ref.first;
+        size_t n = std::min (last - first, page.size () - start);
+        // Repack small pages to bound fragmentation across many versions.
+        if (n == page.size () && n >= width / 4)
+          {
+            seal ();
+            pages.push_back ({ref.page, slots, length, chars});
+            ++shared;
+            slots += n;
+            length += page.back ().end;
+            chars += page.back ().character_end;
+          }
+        else
+          for (size_t i = 0; i < n; ++i)
+            append (page[start + i].leaf);
+        first += n;
+      }
+  }
+};
 }
 
 struct emacs_rope
 {
-  std::vector<Entry> index;
-  size_t characters = 0, copied = 0;
+  Index index;
+  size_t copied = 0;
   bool local = false;
 
-  void append (const Leaf &leaf)
-  {
-    size_t start = index.empty () ? 0 : index.back ().end;
-    characters += leaf.characters;
-    index.push_back ({leaf, start + leaf.size, characters});
-  }
+  void append (const Leaf &leaf) { index.append (leaf); }
 
-  size_t allocation () const
-  {
-    return sizeof *this + index.capacity () * sizeof (Entry) + copied;
-  }
+  size_t allocation () { return sizeof *this + index.finish () + copied; }
 
   bool fill (Gap gap, size_t pos, size_t end)
   {
@@ -233,29 +352,37 @@ try
           end += previous->index[suffix++].leaf.size;
       }
     result->index.reserve (prefix + (count - suffix) + (end - begin) / block + 2);
-    for (size_t i = 0; i < prefix; ++i)
-      result->append (previous->index[i].leaf);
+    if (prefix)
+      result->index.retain (previous->index, 0, prefix);
     // Reuse interior leaves after ordinary editing and undo.  Only
     // accept disjoint hits and rebuild the text between them.
+    size_t run = interior_begin;
     for (size_t i = interior_begin; i < interior_end; ++i)
       {
         const auto &entry = previous->index[i];
         const auto &leaf = entry.leaf;
         size_t pos = entry.end - leaf.size;
-        if (leaf.size < block / 4 || !relocate (pos, {changes, change_count})
-            || pos < begin || pos > end || leaf.size > end - pos
-            || !gap.matches (pos, leaf.bytes ()))
-          continue;
-        if (!result->fill (gap, begin, pos))
-          return nullptr;
-        result->append (leaf);
+        bool hit = (leaf.size >= block / 4 && relocate (pos, {changes, change_count})
+                    && pos >= begin && pos <= end && leaf.size <= end - pos
+                    && gap.matches (pos, leaf.bytes ()));
+        if (!hit || pos != begin)
+          {
+            result->index.retain (previous->index, run, i);
+            run = hit ? i : i + 1;
+            if (!hit)
+              continue;
+            if (!result->fill (gap, begin, pos))
+              return nullptr;
+          }
         begin = pos + leaf.size;
       }
+    if (run < interior_end)
+      result->index.retain (previous->index, run, interior_end);
     if (!result->fill (gap, begin, end))
       return nullptr;
-    for (size_t i = suffix; i < count; ++i)
-      result->append (previous->index[i].leaf);
-    if (result->characters != characters)
+    if (suffix < count)
+      result->index.retain (previous->index, suffix, count);
+    if (result->index.characters () != characters)
       return nullptr;
     *allocated = result->allocation ();
     return result.release ();
@@ -265,49 +392,92 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+namespace {
+// A run describes original bytes still present in the current version.
+// Split and shift it using each edit's coordinates at the time it was made.
+struct Run
+{
+  size_t source, current, size;
+};
+
+bool
+map_runs (std::vector<Run> &runs, size_t original, size_t total,
+          std::span<const emacs_rope_change> changes)
+{
+  size_t length = original;
+  std::vector<Run> next;
+  if (length)
+    runs.push_back ({0, 0, length});
+  for (const auto &c : changes)
+    {
+      if (c.start > length || c.removed > length - c.start
+          || c.inserted > SIZE_MAX - (length - c.removed))
+        return false;
+      length = length - c.removed + c.inserted;
+      size_t end = c.start + c.removed;
+      next.clear ();
+      for (const auto &run : runs)
+        {
+          size_t stop = run.current + run.size;
+          if (run.current < c.start)
+            next.push_back ({run.source, run.current, std::min (stop, c.start) - run.current});
+          if (stop > end)
+            {
+              size_t right = std::max (end, run.current);
+              next.push_back ({run.source + (right - run.current),
+                               right - c.removed + c.inserted, stop - right});
+            }
+        }
+      runs.swap (next);
+    }
+  return length == total;
+}
+}
 
 emacs_rope *
 emacs_rope_splice (const emacs_rope *previous, size_t characters,
-                   const unsigned char *left, size_t left_size,
-                   const unsigned char *right, size_t right_size,
-                   emacs_rope_change change, size_t *allocated)
+                        const unsigned char *left, size_t left_size,
+                        const unsigned char *right, size_t right_size,
+                        const emacs_rope_change *changes, size_t count,
+                        size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!previous || (left_size && !left) || (right_size && !right)
-        || right_size > SIZE_MAX - left_size
+    if (!previous || !changes || !count || (left_size && !left)
+        || (right_size && !right) || right_size > SIZE_MAX - left_size
         || (right_size && (right[0] & 0xc0) == 0x80))
       return nullptr;
     const auto &entries = previous->index;
-    size_t original = entries.empty () ? 0 : entries.back ().end;
-    size_t total = left_size + right_size;
-    if (change.start > original || change.removed > original - change.start
-        || change.inserted > total || original - change.removed != total - change.inserted)
+    size_t original = entries.bytes (), total = left_size + right_size;
+    std::vector<Run> runs;
+    if (!map_runs (runs, original, total, {changes, count}))
       return nullptr;
 
-    // Include an adjacent leaf at an exact boundary to avoid accumulating
-    // tiny leaves while typing.  Prefix entries retain both offsets.
-    auto first = std::lower_bound (entries.begin (), entries.end (), change.start,
-                                   [] (const Entry &e, size_t p) { return e.end < p; });
-    auto last = std::upper_bound (first, entries.end (), change.start + change.removed,
-                                  [] (size_t p, const Entry &e) { return p < e.end; });
-    if (last != entries.end ())
-      ++last;
-    size_t begin = first == entries.begin () ? 0 : first[-1].end;
-    size_t suffix = last == entries.end () ? 0 : original - last[-1].end;
-    size_t end = total - suffix;
+    Gap gap {{left, left_size}, {right, right_size}};
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
-    result->index.reserve ((first - entries.begin ()) + (entries.end () - last)
-                           + (end - begin) / block + 2);
-    result->index.insert (result->index.end (), entries.begin (), first);
-    if (first != entries.begin ())
-      result->characters = first[-1].character_end;
-    if (!result->fill ({{left, left_size}, {right, right_size}}, begin, end))
-      return nullptr;
-    for (; last != entries.end (); ++last)
-      result->append (last->leaf);
-    if (result->characters != characters)
+    result->index.reserve (total / block);
+    size_t written = 0;
+    for (const auto &run : runs)
+      {
+        // Rebuild both seams, including adjacent leaves when an edit
+        // falls exactly on a boundary.  Only keep whole interior leaves.
+        size_t stop = run.source + run.size;
+        size_t first = !run.source && !run.current ? 0 : entries.locate (run.source) + 1;
+        size_t last = stop == original && run.current + run.size == total
+                      ? entries.size () : entries.locate (stop - 1);
+        if (first >= last)
+          continue;
+        size_t begin = first ? entries[first - 1].end : 0;
+        size_t pos = run.current + (begin - run.source);
+        if (!result->fill (gap, written, pos))
+          return nullptr;
+        result->index.retain (entries, first, last);
+        written = pos + (entries[last - 1].end - begin);
+      }
+    if (!result->fill (gap, written, total) || result->index.characters () != characters
+        || result->index.bytes () != total)
       return nullptr;
     *allocated = result->allocation ();
     return result.release ();
@@ -317,6 +487,12 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+size_t
+emacs_rope_shared_pages (const emacs_rope *rope)
+{
+  return rope->index.shared_pages ();
+}
 
 bool
 emacs_rope_local (const emacs_rope *rope)
@@ -339,15 +515,15 @@ emacs_rope_copied (const emacs_rope *rope)
 const unsigned char *
 emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
 {
-  auto it = std::upper_bound (rope->index.begin (), rope->index.end (), offset,
-                              [] (size_t byte, const Entry &e) { return byte < e.end; });
-  if (it == rope->index.end ())
+  size_t slot = rope->index.locate (offset);
+  if (slot == rope->index.size ())
     {
       *available = 0;
       return nullptr;
     }
-  *available = it->end - offset;
-  return it->leaf.data.get () + (it->leaf.size - *available);
+  auto entry = rope->index[slot];
+  *available = entry.end - offset;
+  return entry.leaf.data.get () + (entry.leaf.size - *available);
 }
 
 namespace {
@@ -385,11 +561,7 @@ struct Editor
     if (!keep && character < target && entries[slot].character_end <= target)
       {
         // Skip even a large deletion without decoding its interior.
-        auto next = std::upper_bound (entries.begin () + slot, entries.end (), target,
-                                      [] (size_t pos, const Entry &e) {
-                                        return pos < e.character_end;
-                                      });
-        slot = next - entries.begin ();
+        slot = entries.locate (target, true);
         character = entries[slot - 1].character_end;
         offset = 0;
       }
@@ -403,7 +575,11 @@ struct Editor
               {
                 if (!flush ())
                   return false;
-                result.append (leaf);
+                size_t last = entries.locate (target, true);
+                result.index.retain (entries, slot, last);
+                slot = last;
+                character = entries[slot - 1].character_end;
+                continue;
               }
             else if (keep && !write (leaf.bytes ().subspan (offset)))
               return false;
@@ -442,7 +618,8 @@ try
     *allocated = 0;
     if (!source || (count && !edits))
       return nullptr;
-    emacs_edit_plan plan {source->characters, source->characters};
+    size_t original = source->index.characters ();
+    emacs_edit_plan plan {original, original};
     for (size_t i = count; i > 0; --i)
       {
         const auto &e = edits[i - 1];
@@ -461,8 +638,8 @@ try
             || !editor.write ({e.text, e.bytes}))
           return nullptr;
       }
-    if (!editor.advance (source->characters, true) || !editor.flush ()
-        || root->characters != plan.characters)
+    if (!editor.advance (original, true) || !editor.flush ()
+        || root->index.characters () != plan.characters)
       return nullptr;
     *allocated = root->allocation ();
     return root.release ();
@@ -478,16 +655,11 @@ emacs_rope_matches (const emacs_rope *rope, size_t characters,
                     const unsigned char *left, size_t left_size,
                     const unsigned char *right, size_t right_size)
 {
-  if (!rope || characters != rope->characters || (left_size && !left)
+  if (!rope || characters != rope->index.characters () || (left_size && !left)
       || (right_size && !right) || right_size > SIZE_MAX - left_size
       || (right_size && (right[0] & 0xc0) == 0x80))
     return false;
-  size_t bytes = rope->index.empty () ? 0 : rope->index.back ().end;
-  if (bytes != left_size + right_size)
+  if (rope->index.bytes () != left_size + right_size)
     return false;
-  Gap gap {{left, left_size}, {right, right_size}};
-  for (const auto &entry : rope->index)
-    if (!gap.matches (entry.end - entry.leaf.size, entry.leaf.bytes ()))
-      return false;
-  return true;
+  return rope->index.matches ({{left, left_size}, {right, right_size}});
 }
