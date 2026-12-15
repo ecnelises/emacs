@@ -36,7 +36,8 @@
 (ert-deftest cf-page-legacy-reader ()
   (skip-unless (executable-find "python3"))
   (cf-page-test "abc"
-    (let* ((script "import sys
+    (let* ((cf-emacs-remote-serial-hosts '("legacy"))
+           (script "import sys
 r=sys.stdin.buffer
 version,n=r.readline().split()
 if version==b'ER2': sys.exit(1)
@@ -50,9 +51,11 @@ for line in r:
            draft)
       (unwind-protect
           (progn
-            (setq reader (cf-emacs-remote--open command path 0 "legacy" path))
+            (setq reader (cf-emacs-remote--open command path 0 "legacy" path "legacy"))
             (with-current-buffer reader
+              (should cf-emacs-remote--ticket)
               (should (equal "abc" (cf-page-wait)))
+              (should-not (gethash "legacy" cf-emacs-remote--queues))
               (should (equal '(page) (cf-emacs-remote-capabilities)))
               (cf-emacs-remote-goto 0)
               (should (equal "abc" (cf-page-wait)))
@@ -1346,11 +1349,55 @@ With DUPLICATE, create an ambiguous boundary and expect recovery to stop."
           (with-temp-file program
             (insert "#!/bin/sh\nshift 8\nexec \"$CF_READER\" \"$2\"\n"))
           (set-file-modes program #o700)
-          (dolist (duplicate '(nil t))
-            (cf-page-test (concat (make-string 32768 ?p) (make-string 32 ?a)
-                                  "x-y-z" (make-string 32 ?b))
-              (cf-page-test-ssh-recovery "example" path duplicate))))
+          (let ((cf-emacs-remote-serial-hosts '("example")))
+            (dolist (duplicate '(nil t))
+              (cf-page-test (concat (make-string 32768 ?p) (make-string 32 ?a)
+                                    "x-y-z" (make-string 32 ?b))
+                (cf-page-test-ssh-recovery "example" path duplicate)))))
       (delete-directory dir t))))
+
+(ert-deftest cf-page-ssh-queue ()
+  ;; Use local processes with explicit host identities.  No SSH server needed.
+  (cf-page-test "abc"
+    (let* ((cf-emacs-remote-serial-hosts '("alpha" "beta"))
+           (cf-emacs-remote--queues (make-hash-table :test #'equal))
+           (command (list (expand-file-name "emacs-remote" exec-directory) "--stdio"))
+           (open (lambda (host &optional file)
+                   (cf-emacs-remote--open command (or file path) 0 host nil host)))
+           first queued cancelled other missing last)
+      (unwind-protect
+          (progn
+            (setq first (funcall open "alpha")
+                  queued (funcall open "alpha")
+                  cancelled (funcall open "alpha")
+                  other (funcall open "beta")
+                  missing (funcall open "alpha" (concat path "-missing"))
+                  last (funcall open "alpha"))
+            (should (buffer-local-value 'cf-emacs-remote--process first))
+            (should (buffer-local-value 'cf-emacs-remote--process other))
+            (dolist (b (list queued cancelled missing last))
+              (with-current-buffer b
+                (should-not cf-emacs-remote--process)
+                (should (string-match-p "Waiting" (cf-emacs-remote--header)))
+                (should-error (cf-emacs-remote-refresh) :type 'user-error)))
+            (kill-buffer cancelled)
+            (kill-buffer first)
+            (with-current-buffer queued (should (equal "abc" (cf-page-wait))))
+            (with-current-buffer missing
+              (should-not (cf-page-wait))
+              (should (string-match-p "Cannot open" cf-emacs-remote--failure)))
+            (with-current-buffer last (should (equal "abc" (cf-page-wait))))
+            (with-current-buffer other (should (equal "abc" (cf-page-wait))))
+            (should (zerop (hash-table-count cf-emacs-remote--queues)))
+            ;; Reopening one connected reader does not block another's reads.
+            (with-current-buffer queued (cf-emacs-remote-refresh))
+            (with-current-buffer last
+              (cf-emacs-remote-goto 0)
+              (should (equal "abc" (cf-page-wait))))
+            (with-current-buffer queued (should (equal "abc" (cf-page-wait))))
+            (should (zerop (hash-table-count cf-emacs-remote--queues))))
+        (dolist (b (list first queued cancelled other missing last))
+          (when (buffer-live-p b) (kill-buffer b)))))))
 
 (ert-deftest cf-page-ssh-arguments ()
   ;; Only this stand-in is on exec-path.  No SSH connection is made.

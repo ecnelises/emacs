@@ -1104,9 +1104,27 @@ Both cases also ran from macOS against a Linux guest over SSH. Each
 session launched a separate helper on the guest. The test server
 accepted only temporary keys and fixed commands. Two runs with fresh
 TCP connections saw a reset during SSH setup for the second case.
-Both cases passed together over a shared OpenSSH connection. The
-underlying cause of the resets remains undetermined. The editor
-does not create a master socket or retry a failed save.
+Both cases passed together over a shared OpenSSH connection.
+
+Direct OpenSSH launches without the editor reproduced four resets in
+24 simultaneous connection attempts and none in 24 attempts staggered
+by 25 ms. The guest interface saw 44 initial SYNs and no resets. This
+points to a problem before the guest in this loopback forwarding setup.
+The exact cause is unknown. These counts do not predict WAN reliability.
+
+For affected aliases, set `cf-emacs-remote-serial-hosts` to a list of
+exact SSH destinations. Each alias has its own FIFO. A valid ER2
+capability reply releases the next reader. A fallback to ER1 retains
+the slot until the first page arrives. Failure or cancellation also
+advances the queue. Use **q** on a stalled reader or configure an SSH
+ConnectTimeout for that alias. Established readers and peer commands
+run independently. The editor adds no fixed delay, creates no master
+socket and never retries a failed save.
+
+With queuing enabled and connection sharing disabled, both recovery
+cases passed on each of five fresh Linux guest boots (40 separate SSH
+sessions). The default remains parallel startup. Existing Elisp and
+Scheme callers need no changes.
 
 ### Reviewed range saves
 
@@ -2349,7 +2367,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    latency with Cocoa before switching.
 6. Verify conditional transfer and idle notifications on remote hosts.
    Verify draft recovery with a Linux editor and reviewed saves between
-   physical machines. Investigate independent SSH connection resets.
+   physical machines. Compare parallel SSH startup on physical hosts
+   with the loopback forwarding results above.
    Measure peer round-trip costs on higher-latency links. Keep the local
    server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.

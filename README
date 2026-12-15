@@ -129,6 +129,15 @@ starts its own SSH session.  OpenSSH can reuse an existing connection
 when configured for that alias.  A save in another viewer invalidates
 the old file version and leaves your unsaved draft available for recovery.
 
+If simultaneous SSH connections are unreliable, you can queue reader
+startup for selected hosts in your init file.
+
+    (setq cf-emacs-remote-serial-hosts '("buildbox" "user@alias"))
+
+Use the exact names entered in the viewer.  Press q to cancel a waiting
+or stalled reader.  Other hosts and established sessions stay independent.
+By default all readers start in parallel.
+
 In an SSH draft, C-c C-j runs emacs-peer --v1 on the original SSH host.
 C-u C-c C-j requests two alternatives with --v2.  Confirm only if you
 trust that program to read the entire draft, including unsaved changes.

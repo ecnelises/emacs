@@ -21,6 +21,16 @@
 ;; evicts the page, refreshes the file or is killed entirely.
 (cl-defstruct (cf-emacs-remote--origin (:copier nil))
   command opening target page width start size bytes host)
+(defcustom cf-emacs-remote-serial-hosts nil
+  "SSH aliases for which page readers should start one at a time.
+Match the exact alias, including any user prefix.  Wait only until
+the previous opening succeeds, fails or is cancelled.  Already open
+readers operate independently.  The default allows parallel opens."
+  :type '(repeat string)
+  :group 'files)
+
+(defvar cf-emacs-remote--queues (make-hash-table :test #'equal))
+(defvar-local cf-emacs-remote--ticket nil)
 (defvar-local cf-emacs-remote--host nil)
 (defvar-local cf-emacs-remote--origin nil)
 (defvar-local cf-emacs-remote--recover-from nil)
@@ -80,8 +90,33 @@ and after disconnection return nil."
 (defvar-local cf-emacs-remote--sent nil)
 (defvar-local cf-emacs-remote--reader nil)
 
-(defun cf-emacs-remote--stop ()
-  "Release the file session and any stderr pipe."
+(defun cf-emacs-remote--resume-opening (ticket)
+  "Start TICKET if it still heads its host queue."
+  (when (buffer-live-p (car ticket))
+    (with-current-buffer (car ticket)
+      (when (and (eq ticket cf-emacs-remote--ticket)
+                 (eq ticket (car (gethash cf-emacs-remote--host cf-emacs-remote--queues))))
+        (condition-case err
+            (cf-emacs-remote--launch cf-emacs-remote--pending nil)
+          (error
+           (when cf-emacs-remote--ticket
+             (cf-emacs-remote--fail (error-message-string err)))))))))
+
+(defun cf-emacs-remote--release-opening ()
+  "Drop this reader's ticket.  Defer starting the next process outside filters."
+  (when cf-emacs-remote--ticket
+    (let* ((queue (gethash cf-emacs-remote--host cf-emacs-remote--queues))
+           (active (eq cf-emacs-remote--ticket (car queue)))
+           (rest (delq cf-emacs-remote--ticket queue)))
+      (setq cf-emacs-remote--ticket nil)
+      (if rest
+          (progn
+            (puthash cf-emacs-remote--host rest cf-emacs-remote--queues)
+            (when active (run-at-time 0 nil #'cf-emacs-remote--resume-opening (car rest))))
+        (remhash cf-emacs-remote--host cf-emacs-remote--queues)))))
+
+(defun cf-emacs-remote--stop (&optional retry)
+  "Release the file session and stderr pipe.  Keep the slot for a RETRY."
   (when (and (eq cf-emacs-remote--pending 'save)
              (buffer-live-p cf-emacs-remote--draft))
     (with-current-buffer cf-emacs-remote--draft
@@ -91,6 +126,7 @@ and after disconnection return nil."
       (set-process-sentinel proc #'ignore)
       (set-process-filter proc #'ignore)
       (delete-process proc)))
+  (unless retry (cf-emacs-remote--release-opening))
   (cf-emacs-remote--clear-search)
   (setq cf-emacs-remote--protocol nil cf-emacs-remote--features nil
         cf-emacs-remote--process nil cf-emacs-remote--stderr nil
@@ -123,6 +159,8 @@ and after disconnection return nil."
          ((eq cf-emacs-remote--pending 'save) " Saving reviewed range")
          ((eq cf-emacs-remote--pending 'edit) " Syncing draft")
          ((eq cf-emacs-remote--pending 'find) " Searching file   C-c C-k Stop")
+         ((and cf-emacs-remote--ticket (not cf-emacs-remote--process))
+          " Waiting for earlier SSH reader   q Cancel")
          (cf-emacs-remote--pending (format " Loading page %d" cf-emacs-remote--pending))
          (cf-emacs-remote--page
           (format " %s/%d   Byte %d of %d%s"
@@ -620,6 +658,7 @@ to the file host if needed.  Only a new page detaches a draft."
           cf-emacs-remote--page page cf-emacs-remote--size size
           cf-emacs-remote--start start cf-emacs-remote--input ""
           cf-emacs-remote--pending nil)
+    (cf-emacs-remote--release-opening)
     (when cf-emacs-remote--hit (cf-emacs-remote--show-hit))
     (force-mode-line-update t)))
 
@@ -643,6 +682,7 @@ to the file host if needed.  Only a new page detaches a draft."
                                          (or (not (eq feature 'save)) cf-emacs-remote--target))
                                collect feature))))
       (setq cf-emacs-remote--input "" cf-emacs-remote--protocol 2)
+      (cf-emacs-remote--release-opening)
       (cf-emacs-remote--receive-page (substring chunk (1+ newline))))))
 
 (defun cf-emacs-remote--receive (chunk)
@@ -745,6 +785,22 @@ to the file host if needed.  Only a new page detaches a draft."
 
 (defun cf-emacs-remote--start-session (page &optional legacy)
   "Open PAGE, using only single-page reads on a LEGACY retry."
+  (cf-emacs-remote--stop legacy)
+  (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil
+        cf-emacs-remote--saved nil cf-emacs-remote--pending page)
+  (if (and (not legacy) cf-emacs-remote--host
+           (member cf-emacs-remote--host cf-emacs-remote-serial-hosts))
+      (let ((queue (gethash cf-emacs-remote--host cf-emacs-remote--queues)))
+        ;; A fresh identity prevents an old timer from starting a later open.
+        (setq cf-emacs-remote--ticket (list (current-buffer)))
+        (puthash cf-emacs-remote--host (nconc queue (list cf-emacs-remote--ticket))
+                 cf-emacs-remote--queues)
+        (if queue (force-mode-line-update)
+          (cf-emacs-remote--launch page nil)))
+    (cf-emacs-remote--launch page legacy)))
+
+(defun cf-emacs-remote--launch (page legacy)
+  "Start the actual helper for PAGE, retaining the slot on a LEGACY retry."
   (let ((buffer (current-buffer))
         (command (if (and legacy cf-emacs-remote--target)
                      (append (butlast cf-emacs-remote--command) '("--stdio"))
@@ -753,12 +809,9 @@ to the file host if needed.  Only a new page detaches a draft."
                    (concat "ER1" (substring cf-emacs-remote--opening 3) (format "P %d\n" page))
                  (concat cf-emacs-remote--opening
                          (cf-emacs-remote--request page cf-emacs-remote--width)))))
-    (cf-emacs-remote--stop)
-    (setq cf-emacs-remote--size nil cf-emacs-remote--failure nil cf-emacs-remote--saved nil)
     (condition-case err
         (progn
-          (setq cf-emacs-remote--pending page
-                cf-emacs-remote--protocol (if legacy 1 'opening)
+          (setq cf-emacs-remote--protocol (if legacy 1 'opening)
                 cf-emacs-remote--features (and legacy '(page))
                 cf-emacs-remote--stderr
                 (make-pipe-process :name "page-stderr" :buffer nil :coding 'utf-8-unix
