@@ -617,7 +617,7 @@ or visited file name invalidate the result. The target must still be live,
 writable and undoable. A successful nonempty insertion takes one undo step.
 
 The C++ helper `cf-read-file` reads regular local files in 64 KiB chunks.
-It validates UTF-8, preserving BOM, NUL, CR and LF. The editor checks the
+For insertion it validates UTF-8 and keeps BOM, NUL, CR and LF. Emacs checks the
 byte count and exit status before applying the edit. The worker compares
 file identity, size and modification and status-change times at open and
 after streaming, including a final lookup by path. This can detect a
@@ -667,14 +667,29 @@ the worker's header. This also checks for replacement after worker exit.
 A failed check discards the unpublished buffer. Changes after that check
 remain subject to ordinary visited-file modification checks.
 
-Visits use `utf-8-unix` with literal BOM and CR characters. They bypass
-format decoding and `after-insert-file-functions`. Major mode selection,
+New visits recognize one leading UTF-8 signature and use LF in the
+buffer for uniform CRLF or CR files. A second U+FEFF remains text.
+Mixed endings stay literal under Unix coding, including a final lone CR.
+Files without line endings default to Unix coding. The worker checks
+the whole file for consistency before converting CRLF or CR. A bare LF
+lets it stop inspecting early. A file without bare LF may require two
+passes. The header reports both disk and decoded sizes so checking the
+stream length does not depend on the on-disk representation.
+
+Elisp that inspects the first character or counts CRs after an async
+visit should read `buffer-file-coding-system` instead. Use
+`coding-system-eol-type` for the line ending and `coding-system-base`
+for the signature variant. To work with the original UTF-8 characters,
+use `cf-emacs-insert-file-async` in a scratch buffer. Snapshot offsets
+and Scheme scripts see the decoded buffer text.
+
+Visits bypass format decoding and `after-insert-file-functions`. Major mode selection,
 read-only handling, local variables and `find-file-hook` use the normal
 visit path. If a hook signals an error, the callback receives the error
 and the buffer stays available to preserve any edits. Path lookups,
 buffer publication and mode hooks still run on the editor thread.
 Rebuild the editor and reader together for the new header format.
-Existing Elisp and Scheme callers need no migration.
+The callback signature and the Scheme protocol are unchanged.
 
 ### Asynchronous local saves
 
@@ -736,11 +751,22 @@ editor exit can leave a private `.cf-save-*` directory beside either file.
 
 Use `save-buffer` for new files, links, remote paths, indirect buffers,
 custom writers, annotations or format conversion. This command supports
-owned, writable, singly linked regular files with `utf-8-unix` or
-`undecided-unix` coding and writes UTF-8. It rejects special permission
-bits. macOS uses copyfile metadata copying. The Linux path refuses extended
-attributes and has not been verified on Linux. Existing public Elisp and
-Chez calls require no changes. Advice on the internal `find-file-noselect-1`
+owned, writable, singly linked regular files. It accepts `utf-8` and
+`utf-8-with-signature` with explicit `-unix`, `-dos` or `-mac` suffixes.
+The corresponding `undecided` variants are written as UTF-8 without a BOM.
+A conflicting `save-buffer-coding-system` override requires ordinary
+saving. Changing the effective encoding during a save aborts publication.
+
+The editor sends the immutable text unchanged. The worker emits the
+signature once, even for empty buffers, and converts LF to the selected
+ending. Backup bytes stay unchanged. The rope caches LF totals per leaf,
+page and root. The editor can verify the encoded size, including every
+extra CR in DOS output, without scanning the full snapshot again.
+
+Special permission bits are rejected. macOS uses copyfile metadata
+copying. The Linux path refuses extended attributes and has not been
+verified on Linux. Existing public Elisp and Chez calls require no
+signature changes. Advice on the internal `find-file-noselect-1`
 should accept and forward its new optional trailing ctime argument.
 
 ### Measuring backup and read latency
@@ -863,7 +889,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 3. In parallel with stage 2, run real Chez programs out of process on
    immutable snapshots. Reject stale proposals and commit valid edits in
    one undo step. This can ship with the existing gap buffer and collector.
-4. Extend local UTF-8 insertion, visits and saves to more coding systems.
+4. Extend local UTF-8 visits and saves beyond signature and EOL handling.
    Keep buffer identity, cancellation and stale results explicit. Bound
    memory use and measure latency including synchronous metadata checks.
    Continue migrating editing operations from the gap buffer.

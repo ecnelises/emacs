@@ -105,6 +105,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <stat-time.h>
 #ifdef EMACS_CORE
 # include "core/file-version.h"
+# include "core/snapshot.h"
 #endif
 #include <tempname.h>
 
@@ -2740,15 +2741,19 @@ save_file_version_p (Lisp_Object path, Lisp_Object version, struct stat *st)
 }
 
 DEFUN ("internal--commit-staged-file", Finternal__commit_staged_file,
-       Sinternal__commit_staged_file, 4, 5, 0,
+       Sinternal__commit_staged_file, 4, 6, 0,
        doc: /* Install STAGED for the current buffer's full SNAPSHOT.
 SEALED and EXPECTED identify the staged and visited files respectively.
 Optional BACKUP is [STAGED-BACKUP DESTINATION SEALED-VERSION OLD-VERSION].
 A nil OLD-VERSION requires creating a new backup without overwriting.
+CODING specifies the UTF-8 line ending and signature flags.
 Signal an error on conflict.  Record the staged file's own modtime.  */)
   (Lisp_Object staged, Lisp_Object snapshot, Lisp_Object sealed,
-   Lisp_Object expected, Lisp_Object backup)
+   Lisp_Object expected, Lisp_Object backup, Lisp_Object coding)
 {
+  int flags = NILP (coding) ? 0 : check_integer_range (coding, 0, 6);
+  if ((flags & EMACS_FILE_EOL_MASK) == EMACS_FILE_EOL_MASK)
+    error ("Invalid save coding");
   CHECK_STRING (staged);
   CHECK_STRING (sealed);
   CHECK_STRING (expected);
@@ -2788,9 +2793,14 @@ Signal an error on conflict.  Record the staged file's own modtime.  */)
       || XSNAPSHOT (snapshot)->bytes != Z_BYTE - BEG_BYTE
       || !EQ (BVAR (current_buffer, filename), name))
     error ("Buffer changed before save");
+  uintmax_t disk_bytes = XSNAPSHOT (snapshot)->bytes;
+  if (flags & EMACS_FILE_BOM)
+    disk_bytes += 3;
+  if ((flags & EMACS_FILE_EOL_MASK) == EMACS_FILE_CRLF)
+    disk_bytes += emacs_rope_line_feeds (XSNAPSHOT (snapshot)->rope);
   struct stat pending, old;
   if (!save_file_version_p (source, sealed, &pending)
-      || pending.st_size != XSNAPSHOT (snapshot)->bytes)
+      || pending.st_size < 0 || (uintmax_t) pending.st_size != disk_bytes)
     error ("Staged file changed before save");
   if (!save_file_version_p (target, expected, &old)
       || old.st_dev != pending.st_dev || old.st_uid != pending.st_uid

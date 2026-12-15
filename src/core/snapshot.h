@@ -46,6 +46,8 @@ struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      const unsigned char *right, size_t right_size,
                                      const struct emacs_rope_change *changes,
                                      size_t count, size_t *allocated);
+/* Count LF bytes in the editor representation, including shared pages.  */
+size_t emacs_rope_line_feeds (const struct emacs_rope *);
 size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);

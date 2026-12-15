@@ -49,8 +49,11 @@ seal (int output, const struct stat &original, bool backup)
 }
 
 Status
-stage (int source, int output, const struct stat &original, bool backup)
+stage (int source, int output, const struct stat &original, bool backup, int coding)
 {
+  if (!backup && (coding & EMACS_FILE_BOM)
+      && !send_all (output, "\xef\xbb\xbf", 3))
+    return write_error;
   // Bound the backup by the size at open even if a writer appends.
   char data[65536];
   off_t offset = 0;
@@ -62,7 +65,7 @@ stage (int source, int output, const struct stat &original, bool backup)
         : read (STDIN_FILENO, data, sizeof data);
       if (n < 0 && errno == EINTR)
         continue;
-      if (n < 0 || !send_all (output, data, n))
+      if (n < 0)
         return write_error;
       if (!n)
         {
@@ -72,6 +75,26 @@ stage (int source, int output, const struct stat &original, bool backup)
         }
       if (backup)
         offset += n;
+      int eol = coding & EMACS_FILE_EOL_MASK;
+      if (!backup && eol != EMACS_FILE_LF)
+        {
+          char encoded[2 * sizeof data];
+          size_t count = 0;
+          for (ssize_t i = 0; i < n; ++i)
+            {
+              if (data[i] == '\n')
+                {
+                  encoded[count++] = '\r';
+                  if (eol == EMACS_FILE_CR)
+                    continue;
+                }
+              encoded[count++] = data[i];
+            }
+          if (!send_all (output, encoded, count))
+            return write_error;
+        }
+      else if (!send_all (output, data, n))
+        return write_error;
     }
 #ifdef __APPLE__
   if (fcopyfile (source, output, nullptr, COPYFILE_METADATA) < 0)
@@ -95,7 +118,8 @@ stage (int source, int output, const struct stat &original, bool backup)
 }
 
 Status
-stage_in (int source, const struct stat &original, const char *path, bool backup)
+stage_in (int source, const struct stat &original, const char *path, bool backup,
+          int coding)
 {
   struct stat directory;
   int dir = open (path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -116,7 +140,7 @@ stage_in (int source, const struct stat &original, const char *path, bool backup
   if (output < 0)
     return create_error;
   Status result = cloned ? seal (output, original, true)
-                         : stage (source, output, original, backup);
+                         : stage (source, output, original, backup, coding);
   return close (output) < 0 && result == ok ? write_error : result;
 }
 }
@@ -124,6 +148,14 @@ stage_in (int source, const struct stat &original, const char *path, bool backup
 int
 main (int argc, char **argv)
 {
+  int coding = EMACS_FILE_LF;
+  if (argc >= 5 && std::strncmp (argv[argc - 1], "--coding=", 9) == 0)
+    {
+      const char *value = argv[--argc] + 9;
+      if (!value[0] || value[1] || !std::strchr ("012456", value[0]))
+        return usage;
+      coding = value[0] - '0';
+    }
   if ((argc != 4 && argc != 5) || argv[1][0] != '/' || argv[2][0] != '/'
       || (argc == 5 && argv[4][0] != '/'))
     return usage;
@@ -135,10 +167,10 @@ main (int argc, char **argv)
       || (original.st_mode & 07000) || !(original.st_mode & S_IWUSR)
       || !emacs_file_version (version, &original) || std::strcmp (version, argv[3]))
     return unsafe_file;
-  Status result = stage_in (source, original, argv[2], false);
+  Status result = stage_in (source, original, argv[2], false, coding);
   if (result != ok || argc == 4)
     return result;
-  result = stage_in (source, original, argv[4], true);
+  result = stage_in (source, original, argv[4], true, EMACS_FILE_LF);
   struct stat current;
   if (fstat (source, &current) < 0 || !emacs_file_version (version, &current)
       || std::strcmp (version, argv[3]))

@@ -187,8 +187,16 @@
 
 (ert-deftest core-file-async-visit ()
   (should (cf-emacs-capability-p 'async-file-visit))
-  (dolist (text '("" "\ufeff中😀\0\r\nline\r\n"))
-    (core-with-read-file (encode-coding-string text 'utf-8-unix)
+  (pcase-dolist (`(,coding ,text)
+                 '((utf-8-unix "")
+                   (utf-8-with-signature-unix "")
+                   (utf-8-with-signature-dos "中😀\0\nline\n")
+                   (utf-8-with-signature-mac "a\nb\n")
+                   (utf-8-mac "a\n")
+                   (utf-8-dos "a\n\n")
+                   (utf-8-with-signature-unix "\ufeffa\r\nb\nc\r")
+                   (utf-8-unix "a\rb\r\n")))
+    (core-with-read-file (encode-coding-string text coding)
       (let* ((calls 0)
              (find-file-hook (list (lambda () (cl-incf calls))))
              (cf-emacs--snapshot-cache (make-hash-table :test 'eq))
@@ -198,7 +206,7 @@
             (with-current-buffer buffer
               (should (= calls 1))
               (should (eq major-mode 'text-mode))
-              (should (eq buffer-file-coding-system 'utf-8-unix))
+              (should (eq buffer-file-coding-system coding))
               (should (equal (buffer-string) text))
               (should (equal (point) 1))
               (should-not buffer-undo-list)
@@ -221,10 +229,28 @@
                                (set-buffer-multibyte nil)
                                (insert-file-contents-literally path)
                                (buffer-string))
-                             (encode-coding-string (concat text "end\n") 'utf-8-unix))))
+                             (encode-coding-string (concat text "end\n") coding))))
           (when (buffer-live-p buffer)
             (with-current-buffer buffer (set-buffer-modified-p nil))
             (kill-buffer buffer)))))))
+
+(ert-deftest core-file-async-visit-boundary ()
+  ;; The first CR is byte 65535, the last byte of a worker block.
+  (let ((prefix (make-string 65532 ?x)))
+    (dolist (ending '("\r\n" "\n" "\r"))
+      (let* ((raw (concat "\ufeff" prefix "\r\n中" ending))
+             (dos (equal ending "\r\n")))
+        (core-with-read-file (encode-coding-string raw 'utf-8-unix)
+          (let ((buffer (core-read-result path nil t)))
+            (should (bufferp buffer))
+            (unwind-protect
+                (with-current-buffer buffer
+                  (should (eq buffer-file-coding-system
+                              (if dos 'utf-8-with-signature-dos
+                                'utf-8-with-signature-unix)))
+                  (should (equal (buffer-string)
+                                 (if dos (concat prefix "\n中\n") (substring raw 1)))))
+              (kill-buffer buffer))))))))
 
 (ert-deftest core-file-async-visit-race ()
   (core-with-read-file "from disk"

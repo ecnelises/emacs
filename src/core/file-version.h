@@ -9,6 +9,10 @@
    Include status-change time so restoring mtime does not hide a write.  */
 enum { EMACS_FILE_VERSION_SIZE = 192 };
 
+/* Shared with cf-emacs--file-codings.  */
+enum { EMACS_FILE_LF = 0, EMACS_FILE_CRLF = 1, EMACS_FILE_CR = 2,
+       EMACS_FILE_EOL_MASK = 3, EMACS_FILE_BOM = 4 };
+
 static inline int
 emacs_file_version (char *header, const struct stat *st)
 {

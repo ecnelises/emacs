@@ -9,7 +9,11 @@
 static bool
 matches (const struct emacs_rope *rope, const unsigned char *text, size_t length)
 {
-  size_t n;
+  size_t n, feeds = 0;
+  for (size_t i = 0; i < length; ++i)
+    feeds += text[i] == '\n';
+  if (emacs_rope_line_feeds (rope) != feeds)
+    return false;
   for (size_t i = 0; i < length; )
     {
       const unsigned char *span = emacs_rope_span (rope, i, &n);
@@ -176,7 +180,7 @@ pages (void)
   const unsigned char emoji[] = {0xf0, 0x9f, 0x98, 0x80};
   memcpy (edited, emoji, 4);
   memcpy (edited + 4, text, size);
-  edited[size + 4] = '!';
+  edited[size + 4] = '\n';
   /* Insert at the end first, then at the beginning.  Only the directory
      offsets of the middle page change, by different byte and scalar deltas.  */
   struct emacs_rope_change changes[] = {{size, 0, 1}, {0, 0, 4}};
@@ -184,6 +188,7 @@ pages (void)
                                           edited + mid, size + 5 - mid,
                                           changes, 2, &allocated);
   CHECK (b && emacs_rope_local (b) && emacs_rope_shared_pages (b) == 1);
+  CHECK (emacs_rope_line_feeds (b) == emacs_rope_line_feeds (a) + 1);
   CHECK (emacs_rope_copied (b) == 2 * EMACS_ROPE_BLOCK_BYTES + 5);
   CHECK (emacs_rope_span (a, mid, &n) == emacs_rope_span (b, mid + 4, &m));
   CHECK (n == m);

@@ -173,21 +173,16 @@
 (ert-deftest core-save-async-visit ()
   (core-with-save-file
     (kill-buffer buffer)
-    (let* (opened
-           (p (cf-emacs-find-file-async path (lambda (r) (setq opened r)))))
-      (with-timeout (8 (ert-fail "Visit timed out"))
-        (while (not opened) (accept-process-output p 0.05)))
-      (should (bufferp opened))
-      (setq buffer opened)
-      (with-current-buffer buffer
-        (goto-char (point-max))
-        (insert "new")
-        (let ((require-final-newline t)
-              (after-save-hook (list (lambda () (insert "post-save")))))
-          (should (eq t (core-save-result))))
-        (should (buffer-modified-p))
-        (should (equal (core-saved-bytes path) "old\nnew\n"))
-        (should (string-match-p "post-save" (buffer-string)))))))
+    (setq buffer (core-save-visit-result path))
+    (with-current-buffer buffer
+      (goto-char (point-max))
+      (insert "new")
+      (let ((require-final-newline t)
+            (after-save-hook (list (lambda () (insert "post-save")))))
+        (should (eq t (core-save-result))))
+      (should (buffer-modified-p))
+      (should (equal (core-saved-bytes path) "old\nnew\n"))
+      (should (string-match-p "post-save" (buffer-string))))))
 
 (defmacro core-with-async-backup (&rest body)
   (declare (indent 0))
@@ -199,6 +194,61 @@
            (backup (concat path "~")))
        (insert "new")
        ,@body)))
+
+(defun core-save-visit-result (path)
+  (let* (opened
+         (p (cf-emacs-find-file-async path (lambda (r) (setq opened r)))))
+    (with-timeout (8 (ert-fail "Visit timed out"))
+      (while (not opened) (accept-process-output p 0.05)))
+    (should (bufferp opened))
+    opened))
+
+(ert-deftest core-save-async-coding-roundtrip ()
+  (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8-with-signature-unix
+                    utf-8-with-signature-dos utf-8-with-signature-mac))
+    (core-with-save-file
+      (kill-buffer buffer)
+      (let* ((text (if (eq coding 'utf-8-unix)
+                       "mixed\r\nkeep\n中\r" "中\n\0tail\n"))
+             (original (encode-coding-string text coding))
+             (updated (concat text "😀\n"))
+             (make-backup-files t)
+             (backup-directory-alist nil)
+             (version-control 'never))
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region original nil path nil 'silent))
+        (setq buffer (core-save-visit-result path))
+        (with-current-buffer buffer
+          (should (eq coding buffer-file-coding-system))
+          (should (equal (buffer-string) text))
+          (goto-char (point-max))
+          (insert "😀\n")
+          (let ((backup-inhibited nil))
+            (should (eq t (core-save-result))))
+          (should (equal (core-saved-bytes (concat path "~")) original))
+          (should (equal (core-saved-bytes path) (encode-coding-string updated coding))))
+        (kill-buffer buffer)
+        (setq buffer (core-save-visit-result path))
+        (with-current-buffer buffer
+          (should (eq coding buffer-file-coding-system))
+          (should (equal updated (buffer-string))))))))
+
+(ert-deftest core-save-async-coding ()
+  (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8-with-signature-unix
+                    utf-8-with-signature-dos utf-8-with-signature-mac))
+    (core-with-async-backup
+      (erase-buffer)
+      (insert "\ufeff中😀\0\r\n" (make-string 65536 ?\n) "tail\n")
+      (setq buffer-file-coding-system coding)
+      (should (eq t (core-save-result)))
+      (should (eq buffer-file-coding-system coding))
+      (should (equal (core-saved-bytes path)
+                     (encode-coding-string (buffer-string) coding)))
+      (should (equal (core-saved-bytes backup) "old\n"))
+      (should (verify-visited-file-modtime buffer))
+      (erase-buffer)
+      (should (eq t (core-save-result)))
+      (should (equal (core-saved-bytes path) (encode-coding-string "" coding))))))
 
 (ert-deftest core-save-async-backup-copy ()
   (core-with-async-backup

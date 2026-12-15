@@ -35,13 +35,16 @@ The editor builds an immutable snapshot in chunks.  It still needs the
 whole file in memory and applies the final edit synchronously.
 
 Use M-x cf-emacs-find-file-async to visit an existing local UTF-8 file.
-It reuses an open buffer, including unsaved edits.  BOM and CR characters
-stay in the text.  Use ordinary find-file for automatic coding detection
-and file name handlers.
+It reuses an open buffer, including unsaved edits.  New visits record a
+leading BOM and uniform LF, CRLF or CR endings in buffer-file-coding-system.
+The buffer uses LF for editing.  Mixed endings stay literal.  Use the
+insertion command above to keep the BOM and all line endings as text.
+Use ordinary find-file for other encodings and file name handlers.
 
 M-x cf-emacs-save-buffer-async writes a complete snapshot of a modified,
 existing local UTF-8 file.  Editing while it writes aborts the pending
-save.  The command checks for disk changes before replacing the file.
+save.  The worker restores the selected UTF-8 signature and line endings.
+The editor checks for disk changes before replacing the file.
 The worker stages backups in the background and tries copy-on-write
 cloning on macOS.  Hooks and backup naming still run synchronously.
 Use ordinary save-buffer for links, custom writers and other encodings.

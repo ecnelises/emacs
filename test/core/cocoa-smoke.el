@@ -461,6 +461,8 @@
                           core-save-async-backup-versions
                           core-file-async-event-loop core-file-async-insert
                           core-file-async-cancel core-file-async-visit
+                          core-save-async-coding core-save-async-coding-roundtrip
+                          core-file-async-visit-boundary
                           core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-pipe core-snapshot-pipe-cancel

@@ -11,7 +11,7 @@
 
 (declare-function internal--process-send-snapshot "process.c" (process text))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
-(declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected &optional backup))
+(declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected &optional backup coding))
 
 (defvar-local cf-emacs--saving nil "Non-nil during an asynchronous save.")
 (put 'cf-emacs--saving 'permanent-local t)
@@ -24,14 +24,24 @@
          (fboundp 'internal--process-snapshot-sent-p)
          (file-regular-p writer) (file-executable-p writer) writer)))
 
+(defun cf-emacs--save-coding ()
+  "Return the staging flags for the buffer's UTF-8 output coding."
+  (let ((coding (pcase buffer-file-coding-system
+                  ('undecided-unix 'utf-8-unix)
+                  ('undecided-dos 'utf-8-dos)
+                  ('undecided-mac 'utf-8-mac)
+                  (_ buffer-file-coding-system))))
+    (and coding (or (null save-buffer-coding-system)
+                    (eq save-buffer-coding-system coding))
+         (seq-position cf-emacs--file-codings coding))))
+
 (defun cf-emacs--save-version (path)
   "Validate the current buffer and return its on-disk version at PATH."
   (unless (and (equal path buffer-file-name) (not (buffer-base-buffer))
                (not buffer-read-only) enable-multibyte-characters
                (buffer-modified-p))
     (user-error "Expected a modified writable file buffer"))
-  (when (or (not (memq buffer-file-coding-system '(utf-8-unix undecided-unix)))
-            (and save-buffer-coding-system (not (eq save-buffer-coding-system 'utf-8-unix)))
+  (when (or (not (cf-emacs--save-coding))
             find-file-literally buffer-file-format
             write-file-functions write-contents-functions
             (symbol-value 'local-write-file-hooks)
@@ -106,8 +116,8 @@
       (error "File changed during save preparation"))
     (cf-emacs--version-header version)))
 
-(defun cf-emacs--finish-save (process snapshot path stages sealed expected backup)
-  "Check PROCESS and install STAGES for SNAPSHOT at PATH.
+(defun cf-emacs--finish-save (process snapshot path stages sealed expected backup coding)
+  "Check PROCESS and install STAGES for SNAPSHOT at PATH using CODING.
 SEALED and EXPECTED identify the completed output and original file.
 If BACKUP was planned, publish it before installing the new text."
   (unless (eq (process-status process) 'exit)
@@ -134,6 +144,8 @@ If BACKUP was planned, publish it before installing the new text."
         (unless (cf-emacs-snapshot-current-p snapshot)
           (error "Buffer changed during save"))
         (cf-emacs--save-version path)
+        (unless (eq coding (cf-emacs--save-coding))
+          (error "File coding changed during save"))
         (let ((recent (recent-auto-save-p))
               (inhibit-quit t))
           (internal--commit-staged-file
@@ -142,7 +154,8 @@ If BACKUP was planned, publish it before installing the new text."
            (when backup
              (vector (expand-file-name "data" (caadr stages))
                      (cf-emacs--backup-path backup) backup-header
-                     (cf-emacs--backup-previous backup))))
+                     (cf-emacs--backup-previous backup)))
+           coding)
           ;; The rename has committed.  Never claim a different version
           ;; as saved if an outside writer immediately changes it again.
           (let* ((attrs (file-attributes path))
@@ -154,7 +167,7 @@ If BACKUP was planned, publish it before installing the new text."
               (error "File replaced again after save"))
             (setq files--visited-ctime (file-attribute-status-change-time attrs)
                   buffer-file-number (file-attribute-file-identifier attrs)
-                  buffer-file-coding-system 'utf-8-unix))
+                  buffer-file-coding-system (aref cf-emacs--file-codings coding)))
           (when backup (setq buffer-backed-up t))
           (set-buffer-modified-p nil)
           (delete-auto-save-file-if-necessary recent)
@@ -188,6 +201,7 @@ If BACKUP was planned, publish it before installing the new text."
 
 (defun cf-emacs-save-buffer-async (&optional callback)
   "Save the complete modified buffer to its existing local UTF-8 file.
+Encode line endings and a signature according to `buffer-file-coding-system'.
 Return a process.  Cancel with `delete-process'.  CALLBACK receives t
 on success or an error object.  Setup errors signal synchronously.
 Any intervening text edit aborts the save, leaving the disk file intact."
@@ -204,6 +218,7 @@ Any intervening text edit aborts the save, leaving the disk file intact."
           (widen)
           (let* ((expected (save-current-buffer (cf-emacs--prepare-save path)))
                  (backup (cf-emacs--backup-plan path))
+                 (coding (or (cf-emacs--save-coding) (user-error "Unsupported file coding")))
                  (snapshot (progn (widen) (cf-emacs-buffer-snapshot)))
                  (default-directory exec-directory))
             (setq stages (list (cf-emacs--save-stage path)))
@@ -214,7 +229,8 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                   (make-process
                    :name "cf-stage-file" :buffer nil :connection-type 'pipe
                    :command (append (list writer path (caar stages) expected)
-                                    (and backup (list (caadr stages))))
+                                    (and backup (list (caadr stages)))
+                                    (unless (zerop coding) (list (format "--coding=%d" coding))))
                    :noquery t :coding '(no-conversion . utf-8-unix)
                    :filter (lambda (_p text)
                              (when (< (length sealed) 384)
@@ -228,7 +244,7 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                               (unwind-protect
                                   (condition-case err
                                       (cf-emacs--finish-save
-                                       p snapshot path stages sealed expected backup)
+                                       p snapshot path stages sealed expected backup coding)
                                     ((error quit) err))
                                 (cf-emacs--clear-save buffer stages))))
                          (cond (callback (funcall callback result))

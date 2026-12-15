@@ -13,8 +13,13 @@
 
 (declare-function internal--snapshot-load "editfns.c" (fragment))
 
+(defconst cf-emacs--file-codings
+  [utf-8-unix utf-8-dos utf-8-mac nil
+   utf-8-with-signature-unix utf-8-with-signature-dos utf-8-with-signature-mac]
+  "UTF-8 modes indexed by the flags in core/file-version.h.")
+
 (cl-defstruct (cf-emacs--read (:constructor cf-emacs--make-read))
-  (header "") version expected (bytes 0) (characters 0)
+  (header "") visit coding version expected (bytes 0) (characters 0)
   (pending 0) chunks fragments failure)
 
 (defun cf-emacs--freeze-read (state)
@@ -31,19 +36,27 @@
   (unless (cf-emacs--read-expected state)
     (let* ((end (string-search "\n" text))
            (header (concat (cf-emacs--read-header state) (substring text 0 end))))
-      (unless (and (< (length header) 192)
+      (unless (and (< (length header) 224)
                    (string-match-p "\\`[-0-9 ]*\\'" header)
                    (not (string-match-p "[0-9]\\{21\\}" header)))
         (error "Invalid file header"))
       (if end
           (let ((fields (split-string header " ")))
-            (unless (and (= (length fields) 7)
+            (unless (and (= (length fields) (if (cf-emacs--read-visit state) 9 7))
                          (seq-every-p (lambda (field)
                                         (string-match-p "\\`-?[0-9]+\\'" field))
                                       fields))
               (error "Invalid file version"))
-            (setf (cf-emacs--read-version state) (mapcar #'string-to-number fields)
-                  (cf-emacs--read-expected state) (car (cf-emacs--read-version state)))
+            (let* ((values (mapcar #'string-to-number fields))
+                   (flags (or (nth 7 values) 0))
+                   (size (or (nth 8 values) (car values))))
+              (unless (and (<= 0 size (car values))
+                           (<= 0 flags) (< flags (length cf-emacs--file-codings))
+                           (aref cf-emacs--file-codings flags))
+                (error "Invalid file coding or size"))
+              (setf (cf-emacs--read-version state) (seq-take values 7)
+                    (cf-emacs--read-expected state) size
+                    (cf-emacs--read-coding state) (aref cf-emacs--file-codings flags)))
             (setq text (substring text (1+ end))))
         (setf (cf-emacs--read-header state) header)
         (setq text ""))))
@@ -91,13 +104,15 @@
       (user-error "Expected a plain local file name"))
     path))
 
-(defun cf-emacs--read-file (path finish callback)
-  "Read PATH, run FINISH with storage and state, and deliver to CALLBACK."
+(defun cf-emacs--read-file (path finish callback &optional visit)
+  "Read PATH, run FINISH with storage and state, and deliver to CALLBACK.
+When VISIT is non-nil, detect the UTF-8 signature and line endings."
   (let ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
         (default-directory exec-directory)
-        (state (cf-emacs--make-read)))
+        (state (cf-emacs--make-read :visit visit)))
     (make-process
-     :name "cf-read-file" :buffer nil :command (list reader path)
+     :name "cf-read-file" :buffer nil
+     :command (if visit (list reader path "--visit") (list reader path))
      :connection-type 'pipe :coding '(utf-8-unix . utf-8-unix) :noquery t
      :filter (lambda (_process text)
                (unless (cf-emacs--read-failure state)
@@ -154,8 +169,8 @@ the character count on success or an error object on failure."
             (floor (car mtime) (cdr mtime)) (mod (car mtime) (cdr mtime))
             (floor (car ctime) (cdr ctime)) (mod (car ctime) (cdr ctime))))))
 
-(defun cf-emacs--visit-read (path fragment version)
-  "Visit PATH using FRAGMENT only if VERSION still matches the file."
+(defun cf-emacs--visit-read (path fragment version coding)
+  "Visit PATH using FRAGMENT and CODING if VERSION still matches the file."
   (or (find-buffer-visiting path)
       (let ((buffer (create-file-buffer path))
             published)
@@ -175,8 +190,8 @@ the character count on success or an error object on failure."
                              (time-equal-p (visited-file-modtime)
                                            (file-attribute-modification-time attrs)))
                   (error "File changed before visit"))
-                (let ((coding-system-for-read 'utf-8-unix)
-                      (last-coding-system-used 'utf-8-unix))
+                (let ((coding-system-for-read coding)
+                      (last-coding-system-used coding))
                   (after-insert-file-set-coding (buffer-size) t))
                 ;; From here hooks may edit or display the buffer.  Keep
                 ;; those edits even if a later hook signals an error.
@@ -195,7 +210,8 @@ the character count on success or an error object on failure."
                 (kill-buffer buffer))))))))
 
 (defun cf-emacs-find-file-async (file &optional callback)
-  "Visit an existing local UTF-8 FILE, preserving BOM and CR literally.
+  "Visit an existing local UTF-8 FILE, detecting BOM and line endings.
+Use LF internally for uniform CRLF or CR.  Preserve mixed line endings.
 Return a process, cancellable with `delete-process'.  CALLBACK receives
 a visiting buffer or an error object.  If FILE is already visited,
 deliver and return that buffer immediately without reloading it.
@@ -217,8 +233,9 @@ Interactive use selects the result if the original window is unchanged."
         (progn (funcall deliver existing) existing)
       (cf-emacs--read-file
        path (lambda (fragment state)
-              (cf-emacs--visit-read path fragment (cf-emacs--read-version state)))
-       deliver))))
+              (cf-emacs--visit-read path fragment (cf-emacs--read-version state)
+                                    (cf-emacs--read-coding state)))
+       deliver t))))
 
 (provide 'cf-emacs-file)
 ;;; cf-emacs-file.el ends here

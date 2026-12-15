@@ -103,7 +103,7 @@ struct Gap
 struct Leaf
 {
   std::shared_ptr<const unsigned char[]> data;
-  size_t size, characters;
+  size_t size, characters, line_feeds;
   Bytes bytes () const { return {data.get (), size}; }
 };
 
@@ -122,11 +122,11 @@ class Index
   struct Ref
   {
     std::shared_ptr<const Page> page;
-    size_t first, byte, character;
+    size_t first, byte, character, line_feeds;
   };
   std::vector<Ref> pages;
   std::shared_ptr<Page> tail;
-  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0;
+  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, lfs = 0;
 
   void seal ()
   {
@@ -154,6 +154,7 @@ public:
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
   size_t characters () const { return chars; }
+  size_t line_feeds () const { return lfs; }
   size_t shared_pages () const { return shared; }
   void reserve (size_t leaves) { pages.reserve (leaves / width + 1); }
 
@@ -194,10 +195,12 @@ public:
       {
         seal ();
         tail = std::make_shared<Page> ();
-        pages.push_back ({tail, slots, length, chars});
+        pages.push_back ({tail, slots, length, chars, 0});
       }
     length += leaf.size;
     chars += leaf.characters;
+    lfs += leaf.line_feeds;
+    pages.back ().line_feeds += leaf.line_feeds;
     ++slots;
     tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
   }
@@ -226,7 +229,8 @@ public:
         if (n == page.size () && n >= width / 4)
           {
             seal ();
-            pages.push_back ({ref.page, slots, length, chars});
+            pages.push_back ({ref.page, slots, length, chars, ref.line_feeds});
+            lfs += ref.line_feeds;
             ++shared;
             slots += n;
             length += page.back ().end;
@@ -277,7 +281,8 @@ struct emacs_rope
         size_t unused = n;
         if (!consume ({data.get (), n}, unused))
           return false;
-        append ({std::move (data), n, n - unused});
+        size_t lfs = std::count (data.get (), data.get () + n, '\n');
+        append ({std::move (data), n, n - unused, lfs});
         copied += n;
         pos += n;
       }
@@ -494,6 +499,12 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+size_t
+emacs_rope_line_feeds (const emacs_rope *rope)
+{
+  return rope ? rope->index.line_feeds () : 0;
+}
 
 size_t
 emacs_rope_shared_pages (const emacs_rope *rope)
