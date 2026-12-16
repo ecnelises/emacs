@@ -20,6 +20,9 @@ enum { EMACS_ROPE_BLOCK_BYTES = 32768 };
 enum { EMACS_PAGE_RANGE_MAX = 8,
        EMACS_PAGE_DRAFT_BYTES = (EMACS_PAGE_RANGE_MAX + 1) * EMACS_ROPE_BLOCK_BYTES };
 struct emacs_rope;
+/* Validate raw UTF-8 and count characters while building the index.  */
+struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
+                                        size_t bytes, size_t *allocated);
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
                                       const unsigned char *left, size_t left_size,

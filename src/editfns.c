@@ -1811,6 +1811,38 @@ detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return result;
 }
 
+DEFUN ("internal--snapshot-utf8-fragment", Finternal__snapshot_utf8_fragment,
+       Sinternal__snapshot_utf8_fragment, 3, 3, 0,
+       doc: /* Freeze unibyte DATA from START to END as strict UTF-8.
+Return (CHARACTER-COUNT . DETACHED-STORAGE).  END is exclusive.  */)
+  (Lisp_Object data, Lisp_Object start, Lisp_Object end)
+{
+  CHECK_STRING (data);
+  CHECK_FIXNAT (start);
+  CHECK_FIXNAT (end);
+  if (STRING_MULTIBYTE (data))
+    error ("Expected raw UTF-8 bytes");
+  if (XFIXNAT (start) > XFIXNAT (end) || XFIXNAT (end) > SBYTES (data))
+    args_out_of_range_3 (data, start, end);
+
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&data, 1);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t bytes = XFIXNAT (end) - XFIXNAT (start);
+  size_t allocated;
+  s->rope = emacs_rope_from_utf8 (SDATA (data) + XFIXNAT (start), bytes,
+                                  &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      error ("Invalid UTF-8 fragment");
+    }
+  Lisp_Object result = detached_snapshot (s, allocated);
+  return unbind_to (roots, Fcons (make_fixnum (s->characters), result));
+}
+
 DEFUN ("internal--snapshot-fragment", Finternal__snapshot_fragment,
        Sinternal__snapshot_fragment, 1, 1, 0,
        doc: /* Freeze Unicode TEXT or concatenate a vector of frozen fragments.
@@ -5500,6 +5532,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);
   defsubr (&Sinternal__snapshot_line_at);
+  defsubr (&Sinternal__snapshot_utf8_fragment);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_branch);

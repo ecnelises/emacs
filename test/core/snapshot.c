@@ -349,6 +349,11 @@ main (void)
   size_t allocated;
   const unsigned char text[] = {0, 0x7f, 0xc2, 0x80, 0xed, 0x9f, 0xbf,
                                 0xee, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf};
+  struct emacs_rope *raw = emacs_rope_from_utf8 (text, sizeof text, &allocated);
+  CHECK (raw && emacs_rope_end (raw).character == 6);
+  CHECK (matches (raw, text, sizeof text));
+  emacs_rope_release (raw);
+  CHECK (!emacs_rope_from_utf8 (NULL, 1, &allocated));
   for (size_t gap = 0; gap <= sizeof text; ++gap)
     {
       bool boundary = gap == sizeof text || (text[gap] & 0xc0) != 0x80;
@@ -369,6 +374,8 @@ main (void)
   for (size_t i = 0; i < sizeof invalid / sizeof *invalid; ++i)
     for (size_t n = 1; n <= 4; ++n)
       {
+        CHECK (!emacs_rope_from_utf8 (invalid[i], n, &allocated));
+        CHECK (!allocated);
         CHECK (!emacs_rope_capture (NULL, 1, invalid[i], n, NULL, 0, &allocated));
         CHECK (!allocated);
       }

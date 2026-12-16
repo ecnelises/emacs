@@ -448,6 +448,25 @@ struct emacs_rope
 };
 
 emacs_rope *
+emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (bytes && !data)
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    if (!result->fill ({{data, bytes}, {}}, 0, bytes))
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
 emacs_rope_capture (const emacs_rope *previous, size_t characters,
                     const unsigned char *left, size_t left_size,
                     const unsigned char *right, size_t right_size,

@@ -1343,10 +1343,15 @@ file identity, size and modification and status-change times at open and
 after streaming, including a final lookup by path. This can detect a
 replacement during the read. It cannot detect changes after the last check.
 
-The editor decodes the stream on its main thread and freezes pending
-strings into immutable rope fragments when they reach 2 MiB. On success
-it joins the fragments and shares the inserted leaves with the new
-snapshot. The transaction passes detached storage to `replace_range`.
+For both inserts and visits, the process filter receives raw bytes.
+It waits for one byte beyond a 1 MiB boundary or the declared end of
+the payload. If the cut falls inside a scalar it moves back up to three
+bytes, carrying the tail into the next fragment. The C++ rope builder
+validates UTF-8 and counts characters as it indexes the bytes on the
+editor thread. A truncated final scalar fails the read. This avoids
+decoding the same payload through the process coding system first.
+On success the editor joins the fragments and shares the inserted
+leaves with the new snapshot. The transaction passes detached storage to `replace_range`.
 After the before-change hook, the editor checks that the destination
 still accepts a multibyte insertion with undo. It grows the gap once
 if needed. `emacs_rope_copy` seeks to the first leaf and walks consecutive
@@ -1364,8 +1369,16 @@ fell from 5.47 to 1.34 ms. Total times varied, including a 352 ms outlier
 on the first run after rebuilding. These measurements describe the
 memory and final copy costs, not an end-to-end speed guarantee.
 
+In a separate five-run comparison on macOS with the same 16 MiB input,
+switching from decoded process strings to raw UTF-8 fragments reduced
+median total insertion time from 75.9 to 64.8 ms and visit time from
+83.0 to 59.0 ms. Median longest filter calls went from 4.50 to 4.09 ms
+for insertion and 5.25 to 3.63 ms for visits. The insertion sentinel
+rose from 1.20 to 1.37 ms. Smaller 128 KiB fragments triggered more
+garbage collections and took longer overall on this machine.
+
 Rebuild the editor with the Lisp files. The capability requires both the
-reader executable and native fragment support. Existing Elisp commands
+reader executable and native UTF-8 fragment support. Existing Elisp commands
 and Chez scripts need no changes. Use the standard file commands for
 new files, coding detection, remote paths and file name handlers.
 
