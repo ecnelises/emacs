@@ -683,6 +683,66 @@ struct ChunkCursor
 }
 
 emacs_rope *
+emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
+                        size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!read)
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    unsigned char pending[3];
+    size_t carry = 0;
+    while (limit)
+      {
+        size_t capacity = std::min (limit, block);
+        std::shared_ptr<unsigned char[]> data (new unsigned char[capacity]);
+        std::memcpy (data.get (), pending, carry);
+        size_t n = read (context, data.get () + carry, capacity - carry);
+        if (n > capacity - carry)
+          return nullptr;
+        n += carry;
+        if (!n)
+          break;
+        bool final = n < capacity || capacity == limit;
+        carry = 0;
+        if (!final && data[n - 1] >= 0x80)
+          {
+            // Retain an incomplete scalar for the next leaf.  index_leaf
+            // validates the complete prefix, including overlong forms.
+            size_t lead = n - 1;
+            while ((data[lead] & 0xc0) == 0x80)
+              {
+                if (n - lead >= 4)
+                  return nullptr;
+                --lead;
+              }
+            size_t width = data[lead] < 0xc0 ? 1 : data[lead] < 0xe0 ? 2
+                           : data[lead] < 0xf0 ? 3 : 4;
+            if (width > n - lead)
+              {
+                carry = n - lead;
+                std::memcpy (pending, data.get () + lead, carry);
+                n = lead;
+              }
+          }
+        if (!result->index_leaf (std::move (data), n))
+          return nullptr;
+        result->copied += n;
+        limit -= n;
+        if (final)
+          break;
+      }
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
 emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated)
 {
   emacs_utf8_chunk chunk {data, bytes};

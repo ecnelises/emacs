@@ -283,4 +283,54 @@
                            kind (1- (position-bytes (point-max)))
                            (* 1000 elapsed)))))))))
 
+(defun core-benchmark-decode (mib)
+  "Time decoding and snapshot publication on an indexed CJK region."
+  (let ((block (concat (make-string 349525 ?漢) "\n"))
+        (undo-outer-limit nil)
+        (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (dotimes (_ mib) (insert block))
+        (buffer-enable-undo)
+        (let* ((old (internal--buffer-snapshot))
+               (beg (point-min))
+               (end (point-max))
+               (start (current-time))
+               (n (decode-coding-region beg end 'utf-8-unix))
+               (edited (current-time))
+               (current (internal--buffer-snapshot old))
+               (done (current-time)))
+          (unless (and (= n (* mib (length block)) (buffer-size))
+                       (= (1- (position-bytes (point-max))) (* mib 1048576))
+                       (= (char-after 1) ?漢) (= (char-before (point-max)) ?\n)
+                       (equal (internal--snapshot-copy-text old 0 20)
+                              (internal--snapshot-copy-text current 0 20)))
+            (error "Unexpected decoded text"))
+          (princ (format "%d MiB decode %.3f with snapshot %.3f ms copied %d\n"
+                         mib (* 1000 (float-time (time-subtract edited start)))
+                         (* 1000 (float-time (time-subtract done start)))
+                         (internal--snapshot-copied-bytes current))))))))
+
+(defun core-benchmark-decode-bytes (mib)
+  "Decode external UTF-8 inserted as byte escapes in a multibyte buffer."
+  (let* ((text (concat (make-string 349525 ?漢) "\n"))
+         (block (encode-coding-string text 'utf-8-unix)))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (dotimes (_ mib) (insert block))
+        (garbage-collect)
+        (let* ((start (current-time))
+               (n (decode-coding-region 1 (point-max) 'utf-8-unix))
+               (edited (current-time))
+               (root (internal--buffer-snapshot))
+               (done (current-time)))
+          (unless (and (= n (buffer-size) (* mib (length text)))
+                       (equal (internal--snapshot-copy-text root 0 (length text)) text)
+                       (equal (internal--snapshot-copy-text root (- n (length text)) n) text))
+            (error "Unexpected conversion"))
+          (princ (format "%d MiB bytes %.3f with snapshot %.3f ms\n"
+                         mib (* 1000 (float-time (time-subtract edited start)))
+                         (* 1000 (float-time (time-subtract done start))))))))))
+
 ;;; transaction-benchmark.el ends here

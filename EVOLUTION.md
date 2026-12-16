@@ -312,6 +312,23 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Decoding UTF-8 regions
+
+The four arguments to `decode-coding-region` are unchanged. Plain
+`utf-8-unix` and eligible `utf-8` conversions now freeze their result
+before editing the destination. A before-change hook in a separate
+destination can edit the source without changing the frozen input.
+In-place conversion still runs change hooks, records undo and relocates
+markers even if the selected Unicode text already has the requested
+encoding. A hook that edits the same source while preparing in-place
+decoding now signals an error before deletion. Move such edits outside
+the hook, then recompute the region before retrying.
+
+For a string result pass `t` as the destination. To insert into another
+buffer pass that buffer as before. Scheme snapshots keep the same
+character coordinates. Invalid input continues through the ordinary
+decoder. See [the storage and benchmark notes](BUFFER.md#utf-8-region-decoding).
+
 ### Detecting a region’s encoding
 
 `detect-coding-region` reads from the current Rope or from separate

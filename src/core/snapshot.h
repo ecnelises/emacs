@@ -32,6 +32,15 @@ struct emacs_utf8_chunk
 struct emacs_rope *emacs_rope_from_chunks (const struct emacs_utf8_chunk *chunks,
                                           size_t count, size_t limit,
                                           size_t *allocated);
+/* Fill leaves directly from a synchronous byte producer.  READ must
+   fill CAPACITY bytes unless at EOF, return SIZE_MAX on error, and
+   never retain the output pointer or unwind across this call.  LIMIT
+   bounds the total input.  Scalars can span deliveries.  */
+typedef size_t (*emacs_utf8_reader) (void *context, unsigned char *out,
+                                     size_t capacity);
+struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
+                                          void *context, size_t limit,
+                                          size_t *allocated);
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);

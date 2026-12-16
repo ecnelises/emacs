@@ -1062,6 +1062,62 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(core-benchmark-detect-mixed)"
 ```
 
+### UTF-8 region decoding
+
+For `utf-8-unix` the editor can take a detached slice of the current
+Unicode root. For raw input, a synchronous byte reader fills private
+C++ leaves. It unwraps Emacs byte escapes in multibyte buffers and
+copies unibyte runs directly. A leaf can retain up to three trailing
+bytes for the next leaf. The builder validates and indexes complete
+scalars before returning a root. On invalid text it discards the
+partial result and leaves the source available to the general decoder.
+Plain `utf-8` also uses this path when CR handling is unnecessary.
+
+The same insertion operation now installs decoded regions and detached
+file loads. An empty destination can acquire its first Unicode root.
+An indexed destination shares the inserted leaves and retains its
+prefix and suffix. The writable gap view still receives the output,
+including for an in-place edit. The editor keeps the existing deletion
+and insertion undo records and publishes before the after-change hook.
+A nonempty unindexed destination can still require capture. Unibyte
+destinations, translation tables, post-read hooks and BOM conversion
+continue through the general decoder.
+
+The native test covers all four alignments of a supplementary character
+at a leaf boundary, truncated input and producer failure. Editor tests
+cover raw byte escapes, undo, pinned source lifetime, marker endpoints
+and hook errors. A separate 2,500-case differential run checked text
+hashes, lengths, point, marker positions and coding results against
+31.1.200 for mixed scripts, raw input and malformed sequences.
+
+On ARM64 macOS Terminal, each trial decoded an already indexed buffer
+of repeated 1 MiB blocks of 漢 followed by LF with `utf-8-unix`.
+The table reports median milliseconds for in-place decoding and the
+next snapshot across three fresh buffers per size, with undo enabled.
+Setup and verification are outside the timer. Both builds reported zero
+new snapshot payload bytes. The older build decoded and recaptured
+using the previous version as a hint. The new build shares the slice
+and returns the published root. These timings include the compatible
+writable view and benefit from macOS page sharing.
+
+| MiB | Previous (31.1.200) | Shared (31.1.202) |
+| ---: | ---: | ---: |
+| 1 | 1.314 | 0.022 |
+| 16 | 20.805 | 0.277 |
+| 100 | 129.563 | 1.584 |
+| 500 | 625.141 | 7.913 |
+
+A separate input contains 16 MiB of external UTF-8 inserted as byte
+escapes with undo disabled. Decoding alone increased from 25.590 to
+28.196 ms. The new path builds the index during conversion, bringing
+the combined time with snapshot capture from 45.274 to 28.197 ms.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-decode size))" \
+  --eval "(core-benchmark-decode-bytes 16)"
+```
+
 ### Direct UTF-8 input
 
 The next change removes a gap-wide move for regular files whose size

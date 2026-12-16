@@ -2255,28 +2255,10 @@ Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
       || !EQ (BVAR (current_buffer, undo_list), Qt))
     error ("Expected empty unvisited text buffer with undo disabled");
 
-  specpdl_ref roots = SPECPDL_INDEX ();
-  record_gc_roots (&fragment, 1);
-  ptrdiff_t bytes = XSNAPSHOT (fragment)->bytes;
-  if (bytes > BUF_BYTES_MAX - Z_BYTE)
-    buffer_overflow ();
-  if (bytes > GAP_SIZE)
-    make_gap (bytes - GAP_SIZE);
-  if (bytes > EMACS_ROPE_BLOCK_BYTES && !current_buffer->text->snapshot_history)
+  if (XSNAPSHOT (fragment)->bytes > EMACS_ROPE_BLOCK_BYTES
+      && !current_buffer->text->snapshot_history)
     current_buffer->text->snapshot_history = xzalloc (sizeof (struct snapshot_history));
-  if (bytes)
-    {
-      copy_snapshot_range (XSNAPSHOT (fragment), GPT_ADDR, 0, bytes);
-      insert_from_gap (XSNAPSHOT (fragment)->characters, bytes, false, false);
-    }
-  struct Lisp_Snapshot *s
-    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  const struct emacs_rope *part = XSNAPSHOT (fragment)->rope;
-  size_t allocated;
-  s->rope = emacs_rope_insert (NULL, 0, &part, 1, &allocated);
-  if (!s->rope)
-    memory_full (bytes);
-  return unbind_to (roots, publish_snapshot (s, allocated));
+  return insert_decoded_snapshot (fragment, false);
 }
 
 static Lisp_Object

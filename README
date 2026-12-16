@@ -166,6 +166,13 @@ It recognizes split byte sequences in unibyte buffers and reads an
 existing Unicode Rope directly.  UTF-16LE line endings now use the
 correct byte order.  Detection leaves buffer contents unchanged.
 
+decode-coding-region shares indexed Unicode text for utf-8-unix and
+for utf-8 when no newline conversion is needed.  It can build a new
+Rope directly from UTF-8 bytes, including byte escapes split across
+the gap.  String results and insertions into another buffer leave the
+source gap in place on this path.  See BUFFER.md for conversion costs
+and EVOLUTION.md for change hook behavior.
+
 With utf-8-unix and a current Unicode root, process-send-region can
 stream a selection directly from the Rope without moving the gap.
 The send is synchronous.  Timers and process filters can run while

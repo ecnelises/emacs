@@ -11,6 +11,19 @@
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
 
+static size_t
+read_chunk (void *context, unsigned char *out, size_t capacity)
+{
+  struct emacs_utf8_chunk *chunk = context;
+  if (!chunk)
+    return SIZE_MAX;
+  size_t n = chunk->size < capacity ? chunk->size : capacity;
+  memcpy (out, chunk->data, n);
+  chunk->data += n;
+  chunk->size -= n;
+  return n;
+}
+
 static bool
 matches (const struct emacs_rope *rope, const unsigned char *text, size_t length)
 {
@@ -601,6 +614,26 @@ main (void)
   CHECK (matches (raw, text, sizeof text));
   emacs_rope_release (raw);
   CHECK (!emacs_rope_from_utf8 (NULL, 1, &allocated));
+  CHECK (!emacs_rope_from_reader (read_chunk, NULL, 16, &allocated));
+  CHECK (allocated == 0);
+  CHECK (!emacs_rope_from_reader (NULL, NULL, 1, &allocated));
+  unsigned char *region = malloc (EMACS_ROPE_BLOCK_BYTES + 8);
+  CHECK (region);
+  for (size_t carry = 0; carry <= 3; ++carry)
+    {
+      size_t prefix = EMACS_ROPE_BLOCK_BYTES - carry;
+      memset (region, 'a', prefix);
+      memcpy (region + prefix, "\xf0\xa0\x80\x80\n", 5);
+      struct emacs_utf8_chunk chunk = {region, prefix + 5};
+      raw = emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, &allocated);
+      CHECK (raw && matches (raw, region, prefix + 5) && !chunk.size);
+      CHECK (emacs_rope_copied (raw) == prefix + 5);
+      emacs_rope_release (raw);
+      chunk = (struct emacs_utf8_chunk) {region, prefix + 3};
+      CHECK (!emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, &allocated));
+      CHECK (allocated == 0);
+    }
+  free (region);
   CHECK (!emacs_rope_from_chunks (NULL, 1, 1, &allocated));
   struct emacs_utf8_chunk overflow[] = {{text, 1}, {text, SIZE_MAX}};
   CHECK (!emacs_rope_from_chunks (overflow, 2, 1, &allocated));

@@ -8190,6 +8190,116 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 }
 
 
+#ifdef EMACS_CORE
+struct region_decoder
+{
+  struct text_reader input;
+  ptrdiff_t byte, end;
+  bool multibyte, decoded_text;
+};
+
+/* Supply external bytes directly to a private leaf.  Multibyte buffers
+   escape bytes 128..255 with C0 and C1.  Already decoded scalars retain
+   their UTF-8 bytes.  Never call Lisp while the builder borrows INPUT.  */
+static size_t
+read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
+{
+  struct region_decoder *r = context;
+  size_t written = 0;
+  while (written < capacity && r->byte < r->end)
+    {
+      const unsigned char *p = text_reader_at (&r->input, r->byte);
+      ptrdiff_t available = min (r->end, r->input.end) - r->byte;
+      size_t n = min (capacity - written, available);
+      if (!r->multibyte)
+        {
+          memcpy (dest + written, p, n);
+          written += n;
+          r->byte += n;
+          continue;
+        }
+      const unsigned char *end = p + available;
+      while (written < capacity && p < end)
+        {
+          int c = *p++;
+          if (CHAR_BYTE8_HEAD_P (c))
+            {
+              if (p == end)
+                return SIZE_MAX;
+              c = ((c & 1) << 6) | *p++;
+            }
+          else if (!ASCII_CHAR_P (c))
+            r->decoded_text = true;
+          dest[written++] = c;
+        }
+      r->byte += available - (end - p);
+    }
+  return written;
+}
+
+/* Speculate before changing either buffer.  Invalid Unicode, coding
+   hooks and conversions requiring CR handling use the general decoder.  */
+static Lisp_Object
+decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
+                    ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+                    Lisp_Object dst)
+{
+  Lisp_Object name = CODING_ID_NAME (coding->id);
+  if (from == to || (!EQ (name, Qutf_8_unix) && !EQ (name, Qutf_8))
+      || CODING_UTF_8_BOM (coding) != utf_without_bom
+      || !(EQ (dst, Qt) || (BUFFERP (dst)
+                            && !NILP (BVAR (XBUFFER (dst), enable_multibyte_characters)))))
+    return Qnil;
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  if (!NILP (CODING_ATTR_POST_READ (attrs))
+      || !NILP (get_translation_table (attrs, false, NULL)))
+    return Qnil;
+
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  struct region_decoder r = {
+    .input = text_reader_for (current_buffer),
+    .byte = from_byte, .end = to_byte, .multibyte = coding->src_multibyte
+  };
+  size_t allocated;
+  if (r.input.root)
+    {
+      part->rope = emacs_rope_slice (r.input.root, from - BEG, to - BEG, &allocated);
+      r.decoded_text = r.multibyte;
+    }
+  else
+    part->rope = emacs_rope_from_reader (read_region_utf8, &r, to_byte - from_byte,
+                                         &allocated);
+  if (!part->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (to_byte - from_byte);
+      return Qnil;
+    }
+  Lisp_Object fragment = detached_snapshot (part, allocated);
+  if (EQ (name, Qutf_8) && !inhibit_eol_conversion)
+    {
+      for (size_t pos = 0; pos < part->bytes; )
+        {
+          size_t n;
+          const unsigned char *data = emacs_rope_span (part->rope, pos, &n);
+          if (memchr (data, '\r', n))
+            return Qnil;
+          pos += n;
+        }
+      if (emacs_rope_line_feeds (part->rope))
+        adjust_coding_eol_type (coding, EOL_SEEN_LF);
+    }
+  coding->produced_char = part->characters;
+  coding->produced = part->bytes;
+  coding->consumed = coding->src_bytes;
+  coding->consumed_char = coding->src_chars;
+  record_conversion_result (coding, r.decoded_text
+                            ? CODING_RESULT_INVALID_SRC : CODING_RESULT_SUCCESS);
+  return fragment;
+}
+#endif
+
 /* Decode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
 
@@ -8235,6 +8345,7 @@ decode_coding_object (struct coding_system *coding,
   ptrdiff_t saved_pt = -1, saved_pt_byte UNINIT;
   bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
+  Lisp_Object fragment = Qnil;
 
   old_deactivate_mark = Vdeactivate_mark;
 
@@ -8257,10 +8368,31 @@ decode_coding_object (struct coding_system *coding,
   else if (BUFFERP (src_object))
     {
       set_buffer_internal (XBUFFER (src_object));
-      if (from != GPT)
-	move_gap_both (from, from_byte);
+#ifdef EMACS_CORE
+      fragment = decode_region_utf8 (coding, from, from_byte, to, to_byte, dst_object);
+      if (!NILP (fragment))
+        {
+          record_gc_roots (&fragment, 1);
+          if (EQ (dst_object, Qt))
+            {
+              coding->dst_object = Finternal__snapshot_copy_text (fragment, Qnil, Qnil);
+              unbind_to (count, Qnil);
+              return;
+            }
+        }
+#endif
       if (BASE_EQ (src_object, dst_object))
 	{
+	  saved_pt = PT, saved_pt_byte = PT_BYTE;
+	  TEMP_SET_PT_BOTH (from, from_byte);
+          modiff_count version = CHARS_MODIFF;
+          prepare_to_modify_buffer (from, to, NULL);
+          if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+              || from < BEGV || to > ZV)
+            error ("Buffer changed while preparing region decoding");
+          TEMP_SET_PT_BOTH (from, from_byte);
+          if (NILP (fragment) && from != GPT)
+            move_gap_both (from, from_byte);
 	  struct Lisp_Marker *tail;
 
 	  for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
@@ -8269,22 +8401,21 @@ decode_coding_object (struct coding_system *coding,
 		= tail->charpos == (tail->insertion_type ? from : to);
 	      need_marker_adjustment |= tail->need_adjustment;
 	    }
-	  saved_pt = PT, saved_pt_byte = PT_BYTE;
-	  TEMP_SET_PT_BOTH (from, from_byte);
-	  current_buffer->text->inhibit_shrinking = true;
-	  prepare_to_modify_buffer (from, to, NULL);
+          current_buffer->text->inhibit_shrinking = NILP (fragment);
 	  del_range_2 (from, from_byte, to, to_byte, false);
 	  coding->src_pos = -chars;
 	  coding->src_pos_byte = -bytes;
 	}
       else
 	{
+          if (NILP (fragment) && from != GPT)
+            move_gap_both (from, from_byte);
 	  coding->src_pos = from;
 	  coding->src_pos_byte = from_byte;
 	}
     }
 
-  if (CODING_REQUIRE_DETECTION (coding))
+  if (NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
     detect_coding (coding);
   attrs = CODING_ID_ATTRS (coding->id);
 
@@ -8323,7 +8454,17 @@ decode_coding_object (struct coding_system *coding,
       coding->dst_multibyte = 1;
     }
 
-  decode_coding (coding);
+#ifdef EMACS_CORE
+  if (!NILP (fragment))
+    {
+      set_buffer_internal (XBUFFER (dst_object));
+      if (!coding->dst_multibyte)
+        error ("Destination encoding changed while preparing region decoding");
+      insert_decoded_snapshot (fragment, coding->insert_before_markers);
+    }
+  else
+#endif
+    decode_coding (coding);
 
   if (BUFFERP (coding->dst_object))
     {

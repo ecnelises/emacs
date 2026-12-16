@@ -1208,7 +1208,7 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
            ? nchars == nbytes : nchars <= nbytes);
 
 #ifdef HAVE_TREE_SITTER
-  ptrdiff_t ins_bytepos = GPT_BYTE;
+  ptrdiff_t ins_bytepos = GPT_BYTE, ins_charpos = GPT;
   struct ts_linecol start_linecol
     = treesit_linecol_maybe (GPT, GPT_BYTE,
 			     BUF_TS_LINECOL_POINT (current_buffer));
@@ -1234,7 +1234,7 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
   eassert (ins_bytepos >= 0);
 
   treesit_record_change (ins_bytepos, ins_bytepos, ins_bytepos + nbytes,
-			 start_linecol, start_linecol, ins_bytepos + nbytes);
+			 start_linecol, start_linecol, ins_charpos + nchars);
 #endif
 }
 
@@ -1283,6 +1283,51 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
 }
 
 #ifdef EMACS_CORE
+/* Insert an already validated detached version at point without
+   advancing point.  The caller owns preparation and change hooks.
+   An empty destination can acquire its first root here, including
+   after deletion of a region containing raw byte escapes.  */
+Lisp_Object
+insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
+{
+  specpdl_ref refs = SPECPDL_INDEX ();
+  record_gc_roots (&fragment, 1);
+  struct Lisp_Snapshot *part = XSNAPSHOT (fragment);
+  eassert (NILP (part->source)
+           && !NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  ptrdiff_t bytes = part->bytes, chars = part->characters;
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  Lisp_Object candidate = Qnil;
+  if (Z == BEG || current_buffer_rope ())
+    {
+      struct Lisp_Snapshot *next
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      const struct emacs_rope *input = part->rope;
+      size_t allocated;
+      next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
+                                      &input, 1, &allocated);
+      if (!next->rope)
+        memory_full (bytes);
+      consing_until_gc -= (ptrdiff_t) allocated;
+      XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+      record_gc_roots (&candidate, 1);
+    }
+  if (bytes)
+    {
+      if (PT != GPT)
+        move_edit_gap (PT, PT_BYTE);
+      if (GAP_SIZE < bytes)
+        make_gap (bytes - GAP_SIZE);
+      if (!emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
+        emacs_abort ();
+      commit_gap_insert (chars, bytes, false, before_markers, candidate);
+    }
+  else if (!NILP (candidate))
+    publish_buffer_edit (candidate);
+  return unbind_to (refs, candidate);
+}
+
 /* The initial run is still private to the editor.  Freeze it before
    exposing it to the legacy readers and writers.  */
 static Lisp_Object
@@ -1340,8 +1385,8 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
      of this dance.  */
 #ifdef EMACS_CORE
   /* decode_coding_gap leaves a complete decoded run at the tail.
-     Head writes can be intermediate decoder chunks or a detached load
-     with its own root.  Do not index those chunks individually.  */
+     Head writes can be intermediate decoder chunks.  Do not index
+     those chunks individually.  */
   struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
   Lisp_Object candidate = Qnil;
   if (next && Z == BEG)
