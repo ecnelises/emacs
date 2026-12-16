@@ -851,17 +851,30 @@ when a native watch cannot be installed. All checks run on the file's
 host, with no periodic SSH requests. A stalled output pipe or filesystem
 can delay detection. The watch covers one open file, not a directory tree.
 
-The viewer caches raw ranges by starting page and requested width.
-The sum of cached widths is at most eight, counting overlapping and
-EOF-clipped ranges at full width (at most 262,168 bytes plus object
-overhead). On revisits, including after reopening, it sends
+The viewer caches up to eight distinct raw pages per buffer (at most
+262,168 bytes plus object overhead). It splits each verified range
+at the same UTF-8 boundaries as the helper. Overlapping views share
+pages. A view clipped at EOF occupies only the pages it contains.
+An empty file has one empty page. Changing width can combine pages
+fetched separately or select part of a larger cached view.
+
+For a fully cached range, including after reopening, the viewer sends
 `C digest number` or `C digest width number` with the 64-digit lowercase
 BLAKE3-256 hex digest of the exact cached range. The helper reads and
 validates the requested range as usual. A match replaces the
 normal reply with `SAME number fileSize start payloadSize` and LF only.
 The viewer checks the range and cached length before redisplaying the
-bytes. A miss transfers the entire requested range. A legacy connection
-always requests one full page with `P`.
+bytes. The last known size clips the candidate only. The helper decides
+against the current file. Even pages retained from different versions
+must match as a single range before reuse. A missing page or a digest
+miss transfers the entire requested range. A legacy connection always
+requests one full page with `P`.
+
+In both conflict recovery cases over independent SSH connections to an
+ARM64 Linux guest, the writer first read two pages separately. Combining
+them for editing returned just `SAME 0 32837 0 32837` plus LF (21 bytes
+of protocol data after decryption, excluding SSH overhead). Saving the
+range invalidated the idle reader without another request in both cases.
 
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
@@ -2365,10 +2378,11 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Verify conditional transfer and idle notifications on remote hosts.
-   Verify draft recovery with a Linux editor and reviewed saves between
-   physical machines. Compare parallel SSH startup on physical hosts
-   with the loopback forwarding results above.
+6. Extend conditional transfer to skip unchanged pages within a
+   partially changed range. Verify draft recovery with a Linux editor
+   and test reviewed saves and idle notifications between physical
+   machines. Compare parallel SSH startup on physical hosts with the
+   loopback forwarding results above.
    Measure peer round-trip costs on higher-latency links. Keep the local
    server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.

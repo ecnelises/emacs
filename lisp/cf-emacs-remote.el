@@ -41,6 +41,8 @@ readers operate independently.  The default allows parallel opens."
 (defvar-local cf-emacs-remote--approval nil)
 (defvar-local cf-emacs-remote--opening nil)
 (defvar-local cf-emacs-remote--cache nil)
+(defvar-local cf-emacs-remote--cache-size nil
+  "Last published file size, retained across opens to clip cache lookups.")
 (defvar-local cf-emacs-remote--reused nil)
 (defconst cf-emacs-remote--block 32768)
 (defconst cf-emacs-remote--max-width 8)
@@ -458,18 +460,38 @@ Leave the source file and the draft's modified flag untouched."
         (force-mode-line-update t)))))
 
 (defun cf-emacs-remote--cached (page width)
-  (cdr (assoc (cons page width) cf-emacs-remote--cache)))
+  "Assemble the requested bytes if all pages through the last known EOF exist.
+Across opens these bytes are only a candidate for a digest comparison."
+  (when cf-emacs-remote--cache-size
+    (let ((end (min (+ page width)
+                    (max 1 (ceiling cf-emacs-remote--cache-size cf-emacs-remote--block))))
+          parts)
+      (when (< page end)
+        (while (< page end)
+          (push (alist-get page cf-emacs-remote--cache) parts)
+          (setq page (1+ page)))
+        (unless (memq nil parts)
+          (if (cdr parts) (apply #'concat (nreverse parts)) (car parts)))))))
 
-(defun cf-emacs-remote--remember (page payload)
-  "Retain at most eight pages in total, including overlapping ranges."
-  (let* ((key (cons page cf-emacs-remote--width))
-         (entries (cons (cons key payload)
-                        (assoc-delete-all key cf-emacs-remote--cache)))
-         (budget cf-emacs-remote--max-width)
-         kept)
-    (while (and entries (>= (setq budget (- budget (cdaar entries))) 0))
-      (push (pop entries) kept))
-    (setq cf-emacs-remote--cache (nreverse kept))))
+(defun cf-emacs-remote--remember (page size start payload)
+  "Keep eight distinct pages, splitting PAYLOAD at the helper's UTF-8 boundaries."
+  (let ((offset 0)
+        (total (length payload))
+        (entries cf-emacs-remote--cache))
+    ;; Every range contains at least one page, even for an empty file.
+    (cl-loop
+     for end = (min total (- (* (1+ page) cf-emacs-remote--block) start))
+     do (while (and (< end total) (= #x80 (logand #xc0 (aref payload end))))
+          (setq end (1- end)))
+        (setq entries (assq-delete-all page entries))
+        (push (cons page (if (and (zerop offset) (= end total))
+                             payload (substring payload offset end)))
+              entries)
+        (setq offset end page (1+ page))
+     while (< offset total))
+    (when (> (length entries) cf-emacs-remote--max-width)
+      (setcdr (nthcdr (1- cf-emacs-remote--max-width) entries) nil))
+    (setq cf-emacs-remote--cache entries cf-emacs-remote--cache-size size)))
 
 (defun cf-emacs-remote--request (page width)
   "Offer the exact cached range for content comparison by the helper."
@@ -651,7 +673,7 @@ to the file host if needed.  Only a new page detaches a draft."
     (insert text)
     (goto-char (point-min))
     (set-buffer-modified-p nil)
-    (cf-emacs-remote--remember page payload)
+    (cf-emacs-remote--remember page size start payload)
     (setq cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
           cf-emacs-remote--draft nil cf-emacs-remote--head text
           cf-emacs-remote--reused reused
