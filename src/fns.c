@@ -4065,9 +4065,60 @@ static signed char const base64_char_to_value[2][UCHAR_MAX] =
    base64 characters.  */
 
 
-static ptrdiff_t base64_encode_1 (const char *, char *, ptrdiff_t, bool, bool,
+/* A string supplies one run.  Region runs are borrowed only during the
+   codec loop, before any change hooks or buffer mutations.  */
+struct base64_input
+{
+  unsigned char const *next, *limit;
+  struct text_reader reader;
+  ptrdiff_t resume, end;
+};
+
+static struct base64_input
+base64_region_input (ptrdiff_t start, ptrdiff_t end)
+{
+  return (struct base64_input) {
+    .reader = text_reader_for (current_buffer), .resume = start, .end = end
+  };
+}
+
+static struct base64_input
+base64_string_input (Lisp_Object string)
+{
+  return (struct base64_input) {
+    .next = SDATA (string), .limit = SDATA (string) + SBYTES (string)
+  };
+}
+
+static inline bool
+base64_available (struct base64_input *in)
+{
+  if (in->next != in->limit)
+    return true;
+  if (in->resume == in->end)
+    return false;
+  ptrdiff_t start = in->resume;
+  in->next = text_reader_at (&in->reader, start);
+  in->resume = min (in->reader.end, in->end);
+  in->limit = in->next + (in->resume - start);
+  return true;
+}
+
+/* Both string and buffer runs end at character boundaries.  */
+static inline int
+base64_octet (struct base64_input *in, bool multibyte)
+{
+  if (!multibyte || *in->next < 128)
+    return *in->next++;
+  int bytes;
+  int c = string_char_and_length (in->next, &bytes);
+  in->next += bytes;
+  return CHAR_BYTE8_P (c) ? CHAR_TO_BYTE8 (c) : -1;
+}
+
+static ptrdiff_t base64_encode_1 (struct base64_input, char *, bool, bool,
 				  bool, bool);
-static ptrdiff_t base64_decode_1 (const char *, char *, ptrdiff_t, bool,
+static ptrdiff_t base64_decode_1 (struct base64_input, char *, bool,
 				  bool, bool, ptrdiff_t *);
 
 static Lisp_Object base64_encode_region_1 (Lisp_Object, Lisp_Object, bool,
@@ -4121,7 +4172,6 @@ base64_encode_region_1 (Lisp_Object beg, Lisp_Object end, bool line_break,
 
   ibeg = CHAR_TO_BYTE (XFIXNAT (beg));
   iend = CHAR_TO_BYTE (XFIXNAT (end));
-  move_gap_both (XFIXNAT (beg), ibeg);
 
   /* We need to allocate enough room for encoding the text.
      We need 33 1/3% more space, plus a newline every 76
@@ -4131,8 +4181,8 @@ base64_encode_region_1 (Lisp_Object beg, Lisp_Object end, bool line_break,
   allength += allength / MIME_LINE_LENGTH + 1 + 6;
 
   encoded = SAFE_ALLOCA (allength);
-  encoded_length = base64_encode_1 ((char *) BYTE_POS_ADDR (ibeg),
-				    encoded, length, line_break,
+  encoded_length = base64_encode_1 (base64_region_input (ibeg, iend),
+				    encoded, line_break,
 				    pad, base64url,
 				    !NILP (BVAR (current_buffer, enable_multibyte_characters)));
   if (encoded_length > allength)
@@ -4208,8 +4258,8 @@ base64_encode_string_1 (Lisp_Object string, bool line_break,
   /* We need to allocate enough room for decoding the text. */
   encoded = SAFE_ALLOCA (allength);
 
-  encoded_length = base64_encode_1 (SSDATA (string),
-				    encoded, length, line_break,
+  encoded_length = base64_encode_1 (base64_string_input (string),
+				    encoded, line_break,
 				    pad, base64url,
 				    STRING_MULTIBYTE (string));
   if (encoded_length > allength)
@@ -4228,31 +4278,21 @@ base64_encode_string_1 (Lisp_Object string, bool line_break,
 }
 
 static ptrdiff_t
-base64_encode_1 (const char *from, char *to, ptrdiff_t length,
+base64_encode_1 (struct base64_input in, char *to,
 		 bool line_break, bool pad, bool base64url,
 		 bool multibyte)
 {
   int counter = 0;
-  ptrdiff_t i = 0;
   char *e = to;
   int c;
   unsigned int value;
-  int bytes;
   char const *b64_value_to_char = base64_value_to_char[base64url];
 
-  while (i < length)
+  while (base64_available (&in))
     {
-      if (multibyte)
-	{
-	  c = string_char_and_length ((unsigned char *) from + i, &bytes);
-	  if (CHAR_BYTE8_P (c))
-	    c = CHAR_TO_BYTE8 (c);
-	  else if (c >= 128)
-	    return -1;
-	  i += bytes;
-	}
-      else
-	c = from[i++];
+      c = base64_octet (&in, multibyte);
+      if (c < 0)
+	return -1;
 
       /* Wrap line every 76 characters.  */
 
@@ -4274,7 +4314,7 @@ base64_encode_1 (const char *from, char *to, ptrdiff_t length,
 
       /* Process second byte of a triplet.  */
 
-      if (i == length)
+      if (!base64_available (&in))
 	{
 	  *e++ = b64_value_to_char[value];
 	  if (pad)
@@ -4285,24 +4325,16 @@ base64_encode_1 (const char *from, char *to, ptrdiff_t length,
 	  break;
 	}
 
-      if (multibyte)
-	{
-	  c = string_char_and_length ((unsigned char *) from + i, &bytes);
-	  if (CHAR_BYTE8_P (c))
-	    c = CHAR_TO_BYTE8 (c);
-	  else if (c >= 128)
-	    return -1;
-	  i += bytes;
-	}
-      else
-	c = from[i++];
+      c = base64_octet (&in, multibyte);
+      if (c < 0)
+	return -1;
 
       *e++ = b64_value_to_char[value | (0x0f & c >> 4)];
       value = (0x0f & c) << 2;
 
       /* Process third byte of a triplet.  */
 
-      if (i == length)
+      if (!base64_available (&in))
 	{
 	  *e++ = b64_value_to_char[value];
 	  if (pad)
@@ -4310,17 +4342,9 @@ base64_encode_1 (const char *from, char *to, ptrdiff_t length,
 	  break;
 	}
 
-      if (multibyte)
-	{
-	  c = string_char_and_length ((unsigned char *) from + i, &bytes);
-	  if (CHAR_BYTE8_P (c))
-	    c = CHAR_TO_BYTE8 (c);
-	  else if (c >= 128)
-	    return -1;
-	  i += bytes;
-	}
-      else
-	c = from[i++];
+      c = base64_octet (&in, multibyte);
+      if (c < 0)
+	return -1;
 
       *e++ = b64_value_to_char[value | (0x03 & c >> 6)];
       *e++ = b64_value_to_char[0x3f & c];
@@ -4369,9 +4393,8 @@ are ignored instead of signaling an error.  */)
   allength = multibyte ? length * 2 : length;
   decoded = SAFE_ALLOCA (allength);
 
-  move_gap_both (XFIXNAT (beg), ibeg);
-  decoded_length = base64_decode_1 ((char *) BYTE_POS_ADDR (ibeg),
-				    decoded, length, !NILP (base64url),
+  decoded_length = base64_decode_1 (base64_region_input (ibeg, iend),
+				    decoded, !NILP (base64url),
 				    multibyte, !NILP (ignore_invalid),
 				    &inserted_chars);
   if (decoded_length > allength)
@@ -4427,7 +4450,7 @@ ignored instead of signaling an error.  */)
 
   /* The decoded result should be unibyte. */
   ptrdiff_t decoded_chars;
-  decoded_length = base64_decode_1 (SSDATA (string), decoded, length,
+  decoded_length = base64_decode_1 (base64_string_input (string), decoded,
 				    !NILP (base64url), false,
 				    !NILP (ignore_invalid), &decoded_chars);
   if (decoded_length > length)
@@ -4444,18 +4467,16 @@ ignored instead of signaling an error.  */)
   return decoded_string;
 }
 
-/* Base64-decode the data at FROM of LENGTH bytes into TO.  If
+/* Base64-decode IN into TO.  If
    MULTIBYTE, the decoded result should be in multibyte
    form.  If IGNORE_INVALID, ignore invalid base64 characters.
    Store the number of produced characters in *NCHARS_RETURN.  */
 
 static ptrdiff_t
-base64_decode_1 (const char *from, char *to, ptrdiff_t length,
+base64_decode_1 (struct base64_input in, char *to,
 		 bool base64url, bool multibyte, bool ignore_invalid,
 		 ptrdiff_t *nchars_return)
 {
-  char const *f = from;
-  char const *flim = from + length;
   char *e = to;
   ptrdiff_t nchars = 0;
   signed char const *b64_char_to_value = base64_char_to_value[base64url];
@@ -4470,12 +4491,12 @@ base64_decode_1 (const char *from, char *to, ptrdiff_t length,
 
       do
 	{
-	  if (f == flim)
+	  if (!base64_available (&in))
 	    {
 	      *nchars_return = nchars;
 	      return e - to;
 	    }
-	  c = *f++;
+	  c = *in.next++;
 	  v1 = b64_char_to_value[c];
 	}
       while (v1 < 0 || (v1 == 0 && ignore_invalid));
@@ -4488,9 +4509,9 @@ base64_decode_1 (const char *from, char *to, ptrdiff_t length,
 
       do
 	{
-	  if (f == flim)
+	  if (!base64_available (&in))
 	    return -1;
-	  c = *f++;
+	  c = *in.next++;
 	  v1 = b64_char_to_value[c];
 	}
       while (v1 < 0 || (v1 == 0 && ignore_invalid));
@@ -4510,14 +4531,14 @@ base64_decode_1 (const char *from, char *to, ptrdiff_t length,
 
       do
 	{
-	  if (f == flim)
+	  if (!base64_available (&in))
 	    {
 	      if (!base64url && !ignore_invalid)
 		return -1;
 	      *nchars_return = nchars;
 	      return e - to;
 	    }
-	  c = *f++;
+	  c = *in.next++;
 	  v1 = b64_char_to_value[c];
 	}
       while (v1 < 0 || (v1 == 0 && ignore_invalid));
@@ -4526,9 +4547,9 @@ base64_decode_1 (const char *from, char *to, ptrdiff_t length,
 	{
 	  do
 	    {
-	      if (f == flim)
+	      if (!base64_available (&in))
 		return -1;
-	      c = *f++;
+	      c = *in.next++;
 	    }
 	  while (b64_char_to_value[c] < 0);
 
@@ -4552,14 +4573,14 @@ base64_decode_1 (const char *from, char *to, ptrdiff_t length,
 
       do
 	{
-	  if (f == flim)
+	  if (!base64_available (&in))
 	    {
 	      if (!base64url && !ignore_invalid)
 		return -1;
 	      *nchars_return = nchars;
 	      return e - to;
 	    }
-	  c = *f++;
+	  c = *in.next++;
 	  v1 = b64_char_to_value[c];
 	}
       while (v1 < 0 || (v1 == 0 && ignore_invalid));

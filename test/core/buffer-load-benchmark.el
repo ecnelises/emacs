@@ -37,6 +37,7 @@ Use the symbol `middle' instead to time navigation and a midpoint edit.
 Use `growth' to paste 96 KiB at the midpoint with the gap at EOF.
 Use `file' to insert the first 96 KiB from disk at the same midpoint.
 Use `replace' to reload a file with one changed character in the middle.
+Use `base64' to reject a non-ASCII prefix with the gap at EOF.
 Use `statistics' to time warmed whole-buffer line queries per visit.
 Use `compact' to delete the middle three quarters and measure GC and undo."
   (setq mib (or mib 16))
@@ -72,6 +73,23 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                                      (* 1000 (float-time (time-subtract loaded start)))
                                      (* 1000 (float-time (time-subtract end loaded)))
                                      (* 1000 (float-time (time-subtract end start)))))
+                      (when (eq append-test 'base64)
+                        (ignore-errors (base64-encode-string "中"))
+                        (goto-char (point-max))
+                        (insert "x")
+                        (delete-char -1)
+                        (set-buffer-modified-p nil)
+                        (unless (= (gap-position) (point-max))
+                          (error "Expected gap at end of file"))
+                        (let* ((start (current-time))
+                               (failure (condition-case err
+                                            (base64-encode-region 1 3)
+                                          (error (error-message-string err))))
+                               (elapsed (float-time (time-since start))))
+                          (unless (equal failure "Multibyte character in data for base64 encoding")
+                            (error "Unexpected Base64 result %S" failure))
+                          (princ (format "base64 %.3f us, gap %d\n"
+                                         (* 1e6 elapsed) (gap-position)))))
                       (when (eq append-test 'statistics)
                         (buffer-line-statistics)
                         (let* ((warm (current-time))
@@ -105,7 +123,7 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                             (princ (format "replace %.3f ms\n" ms))))
                         (set-buffer-modified-p nil))
                       (when (and append-test
-                                 (not (memq append-test '(compact replace statistics))))
+                                 (not (memq append-test '(compact replace statistics base64))))
                         (when (memq append-test '(growth file))
                           (goto-char (point-max))
                           (insert "x")

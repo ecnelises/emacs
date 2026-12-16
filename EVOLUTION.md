@@ -569,6 +569,11 @@ so the last floating-point digits may differ. `buffer-hash` still computes
 the same raw SHA-1 over all runs. Elisp and Scheme calls are unchanged.
 See [whole-buffer statistics](BUFFER.md#whole-buffer-statistics).
 
+Base64 strings and regions share the codec. A region consumes the
+current Rope or the two physical spans before invoking edit hooks.
+A rejected conversion leaves the gap in place. Elisp and Scheme
+signatures are unchanged. See [Base64 regions](BUFFER.md#base64-regions).
+
 Ordinary multibyte buffers publish an empty root before the first
 buffer-list callback. The startup buffer acquires its root after dump
 restore. Buffers created with inhibited buffer hooks (including

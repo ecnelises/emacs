@@ -785,6 +785,31 @@ before and 879.409 ms after the reader change for the unindexed path.
 The indexed path took 0.084 and 0.082 ms respectively. The fallback
 regression matters for temporary buffers and non-Unicode input.
 
+## Base64 regions
+
+The input cursor refills between octets. Triplets, quartets, wrapping
+and padding can span leaves. The codec finishes reading before the
+insert and delete operations run, retaining the existing marker and
+undo behavior. Output still requires a contiguous temporary allocation.
+For CJK text, explicitly select an encoding, for example
+`(base64-encode-string (encode-coding-string text 'utf-8-unix) t)`.
+
+Run `(core-benchmark-buffer-load 500 nil 'base64)` from
+`test/core/buffer-load-benchmark.el` to time rejection of the first
+two characters (emoji and Chinese) with the gap initially at EOF.
+The table reports median microseconds over three visits on macOS arm64
+with the Terminal build. It includes error handling and excludes loading,
+snapshot creation and gap positioning. The first call incurred extra
+startup cost. These numbers measure avoided gap movement on failure,
+not successful conversion throughput.
+
+| MiB | fd23dd2849f | Streaming |
+| ---: | ---: | ---: |
+| 1 | 102 | 1 |
+| 16 | 2096 | 1 |
+| 100 | 11854 | 2 |
+| 500 | 59321 | 3 |
+
 ## Whole-buffer statistics
 
 `TextStorage::line_statistics()` and `emacs_rope_line_statistics` read
