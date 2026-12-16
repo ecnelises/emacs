@@ -1731,7 +1731,8 @@ with **SPC**, apply checked edits with **a**, or discard with **q**.
 Large proposals show 100 edits per page. **n** and **p** cross page
 boundaries. Use **[** and **]** for the previous and next page, **j**
 for a one-based edit number and **C** for the next conflict, wrapping
-at the end. Ordinary text search covers the rendered page. The header
+at the end. Ordinary text search covers only visible text on the rendered
+page, excluding omitted characters. The header
 shows the visible range and total number selected for a paged proposal.
 
 **Preview, check and apply use the selection across all pages**, including
@@ -1741,6 +1742,13 @@ Changing a checkbox invalidates a running or completed check.
 
 Each pair of rows shows the original and proposed text in JSON quotes
 with up to 24 nearby characters on each side within the starting line.
+For removed, added or conflict text longer than 256 characters, the
+overview quotes the first and last 128 separately. The count between
+quotes gives the number of omitted characters. Press **d** for the full
+quoted comparison of this edit, even if unchecked, and **q** to return.
+The detail buffer freezes the checkbox at opening. Opening details
+preserves check results. Preview, check and apply always use complete text.
+
 Line numbers start at one. The half-open character offsets start at
 zero relative to the accessible snapshot. Each row pair describes an
 independent change against that snapshot, even on a shared line.
@@ -1764,8 +1772,9 @@ Use `(cf-emacs-capability-p 'edit-review)` to check native support.
 character range from the rope. Omit both offsets for a full copy. Review
 creation validates the full proposal and retains its base snapshot, edits,
 conflict labels and a selection bit per edit. Only the visible page has
-formatted text and a position index. A single large replacement can
-still be expensive to display. Source changes invalidate outstanding replies
+formatted text and a position index. Opening details formats the complete
+edit on the editor thread and can still be expensive for large edits.
+Source changes invalidate outstanding replies
 and open proposals. Applying a selection checks the source again and
 creates one undo step. Concurrent proposals do not rebase automatically.
 This is local review with independent selections, without remote sessions
@@ -1777,6 +1786,12 @@ review versus 0.49 ms for the first page. The review buffer went from
 461,490 to 4,020 characters. These times include building the selection
 and formatting text, excluding JSON parsing, edit validation, redisplay
 and committing the selection.
+
+For one replacement of 4 MiB of ASCII `a` with 4 MiB of ASCII `b`,
+the overview shrank from 8,388,643 to 643 characters. With the same
+timing boundaries, three runs gave median opening times of 9.8 ms
+before abbreviation and 0.024 ms after it. This measures overview
+creation only. The proposal still holds all 4 MiB of replacement text.
 
 ### Detached snapshot branches
 

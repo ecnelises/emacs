@@ -37,6 +37,7 @@
   "c" #'cf-emacs-review-check
   "k" #'cf-emacs-review-cancel-check
   "l" #'cf-emacs-review-check-output
+  "d" #'cf-emacs-review-detail
   "v" #'cf-emacs-review-preview
   "a" #'cf-emacs-review-apply
   "q" #'kill-current-buffer)
@@ -44,6 +45,7 @@
 (define-derived-mode cf-emacs-review-mode special-mode "Edit Review"
   "Inspect snapshot edits.  Use SPC to toggle and q to discard.
 Use [ and ] to change pages and j to jump to an edit by number.
+Use d to inspect one edit in full, including any conflict text.
 The a command applies all checked edits across all pages."
   (setq-local bidi-paragraph-direction 'left-to-right)
   (add-hook 'kill-buffer-hook #'cf-emacs-review--invalidate nil t)
@@ -51,7 +53,7 @@ The a command applies all checked edits across all pages."
   (setq-local header-line-format
               '((:eval (format " [%s] " (cf-emacs-review-check-status)))
                 (:eval (cf-emacs-review--page-label))
-                "n/p Move  SPC Toggle  v View  c Check  k Stop  l Log  q Quit")))
+                "n/p Move  SPC Toggle  d Detail  v View  c Check  k Stop  l Log  q Quit")))
 
 (defun cf-emacs-review--page-label ()
   "Show the visible range and the scope of the global selection."
@@ -285,30 +287,78 @@ With prefix CHECKED, require a passing check for this selection."
   "Escape line breaks and controls in TEXT while retaining Unicode."
   (decode-coding-string (json-serialize text) 'utf-8-unix))
 
-(defun cf-emacs-review--insert (snapshot index edit conflict)
+(defconst cf-emacs-review--edge 128
+  "Characters retained at each end of a long field in the overview.")
+
+(defun cf-emacs-review--field (source a b prefix suffix full)
+  "Quote SOURCE from A to B with context, sampling the ends unless FULL.
+SOURCE can be a string or a snapshot.  Keep omission notices outside
+the quotes so they cannot be mistaken for literal replacement text."
+  (let ((edge cf-emacs-review--edge))
+    (if (or full (<= (- b a) (* 2 edge)))
+        ;; Strings are complete replacement or conflict fields.
+        (cf-emacs-review--quote
+         (concat prefix (if (stringp source) source (cf-emacs-snapshot-text source a b))
+                 suffix))
+      (let ((head (if (stringp source) (substring-no-properties source a (+ a edge))
+                    (cf-emacs-snapshot-text source a (+ a edge))))
+            (tail (if (stringp source) (substring-no-properties source (- b edge) b)
+                    (cf-emacs-snapshot-text source (- b edge) b))))
+        (format "%s … [%d chars omitted, d for full text] … %s"
+                (cf-emacs-review--quote (concat prefix head))
+                (- b a (* 2 edge))
+                (cf-emacs-review--quote (concat tail suffix)))))))
+
+(defun cf-emacs-review--insert (snapshot index edit conflict selected &optional full)
   (pcase-let* ((`[,a ,b ,text] edit)
                (start (point))
                (line (cf-emacs-snapshot-line-at snapshot a))
                (bounds (cf-emacs-snapshot-line-range snapshot line))
                (left (max (car bounds) (- a 24)))
                (right (max b (min (cdr bounds) (+ b 24)))))
-    (aset cf-emacs-review--positions (- index cf-emacs-review--page-start) start)
     (insert (format "[%s] Line %d  [%d, %d)\n"
-                    (if (aref cf-emacs-review--selected index) "x" " ")
+                    (if selected "x" " ")
                     (1+ line) a b))
     (when conflict
-      (insert (propertize (format "Conflict   Original text  %s\n" (cf-emacs-review--quote conflict))
-                          'face 'warning)))
+      (insert (propertize
+               (concat "Conflict   Original text  "
+                       (cf-emacs-review--field conflict 0 (length conflict) nil nil full)
+                       "\n")
+               'face 'warning)))
     (let ((prefix (cf-emacs-snapshot-text snapshot left a))
           (suffix (cf-emacs-snapshot-text snapshot b right)))
-      (let ((old (cf-emacs-snapshot-text snapshot a b)))
-        (insert (propertize (concat "- " (cf-emacs-review--quote
-                                          (concat prefix old suffix)) "\n")
-                            'face 'diff-removed)
-                (propertize (concat "+ " (cf-emacs-review--quote
-                                          (concat prefix text suffix)) "\n")
-                            'face 'diff-added))))
+      (insert (propertize
+               (concat "- " (cf-emacs-review--field snapshot a b prefix suffix full) "\n")
+               'face 'diff-removed)
+              (propertize
+               (concat "+ " (cf-emacs-review--field text 0 (length text) prefix suffix full)
+                       "\n")
+               'face 'diff-added)))
     (put-text-property start (point) 'cf-review-index index)))
+
+(defun cf-emacs-review-detail ()
+  "Show the complete quoted rows for this edit.  Use q to return."
+  (interactive)
+  (let* ((index (cf-emacs-review--index))
+         (snapshot cf-emacs-review--snapshot)
+         (edit (aref cf-emacs-review--edits index))
+         (conflict (and cf-emacs-review--conflicts (aref cf-emacs-review--conflicts index)))
+         (selected (aref cf-emacs-review--selected index))
+         (detail (generate-new-buffer (format "*Edit %d %s*" (1+ index) (buffer-name))))
+         ready)
+    (unwind-protect
+        (progn
+          (with-current-buffer detail
+            (buffer-disable-undo)
+            (cf-emacs-review--insert snapshot index edit conflict selected t)
+            (goto-char (point-min))
+            (set-buffer-modified-p nil)
+            (cf-emacs-preview-mode)
+            (setq-local bidi-paragraph-direction 'left-to-right
+                        header-line-format " Full edit at time of opening    q Return to review"))
+          (pop-to-buffer-same-window detail)
+          (setq ready detail))
+      (unless ready (kill-buffer detail)))))
 
 (defun cf-emacs-review--render (start)
   "Render one page beginning at START without changing selection or checks."
@@ -318,10 +368,12 @@ With prefix CHECKED, require a passing check for this selection."
     (setq cf-emacs-review--page-start start
           cf-emacs-review--positions (make-vector (- end start) 0))
     (cl-loop for i from start below end
-             do (cf-emacs-review--insert cf-emacs-review--snapshot i
+             do (aset cf-emacs-review--positions (- i start) (point))
+                (cf-emacs-review--insert cf-emacs-review--snapshot i
                                          (aref cf-emacs-review--edits i)
                                          (and cf-emacs-review--conflicts
-                                              (aref cf-emacs-review--conflicts i))))
+                                              (aref cf-emacs-review--conflicts i))
+                                         (aref cf-emacs-review--selected i)))
     (goto-char (point-min))
     (set-buffer-modified-p nil)
     (setq cf-emacs-review--tick (buffer-chars-modified-tick))

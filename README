@@ -37,8 +37,10 @@ To inspect changes first, use M-x cf-emacs-chez-review.  Add C-u before
 M-x to send only selected lines or the current line.  Switch to the
 review window, move with n and p, and press SPC to exclude or include
 an edit.  Reviews show 100 edits at a time.  Use [ and ] to page,
-j to jump to an edit number and C to find the next conflict.  Press v
-to inspect the combined result in a read-only buffer and q to return.
+j to jump to an edit number and C to find the next conflict.  Long
+changes show the first and last 128 characters of each long field.
+Press d for the full edit or v for the combined result.  Both views
+are read-only.  Press q to return.
 Back in the review, a applies all checked edits in one undo step,
 including those on pages you haven't visited.  Conflicts start unchecked.
 Press q to discard the proposal.  This reviews only the returned edits.

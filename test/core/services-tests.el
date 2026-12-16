@@ -320,6 +320,53 @@
             (should (equal "X😀中\nZ" (buffer-string))))
         (when (buffer-live-p review) (kill-buffer review))))))
 
+(ert-deftest cf-review-long-fields ()
+  (require 'cf-emacs-review)
+  (save-window-excursion
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (let* ((source (current-buffer))
+             (left (make-string 128 ?中))
+             (right (make-string 128 ?😀))
+             (old (concat left "old" right))
+             (new (concat left "new\n" right))
+             (base (concat left "base!" right))
+             review detail)
+        (insert "<" old ">")
+        (setq review (cf-emacs-review-edits
+                      (cf-emacs-buffer-snapshot)
+                      (vector (vector 1 (1+ (length old)) new)) (vector base)))
+        (unwind-protect
+            (progn
+              (switch-to-buffer review)
+              (should (looking-at-p (regexp-quote "[ ] Line")))
+              (save-excursion
+                (dolist (n '(5 3 4))
+                  (should (search-forward (format "[%d chars omitted" n) nil t)))
+                (should (search-forward (concat right ">\"") nil t)))
+              (should-not (string-match-p "old\\|new\\|base!" (buffer-string)))
+              (let ((tick (buffer-chars-modified-tick)))
+                (execute-kbd-macro "d")
+                (setq detail (current-buffer))
+                (should (derived-mode-p 'cf-emacs-preview-mode))
+                (should buffer-read-only)
+                (should (search-forward (cf-emacs-review--quote base) nil t))
+                (should (search-forward (cf-emacs-review--quote (concat "<" old ">")) nil t))
+                (should (search-forward (cf-emacs-review--quote (concat "<" new ">")) nil t))
+                (execute-kbd-macro "q")
+                (should (eq review (current-buffer)))
+                (should-not (buffer-live-p detail))
+                (should (= tick (buffer-chars-modified-tick))))
+              (should-error (cf-emacs-review-apply) :type 'user-error)
+              (cf-emacs-review-toggle)
+              (should (= 1 (cf-emacs-review-apply))))
+          (when (buffer-live-p detail) (kill-buffer detail))
+          (when (buffer-live-p review) (kill-buffer review)))
+        (with-current-buffer source
+          (should (equal (buffer-string) (concat "<" new ">")))
+          (undo-only 1)
+          (should (equal (buffer-string) (concat "<" old ">"))))))))
+
 (ert-deftest cf-review-pages ()
   (require 'cf-emacs-review)
   (with-temp-buffer
