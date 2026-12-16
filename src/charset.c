@@ -38,6 +38,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "charset.h"
 #include "coding.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "sysstdio.h"
 #include "pdumper.h"
 
@@ -1476,50 +1480,94 @@ string_xstring_p (Lisp_Object string)
 }
 
 
-/* Find charsets in the string at PTR of NCHARS and NBYTES.
-
-   CHARSETS is a vector.  If Nth element is non-nil, it means the
-   charset whose id is N is already found.
-
-   It may lookup a translation table TABLE if supplied.  */
-
-static void
-find_charsets_in_text (const unsigned char *ptr, ptrdiff_t nchars,
-		       ptrdiff_t nbytes, Lisp_Object charsets,
-		       Lisp_Object table, bool multibyte)
+/* Classify the entire range independently of leaf and gap boundaries.
+   Even ASCII characters can map to another charset through TABLE.  */
+static Lisp_Object
+find_charsets_in_text (Lisp_Object string, ptrdiff_t from, ptrdiff_t to,
+                       Lisp_Object table)
 {
-  const unsigned char *pend = ptr + nbytes;
-
-  if (nchars == nbytes)
+  Lisp_Object charsets = make_nil_vector (charset_table.used);
+  specpdl_ref refs = SPECPDL_INDEX ();
+  bool buffer = NILP (string);
+  bool multibyte = (buffer
+                    ? !NILP (BVAR (current_buffer, enable_multibyte_characters))
+                    : STRING_MULTIBYTE (string));
+  ptrdiff_t byte = buffer ? CHAR_TO_BYTE (from) : 0;
+  ptrdiff_t end = buffer ? CHAR_TO_BYTE (to) : SBYTES (string);
+  struct text_reader reader;
+  Lisp_Object owner;
+  bool pinned = false;
+  if (multibyte && to - from == end - byte && (NILP (table) || from == to))
     {
-      if (multibyte)
-	ASET (charsets, charset_ascii, Qt);
-      else
-	while (ptr < pend)
-	  {
-	    int c = *ptr++;
-
-	    if (!NILP (table))
-	      c = translate_char (table, c);
-	    if (ASCII_CHAR_P (c))
-	      ASET (charsets, charset_ascii, Qt);
-	    else
-	      ASET (charsets, charset_eight_bit, Qt);
-	  }
+      ASET (charsets, charset_ascii, Qt);
+      byte = end;
     }
-  else
+
+  /* A set query needs only one lookup per distinct character.
+     For large selections a BMP bitmap costs 8 KiB regardless of length.  */
+  enum { bmp_bytes = 0x10000 / 8 };
+  unsigned char *seen = NULL;
+  if (multibyte && end - byte >= bmp_bytes)
     {
-      while (ptr < pend)
-	{
-	  int c = string_char_advance (&ptr);
-	  struct charset *charset;
-
-	  if (!NILP (table))
-	    c = translate_char (table, c);
-	  charset = CHAR_CHARSET (c);
-	  ASET (charsets, CHARSET_ID (charset), Qt);
-	}
+      seen = record_xmalloc (bmp_bytes);
+      memset (seen, 0, bmp_bytes);
     }
+  if (buffer && byte < end)
+    {
+      reader = text_reader_for (current_buffer);
+      pinned = text_reader_pin (&reader, &owner);
+    }
+
+  while (byte < end)
+    {
+      const unsigned char *p = buffer ? text_reader_resume (&reader, byte)
+                                      : SDATA (string) + byte;
+      ptrdiff_t stop = buffer ? min (reader.end, end) : end;
+      const unsigned char *limit = p + (stop - byte);
+      byte = stop;
+      while (p < limit)
+        {
+          if (NILP (table) && ASCII_CHAR_P (*p))
+            {
+              ASET (charsets, charset_ascii, Qt);
+              do
+                p++;
+              while (p < limit && ASCII_CHAR_P (*p));
+              continue;
+            }
+          int c = multibyte ? string_char_advance (&p) : *p++;
+          if (seen && c < 0x10000)
+            {
+              unsigned int mask = 1u << (c & 7);
+              if (seen[c >> 3] & mask)
+                continue;
+              seen[c >> 3] |= mask;
+            }
+          if (!NILP (table))
+            c = translate_char (table, c);
+          if (!multibyte)
+            ASET (charsets, ASCII_CHAR_P (c) ? charset_ascii : charset_eight_bit,
+                  Qt);
+          else
+            {
+              /* Loading a charset map can relocate strings and mutable
+                 buffer data.  Only pinned leaves survive the lookup.  */
+              if (!pinned)
+                byte = stop - (limit - p);
+              int id = CHARSET_ID (CHAR_CHARSET (c));
+              ASET (charsets, id, Qt);
+              if (!pinned)
+                break;
+            }
+        }
+    }
+  unbind_to (refs, Qnil);
+
+  Lisp_Object val = Qnil;
+  for (int i = charset_table.used - 1; i >= 0; i--)
+    if (!NILP (AREF (charsets, i)))
+      val = Fcons (CHARSET_NAME (charset_table.start + i), val);
+  return val;
 }
 
 DEFUN ("find-charset-region", Ffind_charset_region, Sfind_charset_region,
@@ -1532,46 +1580,8 @@ If the current buffer is unibyte, the returned list may contain
 only `ascii' and `eight-bit'.  */)
   (Lisp_Object beg, Lisp_Object end, Lisp_Object table)
 {
-  Lisp_Object charsets;
-  ptrdiff_t from, from_byte, to, stop, stop_byte;
-  int i;
-  Lisp_Object val;
-  bool multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
-
   validate_region (&beg, &end);
-  from = XFIXNAT (beg);
-  stop = to = XFIXNAT (end);
-
-  if (from < GPT && GPT < to)
-    {
-      stop = GPT;
-      stop_byte = GPT_BYTE;
-    }
-  else
-    stop_byte = CHAR_TO_BYTE (stop);
-
-  from_byte = CHAR_TO_BYTE (from);
-
-  charsets = make_nil_vector (charset_table.used);
-  while (1)
-    {
-      find_charsets_in_text (BYTE_POS_ADDR (from_byte), stop - from,
-			     stop_byte - from_byte, charsets, table,
-			     multibyte);
-      if (stop < to)
-	{
-	  from = stop, from_byte = stop_byte;
-	  stop = to, stop_byte = CHAR_TO_BYTE (stop);
-	}
-      else
-	break;
-    }
-
-  val = Qnil;
-  for (i = charset_table.used - 1; i >= 0; i--)
-    if (!NILP (AREF (charsets, i)))
-      val = Fcons (CHARSET_NAME (charset_table.start + i), val);
-  return val;
+  return find_charsets_in_text (Qnil, XFIXNAT (beg), XFIXNAT (end), table);
 }
 
 DEFUN ("find-charset-string", Ffind_charset_string, Sfind_charset_string,
@@ -1585,15 +1595,7 @@ only `ascii' and `eight-bit'. */)
 {
   CHECK_STRING (str);
 
-  Lisp_Object charsets = make_nil_vector (charset_table.used);
-  find_charsets_in_text (SDATA (str), SCHARS (str), SBYTES (str),
-			 charsets, table,
-			 STRING_MULTIBYTE (str));
-  Lisp_Object val = Qnil;
-  for (int i = charset_table.used - 1; i >= 0; i--)
-    if (!NILP (AREF (charsets, i)))
-      val = Fcons (CHARSET_NAME (charset_table.start + i), val);
-  return val;
+  return find_charsets_in_text (str, 0, SCHARS (str), table);
 }
 
 

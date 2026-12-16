@@ -3,6 +3,31 @@
 
 (require 'cf-emacs-snapshot)
 
+(defun core-benchmark-charsets ()
+  "Time five groups of five charset scans over indexed text."
+  (dolist (sample (list (cons "Han" "漢")
+                        (cons "Sparse" (concat (make-string 65536 ?a) "𠀀"))
+                        (cons "Distinct" (apply #'string (number-sequence #x4e00 #x8dff)))
+                        (cons "Mixed" "文件を開く한글𠀀")))
+    (with-temp-buffer
+      (let ((block (cdr sample))
+            (gc-cons-threshold most-positive-fixnum))
+        (while (< (length block) 65536)
+          (setq block (concat block block)))
+        (while (< (buffer-size) 1048576)
+          (insert block))
+        (internal--buffer-snapshot)
+        (unless (equal (find-charset-string block)
+                       (find-charset-region 1 (point-max)))
+          (error "Charset mismatch for %s" (car sample)))
+        (princ (format "%s (%d chars) ms/scan" (car sample) (buffer-size)))
+        (dotimes (_ 5)
+          (let ((start (current-time)))
+            (dotimes (_ 5)
+              (find-charset-region 1 (point-max)))
+            (princ (format " %.3f" (* 200 (float-time (time-since start)))))))
+        (terpri)))))
+
 (defun core-benchmark-view-switch (count)
   "Time COUNT round trips between two views of the same CJK text."
   (with-temp-buffer

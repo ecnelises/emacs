@@ -1161,6 +1161,17 @@ mode changes and gesture boundaries. The graphical suite sends synthetic
 samples through a real Cocoa view and checks events with `read-event`.
 Physical trackpad feel and momentum at buffer limits remain unverified.
 
+### CJK charset queries
+
+`find-charset-region` and `find-charset-string` now apply a supplied
+translation table to every multibyte character, including ASCII.
+Previously an ASCII span on one side of the gap could bypass translation.
+For example, mapping `a` to `漢` in `a字` no longer reports a spurious
+`ascii` charset. Elisp callers that want the original charsets should
+omit the optional table. Unibyte queries still report only `ascii` and
+`eight-bit`. No Scheme interface changes are required. See
+[Buffer architecture](BUFFER.md#charset-queries) for measurements.
+
 ### CJK display defaults
 
 The editor preloads `kinsoku` and enables `word-wrap-by-category`.

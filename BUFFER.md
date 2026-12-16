@@ -1165,6 +1165,31 @@ ISO-2022-JP, GB18030 and Korean ISO 8-bit. All matched. The snapshot
 suite checks narrowed output, indirect edits, annotations, translation
 keys, unibyte splits and preservation of the gap position.
 
+### Charset queries
+
+`find-charset-region` pins the shared root across charset map loads and
+reads scalar-aligned runs through the text reader. The same classifier
+accepts strings. After a lookup that could relocate mutable input it
+resumes at the saved byte offset. Unibyte and unindexed buffers still
+use the reader's fallback. No query copies the region. For multibyte
+scans of at least 8 KiB, an 8 KiB temporary bitmap tracks which BMP
+characters have already contributed to the result. Supplementary
+characters are looked up directly. Only a whole multibyte range known
+to be ASCII with no translation table can skip scanning nonempty text.
+
+Run `core-benchmark-charsets` from `test/core/transaction-benchmark.el`
+on an indexed buffer. The macOS arm64 Terminal results below are the
+median of five groups of five scans in milliseconds per query. Each
+sample has 1,048,576 characters except the sparse sample, which adds
+16 supplementary Han characters. Setup and initial capture are excluded.
+
+| Input | 052f5c89a32 | Leaf scan |
+| --- | ---: | ---: |
+| Repeated 漢 | 3.352 | 1.602 |
+| ASCII with 𠀀 every 65,537 characters | 0.538 | 0.269 |
+| Repeated U+4E00 through U+8DFF | 3.727 | 1.656 |
+| Repeated 文件を開く한글𠀀 | 4.040 | 2.377 |
+
 ### Encoding checks before a save
 
 `find-coding-systems-region-internal`, `check-coding-systems-region`

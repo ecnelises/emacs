@@ -367,6 +367,9 @@ still appear at their requested positions.  Other encodings read across
 text runs without moving the gap to make the source contiguous.
 Checking which encodings can represent the text also leaves the gap
 in place, including when reporting individual unsupported characters.
+find-charset-region scans the current Rope when available.  It now
+applies translation tables to ASCII runs even when a gap separates
+them from Han, kana or Hangul.  Omit TABLE to inspect the original text.
 
 In CMake builds, ordinary multibyte buffers start with an empty Rope.
 Opening a Unicode file builds its index during decoding, so the first
