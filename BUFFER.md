@@ -1118,6 +1118,42 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(core-benchmark-decode-bytes 16)"
 ```
 
+### Matching a replacement file
+
+`insert-file-contents` with REPLACE compares the accessible text with
+raw file blocks or decoded text. Each comparison stops at the nearest
+run boundary in either input. Readers use the current full Rope where
+available and otherwise borrow the two physical spans. The conversion
+buffer no longer needs a gap move or a contiguous base pointer. When
+detection switches to decoding, the comparison restarts at the beginning
+of the restriction. The mismatch expands to whole characters.
+
+For raw input a separate exclusive upper offset moves backward after
+each block. The file descriptor itself advances during reads. The scan
+stops before either input overlaps its matching prefix. File insertion
+reserves space only for the unmatched byte range. With 40 distinct
+32 KiB runs after a two-byte header, changing byte two previously
+reported 1,277,953 inserted bytes and moved a marker from 8 to 2.
+The result is now one inserted byte and the marker stays at 8. Tests
+cover explicit file ranges, narrowing and a four-byte Han replacement.
+
+Run `(core-benchmark-buffer-load $mib nil 'replace)` with the direct
+UTF-8 benchmark below. After the visit, the benchmark changes one Han
+character at the midpoint and reloads the file. The timed call includes
+reading, decoding, matching both ends and editing the buffer. These
+macOS Terminal medians compare 05f03e45039 and this change over three
+visits per process, using separate processes for each build and size.
+
+| MiB | Previous ms | New ms |
+| ---: | ---: | ---: |
+| 1 | 3.515 | 3.117 |
+| 16 | 58.581 | 52.723 |
+| 100 | 355.892 | 323.845 |
+| 500 | 1785.774 | 1609.685 |
+
+Decoded reloads still stage the entire input in a conversion buffer.
+The cost remains linear in file size even for a one-character change.
+
 ### Direct UTF-8 input
 
 The next change removes a gap-wide move for regular files whose size

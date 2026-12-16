@@ -622,6 +622,14 @@ undo. On macOS a relocated mapping transfers only the prefix when the
 Rope supplies the suffix. Once the read starts, streaming growth keeps
 all staged input. Elisp and Scheme file APIs are unchanged.
 
+With REPLACE, `insert-file-contents` now compares text runs in both
+directions. A backward scan previously re-read the same block and could
+replace much of an unchanged suffix. The returned insertion count can
+therefore be smaller and markers in that suffix keep their positions
+relative to the text. Elisp callers needing the total accessible length
+can use `(- (point-max) (point-min))` after the call. Scheme coordinates
+are unchanged. The decoded path still needs a conversion buffer.
+
 GC can shrink a large gap using the current full Rope. On macOS,
 views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.

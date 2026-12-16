@@ -36,6 +36,7 @@ With APPEND-TEST, also time the first insertion at the end of the file.
 Use the symbol `middle' instead to time navigation and a midpoint edit.
 Use `growth' to paste 96 KiB at the midpoint with the gap at EOF.
 Use `file' to insert the first 96 KiB from disk at the same midpoint.
+Use `replace' to reload a file with one changed character in the middle.
 Use `compact' to delete the middle three quarters and measure GC and undo."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
@@ -73,7 +74,22 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                       (when (eq append-test 'compact)
                         (core-benchmark--compact snapshot size row)
                         (set-buffer-modified-p nil))
-                      (when (and append-test (not (eq append-test 'compact)))
+                      (when (eq append-test 'replace)
+                        (let ((at (/ size 2)))
+                          (goto-char (+ 2 at))
+                          (delete-char 1)
+                          (insert "丮")
+                          (let* ((start (current-time))
+                                 (n (cadr (insert-file-contents path nil nil nil t)))
+                                 (ms (* 1000 (float-time (time-since start)))))
+                            (unless (and (= n 1) (= (buffer-size) size)
+                                         (equal row (cf-emacs-snapshot-text
+                                                     (cf-emacs-buffer-snapshot)
+                                                     at (+ at (length row)))))
+                              (error "Incorrect replacement"))
+                            (princ (format "replace %.3f ms\n" ms))))
+                        (set-buffer-modified-p nil))
+                      (when (and append-test (not (memq append-test '(compact replace))))
                         (when (memq append-test '(growth file))
                           (goto-char (point-max))
                           (insert "x")

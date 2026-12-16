@@ -4251,19 +4251,59 @@ restore_window_points (Lisp_Object window_markers, ptrdiff_t inserted,
       }
 }
 
-/* Make sure the gap is at Z_BYTE.  This is required to treat buffer
-   text as a linear C char array.  */
-static void
-maybe_move_gap (struct buffer *b)
+/* Match up to LIMIT bytes of buffer text against a file block or the
+   decoded buffer.  AT is a buffer byte position, OFFSET a zero-based
+   input offset.  Both are exclusive upper bounds for backward scans.
+   Neither reader survives a callback or another file read.  */
+static ptrdiff_t
+match_file_bytes (struct text_reader *text, ptrdiff_t at,
+                  struct text_reader *decoded, const char *block,
+                  ptrdiff_t offset, ptrdiff_t limit, bool backward)
 {
-  if (BUF_GPT_BYTE (b) != BUF_Z_BYTE (b))
+  ptrdiff_t matched = 0;
+  while (matched < limit)
     {
-      struct buffer *cb = current_buffer;
+      ptrdiff_t step = backward ? -matched - 1 : matched;
+      ptrdiff_t pos = at + step;
+      const unsigned char *a = text_reader_at (text, pos);
+      ptrdiff_t n = min (limit - matched, backward ? pos - text->start + 1
+                         : text->end - pos);
+      const unsigned char *b;
+      if (decoded)
+        {
+          ptrdiff_t source = BEG_BYTE + offset + step;
+          b = text_reader_at (decoded, source);
+          n = min (n, backward ? source - decoded->start + 1
+                   : decoded->end - source);
+        }
+      else
+        b = (const unsigned char *) block + (offset + step);
 
-      set_buffer_internal (b);
-      move_gap_both (Z, Z_BYTE);
-      set_buffer_internal (cb);
+      ptrdiff_t shift = backward ? 1 - n : 0;
+      if (memcmp (a + shift, b + shift, n) != 0)
+        {
+          for (ptrdiff_t i = 0; i < n; ++i)
+            {
+              ptrdiff_t index = backward ? -i : i;
+              if (a[index] != b[index])
+                return matched + i;
+            }
+        }
+      matched += n;
     }
+  return matched;
+}
+
+/* Round a byte mismatch outwards to keep whole characters in the
+   replacement.  Neither accessible endpoint needs a byte lookup.  */
+static ptrdiff_t
+file_change_boundary (struct text_reader *text, ptrdiff_t byte, int direction)
+{
+  if (!NILP (BVAR (text->buffer, enable_multibyte_characters)))
+    while (byte > BEGV_BYTE && byte < ZV_BYTE
+           && !CHAR_HEAD_P (*text_reader_at (text, byte)))
+      byte += direction;
+  return byte;
 }
 
 /* In FD, position to POS relative to WHENCE.  Return the resulting
@@ -4736,11 +4776,11 @@ by calling `format-decode', which see.  */)
 	      break;
 	    }
 
-	  ptrdiff_t bufpos = 0;
-	  ptrdiff_t bufposlim = min (nread, same_at_end - same_at_start);
-	  while (bufpos < bufposlim
-		 && FETCH_BYTE (same_at_start) == read_buf[bufpos])
-	    same_at_start++, bufpos++;
+          struct text_reader text = text_reader_for (current_buffer);
+          ptrdiff_t limit = min (nread, same_at_end - same_at_start);
+          ptrdiff_t bufpos = match_file_bytes (&text, same_at_start, NULL,
+                                               read_buf, 0, limit, false);
+          same_at_start += bufpos;
 	  /* If we found a discrepancy, stop the scan.  */
 	  if (bufpos != nread)
 	    break;
@@ -4786,31 +4826,22 @@ by calling `format-decode', which see.  */)
 	    }
 	}
 
-      /* Count how many bytes in the file's end match the buffer's end.
-	 However, don't waste time if decoding is necessary.  */
-
+      /* The descriptor ends each read at the high end of the block.
+         Advance the comparison cursor to its low end independently.
+         Bound both inputs by their still unmatched lengths.  */
+      off_t scan_end = giveup_match_end ? 0 : endpos;
       while (!giveup_match_end)
-	{
-	  ptrdiff_t nread, bufpos, trial;
+        {
+          off_t first = beg_offset + (same_at_start - BEGV_BYTE);
+          if (scan_end <= first || same_at_end <= same_at_start)
+            break;
+          ptrdiff_t trial = min (scan_end - first, same_at_end - same_at_start);
+          trial = min (trial, sizeof read_buf);
+          scan_end -= trial;
+          curpos = xlseek (fd, scan_end, SEEK_SET, orig_filename);
 
-	  /* How much can we scan in the next step?  Compare with poslim
-	     to prevent overlap of the matching head with the matching tail.
-	     The 'same_at_start_pos' limit prevents overlap in the buffer's
-	     head and tail, and the 'file_overlap_pos' limit prevents
-	     overlap in the inserted file's head and tail.  */
-	  off_t same_at_start_pos = beg_offset + (same_at_start - BEGV_BYTE);
-	  off_t file_overlap_pos = endpos - (same_at_end - same_at_start);
-	  off_t poslim = max (same_at_start_pos, file_overlap_pos);
-	  /* Do not scan more than sizeof read_buf at a time, and stop
-	     the scan if it can go no more.  */
-	  trial = min (curpos - poslim, sizeof read_buf);
-	  if (trial == 0)
-	    break;
-
-	  curpos = xlseek (fd, -trial, SEEK_CUR, orig_filename);
-
-	  nread = emacs_full_read (fd, read_buf, trial);
-	  curpos += nread;
+          ptrdiff_t nread = emacs_full_read (fd, read_buf, trial);
+          curpos += nread;
 	  if (nread < trial)
 	    {
 	      if (nread < 0)
@@ -4822,20 +4853,19 @@ by calling `format-decode', which see.  */)
 
 	  /* Scan this bufferful from the end, comparing with
 	     the Emacs buffer.  */
-	  bufpos = nread;
-
-	  while (bufpos > 0
-		 && FETCH_BYTE (same_at_end - 1) == read_buf[bufpos - 1])
-	    same_at_end--, bufpos--;
+          struct text_reader text = text_reader_for (current_buffer);
+          ptrdiff_t matched = match_file_bytes (&text, same_at_end, NULL,
+                                                read_buf, nread, nread, true);
+          same_at_end -= matched;
 
 	  /* If we found a discrepancy, stop the scan.
 	     Otherwise loop around and scan the preceding bufferful.  */
-	  if (bufpos != 0)
+	  if (matched != nread)
 	    {
 	      /* If this discrepancy is because of code conversion,
 		 we cannot use this method; giveup and try the other.  */
 	      if (same_at_end > same_at_start
-		  && FETCH_BYTE (same_at_end - 1) >= 0200
+		  && *text_reader_at (&text, same_at_end - 1) >= 0200
 		  && ! NILP (BVAR (current_buffer, enable_multibyte_characters))
 		  && (CODING_MAY_REQUIRE_DECODING (&coding)))
 		giveup_match_end = true;
@@ -4848,22 +4878,10 @@ by calling `format-decode', which see.  */)
 	  ptrdiff_t temp;
           specpdl_ref this_count = SPECPDL_INDEX ();
 
-	  /* We win!  We can handle REPLACE the optimized way.  */
+          struct text_reader text = text_reader_for (current_buffer);
 
-	  /* Extend the start of non-matching text area to multibyte
-             character boundary.  */
-	  if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	    while (same_at_start > BEGV_BYTE
-		   && ! CHAR_HEAD_P (FETCH_BYTE (same_at_start)))
-	      same_at_start--;
-
-	  /* Extend the end of non-matching text area to multibyte
-             character boundary.  */
-	  if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	    while (same_at_end < ZV_BYTE
-		   && ! CHAR_HEAD_P (FETCH_BYTE (same_at_end)))
-	      same_at_end++;
-
+          same_at_start = file_change_boundary (&text, same_at_start, -1);
+          same_at_end = file_change_boundary (&text, same_at_end, 1);
 	  same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
 
 	  /* Arrange to read only the nonmatching middle part of the file.  */
@@ -4914,8 +4932,6 @@ by calling `format-decode', which see.  */)
     {
       ptrdiff_t same_at_start_charpos;
       ptrdiff_t inserted_chars;
-      ptrdiff_t bufpos;
-      unsigned char *decoded;
       ptrdiff_t temp;
       ptrdiff_t this;
       specpdl_ref this_count = SPECPDL_INDEX ();
@@ -4980,19 +4996,17 @@ by calling `format-decode', which see.  */)
 
       coding_system = CODING_ID_NAME (coding.id);
       set_coding_system = true;
-      maybe_move_gap (XBUFFER (conversion_buffer));
-      decoded = BUF_BEG_ADDR (XBUFFER (conversion_buffer));
-      inserted = (BUF_Z_BYTE (XBUFFER (conversion_buffer))
-		  - BUF_BEG_BYTE (XBUFFER (conversion_buffer)));
-
-      /* Compare the beginning of the converted string with the buffer
-	 text.  */
-
-      bufpos = 0;
-      ptrdiff_t bufposlim = min (inserted, same_at_end - same_at_start);
-      while (bufpos < bufposlim
-	     && FETCH_BYTE (same_at_start) == decoded[bufpos])
-	same_at_start++, bufpos++;
+      struct text_reader text = text_reader_for (current_buffer);
+      struct text_reader decoded = text_reader_for (XBUFFER (conversion_buffer));
+      inserted = BUF_Z_BYTE (decoded.buffer) - BEG_BYTE;
+      /* Detection may have abandoned a partial raw comparison.  Compare
+         the decoded input from the beginning of the accessible text.  */
+      same_at_start = BEGV_BYTE;
+      same_at_end = ZV_BYTE;
+      ptrdiff_t limit = min (inserted, ZV_BYTE - BEGV_BYTE);
+      ptrdiff_t bufpos = match_file_bytes (&text, same_at_start, &decoded,
+                                           NULL, 0, limit, false);
+      same_at_start += bufpos;
 
       /* If the file matches the head of buffer completely,
 	 there's no need to replace anything.  */
@@ -5013,33 +5027,14 @@ by calling `format-decode', which see.  */)
 	  goto handled;
 	}
 
-      /* Extend the start of non-matching text area to the previous
-	 multibyte character boundary.  */
-      if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	while (same_at_start > BEGV_BYTE
-	       && ! CHAR_HEAD_P (FETCH_BYTE (same_at_start)))
-	  same_at_start--;
+      same_at_start = file_change_boundary (&text, same_at_start, -1);
+      /* Exclude the common prefix in both inputs.  */
+      limit = min (inserted - (same_at_start - BEGV_BYTE),
+                   same_at_end - same_at_start);
+      same_at_end -= match_file_bytes (&text, same_at_end, &decoded, NULL,
+                                       inserted, limit, true);
 
-      /* Scan this bufferful from the end, comparing with the Emacs
-	 buffer.  Compare with bufposlim to prevent overlap of the
-	 matching head with the matching tail.  The 'same_at_start -
-	 BEGV_BYTE' limit prevents overlap in the buffer's head and
-	 tail, and the 'inserted - (same_at_end - same_at_start)' limit
-	 prevents overlap in the inserted file's head and tail.  */
-      bufposlim = max (same_at_start - BEGV_BYTE,
-		       inserted - (same_at_end - same_at_start));
-      bufpos = inserted;
-      while (bufposlim < bufpos
-	     && FETCH_BYTE (same_at_end - 1) == decoded[bufpos - 1])
-	same_at_end--, bufpos--;
-
-      /* Extend the end of non-matching text area to the next
-	 multibyte character boundary.  */
-      if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	while (same_at_end < ZV_BYTE
-	       && ! CHAR_HEAD_P (FETCH_BYTE (same_at_end)))
-	  same_at_end++;
-
+      same_at_end = file_change_boundary (&text, same_at_end, 1);
       same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
 
       /* If display currently starts at beginning of line,
@@ -5126,7 +5121,7 @@ by calling `format-decode', which see.  */)
   /* Ensure the gap is at least one byte larger than needed for the
      estimated insertion, so that in the usual case we read
      without reallocating.  */
-  off_t inserted_estimate = likely_end - beg_offset;
+  off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
   ptrdiff_t needed = 0;
   if (GAP_SIZE <= inserted_estimate)
     {

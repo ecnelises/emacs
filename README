@@ -364,6 +364,9 @@ the left, it restores the suffix once at its final address.  On macOS
 aligned pages can stay shared until written.  Edits that change
 alignment can still require copying.  Inserting a file into an existing
 buffer uses the same space reservation before reading its first byte.
+When reloading a file, insert-file-contents with REPLACE compares runs
+from both ends and preserves markers in the unchanged suffix even when
+it spans multiple reads.  Decoded input can be compared across a gap.
 
 After a large deletion, garbage collection can shrink the writable
 view and restore the surviving suffix from the Rope.  On macOS the
