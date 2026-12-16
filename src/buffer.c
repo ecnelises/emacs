@@ -2520,6 +2520,30 @@ swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
   other->overlays = tmp;
 }
 
+#ifdef EMACS_CORE
+/* Old snapshots must keep their original source and tick.  A whole
+   slice shares the immutable directory, even for a narrowed buffer.  */
+static Lisp_Object
+snapshot_for_swap (struct buffer *from)
+{
+  if (!buffer_text_snapshot (from))
+    {
+      /* A stale or partial root cannot travel with the layout.  */
+      if (BUF_Z (from) != BEG)
+        (void) BUF_BEG_ADDR (from);
+      return Qnil;
+    }
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = emacs_rope_slice (buffer_text_rope (from), 0,
+                              BUF_Z (from) - BEG, &allocated);
+  if (!s->rope)
+    memory_full (BUF_Z_BYTE (from) - BEG_BYTE);
+  return detached_snapshot (s, allocated);
+}
+#endif
+
 DEFUN ("buffer-swap-text", Fbuffer_swap_text, Sbuffer_swap_text,
        1, 1, 0,
        doc: /* Swap the text between current buffer and BUFFER.
@@ -2565,9 +2589,15 @@ results, see Info node `(elisp)Swapping Text'.  */)
     bset_##field (current_buffer, tmp##field);			\
   } while (0)
 
-  /* Snapshot roots stay with their owners.  */
-  (void) BEG_ADDR;
-  (void) BUF_BEG_ADDR (other_buffer);
+#ifdef EMACS_CORE
+  /* Prepare both versions before mutating either buffer.  */
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object incoming[2] = {Qnil, Qnil};
+  record_gc_roots (incoming, 2);
+  incoming[0] = snapshot_for_swap (other_buffer);
+  if (other_buffer != current_buffer)
+    incoming[1] = snapshot_for_swap (current_buffer);
+#endif
   swapfield (own_text, struct buffer_text);
   eassert (current_buffer->text == &current_buffer->own_text);
   eassert (other_buffer->text == &other_buffer->own_text);
@@ -2618,6 +2648,13 @@ results, see Info node `(elisp)Swapping Text'.  */)
   modiff_incr (&version, 1);
   MODIFF = CHARS_MODIFF = version;
   BUF_MODIFF (other_buffer) = BUF_CHARS_MODIFF (other_buffer) = version;
+#ifdef EMACS_CORE
+  /* Window marker repair below can already read the incoming text.  */
+  publish_buffer_root (current_buffer, incoming[0]);
+  if (other_buffer != current_buffer)
+    publish_buffer_root (other_buffer, incoming[1]);
+  unbind_to (refs, Qnil);
+#endif
   modiff_incr (&current_buffer->text->overlay_modiff, 1);
   modiff_incr (&other_buffer->text->overlay_modiff, 1);
   /* Neither incoming text shares a display baseline with its new owner.  */

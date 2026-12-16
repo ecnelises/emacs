@@ -535,8 +535,8 @@ when there is no allocation. Deleting all text needs no payload.
 It copies the prefix and suffix around the current split and writes
 the gap and end sentinels before exposing the allocation. Empty text
 needs only the gap and terminator. A raw request can now fail during
-allocation. Changing multibyteness, swapping buffer text, dumping and
-partial capture can require this path. Pinned raw readers and staged
+allocation. Changing multibyteness, dumping and partial capture can
+require this path. Pinned raw readers and staged
 decoder input still have physical storage. After a complete tail run
 is frozen, its unpinned staging allocation can be freed in full.
 
@@ -615,6 +615,44 @@ In separate 500 MiB runs, calling `buffer-swap-text` with an empty
 buffer at this point took a median 7.405 ms including the forced fill.
 That build kept its allocation and could retain old resident pages.
 These timings do not measure RSS savings or interactive redraw.
+
+### Swapping buffer text
+
+Before `buffer-swap-text` moves any state, it prepares both incoming
+handles and protects them from GC. A whole-range `emacs_rope_slice`
+shares the page directory, including text outside the restriction.
+The original handles keep their source and version. After exchanging
+the layouts, views and undo lists, the editor advances both ticks
+beyond the previous maximum and publishes the new roots before
+repairing window markers. Initialization and ordinary full edits use
+the same owner-aware publication function.
+
+When only one side has a complete current root, that side still shares
+its index. The other side moves its raw layout and clears the destination
+root and history baseline. A self-swap creates one fresh version.
+Neither side can be indirect or have live indirect buffers.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-buffer-swap size))"
+```
+
+Each trial swaps a deferred U+20000 document with an empty indexed
+buffer while retaining the source snapshot. Only the swap is timed.
+These are macOS arm64 Terminal medians of three fresh pairs per size,
+one process per build.
+
+| MiB | 467cf861cc2 (ms) | Shared versions (ms) |
+| ---: | ---: | ---: |
+| 1 | 0.062 | 0.001 |
+| 16 | 0.836 | 0.001 |
+| 100 | 5.502 | 0.002 |
+| 500 | 24.241 | 0.002 |
+
+The first 1 MiB calls took 1.548 and 1.344 ms. Warm measurements
+approach the timer's microsecond resolution. All twelve new receivers
+remained deferred. Marker chains and live windows still require work.
+The benchmark excludes setup, redraw and future raw address requests.
 
 ### Deferred growth and batch replacement
 

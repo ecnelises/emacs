@@ -171,6 +171,29 @@
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
+(defun core-benchmark-buffer-swap (mib)
+  "Swap MIB MiB of supplementary Han with an empty indexed buffer."
+  (dotimes (_ 3)
+    (with-temp-buffer
+      (internal--buffer-snapshot)
+      (insert (make-string (ash mib 18) ?𠀀))
+      (let ((source (current-buffer))
+            (old (internal--snapshot-root)))
+        (with-temp-buffer
+          (internal--buffer-snapshot)
+          (garbage-collect)
+          (unless (with-current-buffer source (internal--buffer-view-deferred-p))
+            (error "Expected deferred source"))
+          (let ((start (current-time)))
+            (buffer-swap-text source)
+            (let ((ms (* 1000 (float-time (time-since start)))))
+              (unless (and (zerop (buffer-size source))
+                           (= (buffer-size) (internal--snapshot-length old))
+                           (= (char-after 1) ?𠀀) (= (char-before (point-max)) ?𠀀))
+                (error "Unexpected swapped text"))
+              (princ (format "%d MiB swap %.6f ms deferred=%S\n"
+                             mib ms (internal--buffer-view-deferred-p))))))))))
+
 (defun core-benchmark-shared-layout (mib)
   "Measure process memory for four independent copies of MIB MiB of Han."
   (with-temp-buffer

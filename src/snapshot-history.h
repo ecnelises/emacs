@@ -39,6 +39,7 @@ extern void restore_rope_changes (const struct emacs_rope *,
 extern void insert_snapshot_text (Lisp_Object);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
 extern void publish_buffer_edit (Lisp_Object);
+extern void publish_buffer_root (struct buffer *, Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.
    A history holds no text, Lisp objects or references to old roots.  */

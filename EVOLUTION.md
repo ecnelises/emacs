@@ -567,6 +567,21 @@ nonempty text currently has no writable allocation.
 
 See [editor timings and remaining copies](BUFFER.md#deferred-writable-view).
 
+### Swapping buffer text
+
+`buffer-swap-text` now gives each receiving buffer a new snapshot handle
+sharing the incoming full Rope. The handle carries the receiving owner
+and the new character tick. A narrowed buffer keeps its full text and
+moves its accessible range with the text. Old snapshots retain their
+original owner, tick and contents. A raw or partially indexed incoming
+buffer clears the receiving owner's cached root.
+
+Elisp and Scheme edit APIs are unchanged. After a swap, take a fresh
+snapshot and recompute edits against that version. Swapping back does
+not revive an outstanding Chez request. Indirect buffers and bases
+with live indirect buffers remain ineligible. See the
+[swap benchmark](BUFFER.md#swapping-buffer-text).
+
 ### Transposition and live positions
 
 `Transaction::transpose(a, b, c, d)` exchanges two ordered half-open

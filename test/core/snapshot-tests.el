@@ -3587,6 +3587,103 @@
       (when (buffer-live-p source) (kill-buffer source))
       (kill-buffer target))))
 
+(ert-deftest core-snapshot-swap-versions ()
+  (with-temp-buffer
+    (let ((left (current-buffer))
+          (right (generate-new-buffer " *swap-versions*"))
+          (a (concat "前" (make-string 340000 ?漢) "後"))
+          (b (concat "始か\u3099" (make-string 262144 ?𠀀) "한終"))
+          old-a old-b mark)
+      (unwind-protect
+          (progn
+            (internal--buffer-snapshot)
+            (insert a)
+            (buffer-enable-undo)
+            (setq old-a (internal--snapshot-root))
+            (with-current-buffer right
+              (internal--buffer-snapshot)
+              (insert b)
+              (buffer-enable-undo)
+              (goto-char 4)
+              (setq mark (copy-marker 4)
+                    old-b (internal--snapshot-root))
+              (narrow-to-region 2 (1- (point-max))))
+            (buffer-swap-text right)
+            (garbage-collect)
+            (should (eq left (marker-buffer mark)))
+            (should (= 4 mark (point)))
+            (should (= 2 (point-min)))
+            (should (= (length b) (point-max)))
+            (should (eq (char-after) ?𠀀))
+            (widen)
+            (should (internal--buffer-view-deferred-p))
+            (should (zerop (internal--snapshot-copied-bytes
+                            (core-snapshot--published b))))
+            (should-error (internal--snapshot-commit old-b '([0 1 "x"])))
+            (with-current-buffer right
+              (should (internal--buffer-view-deferred-p))
+              (should (zerop (internal--snapshot-copied-bytes
+                              (core-snapshot--published a))))
+              (should-error (internal--snapshot-commit old-a '([0 1 "x"]))))
+            (buffer-swap-text right)
+            ;; The contents and original owners match again, the ticks do not.
+            (should-error (internal--snapshot-commit old-a '([0 1 "x"])))
+            (should (equal a (internal--snapshot-copy-text old-a)))
+            (should (equal b (internal--snapshot-copy-text old-b)))
+            (atomic-change-group
+              (internal--snapshot-commit (internal--snapshot-root) '([1 1 "字"])))
+            (should (eq (char-after 2) ?字))
+            (primitive-undo 1 buffer-undo-list)
+            (core-snapshot--published a)
+            (should (internal--buffer-view-deferred-p))
+            (with-current-buffer right
+              (should (eq right (marker-buffer mark)))
+              (set-buffer-multibyte nil)
+              (should (equal (buffer-string) (encode-coding-string b 'utf-8-unix)))))
+        (kill-buffer right)))))
+
+(ert-deftest core-snapshot-swap-partial ()
+  (with-temp-buffer
+    (insert "前あ後")
+    (narrow-to-region 2 3)
+    (let ((source (current-buffer)) (partial (internal--buffer-snapshot)))
+      (with-temp-buffer
+        (internal--buffer-snapshot)
+        (insert "𠀀")
+        (buffer-swap-text source)
+        (should-not (internal--snapshot-root))
+        (should (equal "あ" (buffer-string)))
+        (widen)
+        (should (equal "前あ後" (buffer-string)))
+        (should (equal "あ" (internal--snapshot-copy-text partial))))
+      (core-snapshot--published "𠀀")
+      (let ((old (internal--snapshot-root)))
+        (buffer-swap-text source)
+        (should (internal--buffer-view-deferred-p))
+        (should-not (internal--snapshot-restrict old))
+        (core-snapshot--published "𠀀")))))
+
+(ert-deftest core-snapshot-swap-unibyte ()
+  (with-temp-buffer
+    (let ((source (current-buffer)) (raw (unibyte-string 0 255 128)))
+      (internal--buffer-snapshot)
+      (insert "𠀀かな한")
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert raw)
+        (buffer-swap-text source)
+        (should (internal--buffer-view-deferred-p))
+        (core-snapshot--published "𠀀かな한")
+        (with-current-buffer source
+          (should-not (internal--snapshot-root))
+          (should-not enable-multibyte-characters)
+          (should (equal raw (buffer-string))))
+        (buffer-swap-text source)
+        (should (equal raw (buffer-string))))
+      (garbage-collect)
+      (should (internal--buffer-view-deferred-p))
+      (core-snapshot--published "𠀀かな한"))))
+
 (ert-deftest core-snapshot-deferred-compatibility ()
   (let* ((text (concat (make-string (ash 1 18) ?𠀀) "東京한국"))
          (other (generate-new-buffer " *swap*")))
@@ -3598,7 +3695,8 @@
           (buffer-swap-text other)
           (should (= (point-max) 1))
           (with-current-buffer other
-            (should-not (internal--buffer-view-deferred-p))
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published text)
             (should (equal (buffer-string) text)))
           (internal--buffer-snapshot)
           (insert text)

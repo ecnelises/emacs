@@ -1126,6 +1126,9 @@
                           core-snapshot-deferred-batch
                           core-snapshot-deferred-growth
                           core-snapshot-deferred-cjk
+                          core-snapshot-swap-versions
+                          core-snapshot-swap-partial
+                          core-snapshot-swap-unibyte
                           core-snapshot-deferred-compatibility
                           core-snapshot-undo-whole-version
                           core-snapshot-undo-batch-origin core-snapshot-undo-batch-hooks

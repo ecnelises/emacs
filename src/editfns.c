@@ -1725,6 +1725,31 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   return result;
 }
 
+/* Bind a fresh full version without switching buffers.  An unindexed
+   incoming layout has no reusable baseline in its new owner.  */
+void
+publish_buffer_root (struct buffer *owner, Lisp_Object root)
+{
+  eassert (!owner->base_buffer);
+  if (NILP (root))
+    {
+      owner->snapshot_root_ = Qnil;
+      if (owner->text->snapshot_history)
+        owner->text->snapshot_history->version = 0;
+      return;
+    }
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  struct emacs_rope_position end = emacs_rope_end (s->rope);
+  eassert (end.character == BUF_Z (owner) - BEG
+           && end.byte == BUF_Z_BYTE (owner) - BEG_BYTE);
+  s->characters = end.character;
+  s->bytes = end.byte;
+  XSETBUFFER (s->source, owner);
+  s->version = BUF_CHARS_MODIFF (owner);
+  s->begin = BEG;
+  install_snapshot (root, BEG_BYTE);
+}
+
 /* The new buffer need not be current.  Avoid switching views or
    running Lisp during initialization.  */
 void
@@ -1740,12 +1765,9 @@ initialize_empty_snapshot (struct buffer *b)
   if (!s->rope)
     memory_full (0);
   consing_until_gc -= (ptrdiff_t) allocated;
-  XSETBUFFER (s->source, b);
-  s->version = BUF_CHARS_MODIFF (b);
-  s->begin = BEG;
   Lisp_Object root;
   XSETPSEUDOVECTOR (root, s, PVEC_SNAPSHOT);
-  install_snapshot (root, BEG_BYTE);
+  publish_buffer_root (b, root);
 }
 
 static Lisp_Object
@@ -1794,12 +1816,7 @@ publish_edit (Lisp_Object candidate, ptrdiff_t begin, ptrdiff_t origin)
 void
 publish_buffer_edit (Lisp_Object candidate)
 {
-  struct Lisp_Snapshot *s = XSNAPSHOT (candidate);
-  struct emacs_rope_position end = emacs_rope_end (s->rope);
-  eassert (end.character == Z - BEG && end.byte == Z_BYTE - BEG_BYTE);
-  s->characters = end.character;
-  s->bytes = end.byte;
-  publish_edit (candidate, BEG, BEG_BYTE);
+  publish_buffer_root (XBUFFER (snapshot_owner ()), candidate);
 }
 
 DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
