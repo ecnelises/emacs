@@ -210,6 +210,7 @@ enum { GAP_BYTES_DFL = 2000 };
    its allocation.  Keep the reserve independent of the logical gap.  */
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define BUFFER_VIEW_RESERVE 16384
+enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
 
 /* Minimum gap size after compact_buffer, in bytes.  Also

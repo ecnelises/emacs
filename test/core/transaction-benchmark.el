@@ -108,11 +108,11 @@
           (error "Unexpected insertion")))
       (garbage-collect))))
 
-(defun core-benchmark-transpose ()
-  "Exchange unequal ends of a 4 MiB Han payload with 32 fixed markers."
+(defun core-benchmark-transpose (&optional mib)
+  "Exchange unequal ends of MIB (default 4) MiB of Han with 32 fixed markers."
   (dotimes (_ 3)
     (with-temp-buffer
-      (let ((n (ash 1 20)) marks)
+      (let* ((n (ash (or mib 4) 18)) (step (/ n 64)) marks)
         (insert "漢" (make-string n ?𠀀) "ab한")
         (goto-char (/ n 2))
         (insert "x")
@@ -120,8 +120,8 @@
         (internal--buffer-snapshot)
         ;; Alternate between distant positions in the marker chain.
         (dotimes (i 16)
-          (push (copy-marker (+ 2 (* i 16384))) marks)
-          (push (copy-marker (- n (* i 16384))) marks))
+          (push (copy-marker (+ 2 (* i step))) marks)
+          (push (copy-marker (- n (* i step))) marks))
         (garbage-collect)
         (let ((start (current-time)))
           (transpose-regions 1 2 (+ n 2) (+ n 5) t)
@@ -130,7 +130,8 @@
                          (equal (buffer-substring 1 4) "ab한")
                          (= (char-before (point-max)) ?漢))
               (error "Invalid transposition"))
-            (princ (format "transpose %.3f ms\n" ms))))))))
+            (princ (format "transpose %d MiB %.3f ms deferred=%S\n"
+                           (or mib 4) ms (internal--buffer-view-deferred-p)))))))))
 
 (defun core-benchmark-batch-undo (mib)
   "Replace eight adjacent equal runs of supplementary Han, then undo."

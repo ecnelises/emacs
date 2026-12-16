@@ -574,6 +574,13 @@ uses Elisp change records. Eligible records share the intervening
 text with the old root. With undo disabled and no fontification callback, the editor
 skips the unused undo string.
 
+The editor now computes the gap's byte offset in the new root without
+requesting the old byte array. On the malloc backend, an exchange
+keeps an already deferred view lazy. A populated view becomes deferred
+when updating it would write at least 1 MiB. This includes the middle
+when the two ranges differ in character or byte length. See BUFFER.md
+for the four benchmark sizes and the cost of subsequent raw access.
+
 Keeping markers fixed also keeps point at a valid character boundary.
 For example, after transposing the first two characters of `a中b` with
 point at 2 and LEAVE-MARKERS enabled, point stays at 2 and its byte

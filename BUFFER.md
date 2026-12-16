@@ -137,11 +137,14 @@ does not collapse positions.
 
 In the editor, preparation runs before building the candidate, and
 undo recording can still read the original root. The writer pins the
-candidate across fontification. A current full root supplies both
-sides of the writable gap at its existing character position. If both
-character and byte lengths match, only the exchanged ranges need to
-be restored. Other swaps also restore the intervening bytes. Fixed
-markers and point use the new scalar index to repair byte positions.
+candidate across fontification. The new root supplies the byte offset
+of the existing gap character position. With equal character and byte
+lengths, the affected span counts only the two ranges. Otherwise it
+includes the middle. On the malloc backend, if the view is deferred
+or this span reaches 1 MiB, only the gap anchor needs updating when
+the split moves. Smaller swaps in populated views refresh the affected
+bytes immediately. Fixed markers and point use the new scalar index
+to repair byte positions.
 The after-change hook sees the published version. Without a current
 root the editor retains the contiguous swap path.
 
@@ -165,6 +168,27 @@ took 1.732 ms. Undo is disabled and setup and verification are outside
 the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
+
+To isolate the cost of refreshing a populated view, start each trial
+with the gap in the middle and capture the root after insertion.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-transpose size))"
+```
+
+| Han payload (MiB) | Eager (ms) | Deferred (ms) |
+| ---: | ---: | ---: |
+| 1 | 0.083 | 0.059 |
+| 16 | 0.263 | 0.063 |
+| 100 | 1.556 | 0.075 |
+| 500 | 7.946 | 0.089 |
+
+These are medians of three macOS arm64 Terminal trials per size against
+848acc88a35, with undo disabled and 32 fixed markers. Only the call to
+`transpose-regions` is timed. All twelve new trials kept the writable
+view deferred through endpoint verification. The allocation remains
+reserved. A subsequent raw address request can still copy all bytes.
 
 ## Synchronous process input
 
@@ -500,9 +524,10 @@ undo from 0.030 to 0.041 µs across three processes.
 The shared text owns a flag and a reserved address range. While the
 flag is set, only the base buffer's published full root is authoritative.
 The range can still contain old bytes. No second snapshot or validity
-map is retained. The flag is set after publication and before notifying
-tree-sitter or running after-change hooks. Staged decoder output, raw
-bytes, unibyte text and insertions without a full candidate stay eager.
+map is retained. Publication and flag updates occur together without
+callbacks, before notifying tree-sitter or running after-change hooks.
+Staged decoder output, raw bytes, unibyte text and insertions without
+a full candidate stay eager.
 
 A deferred splice moves the logical gap and its anchor. Growth and
 compaction need only reserve space and restore the two anchors.
@@ -1245,8 +1270,8 @@ The old first motion filled the writable view. The new trials kept it
 deferred throughout. The parser consumes a symbol character's decoded
 width and syntax flags together, avoiding a second lookup on each
 advance. These measurements exclude building the document and do not
-predict whole-file parse time. Raw address requests, including the
-current region transposition path, can still trigger a full copy.
+predict whole-file parse time. Raw address requests can still trigger
+a full copy.
 
 ## Indentation, columns and composition
 

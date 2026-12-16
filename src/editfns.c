@@ -3248,8 +3248,12 @@ compareseq_early_abort (struct context *ctx)
    gap.  GPT_BYTE already names the split in the new version.  */
 static void
 restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
-                          ptrdiff_t to)
+                    ptrdiff_t to)
 {
+#ifdef BUFFER_VIEW_RESERVE
+  if (current_buffer->text->view_deferred)
+    return;
+#endif
   while (from < to)
     {
       ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
@@ -5765,18 +5769,27 @@ ring.  */)
 #ifdef EMACS_CORE
   if (next)
     {
+      bool separate = len1 == len2 && len1_byte == len2_byte;
+#if defined BUFFER_VIEW_RESERVE && !defined BYTE_COMBINING_DEBUG
+      /* A shifted middle can span the entire buffer.  Invalidate the
+         writable view before moving the split.  No address requests or
+         callbacks until the new full root has been published.  */
+      ptrdiff_t affected = separate ? len1_byte + len2_byte
+                                   : end2_byte - start1_byte;
+      if (affected >= BUFFER_VIEW_DEFER_THRESHOLD)
+        current_buffer->text->view_deferred = true;
+#endif
       if (start1 < GPT && GPT < end2)
         {
           size_t offset;
           if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
             emacs_abort ();
-          /* Restore the old split before changing its byte coordinate.  */
-          (void) BEG_ADDR;
           GPT_BYTE = BEG_BYTE + offset;
+          /* Only the gap anchor is live in a deferred view.  */
           if (GAP_SIZE)
-            *GPT_ADDR = 0;
+            current_buffer->text->beg[offset] = 0;
         }
-      if (len1 == len2 && len1_byte == len2_byte)
+      if (separate)
         {
           restore_rope_range (next->rope, start1_byte, end1_byte);
           restore_rope_range (next->rope, start2_byte, end2_byte);

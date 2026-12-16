@@ -157,7 +157,9 @@ Elisp packages inspecting buffer-undo-list should use undo-text-p
 and undo-text-length.  Call undo-text-string only when a string is
 required.  Signed positions and Scheme offsets are unchanged.
 With that root, transpose-regions reuses the original text fragments
-and leaves the gap at its character position.  With LEAVE-MARKERS,
+and leaves the gap at its character position.  Large exchanges can
+skip copying the intervening text into the writable view, even when
+swapping characters of different UTF-8 widths.  With LEAVE-MARKERS,
 point and markers keep their character positions even when the new
 characters have different UTF-8 widths.
 json-parse-buffer reads directly across Rope leaves or raw byte runs.

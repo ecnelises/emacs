@@ -965,7 +965,7 @@ defer_insertion (Lisp_Object candidate, ptrdiff_t bytes)
 {
 #if defined BUFFER_VIEW_RESERVE && !defined BYTE_COMBINING_DEBUG
   return !NILP (candidate) && (current_buffer->text->view_deferred
-                              || (Z == BEG && bytes >= 1024 * 1024));
+                              || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD));
 #else
   return false;
 #endif
