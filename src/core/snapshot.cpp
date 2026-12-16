@@ -343,6 +343,15 @@ class Index
   Directory draft;
   std::shared_ptr<const Directory> pages;
   std::shared_ptr<Page> tail;
+  // A growing append block changes only the last entry.  All page starts
+  // and slot numbers remain valid, even across many successive versions.
+  std::shared_ptr<const Entry> extended;
+
+  const Entry &entry_at (const Ref &ref, size_t i) const
+  {
+    return extended && ref.first + i == slots - 1 ? *extended : (*ref.page)[i];
+  }
+
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
   Lines<size_t> lines;
 
@@ -384,7 +393,7 @@ public:
   {
     seal ();
     if (draft.empty ())
-      return draft.capacity () * sizeof (Ref);
+      return owned + draft.capacity () * sizeof (Ref);
     pages = std::make_shared<const Directory> (std::move (draft));
     return owned + sizeof (Directory) + pages->capacity () * sizeof (Ref);
   }
@@ -394,6 +403,7 @@ public:
   void share (const Index &source)
   {
     pages = source.pages;
+    extended = source.extended;
     shared = pages ? pages->size () : 0;
     slots = source.slots;
     length = source.length;
@@ -402,10 +412,24 @@ public:
     lines = source.lines;
   }
 
+  void extend (const Index &source, const Leaf &previous, Leaf leaf,
+               Lines<uint16_t> suffix)
+  {
+    share (source);
+    length += leaf.size - previous.size;
+    chars += leaf.characters - previous.characters;
+    units += leaf.units - previous.units;
+    lines.append (suffix);
+    const auto &ref = pages->back ();
+    extended = std::make_shared<const Entry> (
+      Entry {std::move (leaf), length - ref.byte, chars - ref.character});
+    owned += sizeof (Entry);
+  }
+
   View operator[] (size_t slot) const
   {
     const auto &ref = page_for (slot);
-    const auto &e = (*ref.page)[slot - ref.first];
+    const auto &e = entry_at (ref, slot - ref.first);
     return {e.leaf, ref.byte + e.end, ref.character + e.character_end};
   }
 
@@ -424,6 +448,10 @@ public:
                                 [=] (size_t p, const Entry &e) {
                                   return p < (by_character ? e.character_end : e.end);
                                 });
+    // A position past the sealed page end but below this version's
+    // limit belongs to the extended final slot.
+    if (it == ref.page->end ())
+      return slots - 1;
     return ref.first + (it - ref.page->begin ());
   }
 
@@ -439,8 +467,9 @@ public:
                                   });
     const auto &ref = next[-1];
     line -= ref.line_start;
-    for (const auto &entry : *ref.page)
+    for (size_t i = 0; i < ref.page->size (); ++i)
       {
+        const auto &entry = entry_at (ref, i);
         const auto &leaf = entry.leaf;
         if (line > leaf.lines.feeds)
           {
@@ -472,8 +501,9 @@ public:
     const auto &ref = page_for (locate (offset, scalar));
     size_t line = ref.line_start;
     offset -= scalar ? ref.character : ref.byte;
-    for (const auto &entry : *ref.page)
+    for (size_t i = 0; i < ref.page->size (); ++i)
       {
+        const auto &entry = entry_at (ref, i);
         const auto &leaf = entry.leaf;
         size_t end = scalar ? entry.character_end : entry.end;
         if (offset >= end)
@@ -520,8 +550,9 @@ public:
     const auto &ref = next[-1];
     pos -= reverse ? ref.units : ref.character;
     size_t out = reverse ? ref.character : ref.units;
-    for (const auto &entry : *ref.page)
+    for (size_t i = 0; i < ref.page->size (); ++i)
       {
+        const auto &entry = entry_at (ref, i);
         const auto &leaf = entry.leaf;
         size_t span = reverse ? leaf.units : leaf.characters;
         if (pos >= span)
@@ -590,7 +621,7 @@ public:
         const auto &page = *ref->page;
         for (size_t i = slot - ref->first; i < page.size () && start < end; ++i)
           {
-            const auto &entry = page[i];
+            const auto &entry = entry_at (*ref, i);
             size_t limit = ref->byte + entry.end;
             size_t offset = entry.leaf.size - (limit - start);
             size_t n = std::min (limit, end) - start;
@@ -639,7 +670,8 @@ public:
         size_t start = first - ref.first;
         size_t n = std::min (last - first, page.size () - start);
         // Repack small pages to bound fragmentation across many versions.
-        if (n == page.size () && n >= width / 4)
+        if (n == page.size () && n >= width / 4
+            && !(source.extended && first + n == source.slots))
           {
             seal ();
             draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
@@ -653,7 +685,7 @@ public:
           }
         else
           for (size_t i = 0; i < n; ++i)
-            append (page[start + i].leaf);
+            append (source.entry_at (ref, start + i).leaf);
         first += n;
       }
   }
@@ -677,7 +709,8 @@ struct emacs_rope
 
   // Index either newly copied bytes or an immutable subrange of a leaf.
   bool index_leaf (std::shared_ptr<const unsigned char[]> owner, size_t n,
-                   const unsigned char *source = nullptr, const Leaf *previous = nullptr)
+                   const unsigned char *source = nullptr, const Leaf *previous = nullptr,
+                   const Index *base = nullptr)
   {
     // Use already resident staging pages for the initial scan.  Reading
     // the second mapping here would fault every page into both views.
@@ -694,8 +727,7 @@ struct emacs_rope
         // belong to immutable bytes and need no further validation.
         begin = previous->size;
         unused -= previous->characters;
-        lines = previous->lines;
-        scan.start = begin - lines.last;
+        scan.start = begin;
         scan.pairs = previous->units - previous->characters;
         checkpoints = (begin - 1) / stride;
         if (count)
@@ -716,7 +748,8 @@ struct emacs_rope
             || !consume ({data + begin, stop - begin}, unused, &scan))
           return false;
         if (i < count)
-          prefixes[i] = {uint16_t (stop), uint16_t (n - unused), lines.feeds,
+          prefixes[i] = {uint16_t (stop), uint16_t (n - unused),
+                         uint16_t (lines.feeds + (previous ? previous->lines.feeds : 0)),
                          uint16_t (n - unused + scan.pairs)};
         begin = stop;
       }
@@ -724,8 +757,18 @@ struct emacs_rope
     if (!lines.feeds)
       lines.first = lines.last;
     lines.longest = std::max (lines.longest, lines.last);
-    append ({std::move (owner), std::move (prefixes), n, n - unused, lines,
-             n - unused + scan.pairs});
+    auto total = lines;
+    if (previous)
+      {
+        total = previous->lines;
+        total.append (lines);
+      }
+    Leaf leaf {std::move (owner), std::move (prefixes), n, n - unused, total,
+               n - unused + scan.pairs};
+    if (base)
+      index.extend (*base, *previous, std::move (leaf), lines);
+    else
+      append (leaf);
     return true;
   }
 
@@ -1786,7 +1829,8 @@ struct Editor
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
-  bool single (const emacs_rope_edit_range &edit, emacs_rope_delta *output)
+  bool single (const emacs_rope_edit_range &edit, emacs_rope_delta *output,
+               size_t reserve)
   {
     const auto &index = source.index;
     if (edit.start == index.characters () && index.size ()
@@ -1798,14 +1842,18 @@ struct Editor
           {
             std::memcpy (result.extension->data + leaf.size, edit.text, edit.bytes);
             result.copied += edit.bytes;
-            result.index.retain (index, 0, index.size () - 1);
+            // Repack once on promotion so the directory cannot pin the
+            // previous allocation (possibly a slice of a file mapping).
+            if (!source.extension)
+              result.index.retain (index, 0, index.size () - 1);
             if (output)
               *output = {edit.start, edit.end, index.bytes (), index.bytes (),
                          edit.characters, edit.bytes, index.bytes ()};
             return result.index_leaf (std::move (data), leaf.size + edit.bytes,
-                                      nullptr, &leaf);
+                                      nullptr, &leaf, source.extension ? &index : nullptr);
           }
       }
+    result.index.reserve (reserve);
     size_t first = index.locate (edit.start, true);
     size_t last = index.locate (edit.end, true);
     if (first && index[first - 1].character_end == edit.start
@@ -1946,16 +1994,16 @@ try
         }
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
-    root->index.reserve (std::min (source->index.size (),
-                                   plan.characters / (block / 4) + 1));
+    size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);
     Editor editor {*source, *root, 0, 0, 0, {}};
     if (count == 1)
       {
-        if (!editor.single (edits[0], output))
+        if (!editor.single (edits[0], output, reserve))
           return nullptr;
       }
     else
       {
+        root->index.reserve (reserve);
         for (size_t i = 0; i < count; ++i)
           {
             const auto &e = edits[i];

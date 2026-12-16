@@ -710,6 +710,11 @@ Elisp and Chez callers keep the same coordinate and transaction APIs.
 Use unibyte buffers for binary data. A sequence of small inserts in a
 temporary buffer now builds intermediate versions, so prefer one
 insertion of a prepared string when intermediate changes are unneeded.
+Repeated appends within a tail block now reuse the sealed page directory.
+Each snapshot keeps its own final leaf length, LF count and UTF-16
+offsets. For example, an ideographic variation selector adds one scalar
+and two UTF-16 units even when it adds no display columns. Consumers
+should continue to use the coordinate system specified by each API.
 See the [temporary buffer timings](BUFFER.md#temporary-buffers).
 
 For eligible `insert-file-contents` calls the reader now builds an

@@ -113,6 +113,56 @@ append_versions (void)
   return 0;
 }
 
+/* Keep enough entries in the last page for a middle splice to normally
+   retain it whole.  Neither its old end nor its old LF count is current.  */
+static int
+append_directory (void)
+{
+  enum { leaves = 41, width = 512, start = leaves * width };
+  static const unsigned char row[] = "葛\U000e0100か\u3099한𠀀\n";
+  enum { bytes = sizeof row - 1, chars = 7 };
+  unsigned char text[start + 2 * bytes], copy[2 * bytes];
+  memset (text, 'x', start);
+  memcpy (text + start, row, bytes);
+  memcpy (text + start + bytes, row, bytes);
+  size_t allocated, pos;
+  struct emacs_rope *piece = emacs_rope_from_utf8 (text, width, &allocated);
+  CHECK (piece);
+  const struct emacs_rope *parts[leaves];
+  for (int i = 0; i < leaves; i++)
+    parts[i] = piece;
+  struct emacs_rope *root = emacs_rope_insert (NULL, 0, parts, leaves, &allocated);
+  emacs_rope_release (piece);
+  CHECK (root && matches (root, text, start));
+  struct emacs_rope_edit_range edit = {start, start, row, bytes, chars};
+  struct emacs_rope *first = emacs_rope_edit (root, &edit, 1, NULL, &allocated);
+  emacs_rope_release (root);
+  CHECK (first);
+  edit.start = edit.end = start + chars;
+  struct emacs_rope *next = emacs_rope_edit (first, &edit, 1, NULL, &allocated);
+  CHECK (next && emacs_rope_shared_pages (next) == 2);
+  CHECK (matches (first, text, start + bytes));
+  emacs_rope_release (first);
+  struct emacs_rope *view = emacs_rope_slice (next, 0, start + 2 * chars, &allocated);
+  emacs_rope_release (next);
+  CHECK (view && matches (view, text, sizeof text));
+  CHECK (emacs_rope_copy (view, start, sizeof text, copy)
+         && !memcmp (copy, text + start, sizeof copy));
+  struct emacs_rope_range line;
+  CHECK (emacs_rope_line_range (view, 1, &line)
+         && line.start.byte == start + bytes && line.end.byte == sizeof text);
+  CHECK (emacs_rope_line_at (view, start + chars + 1, &pos) && pos == 1);
+  CHECK (emacs_rope_utf16_offset (view, start + chars + 2, &pos) && pos == start + 12);
+  CHECK (!emacs_rope_utf16_character (view, start + 11, &pos));
+  edit = (struct emacs_rope_edit_range) {3, 4, (const unsigned char *) "\n", 1, 1};
+  root = emacs_rope_edit (view, &edit, 1, NULL, &allocated);
+  emacs_rope_release (view);
+  text[3] = '\n';
+  CHECK (root && matches (root, text, sizeof text));
+  emacs_rope_release (root);
+  return 0;
+}
+
 static int
 fragments (void)
 {
@@ -795,7 +845,10 @@ decode_crlf (void)
 int
 main (void)
 {
-  int failure = append_versions ();
+  int failure = append_directory ();
+  if (failure)
+    return failure;
+  failure = append_versions ();
   if (failure)
     return failure;
   failure = decode_crlf ();

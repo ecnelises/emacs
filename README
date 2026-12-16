@@ -14,8 +14,11 @@ The optional Clang plugin checks selected pointer lifetimes across
 Lisp calls.  See EVOLUTION.md for the checks and their limits.
 
 The C++23 Buffer API owns the versioned text of remote page drafts.
-Local editing still uses the gap buffer.  See BUFFER.md for ownership,
-transaction rules and performance measurements.  On Unix, run the
+Local Unicode buffers can keep their text solely in the same persistent
+Rope implementation.  They still track a logical gap.  Legacy callers
+that need writable addresses can materialize a gap buffer, and binary
+buffers still use one.  See BUFFER.md for ownership, transaction rules
+and performance measurements.  On Unix, run the
 standalone benchmark with enough space for a 500 MiB temporary file.
 
     cmake --preset core
@@ -393,8 +396,9 @@ them from Han, kana or Hangul.  Omit TABLE to inspect the original text.
 
 In CMake builds, multibyte buffers start with an empty Rope, including
 those created by with-temp-buffer.  Suppressing hooks no longer delays
-indexing.  Short appends can share the tail of a Rope while preserving
-older snapshots.  Many small writes still cost more than a single insert.
+indexing.  Short appends within a Rope tail block share its bytes and
+index pages.  Older snapshots retain their own end positions and line
+counts.  Many small writes still cost more than a single insert.
 For binary data, use set-buffer-multibyte with nil before writing.
 
 Opening a Unicode file builds its index during decoding, so the first

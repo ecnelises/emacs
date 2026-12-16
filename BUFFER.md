@@ -1001,6 +1001,15 @@ new payload. The index resumes UTF-8 validation, LF statistics and
 UTF-16 counting at the old scalar boundary. When a write crosses a
 KiB checkpoint, the new prefix entry can fall exactly at the old end.
 
+Promotion rebuilds the last page once to release the old leaf, which
+could reference a large mapping. Further extensions share every sealed
+page and the directory. The root owns one replacement entry for the
+last slot, with no chain of prior versions. Page starts stay fixed.
+A seek beyond the sealed end but below the version limit lands in that
+slot. Line lookup, UTF-16 conversion and range reads use its new bounds.
+A splice retaining the entire final page must repack it with the current
+entry since the sealed page totals predate the extension.
+
 Each version exposes a fixed byte length and checkpoint count. Only
 one branch can extend a given end offset. A competing writer, a full
 block or a non-EOF edit uses the ordinary splice builder. The leaf's
@@ -1008,7 +1017,12 @@ shared owner keeps the bytes and prefix entries alive independently
 of the writer. Holding a short slice can pin the entire block. The
 allocation estimate charges the block once, while the copied-byte
 counter records bytes written by each edit. The version handle now
-includes a pointer to the append block when eligible.
+includes a pointer to the append block and a shared pointer to the
+replacement entry. In the macOS arm64 restore benchmark, two handles
+now account for 368 bytes at all four sizes (1, 16, 100 and 500 MiB).
+This includes 32 bytes per pair for the new shared pointers. An extension
+also charges for its new entry. Shared ownership bookkeeping and allocator
+overhead are outside these estimates.
 
 `core.snapshot` exercises four starting alignments, 1000 mixed-width
 appends per alignment, a fork from an old version, UTF-16 surrogate
@@ -1061,10 +1075,16 @@ The second benchmark appends 10000 short mixed-script lines with normal
 GC. The old temporary gap took 1.977 ms with no collections. Enabling
 persistent versions before optimizing the tail took 88.106 ms and 25
 collections. Shared tail storage reduced that to 28.503 ms and nine
-collections. Repeated short writes remain substantially slower than the
-unindexed path. Every insert still publishes a version and allocates
-index metadata. Constructing one string before insertion can reduce
-this cost when no intermediate change hooks are needed.
+collections.
+
+In a paired macOS arm64 Terminal rerun, the median of three trials
+fell from 29.421 ms at `3fd3d01e9e2` to 15.005 ms with shared index
+pages. Collections fell from nine to four in each trial. In a Linux
+arm64 guest the new median was 8.249 ms with one collection per trial.
+There was no paired Linux baseline. Repeated short writes remain slower
+than the unindexed path on macOS. Every insert still publishes a version
+and allocates index metadata. Constructing one string before insertion
+can reduce this cost when no intermediate change hooks are needed.
 
 ## Ordinary editing with a live root
 
