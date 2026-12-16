@@ -3768,11 +3768,7 @@ DEFUN ("make-marker", Fmake_marker, Smake_marker, 0, 0, 0,
   struct Lisp_Marker *p = ALLOCATE_PLAIN_PSEUDOVECTOR (struct Lisp_Marker,
 						       PVEC_MARKER);
   p->buffer = 0;
-  p->bytepos = 0;
-  p->charpos = 0;
-  p->next = NULL;
-  p->insertion_type = 0;
-  p->need_adjustment = 0;
+  p->position = (struct emacs_marker) {0};
   return make_lisp_ptr (p, Lisp_Vectorlike);
 }
 
@@ -3791,12 +3787,8 @@ build_marker (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t bytepos)
   struct Lisp_Marker *m = ALLOCATE_PLAIN_PSEUDOVECTOR (struct Lisp_Marker,
 						       PVEC_MARKER);
   m->buffer = buf;
-  m->charpos = charpos;
-  m->bytepos = bytepos;
-  m->insertion_type = 0;
-  m->need_adjustment = 0;
-  m->next = BUF_MARKERS (buf);
-  BUF_MARKERS (buf) = m;
+  m->position = (struct emacs_marker) { .charpos = charpos, .bytepos = bytepos };
+  emacs_marker_link (&BUF_MARKERS (buf), &m->position);
   return make_lisp_ptr (m, Lisp_Vectorlike);
 }
 
@@ -7073,21 +7065,17 @@ sweep_symbols (void)
   gcstat.total_free_symbols = num_free;
 }
 
-/* Remove BUFFER's markers that are due to be swept.  This is needed since
-   we treat BUF_MARKERS and markers's `next' field as weak pointers.  */
+/* Neither direction of the core chain keeps a Lisp marker alive.  */
 static void
 unchain_dead_markers (struct buffer *buffer)
 {
-  struct Lisp_Marker *this, **prev = &BUF_MARKERS (buffer);
-
-  while ((this = *prev))
-    if (vectorlike_marked_p (&this->header))
-      prev = &this->next;
-    else
-      {
-        this->buffer = NULL;
-        *prev = this->next;
-      }
+  for (struct emacs_marker *node = BUF_MARKERS (buffer), *next; node; node = next)
+    {
+      next = node->next;
+      struct Lisp_Marker *m = marker_owner (node);
+      if (!vectorlike_marked_p (&m->header))
+        unchain_marker (m);
+    }
 }
 
 NO_INLINE /* For better stack traces */
@@ -7102,7 +7090,8 @@ sweep_buffers (void)
       struct buffer *buffer = XBUFFER (buf);
       /* Do not use buffer_(set|get)_intervals here.  */
       buffer->text->intervals = balance_intervals (buffer->text->intervals);
-      unchain_dead_markers (buffer);
+      if (!buffer->base_buffer)
+        unchain_dead_markers (buffer);
       gcstat.total_buffers++;
     }
 }

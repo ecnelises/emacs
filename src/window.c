@@ -1781,7 +1781,7 @@ window_point (struct window *w)
 {
   return (w == XWINDOW (selected_window)
           ? BUF_PT (XBUFFER (w->contents))
-          : XMARKER (w->pointm)->charpos);
+          : XMARKER (w->pointm)->position.charpos);
 }
 
 DEFUN ("window-point", Fwindow_point, Swindow_point, 0, 1, 0,
@@ -4391,8 +4391,8 @@ set_window_buffer (Lisp_Object window, Lisp_Object buffer,
   record_unwind_current_buffer ();
   Fset_buffer (buffer);
 
-  XMARKER (w->pointm)->insertion_type = !NILP (Vwindow_point_insertion_type);
-  XMARKER (w->old_pointm)->insertion_type = !NILP (Vwindow_point_insertion_type);
+  XMARKER (w->pointm)->position.bias = !NILP (Vwindow_point_insertion_type);
+  XMARKER (w->old_pointm)->position.bias = !NILP (Vwindow_point_insertion_type);
 
   if (!keep_margins_p)
     {
@@ -5660,11 +5660,11 @@ set correctly.  See the code of `split-window' for how this is done.  */)
       /* Get dead window back its old buffer and markers.  */
       wset_buffer (n, n->old_buffer);
       set_marker_restricted
-	(n->start, make_fixnum (XMARKER (n->start)->charpos), n->contents);
+	(n->start, make_fixnum (XMARKER (n->start)->position.charpos), n->contents);
       set_marker_restricted
-	(n->pointm, make_fixnum (XMARKER (n->pointm)->charpos), n->contents);
+	(n->pointm, make_fixnum (XMARKER (n->pointm)->position.charpos), n->contents);
       set_marker_restricted
-	(n->old_pointm, make_fixnum (XMARKER (n->old_pointm)->charpos),
+	(n->old_pointm, make_fixnum (XMARKER (n->old_pointm)->position.charpos),
 	 n->contents);
 
       Vwindow_list = Qnil;
@@ -8335,8 +8335,8 @@ save_window_save (Lisp_Object window, struct Lisp_Vector *vector, ptrdiff_t i)
 	  else
 	    p->pointm = Fcopy_marker (w->pointm, Qnil);
 	  p->old_pointm = Fcopy_marker (w->old_pointm, Qnil);
-	  XMARKER (p->pointm)->insertion_type = window_point_insertion_type;
-	  XMARKER (p->old_pointm)->insertion_type = window_point_insertion_type;
+	  XMARKER (p->pointm)->position.bias = window_point_insertion_type;
+	  XMARKER (p->old_pointm)->position.bias = window_point_insertion_type;
 
 	  p->start = Fcopy_marker (w->start, Qnil);
 	  p->start_at_line_beg = w->start_at_line_beg ? Qt : Qnil;

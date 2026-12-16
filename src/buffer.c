@@ -759,8 +759,8 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
 	{
 	  struct Lisp_Marker *m = XMARKER (obj);
 
-	  obj = build_marker (to, m->charpos, m->bytepos);
-	  XMARKER (obj)->insertion_type = m->insertion_type;
+	  obj = build_marker (to, m->position.charpos, m->position.bytepos);
+	  XMARKER (obj)->position.bias = m->position.bias;
 	}
 
       set_per_buffer_value (to, offset, obj);
@@ -942,7 +942,7 @@ Interactively, CLONE and INHIBIT-BUFFER-HOOKS are nil.  */)
 		      build_marker (b->base_buffer, b->base_buffer->zv,
 				    b->base_buffer->zv_byte));
 
-      XMARKER (BVAR (b->base_buffer, zv_marker))->insertion_type = 1;
+      XMARKER (BVAR (b->base_buffer, zv_marker))->position.bias = 1;
     }
 
   if (NILP (clone))
@@ -951,7 +951,7 @@ Interactively, CLONE and INHIBIT-BUFFER-HOOKS are nil.  */)
       bset_pt_marker (b, build_marker (b, b->pt, b->pt_byte));
       bset_begv_marker (b, build_marker (b, b->begv, b->begv_byte));
       bset_zv_marker (b, build_marker (b, b->zv, b->zv_byte));
-      XMARKER (BVAR (b, zv_marker))->insertion_type = 1;
+      XMARKER (BVAR (b, zv_marker))->position.bias = 1;
     }
   else
     {
@@ -1950,7 +1950,6 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   Lisp_Object buffer;
   struct buffer *b;
   Lisp_Object tem;
-  struct Lisp_Marker *m;
 
   if (NILP (buffer_or_name))
     buffer = Fcurrent_buffer ();
@@ -2164,23 +2163,17 @@ cleaning up all windows currently displaying the buffer to be killed. */)
   Vinhibit_quit = tem;
   b = XBUFFER (buffer);
 
+  /* Killing an indirect view leaves the other views on the chain.  */
+  for (struct emacs_marker *node = BUF_MARKERS (b), *next; node; node = next)
+    {
+      next = node->next;
+      struct Lisp_Marker *marker = marker_owner (node);
+      if (!b->base_buffer || marker->buffer == b)
+        unchain_marker (marker);
+    }
   if (b->base_buffer)
     {
       INTERVAL i;
-      /* Unchain all markers that belong to this indirect buffer.
-	 Don't unchain the markers that belong to the base buffer
-	 or its other indirect buffers.  */
-      struct Lisp_Marker **mp = &BUF_MARKERS (b);
-      while ((m = *mp))
-	{
-	  if (m->buffer == b)
-	    {
-	      m->buffer = NULL;
-	      *mp = m->next;
-	    }
-	  else
-	    mp = &m->next;
-	}
       /* Intervals should be owned by the base buffer (Bug#16502).  */
       i = buffer_intervals (b);
       if (i)
@@ -2192,16 +2185,6 @@ cleaning up all windows currently displaying the buffer to be killed. */)
     }
   else
     {
-      /* Unchain all markers of this buffer and its indirect buffers.
-	 and leave them pointing nowhere.  */
-      for (m = BUF_MARKERS (b); m; )
-	{
-	  struct Lisp_Marker *next = m->next;
-	  m->buffer = 0;
-	  m->next = NULL;
-	  m = next;
-	}
-      BUF_MARKERS (b) = NULL;
       set_buffer_intervals (b, NULL);
 
       /* Perhaps we should explicitly free the interval tree here...  */
@@ -2734,21 +2717,21 @@ results, see Info node `(elisp)Swapping Text'.  */)
   BUF_BEG_UNCHANGED (other_buffer) = BUF_END_UNCHANGED (other_buffer) = 0;
   swap_buffer_overlays (current_buffer, other_buffer);
   {
-    struct Lisp_Marker *m;
+    struct emacs_marker *m;
     for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-      if (m->buffer == other_buffer)
-	m->buffer = current_buffer;
+      if (marker_owner (m)->buffer == other_buffer)
+	marker_owner (m)->buffer = current_buffer;
       else
 	/* Since there's no indirect buffer in sight, markers on
 	   BUF_MARKERS(buf) should either be for `buf' or dead.  */
-	eassert (!m->buffer);
+	eassert (!marker_owner (m)->buffer);
     for (m = BUF_MARKERS (other_buffer); m; m = m->next)
-      if (m->buffer == current_buffer)
-	m->buffer = other_buffer;
+      if (marker_owner (m)->buffer == current_buffer)
+	marker_owner (m)->buffer = other_buffer;
       else
 	/* Since there's no indirect buffer in sight, markers on
 	   BUF_MARKERS(buf) should either be for `buf' or dead.  */
-	eassert (!m->buffer);
+	eassert (!marker_owner (m)->buffer);
   }
   { /* Some of the C code expects that both window markers of a
        live window points to that window's buffer.  So since we
@@ -2811,7 +2794,7 @@ If the multibyte flag was really changed, undo information of the
 current buffer is cleared.  */)
   (Lisp_Object flag)
 {
-  struct Lisp_Marker *tail, *markers;
+  struct emacs_marker *tail, *markers;
   Lisp_Object btail, other;
   ptrdiff_t begv, zv;
   bool narrowed = (BEG != BEGV || Z != ZV);

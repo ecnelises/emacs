@@ -1738,7 +1738,7 @@ print_vectorlike_unreadable (Lisp_Object obj, Lisp_Object printcharfun,
     case PVEC_MARKER:
       print_c_string ("#<marker ", printcharfun);
       /* Do you think this is necessary?  */
-      if (XMARKER (obj)->insertion_type != 0)
+      if (XMARKER (obj)->position.bias != 0)
 	print_c_string ("(moves after insertion) ", printcharfun);
       if (! XMARKER (obj)->buffer)
 	print_c_string ("in no buffer", printcharfun);

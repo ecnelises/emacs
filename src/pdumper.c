@@ -1663,6 +1663,7 @@ enum dump_fixup_type
   {
     DUMP_FIXUP_LISP_OBJECT,
     DUMP_FIXUP_LISP_OBJECT_RAW,
+    DUMP_FIXUP_MARKER_NODE,
     DUMP_FIXUP_PTR_DUMP_RAW,
     DUMP_FIXUP_BIGNUM_DATA,
   };
@@ -2126,25 +2127,42 @@ dump_string (struct dump_context *ctx, const struct Lisp_String *string)
   return offset;
 }
 
+/* The weak chain points into each pseudovector.  Queue the owner
+   and apply the interior offset only after its final address is known.  */
+static void
+dump_marker_link (struct dump_context *ctx, const void *object,
+                  struct emacs_marker *const *field)
+{
+  if (!*field)
+    return;
+  Lisp_Object owner = make_lisp_ptr (marker_owner (*field), Lisp_Vectorlike);
+  if (ctx->flags.dump_object_contents)
+    dump_push (&ctx->fixups,
+               list3 (make_fixnum (DUMP_FIXUP_MARKER_NODE),
+                      dump_off_to_lisp (ctx->obj_offset + field_relpos (object, field)),
+                      owner));
+  dump_enqueue_object (ctx, owner, WEIGHT_NORMAL);
+}
+
 static dump_off
 dump_marker (struct dump_context *ctx, const struct Lisp_Marker *marker)
 {
-#if CHECK_STRUCTS && !defined (HASH_Lisp_Marker_642DBAF866)
+#if CHECK_STRUCTS && (!defined (HASH_Lisp_Marker_7C89E4BD2D) || !defined (HASH_emacs_marker_5F54B9678E))
 # error "Lisp_Marker changed. See CHECK_STRUCTS comment in config.h."
 #endif
 
   START_DUMP_PVEC (ctx, &marker->header, struct Lisp_Marker, out);
   dump_pseudovector_lisp_fields (ctx, &out->header, &marker->header);
-  DUMP_FIELD_COPY (out, marker, need_adjustment);
-  DUMP_FIELD_COPY (out, marker, insertion_type);
+  DUMP_FIELD_COPY (out, marker, position.need_adjustment);
+  DUMP_FIELD_COPY (out, marker, position.bias);
   if (marker->buffer)
     {
       dump_field_lv_rawptr (ctx, out, marker, &marker->buffer,
 			    Lisp_Vectorlike, WEIGHT_NORMAL);
-      dump_field_lv_rawptr (ctx, out, marker, &marker->next,
-			    Lisp_Vectorlike, WEIGHT_STRONG);
-      DUMP_FIELD_COPY (out, marker, charpos);
-      DUMP_FIELD_COPY (out, marker, bytepos);
+      dump_marker_link (ctx, marker, &marker->position.next);
+      dump_marker_link (ctx, marker, &marker->position.prev);
+      DUMP_FIELD_COPY (out, marker, position.charpos);
+      DUMP_FIELD_COPY (out, marker, position.bytepos);
     }
   return finish_dump_pvec (ctx, &out->header);
 }
@@ -2829,8 +2847,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       DUMP_FIELD_COPY (out, buffer, own_text.overlay_unchanged_modified);
       if (buffer->own_text.intervals)
         dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.intervals);
-      dump_field_lv_rawptr (ctx, out, buffer, &buffer->own_text.markers,
-                            Lisp_Vectorlike, WEIGHT_NORMAL);
+      dump_marker_link (ctx, buffer, &buffer->own_text.markers);
       DUMP_FIELD_COPY (out, buffer, own_text.inhibit_shrinking);
       DUMP_FIELD_COPY (out, buffer, own_text.redisplay);
     }
@@ -4001,6 +4018,13 @@ dump_do_fixup (struct dump_context *ctx,
           else
             dump_reloc_dump_to_dump_ptr_raw (ctx, ctx->offset);
         }
+      break;
+    case DUMP_FIXUP_MARKER_NODE:
+      dump_value = dump_recall_object (ctx, arg);
+      if (dump_value <= 0)
+        error ("Marker owner not dumped");
+      dump_value += dump_offsetof (struct Lisp_Marker, position);
+      dump_reloc_dump_to_dump_ptr_raw (ctx, ctx->offset);
       break;
     case DUMP_FIXUP_PTR_DUMP_RAW:
       /* Dump wants a raw pointer to something that's not a lisp

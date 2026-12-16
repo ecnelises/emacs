@@ -1096,6 +1096,7 @@
                           cf-review-pages cf-review-pages-check cf-review-long-fields
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
+                          core-marker-chain-lifetime core-marker-undo-reassigned
                           core-marker-relocation core-marker-indirect-undo
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing

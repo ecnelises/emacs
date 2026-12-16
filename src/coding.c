@@ -8426,14 +8426,8 @@ decode_coding_object (struct coding_system *coding,
           TEMP_SET_PT_BOTH (from, from_byte);
           if (NILP (fragment) && from != GPT)
             move_gap_both (from, from_byte);
-	  struct Lisp_Marker *tail;
-
-	  for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
-	    {
-	      tail->need_adjustment
-		= tail->charpos == (tail->insertion_type ? from : to);
-	      need_marker_adjustment |= tail->need_adjustment;
-	    }
+          need_marker_adjustment = emacs_markers_prepare_conversion
+            (BUF_MARKERS (current_buffer), from, to);
           current_buffer->text->inhibit_shrinking = NILP (fragment);
 	  del_range_2 (from, from_byte, to, to_byte, false);
 	  coding->src_pos = -chars;
@@ -8566,27 +8560,10 @@ decode_coding_object (struct coding_system *coding,
 			  saved_pt_byte + (coding->produced - bytes));
 
       if (need_marker_adjustment)
-	{
-	  struct Lisp_Marker *tail;
-
-	  for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
-	    if (tail->need_adjustment)
-	      {
-		tail->need_adjustment = 0;
-		if (tail->insertion_type)
-		  {
-		    tail->bytepos = from_byte;
-		    tail->charpos = from;
-		  }
-		else
-		  {
-		    tail->bytepos = from_byte + coding->produced;
-		    tail->charpos
-		      = (NILP (BVAR (current_buffer, enable_multibyte_characters))
-			 ? tail->bytepos : from + coding->produced_char);
-		  }
-	      }
-	}
+        emacs_markers_finish_conversion
+          (BUF_MARKERS (current_buffer), from, from_byte,
+           NILP (BVAR (current_buffer, enable_multibyte_characters))
+           ? coding->produced : coding->produced_char, coding->produced);
     }
 
   Vdeactivate_mark = old_deactivate_mark;
@@ -8655,16 +8632,9 @@ encode_coding_object (struct coding_system *coding,
   bool same_buffer = false;
   if (BASE_EQ (src_object, dst_object) && BUFFERP (src_object))
     {
-      struct Lisp_Marker *tail;
-
       same_buffer = true;
-
-      for (tail = BUF_MARKERS (XBUFFER (src_object)); tail; tail = tail->next)
-	{
-	  tail->need_adjustment
-	    = tail->charpos == (tail->insertion_type ? from : to);
-	  need_marker_adjustment |= tail->need_adjustment;
-	}
+      need_marker_adjustment = emacs_markers_prepare_conversion
+        (BUF_MARKERS (XBUFFER (src_object)), from, to);
     }
 
   if (! NILP (CODING_ATTR_PRE_WRITE (attrs)))
@@ -8817,27 +8787,10 @@ encode_coding_object (struct coding_system *coding,
 			  saved_pt_byte + (coding->produced - bytes));
 
       if (need_marker_adjustment)
-	{
-	  struct Lisp_Marker *tail;
-
-	  for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
-	    if (tail->need_adjustment)
-	      {
-		tail->need_adjustment = 0;
-		if (tail->insertion_type)
-		  {
-		    tail->bytepos = from_byte;
-		    tail->charpos = from;
-		  }
-		else
-		  {
-		    tail->bytepos = from_byte + coding->produced;
-		    tail->charpos
-		      = (NILP (BVAR (current_buffer, enable_multibyte_characters))
-			 ? tail->bytepos : from + coding->produced_char);
-		  }
-	      }
-	}
+        emacs_markers_finish_conversion
+          (BUF_MARKERS (current_buffer), from, from_byte,
+           NILP (BVAR (current_buffer, enable_multibyte_characters))
+           ? coding->produced : coding->produced_char, coding->produced);
     }
 
   if (kill_src_buffer)

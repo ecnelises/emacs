@@ -10,9 +10,10 @@ Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
 defines the single-writer and snapshot contracts, the first migrated
 consumer and the 1, 16, 100 and 500 MiB baselines. The local snapshot cache
 now follows shared text ownership across base and indirect views.
-The C++ writer and local editor use the same marker and point relocation
-rules. The local editor still owns live Lisp markers. Keep GUI, TUI,
-Elisp and external Chez working during the transition. The longer-term
+The C++ writer and local editor share the native marker chain and
+relocation code. Lisp retains marker identities, view references and
+garbage collection. Keep GUI, TUI, Elisp and external Chez working
+during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
 ## Platform and feature status
@@ -972,6 +973,14 @@ Rebuild the editor with its preloaded Lisp to pick up the change to
 views of the same text. A hook that detaches a marker or moves it to
 another buffer during reinsertion keeps that change. Remove any manual
 compensation for missed cross-view restoration. Scheme calls are unchanged.
+
+Marker creation, insertion affinity, detachment and undo keep their
+Elisp interfaces. Scheme snapshot offsets are unchanged. C++ callers
+can query zero-based UTF-8 offsets with `Marker::byte_position()`.
+Keep live handles on the writer thread, including final release.
+Pass immutable snapshots to readers. Rebuild the editor and portable
+dump together because markers now contain native links in both
+directions. See [live positions](BUFFER.md#live-positions).
 
 Check Elisp code that uses markers as input streams. Passing a detached
 marker to `read` now signals an error before accessing its buffer.

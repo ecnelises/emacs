@@ -31,17 +31,30 @@ the C++ buffer use the same leaf, index and edit implementation in
 
 ## Live positions
 
-`Buffer::track` returns a writer-thread handle to a scalar offset. Dropping
-the handle releases the marker. The registry and undo records hold weak
-references. Reset or writer destruction makes `position()` empty. Snapshots
-never retain live positions.
+`Buffer::track` returns a live handle. `position()` and `byte_position()`
+report zero-based scalar and UTF-8 byte offsets. Both become empty after
+reset or writer destruction. Use and release handles on the writer
+thread. Snapshots never retain live positions.
 
-The editor and rope writer share [one transform](src/core/position.h).
-At an insertion, BEFORE stays and AFTER and POINT advance. A nonempty
-replacement keeps its start fixed, maps its end to the new end and
-collapses interior markers to the start. POINT maps the interior to
-the new end. The editor applies the rule separately to character and
-byte coordinates. It retains its Lisp marker chain and overlay tree.
+The editor and standalone writer embed one [native node](src/core/markers.h)
+in each marker. A document owns a weak doubly linked chain. Dropping
+the last C++ handle immediately unlinks its node. Only undo records for
+collapsed positions need a weak reference back to the handle. The old
+vector of weak handles and its publication-time cleanup are gone.
+
+In the editor a Lisp marker keeps the view identity. Every indirect view
+shares the chain in the base text. GC walks it once per base buffer and
+unlinks dead nodes before reclaiming their owners. Killing a view removes
+only its own markers. The portable dumper resolves each link through
+the enclosing Lisp object and adds the node offset during relocation.
+
+[Core operations](src/core/markers.cpp) update scalar and byte positions
+together. At an insertion, BEFORE stays and AFTER and POINT advance.
+A nonempty replacement keeps its start fixed, maps its end to the new
+end and collapses interior markers to the start. POINT maps the interior
+to the new end. Transpositions move both coordinates with the text.
+Coding conversions preserve endpoint affinity across deletion and
+reinsertion. Overlay updates and Lisp undo records remain editor duties.
 
 Publication applies edits right to left after validation and allocation.
 Undo restores the root and applies inverse edits left to right, including
@@ -1653,13 +1666,31 @@ retain 10,000 evenly spaced AFTER markers. At 100, 1,000 and 10,000
 markers, median insert/undo times in µs were 24.56/0.226, 29.08/2.140
 and 53.13/23.307. Scanning for collapsed positions even on pure inserts
 had cost 76.76 µs per insert at 10,000 markers. These are core timings.
-The editor still maintains its own marker objects.
+### Shared marker chain
+
+On macOS arm64 Terminal, `(core-benchmark-marker-detach count)` in
+`test/core/transaction-benchmark.el` detaches markers in creation order.
+This exercises the old chain's worst case. Times are medians over five
+fresh buffers, excluding creation and verification.
+
+| Markers | 4c4f0f35b3d ms | Shared chain ms |
+| ---: | ---: | ---: |
+| 100 | 0.019 | 0.015 |
+| 1,000 | 0.535 | 0.145 |
+| 10,000 | 52.601 | 1.422 |
+
+Each node now stores a predecessor pointer, making arbitrary removal
+constant time. In a separate 16 MiB Release comparison with 10,000
+live markers, standalone insert/undo fell from 41.85/26.092 µs to
+31.01/20.150 µs (three process medians). Without markers the same
+measurements were 9.95/0.032 µs and 10.03/0.034 µs. These figures
+exclude editor hooks. Edits still walk the chain.
 
 ## Next boundaries
 
-1. Move ownership of editor markers, point and restrictions into the
-   C++ writer. Retain shared undo and per-view write checks during
-   the transition from the gap buffer.
+1. Move active point and restrictions into the C++ writer. The shared
+   marker nodes already track saved positions for inactive views.
+   Retain shared undo and per-view write checks during the transition.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in display invalidation, input decoding and input methods.
    Remove the gap mirror only after editor transactions, rollback and

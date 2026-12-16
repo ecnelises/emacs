@@ -347,7 +347,7 @@ CHECK_MARKER (Lisp_Object x)
 ptrdiff_t
 buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
 {
-  struct Lisp_Marker *tail;
+  struct emacs_marker *tail;
   ptrdiff_t best_above, best_above_byte;
   ptrdiff_t best_below, best_below_byte;
   ptrdiff_t distance = BYTECHAR_DISTANCE_INITIAL;
@@ -507,7 +507,7 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
 ptrdiff_t
 buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
 {
-  struct Lisp_Marker *tail;
+  struct emacs_marker *tail;
   ptrdiff_t best_above, best_above_byte;
   ptrdiff_t best_below, best_below_byte;
   ptrdiff_t distance = BYTECHAR_DISTANCE_INITIAL;
@@ -645,7 +645,7 @@ DEFUN ("marker-position", Fmarker_position, Smarker_position, 1, 1, 0,
 {
   CHECK_MARKER (marker);
   if (XMARKER (marker)->buffer)
-    return make_fixnum (XMARKER (marker)->charpos);
+    return make_fixnum (XMARKER (marker)->position.charpos);
 
   return Qnil;
 }
@@ -659,7 +659,7 @@ before it was killed.  */)
 {
   CHECK_MARKER (marker);
 
-  return make_fixnum (XMARKER (marker)->charpos);
+  return make_fixnum (XMARKER (marker)->position.charpos);
 }
 
 /* Change M so it points to B at CHARPOS and BYTEPOS.  */
@@ -675,15 +675,14 @@ attach_marker (struct Lisp_Marker *m, struct buffer *b,
   else
     eassert (charpos <= bytepos);
 
-  m->charpos = charpos;
-  m->bytepos = bytepos;
+  m->position.charpos = charpos;
+  m->position.bytepos = bytepos;
 
   if (m->buffer != b)
     {
       unchain_marker (m);
       m->buffer = b;
-      m->next = BUF_MARKERS (b);
-      BUF_MARKERS (b) = m;
+      emacs_marker_link (&BUF_MARKERS (b), &m->position);
     }
 }
 
@@ -723,8 +722,8 @@ set_marker_internal (Lisp_Object marker, Lisp_Object position,
   else if (MARKERP (position) && b == XMARKER (position)->buffer
 	   && b == m->buffer)
     {
-      m->bytepos = XMARKER (position)->bytepos;
-      m->charpos = XMARKER (position)->charpos;
+      m->position.bytepos = XMARKER (position)->position.bytepos;
+      m->position.charpos = XMARKER (position)->position.charpos;
     }
 
   else
@@ -749,8 +748,8 @@ set_marker_internal (Lisp_Object marker, Lisp_Object position,
 	}
       else if (MARKERP (position))
 	{
-	  charpos = XMARKER (position)->charpos;
-	  bytepos = XMARKER (position)->bytepos;
+	  charpos = XMARKER (position)->position.charpos;
+	  bytepos = XMARKER (position)->position.bytepos;
 	}
       else
 	wrong_type_argument (Qinteger_or_marker_p, position);
@@ -876,40 +875,14 @@ detach_marker (Lisp_Object marker)
    buffer NULL.  */
 
 void
-unchain_marker (register struct Lisp_Marker *marker)
+unchain_marker (struct Lisp_Marker *marker)
 {
-  register struct buffer *b = marker->buffer;
-
+  struct buffer *b = marker->buffer;
   if (b)
     {
-      register struct Lisp_Marker *tail, **prev;
-
-      /* No dead buffers here.  */
       eassert (BUFFER_LIVE_P (b));
-
+      emacs_marker_unlink (&BUF_MARKERS (b), &marker->position);
       marker->buffer = NULL;
-      prev = &BUF_MARKERS (b);
-
-      for (tail = BUF_MARKERS (b); tail; prev = &tail->next, tail = *prev)
-	if (marker == tail)
-	  {
-	    if (*prev == BUF_MARKERS (b))
-	      {
-		/* Deleting first marker from the buffer's chain.  Crash
-		   if new first marker in chain does not say it belongs
-		   to the same buffer, or at least that they have the same
-		   base buffer.  */
-		if (tail->next && b->text != tail->next->buffer->text)
-		  emacs_abort ();
-	      }
-	    *prev = tail->next;
-	    /* We have removed the marker from the chain;
-	       no need to scan the rest of the chain.  */
-	    break;
-	  }
-
-      /* Error if marker was not in it's chain.  */
-      eassert (tail != NULL);
     }
 }
 
@@ -924,9 +897,9 @@ marker_position (Lisp_Object marker)
   if (!buf)
     error ("Marker does not point anywhere");
 
-  eassert (BUF_BEG (buf) <= m->charpos && m->charpos <= BUF_Z (buf));
+  eassert (BUF_BEG (buf) <= m->position.charpos && m->position.charpos <= BUF_Z (buf));
 
-  return m->charpos;
+  return m->position.charpos;
 }
 
 /* Return the byte position of marker MARKER, as a C integer.  */
@@ -940,9 +913,9 @@ marker_byte_position (Lisp_Object marker)
   if (!buf)
     error ("Marker does not point anywhere");
 
-  eassert (BUF_BEG_BYTE (buf) <= m->bytepos && m->bytepos <= BUF_Z_BYTE (buf));
+  eassert (BUF_BEG_BYTE (buf) <= m->position.bytepos && m->position.bytepos <= BUF_Z_BYTE (buf));
 
-  return m->bytepos;
+  return m->position.bytepos;
 }
 
 DEFUN ("copy-marker", Fcopy_marker, Scopy_marker, 0, 2, 0,
@@ -962,7 +935,7 @@ see `marker-insertion-type'.  */)
   new = Fmake_marker ();
   Fset_marker (new, marker,
 	       (MARKERP (marker) ? Fmarker_buffer (marker) : Qnil));
-  XMARKER (new)->insertion_type = !NILP (type);
+  XMARKER (new)->position.bias = !NILP (type);
   return new;
 }
 
@@ -973,7 +946,7 @@ The value nil means the marker stays before text inserted there.  */)
   (register Lisp_Object marker)
 {
   CHECK_MARKER (marker);
-  return XMARKER (marker)->insertion_type ? Qt : Qnil;
+  return XMARKER (marker)->position.bias ? Qt : Qnil;
 }
 
 DEFUN ("set-marker-insertion-type", Fset_marker_insertion_type,
@@ -985,7 +958,7 @@ If TYPE is nil, it means the marker stays behind when you insert text at it.  */
 {
   CHECK_MARKER (marker);
 
-  XMARKER (marker)->insertion_type = ! NILP (type);
+  XMARKER (marker)->position.bias = ! NILP (type);
   return type;
 }
 
@@ -997,7 +970,7 @@ int
 count_markers (struct buffer *buf)
 {
   int total = 0;
-  struct Lisp_Marker *tail;
+  struct emacs_marker *tail;
 
   for (tail = BUF_MARKERS (buf); tail; tail = tail->next)
     total++;

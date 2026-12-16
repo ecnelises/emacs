@@ -167,29 +167,54 @@ Buffer::commit (const Transaction &tx, size_t limit)
 std::shared_ptr<const Marker>
 Buffer::track (size_t at, emacs_position_bias bias)
 {
-  if (at > head.storage.characters ())
+  auto byte = head.storage.byte_offset (at);
+  if (!byte)
     throw std::out_of_range ("marker offset");
-  auto marker = std::shared_ptr<Marker> (new Marker (at, bias));
-  if (markers.size () == markers.capacity ())
-    std::erase_if (markers, [] (const auto &m) { return m.expired (); });
-  markers.emplace_back (marker);
+  auto marker = std::shared_ptr<Marker> (new Marker (&markers, at, *byte, bias));
+  marker->self = marker;
   return marker;
 }
 
 void
 Buffer::detach_markers () noexcept
 {
-  for (auto &ref : markers)
-    if (auto marker = ref.lock ())
-      marker->offset.reset ();
-  markers.clear ();
+  while (markers)
+    {
+      auto *marker = static_cast<Marker *> (markers);
+      emacs_marker_unlink (&markers, marker);
+      marker->chain = nullptr;
+    }
+}
+
+// All bounds have been validated against the original storage.
+// Applying a batch right to left (undo left to right) leaves both
+// coordinates of each remaining start equal to their original values.
+static void
+relocate (emacs_marker *markers, const TextStorage &original, size_t start,
+          size_t end, size_t chars, size_t bytes, bool inverse)
+{
+  size_t first = *original.byte_offset (start);
+  size_t last = start == end ? first : *original.byte_offset (end);
+  if (inverse)
+    emacs_markers_replace (markers, start, first, start + chars, first + bytes,
+                           end - start, last - first, false);
+  else
+    emacs_markers_replace (markers, start, first, end, last, chars, bytes, false);
+}
+
+static void
+exchange_positions (emacs_marker *markers, const TextStorage &text,
+                    emacs_transposition t)
+{
+  emacs_markers_transpose (markers, t,
+                           {*text.byte_offset (t.a), *text.byte_offset (t.b),
+                            *text.byte_offset (t.c), *text.byte_offset (t.d)});
 }
 
 void
 Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
                  std::optional<emacs_transposition> exchange)
 {
-  std::erase_if (markers, [] (const auto &m) { return m.expired (); });
   // Perform all fallible work before changing a live position.  The
   // inverse also maps markers created after the original transaction.
   if (undo_limit)
@@ -202,38 +227,33 @@ Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
         }
       record.changes.reserve (edits.size ());
       for (auto &e : edits)
-        record.changes.push_back ({e.start, e.end - e.start, e.characters});
+        record.changes.push_back ({e.start, e.end - e.start, e.characters, e.bytes});
       // A pure insertion batch never collapses positions.
       auto first = std::find_if (edits.begin (), edits.end (),
                                  [] (auto &e) { return e.start != e.end; });
       if (first != edits.end ())
-        for (auto &ref : markers)
-          if (auto m = ref.lock ())
-            {
-              size_t at = *m->offset;
-              for (auto it = first; it != edits.end () && it->start <= at; ++it)
-                if (at <= it->end && it->start != it->end)
-                  {
-                    record.collapsed.push_back ({ref, at});
-                    break;
-                  }
-            }
+        for (auto *m = markers; m; m = m->next)
+          {
+            size_t at = m->charpos;
+            for (auto it = first; it != edits.end () && it->start <= at; ++it)
+              if (at <= it->end && it->start != it->end)
+                {
+                  record.collapsed.push_back ({static_cast<Marker *> (m)->self,
+                                               m->charpos, m->bytepos});
+                  break;
+                }
+          }
       history.push_back (std::move (record));
       if (history.size () > undo_limit)
         history.pop_front ();
     }
   // Coordinates refer to the original version.  Apply right to left,
   // exactly as the editor does when dispatching modification hooks.
-  for (auto &ref : markers)
-    if (auto m = ref.lock ())
-      {
-        if (exchange)
-          m->offset = emacs_transpose_offset (*m->offset, *exchange);
-        else
-          for (auto it = edits.rbegin (); it != edits.rend (); ++it)
-            m->offset = emacs_map_offset (*m->offset, it->start, it->end,
-                                          it->characters, m->bias);
-      }
+  if (markers && exchange)
+    exchange_positions (markers, head.storage, *exchange);
+  else if (markers)
+    for (auto it = edits.rbegin (); it != edits.rend (); ++it)
+      relocate (markers, head.storage, it->start, it->end, it->characters, it->bytes, false);
   head = next;
 }
 
@@ -244,20 +264,19 @@ Buffer::undo ()
     return false;
   auto &record = history.back ();
   Snapshot previous (record.storage, next_version ());
-  for (auto &ref : markers)
-    if (auto m = ref.lock ())
-      {
-        if (record.inverse)
-          m->offset = emacs_transpose_offset (*m->offset, *record.inverse);
-        else
-          for (auto &e : record.changes)
-            m->offset = emacs_map_offset (*m->offset, e.start, e.start + e.inserted,
-                                          e.removed, m->bias);
-      }
+  if (markers && record.inverse)
+    exchange_positions (markers, head.storage, *record.inverse);
+  else if (markers)
+    for (auto &e : record.changes)
+      relocate (markers, record.storage, e.start, e.start + e.removed,
+                e.inserted, e.inserted_bytes, true);
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)
     if (auto m = saved.marker.lock ())
-      m->offset = saved.offset;
+      {
+        m->charpos = saved.character;
+        m->bytepos = saved.byte;
+      }
   head = previous;
   history.pop_back ();
   return true;

@@ -67,6 +67,12 @@ positions ()
     for (auto bias : {EMACS_POSITION_BEFORE, EMACS_POSITION_AFTER,
                       EMACS_POSITION_POINT})
       markers.push_back (b.track (i, bias));
+  auto check_bytes = [&] {
+    for (auto &marker : markers)
+      if (marker)
+        check (marker->byte_position () == b.snapshot ().text ().byte_offset (*marker->position ()));
+  };
+  check_bytes ();
   Transaction batch (b.snapshot ());
   batch.replace (1, 3, "新");
   batch.insert (4, "😺z");
@@ -75,12 +81,14 @@ positions ()
     check (markers[i]->position () == i / 3);
   check (b.commit (batch) == Result::committed);
   verify (b.snapshot (), "a新b😺zc");
+  check_bytes ();
   const size_t expected[] = {0,0,0, 1,1,1, 1,1,2, 2,2,2, 3,5,5, 6,6,6};
   check (b.commit (batch) == Result::stale);
   for (size_t i = 0; i < markers.size (); ++i)
     check (markers[i]->position () == expected[i]);
   auto late = b.track (4, EMACS_POSITION_AFTER);
-  check (b.undo () && late->position () == 4);
+  check (b.undo () && late->position () == 4 && late->byte_position () == 9);
+  check_bytes ();
   for (size_t i = 0; i < markers.size (); ++i)
     check (markers[i]->position () == i / 3);
 
@@ -100,6 +108,7 @@ positions ()
   catch (const std::out_of_range &) {}
   b.reset ("new");
   check (!before->position () && !after->position ());
+  check (!before->byte_position () && !after->byte_position ());
   Handle orphan;
   {
     Buffer tmp ("", 0);
@@ -108,7 +117,7 @@ positions ()
     add.insert (0, "😀");
     check (tmp.commit (add) == Result::committed && orphan->position () == 1);
   }
-  check (!orphan->position ());
+  check (!orphan->position () && !orphan->byte_position ());
 }
 
 static void
@@ -142,6 +151,8 @@ transpositions ()
 
   Buffer mixed ("前𠀀xyかな한後");
   auto old = mixed.snapshot ();
+  auto moving = mixed.track (1, EMACS_POSITION_BEFORE);
+  auto middle = mixed.track (2, EMACS_POSITION_AFTER);
   Transaction tx (old), overlap (old), past (old), both (old);
   overlap.transpose (0, 3, 2, 4);
   past.transpose (0, 2, 4, 9);
@@ -156,9 +167,14 @@ transpositions ()
   check (mixed.commit (tx) == Result::stale);
   auto swapped = mixed.snapshot ();
   verify (swapped, "前かな한xy𠀀後");
+  check (moving->position () == 6 && moving->byte_position () == 14);
+  check (middle->position () == 4 && middle->byte_position () == 12);
   check (swapped.text ().copied () == 0);
   check (swapped.text ().span (3).data () == old.text ().span (9).data ());
+  auto created = mixed.track (6, EMACS_POSITION_AFTER);
   check (mixed.undo ());
+  check (moving->byte_position () == 3 && created->byte_position () == 3);
+  check (middle->byte_position () == 7);
   verify (mixed.snapshot (), "前𠀀xyかな한後");
   verify (swapped, "前かな한xy𠀀後");
 }

@@ -3,6 +3,24 @@
 
 (require 'cf-emacs-snapshot)
 
+(defun core-benchmark-marker-detach (count)
+  "Detach COUNT live markers in creation order, oldest first."
+  (let ((gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (insert "文𠀀한")
+        (let ((marks (make-vector count nil)))
+          (dotimes (i count)
+            (aset marks i (copy-marker (1+ (% i 4)))))
+          (let ((start (current-time)))
+            (dotimes (i count)
+              (set-marker (aref marks i) nil))
+            (princ (format "%d markers detached in %.3f ms\n"
+                           count (* 1000 (float-time (time-since start))))))
+          (dotimes (i count)
+            (when (marker-buffer (aref marks i))
+              (error "Marker %d still attached" i))))))))
+
 (defun core-benchmark-transactions ()
   "Compare local edits and detached insertions with a warm gap."
   (let* ((n (* 16 1024 1024))

@@ -79,12 +79,12 @@ static void signal_before_change (ptrdiff_t, ptrdiff_t, ptrdiff_t *);
 static void
 check_markers (void)
 {
-  struct Lisp_Marker *tail;
+  struct emacs_marker *tail;
   bool multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
 
   for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
     {
-      if (tail->buffer->text != current_buffer->text)
+      if (marker_owner (tail)->buffer->text != current_buffer->text)
 	emacs_abort ();
       if (tail->charpos > Z)
 	emacs_abort ();
@@ -312,41 +312,19 @@ adjust_suspend_auto_hscroll (ptrdiff_t from, ptrdiff_t to)
 
       if (BUFFERP (w->contents)
 	  && XBUFFER (w->contents) == current_buffer
-	  && XMARKER (w->old_pointm)->charpos >= from
-	  && XMARKER (w->old_pointm)->charpos <= to)
+	  && XMARKER (w->old_pointm)->position.charpos >= from
+	  && XMARKER (w->old_pointm)->position.charpos <= to)
 	w->suspend_auto_hscroll = 0;
     }
 }
 
-
-/* Share the position transform with the rope writer.  The chain holds
-   markers from every view of this text.  Overlays have their own tree
-   and are updated by the caller in the original order.  */
-static void
-relocate_markers (ptrdiff_t from, ptrdiff_t from_byte,
-                  ptrdiff_t to, ptrdiff_t to_byte,
-                  ptrdiff_t chars, ptrdiff_t bytes, bool before_markers)
-{
-  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
-    {
-      if (from == to)
-        eassert (m->bytepos >= m->charpos
-                 && m->bytepos - m->charpos <= Z_BYTE - Z);
-      if (m->charpos < from && m->bytepos < from_byte)
-        continue;
-      enum emacs_position_bias bias = before_markers || m->insertion_type
-        ? EMACS_POSITION_AFTER : EMACS_POSITION_BEFORE;
-      m->charpos = emacs_map_offset (m->charpos, from, to, chars, bias);
-      m->bytepos = emacs_map_offset (m->bytepos, from_byte, to_byte, bytes, bias);
-    }
-}
 
 void
 adjust_markers_for_delete (ptrdiff_t from, ptrdiff_t from_byte,
                            ptrdiff_t to, ptrdiff_t to_byte)
 {
   adjust_suspend_auto_hscroll (from, to);
-  relocate_markers (from, from_byte, to, to_byte, 0, 0, false);
+  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, to, to_byte, 0, 0, false);
   adjust_overlays_for_delete (from, to - from);
 }
 
@@ -355,7 +333,7 @@ adjust_markers_for_insert (ptrdiff_t from, ptrdiff_t from_byte,
                            ptrdiff_t to, ptrdiff_t to_byte, bool before_markers)
 {
   adjust_suspend_auto_hscroll (from, to);
-  relocate_markers (from, from_byte, from, from_byte,
+  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, from, from_byte,
                     to - from, to_byte - from_byte, before_markers);
   adjust_overlays_for_insert (from, to - from, before_markers);
 }
@@ -400,7 +378,7 @@ adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
       return;
     }
   adjust_suspend_auto_hscroll (from, from + old_chars);
-  relocate_markers (from, from_byte, from + old_chars, from_byte + old_bytes,
+  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, from + old_chars, from_byte + old_bytes,
                     new_chars, new_bytes, false);
   check_markers ();
 
@@ -459,7 +437,7 @@ adjust_markers_bytepos (ptrdiff_t from, ptrdiff_t from_byte,
   if (!to_z && PT > from && PT < to)
     TEMP_SET_PT_BOTH (PT, single ? PT : count_bytes (from, from_byte, PT));
 
-  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+  for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
     if (m->charpos > from && (to_z || m->charpos <= to))
       {
         if (m->charpos < beg && beg - m->charpos > m->charpos - from)

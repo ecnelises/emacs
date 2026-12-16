@@ -4202,7 +4202,7 @@ save_restriction_save_1 (void)
       end = build_marker (current_buffer, ZV, ZV_BYTE);
 
       /* END must move forward if text is inserted at its exact location.  */
-      XMARKER (end)->insertion_type = 1;
+      XMARKER (end)->position.bias = 1;
 
       return Fcons (beg, end);
     }
@@ -4233,21 +4233,21 @@ save_restriction_restore_1 (Lisp_Object data)
       eassert (buf == end->buffer);
 
       if (buf /* Verify marker still points to a buffer.  */
-	  && (beg->charpos != BUF_BEGV (buf) || end->charpos != BUF_ZV (buf)))
+	  && (beg->position.charpos != BUF_BEGV (buf) || end->position.charpos != BUF_ZV (buf)))
 	/* The restriction has changed from the saved one, so restore
 	   the saved restriction.  */
 	{
 	  ptrdiff_t pt = BUF_PT (buf);
 
-	  SET_BUF_BEGV_BOTH (buf, beg->charpos, beg->bytepos);
-	  SET_BUF_ZV_BOTH (buf, end->charpos, end->bytepos);
+	  SET_BUF_BEGV_BOTH (buf, beg->position.charpos, beg->position.bytepos);
+	  SET_BUF_ZV_BOTH (buf, end->position.charpos, end->position.bytepos);
 
-	  if (pt < beg->charpos || pt > end->charpos)
+	  if (pt < beg->position.charpos || pt > end->position.charpos)
 	    /* The point is outside the new visible range, move it inside. */
 	    SET_BUF_PT_BOTH (buf,
-			     clip_to_bounds (beg->charpos, pt, end->charpos),
-			     clip_to_bounds (beg->bytepos, BUF_PT_BYTE (buf),
-					     end->bytepos));
+			     clip_to_bounds (beg->position.charpos, pt, end->position.charpos),
+			     clip_to_bounds (beg->position.bytepos, BUF_PT_BYTE (buf),
+					     end->position.bytepos));
 
 	  buf->clip_changed = 1; /* Remember that the narrowing changed. */
 	}
@@ -5595,11 +5595,7 @@ transpose_markers (struct emacs_transposition chars,
 {
   TEMP_SET_PT_BOTH (emacs_transpose_offset (PT, chars),
                     emacs_transpose_offset (PT_BYTE, bytes));
-  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
-    {
-      m->charpos = emacs_transpose_offset (m->charpos, chars);
-      m->bytepos = emacs_transpose_offset (m->bytepos, bytes);
-    }
+  emacs_markers_transpose (BUF_MARKERS (current_buffer), chars, bytes);
 }
 
 

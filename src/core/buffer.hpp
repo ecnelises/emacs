@@ -2,7 +2,7 @@
 #pragma once
 
 #include "snapshot.h"
-#include "position.h"
+#include "markers.h"
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -75,17 +75,28 @@ enum class Result { committed, stale, invalid, too_large };
 
 // A live scalar offset on the writer thread.  Like a view's point it
 // follows edits.  Reset and destruction detach it from the document.
-class Marker
+class Marker final : private emacs_marker
 {
   friend class Buffer;
-  std::optional<size_t> offset;
-  emacs_position_bias bias;
-  Marker (size_t at, emacs_position_bias affinity) : offset (at), bias (affinity) {}
+  emacs_marker **chain;
+  std::weak_ptr<Marker> self;
+  Marker (emacs_marker **head, size_t at, size_t byte, emacs_position_bias affinity)
+    : emacs_marker {}, chain (head)
+  {
+    charpos = at;
+    bytepos = byte;
+    bias = affinity;
+    emacs_marker_link (head, this);
+  }
 
 public:
   Marker (const Marker &) = delete;
   Marker &operator= (const Marker &) = delete;
-  std::optional<size_t> position () const { return offset; }
+  ~Marker () { if (chain) emacs_marker_unlink (chain, this); }
+  std::optional<size_t> position () const
+  { return chain ? std::optional<size_t> (charpos) : std::nullopt; }
+  std::optional<size_t> byte_position () const
+  { return chain ? std::optional<size_t> (bytepos) : std::nullopt; }
 };
 
 // One writer owns publication.  Readers can retain snapshots across edits,
@@ -93,8 +104,8 @@ public:
 class Buffer
 {
   Snapshot head;
-  struct Delta { size_t start, removed, inserted; };
-  struct Restore { std::weak_ptr<Marker> marker; size_t offset; };
+  struct Delta { size_t start, removed, inserted, inserted_bytes; };
+  struct Restore { std::weak_ptr<Marker> marker; ptrdiff_t character, byte; };
   struct Undo
   {
     TextStorage storage;
@@ -103,7 +114,7 @@ class Buffer
     std::optional<emacs_transposition> inverse;
   };
   std::deque<Undo> history;
-  std::vector<std::weak_ptr<Marker>> markers;
+  emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
   void publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
                 std::optional<emacs_transposition> exchange);

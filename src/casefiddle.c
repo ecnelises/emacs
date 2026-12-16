@@ -529,8 +529,8 @@ map_case_run (void *data, struct emacs_utf8_chunk input,
 static int
 compare_case_markers (const void *a, const void *b)
 {
-  ptrdiff_t x = (*(struct Lisp_Marker *const *) a)->charpos;
-  ptrdiff_t y = (*(struct Lisp_Marker *const *) b)->charpos;
+  ptrdiff_t x = (*(struct emacs_marker *const *) a)->charpos;
+  ptrdiff_t y = (*(struct emacs_marker *const *) b)->charpos;
   return (x > y) - (x < y);
 }
 
@@ -544,7 +544,7 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
                       ptrdiff_t total)
 {
   USE_SAFE_ALLOCA;
-  struct Lisp_Marker **marks = NULL;
+  struct emacs_marker **marks = NULL;
   ptrdiff_t count = 0, index = 0;
   if (current_buffer->indirections)
     {
@@ -552,13 +552,13 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
       if (!base)
         base = current_buffer;
       SAFE_NALLOCA (marks, 3, base->indirections);
-      for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+      for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
         {
-          struct buffer *b = m->buffer;
+          struct buffer *b = marker_owner (m)->buffer;
           if (b != current_buffer && m->charpos > pos && !NILP (BVAR (b, pt_marker))
-              && (m == XMARKER (BVAR (b, pt_marker))
-                  || m == XMARKER (BVAR (b, begv_marker))
-                  || m == XMARKER (BVAR (b, zv_marker))))
+              && (marker_owner (m) == XMARKER (BVAR (b, pt_marker))
+                  || marker_owner (m) == XMARKER (BVAR (b, begv_marker))
+                  || marker_owner (m) == XMARKER (BVAR (b, zv_marker))))
             marks[count++] = m;
         }
       qsort (marks, count, sizeof *marks, compare_case_markers);
@@ -571,7 +571,7 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
       if (index < count && (marks[index]->charpos <= pos || added == total
                             || (!properties && marks[index]->charpos >= end)))
         {
-          struct Lisp_Marker *m = marks[index++];
+          struct emacs_marker *m = marks[index++];
           m->charpos += m->charpos >= end ? total : added;
           size_t offset;
           if (!emacs_rope_byte_offset (root, m->charpos - BEG, &offset))

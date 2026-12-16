@@ -167,7 +167,10 @@ Untracked rewrites and raw bytes still require
 recapture.  An edit targets the requesting view and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.
-Undoing a deletion restores markers in all views sharing that text.
+The editor and the standalone C++ Buffer use the same marker chain.
+Detaching a marker now takes constant time.  Indirect buffers share the
+chain and retain separate view identities.  Undoing a deletion restores
+markers in all views sharing that text.
 Each marker stays attached to its own view.  No configuration change
 is needed.  See BUFFER.md for the C++ marker API and measurements.
 

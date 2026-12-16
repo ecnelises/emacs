@@ -7,7 +7,7 @@ endif()
 
 add_library(emacs_core STATIC src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/buffer.cpp src/core/scene.cpp
-                              src/core/damage.cpp src/core/raster.cpp
+                              src/core/damage.cpp src/core/raster.cpp src/core/markers.cpp
                               src/core/regions.cpp src/core/ttykey.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
