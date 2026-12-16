@@ -93,6 +93,43 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Streaming JSON across text runs
+
+The JSON parser consumes one run at a time through `text_reader`. Each
+refill adds the previous run length to the byte offset. A one-byte
+lookahead stays in its current run, including when reading past a number.
+The buffer reader stops at ZV and uses the Rope newline index for error
+lines when available. Strings remain a single contiguous input. The
+synchronous parser borrows the runs without calling Lisp or running GC.
+
+The serializer owns its bytes until the ordinary insertion writer returns.
+Unibyte file input uses the same commit path as decoded runs. This removes
+the separate adjustment pass that temporarily pulled the text back into
+the gap. The writable view and the serializer's output allocation remain.
+
+For a single splice the leaf builder validates UTF-8 and the final scalar
+count checks the supplied length. Batches validate each payload before
+combining pieces. This rejects a split UTF-8 sequence that would otherwise
+become valid when two separate edits were joined.
+
+On macOS ARM64 Terminal, five fresh buffers each received a 16 MiB string
+of U+20000 between two existing characters with undo disabled. Median
+milliseconds include serialization in both write columns. The second
+column of timings also includes requesting the new snapshot. Parsing is
+timed separately. The new writer pays the indexing cost during insertion.
+The first implementation validated the payload twice and took 39.315 ms
+including capture.
+
+| Version | Write | Write with snapshot | Parse |
+| --- | ---: | ---: | ---: |
+| 31.1.183 | 14.231 | 27.969 | 13.914 |
+| 31.1.186 | 27.544 | 27.544 | 13.726 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-json 16)'
+```
+
 ## Redisplay change ranges
 
 Writers record the original character range before a splice changes the

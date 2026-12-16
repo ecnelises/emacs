@@ -312,6 +312,21 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### JSON and protocol buffers
+
+`json-parse-buffer` consumes bounded text runs at point, including in
+the JSON-RPC reader used by Eglot. It stops at the accessible end, leaves
+point unchanged on error and counts diagnostic positions from the start
+of the parse. Unibyte transport buffers retain their UTF-8 byte offsets.
+No Scheme framing or JSON argument changes are required.
+
+`json-insert` now advances point before notifying after-change hooks,
+as ordinary insertion does. Hooks that assumed point was the beginning
+should use their `beg` argument. A hook moving point is no longer followed
+by another point advance. On a current Unicode buffer the new root is
+already available during the callback. JSON insertion and unibyte file
+input no longer retract and recommit a temporary insertion.
+
 ### Redisplay without gap coordinates
 
 Insertion, replacement and deletion record changed character ranges

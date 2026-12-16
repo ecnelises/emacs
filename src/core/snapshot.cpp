@@ -57,20 +57,32 @@ emacs_utf8_valid (const unsigned char *data, size_t bytes)
   return (!bytes || data) && consume ({data, bytes}, limit);
 }
 
-emacs_edit_status
-emacs_plan_edit (emacs_edit_plan *plan, size_t start, size_t end,
-                 const unsigned char *text, size_t bytes, size_t characters,
-                 size_t limit)
+static emacs_edit_status
+plan_edit_bounds (emacs_edit_plan *plan, size_t start, size_t end,
+                  size_t characters, size_t limit)
 {
   if (start > end || end > plan->boundary || plan->boundary > plan->characters)
     return EMACS_EDIT_RANGE;
   size_t kept = plan->characters - (end - start);
   if (kept > limit || characters > limit - kept)
     return EMACS_EDIT_OVERFLOW;
+  *plan = {start, kept + characters};
+  return EMACS_EDIT_OK;
+}
+
+emacs_edit_status
+emacs_plan_edit (emacs_edit_plan *plan, size_t start, size_t end,
+                 const unsigned char *text, size_t bytes, size_t characters,
+                 size_t limit)
+{
+  auto next = *plan;
+  auto status = plan_edit_bounds (&next, start, end, characters, limit);
+  if (status != EMACS_EDIT_OK)
+    return status;
   size_t remaining = characters;
   if ((bytes && !text) || !consume ({text, bytes}, remaining) || remaining)
     return EMACS_EDIT_ENCODING;
-  *plan = {start, kept + characters};
+  *plan = next;
   return EMACS_EDIT_OK;
 }
 
@@ -1528,13 +1540,25 @@ try
       return nullptr;
     size_t original = source->index.characters ();
     emacs_edit_plan plan {original, original};
-    for (size_t i = count; i > 0; --i)
+    // For one splice, index_leaf validates the inserted UTF-8 and
+    // the final scalar total checks its declared length.  In a batch,
+    // incorrect lengths could cancel or split a scalar between edits.
+    if (count == 1)
       {
-        const auto &e = edits[i - 1];
-        if (emacs_plan_edit (&plan, e.start, e.end, e.text, e.bytes,
-                             e.characters, SIZE_MAX / 4) != EMACS_EDIT_OK)
+        const auto &e = edits[0];
+        if (plan_edit_bounds (&plan, e.start, e.end, e.characters, SIZE_MAX / 4)
+            != EMACS_EDIT_OK || (e.bytes && !e.text)
+            || e.bytes < e.characters || e.bytes > 4 * e.characters)
           return nullptr;
       }
+    else
+      for (size_t i = count; i > 0; --i)
+        {
+          const auto &e = edits[i - 1];
+          if (emacs_plan_edit (&plan, e.start, e.end, e.text, e.bytes,
+                               e.characters, SIZE_MAX / 4) != EMACS_EDIT_OK)
+            return nullptr;
+        }
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
     root->index.reserve (std::min (source->index.size (),

@@ -117,4 +117,32 @@
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
+(defun core-benchmark-json (mib)
+  "Insert a MIB MiB JSON string payload, request a snapshot, then parse it."
+  (let ((value (make-string (* mib (ash 1 18)) ?𠀀))
+        (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 5)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (let* ((old (internal--buffer-snapshot))
+               (start (current-time))
+               (_insert (json-insert value))
+               (edited (current-time))
+               (root (internal--buffer-snapshot old))
+               (captured (current-time)))
+          (goto-char 2)
+          (let* ((begin (current-time))
+                 (decoded (json-parse-buffer))
+                 (finish (current-time)))
+            (unless (and (equal decoded value) (= (point) (1- (point-max)))
+                         (equal (internal--snapshot-copy-text old) "前後")
+                         (eq root (internal--snapshot-root)))
+              (error "JSON round trip failed"))
+            (princ (format "%d MiB JSON write %.3f with snapshot %.3f parse %.3f ms\n"
+                           mib (* 1000 (float-time (time-subtract edited start)))
+                           (* 1000 (float-time (time-subtract captured start)))
+                           (* 1000 (float-time (time-subtract finish begin)))))))))))
+
 ;;; transaction-benchmark.el ends here

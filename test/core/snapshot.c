@@ -173,6 +173,19 @@ versions (void)
   CHECK (!emacs_rope_edit (b, edits, 3, NULL, &allocated));
   edits[0].characters = 2;
   CHECK (!emacs_rope_edit (b, edits, 1, NULL, &allocated));
+  /* Single edits are validated while indexing.  Batches must reject
+     invalid pieces even when concatenating them would yield valid UTF-8.  */
+  const unsigned char split[] = {0xc2, 0xa2, 'x'};
+  struct emacs_rope_edit_range bad[] = {
+    {1, 1, split, 1, 1}, {1, 1, split + 1, 2, 1}
+  };
+  CHECK (!emacs_rope_edit (b, bad, 1, NULL, &allocated));
+  CHECK (!emacs_rope_edit (b, bad, 2, NULL, &allocated));
+  bad[0].bytes = 3;
+  CHECK (!emacs_rope_edit (b, bad, 1, NULL, &allocated));
+  bad[0].text = NULL;
+  CHECK (!emacs_rope_edit (b, bad, 1, NULL, &allocated));
+  CHECK (matches (b, changed, size + 4));
   CHECK (!emacs_rope_edit (b, NULL, 1, NULL, &allocated));
   /* Two ordinary insertions shift the interior by one byte.  The
      second offset is in the coordinate system after the first edit.  */

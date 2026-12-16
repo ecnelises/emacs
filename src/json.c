@@ -28,6 +28,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "buffer.h"
 #include "coding.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 
 enum json_object_type
   {
@@ -641,32 +645,16 @@ usage: (json-insert OBJECT &rest ARGS)  */)
   json_out_t jo;
   json_serialize (&jo, args[0], nargs - 1, args + 1);
 
+  /* JO owns stable bytes until unbind_to.  Use the ordinary insertion
+     writer so hooks see the published root and the final point.  */
   prepare_to_modify_buffer (PT, PT, NULL);
-  move_gap_both (PT, PT_BYTE);
-  if (GAP_SIZE < jo.size)
-    make_gap (jo.size - GAP_SIZE);
-  memcpy (GPT_ADDR, jo.buf, jo.size);
-
-  /* No need to keep allocation beyond this point.  */
+  ptrdiff_t start = PT;
+  ptrdiff_t inserted = NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? jo.size : jo.size - jo.chars_delta;
+  insert_1_both (jo.buf, inserted, jo.size, false, false, false);
   unbind_to (count, Qnil);
-
-  bool ub_buffer = NILP (BVAR (current_buffer, enable_multibyte_characters));
-  ptrdiff_t inserted_bytes = jo.size;
-  ptrdiff_t inserted = ub_buffer ? jo.size : jo.size - jo.chars_delta;
-  eassert (inserted > 0);
-
-  insert_from_gap_1 (inserted, inserted_bytes, false);
-  invalidate_buffer_caches (current_buffer, PT, PT + inserted);
-  adjust_after_insert (PT, PT_BYTE, PT + inserted, PT_BYTE + inserted_bytes,
-		       inserted);
-
-  /* Call after-change hooks.  */
-  signal_after_change (PT, 0, inserted);
-
-  update_compositions (PT, PT, CHECK_BORDER);
-  /* Move point to after the inserted text.  */
-  SET_PT_BOTH (PT + inserted, PT_BYTE + inserted_bytes);
-
+  signal_after_change (start, 0, inserted);
+  update_compositions (start, PT, CHECK_BORDER);
   return Qnil;
 }
 
@@ -676,17 +664,13 @@ usage: (json-insert OBJECT &rest ARGS)  */)
 
 struct json_parser
 {
-  /* Because of a possible gap in the input (an emacs buffer can have
-     a gap), the input is described by [input_begin;input_end) and
-     [secondary_input_begin;secondary_input_end).  If the input is
-     continuous, then secondary_input_begin and secondary_input_end
-     should be NULL */
+  /* Strings supply a single run.  Buffer input borrows bounded runs
+     from the current text version.  Parsing does not call Lisp or GC.  */
   const unsigned char *input_current;
   const unsigned char *input_begin;
   const unsigned char *input_end;
-
-  const unsigned char *secondary_input_begin;
-  const unsigned char *secondary_input_end;
+  struct text_reader *reader;
+  ptrdiff_t next_byte, limit;
 
   /* The parser has a maximum allowed depth.  available_depth
      decreases at each object/array begin.  If reaches zero, then an
@@ -695,7 +679,7 @@ struct json_parser
 
   struct json_configuration conf;
 
-  size_t additional_bytes_count;
+  ptrdiff_t additional_bytes_count;
 
   /* Lisp_Objects are collected in this area during object/array
      parsing.  To avoid allocations, initially
@@ -740,36 +724,16 @@ json_parser_init (struct json_parser *parser,
 		  struct json_configuration conf,
 		  const unsigned char *input,
 		  const unsigned char *input_end,
-		  const unsigned char *secondary_input,
-		  const unsigned char *secondary_input_end,
+                  struct text_reader *reader,
 		  ptrdiff_t (*byte_to_pos) (Lisp_Object, ptrdiff_t),
 		  ptrdiff_t (*byte_to_line) (Lisp_Object, ptrdiff_t),
 		  Lisp_Object obj)
 {
-  if (secondary_input >= secondary_input_end)
-    {
-      secondary_input = NULL;
-      secondary_input_end = NULL;
-    }
-
-  if (input < input_end)
-    {
-      parser->input_begin = input;
-      parser->input_end = input_end;
-
-      parser->secondary_input_begin = secondary_input;
-      parser->secondary_input_end = secondary_input_end;
-    }
-  else
-    {
-      parser->input_begin = secondary_input;
-      parser->input_end = secondary_input_end;
-
-      parser->secondary_input_begin = NULL;
-      parser->secondary_input_end = NULL;
-    }
-
-  parser->input_current = parser->input_begin;
+  parser->input_begin = parser->input_current = input;
+  parser->input_end = input_end;
+  parser->reader = reader;
+  parser->next_byte = reader ? PT_BYTE : 0;
+  parser->limit = reader ? ZV_BYTE : 0;
 
   parser->available_depth = 10000;
   parser->conf = conf;
@@ -904,35 +868,31 @@ json_byte_workspace_put (struct json_parser *parser,
 static bool
 json_input_at_eof (struct json_parser *parser)
 {
-  if (parser->input_current < parser->input_end)
-    return false;
-  return parser->secondary_input_end == NULL;
+  return (parser->input_current == parser->input_end
+          && parser->next_byte == parser->limit);
 }
 
-/* If there is a secondary buffer, this switches to it */
-static int
-json_input_switch_to_secondary (struct json_parser *parser)
+/* Consume a complete run only when another byte is requested.  The
+   previous byte remains available to put_back after a lookahead.  */
+static bool
+json_input_next_run (struct json_parser *parser)
 {
-  if (parser->secondary_input_begin < parser->secondary_input_end)
-    {
-      parser->additional_bytes_count
-	= parser->input_end - parser->input_begin;
-      parser->input_begin = parser->secondary_input_begin;
-      parser->input_end = parser->secondary_input_end;
-      parser->input_current = parser->secondary_input_begin;
-      parser->secondary_input_begin = NULL;
-      parser->secondary_input_end = NULL;
-      return 0;
-    }
-  else
-    return -1;
+  ptrdiff_t byte = parser->next_byte;
+  if (byte == parser->limit)
+    return false;
+  parser->additional_bytes_count += parser->input_end - parser->input_begin;
+  parser->input_begin = text_reader_at (parser->reader, byte);
+  parser->input_current = parser->input_begin;
+  parser->next_byte = min (parser->reader->end, parser->limit);
+  parser->input_end = parser->input_begin + (parser->next_byte - byte);
+  return true;
 }
 
 /* Reads a byte from the JSON input stream */
 NO_INLINE static unsigned char
 json_input_get_slow_path (struct json_parser *parser)
 {
-  if (json_input_switch_to_secondary (parser) < 0)
+  if (!json_input_next_run (parser))
     json_signal_error (parser, Qjson_end_of_file);
   return *parser->input_current++;
 }
@@ -951,14 +911,12 @@ static int
 json_input_get_if_possible (struct json_parser *parser)
 {
   if (parser->input_current >= parser->input_end
-      && json_input_switch_to_secondary (parser) < 0)
+      && !json_input_next_run (parser))
     return -1;
   return *parser->input_current++;
 }
 
-/* Puts back the last read input byte.  Only one byte can be put back,
-   because otherwise this code would need to handle switching from
-   the secondary buffer to the initial */
+/* Put back only the most recently read byte in the current run.  */
 static void
 json_input_put_back (struct json_parser *parser)
 {
@@ -1731,7 +1689,7 @@ usage: (json-parse-string STRING &rest ARGS) */)
 
   struct json_parser p;
   const unsigned char *begin = SDATA (string);
-  json_parser_init (&p, conf, begin, begin + SBYTES (string), NULL, NULL,
+  json_parser_init (&p, conf, begin, begin + SBYTES (string), NULL,
 		    string_byte_to_pos, string_byte_to_line, string);
   record_unwind_protect_ptr (json_parser_done, &p);
   Lisp_Object result = json_parse (&p);
@@ -1753,11 +1711,23 @@ static ptrdiff_t
 buffer_byte_to_line (Lisp_Object obj, ptrdiff_t byte)
 {
   /* Line from start of the parse (for compatibility). */
-  ptrdiff_t to_gap = GPT_BYTE - PT_BYTE;
-  return (to_gap > 0 && to_gap < byte
-	  ? (count_newlines (PT_ADDR, to_gap)
-	     + count_newlines (GAP_END_ADDR, byte - to_gap))
-	  : count_newlines (PT_ADDR, byte));
+  struct text_reader reader = text_reader_for (current_buffer);
+  ptrdiff_t lines = 0, end = PT_BYTE + byte;
+#ifdef EMACS_CORE
+  size_t stop_byte;
+  if (reader.root && byte > 0
+      && emacs_rope_find_newline_bytes (reader.root, PT_BYTE - BEG_BYTE,
+                                        end - BEG_BYTE, byte, &lines, &stop_byte))
+    return lines;
+#endif
+  for (ptrdiff_t pos = PT_BYTE; pos < end;)
+    {
+      const unsigned char *data = text_reader_at (&reader, pos);
+      ptrdiff_t stop = min (end, reader.end);
+      lines += count_newlines (data, stop - pos);
+      pos = stop;
+    }
+  return lines;
 }
 
 DEFUN ("json-parse-buffer", Fjson_parse_buffer, Sjson_parse_buffer,
@@ -1800,25 +1770,14 @@ usage: (json-parse-buffer &rest args) */)
   json_parse_args (nargs, args, &conf, true);
 
   struct json_parser p;
-  unsigned char *begin = PT_ADDR;
-  unsigned char *end = (GPT == ZV) ? GPT_ADDR : ZV_ADDR;
-  unsigned char *secondary_begin = NULL;
-  unsigned char *secondary_end = NULL;
-  if (PT == ZV)
-    begin = end = NULL;
-  else if (GPT > PT && GPT < ZV && GAP_SIZE > 0)
-    {
-      end = GPT_ADDR;
-      secondary_begin = GAP_END_ADDR;
-      secondary_end = ZV_ADDR;
-    }
-
-  json_parser_init (&p, conf, begin, end, secondary_begin, secondary_end,
-		    buffer_byte_to_pos, buffer_byte_to_line, Qnil);
+  struct text_reader reader = text_reader_for (current_buffer);
+  static const unsigned char empty;
+  json_parser_init (&p, conf, &empty, &empty, &reader,
+                    buffer_byte_to_pos, buffer_byte_to_line, Qnil);
   record_unwind_protect_ptr (json_parser_done, &p);
   Lisp_Object result = json_parse (&p);
 
-  ptrdiff_t byte = (PT_BYTE + p.input_current - p.input_begin
+  ptrdiff_t byte = (PT_BYTE + (p.input_current - p.input_begin)
 		    + p.additional_bytes_count);
   ptrdiff_t position = (NILP (BVAR (current_buffer,
 				    enable_multibyte_characters))

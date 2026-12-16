@@ -5364,13 +5364,7 @@ by calling `format-decode', which see.  */)
     {
       /* Make the text read part of the buffer.  */
       eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
-      if (at_tail)
-        memmove (GPT_ADDR, GAP_END_ADDR - inserted, inserted);
-      insert_from_gap_1 (inserted, inserted, false);
-
-      invalidate_buffer_caches (current_buffer, PT, PT + inserted);
-      adjust_after_insert (PT, PT_BYTE, PT + inserted, PT_BYTE + inserted,
-			   inserted);
+      insert_from_gap (inserted, inserted, at_tail, false);
     }
 
 #ifdef EMACS_CORE

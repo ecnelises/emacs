@@ -133,6 +133,10 @@ With that root, transpose-regions reuses the original text fragments
 and leaves the gap at its character position.  With LEAVE-MARKERS,
 point and markers keep their character positions even when the new
 characters have different UTF-8 widths.
+json-parse-buffer reads directly across Rope leaves or raw byte runs.
+json-insert now uses the normal insertion path.  Its after-change hooks
+see point after the inserted JSON.  Use the hook's first argument to
+locate the start.
 Redisplay tracks character ranges changed by edits, properties and
 overlays.  Moving the gap alone no longer invalidates screen lines.
 With a current full Unicode root, ordinary typing, deletion, string

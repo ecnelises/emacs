@@ -1506,81 +1506,6 @@ insert_from_buffer_1 (struct buffer *buf,
   adjust_point (nchars, outgoing_nbytes);
 }
 
-/* Record undo information and adjust markers and position keepers for
-   a replacement of a text PREV_TEXT at FROM to a new text of LEN
-   chars (LEN_BYTE bytes) which resides in the gap just after
-   GPT_ADDR.
-
-   PREV_TEXT nil means the new text was just inserted.  */
-
-static void
-adjust_after_replace (ptrdiff_t from, ptrdiff_t from_byte,
-		      Lisp_Object prev_text, ptrdiff_t len, ptrdiff_t len_byte)
-{
-  ptrdiff_t nchars_del = 0, nbytes_del = 0;
-
-#ifdef BYTE_COMBINING_DEBUG
-  if (count_combining_before (GPT_ADDR, len_byte, from, from_byte)
-      || count_combining_after (GPT_ADDR, len_byte, from, from_byte))
-    emacs_abort ();
-#endif
-
-  if (STRINGP (prev_text))
-    {
-      nchars_del = SCHARS (prev_text);
-      nbytes_del = SBYTES (prev_text);
-    }
-
-  BUF_COMPUTE_UNCHANGED (current_buffer, from, from);
-  /* Update various buffer positions for the new text.  */
-  GAP_SIZE -= len_byte;
-  ZV += len; Z += len;
-  ZV_BYTE += len_byte; Z_BYTE += len_byte;
-  GPT += len; GPT_BYTE += len_byte;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-
-  if (nchars_del > 0)
-    adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
-				len, len_byte);
-  else
-    adjust_markers_for_insert (from, from_byte,
-			       from + len, from_byte + len_byte, false);
-
-  if (nchars_del > 0)
-    record_delete (from, prev_text, false);
-  record_insert (from, len);
-
-  offset_intervals (current_buffer, from, len - nchars_del);
-
-  if (from < PT)
-    adjust_point (len - nchars_del, len_byte - nbytes_del);
-
-  check_markers ();
-
-  modiff_incr (&MODIFF, nchars_del + len);
-  note_text_change (from, from_byte, nbytes_del, len_byte, false);
-}
-
-/* Record undo information, adjust markers and position keepers for an
-   insertion of a text from FROM (FROM_BYTE) to TO (TO_BYTE).  The
-   text already exists in the current buffer but character length (TO
-   - FROM) may be incorrect, the correct length is NEWLEN.  */
-
-void
-adjust_after_insert (ptrdiff_t from, ptrdiff_t from_byte,
-		     ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t newlen)
-{
-  ptrdiff_t len = to - from, len_byte = to_byte - from_byte;
-
-  if (GPT != to)
-    move_gap_both (to, to_byte);
-  GAP_SIZE += len_byte;
-  GPT -= len; GPT_BYTE -= len_byte;
-  ZV -= len; ZV_BYTE -= len_byte;
-  Z -= len; Z_BYTE -= len_byte;
-  adjust_after_replace (from, from_byte, Qnil, newlen, len_byte);
-}
-
 /* Replace the text from character positions FROM to TO with the
    replacement text NEW.  NEW could either be a string, a buffer, or
    a vector [BUFFER BEG END], where BUFFER is the buffer with the replacement
