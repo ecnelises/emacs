@@ -555,6 +555,44 @@
           (undo-only 1)
           (should (equal (buffer-string) before)))))))
 
+(ert-deftest cf-chez-narrowed-transaction ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (dolist (mode '(elisp chez stale))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (let ((prefix (make-string 100000 ?中))
+            (suffix (make-string 100000 ?😀))
+            (body "😀  \n字\t"))
+        (insert prefix body suffix)
+        (cf-emacs-buffer-snapshot)
+        (save-restriction
+          (narrow-to-region (1+ (length prefix)) (+ 1 (length prefix) (length body)))
+          (let ((answer
+                 (if (eq mode 'elisp)
+                     (cf-emacs-apply-edits (cf-emacs-buffer-snapshot)
+                                           [[1 3 ""] [5 6 ""]])
+                   (let* (reply
+                          (proc (cf-emacs-chez-edit cf-test-script
+                                                   (lambda (r) (setq reply r)))))
+                     (when (eq mode 'stale)
+                       (goto-char (point-max))
+                       (insert "!"))
+                     (with-timeout (5 (ert-fail "Chez edit timed out"))
+                       (while (not reply) (accept-process-output proc 0.05)))
+                     reply))))
+            (if (eq mode 'stale)
+                (should (equal answer '(error "Stale buffer snapshot")))
+              (should (equal answer 2)))))
+        (let ((expected (concat prefix (if (eq mode 'stale) (concat body "!") "😀\n字")
+                                suffix)))
+          (should (equal (buffer-string) expected))
+          (unless (eq mode 'stale)
+            (let ((root (gethash (current-buffer) cf-emacs--snapshot-cache)))
+              (should (eq root (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+              (should (equal expected (internal--snapshot-copy-text root))))
+            (undo-only 1)
+            (should (equal (buffer-string) (concat prefix body suffix)))))))))
+
 (ert-deftest cf-chez-swap-during-request ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   (with-temp-buffer

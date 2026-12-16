@@ -322,7 +322,13 @@ After narrowing, `internal--snapshot-restrict` checks that the cached
 root belongs to the same buffer and tick and covers the requested region.
 It trims the excluded prefix and suffix with two immutable rope edits.
 The result owns its text independently. Reading this view leaves the
-wider root and its edit history in place. A later full-buffer save can
+wider root and its edit history in place. A live narrowed snapshot holds
+its parent storage across GC, including while waiting for a file reader
+or Chez process. A small view can therefore keep a large immutable root
+alive. The weak cache alone does not retain that root. Release finished
+views when retaining just a text excerpt is sufficient.
+
+A later full-buffer save can
 therefore replay ordinary edits since that capture. If the view extends
 outside the root or the tick has changed, ordinary capture takes over.
 A narrowed transaction checks for a matching whole-buffer root before
@@ -333,7 +339,11 @@ to buffer-relative character offsets, sharing replacement strings and
 immutable file fragments. It checks the full result while rollback is
 still possible and publishes that root to the cache. Without a current
 whole-buffer root, verification and publication use the accessible range.
-Public offsets and undo grouping are unchanged.
+Public offsets and undo grouping are unchanged. The real Chez suite
+compares a narrowed whitespace edit with the same Elisp batch, verifies
+the whole published text and one-step undo, and rejects an intervening
+edit. Rebuild the service libraries together after the private snapshot
+record layout change. No public Elisp or Scheme migration is needed.
 
 A save can reuse the published root directly. If preparation adds a
 final newline, the next capture can replay that extra change. In six

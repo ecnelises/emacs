@@ -30,7 +30,9 @@
   (tick nil :read-only t)
   (begin nil :read-only t)
   (size nil :read-only t)
-  (storage nil :read-only t))
+  (storage nil :read-only t)
+  ;; Keep a borrowed baseline alive across GC while a view is in use.
+  (parent nil :read-only t))
 
 (defun cf-emacs--unicode-text (text)
   "Reject TEXT that cannot round-trip as UTF-8 scalar values."
@@ -45,25 +47,26 @@ Use `cf-emacs-snapshot-text' to read the result and `cf-emacs-apply-edits'
 to submit edits to the original buffer.  Read-only buffers can be read."
   (with-current-buffer (or buffer (current-buffer))
     (unless enable-multibyte-characters (user-error "Expected a text buffer"))
-    (let ((begin (point-min)))
+    (let* ((source (current-buffer))
+           (begin (point-min))
+           (native (fboundp 'internal--buffer-snapshot))
+           (old (and native (gethash source cf-emacs--snapshot-cache)))
+           (view (and old (buffer-narrowed-p)
+                      (fboundp 'internal--snapshot-restrict)
+                      (internal--snapshot-restrict old)))
+           (storage (cond (view)
+                          (native (internal--buffer-snapshot old))
+                          (t (cf-emacs--unicode-text
+                              (buffer-substring-no-properties begin (point-max)))))))
+      (unless storage
+        (user-error "Expected Unicode text without raw bytes or surrogates"))
+      (when (and native (not view) (not (eq old storage)))
+        (puthash source storage cf-emacs--snapshot-cache))
       (cf-emacs--snapshot-create
-       :buffer (current-buffer) :tick (buffer-chars-modified-tick) :begin begin
-       :size (- (point-max) begin)
-       :storage
-       (if (fboundp 'internal--buffer-snapshot)
-           (let* ((source (current-buffer))
-                  (old (gethash source cf-emacs--snapshot-cache))
-                  (view (and old (buffer-narrowed-p)
-                             (fboundp 'internal--snapshot-restrict)
-                             (internal--snapshot-restrict old)))
-                  (new (or view (internal--buffer-snapshot old))))
-             (unless new
-               (user-error "Expected Unicode text without raw bytes or surrogates"))
-             (unless (or view (eq old new))
-               (puthash source new cf-emacs--snapshot-cache))
-             new)
-         (cf-emacs--unicode-text
-          (buffer-substring-no-properties begin (point-max))))))))
+       :buffer source :tick (buffer-chars-modified-tick) :begin begin
+       :size (- (point-max) begin) :storage storage
+       :parent (and view (not (eq view old)) old)))))
+
 
 (defun cf-emacs-snapshot-text (snapshot &optional start end)
   "Copy SNAPSHOT text from START to END without properties.
