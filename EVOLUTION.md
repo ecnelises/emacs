@@ -312,6 +312,22 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Detecting a region’s encoding
+
+`detect-coding-region` reads from the current Rope or from separate
+buffer runs. A byte order mark, a Shift JIS pair or a CRLF can straddle
+a run boundary. Detection leaves the gap in place. The list of candidate
+encodings and the optional highest-priority result use the same rules as
+`detect-coding-string`.
+
+UTF-16LE detection previously tested the wrong byte for CR and LF.
+For example, the candidates for little-endian text with a BOM and CRLF
+can now include `utf-16le-with-signature-dos` where they previously
+included the unsuffixed symbol. Elisp callers interested only in the
+encoding should compare `coding-system-base` values. Use
+`coding-system-eol-type` to distinguish line endings. No Scheme API
+changes are required. See [the measurements](BUFFER.md#encoding-detection).
+
 ### Sending a region to a process
 
 Existing Elisp callers can keep using `process-send-region`. On a stream

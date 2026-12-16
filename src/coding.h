@@ -383,6 +383,8 @@ struct utf_16_spec
 
 struct coding_detection_info
 {
+  /* NULL for contiguous decoder input.  */
+  const struct detection_input *input;
   /* Values of these members are bitwise-OR of CATEGORY_MASK_XXXs.  */
   /* Which categories are already checked.  */
   int checked;

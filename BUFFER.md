@@ -1013,8 +1013,54 @@ An extra regression covers an interior gap, narrow bounds, supplementary
 Han, Hangul, count limits and invalid encodings followed by GC.
 On macOS Terminal, 120 seeded region comparisons against the previous
 build matched for candidate lists and unsupported character positions
-across seven encodings. Detecting an unknown coding system from raw
-bytes still calls the contiguous decoder and can move the gap.
+across seven encodings.
+
+### Encoding detection
+
+`detect-coding-region` pins an available full Unicode version and
+passes a reader and the first byte offset to the detectors. Lookahead
+and backtracking use offsets relative to that selection. Raw unibyte
+input can split an external character at any byte. UTF-8 consumes whole
+sequences within a run and follows the reader across a split. A current
+Unicode root already supplies the decoded character count. Without a
+root, the multibyte path checks for Emacs byte escapes before reusing
+that count. A plain ASCII result needs only the one-byte EOL scan.
+
+The format and EOL checks use bounded reads without a region-sized
+temporary string. Detection still scans input for controls and can
+consider multiple encodings. Actual in-place decoding can still move
+the gap and stage converted bytes there.
+
+The snapshot suite covers narrowing, CRLF and ISO-2022 escapes across
+leaves, raw byte escapes, both UTF-16 byte orders and every gap position
+in seven encoded samples. A separate seeded comparison of 6,000 random
+regions with 31.1.195 matched both candidate lists and highest-priority
+results. Explicit UTF-16LE fixtures cover the intentional EOL correction.
+
+On ARM64 macOS Terminal, each ASCII input had one CRLF with the gap
+between its bytes. The table reports median milliseconds over three
+calls requesting the highest priority coding. Each trial repositioned
+the gap before timing. The old build moved it to the end. The new build
+left it in place.
+
+| MiB | Previous (31.1.195) | Run reader (31.1.200) |
+| ---: | ---: | ---: |
+| 1 | 1.420 | 0.098 |
+| 16 | 21.828 | 1.474 |
+| 100 | 136.479 | 9.359 |
+| 500 | 672.618 | 47.180 |
+
+For 16,769,024 bytes of repeated 漢字かな한𠀀ABC and LF, the median
+fell from 18.410 to 3.845 ms with a current root, from 18.464 to
+4.330 ms in a temporary buffer without a root, and from 19.041 to
+7.681 ms with raw UTF-8 bytes. These timings exclude file I/O and
+decoding.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-detect size))" \
+  --eval "(core-benchmark-detect-mixed)"
+```
 
 ### Direct UTF-8 input
 

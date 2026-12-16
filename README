@@ -161,6 +161,11 @@ Undoing a deletion restores markers in all views sharing that text.
 Each marker stays attached to its own view.  No configuration change
 is needed.  See BUFFER.md for the C++ marker API and measurements.
 
+detect-coding-region checks the selected bytes without moving the gap.
+It recognizes split byte sequences in unibyte buffers and reads an
+existing Unicode Rope directly.  UTF-16LE line endings now use the
+correct byte order.  Detection leaves buffer contents unchanged.
+
 With utf-8-unix and a current Unicode root, process-send-region can
 stream a selection directly from the Rope without moving the gap.
 The send is synchronous.  Timers and process filters can run while

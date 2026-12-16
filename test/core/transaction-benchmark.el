@@ -236,4 +236,51 @@
             (delete-process proc)
             (kill-buffer output)))))))
 
+(defun core-benchmark-detect (mib)
+  "Measure detection with a late CRLF and the gap between CR and LF."
+  (let ((block (make-string 1048576 ?a)))
+    (with-temp-buffer
+      (dotimes (_ (/ (1- mib) 2)) (insert block))
+      (insert (substring block 2 (/ (length block) 2)) "\r\n")
+      (let ((split (1- (point))))
+        (insert (substring block 0 (/ (length block) 2)))
+        (dotimes (_ (/ mib 2)) (insert block))
+        (internal--buffer-snapshot)
+        (dotimes (_ 3)
+          (goto-char split)
+          (insert "x")
+          (delete-char -1)
+          (garbage-collect)
+          (let* ((gap (gap-position))
+                 (start (current-time))
+                 (result (detect-coding-region 1 (point-max) t))
+                 (elapsed (float-time (time-since start))))
+            (unless (and (= (buffer-size) (* mib 1048576))
+                         (eq result 'undecided-dos))
+              (error "Detection failed %S" result))
+            (princ (format "%d MiB %.3f ms moved %s\n"
+                           mib (* 1000 elapsed) (/= gap (gap-position))))))))))
+
+(defun core-benchmark-detect-mixed ()
+  "Compare indexed text, a temporary buffer and raw UTF-8 near 16 MiB."
+  (dolist (kind '(temporary indexed raw))
+    (with-temp-buffer
+      (let ((block (mapconcat #'identity (make-list 1024 "漢字かな한𠀀ABC\n") "")))
+        (when (eq kind 'raw)
+          (set-buffer-multibyte nil)
+          (setq block (encode-coding-string block 'utf-8-unix)))
+        (dotimes (_ (/ 16777216 (string-bytes block))) (insert block))
+        (when (eq kind 'indexed) (internal--buffer-snapshot))
+        (dotimes (_ 3)
+          (goto-char (/ (point-max) 2))
+          (insert "a")
+          (delete-char -1)
+          (let* ((start (current-time))
+                 (result (detect-coding-region 1 (point-max) t))
+                 (elapsed (float-time (time-since start))))
+            (unless (eq result 'utf-8-unix) (error "Unexpected coding %S" result))
+            (princ (format "%s %d bytes %.3f ms\n"
+                           kind (1- (position-bytes (point-max)))
+                           (* 1000 elapsed)))))))))
+
 ;;; transaction-benchmark.el ends here

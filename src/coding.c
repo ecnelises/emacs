@@ -156,13 +156,8 @@ static bool
 detect_coding_XXX (struct coding_system *coding,
 		   struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  /* Some encodings do not need this variable, however it is incremented in the
-     ONE_MORE_BYTE macro.  In that case mark it with MAYBE_UNUSED to silence
-     compiler warnings.  */
-  ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   int found = 0;
   ...;
 
@@ -170,7 +165,8 @@ detect_coding_XXX (struct coding_system *coding,
     {
       /* Get one byte from the source.  If the source is exhausted, jump
 	 to no_more_source:.  */
-      ONE_MORE_BYTE (c);
+      src_base = src;
+      DETECT_BYTE (c);
 
       if (! __C_conforms_to_XXX___ (c))
 	break;
@@ -660,45 +656,119 @@ growable_destination (struct coding_system *coding)
   } while (0)
 
 
-/* Safely get two bytes from the source text pointed by SRC which ends
-   at SRC_END, and set C1 and C2 to those bytes while skipping the
-   heading multibyte characters.  If there are not enough bytes in the
-   source, it jumps to 'no_more_source'.  If MULTIBYTEP and
-   a multibyte character is found for C2, set C2 to the negative value
-   of the character code.  The caller should declare and set these
-   variables appropriately in advance:
-	src, src_end, multibytep
-   It is intended that this macro is used in detect_coding_utf_16.  */
+/* Detector state uses offsets so lookahead and ISO-2022 backtracking
+   can cross leaves.  A buffer run ends on a character boundary, while
+   raw input can split an external encoding at any byte.  */
+struct detection_input
+{
+  const unsigned char *data;
+  struct text_reader *reader;
+  ptrdiff_t start;
+  bool multibyte;
+};
 
-#define TWO_MORE_BYTES(c1, c2)				\
-  do {							\
-    do {						\
-      if (src == src_end)				\
-	goto no_more_source;				\
-      c1 = *src++;					\
-      if (multibytep && (c1 & 0x80))			\
-	{						\
-	  if ((c1 & 0xFE) == 0xC0)			\
-	    c1 = ((c1 & 1) << 6) | *src++;		\
-	  else						\
-	    {						\
-	      src += BYTES_BY_CHAR_HEAD (c1) - 1;	\
-	      c1 = -1;					\
-	    }						\
-	}						\
-    } while (c1 < 0);					\
-    if (src == src_end)					\
-      goto no_more_source;				\
-    c2 = *src++;					\
-    if (multibytep && (c2 & 0x80))			\
-      {							\
-	if ((c2 & 0xFE) == 0xC0)			\
-	  c2 = ((c2 & 1) << 6) | *src++;		\
-	else						\
-	  c2 = -1;					\
-      }							\
+static inline struct detection_input
+detector_input (struct coding_system *coding, struct coding_detection_info *info)
+{
+  if (info->input)
+    return *info->input;
+  return (struct detection_input) {
+    .data = coding->source, .multibyte = coding->src_multibyte
+  };
+}
+
+static inline const unsigned char *
+detection_at (const struct detection_input *input, ptrdiff_t offset)
+{
+  return input->reader ? text_reader_at (input->reader, input->start + offset)
+    : input->data + offset;
+}
+
+/* Stop at a control or the first high byte, without reading past the
+   current run.  For bytes below 128 subtracting 32 sets a high bit on
+   the first control, regardless of machine byte order.  */
+static ptrdiff_t
+detection_plain_end (const struct detection_input *input, ptrdiff_t pos,
+                     ptrdiff_t end, bool high_seen)
+{
+  while (pos < end)
+    {
+      const unsigned char *p = detection_at (input, pos);
+      ptrdiff_t stop = end;
+      if (input->reader)
+        stop = min (stop, input->reader->end - input->start);
+      while (stop - pos >= 8)
+        {
+          uint64_t word;
+          memcpy (&word, p, sizeof word);
+          uint64_t controls = word - UINT64_C (0x2020202020202020);
+          uint64_t stop_bits = high_seen ? controls & ~word : controls | word;
+          if (stop_bits & UINT64_C (0x8080808080808080))
+            break;
+          pos += 8;
+          p += 8;
+        }
+      while (pos < stop)
+        {
+          if (*p < 0x20 || (!high_seen && !ASCII_CHAR_P (*p)))
+            return pos;
+          ++pos;
+          ++p;
+        }
+    }
+  return pos;
+}
+
+/* Return a byte, or a negative sentinel for non-byte multibyte text.  */
+static inline int
+detection_next (const struct detection_input *input, ptrdiff_t *offset)
+{
+  const unsigned char *p = detection_at (input, *offset);
+  int c = *p;
+  if (!input->multibyte || ASCII_CHAR_P (c))
+    {
+      ++*offset;
+      return c;
+    }
+  if ((c & 0xfe) == 0xc0)
+    {
+      *offset += 2;
+      return ((c & 1) << 6) | p[1];
+    }
+  *offset += BYTES_BY_CHAR_HEAD (c);
+  return -1;
+}
+
+#define DETECT_BYTE(c)                                                  \
+  do {                                                                  \
+    if (src == src_end)                                                 \
+      {                                                                 \
+        if (src_base < src)                                             \
+          record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC); \
+        goto no_more_source;                                            \
+      }                                                                 \
+    (c) = detection_next (&input, &src);                                \
+    if ((c) < 0)                                                        \
+      record_conversion_result (coding, CODING_RESULT_INVALID_SRC);      \
   } while (0)
 
+/* UTF-16 detection skips leading non-byte characters in each pair.  */
+static bool
+detection_pair (const struct detection_input *input, ptrdiff_t *src,
+                ptrdiff_t end, int *first, int *second)
+{
+  do
+    {
+      if (*src == end)
+        return false;
+      *first = detection_next (input, src);
+    }
+  while (*first < 0);
+  if (*src == end)
+    return false;
+  *second = detection_next (input, src);
+  return true;
+}
 
 /* Store a byte C in the place pointed by DST and increment DST to the
    next free point, and increment PRODUCED_CHARS.  The caller should
@@ -1127,6 +1197,30 @@ alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
 #define UTF_8_BOM_2 0xBB
 #define UTF_8_BOM_3 0xBF
 
+/* A Unicode root cannot contain byte escapes.  In an unindexed
+   multibyte buffer only C0 and C1 introduce raw bytes, so ordinary
+   characters need no second decoding pass.  */
+static bool
+detection_has_only_characters (const struct detection_input *input,
+                               ptrdiff_t bytes)
+{
+  if (!input->reader || !input->multibyte)
+    return false;
+#ifdef EMACS_CORE
+  if (input->reader->root)
+    return true;
+#endif
+  for (ptrdiff_t pos = 0; pos < bytes; )
+    {
+      const unsigned char *p = detection_at (input, pos);
+      ptrdiff_t n = min (bytes - pos, input->reader->end - input->start - pos);
+      if (memchr (p, 0xc0, n) || memchr (p, 0xc1, n))
+        return false;
+      pos += n;
+    }
+  return true;
+}
+
 /* Unlike the other detect_coding_XXX, this function counts the number
    of characters and checks the EOL format.  */
 
@@ -1134,10 +1228,8 @@ static bool
 detect_coding_utf_8 (struct coding_system *coding,
 		     struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   bool bom_found = 0;
   ptrdiff_t nchars = coding->head_ascii;
 
@@ -1145,29 +1237,70 @@ detect_coding_utf_8 (struct coding_system *coding,
   /* A coding system of this category is always ASCII compatible.  */
   src += nchars;
 
-  if (src == coding->source	/* BOM should be at the head.  */
+  if (src == 0	/* BOM should be at the head.  */
       && src + 3 < src_end	/* BOM is 3-byte long.  */
-      && src[0] == UTF_8_BOM_1
-      && src[1] == UTF_8_BOM_2
-      && src[2] == UTF_8_BOM_3)
+      && *detection_at (&input, 0) == UTF_8_BOM_1
+      && *detection_at (&input, 1) == UTF_8_BOM_2
+      && *detection_at (&input, 2) == UTF_8_BOM_3)
     {
       bom_found = 1;
       src += 3;
       nchars++;
     }
 
+  /* Preserve the diagnostic for an already decoded non-byte code.  */
+  if (detection_has_only_characters (&input, src_end))
+    {
+      if (src_end - coding->src_chars > (bom_found ? 2 : 0))
+        record_conversion_result (coding, CODING_RESULT_INVALID_SRC);
+      nchars = coding->src_chars;
+      src_base = src = src_end;
+      goto no_more_source;
+    }
+
   while (1)
     {
       int c, c1, c2, c3, c4;
 
+      /* Raw byte buffers have at most two runs.  Consume complete
+         sequences directly within each run.  Leave irregular input,
+         partial sequences and the last few bytes to the general path.  */
+      if (!input.multibyte && input.reader && src < src_end)
+        {
+          const unsigned char *p = detection_at (&input, src);
+          ptrdiff_t stop = min (src_end, input.reader->end - input.start);
+          while (stop - src >= 4)
+            {
+              int n;
+              if (UTF_8_1_OCTET_P (*p))
+                n = 1;
+              else if (UTF_8_2_OCTET_LEADING_P (*p)
+                       && UTF_8_EXTRA_OCTET_P (p[1]))
+                n = 2;
+              else if (UTF_8_3_OCTET_LEADING_P (*p)
+                       && UTF_8_EXTRA_OCTET_P (p[1])
+                       && UTF_8_EXTRA_OCTET_P (p[2]))
+                n = 3;
+              else if (UTF_8_4_OCTET_LEADING_P (*p)
+                       && UTF_8_EXTRA_OCTET_P (p[1])
+                       && UTF_8_EXTRA_OCTET_P (p[2])
+                       && UTF_8_EXTRA_OCTET_P (p[3]))
+                n = 4;
+              else
+                break;
+              ++nchars;
+              p += n;
+              src += n;
+            }
+        }
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0 || UTF_8_1_OCTET_P (c))
 	{
 	  nchars++;
 	  if (c == '\r')
 	    {
-	      if (src < src_end && *src == '\n')
+	      if (src < src_end && *detection_at (&input, src) == '\n')
 		{
 		  src++;
 		  nchars++;
@@ -1175,7 +1308,7 @@ detect_coding_utf_8 (struct coding_system *coding,
 	    }
 	  continue;
 	}
-      ONE_MORE_BYTE (c1);
+      DETECT_BYTE (c1);
       if (c1 < 0 || ! UTF_8_EXTRA_OCTET_P (c1))
 	break;
       if (UTF_8_2_OCTET_LEADING_P (c))
@@ -1183,7 +1316,7 @@ detect_coding_utf_8 (struct coding_system *coding,
 	  nchars++;
 	  continue;
 	}
-      ONE_MORE_BYTE (c2);
+      DETECT_BYTE (c2);
       if (c2 < 0 || ! UTF_8_EXTRA_OCTET_P (c2))
 	break;
       if (UTF_8_3_OCTET_LEADING_P (c))
@@ -1191,7 +1324,7 @@ detect_coding_utf_8 (struct coding_system *coding,
 	  nchars++;
 	  continue;
 	}
-      ONE_MORE_BYTE (c3);
+      DETECT_BYTE (c3);
       if (c3 < 0 || ! UTF_8_EXTRA_OCTET_P (c3))
 	break;
       if (UTF_8_4_OCTET_LEADING_P (c))
@@ -1199,7 +1332,7 @@ detect_coding_utf_8 (struct coding_system *coding,
 	  nchars++;
 	  continue;
 	}
-      ONE_MORE_BYTE (c4);
+      DETECT_BYTE (c4);
       if (c4 < 0 || ! UTF_8_EXTRA_OCTET_P (c4))
 	break;
       if (UTF_8_5_OCTET_LEADING_P (c)
@@ -1229,12 +1362,12 @@ detect_coding_utf_8 (struct coding_system *coding,
   else
     {
       detect_info->rejected |= CATEGORY_MASK_UTF_8_SIG;
-      if (nchars < src_end - coding->source)
+      if (nchars < src_end)
 	/* The found characters are less than source bytes, which
 	   means that we found a valid non-ASCII characters.  */
 	detect_info->found |= CATEGORY_MASK_UTF_8_AUTO | CATEGORY_MASK_UTF_8_NOSIG;
     }
-  coding->detected_utf8_bytes = src_base - coding->source;
+  coding->detected_utf8_bytes = src_base;
   coding->detected_utf8_chars = nchars;
   return 1;
 }
@@ -1499,9 +1632,8 @@ static bool
 detect_coding_utf_16 (struct coding_system *coding,
 		      struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes;
   int c1, c2;
 
   detect_info->checked |= CATEGORY_MASK_UTF_16;
@@ -1512,7 +1644,8 @@ detect_coding_utf_16 (struct coding_system *coding,
       return 0;
     }
 
-  TWO_MORE_BYTES (c1, c2);
+  if (!detection_pair (&input, &src, src_end, &c1, &c2))
+    goto no_more_source;
   if ((c1 == 0xFF) && (c2 == 0xFE))
     {
       detect_info->found |= (CATEGORY_MASK_UTF_16_LE
@@ -1553,7 +1686,8 @@ detect_coding_utf_16 (struct coding_system *coding,
       while ((detect_info->rejected & CATEGORY_MASK_UTF_16)
 	     != CATEGORY_MASK_UTF_16)
 	{
-	  TWO_MORE_BYTES (c1, c2);
+	  if (!detection_pair (&input, &src, src_end, &c1, &c2))
+	    goto no_more_source;
 	  if (c2 < 0)
 	    break;
 	  if (! e[c1])
@@ -1842,10 +1976,8 @@ static bool
 detect_coding_emacs_mule (struct coding_system *coding,
 			  struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   int c;
   int found = 0;
 
@@ -1856,7 +1988,7 @@ detect_coding_emacs_mule (struct coding_system *coding,
   while (1)
     {
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0)
 	continue;
       if (c == 0x80)
@@ -1865,13 +1997,13 @@ detect_coding_emacs_mule (struct coding_system *coding,
 	     it because analyzing it is too heavy for detecting.  But,
 	     at least, we check that the composite character
 	     constitutes of more than 4 bytes.  */
-	  const unsigned char *src_start;
+	  ptrdiff_t src_start;
 
 	repeat:
 	  src_start = src;
 	  do
 	    {
-	      ONE_MORE_BYTE (c);
+	      DETECT_BYTE (c);
 	    }
 	  while (c >= 0xA0);
 
@@ -1894,7 +2026,7 @@ detect_coding_emacs_mule (struct coding_system *coding,
 
 	  while (more_bytes > 0)
 	    {
-	      ONE_MORE_BYTE (c);
+	      DETECT_BYTE (c);
 	      if (c < 0xA0)
 		{
 		  src--;	/* Unread the last byte.  */
@@ -2929,13 +3061,11 @@ static bool
 detect_coding_iso_2022 (struct coding_system *coding,
 			struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base = src;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   bool single_shifting = 0;
   int id;
   int c, c1;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
   int i;
   int rejected = 0;
   int found = 0;
@@ -2965,14 +3095,14 @@ detect_coding_iso_2022 (struct coding_system *coding,
   while (rejected != CATEGORY_MASK_ISO)
     {
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       switch (c)
 	{
 	case ISO_CODE_ESC:
 	  if (inhibit_iso_escape_detection)
 	    break;
 	  single_shifting = 0;
-	  ONE_MORE_BYTE (c);
+	  DETECT_BYTE (c);
 	  if (c == 'N' || c == 'O')
 	    {
 	      /* ESC <Fe> for SS2 or SS3.  */
@@ -2999,7 +3129,7 @@ detect_coding_iso_2022 (struct coding_system *coding,
 	      if (c >= '(' && c <= '/')
 		{
 		  /* Designation sequence for a charset of dimension 1.  */
-		  ONE_MORE_BYTE (c1);
+		  DETECT_BYTE (c1);
 		  if (c1 < ' ' || c1 >= 0x80
 		      || (id = iso_charset_table[0][c >= ','][c1]) < 0)
 		    {
@@ -3013,13 +3143,13 @@ detect_coding_iso_2022 (struct coding_system *coding,
 	      else if (c == '$')
 		{
 		  /* Designation sequence for a charset of dimension 2.  */
-		  ONE_MORE_BYTE (c);
+		  DETECT_BYTE (c);
 		  if (c >= '@' && c <= 'B')
 		    /* Designation for JISX0208.1978, GB2312, or JISX0208.  */
 		    id = iso_charset_table[1][0][c];
 		  else if (c >= '(' && c <= '/')
 		    {
-		      ONE_MORE_BYTE (c1);
+		      DETECT_BYTE (c1);
 		      if (c1 < ' ' || c1 >= 0x80
 			  || (id = iso_charset_table[1][c >= ','][c1]) < 0)
 			{
@@ -3137,7 +3267,7 @@ detect_coding_iso_2022 (struct coding_system *coding,
 		  while (src < src_end)
 		    {
 		      src_base = src;
-		      ONE_MORE_BYTE (c);
+		      DETECT_BYTE (c);
 		      if (c < 0xA0)
 			{
 			  src = src_base;
@@ -4582,10 +4712,8 @@ static bool
 detect_coding_sjis (struct coding_system *coding,
 		    struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   int found = 0;
   int c;
   Lisp_Object attrs, charset_list;
@@ -4601,13 +4729,13 @@ detect_coding_sjis (struct coding_system *coding,
   while (1)
     {
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0x80)
 	continue;
       if ((c >= 0x81 && c <= 0x9F)
 	  || (c >= 0xE0 && c <= max_first_byte_of_2_byte_code))
 	{
-	  ONE_MORE_BYTE (c);
+	  DETECT_BYTE (c);
 	  if (c < 0x40 || c == 0x7F || c > 0xFC)
 	    break;
 	  found = CATEGORY_MASK_SJIS;
@@ -4637,10 +4765,8 @@ static bool
 detect_coding_big5 (struct coding_system *coding,
 		    struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   int found = 0;
   int c;
 
@@ -4651,12 +4777,12 @@ detect_coding_big5 (struct coding_system *coding,
   while (1)
     {
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0x80)
 	continue;
       if (c >= 0xA1)
 	{
-	  ONE_MORE_BYTE (c);
+	  DETECT_BYTE (c);
 	  if (c < 0x40 || (c >= 0x7F && c <= 0xA0))
 	    return 0;
 	  found = CATEGORY_MASK_BIG5;
@@ -5075,10 +5201,8 @@ static bool
 detect_coding_ccl (struct coding_system *coding,
 		   struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   int found = 0;
   unsigned char *valids;
   ptrdiff_t head_ascii = coding->head_ascii;
@@ -5097,7 +5221,7 @@ detect_coding_ccl (struct coding_system *coding,
       int c;
 
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0 || ! valids[c])
 	break;
       if ((valids[c] > 1))
@@ -5370,10 +5494,8 @@ static bool
 detect_coding_charset (struct coding_system *coding,
 		       struct coding_detection_info *detect_info)
 {
-  const unsigned char *src = coding->source, *src_base;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  bool multibytep = coding->src_multibyte;
-  MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
+  struct detection_input input = detector_input (coding, detect_info);
+  ptrdiff_t src = 0, src_end = coding->src_bytes, src_base = 0;
   Lisp_Object attrs, valids, name;
   int found = 0;
   ptrdiff_t head_ascii = coding->head_ascii;
@@ -5402,7 +5524,7 @@ detect_coding_charset (struct coding_system *coding,
       int dim, idx;
 
       src_base = src;
-      ONE_MORE_BYTE (c);
+      DETECT_BYTE (c);
       if (c < 0)
 	continue;
       val = AREF (valids, c);
@@ -5425,7 +5547,7 @@ detect_coding_charset (struct coding_system *coding,
 	    {
 	      if (src == src_end)
 		goto too_short;
-	      ONE_MORE_BYTE (c);
+	      DETECT_BYTE (c);
 	      if (c < charset->code_space[(dim - 1 - idx) * 4]
 		  || c > charset->code_space[(dim - 1 - idx) * 4 + 1])
 		break;
@@ -5444,7 +5566,7 @@ detect_coding_charset (struct coding_system *coding,
 		{
 		  if (src == src_end)
 		    goto too_short;
-		  ONE_MORE_BYTE (c);
+		  DETECT_BYTE (c);
 		  if (c < charset->code_space[(dim - 1 - idx) * 4]
 		      || c > charset->code_space[(dim - 1 - idx) * 4 + 1])
 		    break;
@@ -6367,110 +6489,70 @@ make_string_from_utf8 (const char *text, ptrdiff_t nbytes)
 #endif
 }
 
-/* Detect how end-of-line of a text of length SRC_BYTES pointed by
-   SOURCE is encoded.  If CATEGORY is one of
-   coding_category_utf_16_XXXX, assume that CR and LF are encoded by
-   two-byte, else they are encoded by one-byte.
-
-   Return one of EOL_SEEN_XXX.  */
+/* Read one code unit, retaining the original byte alignment across
+   run boundaries.  Only CR and LF matter to the EOL detector.  */
+static inline int
+detection_unit (const struct detection_input *input, ptrdiff_t pos,
+                int width, bool little)
+{
+  int first = *detection_at (input, pos);
+  if (width == 1)
+    return first;
+  int second = *detection_at (input, pos + 1);
+  return little ? first | (second << 8) : (first << 8) | second;
+}
 
 #define MAX_EOL_CHECK_COUNT 3
 
 static int
-detect_eol (const unsigned char *source, ptrdiff_t src_bytes,
-	    enum coding_category category)
+detect_eol (const struct detection_input *input, ptrdiff_t bytes,
+            enum coding_category category)
 {
-  const unsigned char *src = source, *src_end = src + src_bytes;
-  unsigned char c;
-  int total  = 0;
-  int eol_seen = EOL_SEEN_NONE;
-
-  if ((1 << category) & CATEGORY_MASK_UTF_16)
+  int width = ((1 << category) & CATEGORY_MASK_UTF_16) ? 2 : 1;
+  bool little = (category == coding_category_utf_16_le
+                 || category == coding_category_utf_16_le_nosig);
+  int total = 0, seen = EOL_SEEN_NONE;
+  for (ptrdiff_t pos = 0; pos <= bytes - width; pos += width)
     {
-      bool msb = category == (coding_category_utf_16_le
-			      | coding_category_utf_16_le_nosig);
-      bool lsb = !msb;
-
-      while (src + 1 < src_end)
-	{
-	  c = src[lsb];
-	  if (src[msb] == 0 && (c == '\n' || c == '\r'))
-	    {
-	      int this_eol;
-
-	      if (c == '\n')
-		this_eol = EOL_SEEN_LF;
-	      else if (src + 3 >= src_end
-		       || src[msb + 2] != 0
-		       || src[lsb + 2] != '\n')
-		this_eol = EOL_SEEN_CR;
-	      else
-		{
-		  this_eol = EOL_SEEN_CRLF;
-		  src += 2;
-		}
-
-	      if (eol_seen == EOL_SEEN_NONE)
-		/* This is the first end-of-line.  */
-		eol_seen = this_eol;
-	      else if (eol_seen != this_eol)
-		{
-		  /* The found type is different from what found before.
-		     Allow for stray ^M characters in DOS EOL files.  */
-		  if ((eol_seen == EOL_SEEN_CR && this_eol == EOL_SEEN_CRLF)
-		      || (eol_seen == EOL_SEEN_CRLF
-			  && this_eol == EOL_SEEN_CR))
-		    eol_seen = EOL_SEEN_CRLF;
-		  else
-		    {
-		      eol_seen = EOL_SEEN_LF;
-		      break;
-		    }
-		}
-	      if (++total == MAX_EOL_CHECK_COUNT)
-		break;
-	    }
-	  src += 2;
-	}
+      if (width == 1)
+        {
+          const unsigned char *p = detection_at (input, pos);
+          ptrdiff_t n = min (bytes - pos, 4096);
+          if (input->reader)
+            n = min (n, input->reader->end - input->start - pos);
+          const unsigned char *lf = memchr (p, '\n', n);
+          const unsigned char *cr = memchr (p, '\r', lf ? lf - p : n);
+          if (!cr && !lf)
+            {
+              pos += n - 1;
+              continue;
+            }
+          pos += (cr ? cr : lf) - p;
+        }
+      int c = detection_unit (input, pos, width, little);
+      if (c != '\n' && c != '\r')
+        continue;
+      int eol = c == '\n' ? EOL_SEEN_LF : EOL_SEEN_CR;
+      if (c == '\r' && pos <= bytes - 2 * width
+          && detection_unit (input, pos + width, width, little) == '\n')
+        {
+          eol = EOL_SEEN_CRLF;
+          pos += width;
+        }
+      if (seen == EOL_SEEN_NONE)
+        seen = eol;
+      else if (seen != eol)
+        {
+          /* Allow stray CR in DOS files.  Other mixtures use LF.  */
+          if (seen == EOL_SEEN_LF || eol == EOL_SEEN_LF)
+            return EOL_SEEN_LF;
+          seen = EOL_SEEN_CRLF;
+        }
+      if (++total == MAX_EOL_CHECK_COUNT)
+        break;
     }
-  else
-    while (src < src_end)
-      {
-	c = *src++;
-	if (c == '\n' || c == '\r')
-	  {
-	    int this_eol;
-
-	    if (c == '\n')
-	      this_eol = EOL_SEEN_LF;
-	    else if (src >= src_end || *src != '\n')
-	      this_eol = EOL_SEEN_CR;
-	    else
-	      this_eol = EOL_SEEN_CRLF, src++;
-
-	    if (eol_seen == EOL_SEEN_NONE)
-	      /* This is the first end-of-line.  */
-	      eol_seen = this_eol;
-	    else if (eol_seen != this_eol)
-	      {
-		/* The found type is different from what found before.
-		   Allow for stray ^M characters in DOS EOL files.  */
-		if ((eol_seen == EOL_SEEN_CR && this_eol == EOL_SEEN_CRLF)
-		    || (eol_seen == EOL_SEEN_CRLF && this_eol == EOL_SEEN_CR))
-		  eol_seen = EOL_SEEN_CRLF;
-		else
-		  {
-		    eol_seen = EOL_SEEN_LF;
-		    break;
-		  }
-	      }
-	    if (++total == MAX_EOL_CHECK_COUNT)
-	      break;
-	  }
-      }
-  return eol_seen;
+  return seen;
 }
-
 
 static Lisp_Object
 adjust_coding_eol_type (struct coding_system *coding, int eol_seen)
@@ -8742,12 +8824,11 @@ function `define-coding-system'.  */)
 }
 
 
-/* Detect how the bytes at SRC of length SRC_BYTES are encoded.  If
+/* Detect how the SRC_BYTES bytes in INPUT are encoded.  If
    HIGHEST, return the coding system of the highest
    priority among the detected coding systems.  Otherwise return a
    list of detected coding systems sorted by their priorities.  If
-   MULTIBYTEP, it is assumed that the bytes are in correct
-   multibyte form but contains only ASCII and eight-bit chars.
+   INPUT.multibyte is set, interpret Emacs eight-bit characters as bytes.
    Otherwise, the bytes are raw bytes.
 
    CODING-SYSTEM controls the detection as below:
@@ -8758,18 +8839,16 @@ function `define-coding-system'.  */)
    part of CODING-SYSTEM is already specified (e.g. `undecided-unix'),
    detect only text-format.  */
 
-Lisp_Object
-detect_coding_system (const unsigned char *src,
-		      ptrdiff_t src_chars, ptrdiff_t src_bytes,
-		      bool highest, bool multibytep,
-		      Lisp_Object coding_system)
+static Lisp_Object
+detect_coding_input (struct detection_input input, ptrdiff_t src_chars,
+                     ptrdiff_t src_bytes, bool highest, Lisp_Object coding_system)
 {
-  const unsigned char *src_end = src + src_bytes;
+  ptrdiff_t src = 0, src_end = src_bytes;
   Lisp_Object attrs, eol_type;
   Lisp_Object val = Qnil;
   struct coding_system coding;
   ptrdiff_t id;
-  struct coding_detection_info detect_info = {0};
+  struct coding_detection_info detect_info = {.input = &input};
   enum coding_category base_category;
   bool null_byte_found = 0, eight_bit_found = 0;
 
@@ -8780,10 +8859,10 @@ detect_coding_system (const unsigned char *src,
   eol_type = CODING_ID_EOL_TYPE (coding.id);
   coding_system = CODING_ATTR_BASE_NAME (attrs);
 
-  coding.source = src;
+  coding.source = input.data;
   coding.src_chars = src_chars;
   coding.src_bytes = src_bytes;
-  coding.src_multibyte = multibytep;
+  coding.src_multibyte = input.multibyte;
   coding.consumed = 0;
   coding.mode |= CODING_MODE_LAST_BLOCK;
   coding.head_ascii = 0;
@@ -8804,7 +8883,12 @@ detect_coding_system (const unsigned char *src,
       /* Skip all ASCII bytes except for a few ISO2022 controls.  */
       for (; src < src_end; src++)
 	{
-	  c = *src;
+          src = detection_plain_end (&input, src, src_end, eight_bit_found);
+          if (!eight_bit_found)
+            coding.head_ascii = src;
+          if (src == src_end)
+            break;
+          c = *detection_at (&input, src);
 	  if (c & 0x80)
 	    {
 	      eight_bit_found = 1;
@@ -8827,7 +8911,7 @@ detect_coding_system (const unsigned char *src,
 			     rare that a binary file confirm to
 			     ISO-2022.  */
 			  src = src_end;
-			  coding.head_ascii = src - coding.source;
+			  coding.head_ascii = src;
 			}
 		      detect_info.rejected |= ~CATEGORY_MASK_ISO_ESCAPE;
 		      break;
@@ -8839,12 +8923,11 @@ detect_coding_system (const unsigned char *src,
 		  if (eight_bit_found)
 		    break;
 		}
-	      if (! eight_bit_found)
-		coding.head_ascii++;
 	    }
-	  else if (! eight_bit_found)
-	    coding.head_ascii++;
 	}
+
+      if (!eight_bit_found && src == src_end)
+        coding.head_ascii = src_end;
 
       if (null_byte_found || eight_bit_found
 	  || coding.head_ascii < coding.src_bytes
@@ -8916,7 +8999,9 @@ detect_coding_system (const unsigned char *src,
 	}
       else if (! detect_info.rejected && ! detect_info.found)
 	{
-	  detect_info.found = CATEGORY_MASK_ANY;
+          /* Only undecided will be returned.  No UTF-16 EOL scan is
+             needed for plain ASCII.  */
+          detect_info.found = 1 << coding_category_undecided;
 	  id = coding_categories[coding_category_undecided].id;
 	  val = list1i (id);
 	}
@@ -9013,16 +9098,16 @@ detect_coding_system (const unsigned char *src,
 	    if (null_byte_found)
 	      normal_eol = EOL_SEEN_LF;
 	    else
-	      normal_eol = detect_eol (coding.source, src_bytes,
+	      normal_eol = detect_eol (&input, src_bytes,
 				       coding_category_raw_text);
 	  }
 	if (detect_info.found & (CATEGORY_MASK_UTF_16_BE
 				 | CATEGORY_MASK_UTF_16_BE_NOSIG))
-	  utf_16_be_eol = detect_eol (coding.source, src_bytes,
+	  utf_16_be_eol = detect_eol (&input, src_bytes,
 				      coding_category_utf_16_be);
 	if (detect_info.found & (CATEGORY_MASK_UTF_16_LE
 				 | CATEGORY_MASK_UTF_16_LE_NOSIG))
-	  utf_16_le_eol = detect_eol (coding.source, src_bytes,
+	  utf_16_le_eol = detect_eol (&input, src_bytes,
 				      coding_category_utf_16_le);
       }
     else
@@ -9073,6 +9158,16 @@ detect_coding_system (const unsigned char *src,
 }
 
 
+Lisp_Object
+detect_coding_system (const unsigned char *src,
+		      ptrdiff_t src_chars, ptrdiff_t src_bytes,
+		      bool highest, bool multibytep,
+		      Lisp_Object coding_system)
+{
+  struct detection_input input = {.data = src, .multibyte = multibytep};
+  return detect_coding_input (input, src_chars, src_bytes, highest, coding_system);
+}
+
 DEFUN ("detect-coding-region", Fdetect_coding_region, Sdetect_coding_region,
        2, 3, 0,
        doc: /* Detect coding system of the text in the region between START and END.
@@ -9097,15 +9192,17 @@ highest priority.  */)
   from_byte = CHAR_TO_BYTE (from);
   to_byte = CHAR_TO_BYTE (to);
 
-  if (from < GPT && to >= GPT)
-    move_gap_both (to, to_byte);
-
-  return detect_coding_system (BYTE_POS_ADDR (from_byte),
-			       to - from, to_byte - from_byte,
-			       !NILP (highest),
-			       !NILP (BVAR (current_buffer
-				      , enable_multibyte_characters)),
-			       Qnil);
+  struct text_reader reader = text_reader_for (current_buffer);
+  struct detection_input input = {
+    .reader = &reader, .start = from_byte,
+    .multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters))
+  };
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object owner = Qnil;
+  text_reader_pin (&reader, &owner);
+  Lisp_Object result = detect_coding_input (input, to - from, to_byte - from_byte,
+                                            !NILP (highest), Qnil);
+  return unbind_to (depth, result);
 }
 
 DEFUN ("detect-coding-string", Fdetect_coding_string, Sdetect_coding_string,

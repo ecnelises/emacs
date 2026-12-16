@@ -927,6 +927,69 @@
     (insert-file-contents-literally file)
     (buffer-string)))
 
+(ert-deftest core-snapshot-detect-raw-splits ()
+  (let ((inhibit-null-byte-detection t))
+    (dolist (coding '(utf-8-with-signature-dos utf-16le-with-signature-dos
+                      utf-16be-with-signature-dos iso-2022-jp japanese-shift-jis
+                      chinese-big5 korean-iso-8bit))
+      (let* ((text (encode-coding-string "中文\n字\n" coding))
+             (all (detect-coding-string text))
+             (best (detect-coding-string text t)))
+        (when (memq coding '(utf-16le-with-signature-dos utf-16be-with-signature-dos))
+          (should (memq coding all)))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert "!" text "?")
+          (narrow-to-region 2 (1- (point-max)))
+          (dotimes (i (1+ (length text)))
+            (goto-char (+ (point-min) i))
+            (insert "x")
+            (delete-char -1)
+            (let ((gap (gap-position)))
+              (should (equal all (detect-coding-region (point-max) (point-min))))
+              (should (eq best (detect-coding-region (point-min) (point-max) t)))
+              (should (= gap (gap-position))))))))))
+
+(ert-deftest core-snapshot-detect-leaves ()
+  ;; A control at EOF still counts towards the all-ASCII prefix.
+  (with-temp-buffer
+    (insert (make-string 32767 ?x) "\n")
+    (internal--buffer-snapshot)
+    (should (eq 'undecided-unix (detect-coding-region 1 (point-max) t))))
+  (dolist (suffix '("\r\n" "\r\n\r\n\n" "\r\n漢字かな한𠀀"
+                    "\e$B$\"\e(B\r\n" "\0界" "\r" ""))
+    (with-temp-buffer
+      (let ((prefix (make-string 32766 ?a)))
+        (insert "!" prefix suffix "?")
+        (let ((root (internal--buffer-snapshot)))
+          (goto-char 100)
+          (narrow-to-region 2 (1- (point-max)))
+          (let ((text (buffer-string)) (gap (gap-position))
+                (tick (buffer-chars-modified-tick)))
+            (dolist (highest '(nil t))
+              (should (equal (detect-coding-string text highest)
+                             (detect-coding-region 2 (point-max) highest)))
+              (should (equal (detect-coding-string "" highest)
+                             (detect-coding-region 2 2 highest))))
+            (when (equal suffix "\r\n")
+              (should (eq 'undecided-dos (detect-coding-region 2 (point-max) t)))
+              (should (eq 'undecided-mac (detect-coding-region 2 (1- (point-max)) t))))
+            (should (= gap (gap-position)))
+            (should (= tick (buffer-chars-modified-tick)))
+            (should (eq root (internal--snapshot-root)))))))))
+
+(ert-deftest core-snapshot-detect-raw-multibyte ()
+  (with-temp-buffer
+    (insert (string-as-multibyte (unibyte-string 255 0 128 13 10)))
+    (goto-char 4)
+    (insert "x")
+    (delete-char -1)
+    (let ((gap (gap-position)))
+      (should-not (internal--buffer-snapshot))
+      (should (equal (detect-coding-string (buffer-string))
+                     (detect-coding-region 1 (point-max))))
+      (should (= gap (gap-position))))))
+
 (ert-deftest core-snapshot-coding-region ()
   (dolist (publish '(nil t))
     (with-temp-buffer

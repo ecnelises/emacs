@@ -1154,6 +1154,8 @@
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-direct-fragment core-file-async-rollback
                           core-snapshot-lines core-snapshot-line-edit core-snapshot-utf16
+                          core-snapshot-detect-leaves core-snapshot-detect-raw-splits
+                          core-snapshot-detect-raw-multibyte
                           core-snapshot-process-region core-snapshot-process-reentrant
                           core-snapshot-pipe core-snapshot-pipe-range core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
