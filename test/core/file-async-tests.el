@@ -243,13 +243,24 @@
     (let* (inserts visits
            (visit (cf-emacs-find-file-async path (lambda (r) (push r visits))))
            (insert-job (cf-emacs-insert-file-async path (lambda (r) (push r inserts))))
-           (state (process-get visit 'cf-file-read)))
+           (state (process-get visit 'cf-file-read))
+           (visit-filter (process-filter visit))
+           (insert-filter (process-filter insert-job)))
       (unwind-protect
           (progn
+            ;; A single Cocoa event-loop turn can drain either pipe.
+            ;; Keep both choices live until the cancellation prompt.
+            (set-process-filter insert-job t)
+            (set-process-filter
+             visit (lambda (proc bytes)
+                     (funcall visit-filter proc bytes)
+                     (when (cf-emacs--read-fragments state)
+                       (set-process-filter proc t))))
             (should-error (cf-emacs-cancel-file-read) :type 'user-error)
             (should-error (cf-emacs-cancel-file-read 'other) :type 'user-error)
             (with-timeout (8 (ert-fail "No visit data"))
               (while (not (cf-emacs--read-fragments state))
+                (when visits (ert-fail (list "Visit ended before cancellation" visits)))
                 (accept-process-output visit 0.05)))
             (with-temp-buffer
               (cl-letf (((symbol-function 'completing-read)
@@ -262,6 +273,7 @@
             (should-not (find-buffer-visiting path))
             (should (= 1 (length visits)))
             (should (string-match-p "cancelled" (error-message-string (car visits))))
+            (set-process-filter insert-job insert-filter)
             (with-timeout (8 (ert-fail "Insertion timed out"))
               (while (not inserts) (accept-process-output insert-job 0.05)))
             (should (equal inserts '(4000000)))
@@ -397,6 +409,42 @@
                   (should (equal (buffer-string)
                                  (if dos (concat prefix "\n中\n") (substring raw 1)))))
               (kill-buffer buffer))))))))
+
+(ert-deftest core-file-async-visit-cached-prefix ()
+  ;; The first block ends inside a scalar after the BOM.  Detect the
+  ;; ending in a later block without moving the stream past that scalar.
+  (let ((prefix (concat (make-string 65531 ?x) "😀" (make-string 65536 ?y))))
+    (pcase-dolist (`(,suffix ,coding ,decoded)
+                   '(("" utf-8-with-signature-unix "")
+                     ("\r" utf-8-with-signature-mac "\n")
+                     ("\r\n" utf-8-with-signature-dos "\n")
+                     ("\r\n\r" utf-8-with-signature-unix "\r\n\r")))
+      (core-with-read-file (encode-coding-string (concat prefix suffix)
+                                               'utf-8-with-signature-unix)
+        (let ((buffer (core-read-result path nil t)))
+          (should (bufferp buffer))
+          (unwind-protect
+              (with-current-buffer buffer
+                (should (eq buffer-file-coding-system coding))
+                (should (equal (buffer-string) (concat prefix decoded))))
+            (kill-buffer buffer)))))))
+
+(ert-deftest core-file-async-visit-mixed-prefix ()
+  ;; A lone CR and a pair make further probing unnecessary.  The worker
+  ;; must still stream and validate all subsequent bytes.
+  (let ((text (concat "a\rb\r\n" (make-string 131072 ?x) "\r\n")))
+    (core-with-read-file text
+      (let ((buffer (core-read-result path nil t)))
+        (should (bufferp buffer))
+        (unwind-protect
+            (with-current-buffer buffer
+              (should (eq buffer-file-coding-system 'utf-8-unix))
+              (should (equal (buffer-string) text)))
+          (kill-buffer buffer))))
+    (core-with-read-file (concat text (unibyte-string #xff))
+      (let ((result (core-read-result path nil t)))
+        (should (string-match-p "invalid UTF-8" (error-message-string result)))
+        (should-not (find-buffer-visiting path))))))
 
 (ert-deftest core-file-async-visit-race ()
   (core-with-read-file "from disk"

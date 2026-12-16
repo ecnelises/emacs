@@ -236,8 +236,11 @@ The snapshot and buffer still occupy memory together.
 Use M-x cf-emacs-find-file-async to visit an existing local UTF-8 file.
 It reuses an open buffer, including unsaved edits.  New visits record a
 leading BOM and uniform LF, CRLF or CR endings in buffer-file-coding-system.
-The buffer uses LF for editing.  Mixed endings stay literal.  Use the
-insertion command above to keep the BOM and all line endings as text.
+Uniform line endings become LF for editing.  Mixed endings stay literal.
+The reader reuses the first block and stops checking line endings as
+soon as it knows it can keep them unchanged.  It still validates the
+entire UTF-8 stream.  Use the insertion command above to keep the BOM
+and all line endings as text.
 Use ordinary find-file for other encodings and file name handlers.
 
 On Cocoa, M-x cf-emacs-open-file-panel opens a sheet on the selected

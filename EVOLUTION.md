@@ -1690,9 +1690,20 @@ buffer for uniform CRLF or CR files. A second U+FEFF remains text.
 Mixed endings stay literal under Unix coding, including a final lone CR.
 Files without line endings default to Unix coding. The worker checks
 the whole file for consistency before converting CRLF or CR. A bare LF
-lets it stop inspecting early. A file without bare LF may require two
-passes. The header reports both disk and decoded sizes so checking the
-stream length does not depend on the on-disk representation.
+or a combination of a lone CR and a CRLF pair lets it stop inspecting
+early. A CR at the end of a block remains undecided until the next byte
+or EOF. The worker reuses its first read (up to 64 KiB) as the start of
+the payload. Further probes use pread, leaving the sequential offset
+intact. Uniform CRLF and CR files can still require two passes beyond
+that first block. Every payload goes through UTF-8 and version checks.
+The header reports both disk and decoded sizes.
+
+In a macOS comparison of the worker alone, seven timed runs per build
+after a warmup used 32 MiB inputs with output redirected to /dev/null.
+Median time for repeated `a\r\nb\r` fell from 39.3 to 21.8 ms. For
+80-byte lines the CRLF case went from 51.0 to 40.9 ms, CR from 45.4
+to 31.0 ms and LF from 22.0 to 21.0 ms. These numbers exclude pipe
+backpressure, snapshot construction and buffer publication.
 
 Elisp that inspects the first character or counts CRs after an async
 visit should read `buffer-file-coding-system` instead. Use

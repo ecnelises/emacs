@@ -1012,6 +1012,8 @@
                           core-file-async-cancel-selected core-file-async-stop-stale-stream
                           core-save-async-coding core-save-async-coding-roundtrip
                           core-file-async-visit-boundary
+                          core-file-async-visit-cached-prefix
+                          core-file-async-visit-mixed-prefix
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-direct-fragment core-file-async-rollback

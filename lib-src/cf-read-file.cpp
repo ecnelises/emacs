@@ -31,54 +31,84 @@ send_bytes (const unsigned char *data, size_t size)
   return true;
 }
 
-// Inspect before streaming so a late mixed ending never requires undoing
-// transformations already sent to the editor.  A bare LF is decisive:
-// both Unix and mixed files retain every byte after the optional BOM.
+constexpr size_t block_size = 65536;
+
+// Keep the first read for streaming.  Further probes use pread so the
+// sequential file offset stays just past the cached bytes.
 Status
-detect (int fd, off_t size, unsigned char *buf, int &coding, off_t &decoded)
+detect (int fd, off_t size, unsigned char *first, size_t &cached,
+        int &coding, off_t &decoded)
 {
-  const unsigned char bom[] = {0xef, 0xbb, 0xbf};
-  bool signature = size >= 3, previous_cr = false, bare_lf = false;
-  off_t cr = 0, pairs = 0;
-  for (off_t pos = 0; pos < size && !bare_lf; )
+  constexpr unsigned char bom[] = {0xef, 0xbb, 0xbf};
+  const size_t prefix = std::min<off_t> (size, sizeof bom);
+  while (cached < prefix)
     {
-      ssize_t n = pread (fd, buf, std::min<off_t> (65536, size - pos), pos);
+      ssize_t n = read (fd, first + cached,
+                        std::min<off_t> (block_size - cached, size - cached));
       if (n < 0 && errno == EINTR)
         continue;
       if (n <= 0)
         return n ? io_error : changed;
-      for (ssize_t i = 0; i < n; ++i)
-        {
-          unsigned char c = buf[i];
-          if (pos + i < 3 && c != bom[pos + i])
-            signature = false;
-          if (c == '\n')
-            {
-              if (!previous_cr)
-                {
-                  bare_lf = true;
-                  break;
-                }
-              ++pairs;
-            }
-          previous_cr = c == '\r';
-          cr += previous_cr;
-        }
-      pos += n;
+      cached += n;
     }
-  if (signature)
+  off_t pos = cached;
+  if (cached >= sizeof bom && !std::memcmp (first, bom, sizeof bom))
     {
       coding = EMACS_FILE_BOM;
-      decoded -= 3;
+      decoded -= sizeof bom;
+      cached -= sizeof bom;
+      std::memmove (first, first + sizeof bom, cached);
     }
-  if (bare_lf)
-    return ok;
-  if (cr && pairs == cr)
+
+  // Conversion requires uniform endings.  A bare LF or both a lone CR
+  // and a pair settle the decision even if the rest of the file is huge.
+  unsigned char probe[block_size];
+  const unsigned char *data = first;
+  size_t length = cached;
+  bool previous_cr = false, lone_cr = false;
+  off_t pairs = 0;
+  for (;;)
+    {
+      if (length && !std::memchr (data, '\n', length))
+        {
+          lone_cr |= previous_cr || std::memchr (data, '\r', length - 1);
+          previous_cr = data[length - 1] == '\r';
+        }
+      else
+        for (size_t i = 0; i < length; ++i)
+          {
+            if (data[i] == '\n')
+              {
+                if (!previous_cr)
+                  return ok;
+                ++pairs;
+              }
+            else if (previous_cr)
+              lone_cr = true;
+            previous_cr = data[i] == '\r';
+          }
+      // A trailing CR may still pair with the next block's first LF.
+      if (pairs && lone_cr)
+        return ok;
+      if (pos == size)
+        break;
+      ssize_t n;
+      do
+        n = pread (fd, probe, std::min<off_t> (block_size, size - pos), pos);
+      while (n < 0 && errno == EINTR);
+      if (n <= 0)
+        return n ? io_error : changed;
+      pos += n;
+      data = probe;
+      length = n;
+    }
+  lone_cr |= previous_cr;
+  if (pairs && !lone_cr)
     {
       coding |= EMACS_FILE_CRLF;
       decoded -= pairs;
     }
-  else if (cr && !pairs)
+  else if (lone_cr && !pairs)
     coding |= EMACS_FILE_CR;
   return ok;
 }
@@ -91,7 +121,8 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
     return changed;
   // Bind the payload to the exact version opened, including replacement
   // between worker exit and publication of an editor buffer.
-  unsigned char buf[65536 + 4];
+  unsigned char buf[block_size + 4];
+  size_t cached = 0;
   char header[EMACS_FILE_VERSION_SIZE + 32];
   int len = emacs_file_version (header, &before);
   if (!len)
@@ -100,15 +131,11 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
   off_t remaining = before.st_size, decoded = remaining;
   if (visit)
     {
-      Status status = detect (fd, remaining, buf, coding, decoded);
+      Status status = detect (fd, remaining, buf, cached, coding, decoded);
       if (status != ok)
         return status;
       if (coding & EMACS_FILE_BOM)
-        {
-          if (lseek (fd, 3, SEEK_SET) != 3)
-            return io_error;
-          remaining -= 3;
-        }
+        remaining -= 3;
       int extra = std::snprintf (header + len - 1, 32, " %d %lld\n",
                                   coding, static_cast<long long> (decoded));
       if (extra <= 0 || extra >= 32)
@@ -120,7 +147,11 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
   size_t held = 0;
   while (remaining > 0)
     {
-      ssize_t n = read (fd, buf + held, remaining > 65536 ? 65536 : remaining);
+      ssize_t n = cached;
+      if (cached)
+        cached = 0;
+      else
+        n = read (fd, buf + held, std::min<off_t> (block_size, remaining));
       if (n < 0 && errno == EINTR)
         continue;
       if (n < 0)
