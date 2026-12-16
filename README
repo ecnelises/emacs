@@ -343,10 +343,10 @@ For a terminal editor on a Unix host, run
     ctest --preset terminal
     out/terminal/editor/src/emacs -Q -nw
 
-The normal build compiles Eglot and the fork's cf-emacs libraries in
-each preset's own editor/service-lisp directory.  After editing those
-sources, rebuild the target for the editor you use.  Restart the editor
-to pick up changes to libraries already loaded.
+Each preset compiles Eglot, the fork's cf-emacs libraries and the xterm
+driver family into its own editor/service-lisp directory.  After editing
+these sources, rebuild the target for the editor you use.  Restart the
+editor to pick up changes to libraries already loaded.
 
     cmake --build --preset terminal --target editor_services
     ctest --preset terminal -R '^editor\.bytecode$'
@@ -356,6 +356,12 @@ on a host with a UTF-8 locale, xterm-256color and PTY access. The test
 starts an isolated 80-column editor and leaves your session alone.
 
     cmake --build --preset terminal --target check-tty-layout
+
+With tic installed, check which driver files the editor actually loads
+at startup for xterm, fbterm, konsole, rxvt, screen, st and tmux.  The
+test uses a private terminfo database and a fresh PTY for each name.
+
+    cmake --build --preset terminal --target check-tty-drivers
 
 Unix terminfo builds recognize COLORTERM=truecolor and COLORTERM=24bit.
 Use --color=8bit or --color=24bit only if the terminal and any multiplexer

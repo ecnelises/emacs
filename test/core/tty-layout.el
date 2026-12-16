@@ -158,6 +158,23 @@
 (defun core-tty-check (&optional type)
   (core-tty-run core-tty-source "core-tty-child" type))
 
+(defun core-tty-driver-child ()
+  "Check the libraries loaded by interactive startup before running this test."
+  (let ((failure nil))
+    (dolist (driver (delete-dups (list (car (split-string (tty-type) "-")) "xterm")))
+      (let ((actual (symbol-file (intern (concat "terminal-init-" driver)) 'defun))
+            (expected (expand-file-name (concat "term/" driver ".elc")
+                                        (getenv "EMACS_TEST_SERVICES"))))
+        (unless (and actual (file-equal-p actual expected))
+          (setq failure (format "%s loaded %S, expected %s" (tty-type) actual expected)))))
+    (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert (or failure "ok")))
+    (kill-emacs (if failure 1 0))))
+
+(defun core-tty-check-drivers ()
+  "Exercise terminal name fallback and driver loading in separate editors."
+  (dolist (driver '("xterm" "fbterm" "konsole" "rxvt" "screen" "st" "tmux"))
+    (core-tty-run core-tty-source "core-tty-driver-child" (concat driver "-cf-test"))))
+
 (defun core-tty-check-sync ()
   "Run the layout checks against the private terminfo test database."
   (dolist (type '("xterm-cf-sync" "xterm-cf-invalid" "xterm-cf-absent"))

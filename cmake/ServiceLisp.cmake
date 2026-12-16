@@ -6,15 +6,19 @@ file(MAKE_DIRECTORY "${service_dir}")
 add_custom_target(editor_dump DEPENDS "${dump_dir}/emacs" "${dump_dir}/emacs.pdmp")
 
 function(editor_service name)
-  set(source "${PROJECT_SOURCE_DIR}/lisp/${name}.el")
-  get_filename_component(base "${name}" NAME)
-  set(link "${service_dir}/${base}.el")
-  set(inputs "${source}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
+  cmake_parse_arguments(lib "" "SOURCE" "INPUTS" ${ARGN})
+  if(NOT lib_SOURCE)
+    set(lib_SOURCE "${name}")
+  endif()
+  set(source "${PROJECT_SOURCE_DIR}/lisp/${lib_SOURCE}.el")
+  set(link "${service_dir}/${name}.el")
+  get_filename_component(directory "${link}" DIRECTORY)
+  file(MAKE_DIRECTORY "${directory}")
+  set(inputs "${source}" ${lib_INPUTS} "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
       "${PROJECT_SOURCE_DIR}/lisp/emacs-lisp/bytecomp.el"
       "${PROJECT_SOURCE_DIR}/lisp/emacs-lisp/byte-opt.el")
-  foreach(dep IN LISTS ARGN)
-    get_filename_component(provider "${dep}" NAME)
-    list(APPEND inputs "${service_dir}/${provider}.elc")
+  foreach(dep IN LISTS lib_UNPARSED_ARGUMENTS)
+    list(APPEND inputs "${service_dir}/${dep}.elc")
   endforeach()
   add_custom_command(OUTPUT "${link}c" BYPRODUCTS "${link}"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${source}" "${link}"
@@ -39,9 +43,14 @@ editor_service(cf-emacs-recover cf-emacs-remote cf-emacs-review)
 editor_service(cf-emacs-peer cf-emacs-refactoring cf-emacs-review)
 editor_service(cf-emacs-peer-rpc cf-emacs-peer)
 editor_service(cf-emacs-page-peer cf-emacs-recover cf-emacs-peer-rpc)
-editor_service(progmodes/eglot)
-editor_service(cf-emacs-eglot progmodes/eglot cf-emacs-review)
+editor_service(eglot SOURCE progmodes/eglot)
+editor_service(cf-emacs-eglot eglot cf-emacs-review)
 editor_service(cf-emacs-rename cf-emacs-eglot)
+# Terminal startup looks up term/NAME relative to load-path.
+editor_service(term/xterm INPUTS "${PROJECT_SOURCE_DIR}/lisp/term/tty-colors.el")
+foreach(driver IN ITEMS fbterm konsole rxvt screen st tmux)
+  editor_service(term/${driver} term/xterm)
+endforeach()
 add_custom_target(editor_services DEPENDS ${service_bytecode})
 
 if(BUILD_TESTING)

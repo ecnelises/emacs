@@ -162,6 +162,17 @@ if(BUILD_TESTING)
   find_program(EMACS_TIC_EXECUTABLE tic)
   if(EMACS_TIC_EXECUTABLE)
     set(test_terminfo "${CMAKE_CURRENT_BINARY_DIR}/test-terminfo")
+    if(TARGET editor_services)
+      add_custom_target(check-tty-drivers
+        COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-drivers.ti"
+        COMMAND "${CMAKE_COMMAND}" -E env "TERMINFO=${test_terminfo}"
+          "EMACS_TEST_SERVICES=${service_dir}"
+          "${editor_dir}/src/emacs" -Q --batch
+          -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
+          -f core-tty-check-drivers
+        DEPENDS emacs USES_TERMINAL VERBATIM)
+    endif()
     add_custom_target(check-tty-rgb
       COMMAND "${EMACS_TIC_EXECUTABLE}" -x -o "${test_terminfo}"
         "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-rgb.ti"

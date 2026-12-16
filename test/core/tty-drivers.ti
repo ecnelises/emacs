@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Use identical capabilities to isolate Lisp driver selection by TERM.
+xterm-cf-test|fbterm-cf-test|konsole-cf-test|rxvt-cf-test|screen-cf-test|st-cf-test|tmux-cf-test|driver selection test,
+    use=xterm-256color,

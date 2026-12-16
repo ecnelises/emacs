@@ -148,7 +148,7 @@ Keep each host configuration in its own directory.
    dump, build-files and variable and function documentation against the
    active build tree.
 6. The editor_services target uses the dumped editor to byte-compile
-   Eglot and the fork's on-demand Lisp libraries. The emacs target
+   Eglot, the xterm driver family and the fork's Lisp services. The emacs target
    includes the dump and services and assembles the macOS development
    bundle. The editor.bytecode test checks coverage of the cf-emacs
    sources and verifies that normal feature loading finds the generated
@@ -205,13 +205,23 @@ regenerating the bootstrap dump.
 
 Register each new service and its required providers in
 `cmake/ServiceLisp.cmake`. CMake orders the byte compiler invocations by
-these dependencies. Each preset owns a flat `editor/service-lisp`
-directory containing compiled libraries and symbolic links to the
-corresponding sources. Use distinct library basenames. The development
-editor searches that directory before the checkout's Lisp tree. Emacs.app
+these dependencies. Each preset owns an `editor/service-lisp` directory
+containing compiled libraries and symbolic links to their sources.
+Use the library name as looked up on load-path. For example,
+`editor_service(eglot SOURCE progmodes/eglot)` exposes Eglot at the
+root, while `editor_service(term/tmux term/xterm)` preserves the
+`term/` prefix used by terminal startup. The development editor
+searches that directory before the checkout's Lisp tree. Emacs.app
 uses a link in Contents/Resources to the Cocoa preset's directory. The
 dump process keeps its original search path. Explicit EMACSLOADPATH
 entries still take precedence when placed before the default path.
+
+The preloaded palette stays in the dump. A change to xterm.el rebuilds
+the driver and its six dependents without changing the dump. A change
+to tmux.el rebuilds just that driver. With tic and PTY access, build
+`check-tty-drivers` to check the origin of the initialization functions
+in seven interactive editors. The test fixes terminal capabilities to
+xterm-256color and varies TERM to isolate driver selection.
 
 Run the build for each preset after editing a service library. The
 compiler uses `load-prefer-newer` during compilation only. Restart an
