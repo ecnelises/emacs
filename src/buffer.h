@@ -285,19 +285,14 @@ struct buffer_text
     modiff_count compact;	/* Set to modiff each time when compact_buffer
 				   is called for this buffer.  */
 
-    /* Minimum value of GPT - BEG since last redisplay that finished.  */
+    /* Unaffected prefix and suffix in characters, shared by all views.
+       The suffix is measured from Z so edits before it need no rebasing.
+       A completed redisplay starts with an empty change at the end.  */
     ptrdiff_t beg_unchanged;
-
-    /* Minimum value of Z - GPT since last redisplay that finished.  */
     ptrdiff_t end_unchanged;
 
-    /* MODIFF as of last redisplay that finished; if it matches MODIFF,
-       beg_unchanged and end_unchanged contain no useful information.  */
+    /* A window older than either baseline needs a full update.  */
     modiff_count unchanged_modified;
-
-    /* BUF_OVERLAY_MODIFF of current buffer, as of last redisplay that
-       finished; if it matches BUF_OVERLAY_MODIFF, beg_unchanged and
-       end_unchanged contain no useful information.  */
     modiff_count overlay_unchanged_modified;
 
     /* Properties of this buffer's text.  */
@@ -1020,9 +1015,10 @@ BUF_GAP_END_ADDR (struct buffer *buf)
   return buf->text->beg + buf->text->gpt_byte + buf->text->gap_size - BEG_BYTE;
 }
 
-/* Compute how many characters at the top and bottom of BUF are
-   unchanged when the range START..END is modified.  This computation
-   must be done each time BUF is modified.  */
+/* Accumulate the logical range [START, END) before advancing either
+   modification tick.  For a splice use the original coordinates, before
+   changing Z.  Insertion has START == END.  Moving storage is invisible.
+   Property updates may include the character preceding START.  */
 
 INLINE void
 BUF_COMPUTE_UNCHANGED (struct buffer *buf, ptrdiff_t start, ptrdiff_t end)

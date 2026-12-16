@@ -133,6 +133,8 @@ With that root, transpose-regions reuses the original text fragments
 and leaves the gap at its character position.  With LEAVE-MARKERS,
 point and markers keep their character positions even when the new
 characters have different UTF-8 widths.
+Redisplay tracks character ranges changed by edits, properties and
+overlays.  Moving the gap alone no longer invalidates screen lines.
 With a current full Unicode root, ordinary typing, deletion, string
 replacement and their undo operations publish updated roots before
 after-change hooks run.  With the same root, subst-char-in-region

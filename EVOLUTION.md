@@ -312,6 +312,16 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Redisplay without gap coordinates
+
+Insertion, replacement and deletion record changed character ranges
+before changing the document length. The same range feeds line reuse,
+selective display and scrolling on Cocoa and terminals. A view whose
+last display predates the shared baseline falls back to a full update.
+Gap motion and allocation no longer affect these decisions. This also
+covers raw bytes and buffers without a current Rope. Elisp and Scheme
+callers need no changes. See BUFFER.md for pixel checks and timings.
+
 ### Character substitution
 
 `subst-char-in-region` uses a full current Unicode root, including

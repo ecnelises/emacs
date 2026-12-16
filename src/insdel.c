@@ -49,7 +49,7 @@ static Lisp_Object buffer_range_edit (struct Lisp_Snapshot *, ptrdiff_t, ptrdiff
 static void insert_from_text (Lisp_Object, ptrdiff_t, ptrdiff_t, ptrdiff_t,
 			      ptrdiff_t, bool, bool);
 static void insert_from_buffer_1 (struct buffer *, ptrdiff_t, ptrdiff_t, bool);
-static void gap_left (ptrdiff_t, ptrdiff_t, bool);
+static void gap_left (ptrdiff_t, ptrdiff_t);
 static void gap_right (ptrdiff_t, ptrdiff_t);
 
 /* List of elements of the form (BEG-UNCHANGED END-UNCHANGED CHANGE-AMOUNT)
@@ -107,7 +107,7 @@ move_gap_both (ptrdiff_t charpos, ptrdiff_t bytepos)
   eassert (charpos == BYTE_TO_CHAR (bytepos)
 	   && bytepos == CHAR_TO_BYTE (charpos));
   if (bytepos < GPT_BYTE)
-    gap_left (charpos, bytepos, 0);
+    gap_left (charpos, bytepos);
   else if (bytepos > GPT_BYTE)
     gap_right (charpos, bytepos);
 }
@@ -132,7 +132,6 @@ move_edit_gap (ptrdiff_t charpos, ptrdiff_t bytepos)
   ptrdiff_t first = min (bytepos, GPT_BYTE) - BEG_BYTE;
   ptrdiff_t last = max (bytepos, GPT_BYTE) - BEG_BYTE;
   ptrdiff_t length = Z_BYTE - BEG_BYTE;
-  BUF_COMPUTE_UNCHANGED (current_buffer, min (charpos, GPT), max (charpos, GPT));
 
   if (width && last - first >= 1024 * 1024 && first + (length - last) <= 256 * 1024
       && width <= (right ? text->tailroom : text->headroom) && !QUITP)
@@ -188,18 +187,14 @@ move_edit_gap (ptrdiff_t charpos, ptrdiff_t bytepos)
 
 /* Move the gap to a position less than the current GPT.
    BYTEPOS describes the new position as a byte position,
-   and CHARPOS is the corresponding char position.
-   If NEWGAP, then don't update beg_unchanged and end_unchanged.  */
+   and CHARPOS is the corresponding char position.  */
 
 static void
-gap_left (ptrdiff_t charpos, ptrdiff_t bytepos, bool newgap)
+gap_left (ptrdiff_t charpos, ptrdiff_t bytepos)
 {
   unsigned char *to, *from;
   ptrdiff_t i;
   ptrdiff_t new_s1;
-
-  if (!newgap)
-    BUF_COMPUTE_UNCHANGED (current_buffer, charpos, GPT);
 
   i = GPT_BYTE;
   to = GAP_END_ADDR;
@@ -260,8 +255,6 @@ gap_right (ptrdiff_t charpos, ptrdiff_t bytepos)
   register unsigned char *to, *from;
   register ptrdiff_t i;
   ptrdiff_t new_s1; /* May point in the middle of multibyte sequences.  */
-
-  BUF_COMPUTE_UNCHANGED (current_buffer, charpos, GPT);
 
   i = GPT_BYTE;
   from = GAP_END_ADDR;
@@ -527,7 +520,7 @@ make_gap_larger (ptrdiff_t nbytes_added)
   GAP_SIZE = nbytes_added;
 
   /* Move the new gap down to be consecutive with the end of the old one.  */
-  gap_left (real_gap_loc + old_gap_size, real_gap_loc_byte + old_gap_size, 1);
+  gap_left (real_gap_loc + old_gap_size, real_gap_loc_byte + old_gap_size);
 
   /* Now combine the two into one large gap.  */
   GAP_SIZE += old_gap_size;
@@ -552,7 +545,6 @@ make_gap_smaller (ptrdiff_t nbytes_removed)
   ptrdiff_t real_gap_loc_byte;
   ptrdiff_t real_Z;
   ptrdiff_t real_Z_byte;
-  ptrdiff_t real_beg_unchanged;
   ptrdiff_t new_gap_size;
 
   /* Make sure the gap is at least GAP_BYTES_MIN bytes.  */
@@ -570,7 +562,6 @@ make_gap_smaller (ptrdiff_t nbytes_removed)
   new_gap_size = GAP_SIZE - nbytes_removed;
   real_Z = Z;
   real_Z_byte = Z_BYTE;
-  real_beg_unchanged = BEG_UNCHANGED;
 
   /* Pretend that the last unwanted part of the gap is the entire gap,
      and that the first desired part of the gap is part of the buffer
@@ -593,7 +584,6 @@ make_gap_smaller (ptrdiff_t nbytes_removed)
   GPT_BYTE = real_gap_loc_byte;
   Z = real_Z;
   Z_BYTE = real_Z_byte;
-  BEG_UNCHANGED = real_beg_unchanged;
 
   /* Put an anchor.  */
   *(Z_ADDR) = 0;
@@ -956,6 +946,7 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
     emacs_abort ();
 #endif
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, PT, PT);
   record_insert (PT, nchars);
   modiff_incr (&MODIFF, nchars);
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
@@ -977,10 +968,6 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
       unbind_to (roots, Qnil);
     }
 #endif
-
-  /* The insert may have been in the unchanged region, so check again.  */
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
 
   adjust_markers_for_insert (PT, PT_BYTE,
 			     PT + nchars, PT_BYTE + nbytes,
@@ -1266,6 +1253,7 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
     record_gc_roots (&candidate, 1);
 #endif
   invalidate_buffer_caches (current_buffer, GPT, GPT);
+  BUF_COMPUTE_UNCHANGED (current_buffer, ins_charpos, ins_charpos);
   record_insert (GPT, nchars);
   modiff_incr (&MODIFF, nchars);
   note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
@@ -1543,6 +1531,7 @@ adjust_after_replace (ptrdiff_t from, ptrdiff_t from_byte,
       nbytes_del = SBYTES (prev_text);
     }
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, from, from);
   /* Update various buffer positions for the new text.  */
   GAP_SIZE -= len_byte;
   ZV += len; Z += len;
@@ -1565,10 +1554,6 @@ adjust_after_replace (ptrdiff_t from, ptrdiff_t from_byte,
 
   if (from < PT)
     adjust_point (len - nchars_del, len_byte - nbytes_del);
-
-  /* As byte combining will decrease Z, we must check this again.  */
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
 
   check_markers ();
 
@@ -1806,6 +1791,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       new_is_multibyte = target_multi;
     }
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
   ZV -= nchars_del;
   Z -= nchars_del;
@@ -1816,11 +1802,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
 
   eassert (GPT <= GPT_BYTE);
-
-  if (GPT - BEG < BEG_UNCHANGED)
-    BEG_UNCHANGED = GPT - BEG;
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
 
   if (GAP_SIZE < outgoing_insbytes)
     make_gap (outgoing_insbytes - GAP_SIZE);
@@ -1982,8 +1963,9 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   if (from > GPT)
     gap_right (from, from_byte);
   if (to < GPT)
-    gap_left (to, to_byte, 0);
+    gap_left (to, to_byte);
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
   ZV -= nchars_del;
   Z -= nchars_del;
@@ -1994,11 +1976,6 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
 
   eassert (GPT <= GPT_BYTE);
-
-  if (GPT - BEG < BEG_UNCHANGED)
-    BEG_UNCHANGED = GPT - BEG;
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
 
   if (GAP_SIZE < insbytes)
     make_gap (insbytes - GAP_SIZE);
@@ -2288,6 +2265,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
      at the end of the text before the gap.  */
   adjust_markers_for_delete (from, from_byte, to, to_byte);
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   modiff_incr (&MODIFF, nchars_del);
   note_text_change (from, from_byte, nbytes_del, 0, true);
 
@@ -2317,11 +2295,6 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
       unbind_to (roots, Qnil);
     }
 #endif
-
-  if (GPT - BEG < BEG_UNCHANGED)
-    BEG_UNCHANGED = GPT - BEG;
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
 
   check_markers ();
 

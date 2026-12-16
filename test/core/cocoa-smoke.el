@@ -789,6 +789,94 @@
         (should (equal (car hashes) (nth 2 hashes)))
         (should (= 3 (length (delete-dups hashes))))))))
 
+(defun core-cocoa-logical-redisplay-and-exit ()
+  "Time redisplay of a visible CJK substitution with the gap at EOF."
+  (condition-case err
+      (let ((gc-cons-threshold most-positive-fixnum)
+            (inhibit-message t) samples)
+        (delete-other-windows)
+        (switch-to-buffer (get-buffer-create "*logical-redisplay*"))
+        (setq-local cursor-type nil mode-line-format nil
+                    bidi-paragraph-direction 'left-to-right)
+        (dotimes (i 200)
+          (insert (format "%03d 中文かな한글 abc\n" i)))
+        (internal--buffer-snapshot)
+        (goto-char 1)
+        (forward-line 3)
+        (forward-char 4)
+        (redisplay t)
+        (dotimes (i 220)
+          (let ((from (char-after)))
+            (subst-char-in-region (point) (1+ (point)) from
+                                  (if (= from ?中) ?新 ?中) t))
+          (let ((start (current-time)))
+            (redisplay t)
+            (when (>= i 20)
+              (push (* 1e6 (float-time (time-since start))) samples))))
+        (unless (and (= (gap-position) (point-max)) (= (char-after) ?中))
+          (error "Unexpected text or gap movement"))
+        (setq samples (sort samples #'<))
+        (princ (format "Logical redisplay p50 %.1f p95 %.1f us\n"
+                       (nth 99 samples) (nth 189 samples))
+               'external-debugging-output)
+        (kill-emacs 0))
+    (error
+     (princ (format "Redisplay failed %S\n" err) 'external-debugging-output)
+     (kill-emacs 1))))
+
+(ert-deftest core-cocoa-logical-changes ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil
+                  bidi-paragraph-direction 'left-to-right)
+      (dotimes (i 200)
+        (insert (format "%03d 中文かな한글 abc\n" i)))
+      (internal--buffer-snapshot)
+      (goto-char 1)
+      (forward-line 3)
+      (let ((here (+ (point) 4))
+            (view (make-indirect-buffer (current-buffer)
+                                        (generate-new-buffer-name " *logical*"))))
+        (unwind-protect
+            (cl-labels ((pixels () (secure-hash 'sha256 (core-cocoa-text-pixels)))
+                        (check (old)
+                          (redisplay t)
+                          (let ((actual (pixels)))
+                            (should-not (equal actual old))
+                            (redraw-frame)
+                            (redisplay t)
+                            (should (equal actual (pixels)))
+                            actual)))
+              (goto-char here)
+              (redisplay t)
+              (let ((previous (pixels)) (gap (gap-position)))
+                ;; Change the visible line with the gap far offscreen.
+                (subst-char-in-region here (1+ here) ?中 ?新)
+                (should (= gap (gap-position)))
+                (setq previous (check previous))
+                ;; Accumulate disjoint edits across views before painting.
+                (with-current-buffer view
+                  (goto-char 1)
+                  (insert "𠀀")
+                  (goto-char (+ here 3))
+                  (delete-char 1))
+                (setq previous (check previous))
+                (goto-char here)
+                (insert "改\n")
+                (setq previous (check previous))
+                (delete-char -2)
+                (setq previous (check previous))
+                (put-text-property 1 4 'face '(:foreground "red"))
+                (setq previous (check previous))
+                (let ((ov (make-overlay here (1+ here))))
+                  (overlay-put ov 'before-string "注")
+                  (setq previous (check previous))
+                  (delete-overlay ov)
+                  (check previous))))
+          (kill-buffer view))))))
+
 (ert-deftest core-cocoa-scene ()
   (save-window-excursion
     (delete-other-windows)
@@ -998,7 +1086,7 @@
                             core-cocoa-default-size core-cocoa-font-size
                             core-cocoa-cell-advance core-cocoa-mixed-advances
                             core-cocoa-accent-advance core-cocoa-glyph-phases
-                            core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
+                            core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
                             cf-chez-stream-lines cf-chez-stream-boundaries

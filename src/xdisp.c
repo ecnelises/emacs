@@ -17002,6 +17002,16 @@ debug_method_add (struct window *w, char const *fmt, ...)
 #endif /* GLYPH_DEBUG */
 
 
+/* All views share a change range.  If another view completed a newer
+   redisplay, this window may have missed changes before that baseline.  */
+static bool
+window_change_range_valid_p (struct window *w)
+{
+  struct buffer *b = XBUFFER (w->contents);
+  return (w->last_modified >= BUF_UNCHANGED_MODIFIED (b)
+          && w->last_overlay_modified >= BUF_OVERLAY_UNCHANGED_MODIFIED (b));
+}
+
 /* Value is true if all changes in window W, which displays
    current_buffer, are in the text between START and END.  START is a
    buffer position, END is given as a distance from Z.  Used in
@@ -17016,22 +17026,16 @@ text_outside_line_unchanged_p (struct window *w,
   /* If text or overlays have changed, see where.  */
   if (window_outdated (w))
     {
-      /* Gap in the line?  */
-      if (GPT < start || Z - GPT < end)
-	unchanged_p = false;
-
-      /* Changes start in front of the line, or end after it?  */
-      if (unchanged_p
-	  && (BEG_UNCHANGED < start - 1
-	      || END_UNCHANGED < end))
-	unchanged_p = false;
+      if (!window_change_range_valid_p (w)
+          || BEG_UNCHANGED < start - BEG || END_UNCHANGED < end)
+        return false;
 
       /* If selective display, can't optimize if changes start at the
 	 beginning of the line.  */
       if (unchanged_p
 	  && FIXNUMP (BVAR (current_buffer, selective_display))
 	  && XFIXNUM (BVAR (current_buffer, selective_display)) > 0
-	  && (BEG_UNCHANGED < start || GPT <= start))
+	  && BEG_UNCHANGED < start)
 	unchanged_p = false;
 
       /* If there are overlays at the start or end of the line, these
@@ -18329,8 +18333,8 @@ mark_window_display_accurate_1 (struct window *w, bool accurate_p)
 
       BUF_UNCHANGED_MODIFIED (b) = BUF_MODIFF (b);
       BUF_OVERLAY_UNCHANGED_MODIFIED (b) = BUF_OVERLAY_MODIFF (b);
-      BUF_BEG_UNCHANGED (b) = BUF_GPT (b) - BUF_BEG (b);
-      BUF_END_UNCHANGED (b) = BUF_Z (b) - BUF_GPT (b);
+      BUF_BEG_UNCHANGED (b) = BUF_Z (b) - BUF_BEG (b);
+      BUF_END_UNCHANGED (b) = 0;
 
       w->current_matrix->buffer = b;
       w->current_matrix->begv = BUF_BEGV (b);
@@ -19401,6 +19405,7 @@ enum
 #define BASE_LINE_NUMBER_VALID_P(w)                      \
    (eassert (current_buffer == XBUFFER ((w)->contents)), \
     !current_buffer->clip_changed                        \
+    && window_change_range_valid_p (w)                   \
     && BEG_UNCHANGED >= (w)->base_line_pos)
 
 static int
@@ -20589,8 +20594,9 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
        && !composition_break_at_point
        && !hscrolling_current_line_p (w));
 
-  beg_unchanged = BEG_UNCHANGED;
-  end_unchanged = END_UNCHANGED;
+  bool valid_range = window_change_range_valid_p (w);
+  beg_unchanged = valid_range ? BEG_UNCHANGED : 0;
+  end_unchanged = valid_range ? END_UNCHANGED : 0;
 
   SET_TEXT_POS (opoint, PT, PT_BYTE);
   ochars_modiff = CHARS_MODIFF;
@@ -22725,19 +22731,8 @@ try_window_id (struct window *w)
   if (composition_break_at_point)
     GIVE_UP (27);
 
-  /* Make sure beg_unchanged and end_unchanged are up to date.  Do it
-     only if buffer has really changed.  The reason is that the gap is
-     initially at Z for freshly visited files.  The code below would
-     set end_unchanged to 0 in that case.  */
-  if (MODIFF > SAVE_MODIFF
-      /* This seems to happen sometimes after saving a buffer.  */
-      || BEG_UNCHANGED + END_UNCHANGED > Z_BYTE)
-    {
-      if (GPT - BEG < BEG_UNCHANGED)
-	BEG_UNCHANGED = GPT - BEG;
-      if (Z - GPT < END_UNCHANGED)
-	END_UNCHANGED = Z - GPT;
-    }
+  if (!window_change_range_valid_p (w))
+    GIVE_UP (28);
 
   /* The position of the first and last character that has been changed.  */
   first_changed_charpos = BEG + BEG_UNCHANGED;

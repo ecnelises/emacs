@@ -2701,10 +2701,9 @@ results, see Info node `(elisp)Swapping Text'.  */)
   BUF_MODIFF (other_buffer) = BUF_CHARS_MODIFF (other_buffer) = version;
   modiff_incr (&current_buffer->text->overlay_modiff, 1);
   modiff_incr (&other_buffer->text->overlay_modiff, 1);
-  current_buffer->text->beg_unchanged = current_buffer->text->gpt;
-  current_buffer->text->end_unchanged = current_buffer->text->gpt;
-  other_buffer->text->beg_unchanged = other_buffer->text->gpt;
-  other_buffer->text->end_unchanged = other_buffer->text->gpt;
+  /* Neither incoming text shares a display baseline with its new owner.  */
+  BEG_UNCHANGED = END_UNCHANGED = 0;
+  BUF_BEG_UNCHANGED (other_buffer) = BUF_END_UNCHANGED (other_buffer) = 0;
   swap_buffer_overlays (current_buffer, other_buffer);
   {
     struct Lisp_Marker *m;
@@ -2817,6 +2816,7 @@ current buffer is cleared.  */)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
+  BUF_COMPUTE_UNCHANGED (current_buffer, BEG, Z);
   /* The same bytes may now name different characters.  Invalidate
      pending edits even when conversion requires no insertions.  */
   modiff_incr (&MODIFF, 1);

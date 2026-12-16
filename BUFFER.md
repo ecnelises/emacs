@@ -93,6 +93,36 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Redisplay change ranges
+
+Writers record the original character range before a splice changes the
+buffer length. Inserting at position P touches [P, P). The unchanged
+prefix counts characters from the beginning and the suffix counts back
+from the end. Taking the smaller prefix and suffix across edits covers
+all changed text, including disjoint edits through indirect buffers.
+Changes to properties and overlays use the same bookkeeping. Moving or
+resizing the writable gap has no effect on either count.
+
+A completed redisplay records the text and overlay ticks and resets the
+range to an empty edit at EOF. Windows with older display ticks cannot
+reuse this range. Swapping text invalidates both buffers and changing
+multibyte mode invalidates the entire document.
+
+The Cocoa regression compares incremental text pixels against a full
+redraw after a CJK substitution with an offscreen gap, edits from an
+indirect view, newline insertion and deletion, face and overlay changes.
+The benchmark alternates 中 and 新 on line four of a 200-line document.
+It times synchronous redisplay alone after 20 warmups, with 200 samples
+in each of three processes per version. Median process p50 and p95
+were 172 and 186 µs with gap checks (31.1.212), and 55 and 61 µs with
+logical ranges (31.1.213). These timings exclude editing and physical
+screen presentation.
+
+```sh
+out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l test/core/cocoa-smoke.el -f core-cocoa-logical-redisplay-and-exit
+```
+
 ## Equal-width character substitution
 
 `emacs_rope_find_scalar` searches UTF-8 leaves for a single scalar.
@@ -606,9 +636,8 @@ Each editor snapshot has an editor-thread cursor for isolated display
 probes, three machine words on a 64-bit build. Publication clears the
 cursor. The snapshot owns the leaf storage, so redisplay can reacquire
 the current version after callbacks without retaining old versions on
-copied iterators. The gap position still contributes to redisplay's
-unchanged-region bookkeeping. Buffers without a full current root use
-the compatibility reader.
+copied iterators. Buffers without a full current root use the
+compatibility reader.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-display-lines
