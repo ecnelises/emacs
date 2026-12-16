@@ -148,6 +148,11 @@ such as 字 to 文.  Region case commands also share unchanged text.
 When a character expands, as in ß to SS, other views keep the same
 narrowing boundaries and point follows the converted text.
 Ordinary markers keep their character positions.
+Character translation shares unchanged runs for equal-width mappings
+such as 汉 to 漢.  This requires a translation table supplied by the
+caller.  Hooks still see each intermediate edit.  A sequence such as
+Japanese kana followed by a combining mark can span two Rope leaves,
+and a match stops at the requested region boundary.
 Untracked rewrites and raw bytes still require
 recapture.  An edit targets the requesting view and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.

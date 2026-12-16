@@ -174,4 +174,33 @@
                            (* 1000 (float-time (time-subtract finish start)))
                            (internal--snapshot-copied-bytes root)))))))))
 
+(defun core-benchmark-translate (mib)
+  "Time two CJK translations around an unchanged ASCII interior of MIB MiB."
+  (let ((size (- (* mib 1024 1024) 6))
+        (table (make-char-table 'translation-table))
+        (gc-cons-threshold most-positive-fixnum))
+    (aset table ?汉 ?漢)
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert "汉")
+        (insert-char ?x size)
+        (insert "汉")
+        (buffer-enable-undo)
+        (let* ((old (internal--buffer-snapshot))
+               (start (current-time))
+               (hits (translate-region-internal 1 (point-max) table))
+               (edited (current-time))
+               (root (internal--buffer-snapshot old))
+               (finish (current-time)))
+          (unless (and (= hits 2) (= (char-after 1) ?漢) (= (char-before) ?漢)
+                       (equal (buffer-string) (internal--snapshot-copy-text root))
+                       (equal (internal--snapshot-copy-text old)
+                              (concat "汉" (make-string size ?x) "汉")))
+            (error "Translation failed"))
+          (princ (format "%d MiB edit %.3f with snapshot %.3f ms copied %d\n"
+                         mib (* 1000 (float-time (time-subtract edited start)))
+                         (* 1000 (float-time (time-subtract finish start)))
+                         (internal--snapshot-copied-bytes root))))))))
+
 ;;; transaction-benchmark.el ends here

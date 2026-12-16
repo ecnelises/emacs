@@ -93,6 +93,50 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Character translation
+
+For a current full Unicode root, `translate-region-internal` uses
+`emacs_rope_map` when intermediate states are unobserved. Each changed
+run uses the same temporary area of at most 32 KiB. The writer records
+individual undo entries by comparing only unshared spans of the two
+versions, refreshes changed ranges in the gap view, and publishes once.
+No matches leave the original root current.
+
+Properties, overlays, fontifiers and active or pending after-change
+callbacks can require incremental publication. Sequence mappings and
+changes of encoded width discard the tentative map and restart through
+the scalar reader and range replacement machinery. A callback can change
+a later mapping, so each edit reacquires its reader. Dense replacements
+on this path can still build many successive roots. Unibyte buffers and
+buffers without a Unicode root retain the writable fallback.
+
+On ARM64 macOS Terminal, the first and last characters were 汉, mapped
+to 漢 with ASCII x filling the interior. Each value is the median time
+in milliseconds for translation plus the next snapshot in three fresh
+buffers with undo enabled. Setup, initial capture, GC and verification
+of both versions are outside the timer. Both builds copied 65,536 bytes
+of Rope payload per operation. The original path recaptured with the old
+snapshot as a reuse hint. The new path returns the published root.
+
+| MiB | Previous (31.1.190) | Run mapper (31.1.192) |
+| ---: | ---: | ---: |
+| 1 | 1.899 | 0.573 |
+| 16 | 30.221 | 5.811 |
+| 100 | 189.169 | 39.417 |
+| 500 | 959.967 | 198.335 |
+
+An intermediate implementation scanned the whole selection again for
+undo and took 2570.806 ms at 500 MiB. Skipping shared spans and caching
+unchanged ASCII mappings removed that regression on this input. The
+initial translation still scans the selection. These numbers describe
+sparse edits with an ASCII interior. Dense CJK text, multi-character
+mappings and per-character hooks have different costs.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-translate size))"
+```
+
 ## Mapping Unicode case across leaves
 
 `emacs_rope_map` takes a half-open scalar range and a synchronous run

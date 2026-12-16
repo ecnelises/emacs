@@ -1106,6 +1106,9 @@
                           core-newline-absolute-display core-newline-message-spans
                           core-newline-physical-columns
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
+                          core-snapshot-translate-shared core-snapshot-translate-callbacks
+                          core-snapshot-translate-sequences core-snapshot-translate-indirect
+                          core-snapshot-translate-reentrant-undo core-snapshot-translate-strings
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents
                           core-snapshot-skip-runs

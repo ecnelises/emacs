@@ -312,6 +312,26 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Character translation
+
+With a current full Unicode root, `translate-region-internal` publishes
+equal-width scalar edits directly from Rope runs. After-change callbacks
+can still change the table between characters and retain each intermediate
+snapshot. As with region casing, keep fontification callbacks limited to
+properties. Editing text while recording an in-place change aborts the
+outer translation. No Elisp signature or Scheme offset changes are needed.
+
+String tables are indexed by character count. To map character N, supply
+at least N + 1 characters or use a translation char-table. Empty source
+vectors are ignored because they would consume no input. An empty
+destination vector still deletes the matched sequence. Sequence matching
+respects narrowing and reads high bytes individually in unibyte buffers.
+
+The snapshot and Cocoa suites exercise mixed Chinese, Japanese and
+Korean text, including a decomposed kana crossing a leaf boundary,
+an indirect view ending inside a sequence, and callbacks that trigger GC.
+See [the translation measurements](BUFFER.md#character-translation).
+
 ### Region case conversion
 
 With a current full Unicode root, region uppercasing, lowercasing,

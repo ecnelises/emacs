@@ -3533,73 +3533,218 @@ Both characters must have the same length of multi-byte form.  */)
 }
 
 
-static Lisp_Object check_translation (ptrdiff_t, ptrdiff_t, ptrdiff_t,
-				      Lisp_Object);
-
-/* Helper function for Ftranslate_region_internal.
-
-   Check if a character sequence at POS (POS_BYTE) matches an element
-   of VAL.  VAL is a list (([FROM-CHAR ...] . TO) ...).  If a matching
-   element is found, return it.  Otherwise return Qnil.  */
-
+/* Match against a copy of the run cursor so an unsuccessful prefix
+   consumes nothing, including at a leaf boundary.  */
 static Lisp_Object
-check_translation (ptrdiff_t pos, ptrdiff_t pos_byte, ptrdiff_t end,
-		   Lisp_Object val)
+check_translation (struct text_reader reader, ptrdiff_t pos, ptrdiff_t byte,
+                   ptrdiff_t end, Lisp_Object val)
 {
-  int initial_buf[16];
-  int *buf = initial_buf;
-  ptrdiff_t buf_size = ARRAYELTS (initial_buf);
-  int *bufalloc = 0;
-  ptrdiff_t buf_used = 0;
-  Lisp_Object result = Qnil;
-
   for (; CONSP (val); val = XCDR (val))
     {
-      Lisp_Object elt;
-      ptrdiff_t len, i;
-
-      elt = XCAR (val);
-      if (! CONSP (elt))
-	continue;
-      elt = XCAR (elt);
-      if (! VECTORP (elt))
-	continue;
-      len = ASIZE (elt);
-      if (len <= end - pos)
-	{
-	  for (i = 0; i < len; i++)
-	    {
-	      if (buf_used <= i)
-		{
-		  unsigned char *p = BYTE_POS_ADDR (pos_byte);
-		  int len1;
-
-		  if (buf_used == buf_size)
-		    {
-		      bufalloc = xpalloc (bufalloc, &buf_size, 1, -1,
-					  sizeof *bufalloc);
-		      if (buf == initial_buf)
-			memcpy (bufalloc, buf, sizeof initial_buf);
-		      buf = bufalloc;
-		    }
-		  buf[buf_used++] = string_char_and_length (p, &len1);
-		  pos_byte += len1;
-		}
-	      if (XFIXNUM (AREF (elt, i)) != buf[i])
-		break;
-	    }
-	  if (i == len)
-	    {
-	      result = XCAR (val);
-	      break;
-	    }
-	}
+      Lisp_Object pair = XCAR (val);
+      if (!CONSP (pair) || !VECTORP (XCAR (pair)))
+        continue;
+      Lisp_Object key = XCAR (pair);
+      ptrdiff_t len = ASIZE (key);
+      if (!len || len > end - pos)
+        continue;
+      ptrdiff_t at = pos, offset = byte, i;
+      for (i = 0; i < len; ++i)
+        if (!CHARACTERP (AREF (key, i))
+            || XFIXNUM (AREF (key, i)) != text_reader_next (&reader, &at, &offset))
+          break;
+      if (i == len)
+        return pair;
     }
-
-  xfree (bufalloc);
-  return result;
+  return Qnil;
 }
 
+static Lisp_Object
+translation_value (Lisp_Object table, int ch, bool multibyte)
+{
+  if (!STRINGP (table))
+    return CHAR_TABLE_REF (table, ch);
+  if (ch >= SCHARS (table))
+    return Qnil;
+  if (STRING_MULTIBYTE (table))
+    return make_fixnum (STRING_CHAR (SDATA (table) + string_char_to_byte (table, ch)));
+  int byte = SDATA (table)[ch];
+  return make_fixnum (multibyte && !ASCII_CHAR_P (byte)
+                      ? BYTE8_TO_CHAR (byte) : byte);
+}
+
+#ifdef EMACS_CORE
+struct translation_run
+{
+  Lisp_Object table;
+  unsigned char *scratch;
+  ptrdiff_t pos, first, after, count;
+  bool unchanged[128];
+};
+
+/* Speculate only on width-preserving scalar translations.  A complex
+   mapping discards the private result before any undo or view changes.  */
+static struct emacs_utf8_chunk
+map_translation_run (void *data, struct emacs_utf8_chunk input,
+                     const unsigned char *next)
+{
+  struct translation_run *run = data;
+  bool dirty = false;
+  for (const unsigned char *p = input.data; p < input.data + input.size;
+       ++run->pos)
+    {
+      if (ASCII_CHAR_P (*p) && run->unchanged[*p])
+        {
+          ++p;
+          continue;
+        }
+      int width;
+      int ch = string_char_and_length (p, &width);
+      Lisp_Object val = translation_value (run->table, ch, true);
+      if (CONSP (val) || VECTORP (val))
+        return (struct emacs_utf8_chunk) {NULL, 1};
+      if (CHARACTERP (val) && XFIXNUM (val) != ch)
+        {
+          unsigned char buf[MAX_MULTIBYTE_LENGTH];
+          int replacement = XFIXNUM (val);
+          if (replacement > MAX_UNICODE_CHAR
+              || CHAR_STRING (replacement, buf) != width)
+            return (struct emacs_utf8_chunk) {NULL, 1};
+          if (!dirty)
+            memcpy (run->scratch, input.data, input.size);
+          dirty = true;
+          memcpy (run->scratch + (p - input.data), buf, width);
+          if (!run->count++)
+            run->first = run->pos;
+          run->after = run->pos + 1;
+        }
+      p += width;
+    }
+  if (dirty)
+    input.data = run->scratch;
+  return input;
+}
+
+static ptrdiff_t
+translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
+{
+  if (!can_batch_text_changes ())
+    return -1;
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  if (!next)
+    return -1;
+  USE_SAFE_ALLOCA;
+  ptrdiff_t bytes = CHAR_TO_BYTE (end) - CHAR_TO_BYTE (start);
+  struct translation_run run = {
+    .table = table, .pos = start,
+    .scratch = SAFE_ALLOCA (min (bytes, EMACS_ROPE_BLOCK_BYTES))
+  };
+  const struct emacs_rope *source = current_buffer_rope ();
+  size_t allocated;
+  /* Translation tables often leave most ASCII characters alone.  */
+  for (int ch = 0; ch < 128; ++ch)
+    {
+      Lisp_Object val = translation_value (table, ch, true);
+      run.unchanged[ch] = NILP (val) || EQ (val, make_fixnum (ch));
+    }
+  next->rope = emacs_rope_map (source, start - BEG, end - BEG,
+                               map_translation_run, &run, &allocated);
+  SAFE_FREE ();
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return -1;
+    }
+  if (!run.count)
+    return 0;
+
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object candidate = detached_snapshot (next, allocated);
+  record_gc_roots (&candidate, 1);
+  ptrdiff_t from = CHAR_TO_BYTE (run.first), to = CHAR_TO_BYTE (run.after);
+  /* Preserve selective undo without storing a per-character edit log.  */
+  if (!EQ (BVAR (current_buffer, undo_list), Qt))
+    {
+      size_t offset = from - BEG_BYTE, end_byte = to - BEG_BYTE;
+      while (offset < end_byte)
+        {
+          size_t a, b;
+          const unsigned char *old = emacs_rope_span (source, offset, &a);
+          const unsigned char *new_data = emacs_rope_span (next->rope, offset, &b);
+          size_t n = min (end_byte - offset, min (a, b));
+          eassert (n > 0);
+          if (old != new_data)
+            {
+              size_t pos;
+              if (!emacs_rope_character_at_byte (source, offset, &pos))
+                emacs_abort ();
+              for (size_t i = 0; i < n; ++pos)
+                {
+                  int width;
+                  string_char_and_length (old + i, &width);
+                  if (memcmp (old + i, new_data + i, width))
+                    record_change (BEG + pos, 1);
+                  i += width;
+                }
+            }
+          offset += n;
+        }
+    }
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol first = treesit_linecol_maybe (run.first, from,
+                                                   BUF_TS_LINECOL_POINT (current_buffer));
+  struct ts_linecol last = treesit_linecol_maybe (run.after, to, first);
+#endif
+  restore_rope_changes (source, next->rope, from - BEG_BYTE, to - BEG_BYTE);
+  note_prepared_change (start);
+  publish_buffer_edit (candidate);
+  unbind_to (refs, Qnil);
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (from, to, to, first, last, run.after);
+#endif
+  ptrdiff_t length = run.after - run.first;
+  signal_after_change (run.first, length, length);
+  update_compositions (run.first, run.after, CHECK_ALL);
+  return run.count;
+}
+#endif
+
+static void
+translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
+{
+  struct buffer *target = current_buffer;
+  modiff_count version = CHARS_MODIFF;
+  record_change (pos, 1);
+  if (target != current_buffer || version != CHARS_MODIFF
+      || pos < BEGV || pos >= ZV)
+    error ("Buffer changed during translation");
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol first = treesit_linecol_maybe (pos, byte,
+                                                   BUF_TS_LINECOL_POINT (current_buffer));
+  struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
+#endif
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, pos, pos + 1, buf, width, 1) : Qnil;
+  if (!NILP (candidate))
+    restore_rope_range (next->rope, byte, byte + width);
+  else
+#endif
+    memcpy (BYTE_POS_ADDR (byte), buf, width);
+  note_in_place_change (pos);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    publish_buffer_edit (candidate);
+#endif
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
+#endif
+  signal_after_change (pos, 1, 1);
+  if (target == current_buffer && pos >= BEGV && pos < ZV)
+    update_compositions (pos, pos + 1, CHECK_BORDER);
+}
 
 DEFUN ("translate-region-internal", Ftranslate_region_internal,
        Stranslate_region_internal, 3, 3, 0,
@@ -3610,171 +3755,90 @@ mapping for the character with code N.
 It returns the number of characters changed.  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object table)
 {
-  int translatable_chars = MAX_CHAR + 1;
-  bool multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters));
-  bool string_multibyte UNINIT;
-
   validate_region (&start, &end);
+  struct buffer *target = current_buffer;
+  bool multibyte = !NILP (BVAR (target, enable_multibyte_characters));
   if (STRINGP (table))
     {
-      if (! multibyte)
-	table = string_make_unibyte (table);
-      translatable_chars = min (translatable_chars, SBYTES (table));
-      string_multibyte = STRING_MULTIBYTE (table);
+      if (!multibyte)
+        table = string_make_unibyte (table);
     }
-  else if (! (CHAR_TABLE_P (table)
-	      && EQ (XCHAR_TABLE (table)->purpose, Qtranslation_table)))
+  else if (!(CHAR_TABLE_P (table)
+             && EQ (XCHAR_TABLE (table)->purpose, Qtranslation_table)))
     error ("Not a translation table");
 
-  ptrdiff_t pos = XFIXNUM (start);
-  ptrdiff_t pos_byte = CHAR_TO_BYTE (pos);
-  ptrdiff_t end_pos = XFIXNUM (end);
-  modify_text (pos, end_pos);
-
-  ptrdiff_t characters_changed = 0;
-
-  while (pos < end_pos)
+  ptrdiff_t pos = XFIXNUM (start), limit = XFIXNUM (end);
+  prepare_to_modify_buffer (pos, limit, NULL);
+  if (target != current_buffer || pos < BEGV || limit > ZV
+      || multibyte != !NILP (BVAR (target, enable_multibyte_characters)))
+    error ("Buffer changed during translation");
+  mark_text_modified (pos, limit);
+#ifdef EMACS_CORE
+  if (multibyte && pos < limit)
     {
-      unsigned char *p = BYTE_POS_ADDR (pos_byte);
-      unsigned char *str UNINIT;
-      unsigned char buf[MAX_MULTIBYTE_LENGTH];
-      int len, oc;
-
-      if (multibyte)
-	oc = string_char_and_length (p, &len);
-      else
-	oc = *p, len = 1;
-      if (oc < translatable_chars)
-	{
-	  int nc; /* New character.  */
-	  int str_len UNINIT;
-	  Lisp_Object val;
-
-	  if (STRINGP (table))
-	    {
-	      /* Reload as signal_after_change in last iteration may GC.  */
-	      unsigned char *tt = SDATA (table);
-
-	      if (string_multibyte)
-		{
-		  str = tt + string_char_to_byte (table, oc);
-		  nc = string_char_and_length (str, &str_len);
-		}
-	      else
-		{
-		  nc = tt[oc];
-		  if (! ASCII_CHAR_P (nc) && multibyte)
-		    {
-		      str_len = BYTE8_STRING (nc, buf);
-		      str = buf;
-		    }
-		  else
-		    {
-		      str_len = 1;
-		      str = tt + oc;
-		    }
-		}
-	    }
-	  else
-	    {
-	      nc = oc;
-	      val = CHAR_TABLE_REF (table, oc);
-	      if (CHARACTERP (val))
-		{
-		  nc = XFIXNAT (val);
-		  str_len = CHAR_STRING (nc, buf);
-		  str = buf;
-		}
-	      else if (VECTORP (val) || (CONSP (val)))
-		{
-		  /* VAL is [TO_CHAR ...] or (([FROM-CHAR ...] .  TO) ...)
-		     where TO is TO-CHAR or [TO-CHAR ...].  */
-		  nc = -1;
-		}
-	    }
-
-	  if (nc != oc && nc >= 0)
-	    {
-	      /* Simple one char to one char translation.  */
-	      if (len != str_len)
-		{
-		  Lisp_Object string;
-
-		  /* This is less efficient, because it moves the gap,
-		     but it should handle multibyte characters correctly.  */
-		  string = make_multibyte_string ((char *) str, 1, str_len);
-		  replace_range (pos, pos + 1, string,
-				 true, false, false);
-		  len = str_len;
-		}
-	      else
-		{
-#ifdef HAVE_TREE_SITTER
-		  struct ts_linecol linecol_cache
-		    = BUF_TS_LINECOL_POINT (current_buffer);
-		  struct ts_linecol start_linecol
-		    = treesit_linecol_maybe (pos, pos_byte, linecol_cache);
-		  struct ts_linecol old_end_linecol
-		    = treesit_linecol_maybe (pos + 1, pos_byte + len,
-					     start_linecol);
-#endif
-		  /* Neither the table string nor the buffer address is
-		     stable across fontification in record_change.  */
-		  if (str != buf)
-		    memcpy (buf, str, str_len);
-		  record_change (pos, 1);
-		  memcpy (BYTE_POS_ADDR (pos_byte), buf, str_len);
-		  note_in_place_change (pos);
-		  signal_after_change (pos, 1, 1);
-		  update_compositions (pos, pos + 1, CHECK_BORDER);
-
-#ifdef HAVE_TREE_SITTER
-		  /* In the previous branch, replace_range() notifies
-                     changes to tree-sitter, but in this branch, we
-                     modified buffer content manually, so we need to
-                     notify tree-sitter manually.  */
-		  treesit_record_change (pos_byte, pos_byte + len,
-					 pos_byte + len, start_linecol,
-					 old_end_linecol, pos + 1);
-#endif
-		}
-	      characters_changed++;
-	    }
-	  else if (nc < 0)
-	    {
-	      if (CONSP (val))
-		{
-		  val = check_translation (pos, pos_byte, end_pos, val);
-		  if (NILP (val))
-		    {
-		      pos_byte += len;
-		      pos++;
-		      continue;
-		    }
-		  /* VAL is ([FROM-CHAR ...] . TO).  */
-		  len = ASIZE (XCAR (val));
-		  val = XCDR (val);
-		}
-	      else
-		len = 1;
-
-	      Lisp_Object string
-		= (VECTORP (val)
-		   ? Fconcat (1, &val)
-		   : Fmake_string (make_fixnum (1), val, Qnil));
-	      replace_range (pos, pos + len, string, true, false, false);
-	      pos_byte += SBYTES (string);
-	      pos += SCHARS (string);
-	      characters_changed += SCHARS (string);
-	      end_pos += SCHARS (string) - len;
-	      continue;
-	    }
-	}
-      pos_byte += len;
-      pos++;
+      ptrdiff_t n = translate_rope (table, pos, limit);
+      if (n >= 0)
+        return make_fixnum (n);
     }
+#endif
+  ptrdiff_t changed = 0, byte = CHAR_TO_BYTE (pos);
+  struct text_reader reader = text_reader_for (target);
+  while (pos < limit)
+    {
+      ptrdiff_t at = pos, offset = byte;
+      int ch = text_reader_next (&reader, &at, &offset);
+      Lisp_Object val = translation_value (table, ch, multibyte);
+      ptrdiff_t consumed = 1, produced = 1;
+      if (CONSP (val))
+        val = check_translation (reader, pos, byte, limit, val);
+      if (VECTORP (val) || CONSP (val))
+        {
+          if (CONSP (val))
+            {
+              consumed = ASIZE (XCAR (val));
+              val = XCDR (val);
+            }
+          Lisp_Object string = VECTORP (val) ? Fconcat (1, &val)
+            : Fmake_string (make_fixnum (1), val, Qnil);
+          produced = SCHARS (string);
+          replace_range (pos, pos + consumed, string, true, false, false);
+        }
+      else if (CHARACTERP (val) && XFIXNUM (val) != ch)
+        {
+          unsigned char buf[MAX_MULTIBYTE_LENGTH];
+          int width;
+          if (!multibyte && STRINGP (table))
+            {
+              buf[0] = XFIXNUM (val);
+              width = 1;
+            }
+          else
+            width = CHAR_STRING (XFIXNUM (val), buf);
+          if (width == offset - byte)
+            translate_scalar (pos, byte, buf, width);
+          else
+            replace_range (pos, pos + 1,
+                           make_multibyte_string ((char *) buf, 1, width),
+                           true, false, false);
+        }
+      else
+        {
+          pos = at;
+          byte = offset;
+          continue;
+        }
 
-  return make_fixnum (characters_changed);
+      pos += produced;
+      changed += produced;
+      limit += produced - consumed;
+      /* Hooks may relocate the view, edit the prefix, or change TABLE.  */
+      if (target != current_buffer || pos < BEGV || limit > ZV
+          || multibyte != !NILP (BVAR (target, enable_multibyte_characters)))
+        error ("Buffer changed during translation");
+      reader = text_reader_for (target);
+      byte = CHAR_TO_BYTE (pos);
+    }
+  return make_fixnum (changed);
 }
 
 DEFUN ("delete-region", Fdelete_region, Sdelete_region, 2, 2, "r",

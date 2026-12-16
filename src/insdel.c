@@ -2528,6 +2528,17 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
   unbind_to (count, Qnil);
 }
 
+/* Keep individual publications when a callback could observe them.  */
+bool
+can_batch_text_changes (void)
+{
+  return NILP (Vbuffer_access_fontify_functions)
+    && !buffer_intervals (current_buffer) && !buffer_has_overlays ()
+    && (inhibit_modification_hooks
+        || (NILP (Vafter_change_functions) && NILP (Vcombine_after_change_calls)
+            && NILP (combine_after_change_list)));
+}
+
 /* Signal a change immediately after it happens.
    CHARPOS is the character position of the start of the changed text.
    LENDEL is the number of characters of the text before the change.

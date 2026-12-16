@@ -4382,6 +4382,7 @@ extern Lisp_Object del_range_2 (ptrdiff_t, ptrdiff_t,
 				ptrdiff_t, ptrdiff_t, bool);
 extern int safe_del_range (ptrdiff_t, ptrdiff_t);
 extern void modify_text (ptrdiff_t, ptrdiff_t);
+extern bool can_batch_text_changes (void);
 extern void mark_text_modified (ptrdiff_t, ptrdiff_t);
 extern void note_prepared_change (ptrdiff_t);
 extern void note_in_place_change (ptrdiff_t);

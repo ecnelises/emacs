@@ -1947,6 +1947,109 @@
   (seq-find (lambda (entry) (undo-text-p (car-safe entry)))
             (or entries buffer-undo-list)))
 
+(ert-deftest core-snapshot-translate-shared ()
+  (with-temp-buffer
+    (let* ((middle (make-string 80000 ?界))
+           (text (concat "外汉" middle "あ!后"))
+           (table (make-char-table 'translation-table)))
+      (insert text)
+      (aset table ?外 ?内)
+      (aset table ?汉 ?漢)
+      (aset table ?あ ?ア)
+      (aset table ?! ?\n)
+      (buffer-enable-undo)
+      (let ((old (internal--buffer-snapshot)) (gap (gap-position)))
+        (save-restriction
+          (narrow-to-region 2 (1- (point-max)))
+          (should (= 3 (translate-region-internal (point-min) (point-max) table))))
+        (let ((new (core-snapshot--published (concat "外漢" middle "ア\n后"))))
+          (should (<= (internal--snapshot-copied-bytes new) 65536))
+          (should (= gap (gap-position)))
+          (should (equal text (internal--snapshot-copy-text old)))
+          (should (= 0 (translate-region-internal 2 (point-max) table)))
+          (should (eq new (internal--snapshot-root))))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal text (buffer-string)))))))
+
+(ert-deftest core-snapshot-translate-callbacks ()
+  (with-temp-buffer
+    (insert "汉汉汉")
+    (let* ((old (internal--buffer-snapshot))
+           (table (make-char-table 'translation-table))
+           seen
+           (after-change-functions
+            (list (lambda (beg end len)
+                    (should (= len (- end beg) 1))
+                    (garbage-collect)
+                    (push (core-snapshot--published (buffer-string)) seen)
+                    (aset table ?汉 ?字)))))
+      (aset table ?汉 ?漢)
+      (should (= 3 (translate-region-internal 1 4 table)))
+      (should (equal (mapcar #'internal--snapshot-copy-text seen)
+                     '("漢字字" "漢字汉" "漢汉汉")))
+      (should (equal "汉汉汉" (internal--snapshot-copy-text old))))))
+
+(ert-deftest core-snapshot-translate-sequences ()
+  (with-temp-buffer
+    (let ((table (make-char-table 'translation-table))
+          (prefix (make-string 32764 ?x)))
+      (aset table ?a ?b)
+      (aset table ?か '(([] . ?x) ([?か ?x] . ?y) ([?か #x3099] . ?が)))
+      (aset table ?한 [?하 ?나])
+      (aset table ?z ?字)
+      (insert prefix "aか\u3099한z")
+      (let ((old (internal--buffer-snapshot)))
+        (should (= 5 (translate-region-internal 1 (point-max) table)))
+        (core-snapshot--published (concat prefix "bが하나字"))
+        (should (equal (concat prefix "aか\u3099한z")
+                       (internal--snapshot-copy-text old)))))))
+
+(ert-deftest core-snapshot-translate-reentrant-undo ()
+  (with-temp-buffer
+    (insert "汉")
+    (internal--buffer-snapshot)
+    (buffer-enable-undo)
+    (let ((table (make-char-table 'translation-table))
+          (buffer-access-fontify-functions
+           (list (lambda (&rest _)
+                   (let ((buffer-access-fontify-functions nil))
+                     (insert "文"))))))
+      (aset table ?汉 ?漢)
+      (should-error (translate-region-internal 1 2 table)))
+    (core-snapshot--published "汉文")))
+
+(ert-deftest core-snapshot-translate-indirect ()
+  (with-temp-buffer
+    (insert "外か\u3099か\u3099後")
+    (let ((table (make-char-table 'translation-table))
+          (old (internal--buffer-snapshot))
+          (view (make-indirect-buffer (current-buffer)
+                                      (generate-new-buffer-name " *kana*"))))
+      (aset table ?か '(([?か #x3099] . ?が)))
+      (unwind-protect
+          (with-current-buffer view
+            (narrow-to-region 2 5)
+            (should (= 1 (translate-region-internal 2 5 table)))
+            (should (equal "がか" (buffer-string))))
+        (kill-buffer view))
+      (core-snapshot--published "外がか\u3099後")
+      (should (equal "外か\u3099か\u3099後" (internal--snapshot-copy-text old))))))
+
+(ert-deftest core-snapshot-translate-strings ()
+  (with-temp-buffer
+    (insert 0 1 2)
+    (internal--buffer-snapshot)
+    (should (= 1 (translate-region-internal 1 4 "中")))
+    (core-snapshot--published (string ?中 1 2)))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 0 255 254))
+    (should (= 1 (translate-region-internal 1 4 (unibyte-string 128))))
+    (let ((table (make-char-table 'translation-table)))
+      (aset table 255 '(([255 254] . ?a)))
+      (should (= 1 (translate-region-internal 1 4 table)))
+      (should (equal (buffer-string) (unibyte-string 128 ?a))))))
+
 (ert-deftest core-snapshot-case-boundaries ()
   ;; The last sigma in each first leaf needs the following leaf's syntax.
   (dolist (suffix '("Α " " Α"))
