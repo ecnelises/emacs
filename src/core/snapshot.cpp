@@ -212,6 +212,31 @@ struct Entry
   size_t end, character_end;
 };
 
+// Only the editor's private compatibility view permits page replacement.
+// Lisp strings, files and other copy destinations always use memcpy.
+static void
+restore_run (unsigned char *dest, const unsigned char *src, size_t n)
+{
+#ifdef __APPLE__
+  uintptr_t mask = vm_page_size - 1;
+  uintptr_t address = reinterpret_cast<uintptr_t> (src);
+  if (n >= 2 * block && !((address ^ reinterpret_cast<uintptr_t> (dest)) & mask))
+    {
+      size_t prefix = -address & mask;
+      size_t pages = (n - prefix) & ~mask;
+      if (mach_vm_copy (mach_task_self (), address + prefix, pages,
+                        reinterpret_cast<uintptr_t> (dest + prefix)) == KERN_SUCCESS)
+        {
+          std::memcpy (dest, src, prefix);
+          size_t tail = prefix + pages;
+          std::memcpy (dest + tail, src + tail, n - tail);
+          return;
+        }
+    }
+#endif
+  std::memcpy (dest, src, n);
+}
+
 // Page entries are relative to their page, so a splice before a shared
 // page only changes its directory entry.  Published roots are immutable.
 class Index
@@ -428,10 +453,17 @@ public:
     tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
   }
 
-  // The caller has checked that [start, end) is nonempty and in bounds.
   // Seek once, then walk immutable pages without allocating or retaining.
-  void copy (size_t start, size_t end, unsigned char *dest) const
+  template<bool restore = false>
+  bool copy (size_t start, size_t end, unsigned char *dest) const
   {
+    if (start > end || end > length || (!dest && start != end))
+      return false;
+    if (start == end)
+      return true;
+    const Leaf *run = nullptr;
+    const unsigned char *data = nullptr;
+    size_t pending = 0;
     size_t slot = locate (start);
     const Ref *ref = &page_for (slot);
     while (start < end)
@@ -443,13 +475,37 @@ public:
             size_t limit = ref->byte + entry.end;
             size_t offset = entry.leaf.size - (limit - start);
             size_t n = std::min (limit, end) - start;
-            std::memcpy (dest, entry.leaf.data.get () + offset, n);
+            auto source = entry.leaf.data.get () + offset;
+            if constexpr (restore)
+              {
+                // Scalar-aligned leaves need not end at page boundaries.
+                // Merge adjacent slices only within the same owner.
+                if (!run || data + pending != source
+                    || run->data.owner_before (entry.leaf.data)
+                    || entry.leaf.data.owner_before (run->data))
+                  {
+                    if (pending)
+                      restore_run (dest, data, pending);
+                    dest += pending;
+                    run = &entry.leaf;
+                    data = source;
+                    pending = 0;
+                  }
+                pending += n;
+              }
+            else
+              {
+                std::memcpy (dest, source, n);
+                dest += n;
+              }
             start += n;
-            dest += n;
             ++slot;
           }
         ++ref;
       }
+    if constexpr (restore)
+      restore_run (dest, data, pending);
+    return true;
   }
 
   void retain (const Index &source, size_t first, size_t last)
@@ -1090,11 +1146,14 @@ bool
 emacs_rope_copy (const emacs_rope *rope, size_t start, size_t end,
                  unsigned char *dest)
 {
-  if (!rope || start > end || end > rope->index.bytes () || (!dest && start != end))
-    return false;
-  if (start < end)
-    rope->index.copy (start, end, dest);
-  return true;
+  return rope && rope->index.copy (start, end, dest);
+}
+
+bool
+emacs_rope_materialize (const emacs_rope *rope, size_t start, size_t end,
+                        unsigned char *dest)
+{
+  return rope && rope->index.copy<true> (start, end, dest);
 }
 
 const unsigned char *

@@ -5131,8 +5131,17 @@ by calling `format-decode', which see.  */)
   if (GAP_SIZE <= inserted_estimate)
     {
       ptrdiff_t growth;
-      if (ckd_sub (&growth, inserted_estimate, GAP_SIZE - 1))
-	buffer_overflow ();
+      ptrdiff_t extra = 1;
+#if defined __APPLE__ && defined BUFFER_VIEW_RESERVE
+      /* Leave a page-wide gap after an initial file load.  The staged
+         Rope can then restore aligned interior pages on a distant edit.
+         make_gap_larger already adds GAP_BYTES_DFL spare bytes.  */
+      if (regular && Z == BEG && inserted_estimate >= 1024 * 1024
+          && current_buffer_rope ())
+        extra = max (1, getpagesize () - GAP_BYTES_DFL);
+#endif
+      if (ckd_sub (&growth, inserted_estimate, GAP_SIZE - extra))
+        buffer_overflow ();
       make_gap (growth);
     }
 

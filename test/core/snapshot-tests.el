@@ -693,6 +693,45 @@
       (kill-buffer base)
       (kill-buffer peer))))
 
+(ert-deftest core-snapshot-middle-edits ()
+  ;; The four-byte scalar straddles the first MiB.  Move through more
+  ;; than one checkpoint in each direction, then change the gap width.
+  (let* ((text (concat (make-string (1- (ash 1 20)) ?a) "𠀀"
+                       (make-string 550000 ?漢) "か\u3099"
+                       (make-string 1300000 ?b) "한"))
+         (expected text)
+         (coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix)
+         (file (make-temp-file "rope-middle-" nil ".txt" text))
+         (buf (generate-new-buffer "rope-middle")))
+    (unwind-protect
+        (with-current-buffer buf
+          (buffer-enable-undo)
+          (insert-file-contents file)
+          (let ((before (internal--snapshot-root)))
+            (should before)
+            (goto-char 1812345)
+            (undo-boundary)
+            (insert "𠀀")
+            (primitive-undo 1 buffer-undo-list)
+            (core-snapshot--published text)
+            (dolist (at '(310003 2100000 634565 1987654 390000))
+              (goto-char (1+ at))
+              (insert "あ")
+              (setq expected (concat (substring expected 0 at) "あ"
+                                     (substring expected at)))
+              (should (= (gap-position) (point)))
+              (should (equal "あ" (internal--snapshot-copy-text
+                                   (internal--snapshot-root) at (1+ at)))))
+            (garbage-collect)
+            (core-snapshot--published expected)
+            ;; A fresh capture verifies the writable spans independently.
+            (should (equal expected (internal--snapshot-copy-text
+                                     (internal--buffer-snapshot))))
+            (should (equal text (internal--snapshot-copy-text before)))))
+      (kill-buffer buf)
+      (delete-file file))))
+
 (ert-deftest core-snapshot-staged-file-lifetime ()
   (let* ((text (concat (make-string 1100000 ?a) "中😀\n"
                        (make-string 1100000 ?b) "末"))

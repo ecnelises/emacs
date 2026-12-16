@@ -1014,6 +1014,7 @@
                           core-cjk-column-widths core-cjk-wrap-defaults
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
+                          core-snapshot-middle-edits
                           core-snapshot-staged-file-lifetime
                           core-snapshot-utf8-file-input
                           core-snapshot-file-probe

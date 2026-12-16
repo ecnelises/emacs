@@ -305,8 +305,10 @@ encoding detection still examines the input separately.  The editor
 keeps a gap buffer alongside the Rope.  On macOS large contiguous
 loads can share their initial pages through copy-on-write.  For edits
 that jump between opposite ends, the editor can keep the middle pages
-in place and rebuild the short outer ranges from the Rope.  Other gap
-moves can still break sharing.  See BUFFER.md for measurements.
+in place and rebuild the short outer ranges from the Rope.  For interior edits with a current
+full Rope, the malloc backend restores the crossed range from the
+Rope.  On macOS aligned pages can stay shared until written.  Edits
+that change alignment can still require copying.  See BUFFER.md for measurements.
 
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds

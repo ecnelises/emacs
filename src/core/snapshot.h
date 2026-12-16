@@ -118,6 +118,11 @@ size_t emacs_rope_copied (const struct emacs_rope *);
    Invalid bounds leave DEST untouched.  An empty range accepts NULL.  */
 bool emacs_rope_copy (const struct emacs_rope *, size_t start, size_t end,
                       unsigned char *dest);
+/* Restore [START, END) into private writable editor memory.  Like
+   emacs_rope_copy, but may install copy-on-write pages.  The destination
+   must be disjoint from the root and must not be shared or file-backed.  */
+bool emacs_rope_materialize (const struct emacs_rope *, size_t start, size_t end,
+                             unsigned char *dest);
 /* Borrow a contiguous run beginning at byte OFFSET until root release.
    Return NULL and zero available bytes at or beyond EOF.  */
 const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,

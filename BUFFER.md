@@ -217,8 +217,8 @@ the initial snapshot retained. Microsecond measurements are approximate.
 | 100 | 19.590 | 0.001 | 7.244 | 7.273 |
 | 500 | 98.149 | 0.001 | 36.191 | 36.405 |
 
-Midpoint insertion still moves half the compatibility buffer. The
-indexed lookup removes the navigation scan alone.
+At this stage midpoint insertion still moved half the compatibility
+buffer. See “Restoring the crossed interval” below for the next change.
 
 ## Indexed line motion
 
@@ -387,9 +387,9 @@ share the offset. Reallocation and free use the original allocation
 address. Dumped buffers contain only the logical view and anchors.
 A move must span at least 1 MiB and leave at most 256 KiB in the two
 outer ranges, bounding work between quit checks. Without sufficient
-space in the required direction, a complete current root or a supported
-allocator, ordinary gap movement remains in use. Editing near the
-middle can still privatize many pages.
+space in the required direction, the editor can restore the crossed
+interval instead. Other allocators and buffers without a complete
+current root still use ordinary gap movement.
 
 To reproduce the macOS Terminal comparison, use the direct UTF-8
 benchmark command above with `(core-benchmark-buffer-load $mib nil t)`.
@@ -415,6 +415,44 @@ checks the published root against a reference string, and forces a
 fresh capture from the physical spans before continuing. It exercises
 allocation growth, swapping buffer text and retaining the first version
 through GC.
+
+### Restoring the crossed interval
+
+For normal edits on the malloc backend with a current full Unicode
+root, the editor can reconstruct either side of the gap directly from
+the immutable version. It updates the gap position at Unicode scalar
+boundaries and checks for quit every 1,048,576 characters. The test
+`core-snapshot-middle-edits` crosses a four-byte Han character at the
+first MiB, reverses direction, exercises undo and checks the writable
+spans against a reference string and the old snapshot against the
+original text.
+
+On macOS, initial reads of regular files estimated at 1 MiB or larger
+into empty buffers with a live root request a page of spare space when
+growing the gap. Adjacent slices with the same owner form a run. For
+runs of at least 64 KiB with matching source and destination page
+offsets, `mach_vm_copy` restores whole pages with copy-on-write.
+Unaligned edges, shorter runs, mismatched offsets, failed VM copies
+and other platforms use byte copies. Insertions can change alignment
+on the next move. Ordinary string copies never replace VM pages.
+
+The macOS terminal benchmark used `(core-benchmark-buffer-load $mib nil 'middle)`
+with explicit UTF-8 and three fresh buffers per process. Each insertion
+retains the initial snapshot. Times exclude navigation and loading.
+The previous build already used indexed navigation and the end-to-end
+optimization. RSS covers the entire process, including file generation.
+
+| MiB | Previous median ms | New median ms | First in process ms (old / new) | Peak RSS MiB (old / new) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.014 | 0.032 | 1.450 / 1.483 | 27.2 / 27.2 |
+| 16 | 1.200 | 0.116 | 2.686 / 1.810 | 62.7 / 62.7 |
+| 100 | 6.667 | 0.863 | 8.912 / 2.362 | 260.5 / 261.3 |
+| 500 | 34.314 | 4.519 | 37.029 / 4.519 | 1202.0 / 1201.8 |
+
+The 1 MiB median increased by 18 microseconds. Peak RSS changed
+little across all sizes. The writable view still spans the full text.
+The Alpine Linux ARM64 guest measured 5.008 ms for the first 100 MiB
+midpoint insertion and 1.702 ms median with separate leaf storage.
 
 ## Baseline
 

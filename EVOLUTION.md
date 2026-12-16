@@ -330,7 +330,12 @@ A distant edit near the opposite end can now reposition the writable
 view and read the two outer ranges from the full root. This avoids the
 first-append copy-on-write penalty for eligible buffers. The malloc
 backend tracks up to 16 KiB of extra space in shared buffer text.
-See BUFFER.md for measured costs, thresholds and fallback conditions.
+For other edits with a current full root, the malloc backend now
+restores the crossed interval directly from the Rope. On macOS an
+initial large file visit can leave a page-wide gap so interior edits
+can reuse whole pages. This changes the observable gap size. The editor
+still maintains a full writable view. See BUFFER.md for measured costs,
+thresholds and fallback conditions.
 Elisp and Scheme callers keep the same snapshot and edit interfaces.
 
 Line lookup binary searches the page directory, skips whole leaves by

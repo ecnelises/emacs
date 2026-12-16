@@ -404,6 +404,25 @@ staging (void)
 #endif
   memset (input, 'x', n);
   CHECK (matches (root, expected, n));
+  CHECK (emacs_rope_materialize (root, n, n, NULL));
+  CHECK (!emacs_rope_materialize (NULL, 0, n, input));
+  CHECK (!emacs_rope_materialize (root, 1, 0, input));
+  CHECK (!emacs_rope_materialize (root, 0, n + 1, input));
+  CHECK (!emacs_rope_materialize (root, 0, n, NULL));
+  CHECK (input[0] == 'x');
+  /* The requested range has unaligned ends and spans many windows.  */
+  CHECK (emacs_rope_materialize (root, 37, n - 9, input + 37));
+  CHECK (input[36] == 'x' && input[n - 9] == 'x');
+  CHECK (!memcmp (input + 37, expected + 37, n - 46));
+#ifdef __APPLE__
+  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
+  CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
+  input[at] = '!';
+  CHECK (view[0] == expected[at]);
+#endif
+  /* A subsequent move can have a different page offset.  */
+  CHECK (emacs_rope_materialize (root, 0, n - 1, input + 1));
+  CHECK (!memcmp (input + 1, expected, n - 1));
   free (area);
   struct emacs_rope *part = emacs_rope_slice (root, 500000, 3500000, &allocated);
   size_t first, last;

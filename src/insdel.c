@@ -108,46 +108,77 @@ move_gap_both (ptrdiff_t charpos, ptrdiff_t bytepos)
 }
 
 /* Edit callers do not retain pointers into the compatibility view.
-   For a long jump, shift that view by the gap width instead of writing
-   every page between the two positions.  The middle then already has
-   the right address.  Restore the two short ends from the live root.  */
+   A current full root supplies all text needed to reposition that view.
+   The allocator and coding machinery still move raw gaps separately.  */
 static void
 move_edit_gap (ptrdiff_t charpos, ptrdiff_t bytepos)
 {
 #ifdef BUFFER_VIEW_RESERVE
+  const struct emacs_rope *root = current_buffer_rope ();
+  if (!root)
+    {
+      move_gap_both (charpos, bytepos);
+      return;
+    }
+
   struct buffer_text *text = current_buffer->text;
   bool right = bytepos > GPT_BYTE;
   ptrdiff_t width = GAP_SIZE;
   ptrdiff_t first = min (bytepos, GPT_BYTE) - BEG_BYTE;
   ptrdiff_t last = max (bytepos, GPT_BYTE) - BEG_BYTE;
   ptrdiff_t length = Z_BYTE - BEG_BYTE;
-  /* Bound work between quit checks.  This path never runs during the
-     temporary two-gap layout used by allocation and compaction.  */
-  if (last - first >= 1024 * 1024 && first + (length - last) <= 256 * 1024
-      && width > 0 && width <= (right ? text->tailroom : text->headroom)
-      && !QUITP)
+  BUF_COMPUTE_UNCHANGED (current_buffer, min (charpos, GPT), max (charpos, GPT));
+
+  if (width && last - first >= 1024 * 1024 && first + (length - last) <= 256 * 1024
+      && width <= (right ? text->tailroom : text->headroom) && !QUITP)
     {
-      const struct emacs_rope *root = current_buffer_rope ();
-      if (root)
+      /* Moving the view by the gap width keeps the middle in place.
+         Only the two short outer ranges need to be restored.  */
+      ptrdiff_t shift = right ? width : -width;
+      unsigned char *beg = text->beg + shift;
+      if (!emacs_rope_copy (root, 0, first, beg)
+          || !emacs_rope_copy (root, last, length, beg + last + width))
+        emacs_abort ();
+      text->headroom += shift;
+      text->tailroom -= shift;
+      text->beg = beg;
+      GPT = charpos;
+      GPT_BYTE = bytepos;
+      *Z_ADDR = 0;
+    }
+  else if (!width)
+    {
+      GPT = charpos;
+      GPT_BYTE = bytepos;
+    }
+  else
+    {
+      /* Restore only the crossed interval.  Keep the gap at a scalar
+         boundary at every quit check, including on reverse moves.  */
+      enum { step = 1024 * 1024 };
+      while (GPT != charpos && !QUITP)
         {
-          ptrdiff_t shift = right ? width : -width;
-          unsigned char *beg = text->beg + shift;
-          if (!emacs_rope_copy (root, 0, first, beg)
-              || !emacs_rope_copy (root, last, length, beg + last + width))
+          ptrdiff_t next = right ? min (charpos, GPT + step)
+            : max (charpos, GPT - step);
+          size_t offset = bytepos - BEG_BYTE;
+          if (next != charpos
+              && !emacs_rope_byte_offset (root, next - BEG, &offset))
             emacs_abort ();
-          BUF_COMPUTE_UNCHANGED (current_buffer, charpos, GPT);
-          text->headroom += shift;
-          text->tailroom -= shift;
-          text->beg = beg;
-          GPT = charpos;
-          GPT_BYTE = bytepos;
-          *GPT_ADDR = *Z_ADDR = 0;
-          maybe_quit ();
-          return;
+          size_t here = GPT_BYTE - BEG_BYTE;
+          size_t start = min (here, offset);
+          if (!emacs_rope_materialize (root, start, max (here, offset),
+                                       BEG_ADDR + start + (right ? 0 : width)))
+            emacs_abort ();
+          GPT = next;
+          GPT_BYTE = BEG_BYTE + offset;
         }
     }
-#endif
+  if (width)
+    *GPT_ADDR = 0;
+  maybe_quit ();
+#else
   move_gap_both (charpos, bytepos);
+#endif
 }
 
 /* Move the gap to a position less than the current GPT.
