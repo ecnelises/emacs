@@ -69,7 +69,7 @@ enum { BEG = 1, BEG_BYTE = BEG };
    potentially GC.  */
 
 /* Address of beginning of buffer.  */
-#define BEG_ADDR (current_buffer->text->beg)
+#define BEG_ADDR (BUF_BEG_ADDR (current_buffer))
 
 /* Address of beginning of accessible range of buffer.  */
 #define BEGV_ADDR (BYTE_POS_ADDR (current_buffer->view.begin.bytepos))
@@ -78,16 +78,16 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define PT_ADDR (BYTE_POS_ADDR (current_buffer->view.point.bytepos))
 
 /* Address of beginning of gap in buffer.  */
-#define GPT_ADDR (current_buffer->text->beg + current_buffer->text->gpt_byte - BEG_BYTE)
+#define GPT_ADDR (BEG_ADDR + current_buffer->text->gpt_byte - BEG_BYTE)
 
 /* Address of end of gap in buffer.  */
-#define GAP_END_ADDR (current_buffer->text->beg + current_buffer->text->gpt_byte + current_buffer->text->gap_size - BEG_BYTE)
+#define GAP_END_ADDR (BEG_ADDR + current_buffer->text->gpt_byte + current_buffer->text->gap_size - BEG_BYTE)
 
 /* Address of end of accessible range of buffer.  */
 #define ZV_ADDR (BYTE_POS_ADDR (current_buffer->view.end.bytepos))
 
 /* Address of end of buffer.  */
-#define Z_ADDR (current_buffer->text->beg + current_buffer->text->gap_size + current_buffer->text->z_byte - BEG_BYTE)
+#define Z_ADDR (BEG_ADDR + current_buffer->text->gap_size + current_buffer->text->z_byte - BEG_BYTE)
 
 /* Size of gap.  */
 #define GAP_SIZE (current_buffer->text->gap_size)
@@ -114,7 +114,7 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define BUF_Z_BYTE(buf) ((buf)->text->z_byte)
 
 /* Address of beginning of buffer.  */
-#define BUF_BEG_ADDR(buf) ((buf)->text->beg)
+#define BUF_BEG_ADDR(buf) buffer_view_address (buf)
 
 /* Size of gap.  */
 #define BUF_GAP_SIZE(buf) ((buf)->text->gap_size)
@@ -255,6 +255,8 @@ struct buffer_text
 #ifdef BUFFER_VIEW_RESERVE
     /* Unused bytes outside [beg, Z_ADDR], shared by all views.  */
     uint16_t headroom, tailroom;
+    /* Only the published full root holds the current text bytes.  */
+    bool view_deferred;
 # ifdef __APPLE__
     /* Page-rounded allocation size, zero for malloc and dumped text.  */
     size_t mapped_bytes;
@@ -958,25 +960,41 @@ BUF_BEG_BYTE (struct buffer *buf)
   return BEG_BYTE;
 }
 
+#ifdef BUFFER_VIEW_RESERVE
+extern void materialize_buffer_view (struct buffer *);
+#endif
+
+/* All pointers into shared text, including those for indirect buffers,
+   must see a populated compatibility view.  */
+INLINE unsigned char *
+buffer_view_address (struct buffer *buf)
+{
+#ifdef BUFFER_VIEW_RESERVE
+  if (buf->text->view_deferred)
+    materialize_buffer_view (buf);
+#endif
+  return buf->text->beg;
+}
+
 /* Address of beginning of gap of buffer.  */
 INLINE unsigned char *
 BUF_GPT_ADDR (struct buffer *buf)
 {
-  return buf->text->beg + buf->text->gpt_byte - BEG_BYTE;
+  return BUF_BEG_ADDR (buf) + buf->text->gpt_byte - BEG_BYTE;
 }
 
 /* Address of end of buffer.  */
 INLINE unsigned char *
 BUF_Z_ADDR (struct buffer *buf)
 {
-  return buf->text->beg + buf->text->gap_size + buf->text->z_byte - BEG_BYTE;
+  return BUF_BEG_ADDR (buf) + buf->text->gap_size + buf->text->z_byte - BEG_BYTE;
 }
 
 /* Address of end of gap in buffer.  */
 INLINE unsigned char *
 BUF_GAP_END_ADDR (struct buffer *buf)
 {
-  return buf->text->beg + buf->text->gpt_byte + buf->text->gap_size - BEG_BYTE;
+  return BUF_BEG_ADDR (buf) + buf->text->gpt_byte + buf->text->gap_size - BEG_BYTE;
 }
 
 /* Accumulate the logical range [START, END) before advancing either
@@ -1393,7 +1411,7 @@ FETCH_CHAR (ptrdiff_t pos)
 INLINE unsigned char *
 BUF_BYTE_ADDRESS (struct buffer *buf, ptrdiff_t pos)
 {
-  return (buf->text->beg + pos - BEG_BYTE
+  return (BUF_BEG_ADDR (buf) + pos - BEG_BYTE
 	  + (pos < buf->text->gpt_byte ? 0 : buf->text->gap_size));
 }
 
@@ -1403,7 +1421,7 @@ BUF_BYTE_ADDRESS (struct buffer *buf, ptrdiff_t pos)
 INLINE unsigned char *
 BUF_CHAR_ADDRESS (struct buffer *buf, ptrdiff_t pos)
 {
-  return (buf->text->beg + buf_charpos_to_bytepos (buf, pos) - BEG_BYTE
+  return (BUF_BEG_ADDR (buf) + buf_charpos_to_bytepos (buf, pos) - BEG_BYTE
 	  + (pos < buf->text->gpt ? 0 : buf->text->gap_size));
 }
 

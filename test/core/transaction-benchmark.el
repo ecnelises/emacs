@@ -193,11 +193,21 @@
                        (= (char-after 1) ?𠀀) (= (char-before) ?𠀀)
                        (eq root (internal--snapshot-restrict root)))
             (error "Undo failed"))
-          (princ (format "%d MiB %s delete %.3f ms undo %.3f ms copied %d\n"
-                         mib (type-of (car entry))
-                         (* 1000 (float-time (time-subtract deleted start)))
-                         (* 1000 (float-time (time-subtract restored deleted)))
-                         (internal--snapshot-copied-bytes root))))))))
+          (goto-char (+ 1 (/ chars 2)))
+          (let* ((before (current-time))
+                 (_insert (insert "中"))
+                 (edited (current-time))
+                 (deferred (and (fboundp 'internal--buffer-view-deferred-p)
+                                (internal--buffer-view-deferred-p))))
+            (unless (and (= (char-before) ?中) (= (char-after) ?𠀀))
+              (error "Insertion failed"))
+            (princ (format "%d MiB %s delete %.3f ms undo %.3f ms copied %d insert %.3f ms deferred %s\n"
+                           mib (type-of (car entry))
+                           (* 1000 (float-time (time-subtract deleted start)))
+                           (* 1000 (float-time (time-subtract restored deleted)))
+                           (internal--snapshot-copied-bytes root)
+                           (* 1000 (float-time (time-subtract edited before)))
+                           deferred))))))))
 
 (defun core-benchmark-substitution (mib)
   "Change the first and last ASCII byte in MIB MiB, then read the root."

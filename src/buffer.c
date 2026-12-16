@@ -2570,6 +2570,9 @@ results, see Info node `(elisp)Swapping Text'.  */)
     bset_##field (current_buffer, tmp##field);			\
   } while (0)
 
+  /* Snapshot roots stay with their owners.  */
+  (void) BEG_ADDR;
+  (void) BUF_BEG_ADDR (other_buffer);
   swapfield (own_text, struct buffer_text);
   eassert (current_buffer->text == &current_buffer->own_text);
   eassert (other_buffer->text == &other_buffer->own_text);
@@ -2722,6 +2725,7 @@ current buffer is cleared.  */)
   if (narrowed)
     error ("Changing multibyteness in a narrowed buffer");
 
+  (void) BEG_ADDR;
   /* Don't record these buffer changes.  We will put a special undo entry
      instead.  */
   bset_undo_list (current_buffer, Qt);
@@ -4601,6 +4605,7 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
   b->text->beg = p;
 #ifdef BUFFER_VIEW_RESERVE
   b->text->headroom = b->text->tailroom = 0;
+  b->text->view_deferred = false;
 # ifdef __APPLE__
   b->text->mapped_bytes = 0;
 # endif
@@ -4655,6 +4660,30 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
 }
 #endif
 
+#ifdef BUFFER_VIEW_RESERVE
+/* Local edits may have moved the logical gap.  No allocation,
+   Lisp calls or new roots are needed to expose the bytes.  */
+void
+materialize_buffer_view (struct buffer *b)
+{
+  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+  Lisp_Object root = BVAR (owner, snapshot_root);
+  ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
+  ptrdiff_t split = BUF_GPT_BYTE (b) - BEG_BYTE;
+  unsigned char *beg = b->text->beg;
+  if (NILP (root) || XSNAPSHOT (root)->bytes != bytes
+      || split < 0 || split > bytes)
+    emacs_abort ();
+  const struct emacs_rope *rope = XSNAPSHOT (root)->rope;
+  if ((split && !emacs_rope_materialize (rope, 0, split, beg))
+      || (split < bytes
+          && !emacs_rope_materialize (rope, split, bytes,
+                                      beg + split + BUF_GAP_SIZE (b))))
+    emacs_abort ();
+  b->text->view_deferred = false;
+}
+#endif
+
 /* Resize by DELTA bytes.  PRESERVE is the length of the prefix that
    must survive relocation, or PTRDIFF_MAX for all available bytes.  */
 static void
@@ -4662,7 +4691,7 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
 {
   block_input ();
   void *p;
-  unsigned char *old_beg = b->text->beg;
+  unsigned char *old_beg = BUF_BEG_ADDR (b);
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
@@ -4724,7 +4753,7 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
   if (old_beg)
     memcpy (p, old_beg, preserve);
 
-  BUF_BEG_ADDR (b) = p;
+  b->text->beg = p;
   unblock_input ();
 }
 
@@ -4796,7 +4825,10 @@ free_buffer_text (struct buffer *b)
 #endif
     }
 
-  BUF_BEG_ADDR (b) = NULL;
+  b->text->beg = NULL;
+#ifdef BUFFER_VIEW_RESERVE
+  b->text->view_deferred = false;
+#endif
   unblock_input ();
 }
 

@@ -598,6 +598,8 @@ static void
 prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
                     ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
+  /* Establish the old layout before moving or rebasing its gap.  */
+  (void) BEG_ADDR;
   ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
   if (GPT < from)
     move_edit_gap (from, from_byte);
@@ -635,11 +637,32 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
     make_gap (extra);
 }
 
+/* Without a populated view, repositioning the gap only changes the
+   split used by the first address request.  Keep both anchors valid
+   even if preparing the new version fails.  */
+static void
+prepare_splice (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
+                ptrdiff_t to_byte, ptrdiff_t bytes)
+{
+#ifdef BUFFER_VIEW_RESERVE
+  if (current_buffer->text->view_deferred && bytes <= GAP_SIZE
+      && current_buffer_rope ())
+    {
+      GPT = from;
+      GPT_BYTE = from_byte;
+      if (GAP_SIZE)
+        current_buffer->text->beg[from_byte - BEG_BYTE] = 0;
+      return;
+    }
+#endif
+  prepare_edit_space (from, from_byte, to, to_byte, bytes);
+}
+
 /* Reserve an insertion at point before writing any staged bytes.  */
 void
 prepare_insert_space (ptrdiff_t bytes)
 {
-  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
+  prepare_splice (PT, PT_BYTE, PT, PT_BYTE, bytes);
 }
 
 /* Add NBYTES to B's gap.  It's enough to temporarily
@@ -945,6 +968,28 @@ note_in_place_change (ptrdiff_t start)
   note_prepared_change (start);
 }
 
+#ifdef EMACS_CORE
+static bool
+defer_insertion (Lisp_Object candidate, ptrdiff_t bytes)
+{
+#if defined BUFFER_VIEW_RESERVE && !defined BYTE_COMBINING_DEBUG
+  return !NILP (candidate) && (current_buffer->text->view_deferred
+                              || (Z == BEG && bytes >= 1024 * 1024));
+#else
+  return false;
+#endif
+}
+
+static void
+publish_splice (Lisp_Object candidate, bool deferred)
+{
+  publish_buffer_edit (candidate);
+#ifdef BUFFER_VIEW_RESERVE
+  current_buffer->text->view_deferred = deferred;
+#endif
+}
+#endif
+
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
 static void
@@ -952,13 +997,15 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
                   ptrdiff_t nbytes, bool before_markers)
 {
 #ifdef EMACS_CORE
+  bool deferred = !staged && defer_insertion (candidate, nbytes);
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     {
       record_gc_roots (&candidate, 1);
       size_t start = PT_BYTE - BEG_BYTE;
-      if (!staged && !emacs_rope_materialize (XSNAPSHOT (candidate)->rope,
-                                              start, start + nbytes, GPT_ADDR))
+      if (!staged && !deferred
+          && !emacs_rope_materialize (XSNAPSHOT (candidate)->rope,
+                                      start, start + nbytes, GPT_ADDR))
         emacs_abort ();
     }
 #endif
@@ -975,6 +1022,10 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
   struct emacs_location start = current_buffer->view.point;
+#ifdef BUFFER_VIEW_RESERVE
+  /* No callbacks until publication.  The new anchor is written directly.  */
+  current_buffer->text->view_deferred = false;
+#endif
   edit_view (PT, PT_BYTE, PT, PT_BYTE, nchars, nbytes, EMACS_POSITION_POINT);
   GAP_SIZE -= nbytes;
   GPT += nchars;
@@ -987,7 +1038,7 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     {
-      publish_buffer_edit (candidate);
+      publish_splice (candidate, deferred);
       unbind_to (roots, Qnil);
     }
 #endif
@@ -1219,8 +1270,9 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
    nor update any markers, nor record any buffer modification information
    of any sort, with the single exception of notifying tree-sitter and
    updating tree-sitter linecol cache.  */
-void
-insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
+static void
+finish_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
+                   Lisp_Object candidate, bool deferred)
 {
   eassert (NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? nchars == nbytes : nchars <= nbytes);
@@ -1232,6 +1284,10 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
+#ifdef BUFFER_VIEW_RESERVE
+  /* No callbacks until publication.  The new anchor is written directly.  */
+  current_buffer->text->view_deferred = false;
+#endif
   edit_view (GPT, GPT_BYTE, GPT, GPT_BYTE, nchars, nbytes, EMACS_POSITION_BEFORE);
   GAP_SIZE -= nbytes;
   if (! text_at_gap_tail)
@@ -1246,6 +1302,11 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0;
   eassert (GPT <= GPT_BYTE);
 
+#ifdef EMACS_CORE
+  /* Tree-sitter may request text while recording the change.  */
+  if (!NILP (candidate))
+    publish_splice (candidate, deferred);
+#endif
 #ifdef HAVE_TREE_SITTER
   eassert (nbytes >= 0);
   eassert (ins_bytepos >= 0);
@@ -1255,10 +1316,16 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
 #endif
 }
 
+void
+insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
+{
+  finish_gap_insert (nchars, nbytes, text_at_gap_tail, Qnil, false);
+}
+
 /* Commit a decoded run, optionally publishing its validated version.  */
 static void
 commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
-                   bool before_markers, Lisp_Object candidate)
+                   bool before_markers, Lisp_Object candidate, bool deferred)
 {
   ptrdiff_t ins_charpos = GPT, ins_bytepos = GPT_BYTE;
 
@@ -1273,13 +1340,10 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   modiff_incr (&MODIFF, nchars);
   note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
 
-  insert_from_gap_1 (nchars, nbytes, text_at_gap_tail);
+  finish_gap_insert (nchars, nbytes, text_at_gap_tail, candidate, deferred);
 #ifdef EMACS_CORE
   if (!NILP (candidate))
-    {
-      publish_buffer_edit (candidate);
-      unbind_to (roots, Qnil);
-    }
+    unbind_to (roots, Qnil);
 #endif
 
   adjust_markers_for_insert (ins_charpos, ins_bytepos,
@@ -1330,9 +1394,11 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
   if (bytes)
     {
       prepare_insert_space (bytes);
-      if (!emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
+      bool deferred = defer_insertion (candidate, bytes);
+      if (!deferred && !emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
         emacs_abort ();
-      commit_gap_insert (chars, bytes, false, before_markers, candidate);
+      commit_gap_insert (chars, bytes, false, before_markers, candidate,
+                         deferred);
     }
   else if (!NILP (candidate))
     publish_buffer_edit (candidate);
@@ -1371,7 +1437,7 @@ try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
   if (NILP (candidate))
     return -1;
   ptrdiff_t chars = emacs_rope_end (next->rope).character;
-  commit_gap_insert (chars, bytes, true, before_markers, candidate);
+  commit_gap_insert (chars, bytes, true, before_markers, candidate, false);
   return chars;
 }
 #endif
@@ -1412,7 +1478,8 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
 #else
   Lisp_Object candidate = Qnil;
 #endif
-  commit_gap_insert (nchars, nbytes, text_at_gap_tail, before_markers, candidate);
+  commit_gap_insert (nchars, nbytes, text_at_gap_tail, before_markers,
+                     candidate, false);
 }
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the
@@ -2178,7 +2245,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
 
   /* Make sure the gap is somewhere in or next to what we are deleting.  */
-  prepare_edit_space (from, from_byte, to, to_byte, 0);
+  prepare_splice (from, from_byte, to, to_byte, 0);
 
 #ifdef BYTE_COMBINING_DEBUG
   if (count_combining_before (BUF_BYTE_ADDRESS (current_buffer, to_byte),
@@ -2200,6 +2267,8 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
+  else
+    (void) BEG_ADDR;
 #endif
 
   /* Record marker adjustments, and text deletion into undo
@@ -2218,6 +2287,14 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   offset_intervals (current_buffer, from, - nchars_del);
 
+#ifdef EMACS_CORE
+  bool deferred = false;
+# ifdef BUFFER_VIEW_RESERVE
+  deferred = (current_buffer->text->view_deferred && !NILP (candidate)
+              && nchars_del < Z - BEG);
+  current_buffer->text->view_deferred = false;
+# endif
+#endif
   GAP_SIZE += nbytes_del;
   Z -= nchars_del;
   Z_BYTE -= nbytes_del;
@@ -2232,7 +2309,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     {
-      publish_buffer_edit (candidate);
+      publish_splice (candidate, deferred);
       unbind_to (roots, Qnil);
     }
 #endif
@@ -2324,9 +2401,9 @@ prepare_to_modify_buffer_1 (ptrdiff_t start, ptrdiff_t end,
      a dump file, copy the contents to private storage first so we
      don't take a COW fault on the buffer text and keep it around
      forever.  */
-  if (pdumper_object_p (BEG_ADDR))
+  if (pdumper_object_p (current_buffer->text->beg))
     enlarge_buffer_text (current_buffer, 0);
-  eassert (!pdumper_object_p (BEG_ADDR));
+  eassert (!pdumper_object_p (current_buffer->text->beg));
 
   run_undoable_change();
 

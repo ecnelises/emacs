@@ -147,8 +147,11 @@ Large plain-text deletions can share Rope storage through undo.
 Every eligible range in a snapshot batch now shares the original
 leaves, even after another range in that batch has been replaced.
 Whole-document undo and loading a single frozen document into an empty
-buffer also reuse the complete Rope index.  The editor still fills
-its writable gap.  See BUFFER.md for separate core and editor timings.
+buffer also reuse the complete Rope index.  For these operations on
+at least 1 MiB of Unicode text, the default CMake builds can leave
+the writable copy unfilled.  Character queries, local insertions that
+fit the reserved space and deletions can keep reading from the Rope.
+A raw address request fills the copy.  See BUFFER.md for timings.
 Elisp packages inspecting buffer-undo-list should use undo-text-p
 and undo-text-length.  Call undo-text-string only when a string is
 required.  Signed positions and Scheme offsets are unchanged.

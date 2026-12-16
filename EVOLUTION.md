@@ -518,6 +518,27 @@ Elisp and Scheme APIs are unchanged. Rebuild native components together.
 The [restore benchmark](BUFFER.md#whole-document-restoration) isolates
 the cost of retaining versions from the cost of filling the editor gap.
 
+### Deferred writable text
+
+On the malloc-backed editor builds, an unstaged Unicode insertion of
+at least 1 MiB into empty text with a complete candidate root can now
+publish that root without filling the writable copy. This includes
+restoring a detached undo fragment and loading a decoded snapshot.
+The base buffer and its indirect buffers share the same pending state.
+An insertion that fits the gap or a deletion can move the logical split
+and publish another version without moving any of the surviving bytes.
+
+`char-before`, `char-after`, `preceding-char`, `following-char`, `bolp` and
+`eolp` now read immutable runs when available. A supplementary Han
+character still counts as one character and a combining kana mark
+still has its own position. No Elisp or Scheme changes are needed.
+Rebuild native code that includes `buffer.h`. Obtain text addresses
+through the buffer accessors. A direct read of `text->beg` may see
+obsolete bytes. The internal probe `internal--buffer-view-deferred-p`
+reports whether a raw address request would still have to fill the view.
+
+See [editor timings and remaining copies](BUFFER.md#deferred-writable-view).
+
 ### Transposition and live positions
 
 `Transaction::transpose(a, b, c, d)` exchanges two ordered half-open

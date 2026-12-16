@@ -1100,6 +1100,8 @@
                           core-view-restriction-undo core-view-transpose-bounds
                           core-marker-chain-lifetime core-marker-undo-reassigned
                           core-marker-relocation core-marker-indirect-undo
+                          core-snapshot-deferred-cjk
+                          core-snapshot-deferred-compatibility
                           core-snapshot-undo-whole-version
                           core-snapshot-undo-batch-origin core-snapshot-undo-batch-hooks
                           core-snapshot-commit-before-hooks

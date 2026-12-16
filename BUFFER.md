@@ -486,7 +486,7 @@ handles, excluding the input and allocator overhead.
 | 100 | 2,146.1 | 33.7 | 20,768 | 320 |
 | 500 | 9,471.0 | 34.9 | 82,208 | 320 |
 
-The editor still materializes the writable gap and runs change hooks.
+The editor at this stage still filled the writable gap and ran change hooks.
 In separate Terminal trials of `core-benchmark-deletion-undo` the
 500 MiB deletion median fell from 0.038 to 0.011 ms. Undo medians
 before and after were 0.015/0.016, 0.219/0.243, 1.556/1.580 and
@@ -494,6 +494,43 @@ before and after were 0.015/0.016, 0.219/0.243, 1.556/1.580 and
 show no consistent end-to-end undo speedup. For ordinary 16 MiB
 standalone insertions the median went from 9.22 to 9.06 µs and
 undo from 0.030 to 0.041 µs across three processes.
+
+### Deferred writable view
+
+The shared text owns a flag and a reserved address range. While the
+flag is set, only the base buffer's published full root is authoritative.
+The range can still contain old bytes. No second snapshot or validity
+map is retained. The flag is set after publication and before notifying
+tree-sitter or running after-change hooks. Staged decoder output, raw
+bytes, unibyte text and insertions without a full candidate stay eager.
+
+A deferred splice moves the logical gap and its anchor within existing
+capacity. The old root remains readable if preparing the edit fails.
+Deleting everything drops the pending view after undo capture. An
+address request through any alias restores the prefix and suffix on
+opposite sides of the current gap. Changing multibyteness or swapping
+buffer text forces this step before detaching the old root. Growth,
+replacement and legacy readers can also trigger it. Dropping the
+buffer releases the allocation without reading its contents.
+
+Run `core-benchmark-deletion-undo` as above. After timing primitive
+undo it verifies the endpoints, moves to the middle and times insertion
+of 中 separately. The table gives medians in milliseconds for three
+macOS arm64 Terminal trials against the preceding shared-directory
+build. Each original document contains only U+20000.
+
+| MiB | Undo before | Undo deferred | Insert before | Insert deferred |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.013 | 0.002 | 0.008 | 0.001 |
+| 16 | 0.202 | 0.002 | 0.112 | 0.001 |
+| 100 | 1.518 | 0.004 | 0.717 | 0.004 |
+| 500 | 7.459 | 0.006 | 3.616 | 0.018 |
+
+All twelve new trials still had a deferred view after insertion.
+In separate 500 MiB runs, calling `buffer-swap-text` with an empty
+buffer at this point took a median 7.405 ms including the forced fill.
+The reserved allocation remains and old resident pages may survive.
+These timings do not measure RSS savings or interactive redraw.
 
 ### Batch undo measurements
 

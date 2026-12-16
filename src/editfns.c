@@ -977,6 +977,15 @@ If BYTEPOS is out of range, the value is nil.  */)
   return make_fixnum (BYTE_TO_CHAR (pos_byte));
 }
 
+static int
+character_before_byte (ptrdiff_t byte)
+{
+  struct text_reader reader = text_reader_for (current_buffer);
+  const unsigned char *p = text_reader_previous (&reader, &byte);
+  return NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? *p : STRING_CHAR (p);
+}
+
 DEFUN ("following-char", Ffollowing_char, Sfollowing_char, 0, 0, 0,
        doc: /* Return the character following point, as a number.
 At the end of the buffer or accessible region, return 0.  */)
@@ -986,7 +995,7 @@ At the end of the buffer or accessible region, return 0.  */)
   if (PT >= ZV)
     XSETFASTINT (temp, 0);
   else
-    XSETFASTINT (temp, FETCH_CHAR (PT_BYTE));
+    XSETFASTINT (temp, display_character (PT_BYTE));
   return temp;
 }
 
@@ -995,18 +1004,7 @@ DEFUN ("preceding-char", Fprevious_char, Sprevious_char, 0, 0, 0,
 At the beginning of the buffer or accessible region, return 0.  */)
   (void)
 {
-  Lisp_Object temp;
-  if (PT <= BEGV)
-    XSETFASTINT (temp, 0);
-  else if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    {
-      ptrdiff_t pos = PT_BYTE;
-      pos -= prev_char_len (pos);
-      XSETFASTINT (temp, FETCH_CHAR (pos));
-    }
-  else
-    XSETFASTINT (temp, FETCH_BYTE (PT_BYTE - 1));
-  return temp;
+  return make_fixnum (PT <= BEGV ? 0 : character_before_byte (PT_BYTE));
 }
 
 DEFUN ("bobp", Fbobp, Sbobp, 0, 0, 0,
@@ -1033,7 +1031,7 @@ DEFUN ("bolp", Fbolp, Sbolp, 0, 0, 0,
        doc: /* Return t if point is at the beginning of a line.  */)
   (void)
 {
-  if (PT == BEGV || FETCH_BYTE (PT_BYTE - 1) == '\n')
+  if (PT == BEGV || display_byte (PT_BYTE - 1) == '\n')
     return Qt;
   return Qnil;
 }
@@ -1043,7 +1041,7 @@ DEFUN ("eolp", Feolp, Seolp, 0, 0, 0,
 `End of a line' includes point being at the end of the buffer.  */)
   (void)
 {
-  if (PT == ZV || FETCH_BYTE (PT_BYTE) == '\n')
+  if (PT == ZV || display_byte (PT_BYTE) == '\n')
     return Qt;
   return Qnil;
 }
@@ -1077,7 +1075,7 @@ If POS is out of range, the value is nil.  */)
       pos_byte = CHAR_TO_BYTE (p);
     }
 
-  return make_fixnum (FETCH_CHAR (pos_byte));
+  return make_fixnum (display_character (pos_byte));
 }
 
 DEFUN ("char-before", Fchar_before, Schar_before, 0, 1, 0,
@@ -1086,43 +1084,20 @@ POS is an integer or a marker and defaults to point.
 If POS is out of range, the value is nil.  */)
   (Lisp_Object pos)
 {
-  register Lisp_Object val;
-  register ptrdiff_t pos_byte;
-
+  ptrdiff_t byte;
   if (NILP (pos))
-    {
-      pos_byte = PT_BYTE;
-      XSETFASTINT (pos, PT);
-    }
-
-  if (MARKERP (pos))
-    {
-      pos_byte = marker_byte_position (pos);
-
-      if (pos_byte <= BEGV_BYTE || pos_byte > ZV_BYTE)
-	return Qnil;
-    }
+    byte = PT_BYTE;
+  else if (MARKERP (pos))
+    byte = marker_byte_position (pos);
   else
     {
       EMACS_INT p = fix_position (pos);
-
-      if (! (BEGV < p && p <= ZV))
-	return Qnil;
-
-      pos_byte = CHAR_TO_BYTE (p);
+      if (p <= BEGV || p > ZV)
+        return Qnil;
+      byte = CHAR_TO_BYTE (p);
     }
-
-  if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    {
-      pos_byte -= prev_char_len (pos_byte);
-      XSETFASTINT (val, FETCH_CHAR (pos_byte));
-    }
-  else
-    {
-      pos_byte--;
-      XSETFASTINT (val, FETCH_BYTE (pos_byte));
-    }
-   return val;
+  return byte <= BEGV_BYTE || byte > ZV_BYTE
+    ? Qnil : make_fixnum (character_before_byte (byte));
 }
 
 DEFUN ("user-login-name", Fuser_login_name, Suser_login_name, 0, 1, 0,
@@ -1738,6 +1713,8 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   struct buffer *owner = XBUFFER (s->source);
   s->display_data = NULL;
   s->display_start = s->display_end = 0;
+  /* A deferred view still depends on the previous full root.  */
+  (void) BUF_BEG_ADDR (owner);
   owner->snapshot_root_ = result;
   struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
@@ -1827,6 +1804,18 @@ publish_buffer_edit (Lisp_Object candidate)
   s->characters = end.character;
   s->bytes = end.byte;
   publish_edit (candidate, BEG, BEG_BYTE);
+}
+
+DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
+       Sinternal__buffer_view_deferred_p, 0, 0, 0,
+       doc: /* Return non-nil if only the Rope holds current text bytes.  */)
+  (void)
+{
+#ifdef BUFFER_VIEW_RESERVE
+  return current_buffer->text->view_deferred ? Qt : Qnil;
+#else
+  return Qnil;
+#endif
 }
 
 DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
@@ -5776,6 +5765,8 @@ ring.  */)
           size_t offset;
           if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
             emacs_abort ();
+          /* Restore the old split before changing its byte coordinate.  */
+          (void) BEG_ADDR;
           GPT_BYTE = BEG_BYTE + offset;
           if (GAP_SIZE)
             *GPT_ADDR = 0;
@@ -5944,6 +5935,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__buffer_view_deferred_p);
   defsubr (&Sinternal__snapshot_root);
   defsubr (&Sinternal__snapshot_restrict);
   defsubr (&Sinternal__page_digest);

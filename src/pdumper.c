@@ -2830,6 +2830,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
 #ifdef BUFFER_VIEW_RESERVE
       /* The dump contains only the logical view and its anchors.  */
       out->own_text.headroom = out->own_text.tailroom = 0;
+      out->own_text.view_deferred = false;
 # ifdef __APPLE__
       out->own_text.mapped_bytes = 0;
 # endif
