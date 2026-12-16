@@ -906,13 +906,13 @@ character is not ASCII nor 8-bit character, an error is signaled.  */)
 {
   int c;
   ptrdiff_t pos;
-  unsigned char *p;
+  const unsigned char *p;
 
   if (NILP (string))
     {
       if (NILP (position))
 	{
-	  p = PT_ADDR;
+	  p = buffer_read_at (current_buffer, PT_BYTE);
 	}
       else
 	{
@@ -920,7 +920,7 @@ character is not ASCII nor 8-bit character, an error is signaled.  */)
 	  if (! (BEGV <= fixed_pos && fixed_pos < ZV))
 	    args_out_of_range_3 (position, make_fixnum (BEGV), make_fixnum (ZV));
 	  pos = fixed_pos;
-	  p = CHAR_POS_ADDR (pos);
+	  p = buffer_read_at (current_buffer, CHAR_TO_BYTE (pos));
 	}
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
 	return make_fixnum (*p);

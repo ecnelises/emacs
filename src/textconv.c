@@ -78,42 +78,6 @@ enum textconv_batch_edit_flags
 
 
 
-/* Copy the portion of the current buffer's text described by BEG,
-   BEG_BYTE, END, END_BYTE to the char * buffer BUFFER, which should
-   be at least END_BYTE - BEG_BYTEs long.  */
-
-static void
-copy_buffer_text (ptrdiff_t beg, ptrdiff_t beg_byte,
-		  ptrdiff_t end, ptrdiff_t end_byte,
-		  char *buffer)
-{
-  ptrdiff_t beg0, end0, beg1, end1, size;
-
-  if (beg_byte < GPT_BYTE && GPT_BYTE < end_byte)
-    {
-      /* Two regions, before and after the gap.  */
-      beg0 = beg_byte;
-      end0 = GPT_BYTE;
-      beg1 = GPT_BYTE + GAP_SIZE - BEG_BYTE;
-      end1 = end_byte + GAP_SIZE - BEG_BYTE;
-    }
-  else
-    {
-      /* The only region.  */
-      beg0 = beg_byte;
-      end0 = end_byte;
-      beg1 = -1;
-      end1 = -1;
-    }
-
-  size = end0 - beg0;
-  memcpy (buffer, BYTE_POS_ADDR (beg0), size);
-  if (beg1 != -1)
-    memcpy (buffer + size, BEG_ADDR + beg1, end1 - beg1);
-}
-
-
-
 /* Conversion query.  */
 
 /* Return the position of the active mark, or -1 if there is no mark
@@ -416,7 +380,7 @@ textconv_query (struct frame *f, struct textconv_callback_struct *query,
 
   /* Return the string first.  */
   buffer = xmalloc (end_byte - pos_byte);
-  copy_buffer_text (pos, pos_byte, end, end_byte, buffer);
+  buffer_copy_bytes (current_buffer, pos_byte, end_byte, buffer);
   query->text.text = buffer;
   query->text.length = end - pos;
   query->text.bytes = end_byte - pos_byte;
@@ -2169,7 +2133,7 @@ get_extracted_text (struct frame *f, ptrdiff_t n,
 
   /* Extract the text from the buffer.  */
   buffer = xmalloc (end_byte - start_byte);
-  copy_buffer_text (start, start_byte, end, end_byte, buffer);
+  buffer_copy_bytes (current_buffer, start_byte, end_byte, buffer);
 
   /* Get the mark.  If it's not active, use PT.  */
 
@@ -2286,7 +2250,7 @@ get_surrounding_text (struct frame *f, ptrdiff_t left,
 
   /* Extract the text from the buffer.  */
   buffer = xmalloc (end_byte - start_byte);
-  copy_buffer_text (start, start_byte, end, end_byte, buffer);
+  buffer_copy_bytes (current_buffer, start_byte, end_byte, buffer);
 
   /* Get the mark.  If it's not active, use PT.  */
 

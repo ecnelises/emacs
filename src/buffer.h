@@ -221,11 +221,6 @@ enum { GAP_BYTES_MIN = 20 };
    the middle of a multibyte char, this moves to the next boundary.  */
 extern ptrdiff_t advance_to_char_boundary (ptrdiff_t byte_pos);
 
-/* Return the byte at byte position N.
-   Do not check that the position is in range.  */
-
-#define FETCH_BYTE(n) (*BYTE_POS_ADDR (n))
-
 /* Define the actual buffer data structures.  */
 
 /* This data structure stores the cache of a position and its line and
@@ -1358,28 +1353,83 @@ buffer_has_overlays (void)
    or converting between byte positions and addresses,
    in a specified buffer.  */
 
-/* Return character code of multi-byte form at byte position POS.  If POS
-   doesn't point the head of valid multi-byte form, only the byte at
-   POS is returned.  No range checking.  */
+/* Return the address of character at byte position POS in buffer BUF.
+   Note that both arguments can be computed more than once.  */
+
+INLINE unsigned char *
+BUF_BYTE_ADDRESS (struct buffer *buf, ptrdiff_t pos)
+{
+  return (BUF_BEG_ADDR (buf) + pos - BEG_BYTE
+	  + (pos < buf->text->gpt_byte ? 0 : buf->text->gap_size));
+}
+
+#ifdef EMACS_CORE
+/* Borrow the current full text only until the next allocation or
+   callback.  A stale root is still useful as a recapture baseline.  */
+INLINE struct Lisp_Snapshot *
+buffer_text_snapshot (struct buffer *b)
+{
+  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+  Lisp_Object root = BVAR (owner, snapshot_root);
+  if (NILP (root) || NILP (BVAR (b, enable_multibyte_characters)))
+    return NULL;
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  return (s->version == BUF_CHARS_MODIFF (b) && s->begin == BEG
+          && s->characters == BUF_Z (b) - BEG && s->bytes == BUF_Z_BYTE (b) - BEG_BYTE)
+    ? s : NULL;
+}
+
+extern void buffer_cache_leaf (struct Lisp_Snapshot *, ptrdiff_t);
+#endif
+
+/* Copy the logical byte range [FIRST, LAST) into independent storage.  */
+extern void buffer_copy_bytes (struct buffer *, ptrdiff_t first,
+                               ptrdiff_t last, void *dest);
+
+/* Borrow one scalar (or a byte within it), never a contiguous buffer.
+   Leaves end on character boundaries.  Do not retain this pointer
+   across allocations, edits or callbacks.  EOF probes read a zero.  */
+INLINE const unsigned char *
+buffer_read_at (struct buffer *buf, ptrdiff_t byte)
+{
+  if (byte < BEG_BYTE || byte >= BUF_Z_BYTE (buf))
+    return (const unsigned char *) "";
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *s = buffer_text_snapshot (buf);
+  if (s)
+    {
+      if (byte < s->leaf_start || byte >= s->leaf_end)
+        buffer_cache_leaf (s, byte);
+      return s->leaf_data + (byte - s->leaf_start);
+    }
+#endif
+  return BUF_BYTE_ADDRESS (buf, byte);
+}
+
+INLINE unsigned char
+BUF_FETCH_BYTE (struct buffer *buf, ptrdiff_t byte)
+{
+  return *buffer_read_at (buf, byte);
+}
+
+INLINE unsigned char
+FETCH_BYTE (ptrdiff_t byte)
+{
+  return BUF_FETCH_BYTE (current_buffer, byte);
+}
+
+/* Decode at a character head, otherwise return the byte at POS.  */
+INLINE int
+BUF_FETCH_MULTIBYTE_CHAR (struct buffer *buf, ptrdiff_t pos)
+{
+  const unsigned char *p = buffer_read_at (buf, pos);
+  return STRING_CHAR (p);
+}
 
 INLINE int
 FETCH_MULTIBYTE_CHAR (ptrdiff_t pos)
 {
-  unsigned char *p = BYTE_POS_ADDR (pos);
-  return STRING_CHAR (p);
-}
-
-/* Return character code of multi-byte form at byte position POS in BUF.
-   If POS doesn't point the head of valid multi-byte form, only the byte at
-   POS is returned.  No range checking.  */
-
-INLINE int
-BUF_FETCH_MULTIBYTE_CHAR (struct buffer *buf, ptrdiff_t pos)
-{
-  unsigned char *p
-    = ((pos >= BUF_GPT_BYTE (buf) ? BUF_GAP_SIZE (buf) : 0)
-       + pos + BUF_BEG_ADDR (buf) - BEG_BYTE);
-  return STRING_CHAR (p);
+  return BUF_FETCH_MULTIBYTE_CHAR (current_buffer, pos);
 }
 
 /* Return character at byte position POS.
@@ -1405,16 +1455,6 @@ FETCH_CHAR (ptrdiff_t pos)
 	  : FETCH_BYTE (pos));
 }
 
-/* Return the address of character at byte position POS in buffer BUF.
-   Note that both arguments can be computed more than once.  */
-
-INLINE unsigned char *
-BUF_BYTE_ADDRESS (struct buffer *buf, ptrdiff_t pos)
-{
-  return (BUF_BEG_ADDR (buf) + pos - BEG_BYTE
-	  + (pos < buf->text->gpt_byte ? 0 : buf->text->gap_size));
-}
-
 /* Return the address of character at char position POS in buffer BUF.
    Note that both arguments can be computed more than once.  */
 
@@ -1434,14 +1474,6 @@ BUF_PTR_BYTE_POS (struct buffer *buf, unsigned char *ptr)
   ptrdiff_t byte = ptr - buf->text->beg;
   return (byte - (byte <= BUF_GPT_BYTE (buf) - BEG_BYTE ? 0 : BUF_GAP_SIZE (buf))
 	  + BEG_BYTE);
-}
-
-/* Return the byte at byte position N in buffer BUF.   */
-
-INLINE unsigned char
-BUF_FETCH_BYTE (struct buffer *buf, ptrdiff_t n)
-{
-  return *BUF_BYTE_ADDRESS (buf, n);
 }
 
 /* Return character at byte position POS in buffer BUF.  If BUF is
@@ -1724,7 +1756,7 @@ fetch_char_advance (ptrdiff_t *charidx, ptrdiff_t *byteidx)
   int output;
   ptrdiff_t c = *charidx, b = *byteidx;
   c++;
-  unsigned char *chp = BYTE_POS_ADDR (b);
+  const unsigned char *chp = buffer_read_at (current_buffer, b);
   if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
     {
       int chlen;
@@ -1750,7 +1782,7 @@ fetch_char_advance_no_check (ptrdiff_t *charidx, ptrdiff_t *byteidx)
   int output;
   ptrdiff_t c = *charidx, b = *byteidx;
   c++;
-  unsigned char *chp = BYTE_POS_ADDR (b);
+  const unsigned char *chp = buffer_read_at (current_buffer, b);
   int chlen;
   output = string_char_and_length (chp, &chlen);
   b += chlen;
@@ -1760,15 +1792,12 @@ fetch_char_advance_no_check (ptrdiff_t *charidx, ptrdiff_t *byteidx)
 }
 
 /* Return the number of bytes in the multibyte character in BUF
-   that starts at position POS_BYTE.  This relies on the fact that
-   *GPT_ADDR and *Z_ADDR are always accessible and the values are
-   '\0'.  No range checking of POS_BYTE.  */
+   that starts at position POS_BYTE.  EOF acts as a single zero byte.  */
 
 INLINE int
 buf_next_char_len (struct buffer *buf, ptrdiff_t pos_byte)
 {
-  unsigned char *chp = BUF_BYTE_ADDRESS (buf, pos_byte);
-  return BYTES_BY_CHAR_HEAD (*chp);
+  return BYTES_BY_CHAR_HEAD (BUF_FETCH_BYTE (buf, pos_byte));
 }
 
 INLINE int
@@ -1783,10 +1812,9 @@ next_char_len (ptrdiff_t pos_byte)
 INLINE int
 buf_prev_char_len (struct buffer *buf, ptrdiff_t pos_byte)
 {
-  unsigned char *chp
-    = (BUF_BEG_ADDR (buf) + pos_byte - BEG_BYTE
-       + (pos_byte <= BUF_GPT_BYTE (buf) ? 0 : BUF_GAP_SIZE (buf)));
-  return raw_prev_char_len (chp);
+  /* At a leaf or gap boundary the final byte belongs to the preceding
+     run.  Its character head is guaranteed to be in that same run.  */
+  return raw_prev_char_len (buffer_read_at (buf, pos_byte - 1) + 1);
 }
 
 INLINE int

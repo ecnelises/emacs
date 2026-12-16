@@ -463,7 +463,7 @@ do_casify_unibyte_region (struct casing_context *ctx,
       if (first < 0)
 	first = pos;
 
-      FETCH_BYTE (pos) = make_char_unibyte (cased);
+      *BYTE_POS_ADDR (pos) = make_char_unibyte (cased);
     }
 
   *startp = first;

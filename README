@@ -435,6 +435,12 @@ position t) can also count past the accessible end.  Tree-sitter
 reads contiguous runs from its own buffer, clipped to the visible
 range even when another buffer is current.
 
+Word and expression motion, syntax parsing and the Elisp reader use
+the same scalar access as redisplay.  Reading from a marker in another
+buffer uses that buffer's version.  Input method context and buffer
+substrings share a range reader.  A short read in a large deferred
+Unicode buffer can leave the entire writable copy unfilled.
+
 The skip-chars and skip-syntax commands also read Rope leaves in
 both directions.  A limit inside a leaf, a syntax property change
 or a boundary between leaves can end a run.  Point and return values

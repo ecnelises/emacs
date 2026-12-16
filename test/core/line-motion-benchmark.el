@@ -60,4 +60,31 @@
           (error "Invalid JSON parse"))
         (princ (format "JSON %.3f ms\n" ms))))))
 
+(defun core-benchmark-syntax-read (mib)
+  "Measure first word motion and repeated syntax scans on MIB MiB."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (row (concat "(abc 漢한か𠀀)" (make-string 44 ?x) "\n")))
+    (with-temp-buffer (insert row) (goto-char 2) (forward-word))
+    (unless (= 64 (string-bytes row)) (error "Unexpected row size"))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (internal--buffer-snapshot)
+        (insert (concat (apply #'concat (make-list 1024 row))
+                        (make-string (- (* mib (ash 1 18)) 16384) ?𠀀)))
+        (goto-char 2)
+        (unless (internal--buffer-view-deferred-p) (error "View already filled"))
+        (let* ((start (current-time))
+               (_word (forward-word))
+               (elapsed (float-time (time-since start)))
+               (end (1+ (* 1024 (length row))))
+               (tick (current-time)))
+          (unless (= 5 (point)) (error "Unexpected word boundary"))
+          (dotimes (_ 10)
+            (unless (= 0 (car (parse-partial-sexp 1 end)))
+              (error "Unbalanced expression")))
+          (princ (format "%d MiB motion %.3f ms scan %.3f ms deferred %s\n"
+                         mib (* 1000 elapsed) (* 100 (float-time (time-since tick)))
+                         (internal--buffer-view-deferred-p))))))))
+
 ;;; line-motion-benchmark.el ends here

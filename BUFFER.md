@@ -1154,8 +1154,8 @@ parses, tree-sitter-json 0.24.8). The input is a quoted 4 MiB payload
 of U+20000. Timing excludes buffer construction, snapshot publication
 and parser creation. This measures initial parsing, not edit latency.
 
-Each editor snapshot has an editor-thread cursor for isolated display
-probes, three machine words on a 64-bit build. Publication clears the
+Each editor snapshot has an editor-thread cursor for scalar probes
+including display, three machine words on a 64-bit build. Publication clears the
 cursor. The snapshot owns the leaf storage, so redisplay can reacquire
 the current version after callbacks without retaining old versions on
 copied iterators. Buffers without a full current root use the
@@ -1209,6 +1209,44 @@ were close. These timings exclude dense property changes and callbacks.
 In the same column order, Linux ARM64 medians for the reader were
 4.133, 4.096, 28.750 and 28.938 ms for ASCII and 3.113, 6.797, 10.683
 and 13.085 ms for supplementary Han.
+
+### Scalar reads
+
+`buffer_read_at` borrows one character or a byte inside it from the
+current full root. The caller must consume it before the next allocation,
+edit or callback. An EOF probe sees a zero sentinel. On a cache miss
+the editor looks up one scalar-aligned leaf. The cache belongs to its
+immutable version and includes a half-open range of one-based byte
+positions. Indirect buffers can reuse it without sharing point or
+narrowing. Unibyte, raw and stale inputs retain address-based reads.
+The range reader `buffer_copy_bytes` copies only the requested bytes
+from a full root, falling back to at most two contiguous spans.
+Descending batch undo retains its explicit pinned source.
+
+The benchmark starts with a deferred buffer and moves over one ASCII
+word. It then times ten parses of the same 64 KiB prefix containing
+parentheses, ASCII, Han, Hangul, kana and U+20000. The remainder is
+U+20000. Results are macOS arm64 Terminal medians over three buffers
+in ms. Scan time is per parse. The baseline is cbdea0bda75.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-syntax-read size))"
+```
+
+| MiB | First motion before | First motion now | Scan before | Scan now |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.065 | 0.002 | 0.320 | 0.264 |
+| 16 | 1.009 | 0.002 | 0.303 | 0.265 |
+| 100 | 5.767 | 0.006 | 0.314 | 0.268 |
+| 500 | 29.421 | 0.006 | 0.345 | 0.269 |
+
+The old first motion filled the writable view. The new trials kept it
+deferred throughout. The parser consumes a symbol character's decoded
+width and syntax flags together, avoiding a second lookup on each
+advance. These measurements exclude building the document and do not
+predict whole-file parse time. Raw address requests, including the
+current region transposition path, can still trigger a full copy.
 
 ## Indentation, columns and composition
 

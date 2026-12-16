@@ -330,6 +330,23 @@ init_source (source_t *src, Lisp_Object readcharfun)
     }
 }
 
+/* Source buffers and markers need one complete scalar at a time.
+   The reader can run Lisp between calls, so reacquire the version.  */
+static int
+source_buffer_character (struct buffer *b, ptrdiff_t *byte, bool multibyte)
+{
+  const unsigned char *p = buffer_read_at (b, *byte);
+  if (!multibyte)
+    {
+      ++*byte;
+      return ASCII_CHAR_P (*p) ? *p : BYTE8_TO_CHAR (*p);
+    }
+  int length;
+  int c = string_char_and_length (p, &length);
+  *byte += length;
+  return c;
+}
+
 static int
 source_buffer_get (source_t *src)
 {
@@ -341,21 +358,7 @@ source_buffer_get (source_t *src)
   if (pt_byte >= BUF_ZV_BYTE (b))
     return -1;
 
-  int c;
-  if (src->multibyte)
-    {
-      unsigned char *p = BUF_BYTE_ADDRESS (b, pt_byte);
-      int clen;
-      c = string_char_and_length (p, &clen);
-      pt_byte += clen;
-    }
-  else
-    {
-      c = BUF_FETCH_BYTE (b, pt_byte);
-      if (!ASCII_CHAR_P (c))
-	c = BYTE8_TO_CHAR (c);
-      pt_byte++;
-    }
+  int c = source_buffer_character (b, &pt_byte, src->multibyte);
   SET_BUF_PT_BOTH (b, BUF_PT (b) + 1, pt_byte);
   return c;
 }
@@ -379,21 +382,7 @@ source_marker_get (source_t *src)
   if (bytepos >= BUF_ZV_BYTE (b))
     return -1;
 
-  int c;
-  if (src->multibyte)
-    {
-      unsigned char *p = BUF_BYTE_ADDRESS (b, bytepos);
-      int clen;
-      c = string_char_and_length (p, &clen);
-      bytepos += clen;
-    }
-  else
-    {
-      c = BUF_FETCH_BYTE (b, bytepos);
-      if (!ASCII_CHAR_P (c))
-	c = BYTE8_TO_CHAR (c);
-      bytepos++;
-    }
+  int c = source_buffer_character (b, &bytepos, src->multibyte);
   marker_location (XMARKER (m))->bytepos = bytepos;
   marker_location (XMARKER (m))->charpos++;
   return c;

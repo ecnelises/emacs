@@ -243,10 +243,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "character.h"
 #include "buffer.h"
-#ifdef EMACS_CORE
-# include "snapshot-history.h"
-#endif
-#include "text-reader.h"
 #include "dispextern.h"
 #include "region-cache.h"
 #include "sysstdio.h"
@@ -1271,7 +1267,7 @@ bidi_char_at_pos (ptrdiff_t bytepos, const unsigned char *s, bool unibyte)
 	return *s;
     }
   else
-    s = display_text_at (bytepos);
+    s = buffer_read_at (current_buffer, bytepos);
   return STRING_CHAR (s);
 }
 
@@ -1406,7 +1402,7 @@ bidi_fetch_char (ptrdiff_t charpos, ptrdiff_t bytepos, ptrdiff_t *disp_pos,
       else
 	{
 	  int len;
-	  ch = string_char_and_length (display_text_at (bytepos), &len);
+	  ch = string_char_and_length (buffer_read_at (current_buffer, bytepos), &len);
 	  *ch_len = len;
 	}
 

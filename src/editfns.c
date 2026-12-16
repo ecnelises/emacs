@@ -980,10 +980,11 @@ If BYTEPOS is out of range, the value is nil.  */)
 static int
 character_before_byte (ptrdiff_t byte)
 {
-  struct text_reader reader = text_reader_for (current_buffer);
-  const unsigned char *p = text_reader_previous (&reader, &byte);
-  return NILP (BVAR (current_buffer, enable_multibyte_characters))
-    ? *p : STRING_CHAR (p);
+  const unsigned char *p = buffer_read_at (current_buffer, byte - 1);
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return *p;
+  p += 1 - raw_prev_char_len (p + 1);
+  return STRING_CHAR (p);
 }
 
 DEFUN ("following-char", Ffollowing_char, Sfollowing_char, 0, 0, 0,
@@ -995,7 +996,7 @@ At the end of the buffer or accessible region, return 0.  */)
   if (PT >= ZV)
     XSETFASTINT (temp, 0);
   else
-    XSETFASTINT (temp, display_character (PT_BYTE));
+    XSETFASTINT (temp, FETCH_CHAR (PT_BYTE));
   return temp;
 }
 
@@ -1031,7 +1032,7 @@ DEFUN ("bolp", Fbolp, Sbolp, 0, 0, 0,
        doc: /* Return t if point is at the beginning of a line.  */)
   (void)
 {
-  if (PT == BEGV || display_byte (PT_BYTE - 1) == '\n')
+  if (PT == BEGV || FETCH_BYTE (PT_BYTE - 1) == '\n')
     return Qt;
   return Qnil;
 }
@@ -1041,7 +1042,7 @@ DEFUN ("eolp", Feolp, Seolp, 0, 0, 0,
 `End of a line' includes point being at the end of the buffer.  */)
   (void)
 {
-  if (PT == ZV || display_byte (PT_BYTE) == '\n')
+  if (PT == ZV || FETCH_BYTE (PT_BYTE) == '\n')
     return Qt;
   return Qnil;
 }
@@ -1075,7 +1076,7 @@ If POS is out of range, the value is nil.  */)
       pos_byte = CHAR_TO_BYTE (p);
     }
 
-  return make_fixnum (display_character (pos_byte));
+  return make_fixnum (FETCH_CHAR (pos_byte));
 }
 
 DEFUN ("char-before", Fchar_before, Schar_before, 0, 1, 0,
@@ -1600,22 +1601,15 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
 #ifdef EMACS_CORE
   /* During a descending batch only the unedited prefix still matches
      the original root.  SPAN identifies exactly the range being saved.  */
-  const struct emacs_rope *rope = span ? span->original : current_buffer_rope ();
-  if (rope)
+  if (span)
     {
-      ptrdiff_t origin = span ? span->origin : BEG_BYTE;
-      if (!emacs_rope_copy (rope, start_byte - origin, end_byte - origin, dest))
+      if (!emacs_rope_copy (span->original, start_byte - span->origin,
+                            end_byte - span->origin, dest))
         emacs_abort ();
     }
   else
 #endif
-    {
-      ptrdiff_t split = clip_to_bounds (start_byte, GPT_BYTE, end_byte);
-      if (start_byte < split)
-        memcpy (dest, BYTE_POS_ADDR (start_byte), split - start_byte);
-      if (split < end_byte)
-        memcpy (dest + (split - start_byte), BYTE_POS_ADDR (split), end_byte - split);
-    }
+    buffer_copy_bytes (current_buffer, start_byte, end_byte, dest);
 
   /* If desired, update and copy the text properties.  */
   if (props)
@@ -1711,8 +1705,8 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
 {
   struct Lisp_Snapshot *s = XSNAPSHOT (result);
   struct buffer *owner = XBUFFER (s->source);
-  s->display_data = NULL;
-  s->display_start = s->display_end = 0;
+  s->leaf_data = NULL;
+  s->leaf_start = s->leaf_end = 0;
   /* A complete successor also supplies the deferred view.  A partial
      capture must leave the rest of the old text available.  */
   if (origin != BEG_BYTE || s->bytes != BUF_Z_BYTE (owner) - BEG_BYTE)

@@ -3075,6 +3075,18 @@ in_2char_comment_start (struct lisp_parse_state *state,
   return false;
 }
 
+/* A syntax property update can invoke Lisp.  Keep the decoded width
+   and flags, never a leaf pointer, across the update.  */
+static inline int
+syntax_at_byte (ptrdiff_t byte, int *width)
+{
+  const unsigned char *p = buffer_read_at (current_buffer, byte);
+  *width = 1;
+  int c = NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? UNIBYTE_TO_CHAR (*p) : string_char_and_length (p, width);
+  return SYNTAX_WITH_FLAGS (c);
+}
+
 /* Parse forward from FROM / FROM_BYTE to END,
    assuming that FROM has state STATE,
    and return a description of the state of the parse at END.
@@ -3107,7 +3119,6 @@ scan_sexps_forward (struct lisp_parse_state *state,
   bool nofence;
   bool found;
   ptrdiff_t out_bytepos, out_charpos;
-  int temp;
   unsigned short int quit_count = 0;
   ptrdiff_t started_from = from;
 
@@ -3117,15 +3128,21 @@ scan_sexps_forward (struct lisp_parse_state *state,
     dec_both (&prev_from, &prev_from_byte);
 
   /* Use this macro instead of `from++'.  */
-#define INC_FROM				\
-do { prev_from = from;				\
-     prev_from_byte = from_byte; 		\
-     temp = FETCH_CHAR_AS_MULTIBYTE (prev_from_byte);	\
-     prev_prev_from_syntax = prev_from_syntax;  \
-     prev_from_syntax = SYNTAX_WITH_FLAGS (temp); \
-     inc_both (&from, &from_byte);		\
-     if (from < end)				\
-       UPDATE_SYNTAX_TABLE_FORWARD (from);	\
+#define ADVANCE_FROM(flags, width)                  \
+  do {                                              \
+    prev_from = from++;                             \
+    prev_from_byte = from_byte;                     \
+    from_byte += (width);                           \
+    prev_prev_from_syntax = prev_from_syntax;       \
+    prev_from_syntax = (flags);                     \
+    if (from < end)                                 \
+      UPDATE_SYNTAX_TABLE_FORWARD (from);           \
+  } while (0)
+#define INC_FROM                                    \
+  do {                                              \
+    int width;                                      \
+    int flags = syntax_at_byte (from_byte, &width); \
+    ADVANCE_FROM (flags, width);                    \
   } while (0)
 
   maybe_quit ();
@@ -3220,22 +3237,24 @@ do { prev_from = from;				\
                   goto atcomment;
                 }
 
-	      int symchar = FETCH_CHAR_AS_MULTIBYTE (from_byte);
-              switch (SYNTAX (symchar))
-		{
-		case Scharquote:
-		case Sescape:
-		  INC_FROM;
-		  if (from == end) goto endquoted;
-		  break;
-		case Sword:
-		case Ssymbol:
-		case Squote:
-		  break;
-		default:
-		  goto symdone;
-		}
-	      INC_FROM;
+	      int width;
+              int flags = syntax_at_byte (from_byte, &width);
+              switch (flags & 0xff)
+                {
+                case Scharquote:
+                case Sescape:
+                  ADVANCE_FROM (flags, width);
+                  if (from == end) goto endquoted;
+                  INC_FROM;
+                  break;
+                case Sword:
+                case Ssymbol:
+                case Squote:
+                  ADVANCE_FROM (flags, width);
+                  break;
+                default:
+                  goto symdone;
+                }
 	      rarely_quit (++quit_count);
 	    }
 	symdone:
@@ -3404,6 +3423,9 @@ do { prev_from = from;				\
   if (max_redisplay_ticks > 0 && from > started_from)
     update_redisplay_ticks ((from - started_from) / 10 + 1, NULL);
 }
+
+#undef INC_FROM
+#undef ADVANCE_FROM
 
 /* Convert a (lisp) parse state to the internal form used in
    scan_sexps_forward.  */

@@ -4,21 +4,6 @@
 
 #include "core/snapshot.h"
 
-/* Borrow the current full text only until the next allocation or
-   callback.  A stale root is still useful as a recapture baseline.  */
-static inline struct Lisp_Snapshot *
-buffer_text_snapshot (struct buffer *b)
-{
-  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
-  Lisp_Object root = BVAR (owner, snapshot_root);
-  if (NILP (root) || NILP (BVAR (b, enable_multibyte_characters)))
-    return NULL;
-  struct Lisp_Snapshot *s = XSNAPSHOT (root);
-  return (s->version == BUF_CHARS_MODIFF (b) && s->begin == BEG
-          && s->characters == BUF_Z (b) - BEG && s->bytes == BUF_Z_BYTE (b) - BEG_BYTE)
-    ? s : NULL;
-}
-
 static inline const struct emacs_rope *
 buffer_text_rope (struct buffer *b)
 {

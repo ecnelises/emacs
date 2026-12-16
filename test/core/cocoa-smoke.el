@@ -179,6 +179,22 @@
       (should (equal (ns-text-input-range) '(7 . 0)))
       (should (equal (ns-accessibility-text nil t) "")))))
 
+(ert-deftest core-cocoa-deferred-input ()
+  (skip-unless (eq window-system 'ns))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (internal--buffer-snapshot)
+      (let ((text "前𠀀か\u3099한"))
+        (insert (concat (make-string 32764 ?x) text (make-string 350000 ?字)))
+        (narrow-to-region 32765 (+ 32765 (length text)))
+        (goto-char (1+ (point-min)))
+        (with-temp-buffer
+          (insert "not the selected buffer")
+          (should (equal (ns-text-input-substring 2 4) '(1 5 "𠀀か\u3099한")))
+          (should (equal (ns-accessibility-text) text)))
+        (should (internal--buffer-view-deferred-p))))))
+
 (ert-deftest core-cocoa-input-substrings ()
   (skip-unless (eq window-system 'ns))
   (save-window-excursion
@@ -1100,6 +1116,8 @@
                           core-view-restriction-undo core-view-transpose-bounds
                           core-marker-chain-lifetime core-marker-undo-reassigned
                           core-marker-relocation core-marker-indirect-undo
+                          core-snapshot-deferred-syntax
+                          core-snapshot-deferred-lisp-stream
                           core-snapshot-deferred-batch
                           core-snapshot-deferred-growth
                           core-snapshot-deferred-cjk
@@ -1196,6 +1214,7 @@
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings
+                          core-cocoa-deferred-input
                           core-cocoa-private-input
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback

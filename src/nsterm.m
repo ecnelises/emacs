@@ -7993,23 +7993,7 @@ ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   Lisp_Object str = NILP (BVAR (b, enable_multibyte_characters))
     ? make_uninit_string (end - start)
     : make_uninit_multibyte_string (end - start, last - first);
-#ifdef EMACS_CORE
-  /* Reacquire after allocation.  The selected window can belong to
-     another buffer while Lisp is running a process filter.  */
-  const struct emacs_rope *root = buffer_text_rope (b);
-  if (root)
-    {
-      if (!emacs_rope_copy (root, first - BEG_BYTE, last - BEG_BYTE, SDATA (str)))
-        emacs_abort ();
-    }
-  else
-#endif
-    {
-      ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
-      memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
-      memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
-              last - split);
-    }
+  buffer_copy_bytes (b, first, last, SDATA (str));
   return [NSString stringWithLispString:str];
 }
 

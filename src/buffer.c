@@ -4660,6 +4660,46 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
 }
 #endif
 
+/* Resolve the owner after the caller allocates DEST.  A window or
+   input method can request text from a buffer that is not current.  */
+void
+buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest)
+{
+  eassert (BEG_BYTE <= first && first <= last && last <= BUF_Z_BYTE (b));
+  if (first == last)
+    return;
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  if (root)
+    {
+      if (!emacs_rope_copy (root, first - BEG_BYTE, last - BEG_BYTE, dest))
+        emacs_abort ();
+      return;
+    }
+#endif
+  ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
+  if (first < split)
+    memcpy (dest, BUF_BYTE_ADDRESS (b, first), split - first);
+  if (split < last)
+    memcpy ((unsigned char *) dest + (split - first),
+            BUF_BYTE_ADDRESS (b, split), last - split);
+}
+
+#ifdef EMACS_CORE
+/* Cache only on the immutable version that owns the returned bytes.
+   Different views can safely reuse the same one-based byte range.  */
+void
+buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
+{
+  size_t first, last;
+  s->leaf_data = emacs_rope_leaf (s->rope, byte - BEG_BYTE, &first, &last);
+  if (!s->leaf_data)
+    emacs_abort ();
+  s->leaf_start = BEG_BYTE + first;
+  s->leaf_end = BEG_BYTE + last;
+}
+#endif
+
 #ifdef BUFFER_VIEW_RESERVE
 /* Local edits may have moved the logical gap.  No allocation,
    Lisp calls or new roots are needed to expose the bytes.  */

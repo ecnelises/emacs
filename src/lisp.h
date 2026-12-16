@@ -4134,10 +4134,10 @@ struct Lisp_Snapshot
   struct emacs_rope *rope;
   modiff_count version;
   ptrdiff_t begin, characters, bytes;
-  /* Editor-thread cursor for isolated redisplay probes.  The leaf is
+  /* Editor-thread cursor for scalar reads.  The leaf is
      borrowed from this object's own immutable root.  */
-  const unsigned char *display_data;
-  ptrdiff_t display_start, display_end;
+  const unsigned char *leaf_data;
+  ptrdiff_t leaf_start, leaf_end;
 };
 
 INLINE struct Lisp_Snapshot *
