@@ -2618,6 +2618,8 @@ If it is activated, also signal textDocument/didOpen."
      :active (eglot-server-capable :renameProvider)]
     ["Review rename" eglot-rename-review
      :active (eglot-server-capable :renameProvider)]
+    ["Undo reviewed rename" eglot-rename-undo
+     :active (bound-and-true-p cf-emacs-rename--undo)]
     ["Format buffer" eglot-format-buffer
      :active (eglot-server-capable :documentFormattingProvider)]
     ["Review formatting" eglot-format-review
@@ -4635,6 +4637,9 @@ the edit was attempted and optionally why not."
          (format "Rename `%s' to: " (or def "unknown symbol"))
          nil nil nil nil def)))
 
+(autoload 'eglot-rename-undo "cf-emacs-rename"
+  "Reverse the last reviewed rename in all participating buffers." t)
+
 (autoload 'eglot-rename-review "cf-emacs-rename"
   "Review a symbol rename across open Eglot documents." t)
 
@@ -5884,6 +5889,7 @@ lock machinery calls us again."
                eglot-reconnect
                eglot-rename
                eglot-rename-review
+               eglot-rename-undo
                eglot-signal-didChangeConfiguration
                eglot-stderr-buffer
                eglot-describe-connection))

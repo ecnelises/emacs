@@ -116,7 +116,10 @@ eglot-format and eglot-format-buffer commands still apply immediately.
 Use M-x eglot-rename-review for symbol renames across open documents
 managed by the same Eglot server.  RET inspects a document and q returns
 to the summary.  There, a applies every listed edit without saving files,
-and q discards the proposal.  Undo separately in each affected buffer.
+and q discards the proposal.  Before editing further, run
+M-x eglot-rename-undo in any affected buffer to reverse the entire
+reviewed rename.  Ordinary undo still affects just one buffer and
+invalidates the group.  Save files separately.
 Check the file list against the project.  An incomplete server index can
 omit references.  A reply targeting an unopened document is rejected.
 

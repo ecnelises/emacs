@@ -777,8 +777,24 @@ The summary lists paths and edit counts. Press **RET** on a document to
 inspect its paged edits. Use **d** for full details, **v** for the proposed
 document and **q** to return. Individual toggles and single-document
 application are disabled. In the summary **a** commits all listed edits
-and **q** discards the proposal. Save or undo separately in each buffer.
-There is no automatic file write or project-wide undo command.
+and **q** discards the proposal. Save each file separately.
+
+To reverse the last reviewed rename, run `M-x eglot-rename-undo` or
+choose **Eglot → Undo reviewed rename** from any participating buffer.
+This applies inverse text edits as a new change group. It does not
+restore text properties, prior modified flags or disk contents. Ordinary
+undo still operates per buffer. Either a local undo or a subsequent text
+edit in any participant invalidates the whole group. Closing a target,
+disconnecting it or applying another rename that touches it also drops
+the record. Unrelated groups in disjoint buffers remain independent.
+
+The record stores only the replaced strings, reverse ranges and document
+identities. Ranges account for length changes, adjacent deletions and
+multiple insertions at a single position. The command rechecks every
+document's identity, character tick and version before reversing anything.
+If a buffer is temporarily read-only or narrowed, restore write access or
+widen it and retry. A failed transaction with a hook error can invalidate
+the group even when its text is rolled back.
 
 The server determines the set of references. Check the summary before
 applying. In a two-file C project Apple clangd 21 reported two edits in

@@ -128,10 +128,12 @@
 (defmacro cf-test-with-rename-buffer (&rest body)
   "Discard the simulated file association before killing the test buffer."
   (declare (indent 0))
-  `(with-temp-buffer
-     (let ((target (current-buffer)))
-       (unwind-protect (progn ,@body)
-         (with-current-buffer target (setq buffer-file-name nil))))))
+  ;; Unlike with-temp-buffer, enable kill-buffer-hook for group cleanup.
+  `(let ((target (generate-new-buffer " *rename target*")))
+     (unwind-protect (with-current-buffer target ,@body)
+       (when (buffer-live-p target)
+         (with-current-buffer target (setq buffer-file-name nil))
+         (kill-buffer target)))))
 
 (ert-deftest cf-eglot-rename-workspace ()
   (save-window-excursion
@@ -229,3 +231,92 @@
                         (should (equal (buffer-string) "old😀"))
                         (should (eq undo buffer-undo-list))))
                   (when (buffer-live-p review) (kill-buffer review)))))))))))
+
+(ert-deftest cf-eglot-rename-undo ()
+  (dolist (scenario '(success stale local-undo disconnected closed silent hook superseded))
+    (cf-test-with-rename-buffer
+      (let ((first (current-buffer))
+            (one (cf-test-rename-doc "one")))
+        (cf-test-with-rename-buffer
+          (let* ((second (current-buffer))
+                 (two (cf-test-rename-doc "two"))
+                 (docs (make-hash-table :test #'equal))
+                 ;; Two insertions at the same offset, two adjacent
+                 ;; deletions, then a replacement with a length change.
+                 (edits (vector (cf-test-format-edit 0 0 "中")
+                                (cf-test-format-edit 0 0 "😀")
+                                (cf-test-format-edit 0 1 "")
+                                (cf-test-format-edit 1 2 "")
+                                (cf-test-format-edit 2 3 "long")))
+                 (reply (list :changes (list :file:///one edits :file:///two edits)))
+                 (changed "中😀long😀"))
+            (puthash "file:///one" one docs)
+            (puthash "file:///two" two docs)
+            (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'server)))
+              (with-current-buffer
+                  (cf-emacs-rename--open
+                   'server (cf-emacs-rename--prepare 'server docs reply) "long")
+                (cf-emacs-rename-apply))
+              (should (equal changed (buffer-string)))
+              (should (eq cf-emacs-rename--undo
+                          (buffer-local-value 'cf-emacs-rename--undo first)))
+              (pcase scenario
+                ('success
+                 (let ((buffer-read-only t))
+                   (with-current-buffer first (should-error (eglot-rename-undo))))
+                 (should (equal changed (buffer-string)))
+                 (eglot-rename-undo)
+                 (dolist (buf (list first second))
+                   (with-current-buffer buf
+                     (should (equal "old😀" (buffer-string)))
+                     (should-error (eglot-rename-undo) :type 'user-error)
+                     (undo-only 1)
+                     (should (equal changed (buffer-string))))))
+                ('closed
+                 (with-current-buffer first
+                   (setq buffer-file-name nil)
+                   (kill-buffer first))
+                 (should-not cf-emacs-rename--undo)
+                 (should (equal changed (buffer-string))))
+                ('silent
+                 (let ((inhibit-modification-hooks t)) (insert "!"))
+                 (should cf-emacs-rename--undo)
+                 (with-current-buffer first
+                   (should-error (eglot-rename-undo) :type 'user-error)
+                   (should (equal changed (buffer-string)))))
+                ('disconnected
+                 (run-hooks 'eglot-managed-mode-hook)
+                 (should-not cf-emacs-rename--undo)
+                 (should-not (buffer-local-value 'cf-emacs-rename--undo first)))
+                ((or 'stale 'local-undo)
+                 (if (eq scenario 'stale) (insert "!") (undo-only 1))
+                 (with-current-buffer first
+                   (should-not cf-emacs-rename--undo)
+                   (should-error (eglot-rename-undo) :type 'user-error)
+                   (should (equal changed (buffer-string))))
+                 (should (equal (if (eq scenario 'stale) (concat changed "!") "old😀")
+                                (buffer-string))))
+                ('hook
+                 (let (seen)
+                   (add-hook 'before-change-functions
+                             (lambda (&rest _)
+                               (setq seen (with-current-buffer first (buffer-string)))
+                               (error "Cannot undo second buffer")) nil t)
+                   (should-error (eglot-rename-undo))
+                   (should (equal seen "old😀"))
+                   (should (equal changed (buffer-string)))
+                   (should (equal changed (with-current-buffer first (buffer-string))))))
+                ('superseded
+                 (puthash "file:///two" (cf-emacs-rename--capture) docs)
+                 (with-current-buffer
+                     (cf-emacs-rename--open
+                      'server (cf-emacs-rename--prepare
+                               'server docs (list :changes
+                                                  (list :file:///two
+                                                        (vector (cf-test-format-edit 0 1 "Z")))))
+                      "Z")
+                   (cf-emacs-rename-apply))
+                 (with-current-buffer first
+                   (should-not cf-emacs-rename--undo))
+                 (eglot-rename-undo)
+                 (should (equal changed (buffer-string))))))))))))
