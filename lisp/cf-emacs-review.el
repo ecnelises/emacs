@@ -16,7 +16,10 @@
 (defvar-local cf-emacs-review--snapshot nil)
 (defvar-local cf-emacs-review--edits nil)
 (defvar-local cf-emacs-review--selected nil)
+(defconst cf-emacs-review--page-size 100)
+(defvar-local cf-emacs-review--page-start 0)
 (defvar-local cf-emacs-review--positions nil)
+(defvar-local cf-emacs-review--conflicts nil)
 (defvar-local cf-emacs-review--tick nil)
 (defvar-local cf-emacs-review--process nil)
 (defvar-local cf-emacs-review--command nil)
@@ -26,6 +29,10 @@
   :parent special-mode-map
   "n" #'cf-emacs-review-next
   "p" #'cf-emacs-review-previous
+  "]" #'cf-emacs-review-next-page
+  "[" #'cf-emacs-review-previous-page
+  "j" #'cf-emacs-review-jump
+  "C" #'cf-emacs-review-next-conflict
   "SPC" #'cf-emacs-review-toggle
   "c" #'cf-emacs-review-check
   "k" #'cf-emacs-review-cancel-check
@@ -35,13 +42,28 @@
   "q" #'kill-current-buffer)
 
 (define-derived-mode cf-emacs-review-mode special-mode "Edit Review"
-  "Inspect snapshot edits.  Use SPC to toggle, a to apply and q to discard."
+  "Inspect snapshot edits.  Use SPC to toggle and q to discard.
+Use [ and ] to change pages and j to jump to an edit by number.
+The a command applies all checked edits across all pages."
   (setq-local bidi-paragraph-direction 'left-to-right)
   (add-hook 'kill-buffer-hook #'cf-emacs-review--invalidate nil t)
   (add-hook 'change-major-mode-hook #'cf-emacs-review--invalidate nil t)
   (setq-local header-line-format
               '((:eval (format " [%s] " (cf-emacs-review-check-status)))
-                "n/p Move  SPC Toggle  v View  c Check  k Stop  l Log  a Apply  q Quit")))
+                (:eval (cf-emacs-review--page-label))
+                "n/p Move  SPC Toggle  v View  c Check  k Stop  l Log  q Quit")))
+
+(defun cf-emacs-review--page-label ()
+  "Show the visible range and the scope of the global selection."
+  (let ((count (length cf-emacs-review--edits)))
+    (concat
+     (if (> count cf-emacs-review--page-size)
+         (format "%d-%d/%d  a Apply %d across all pages  [/] Page  j Jump  "
+                 (1+ cf-emacs-review--page-start)
+                 (+ cf-emacs-review--page-start (length cf-emacs-review--positions))
+                 count (bool-vector-count-population cf-emacs-review--selected))
+       "a Apply  ")
+     (when cf-emacs-review--conflicts "C Conflict  "))))
 
 (defun cf-emacs-review--index ()
   (unless (and cf-emacs-review--snapshot
@@ -51,12 +73,49 @@
       (get-text-property (max (point-min) (1- (point))) 'cf-review-index)
       (user-error "No edit here")))
 
+(defun cf-emacs-review--position (index)
+  (aref cf-emacs-review--positions (- index cf-emacs-review--page-start)))
+
+(defun cf-emacs-review--goto (target)
+  "Move to zero-based TARGET, rendering its page if necessary."
+  (unless (and (natnump target) (< target (length cf-emacs-review--edits)))
+    (user-error "No such edit"))
+  (let ((start (- target (% target cf-emacs-review--page-size))))
+    (unless (= start cf-emacs-review--page-start)
+      (cf-emacs-review--render start)))
+  (goto-char (cf-emacs-review--position target)))
+
 (defun cf-emacs-review--move (delta)
+  (cf-emacs-review--goto (+ (cf-emacs-review--index) delta)))
+
+(defun cf-emacs-review-jump (number)
+  "Go to edit NUMBER, counting from one across all pages."
+  (interactive (list (read-number "Edit number: " (1+ (cf-emacs-review--index)))))
+  (cf-emacs-review--index)
+  (cf-emacs-review--goto (1- number)))
+
+(defun cf-emacs-review-next-conflict ()
+  "Go to the next conflict on any page, wrapping at the end."
+  (interactive)
   (let* ((index (cf-emacs-review--index))
-         (target (+ index delta)))
-    (unless (<= 0 target (1- (length cf-emacs-review--edits)))
-      (user-error "No further edits"))
-    (goto-char (aref cf-emacs-review--positions target))))
+         (conflicts cf-emacs-review--conflicts)
+         (next (and conflicts
+                    (or (cl-position-if #'identity conflicts :start (1+ index))
+                        (cl-position-if #'identity conflicts :end (1+ index))))))
+    (unless next (user-error "No conflicts"))
+    (cf-emacs-review--goto next)))
+
+(defun cf-emacs-review-next-page ()
+  "Go to the first edit on the next page."
+  (interactive)
+  (cf-emacs-review--index)
+  (cf-emacs-review--goto (+ cf-emacs-review--page-start cf-emacs-review--page-size)))
+
+(defun cf-emacs-review-previous-page ()
+  "Go to the first edit on the previous page."
+  (interactive)
+  (cf-emacs-review--index)
+  (cf-emacs-review--goto (- cf-emacs-review--page-start cf-emacs-review--page-size)))
 
 (defun cf-emacs-review-next ()
   "Go to the next proposed edit."
@@ -75,7 +134,7 @@
          (include (not (aref cf-emacs-review--selected index)))
          (inhibit-read-only t))
     (save-excursion
-      (goto-char (aref cf-emacs-review--positions index))
+      (goto-char (cf-emacs-review--position index))
       (forward-char)
       (delete-char 1)
       (insert (propertize (if include "x" " ") 'cf-review-index index)))
@@ -208,7 +267,7 @@ all accessible text including unsaved changes.  See `cf-emacs-snapshot-check'."
       (when (plist-get result :truncated) (princ "\n[Output truncated]\n")))))
 
 (defun cf-emacs-review-apply (&optional checked)
-  "Apply included edits as one undo step and close this review on success.
+  "Apply checked edits across all pages as one undo step and close on success.
 With prefix CHECKED, require a passing check for this selection."
   (interactive "P")
   (when (and checked (not (eq (cf-emacs-review-check-status) 'passed)))
@@ -233,10 +292,11 @@ With prefix CHECKED, require a passing check for this selection."
                (bounds (cf-emacs-snapshot-line-range snapshot line))
                (left (max (car bounds) (- a 24)))
                (right (max b (min (cdr bounds) (+ b 24)))))
-    (aset cf-emacs-review--positions index start)
-    (insert (format "[%s] Line %d  [%d, %d)\n" (if conflict " " "x") (1+ line) a b))
+    (aset cf-emacs-review--positions (- index cf-emacs-review--page-start) start)
+    (insert (format "[%s] Line %d  [%d, %d)\n"
+                    (if (aref cf-emacs-review--selected index) "x" " ")
+                    (1+ line) a b))
     (when conflict
-      (aset cf-emacs-review--selected index nil)
       (insert (propertize (format "Conflict   Original text  %s\n" (cf-emacs-review--quote conflict))
                           'face 'warning)))
     (let ((prefix (cf-emacs-snapshot-text snapshot left a))
@@ -249,6 +309,23 @@ With prefix CHECKED, require a passing check for this selection."
                                           (concat prefix text suffix)) "\n")
                             'face 'diff-added))))
     (put-text-property start (point) 'cf-review-index index)))
+
+(defun cf-emacs-review--render (start)
+  "Render one page beginning at START without changing selection or checks."
+  (let ((inhibit-read-only t)
+        (end (min (length cf-emacs-review--edits) (+ start cf-emacs-review--page-size))))
+    (erase-buffer)
+    (setq cf-emacs-review--page-start start
+          cf-emacs-review--positions (make-vector (- end start) 0))
+    (cl-loop for i from start below end
+             do (cf-emacs-review--insert cf-emacs-review--snapshot i
+                                         (aref cf-emacs-review--edits i)
+                                         (and cf-emacs-review--conflicts
+                                              (aref cf-emacs-review--conflicts i))))
+    (goto-char (point-min))
+    (set-buffer-modified-p nil)
+    (setq cf-emacs-review--tick (buffer-chars-modified-tick))
+    (force-mode-line-update)))
 
 (defun cf-emacs-review--open (snapshot batch &optional origin conflicts)
   "Create a private review for a validated descending BATCH, or return 0."
@@ -271,16 +348,16 @@ With prefix CHECKED, require a passing check for this selection."
                           (list header-line-format "  " (propertize origin 'face 'shadow))))
             (setq cf-emacs-review--snapshot snapshot
                   cf-emacs-review--edits (vconcat (nreverse batch))
-                  cf-emacs-review--positions (make-vector (length cf-emacs-review--edits) 0)
                   cf-emacs-review--selected (make-bool-vector (length cf-emacs-review--edits) t))
-            (let ((inhibit-read-only t))
-              (cl-loop for edit across cf-emacs-review--edits for i from 0
-                       do (cf-emacs-review--insert snapshot i edit
-                                                   (and conflicts (aref conflicts i)))))
-            (goto-char (point-min))
-            (set-buffer-modified-p nil)
-            (setq cf-emacs-review--tick (buffer-chars-modified-tick)
-                  ready review))
+            ;; Hidden conflicts must be unchecked before the first preview
+            ;; or commit.  Freeze their labels for later page visits.
+            (when (and conflicts (seq-some #'identity conflicts))
+              (setq cf-emacs-review--conflicts (make-vector (length conflicts) nil))
+              (cl-loop for text across conflicts for i from 0 when text do
+                       (aset cf-emacs-review--conflicts i (substring-no-properties text))
+                       (aset cf-emacs-review--selected i nil)))
+            (cf-emacs-review--render 0)
+            (setq ready review))
         (unless ready (kill-buffer review))))))
 
 (defun cf-emacs-review-edits (snapshot edits &optional conflicts)

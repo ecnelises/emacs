@@ -1723,6 +1723,17 @@ access. Review controls only the edits returned through stdout.
 Each nonempty reply opens its own read-only review without selecting
 the window. In that window, move with **n** and **p**, toggle an edit
 with **SPC**, apply checked edits with **a**, or discard with **q**.
+Large proposals show 100 edits per page. **n** and **p** cross page
+boundaries. Use **[** and **]** for the previous and next page, **j**
+for a one-based edit number and **C** for the next conflict, wrapping
+at the end. Ordinary text search covers the rendered page. The header
+shows the visible range and total number selected for a paged proposal.
+
+**Preview, check and apply use the selection across all pages**, including
+edits on pages you have not visited. Conflicts start unchecked, other
+edits checked. Changing pages preserves the selection and check result.
+Changing a checkbox invalidates a running or completed check.
+
 Each pair of rows shows the original and proposed text in JSON quotes
 with up to 24 nearby characters on each side within the starting line.
 Line numbers start at one. The half-open character offsets start at
@@ -1746,12 +1757,21 @@ Elisp callers can create a proposal without launching a process.
 Use `(cf-emacs-capability-p 'edit-review)` to check native support.
 `(cf-emacs-snapshot-text snapshot start end)` copies just the requested
 character range from the rope. Omit both offsets for a full copy. Review
-creation still formats all edits on the editor thread, and an open review
-retains its base snapshot. Source changes invalidate outstanding replies
+creation validates the full proposal and retains its base snapshot, edits,
+conflict labels and a selection bit per edit. Only the visible page has
+formatted text and a position index. A single large replacement can
+still be expensive to display. Source changes invalidate outstanding replies
 and open proposals. Applying a selection checks the source again and
 creates one undo step. Concurrent proposals do not rebase automatically.
 This is local review with independent selections, without remote sessions
 or isolation for script side effects.
+
+For 10,000 lines of `"x \n"` with one space deletion per line, three
+macOS terminal runs gave a median 70.0 ms to open the original full
+review versus 0.49 ms for the first page. The review buffer went from
+461,490 to 4,020 characters. These times include building the selection
+and formatting text, excluding JSON parsing, edit validation, redisplay
+and committing the selection.
 
 ### Detached snapshot branches
 
