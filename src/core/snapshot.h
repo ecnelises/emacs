@@ -87,6 +87,11 @@ struct emacs_rope_range
 {
   struct emacs_rope_position start, end;
 };
+/* Borrow the scalar at POSITION and its containing [BEGIN, END) leaf.
+   Return NULL at EOF.  The caller must keep the root alive.  */
+const unsigned char *emacs_rope_scalar (const struct emacs_rope *, size_t position,
+                                       const unsigned char **begin,
+                                       const unsigned char **end);
 /* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
 bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
                              size_t *byte);
@@ -142,6 +147,13 @@ struct emacs_rope_edit_range
 struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, size_t *output, size_t *allocated);
+/* Replace [FIRST, LAST) with INPUT's [START, END), in characters.
+   Both roots stay immutable and may be identical.  */
+struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,
+                                            size_t first, size_t last,
+                                            const struct emacs_rope *input,
+                                            size_t start, size_t end,
+                                            size_t *allocated);
 /* Insert immutable PARTS at character OFFSET, retaining their leaves.
    A null SOURCE denotes an empty document for concatenation.  */
 struct emacs_rope *emacs_rope_insert (const struct emacs_rope *source,

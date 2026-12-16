@@ -1110,6 +1110,88 @@
                         (internal--buffer-snapshot root))
                        original))))))
 
+(ert-deftest core-snapshot-replace-diff-cursors ()
+  (let* ((mid (make-string 40000 ?𠀀))
+         (old (concat "甲ab" mid "か" mid "한末"))
+         (new (concat "甲中" mid "かな" mid "末")))
+    (with-temp-buffer
+      (insert "L" new "R")
+      (internal--buffer-snapshot)
+      (narrow-to-region 2 (1- (point-max)))
+      (let ((source (current-buffer)))
+        (with-temp-buffer
+          (insert "x" old "y")
+          (let ((before (internal--buffer-snapshot)))
+            (narrow-to-region 2 (1- (point-max)))
+            (replace-buffer-contents source)
+            (widen)
+            (core-snapshot--published (concat "x" new "y"))
+            (should (equal (concat "x" old "y")
+                           (internal--snapshot-copy-text before)))
+            (should (equal (concat "x" new "y")
+                           (internal--snapshot-copy-text
+                            (internal--buffer-snapshot))))))))))
+
+(ert-deftest core-snapshot-replace-range-share ()
+  (with-temp-buffer
+    (let* ((source (current-buffer))
+           (part (concat (make-string 50000 ?漢) "𠀀" (make-string 50000 ?한)))
+           (expected (concat "前" part "後")))
+      (insert "a" (propertize part 'face 'bold) "b")
+      (goto-char 50002)
+      (insert "x")
+      (delete-char -1)
+      (internal--buffer-snapshot)
+      (let ((split (gap-position)))
+        (with-temp-buffer
+          (insert "前old後")
+          (buffer-enable-undo)
+          (undo-boundary)
+          (let* ((old (internal--buffer-snapshot))
+                 (seen nil)
+                 (after-change-functions
+                  (list (lambda (&rest _)
+                          (garbage-collect)
+                          (setq seen (core-snapshot--published expected))))))
+            (replace-region-contents 2 5 (vector source 2 (+ 2 (length part))) 0)
+            (should (eq seen (internal--snapshot-root)))
+            (should (zerop (internal--snapshot-copied-bytes seen)))
+            (should (eq (get-text-property 2 'face) 'bold))
+            (should (= split (with-current-buffer source (gap-position))))
+            (should (equal expected (internal--snapshot-copy-text
+                                     (internal--buffer-snapshot))))
+            (should (equal "前old後" (internal--snapshot-copy-text old)))
+            (let ((after-change-functions nil))
+              (primitive-undo 1 buffer-undo-list))
+            (core-snapshot--published "前old後")))))))
+
+(ert-deftest core-snapshot-replace-range-alias ()
+  (dolist (live '(nil t))
+    (with-temp-buffer
+      (insert "a" (propertize "漢𠀀" 'face 'bold) "bc")
+      (when live (internal--buffer-snapshot))
+      (replace-region-contents 1 4 (vector (current-buffer) 2 5) 0)
+      (should (equal (buffer-string) "漢𠀀bbc"))
+      (should (eq (get-text-property 1 'face) 'bold))
+      (when live (core-snapshot--published "漢𠀀bbc"))
+      (should (equal "漢𠀀bbc" (internal--snapshot-copy-text
+                               (internal--buffer-snapshot)))))))
+
+(ert-deftest core-snapshot-replace-range-convert ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 255 0 192))
+    (goto-char 2)
+    (insert "x")
+    (let ((source (current-buffer))
+          (split (gap-position))
+          (expected (string-as-multibyte (buffer-string))))
+      (with-temp-buffer
+        (insert "abc")
+        (replace-region-contents 1 4 source 0)
+        (should (equal expected (buffer-string))))
+      (should (= split (gap-position))))))
+
 (ert-deftest core-snapshot-replace-buffer-contents ()
   (with-temp-buffer
     (insert (make-string 50000 ?a) "中" (make-string 150000 ?b))
@@ -1118,9 +1200,12 @@
       (unwind-protect
           (progn
             (with-current-buffer source
-              (insert (make-string 50000 ?a) "文" (make-string 150000 ?b)))
+              (insert (make-string 50000 ?a) "文" (make-string 150000 ?b))
+              (internal--buffer-snapshot))
             (replace-buffer-contents source)
-            (let ((after (internal--buffer-snapshot before)))
+            (let ((after (core-snapshot--published
+                          (with-current-buffer source (buffer-string)))))
+              (should (eq after (internal--buffer-snapshot before)))
               (should (internal--snapshot-local-p after))
               (should (< (internal--snapshot-copied-bytes after) 70000))
               (should (equal (internal--snapshot-copy-text after)

@@ -1370,6 +1370,54 @@ insert_from_buffer (struct buffer *buf,
 #endif
 }
 
+/* Visit at most two physical spans for conversions or buffers without
+   a complete Unicode root.  With no destination, size the conversion.  */
+static ptrdiff_t
+buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
+                    unsigned char *dest, bool target_multi)
+{
+  bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
+  ptrdiff_t written = 0;
+  while (start < limit)
+    {
+      ptrdiff_t end = start < BUF_GPT_BYTE (buf)
+        ? min (limit, BUF_GPT_BYTE (buf)) : limit;
+      const unsigned char *data = BUF_BYTE_ADDRESS (buf, start);
+      written += dest ? copy_text (data, dest + written, end - start,
+                                   multi, target_multi)
+        : count_size_as_multibyte (data, end - start);
+      start = end;
+    }
+  return written;
+}
+
+#ifdef EMACS_CORE
+/* Both inputs are immutable, even when copying within one buffer.
+   Build the destination directly without an intermediate slice.  */
+static Lisp_Object
+buffer_range_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+                   struct buffer *buf, ptrdiff_t start, ptrdiff_t chars)
+{
+  const struct emacs_rope *source = next ? buffer_text_rope (buf) : NULL;
+  if (!source)
+    return Qnil;
+  size_t allocated;
+  next->rope = emacs_rope_replace_range (current_buffer_rope (), from - BEG,
+                                         to - BEG, source, start - BEG,
+                                         start - BEG + chars, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (chars);
+      error ("Invalid buffer replacement range");
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object candidate;
+  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+  return candidate;
+}
+#endif
+
 /* NOTE: If we ever make insert_from_buffer_1 public, make sure to
    move the call to treesit_record_change into it.  */
 
@@ -1396,17 +1444,7 @@ insert_from_buffer_1 (struct buffer *buf,
   if (!target_multi)
     outgoing_nbytes = nchars;
   else if (!multi)
-    {
-      outgoing_nbytes = 0;
-      for (ptrdiff_t pos = from_byte; pos < to_byte; )
-        {
-          ptrdiff_t end = pos < BUF_GPT_BYTE (buf)
-            ? min (to_byte, BUF_GPT_BYTE (buf)) : to_byte;
-          outgoing_nbytes += count_size_as_multibyte (BUF_BYTE_ADDRESS (buf, pos),
-                                                      end - pos);
-          pos = end;
-        }
-    }
+    outgoing_nbytes = buffer_range_bytes (buf, from_byte, to_byte, NULL, true);
 
   if (PT != GPT)
     move_edit_gap (PT, PT_BYTE);
@@ -1415,43 +1453,14 @@ insert_from_buffer_1 (struct buffer *buf,
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
-  const struct emacs_rope *source = next ? buffer_text_rope (buf) : NULL;
-  if (source)
-    {
-      /* A self-insertion reads the old immutable root throughout.  */
-      size_t allocated;
-      struct emacs_rope *slice = NULL;
-      if (from != BEG || nchars != BUF_Z (buf) - BEG)
-        {
-          slice = emacs_rope_slice (source, from - BEG, from - BEG + nchars,
-                                    &allocated);
-          if (!slice)
-            memory_full (incoming_nbytes);
-          source = slice;
-        }
-      next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
-                                      &source, 1, &allocated);
-      emacs_rope_release (slice);
-      if (!next->rope)
-        memory_full (incoming_nbytes);
-      consing_until_gc -= (ptrdiff_t) allocated;
-      Lisp_Object candidate;
-      XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
-      commit_insertion (candidate, false, nchars, incoming_nbytes, false);
-    }
+  Lisp_Object candidate = buffer_range_edit (next, PT, PT, buf, from, nchars);
+  if (!NILP (candidate))
+    commit_insertion (candidate, false, nchars, incoming_nbytes, false);
   else
 #endif
     {
-      /* Recompute the split after moving the gap for a self-copy.  */
-      ptrdiff_t written = 0;
-      for (ptrdiff_t pos = from_byte; pos < to_byte; )
-        {
-          ptrdiff_t end = pos < BUF_GPT_BYTE (buf)
-            ? min (to_byte, BUF_GPT_BYTE (buf)) : to_byte;
-          written += copy_text (BUF_BYTE_ADDRESS (buf, pos), GPT_ADDR + written,
-                                end - pos, multi, target_multi);
-          pos = end;
-        }
+      ptrdiff_t written = buffer_range_bytes (buf, from_byte, to_byte,
+                                              GPT_ADDR, target_multi);
       eassert (written == outgoing_nbytes);
       finish_insertion (next, NULL, nchars, outgoing_nbytes, false);
     }
@@ -1657,16 +1666,15 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 #endif
 
 
-  ptrdiff_t insbeg_bytes, insend_bytes;
+  ptrdiff_t insbeg_bytes = 0, insend_bytes = 0;
+  modiff_count source_tick = 0;
   ptrdiff_t insbytes;
-  unsigned char *insbeg_ptr;
   bool new_is_multibyte;
 #ifdef EMACS_CORE
   if (fragment)
     {
       new_is_multibyte = true;
       insbytes = span ? span->bytes : XSNAPSHOT (new)->bytes;
-      insbeg_ptr = NULL;
     }
   else
 #endif
@@ -1674,61 +1682,28 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       new_is_multibyte = STRING_MULTIBYTE (new);
       insbytes = SBYTES (new);
-      insbeg_ptr = SDATA (new);
     }
   else
     {
+      if (!BUFFER_LIVE_P (insbuf) || insbeg < BEG || inschars < 0
+          || inschars > BUF_Z (insbuf) - insbeg)
+        error ("Source range no longer available");
+      source_tick = BUF_CHARS_MODIFF (insbuf);
       new_is_multibyte = !NILP (BVAR (insbuf, enable_multibyte_characters));
-      ptrdiff_t insend = insbeg + inschars;
-      if (new_is_multibyte)
-	{
-	  insbeg_bytes = buf_charpos_to_bytepos (insbuf, insbeg);
-	  insend_bytes = buf_charpos_to_bytepos (insbuf, insend);
-	}
-      else
-	{
-	  insbeg_bytes = insbeg;
-	  insend_bytes = insend;
-	}
+      insbeg_bytes = buf_charpos_to_bytepos (insbuf, insbeg);
+      insend_bytes = buf_charpos_to_bytepos (insbuf, insbeg + inschars);
       insbytes = insend_bytes - insbeg_bytes;
-      /* Move gap out of the replacement text, to arrange for
-         replacement text to be contiguous in the source buffer, so that
-         we could copy it in one go.  */
-      if (insbuf->text->gpt_byte > insbeg_bytes
-	  && insbuf->text->gpt_byte < insend_bytes)
-	{
-	  struct buffer *old = current_buffer;
-	  if (insbuf != old)
-	    set_buffer_internal (insbuf);
-	  move_gap_both (insbeg, insbeg_bytes);
-	  if (insbuf != old)
-	    set_buffer_internal (old);
-	}
-      insbeg_ptr = BUF_BYTE_ADDRESS (insbuf, insbeg_bytes);
-      eassert (insbuf->text->gpt_byte <= insbeg_bytes
-	       || insbuf->text->gpt_byte >= insend_bytes);
     }
   ptrdiff_t outgoing_insbytes = insbytes;
-
-  /* Make OUTGOING_INSBYTES describe the text
-     as it will be inserted in this buffer.  */
-
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+  bool target_multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+  if (!target_multi)
     outgoing_insbytes = inschars;
-  else if (! new_is_multibyte)
-    outgoing_insbytes
-      = count_size_as_multibyte (insbeg_ptr, insbytes);
+  else if (!new_is_multibyte)
+    outgoing_insbytes = insbuf
+      ? buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes, NULL, true)
+      : count_size_as_multibyte (SDATA (new), insbytes);
 
-  /* Make sure the gap is somewhere in or next to what we are deleting.  */
-  if (insbuf && insbuf->text == current_buffer->text)
-    {
-      /* A source pointer into this allocation is already live.  */
-      if (from > GPT)
-        gap_right (from, from_byte);
-      else if (to < GPT)
-        gap_left (to, to_byte, 0);
-    }
-  else if (from > GPT)
+  if (from > GPT)
     move_edit_gap (from, from_byte);
   else if (to < GPT)
     move_edit_gap (to, to_byte);
@@ -1741,25 +1716,44 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       struct buffer *target = current_buffer;
       ptrdiff_t begin = BEGV, limit = ZV;
       deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
-      if (span && (target != current_buffer || tick != CHARS_MODIFF
-                   || begin != BEGV || limit != ZV
-                   || EQ (BVAR (current_buffer, undo_list), Qt)))
+      if ((span || insbuf)
+          && (target != current_buffer || tick != CHARS_MODIFF
+              || begin != BEGV || limit != ZV
+              || EQ (BVAR (current_buffer, undo_list), Qt)))
         error ("Buffer changed while recording snapshot undo");
     }
 
+  if (insbuf && (!BUFFER_LIVE_P (insbuf)
+                 || source_tick != BUF_CHARS_MODIFF (insbuf)))
+    error ("Source changed while recording undo");
+  Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
-  /* A snapshot batch already owns its final candidate.  For ordinary
-     string replacements build one now, before removing the old text.  */
-  struct Lisp_Snapshot *next = STRINGP (new) && outgoing_insbytes == insbytes
-    ? begin_buffer_edit () : NULL;
-  if (STRINGP (new))
-    insbeg_ptr = SDATA (new);
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, from, to, insbeg_ptr, insbytes, inschars) : Qnil;
+  if (insbuf)
+    candidate = buffer_range_edit (begin_buffer_edit (), from, to,
+                                   insbuf, insbeg, inschars);
+  else if (STRINGP (new) && outgoing_insbytes == insbytes)
+    {
+      struct Lisp_Snapshot *next = begin_buffer_edit ();
+      if (next)
+        candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars);
+    }
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
+
+  /* Aliased fallback input must survive deletion and reallocation.  */
+  bool alias = insbuf && insbuf->text == current_buffer->text;
+  INTERVAL saved = alias
+    ? copy_intervals (buffer_intervals (insbuf), insbeg, inschars) : NULL;
+  if (alias && NILP (candidate))
+    {
+      new = make_uninit_string (outgoing_insbytes);
+      buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes, SDATA (new),
+                          target_multi);
+      insbytes = outgoing_insbytes;
+      new_is_multibyte = target_multi;
+    }
 
   GAP_SIZE += nbytes_del;
   ZV -= nchars_del;
@@ -1787,14 +1781,20 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       Lisp_Object input = fragment ? new : candidate;
       size_t offset = fragment ? (span ? span->offset : 0) : from_byte - BEG_BYTE;
-      if (!emacs_rope_copy (XSNAPSHOT (input)->rope, offset, offset + insbytes,
-                            GPT_ADDR))
+      if (!emacs_rope_materialize (XSNAPSHOT (input)->rope, offset,
+                                   offset + insbytes, GPT_ADDR))
         emacs_abort ();
     }
   else
 #endif
-    copy_text (insbeg_ptr, GPT_ADDR, insbytes, new_is_multibyte,
-               !NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  if (insbuf && !alias)
+    {
+      ptrdiff_t written = buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes,
+                                              GPT_ADDR, target_multi);
+      eassert (written == outgoing_insbytes);
+    }
+  else
+    copy_text (SDATA (new), GPT_ADDR, insbytes, new_is_multibyte, target_multi);
 
 #ifdef BYTE_COMBINING_DEBUG
   /* We have copied text into the gap, but we have not marked
@@ -1836,7 +1836,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   /* Get the intervals for the part of the string we are inserting--
      not including the combined-before bytes.  */
-  INTERVAL intervals = (insbuf
+  INTERVAL intervals = (alias ? saved : insbuf
                         ? copy_intervals (buffer_intervals (insbuf), insbeg, inschars)
                         : STRINGP (new) ? string_intervals (new) : NULL);
 

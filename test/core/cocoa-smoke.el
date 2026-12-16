@@ -1014,6 +1014,11 @@
                           core-cjk-column-widths core-cjk-wrap-defaults
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
+                          core-snapshot-replace-buffer-contents
+                          core-snapshot-replace-diff-cursors
+                          core-snapshot-replace-range-share
+                          core-snapshot-replace-range-alias
+                          core-snapshot-replace-range-convert
                           core-snapshot-insert-buffer-share
                           core-snapshot-insert-buffer-hooks
                           core-snapshot-middle-edits

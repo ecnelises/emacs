@@ -2691,16 +2691,90 @@ determines whether case is significant or ignored.  */)
 
 #define OFFSET ptrdiff_t
 
+/* The diff walks each diagonal in either direction.  Borrow a leaf
+   only during compareseq, before any buffer modifications or hooks.  */
+struct diff_cursor
+{
+  struct buffer *buffer;
+  bool single_byte;
+#ifdef EMACS_CORE
+  const struct emacs_rope *root;
+  ptrdiff_t position;
+  const unsigned char *begin, *current, *end;
+#endif
+};
+
+static struct diff_cursor
+diff_cursor_for (struct buffer *b)
+{
+  return (struct diff_cursor) {
+    .buffer = b,
+    .single_byte = BUF_ZV (b) == BUF_ZV_BYTE (b),
+#ifdef EMACS_CORE
+    .root = buffer_text_rope (b),
+#endif
+  };
+}
+
+#ifdef EMACS_CORE
+/* Every accessible character in this root is one ASCII byte.  Cache
+   the leaf origin so both forward and reverse probes are direct.  */
+static inline int
+diff_ascii (struct diff_cursor *cursor, ptrdiff_t pos)
+{
+  ptrdiff_t i = pos - cursor->position;
+  if (cursor->begin && (size_t) i < (size_t) (cursor->end - cursor->begin))
+    return cursor->begin[i];
+  const unsigned char *p = emacs_rope_scalar (cursor->root, pos - BEG,
+                                              &cursor->begin, &cursor->end);
+  if (!p)
+    emacs_abort ();
+  cursor->position = pos - (p - cursor->begin);
+  return *p;
+}
+#endif
+
+static inline int
+diff_character (struct diff_cursor *cursor, ptrdiff_t pos)
+{
+#ifdef EMACS_CORE
+  if (cursor->root)
+    {
+      const unsigned char *p = cursor->current;
+      if (p && pos == cursor->position + 1)
+        {
+          p += BYTES_BY_CHAR_HEAD (*p);
+          if (p == cursor->end)
+            p = NULL;
+        }
+      else if (p && pos == cursor->position - 1 && p != cursor->begin)
+        {
+          do
+            --p;
+          while (!CHAR_HEAD_P (*p));
+        }
+      else if (pos != cursor->position)
+        p = NULL;
+      if (!p)
+        p = emacs_rope_scalar (cursor->root, pos - BEG, &cursor->begin,
+                               &cursor->end);
+      if (!p)
+        emacs_abort ();
+      cursor->current = p;
+      cursor->position = pos;
+      return STRING_CHAR (p);
+    }
+#endif
+  struct buffer *b = cursor->buffer;
+  if (cursor->single_byte)
+    return UNIBYTE_TO_CHAR (BUF_FETCH_BYTE (b, pos));
+  ptrdiff_t byte = buf_charpos_to_bytepos (b, pos);
+  return BUF_FETCH_MULTIBYTE_CHAR (b, byte);
+}
+
 #define EXTRA_CONTEXT_FIELDS                    \
-  /* Buffers to compare.  */                    \
-  struct buffer *buffer_a;                      \
-  struct buffer *buffer_b;                      \
-  /* BEGV of each buffer */			\
-  ptrdiff_t beg_a;				\
-  ptrdiff_t beg_b;				\
-  /* Whether each buffer is unibyte/plain-ASCII or not.  */ \
-  bool a_unibyte;				\
-  bool b_unibyte;				\
+  struct diff_cursor a, b;                      \
+  ptrdiff_t beg_a, beg_b;                       \
   int *chars_a, *chars_b;                      \
   /* Bit vectors recording for each character whether it was deleted
      or inserted.  */                           \
@@ -2726,8 +2800,17 @@ static bool compareseq_early_abort (struct context *);
 /* Avoid rescanning variable-width text on each diagonal of a bounded
    draft comparison.  Byte positions are logical and can cross the gap.  */
 static void
-copy_diff_chars (struct buffer *buf, ptrdiff_t start, ptrdiff_t size, int *out)
+copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, int *out)
 {
+#ifdef EMACS_CORE
+  if (cursor->root)
+    {
+      for (ptrdiff_t i = 0; i < size; ++i)
+        out[i] = diff_character (cursor, start + i);
+      return;
+    }
+#endif
+  struct buffer *buf = cursor->buffer;
   ptrdiff_t pos = buf_charpos_to_bytepos (buf, start);
   bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
   for (ptrdiff_t i = 0; i < size; ++i)
@@ -2945,12 +3028,10 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
      caller in src/analyze.c of GNU Diffutils, which appears to
      work.  */
   struct context ctx = {
-    .buffer_a = a,
-    .buffer_b = b,
+    .a = diff_cursor_for (a),
+    .b = diff_cursor_for (b),
     .beg_a = min_a,
     .beg_b = min_b,
-    .a_unibyte = BUF_ZV (a) == BUF_ZV_BYTE (a),
-    .b_unibyte = BUF_ZV (b) == BUF_ZV_BYTE (b),
     .deletions = deletions_insertions,
     .insertions = deletions_insertions + del_bytes,
     .fdiag = buffer + size_b + 1,
@@ -2960,14 +3041,14 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
     .time_limit = time_limit,
   };
 
-  if (compare_only && (!ctx.a_unibyte || !ctx.b_unibyte))
+  if (compare_only && (!ctx.a.single_byte || !ctx.b.single_byte))
     {
       /* Only internal--region-changes bounds both inputs to one draft.
          Leave general replace-region-contents memory use unchanged.  */
       SAFE_NALLOCA (ctx.chars_a, 1, size_a + size_b);
       ctx.chars_b = ctx.chars_a + size_a;
-      copy_diff_chars (a, min_a, size_a, ctx.chars_a);
-      copy_diff_chars (b, min_b, size_b, ctx.chars_b);
+      copy_diff_chars (&ctx.a, min_a, size_a, ctx.chars_a);
+      copy_diff_chars (&ctx.b, min_b, size_b, ctx.chars_b);
     }
 
   /* compareseq requires indices to be zero-based.  We add BEGV back
@@ -3091,7 +3172,7 @@ bit_is_set (const unsigned char *a, ptrdiff_t i)
 }
 
 /* Return true if the characters at position POS_A of buffer
-   CTX->buffer_a and at position POS_B of buffer CTX->buffer_b are
+   CTX->a and at position POS_B of buffer CTX->b are
    equal.  POS_A and POS_B are zero-based.  Text properties are
    ignored.
 
@@ -3116,29 +3197,13 @@ buffer_chars_equal (struct context *ctx,
   if (ctx->chars_a)
     return ctx->chars_a[pos_a] == ctx->chars_b[pos_b];
 
-  pos_a += ctx->beg_a;
-  pos_b += ctx->beg_b;
-
-  ptrdiff_t bpos_a =
-    ctx->a_unibyte ? pos_a : buf_charpos_to_bytepos (ctx->buffer_a, pos_a);
-  ptrdiff_t bpos_b =
-    ctx->b_unibyte ? pos_b : buf_charpos_to_bytepos (ctx->buffer_b, pos_b);
-
-  /* We make the below a series of specific test to avoid using
-     BUF_FETCH_CHAR_AS_MULTIBYTE, which references Lisp symbols, and
-     is therefore significantly slower (see the note in the commentary
-     to this function).  */
-  if (ctx->a_unibyte && ctx->b_unibyte)
-    return BUF_FETCH_BYTE (ctx->buffer_a, bpos_a)
-      == BUF_FETCH_BYTE (ctx->buffer_b, bpos_b);
-  if (ctx->a_unibyte && !ctx->b_unibyte)
-    return UNIBYTE_TO_CHAR (BUF_FETCH_BYTE (ctx->buffer_a, bpos_a))
-      == BUF_FETCH_MULTIBYTE_CHAR (ctx->buffer_b, bpos_b);
-  if (!ctx->a_unibyte && ctx->b_unibyte)
-    return BUF_FETCH_MULTIBYTE_CHAR (ctx->buffer_a, bpos_a)
-      == UNIBYTE_TO_CHAR (BUF_FETCH_BYTE (ctx->buffer_b, bpos_b));
-  return BUF_FETCH_MULTIBYTE_CHAR (ctx->buffer_a, bpos_a)
-    == BUF_FETCH_MULTIBYTE_CHAR (ctx->buffer_b, bpos_b);
+#ifdef EMACS_CORE
+  if (ctx->a.single_byte && ctx->b.single_byte && ctx->a.root && ctx->b.root)
+    return diff_ascii (&ctx->a, ctx->beg_a + pos_a)
+      == diff_ascii (&ctx->b, ctx->beg_b + pos_b);
+#endif
+  return diff_character (&ctx->a, ctx->beg_a + pos_a)
+    == diff_character (&ctx->b, ctx->beg_b + pos_b);
 }
 
 static bool

@@ -141,10 +141,53 @@ In the Alpine Linux ARM64 guest the 100 MiB trial took 71.361 ms on
 first use and 12.991 ms at the median, with zero Rope payload bytes
 copied. The Linux writable view still requires a byte copy.
 
+## Comparing and replacing live ranges
+
+The editor's diff keeps a cursor per Unicode root during comparison.
+Adjacent comparisons advance or back up within a leaf. A jump or leaf
+crossing seeks by scalar index. When both accessible prefixes are ASCII,
+the cursor indexes bytes from the leaf origin. A bounded draft comparison
+can still predecode character arrays. The general diff still allocates
+diagonals and change bitmaps proportional to the input lengths.
+
+`emacs_rope_replace_range` builds a root from the destination prefix,
+the selected source range and the destination suffix. Insertion is the
+empty destination range case. The inputs may be the same root. No
+temporary slice is needed. Each changed run in a diff publishes its
+own successor. The writable view is restored from that version.
+Conversions and buffers without two complete roots use the same
+two-span reader for insertion and replacement. Overlapping fallback
+replacements stage their bytes before deletion. Undo continues to
+record deleted text and the editor handles properties separately.
+
+Run both comparisons with the Terminal build.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el \
+  --eval '(core-benchmark-buffer-replace nil t)' -f core-benchmark-buffer-replace
+```
+
+Local macOS medians of three trials against `ecc7add3f0d`. Each pair
+contains 262144 matching characters on either side of a single change.
+The direct case sets MAX-SECS to zero to replace the entire range.
+Total time includes obtaining the current snapshot using the previous
+root as a baseline. Independent text checks follow the timed section.
+
+| Input and operation | Edit ms (old / new) | Total ms (old / new) | Rope payload bytes copied (old / new) |
+| --- | ---: | ---: | ---: |
+| ASCII diff | 2.233 / 2.265 | 2.279 / 2.266 | 65536 / 0 |
+| ASCII direct | 0.014 / 0.012 | 0.367 / 0.012 | 524289 / 0 |
+| Supplementary Han diff | 338.787 / 4.015 | 338.853 / 4.015 | 65535 / 0 |
+| Supplementary Han direct | 0.052 / 0.036 | 1.770 / 0.036 | 2097155 / 0 |
+
+The counter excludes the writable view and index metadata. This workload
+has long matching runs. Dense differences can still require many root
+updates and partial leaf indexes.
+
 ## Ordinary editing with a live root
 
 A complete current Unicode root enables immediate publication in
-`insert_1_both`, string and buffer insertion, `del_range_2` and ordinary
+`insert_1_both`, string and buffer insertion, `del_range_2`, buffer replacement and ordinary
 same-encoding string replacement. All three insertion paths now share
 one update of bounds, markers, intervals and the text tick. Direct input
 is materialized from the candidate into the gap. Encoding conversions

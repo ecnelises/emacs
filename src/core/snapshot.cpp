@@ -1018,6 +1018,19 @@ emacs_rope_line_feeds (const emacs_rope *rope)
   return rope ? rope->index.line_feeds () : 0;
 }
 
+const unsigned char *
+emacs_rope_scalar (const emacs_rope *root, size_t position,
+                   const unsigned char **begin, const unsigned char **end)
+{
+  if (!root || !begin || !end || position >= root->index.characters ())
+    return nullptr;
+  auto entry = root->index[root->index.locate (position, true)];
+  const Leaf &leaf = entry.leaf;
+  *begin = leaf.data.get ();
+  *end = *begin + leaf.size;
+  return *begin + leaf.byte_at (position - (entry.character_end - leaf.characters));
+}
+
 bool
 emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
 {
@@ -1356,6 +1369,38 @@ try
           return nullptr;
       }
     if (root->index.characters () != plan.characters)
+      return nullptr;
+    *allocated = root->allocation ();
+    return root.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
+emacs_rope_replace_range (const emacs_rope *base, size_t first, size_t last,
+                          const emacs_rope *input, size_t start, size_t end,
+                          size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || !input || first > last || last > base->index.characters ()
+        || start > end || end > input->index.characters ())
+      return nullptr;
+    size_t a, b, c, d;
+    if (!emacs_rope_byte_offset (base, first, &a)
+        || !emacs_rope_byte_offset (base, last, &b)
+        || !emacs_rope_byte_offset (input, start, &c)
+        || !emacs_rope_byte_offset (input, end, &d)
+        || d - c > SIZE_MAX - (base->index.bytes () - (b - a)))
+      return nullptr;
+    auto root = std::make_unique<emacs_rope> ();
+    root->local = true;
+    if (!append_range (*root, *base, 0, first)
+        || !append_range (*root, *input, start, end)
+        || !append_range (*root, *base, last, base->index.characters ()))
       return nullptr;
     *allocated = root->allocation ();
     return root.release ();

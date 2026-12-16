@@ -45,6 +45,10 @@ fragments (void)
   struct emacs_rope *a = emacs_rope_capture (NULL, 3, text, 5, NULL, 0, &allocated);
   struct emacs_rope *b = emacs_rope_capture (NULL, 1, emoji, 4, NULL, 0, &allocated);
   CHECK (a && b);
+  const unsigned char *begin, *end;
+  const unsigned char *middle = emacs_rope_scalar (a, 1, &begin, &end);
+  CHECK (middle == begin + 1 && end - begin == 5 && *middle == 0xe4);
+  CHECK (!emacs_rope_scalar (a, 3, &begin, &end));
   const struct emacs_rope *parts[] = {b, b, NULL};
   CHECK (!emacs_rope_insert (a, 4, parts, 2, &allocated));
   CHECK (!emacs_rope_insert (a, 0, parts, 3, &allocated));
@@ -57,11 +61,26 @@ fragments (void)
   CHECK (emacs_rope_span (result, 0, &n) == emacs_rope_span (a, 0, &m));
   CHECK (emacs_rope_span (result, 12, &n) == emacs_rope_span (a, 4, &m));
   CHECK (emacs_rope_span (result, 4, &n) == emacs_rope_span (b, 0, &m));
+  CHECK (!emacs_rope_replace_range (a, 2, 1, a, 0, 1, &allocated));
+  CHECK (!emacs_rope_replace_range (a, 0, 4, a, 0, 1, &allocated));
+  CHECK (!emacs_rope_replace_range (a, 0, 1, a, 2, 1, &allocated));
+  CHECK (!emacs_rope_replace_range (a, 0, 1, a, 2, 4, &allocated));
+  struct emacs_rope *shared
+    = emacs_rope_replace_range (a, 1, 2, result, 1, 4, &allocated);
+  CHECK (shared && !emacs_rope_copied (shared) && emacs_rope_local (shared));
+  CHECK (emacs_rope_span (shared, 4, &n) == emacs_rope_span (b, 0, &m));
+  struct emacs_rope *self
+    = emacs_rope_replace_range (a, 0, 2, a, 1, 3, &allocated);
+  CHECK (self && !emacs_rope_copied (self));
   emacs_rope_release (both);
   emacs_rope_release (a);
   emacs_rope_release (b);
   CHECK (matches (result, expected, sizeof expected - 1));
   emacs_rope_release (result);
+  CHECK (matches (shared, expected, sizeof expected - 1));
+  CHECK (matches (self, (const unsigned char *) "\xe4\xb8\xad" "bb", 5));
+  emacs_rope_release (shared);
+  emacs_rope_release (self);
   return 0;
 }
 

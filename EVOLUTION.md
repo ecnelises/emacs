@@ -391,6 +391,14 @@ error if the source died or the requested characters no longer exist.
 Hooks that edit the source should leave the selected range valid.
 The Elisp signature and Scheme protocol are unchanged.
 
+`replace-buffer-contents` and `replace-region-contents` can now compare
+live Unicode versions directly. Each changed range publishes a new root
+before after-change hooks. The source gap stays put when reading a
+different buffer. Replacement can signal an error if the source dies,
+its range becomes invalid or text changes during undo preparation.
+Keep fontification hooks from changing either buffer's text during
+that step. Existing Elisp positions and Scheme offsets still apply.
+
 A narrowed transaction selects the current full root when available.
 It checks every range against the view before translating offsets to the
 full root. Buffer writes and hooks stay inside the original restriction.
