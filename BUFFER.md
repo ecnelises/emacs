@@ -427,8 +427,10 @@ lengths, `find_newline_internal` sends scalar bounds to the rope. It
 subtracts LF ranks and locates the matching line start, including the
 byte position needed by redisplay. Both directions return the position
 after the matching LF. Short scans and long jumps use the same rule.
-Missing, partial and stale versions still use the old scanner. A query
-does not trigger capture.
+Missing, partial and stale versions scan reader runs without triggering
+capture. The region cache records only LF-free intervals. A reverse scan
+resumes before the last LF if more matches are needed, but returns the
+position after it when the requested count is reached.
 
 Run from the repository root after building the Terminal preset.
 
@@ -442,6 +444,43 @@ starts at the beginning, moves 600,000 lines forward and 400,000 back.
 The benchmark checks the position sum and disables the region cache
 in both cases. It excludes capture, uses repeated targets and measures
 neither interactive redisplay nor short-distance motion.
+
+Repeating this test against `306d4930105` on macOS gave 769.029 ms
+before and 879.409 ms after the reader change for the unindexed path.
+The indexed path took 0.084 and 0.082 ms respectively. The fallback
+regression matters for temporary buffers and non-Unicode input.
+
+## Character and syntax motion
+
+`skip-chars-forward`, `skip-chars-backward`, `skip-syntax-forward` and
+`skip-syntax-backward` share a cursor over scalar-aligned runs. The
+cursor holds a character position and byte position, stops at the
+requested limit and checks for quit at least every 65,536 characters.
+Syntax scans end the run at the next property boundary before invoking
+any propertization callback. A backward scan uses the run containing
+the byte immediately before the cursor, even when point is at EOF.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-skip
+```
+
+Median milliseconds for three 16 MiB scans in macOS Terminal. Each
+cell shows `306d4930105` followed by the reader implementation. Both
+use a published root. The character set excludes a literal space and
+the syntax set excludes whitespace. The benchmark checks the distance
+after each scan and excludes snapshot creation.
+
+| Input | Characters forward | Characters backward | Syntax forward | Syntax backward |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 12.992 / 4.455 | 12.543 / 4.373 | 30.168 / 26.021 | 24.319 / 30.324 |
+| Supplementary Han | 7.565 / 3.534 | 10.817 / 5.436 | 15.154 / 15.188 | 18.422 / 18.405 |
+
+The byte map handles ASCII sets without decoding every scalar. ASCII
+reverse syntax motion regressed in this sample. The Han syntax results
+were close. These timings exclude dense property changes and callbacks.
+In the same column order, Linux ARM64 medians for the reader were
+4.133, 4.096, 28.750 and 28.938 ms for ASCII and 3.113, 6.797, 10.683
+and 13.085 ms for supplementary Han.
 
 ## Live substring reads
 

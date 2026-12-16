@@ -329,6 +329,11 @@ use byte offsets, so a match can span many leaves.  Buffers without
 a current full root still use the gap.  Custom case tables can match
 characters of different UTF-8 widths, including in backreferences.
 
+The skip-chars and skip-syntax commands also read Rope leaves in
+both directions.  A limit inside a leaf, a syntax property change
+or a boundary between leaves can end a run.  Point and return values
+still count characters, including for supplementary Han characters.
+
 In a buffer with a current Unicode root, replace-match can reuse
 captured text even when the replacement repeats or reorders groups.
 For example, after matching "\\(東京\\)\\(서울\\)", evaluating

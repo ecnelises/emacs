@@ -599,36 +599,58 @@ newline_cache_on_off (struct buffer *buf)
 }
 
 
-/* Scan one contiguous buffer segment.  Stop at each LF when the caller
-   needs per-line cache updates or quit checks.  Never retain a buffer
-   pointer across either operation: the text may move.  */
+/* Scan an uncached interval.  A reader run can end before LIMIT.
+   Cache only LF-free bytes, and discard the borrow before updating the
+   cache or checking for a quit.  In reverse, return the position after
+   the requested LF but resume before it when more are needed.  */
 static ptrdiff_t
 scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
                    struct buffer *buf, struct region_cache *cache,
                    bool allow_quit)
 {
-  while (from < limit)
+  bool forward = *remaining > 0;
+  while (from != limit)
     {
-      const unsigned char *data = BYTE_POS_ADDR (from);
+      struct text_reader reader = text_reader_for (current_buffer);
+      ptrdiff_t first, last, next, found;
+      if (forward)
+        {
+          const unsigned char *data = text_reader_at (&reader, from);
+          ptrdiff_t end = min (limit, reader.end);
 #ifdef EMACS_CORE
-      struct emacs_line_scan scan
-        = emacs_scan_lines (data, limit - from,
-                            cache || allow_quit ? 1 : *remaining);
-      ptrdiff_t next = from + scan.consumed;
-      ptrdiff_t found = scan.found;
+          struct emacs_line_scan scan
+            = emacs_scan_lines (data, end - from,
+                                cache || allow_quit ? 1 : *remaining);
+          next = from + scan.consumed;
+          found = scan.found;
 #else
-      const unsigned char *lf = memchr (data, '\n', limit - from);
-      ptrdiff_t next = lf ? from + (lf - data) + 1 : limit;
-      ptrdiff_t found = lf != NULL;
+          const unsigned char *lf = memchr (data, '\n', end - from);
+          next = lf ? from + (lf - data) + 1 : end;
+          found = lf != NULL;
 #endif
-      if (cache && from < next - found)
-        know_region_cache (buf, cache, BYTE_TO_CHAR (from),
-                           BYTE_TO_CHAR (next - found));
+          first = from;
+          last = next - found;
+          *remaining -= found;
+        }
+      else
+        {
+          const unsigned char *end = text_reader_at (&reader, from - 1) + 1;
+          ptrdiff_t low = max (limit, reader.start);
+          const unsigned char *data = end - (from - low);
+          const unsigned char *lf = memrchr (data, '\n', from - low);
+          found = lf != NULL;
+          next = lf ? low + (lf - data) : low;
+          first = next + found;
+          last = from;
+          *remaining += found;
+        }
+      if (cache && first < last)
+        know_region_cache (buf, cache, BYTE_TO_CHAR (first),
+                           BYTE_TO_CHAR (last));
+      if (!*remaining)
+        return forward ? next : next + 1;
       from = next;
-      *remaining -= found;
-      if (!*remaining || !found)
-        break;
-      if (allow_quit)
+      if (allow_quit && (found || from != limit))
         maybe_quit ();
     }
   return from;
@@ -701,218 +723,37 @@ find_newline_internal (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
   else
     cache_buffer = current_buffer;
 
-  if (counted)
-    *counted = count;
-
-  if (count > 0)
-    while (start != end)
-      {
-        /* Our innermost scanning loop is very simple; it doesn't know
-           about gaps, buffer ends, or the newline cache.  ceiling is
-           the position of the last character before the next such
-           obstacle --- the last character the dumb search loop should
-           examine.  */
-	ptrdiff_t tem, ceiling_byte = end_byte - 1;
-
-        /* If we're using the newline cache, consult it to see whether
-           we can avoid some scanning.  */
-        if (newline_cache)
-          {
-            ptrdiff_t next_change;
-	    int result = 1;
-
-            while (start < end && result)
-	      {
-		ptrdiff_t lim1;
-
-		result = region_cache_forward (cache_buffer, newline_cache,
-					       start, &next_change);
-		if (result)
-		  {
-		    /* When the cache revalidation is deferred,
-		       next-change might point beyond ZV, which will
-		       cause assertion violation in CHAR_TO_BYTE below.
-		       Limit next_change to ZV to avoid that.  */
-		    if (next_change > ZV)
-		      next_change = ZV;
-		    start = next_change;
-		    lim1 = next_change = end;
-		  }
-		else
-		  lim1 = min (next_change, end);
-
-		/* The cache returned zero for this region; see if
-		   this is because the region is known and includes
-		   only newlines.  While at that, count any newlines
-		   we bump into, and exit if we found enough off them.  */
-		start_byte = CHAR_TO_BYTE (start);
-		while (start < lim1
-		       && FETCH_BYTE (start_byte) == '\n')
-		  {
-		    start_byte++;
-		    start++;
-		    if (--count == 0)
-		      {
-			if (bytepos)
-			  *bytepos = start_byte;
-			return start;
-		      }
-		  }
-		/* If we found a non-newline character before hitting
-		   position where the cache will again return non-zero
-		   (i.e. no newlines beyond that position), it means
-		   this region is not yet known to the cache, and we
-		   must resort to the "dumb loop" method.  */
-		if (start < next_change && !result)
-		  break;
-		result = 1;
-	      }
-	    if (start >= end)
-	      {
-		start = end;
-		start_byte = end_byte;
-		break;
-	      }
-
-            /* START should never be after END.  */
-            if (start_byte > ceiling_byte)
-              start_byte = ceiling_byte;
-
-            /* Now the text after start is an unknown region, and
-               next_change is the position of the next known region. */
-            ceiling_byte = min (CHAR_TO_BYTE (next_change) - 1, ceiling_byte);
-          }
-	else if (start_byte == -1)
-	  start_byte = CHAR_TO_BYTE (start);
-
-        /* The dumb loop can only scan text stored in contiguous
-           bytes. BUFFER_CEILING_OF returns the last character
-           position that is contiguous, so the ceiling is the
-           position after that.  */
-	tem = BUFFER_CEILING_OF (start_byte);
-	ceiling_byte = min (tem, ceiling_byte);
-
-        start_byte = scan_line_segment (start_byte, ceiling_byte + 1, &count,
-                                        cache_buffer, newline_cache, allow_quit);
-        start = BYTE_TO_CHAR (start_byte);
-        if (!count)
-          break;
-      }
-  else
-    while (start > end)
-      {
-        /* The last character to check before the next obstacle.  */
-	ptrdiff_t tem, ceiling_byte = end_byte;
-
-        /* Consult the newline cache, if appropriate.  */
-        if (newline_cache)
-          {
-            ptrdiff_t next_change;
-	    int result = 1;
-
-            while (start > end && result)
-	      {
-		ptrdiff_t lim1;
-
-		result = region_cache_backward (cache_buffer, newline_cache,
-						start, &next_change);
-		if (result)
-		  {
-		    start = next_change;
-		    lim1 = next_change = end;
-		  }
-		else
-		  lim1 = max (next_change, end);
-		start_byte = CHAR_TO_BYTE (start);
-		while (start > lim1
-		       && FETCH_BYTE (start_byte - 1) == '\n')
-		  {
-		    if (++count == 0)
-		      {
-			if (bytepos)
-			  *bytepos = start_byte;
-			return start;
-		      }
-		    start_byte--;
-		    start--;
-		  }
-		if (start > next_change && !result)
-		  break;
-		result = 1;
-	      }
-	    if (start <= end)
-	      {
-		start = end;
-		start_byte = end_byte;
-		break;
-	      }
-
-            /* Start should never be at or before end.  */
-            if (start_byte <= ceiling_byte)
-              start_byte = ceiling_byte + 1;
-
-            /* Now the text before start is an unknown region, and
-               next_change is the position of the next known region. */
-            ceiling_byte = max (CHAR_TO_BYTE (next_change), ceiling_byte);
-          }
-	else if (start_byte == -1)
-	  start_byte = CHAR_TO_BYTE (start);
-
-        /* Stop scanning before the gap.  */
-	tem = BUFFER_FLOOR_OF (start_byte - 1);
-	ceiling_byte = max (tem, ceiling_byte);
-
-        {
-          /* The termination address of the dumb loop.  */
-	  unsigned char *ceiling_addr = BYTE_POS_ADDR (ceiling_byte);
-
-	  /* Offsets (relative to CEILING_ADDR and CEILING_BYTE) of
-	     the base, the cursor, and the previous line.  These
-	     offsets are at least -1.  */
-	  ptrdiff_t base = start_byte - ceiling_byte;
-	  ptrdiff_t cursor, prev;
-
-	  for (cursor = base; 0 < cursor; cursor = prev)
-            {
-	      unsigned char *nl = memrchr (ceiling_addr, '\n', cursor);
-	      prev = nl ? nl - ceiling_addr : -1;
-
-              /* If we're looking for newlines, cache the fact that
-                 this line's region is free of them. */
-              if (newline_cache && cursor != prev + 1)
-		{
-		  know_region_cache (cache_buffer, newline_cache,
-				     BYTE_TO_CHAR (ceiling_byte + prev + 1),
-				     BYTE_TO_CHAR (ceiling_byte + cursor));
-		  /* know_region_cache can relocate buffer text.  */
-		  ceiling_addr = BYTE_POS_ADDR (ceiling_byte);
-		}
-
-              if (! nl)
-		break;
-
-	      if (++count >= 0)
-		{
-		  if (bytepos)
-		    *bytepos = ceiling_byte + prev + 1;
-		  return BYTE_TO_CHAR (ceiling_byte + prev + 1);
-		}
-	      if (allow_quit)
-		maybe_quit ();
-            }
-
-	  start_byte = ceiling_byte;
-	  start = BYTE_TO_CHAR (start_byte);
-        }
-      }
-
-  if (counted)
-    *counted -= count;
-  if (bytepos)
+  bool forward = count > 0;
+  ptrdiff_t remaining = count;
+  if (start_byte == -1)
+    start_byte = CHAR_TO_BYTE (start);
+  while (remaining && (forward ? start < end : start > end))
     {
-      *bytepos = start_byte == -1 ? CHAR_TO_BYTE (start) : start_byte;
-      eassert (*bytepos == CHAR_TO_BYTE (start));
+      ptrdiff_t limit = end;
+      bool known = false;
+      if (newline_cache)
+        {
+          ptrdiff_t next;
+          known = forward
+            ? region_cache_forward (cache_buffer, newline_cache, start, &next)
+            : region_cache_backward (cache_buffer, newline_cache, start, &next);
+          /* The cache covers the base buffer, including inaccessible
+             text in a narrowed or indirect view.  */
+          limit = forward ? min (next, end) : max (next, end);
+        }
+      ptrdiff_t limit_byte = limit == end ? end_byte : CHAR_TO_BYTE (limit);
+      if (known)
+        start_byte = limit_byte;
+      else
+        start_byte = scan_line_segment (start_byte, limit_byte, &remaining,
+                                        cache_buffer, newline_cache, allow_quit);
+      start = start_byte == limit_byte ? limit : BYTE_TO_CHAR (start_byte);
     }
+
+  if (counted)
+    *counted = count - remaining;
+  if (bytepos)
+    *bytepos = start_byte;
   return start;
 }
 

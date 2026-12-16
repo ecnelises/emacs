@@ -35,3 +35,30 @@
     (insert "\n")
     (delete-region 32770 32772)
     (should (equal (newline-cache-check) [[2] [2]]))))
+
+(ert-deftest core-newline-indirect-cache ()
+  (with-temp-buffer
+    (setq-local cache-long-scans t)
+    (insert "前\n甲\n\nかな\n한글\n後")
+    (goto-char 1)
+    (forward-line 20)
+    (let ((base (current-buffer))
+          (view (make-indirect-buffer (current-buffer)
+                                      (generate-new-buffer-name " lines"))))
+      (unwind-protect
+          (with-current-buffer view
+            (setq-local cache-long-scans t)
+            (narrow-to-region 3 11)
+            (goto-char (point-max))
+            (should (= (forward-line -3) 0))
+            (should (= (point) (point-min)))
+            (with-current-buffer base
+              (goto-char 7)
+              (insert "\n"))
+            (goto-char (point-min))
+            (should (= (forward-line 4) 0))
+            (should (= (point) 10))
+            (should (= (forward-line -4) 0))
+            (should (= (point) (point-min)))
+            (should (equal (newline-cache-check) [[4 5 7 9] [4 5 7 9]])))
+        (kill-buffer view)))))

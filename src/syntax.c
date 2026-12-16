@@ -27,6 +27,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "syntax.h"
 #include "intervals.h"
 #include "category.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 
 /* Make syntax table lookup grant data in gl_state.  */
 #define SYNTAX(c) syntax_property (c, 1)
@@ -1657,6 +1661,62 @@ of this is the distance traveled.  */)
   return skip_syntaxes (0, syntax, lim);
 }
 
+/* One scalar-aligned run, bounded by a leaf, the caller's character
+   limit, a syntax property change, or the next quit check.  No borrowed
+   pointer survives a call into Lisp.  */
+struct skip_cursor
+{
+  ptrdiff_t pos, byte;
+  const unsigned char *p, *stop;
+  ptrdiff_t limit;
+};
+
+static void
+begin_skip_run (struct skip_cursor *cursor, bool forward, ptrdiff_t limit)
+{
+  struct text_reader reader = text_reader_for (current_buffer);
+  ptrdiff_t byte = cursor->byte;
+  if (forward)
+    {
+      cursor->p = text_reader_at (&reader, byte);
+      cursor->stop = cursor->p + (reader.end - byte);
+      cursor->limit = min (limit, cursor->pos + 65536);
+    }
+  else
+    {
+      cursor->p = text_reader_at (&reader, byte - 1) + 1;
+      cursor->stop = reader.data;
+      cursor->limit = max (limit, cursor->pos - 65536);
+    }
+}
+
+/* Decode without advancing past a rejected character.  Runs never
+   split a character, including Emacs raw bytes in the fallback reader.  */
+static inline int
+skip_character (struct skip_cursor *cursor, bool forward, bool multi,
+                const unsigned char **head, int *width)
+{
+  const unsigned char *p = cursor->p;
+  if (!forward)
+    {
+      --p;
+      if (multi)
+        while (!CHAR_HEAD_P (*p))
+          --p;
+    }
+  *head = p;
+  *width = 1;
+  return multi ? string_char_and_length (p, width) : *p;
+}
+
+static inline void
+advance_skip_cursor (struct skip_cursor *cursor, bool forward, int width)
+{
+  cursor->pos += forward ? 1 : -1;
+  cursor->byte += forward ? width : -width;
+  cursor->p += forward ? width : -width;
+}
+
 static Lisp_Object
 skip_chars (bool forwardp, Lisp_Object string, Lisp_Object lim)
 {
@@ -1932,176 +1992,92 @@ skip_chars (bool forwardp, Lisp_Object string, Lisp_Object lim)
 	}
     }
 
-  {
-    ptrdiff_t start_point = PT;
-    ptrdiff_t pos = PT;
-    ptrdiff_t pos_byte = PT_BYTE;
-    unsigned char *p = PT_ADDR, *endp, *stop;
+  ptrdiff_t start = PT, limit = XFIXNUM (lim);
+  struct skip_cursor cursor = { PT, PT_BYTE };
+  /* POSIX classes use the buffer syntax table without text properties.  */
+  SETUP_BUFFER_SYNTAX_TABLE ();
+  while (forwardp ? cursor.pos < limit : cursor.pos > limit)
+    {
+      begin_skip_run (&cursor, forwardp, limit);
+      if (!multibyte && !nclasses)
+        {
+          /* In this run byte and character deltas are identical.  */
+          const unsigned char *p = cursor.p;
+          ptrdiff_t n;
+          if (forwardp)
+            {
+              n = min (cursor.stop - p, cursor.limit - cursor.pos);
+              while (n && fastmap[*p])
+                ++p, --n;
+            }
+          else
+            {
+              n = min (p - cursor.stop, cursor.pos - cursor.limit);
+              while (n && fastmap[p[-1]])
+                --p, --n;
+            }
+          cursor.pos += p - cursor.p;
+          cursor.byte += p - cursor.p;
+          if (n)
+            break;
+        }
+      else if (!nclasses && !n_char_ranges)
+        {
+          /* With only ASCII in the set, the leading byte also decides
+             membership for every non-ASCII character in a negated set.  */
+          while (cursor.p != cursor.stop && cursor.pos != cursor.limit)
+            {
+              const unsigned char *head = cursor.p;
+              if (!forwardp)
+                do
+                  --head;
+                while (!CHAR_HEAD_P (*head));
+              if (!fastmap[*head])
+                goto done;
+              if (forwardp)
+                advance_skip_cursor (&cursor, true, BYTES_BY_CHAR_HEAD (*head));
+              else
+                {
+                  cursor.byte -= cursor.p - head;
+                  cursor.p = head;
+                  --cursor.pos;
+                }
+            }
+        }
+      else
+        while (cursor.p != cursor.stop && cursor.pos != cursor.limit)
+          {
+            const unsigned char *head;
+            int width;
+            c = skip_character (&cursor, forwardp, multibyte, &head, &width);
+            if (nclasses && in_classes (c, nclasses, classes))
+              {
+                if (negate)
+                  goto done;
+              }
+            else
+              {
+                if (!fastmap[*head])
+                  goto done;
+                if (multibyte && !ASCII_CHAR_P (c))
+                  {
+                    for (i = 0; i < n_char_ranges; i += 2)
+                      if (c >= char_ranges[i] && c <= char_ranges[i + 1])
+                        break;
+                    if (negate == (i < n_char_ranges))
+                      goto done;
+                  }
+              }
+            advance_skip_cursor (&cursor, forwardp, width);
+          }
+      maybe_quit ();
+    }
 
-    if (forwardp)
-      {
-	endp = (XFIXNUM (lim) == GPT) ? GPT_ADDR : CHAR_POS_ADDR (XFIXNUM (lim));
-	stop = (pos < GPT && GPT < XFIXNUM (lim)) ? GPT_ADDR : endp;
-      }
-    else
-      {
-	endp = CHAR_POS_ADDR (XFIXNUM (lim));
-	stop = (pos >= GPT && GPT > XFIXNUM (lim)) ? GAP_END_ADDR : endp;
-      }
-
-    /* This code may look up syntax tables using functions that rely on the
-       gl_state object.  To make sure this object is not out of date,
-       let's initialize it manually.
-       We ignore syntax-table text-properties for now, since that's
-       what we've done in the past.  */
-    SETUP_BUFFER_SYNTAX_TABLE ();
-    if (forwardp)
-      {
-	if (multibyte)
-	  while (1)
-	    {
-	      int nbytes;
-
-	      if (p >= stop)
-		{
-		  if (p >= endp)
-		    break;
-		  p = GAP_END_ADDR;
-		  stop = endp;
-		}
-	      c = string_char_and_length (p, &nbytes);
-	      if (nclasses && in_classes (c, nclasses, classes))
-		{
-		  if (negate)
-		    break;
-		  else
-		    goto fwd_ok;
-		}
-
-	      if (! fastmap[*p])
-		break;
-	      if (! ASCII_CHAR_P (c))
-		{
-		  /* As we are looking at a multibyte character, we
-		     must look up the character in the table
-		     CHAR_RANGES.  If there's no data in the table,
-		     that character is not what we want to skip.  */
-
-		  /* The following code do the right thing even if
-		     n_char_ranges is zero (i.e. no data in
-		     CHAR_RANGES).  */
-		  for (i = 0; i < n_char_ranges; i += 2)
-		    if (c >= char_ranges[i] && c <= char_ranges[i + 1])
-		      break;
-		  if (!(negate ^ (i < n_char_ranges)))
-		    break;
-		}
-	    fwd_ok:
-	      p += nbytes, pos++, pos_byte += nbytes;
-	      rarely_quit (pos);
-	    }
-	else
-	  while (true)
-	    {
-	      if (p >= stop)
-		{
-		  if (p >= endp)
-		    break;
-		  p = GAP_END_ADDR;
-		  stop = endp;
-		}
-
-	      if (nclasses && in_classes (*p, nclasses, classes))
-		{
-		  if (negate)
-		    break;
-		  else
-		    goto fwd_unibyte_ok;
-		}
-
-	      if (!fastmap[*p])
-		break;
-	    fwd_unibyte_ok:
-	      p++, pos++, pos_byte++;
-	      rarely_quit (pos);
-	    }
-      }
-    else
-      {
-	if (multibyte)
-	  while (true)
-	    {
-	      if (p <= stop)
-		{
-		  if (p <= endp)
-		    break;
-		  p = GPT_ADDR;
-		  stop = endp;
-		}
-	      unsigned char *prev_p = p;
-	      do
-		p--;
-	      while (stop <= p && ! CHAR_HEAD_P (*p));
-
-	      c = STRING_CHAR (p);
-
-	      if (nclasses && in_classes (c, nclasses, classes))
-		{
-		  if (negate)
-		    break;
-		  else
-		    goto back_ok;
-		}
-
-	      if (! fastmap[*p])
-		break;
-	      if (! ASCII_CHAR_P (c))
-		{
-		  /* See the comment in the previous similar code.  */
-		  for (i = 0; i < n_char_ranges; i += 2)
-		    if (c >= char_ranges[i] && c <= char_ranges[i + 1])
-		      break;
-		  if (!(negate ^ (i < n_char_ranges)))
-		    break;
-		}
-	    back_ok:
-	      pos--, pos_byte -= prev_p - p;
-	      rarely_quit (pos);
-	    }
-	else
-	  while (true)
-	    {
-	      if (p <= stop)
-		{
-		  if (p <= endp)
-		    break;
-		  p = GPT_ADDR;
-		  stop = endp;
-		}
-
-	      if (nclasses && in_classes (p[-1], nclasses, classes))
-		{
-		  if (negate)
-		    break;
-		  else
-		    goto back_unibyte_ok;
-		}
-
-	      if (!fastmap[p[-1]])
-		break;
-	    back_unibyte_ok:
-	      p--, pos--, pos_byte--;
-	      rarely_quit (pos);
-	    }
-      }
-
-    SET_PT_BOTH (pos, pos_byte);
-
-    SAFE_FREE ();
-    return make_fixnum (PT - start_point);
-  }
+ done:
+  SET_PT_BOTH (cursor.pos, cursor.byte);
+  SAFE_FREE ();
+  return make_fixnum (PT - start);
 }
-
 
 static Lisp_Object
 skip_syntaxes (bool forwardp, Lisp_Object string, Lisp_Object lim)
@@ -2163,104 +2139,41 @@ skip_syntaxes (bool forwardp, Lisp_Object string, Lisp_Object lim)
     for (i = 0; i < sizeof fastmap; i++)
       fastmap[i] ^= 1;
 
-  {
-    ptrdiff_t start_point = PT;
-    ptrdiff_t pos = PT;
-    ptrdiff_t pos_byte = PT_BYTE;
-    unsigned char *p, *endp, *stop;
+  ptrdiff_t start = PT, limit = XFIXNUM (lim);
+  struct skip_cursor cursor = { PT, PT_BYTE };
+  SETUP_SYNTAX_TABLE (start, forwardp ? 1 : -1);
+  while (cursor.pos != limit)
+    {
+      ptrdiff_t bound = limit;
+      if (parse_sexp_lookup_properties)
+        {
+          if (forwardp)
+            {
+              UPDATE_SYNTAX_TABLE_FORWARD (cursor.pos);
+              bound = min (limit, gl_state.e_property);
+            }
+          else
+            {
+              UPDATE_SYNTAX_TABLE_BACKWARD (cursor.pos - 1);
+              bound = max (limit, gl_state.b_property);
+            }
+        }
+      begin_skip_run (&cursor, forwardp, bound);
+      while (cursor.p != cursor.stop && cursor.pos != cursor.limit)
+        {
+          const unsigned char *head;
+          int width;
+          c = skip_character (&cursor, forwardp, multibyte, &head, &width);
+          if (!fastmap[SYNTAX (c)])
+            goto done;
+          advance_skip_cursor (&cursor, forwardp, width);
+        }
+      maybe_quit ();
+    }
 
-    SETUP_SYNTAX_TABLE (pos, forwardp ? 1 : -1);
-
-    if (forwardp)
-      {
-	while (true)
-	  {
-	    p = BYTE_POS_ADDR (pos_byte);
-	    endp = XFIXNUM (lim) == GPT ? GPT_ADDR : CHAR_POS_ADDR (XFIXNUM (lim));
-	    stop = pos < GPT && GPT < XFIXNUM (lim) ? GPT_ADDR : endp;
-
-	    do
-	      {
-		int nbytes;
-
-		if (p >= stop)
-		  {
-		    if (p >= endp)
-		      goto done;
-		    p = GAP_END_ADDR;
-		    stop = endp;
-		  }
-		if (multibyte)
-		  c = string_char_and_length (p, &nbytes);
-		else
-		  c = *p, nbytes = 1;
-		if (! fastmap[SYNTAX (c)])
-		  goto done;
-		p += nbytes, pos++, pos_byte += nbytes;
-		rarely_quit (pos);
-	      }
-	    while (!parse_sexp_lookup_properties
-		   || pos < gl_state.e_property);
-
-	    update_syntax_table_forward (pos, gl_state.object);
-	  }
-      }
-    else
-      {
-	p = BYTE_POS_ADDR (pos_byte);
-	endp = CHAR_POS_ADDR (XFIXNUM (lim));
-	stop = pos >= GPT && GPT > XFIXNUM (lim) ? GAP_END_ADDR : endp;
-
-	if (multibyte)
-	  {
-	    while (true)
-	      {
-		if (p <= stop)
-		  {
-		    if (p <= endp)
-		      break;
-		    p = GPT_ADDR;
-		    stop = endp;
-		  }
-		UPDATE_SYNTAX_TABLE_BACKWARD (pos - 1);
-
-		unsigned char *prev_p = p;
-		do
-		  p--;
-		while (stop <= p && ! CHAR_HEAD_P (*p));
-
-		c = STRING_CHAR (p);
-		if (! fastmap[SYNTAX (c)])
-		  break;
-		pos--, pos_byte -= prev_p - p;
-		rarely_quit (pos);
-	      }
-	  }
-	else
-	  {
-	    while (true)
-	      {
-		if (p <= stop)
-		  {
-		    if (p <= endp)
-		      break;
-		    p = GPT_ADDR;
-		    stop = endp;
-		  }
-		UPDATE_SYNTAX_TABLE_BACKWARD (pos - 1);
-		if (! fastmap[SYNTAX (p[-1])])
-		  break;
-		p--, pos--, pos_byte--;
-		rarely_quit (pos);
-	      }
-	  }
-      }
-
-  done:
-    SET_PT_BOTH (pos, pos_byte);
-
-    return make_fixnum (PT - start_point);
-  }
+ done:
+  SET_PT_BOTH (cursor.pos, cursor.byte);
+  return make_fixnum (PT - start);
 }
 
 /* Return true if character C belongs to one of the ISO classes in the

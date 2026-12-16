@@ -1063,6 +1063,64 @@
           (check t)
           (should (equal valid (cf-emacs-snapshot-text old))))))))
 
+(ert-deftest core-snapshot-skip-runs ()
+  (dolist (root '(nil t))
+    (with-temp-buffer
+      (let ((text (concat (make-string 20000 ?𠀀) "かな서울"
+                          (make-string 75000 ?a) "中😀")))
+        (insert "前" text "後")
+        (goto-char 8193)
+        (insert "x")
+        (delete-char -1)
+        (when root (internal--buffer-snapshot))
+        (narrow-to-region 2 (1- (point-max)))
+        (goto-char (point-min))
+        (should (= (skip-chars-forward "𠀀-𠀁かな서울") 20004))
+        (should (= (skip-chars-forward "[:lower:]") 75000))
+        (should (= (skip-chars-forward "^ ") 2))
+        (should (= (skip-chars-backward "^ ") (- (length text))))
+        (should (= (skip-chars-forward "^ " 8194) 8192))
+        (should (= (skip-chars-backward "𠀀" 8192) -2))
+        (goto-char (point-max))
+        (should (= (skip-chars-backward "中😀a-z") -75002))
+        (should (= (skip-chars-backward "^𠀀") -4))
+        (should (= (position-bytes (point)) 80004))
+        (let ((parse-sexp-lookup-properties t))
+          (put-text-property 8194 8195 'syntax-table (string-to-syntax " "))
+          (goto-char (point-min))
+          (should (= (skip-syntax-forward "^ ") 8192))
+          (should (= (skip-syntax-forward " ") 1))
+          (should (= (skip-syntax-forward "^ ") (- (length text) 8193)))
+          (should (= (skip-syntax-backward "^ ") (- 8193 (length text))))
+          (should (= (skip-syntax-backward " ") -1))
+          (should (= (skip-syntax-backward "^ ") -8192))
+          (should (= (point) (point-min)))))))
+  ;; Publishing the first root inside the callback changes the backing
+  ;; store between two runs of the same skip.
+  (with-temp-buffer
+    (insert (make-string 40000 ?中))
+    (goto-char 1)
+    (setq-local parse-sexp-lookup-properties t
+                syntax-propertize--done 10000
+                syntax-propertize-function
+                (lambda (_start _end)
+                  (internal--buffer-snapshot)
+                  (garbage-collect)
+                  (put-text-property 10001 10002 'syntax-table
+                                     (string-to-syntax " "))))
+    (should (= (skip-syntax-forward "^ ") 10000))
+    (should (internal--snapshot-root)))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((bytes (unibyte-string 0 128 255)))
+      (insert bytes bytes)
+      (goto-char 4)
+      (insert "x")
+      (delete-char -1)
+      (goto-char 1)
+      (should (= (skip-chars-forward bytes) 6))
+      (should (= (skip-chars-backward bytes) -6)))))
+
 (ert-deftest core-snapshot-replace-captures ()
   (with-temp-buffer
     (buffer-enable-undo)

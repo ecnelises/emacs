@@ -271,13 +271,20 @@ through hexlify-buffer and dehexlify-buffer. No Elisp settings need edits.
 
 ## Current boundary
 
-The C API in src/core/newline.h borrows one contiguous range for the duration
-of a call. It returns byte and LF counts. Only search.c knows about gap
-positions, narrowing, byte-to-character conversion, cache invalidation and
-nonlocal exits. It stops at each LF for cache updates and quit checks,
-reacquiring the address after calls that could relocate text. Reverse scans
-still use the existing memrchr implementation. The original build uses a
-C fallback for forward scans. Both paths share the same gap traversal.
+Line motion uses the full Rope's LF index when available. For other
+buffers, search.c now uses one loop over cached and unknown intervals
+in either direction. It clips cache boundaries to the requested range,
+including when an indirect view shares its base buffer's cache. The
+reader supplies contiguous runs and owns the physical gap boundaries.
+The forward C++ scanner in src/core/newline.h returns byte and LF counts.
+Reverse scans use memrchr. Both discard borrowed bytes before updating
+the cache or checking for quit.
+
+The four skip-chars and skip-syntax commands use the same reader.
+They borrow text again after syntax propertization, which can invoke
+Lisp, publish a new snapshot and collect the previous root. Character
+sets still use the buffer syntax table for POSIX classes. Syntax sets
+honor syntax-table properties. No Elisp or Chez call changes are needed.
 
 The standalone C test checks each LF distribution up to ten bytes at every
 split point. The editor tests exercise narrowing, NULs, multibyte text,

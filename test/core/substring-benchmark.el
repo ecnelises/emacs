@@ -96,4 +96,22 @@
               (princ (format "%.3f ms, published root copied %d bytes\n"
                              ms (internal--snapshot-copied-bytes root))))))))))
 
+(defun core-benchmark-skip ()
+  "Scan 16 MiB forward and backward by character set and syntax."
+  (dolist (ch '(?a ?𠀀))
+    (with-temp-buffer
+      (insert (make-string (/ (* 16 1024 1024) (string-bytes (string ch))) ch))
+      (internal--buffer-snapshot)
+      (goto-char 1)
+      (dotimes (_ 3)
+        (princ (format "%c" ch))
+        (dolist (op '(skip-chars-forward skip-chars-backward
+                      skip-syntax-forward skip-syntax-backward))
+          (let* ((start (current-time))
+                 (n (funcall op "^ "))
+                 (ms (* 1000 (float-time (time-since start)))))
+            (unless (= (abs n) (buffer-size)) (error "Incomplete %s" op))
+            (princ (format " %.3f" ms))))
+        (terpri)))))
+
 ;;; substring-benchmark.el ends here
