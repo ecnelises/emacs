@@ -1002,6 +1002,7 @@
                           core-save-async-backup-versions
                           core-file-async-event-loop core-file-async-insert
                           core-file-async-cancel core-file-async-visit
+                          core-file-async-cancel-selected core-file-async-stop-stale-stream
                           core-save-async-coding core-save-async-coding-roundtrip
                           core-file-async-visit-boundary
                           core-file-async-panel-visit core-file-async-visit-window

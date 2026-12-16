@@ -191,7 +191,10 @@ deployment limits and static Linux cross-builds with Zig.
 After loading cf-emacs-refactoring, try M-x cf-emacs-insert-file-async
 in an editable text buffer with undo enabled.  It reads a local UTF-8
 file in a helper process and inserts it at the original point in one
-undo step.  Changing the target text while it reads cancels the edit.
+undo step.  If you edit or kill the target, the next delivery stops
+the reader.  Use M-x cf-emacs-cancel-file-read from any buffer to stop
+a pending insertion or visit.  With multiple active reads, choose one
+by operation, file name and process name.
 The editor copies raw pipe data directly into immutable text blocks,
 validating UTF-8 across reads.  Each batch holds up to 1 MiB of text.
 The final edit copies these blocks into the buffer synchronously.

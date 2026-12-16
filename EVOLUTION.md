@@ -1329,11 +1329,23 @@ loading `cf-emacs-refactoring`. To try the Elisp API from the checkout root:
        (message "%s" (error-message-string result))))))
 ```
 
-The call returns a process. Use `delete-process` to cancel a pending read.
+The call returns a process. Use `M-x cf-emacs-cancel-file-read` from
+any buffer to cancel a pending insertion or visit. The command lists
+the operation, path and process name when several reads are active.
+Elisp can pass the process to `(cf-emacs-cancel-file-read process)`
+or keep using `delete-process`. Explicit cancellation discards queued
+text and snapshot fragments before delivering one error to the callback.
+Only the selected read is affected.
+
 Setup errors signal immediately. The callback receives the character count
 or an error object on completion. Moving point or switching buffers leaves
 the destination fixed. Changes to the character tick, accessible bounds
-or visited file name invalidate the result. The target must still be live,
+or visited file name invalidate the result. Each delivery checks the
+character tick and buffer liveness before indexing the payload. A stale
+target or malformed stream stops the worker immediately and preserves
+the failure reason. Temporary restrictions during delivery are allowed.
+The editor checks the accessible bounds and visited name at commit time.
+The target must still be live,
 writable and undoable. A successful nonempty insertion takes one undo step.
 
 The C++ helper `cf-read-file` reads regular local files in 64 KiB chunks.
@@ -1455,8 +1467,8 @@ without selecting a window:
        (message "%s" (error-message-string result))))))
 ```
 
-The return value is a process cancellable with `delete-process`, except
-when a visiting buffer already exists. In that case the callback runs
+The return value is a process cancellable with `cf-emacs-cancel-file-read`
+or `delete-process`, except when a visiting buffer already exists. In that case the callback runs
 immediately and the function returns the buffer. If another visit wins
 the race during a successful read, the callback receives that buffer
 with its edits intact. Neither path reloads a visiting buffer.

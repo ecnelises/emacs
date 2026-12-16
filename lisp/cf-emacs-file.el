@@ -114,8 +114,6 @@
     (4 (error "File changed while reading"))
     (5 (error "File contains invalid UTF-8"))
     (_ (error "File reader failed")))
-  (when-let* ((failure (cf-emacs--read-failure state)))
-    (signal (car failure) (cdr failure)))
   (unless (equal (cf-emacs--read-expected state) (cf-emacs--read-bytes state))
     (error "Incomplete file read"))
   (cf-emacs--freeze-read state)
@@ -131,40 +129,110 @@
       (user-error "Expected a plain local file name"))
     path))
 
-(defun cf-emacs--read-file (path finish callback &optional visit)
+(defun cf-emacs--discard-read (state)
+  "Drop pending text and frozen roots in STATE before calling user code."
+  (setf (cf-emacs--read-chunks state) nil
+        (cf-emacs--read-fragments state) nil
+        (cf-emacs--read-pending state) 0
+        (cf-emacs--read-deliveries state) 0))
+
+(defun cf-emacs--abort-read (process state failure)
+  "Stop PROCESS and preserve FAILURE for the completion callback."
+  ;; Deleting a live process can call its sentinel synchronously.
+  (setf (cf-emacs--read-failure state) failure)
+  (cf-emacs--discard-read state)
+  (set-process-filter process #'ignore)
+  (when (process-live-p process) (delete-process process)))
+
+(defun cf-emacs--pending-reads ()
+  "Return live local file readers across buffers."
+  (seq-filter (lambda (p) (and (cf-emacs--read-p (process-get p 'cf-file-read))
+                               (process-live-p p)))
+              (process-list)))
+
+(defun cf-emacs-cancel-file-read (&optional process)
+  "Cancel a pending asynchronous insertion or visit from any buffer.
+Interactively choose among simultaneous reads.  From Lisp specify the
+returned PROCESS when multiple reads are active.  The original callback
+receives a cancellation error."
+  (interactive
+   (let ((jobs (cf-emacs--pending-reads)))
+     (when (cdr jobs)
+       (let ((choices
+              (mapcar (lambda (p)
+                        (cons (format "%s  %s  [%s]"
+                                      (if (cf-emacs--read-visit (process-get p 'cf-file-read))
+                                          "Visit" "Insert")
+                                      (cadr (process-command p)) (process-name p))
+                              p))
+                      jobs)))
+         (list (or (cdr (assoc (completing-read "Cancel read: " choices nil t) choices))
+                   (user-error "No read selected")))))))
+  (let ((jobs (cf-emacs--pending-reads)))
+    (unless process
+      (when (cdr jobs) (user-error "Specify which read to cancel"))
+      (setq process (car jobs)))
+    (unless (memq process jobs) (user-error "No matching file read"))
+    (cf-emacs--abort-read process (process-get process 'cf-file-read)
+                          '(error "File read cancelled"))))
+
+(defun cf-emacs--filter-read (process state target text)
+  "Stage TEXT from PROCESS in STATE while TARGET remains usable."
+  (condition-case err
+      (progn
+        ;; A temporary restriction can be restored.  A dead buffer or
+        ;; changed character tick cannot recover.
+        (when target
+          (let ((buffer (cf-emacs--snapshot-buffer target)))
+            (unless (and (buffer-live-p buffer)
+                         (= (cf-emacs--snapshot-tick target)
+                            (buffer-chars-modified-tick buffer)))
+              (error "File insertion target changed"))))
+        (cf-emacs--receive-read state text))
+    ((error quit) (cf-emacs--abort-read process state err))))
+
+(defun cf-emacs--read-file (path finish callback &optional target)
   "Read PATH, run FINISH with storage and state, and deliver to CALLBACK.
-When VISIT is non-nil, detect the UTF-8 signature and line endings."
-  (let ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
-        (default-directory exec-directory)
-        ;; Avoid accumulating multiple blocks in a single filter call.
-        (read-process-output-max (min read-process-output-max cf-emacs--read-block))
-        (state (cf-emacs--make-read :visit visit)))
-    (make-process
-     :name "cf-read-file" :buffer nil
-     :command (if visit (list reader path "--visit") (list reader path))
-     :connection-type 'pipe :coding 'no-conversion :noquery t
-     :filter (lambda (_process text)
-               (unless (cf-emacs--read-failure state)
-                 (condition-case err
-                     (cf-emacs--receive-read state text)
-                   (error (setf (cf-emacs--read-failure state) err)))))
-     :sentinel
-     (lambda (process _event)
-       (when (memq (process-status process) '(exit signal))
-         (set-process-sentinel process #'ignore)
-         (set-process-filter process #'ignore)
-         (funcall callback
-                  (condition-case err
-                      (funcall finish (cf-emacs--read-result process state) state)
-                    ((error quit) err))))))))
+TARGET is an insertion snapshot.  Without it, detect coding for a visit."
+  (let* ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
+         (default-directory exec-directory)
+         ;; Avoid accumulating multiple blocks in a single filter call.
+         (read-process-output-max (min read-process-output-max cf-emacs--read-block))
+         (state (cf-emacs--make-read :visit (not target)))
+         (sentinel
+          (lambda (process _event)
+            (when (and state (memq (process-status process) '(exit signal)))
+              (let ((read-state state))
+                (setq state nil)
+                (process-put process 'cf-file-read nil)
+                (set-process-sentinel process #'ignore)
+                (set-process-filter process #'ignore)
+                (funcall callback
+                         (unwind-protect
+                             (or (cf-emacs--read-failure read-state)
+                                 (condition-case err
+                                     (funcall finish (cf-emacs--read-result process read-state)
+                                              read-state)
+                                   ((error quit) err)))
+                           (cf-emacs--discard-read read-state)))))))
+         (process
+          (make-process
+           :name "cf-read-file" :buffer nil
+           :command (if target (list reader path) (list reader path "--visit"))
+           :connection-type 'pipe :coding 'no-conversion :noquery t
+           :filter (lambda (p text)
+                     (when state (cf-emacs--filter-read p state target text)))
+           :sentinel sentinel)))
+    (process-put process 'cf-file-read state)
+    process))
 
 (defun cf-emacs-insert-file-async (file &optional callback)
   "Insert local UTF-8 FILE at the current point when reading finishes.
 Keep CR, LF and any leading byte order mark.  Reject non-regular files,
 file name handlers, invalid UTF-8 and stale targets.  Moving point alone
 does not redirect the insertion.  The target must have undo enabled.
-Return a process, cancellable with `delete-process'.  CALLBACK receives
-the character count on success or an error object on failure."
+Return a process, cancellable with `cf-emacs-cancel-file-read'.
+CALLBACK receives the character count on success or an error on failure."
   (interactive "FInsert local UTF-8 file asynchronously: ")
   (barf-if-buffer-read-only)
   (when (eq buffer-undo-list t) (user-error "Enable undo first"))
@@ -185,7 +253,8 @@ the character count on success or an error object on failure."
      (or callback
          (lambda (result)
            (if (integerp result) (message "Inserted %d characters" result)
-             (message "%s" (error-message-string result))))))))
+             (message "%s" (error-message-string result)))))
+     snapshot)))
 
 (defun cf-emacs--file-version (attributes)
   "Return the reader's version tuple for local file ATTRIBUTES."
@@ -252,8 +321,8 @@ the character count on success or an error object on failure."
 (defun cf-emacs-find-file-async (file &optional callback)
   "Visit an existing local UTF-8 FILE, detecting BOM and line endings.
 Use LF internally for uniform CRLF or CR.  Preserve mixed line endings.
-Return a process, cancellable with `delete-process'.  CALLBACK receives
-a visiting buffer or an error object.  If FILE is already visited,
+Return a process, cancellable with `cf-emacs-cancel-file-read'.
+CALLBACK receives a visiting buffer or an error.  If FILE is already visited,
 deliver and return that buffer immediately without reloading it.
 Interactive use selects the result if the original window is unchanged."
   (interactive "FVisit local UTF-8 file asynchronously: ")
@@ -267,7 +336,7 @@ Interactive use selects the result if the original window is unchanged."
        path (lambda (fragment state)
               (cf-emacs--visit-read path fragment (cf-emacs--read-version state)
                                     (cf-emacs--read-coding state)))
-       deliver t))))
+       deliver))))
 
 (declare-function ns--open-file-sheet "nsfns.m" (action))
 

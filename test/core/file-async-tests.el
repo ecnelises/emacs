@@ -206,6 +206,101 @@
       (should (string-match-p "cancelled" (error-message-string answer)))
       (should (equal (buffer-string) "keep")))))
 
+(ert-deftest core-file-async-stop-stale-stream ()
+  (core-with-read-file (make-string 4000000 ?x)
+    (let* ((target (current-buffer))
+           state
+           (answer
+            (core-read-result
+             path (lambda (p)
+                    (setq state (process-get p 'cf-file-read))
+                    (let ((filter (process-filter p)))
+                      (set-process-filter
+                       p (lambda (proc chunk)
+                           ;; Invalidate only after a fragment has been built.
+                           (when (cf-emacs--read-fragments state)
+                             (with-current-buffer target (insert "!")))
+                           (funcall filter proc chunk))))))))
+      (should (string-match-p "target changed" (error-message-string answer)))
+      (should (equal "!" (buffer-string)))
+      (should (<= cf-emacs--read-block (cf-emacs--read-bytes state) 2100000))
+      (should-not (cf-emacs--read-fragments state))
+      (should-not (cf-emacs--read-chunks state)))))
+
+(ert-deftest core-file-async-abort-protocol-error ()
+  (core-with-read-file (make-string 4000000 ?x)
+    (let* ((answer
+            (core-read-result
+             path (lambda (p)
+                    (let ((filter (process-filter p)))
+                      (set-process-filter p (lambda (proc _)
+                                              (funcall filter proc "invalid\n"))))))))
+      (should (string-match-p "Invalid file header" (error-message-string answer)))
+      (should (zerop (buffer-size))))))
+
+(ert-deftest core-file-async-cancel-selected ()
+  (core-with-read-file (make-string 4000000 ?x)
+    (let* (inserts visits
+           (visit (cf-emacs-find-file-async path (lambda (r) (push r visits))))
+           (insert-job (cf-emacs-insert-file-async path (lambda (r) (push r inserts))))
+           (state (process-get visit 'cf-file-read)))
+      (unwind-protect
+          (progn
+            (should-error (cf-emacs-cancel-file-read) :type 'user-error)
+            (should-error (cf-emacs-cancel-file-read 'other) :type 'user-error)
+            (with-timeout (8 (ert-fail "No visit data"))
+              (while (not (cf-emacs--read-fragments state))
+                (accept-process-output visit 0.05)))
+            (with-temp-buffer
+              (cl-letf (((symbol-function 'completing-read)
+                         (lambda (_prompt choices &rest _)
+                           (car (rassq visit choices)))))
+                (call-interactively #'cf-emacs-cancel-file-read)))
+            (should-error (cf-emacs-cancel-file-read visit) :type 'user-error)
+            (should-not (process-get visit 'cf-file-read))
+            (should-not (cf-emacs--read-fragments state))
+            (should-not (find-buffer-visiting path))
+            (should (= 1 (length visits)))
+            (should (string-match-p "cancelled" (error-message-string (car visits))))
+            (with-timeout (8 (ert-fail "Insertion timed out"))
+              (while (not inserts) (accept-process-output insert-job 0.05)))
+            (should (equal inserts '(4000000)))
+            (should (= 4000000 (buffer-size)))
+            (should-not (process-get insert-job 'cf-file-read)))
+        (dolist (p (list visit insert-job))
+          (when (process-live-p p) (delete-process p)))))))
+
+(ert-deftest core-file-async-cancel-reentrant ()
+  (core-with-read-file (make-string 4000000 ?x)
+    (let* (answers
+           (proc (cf-emacs-insert-file-async path (lambda (r) (push r answers))))
+           (sentinel (process-sentinel proc)))
+      (unwind-protect
+          (progn
+            (call-interactively #'cf-emacs-cancel-file-read)
+            (funcall sentinel proc "late notification")
+            (should (= 1 (length answers)))
+            (should (string-match-p "cancelled" (error-message-string (car answers))))
+            (should (zerop (buffer-size))))
+        (when (process-live-p proc) (delete-process proc))))))
+
+(ert-deftest core-file-async-transient-restriction ()
+  (core-with-read-file "incoming"
+    (insert "original")
+    (let* ((target (current-buffer))
+           (answer
+            (core-read-result
+             path (lambda (p)
+                    (let ((filter (process-filter p)))
+                      (set-process-filter
+                       p (lambda (proc chunk)
+                           (with-current-buffer target
+                             (save-restriction
+                               (narrow-to-region 1 3)
+                               (funcall filter proc chunk))))))))))
+      (should (equal answer 8))
+      (should (equal (buffer-string) "originalincoming")))))
+
 (ert-deftest core-file-async-replaced ()
   ;; The unread pipe holds the worker before its final identity check.
   (core-with-read-file (make-string 4000000 ?x)
