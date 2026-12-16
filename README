@@ -106,6 +106,13 @@ for edits and lookup by character offset.  With snapshot-utf16, use
 UTF-16 column to a character offset.  Reject nil before applying edits.
 See EVOLUTION.md for examples.
 
+In a buffer managed by Eglot, use M-x eglot-format-review to review
+formatting of the active region or the entire document.  The request
+runs asynchronously.  Switch to the review window, use SPC to toggle
+edits, v to preview and a to apply all checked edits in one undo step.
+Use q to discard the proposal.  Widen narrowed buffers first.  Existing
+eglot-format and eglot-format-buffer commands still apply immediately.
+
 For large UTF-8 files, load cf-emacs-refactoring and run
 M-x cf-emacs-view-large-file.  The read-only viewer starts with one
 32 KiB page.  Press w and enter 1 through 8 to view consecutive pages

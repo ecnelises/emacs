@@ -201,6 +201,10 @@ if(BUILD_TESTING)
   add_test(NAME editor.utf16 COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/utf16-tests.el"
     -f ert-run-tests-batch-and-exit)
+  add_test(NAME editor.eglot-review COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/eglot-review-tests.el"
+    -f ert-run-tests-batch-and-exit)
+  set_tests_properties(editor.eglot-review PROPERTIES TIMEOUT 45)
   set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH
       "Optional Chez executable for editor.chez, otherwise search PATH at test time")
   set(service_tests "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el")

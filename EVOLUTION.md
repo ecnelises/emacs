@@ -733,6 +733,37 @@ times of 10.3 ms before and 11.3 ms after indexing for ASCII, and
 1,753,469 characters modulo length took 5.3 ms and 11.1 ms respectively,
 including the Elisp loop.
 
+### Reviewing Eglot formatting
+
+In a managed buffer choose **Eglot → Review formatting** or run
+`M-x eglot-format-review`. An active region requests range formatting.
+Otherwise the server must support document formatting. Both use the
+same options as `eglot-format`. From Lisp, use `(eglot-format-review beg end)`
+for a range. Recompile a stale `eglot.elc` if reusing an older build tree.
+
+The command captures the entire Unicode document, flushes pending changes
+to the connected server and sends an asynchronous request. The server can
+see unsaved changes even for a range request. Widen first and decode CR
+line endings to LF. A range formatter may return edits outside the selected
+region. Inspect them with **d** or preview the combined result with **v**.
+Use **SPC** to toggle individual edits, **a** to apply the selection across
+all pages in one undo step or **q** to discard it.
+
+Replies are checked against the originating buffer, server, document
+identifier, version and snapshot. UTF-16 positions use the snapshot index.
+UTF-32 columns count scalars and UTF-8 columns use exact byte boundaries
+in the still-current source. Invalid positions, split characters and
+overlapping edits reject the proposal. Independent edits are sorted by
+start offset, preserving insertion order at the same position. Applying
+an open review rechecks the source snapshot. Direct formatting, on-type
+edits, rename and multi-file workspace edits keep their existing behavior.
+
+The `editor.eglot-review` CTest covers coordinate conversion and late
+responses. With clangd on PATH it also formats an unsaved C buffer in
+a temporary project, applies the reply and checks undo. Apple clangd 21
+was separately exercised with each of UTF-8, UTF-16 and UTF-32 advertised
+alone for document and range requests.
+
 ### Indexed snapshot lines
 
 With `(cf-emacs-capability-p 'snapshot-lines)`, use zero-based logical lines

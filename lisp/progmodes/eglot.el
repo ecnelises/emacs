@@ -2618,6 +2618,10 @@ If it is activated, also signal textDocument/didOpen."
      :active (eglot-server-capable :renameProvider)]
     ["Format buffer" eglot-format-buffer
      :active (eglot-server-capable :documentFormattingProvider)]
+    ["Review formatting" eglot-format-review
+     :active (if (region-active-p)
+                 (eglot-server-capable :documentRangeFormattingProvider)
+               (eglot-server-capable :documentFormattingProvider))]
     ["Format active region" eglot-format
      :active (and (region-active-p)
                   (eglot-server-capable :documentRangeFormattingProvider))]
@@ -3827,6 +3831,16 @@ If BUFFER, switch to it before."
 
 
 ;;; Eglot interactive commands and helpers
+(autoload 'eglot-format-review "cf-emacs-eglot"
+  "Review formatting of the active region or buffer before applying it." t)
+
+(defun eglot--format-options ()
+  "Return the current buffer's LSP formatting options."
+  (list :tabSize tab-width
+        :insertSpaces (if indent-tabs-mode :json-false t)
+        :insertFinalNewline (if require-final-newline t :json-false)
+        :trimFinalNewlines (if delete-trailing-lines t :json-false)))
+
 (defun eglot-format-buffer ()
   "Format contents of current buffer."
   (interactive)
@@ -3861,10 +3875,7 @@ for which LSP on-type-formatting should be requested."
       method
       (cl-list*
        :textDocument (eglot--TextDocumentIdentifier)
-       :options (list :tabSize tab-width
-                      :insertSpaces (if indent-tabs-mode :json-false t)
-                      :insertFinalNewline (if require-final-newline t :json-false)
-                      :trimFinalNewlines (if delete-trailing-lines t :json-false))
+       :options (eglot--format-options)
        args))
      nil
      on-type-format)))
@@ -5862,6 +5873,7 @@ lock machinery calls us again."
                eglot-forget-pending-continuations
                eglot-format
                eglot-format-buffer
+               eglot-format-review
                eglot-inlay-hints-mode
                eglot-semantic-tokens-mode
                eglot-reconnect

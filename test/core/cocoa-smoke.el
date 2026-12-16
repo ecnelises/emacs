@@ -984,6 +984,7 @@
         (load-file (expand-file-name "file-async-tests.el" dir))
         (load-file (expand-file-name "file-save-tests.el" dir))
         (load-file (expand-file-name "services-tests.el" dir))
+        (load-file (expand-file-name "eglot-review-tests.el" dir))
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
@@ -998,6 +999,7 @@
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
                             cf-chez-stream-lines cf-chez-stream-boundaries
                             cf-chez-stream-output cf-chez-response-buffer))
+                        (when (executable-find "clangd") '(cf-eglot-review-clangd))
                         '(cf-review-pages cf-review-pages-check cf-review-long-fields
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
