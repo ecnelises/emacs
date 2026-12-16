@@ -62,6 +62,44 @@ It now writes leaf spans directly and hashes the rope in BLAKE3 order.
 Only a 1 KiB hash chunk crossing a leaf needs a scratch copy. Computing a
 digest still visits all bytes of the range.
 
+## Snapshot transactions in the local editor
+
+`internal--snapshot-commit` validates the originating view and its version.
+It selects the shared full root when current, otherwise the supplied
+accessible root. It validates offsets before adding the view displacement.
+The C++ builder streams edits in ascending order. While building the new
+root it records each payload's output byte position, including any bytes
+in the partial leaf. Detached file inserts retain their input leaves and
+use the old insertion boundary for the output offset.
+
+Only after building the candidate does the editor run modification hooks.
+It updates the compatibility gap from immutable byte spans in reverse
+source order. The candidate is a GC root throughout this step. The undo
+group handles rollback. The adapter checks hook effects and final lengths,
+then publishes the same candidate without reading back the gap. This removes
+the post-edit leaf walk, including the old full comparison when splice
+history was unavailable. A regression test independently recaptures the
+gap after a hook mutates the proposal. Ordinary typing and undo still use
+the splice history described in [EVOLUTION.md](EVOLUTION.md).
+
+Run the editor transaction benchmark after building the Terminal preset.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-transactions
+```
+
+Median elapsed milliseconds across three macOS trials, using the previous
+editor and its matching Lisp at `59fdac7890c` and then the new pair.
+
+| Workload | Gap first | Rope first |
+| --- | ---: | ---: |
+| 100 alternating ASCII/CJK replacements in a 16 MiB buffer | 3.195 | 1.815 |
+| Insert one detached 16 MiB fragment | 0.574 | 0.254 |
+
+Both cases warm the gap first and defer automatic GC. Initial capture,
+file I/O and independent result checks are outside the timed interval.
+The insertion still copies 16 MiB into the compatibility buffer.
+
 ## Shared views in the local editor
 
 The base buffer owns one GC-traced snapshot slot shared by all its

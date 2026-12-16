@@ -344,14 +344,10 @@ one-based buffer positions. No Scheme offset conversion changes.
 A later full-buffer save can replay ordinary edits since that capture.
 If the view extends outside the root or the tick has changed, ordinary
 capture takes over.
-A narrowed transaction checks for a matching whole-buffer root before
-the first edit. If available, it holds that root across modification
-hooks. Buffer writes and hooks stay inside the restriction. For final
-verification, the editor translates the private batch from view-relative
-to buffer-relative character offsets, sharing replacement strings and
-immutable file fragments. It checks the full result while rollback is
-still possible and publishes that root to the cache. Without a current
-whole-buffer root, verification and publication use the accessible range.
+A narrowed transaction selects the current full root when available.
+It checks every range against the view before translating offsets to the
+full root. Buffer writes and hooks stay inside the original restriction.
+Without a matching whole-buffer root it builds the accessible version.
 Public offsets and undo grouping are unchanged. The real Chez suite
 compares a narrowed whitespace edit with the same Elisp batch, verifies
 the whole published text and one-step undo, and rejects an intervening
@@ -434,18 +430,16 @@ skips large deletions using the character index, retains whole interior
 leaves and packs adjacent fragments together. The original root remains
 readable. The result also shares complete index pages where possible.
 
-Before accepting the undo group, the C adapter compares the resulting
-rope with the accessible gap-buffer spans, including the character count.
-Any mismatch aborts the transaction. With an exact history,
-`emacs_rope_matches_after` maps the edits actually made to the buffer
-independently of the proposal. It skips a leaf only when one surviving
-range covers it completely and the old root references the same immutable
-bytes at the mapped offset. It compares every other leaf directly across
-the gap, including all inserted file data. A missing or unusable history
-falls back to comparing every byte. Verification still walks the proposed
-leaf index on the editor thread. The base retains the verified root
-for the next reader. Ordinary editing and undo still modify the gap
-buffer.
+The builder emits each replacement's byte offset in the candidate,
+including pending bytes that have yet to fill a leaf. The native
+transaction holds that candidate across GC and applies its spans to the
+gap in descending source order. A hook can change the original list,
+vectors or strings without changing the candidate. Tick and restriction
+checks guard the hooks. Publication checks the character and byte counts
+and installs the exact root used as the source. The previous post-edit
+leaf comparison and the Lisp loop translating narrowed batches are gone.
+The atomic change group still rolls back failed edits. Ordinary typing
+and undo still write the gap first.
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
 
@@ -569,7 +563,10 @@ Rebuild the editor, portable dump and bundled Lisp together after the
 buffer layout change. Private `cf-emacs--snapshot-cache` and the private
 snapshot parent field are gone. Use `cf-emacs-buffer-snapshot` and
 `cf-emacs-snapshot-text` to read the accessible range. Scheme callers
-keep the same protocol.
+keep the same protocol. The private `internal--snapshot-after-edits`
+primitive has been removed. Extensions should submit the original
+snapshot and ascending edit vector to `cf-emacs-apply-edits` before
+modifying text. Applying edits first would invalidate the snapshot.
 Rebuild the editor with its preloaded Lisp to pick up the change to
 `primitive-undo`. Undoing a deletion now restores markers in sibling
 views of the same text. A hook that detaches a marker or moves it to
@@ -1649,17 +1646,16 @@ moves back up to three bytes. Only the tail of a split delivery needs
 a new string. A truncated final scalar fails the read.
 
 On success the editor joins the fragments and shares the inserted
-leaves with the new snapshot. For insertion the transaction passes
-detached storage to `replace_range`.
+leaves with the new snapshot. The transaction locates the inserted
+span inside that immutable result.
 After the before-change hook, the editor checks that the destination
 still accepts a multibyte insertion with undo. It grows the gap once
 if needed. `emacs_rope_copy` seeks to the first leaf and walks consecutive
 pages directly into the gap without allocating a file-sized Lisp string.
 The normal replacement path handles markers, text properties, tree-sitter
-updates and undo. Hooks see one insertion. The final comparison against
-the buffer still runs inside the undo group.
+updates and undo. Hooks see one insertion.
 
-The gap write, hooks and verification remain synchronous. Peak memory
+The gap write, hooks and root publication remain synchronous. Peak memory
 still grows with file size because both the snapshot and buffer hold
 the text. In three fresh macOS terminal processes per build using the
 16 MiB mixed UTF-8 benchmark below, median peak resident memory fell
@@ -2414,8 +2410,8 @@ length before adding the starting offset. Insertion at either boundary
 is allowed. Out-of-range edits reject the entire reply. Edits anywhere
 in the source or a change of accessible bounds can invalidate the reply.
 
-The editor still captures the full accessible snapshot and verifies the
-whole edited result. In a local macOS terminal run with a live 16 MiB
+The editor still captures the full accessible snapshot and builds a
+candidate from the translated edits. In a local macOS terminal run with a live 16 MiB
 snapshot, a test script counted stdin bytes and proposed inserting the
 count. Three alternating runs gave median launch-to-callback times of
 35.9 ms for 16777216 bytes and 26.3 ms for the last nonempty 64-byte

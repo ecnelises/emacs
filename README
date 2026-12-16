@@ -295,10 +295,10 @@ and undo can refresh just the affected blocks, even inside a narrowed
 region.  Adjacent replacements share one edit record.
 Changing the restriction or losing part of the edit history can still
 require a full scan.  For edits submitted through cf-emacs-apply-edits
-or Chez, the editor verifies the resulting snapshot against the buffer
-before accepting the undo group.  It checks new text directly and can
-skip unchanged blocks when the buffer's edit history confirms their
-position and contents.
+or Chez, the editor builds a complete Rope version before running
+modification hooks.  It copies each replacement from that version
+into the gap and publishes the root after all hooks succeed.  A hook
+that changes the text or accessible bounds aborts the batch.
 See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 

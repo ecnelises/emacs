@@ -1435,10 +1435,10 @@ adjust_after_insert (ptrdiff_t from, ptrdiff_t from_byte,
    rather than a separate delete and insert.
    That way, undo will also handle markers properly.  */
 
-void
-replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
-               bool run_mod_hooks, bool inherit,
-               bool adjust_match_data)
+static void
+replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
+                 bool run_mod_hooks, bool inherit, bool adjust_match_data,
+                 const struct snapshot_span *span)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
@@ -1449,15 +1449,15 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       /* The caller roots NEW across hooks.  A hook can change the
          destination mode or disable undo before we get here.  */
-      if (from != to || run_mod_hooks || !NILP (XSNAPSHOT (new)->source)
+      if ((!span && from != to) || run_mod_hooks || !NILP (XSNAPSHOT (new)->source)
           || NILP (BVAR (current_buffer, enable_multibyte_characters))
           || EQ (BVAR (current_buffer, undo_list), Qt))
         error ("Invalid snapshot insertion target");
-      if (XSNAPSHOT (new)->bytes > BUF_BYTES_MAX - Z_BYTE)
+      if ((span ? span->bytes : XSNAPSHOT (new)->bytes) > BUF_BYTES_MAX - Z_BYTE)
         buffer_overflow ();
       insbuf = NULL;
       insbeg = 0;
-      inschars = XSNAPSHOT (new)->characters;
+      inschars = span ? span->characters : XSNAPSHOT (new)->characters;
     }
   else
 #endif
@@ -1533,7 +1533,7 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (fragment)
     {
       new_is_multibyte = true;
-      insbytes = XSNAPSHOT (new)->bytes;
+      insbytes = span ? span->bytes : XSNAPSHOT (new)->bytes;
       insbeg_ptr = NULL;
     }
   else
@@ -1594,7 +1594,18 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     gap_left (to, to_byte, 0);
 
   if (! EQ (BVAR (current_buffer, undo_list), Qt))
-    deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
+    {
+      /* A before-change hook can re-enable fontification.  Do not
+         apply precomputed coordinates after a recursive text edit.  */
+      modiff_count tick = CHARS_MODIFF;
+      struct buffer *target = current_buffer;
+      ptrdiff_t begin = BEGV, limit = ZV;
+      deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
+      if (span && (target != current_buffer || tick != CHARS_MODIFF
+                   || begin != BEGV || limit != ZV
+                   || EQ (BVAR (current_buffer, undo_list), Qt)))
+        error ("Buffer changed while recording snapshot undo");
+    }
 
   GAP_SIZE += nbytes_del;
   ZV -= nchars_del;
@@ -1620,7 +1631,9 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 #ifdef EMACS_CORE
   if (fragment)
     {
-      if (!emacs_rope_copy (XSNAPSHOT (new)->rope, 0, insbytes, GPT_ADDR))
+      size_t offset = span ? span->offset : 0;
+      if (!emacs_rope_copy (XSNAPSHOT (new)->rope, offset, offset + insbytes,
+                            GPT_ADDR))
         emacs_abort ();
     }
   else
@@ -1704,6 +1717,22 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 }
 
+void
+replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
+               bool run_mod_hooks, bool inherit, bool adjust_match_data)
+{
+  replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data, NULL);
+}
+
+#ifdef EMACS_CORE
+void
+replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
+                       const struct snapshot_span *span)
+{
+  replace_range_1 (from, to, candidate, false, false, false, span);
+}
+#endif
+
 /* Replace the text from character positions FROM to TO with
    the text in INS of length INSCHARS.
    Keep the text properties that applied to the old characters

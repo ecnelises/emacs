@@ -17,7 +17,7 @@
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
 (declare-function internal--snapshot-branch "editfns.c" (storage batch))
-(declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
+(declare-function internal--snapshot-commit "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
 
 (declare-function internal--snapshot-root "editfns.c" (&optional buffer))
@@ -178,39 +178,10 @@ past the line end.  Do not round or spill into the next line."
           edits)
     prepared))
 
-(defun cf-emacs--full-snapshot-for-edit (storage)
-  "Return a current full-buffer root enclosing the narrowed STORAGE."
-  (when (and storage (buffer-narrowed-p) (fboundp 'internal--snapshot-restrict))
-    (let ((root (internal--snapshot-root)))
-      ;; Check before running any hooks.  They can capture intermediate
-      ;; versions, replacing both the cache entry and its edit history.
-      (when (and root (not (eq root storage)))
-        (save-restriction
-          (widen)
-          (and (not (buffer-narrowed-p))
-               (eq root (internal--snapshot-restrict root))
-               root))))))
-
-(defun cf-emacs--verify-batch (storage batch begin full)
-  "Verify BATCH against STORAGE or its enclosing FULL root.
-Only the immutable edit plan uses translated offsets.  Buffer edits and
-their hooks run with the original restriction starting at BEGIN."
-  (if (not full)
-      (internal--snapshot-after-edits storage batch)
-    (save-restriction
-      (widen)
-      (let ((offset (- begin (point-min))))
-        (internal--snapshot-after-edits
-         full (if (zerop offset) batch
-                (mapcar (pcase-lambda (`[,a ,b ,text])
-                          (vector (+ offset a) (+ offset b) text))
-                        batch)))))))
-
 (defun cf-emacs--commit-batch (begin batch storage)
   "Apply BATCH relative to BEGIN, updating native STORAGE when present."
   ;; A hook that rewrote the buffer must not run again during rollback.
-  (let ((full (cf-emacs--full-snapshot-for-edit storage))
-        (inhibited inhibit-modification-hooks)
+  (let ((inhibited inhibit-modification-hooks)
         (inhibit-modification-hooks t))
     (save-excursion
       (save-restriction
@@ -218,12 +189,11 @@ their hooks run with the original restriction starting at BEGIN."
           (let ((inhibit-modification-hooks inhibited)
                 (buffer-access-fontify-functions nil))
             (with-undo-amalgamate
-              (pcase-dolist (`[,a ,b ,replacement] batch)
-                ;; Pass detached fragments through to the gap writer.
-                (internal--snapshot-replace (+ begin a) (+ begin b) replacement)))
-            ;; A mismatch must abort while rollback is still possible.
-            (when (and storage (not (stringp storage)))
-              (cf-emacs--verify-batch storage batch begin full))))))))
+              (if (and storage (not (stringp storage)))
+                  (internal--snapshot-commit storage batch)
+                (pcase-dolist (`[,a ,b ,replacement] batch)
+                  (internal--snapshot-replace (+ begin a) (+ begin b)
+                                              replacement))))))))))
 
 (defvar cf-emacs--committing nil
   "Base buffers with an active snapshot transaction on this call stack.")

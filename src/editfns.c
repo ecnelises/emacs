@@ -1719,21 +1719,27 @@ bind_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 }
 
 static Lisp_Object
-publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+install_snapshot (Lisp_Object result, ptrdiff_t origin)
 {
-  Lisp_Object result = bind_snapshot (s, allocated);
+  struct Lisp_Snapshot *s = XSNAPSHOT (result);
   XBUFFER (s->source)->snapshot_root_ = result;
   struct snapshot_history *history = current_buffer->text->snapshot_history;
   if (history)
     {
       history->version = CHARS_MODIFF;
       history->exact_through = CHARS_MODIFF;
-      history->begin = BEGV;
+      history->begin = s->begin;
       history->base_bytes = s->bytes;
-      history->origin = BEGV_BYTE;
+      history->origin = origin;
       history->count = 0;
     }
   return result;
+}
+
+static Lisp_Object
+publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+{
+  return install_snapshot (bind_snapshot (s, allocated), BEGV_BYTE);
 }
 
 DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
@@ -1977,17 +1983,29 @@ The resulting storage is detached from any buffer.  */)
   return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, allocated));
 }
 
-/* A detached root never updates a buffer's capture history.  */
+static void apply_snapshot_edit (ptrdiff_t, ptrdiff_t, Lisp_Object, ptrdiff_t,
+                                 const struct snapshot_span *);
+
+/* Build the complete immutable result before invoking any hook.  The
+   gap writer consumes only spans from that result, never the proposal.  */
 static Lisp_Object
 derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
+  struct Lisp_Snapshot *base = XSNAPSHOT (storage);
   if (!detached
-      && (!EQ (XSNAPSHOT (storage)->source, snapshot_owner ())
-          || XSNAPSHOT (storage)->begin != BEGV
-          || NILP (BVAR (current_buffer, enable_multibyte_characters))))
-    error ("Snapshot source changed");
+      && (!EQ (base->source, snapshot_owner ()) || base->version != CHARS_MODIFF
+          || base->begin != BEGV || base->characters != ZV - BEGV
+          || base->bytes != ZV_BYTE - BEGV_BYTE
+          || NILP (BVAR (current_buffer, enable_multibyte_characters))
+          || EQ (BVAR (current_buffer, undo_list), Qt)))
+    error ("Stale snapshot or invalid edit target");
+  bool full = !detached && current_buffer_rope ();
+  ptrdiff_t shift = full ? BEGV - BEG : 0;
+  ptrdiff_t size = base->characters;
+  if (full)
+    storage = BVAR (XBUFFER (base->source), snapshot_root);
   CHECK_LIST (batch);
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
@@ -1996,6 +2014,9 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   USE_SAFE_ALLOCA;
   struct emacs_rope_edit_range *edits;
   SAFE_NALLOCA (edits, 1, count);
+  size_t *offsets = NULL;
+  if (!detached)
+    SAFE_NALLOCA (offsets, 1, count);
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   /* Borrow string data only after all allocations.  The editor commits
@@ -2008,17 +2029,24 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       if (!VECTORP (edit) || ASIZE (edit) != 3
           || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1)))
         error ("Invalid edit");
+      if (XFIXNAT (AREF (edit, 0)) > size || XFIXNAT (AREF (edit, 1)) > size)
+        error ("Edit outside snapshot");
       Lisp_Object text = AREF (edit, 2);
       if (count == 1 && EQ (AREF (edit, 0), AREF (edit, 1))
           && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
         {
+          if (!NILP (XSNAPSHOT (text)->source))
+            error ("Expected detached insertion");
           fragment = XSNAPSHOT (text)->rope;
-          edits[0].start = XFIXNAT (AREF (edit, 0));
+          size_t at = XFIXNAT (AREF (edit, 0)) + shift;
+          edits[0] = (struct emacs_rope_edit_range) {
+            at, at, NULL, XSNAPSHOT (text)->bytes, XSNAPSHOT (text)->characters
+          };
           break;
         }
       CHECK_STRING (text);
       edits[i - 1] = (struct emacs_rope_edit_range) {
-        XFIXNAT (AREF (edit, 0)), XFIXNAT (AREF (edit, 1)),
+        XFIXNAT (AREF (edit, 0)) + shift, XFIXNAT (AREF (edit, 1)) + shift,
         SDATA (text), SBYTES (text), SCHARS (text)
       };
     }
@@ -2026,36 +2054,46 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   const struct emacs_rope *previous = XSNAPSHOT (storage)->rope;
   s->rope = fragment
     ? emacs_rope_insert (previous, edits[0].start, &fragment, 1, &allocated)
-    : emacs_rope_edit (previous, edits, count, &allocated);
+    : emacs_rope_edit (previous, edits, count, offsets, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
         memory_full (XSNAPSHOT (storage)->bytes);
       error ("Invalid snapshot edits");
     }
+  Lisp_Object candidate = detached_snapshot (s, allocated);
   if (detached)
-    return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, allocated));
+    return SAFE_FREE_UNBIND_TO (roots, candidate);
+  record_gc_roots (&candidate, 1);
+  if (fragment && !emacs_rope_byte_offset (previous, edits[0].start, offsets))
+    emacs_abort ();
 
-  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
-  const struct snapshot_history *history = current_buffer->text->snapshot_history;
-  bool exact = exact_snapshot_history (history, XSNAPSHOT (storage));
-  if (!emacs_rope_matches_after (s->rope, ZV - BEGV,
-                                 BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
-                                 BYTE_POS_ADDR (split), ZV_BYTE - split, previous,
-                                 exact ? history->changes : NULL,
-                                 exact ? history->count : 0, NULL))
+  ptrdiff_t begin = full ? BEG : BEGV;
+  for (ptrdiff_t i = count; i-- > 0; )
     {
-      emacs_rope_release (s->rope);
-      s->rope = NULL;
-      error ("Snapshot edit disagrees with buffer text");
+      const struct emacs_rope_edit_range *e = &edits[i];
+      if (e->start == e->end && !e->characters)
+        continue;
+      struct snapshot_span span = {offsets[i], e->bytes, e->characters};
+      apply_snapshot_edit (begin + e->start, begin + e->end, candidate,
+                           span.characters, &span);
     }
-  return SAFE_FREE_UNBIND_TO (roots, publish_snapshot (s, allocated));
+
+  s = XSNAPSHOT (candidate);
+  ptrdiff_t origin = full ? BEG_BYTE : BEGV_BYTE;
+  if (s->characters != (full ? Z : ZV) - begin
+      || s->bytes != (full ? Z_BYTE : ZV_BYTE) - origin)
+    error ("Snapshot edit changed buffer bounds");
+  s->source = snapshot_owner ();
+  s->version = CHARS_MODIFF;
+  s->begin = begin;
+  return SAFE_FREE_UNBIND_TO (roots, install_snapshot (candidate, origin));
 }
 
-DEFUN ("internal--snapshot-after-edits", Finternal__snapshot_after_edits,
-       Sinternal__snapshot_after_edits, 2, 2, 0,
-       doc: /* Derive a new snapshot from STORAGE and descending BATCH.
-Verify the edited text against the current buffer before publishing.  */)
+DEFUN ("internal--snapshot-commit", Finternal__snapshot_commit,
+       Sinternal__snapshot_commit, 2, 2, 0,
+       doc: /* Build and apply descending BATCH from current STORAGE.
+Call inside an atomic change group.  Return the published root.  */)
   (Lisp_Object storage, Lisp_Object batch)
 {
   return derive_snapshot (storage, batch, false);
@@ -2299,6 +2337,35 @@ check_snapshot_target (Lisp_Object source, modiff_count version,
     error ("Buffer changed during snapshot edit");
 }
 
+static void
+apply_snapshot_edit (ptrdiff_t from, ptrdiff_t to, Lisp_Object text,
+                     ptrdiff_t length, const struct snapshot_span *span)
+{
+  ptrdiff_t begin = BEGV, limit = ZV;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object source = Fcurrent_buffer ();
+  record_gc_roots (&source, 1);
+  record_gc_roots (&text, 1);
+  modiff_count version = CHARS_MODIFF;
+  prepare_to_modify_buffer_1 (from, to, NULL);
+  /* A before-change callback can invalidate even the cache bounds.  */
+  check_snapshot_target (source, version, begin, limit);
+  invalidate_buffer_caches (current_buffer, from, to);
+#ifdef EMACS_CORE
+  if (span)
+    replace_snapshot_span (from, to, text, span);
+  else
+#endif
+    replace_range (from, to, text, false, false, false);
+  version = CHARS_MODIFF;
+  limit = limit - (to - from) + length;
+  signal_after_change (from, to - from, length);
+  check_snapshot_target (source, version, begin, limit);
+  update_compositions (from, from + length, CHECK_BORDER);
+  check_snapshot_target (source, version, begin, limit);
+  unbind_to (roots, Qnil);
+}
+
 DEFUN ("internal--snapshot-replace", Finternal__snapshot_replace,
        Sinternal__snapshot_replace, 3, 3, 0,
        doc: /* Replace START through END with TEXT inside a change group.
@@ -2329,23 +2396,8 @@ Reject intervening character or restriction changes made by hooks.  */)
   if (from == to && !length)
     return Qnil;
 
-  specpdl_ref roots = SPECPDL_INDEX ();
-  Lisp_Object source = Fcurrent_buffer ();
-  record_gc_roots (&source, 1);
-  record_gc_roots (&text, 1);
-  modiff_count version = CHARS_MODIFF;
-  prepare_to_modify_buffer_1 (from, to, NULL);
-  /* A before-change callback can invalidate even the cache bounds.  */
-  check_snapshot_target (source, version, begin, limit);
-  invalidate_buffer_caches (current_buffer, from, to);
-  replace_range (from, to, text, false, false, false);
-  version = CHARS_MODIFF;
-  limit = limit - (to - from) + length;
-  signal_after_change (from, to - from, length);
-  check_snapshot_target (source, version, begin, limit);
-  update_compositions (from, from + length, CHECK_BORDER);
-  check_snapshot_target (source, version, begin, limit);
-  return unbind_to (roots, Qnil);
+  apply_snapshot_edit (from, to, text, length, NULL);
+  return Qnil;
 }
 
 DEFUN ("buffer-substring-no-properties", Fbuffer_substring_no_properties,
@@ -5641,7 +5693,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_utf16);
   defsubr (&Sinternal__snapshot_utf8_chunks);
   defsubr (&Sinternal__snapshot_fragment);
-  defsubr (&Sinternal__snapshot_after_edits);
+  defsubr (&Sinternal__snapshot_commit);
   defsubr (&Sinternal__snapshot_branch);
   defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_local_p);

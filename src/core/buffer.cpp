@@ -102,7 +102,7 @@ Buffer::commit (const Transaction &tx, size_t limit)
     }
   size_t allocated;
   auto root = emacs_rope_edit (head.storage.root.get (), edits.data (),
-                               edits.size (), &allocated);
+                               edits.size (), nullptr, &allocated);
   if (!root)
     {
       if (allocated == SIZE_MAX)

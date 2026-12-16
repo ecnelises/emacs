@@ -123,29 +123,17 @@ struct emacs_rope_edit_range
   size_t bytes, characters;
 };
 
+/* When supplied, OUTPUT receives the starting byte of each replacement
+   in the resulting immutable text.  Ignore these offsets on failure.  */
 struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
-                                   size_t count, size_t *allocated);
+                                   size_t count, size_t *output, size_t *allocated);
 /* Insert immutable PARTS at character OFFSET, retaining their leaves.
    A null SOURCE denotes an empty document for concatenation.  */
 struct emacs_rope *emacs_rope_insert (const struct emacs_rope *source,
                                      size_t offset,
                                      const struct emacs_rope *const *parts,
                                      size_t count, size_t *allocated);
-bool emacs_rope_matches (const struct emacs_rope *rope, size_t characters,
-                         const unsigned char *left, size_t left_size,
-                         const unsigned char *right, size_t right_size);
-
-/* As for emacs_rope_splice, CHANGES must describe every mutation of
-   PREVIOUS.  Skip only identical leaves at proven surviving offsets.
-   On success COMPARED, if supplied, counts bytes checked against the gap.  */
-bool emacs_rope_matches_after (const struct emacs_rope *rope, size_t characters,
-                               const unsigned char *left, size_t left_size,
-                               const unsigned char *right, size_t right_size,
-                               const struct emacs_rope *previous,
-                               const struct emacs_rope_change *changes,
-                               size_t count, size_t *compared);
-
 /* Validate edits in the order they will be executed, from right to
    left.  Initialize both fields to the accessible character count.
    The suffix already planned can never shift an earlier edit.  */

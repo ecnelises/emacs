@@ -292,29 +292,65 @@
             (when (zerop (% round 6)) (garbage-collect))
             (should (equal (buffer-string) (cf-emacs-snapshot-text branch)))))))))
 
-(ert-deftest core-snapshot-verify-actual-edits ()
+(ert-deftest core-snapshot-commit-before-hooks ()
   (with-temp-buffer
-    (insert (make-string 500000 ?a))
-    (let ((base (internal--buffer-snapshot)))
-      (goto-char 430001)
-      (search-forward "a")
-      (replace-match "b" t t)
-      (goto-char 90001)
-      (insert "中")
-      ;; The omitted edit lies in a leaf shared with BASE.  A matching
-      ;; byte count and character count cannot prove this proposal.
-      (should-error (internal--snapshot-after-edits base '([90000 90000 "中"])))
-      (should-error (internal--snapshot-after-edits
-                     base '([430000 430001 "b"] [90000 90000 "文"])))
-      (let ((next (internal--snapshot-after-edits
-                   base '([430000 430001 "b"] [90000 90000 "中"]))))
-        (should (equal (internal--snapshot-copy-text next) (buffer-string)))
-        ;; An untracked in-place rewrite disables all shortcuts.
-        (subst-char-in-region 2 3 ?a ?x)
-        (goto-char (point-max))
-        (insert "!")
-        (should-error (internal--snapshot-after-edits
-                       next '([500001 500001 "!"])))))))
+    (buffer-enable-undo)
+    (insert "前abc😀def後")
+    (let* ((base (internal--buffer-snapshot))
+           (text (copy-sequence "A"))
+           (batch (list (vector 5 8 "新字") (vector 1 3 text)))
+           (calls 0)
+           (before-change-functions
+            (list (lambda (&rest _)
+                    (when (= 1 (cl-incf calls))
+                      ;; Even the private plan can be mutated by Lisp.
+                      (aset text 0 ?Z)
+                      (aset (cadr batch) 0 0)
+                      (setcdr batch nil))
+                    (garbage-collect))))
+           (result (atomic-change-group (internal--snapshot-commit base batch))))
+      (should (= calls 2))
+      (should (eq result (internal--snapshot-root)))
+      (should (equal "前Ac😀新字後" (internal--snapshot-copy-text result)))
+      ;; Force a fresh capture from the compatibility storage.  Reading
+      ;; buffer-string alone could observe the published candidate twice.
+      (should (equal "前Ac😀新字後"
+                     (internal--snapshot-copy-text (internal--buffer-snapshot))))
+      (should (equal "前abc😀def後" (internal--snapshot-copy-text base)))
+      (should-error (internal--snapshot-commit base '([1 2 "x"])))
+      (should (= calls 2)))))
+
+(ert-deftest core-snapshot-commit-recursive-undo-read ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "abcd")
+    (let ((before-change-functions
+           (list (lambda (&rest _)
+                   (setq buffer-access-fontify-functions
+                         (list (lambda (&rest _)
+                                 (setq buffer-access-fontify-functions nil)
+                                 (subst-char-in-region 3 4 ?c ?x))))))))
+      (should-error (cf-emacs-apply-edits (cf-emacs-buffer-snapshot)
+                                          [[0 1 "z"]]))
+      (should (equal "abcd" (internal--snapshot-copy-text
+                             (internal--buffer-snapshot)))))))
+
+(ert-deftest core-snapshot-commit-rejects-before-writing ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "前abcd後")
+    (cf-emacs-buffer-snapshot)
+    (narrow-to-region 2 6)
+    (let* ((base (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot)))
+           (calls 0)
+           (before-change-functions (list (lambda (&rest _) (cl-incf calls)))))
+      (dolist (plan '(([4 5 "X"]) ([2 3 "z"] [1 4 "x"]) ([0 1 "!"] [2 3 "?"])))
+        (should-error (internal--snapshot-commit base plan)))
+      (should (zerop calls))
+      (should (equal "abcd" (buffer-string)))
+      (subst-char-in-region 2 3 ?a ?x)
+      (should-error (internal--snapshot-commit base '([0 1 "a"])))
+      (should (equal "xbcd" (buffer-string))))))
 
 (ert-deftest core-snapshot-branch-sharing ()
   (with-temp-buffer
@@ -1139,7 +1175,10 @@
           (setq expected (apply #'concat (nreverse pieces)))
           (let ((next (cf-emacs-buffer-snapshot)))
             (when (zerop (% round 10)) (garbage-collect))
-            (should (equal expected (buffer-string)))
+            ;; Rebuild independently from the compatibility text.  A
+            ;; normal string read would reuse the published root.
+            (should (equal expected (internal--snapshot-copy-text
+                                     (internal--buffer-snapshot))))
             (should (equal expected (cf-emacs-snapshot-text next)))))))))
 
 (ert-deftest core-snapshot-divergence ()
@@ -1185,6 +1224,8 @@
       (should (eq (get-text-property right 'face) 'italic))
       (should (equal (buffer-substring-no-properties left right)
                      (make-string 600000 ?😸)))
+      (should (equal (internal--snapshot-copy-text (internal--buffer-snapshot))
+                     (concat "a😀" (make-string 600000 ?😸) "中z")))
       (undo-only 1)
       (should (equal-including-properties original (buffer-string)))
       (should (= left right 3)))))

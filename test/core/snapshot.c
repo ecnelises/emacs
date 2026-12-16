@@ -84,27 +84,6 @@ versions (void)
   CHECK (local && emacs_rope_local (local) && matches (local, changed, size + 4));
   CHECK (emacs_rope_copied (local) == 32768 + 4);
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (local, 21, &m));
-  size_t compared;
-  CHECK (emacs_rope_matches_after (local, size + 1, changed, pos,
-                                   changed + pos, size + 4 - pos,
-                                   a, &insert, 1, &compared));
-  CHECK (compared == 32768 + 4);
-  /* The proposal retained a leaf touched by an extra equal-size edit.
-     Check the whole leaf even when the gap splits it.  */
-  struct emacs_rope_change actual[] = {insert, {42, 1, 1}};
-  changed[42] ^= 1;
-  CHECK (!emacs_rope_matches_after (local, size + 1, changed, 42,
-                                    changed + 42, size + 4 - 42,
-                                    a, actual, 2, NULL));
-  changed[42] ^= 1;
-  CHECK (emacs_rope_matches_after (local, size + 1, changed, 42,
-                                   changed + 42, size + 4 - 42,
-                                   a, actual, 2, &compared));
-  CHECK (compared == 2 * 32768 + 4);
-  /* Unusable history falls back to comparing every byte.  */
-  CHECK (emacs_rope_matches_after (local, size + 1, changed, size + 4,
-                                   NULL, 0, a, &remove, 1, &compared));
-  CHECK (compared == size + 4);
   struct emacs_rope *restored = emacs_rope_splice (local, size, original, size,
                                                    NULL, 0, &remove, 1, &allocated);
   emacs_rope_release (local);
@@ -134,24 +113,25 @@ versions (void)
     {0, 0, marker, 1, 1}, {0, 0, marker + 1, 1, 1},
     {size + 1, size + 1, marker, 2, 2}
   };
-  struct emacs_rope *p = emacs_rope_edit (b, edits, 3, &allocated);
+  size_t offsets[3];
+  struct emacs_rope *p = emacs_rope_edit (b, edits, 3, offsets, &allocated);
+  CHECK (p && offsets[0] == 0 && offsets[1] == 1 && offsets[2] == size + 6);
   CHECK (p && emacs_rope_copied (p) == 4);
   CHECK (emacs_rope_span (p, pos + 2, &n) == emacs_rope_span (b, pos, &m));
   CHECK (!memcmp (emacs_rope_span (p, 0, &n), marker, 2));
   CHECK (n == 2);
   CHECK (!memcmp (emacs_rope_span (p, size + 6, &n), marker, 2));
   struct emacs_rope_edit_range cut = {2, size + 3, NULL, 0, 0};
-  struct emacs_rope *q = emacs_rope_edit (p, &cut, 1, &allocated);
+  struct emacs_rope *q = emacs_rope_edit (p, &cut, 1, NULL, &allocated);
   emacs_rope_release (p);
-  CHECK (q && emacs_rope_matches (q, 4, marker, 2, marker, 2));
-  CHECK (!emacs_rope_matches (q, 4, marker, 2, changed, 2));
-  CHECK (!emacs_rope_matches (q, 3, marker, 2, marker, 2));
+  const unsigned char expected[] = {0, 'x', 0, 'x'};
+  CHECK (q && matches (q, expected, sizeof expected));
   emacs_rope_release (q);
   edits[0].end = 1;
-  CHECK (!emacs_rope_edit (b, edits, 3, &allocated));
+  CHECK (!emacs_rope_edit (b, edits, 3, NULL, &allocated));
   edits[0].characters = 2;
-  CHECK (!emacs_rope_edit (b, edits, 1, &allocated));
-  CHECK (!emacs_rope_edit (b, NULL, 1, &allocated));
+  CHECK (!emacs_rope_edit (b, edits, 1, NULL, &allocated));
+  CHECK (!emacs_rope_edit (b, NULL, 1, NULL, &allocated));
   /* Two ordinary insertions shift the interior by one byte.  The
      second offset is in the coordinate system after the first edit.  */
   static unsigned char scattered[size + 2];
@@ -282,7 +262,7 @@ lines (void)
   CHECK (!emacs_rope_find_newline (a, 0, page, 0, &found, &hit));
   CHECK (found == 1 && hit.character == end + 1);
   struct emacs_rope_edit_range edit = {0, 0, (const unsigned char *) "\n\n", 2, 2};
-  struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, &allocated);
+  struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, NULL, &allocated);
   CHECK (b && emacs_rope_shared_pages (b) >= 2);
   emacs_rope_release (a);
   size_t pos;
@@ -351,7 +331,7 @@ pages (void)
   struct emacs_rope_edit_range cuts[] = {
     {0, 1, NULL, 0, 0}, {size + 1, size + 2, NULL, 0, 0}
   };
-  struct emacs_rope *c = emacs_rope_edit (b, cuts, 2, &allocated);
+  struct emacs_rope *c = emacs_rope_edit (b, cuts, 2, NULL, &allocated);
   CHECK (c && emacs_rope_shared_pages (c) >= 1);
   emacs_rope_release (b);
   CHECK (matches (c, text, size));

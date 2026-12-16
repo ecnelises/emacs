@@ -1005,6 +1005,8 @@
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-marker-relocation core-marker-indirect-undo
+                          core-snapshot-commit-before-hooks
+                          core-snapshot-commit-rejects-before-writing
                           core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion
                           core-snapshot-indirect-shared-root
