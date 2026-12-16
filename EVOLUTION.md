@@ -1344,14 +1344,19 @@ after streaming, including a final lookup by path. This can detect a
 replacement during the read. It cannot detect changes after the last check.
 
 For both inserts and visits, the process filter receives raw bytes.
-It waits for one byte beyond a 1 MiB boundary or the declared end of
-the payload. If the cut falls inside a scalar it moves back up to three
-bytes, carrying the tail into the next fragment. The C++ rope builder
-validates UTF-8 and counts characters as it indexes the bytes on the
-editor thread. A truncated final scalar fails the read. This avoids
-decoding the same payload through the process coding system first.
+It passes a vector of unibyte strings to the C++ rope builder. The
+builder copies from those strings directly into immutable leaves and
+validates UTF-8 while indexing them on the editor thread. It retains
+no pointers into Lisp strings after returning. The filter freezes at
+most 1 MiB per fragment and flushes early at 1,024 pending strings
+to bound the descriptor array for tiny reads. It reserves one byte of
+lookahead until the declared end of the payload. A cut inside a scalar
+moves back up to three bytes. Only the tail of a split delivery needs
+a new string. A truncated final scalar fails the read.
+
 On success the editor joins the fragments and shares the inserted
-leaves with the new snapshot. The transaction passes detached storage to `replace_range`.
+leaves with the new snapshot. For insertion the transaction passes
+detached storage to `replace_range`.
 After the before-change hook, the editor checks that the destination
 still accepts a multibyte insertion with undo. It grows the gap once
 if needed. `emacs_rope_copy` seeks to the first leaf and walks consecutive
@@ -1377,9 +1382,23 @@ for insertion and 5.25 to 3.63 ms for visits. The insertion sentinel
 rose from 1.20 to 1.37 ms. Smaller 128 KiB fragments triggered more
 garbage collections and took longer overall on this machine.
 
+A follow-up comparison removed the per-fragment Lisp string concatenation.
+Across five fresh processes per operation and build, median peak resident
+memory for insertion fell from 70.6 to 68.3 MiB and total time from 58.5
+to 51.1 ms. For visits these figures went from 70.7 to 68.4 MiB and
+66.7 to 51.5 ms. Process-wide GC counts fell from 13 to 10. The longest
+insertion filter call did not improve (median 3.65 to 3.74 ms). An
+earlier trial immediately after a rebuild took 418 ms overall. The
+benchmark below now reports GC counts and time during the operation
+separately from startup.
+
 Rebuild the editor with the Lisp files. The capability requires both the
 reader executable and native UTF-8 fragment support. Existing Elisp commands
-and Chez scripts need no changes. Use the standard file commands for
+and Chez scripts need no changes. Code using the private
+`internal--snapshot-utf8-fragment` primitive should pass a vector of
+unibyte strings and a byte limit to `internal--snapshot-utf8-chunks`.
+It returns `[bytes-consumed character-count storage]`. Retain any
+unconsumed bytes for the next call. Use the standard file commands for
 new files, coding detection, remote paths and file name handlers.
 
 ### Cocoa file selection

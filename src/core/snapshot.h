@@ -20,6 +20,17 @@ enum { EMACS_ROPE_BLOCK_BYTES = 32768 };
 enum { EMACS_PAGE_RANGE_MAX = 8,
        EMACS_PAGE_DRAFT_BYTES = (EMACS_PAGE_RANGE_MAX + 1) * EMACS_ROPE_BLOCK_BYTES };
 struct emacs_rope;
+/* Borrow disjoint byte strings only during capture.  Freeze up to LIMIT
+   bytes, backing up to a scalar boundary if more input follows.  Use
+   emacs_rope_end to determine how many bytes were consumed.  */
+struct emacs_utf8_chunk
+{
+  const unsigned char *data;
+  size_t size;
+};
+struct emacs_rope *emacs_rope_from_chunks (const struct emacs_utf8_chunk *chunks,
+                                          size_t count, size_t limit,
+                                          size_t *allocated);
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);

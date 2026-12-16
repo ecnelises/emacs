@@ -10,7 +10,7 @@
 (require 'cf-emacs-snapshot)
 
 (declare-function internal--snapshot-fragment "editfns.c" (text))
-(declare-function internal--snapshot-utf8-fragment "editfns.c" (data start end))
+(declare-function internal--snapshot-utf8-chunks "editfns.c" (chunks limit))
 
 (declare-function internal--snapshot-load "editfns.c" (fragment))
 
@@ -21,33 +21,39 @@
 
 (cl-defstruct (cf-emacs--read (:constructor cf-emacs--make-read))
   (header "") visit coding version expected (bytes 0) (characters 0)
-  (pending 0) chunks fragments failure)
+  (pending 0) (deliveries 0) chunks fragments failure)
 
 (defconst cf-emacs--read-block (* 1024 1024)
   "Maximum UTF-8 bytes per immutable file fragment.")
 
+(defconst cf-emacs--read-max-deliveries 1024
+  "Maximum number of pipe strings retained before indexing a fragment.")
+
 (defun cf-emacs--freeze-read (state &optional more)
   "Freeze pending UTF-8 bytes in STATE, retaining a tail if MORE will arrive."
-  (when (cf-emacs--read-chunks state)
-    (let* ((data (apply #'concat (nreverse (cf-emacs--read-chunks state))))
-           (size (length data))
-           (start 0))
-      ;; Look one byte past the cut.  The next delivery may complete a
-      ;; scalar at the end of DATA.  At EOF validate the entire tail.
-      (while (> (- size start) (if more cf-emacs--read-block 0))
-        (let* ((cut (min size (+ start cf-emacs--read-block)))
-               (end cut))
-          (while (and (< end size) (> end (- cut 3))
-                      (= (logand (aref data end) #xc0) #x80))
-            (cl-decf end))
-          (pcase-let ((`(,count . ,storage)
-                       (internal--snapshot-utf8-fragment data start end)))
-            (cl-incf (cf-emacs--read-characters state) count)
-            (push storage (cf-emacs--read-fragments state)))
-          (setq start end)))
-      (setf (cf-emacs--read-chunks state)
-            (when (< start size) (list (substring data start)))
-            (cf-emacs--read-pending state) (- size start)))))
+  (let ((chunks (nreverse (cf-emacs--read-chunks state)))
+        (pending (cf-emacs--read-pending state)))
+    ;; Bound the descriptor array even for one-byte pipe reads.  Leave
+    ;; one byte for lookahead when flushing a short, unfinished block.
+    (while (or (> pending (if more cf-emacs--read-block 0))
+               (>= (cf-emacs--read-deliveries state) cf-emacs--read-max-deliveries))
+      (pcase-let ((`[,bytes ,count ,storage]
+                   (internal--snapshot-utf8-chunks
+                    (vconcat chunks)
+                    (if more (min (1- pending) cf-emacs--read-block)
+                      cf-emacs--read-block))))
+        (cl-incf (cf-emacs--read-characters state) count)
+        (push storage (cf-emacs--read-fragments state))
+        (cl-decf pending bytes)
+        ;; Retain whole deliveries where possible.  Only a cut inside a
+        ;; delivery needs a new string for the unconsumed tail.
+        (while (and chunks (>= bytes (length (car chunks))))
+          (cl-decf bytes (length (pop chunks))))
+        (when (> bytes 0)
+          (setcar chunks (substring (car chunks) bytes)))
+        (setf (cf-emacs--read-deliveries state) (length chunks))))
+    (setf (cf-emacs--read-chunks state) (nreverse chunks)
+          (cf-emacs--read-pending state) pending)))
 
 (defun cf-emacs--receive-read (state text)
   "Parse the file header and stage raw UTF-8 bytes from TEXT."
@@ -83,15 +89,17 @@
     (when (> (cf-emacs--read-bytes state) (cf-emacs--read-expected state))
       (error "Excess file data"))
     (push text (cf-emacs--read-chunks state))
+    (cl-incf (cf-emacs--read-deliveries state))
     (cl-incf (cf-emacs--read-pending state) (string-bytes text))
     (let ((more (< (cf-emacs--read-bytes state) (cf-emacs--read-expected state))))
-      (when (or (not more) (> (cf-emacs--read-pending state) cf-emacs--read-block))
+      (when (or (not more) (> (cf-emacs--read-pending state) cf-emacs--read-block)
+                (>= (cf-emacs--read-deliveries state) cf-emacs--read-max-deliveries))
         (cf-emacs--freeze-read state more)))))
 
 (defun cf-emacs--file-reader ()
   "Return the absolute name of this build's file reader, if available."
   (let ((reader (expand-file-name "cf-read-file" exec-directory)))
-    (and (fboundp 'internal--snapshot-utf8-fragment)
+    (and (fboundp 'internal--snapshot-utf8-chunks)
          (fboundp 'internal--snapshot-fragment)
          (file-regular-p reader) (file-executable-p reader) reader)))
 
@@ -128,6 +136,8 @@
 When VISIT is non-nil, detect the UTF-8 signature and line endings."
   (let ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
         (default-directory exec-directory)
+        ;; Avoid accumulating multiple blocks in a single filter call.
+        (read-process-output-max (min read-process-output-max cf-emacs--read-block))
         (state (cf-emacs--make-read :visit visit)))
     (make-process
      :name "cf-read-file" :buffer nil

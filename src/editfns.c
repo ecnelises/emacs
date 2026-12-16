@@ -1811,36 +1811,45 @@ detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return result;
 }
 
-DEFUN ("internal--snapshot-utf8-fragment", Finternal__snapshot_utf8_fragment,
-       Sinternal__snapshot_utf8_fragment, 3, 3, 0,
-       doc: /* Freeze unibyte DATA from START to END as strict UTF-8.
-Return (CHARACTER-COUNT . DETACHED-STORAGE).  END is exclusive.  */)
-  (Lisp_Object data, Lisp_Object start, Lisp_Object end)
+DEFUN ("internal--snapshot-utf8-chunks", Finternal__snapshot_utf8_chunks,
+       Sinternal__snapshot_utf8_chunks, 2, 2, 0,
+       doc: /* Freeze up to LIMIT bytes from a vector of unibyte CHUNKS.
+Return [BYTES CHARACTERS STORAGE].  Stop before a scalar spanning LIMIT.
+Reject invalid UTF-8, an incomplete final scalar or a nonempty input
+whose first scalar cannot fit.  */)
+  (Lisp_Object chunks, Lisp_Object limit)
 {
-  CHECK_STRING (data);
-  CHECK_FIXNAT (start);
-  CHECK_FIXNAT (end);
-  if (STRING_MULTIBYTE (data))
-    error ("Expected raw UTF-8 bytes");
-  if (XFIXNAT (start) > XFIXNAT (end) || XFIXNAT (end) > SBYTES (data))
-    args_out_of_range_3 (data, start, end);
-
+  CHECK_VECTOR (chunks);
+  CHECK_FIXNAT (limit);
   specpdl_ref roots = SPECPDL_INDEX ();
-  record_gc_roots (&data, 1);
+  record_gc_roots (&chunks, 1);
+  USE_SAFE_ALLOCA;
+  ptrdiff_t count = ASIZE (chunks);
+  struct emacs_utf8_chunk *parts;
+  SAFE_NALLOCA (parts, 1, count);
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t bytes = XFIXNAT (end) - XFIXNAT (start);
+  /* Borrow string data only after allocating the owner and descriptors.  */
+  for (ptrdiff_t i = 0; i < count; ++i)
+    {
+      Lisp_Object part = AREF (chunks, i);
+      CHECK_STRING (part);
+      if (STRING_MULTIBYTE (part))
+        error ("Expected raw UTF-8 bytes");
+      parts[i] = (struct emacs_utf8_chunk) { SDATA (part), SBYTES (part) };
+    }
   size_t allocated;
-  s->rope = emacs_rope_from_utf8 (SDATA (data) + XFIXNAT (start), bytes,
-                                  &allocated);
+  s->rope = emacs_rope_from_chunks (parts, count, XFIXNAT (limit), &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
-        memory_full (bytes);
-      error ("Invalid UTF-8 fragment");
+        memory_full (XFIXNAT (limit));
+      error ("Invalid UTF-8 fragment or byte limit");
     }
   Lisp_Object result = detached_snapshot (s, allocated);
-  return unbind_to (roots, Fcons (make_fixnum (s->characters), result));
+  record_gc_roots (&result, 1);
+  return SAFE_FREE_UNBIND_TO (roots, CALLN (Fvector, make_fixnum (s->bytes),
+                                          make_fixnum (s->characters), result));
 }
 
 DEFUN ("internal--snapshot-fragment", Finternal__snapshot_fragment,
@@ -5532,7 +5541,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);
   defsubr (&Sinternal__snapshot_line_at);
-  defsubr (&Sinternal__snapshot_utf8_fragment);
+  defsubr (&Sinternal__snapshot_utf8_chunks);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);
   defsubr (&Sinternal__snapshot_branch);

@@ -192,11 +192,10 @@ After loading cf-emacs-refactoring, try M-x cf-emacs-insert-file-async
 in an editable text buffer with undo enabled.  It reads a local UTF-8
 file in a helper process and inserts it at the original point in one
 undo step.  Changing the target text while it reads cancels the edit.
-The editor receives raw bytes from the helper and validates UTF-8 while
-building immutable fragments of up to 1 MiB each.  It copies their leaves
-directly into the buffer in one edit, avoiding an extra file-sized Lisp
-string.  The snapshot and buffer still occupy memory together,
-and the final edit runs synchronously.
+The editor copies raw pipe data directly into immutable text blocks,
+validating UTF-8 across reads.  Each batch holds up to 1 MiB of text.
+The final edit copies these blocks into the buffer synchronously.
+The snapshot and buffer still occupy memory together.
 
 Use M-x cf-emacs-find-file-async to visit an existing local UTF-8 file.
 It reuses an open buffer, including unsaved edits.  New visits record a

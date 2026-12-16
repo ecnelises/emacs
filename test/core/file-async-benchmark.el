@@ -14,7 +14,9 @@
         (longest 0.0) result)
     (with-temp-buffer
       (buffer-enable-undo)
-      (let* ((start (float-time))
+      (let* ((collections gcs-done)
+             (gc-time gc-elapsed)
+             (start (float-time))
              (process (funcall (if visit #'cf-emacs-find-file-async
                                  #'cf-emacs-insert-file-async)
                                path (lambda (r) (setq result r))))
@@ -39,10 +41,12 @@
                         (= result (buffer-size)))
                 (error "Unexpected read result"))
               (let ((end (float-time)))
-                (message "%d characters, max filter %.2f ms, sentinel %.2f ms, total %.2f ms"
+                (message (concat "%d characters, max filter %.2f ms, sentinel %.2f ms, "
+                                 "total %.2f ms, %d collections (%.2f ms)")
                          (if visit (buffer-size result) result)
                          (* 1000 longest) (* 1000 (- end finish))
-                         (* 1000 (- end start)))))
+                         (* 1000 (- end start)) (- gcs-done collections)
+                         (* 1000 (- gc-elapsed gc-time)))))
           (when (process-live-p process) (delete-process process)))))))
 
 (defun core-benchmark-file-backup ()

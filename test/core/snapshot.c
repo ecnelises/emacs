@@ -354,6 +354,25 @@ main (void)
   CHECK (matches (raw, text, sizeof text));
   emacs_rope_release (raw);
   CHECK (!emacs_rope_from_utf8 (NULL, 1, &allocated));
+  CHECK (!emacs_rope_from_chunks (NULL, 1, 1, &allocated));
+  struct emacs_utf8_chunk overflow[] = {{text, 1}, {text, SIZE_MAX}};
+  CHECK (!emacs_rope_from_chunks (overflow, 2, 1, &allocated));
+  for (size_t split = 0; split <= sizeof text; ++split)
+    {
+      struct emacs_utf8_chunk chunks[] = {
+        {text, split}, {NULL, 0}, {text + split, sizeof text - split}
+      };
+      for (size_t limit = 1; limit <= sizeof text; ++limit)
+        {
+          size_t end = limit;
+          while (end < sizeof text && (text[end] & 0xc0) == 0x80)
+            --end;
+          raw = emacs_rope_from_chunks (chunks, 3, limit, &allocated);
+          CHECK (raw && matches (raw, text, end));
+          CHECK (emacs_rope_end (raw).byte == end);
+          emacs_rope_release (raw);
+        }
+    }
   for (size_t gap = 0; gap <= sizeof text; ++gap)
     {
       bool boundary = gap == sizeof text || (text[gap] & 0xc0) != 0x80;

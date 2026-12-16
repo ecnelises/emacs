@@ -396,7 +396,8 @@ struct emacs_rope
 
   size_t allocation () { return sizeof *this + index.finish () + copied + prefix_bytes; }
 
-  bool fill (Gap gap, size_t pos, size_t end)
+  template<typename Source = Gap>
+  bool fill (Source gap, size_t pos, size_t end)
   {
     while (pos < end)
       {
@@ -447,15 +448,83 @@ struct emacs_rope
   }
 };
 
+namespace {
+// fill reads sequentially except for lookahead at scalar boundaries.
+// Peek from the current chunk so tiny deliveries still take linear time.
+struct ChunkCursor
+{
+  std::span<const emacs_utf8_chunk> chunks;
+  size_t base = 0;
+
+  unsigned char at (size_t pos) const
+  {
+    size_t offset = pos - base;
+    for (const auto &chunk : chunks)
+      {
+        if (offset < chunk.size)
+          return chunk.data[offset];
+        offset -= chunk.size;
+      }
+    std::abort ();
+  }
+
+  void transfer (size_t pos, size_t size, auto op)
+  {
+    for (size_t written = 0; written < size; )
+      {
+        const auto &chunk = chunks.front ();
+        size_t offset = pos + written - base;
+        size_t n = std::min (size - written, chunk.size - offset);
+        if (n)
+          op (written, chunk.data + offset, n);
+        written += n;
+        if (offset + n == chunk.size)
+          {
+            base += chunk.size;
+            chunks = chunks.subspan (1);
+          }
+      }
+  }
+};
+}
+
 emacs_rope *
 emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated)
+{
+  emacs_utf8_chunk chunk {data, bytes};
+  return emacs_rope_from_chunks (&chunk, 1, bytes, allocated);
+}
+
+emacs_rope *
+emacs_rope_from_chunks (const emacs_utf8_chunk *chunks, size_t count,
+                        size_t limit, size_t *allocated)
 try
   {
     *allocated = 0;
-    if (bytes && !data)
+    if (count && !chunks)
       return nullptr;
+    ChunkCursor input {{chunks, count}};
+    size_t bytes = 0;
+    for (const auto &chunk : input.chunks)
+      {
+        if ((chunk.size && !chunk.data) || chunk.size > SIZE_MAX - bytes)
+          return nullptr;
+        bytes += chunk.size;
+      }
+    if (bytes > limit)
+      {
+        bytes = limit;
+        while ((input.at (bytes) & 0xc0) == 0x80)
+          {
+            if (!bytes || limit - bytes == 3)
+              return nullptr;
+            --bytes;
+          }
+        if (!bytes)
+          return nullptr;
+      }
     auto result = std::make_unique<emacs_rope> ();
-    if (!result->fill ({{data, bytes}, {}}, 0, bytes))
+    if (!result->fill (input, 0, bytes))
       return nullptr;
     *allocated = result->allocation ();
     return result.release ();
