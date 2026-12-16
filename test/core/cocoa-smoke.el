@@ -184,11 +184,12 @@
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
-      (let* ((text "😀中e\u0301😺\0a𝄞")
+      (let* ((text "😀中e\u0301😺\0a𝄞𠀀葛\U000e0100か\u3099한")
              (offsets (vconcat (cons 0 (cl-loop with n = 0 for c across text
                                                   collect (cl-incf n (if (> c #xffff) 2 1))))))
              (units (aref offsets (length text))))
         (insert "X" text "Y")
+        (internal--buffer-snapshot)
         (narrow-to-region 2 (1- (point-max)))
         (dotimes (gap (1+ (length text)))
           (goto-char (+ gap (point-min)))
@@ -851,6 +852,7 @@
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (insert "X😀\n中e\u0301\nY")
+      (internal--buffer-snapshot)
       (goto-char 4)
       (insert ".")
       (delete-char -1)
@@ -1008,6 +1010,7 @@
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing
                           core-snapshot-buffer-initialization
+                          core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-staged-file-lifetime
                           core-snapshot-utf8-file-input

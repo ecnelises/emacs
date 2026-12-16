@@ -114,6 +114,14 @@ positions ()
 int
 main ()
 {
+  {
+    auto text = Buffer ("語𠀀한").snapshot ().text ();
+    check (text.byte_offset (2) == 7 && text.character_at_byte (6) == 1);
+    check (text.utf16_offset (2) == 3 && !text.character_at_utf16 (2));
+    check (text.character_at_utf16 (3) == 2 && text.character_at_byte (10) == 3);
+    check (!text.byte_offset (4) && !text.character_at_byte (11));
+    check (!text.utf16_offset (4) && !text.character_at_utf16 (5));
+  }
   cursor_edits ();
   positions ();
   Buffer b ("中😀abc", 2), other ("中😀abc");

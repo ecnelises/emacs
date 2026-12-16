@@ -126,7 +126,8 @@
 (ert-deftest core-utf16-eglot ()
   (require 'eglot)
   (with-temp-buffer
-    (insert "😀\na😺中\nnext")
+    (insert "😀\na𠀀中\n葛\U000e0100か\u3099한")
+    (internal--buffer-snapshot)
     (goto-char 3)
     (dolist (pair '((0 3) (1 4) (2 5) (3 5) (4 6) (99 6)))
       (should (= (cadr pair) (eglot-move-to-utf-16-linepos (car pair))))

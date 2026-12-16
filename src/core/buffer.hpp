@@ -26,6 +26,12 @@ public:
   size_t bytes () const { return emacs_rope_end (root.get ()).byte; }
   size_t characters () const { return emacs_rope_end (root.get ()).character; }
   size_t copied () const { return emacs_rope_copied (root.get ()); }
+  // Zero-based offsets, including EOF.  Interior UTF-8 bytes belong to
+  // their enclosing scalar.  A split UTF-16 surrogate pair has no offset.
+  std::optional<size_t> byte_offset (size_t character) const;
+  std::optional<size_t> character_at_byte (size_t byte) const;
+  std::optional<size_t> utf16_offset (size_t character) const;
+  std::optional<size_t> character_at_utf16 (size_t units) const;
   std::span<const unsigned char> span (size_t offset) const;
   TextStorage slice (size_t begin, size_t end) const;
   std::string read (size_t begin, size_t end) const;

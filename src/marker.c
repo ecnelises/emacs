@@ -31,6 +31,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "window.h"
 #ifdef EMACS_CORE
 #include "core/utf16.h"
+#include "snapshot-history.h"
 #endif
 
 static size_t
@@ -90,6 +91,13 @@ buf_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   if (BUF_Z_BYTE (b) == BUF_Z (b))
     return end - start;
 
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  size_t first, last;
+  if (root && emacs_rope_utf16_offset (root, start - BEG, &first)
+      && emacs_rope_utf16_offset (root, end - BEG, &last))
+    return last - first;
+#endif
   struct buffer_text *t = b->text;
   size_t units = (t->utf16_start == start && t->utf16_end <= end
                   ? t->utf16_units + count_utf16 (b, t->utf16_end, end)
@@ -113,6 +121,26 @@ buf_utf16_advance (struct buffer *b, ptrdiff_t start, ptrdiff_t end,
       return start + taken;
     }
 
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  size_t first, last;
+  if (root && emacs_rope_utf16_offset (root, start - BEG, &first)
+      && emacs_rope_utf16_offset (root, end - BEG, &last))
+    {
+      size_t taken = min (*skip, last - first), character;
+      /* Cocoa needs the preceding boundary and the unused unit if
+         the requested offset splits a surrogate pair.  */
+      if (!emacs_rope_utf16_character (root, first + taken, &character))
+        {
+          if (!taken || !emacs_rope_utf16_character (root, first + taken - 1,
+                                                      &character))
+            emacs_abort ();
+          --taken;
+        }
+      *skip -= taken;
+      return BEG + character;
+    }
+#endif
   struct buffer_text *t = b->text;
   size_t requested = *skip;
   ptrdiff_t pos = start;
@@ -352,6 +380,13 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
   CONSIDER (BUF_BEGV (b), BUF_BEGV_BYTE (b));
   CONSIDER (BUF_ZV (b), BUF_ZV_BYTE (b));
 
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  size_t offset;
+  if (root && emacs_rope_byte_offset (root, charpos - BEG, &offset))
+    return BEG_BYTE + offset;
+#endif
+
   if (b == cached_buffer && BUF_MODIFF (b) == cached_modiff)
     CONSIDER (cached_charpos, cached_bytepos);
 
@@ -499,6 +534,13 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
   CONSIDER (BUF_GPT_BYTE (b), BUF_GPT (b));
   CONSIDER (BUF_BEGV_BYTE (b), BUF_BEGV (b));
   CONSIDER (BUF_ZV_BYTE (b), BUF_ZV (b));
+
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  size_t offset;
+  if (root && emacs_rope_character_at_byte (root, bytepos - BEG_BYTE, &offset))
+    return BEG + offset;
+#endif
 
   if (b == cached_buffer && BUF_MODIFF (b) == cached_modiff)
     CONSIDER (cached_bytepos, cached_charpos);

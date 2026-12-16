@@ -5,6 +5,42 @@
 
 namespace emacs::text {
 
+std::optional<size_t>
+TextStorage::byte_offset (size_t position) const
+{
+  size_t result;
+  if (!emacs_rope_byte_offset (root.get (), position, &result))
+    return std::nullopt;
+  return result;
+}
+
+std::optional<size_t>
+TextStorage::character_at_byte (size_t position) const
+{
+  size_t result;
+  if (!emacs_rope_character_at_byte (root.get (), position, &result))
+    return std::nullopt;
+  return result;
+}
+
+std::optional<size_t>
+TextStorage::utf16_offset (size_t position) const
+{
+  size_t result;
+  if (!emacs_rope_utf16_offset (root.get (), position, &result))
+    return std::nullopt;
+  return result;
+}
+
+std::optional<size_t>
+TextStorage::character_at_utf16 (size_t position) const
+{
+  size_t result;
+  if (!emacs_rope_utf16_character (root.get (), position, &result))
+    return std::nullopt;
+  return result;
+}
+
 std::span<const unsigned char>
 TextStorage::span (size_t offset) const
 {
@@ -32,12 +68,11 @@ TextStorage::slice (size_t begin, size_t end) const
 std::string
 TextStorage::read (size_t begin, size_t end) const
 {
-  size_t first, last;
-  if (begin > end || !emacs_rope_byte_offset (root.get (), begin, &first)
-      || !emacs_rope_byte_offset (root.get (), end, &last))
+  auto first = byte_offset (begin), last = byte_offset (end);
+  if (begin > end || !first || !last)
     throw std::out_of_range ("character range");
-  std::string result (last - first, '\0');
-  if (!emacs_rope_copy (root.get (), first, last,
+  std::string result (*last - *first, '\0');
+  if (!emacs_rope_copy (root.get (), *first, *last,
                         reinterpret_cast<unsigned char *> (result.data ())))
     throw std::logic_error ("invalid rope range");
   return result;

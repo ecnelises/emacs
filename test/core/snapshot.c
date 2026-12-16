@@ -210,6 +210,17 @@ byte_offsets (void)
         ++units;
         CHECK (emacs_rope_byte_offset (rope, character++, &byte) && byte == i);
       }
+  for (size_t i = 0, scalar = 0; i < n; ++i)
+    {
+      if (i && (data[i] & 0xc0) != 0x80)
+        ++scalar;
+      CHECK (emacs_rope_character_at_byte (rope, i, &pos) && pos == scalar);
+    }
+  CHECK (emacs_rope_character_at_byte (rope, n, &pos) && pos == count);
+  CHECK (!emacs_rope_character_at_byte (rope, n + 1, &pos) && pos == count);
+  CHECK (!emacs_rope_character_at_byte (rope, SIZE_MAX, &pos) && pos == count);
+  CHECK (!emacs_rope_character_at_byte (NULL, 0, &pos));
+  CHECK (!emacs_rope_character_at_byte (rope, 0, NULL));
   CHECK (emacs_rope_utf16_offset (rope, count, &pos) && pos == units);
   CHECK (emacs_rope_utf16_character (rope, units, &pos) && pos == count);
   CHECK (!emacs_rope_utf16_character (rope, units + 1, &pos) && pos == count);

@@ -90,6 +90,10 @@ struct emacs_rope_range
 /* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
 bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
                              size_t *byte);
+/* Scalar containing BYTE, or the scalar count at EOF.  A continuation
+   byte maps to the same scalar as its leading byte.  */
+bool emacs_rope_character_at_byte (const struct emacs_rope *, size_t byte,
+                                   size_t *character);
 /* Exact boundaries including EOF.  On failure leave the output untouched.  */
 bool emacs_rope_utf16_offset (const struct emacs_rope *, size_t character,
                               size_t *offset);

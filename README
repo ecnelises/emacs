@@ -314,6 +314,9 @@ See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 
 Cocoa input methods and Eglot share UTF-16 position conversion.
+With a current full Rope, navigation, byte positions and UTF-16 queries
+use the same index.  This includes supplementary Han characters and
+variation selectors.  The editor preserves the original text.
 Elisp packages can call buffer-utf16-offset and buffer-utf16-position
 in terminal and graphical builds.  See EVOLUTION.md for examples and
 the handling of offsets inside a surrogate pair.

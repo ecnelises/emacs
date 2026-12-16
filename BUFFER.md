@@ -182,6 +182,44 @@ requesting view. Character ticks and undo remain shared. A killed view
 cannot authorize writes through a surviving base. Only the base can
 start an asynchronous save. Public Elisp and Scheme APIs are unchanged.
 
+## Character, byte and UTF-16 positions
+
+`TextStorage` maps scalar offsets with `byte_offset` and `utf16_offset`.
+The reverse operations are `character_at_byte` and `character_at_utf16`.
+All accept EOF and return an empty optional outside the text. A UTF-8
+continuation byte belongs to its enclosing scalar, matching Elisp
+`byte-to-position`. An offset inside a surrogate pair has no exact
+scalar boundary. Cocoa range clipping preserves the unused unit.
+
+For a full current root, position conversion can now skip marker-list
+searches, temporary marker allocation and walks over the gap spans.
+After looking up the leaf, reverse byte lookup counts lead bytes from
+the nearest indexed boundary. Known editor endpoints and single-byte
+regions still allow direct interpolation. Stale, partial or non-Unicode
+text retains the old scanner. Input context, accessibility ranges and
+logical line queries use the displayed buffer's root.
+
+The macOS Terminal load benchmark accepts a midpoint edit mode.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  --eval "(core-benchmark-buffer-load 100 nil 'middle)"
+```
+
+Median milliseconds over three fresh mixed UTF-8 visits per build.
+The first timer covers `goto-char`. The second covers insertion with
+the initial snapshot retained. Microsecond measurements are approximate.
+
+| MiB | Prior seek | Indexed seek | Prior insert | Indexed insert |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.192 | 0.001 | 0.014 | 0.018 |
+| 16 | 3.158 | 0.001 | 1.095 | 1.093 |
+| 100 | 19.590 | 0.001 | 7.244 | 7.273 |
+| 500 | 98.149 | 0.001 | 36.191 | 36.405 |
+
+Midpoint insertion still moves half the compatibility buffer. The
+indexed lookup removes the navigation scan alone.
+
 ## Indexed line motion
 
 When a full Unicode root matches the current character tick and both

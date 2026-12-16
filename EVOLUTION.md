@@ -792,8 +792,15 @@ clips excessive columns to line end. Its UTF-16 path now requires this
 fork's primitives. The editor presets now rebuild Eglot bytecode.
 Chez snapshot edits still use character positions.
 
-The first document-wide lookup can scan the whole multibyte prefix.
-The buffer shares one cached prefix across indirect buffers, keyed by
+With a current complete root, these primitives use the Rope's UTF-16
+index. This works across narrowed and indirect views. A supplementary
+Han character such as 𠀀 takes two UTF-16 units and one scalar. A
+combining mark or variation selector keeps its own scalar position.
+Cocoa can read input context and accessibility text from the selected
+buffer's root even when a filter has made a different buffer current.
+
+Without a complete root, the first lookup can scan the whole multibyte
+prefix. The fallback shares a cached prefix across indirect buffers, keyed by
 the accessible start. It leaves 128 characters near the query uncached
 so nearby backspaces can reuse the count. Earlier edits and changes to
 multibyte mode invalidate it. Distant jumps can require another scan.

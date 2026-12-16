@@ -958,6 +958,13 @@ If BYTEPOS is out of range, the value is nil.  */)
   pos_byte = XFIXNUM (bytepos);
   if (pos_byte < BEG_BYTE || pos_byte > Z_BYTE)
     return Qnil;
+#ifdef EMACS_CORE
+  size_t character;
+  if (Z != Z_BYTE
+      && emacs_rope_character_at_byte (current_buffer_rope (), pos_byte - BEG_BYTE,
+                                       &character))
+    return make_fixnum (BEG + character);
+#endif
   if (Z != Z_BYTE)
     /* There are multibyte characters in the buffer.
        The argument of BYTE_TO_CHAR must be a byte position at

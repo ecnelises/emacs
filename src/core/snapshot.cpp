@@ -969,6 +969,36 @@ emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
 }
 
 bool
+emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *character)
+{
+  if (!rope || !character || byte > rope->index.bytes ())
+    return false;
+  const auto &index = rope->index;
+  if (byte == index.bytes ())
+    *character = index.characters ();
+  else
+    {
+      auto entry = index[index.locate (byte)];
+      const auto &leaf = entry.leaf;
+      size_t offset = byte - (entry.end - leaf.size);
+      size_t first = entry.character_end - leaf.characters;
+      if (leaf.characters == leaf.size)
+        *character = first + offset;
+      else
+        {
+          auto base = leaf.prefix (offset, &Prefix::byte);
+          auto data = leaf.data.get ();
+          while ((data[offset] & 0xc0) == 0x80)
+            --offset;
+          *character = first + base.character
+            + std::count_if (data + base.byte, data + offset,
+                             [] (unsigned char c) { return (c & 0xc0) != 0x80; });
+        }
+    }
+  return true;
+}
+
+bool
 emacs_rope_utf16_offset (const emacs_rope *rope, size_t character, size_t *offset)
 {
   return rope && offset && rope->index.convert<false> (character, *offset);

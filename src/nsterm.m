@@ -63,6 +63,9 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "window.h"
 #include "keyboard.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
 #include "font.h"
 #include "pdumper.h"
 
@@ -7987,13 +7990,26 @@ ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
 {
   ptrdiff_t first = buf_charpos_to_bytepos (b, start);
   ptrdiff_t last = buf_charpos_to_bytepos (b, end);
-  ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
   Lisp_Object str = NILP (BVAR (b, enable_multibyte_characters))
     ? make_uninit_string (end - start)
     : make_uninit_multibyte_string (end - start, last - first);
-  memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
-  memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
-          last - split);
+#ifdef EMACS_CORE
+  /* Reacquire after allocation.  The selected window can belong to
+     another buffer while Lisp is running a process filter.  */
+  const struct emacs_rope *root = buffer_text_rope (b);
+  if (root)
+    {
+      if (!emacs_rope_copy (root, first - BEG_BYTE, last - BEG_BYTE, SDATA (str)))
+        emacs_abort ();
+    }
+  else
+#endif
+    {
+      ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
+      memcpy (SDATA (str), BUF_BYTE_ADDRESS (b, first), split - first);
+      memcpy (SDATA (str) + (split - first), BUF_BYTE_ADDRESS (b, split),
+              last - split);
+    }
   return [NSString stringWithLispString:str];
 }
 
@@ -8089,6 +8105,19 @@ static ptrdiff_t
 ns_ax_lines (struct buffer *b, ptrdiff_t *pos, ptrdiff_t limit, ptrdiff_t count)
 {
   ptrdiff_t lines = 0;
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = buffer_text_rope (b);
+  size_t start, end;
+  struct emacs_rope_position result;
+  if (root && count > 0
+      && emacs_rope_character_at_byte (root, *pos - BEG_BYTE, &start)
+      && emacs_rope_character_at_byte (root, limit - BEG_BYTE, &end)
+      && emacs_rope_find_newline (root, start, end, count, &lines, &result))
+    {
+      *pos = BEG_BYTE + result.byte;
+      return lines;
+    }
+#endif
   while (*pos < limit && lines < count)
     {
       ptrdiff_t stop = *pos < BUF_GPT_BYTE (b)
