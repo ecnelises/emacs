@@ -97,6 +97,9 @@ struct emacs_rope *emacs_rope_compose (const struct emacs_rope *source,
    resulting root survives release of SOURCE, including partial leaves.  */
 struct emacs_rope *emacs_rope_slice (const struct emacs_rope *source,
                                     size_t start, size_t end, size_t *allocated);
+/* Drop only the CR of each CRLF pair, retaining unchanged leaves.  */
+struct emacs_rope *emacs_rope_decode_crlf (const struct emacs_rope *source,
+                                          size_t *allocated);
 /* Count LF bytes in the editor representation, including shared pages.  */
 size_t emacs_rope_line_feeds (const struct emacs_rope *);
 /* Whole-buffer byte lengths exclude LF.  Count a nonempty final line

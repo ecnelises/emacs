@@ -1310,6 +1310,66 @@ catch (...)
   }
 
 emacs_rope *
+emacs_rope_decode_crlf (const emacs_rope *source, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source)
+      return nullptr;
+    const auto &index = source->index;
+    auto result = std::make_unique<emacs_rope> ();
+    size_t retained = 0;
+    for (size_t slot = 0; slot < index.size (); ++slot)
+      {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        const auto *p = leaf.data.get ();
+        const size_t n = leaf.size;
+        auto paired = [&] (size_t i) {
+          return i + 1 < n ? p[i + 1] == '\n'
+            : slot + 1 < index.size () && index[slot + 1].leaf.data[0] == '\n';
+        };
+        const auto *first = static_cast<const unsigned char *> (std::memchr (p, '\r', n));
+        if (!first)
+          continue;
+        size_t hit = first - p;
+        while (hit < n && !(p[hit] == '\r' && paired (hit)))
+          ++hit;
+        if (hit == n)
+          continue;
+        if (retained < slot)
+          result->index.retain (index, retained, slot);
+        retained = slot + 1;
+        // A pair across leaves only trims the left leaf.  Never consume
+        // the LF from the next leaf or look beyond the selected slice.
+        if (hit == n - 1)
+          {
+            if (hit && !result->index_leaf (leaf.data, hit))
+              return nullptr;
+            continue;
+          }
+        auto data = std::make_shared_for_overwrite<unsigned char[]> (n - 1);
+        std::memcpy (data.get (), p, hit);
+        size_t used = hit;
+        for (size_t i = hit + 1; i < n; ++i)
+          if (p[i] != '\r' || !paired (i))
+            data[used++] = p[i];
+        result->copied += used;
+        if (!result->index_leaf (std::move (data), used))
+          return nullptr;
+      }
+    if (retained < index.size ())
+      result->index.retain (index, retained, index.size ());
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
 emacs_rope_transpose (const emacs_rope *source, emacs_transposition t,
                       size_t *allocated)
 {

@@ -314,10 +314,15 @@ changes are required. See BUFFER.md for the benchmark and limits.
 
 ### Decoding UTF-8 regions
 
-The four arguments to `decode-coding-region` are unchanged. Plain
-`utf-8-unix` and eligible `utf-8` conversions now freeze their result
-before editing the destination. A before-change hook in a separate
-destination can edit the source without changing the frozen input.
+The four arguments to `decode-coding-region` are unchanged. Eligible
+`utf-8`, `utf-8-unix`, `utf-8-dos` and `utf-8-mac` conversions freeze
+their result before editing the destination. An explicit `utf-8-dos`
+conversion of already decoded `文\r字` used to lose 字. It now preserves
+all three characters. Use `utf-8-mac` to turn each CR into LF, or
+`utf-8-unix` to retain the original line endings.
+
+A before-change hook in a separate destination can edit the source
+without changing the frozen input.
 In-place conversion still runs change hooks, records undo and relocates
 markers even if the selected Unicode text already has the requested
 encoding. A hook that edits the same source while preparing in-place

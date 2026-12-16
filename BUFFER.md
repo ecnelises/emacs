@@ -1174,7 +1174,21 @@ copies unibyte runs directly. A leaf can retain up to three trailing
 bytes for the next leaf. The builder validates and indexes complete
 scalars before returning a root. On invalid text it discards the
 partial result and leaves the source available to the general decoder.
-Plain `utf-8` also uses this path when CR handling is unnecessary.
+
+For plain `utf-8`, the conversion examines the entire selected range
+until a standalone LF decides the result. A DOS file can contain stray
+CRs. A standalone LF selects Unix even after many CRLF pairs. CR alone
+selects Mac. The detector used by `detect-coding-region` keeps its
+three-ending sample. Failed UTF-8 validation leaves the original coding
+ID available to the general decoder.
+
+For DOS conversion, `emacs_rope_decode_crlf` retains unchanged ranges
+and rebuilds the index for changed leaves. If only the last CR of a
+leaf pairs with LF in the next leaf, the result can share its shortened
+prefix. A leaf consisting of that CR disappears. The immutable slice
+bounds the lookahead, so an LF outside the selection cannot consume a
+trailing CR. Mac conversion uses scalar substitution. Raw input handles
+both conversions while filling the first set of leaves.
 
 The same insertion operation now installs decoded regions and detached
 file loads. An empty destination can acquire its first Unicode root.
@@ -1220,6 +1234,27 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-decode size))" \
   --eval "(core-benchmark-decode-bytes 16)"
 ```
+
+#### Sparse CRLF conversion
+
+Run `(core-benchmark-decode size t)` from the same benchmark file.
+Each indexed MiB contains 349,524 copies of 漢 followed by `ab` and CRLF.
+The Terminal build on macOS arm64 detected line endings with `utf-8`
+and converted in place with undo enabled. These are median milliseconds
+through the next snapshot over three fresh buffers per size.
+
+| MiB | 7e8274fa16e | Rope conversion |
+| ---: | ---: | ---: |
+| 1 | 2.252 | 0.098 |
+| 16 | 45.385 | 2.636 |
+| 100 | 288.004 | 16.863 |
+| 500 | 1435.067 | 79.003 |
+
+At 500 MiB the new published snapshot reported zero newly copied
+payload bytes, down from 354,625,152. This counter excludes temporary
+conversion leaves, metadata and the writable buffer view. Dense CRLF
+text can require rebuilding every leaf. The native tests check backing
+addresses and release the original before reading the converted text.
 
 ### Matching a replacement file
 

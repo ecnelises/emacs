@@ -1173,6 +1173,7 @@
                           core-snapshot-statistics-version
                           core-snapshot-statistics-newline-edits
                           core-snapshot-lines core-snapshot-line-edit core-snapshot-utf16
+                          core-snapshot-decode-eol core-snapshot-decode-crlf-boundaries
                           core-snapshot-decode-shared core-snapshot-decode-escaped
                           core-snapshot-decode-destination core-snapshot-decode-fallback
                           core-snapshot-detect-leaves core-snapshot-detect-raw-splits

@@ -614,10 +614,55 @@ substitution (void)
   return 0;
 }
 
+static int
+decode_crlf (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES;
+  size_t allocated, n;
+  unsigned char *text = malloc (3 * block);
+  CHECK (text);
+  memset (text, 'a', 3 * block);
+  text[block - 1] = '\r';
+  text[block] = '\n';
+  memcpy (text + 3 * block - 8, "\r\r\nX\r\nY\r", 8);
+  struct emacs_rope *source = emacs_rope_from_utf8 (text, 3 * block, &allocated);
+  CHECK (source);
+  struct emacs_rope *out = emacs_rope_decode_crlf (source, &allocated);
+  CHECK (out && matches (source, text, 3 * block));
+  const unsigned char *first = emacs_rope_span (source, 0, &n);
+  CHECK (first == emacs_rope_span (out, 0, &n));
+  const unsigned char *shared = emacs_rope_span (source, block, &n);
+  CHECK (shared == emacs_rope_span (out, block - 1, &n));
+  CHECK (emacs_rope_copied (out) == block - 2);
+  emacs_rope_release (source);
+  memmove (text + block - 1, text + block, 2 * block);
+  memcpy (text + 3 * block - 9, "\r\nX\nY\r", 6);
+  CHECK (matches (out, text, 3 * block - 3));
+  emacs_rope_release (out);
+  free (text);
+  const struct emacs_rope_piece pieces[] = {
+    {(const unsigned char *) "\r", 0, 1}, {(const unsigned char *) "\n", 0, 1}
+  };
+  source = emacs_rope_from_utf8 (NULL, 0, &allocated);
+  CHECK (source);
+  struct emacs_rope *split = emacs_rope_compose (source, pieces, 2, &allocated);
+  CHECK (split);
+  out = emacs_rope_decode_crlf (split, &allocated);
+  CHECK (out && matches (out, (const unsigned char *) "\n", 1));
+  CHECK (!emacs_rope_copied (out));
+  emacs_rope_release (out);
+  emacs_rope_release (split);
+  emacs_rope_release (source);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = mapping ();
+  int failure = decode_crlf ();
+  if (failure)
+    return failure;
+  failure = mapping ();
   if (failure)
     return failure;
   failure = substitution ();

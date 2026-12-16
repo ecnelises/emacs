@@ -6506,12 +6506,13 @@ detection_unit (const struct detection_input *input, ptrdiff_t pos,
 
 static int
 detect_eol (const struct detection_input *input, ptrdiff_t bytes,
-            enum coding_category category)
+            enum coding_category category, bool full)
 {
   int width = ((1 << category) & CATEGORY_MASK_UTF_16) ? 2 : 1;
   bool little = (category == coding_category_utf_16_le
                  || category == coding_category_utf_16_le_nosig);
   int total = 0, seen = EOL_SEEN_NONE;
+  ptrdiff_t lf_free = 0;
   for (ptrdiff_t pos = 0; pos <= bytes - width; pos += width)
     {
       if (width == 1)
@@ -6520,8 +6521,16 @@ detect_eol (const struct detection_input *input, ptrdiff_t bytes,
           ptrdiff_t n = min (bytes - pos, 4096);
           if (input->reader)
             n = min (n, input->reader->end - input->start - pos);
-          const unsigned char *lf = memchr (p, '\n', n);
-          const unsigned char *cr = memchr (p, '\r', lf ? lf - p : n);
+          /* Do not rescan a whole window for each CR in Mac text.  */
+          const unsigned char *lf = NULL;
+          if (pos < lf_free)
+            n = min (n, lf_free - pos);
+          else
+            {
+              lf = memchr (p, '\n', n);
+              lf_free = pos + (lf ? lf - p : n);
+            }
+          const unsigned char *cr = memchr (p, '\r', lf_free - pos);
           if (!cr && !lf)
             {
               pos += n - 1;
@@ -6548,7 +6557,9 @@ detect_eol (const struct detection_input *input, ptrdiff_t bytes,
             return EOL_SEEN_LF;
           seen = EOL_SEEN_CRLF;
         }
-      if (++total == MAX_EOL_CHECK_COUNT)
+      /* A bare LF decides a full conversion even after many CRLFs.
+         Coding-system probes retain their bounded sample.  */
+      if (full ? seen == EOL_SEEN_LF : ++total == MAX_EOL_CHECK_COUNT)
         break;
     }
   return seen;
@@ -6861,33 +6872,9 @@ decode_eol (struct coding_system *coding)
 
   if (VECTORP (eol_type))
     {
-      int eol_seen = EOL_SEEN_NONE;
-
-      for (p = pbeg; p < pend; p++)
-	{
-	  if (*p == '\n')
-	    eol_seen |= EOL_SEEN_LF;
-	  else if (*p == '\r')
-	    {
-	      if (p + 1 < pend && *(p + 1) == '\n')
-		{
-		  eol_seen |= EOL_SEEN_CRLF;
-		  p++;
-		}
-	      else
-		eol_seen |= EOL_SEEN_CR;
-	    }
-	}
-      /* Handle DOS-style EOLs in a file with stray ^M characters.  */
-      if ((eol_seen & EOL_SEEN_CRLF) != 0
-	  && (eol_seen & EOL_SEEN_CR) != 0
-	  && (eol_seen & EOL_SEEN_LF) == 0)
-	eol_seen = EOL_SEEN_CRLF;
-      else if (eol_seen != EOL_SEEN_NONE
-	  && eol_seen != EOL_SEEN_LF
-	  && eol_seen != EOL_SEEN_CRLF
-	  && eol_seen != EOL_SEEN_CR)
-	eol_seen = EOL_SEEN_LF;
+      struct detection_input input = { .data = pbeg };
+      int eol_seen = detect_eol (&input, coding->produced,
+                                 coding_category_raw_text, true);
       if (eol_seen != EOL_SEEN_NONE)
 	eol_type = adjust_coding_eol_type (coding, eol_seen);
     }
@@ -8210,6 +8197,7 @@ struct region_decoder
   struct text_reader input;
   ptrdiff_t byte, end;
   bool multibyte, decoded_text;
+  int eol;
 };
 
 /* Supply external bytes directly to a private leaf.  Multibyte buffers
@@ -8225,7 +8213,7 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
       const unsigned char *p = text_reader_at (&r->input, r->byte);
       ptrdiff_t available = min (r->end, r->input.end) - r->byte;
       size_t n = min (capacity - written, available);
-      if (!r->multibyte)
+      if (!r->multibyte && r->eol != EOL_SEEN_CR && r->eol != EOL_SEEN_CRLF)
         {
           memcpy (dest + written, p, n);
           written += n;
@@ -8236,13 +8224,24 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
       while (written < capacity && p < end)
         {
           int c = *p++;
-          if (CHAR_BYTE8_HEAD_P (c))
+          if (c == '\r')
+            {
+              if (r->eol == EOL_SEEN_CR)
+                c = '\n';
+              else if (r->eol == EOL_SEEN_CRLF)
+                {
+                  ptrdiff_t next = r->byte + available - (end - p);
+                  if (next < r->end && *text_reader_at (&r->input, next) == '\n')
+                    continue;
+                }
+            }
+          else if (r->multibyte && CHAR_BYTE8_HEAD_P (c))
             {
               if (p == end)
                 return SIZE_MAX;
               c = ((c & 1) << 6) | *p++;
             }
-          else if (!ASCII_CHAR_P (c))
+          else if (r->multibyte && !ASCII_CHAR_P (c))
             r->decoded_text = true;
           dest[written++] = c;
         }
@@ -8251,15 +8250,17 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
   return written;
 }
 
-/* Speculate before changing either buffer.  Invalid Unicode, coding
-   hooks and conversions requiring CR handling use the general decoder.  */
+/* Speculate before changing either buffer.  Invalid Unicode and coding
+   hooks use the general decoder.  Defer changing the coding ID until
+   the entire region has passed UTF-8 validation.  */
 static Lisp_Object
 decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
                     ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
                     Lisp_Object dst)
 {
   Lisp_Object name = CODING_ID_NAME (coding->id);
-  if (from == to || (!EQ (name, Qutf_8_unix) && !EQ (name, Qutf_8))
+  if (from == to || (!EQ (name, Qutf_8_unix) && !EQ (name, Qutf_8)
+                     && !EQ (name, Qutf_8_dos) && !EQ (name, Qutf_8_mac))
       || CODING_UTF_8_BOM (coding) != utf_without_bom
       || !(EQ (dst, Qt) || (BUFFERP (dst)
                             && !NILP (BVAR (XBUFFER (dst), enable_multibyte_characters)))))
@@ -8275,11 +8276,40 @@ decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
     .input = text_reader_for (current_buffer),
     .byte = from_byte, .end = to_byte, .multibyte = coding->src_multibyte
   };
+  if (!inhibit_eol_conversion)
+    {
+      if (EQ (name, Qutf_8))
+        {
+          struct detection_input input = { .reader = &r.input, .start = from_byte };
+          r.eol = detect_eol (&input, to_byte - from_byte,
+                              coding_category_raw_text, true);
+        }
+      else if (EQ (name, Qutf_8_dos))
+        r.eol = EOL_SEEN_CRLF;
+      else if (EQ (name, Qutf_8_mac))
+        r.eol = EOL_SEEN_CR;
+    }
   size_t allocated;
   if (r.input.root)
     {
       part->rope = emacs_rope_slice (r.input.root, from - BEG, to - BEG, &allocated);
       r.decoded_text = r.multibyte;
+      if (part->rope && (r.eol == EOL_SEEN_CRLF || r.eol == EOL_SEEN_CR))
+        {
+          struct emacs_rope *slice = part->rope;
+          size_t extra;
+          if (r.eol == EOL_SEEN_CRLF)
+            part->rope = emacs_rope_decode_crlf (slice, &extra);
+          else
+            {
+              const unsigned char cr = '\r', lf = '\n';
+              size_t first, after;
+              part->rope = emacs_rope_substitute (slice, 0, to_byte - from_byte,
+                                                  &cr, &lf, 1, &first, &after, &extra);
+            }
+          emacs_rope_release (slice);
+          allocated = extra == SIZE_MAX ? SIZE_MAX : allocated + extra;
+        }
     }
   else
     part->rope = emacs_rope_from_reader (read_region_utf8, &r, to_byte - from_byte,
@@ -8291,19 +8321,8 @@ decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
       return Qnil;
     }
   Lisp_Object fragment = detached_snapshot (part, allocated);
-  if (EQ (name, Qutf_8) && !inhibit_eol_conversion)
-    {
-      for (size_t pos = 0; pos < part->bytes; )
-        {
-          size_t n;
-          const unsigned char *data = emacs_rope_span (part->rope, pos, &n);
-          if (memchr (data, '\r', n))
-            return Qnil;
-          pos += n;
-        }
-      if (emacs_rope_line_feeds (part->rope))
-        adjust_coding_eol_type (coding, EOL_SEEN_LF);
-    }
+  if (EQ (name, Qutf_8) && r.eol != EOL_SEEN_NONE)
+    adjust_coding_eol_type (coding, r.eol);
   coding->produced_char = part->characters;
   coding->produced = part->bytes;
   coding->consumed = coding->src_bytes;
@@ -9254,16 +9273,16 @@ detect_coding_input (struct detection_input input, ptrdiff_t src_chars,
 	      normal_eol = EOL_SEEN_LF;
 	    else
 	      normal_eol = detect_eol (&input, src_bytes,
-				       coding_category_raw_text);
+				       coding_category_raw_text, false);
 	  }
 	if (detect_info.found & (CATEGORY_MASK_UTF_16_BE
 				 | CATEGORY_MASK_UTF_16_BE_NOSIG))
 	  utf_16_be_eol = detect_eol (&input, src_bytes,
-				      coding_category_utf_16_be);
+				      coding_category_utf_16_be, false);
 	if (detect_info.found & (CATEGORY_MASK_UTF_16_LE
 				 | CATEGORY_MASK_UTF_16_LE_NOSIG))
 	  utf_16_le_eol = detect_eol (&input, src_bytes,
-				      coding_category_utf_16_le);
+				      coding_category_utf_16_le, false);
       }
     else
       {
@@ -12061,6 +12080,8 @@ syms_of_coding (void)
 
   DEFSYM (Qutf_8, "utf-8");
   DEFSYM (Qutf_8_unix, "utf-8-unix");
+  DEFSYM (Qutf_8_dos, "utf-8-dos");
+  DEFSYM (Qutf_8_mac, "utf-8-mac");
   DEFSYM (Qutf_8_emacs, "utf-8-emacs");
 
 #if defined (WINDOWSNT) || defined (CYGWIN) || defined HAVE_ANDROID
