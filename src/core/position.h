@@ -31,4 +31,23 @@ emacs_map_offset (size_t offset, size_t start, size_t end, size_t inserted,
   return offset - (end - start) + inserted;
 }
 
+/* Exchange [a,b) with [c,d), carrying positions with the text.
+   All four boundaries and the offset must use the same unit.  */
+struct emacs_transposition
+{
+  size_t a, b, c, d;
+};
+
+static inline size_t
+emacs_transpose_offset (size_t offset, struct emacs_transposition t)
+{
+  if (offset < t.a || offset >= t.d)
+    return offset;
+  if (offset < t.b)
+    return offset + (t.d - t.b);
+  if (offset < t.c)
+    return offset - (t.b - t.a) + (t.d - t.c);
+  return offset - (t.c - t.a);
+}
+
 #endif

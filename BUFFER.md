@@ -50,6 +50,49 @@ restores original offsets in the closed range, since deletion can make
 both endpoints indistinguishable. Cost is linear in live markers times
 batch length in the worst case. Pure insertions skip the restoration scan.
 
+### Transpositions
+
+`Transaction::transpose(a, b, c, d)` accepts zero-based scalar bounds
+with `a <= b <= c <= d`. Use one transposition per transaction. Mixing
+it with splice edits returns `Result::invalid`. The new root retains
+the prefix, second range, middle, first range and suffix in that order.
+Partial edges share their original allocation. Marker positions follow
+the character at each offset, including the start of each range. EOF
+stays fixed. Undo uses the inverse permutation for all live positions,
+including markers created after commit. Unlike a deletion, an exchange
+does not collapse positions.
+
+In the editor, preparation runs before building the candidate, and
+undo recording can still read the original root. The writer pins the
+candidate across fontification. A current full root supplies both
+sides of the writable gap at its existing character position. If both
+character and byte lengths match, only the exchanged ranges need to
+be restored. Other swaps also restore the intervening bytes. Fixed
+markers and point use the new scalar index to repair byte positions.
+The after-change hook sees the published version. Without a current
+root the editor retains the contiguous swap path.
+
+Editor undo restores text and properties through ordinary change
+records. It does not apply the C++ inverse to the Lisp marker chain.
+For unequal character lengths it can still allocate a string spanning
+the entire exchange. The core tests enumerate all 210 ordered boundary
+tuples in a six-character document and check undo and marker positions.
+
+Run the following for the fixed-marker benchmark.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-transpose
+```
+
+On macOS Terminal, exchanging unequal ends around a 4 MiB U+20000
+payload with 32 alternating distant markers took 46.123 ms before and
+0.132 ms after (median of three fresh buffers). The first new trial
+took 1.732 ms. Undo is disabled and setup and verification are outside
+the timer. Results depend on page sharing and marker placement.
+A separate 2,500-case randomized check compared mixed-width text,
+point byte positions and the writable bytes after dropping the root.
+
 ## First migration
 
 Each page request resets the helper's buffer. A successful edit publishes

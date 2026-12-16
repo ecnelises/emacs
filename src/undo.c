@@ -198,6 +198,11 @@ record_delete (ptrdiff_t beg, Lisp_Object string, bool record_markers)
 void
 record_change (ptrdiff_t beg, ptrdiff_t length)
 {
+  /* Do not flatten a discarded undo range.  Fontification may still
+     have observable effects even when the buffer has undo disabled.  */
+  if (EQ (BVAR (current_buffer, undo_list), Qt)
+      && NILP (Vbuffer_access_fontify_functions))
+    return;
   record_delete (beg, make_buffer_string (beg, beg + length, true), false);
   record_insert (beg, length);
 }

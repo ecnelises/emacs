@@ -125,6 +125,10 @@ next save.  The base buffer keeps the last published root across garbage
 collection.  Base and indirect views use its line index for forward and
 backward motion when it covers the whole current text.  The same root
 supplies buffer-string, buffer-substring and deleted text for undo.
+With that root, transpose-regions reuses the original text fragments
+and leaves the gap at its character position.  With LEAVE-MARKERS,
+point and markers keep their character positions even when the new
+characters have different UTF-8 widths.
 With a current full Unicode root, ordinary typing, deletion, string
 replacement and their undo operations publish updated roots before
 after-change hooks run.  Untracked rewrites and raw bytes still require

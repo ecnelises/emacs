@@ -998,6 +998,21 @@ append_range (emacs_rope &result, const emacs_rope &source,
 }
 
 emacs_rope *
+emacs_rope_transpose (const emacs_rope *source, emacs_transposition t,
+                      size_t *allocated)
+{
+  *allocated = 0;
+  if (!source || t.a > t.b || t.b > t.c || t.c > t.d
+      || t.d > source->index.characters ())
+    return nullptr;
+  const emacs_rope_piece pieces[] = {
+    {nullptr, 0, t.a}, {nullptr, t.c, t.d}, {nullptr, t.b, t.c},
+    {nullptr, t.a, t.b}, {nullptr, t.d, source->index.characters ()}
+  };
+  return emacs_rope_compose (source, pieces, std::size (pieces), allocated);
+}
+
+emacs_rope *
 emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
                   size_t *allocated)
 {

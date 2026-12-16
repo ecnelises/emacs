@@ -79,6 +79,14 @@ TextStorage::read (size_t begin, size_t end) const
 }
 
 void
+Transaction::transpose (size_t a, size_t b, size_t c, size_t d)
+{
+  if (exchange)
+    throw std::logic_error ("transaction already has a transposition");
+  exchange = emacs_transposition {a, b, c, d};
+}
+
+void
 Transaction::replace (size_t start, size_t end, std::string_view text)
 {
   changes.push_back ({start, end, std::string (text)});
@@ -124,7 +132,9 @@ Buffer::commit (const Transaction &tx, size_t limit)
 {
   if (tx.base.version != head.version || tx.base.storage.root != head.storage.root)
     return Result::stale;
-  if (tx.changes.empty ())
+  // One exchange or a nonempty splice batch, never both.
+  if ((tx.exchange && !tx.changes.empty ())
+      || (!tx.exchange && tx.changes.empty ()))
     return Result::invalid;
   std::vector<emacs_rope_edit_range> edits;
   edits.reserve (tx.changes.size ());
@@ -136,8 +146,10 @@ Buffer::commit (const Transaction &tx, size_t limit)
       edits.push_back ({a, b, data, s.size (), chars});
     }
   size_t allocated;
-  auto root = emacs_rope_edit (head.storage.root.get (), edits.data (),
-                               edits.size (), nullptr, &allocated);
+  auto root = tx.exchange
+    ? emacs_rope_transpose (head.storage.root.get (), *tx.exchange, &allocated)
+    : emacs_rope_edit (head.storage.root.get (), edits.data (), edits.size (),
+                       nullptr, &allocated);
   if (!root)
     {
       if (allocated == SIZE_MAX)
@@ -148,7 +160,7 @@ Buffer::commit (const Transaction &tx, size_t limit)
   Snapshot next (storage, next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
-  publish (next, edits);
+  publish (next, edits, tx.exchange);
   return Result::committed;
 }
 
@@ -174,14 +186,20 @@ Buffer::detach_markers () noexcept
 }
 
 void
-Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits)
+Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
+                 std::optional<emacs_transposition> exchange)
 {
   std::erase_if (markers, [] (const auto &m) { return m.expired (); });
   // Perform all fallible work before changing a live position.  The
   // inverse also maps markers created after the original transaction.
   if (undo_limit)
     {
-      Undo record {head.storage, {}, {}};
+      Undo record {head.storage, {}, {}, {}};
+      if (exchange)
+        {
+          auto [a, b, c, d] = *exchange;
+          record.inverse = emacs_transposition {a, a + (d - c), d - (b - a), d};
+        }
       record.changes.reserve (edits.size ());
       for (auto &e : edits)
         record.changes.push_back ({e.start, e.end - e.start, e.characters});
@@ -208,9 +226,14 @@ Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits)
   // exactly as the editor does when dispatching modification hooks.
   for (auto &ref : markers)
     if (auto m = ref.lock ())
-      for (auto it = edits.rbegin (); it != edits.rend (); ++it)
-        m->offset = emacs_map_offset (*m->offset, it->start, it->end,
-                                      it->characters, m->bias);
+      {
+        if (exchange)
+          m->offset = emacs_transpose_offset (*m->offset, *exchange);
+        else
+          for (auto it = edits.rbegin (); it != edits.rend (); ++it)
+            m->offset = emacs_map_offset (*m->offset, it->start, it->end,
+                                          it->characters, m->bias);
+      }
   head = next;
 }
 
@@ -223,9 +246,14 @@ Buffer::undo ()
   Snapshot previous (record.storage, next_version ());
   for (auto &ref : markers)
     if (auto m = ref.lock ())
-      for (auto &e : record.changes)
-        m->offset = emacs_map_offset (*m->offset, e.start, e.start + e.inserted,
-                                      e.removed, m->bias);
+      {
+        if (record.inverse)
+          m->offset = emacs_transpose_offset (*m->offset, *record.inverse);
+        else
+          for (auto &e : record.changes)
+            m->offset = emacs_map_offset (*m->offset, e.start, e.start + e.inserted,
+                                          e.removed, m->bias);
+      }
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)
     if (auto m = saved.marker.lock ())

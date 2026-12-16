@@ -111,6 +111,58 @@ positions ()
   check (!orphan->position ());
 }
 
+static void
+transpositions ()
+{
+  // The original characters also identify every possible marker.
+  Buffer b ("abcdef");
+  std::vector<std::shared_ptr<const Marker>> markers;
+  for (size_t i = 0; i <= 6; ++i)
+    markers.push_back (b.track (i, EMACS_POSITION_AFTER));
+  for (size_t a = 0; a <= 6; ++a)
+    for (size_t x = a; x <= 6; ++x)
+      for (size_t y = x; y <= 6; ++y)
+        for (size_t d = y; d <= 6; ++d)
+          {
+            Transaction tx (b.snapshot ());
+            tx.transpose (a, x, y, d);
+            check (b.commit (tx) == Result::committed);
+            std::string s = "abcdef";
+            auto result = s.substr (0, a) + s.substr (y, d - y)
+              + s.substr (x, y - x) + s.substr (a, x - a) + s.substr (d);
+            verify (b.snapshot (), result);
+            for (size_t i = 0; i < 6; ++i)
+              check (markers[i]->position () == result.find (s[i]));
+            check (markers[6]->position () == 6);
+            auto late = b.track (2, EMACS_POSITION_POINT);
+            check (b.undo () && late->position () == s.find (result[2]));
+            for (size_t i = 0; i <= 6; ++i)
+              check (markers[i]->position () == i);
+          }
+
+  Buffer mixed ("前𠀀xyかな한後");
+  auto old = mixed.snapshot ();
+  Transaction tx (old), overlap (old), past (old), both (old);
+  overlap.transpose (0, 3, 2, 4);
+  past.transpose (0, 2, 4, 9);
+  both.insert (0, "a");
+  both.transpose (0, 2, 4, 6);
+  check (mixed.commit (overlap) == Result::invalid);
+  check (mixed.commit (past) == Result::invalid);
+  check (mixed.commit (both) == Result::invalid);
+  tx.transpose (1, 2, 4, 7);
+  check (mixed.commit (tx, 1) == Result::too_large && !mixed.undo ());
+  check (mixed.commit (tx) == Result::committed);
+  check (mixed.commit (tx) == Result::stale);
+  auto swapped = mixed.snapshot ();
+  verify (swapped, "前かな한xy𠀀後");
+  check (swapped.text ().copied () == 0);
+  check (swapped.text ().span (3).data () == old.text ().span (9).data ());
+  check (mixed.undo ());
+  verify (mixed.snapshot (), "前𠀀xyかな한後");
+  verify (swapped, "前かな한xy𠀀後");
+}
+
 int
 main ()
 {
@@ -122,6 +174,7 @@ main ()
     check (!text.byte_offset (4) && !text.character_at_byte (11));
     check (!text.utf16_offset (4) && !text.character_at_utf16 (5));
   }
+  transpositions ();
   cursor_edits ();
   positions ();
   Buffer b ("中😀abc", 2), other ("中😀abc");

@@ -410,11 +410,23 @@ adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
 /* Starting at POS (BYTEPOS), find the byte position corresponding to
    ENDPOS, which could be either before or after POS.  */
 static ptrdiff_t
-count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos)
+count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos, bool published)
 {
   eassert (BEG_BYTE <= bytepos && bytepos <= Z_BYTE
 	   && BEG <= endpos && endpos <= Z);
 
+#ifdef EMACS_CORE
+  /* In-place case changes can still have a pre-edit root with the
+     same sizes.  Only a completed transposition has published here.  */
+  const struct emacs_rope *root = published ? current_buffer_rope () : NULL;
+  if (root)
+    {
+      size_t offset;
+      if (!emacs_rope_byte_offset (root, endpos - BEG, &offset))
+        emacs_abort ();
+      return BEG_BYTE + offset;
+    }
+#endif
   if (pos <= endpos)
     for ( ; pos < endpos; pos++)
       bytepos += next_char_len (bytepos);
@@ -438,42 +450,29 @@ void
 adjust_markers_bytepos (ptrdiff_t from, ptrdiff_t from_byte,
 			ptrdiff_t to, ptrdiff_t to_byte, int to_z)
 {
-  register struct Lisp_Marker *m;
   ptrdiff_t beg = from, begbyte = from_byte;
+  bool single = Z == Z_BYTE || (!to_z && to == to_byte);
 
   adjust_suspend_auto_hscroll (from, to);
 
-  if (Z == Z_BYTE || (!to_z && to == to_byte))
-    {
-      /* Make sure each affected marker's bytepos is equal to
-	 its charpos.  */
-      for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-	{
-	  if (m->bytepos > from_byte
-	      && (to_z || m->bytepos <= to_byte))
-	    m->bytepos = m->charpos;
-	}
-    }
-  else
-    {
-      for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-	{
-	  /* Recompute each affected marker's bytepos.  */
-	  if (m->bytepos > from_byte
-	      && (to_z || m->bytepos <= to_byte))
-	    {
-	      if (m->charpos < beg
-		  && beg - m->charpos > m->charpos - from)
-		{
-		  beg = from;
-		  begbyte = from_byte;
-		}
-	      m->bytepos = count_bytes (beg, begbyte, m->charpos);
-	      beg = m->charpos;
-	      begbyte = m->bytepos;
-	    }
-	}
-    }
+  /* With LEAVE-MARKERS point also stays at its character position.
+     A byte offset from before the swap can now split a scalar.  */
+  if (!to_z && PT > from && PT < to)
+    TEMP_SET_PT_BOTH (PT, single ? PT : count_bytes (from, from_byte, PT, true));
+
+  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+    if (m->charpos > from && (to_z || m->charpos <= to))
+      {
+        if (m->charpos < beg && beg - m->charpos > m->charpos - from)
+          {
+            beg = from;
+            begbyte = from_byte;
+          }
+        m->bytepos = single ? m->charpos
+          : count_bytes (beg, begbyte, m->charpos, !to_z);
+        beg = m->charpos;
+        begbyte = m->bytepos;
+      }
 
   /* Make sure cached charpos/bytepos is invalid.  */
   clear_charpos_cache (current_buffer);
@@ -2306,13 +2305,19 @@ void
 modify_text (ptrdiff_t start, ptrdiff_t end)
 {
   prepare_to_modify_buffer (start, end, NULL);
+  mark_text_modified (start, end);
+  note_text_change (start, 0, 0, 0, false);
+}
 
+/* Account for a prepared change without invalidating the text yet.
+   The caller must advance CHARS_MODIFF when the new bytes are live.  */
+void
+mark_text_modified (ptrdiff_t start, ptrdiff_t end)
+{
   BUF_COMPUTE_UNCHANGED (current_buffer, start - 1, end);
   if (MODIFF <= SAVE_MODIFF)
     record_first_change ();
   modiff_incr (&MODIFF, end - start);
-  note_text_change (start, 0, 0, 0, false);
-
   bset_point_before_scroll (current_buffer, Qnil);
 }
 

@@ -41,4 +41,28 @@
           (error "Unexpected insertion")))
       (garbage-collect))))
 
+(defun core-benchmark-transpose ()
+  "Exchange unequal ends of a 4 MiB Han payload with 32 fixed markers."
+  (dotimes (_ 3)
+    (with-temp-buffer
+      (let ((n (ash 1 20)) marks)
+        (insert "漢" (make-string n ?𠀀) "ab한")
+        (goto-char (/ n 2))
+        (insert "x")
+        (delete-char -1)
+        (internal--buffer-snapshot)
+        ;; Alternate between distant positions in the marker chain.
+        (dotimes (i 16)
+          (push (copy-marker (+ 2 (* i 16384))) marks)
+          (push (copy-marker (- n (* i 16384))) marks))
+        (garbage-collect)
+        (let ((start (current-time)))
+          (transpose-regions 1 2 (+ n 2) (+ n 5) t)
+          (let ((ms (* 1000 (float-time (time-since start)))))
+            (unless (and (= (length marks) 32)
+                         (equal (buffer-substring 1 4) "ab한")
+                         (= (char-before (point-max)) ?漢))
+              (error "Invalid transposition"))
+            (princ (format "transpose %.3f ms\n" ms))))))))
+
 ;;; transaction-benchmark.el ends here

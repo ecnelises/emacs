@@ -57,6 +57,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "core/blake3.h"
 #endif
 #include "text-reader.h"
+#include "core/position.h"
 #include "window.h"
 #include "blockinput.h"
 #include "coding.h"
@@ -5412,89 +5413,37 @@ Case is ignored if `case-fold-search' is non-nil in the current buffer.  */)
   return (downcase (i1) == downcase (i2) ? Qt :  Qnil);
 }
 
-/* Transpose the markers in two regions of the current buffer, and
-   adjust the ones between them if necessary (i.e.: if the regions
-   differ in size).
-
-   START1, END1 are the character positions of the first region.
-   START1_BYTE, END1_BYTE are the byte positions.
-   START2, END2 are the character positions of the second region.
-   START2_BYTE, END2_BYTE are the byte positions.
-
-   Traverses the entire marker list of the buffer to do so, adding an
-   appropriate amount to some, subtracting from some, and leaving the
-   rest untouched.  Most of this is copied from adjust_markers in insdel.c.
-
-   It's the caller's job to ensure that START1 <= END1 <= START2 <= END2.  */
-
+/* Carry both coordinates with the same half-open ranges as the writer.  */
 static void
-transpose_markers (ptrdiff_t start1, ptrdiff_t end1,
-		   ptrdiff_t start2, ptrdiff_t end2,
-		   ptrdiff_t start1_byte, ptrdiff_t end1_byte,
-		   ptrdiff_t start2_byte, ptrdiff_t end2_byte)
+transpose_markers (struct emacs_transposition chars,
+                   struct emacs_transposition bytes)
 {
-  register ptrdiff_t amt1, amt1_byte, amt2, amt2_byte, diff, diff_byte, mpos;
-  register struct Lisp_Marker *marker;
-
-  /* Update point as if it were a marker.  */
-  if (PT < start1)
-    ;
-  else if (PT < end1)
-    TEMP_SET_PT_BOTH (PT + (end2 - end1),
-		      PT_BYTE + (end2_byte - end1_byte));
-  else if (PT < start2)
-    TEMP_SET_PT_BOTH (PT + (end2 - start2) - (end1 - start1),
-		      (PT_BYTE + (end2_byte - start2_byte)
-		       - (end1_byte - start1_byte)));
-  else if (PT < end2)
-    TEMP_SET_PT_BOTH (PT - (start2 - start1),
-		      PT_BYTE - (start2_byte - start1_byte));
-
-  /* We used to adjust the endpoints here to account for the gap, but that
-     isn't good enough.  Even if we assume the caller has tried to move the
-     gap out of our way, it might still be at start1 exactly, for example;
-     and that places it `inside' the interval, for our purposes.  The amount
-     of adjustment is nontrivial if there's a `denormalized' marker whose
-     position is between GPT and GPT + GAP_SIZE, so it's simpler to leave
-     the dirty work to Fmarker_position, below.  */
-
-  /* The difference between the region's lengths */
-  diff = (end2 - start2) - (end1 - start1);
-  diff_byte = (end2_byte - start2_byte) - (end1_byte - start1_byte);
-
-  /* For shifting each marker in a region by the length of the other
-     region plus the distance between the regions.  */
-  amt1 = (end2 - start2) + (start2 - end1);
-  amt2 = (end1 - start1) + (start2 - end1);
-  amt1_byte = (end2_byte - start2_byte) + (start2_byte - end1_byte);
-  amt2_byte = (end1_byte - start1_byte) + (start2_byte - end1_byte);
-
-  for (marker = BUF_MARKERS (current_buffer); marker; marker = marker->next)
+  TEMP_SET_PT_BOTH (emacs_transpose_offset (PT, chars),
+                    emacs_transpose_offset (PT_BYTE, bytes));
+  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
     {
-      mpos = marker->bytepos;
-      if (mpos >= start1_byte && mpos < end2_byte)
-	{
-	  if (mpos < end1_byte)
-	    mpos += amt1_byte;
-	  else if (mpos < start2_byte)
-	    mpos += diff_byte;
-	  else
-	    mpos -= amt2_byte;
-	  marker->bytepos = mpos;
-	}
-      mpos = marker->charpos;
-      if (mpos >= start1 && mpos < end2)
-	{
-	  if (mpos < end1)
-	    mpos += amt1;
-	  else if (mpos < start2)
-	    mpos += diff;
-	  else
-	    mpos -= amt2;
-	}
-      marker->charpos = mpos;
+      m->charpos = emacs_transpose_offset (m->charpos, chars);
+      m->bytepos = emacs_transpose_offset (m->bytepos, bytes);
     }
 }
+
+#ifdef EMACS_CORE
+/* Materialize just the changed range on either side of the existing
+   gap.  GPT_BYTE already names the split in the new version.  */
+static void
+restore_transposed_range (const struct emacs_rope *root, ptrdiff_t from,
+                          ptrdiff_t to)
+{
+  while (from < to)
+    {
+      ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
+      if (!emacs_rope_materialize (root, from - BEG_BYTE, stop - BEG_BYTE,
+                                   BYTE_POS_ADDR (from)))
+        emacs_abort ();
+      from = stop;
+    }
+}
+#endif
 
 DEFUN ("transpose-regions", Ftranspose_regions, Stranspose_regions, 4, 5,
        "(if (< (length mark-ring) 2)\
@@ -5525,7 +5474,7 @@ ring.  */)
 {
   register ptrdiff_t start1, end1, start2, end2;
   ptrdiff_t start1_byte, end1_byte, start2_byte, end2_byte;
-  ptrdiff_t gap, len1, len_mid, len2;
+  ptrdiff_t len1, len_mid, len2;
   ptrdiff_t len1_byte, len_mid_byte, len2_byte;
   unsigned char *start1_addr, *start2_addr, *temp;
 
@@ -5534,7 +5483,6 @@ ring.  */)
   Lisp_Object buf;
 
   XSETBUFFER (buf, current_buffer);
-  cur_intv = buffer_intervals (current_buffer);
 
   validate_region (&startr1, &endr1);
   validate_region (&startr2, &endr2);
@@ -5543,14 +5491,17 @@ ring.  */)
   end1 = XFIXNAT (endr1);
   start2 = XFIXNAT (startr2);
   end2 = XFIXNAT (endr2);
-  gap = GPT;
 
-  /* Swap the regions if they're reversed.  We do not swap the
-     corresponding Lisp objects as well, since we reference these only
-     to clear text properties in both regions.  */
+  /* Normalize property ranges and text coordinates together.  */
   if (start2 < end1)
     {
-      register ptrdiff_t glumph = start1;
+      Lisp_Object tmp = startr1;
+      startr1 = startr2;
+      startr2 = tmp;
+      tmp = endr1;
+      endr1 = endr2;
+      endr2 = tmp;
+      ptrdiff_t glumph = start1;
       start1 = start2;
       start2 = glumph;
       glumph = end1;
@@ -5567,6 +5518,32 @@ ring.  */)
   else if ((start1 == end1 || start2 == end2) && end1 == start2)
     return Qnil;
 
+  prepare_to_modify_buffer (start1, end2, NULL);
+  if (current_buffer != XBUFFER (buf) || start1 < BEGV || end2 > ZV)
+    error ("Transposition target changed during preparation");
+#ifdef EMACS_CORE
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object candidate = Qnil;
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  if (next)
+    {
+      struct emacs_transposition ranges = {
+        start1 - BEG, end1 - BEG, start2 - BEG, end2 - BEG
+      };
+      size_t allocated;
+      next->rope = emacs_rope_transpose (current_buffer_rope (), ranges,
+                                         &allocated);
+      if (!next->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (Z_BYTE - BEG_BYTE);
+          emacs_abort ();
+        }
+      candidate = detached_snapshot (next, allocated);
+      record_gc_roots (&candidate, 1);
+    }
+#endif
+
   start1_byte = CHAR_TO_BYTE (start1);
   end2_byte = CHAR_TO_BYTE (end2);
 
@@ -5578,35 +5555,6 @@ ring.  */)
     = treesit_linecol_maybe (end2, end2_byte,
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
-
-  /* Run the before-change-functions *before* we move the gap.  */
-  modify_text (start1, end2);
-
-  /* It must be pointed out that the really studly thing to do would
-     be not to move the gap at all, but to leave it in place and work
-     around it if necessary.  This would be extremely efficient,
-     especially considering that people are likely to do
-     transpositions near where they are working interactively, which
-     is exactly where the gap would be found.  However, such code
-     would be much harder to write and to read.  So, if you are
-     reading this comment and are feeling squirrely, by all means have
-     a go!  I just didn't feel like doing it, so I will simply move
-     the gap the minimum distance to get it out of the way, and then
-     deal with an unbroken array.  */
-
-  /* Hmmm... how about checking to see if the gap is large
-     enough to use as the temporary storage?  That would avoid an
-     allocation... interesting.  Later, don't fool with it now.  */
-
-  /* Make sure the gap won't interfere, by moving it out of the text
-     we will operate on.  */
-  if (start1 < gap && gap < end2)
-    {
-      if (gap - start1 < end2 - gap)
-	move_gap_both (start1, start1_byte);
-      else
-	move_gap_both (end2, end2_byte);
-    }
 
   start2_byte = CHAR_TO_BYTE (start2);
   end1_byte = CHAR_TO_BYTE (end1);
@@ -5638,45 +5586,43 @@ ring.  */)
     }
 #endif
 
-  /* The possibilities are:
-     1. Regions of equal size, possibly even adjacent (contiguous).
-     2. Regions of unequal size.
+  mark_text_modified (start1, end2);
+  modiff_count version = CHARS_MODIFF;
 
-     In case 1. we can leave the "mid", that is, the region between the
-     two regions untouched.
+  /* Record the original text while the original root is current.
+     Fontification may allocate or replace the interval tree.  */
+  if (len1 == len2 && end1 != start2)
+    {
+      record_change (start1, len1);
+      record_change (start2, len2);
+    }
+  else
+    record_change (start1, end2 - start1);
+  if (current_buffer != XBUFFER (buf) || version != CHARS_MODIFF
+      || start1 < BEGV || end2 > ZV)
+    error ("Transposition target changed during undo recording");
 
-     The worst case is usually No. 2.  It means that (aside from
-     potential need for getting the gap out of the way), there also
-     needs to be a shifting of the text between the two regions.  So
-     if they are spread far apart, we are that much slower... sigh.  */
+  /* Moving the compatibility gap can quit.  Do it before clearing
+     properties, after any fontification that might move it again.  */
+#ifdef EMACS_CORE
+  if (!next)
+#endif
+    if (start1 < GPT && GPT < end2)
+      {
+        if (GPT - start1 < end2 - GPT)
+          move_gap_both (start1, start1_byte);
+        else
+          move_gap_both (end2, end2_byte);
+      }
 
-  /* As an additional difficulty, we have to carefully consider byte vs.
-     character semantics: Maintaining undo and text properties needs to
-     be done in terms of characters, swapping text in memory needs to be
-     done in terms of bytes.
-
-     Handling case 1. mentioned above in a special way is beneficial
-     both for undo/text properties and for memory swapping, only we have
-     to consider case 1. for the character-related bits (len1 == len2)
-     and case 1. for the byte-related bits (len1_byte == len2_byte)
-     separately. */
-
+  cur_intv = buffer_intervals (current_buffer);
   tmp_interval1 = copy_intervals (cur_intv, start1, len1);
   tmp_interval2 = copy_intervals (cur_intv, start2, len2);
-
   len_mid = start2 - end1;
   len_mid_byte = start2_byte - end1_byte;
 
   if (len1 == len2)
     {
-      if (end1 == start2)	/* Merge the two parts into a single one.  */
-	record_change (start1, (end2 - start1));
-      else
-	{
-	  record_change (start1, len1);
-	  record_change (start2, len2);
-	}
-
       tmp_interval3 = validate_interval_range (buf, &startr1, &endr1, 0);
       if (tmp_interval3)
 	set_text_properties_1 (startr1, endr1, Qnil, buf, tmp_interval3);
@@ -5692,48 +5638,95 @@ ring.  */)
        intervals of the mid to later restore them in their new
        position.  */
     {
-      record_change (start1, (end2 - start1));
       tmp_interval_mid = copy_intervals (cur_intv, end1, len_mid);
       tmp_interval3 = validate_interval_range (buf, &startr1, &endr2, 0);
       if (tmp_interval3)
 	set_text_properties_1 (startr1, endr2, Qnil, buf, tmp_interval3);
     }
 
-  USE_SAFE_ALLOCA;
-  if (len1_byte == len2_byte)
+#ifdef EMACS_CORE
+  if (next)
     {
-      temp = SAFE_ALLOCA (len1_byte);
-      start1_addr = BYTE_POS_ADDR (start1_byte);
-      start2_addr = BYTE_POS_ADDR (start2_byte);
-      memcpy (temp, start1_addr, len1_byte);
-      memcpy (start1_addr, start2_addr, len2_byte);
-      memcpy (start2_addr, temp, len1_byte);
-    }
-  else if (len1_byte < len2_byte)	/* Second region larger than first */
-    {
-      /* holds region 2 */
-      temp = SAFE_ALLOCA (len2_byte);
-      start1_addr = BYTE_POS_ADDR (start1_byte);
-      start2_addr = BYTE_POS_ADDR (start2_byte);
-      memcpy (temp, start2_addr, len2_byte);
-      memcpy (start1_addr + len_mid_byte + len2_byte, start1_addr, len1_byte);
-      memmove (start1_addr + len2_byte, start1_addr + len1_byte, len_mid_byte);
-      memcpy (start1_addr, temp, len2_byte);
+      if (start1 < GPT && GPT < end2)
+        {
+          size_t offset;
+          if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
+            emacs_abort ();
+          GPT_BYTE = BEG_BYTE + offset;
+          if (GAP_SIZE)
+            *GPT_ADDR = 0;
+        }
+      if (len1 == len2 && len1_byte == len2_byte)
+        {
+          restore_transposed_range (next->rope, start1_byte, end1_byte);
+          restore_transposed_range (next->rope, start2_byte, end2_byte);
+        }
+      else
+        restore_transposed_range (next->rope, start1_byte, end2_byte);
     }
   else
-    /* Second region smaller than first.  */
+#endif
     {
-      /* holds region 1 */
-      temp = SAFE_ALLOCA (len1_byte);
-      start1_addr = BYTE_POS_ADDR (start1_byte);
-      start2_addr = BYTE_POS_ADDR (start2_byte);
-      memcpy (temp, start1_addr, len1_byte);
-      memcpy (start1_addr, start2_addr, len2_byte);
-      memmove (start1_addr + len2_byte, start1_addr + len1_byte, len_mid_byte);
-      memcpy (start1_addr + len2_byte + len_mid_byte, temp, len1_byte);
+      USE_SAFE_ALLOCA;
+      if (len1_byte == len2_byte)
+        {
+          temp = SAFE_ALLOCA (len1_byte);
+          start1_addr = BYTE_POS_ADDR (start1_byte);
+          start2_addr = BYTE_POS_ADDR (start2_byte);
+          memcpy (temp, start1_addr, len1_byte);
+          memcpy (start1_addr, start2_addr, len2_byte);
+          memcpy (start2_addr, temp, len1_byte);
+        }
+      else if (len1_byte < len2_byte)	/* Second region larger than first */
+        {
+          /* holds region 2 */
+          temp = SAFE_ALLOCA (len2_byte);
+          start1_addr = BYTE_POS_ADDR (start1_byte);
+          start2_addr = BYTE_POS_ADDR (start2_byte);
+          memcpy (temp, start2_addr, len2_byte);
+          memcpy (start1_addr + len_mid_byte + len2_byte, start1_addr, len1_byte);
+          memmove (start1_addr + len2_byte, start1_addr + len1_byte, len_mid_byte);
+          memcpy (start1_addr, temp, len2_byte);
+        }
+      else
+        /* Second region smaller than first.  */
+        {
+          /* holds region 1 */
+          temp = SAFE_ALLOCA (len1_byte);
+          start1_addr = BYTE_POS_ADDR (start1_byte);
+          start2_addr = BYTE_POS_ADDR (start2_byte);
+          memcpy (temp, start1_addr, len1_byte);
+          memcpy (start1_addr, start2_addr, len2_byte);
+          memmove (start1_addr + len2_byte, start1_addr + len1_byte, len_mid_byte);
+          memcpy (start1_addr + len2_byte + len_mid_byte, temp, len1_byte);
+        }
+      SAFE_FREE ();
     }
-  SAFE_FREE ();
   note_in_place_change (start1);
+#ifdef EMACS_CORE
+  if (next)
+    publish_buffer_edit (candidate);
+  unbind_to (refs, Qnil);
+#endif
+
+  if (NILP (leave_markers))
+    {
+      /* FIXME: Since the undo info doesn't record the transposition as its own
+	 operation, we won't enjoy 'transpose_markers' during undo :-(  */
+      struct emacs_transposition chars = {start1, end1, start2, end2};
+      struct emacs_transposition bytes = {
+        start1_byte, end1_byte, start2_byte, end2_byte
+      };
+      transpose_markers (chars, bytes);
+    }
+  else
+    {
+      /* The character positions of the markers remain intact, but we
+	 still need to update their byte positions, because the
+	 transposed regions might include multibyte sequences which
+	 make some original byte positions of the markers invalid.  */
+      adjust_markers_bytepos (start1, start1_byte, end2, end2_byte, 0);
+    }
 
   if (len1 != len2)
     /* Restore intervals of the mid.  */
@@ -5748,26 +5741,6 @@ ring.  */)
 
   update_compositions (start1, start1 + len2, CHECK_BORDER);
   update_compositions (end2 - len1, end2, CHECK_BORDER);
-
-  /* When doing multiple transpositions, it might be nice
-     to optimize this.  Perhaps the markers in any one buffer
-     should be organized in some sorted data tree.  */
-  if (NILP (leave_markers))
-    {
-      /* FIXME: Since the undo info doesn't record the transposition as its own
-	 operation, we won't enjoy 'transpose_markers' during undo :-(  */
-      transpose_markers (start1, end1, start2, end2,
-			 start1_byte, start1_byte + len1_byte,
-			 start2_byte, start2_byte + len2_byte);
-    }
-  else
-    {
-      /* The character positions of the markers remain intact, but we
-	 still need to update their byte positions, because the
-	 transposed regions might include multibyte sequences which
-	 make some original byte positions of the markers invalid.  */
-      adjust_markers_bytepos (start1, start1_byte, end2, end2_byte, 0);
-    }
 
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (start1_byte, end2_byte, end2_byte,

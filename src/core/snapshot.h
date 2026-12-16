@@ -2,6 +2,7 @@
 #ifndef EMACS_CORE_SNAPSHOT_H
 #define EMACS_CORE_SNAPSHOT_H
 
+#include "position.h"
 #include <stddef.h>
 #include <stdbool.h>
 
@@ -76,6 +77,10 @@ struct emacs_rope_piece
   const unsigned char *literal;
   size_t start, end;
 };
+/* Exchange ordered, nonoverlapping scalar ranges, retaining source bytes.  */
+struct emacs_rope *emacs_rope_transpose (const struct emacs_rope *,
+                                        struct emacs_transposition,
+                                        size_t *allocated);
 struct emacs_rope *emacs_rope_compose (const struct emacs_rope *source,
                                       const struct emacs_rope_piece *pieces,
                                       size_t count, size_t *allocated);

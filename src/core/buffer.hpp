@@ -58,9 +58,12 @@ class Transaction
   struct Change { size_t start, end; std::string replacement; };
   Snapshot base;
   std::vector<Change> changes;
+  std::optional<emacs_transposition> exchange;
 
 public:
   explicit Transaction (Snapshot source) : base (source) {}
+  // A transposition is a complete transaction, with its own marker map.
+  void transpose (size_t a, size_t b, size_t c, size_t d);
   void replace (size_t start, size_t end, std::string_view text);
   void insert (size_t at, std::string_view text) { replace (at, at, text); }
   void erase (size_t start, size_t end) { replace (start, end, {}); }
@@ -95,11 +98,13 @@ class Buffer
     TextStorage storage;
     std::vector<Delta> changes;
     std::vector<Restore> collapsed;
+    std::optional<emacs_transposition> inverse;
   };
   std::deque<Undo> history;
   std::vector<std::weak_ptr<Marker>> markers;
   void detach_markers () noexcept;
-  void publish (Snapshot next, std::span<const emacs_rope_edit_range> edits);
+  void publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
+                std::optional<emacs_transposition> exchange);
   size_t undo_limit;
   std::uint64_t next_version () const;
   static TextStorage capture (std::string_view text);

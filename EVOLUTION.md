@@ -312,6 +312,22 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Transposition and live positions
+
+`Transaction::transpose(a, b, c, d)` exchanges two ordered half-open
+scalar ranges in one commit. The C++ writer and `transpose-regions`
+use the same Rope operation and position transform. The C++ undo record
+retains the previous root and inverse permutation. Editor undo still
+uses the ordinary Elisp change records and can copy the intervening
+text. With undo disabled and no fontification callback, the editor
+skips the unused undo string.
+
+Keeping markers fixed also keeps point at a valid character boundary.
+For example, after transposing the first two characters of `a中b` with
+point at 2 and LEAVE-MARKERS enabled, point stays at 2 and its byte
+position becomes 4. The next character is `a`. No Elisp or Scheme
+signature changes are required.
+
 ### Tree-sitter input
 
 A synchronous parse now reads a leaf at a time from the parser's
