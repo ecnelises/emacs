@@ -295,6 +295,23 @@ Run the integration tests against an independent legacy executable with
 /path/to/emacs -Q --batch -l test/core/newline-tests.el -f ert-run-tests-batch-and-exit
 ```
 
+### Redisplay and line numbers
+
+Redisplay and bidi probes now check the current published version.
+The last borrowed leaf belongs to its snapshot. A copied iterator
+carries no pointer to that leaf across Lisp calls. Wrapping uses the
+underlying Unicode character for category checks on composed text.
+Message deduplication also works when a repeated line or its count
+suffix crosses a leaf boundary.
+
+Line counts use absolute byte bounds without widening. This fixes a
+hang when `line-number-at-pos` was asked for an absolute position past
+a narrowed end. Selective display still counts CR as well as LF.
+Tree-sitter uses only LF and measures the column in bytes. Its line
+tracking no longer changes `selective-display` or restrictions, or
+iterates through every intervening line. No Elisp or Scheme signature
+changes are required. See BUFFER.md for the benchmark and limits.
+
 ### Local literal searches
 
 `search-forward`, `search-backward` and literal patterns recognized

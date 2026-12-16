@@ -331,6 +331,11 @@ use byte offsets, so a match can span many leaves.  Buffers without
 a current full root still use the gap.  Custom case tables can match
 characters of different UTF-8 widths, including in backreferences.
 
+Redisplay and bidirectional layout read the current Rope.  Line
+numbers and Tree-sitter byte columns use its newline index without
+changing the visible range.  In narrowed buffers, (line-number-at-pos
+position t) can also count past the accessible end.
+
 The skip-chars and skip-syntax commands also read Rope leaves in
 both directions.  A limit inside a leaf, a syntax property change
 or a boundary between leaves can end a run.  Point and return values

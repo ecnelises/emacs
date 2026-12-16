@@ -111,6 +111,32 @@
         (should (= (cadr (compute-motion 1 '(0 . 0) 5 nil 40 nil nil)) 5))
         (should (> calls 0))))))
 
+(ert-deftest core-cjk-redisplay-revisions ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local bidi-paragraph-direction nil
+                  display-line-numbers t
+                  display-line-numbers-widen t)
+      (insert (make-string 32762 ?a) "\nאבג 中 𠀀\nかな 한\n")
+      (internal--buffer-snapshot)
+      (narrow-to-region 32764 (point-max))
+      (goto-char (point-min))
+      (should (eq (current-bidi-paragraph-direction) 'right-to-left))
+      (let ((old (internal--snapshot-root)))
+        (redisplay t)
+        (delete-char 3)
+        (insert "漢字文")
+        (goto-char (point-min))
+        (should-not (eq old (internal--snapshot-root)))
+        (garbage-collect)
+        (redisplay t)
+        (should (eq (current-bidi-paragraph-direction) 'left-to-right))
+        (should (= (line-number-at-pos nil t) 2))
+        (should (= (line-number-at-pos) 1))
+        (should (= (point-min) 32764))
+        (should (string-match-p "אבג" (internal--snapshot-copy-text old)))))))
+
 ;; Batch frames do not perform interactive word wrapping.
 (unless noninteractive
   (ert-deftest core-cjk-visual-breaks ()

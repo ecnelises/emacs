@@ -126,6 +126,11 @@ bool emacs_rope_line_at (const struct emacs_rope *, size_t character,
 bool emacs_rope_find_newline (const struct emacs_rope *, size_t start,
                               size_t limit, ptrdiff_t count, ptrdiff_t *found,
                               struct emacs_rope_position *result);
+/* Same contract with byte offsets throughout.  A bound inside a
+   multibyte character is preserved exactly if the scan exhausts it.  */
+bool emacs_rope_find_newline_bytes (const struct emacs_rope *, size_t start,
+                                    size_t limit, ptrdiff_t count,
+                                    ptrdiff_t *found, size_t *byte);
 size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
 void emacs_rope_release (struct emacs_rope *);

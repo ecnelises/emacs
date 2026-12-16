@@ -483,6 +483,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "character.h"
 #include "category.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "charset.h"
 #include "indent.h"
 #include "commands.h"
@@ -547,8 +551,8 @@ static void restore_frame_selected_window (Lisp_Object);
 	   && (it->s[IT_BYTEPOS (*it)] == ' '				\
 	       || it->s[IT_BYTEPOS (*it)] == '\t'))			\
        || (IT_BYTEPOS (*it) < ZV_BYTE					\
-	   && (*BYTE_POS_ADDR (IT_BYTEPOS (*it)) == ' '			\
-	       || *BYTE_POS_ADDR (IT_BYTEPOS (*it)) == '\t'))))
+	   && (display_byte (IT_BYTEPOS (*it)) == ' '			\
+	       || display_byte (IT_BYTEPOS (*it)) == '\t'))))
 
 /* These are the category sets we use.  They are defined by
    kinsoku.el and characters.el.  */
@@ -563,11 +567,17 @@ it_char_has_category(struct it *it, int cat)
   if (it->what == IT_CHARACTER)
     ch = it->c;
   else if (STRINGP (it->string))
-    ch = SREF (it->string, IT_STRING_BYTEPOS (*it));
+    {
+      const unsigned char *p = SDATA (it->string) + IT_STRING_BYTEPOS (*it);
+      ch = STRING_MULTIBYTE (it->string) ? STRING_CHAR (p) : *p;
+    }
   else if (it->s)
-    ch = it->s[IT_BYTEPOS (*it)];
+    {
+      const unsigned char *p = it->s + IT_BYTEPOS (*it);
+      ch = it->multibyte_p ? STRING_CHAR (p) : *p;
+    }
   else if (IT_BYTEPOS (*it) < ZV_BYTE)
-    ch = *BYTE_POS_ADDR (IT_BYTEPOS (*it));
+    ch = display_character (IT_BYTEPOS (*it));
 
   if (ch == 0)
     return false;
@@ -1959,7 +1969,7 @@ pos_visible_p (struct window *w, ptrdiff_t charpos, int *x, int *y,
 		     continued or word-wrapped.  */
 		  if (it3.method == GET_FROM_BUFFER
 		      && (it3.c == '\n'
-			  || FETCH_BYTE (IT_BYTEPOS (it3)) == '\n'))
+			  || display_byte (IT_BYTEPOS (it3)) == '\n'))
 		    move_it_by_lines (&it3, 1);
 		  else if (move_it_in_display_line_to (&it3, -1,
 						       it3.current_x
@@ -2084,7 +2094,7 @@ pos_visible_p (struct window *w, ptrdiff_t charpos, int *x, int *y,
       void *it2data = NULL;
 
       SAVE_IT (it2, it, it2data);
-      if (IT_CHARPOS (it) < ZV && FETCH_BYTE (IT_BYTEPOS (it)) != '\n')
+      if (IT_CHARPOS (it) < ZV && display_byte (IT_BYTEPOS (it)) != '\n')
 	move_it_by_lines (&it, 1);
       if (charpos < IT_CHARPOS (it)
 	  || (it.what == IT_EOB && charpos == IT_CHARPOS (it)))
@@ -3803,7 +3813,7 @@ get_large_narrowing_begv (ptrdiff_t pos)
   ptrdiff_t limit = long_line_optimizations_bol_search_limit;
   while (limit > 0)
     {
-      if (begv == BEGV || FETCH_BYTE (CHAR_TO_BYTE (begv) - 1) == '\n')
+      if (begv == BEGV || display_byte (CHAR_TO_BYTE (begv) - 1) == '\n')
 	return begv;
       begv--;
       limit--;
@@ -3865,7 +3875,7 @@ start_display (struct it *it, struct window *w, struct text_pos pos)
 	 from the beginning of physical line to get the correct
 	 continuation lines width.  */
       bool start_at_line_beg_p = (CHARPOS (pos) == BEGV
-				  || FETCH_BYTE (BYTEPOS (pos) - 1) == '\n');
+				  || display_byte (BYTEPOS (pos) - 1) == '\n');
       if (!start_at_line_beg_p)
 	{
 	  int first_y = it->current_y;
@@ -4394,9 +4404,10 @@ compute_stop_pos (struct it *it)
 	  if (endpos > ZV)
 	    endpos = ZV;
 	  ptrdiff_t bpos = CHAR_TO_BYTE (pos);
+          struct text_reader reader = text_reader_for (current_buffer);
 	  while (pos < endpos)
 	    {
-	      int ch = fetch_char_advance_no_check (&pos, &bpos);
+	      int ch = text_reader_next (&reader, &pos, &bpos);
 	      if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\f')
 		{
 		  found = true;
@@ -5187,7 +5198,7 @@ face_before_or_after_it_pos (struct it *it, bool before_p)
 	 suitable for unibyte text if current_buffer is unibyte.  */
       if (it->multibyte_p)
 	{
-	  int c = FETCH_MULTIBYTE_CHAR (BYTEPOS (pos));
+	  int c = display_character (BYTEPOS (pos));
 	  struct face *face = FACE_FROM_ID (it->f, face_id);
 	  face_id = FACE_FOR_CHAR (it->f, face, c, CHARPOS (pos), Qnil);
 	}
@@ -5507,9 +5518,9 @@ handle_invisible_prop (struct it *it)
 	    {
 	      ptrdiff_t bpos = CHAR_TO_BYTE (newpos);
 	      bool on_newline
-		= bpos == ZV_BYTE || FETCH_BYTE (bpos) == '\n';
+		= bpos == ZV_BYTE || display_byte (bpos) == '\n';
 	      bool after_newline
-		= newpos <= BEGV || FETCH_BYTE (bpos - 1) == '\n';
+		= newpos <= BEGV || display_byte (bpos - 1) == '\n';
 
 	      /* If the invisible text ends on a newline or on a
 		 character after a newline, we can avoid the costly,
@@ -6860,7 +6871,7 @@ handle_composition_prop (struct it *it)
       pos = IT_CHARPOS (*it);
       pos_byte = IT_BYTEPOS (*it);
       string = Qnil;
-      it->c = FETCH_CHAR (pos_byte);
+      it->c = display_character (pos_byte);
     }
 
   /* If there's a valid composition and point is not inside of the
@@ -7575,11 +7586,9 @@ pop_it (struct it *it)
 static void
 back_to_previous_line_start (struct it *it)
 {
-  ptrdiff_t cp = IT_CHARPOS (*it), bp = IT_BYTEPOS (*it);
-
-  dec_both (&cp, &bp);
+  ptrdiff_t cp = IT_CHARPOS (*it) - 1;
   SET_WITH_NARROWED_BEGV (it, IT_CHARPOS (*it),
-			  find_newline_no_quit (cp, bp, -1, &IT_BYTEPOS (*it)),
+			  find_newline_no_quit (cp, -1, -1, &IT_BYTEPOS (*it)),
 			  get_small_narrowing_begv (it->w, IT_CHARPOS (*it)));
 }
 
@@ -7886,7 +7895,7 @@ back_to_previous_visible_line_start (struct it *it)
   eassert (IT_CHARPOS (*it) >= BEGV);
   eassert (it->medium_narrowing_begv > 0 /* long-line optimizations: all bets off */
 	   || IT_CHARPOS (*it) == BEGV
-	   || FETCH_BYTE (IT_BYTEPOS (*it) - 1) == '\n');
+	   || display_byte (IT_BYTEPOS (*it) - 1) == '\n');
   CHECK_IT (it);
 }
 
@@ -7929,7 +7938,7 @@ reseat_at_next_visible_line_start (struct it *it, bool on_newline_p)
 				 it->selective))
       {
 	eassert (IT_BYTEPOS (*it) == BEGV
-		 || FETCH_BYTE (IT_BYTEPOS (*it) - 1) == '\n');
+		 || display_byte (IT_BYTEPOS (*it) - 1) == '\n');
 	newline_found_p =
 	  forward_to_next_line_start (it, &skipped_p,
 				      on_newline_p ? &bidi_it_prev : NULL);
@@ -9383,8 +9392,8 @@ get_visually_first_element (struct it *it)
     }
   else if (it->bidi_it.charpos == bob
 	   || (!string_p
-	       && (FETCH_BYTE (it->bidi_it.bytepos - 1) == '\n'
-		   || FETCH_BYTE (it->bidi_it.bytepos) == '\n')))
+	       && (display_byte (it->bidi_it.bytepos - 1) == '\n'
+		   || display_byte (it->bidi_it.bytepos) == '\n')))
     {
       /* If we are at the beginning of a line/string, we can produce
 	 the next element right away.  */
@@ -9938,7 +9947,7 @@ next_element_from_buffer (struct it *it)
     {
       /* No face changes, overlays etc. in sight, so just return a
 	 character from current_buffer.  */
-      unsigned char *p;
+      const unsigned char *p;
       ptrdiff_t stop;
 
       /* We moved to the next buffer position, so any info about
@@ -9967,7 +9976,7 @@ next_element_from_buffer (struct it *it)
 	}
 
       /* Get the next character, maybe multibyte.  */
-      p = BYTE_POS_ADDR (IT_BYTEPOS (*it));
+      p = display_text_at (IT_BYTEPOS (*it));
       if (it->multibyte_p && !ASCII_CHAR_P (*p))
 	it->c = string_char_and_length (p, &it->len);
       else
@@ -11132,7 +11141,7 @@ move_it_to (struct it *it, ptrdiff_t to_charpos, int to_x, int to_y, int to_vpos
 		      /* Consider TO_CHARPOS as REACHED if we are at
 			 EOB that ends in something other than a newline.  */
 		      && to_charpos == ZV
-		      && (ZV_BYTE <= 1 || FETCH_BYTE (ZV_BYTE - 1) != '\n')
+		      && (ZV_BYTE <= 1 || display_byte (ZV_BYTE - 1) != '\n')
 		      /* But if we have a display or an overlay string
 			 at EOB, keep going until we exhaust all the
 			 characters of the string(s).  */
@@ -11358,13 +11367,11 @@ move_it_vertically_backward (struct it *it, int dy)
 	  && !it->continuation_lines_width
 	  && !STRINGP (it->string)
 	  && IT_CHARPOS (*it) > BEGV
-	  && FETCH_BYTE (IT_BYTEPOS (*it) - 1) != '\n')
+	  && display_byte (IT_BYTEPOS (*it) - 1) != '\n')
 	{
-	  ptrdiff_t cp = IT_CHARPOS (*it), bp = IT_BYTEPOS (*it);
-
-	  dec_both (&cp, &bp);
+	  ptrdiff_t cp = IT_CHARPOS (*it) - 1;
 	  SET_WITH_NARROWED_BEGV (it, cp,
-				  find_newline_no_quit (cp, bp, -1, NULL),
+				  find_newline_no_quit (cp, -1, -1, NULL),
 				  get_small_narrowing_begv (it->w, IT_CHARPOS (*it)));
 	  move_it_to (it, cp, -1, -1, -1, MOVE_TO_POS);
 	}
@@ -11457,7 +11464,7 @@ move_it_vertically (struct it *it, int dy)
 	 the line to satisfy the post-condition.  */
       if (IT_CHARPOS (*it) == ZV
 	  && ZV > BEGV
-	  && FETCH_BYTE (IT_BYTEPOS (*it) - 1) != '\n')
+	  && display_byte (IT_BYTEPOS (*it) - 1) != '\n')
 	move_it_by_lines (it, 0);
     }
 }
@@ -11695,7 +11702,7 @@ fast_move_it_horizontally (struct it *it, ptrdiff_t nchars)
     {
       if (nl_bytepos < ZV_BYTE
 	  || (nl_bytepos > BEGV_BYTE
-	      && FETCH_BYTE (nl_bytepos - 1) == '\n'))
+	      && display_byte (nl_bytepos - 1) == '\n'))
 	{
 	  nl_pos--;
 	  nl_bytepos--;
@@ -11744,17 +11751,18 @@ window_text_pixel_size (Lisp_Object window, Lisp_Object from, Lisp_Object to,
     {
       start = BEGV;
       bpos = BEGV_BYTE;
+      struct text_reader reader = text_reader_for (current_buffer);
       while (bpos < ZV_BYTE)
 	{
-	  c = FETCH_BYTE (bpos);
+	  c = *text_reader_at (&reader, bpos);
 	  if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r'))
 	    break;
-	  inc_both (&start, &bpos);
+	  ++start, ++bpos;
 	}
       while (bpos > BEGV_BYTE)
 	{
-	  dec_both (&start, &bpos);
-	  c = FETCH_BYTE (bpos);
+	  --start;
+          c = *text_reader_previous (&reader, &bpos);
 	  if (!(c == ' ' || c == '\t'))
 	    break;
 	}
@@ -11780,19 +11788,21 @@ window_text_pixel_size (Lisp_Object window, Lisp_Object from, Lisp_Object to,
     {
       end = ZV;
       bpos = ZV_BYTE;
+      struct text_reader reader = text_reader_for (current_buffer);
       while (bpos > BEGV_BYTE)
 	{
-	  dec_both (&end, &bpos);
-	  c = FETCH_BYTE (bpos);
+	  ptrdiff_t before = bpos;
+          c = *text_reader_previous (&reader, &bpos);
 	  if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r'))
             {
-	      inc_both (&end, &bpos);
+	      bpos = before;
 	      break;
             }
+          --end;
 	}
       while (bpos < ZV_BYTE)
 	{
-	  c = fetch_char_advance (&end, &bpos);
+	  c = text_reader_next (&reader, &end, &bpos);
 	  if (!(c == ' ' || c == '\t'))
 	    break;
 	}
@@ -11920,7 +11930,7 @@ window_text_pixel_size (Lisp_Object window, Lisp_Object from, Lisp_Object to,
   it.current_y = start_y;
   /* If FROM is on a newline, pretend that we start at the beginning
      of the next line, because the newline takes no place on display.  */
-  if (FETCH_BYTE (start_bpos) == '\n')
+  if (display_byte (start_bpos) == '\n')
     it.current_x = 0, it.wrap_prefix_width = 0;
   if (!NILP (x_limit))
     {
@@ -12507,7 +12517,6 @@ message_dolog (const char *m, ptrdiff_t nbytes, bool nlflag, bool multibyte)
 
 
 /* We are at the end of the buffer after just having inserted a newline.
-   (Note: We depend on the fact we won't be crossing the gap.)
    Check to see if the most recent message looks a lot like the previous one.
    Return 0 if different, 1 if the new one should just replace it, or a
    value N > 1 if we should also append " [N times]".  */
@@ -12515,30 +12524,45 @@ message_dolog (const char *m, ptrdiff_t nbytes, bool nlflag, bool multibyte)
 static intmax_t
 message_log_check_duplicate (ptrdiff_t prev_bol_byte, ptrdiff_t this_bol_byte)
 {
-  ptrdiff_t i;
   ptrdiff_t len = Z_BYTE - 1 - this_bol_byte;
-  bool seen_dots = false;
-  unsigned char *p1 = BUF_BYTE_ADDRESS (current_buffer, prev_bol_byte);
-  unsigned char *p2 = BUF_BYTE_ADDRESS (current_buffer, this_bol_byte);
+  struct text_reader prev = text_reader_for (current_buffer), current = prev;
+  int dots = 0;
+  bool progress = false;
+  for (ptrdiff_t i = 0; i < len; ++i)
+    {
+      unsigned char c = *text_reader_at (&prev, prev_bol_byte + i);
+      if (c != *text_reader_at (&current, this_bol_byte + i))
+        return progress;
+      if (!progress)
+        {
+          dots = c == '.' ? dots + 1 : 0;
+          progress = dots == 3;
+        }
+    }
 
-  for (i = 0; i < len; i++)
-    {
-      if (i >= 3 && p1[i - 3] == '.' && p1[i - 2] == '.' && p1[i - 1] == '.')
-	seen_dots = true;
-      if (p1[i] != p2[i])
-	return seen_dots;
-    }
-  p1 += len;
-  if (*p1 == '\n')
+  ptrdiff_t pos = prev_bol_byte + len;
+  if (*text_reader_at (&prev, pos) == '\n')
     return 2;
-  if (*p1++ == ' ' && *p1++ == '[')
+
+  /* Parse the generated " [N times]" suffix without requiring a
+     contiguous or NUL-terminated previous line.  */
+  static const char tail[] = " times]\n";
+  ptrdiff_t digits_end = this_bol_byte - (sizeof tail - 1);
+  if (digits_end <= pos + 2 || *text_reader_at (&prev, pos) != ' '
+      || *text_reader_at (&prev, pos + 1) != '[')
+    return 0;
+  intmax_t n = 0;
+  for (pos += 2; pos < digits_end; ++pos)
     {
-      char *pend;
-      intmax_t n = strtoimax ((char *) p1, &pend, 10);
-      if (0 < n && n < INTMAX_MAX && strncmp (pend, " times]\n", 8) == 0)
-	return n + 1;
+      int digit = *text_reader_at (&prev, pos) - '0';
+      if (digit < 0 || digit > 9 || n > (INTMAX_MAX - digit) / 10)
+        return 0;
+      n = n * 10 + digit;
     }
-  return 0;
+  for (size_t i = 0; i < sizeof tail - 1; ++i)
+    if (*text_reader_at (&prev, pos + i) != tail[i])
+      return 0;
+  return 0 < n && n < INTMAX_MAX ? n + 1 : 0;
 }
 
 
@@ -13366,7 +13390,7 @@ resize_mini_window (struct window *w, bool exact_p)
 	  if (!(it.line_wrap == TRUNCATE
 		&& it.current_x <= it.first_visible_x
 		&& ZV_BYTE > 1
-		&& FETCH_BYTE (ZV_BYTE - 1) != '\n'))
+		&& display_byte (ZV_BYTE - 1) != '\n'))
 	    height += last_height;
 	}
       else
@@ -17632,9 +17656,9 @@ redisplay_internal (void)
       && !is_tty_root_frame_with_visible_child (XFRAME (w->frame)))
     {
       if (CHARPOS (tlbufpos) > BEGV
-	  && FETCH_BYTE (BYTEPOS (tlbufpos) - 1) != '\n'
+	  && display_byte (BYTEPOS (tlbufpos) - 1) != '\n'
 	  && (CHARPOS (tlbufpos) == ZV
-	      || FETCH_BYTE (BYTEPOS (tlbufpos)) == '\n'))
+	      || display_byte (BYTEPOS (tlbufpos)) == '\n'))
 	/* Former continuation line has disappeared by becoming empty.  */
 	goto cancel;
       else if (window_outdated (w) || MINI_WINDOW_P (w))
@@ -19729,7 +19753,7 @@ compute_window_start_on_continuation_line (struct window *w)
      < BEGV in case there's invisible text at the start of the
      buffer (M-x rmail, for example).  */
   if (CHARPOS (start_pos) > BEGV
-      && FETCH_BYTE (BYTEPOS (start_pos) - 1) != '\n')
+      && display_byte (BYTEPOS (start_pos) - 1) != '\n')
     {
       struct it it;
       struct glyph_row *row;
@@ -20945,7 +20969,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
      buffer wants it always visible, find a new starting point.  */
   else if (w->start_at_line_beg
 	   && ((CHARPOS (startp) > BEGV
-		&& FETCH_BYTE (BYTEPOS (startp) - 1) != '\n')
+		&& display_byte (BYTEPOS (startp) - 1) != '\n')
 	       || (CHARPOS (startp) >= BEGV
 		   && CHARPOS (startp) <= ZV
 		   && !window_start_acceptable_p (window, CHARPOS (startp)))))
@@ -21422,7 +21446,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
 
   SET_TEXT_POS_FROM_MARKER (startp, w->start);
   w->start_at_line_beg = (CHARPOS (startp) == BEGV
-			  || FETCH_BYTE (BYTEPOS (startp) - 1) == '\n');
+			  || display_byte (BYTEPOS (startp) - 1) == '\n');
 
   /* Display the mode line, header line, and tab-line, if we must.  */
   if ((update_mode_line
@@ -22729,7 +22753,7 @@ try_window_id (struct window *w)
       && ((last_changed_charpos < CHARPOS (start)
 	   && CHARPOS (start) == BEGV)
 	  || (last_changed_charpos < CHARPOS (start) - 1
-	      && FETCH_BYTE (BYTEPOS (start) - 1) == '\n')))
+	      && display_byte (BYTEPOS (start) - 1) == '\n')))
     {
       ptrdiff_t Z_old, Z_delta, Z_BYTE_old, Z_delta_bytes;
       struct glyph_row *r0;
@@ -24843,10 +24867,11 @@ static bool
 trailing_whitespace_p (ptrdiff_t charpos)
 {
   ptrdiff_t bytepos = CHAR_TO_BYTE (charpos);
+  struct text_reader reader = text_reader_for (current_buffer);
   int c = 0;
 
   while (bytepos < ZV_BYTE
-	 && (c = FETCH_BYTE (bytepos),
+	 && (c = *text_reader_at (&reader, bytepos),
 	     c == ' ' || c == '\t'))
     ++bytepos;
 
@@ -25362,7 +25387,7 @@ find_row_edges (struct it *it, struct glyph_row *row,
 	     required when scanning back, because max_pos will already
 	     have a much larger value.  */
 	  if (CHARPOS (row->end.pos) > max_pos)
-	    inc_both (&max_pos, &max_bpos);
+	    max_bpos = CHAR_TO_BYTE (++max_pos);
 	  SET_TEXT_POS (row->maxpos, max_pos, max_bpos);
 	}
       else if (CHARPOS (it->eol_pos) > 0)
@@ -25380,7 +25405,7 @@ find_row_edges (struct it *it, struct glyph_row *row,
 	    SET_TEXT_POS (row->maxpos, max_pos, max_bpos);
 	  else
 	    {
-	      inc_both (&max_pos, &max_bpos);
+	      max_bpos = CHAR_TO_BYTE (++max_pos);
 	      SET_TEXT_POS (row->maxpos, max_pos, max_bpos);
 	    }
 	}
@@ -25397,25 +25422,6 @@ find_row_edges (struct it *it, struct glyph_row *row,
     }
   else
     row->maxpos = it->current.pos;
-}
-
-/* Like display_count_lines, but capable of counting outside of the
-   current narrowed region.  */
-static ptrdiff_t
-display_count_lines_logically (ptrdiff_t start_byte, ptrdiff_t limit_byte,
-			       ptrdiff_t count, ptrdiff_t *byte_pos_ptr)
-{
-  if (!display_line_numbers_widen || (BEGV == BEG && ZV == Z))
-    return display_count_lines (start_byte, limit_byte, count, byte_pos_ptr);
-
-  ptrdiff_t val;
-  specpdl_ref pdl_count = SPECPDL_INDEX ();
-  record_unwind_protect (save_restriction_restore, save_restriction_save ());
-  labeled_restrictions_remove_in_current_buffer ();
-  Fwiden ();
-  val = display_count_lines (start_byte, limit_byte, count, byte_pos_ptr);
-  unbind_to (pdl_count, Qnil);
-  return val;
 }
 
 /* Count the number of screen lines in window IT->w between character
@@ -25538,7 +25544,7 @@ maybe_produce_line_number (struct it *it)
 	}
 
       this_line =
-	last_line + display_count_lines_logically (start_from,
+	last_line + display_count_lines (start_from,
 						   IT_BYTEPOS (*it),
 						   IT_CHARPOS (*it), &bytepos);
       eassert (this_line > 0 || (this_line == 0 && start_from == beg_byte));
@@ -25572,10 +25578,10 @@ maybe_produce_line_number (struct it *it)
       ptrdiff_t ignored;
       if (PT_BYTE > it->lnum_bytepos && !EQ (Vdisplay_line_numbers, Qvisual))
 	it->pt_lnum =
-	  this_line + display_count_lines_logically (it->lnum_bytepos, PT_BYTE,
+	  this_line + display_count_lines (it->lnum_bytepos, PT_BYTE,
 						     PT, &ignored);
       else
-	it->pt_lnum = display_count_lines_logically (beg_byte, PT_BYTE, PT,
+	it->pt_lnum = display_count_lines (beg_byte, PT_BYTE, PT,
 						     &ignored);
     }
   /* Compute the required width if needed.  */
@@ -26708,7 +26714,7 @@ display_line (struct it *it, int cursor_vpos)
 	  if (IT_BYTEPOS (*it) > BEG_BYTE)
 	    row->ends_at_zv_p =
 	      IT_BYTEPOS (*it) >= ZV_BYTE
-	      && (ZV_BYTE <= 1 || FETCH_BYTE (ZV_BYTE - 1) != '\n');
+	      && (ZV_BYTE <= 1 || display_byte (ZV_BYTE - 1) != '\n');
 	  else
 	    row->ends_at_zv_p = false;
 	  break;
@@ -26930,12 +26936,12 @@ See also `bidi-paragraph-direction'.  */)
 	 to make sure we are within that paragraph.  To that end, find
 	 the previous non-empty line.  */
       if (pos >= ZV && pos > BEGV)
-	dec_both (&pos, &bytepos);
+	bytepos = CHAR_TO_BYTE (--pos);
       AUTO_STRING (trailing_white_space, "[\f\t ]*\n");
       if (fast_looking_at (trailing_white_space,
 			   pos, bytepos, ZV, ZV_BYTE, Qnil) > 0)
 	{
-	  while ((c = FETCH_BYTE (bytepos)) == '\n'
+	  while ((c = display_byte (bytepos)) == '\n'
 		 || c == ' ' || c == '\t' || c == '\f')
 	    {
 	      if (bytepos <= BEGV_BYTE)
@@ -26943,7 +26949,7 @@ See also `bidi-paragraph-direction'.  */)
 	      bytepos--;
 	      pos--;
 	    }
-	  while (!CHAR_HEAD_P (FETCH_BYTE (bytepos)))
+	  while (!CHAR_HEAD_P (display_byte (bytepos)))
 	    bytepos--;
 	}
       bidi_init_it (pos, bytepos, FRAME_WINDOW_P (SELECTED_FRAME ()), &itb);
@@ -27093,7 +27099,7 @@ useful in similar circumstances as this function.  */)
 	  itb.charpos = BEGV;
 	  itb.bytepos = BEGV_BYTE;
 	}
-      else if (FETCH_BYTE (from_bpos - 1) == '\n')
+      else if (display_byte (from_bpos - 1) == '\n')
 	{
 	  itb.charpos = from_pos;
 	  itb.bytepos = from_bpos;
@@ -29537,14 +29543,8 @@ decode_mode_spec (struct window *w, register int c, int field_width,
 	startpos = marker_position (w->start);
 	startpos_byte = marker_byte_position (w->start);
 	height = WINDOW_TOTAL_LINES (w);
-	/* We cannot cope with w->start being outside of the
-	   accessible portion of the buffer; in particular,
-	   display_count_lines call below might infloop if called with
-	   startpos_byte outside of the [BEGV_BYTE..ZV_BYTE] region.
-	   Such w->start means we were called in some "creative" way
-	   when the buffer's restriction was changed, but the window
-	   wasn't yet redisplayed after that.  If that happens, we
-	   need to determine a new base line.  */
+        /* A changed restriction can leave the window start outside
+           the visible range until the next redisplay.  */
 	if (current_buffer != XBUFFER (w->contents)
 	    || !(BUF_BEGV_BYTE (b) <= startpos_byte
 	      && startpos_byte <= BUF_ZV_BYTE (b)))
@@ -29839,7 +29839,7 @@ ptrdiff_t
 count_lines (ptrdiff_t start_byte, ptrdiff_t end_byte)
 {
   ptrdiff_t ignored;
-  return display_count_lines (start_byte, end_byte, ZV, &ignored);
+  return display_count_lines (start_byte, end_byte, PTRDIFF_MAX, &ignored);
 }
 
 /* Count up to COUNT lines starting from START_BYTE.  COUNT negative
@@ -29857,103 +29857,12 @@ display_count_lines (ptrdiff_t start_byte,
 		     ptrdiff_t limit_byte, ptrdiff_t count,
 		     ptrdiff_t *byte_pos_ptr)
 {
-  register unsigned char *cursor;
-  unsigned char *base;
-
-  register ptrdiff_t ceiling;
-  register unsigned char *ceiling_addr;
-  ptrdiff_t orig_count = count;
-
-  /* If we are not in selective display mode,
-     check only for newlines.  */
-  bool selective_display
-    = (!NILP (BVAR (current_buffer, selective_display))
-       && !FIXNUMP (BVAR (current_buffer, selective_display)));
-
-  if (count > 0)
-    {
-      while (start_byte < limit_byte)
-	{
-	  ceiling =  BUFFER_CEILING_OF (start_byte);
-	  ceiling = min (limit_byte - 1, ceiling);
-	  ceiling_addr = BYTE_POS_ADDR (ceiling) + 1;
-	  base = (cursor = BYTE_POS_ADDR (start_byte));
-
-	  do
-	    {
-	      if (selective_display)
-		{
-		  while (*cursor != '\n' && *cursor != 015
-			 && ++cursor != ceiling_addr)
-		    continue;
-		  if (cursor == ceiling_addr)
-		    break;
-		}
-	      else
-		{
-		  cursor = memchr (cursor, '\n', ceiling_addr - cursor);
-		  if (! cursor)
-		    break;
-		}
-
-	      cursor++;
-
-	      if (--count == 0)
-		{
-		  start_byte += cursor - base;
-		  *byte_pos_ptr = start_byte;
-		  return orig_count;
-		}
-	    }
-	  while (cursor < ceiling_addr);
-
-	  start_byte += ceiling_addr - base;
-	}
-    }
-  else
-    {
-      while (start_byte > limit_byte)
-	{
-	  ceiling = BUFFER_FLOOR_OF (start_byte - 1);
-	  ceiling = max (limit_byte, ceiling);
-	  ceiling_addr = BYTE_POS_ADDR (ceiling);
-	  base = (cursor = BYTE_POS_ADDR (start_byte - 1) + 1);
-	  while (true)
-	    {
-	      if (selective_display)
-		{
-		  while (--cursor >= ceiling_addr
-			 && *cursor != '\n' && *cursor != 015)
-		    continue;
-		  if (cursor < ceiling_addr)
-		    break;
-		}
-	      else
-		{
-		  cursor = memrchr (ceiling_addr, '\n', cursor - ceiling_addr);
-		  if (! cursor)
-		    break;
-		}
-
-	      if (++count == 0)
-		{
-		  start_byte += cursor - base + 1;
-		  *byte_pos_ptr = start_byte;
-		  /* When scanning backwards, we should
-		     not count the newline posterior to which we stop.  */
-		  return - orig_count - 1;
-		}
-	    }
-	  start_byte += ceiling_addr - base;
-	}
-    }
-
-  *byte_pos_ptr = limit_byte;
-
-  if (count < 0)
-    return - orig_count + count;
-  return orig_count - count;
-
+  bool selective = (!NILP (BVAR (current_buffer, selective_display))
+                    && !FIXNUMP (BVAR (current_buffer, selective_display)));
+  ptrdiff_t found = scan_buffer_lines (start_byte, limit_byte, count,
+                                       byte_pos_ptr, selective);
+  /* Exclude the newline immediately before a successful backward stop.  */
+  return count < 0 && -found == count ? found - 1 : found;
 }
 
 
@@ -32856,9 +32765,9 @@ produce_stretch_glyph (struct it *it)
       struct it it2;
       Lisp_Object object =
 	it->sp > 0 ? it->stack[it->sp - 1].string : it->string;
-      unsigned char *p = (STRINGP (object)
+      const unsigned char *p = (STRINGP (object)
 			  ? SDATA (object) + IT_STRING_BYTEPOS (*it)
-			  : BYTE_POS_ADDR (IT_BYTEPOS (*it)));
+			  : display_text_at (IT_BYTEPOS (*it)));
       bool multibyte_p =
 	STRINGP (object) ? STRING_MULTIBYTE (object) : it->multibyte_p;
 

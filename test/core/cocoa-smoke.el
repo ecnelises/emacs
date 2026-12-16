@@ -984,6 +984,7 @@
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "snapshot-tests.el" dir))
         (load-file (expand-file-name "cjk-tests.el" dir))
+        (load-file (expand-file-name "newline-tests.el" dir))
         (load-file (expand-file-name "file-async-tests.el" dir))
         (load-file (expand-file-name "file-save-tests.el" dir))
         (load-file (expand-file-name "services-tests.el" dir))
@@ -1013,7 +1014,9 @@
                           core-snapshot-buffer-initialization
                           core-cjk-column-widths core-cjk-wrap-defaults
                           core-cjk-column-runs core-cjk-indentation-runs
-                          core-cjk-composition-gc
+                          core-cjk-composition-gc core-cjk-redisplay-revisions
+                          core-newline-absolute-display core-newline-message-spans
+                          core-newline-physical-columns
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents

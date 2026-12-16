@@ -54,6 +54,50 @@ text_reader_at (struct text_reader *r, ptrdiff_t byte)
   return r->data + (byte - r->start);
 }
 
+/* Redisplay iterators can be copied, shelved and resumed after Lisp
+   runs.  Cache the last immutable run on its owner, never on an iterator.
+   A probe at EOF returns a sentinel without reading past the last leaf.
+   Consume the result before any allocation, callback or edit.  */
+static inline const unsigned char *
+display_text_at (ptrdiff_t byte)
+{
+  static const unsigned char eof;
+  if (byte < BEG_BYTE || byte >= Z_BYTE)
+    return &eof;
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *s = buffer_text_snapshot (current_buffer);
+  if (s)
+    {
+      if (byte < s->display_start || byte >= s->display_end)
+        {
+          size_t first, last;
+          s->display_data = emacs_rope_leaf (s->rope, byte - BEG_BYTE,
+                                             &first, &last);
+          if (!s->display_data)
+            emacs_abort ();
+          s->display_start = BEG_BYTE + first;
+          s->display_end = BEG_BYTE + last;
+        }
+      return s->display_data + (byte - s->display_start);
+    }
+#endif
+  return BUF_BYTE_ADDRESS (current_buffer, byte);
+}
+
+static inline unsigned char
+display_byte (ptrdiff_t byte)
+{
+  return *display_text_at (byte);
+}
+
+static inline int
+display_character (ptrdiff_t byte)
+{
+  const unsigned char *p = display_text_at (byte);
+  return NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? *p : STRING_CHAR (p);
+}
+
 /* Keep a published version alive across display and syntax callbacks.
    OWNER must remain on the caller's stack until it unwinds the binding.  */
 static inline bool

@@ -450,6 +450,42 @@ before and 879.409 ms after the reader change for the unindexed path.
 The indexed path took 0.084 and 0.082 ms respectively. The fallback
 regression matters for temporary buffers and non-Unicode input.
 
+## Redisplay and absolute byte ranges
+
+`scan_buffer_lines` accepts absolute byte bounds. The Rope ranks LF
+directly at either byte or scalar offsets with the same page and leaf
+prefixes. A byte limit inside a scalar is returned unchanged when the
+scan falls short. A successful reverse scan stops just after the LF.
+Redisplay excludes that last LF from its returned line count. The
+Tree-sitter adapter counts all intervening breaks and finds the start
+of the target line only when the line changed. Selective display uses
+a run scan for CR and LF. No query changes the buffer restriction.
+
+Each editor snapshot has an editor-thread cursor for isolated display
+probes, three machine words on a 64-bit build. Publication clears the
+cursor. The snapshot owns the leaf storage, so redisplay can reacquire
+the current version after callbacks without retaining old versions on
+copied iterators. The gap position still contributes to redisplay's
+unchanged-region bookkeeping. Buffers without a full current root use
+the compatibility reader.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-display-lines
+```
+
+Median milliseconds across three trials in macOS Terminal on 16 MiB
+of Han text with 65,536 lines. The root is published before timing.
+The Tree-sitter probe measures coordinates from a reset point cache
+and excludes parsing. The first indexed line-number trial took 1.572 ms.
+
+| Operation | `f3bc9c9bcfa` | Indexed |
+| --- | ---: | ---: |
+| 100 line numbers near EOF | 59.526 | 0.079 |
+| One Tree-sitter byte column near EOF | 6.091 | 0.002 |
+
+On the Linux ARM64 guest the 100 indexed line numbers took 0.071 ms
+at the median. This guest build did not expose the Tree-sitter probe.
+
 ## Character and syntax motion
 
 `skip-chars-forward`, `skip-chars-backward`, `skip-syntax-forward` and
@@ -786,7 +822,7 @@ The editor still maintains its own marker objects.
    C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in redisplay, match replacement, file I/O and input methods.
+   access in display invalidation, parser input, file I/O and input methods.
    Remove the gap mirror only after editor transactions, rollback and
    text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

@@ -314,6 +314,18 @@ lines (void)
   CHECK (!emacs_rope_find_newline (a, 0, SIZE_MAX, 1, &found, &hit));
   CHECK (!emacs_rope_find_newline (a, 0, page, 0, &found, &hit));
   CHECK (found == 1 && hit.character == end + 1);
+  size_t stop;
+  CHECK (emacs_rope_find_newline_bytes (a, 0, end + 2, 2, &found, &stop));
+  CHECK (found == 1 && stop == end + 2);
+  CHECK (emacs_rope_find_newline_bytes (a, end + 2, end + 6, 1, &found, &stop));
+  CHECK (found == 1 && stop == end + 5);
+  CHECK (emacs_rope_find_newline_bytes (a, end + 6, page, -2, &found, &stop));
+  CHECK (found == -2 && stop == end + 5);
+  CHECK (emacs_rope_find_newline_bytes (a, end + 6, 0, PTRDIFF_MIN, &found, &stop));
+  CHECK (found == -3 && !stop);
+  CHECK (!emacs_rope_find_newline_bytes (a, 0, page, 1, &found, NULL));
+  CHECK (!emacs_rope_find_newline_bytes (a, 0, SIZE_MAX, 1, &found, &stop));
+  CHECK (found == -3 && !stop);
   struct emacs_rope_edit_range edit = {0, 0, (const unsigned char *) "\n\n", 2, 2};
   struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, NULL, &allocated);
   CHECK (b && emacs_rope_shared_pages (b) >= 2);

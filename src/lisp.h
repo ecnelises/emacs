@@ -4155,6 +4155,10 @@ struct Lisp_Snapshot
   struct emacs_rope *rope;
   modiff_count version;
   ptrdiff_t begin, characters, bytes;
+  /* Editor-thread cursor for isolated redisplay probes.  The leaf is
+     borrowed from this object's own immutable root.  */
+  const unsigned char *display_data;
+  ptrdiff_t display_start, display_end;
 };
 
 INLINE struct Lisp_Snapshot *
@@ -4436,6 +4440,8 @@ extern void update_echo_area (void);
 extern void truncate_echo_area (ptrdiff_t);
 extern void redisplay (void);
 extern ptrdiff_t count_lines (ptrdiff_t start_byte, ptrdiff_t end_byte);
+extern ptrdiff_t scan_buffer_lines (ptrdiff_t, ptrdiff_t, ptrdiff_t,
+                                    ptrdiff_t *, bool);
 extern ptrdiff_t display_count_lines (ptrdiff_t start_byte,
 				      ptrdiff_t limit_byte,
 				      ptrdiff_t count,

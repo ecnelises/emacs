@@ -349,31 +349,36 @@ public:
     std::abort (); // A published root must match its leaf counts.
   }
 
-  size_t line_at (size_t character) const
+  // LF rank before an offset.  Redisplay supplies byte bounds, which
+  // need not be character boundaries.  Neither path decodes a full leaf.
+  size_t line_at (size_t offset, bool scalar = true) const
   {
-    if (character == chars)
+    if (offset == (scalar ? chars : length))
       return lfs;
-    const auto &ref = page_for (locate (character, true));
+    const auto &ref = page_for (locate (offset, scalar));
     size_t line = ref.line_start;
-    character -= ref.character;
+    offset -= scalar ? ref.character : ref.byte;
     for (const auto &entry : *ref.page)
       {
         const auto &leaf = entry.leaf;
-        if (character >= entry.character_end)
+        size_t end = scalar ? entry.character_end : entry.end;
+        if (offset >= end)
           {
             line += leaf.line_feeds;
             continue;
           }
-        size_t remaining = character - (entry.character_end - leaf.characters);
-        auto base = leaf.prefix (remaining, &Prefix::character);
+        if (!leaf.line_feeds)
+          break;
+        size_t remaining = offset - (end - (scalar ? leaf.characters : leaf.size));
+        auto base = leaf.prefix (remaining, scalar ? &Prefix::character : &Prefix::byte);
         line += base.line_feeds;
-        remaining -= base.character;
+        remaining -= scalar ? base.character : base.byte;
         if (leaf.line_feeds != base.line_feeds)
           for (unsigned char c : leaf.bytes ().subspan (base.byte))
             {
               if (!remaining)
                 break;
-              remaining -= (c & 0xc0) != 0x80;
+              remaining -= !scalar || (c & 0xc0) != 0x80;
               line += c == '\n';
             }
         break;
@@ -1133,18 +1138,19 @@ emacs_rope_line_at (const emacs_rope *rope, size_t character, size_t *line)
   return true;
 }
 
-bool
-emacs_rope_find_newline (const emacs_rope *rope, size_t start, size_t limit,
-                         ptrdiff_t count, ptrdiff_t *found,
-                         emacs_rope_position *result)
+static bool
+find_newline (const emacs_rope *rope, size_t start, size_t limit,
+              ptrdiff_t count, ptrdiff_t *found, emacs_rope_position *result,
+              bool scalar)
 {
   if (!rope || !result || !found || !count
-      || (count > 0 ? start > limit : start < limit)
-      || start > rope->index.characters () || limit > rope->index.characters ())
+      || (count > 0 ? start > limit : start < limit))
     return false;
   const auto &index = rope->index;
-  size_t first = index.line_at (start);
-  size_t last = index.line_at (limit);
+  if (std::max (start, limit) > (scalar ? index.characters () : index.bytes ()))
+    return false;
+  size_t first = index.line_at (start, scalar);
+  size_t last = index.line_at (limit, scalar);
   // Unsigned subtraction handles PTRDIFF_MIN without negating it.
   size_t distance = count > 0 ? last - first : first - last;
   size_t wanted = count > 0 ? size_t (count) : 0 - size_t (count);
@@ -1156,10 +1162,34 @@ emacs_rope_find_newline (const emacs_rope *rope, size_t start, size_t limit,
     }
   else
     {
-      result->character = limit;
-      emacs_rope_byte_offset (rope, limit, &result->byte);
+      if (scalar)
+        {
+          result->character = limit;
+          emacs_rope_byte_offset (rope, limit, &result->byte);
+        }
+      else
+        result->byte = limit;
       *found = count > 0 ? ptrdiff_t (distance) : -ptrdiff_t (distance);
     }
+  return true;
+}
+
+bool
+emacs_rope_find_newline (const emacs_rope *rope, size_t start, size_t limit,
+                         ptrdiff_t count, ptrdiff_t *found,
+                         emacs_rope_position *result)
+{
+  return find_newline (rope, start, limit, count, found, result, true);
+}
+
+bool
+emacs_rope_find_newline_bytes (const emacs_rope *rope, size_t start, size_t limit,
+                               ptrdiff_t count, ptrdiff_t *found, size_t *byte)
+{
+  emacs_rope_position result;
+  if (!byte || !find_newline (rope, start, limit, count, found, &result, false))
+    return false;
+  *byte = result.byte;
   return true;
 }
 

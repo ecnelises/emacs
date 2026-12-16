@@ -243,6 +243,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "dispextern.h"
 #include "region-cache.h"
 #include "sysstdio.h"
@@ -1267,7 +1271,7 @@ bidi_char_at_pos (ptrdiff_t bytepos, const unsigned char *s, bool unibyte)
 	return *s;
     }
   else
-    s = BYTE_POS_ADDR (bytepos);
+    s = display_text_at (bytepos);
   return STRING_CHAR (s);
 }
 
@@ -1402,7 +1406,7 @@ bidi_fetch_char (ptrdiff_t charpos, ptrdiff_t bytepos, ptrdiff_t *disp_pos,
       else
 	{
 	  int len;
-	  ch = string_char_and_length (BYTE_POS_ADDR (bytepos), &len);
+	  ch = string_char_and_length (display_text_at (bytepos), &len);
 	  *ch_len = len;
 	}
 
@@ -1597,14 +1601,14 @@ bidi_find_paragraph_start (ptrdiff_t pos, ptrdiff_t pos_byte)
 	 display string?  And what if a display string covering some
 	 of the text over which we scan back includes
 	 paragraph_start_re?  */
-      dec_both (&pos, &pos_byte);
+      --pos;
       if (bpc && region_cache_backward (cache_buffer, bpc, pos, &next))
 	{
 	  pos = next, pos_byte = CHAR_TO_BYTE (pos);
 	  break;
 	}
       else
-	pos = find_newline_no_quit (pos, pos_byte, -1, &pos_byte);
+	pos = find_newline_no_quit (pos, -1, -1, &pos_byte);
     }
   unbind_to (count, Qnil);
   if (n >= MAX_PARAGRAPH_SEARCH)
@@ -1819,7 +1823,7 @@ bidi_paragraph_init (bidi_dir_t dir, struct bidi_it *bidi_it, bool no_default_p)
 		    /* FXIME: What if p is covered by a display
 		       string?  See also a FIXME inside
 		       bidi_find_paragraph_start.  */
-		    dec_both (&p, &pbyte);
+		    pbyte = CHAR_TO_BYTE (--p);
 		    prevpbyte = bidi_find_paragraph_start (p, pbyte);
 		  }
 		pstartbyte = prevpbyte;

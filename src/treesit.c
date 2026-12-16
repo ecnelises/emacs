@@ -1012,167 +1012,46 @@ treesit_buf_tracks_linecol_p (struct buffer *buf)
 }
 
 static void
-restore_restriction_and_selective_display (Lisp_Object record)
-{
-  save_restriction_restore (Fcar (record));
-  BVAR (current_buffer, selective_display) = Fcdr (record);
-  return;
-}
-
-/* Similar to display_count_lines, but behaves differently when
-   searching backwards: when found a newline, stop at the newline,
-   return count as normal (display_count_lines stops after the newline
-   and subtracts one from count).  When searching forward, stop at the
-   position after the newline.  Another difference is this function
-   disregards narrowing, so it works on bytepos outside of the visible
-   range.  */
-static ptrdiff_t
-treesit_count_lines (ptrdiff_t start_byte,
-		     ptrdiff_t limit_byte, ptrdiff_t count,
-		     ptrdiff_t *byte_pos_ptr)
-{
-  /* I don't think display_count_lines signals, so the unwind-protect
-     technically isn't necessary.  Also treesit_count_lines aren't
-     suppose to signal either since it's used in functions that aren't
-     supposed to signal (treesit_record_change and friends).  */
-  Lisp_Object record = Fcons (save_restriction_save (),
-			      BVAR (current_buffer, selective_display));
-
-
-  specpdl_ref pdl_count = SPECPDL_INDEX ();
-  record_unwind_protect (restore_restriction_and_selective_display, record);
-
-  BVAR (current_buffer, selective_display) = Qnil;
-  labeled_restrictions_remove_in_current_buffer ();
-  Fwiden ();
-  ptrdiff_t counted = display_count_lines (start_byte, limit_byte,
-					   count, byte_pos_ptr);
-
-  unbind_to (pdl_count, Qnil);
-
-  /* If searching backwards and we found COUNT newlines, countermand the
-     different logic in display_count_lines.  */
-  if (count < 0 && limit_byte != *byte_pos_ptr)
-    {
-      counted += 1;
-      *byte_pos_ptr -= 1;
-    }
-
-  return counted;
-}
-
-static void
 treesit_debug_validate_linecol (struct ts_linecol linecol)
 {
   eassert (linecol.bytepos <= Z_BYTE);
-
-  /* We can't use count_lines as ground truth because it respects
-     narrowing, and calling it with a bytepos outside of the visible
-     portion results in infloop.  */
-  ptrdiff_t _unused;
-  ptrdiff_t true_line_count = treesit_count_lines (BEG_BYTE, linecol.bytepos,
-						   Z_BYTE, &_unused) + 1;
-  eassert (true_line_count == linecol.line);
+  ptrdiff_t unused;
+  ptrdiff_t lines = scan_buffer_lines (BEG_BYTE, linecol.bytepos, PTRDIFF_MAX,
+                                       &unused, false);
+  eassert (lines + 1 == linecol.line);
 }
 
-/* Calculate and return the line and column number of BYTE_POS by
-   scanning newlines from CACHE.  CACHE must be valid.  */
+/* Tree-sitter uses LF only and measures columns in bytes.  Count the
+   entire interval once, then locate the preceding LF only if we crossed
+   a line.  Neither query changes narrowing or selective display.  */
 static struct ts_linecol
-treesit_linecol_of_pos (ptrdiff_t target_bytepos,
-			struct ts_linecol cache)
+treesit_linecol_of_pos (ptrdiff_t target, struct ts_linecol cache)
 {
+  if (!cache.bytepos)
+    cache = TREESIT_BOB_LINECOL;
   if (TREESIT_DEBUG_LINECOL)
-    {
-      treesit_debug_validate_linecol (cache);
-    }
-
-  /* When we finished searching for newlines between CACHE and
-     TARGET_POS, BYTE_POS_2 is at TARGET_POS, and BYTE_POS_1 is at the
-     previous newline.  If TARGET_POS happens to be on a newline,
-     BYTE_POS_1 will be on that position.  BYTE_POS_1 is used for
-     calculating the column.  (If CACHE and TARGET_POS are in the same
-     line, BYTE_POS_1 is unset and we don't use it.)  */
-  ptrdiff_t byte_pos_1 = 0;
-  ptrdiff_t byte_pos_2 = 0;
-  /* Number of lines between CACHE and TARGET_POS.  */
-  ptrdiff_t line_delta = 0;
-
-  if (target_bytepos == cache.bytepos)
+    treesit_debug_validate_linecol (cache);
+  if (target == cache.bytepos)
     return cache;
 
-  /* Search forward. */
-  if (cache.bytepos < target_bytepos)
-    {
-      byte_pos_2 = cache.bytepos;
-      while (byte_pos_2 < target_bytepos)
-	{
-	  ptrdiff_t counted = treesit_count_lines (byte_pos_2, target_bytepos,
-						   1, &byte_pos_2);
-
-	  if (counted > 0)
-	    {
-	      byte_pos_1 = byte_pos_2;
-	    }
-	  line_delta += counted;
-	}
-      eassert (byte_pos_2 == target_bytepos);
-      /* At this point, byte_pos_2 is at target_pos, and byte_pos_1 is
-         at the previous newline if we went across any.  */
-
-      struct ts_linecol target_linecol;
-      target_linecol.bytepos = target_bytepos;
-      target_linecol.line = cache.line + line_delta;
-      /* If we moved across any newline, use the previous newline to
-         calculate the column; if we stayed at the same line, use the
-         cached column to calculate the new column.  */
-      target_linecol.col = line_delta > 0
-	? target_bytepos - byte_pos_1
-	: target_bytepos - cache.bytepos + cache.col;
-
-      if (TREESIT_DEBUG_LINECOL)
-	{
-	  treesit_debug_validate_linecol (target_linecol);
-	}
-
-      return target_linecol;
-    }
-
-  /* Search backward. */
-  byte_pos_2 = cache.bytepos;
-  while (byte_pos_2 > target_bytepos)
-    {
-      ptrdiff_t counted = treesit_count_lines (byte_pos_2, target_bytepos,
-					       -1, &byte_pos_2);
-      line_delta -= counted;
-    }
-  eassert (byte_pos_2 == target_bytepos);
-  /* At this point, pos_2 is at target_pos.  */
-
-  struct ts_linecol target_linecol;
-  target_linecol.bytepos = target_bytepos;
-  target_linecol.line = cache.line + line_delta;
-  eassert (cache.line + line_delta > 0);
-
-  /* Calculate the column.  */
-  if (line_delta == 0)
-    {
-      target_linecol.col = cache.col - (cache.bytepos - target_bytepos);
-    }
+  ptrdiff_t stop;
+  bool forward = target > cache.bytepos;
+  ptrdiff_t lines = scan_buffer_lines (cache.bytepos, target,
+                                       forward ? PTRDIFF_MAX : -PTRDIFF_MAX,
+                                       &stop, false);
+  struct ts_linecol result = cache;
+  result.bytepos = target;
+  if (!lines)
+    result.col += target - cache.bytepos;
   else
     {
-      /* We need to find the previous newline in order to calculate the
-	 column.  */
-      ptrdiff_t counted = treesit_count_lines (byte_pos_2, BEG_BYTE, -1, &byte_pos_2);
-      target_linecol.col
-	= target_bytepos - (byte_pos_2 + counted == 1 ? 1 : 0);
+      result.line += forward ? lines : -lines;
+      scan_buffer_lines (target, BEG_BYTE, -1, &stop, false);
+      result.col = target - stop;
     }
-
   if (TREESIT_DEBUG_LINECOL)
-    {
-      treesit_debug_validate_linecol (target_linecol);
-    }
-
-  return target_linecol;
+    treesit_debug_validate_linecol (result);
+  return result;
 }
 
 /* Return a TSPoint given POS and VISIBLE_BEG.  VISIBLE_BEG must be

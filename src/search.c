@@ -609,9 +609,9 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
                    bool allow_quit)
 {
   bool forward = *remaining > 0;
+  struct text_reader reader = text_reader_for (current_buffer);
   while (from != limit)
     {
-      struct text_reader reader = text_reader_for (current_buffer);
       ptrdiff_t first, last, next, found;
       if (forward)
         {
@@ -652,8 +652,69 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
       from = next;
       if (allow_quit && (found || from != limit))
         maybe_quit ();
+      if (cache || allow_quit)
+        reader = text_reader_for (current_buffer);
     }
   return from;
+}
+
+/* Count at most |COUNT| line breaks in absolute byte coordinates,
+   including the matching break in both directions.  Stop immediately
+   after the matching break, or at LIMIT_BYTE.  Never widen or invoke
+   Lisp.  SELECTIVE also recognizes CR for selective display.  */
+ptrdiff_t
+scan_buffer_lines (ptrdiff_t start_byte, ptrdiff_t limit_byte, ptrdiff_t count,
+                   ptrdiff_t *byte_pos_ptr, bool selective)
+{
+  bool forward = count > 0;
+  *byte_pos_ptr = limit_byte;
+  if (!count || (forward ? start_byte >= limit_byte : start_byte <= limit_byte))
+    return 0;
+
+  struct text_reader reader = text_reader_for (current_buffer);
+#ifdef EMACS_CORE
+  /* Selective display also counts CR, which the LF index excludes.  */
+  if (reader.root && !selective)
+    {
+      ptrdiff_t found;
+      size_t byte;
+      if (emacs_rope_find_newline_bytes (reader.root, start_byte - BEG_BYTE,
+                                         limit_byte - BEG_BYTE, count,
+                                         &found, &byte))
+        {
+          *byte_pos_ptr = byte + BEG_BYTE;
+          return forward ? found : -found;
+        }
+    }
+#endif
+
+  if (!selective)
+    {
+      ptrdiff_t remaining = count;
+      *byte_pos_ptr = scan_line_segment (start_byte, limit_byte, &remaining,
+                                         current_buffer, NULL, false);
+      return forward ? count - remaining : remaining - count;
+    }
+
+  /* Selective display counts CR and LF independently, including CRLF.
+     Test bytes directly so even a partial scalar at a bound is safe.  */
+  ptrdiff_t lines = 0;
+  ptrdiff_t byte = forward ? start_byte : start_byte - 1;
+  while (forward ? byte < limit_byte : byte >= limit_byte)
+    {
+      unsigned char c = *text_reader_at (&reader, byte);
+      if (c == '\r' || c == '\n')
+        {
+          ++lines;
+          if ((forward ? lines : -lines) == count)
+            {
+              *byte_pos_ptr = byte + 1;
+              break;
+            }
+        }
+      byte += forward ? 1 : -1;
+    }
+  return lines;
 }
 
 /* Search for COUNT newlines between START/START_BYTE and END/END_BYTE.

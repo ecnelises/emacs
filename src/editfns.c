@@ -1731,6 +1731,8 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
 {
   struct Lisp_Snapshot *s = XSNAPSHOT (result);
   struct buffer *owner = XBUFFER (s->source);
+  s->display_data = NULL;
+  s->display_start = s->display_end = 0;
   owner->snapshot_root_ = result;
   struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
