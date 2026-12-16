@@ -432,6 +432,56 @@ lines (void)
 }
 
 static int
+whole_versions (void)
+{
+  /* The short trailing page exercises the usual repacking boundary.
+     Full copies retain it as part of the immutable directory.  */
+  enum { size = 65 * EMACS_ROPE_BLOCK_BYTES };
+  static unsigned char text[size];
+  memset (text, 'a', size);
+  memcpy (text + size - 5, "\n\xf0\xa0\x80\x80", 5);
+  size_t allocated, handle, byte, units;
+  struct emacs_rope *empty = emacs_rope_from_utf8 (NULL, 0, &handle);
+  struct emacs_rope *source = emacs_rope_from_utf8 (text, size, &allocated);
+  CHECK (source && empty && allocated >= size);
+  size_t chars = size - 3;
+  struct emacs_rope *part = emacs_rope_slice (source, 0, chars, &allocated);
+  CHECK (part && allocated == handle && emacs_rope_shared_pages (part) == 3);
+  CHECK (!emacs_rope_local (part) && !emacs_rope_copied (part));
+  CHECK (emacs_rope_copied (source) == size);
+  emacs_rope_release (source);
+  const struct emacs_rope *parts[] = {part};
+  struct emacs_rope *loaded = emacs_rope_insert (NULL, 0, parts, 1, &allocated);
+  CHECK (loaded && allocated == handle && emacs_rope_shared_pages (loaded) == 3);
+  struct emacs_rope *restored
+    = emacs_rope_replace_range (empty, 0, 0, part, 0, chars, &allocated);
+  CHECK (restored && allocated == handle && emacs_rope_local (restored));
+  emacs_rope_release (part);
+  emacs_rope_release (empty);
+  CHECK (emacs_rope_utf16_offset (restored, chars, &units) && units == chars + 1);
+  CHECK (!emacs_rope_utf16_character (restored, chars, &units));
+  CHECK (emacs_rope_byte_offset (restored, chars - 1, &byte) && byte == size - 4);
+  struct emacs_rope_range line;
+  CHECK (emacs_rope_line_range (restored, 1, &line) && line.start.byte == size - 4);
+  const struct emacs_rope_edit_range edit = {0, 1, NULL, 0, 0};
+  struct emacs_rope *edited = emacs_rope_edit (restored, &edit, 1, NULL, &allocated);
+  emacs_rope_release (restored);
+  CHECK (edited && matches (edited, text + 1, size - 1));
+  CHECK (matches (loaded, text, size));
+  emacs_rope_release (edited);
+  for (int i = 0; i < 2000; ++i)
+    {
+      struct emacs_rope *next = emacs_rope_edit (loaded, NULL, 0, NULL, &allocated);
+      CHECK (next && allocated == handle && emacs_rope_shared_pages (next) == 3);
+      emacs_rope_release (loaded);
+      loaded = next;
+    }
+  CHECK (matches (loaded, text, size));
+  emacs_rope_release (loaded);
+  return 0;
+}
+
+static int
 pages (void)
 {
   enum { size = 96 * EMACS_ROPE_BLOCK_BYTES, mid = size / 2 };
@@ -702,6 +752,9 @@ main (void)
   if (failure)
     return failure;
   failure = lines ();
+  if (failure)
+    return failure;
+  failure = whole_versions ();
   if (failure)
     return failure;
   failure = pages ();

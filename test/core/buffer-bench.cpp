@@ -17,6 +17,43 @@ us (Clock::time_point start)
   return std::chrono::duration<double, std::micro> (Clock::now () - start).count ();
 }
 
+static int
+restore_bench (const void *data, size_t size)
+{
+  // Capture a whole-buffer undo fragment and restore it into an empty
+  // document.  Include both handles and their destruction, but no gap.
+  size_t allocated;
+  auto source = emacs_rope_from_utf8 (static_cast<const unsigned char *> (data),
+                                      size, &allocated);
+  auto empty = emacs_rope_from_utf8 (nullptr, 0, &allocated);
+  if (!source || !empty)
+    return 1;
+  size_t chars = emacs_rope_end (source).character;
+  constexpr int trials = 2000;
+  size_t overhead = 0;
+  auto start = Clock::now ();
+  for (int i = 0; i < trials; ++i)
+    {
+      auto part = emacs_rope_slice (source, 0, chars, &allocated);
+      if (!part)
+        return 1;
+      overhead += allocated;
+      auto restored = emacs_rope_replace_range (empty, 0, 0, part, 0,
+                                                chars, &allocated);
+      overhead += allocated;
+      emacs_rope_release (part);
+      if (!restored || emacs_rope_end (restored).byte != size)
+        return 1;
+      emacs_rope_release (restored);
+    }
+  double restore = us (start);
+  emacs_rope_release (source);
+  emacs_rope_release (empty);
+  std::printf ("%zu MiB restore_ns=%.1f restore_bytes=%zu\n",
+               size >> 20, restore * 1000 / trials, overhead / trials);
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -42,6 +79,13 @@ main (int argc, char **argv)
   auto data = mmap (nullptr, size, PROT_READ, MAP_PRIVATE, fileno (file), 0);
   if (data == MAP_FAILED)
     return 1;
+  if (argc == 3 && std::string_view (argv[2]) == "restore")
+    {
+      int status = restore_bench (data, size);
+      munmap (data, size);
+      std::fclose (file);
+      return status;
+    }
   Buffer b ({static_cast<const char *> (data), size});
   munmap (data, size);
   std::fclose (file);

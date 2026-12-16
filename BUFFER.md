@@ -455,6 +455,46 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deletion-undo size))"
 ```
 
+### Whole-document restoration
+
+A builder assembles page references in a private vector. Finishing a
+nonempty root moves that allocation into a shared immutable directory.
+Whole-range slices and replacements retain one directory reference and
+copy the fixed-size totals for bytes, scalars, UTF-16 units and lines.
+Each handle keeps independent provenance and allocation counters. No
+handle points back to the previous handle. A new partial splice still
+builds its own directory, sharing unaffected pages. Sealing a nonempty
+directory adds a shared ownership allocation to that path.
+
+The same rule covers a single complete fragment loaded into an empty
+buffer and an unmodified result from mapping, substitution or CRLF
+decoding. Recapture still verifies the input before it can reuse an
+identical directory. Only whole versions can reuse all page offsets.
+
+Build with `cmake --build --preset core --target buffer_bench` and run
+`out/core/buffer_bench 500 restore` (also 1, 16 and 100). Each trial
+takes a whole-document slice, replaces an empty root with it and releases
+both handles 2,000 times. The table compares Release builds on macOS
+arm64 before (`0603efd7f17`) and after. Times are the median of three
+process means. Bytes are the core allocation estimates per pair of
+handles, excluding the input and allocator overhead.
+
+| MiB | Before ns | After ns | Before bytes | After bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 124.8 | 41.1 | 448 | 320 |
+| 16 | 518.1 | 33.5 | 2,848 | 320 |
+| 100 | 2,146.1 | 33.7 | 20,768 | 320 |
+| 500 | 9,471.0 | 34.9 | 82,208 | 320 |
+
+The editor still materializes the writable gap and runs change hooks.
+In separate Terminal trials of `core-benchmark-deletion-undo` the
+500 MiB deletion median fell from 0.038 to 0.011 ms. Undo medians
+before and after were 0.015/0.016, 0.219/0.243, 1.556/1.580 and
+8.047/7.935 ms at the four sizes. These three-sample measurements
+show no consistent end-to-end undo speedup. For ordinary 16 MiB
+standalone insertions the median went from 9.22 to 9.06 µs and
+undo from 0.030 to 0.041 µs across three processes.
+
 ### Batch undo measurements
 
 `core-benchmark-batch-undo` in `test/core/transaction-benchmark.el`

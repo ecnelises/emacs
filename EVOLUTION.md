@@ -504,6 +504,20 @@ marker movement in indirect views, narrowing, GC after source buffer
 death, selective undo, rollback and redo. See BUFFER.md for timing and
 memory measurements.
 
+### Whole-document restore
+
+A full-range slice, replacement of the entire destination with another
+complete document, and loading one detached fragment into an empty
+buffer share the sealed directory of index pages. A fresh handle keeps
+its own edit provenance and byte-copy statistics. Revision checks still
+reject a proposal from before undo, even when the restored text shares
+the same directory. Later edits create their own directories. The
+source buffer and undo record may be collected independently.
+
+Elisp and Scheme APIs are unchanged. Rebuild native components together.
+The [restore benchmark](BUFFER.md#whole-document-restoration) isolates
+the cost of retaining versions from the cost of filling the editor gap.
+
 ### Transposition and live positions
 
 `Transaction::transpose(a, b, c, d)` exchanges two ordered half-open

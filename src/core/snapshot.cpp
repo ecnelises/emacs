@@ -325,7 +325,11 @@ class Index
     Lines<uint32_t> lines;
     size_t units, page_units;
   };
-  std::vector<Ref> pages;
+  // Only a builder owns a mutable directory.  Publication moves its
+  // allocation into immutable storage shared by whole-document views.
+  using Directory = std::vector<Ref>;
+  Directory draft;
+  std::shared_ptr<const Directory> pages;
   std::shared_ptr<Page> tail;
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
   Lines<size_t> lines;
@@ -341,7 +345,7 @@ class Index
 
   const Ref &page_for (size_t slot) const
   {
-    auto next = std::upper_bound (pages.begin (), pages.end (), slot,
+    auto next = std::upper_bound (pages->begin (), pages->end (), slot,
                                   [] (size_t i, const Ref &r) { return i < r.first; });
     return next[-1];
   }
@@ -362,12 +366,28 @@ public:
     return {lines.feeds + (lines.last != 0), lines.longest, length - lines.feeds};
   }
   size_t shared_pages () const { return shared; }
-  void reserve (size_t leaves) { pages.reserve (leaves / width + 1); }
+  void reserve (size_t leaves) { draft.reserve (leaves / width + 1); }
 
   size_t finish ()
   {
     seal ();
-    return owned + pages.capacity () * sizeof (Ref);
+    if (draft.empty ())
+      return draft.capacity () * sizeof (Ref);
+    pages = std::make_shared<const Directory> (std::move (draft));
+    return owned + sizeof (Directory) + pages->capacity () * sizeof (Ref);
+  }
+
+  // The source is sealed.  Its page counts and prefix summaries are
+  // valid without rebasing, including the last partially filled page.
+  void share (const Index &source)
+  {
+    pages = source.pages;
+    shared = pages ? pages->size () : 0;
+    slots = source.slots;
+    length = source.length;
+    chars = source.chars;
+    units = source.units;
+    lines = source.lines;
   }
 
   View operator[] (size_t slot) const
@@ -382,7 +402,7 @@ public:
   {
     if (pos >= (by_character ? chars : length))
       return slots;
-    auto next = std::upper_bound (pages.begin (), pages.end (), pos,
+    auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [=] (size_t p, const Ref &r) {
                                     return p < (by_character ? r.character : r.byte);
                                   });
@@ -401,7 +421,7 @@ public:
   {
     if (!line)
       return {0, 0};
-    auto next = std::lower_bound (pages.begin (), pages.end (), line,
+    auto next = std::lower_bound (pages->begin (), pages->end (), line,
                                   [] (const Ref &r, size_t n) {
                                     return r.line_start < n;
                                   });
@@ -481,7 +501,7 @@ public:
         result = pos == limit ? (reverse ? chars : units) : pos;
         return true;
       }
-    auto next = std::upper_bound (pages.begin (), pages.end (), pos,
+    auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [] (size_t n, const Ref &ref) {
                                     return n < (reverse ? ref.units : ref.character);
                                   });
@@ -528,16 +548,16 @@ public:
       {
         seal ();
         tail = std::make_shared<Page> ();
-        pages.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0});
+        draft.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0});
       }
     length += leaf.size;
     chars += leaf.characters;
     units += leaf.units;
-    pages.back ().page_units += leaf.units;
+    draft.back ().page_units += leaf.units;
     lines.append (leaf.lines);
-    pages.back ().lines.append (leaf.lines);
+    draft.back ().lines.append (leaf.lines);
     ++slots;
-    tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
+    tail->push_back ({leaf, length - draft.back ().byte, chars - draft.back ().character});
   }
 
   // Seek once, then walk immutable pages without allocating or retaining.
@@ -610,7 +630,7 @@ public:
         if (n == page.size () && n >= width / 4)
           {
             seal ();
-            pages.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
+            draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
                               units, ref.page_units});
             units += ref.page_units;
             lines.append (ref.lines);
@@ -719,6 +739,18 @@ struct emacs_rope
 };
 
 namespace {
+// A new handle has its own copy accounting and edit provenance.  It
+// never retains the source handle, so chains of restores stay flat.
+emacs_rope *
+share_version (const emacs_rope &source, bool local, size_t *allocated)
+{
+  auto result = std::make_unique<emacs_rope> ();
+  result->index.share (source.index);
+  result->local = local;
+  *allocated = sizeof *result;
+  return result.release ();
+}
+
 // fill reads sequentially except for lookahead at scalar boundaries.
 // Peek from the current chunk so tiny deliveries still take linear time.
 struct ChunkCursor
@@ -931,7 +963,6 @@ try
         || (right_size && (right[0] & 0xc0) == 0x80))
       return nullptr;
     Gap gap {{left, left_size}, {right, right_size}};
-    auto result = std::make_unique<emacs_rope> ();
     size_t begin = 0, end = left_size + right_size;
     size_t count = previous ? previous->index.size () : 0;
     size_t prefix = 0, suffix = count;
@@ -945,6 +976,9 @@ try
         begin += leaf.size;
         ++prefix;
       }
+    if (previous && prefix == count && begin == end)
+      return previous->index.characters () == characters
+        ? share_version (*previous, false, allocated) : nullptr;
     while (suffix > prefix)
       {
         const auto &leaf = previous->index[suffix - 1].leaf;
@@ -962,6 +996,7 @@ try
         else if (suffix < count)
           end += previous->index[suffix++].leaf.size;
       }
+    auto result = std::make_unique<emacs_rope> ();
     result->index.reserve (prefix + (count - suffix) + (end - begin) / block + 2);
     if (prefix)
       result->index.retain (previous->index, 0, prefix);
@@ -1177,7 +1212,9 @@ try
           }
         start = stop;
       }
-    if (!append_range (*result, *source, retained, index.characters ()))
+    if (!retained)
+      result->index.share (index);
+    else if (!append_range (*result, *source, retained, index.characters ()))
       return nullptr;
     result->local = true;
     *allocated = result->allocation ();
@@ -1297,7 +1334,9 @@ try
         else if (!result->index_leaf (std::move (data), leaf.size))
           return nullptr;
       }
-    if (retained < index.size ())
+    if (!retained)
+      result->index.share (index);
+    else if (retained < index.size ())
       result->index.retain (index, retained, index.size ());
     result->local = true;
     *allocated = result->allocation ();
@@ -1358,7 +1397,9 @@ try
         if (!result->index_leaf (std::move (data), used))
           return nullptr;
       }
-    if (retained < index.size ())
+    if (!retained)
+      result->index.share (index);
+    else if (retained < index.size ())
       result->index.retain (index, retained, index.size ());
     *allocated = result->allocation ();
     return result.release ();
@@ -1400,6 +1441,9 @@ try
     *allocated = 0;
     if (!source || (!pieces && count))
       return nullptr;
+    if (count == 1 && !pieces[0].literal && !pieces[0].start
+        && pieces[0].end == source->index.characters ())
+      return share_version (*source, false, allocated);
     auto result = std::make_unique<emacs_rope> ();
     for (size_t i = 0; i < count; ++i)
       {
@@ -1794,6 +1838,8 @@ try
     *allocated = 0;
     if (!source || (count && !edits))
       return nullptr;
+    if (!count)
+      return share_version (*source, true, allocated);
     size_t original = source->index.characters ();
     emacs_edit_plan plan {original, original};
     // For one splice, index_leaf validates the inserted UTF-8 and
@@ -1865,6 +1911,9 @@ try
     if (!base || !input || first > last || last > base->index.characters ()
         || start > end || end > input->index.characters ())
       return nullptr;
+    if (!first && last == base->index.characters () && !start
+        && end == input->index.characters ())
+      return share_version (*input, true, allocated);
     size_t a, b, c, d;
     if (!emacs_rope_byte_offset (base, first, &a)
         || !emacs_rope_byte_offset (base, last, &b)
@@ -1906,6 +1955,10 @@ try
           return nullptr;
         bytes += parts[i]->index.bytes ();
       }
+    if (!original && count == 1)
+      return share_version (*parts[0], false, allocated);
+    if (bytes == source->index.bytes ())
+      return share_version (*source, false, allocated);
     auto root = std::make_unique<emacs_rope> ();
     if (!append_range (*root, *source, 0, offset))
       return nullptr;
