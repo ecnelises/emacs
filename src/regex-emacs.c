@@ -31,6 +31,10 @@
 
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "syntax.h"
 #include "category.h"
 #include "dispextern.h"
@@ -60,26 +64,6 @@
 #define RE_CHAR_TO_MULTIBYTE(c) UNIBYTE_TO_CHAR (c)
 
 #define RE_CHAR_TO_UNIBYTE(c) CHAR_TO_BYTE_SAFE (c)
-
-/* Set C a (possibly converted to multibyte) character before P.  P
-   points into a string which is the virtual concatenation of STR1
-   (which ends at END1) or STR2 (which ends at END2).  */
-#define GET_CHAR_BEFORE_2(c, p, str1, end1, str2, end2)			     \
-  do {									     \
-    if (target_multibyte)						     \
-      {									     \
-	re_char *dtemp = (p) == (str2) ? (end1) : (p);			     \
-	re_char *dlimit = (p) > (str2) && (p) <= (end2) ? (str2) : (str1);   \
-	while (dtemp-- > dlimit && !CHAR_HEAD_P (*dtemp))		     \
-	  continue;							     \
-	c = STRING_CHAR (dtemp);					     \
-      }									     \
-    else								     \
-      {									     \
-	(c = ((p) == (str2) ? (end1) : (p))[-1]);			     \
-	(c) = RE_CHAR_TO_MULTIBYTE (c);					     \
-      }									     \
-  } while (false)
 
 /* Set C a (possibly converted to multibyte) character at P, and set
    LEN to the byte length of that character.  */
@@ -175,25 +159,43 @@ ptrdiff_t emacs_re_safe_alloca = MAX_ALLOCA;
   (destination = SAFE_ALLOCA (nsize),					\
    memcpy (destination, source, osize))
 
-/* True if 'size1' is non-NULL and PTR is pointing anywhere inside
-   'string1' or just past its end.  This works if PTR is NULL, which is
-   a good thing.  */
-#define FIRST_STRING_P(ptr)					\
-  (size1 && string1 <= (ptr) && (ptr) <= string1 + size1)
-
 #define BYTEWIDTH 8 /* In bits.  */
 
 /* Type of source-pattern and string chars.  */
 typedef const unsigned char re_char;
 
 static void re_compile_fastmap (struct re_pattern_buffer *);
-static ptrdiff_t re_match_2_internal (struct re_pattern_buffer *bufp,
-				     re_char *string1, ptrdiff_t size1,
-				     re_char *string2, ptrdiff_t size2,
-				     ptrdiff_t pos,
-				     struct re_registers *regs,
-				     ptrdiff_t stop);
-
+/* Match state uses offsets from the accessible input.  The reader
+   caches a whole leaf, which can extend outside the restriction.  */
+struct re_input
+{
+  struct text_reader reader;
+  ptrdiff_t origin, size;
+};
+
+static inline re_char *
+input_at (struct re_input *input, ptrdiff_t offset)
+{
+  eassert (0 <= offset && offset < input->size);
+  return text_reader_at (&input->reader, input->origin + offset);
+}
+
+static inline int
+input_before (struct re_input *input, ptrdiff_t offset, bool multi)
+{
+  re_char *p = input_at (input, offset - 1);
+  if (!multi)
+    return RE_CHAR_TO_MULTIBYTE (*p);
+  while (!CHAR_HEAD_P (*p))
+    --p;
+  return STRING_CHAR (p);
+}
+
+static ptrdiff_t re_match_at (struct re_pattern_buffer *, struct re_input *,
+                              ptrdiff_t, struct re_registers *, ptrdiff_t);
+static ptrdiff_t re_scan (struct re_pattern_buffer *, struct re_input *,
+                          ptrdiff_t, ptrdiff_t, struct re_registers *, ptrdiff_t);
+
 /* These are the command codes that appear in compiled regular
    expressions.  Some opcodes are followed by argument bytes.  A
    command code can specify any interpretation whatsoever for its
@@ -773,36 +775,11 @@ static int regex_emacs_debug = -100000;
 # define DEBUG_COMPILES_ARGUMENTS
 # define DEBUG_PRINT_COMPILED_PATTERN(p, s, e)				\
   if (regex_emacs_debug > 0) print_partial_compiled_pattern (stderr, s, e)
-# define DEBUG_PRINT_DOUBLE_STRING(w, s1, sz1, s2, sz2)			\
-  if (regex_emacs_debug > 0) print_double_string (w, s1, sz1, s2, sz2)
-
-static void
-print_double_string (re_char *where, re_char *string1, ptrdiff_t size1,
-		     re_char *string2, ptrdiff_t size2)
-{
-  if (where == NULL)
-    fputs ("(null)", stderr);
-  else
-    {
-      int i;
-      if (FIRST_STRING_P (where))
-	{
-	  for (i = 0; i < string1 + size1 - where; i++)
-	    debug_putchar (stderr, where[i]);
-	  where = string2;
-	}
-
-      for (i = 0; i < string2 + size2 - where; i++)
-        debug_putchar (stderr, where[i]);
-    }
-}
-
 #else /* not REGEX_EMACS_DEBUG */
 
 # define DEBUG_STATEMENT(e)
 # define DEBUG_PRINT(...)
 # define DEBUG_PRINT_COMPILED_PATTERN(p, s, e)
-# define DEBUG_PRINT_DOUBLE_STRING(w, s1, sz1, s2, sz2)
 
 #endif /* not REGEX_EMACS_DEBUG */
 
@@ -862,7 +839,7 @@ static const char *re_error_msgid[] =
 enum { REGS_UNALLOCATED, REGS_REALLOCATE, REGS_FIXED };
 
 /* If 'regs_allocated' is REGS_UNALLOCATED in the pattern buffer,
-   're_match_2' returns information about at least this many registers
+   're_match_at' returns information about at least this many registers
    the first time a 'regs' structure is passed.  */
 enum { RE_NREGS = 30 };
 
@@ -872,7 +849,7 @@ enum { RE_NREGS = 30 };
    disposal, and therefore might fail to handle complex regexps.  */
 
 /* Failure stack declarations and macros; both re_compile_fastmap and
-   re_match_2 use a failure stack.  These have to be macros because of
+   re_match_at use a failure stack.  These have to be macros because of
    SAFE_ALLOCA.  */
 
 
@@ -975,7 +952,7 @@ typedef struct
 
 /* Used to examine the stack (to detect infinite loops).  */
 #define FAILURE_PAT(h) fail_stack.stack[(h) - 1].pointer
-#define FAILURE_STR(h) (fail_stack.stack[(h) - 2].pointer)
+#define FAILURE_STR(h) (fail_stack.stack[(h) - 2].integer)
 #define NEXT_FAILURE_HANDLE(h) fail_stack.stack[(h) - 3].integer
 #define TOP_FAILURE_HANDLE() fail_stack.frame
 
@@ -1000,10 +977,10 @@ do {									\
   eassert (0 < n && n < num_regs);					\
   eassert (REG_UNSET (regstart[n]) <= REG_UNSET (regend[n]));		\
   ENSURE_FAIL_STACK(3);							\
-  DEBUG_PRINT ("    Push reg %"PRIdPTR" (spanning %p -> %p)\n",		\
+  DEBUG_PRINT ("    Push reg %"PRIdPTR" (spanning %td -> %td)\n",		\
 	       n, regstart[n], regend[n]);				\
-  PUSH_FAILURE_POINTER (regstart[n]);					\
-  PUSH_FAILURE_POINTER (regend[n]);					\
+  PUSH_FAILURE_INT (regstart[n]);					\
+  PUSH_FAILURE_INT (regend[n]);					\
   PUSH_FAILURE_INT (n);							\
 } while (false)
 
@@ -1038,10 +1015,10 @@ do {									\
   else									\
     {									\
       eassert (0 < pfreg && pfreg < num_regs);				\
-      regend[pfreg] = POP_FAILURE_POINTER ();				\
-      regstart[pfreg] = POP_FAILURE_POINTER ();				\
+      regend[pfreg] = POP_FAILURE_INT ();				\
+      regstart[pfreg] = POP_FAILURE_INT ();				\
       eassert (REG_UNSET (regstart[pfreg]) <= REG_UNSET (regend[pfreg])); \
-      DEBUG_PRINT ("     Pop reg %ld (spanning %p -> %p)\n",		\
+      DEBUG_PRINT ("     Pop reg %"PRIdPTR" (spanning %td -> %td)\n",		\
 		   pfreg, regstart[pfreg], regend[pfreg]);		\
     }									\
 } while (false)
@@ -1053,7 +1030,7 @@ do {									\
   /* Check for infinite matching loops */				\
   while (failure > 0							\
 	 && (FAILURE_STR (failure) == string_place			\
-	     || FAILURE_STR (failure) == NULL))				\
+	     || FAILURE_STR (failure) == -1))				\
     {									\
       eassert (FAILURE_PAT (failure) >= bufp->buffer			\
 	       && FAILURE_PAT (failure) <= bufp->buffer + bufp->used);	\
@@ -1065,7 +1042,6 @@ do {									\
       DEBUG_PRINT ("  Other pattern: %p\n", FAILURE_PAT (failure));	\
       failure = NEXT_FAILURE_HANDLE(failure);				\
     }									\
-  DEBUG_PRINT ("  Other string: %p\n", FAILURE_STR (failure));		\
 } while (false)
 
 /* Push the information about the state we will need
@@ -1092,10 +1068,8 @@ do {									\
   DEBUG_PRINT ("  Push frame index: %td\n", fail_stack.frame);		\
   PUSH_FAILURE_INT (fail_stack.frame);					\
 									\
-  DEBUG_PRINT ("  Push string %p: \"", string_place);			\
-  DEBUG_PRINT_DOUBLE_STRING (string_place, string1, size1, string2, size2);\
-  DEBUG_PRINT ("\"\n");							\
-  PUSH_FAILURE_POINTER (string_place);					\
+  DEBUG_PRINT ("  Push offset %td\n", (ptrdiff_t) string_place);	\
+  PUSH_FAILURE_INT (string_place);					\
 									\
   DEBUG_PRINT ("  Push pattern %p: ", pattern);				\
   DEBUG_PRINT_COMPILED_PATTERN (bufp, pattern, pend);			\
@@ -1122,8 +1096,7 @@ do {									\
      PAT -- the saved pattern position.
      REGSTART, REGEND -- arrays of string positions.
 
-   Also assume the variables FAIL_STACK and (if debugging) BUFP, PEND,
-   STRING1, SIZE1, STRING2, and SIZE2.  */
+   Also assume the variables FAIL_STACK and (if debugging) BUFP and PEND.  */
 
 #define POP_FAILURE_POINT(str, pat)                                     \
 do {									\
@@ -1142,14 +1115,9 @@ do {									\
   DEBUG_PRINT ("  Popping pattern %p: ", pat);				\
   DEBUG_PRINT_COMPILED_PATTERN (bufp, pat, pend);			\
 									\
-  /* If the saved string location is NULL, it came from an		\
-     on_failure_keep_string_jump opcode, and we want to throw away the	\
-     saved NULL, thus retaining our current position in the string.  */	\
-  str = POP_FAILURE_POINTER ();						\
-  DEBUG_PRINT ("  Popping string %p: \"", str);				\
-  DEBUG_PRINT_DOUBLE_STRING (str, string1, size1, string2, size2);	\
-  DEBUG_PRINT ("\"\n");							\
-									\
+  /* A saved -1 means keep the current input position.  */            \
+  str = POP_FAILURE_INT ();                                            \
+  DEBUG_PRINT ("  Popping offset %td\n", str);                         \
   fail_stack.frame = POP_FAILURE_INT ();				\
   DEBUG_PRINT ("  Popping  frame index: %td\n", fail_stack.frame);	\
 									\
@@ -1162,7 +1130,7 @@ do {									\
 
 
 /* Registers are set to a sentinel when they haven't yet matched.  */
-#define REG_UNSET(e) ((e) == NULL)
+#define REG_UNSET(e) ((e) == -1)
 
 /* Subroutine declarations and macros for regex_compile.  */
 
@@ -3368,54 +3336,140 @@ re_set_registers (struct re_pattern_buffer *bufp, struct re_registers *regs,
 
 /* Searching routines.  */
 
-/* Like re_search_2, below, but only one string is specified, and
-   doesn't let you say where to stop matching.  */
+static void
+unwind_re_match (void *ptr)
+{
+  struct buffer *b = (struct buffer *) ptr;
+  b->text->inhibit_shrinking = 0;
+}
+
+/* Keep the active root alive across syntax-propertize, even if Lisp
+   installs a different snapshot of the same buffer.  String searches
+   borrow the caller's single span.  */
+static ptrdiff_t
+re_execute (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
+            ptrdiff_t start, ptrdiff_t range, struct re_registers *regs,
+            ptrdiff_t stop, bool scan)
+{
+  specpdl_ref count = SPECPDL_INDEX ();
+  struct re_input input = { .size = size };
+#ifdef EMACS_CORE
+  Lisp_Object owner;
+#endif
+  if (string)
+    {
+      input.reader.data = (re_char *) string;
+      input.reader.end = size;
+    }
+  else
+    {
+      input.origin = BEGV_BYTE;
+      input.reader = text_reader_for (current_buffer);
+#ifdef EMACS_CORE
+      if (input.reader.root)
+        {
+          struct buffer *base = current_buffer->base_buffer;
+          owner = BVAR (base ? base : current_buffer, snapshot_root);
+          record_gc_roots (&owner, 1);
+        }
+      else
+#endif
+        {
+          /* Only a borrowed gap span can move when syntax callbacks
+             trigger allocation or compaction.  Protect it for the scan.  */
+#ifdef REL_ALLOC
+          r_alloc_inhibit_buffer_relocation (1);
+          record_unwind_protect_int (r_alloc_inhibit_buffer_relocation, 0);
+#endif
+          if (!current_buffer->text->inhibit_shrinking)
+            {
+              record_unwind_protect_ptr (unwind_re_match, current_buffer);
+              current_buffer->text->inhibit_shrinking = 1;
+            }
+        }
+    }
+  ptrdiff_t result;
+  if (scan)
+    result = re_scan (bufp, &input, start, range, regs, stop);
+  else
+    {
+      RE_SETUP_SYNTAX_TABLE_FOR_OBJECT (re_match_object, start);
+      result = re_match_at (bufp, &input, start, regs, stop);
+    }
+  unbind_to (count, Qnil);
+  return result;
+}
 
 ptrdiff_t
 re_search (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
-	   ptrdiff_t startpos, ptrdiff_t range, struct re_registers *regs)
+           ptrdiff_t start, ptrdiff_t range, struct re_registers *regs)
 {
-  return re_search_2 (bufp, NULL, 0, string, size, startpos, range,
-		      regs, size);
+  return re_execute (bufp, string, size, start, range, regs, size, true);
 }
 
-/* Address of POS in the concatenation of virtual string. */
-#define POS_ADDR_VSTRING(POS)					\
-  (((POS) >= size1 ? string2 - size1 : string1) + (POS))
-
-/* Using the compiled pattern in BUFP->buffer, first tries to match the
-   virtual concatenation of STRING1 and STRING2, starting first at index
-   STARTPOS, then at STARTPOS + 1, and so on.
-
-   STRING1 and STRING2 have length SIZE1 and SIZE2, respectively.
-
-   RANGE is how far to scan while trying to match.  RANGE = 0 means try
-   only at STARTPOS; in general, the last start tried is STARTPOS +
-   RANGE.
-
-   In REGS, return the indices of the virtual concatenation of STRING1
-   and STRING2 that matched the entire BUFP->buffer and its contained
-   subexpressions.
-
-   Do not consider matching one past the index STOP in the virtual
-   concatenation of STRING1 and STRING2.
-
-   Return either the position in the strings at which the match was
-   found, -1 if no match, or -2 if error (such as failure
-   stack overflow).  */
+ptrdiff_t
+re_search_buffer (struct re_pattern_buffer *bufp, ptrdiff_t start,
+                  ptrdiff_t range, struct re_registers *regs, ptrdiff_t stop)
+{
+  return re_execute (bufp, NULL, ZV_BYTE - BEGV_BYTE, start, range, regs,
+                     stop, true);
+}
 
 ptrdiff_t
-re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
-	     const char *str2, ptrdiff_t size2,
-	     ptrdiff_t startpos, ptrdiff_t range,
-	     struct re_registers *regs, ptrdiff_t stop)
+re_match_input (struct re_pattern_buffer *bufp, const char *string,
+                ptrdiff_t size, ptrdiff_t start, struct re_registers *regs,
+                ptrdiff_t stop)
+{
+  return re_execute (bufp, string, size, start, 0, regs, stop, false);
+}
+
+/* Find a line start in the inclusive search range.  LF is a single
+   byte in every supported representation.  A restriction can begin
+   inside a leaf, and its first byte is always a valid line start.  */
+static ptrdiff_t
+line_candidate (struct re_input *input, ptrdiff_t pos, ptrdiff_t range)
+{
+  ptrdiff_t limit = pos + range;
+  if (!pos || *input_at (input, pos - 1) == '\n')
+    return pos;
+  if (range > 0)
+    while (pos < limit)
+      {
+        re_char *p = input_at (input, pos);
+        ptrdiff_t end = min (limit, input->reader.end - input->origin);
+        re_char *lf = memchr (p, '\n', end - pos);
+        if (lf)
+          return pos + (lf - p) + 1;
+        pos = end;
+        maybe_quit ();
+      }
+  else
+    while (pos > 0 && pos >= limit)
+      {
+        re_char *end = input_at (input, pos - 1) + 1;
+        ptrdiff_t start = max (max (0, limit - 1),
+                               input->reader.start - input->origin);
+        ptrdiff_t n = pos - start;
+        re_char *lf = memrchr (end - n, '\n', n);
+        if (lf)
+          return pos - (end - lf) + 1;
+        pos = start;
+        maybe_quit ();
+      }
+  return !limit && !pos ? 0 : -1;
+}
+
+/* Try every character boundary from STARTPOS through STARTPOS + RANGE.
+   Return the matching byte offset, -1 on failure or -2 on overflow.  */
+static ptrdiff_t
+re_scan (struct re_pattern_buffer *bufp, struct re_input *input,
+         ptrdiff_t startpos, ptrdiff_t range, struct re_registers *regs,
+         ptrdiff_t stop)
 {
   ptrdiff_t val;
-  re_char *string1 = (re_char *) str1;
-  re_char *string2 = (re_char *) str2;
   char *fastmap = bufp->fastmap;
   Lisp_Object translate = bufp->translate;
-  ptrdiff_t total_size = size1 + size2;
+  ptrdiff_t total_size = input->size;
   ptrdiff_t endpos = startpos + range;
   bool anchored_start;
   /* Nonzero if we are searching multibyte string.  */
@@ -3425,9 +3479,7 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
   if (startpos < 0 || startpos > total_size)
     return -1;
 
-  /* Fix up RANGE if it might eventually take us outside
-     the virtual concatenation of STRING1 and STRING2.
-     Make sure we won't move STARTPOS below 0 or above TOTAL_SIZE.  */
+  /* Keep the scan inside the accessible range.  */
   if (endpos < 0)
     range = 0 - startpos;
   else if (endpos > total_size)
@@ -3461,20 +3513,19 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 
   RE_SETUP_SYNTAX_TABLE_FOR_OBJECT (re_match_object, startpos);
 
-  /* Loop through the string, looking for a place to start matching.  */
+  /* Keep long anchored and reverse scans interruptible.  */
+  unsigned short probes = 0;
   for (;;)
     {
-      /* If the pattern is anchored,
-	 skip quickly past places we cannot match.
-	 Don't bother to treat startpos == 0 specially
-	 because that case doesn't repeat.  */
-      if (anchored_start && startpos > 0)
-	{
-	  if (! ((startpos <= size1 ? string1[startpos - 1]
-		  : string2[startpos - size1 - 1])
-		 == '\n'))
-	    goto advance;
-	}
+      rarely_quit (++probes);
+      if (anchored_start)
+        {
+          ptrdiff_t next = line_candidate (input, startpos, range);
+          if (next < 0)
+            return -1;
+          range -= next - startpos;
+          startpos = next;
+        }
 
       /* If a fastmap is supplied, skip quickly over characters that
 	 cannot be the start of a match.  If the pattern can match the
@@ -3485,14 +3536,16 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 	  re_char *d;
 	  int buf_ch;
 
-	  d = POS_ADDR_VSTRING (startpos);
+	  d = input_at (input, startpos);
 
 	  if (range > 0)	/* Searching forwards.  */
 	    {
 	      ptrdiff_t irange = range, lim = 0;
 
-	      if (startpos < size1 && startpos + range >= size1)
-		lim = range - (size1 - startpos);
+              /* Stop at the leaf boundary.  Resume the fastmap in the
+                 next leaf without attempting a spurious match.  */
+              ptrdiff_t available = input->reader.end - input->origin - startpos;
+              lim = max (0, range - available);
 
 	      /* Written out as an if-else to avoid testing 'translate'
 		 inside the loop.  */
@@ -3547,6 +3600,11 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 		      }
 		}
 	      startpos += irange - range;
+              if (lim && range == lim)
+                {
+                  maybe_quit ();
+                  continue;
+                }
 	    }
 	  else				/* Searching backwards.  */
 	    {
@@ -3576,8 +3634,7 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 	  && !bufp->can_be_null)
 	return -1;
 
-      val = re_match_2_internal (bufp, string1, size1, string2, size2,
-				 startpos, regs, stop);
+      val = re_match_at (bufp, input, startpos, regs, stop);
 
       if (val >= 0)
 	return startpos;
@@ -3593,7 +3650,7 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 	  /* Update STARTPOS to the next character boundary.  */
 	  if (multibyte)
 	    {
-	      re_char *p = POS_ADDR_VSTRING (startpos);
+	      re_char *p = input_at (input, startpos);
 	      int len = BYTES_BY_CHAR_HEAD (*p);
 
 	      range -= len;
@@ -3615,7 +3672,7 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 	  /* Update STARTPOS to the previous character boundary.  */
 	  if (multibyte)
 	    {
-	      re_char *p = POS_ADDR_VSTRING (startpos) + 1;
+	      re_char *p = input_at (input, startpos) + 1;
 	      int len = raw_prev_char_len (p);
 
 	      range += len - 1;
@@ -3626,83 +3683,14 @@ re_search_2 (struct re_pattern_buffer *bufp, const char *str1, ptrdiff_t size1,
 	}
     }
   return -1;
-} /* re_search_2 */
-
-/* Declarations and macros for re_match_2.  */
+}
 
-static bool bcmp_translate (re_char *, re_char *, ptrdiff_t,
-			    Lisp_Object, bool);
+/* STOP limits consumption.  Word and line assertions can look beyond
+   it as far as the accessible end of the input.  */
+#define PREFETCH(reset) do { if (d >= stop) { reset; goto fail; } } while (false)
+#define AT_STRINGS_BEG(d) ((d) == 0)
+#define AT_STRINGS_END(d) ((d) == input->size)
 
-/* This converts PTR, a pointer into one of the search strings 'string1'
-   and 'string2' into an offset from the beginning of that string.  */
-#define POINTER_TO_OFFSET(ptr)			\
-  (FIRST_STRING_P (ptr)				\
-   ? (ptr) - string1				\
-   : (ptr) - string2 + (ptrdiff_t) size1)
-
-/* Call before fetching a character with *d.  This switches over to
-   string2 if necessary.
-   `reset' is executed before backtracking if there are no more characters.
-   Check re_match_2_internal for a discussion of why end_match_2 might
-   not be within string2 (but be equal to end_match_1 instead).  */
-#define PREFETCH(reset)							\
-  while (d == dend)							\
-    {									\
-      /* End of string2 => fail.  */					\
-      if (dend == end_match_2)						\
-        {								\
-	  reset;							\
-	  goto fail;							\
-	}								\
-      /* End of string1 => advance to string2.  */			\
-      d = string2;							\
-      dend = end_match_2;						\
-    }
-
-/* Call before fetching a char with *d if you already checked other limits.
-   This is meant for use in lookahead operations like wordend, etc..
-   where we might need to look at parts of the string that might be
-   outside of the LIMITs (i.e past 'stop').  */
-#define PREFETCH_NOLIMIT()						\
-  if (d == end1)							\
-     {									\
-       d = string2;							\
-       dend = end_match_2;						\
-     }
-
-/* Test if at very beginning or at very end of the virtual concatenation
-   of STRING1 and STRING2.  If only one string, it's STRING2.  */
-#define AT_STRINGS_BEG(d) ((d) == (size1 ? string1 : string2) || !size2)
-#define AT_STRINGS_END(d) ((d) == end2)
-
-/* Disabled due to a compiler bug -- see comment at case wordbound */
-
-/* The comment at case wordbound is following one, but we don't use
-   AT_WORD_BOUNDARY anymore to support multibyte form.
-
-   The DEC Alpha C compiler 3.x generates incorrect code for the
-   test	 WORDCHAR_P (d - 1) != WORDCHAR_P (d)  in the expansion of
-   AT_WORD_BOUNDARY, so this code is disabled.  Expanding the
-   macro and introducing temporary variables works around the bug.  */
-
-#if 0
-/* Test if D points to a character which is word-constituent.  We have
-   two special cases to check for: if past the end of string1, look at
-   the first character in string2; and if before the beginning of
-   string2, look at the last character in string1.  */
-#define WORDCHAR_P(d)							\
-  (SYNTAX ((d) == end1 ? *string2					\
-	   : (d) == string2 - 1 ? *(end1 - 1) : *(d))			\
-   == Sword)
-
-/* Test if the character before D and the one at D differ with respect
-   to being word-constituent.  */
-#define AT_WORD_BOUNDARY(d)						\
-  (AT_STRINGS_BEG (d) || AT_STRINGS_END (d)				\
-   || WORDCHAR_P (d - 1) != WORDCHAR_P (d))
-#endif
-
-
 /* Optimization routines.  */
 
 /* If the operation is a match against one or more chars,
@@ -4026,76 +4014,34 @@ mutually_exclusive_p (struct re_pattern_buffer *bufp, re_char *p1,
 		      re_char *p2)
 {
   struct mutexcl_data data = { bufp, p1, true };
-  return forall_firstchar (bufp, p2, NULL, mutually_exclusive_one, &data);
+  /* POSIX patterns have no explicit succeed opcode.  A loop ending
+     directly at the program boundary can take its longest match.
+     Other paths must stop analysis before reading past that boundary.  */
+  re_char *end = bufp->buffer + bufp->used;
+  return p2 == end
+    || forall_firstchar (bufp, p2, end, mutually_exclusive_one, &data);
 }
 
 /* Matching routines.  */
 
-/* re_match_2 matches the compiled pattern in BUFP against the
-   (virtual) concatenation of STRING1 and STRING2 (of length SIZE1
-   and SIZE2, respectively).  We start matching at POS, and stop
-   matching at STOP.
-
-   If REGS is non-null, store offsets for the substring each group
-   matched in REGS.
-
-   We return -1 if no match, -2 if an internal error (such as the
-   failure stack overflowing).  Otherwise, we return the length of the
-   matched substring.  */
-
-ptrdiff_t
-re_match_2 (struct re_pattern_buffer *bufp,
-	    char const *string1, ptrdiff_t size1,
-	    char const *string2, ptrdiff_t size2,
-	    ptrdiff_t pos, struct re_registers *regs, ptrdiff_t stop)
-{
-  ptrdiff_t result;
-
-  RE_SETUP_SYNTAX_TABLE_FOR_OBJECT (re_match_object, pos);
-
-  result = re_match_2_internal (bufp, (re_char *) string1, size1,
-				(re_char *) string2, size2,
-				pos, regs, stop);
-  return result;
-}
-
-static void
-unwind_re_match (void *ptr)
-{
-  struct buffer *b = (struct buffer *) ptr;
-  b->text->inhibit_shrinking = 0;
-}
-
 /* This is a separate function so that we can force an alloca cleanup
    afterwards.  */
 static ptrdiff_t
-re_match_2_internal (struct re_pattern_buffer *bufp,
-		     re_char *string1, ptrdiff_t size1,
-		     re_char *string2, ptrdiff_t size2,
-		     ptrdiff_t pos, struct re_registers *regs, ptrdiff_t stop)
+re_match_at (struct re_pattern_buffer *bufp, struct re_input *input,
+             ptrdiff_t pos, struct re_registers *regs, ptrdiff_t stop)
 {
-  eassume (0 <= size1);
-  eassume (0 <= size2);
-  eassume (0 <= pos && pos <= stop && stop <= size1 + size2);
+  eassume (0 <= pos && pos <= stop && stop <= input->size);
 
   /* General temporaries.  */
   int mcnt;
 
-  /* Just past the end of the corresponding string.  */
-  re_char *end1, *end2;
-
-  /* Pointers into string1 and string2, just past the last characters in
-     each to consider matching.  */
-  re_char *end_match_1, *end_match_2;
-
-  /* Where we are in the data, and the end of the current string.  */
-  re_char *d, *dend;
+  ptrdiff_t d = pos;
 
   /* Used sometimes to remember where we were before starting matching
      an operator so that we can go back in case of failure.  This "atomic"
      behavior of matching opcodes is indispensable to the correctness
      of the on_failure_keep_string_jump optimization.  */
-  re_char *dfail;
+  ptrdiff_t dfail;
 
   /* Where we are in the pattern, and the end of the pattern.  */
   re_char *p = bufp->buffer;
@@ -4107,16 +4053,10 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
   /* True if BUFP is setup from a multibyte regex.  */
   bool multibyte = RE_MULTIBYTE_P (bufp);
 
-  /* True if STRING1/STRING2 are multibyte.  */
+  /* True for multibyte input.  */
   bool target_multibyte = RE_TARGET_MULTIBYTE_P (bufp);
 
-  /* Failure point stack.  Each place that can handle a failure further
-     down the line pushes a failure point on this stack.  It consists of
-     regstart, and regend for all registers corresponding to
-     the subexpressions we're currently inside, plus the number of such
-     registers, and, finally, two char *'s.  The first char * is where
-     to resume scanning the pattern; the second one is where to resume
-     scanning the strings.  */
+  /* Each failure frame saves a pattern pointer and an input offset.  */
   fail_stack_type fail_stack;
 #ifdef DEBUG_COMPILES_ARGUMENTS
   ptrdiff_t nfailure_points_pushed = 0, nfailure_points_popped = 0;
@@ -4128,30 +4068,17 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
   ptrdiff_t num_regs = bufp->re_nsub + 1;
   eassume (0 < num_regs);
 
-  /* Information on the contents of registers. These are pointers into
-     the input strings; they record just what was matched (on this
-     attempt) by a subexpression part of the pattern, that is, the
-     regnum-th regstart pointer points to where in the pattern we began
-     matching and the regnum-th regend points to right after where we
-     stopped matching the regnum-th subexpression.  */
-  re_char **regstart UNINIT, **regend UNINIT;
+  /* Captures are half-open byte ranges.  -1 denotes an unset register.  */
+  ptrdiff_t *regstart UNINIT, *regend UNINIT;
 
   /* The following record the register info as found in the above
      variables when we find a match better than any we've seen before.
      This happens as we backtrack through the failure points, which in
      turn happens only if we have not yet matched the entire string. */
   bool best_regs_set = false;
-  re_char **best_regstart UNINIT, **best_regend UNINIT;
+  ptrdiff_t *best_regstart UNINIT, *best_regend UNINIT;
 
-  /* Logically, this is 'best_regend[0]'.  But we don't want to have to
-     allocate space for that if we're not allocating space for anything
-     else (see below).  Also, we never need info about register 0 for
-     any of the other register vectors, and it seems rather a kludge to
-     treat 'best_regend' differently from the rest.  So we keep track of
-     the end of the best match so far in a separate variable.  We
-     initialize this to NULL so that when we backtrack the first time
-     and need to test it, it's not garbage.  */
-  re_char *match_end = NULL;
+  ptrdiff_t match_end = -1;
 
   /* This keeps track of how many buffer/string positions we examined.  */
   ptrdiff_t nchars = 0;
@@ -4164,26 +4091,13 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
   ptrdiff_t num_regs_pushed = 0;
 #endif
 
-  DEBUG_PRINT ("\nEntering re_match_2.\n");
+  DEBUG_PRINT ("\nEntering re_match_at.\n");
 
   REGEX_USE_SAFE_ALLOCA;
 
   INIT_FAIL_STACK ();
 
   specpdl_ref count = SPECPDL_INDEX ();
-
-  /* Prevent shrinking and relocation of buffer text if GC happens
-     while we are inside this function.  The calls to
-     UPDATE_SYNTAX_TABLE_* macros can call Lisp (via
-     `internal--syntax-propertize`); these calls are careful to defend against
-     buffer modifications, but even with no modifications, the buffer text may
-     be relocated during GC by `compact_buffer` which would invalidate
-     our C pointers to buffer text.  */
-  if (!current_buffer->text->inhibit_shrinking)
-    {
-      record_unwind_protect_ptr (unwind_re_match, current_buffer);
-      current_buffer->text->inhibit_shrinking = 1;
-    }
 
   /* Do not bother to initialize all the register variables if there are
      no groups in the pattern, as it takes a fair amount of time.  If
@@ -4200,67 +4114,12 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
       /* Initialize subexpression text positions to unset, to mark ones
 	 that no start_memory/stop_memory has been seen for.  */
-      for (re_char **apos = regstart + 1; apos < best_regstart + 1; apos++)
-	*apos = NULL;
+      for (ptrdiff_t *apos = regstart + 1; apos < best_regstart + 1; apos++)
+	*apos = -1;
     }
 
-  /* We move 'string1' into 'string2' if the latter's empty -- but not if
-     'string1' is null.  */
-  if (size2 == 0 && string1 != NULL)
-    {
-      string2 = string1;
-      size2 = size1;
-      string1 = 0;
-      size1 = 0;
-    }
-  end1 = string1 + size1;
-  end2 = string2 + size2;
-
-  /* P scans through the pattern as D scans through the data.
-     DEND is the end of the input string that D points within.
-     Advance D into the following input string whenever necessary, but
-     this happens before fetching; therefore, at the beginning of the
-     loop, D can be pointing at the end of a string, but it cannot
-     equal STRING2.  */
-  if (pos >= size1)
-    {
-      /* Only match within string2.  */
-      d = string2 + pos - size1;
-      dend = end_match_2 = string2 + stop - size1;
-      end_match_1 = end1;	/* Just to give it a value.  */
-    }
-  else
-    {
-      if (stop < size1)
-	{
-	  /* Only match within string1.  */
-	  end_match_1 = string1 + stop;
-	  /* BEWARE!
-	     When we reach end_match_1, PREFETCH normally switches to string2.
-	     But in the present case, this means that just doing a PREFETCH
-	     makes us jump from 'stop' to 'gap' within the string.
-	     What we really want here is for the search to stop as
-	     soon as we hit end_match_1.  That's why we set end_match_2
-	     to end_match_1 (since PREFETCH fails as soon as we hit
-	     end_match_2).  */
-	  end_match_2 = end_match_1;
-	}
-      else
-	{ /* It's important to use this code when STOP == SIZE so that
-	     moving D from end1 to string2 will not prevent the D == DEND
-	     check from catching the end of string.  */
-	  end_match_1 = end1;
-	  end_match_2 = string2 + stop - size1;
-	}
-      d = string1 + pos;
-      dend = end_match_1;
-    }
-
-  DEBUG_PRINT ("The compiled pattern is:\n");
   DEBUG_PRINT_COMPILED_PATTERN (bufp, p, pend);
-  DEBUG_PRINT ("The string to match is: \"");
-  DEBUG_PRINT_DOUBLE_STRING (d, string1, size1, string2, size2);
-  DEBUG_PRINT ("\"\n");
+  DEBUG_PRINT ("Input offset %td\n", d);
 
   /* This loops over pattern commands.  It exits by returning from the
      function if the match is complete, or it drops through if the match
@@ -4276,24 +4135,9 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 	  /* If we haven't matched the entire string, and we want the
 	     longest match, try backtracking.  */
-	  if (d != end_match_2)
+	  if (d != stop)
 	    {
-	      /* True if this match is the best seen so far.  */
-	      bool best_match_p;
-
-	      {
-		/* True if this match ends in the same string (string1
-		   or string2) as the best previous match.  */
-		bool same_str_p = (FIRST_STRING_P (match_end)
-				   == FIRST_STRING_P (d));
-
-		/* AIX compiler got confused when this was combined
-		   with the previous declaration.  */
-		if (same_str_p)
-		  best_match_p = d > match_end;
-		else
-		  best_match_p = !FIRST_STRING_P (d);
-	      }
+              bool best_match_p = d > match_end;
 
 	      DEBUG_PRINT ("backtracking.\n");
 
@@ -4323,16 +4167,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      else if (best_regs_set && !best_match_p)
 		{
 		restore_best_regs:
-		  /* Restore best match.  It may happen that 'dend ==
-		     end_match_1' while the restored d is in string2.
-		     For example, the pattern 'x.*y.*z' against the
-		     strings 'x-' and 'y-z-', if the two strings are
-		     not consecutive in memory.  */
-		  DEBUG_PRINT ("Restoring best registers.\n");
-
-		  d = match_end;
-		  dend = ((d >= string1 && d <= end1)
-			   ? end_match_1 : end_match_2);
+                  d = match_end;
 
 		  for (ptrdiff_t reg = 1; reg < num_regs; reg++)
 		    {
@@ -4342,7 +4177,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 			       <= REG_UNSET (regend[reg]));
 		    }
 		}
-	    } /* d != end_match_2 */
+	    } /* d != stop */
 
 	succeed_label:
 	  DEBUG_PRINT ("Accepting match.\n");
@@ -4376,13 +4211,11 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      else
 		eassert (bufp->regs_allocated == REGS_FIXED);
 
-	      /* Convert the pointer data in 'regstart' and 'regend' to
-		 indices.  Register zero has to be set differently,
-		 since we haven't kept track of any info for it.  */
+              /* Register zero holds the whole match.  */
 	      if (regs->num_regs > 0)
 		{
 		  regs->start[0] = pos;
-		  regs->end[0] = POINTER_TO_OFFSET (d);
+		  regs->end[0] = d;
 		}
 
 	      for (ptrdiff_t reg = 1; reg < num_regs; reg++)
@@ -4393,8 +4226,8 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		    regs->start[reg] = regs->end[reg] = -1;
 		  else
 		    {
-		      regs->start[reg] = POINTER_TO_OFFSET (regstart[reg]);
-		      regs->end[reg] = POINTER_TO_OFFSET (regend[reg]);
+		      regs->start[reg] = regstart[reg];
+		      regs->end[reg] = regend[reg];
 		    }
 		}
 
@@ -4409,9 +4242,9 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		       nfailure_points_pushed - nfailure_points_popped);
 	  DEBUG_PRINT ("%td registers pushed.\n", num_regs_pushed);
 
-	  ptrdiff_t dcnt = POINTER_TO_OFFSET (d) - pos;
+	  ptrdiff_t dcnt = d - pos;
 
-	  DEBUG_PRINT ("Returning %td from re_match_2.\n", dcnt);
+	  DEBUG_PRINT ("Returning %td from re_match_at.\n", dcnt);
 
 	  retval = dcnt;
 	  goto endof_re_match;
@@ -4455,7 +4288,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		    pat_ch = RE_CHAR_TO_MULTIBYTE (*p);
 		    pat_charlen = 1;
 		  }
-		buf_ch = string_char_and_length (d, &buf_charlen);
+		buf_ch = string_char_and_length (input_at (input, d), &buf_charlen);
 
 		if (TRANSLATE (buf_ch) != pat_ch)
 		  {
@@ -4486,16 +4319,16 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		    pat_ch = *p;
 		    pat_charlen = 1;
 		  }
-		buf_ch = RE_CHAR_TO_MULTIBYTE (*d);
+		buf_ch = RE_CHAR_TO_MULTIBYTE (*input_at (input, d));
 		if (! CHAR_BYTE8_P (buf_ch))
 		  {
 		    buf_ch = TRANSLATE (buf_ch);
 		    buf_ch = RE_CHAR_TO_UNIBYTE (buf_ch);
 		    if (buf_ch < 0)
-		      buf_ch = *d;
+		      buf_ch = *input_at (input, d);
 		  }
 		else
-		  buf_ch = *d;
+		  buf_ch = *input_at (input, d);
 		if (buf_ch != pat_ch)
 		  {
 		    d = dfail;
@@ -4520,13 +4353,13 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	    DEBUG_PRINT ("EXECUTING anychar.\n");
 
 	    PREFETCH ();
-	    buf_ch = RE_STRING_CHAR_AND_LENGTH (d, buf_charlen,
+	    buf_ch = RE_STRING_CHAR_AND_LENGTH (input_at (input, d), buf_charlen,
 						target_multibyte);
 	    buf_ch = TRANSLATE (buf_ch);
 	    if (buf_ch == '\n')
 	      goto fail;
 
-	    DEBUG_PRINT ("  Matched \"%d\".\n", *d);
+	    DEBUG_PRINT ("  Matched \"%d\".\n", *input_at (input, d));
 	    d += buf_charlen;
 	    nchars++;
 	  }
@@ -4544,7 +4377,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 	    PREFETCH ();
 	    int len;
-	    int corig = RE_STRING_CHAR_AND_LENGTH (d, len, target_multibyte);
+	    int corig = RE_STRING_CHAR_AND_LENGTH (input_at (input, d), len, target_multibyte);
 	    int c = corig;
 	    if (target_multibyte)
 	      {
@@ -4598,7 +4431,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	  PUSH_FAILURE_REG (*p);
 
 	  regstart[*p] = d;
-	  DEBUG_PRINT ("  regstart: %td\n", POINTER_TO_OFFSET (regstart[*p]));
+	  DEBUG_PRINT ("  regstart: %td\n", regstart[*p]);
 
 	  /* Move past the register number and inner group count.  */
 	  p += 1;
@@ -4627,7 +4460,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	     is *not* undone.  */
 
 	  regend[*p] = d;
-	  DEBUG_PRINT ("      regend: %td\n", POINTER_TO_OFFSET (regend[*p]));
+	  DEBUG_PRINT ("      regend: %td\n", regend[*p]);
 
 	  /* Move past the register number and the inner group count.  */
 	  p += 1;
@@ -4638,74 +4471,50 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	   followed by the numeric value of <digit> as the register number.  */
 	case duplicate:
 	  {
-	    re_char *d2, *dend2;
-	    int regno = *p++;	/* Get which register to match against.  */
-	    DEBUG_PRINT ("EXECUTING duplicate %d.\n", regno);
-
-	    /* Can't back reference a group which we've never matched.  */
-	    eassert (0 < regno && regno < num_regs);
-	    eassert (REG_UNSET (regstart[regno]) <= REG_UNSET (regend[regno]));
-	    if (REG_UNSET (regend[regno]))
-	      goto fail;
-
-	    /* Where in input to try to start matching.  */
-	    d2 = regstart[regno];
-
-	    /* Remember the start point to rollback upon failure.  */
-	    dfail = d;
-
-	    /* Where to stop matching; if both the place to start and
-	       the place to stop matching are in the same string, then
-	       set to the place to stop, otherwise, for now have to use
-	       the end of the first string.  */
-
-	    dend2 = ((FIRST_STRING_P (regstart[regno])
-		      == FIRST_STRING_P (regend[regno]))
-		     ? regend[regno] : end_match_1);
-	    for (;;)
-	      {
-		ptrdiff_t dcnt;
-
-		/* If necessary, advance to next segment in register
-		   contents.  */
-		while (d2 == dend2)
-		  {
-		    if (dend2 == end_match_2) break;
-		    if (dend2 == regend[regno]) break;
-
-		    /* End of string1 => advance to string2. */
-		    d2 = string2;
-		    dend2 = regend[regno];
-		  }
-		/* At end of register contents => success */
-		if (d2 == dend2) break;
-
-		/* If necessary, advance to next segment in data.  */
-		PREFETCH (d = dfail);
-
-		/* How many characters left in this segment to match.  */
-		dcnt = dend - d;
-
-		/* Want how many consecutive characters we can match in
-		   one shot, so, if necessary, adjust the count.  */
-		if (dcnt > dend2 - d2)
-		  dcnt = dend2 - d2;
-
-		/* Compare that many; failure if mismatch, else move
-		   past them.  */
-		if (!NILP (translate)
-		    ? bcmp_translate (d, d2, dcnt, translate, target_multibyte)
-		    : memcmp (d, d2, dcnt))
-		  {
-		    d = dfail;
-		    goto fail;
-		  }
-		d += dcnt, d2 += dcnt;
-		nchars++;
-	      }
-	  }
-	  break;
-
+            int regno = *p++;
+            eassert (0 < regno && regno < num_regs);
+            if (REG_UNSET (regend[regno]))
+              goto fail;
+            /* Captured and current text may occupy different leaves.
+               Case folding can change the width of a scalar.  */
+            struct re_input captured = *input;
+            ptrdiff_t ref = regstart[regno], limit = regend[regno];
+            dfail = d;
+            while (ref < limit)
+              {
+                PREFETCH (d = dfail);
+                re_char *a = input_at (&captured, ref);
+                re_char *b = input_at (input, d);
+                if (NILP (translate))
+                  {
+                    ptrdiff_t n = min (limit - ref, stop - d);
+                    n = min (n, captured.reader.end - captured.origin - ref);
+                    n = min (n, input->reader.end - input->origin - d);
+                    if (memcmp (a, b, n))
+                      {
+                        d = dfail;
+                        goto fail;
+                      }
+                    ref += n;
+                    d += n;
+                  }
+                else
+                  {
+                    int ca, cb, na, nb;
+                    GET_CHAR_AFTER (ca, a, na);
+                    GET_CHAR_AFTER (cb, b, nb);
+                    if (TRANSLATE (ca) != TRANSLATE (cb))
+                      {
+                        d = dfail;
+                        goto fail;
+                      }
+                    ref += na;
+                    d += nb;
+                  }
+                nchars++;
+              }
+          }
+          break;
 
 	/* begline matches the empty string at the beginning of the string,
 	   and after newlines.  */
@@ -4717,7 +4526,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	  else
 	    {
 	      unsigned c;
-	      GET_CHAR_BEFORE_2 (c, d, string1, end1, string2, end2);
+	      c = input_before (input, d, target_multibyte);
 	      if (c == '\n')
 		break;
 	    }
@@ -4730,8 +4539,8 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 	  if (AT_STRINGS_END (d))
 	    break;
-	  PREFETCH_NOLIMIT ();
-	  if (*d == '\n')
+
+	  if (*input_at (input, d) == '\n')
 	    break;
 	  goto fail;
 
@@ -4753,7 +4562,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 
 	/* on_failure_keep_string_jump is used to optimize '.*\n'.  It
-	   pushes NULL as the value for the string on the stack.  Then
+	   pushes -1 as the input offset on the stack.  Then
 	   'POP_FAILURE_POINT' will keep the current value for the
 	   string, instead of restoring it.  To see why, consider
 	   matching 'foo\nbar' against '.*\n'.  The .* matches the foo;
@@ -4773,7 +4582,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	  DEBUG_PRINT ("EXECUTING on_failure_keep_string_jump %d (to %p):\n",
 		       mcnt, p + mcnt);
 
-	  PUSH_FAILURE_POINT (p - 3, NULL);
+	  PUSH_FAILURE_POINT (p - 3, -1);
 	  break;
 
 	  /* A nasty loop is introduced by the non-greedy *? and +?.
@@ -4979,15 +4788,15 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		int c1, c2;
 		int s1, s2;
 		int dummy;
-                ptrdiff_t offset = POINTER_TO_OFFSET (d);
+                ptrdiff_t offset = d;
                 ptrdiff_t charpos = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset) - 1;
 		UPDATE_SYNTAX_TABLE (charpos);
-		GET_CHAR_BEFORE_2 (c1, d, string1, end1, string2, end2);
+		c1 = input_before (input, d, target_multibyte);
 		nchars++;
 		s1 = SYNTAX (c1);
 		UPDATE_SYNTAX_TABLE_FORWARD (charpos + 1);
-		PREFETCH_NOLIMIT ();
-		GET_CHAR_AFTER (c2, d, dummy);
+
+		GET_CHAR_AFTER (c2, input_at (input, d), dummy);
 		nchars++;
 		s2 = SYNTAX (c2);
 
@@ -5019,11 +4828,11 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      int c1, c2;
 	      int s1, s2;
 	      int dummy;
-	      ptrdiff_t offset = POINTER_TO_OFFSET (d);
+	      ptrdiff_t offset = d;
 	      ptrdiff_t charpos = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset);
 	      UPDATE_SYNTAX_TABLE (charpos);
 	      PREFETCH ();
-	      GET_CHAR_AFTER (c2, d, dummy);
+	      GET_CHAR_AFTER (c2, input_at (input, d), dummy);
 	      nchars++;
 	      s2 = SYNTAX (c2);
 
@@ -5034,7 +4843,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      /* Case 3: D is not at the beginning of string ... */
 	      if (!AT_STRINGS_BEG (d))
 		{
-		  GET_CHAR_BEFORE_2 (c1, d, string1, end1, string2, end2);
+		  c1 = input_before (input, d, target_multibyte);
 		  nchars++;
 		  UPDATE_SYNTAX_TABLE_BACKWARD (charpos - 1);
 		  s1 = SYNTAX (c1);
@@ -5062,10 +4871,10 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      int c1, c2;
 	      int s1, s2;
 	      int dummy;
-              ptrdiff_t offset = POINTER_TO_OFFSET (d);
+              ptrdiff_t offset = d;
               ptrdiff_t charpos = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset) - 1;
 	      UPDATE_SYNTAX_TABLE (charpos);
-	      GET_CHAR_BEFORE_2 (c1, d, string1, end1, string2, end2);
+	      c1 = input_before (input, d, target_multibyte);
 	      nchars++;
 	      s1 = SYNTAX (c1);
 
@@ -5076,8 +4885,8 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      /* Case 3: D is not at the end of string ... */
 	      if (!AT_STRINGS_END (d))
 		{
-		  PREFETCH_NOLIMIT ();
-		  GET_CHAR_AFTER (c2, d, dummy);
+
+		  GET_CHAR_AFTER (c2, input_at (input, d), dummy);
 		  nchars++;
                   UPDATE_SYNTAX_TABLE_FORWARD (charpos + 1);
 		  s2 = SYNTAX (c2);
@@ -5104,11 +4913,11 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		 is the character at D, and S2 is the syntax of C2.  */
 	      int c1, c2;
 	      int s1, s2;
-	      ptrdiff_t offset = POINTER_TO_OFFSET (d);
+	      ptrdiff_t offset = d;
 	      ptrdiff_t charpos = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset);
 	      UPDATE_SYNTAX_TABLE (charpos);
 	      PREFETCH ();
-	      c2 = RE_STRING_CHAR (d, target_multibyte);
+	      c2 = RE_STRING_CHAR (input_at (input, d), target_multibyte);
 	      nchars++;
 	      s2 = SYNTAX (c2);
 
@@ -5119,7 +4928,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      /* Case 3: D is not at the beginning of string ... */
 	      if (!AT_STRINGS_BEG (d))
 		{
-		  GET_CHAR_BEFORE_2 (c1, d, string1, end1, string2, end2);
+		  c1 = input_before (input, d, target_multibyte);
 		  nchars++;
 		  UPDATE_SYNTAX_TABLE_BACKWARD (charpos - 1);
 		  s1 = SYNTAX (c1);
@@ -5145,10 +4954,10 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 		 is the character at D, and S2 is the syntax of C2.  */
 	      int c1, c2;
 	      int s1, s2;
-              ptrdiff_t offset = POINTER_TO_OFFSET (d);
+              ptrdiff_t offset = d;
               ptrdiff_t charpos = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset) - 1;
 	      UPDATE_SYNTAX_TABLE (charpos);
-	      GET_CHAR_BEFORE_2 (c1, d, string1, end1, string2, end2);
+	      c1 = input_before (input, d, target_multibyte);
 	      nchars++;
 	      s1 = SYNTAX (c1);
 
@@ -5159,8 +4968,8 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      /* Case 3: D is not at the end of string ... */
 	      if (!AT_STRINGS_END (d))
 		{
-		  PREFETCH_NOLIMIT ();
-		  c2 = RE_STRING_CHAR (d, target_multibyte);
+
+		  c2 = RE_STRING_CHAR (input_at (input, d), target_multibyte);
 		  nchars++;
 		  UPDATE_SYNTAX_TABLE_FORWARD (charpos + 1);
 		  s2 = SYNTAX (c2);
@@ -5181,7 +4990,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 			 mcnt);
 	    PREFETCH ();
 	    {
-	      ptrdiff_t offset = POINTER_TO_OFFSET (d);
+	      ptrdiff_t offset = d;
 	      ptrdiff_t pos1 = RE_SYNTAX_TABLE_BYTE_TO_CHAR (offset);
 	      UPDATE_SYNTAX_TABLE (pos1);
 	    }
@@ -5189,7 +4998,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	      int len;
 	      int c;
 
-	      GET_CHAR_AFTER (c, d, len);
+	      GET_CHAR_AFTER (c, input_at (input, d), len);
 	      if ((SYNTAX (c) != (enum syntaxcode) mcnt) ^ not)
 		goto fail;
 	      d += len;
@@ -5200,7 +5009,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 	case at_dot:
 	  DEBUG_PRINT ("EXECUTING at_dot.\n");
-	  if (PTR_BYTE_POS (d) != PT_BYTE)
+	  if (!input->origin || input->origin + d != PT_BYTE)
 	    goto fail;
 	  break;
 
@@ -5216,7 +5025,7 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 	    {
 	      int len;
 	      int c;
-	      GET_CHAR_AFTER (c, d, len);
+	      GET_CHAR_AFTER (c, input_at (input, d), len);
 	      if ((!CHAR_HAS_CATEGORY (c, mcnt)) ^ not)
 		goto fail;
 	      d += len;
@@ -5236,14 +5045,15 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
       maybe_quit ();
       if (!FAIL_STACK_EMPTY ())
 	{
-	  re_char *str, *pat;
+	  ptrdiff_t str;
+          re_char *pat;
 	  /* A restart point is known.  Restore to that state.  */
 	  DEBUG_PRINT ("\nFAIL:\n");
 	  POP_FAILURE_POINT (str, pat);
 	  switch (*pat++)
 	    {
 	    case on_failure_keep_string_jump:
-	      eassert (str == NULL);
+	      eassert (str == -1);
 	      goto continue_failure_jump;
 
 	    case on_failure_jump_nastyloop:
@@ -5268,8 +5078,6 @@ re_match_2_internal (struct re_pattern_buffer *bufp,
 
 	  eassert (p >= bufp->buffer && p <= pend);
 
-	  if (d >= string1 && d <= end1)
-	    dend = end_match_1;
 	}
       else
 	break;   /* Matching at this starting point really fails.  */
@@ -5290,39 +5098,6 @@ endof_re_match:
     update_redisplay_ticks (nchars / 50 + 1, NULL);
 
   return retval;
-}
-
-/* Subroutine definitions for re_match_2.  */
-
-/* Return true if TRANSLATE[S1] and TRANSLATE[S2] are not identical
-   for LEN bytes.  */
-
-static bool
-bcmp_translate (re_char *s1, re_char *s2, ptrdiff_t len,
-		Lisp_Object translate, bool target_multibyte)
-{
-  re_char *p1 = s1, *p2 = s2;
-  re_char *p1_end = s1 + len;
-  re_char *p2_end = s2 + len;
-
-  /* FIXME: Checking both p1 and p2 presumes that the two strings might have
-     different lengths, but relying on a single LEN would break this. -sm  */
-  while (p1 < p1_end && p2 < p2_end)
-    {
-      int p1_charlen, p2_charlen;
-      int p1_ch, p2_ch;
-
-      GET_CHAR_AFTER (p1_ch, p1, p1_charlen);
-      GET_CHAR_AFTER (p2_ch, p2, p2_charlen);
-
-      if (RE_TRANSLATE (translate, p1_ch)
-	  != RE_TRANSLATE (translate, p2_ch))
-	return true;
-
-      p1 += p1_charlen, p2 += p2_charlen;
-    }
-
-  return p1 != p1_end || p2 != p2_end;
 }
 
 /* Entry points for GNU code.  */

@@ -49,4 +49,30 @@
                              (* 1000 (float-time (time-subtract end mid)))
                              (* 1000 (float-time (time-subtract done end))))))))))))
 
+(defun core-benchmark-regexp-reads (&optional mib)
+  "Search both ways and match a backreference in MIB MiB of Han text."
+  (let ((half (make-string (* (or mib 16) 131072) ?𠀀))
+        (case-fold-search nil))
+    (with-temp-buffer
+      (insert "始" half ":" half "終")
+      (internal--buffer-snapshot)
+      (dotimes (_ 3)
+        (garbage-collect)
+        (goto-char 1)
+        (let* ((start (current-time))
+               (forward (re-search-forward "[終]$"))
+               (mid (current-time))
+               (backward (re-search-backward "^始."))
+               (end (current-time))
+               (matched (looking-at "始\\([^:]+\\):\\1終"))
+               (done (current-time)))
+          (unless (and (= forward (point-max)) (= backward 1) matched
+                       (= (match-end 0) (point-max))
+                       (= (match-end 1) (+ 2 (length half))))
+            (error "Incorrect regexp match"))
+          (princ (format "forward %.3f ms backward %.3f ms backref %.3f ms\n"
+                         (* 1000 (float-time (time-subtract mid start)))
+                         (* 1000 (float-time (time-subtract end mid)))
+                         (* 1000 (float-time (time-subtract done end))))))))))
+
 ;;; substring-benchmark.el ends here

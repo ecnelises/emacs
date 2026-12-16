@@ -1015,6 +1015,11 @@
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents
+                          core-snapshot-regexp-backreferences
+                          core-snapshot-regexp-backtrack
+                          core-snapshot-regexp-line-bounds
+                          core-snapshot-regexp-posix-loop-end
+                          core-snapshot-regexp-syntax-gc
                           core-snapshot-literal-search
                           core-snapshot-search-case-width
                           core-snapshot-compare-ranges

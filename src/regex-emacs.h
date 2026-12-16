@@ -40,8 +40,8 @@ struct re_registers
    it's nil, match text in the current buffer; if it's t, match text
    in a C string.
 
-   This value is effectively another parameter to re_search_2 and
-   re_match_2.  No calls into Lisp or thread switches are allowed
+   This value is effectively another parameter to re_search_buffer and
+   re_match_input.  No calls into Lisp or thread switches are allowed
    before setting re_match_object and calling into the regex search
    and match functions.  These functions capture the current value of
    re_match_object into gl_state on entry.
@@ -92,7 +92,7 @@ struct re_pattern_buffer
   ptrdiff_t re_nsub;
 
         /* True if and only if this pattern can match the empty string.
-           Well, in truth it's used only in 're_search_2', to see
+           Well, in truth it's used only in 're_search_buffer', to see
            whether or not we should use the fastmap, so we don't set
            this absolutely perfectly; see 're_compile_fastmap'.  */
   bool_bf can_be_null : 1;
@@ -142,24 +142,15 @@ extern ptrdiff_t re_search (struct re_pattern_buffer *buffer,
 			   struct re_registers *regs);
 
 
-/* Like 're_search', but search in the concatenation of STRING1 and
-   STRING2.  Also, stop searching at index START + STOP.  */
-extern ptrdiff_t re_search_2 (struct re_pattern_buffer *buffer,
-			     const char *string1, ptrdiff_t length1,
-			     const char *string2, ptrdiff_t length2,
-			     ptrdiff_t start, ptrdiff_t range,
-			     struct re_registers *regs,
-			     ptrdiff_t stop);
+/* Buffer positions are zero-based byte offsets from BEGV_BYTE.  */
+extern ptrdiff_t re_search_buffer (struct re_pattern_buffer *, ptrdiff_t start,
+                                   ptrdiff_t range, struct re_registers *,
+                                   ptrdiff_t stop);
 
-
-/* Like 're_search_2', but return how many characters in STRING the regexp
-   in BUFFER matched, starting at position START.  */
-extern ptrdiff_t re_match_2 (struct re_pattern_buffer *buffer,
-			    const char *string1, ptrdiff_t length1,
-			    const char *string2, ptrdiff_t length2,
-			    ptrdiff_t start, struct re_registers *regs,
-			    ptrdiff_t stop);
-
+/* Match at START in STRING, or in the accessible buffer for NULL.  */
+extern ptrdiff_t re_match_input (struct re_pattern_buffer *, const char *string,
+                                 ptrdiff_t size, ptrdiff_t start,
+                                 struct re_registers *, ptrdiff_t stop);
 
 /* Set REGS to hold NUM_REGS registers, storing them in STARTS and
    ENDS.  Subsequent matches using BUFFER and REGS will use this memory

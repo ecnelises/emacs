@@ -85,17 +85,6 @@ matcher_overflow (void)
   error ("Stack overflow in regexp matcher");
 }
 
-static void
-freeze_buffer_relocation (void)
-{
-#ifdef REL_ALLOC
-  /* Prevent ralloc.c from relocating the current buffer while
-     searching it.  */
-  r_alloc_inhibit_buffer_relocation (1);
-  record_unwind_protect_int (r_alloc_inhibit_buffer_relocation, 0);
-#endif
-}
-
 /* Compile a regexp and signal a Lisp error if anything goes wrong.
    PATTERN is the pattern to compile.
    CP is the place to put the result.
@@ -269,8 +258,6 @@ static Lisp_Object
 looking_at_1 (Lisp_Object string, bool posix, bool modify_data)
 {
   Lisp_Object val;
-  unsigned char *p1, *p2;
-  ptrdiff_t s1, s2;
   register ptrdiff_t i;
 
   if (running_asynch_code)
@@ -297,33 +284,13 @@ looking_at_1 (Lisp_Object string, bool posix, bool modify_data)
   /* Do a pending quit right away, to avoid paradoxical behavior */
   maybe_quit ();
 
-  /* Get pointers and sizes of the two strings
-     that make up the visible portion of the buffer. */
-
-  p1 = BEGV_ADDR;
-  s1 = GPT_BYTE - BEGV_BYTE;
-  p2 = GAP_END_ADDR;
-  s2 = ZV_BYTE - GPT_BYTE;
-  if (s1 < 0)
-    {
-      p2 = p1;
-      s2 = ZV_BYTE - BEGV_BYTE;
-      s1 = 0;
-    }
-  if (s2 < 0)
-    {
-      s1 = ZV_BYTE - BEGV_BYTE;
-      s2 = 0;
-    }
-
   specpdl_ref count = SPECPDL_INDEX ();
-  freeze_buffer_relocation ();
   freeze_pattern (cache_entry);
   re_match_object = Qnil;
-  i = re_match_2 (&cache_entry->buf, (char *) p1, s1, (char *) p2, s2,
-		  PT_BYTE - BEGV_BYTE,
-		  modify_match_data ? &search_regs : NULL,
-		  ZV_BYTE - BEGV_BYTE);
+  i = re_match_input (&cache_entry->buf, NULL, ZV_BYTE - BEGV_BYTE,
+                      PT_BYTE - BEGV_BYTE,
+                      modify_match_data ? &search_regs : NULL,
+                      ZV_BYTE - BEGV_BYTE);
 
   if (i == -2)
     {
@@ -541,8 +508,6 @@ fast_looking_at (Lisp_Object regexp, ptrdiff_t pos, ptrdiff_t pos_byte,
 		 ptrdiff_t limit, ptrdiff_t limit_byte, Lisp_Object string)
 {
   bool multibyte;
-  unsigned char *p1, *p2;
-  ptrdiff_t s1, s2;
   ptrdiff_t len;
 
   if (STRINGP (string))
@@ -551,10 +516,6 @@ fast_looking_at (Lisp_Object regexp, ptrdiff_t pos, ptrdiff_t pos_byte,
 	pos_byte = string_char_to_byte (string, pos);
       if (limit_byte < 0)
 	limit_byte = string_char_to_byte (string, limit);
-      p1 = NULL;
-      s1 = 0;
-      p2 = SDATA (string);
-      s2 = SBYTES (string);
       multibyte = STRING_MULTIBYTE (string);
     }
   else
@@ -565,32 +526,18 @@ fast_looking_at (Lisp_Object regexp, ptrdiff_t pos, ptrdiff_t pos_byte,
 	limit_byte = CHAR_TO_BYTE (limit);
       pos_byte -= BEGV_BYTE;
       limit_byte -= BEGV_BYTE;
-      p1 = BEGV_ADDR;
-      s1 = GPT_BYTE - BEGV_BYTE;
-      p2 = GAP_END_ADDR;
-      s2 = ZV_BYTE - GPT_BYTE;
-      if (s1 < 0)
-	{
-	  p2 = p1;
-	  s2 = ZV_BYTE - BEGV_BYTE;
-	  s1 = 0;
-	}
-      if (s2 < 0)
-	{
-	  s1 = ZV_BYTE - BEGV_BYTE;
-	  s2 = 0;
-	}
       multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
     }
 
   struct regexp_cache *cache_entry =
     compile_pattern (regexp, 0, Qnil, 0, multibyte);
   specpdl_ref count = SPECPDL_INDEX ();
-  freeze_buffer_relocation ();
   freeze_pattern (cache_entry);
   re_match_object = STRINGP (string) ? string : Qnil;
-  len = re_match_2 (&cache_entry->buf, (char *) p1, s1, (char *) p2, s2,
-		    pos_byte, NULL, limit_byte);
+  len = re_match_input (&cache_entry->buf,
+                        STRINGP (string) ? SSDATA (string) : NULL,
+                        STRINGP (string) ? SBYTES (string) : ZV_BYTE - BEGV_BYTE,
+                        pos_byte, NULL, limit_byte);
 
   unbind_to (count, Qnil);
   return len;
@@ -1200,9 +1147,6 @@ search_buffer_re (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
                   ptrdiff_t lim, ptrdiff_t lim_byte, EMACS_INT n,
                   Lisp_Object trt, Lisp_Object inverse_trt, bool posix)
 {
-  unsigned char *p1, *p2;
-  ptrdiff_t s1, s2;
-
   /* Snapshot in case Lisp changes the value.  */
   bool preserve_match_data = NILP (Vinhibit_changing_match_data);
 
@@ -1215,27 +1159,7 @@ search_buffer_re (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 
   maybe_quit ();		/* Do a pending quit right away,
 				   to avoid paradoxical behavior */
-  /* Get pointers and sizes of the two strings
-     that make up the visible portion of the buffer. */
-
-  p1 = BEGV_ADDR;
-  s1 = GPT_BYTE - BEGV_BYTE;
-  p2 = GAP_END_ADDR;
-  s2 = ZV_BYTE - GPT_BYTE;
-  if (s1 < 0)
-    {
-      p2 = p1;
-      s2 = ZV_BYTE - BEGV_BYTE;
-      s1 = 0;
-    }
-  if (s2 < 0)
-    {
-      s1 = ZV_BYTE - BEGV_BYTE;
-      s2 = 0;
-    }
-
   specpdl_ref count = SPECPDL_INDEX ();
-  freeze_buffer_relocation ();
   freeze_pattern (cache_entry);
 
   while (n < 0)
@@ -1243,8 +1167,7 @@ search_buffer_re (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
       ptrdiff_t val;
 
       re_match_object = Qnil;
-      val = re_search_2 (bufp, (char *) p1, s1, (char *) p2, s2,
-                         pos_byte - BEGV_BYTE, lim_byte - pos_byte,
+      val = re_search_buffer (bufp, pos_byte - BEGV_BYTE, lim_byte - pos_byte,
                          preserve_match_data ? &search_regs : &search_regs_1,
                          /* Don't allow match past current point */
                          pos_byte - BEGV_BYTE);
@@ -1290,8 +1213,7 @@ search_buffer_re (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
       ptrdiff_t val;
 
       re_match_object = Qnil;
-      val = re_search_2 (bufp, (char *) p1, s1, (char *) p2, s2,
-                         pos_byte - BEGV_BYTE, lim_byte - pos_byte,
+      val = re_search_buffer (bufp, pos_byte - BEGV_BYTE, lim_byte - pos_byte,
                          preserve_match_data ? &search_regs : &search_regs_1,
                          lim_byte - BEGV_BYTE);
       if (val == -2)

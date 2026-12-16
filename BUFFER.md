@@ -182,6 +182,48 @@ The comparison speedup depends on long identical byte runs.
 The Linux ARM64 guest recorded medians of 8.636 ms forward, 2.314 ms
 backward and 4.223 ms for comparison on the same Han workload.
 
+## Regular expressions across leaves
+
+The matcher stores a byte offset from the accessible start in every
+capture and failure frame. Offset zero is valid. The unset value is
+-1. Only compiled pattern instructions use pointers on the failure
+stack. The consuming limit can be earlier than the accessible end,
+so line and word assertions may inspect a character outside the
+match limit. Anchored scans search each candidate run for LF in the
+requested direction, including when narrowing starts inside a leaf.
+
+A buffer search pins the current full root across syntax callbacks.
+The fallback protects the movable allocation only when borrowing
+gap spans. String input uses one fixed span. The fastmap stops at
+each run boundary. Backreferences use separate cursors for the
+capture and the candidate. Exact matching compares the common run
+length. Folded matching advances the two scalars independently.
+
+The following benchmark uses 16 MiB of supplementary Han characters
+with a separator between equal halves. It checks the final character,
+searches backward for the first line start, then captures the first
+half and matches the second by backreference.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-regexp-reads
+```
+
+Median milliseconds across three macOS Terminal trials compared with
+`bcd3d6d2cc4`. Capture of the initial root is outside the timed region.
+
+| Operation | Previous | Rope |
+| --- | ---: | ---: |
+| Forward character class and end anchor | 4.994 | 5.367 |
+| Reverse line start | 6.852 | 0.624 |
+| Capture and backreference | 8.835 | 12.084 |
+
+The long single line favors the reverse LF scan. Forward search and
+the capture workload regressed in this sample. The latter includes
+the repeated character class that builds the capture. The benchmark
+does not isolate the cost of comparing a backreference.
+On the Linux ARM64 guest, the same three operations took 3.062 ms,
+3.903 ms and 10.790 ms respectively at the median.
+
 ## Comparing and replacing live ranges
 
 The editor's diff keeps a cursor per Unicode root during comparison.
@@ -637,10 +679,9 @@ The editor still maintains its own marker objects.
    C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in redisplay, nontrivial regexp search, file I/O and input
-   methods. Remove the gap mirror only after editor transactions,
-   rollback and text properties
-   have equivalent coverage.
+   access in redisplay, match replacement, file I/O and input methods.
+   Remove the gap mirror only after editor transactions, rollback and
+   text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,
    test startup, command dispatch, hooks, errors and object lifetime in

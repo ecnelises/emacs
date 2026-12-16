@@ -301,8 +301,23 @@ The scalar search now bounds the input by character count. A custom
 case table can map a short input to a wider pattern. Such a match at
 the search bound could previously fail. Elisp callers should use
 `match-beginning` and `match-end` for the actual range. No Scheme
-offset changes are required. Nontrivial regexps still borrow two gap
-spans from the editor. Remote file search has its own implementation.
+offset changes are required. Remote file search has its own implementation.
+
+### Local regular expressions
+
+The regexp engine uses the same reader for buffer input. It can scan
+a current full Unicode root without moving the gap or flattening text.
+The engine retains the root during syntax callbacks. String matches
+continue to read the string. Captures, backtracking and POSIX longest
+matches use offsets relative to the accessible text.
+
+Case-insensitive backreferences now consume the actual input width
+when a custom case table equates characters of different widths.
+POSIX loop analysis stops at the end of the compiled pattern, fixing
+an abort observed with a trailing repeated syntax class. No Elisp or
+Scheme signature changes are needed. In-tree C callers now use
+`re_search_buffer` and `re_match_input` in place of the two-span
+`re_search_2` and `re_match_2` entry points. See BUFFER.md for costs.
 
 ### Snapshot storage and transport
 
