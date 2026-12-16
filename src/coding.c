@@ -9154,6 +9154,96 @@ char_encodable_p (int c, Lisp_Object attrs)
 }
 
 
+/* Charset lookup can load a map and relocate movable text.  Keep
+   offsets across lookups and pin immutable leaves for the scan.  */
+struct coding_scan
+{
+  struct text_reader reader;
+  Lisp_Object string, owner;
+  ptrdiff_t pos, byte, end;
+};
+
+/* The caller must unwind the pin before SCAN goes out of scope.  */
+static bool
+start_coding_scan (struct coding_scan *scan, Lisp_Object string,
+                   ptrdiff_t from, ptrdiff_t to, bool skip_ascii)
+{
+  scan->pos = from;
+  scan->string = string;
+  if (STRINGP (string))
+    {
+      if (!STRING_MULTIBYTE (string))
+        return false;
+      scan->byte = from ? string_char_to_byte (string, from) : 0;
+      scan->end = to == SCHARS (string) ? SBYTES (string)
+                                        : string_char_to_byte (string, to);
+    }
+  else
+    {
+      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        return false;
+      scan->byte = CHAR_TO_BYTE (from);
+      scan->end = CHAR_TO_BYTE (to);
+    }
+  if (skip_ascii && to - from == scan->end - scan->byte)
+    return false;
+  if (!STRINGP (string))
+    {
+      scan->reader = text_reader_for (current_buffer);
+      text_reader_pin (&scan->reader, &scan->owner);
+    }
+  return true;
+}
+
+/* The two region queries accept the entire string or absolute buffer
+   positions, including positions outside the current restriction.  */
+static bool
+coding_region (struct coding_scan *scan, Lisp_Object start, Lisp_Object end)
+{
+  if (STRINGP (start))
+    return start_coding_scan (scan, start, 0, SCHARS (start), true);
+  EMACS_INT from = fix_position (start), to = fix_position (end);
+  if (!(BEG <= from && from <= to && to <= Z))
+    args_out_of_range (start, end);
+  return start_coding_scan (scan, Qnil, from, to, true);
+}
+
+/* Return the next character or -1 at the limit.  POS always points
+   immediately after the returned character, even after skipping ASCII.  */
+static int
+coding_scan_next (struct coding_scan *scan, bool skip_ascii)
+{
+  while (scan->byte < scan->end)
+    {
+      ptrdiff_t stop = scan->end;
+      const unsigned char *p;
+      if (STRINGP (scan->string))
+        p = SDATA (scan->string) + scan->byte;
+      else
+        {
+          p = text_reader_resume (&scan->reader, scan->byte);
+          stop = min (stop, scan->reader.end);
+        }
+      if (skip_ascii)
+        {
+          const unsigned char *first = p, *limit = p + (stop - scan->byte);
+          while (p < limit && ASCII_CHAR_P (*p))
+            p++;
+          scan->pos += p - first;
+          scan->byte += p - first;
+          if (p == limit)
+            continue;
+        }
+      int n;
+      int c = string_char_and_length (p, &n);
+      scan->byte += n;
+      scan->pos++;
+      return c;
+    }
+  return -1;
+}
+
+
 /* Return a list of coding systems that safely encode the text between
    START and END.  If EXCLUDE is non-nil, it is a list of coding
    systems not to check.  The returned list doesn't contain any such
@@ -9167,40 +9257,11 @@ DEFUN ("find-coding-systems-region-internal",
   (Lisp_Object start, Lisp_Object end, Lisp_Object exclude)
 {
   Lisp_Object coding_attrs_list, safe_codings;
-  ptrdiff_t start_byte, end_byte;
-  const unsigned char *p, *pbeg, *pend;
-  int c;
   Lisp_Object tail, elt, work_table;
-
-  if (STRINGP (start))
-    {
-      if (!STRING_MULTIBYTE (start)
-	  || SCHARS (start) == SBYTES (start))
-	return Qt;
-      start_byte = 0;
-      end_byte = SBYTES (start);
-    }
-  else
-    {
-      EMACS_INT s = fix_position (start);
-      EMACS_INT e = fix_position (end);
-      if (! (BEG <= s && s <= e && e <= Z))
-	args_out_of_range (start, end);
-      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	return Qt;
-      start_byte = CHAR_TO_BYTE (s);
-      end_byte = CHAR_TO_BYTE (e);
-      if (e - s == end_byte - start_byte)
-	return Qt;
-
-      if (s < GPT && GPT < e)
-	{
-	  if (GPT - s < e - GPT)
-	    move_gap_both (s, start_byte);
-	  else
-	    move_gap_both (e, end_byte);
-	}
-    }
+  specpdl_ref refs = SPECPDL_INDEX ();
+  struct coding_scan scan;
+  if (!coding_region (&scan, start, end))
+    return Qt;
 
   coding_attrs_list = Qnil;
   for (tail = Vcoding_system_list; CONSP (tail); tail = XCDR (tail))
@@ -9218,60 +9279,35 @@ DEFUN ("find-coding-systems-region-internal",
 	  }
       }
 
-  if (STRINGP (start))
-    p = pbeg = SDATA (start);
-  else
-    p = pbeg = BYTE_POS_ADDR (start_byte);
-  pend = p + (end_byte - start_byte);
-
-  while (p < pend && ASCII_CHAR_P (*p)) p++;
-  while (p < pend && ASCII_CHAR_P (*(pend - 1))) pend--;
-
   work_table = Fmake_char_table (Qnil, Qnil);
-  while (p < pend)
+  int c;
+  while ((c = coding_scan_next (&scan, true)) >= 0)
     {
-      if (ASCII_CHAR_P (*p))
-	p++;
-      else
-	{
-	  c = string_char_advance (&p);
-	  if (!NILP (char_table_ref (work_table, c)))
-	    /* This character was already checked.  Ignore it.  */
-	    continue;
+      if (!NILP (char_table_ref (work_table, c)))
+        /* This character was already checked.  Ignore it.  */
+        continue;
 
-	  charset_map_loaded = 0;
-	  for (tail = coding_attrs_list; CONSP (tail);)
-	    {
-	      elt = XCAR (tail);
-	      if (NILP (elt))
-		tail = XCDR (tail);
-	      else if (char_encodable_p (c, elt))
-		tail = XCDR (tail);
-	      else if (CONSP (XCDR (tail)))
-		{
-		  XSETCAR (tail, XCAR (XCDR (tail)));
-		  XSETCDR (tail, XCDR (XCDR (tail)));
-		}
-	      else
-		{
-		  XSETCAR (tail, Qnil);
-		  tail = XCDR (tail);
-		}
-	    }
-	  if (charset_map_loaded)
-	    {
-	      ptrdiff_t p_offset = p - pbeg, pend_offset = pend - pbeg;
-
-	      if (STRINGP (start))
-		pbeg = SDATA (start);
-	      else
-		pbeg = BYTE_POS_ADDR (start_byte);
-	      p = pbeg + p_offset;
-	      pend = pbeg + pend_offset;
-	    }
-	  char_table_set (work_table, c, Qt);
-	}
+      for (tail = coding_attrs_list; CONSP (tail);)
+        {
+          elt = XCAR (tail);
+          if (NILP (elt))
+            tail = XCDR (tail);
+          else if (char_encodable_p (c, elt))
+            tail = XCDR (tail);
+          else if (CONSP (XCDR (tail)))
+            {
+              XSETCAR (tail, XCAR (XCDR (tail)));
+              XSETCDR (tail, XCDR (XCDR (tail)));
+            }
+          else
+            {
+              XSETCAR (tail, Qnil);
+              tail = XCDR (tail);
+            }
+        }
+      char_table_set (work_table, c, Qt);
     }
+  unbind_to (refs, Qnil);
 
   safe_codings = list2 (Qraw_text, Qno_conversion);
   for (tail = coding_attrs_list; CONSP (tail); tail = XCDR (tail))
@@ -9303,7 +9339,6 @@ to the string and treated as in `substring'.  */)
   Lisp_Object attrs, charset_list, translation_table;
   Lisp_Object positions;
   ptrdiff_t from, to;
-  const unsigned char *p, *stop, *pend;
   bool ascii_compatible;
 
   setup_coding_system (Fcheck_coding_system (coding_system), &coding);
@@ -9319,28 +9354,17 @@ to the string and treated as in `substring'.  */)
       validate_region (&start, &end);
       from = XFIXNUM (start);
       to = XFIXNUM (end);
-      if (NILP (BVAR (current_buffer, enable_multibyte_characters))
-	  || (ascii_compatible
-	      && (to - from) == (CHAR_TO_BYTE (to) - (CHAR_TO_BYTE (from)))))
-	return Qnil;
-      p = CHAR_POS_ADDR (from);
-      pend = CHAR_POS_ADDR (to);
-      if (from < GPT && to >= GPT)
-	stop = GPT_ADDR;
-      else
-	stop = pend;
     }
   else
     {
       CHECK_STRING (string);
       validate_subarray (string, start, end, SCHARS (string), &from, &to);
-      if (! STRING_MULTIBYTE (string))
-	return Qnil;
-      p = SDATA (string) + string_char_to_byte (string, from);
-      stop = pend = SDATA (string) + string_char_to_byte (string, to);
-      if (ascii_compatible && (to - from) == (pend - p))
-	return Qnil;
     }
+
+  specpdl_ref refs = SPECPDL_INDEX ();
+  struct coding_scan scan;
+  if (!start_coding_scan (&scan, string, from, to, ascii_compatible))
+    return Qnil;
 
   if (NILP (count))
     n = 1;
@@ -9351,45 +9375,16 @@ to the string and treated as in `substring'.  */)
     }
 
   positions = Qnil;
-  charset_map_loaded = 0;
-  while (1)
-    {
-      int c;
-
-      if (ascii_compatible)
-	while (p < stop && ASCII_CHAR_P (*p))
-	  p++, from++;
-      if (p >= stop)
-	{
-	  if (p >= pend)
-	    break;
-	  stop = pend;
-	  p = GAP_END_ADDR;
-	}
-
-      c = string_char_advance (&p);
-      if (! (ASCII_CHAR_P (c) && ascii_compatible)
-	  && ! char_charset (translate_char (translation_table, c),
-			     charset_list, NULL))
-	{
-	  positions = Fcons (make_fixnum (from), positions);
-	  n--;
-	  if (n == 0)
-	    break;
-	}
-
-      from++;
-      if (charset_map_loaded && NILP (string))
-	{
-	  p = CHAR_POS_ADDR (from);
-	  pend = CHAR_POS_ADDR (to);
-	  if (from < GPT && to >= GPT)
-	    stop = GPT_ADDR;
-	  else
-	    stop = pend;
-	  charset_map_loaded = 0;
-	}
-    }
+  int c;
+  while ((c = coding_scan_next (&scan, ascii_compatible)) >= 0)
+    if (!char_charset (translate_char (translation_table, c), charset_list,
+                       NULL))
+      {
+        positions = Fcons (make_fixnum (scan.pos - 1), positions);
+        if (--n == 0)
+          break;
+      }
+  unbind_to (refs, Qnil);
 
   return (NILP (count) ? Fcar (positions) : Fnreverse (positions));
 }
@@ -9419,43 +9414,11 @@ is nil.  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object coding_system_list)
 {
   Lisp_Object list;
-  ptrdiff_t start_byte, end_byte;
-  ptrdiff_t pos;
-  const unsigned char *p, *pbeg, *pend;
-  int c;
   Lisp_Object tail, elt, attrs;
-
-  if (STRINGP (start))
-    {
-      if (!STRING_MULTIBYTE (start)
-	  || SCHARS (start) == SBYTES (start))
-	return Qnil;
-      start_byte = 0;
-      end_byte = SBYTES (start);
-      pos = 0;
-    }
-  else
-    {
-      EMACS_INT s = fix_position (start);
-      EMACS_INT e = fix_position (end);
-      if (! (BEG <= s && s <= e && e <= Z))
-	args_out_of_range (start, end);
-      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	return Qnil;
-      start_byte = CHAR_TO_BYTE (s);
-      end_byte = CHAR_TO_BYTE (e);
-      if (e - s == end_byte - start_byte)
-	return Qnil;
-
-      if (s < GPT && GPT < e)
-	{
-	  if (GPT - s < e - GPT)
-	    move_gap_both (s, start_byte);
-	  else
-	    move_gap_both (e, end_byte);
-	}
-      pos = s;
-    }
+  specpdl_ref refs = SPECPDL_INDEX ();
+  struct coding_scan scan;
+  if (!coding_region (&scan, start, end))
+    return Qnil;
 
   list = Qnil;
   for (tail = coding_system_list; CONSP (tail); tail = XCDR (tail))
@@ -9470,44 +9433,17 @@ is nil.  */)
       list = Fcons (list2 (elt, attrs), list);
     }
 
-  if (STRINGP (start))
-    p = pbeg = SDATA (start);
-  else
-    p = pbeg = BYTE_POS_ADDR (start_byte);
-  pend = p + (end_byte - start_byte);
-
-  while (p < pend && ASCII_CHAR_P (*p)) p++, pos++;
-  while (p < pend && ASCII_CHAR_P (*(pend - 1))) pend--;
-
-  while (p < pend)
+  int c;
+  while ((c = coding_scan_next (&scan, true)) >= 0)
     {
-      if (ASCII_CHAR_P (*p))
-	p++;
-      else
-	{
-	  c = string_char_advance (&p);
-
-	  charset_map_loaded = 0;
-	  for (tail = list; CONSP (tail); tail = XCDR (tail))
-	    {
-	      elt = XCDR (XCAR (tail));
-	      if (! char_encodable_p (c, XCAR (elt)))
-		XSETCDR (elt, Fcons (make_fixnum (pos), XCDR (elt)));
-	    }
-	  if (charset_map_loaded)
-	    {
-	      ptrdiff_t p_offset = p - pbeg, pend_offset = pend - pbeg;
-
-	      if (STRINGP (start))
-		pbeg = SDATA (start);
-	      else
-		pbeg = BYTE_POS_ADDR (start_byte);
-	      p = pbeg + p_offset;
-	      pend = pbeg + pend_offset;
-	    }
-	}
-      pos++;
+      for (tail = list; CONSP (tail); tail = XCDR (tail))
+        {
+          elt = XCDR (XCAR (tail));
+          if (! char_encodable_p (c, XCAR (elt)))
+            XSETCDR (elt, Fcons (make_fixnum (scan.pos - 1), XCDR (elt)));
+        }
     }
+  unbind_to (refs, Qnil);
 
   tail = list;
   list = Qnil;

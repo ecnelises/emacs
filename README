@@ -301,6 +301,8 @@ C-x C-s is unchanged.  For ordinary UTF-8 saves with Unix line endings,
 write-region can stream the current Rope directly to disk.  Annotations
 still appear at their requested positions.  Other encodings read across
 text runs without moving the gap to make the source contiguous.
+Checking which encodings can represent the text also leaves the gap
+in place, including when reporting individual unsupported characters.
 
 In CMake builds, ordinary multibyte buffers start with an empty Rope.
 Opening a Unicode file builds its index during decoding, so the first

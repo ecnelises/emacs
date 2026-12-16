@@ -665,6 +665,23 @@ ISO-2022-JP, GB18030 and Korean ISO 8-bit. All matched. The snapshot
 suite checks narrowed output, indirect edits, annotations, translation
 keys, unibyte splits and preservation of the gap position.
 
+### Encoding checks before a save
+
+`find-coding-systems-region-internal`, `check-coding-systems-region`
+and `unencodable-char-position` scan by absolute byte offset and
+retain character positions as they skip ASCII runs. Loading a charset
+map can relocate mutable data. A query pins the full root when present
+and reacquires movable buffer or string data after each lookup.
+The first two queries accept absolute buffer bounds. The third checks
+the visible region or an explicit string slice as before.
+
+An extra regression covers an interior gap, narrow bounds, supplementary
+Han, Hangul, count limits and invalid encodings followed by GC.
+On macOS Terminal, 120 seeded region comparisons against the previous
+build matched for candidate lists and unsupported character positions
+across seven encodings. Detecting an unknown coding system from raw
+bytes still calls the contiguous decoder and can move the gap.
+
 ### Direct UTF-8 input
 
 The next change removes a gap-wide move for regular files whose size

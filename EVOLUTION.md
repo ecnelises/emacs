@@ -412,6 +412,13 @@ can also split a multibyte sequence at the gap. Neither case needs to
 move the gap. No Elisp or Scheme migration is required. See BUFFER.md
 for measurements and the distinction from asynchronous saves.
 
+The encoding checks used before saving share a reader for strings
+and buffer runs. They keep character positions separate from byte
+offsets, so a supplementary Han character counts as one position.
+The Elisp return values and indexing conventions are unchanged.
+`check-coding-systems-region` and `unencodable-char-position` report
+one-based positions in buffers and zero-based indices in strings.
+
 On macOS the initial contiguous decoded run can share private pages
 with the editor through copy-on-write. Holding a snapshot across edits,
 undo, buffer growth and buffer death keeps its original bytes. This
