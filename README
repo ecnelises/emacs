@@ -114,6 +114,9 @@ next save.  Base and indirect buffers share this storage.  An edit
 still targets the view that requested it and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.
+Undoing a deletion restores markers in all views sharing that text.
+Each marker stays attached to its own view.  No configuration change
+is needed.  See BUFFER.md for the C++ marker API and measurements.
 
 To read just one line, use (cf-emacs-snapshot-line-text snapshot 0)
 for the first line, including its terminating LF if present.  The

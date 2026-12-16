@@ -2,9 +2,11 @@
 #pragma once
 
 #include "snapshot.h"
+#include "position.h"
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,21 +62,49 @@ public:
 
 enum class Result { committed, stale, invalid, too_large };
 
+// A live scalar offset on the writer thread.  Like a view's point it
+// follows edits.  Reset and destruction detach it from the document.
+class Marker
+{
+  friend class Buffer;
+  std::optional<size_t> offset;
+  emacs_position_bias bias;
+  Marker (size_t at, emacs_position_bias affinity) : offset (at), bias (affinity) {}
+
+public:
+  Marker (const Marker &) = delete;
+  Marker &operator= (const Marker &) = delete;
+  std::optional<size_t> position () const { return offset; }
+};
+
 // One writer owns publication.  Readers can retain snapshots across edits,
 // undo, reload and destruction of the buffer.
 class Buffer
 {
   Snapshot head;
-  std::deque<TextStorage> history;
+  struct Delta { size_t start, removed, inserted; };
+  struct Restore { std::weak_ptr<Marker> marker; size_t offset; };
+  struct Undo
+  {
+    TextStorage storage;
+    std::vector<Delta> changes;
+    std::vector<Restore> collapsed;
+  };
+  std::deque<Undo> history;
+  std::vector<std::weak_ptr<Marker>> markers;
+  void detach_markers () noexcept;
+  void publish (Snapshot next, std::span<const emacs_rope_edit_range> edits);
   size_t undo_limit;
   std::uint64_t next_version () const;
   static TextStorage capture (std::string_view text);
 
 public:
   explicit Buffer (std::string_view text = {}, size_t undo_depth = 64);
+  ~Buffer () { detach_markers (); }
   Buffer (const Buffer &) = delete;
   Buffer &operator= (const Buffer &) = delete;
   Snapshot snapshot () const { return head; }
+  std::shared_ptr<const Marker> track (size_t at, emacs_position_bias bias);
   void reset (std::string_view text);
   Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);
   bool undo ();

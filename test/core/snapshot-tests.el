@@ -4,6 +4,73 @@
 (require 'ert)
 (require 'cf-emacs-refactoring)
 
+(ert-deftest core-marker-relocation ()
+  ;; START, interior, END and trailing boundaries use different rules.
+  (dolist (pt '(1 2 3 4 5))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "a中😀b")
+      (goto-char pt)
+      (let ((marks (cl-loop for pos from 1 to 5
+                            append (list (copy-marker pos) (copy-marker pos t)))))
+        (internal--snapshot-replace 2 4 "é")
+        (should (= (point) (nth (1- pt) '(1 2 3 3 4))))
+        (should (equal (mapcar #'marker-position marks) '(1 1 2 2 2 2 3 3 4 4)))
+        (should (equal (mapcar (lambda (m) (goto-char m) (position-bytes (point))) marks)
+                       '(1 1 2 2 2 2 4 4 5 5))))))
+  (dolist (before '(nil t))
+    (with-temp-buffer
+      (insert "a😀b")
+      (goto-char 2)
+      (let ((left (copy-marker 2)) (right (copy-marker 2 t)))
+        (if before (insert-before-markers "字") (insert "字"))
+        (should (= (point) 3))
+        (should (= left (if before 3 2)))
+        (should (= right 3))
+        (should (= (position-bytes right) 5))))))
+
+(ert-deftest core-marker-indirect-undo ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "a中😀b")
+    (undo-boundary)
+    (let* ((other (make-indirect-buffer (current-buffer) " *marker-view*"))
+           (marks (with-current-buffer other
+                    (cl-loop for pos from 2 to 4
+                             append (list (copy-marker pos) (copy-marker pos t))))))
+      (unwind-protect
+          (progn
+            (delete-region 2 4)
+            (should (equal (mapcar #'marker-position marks) '(2 2 2 2 2 2)))
+            (garbage-collect)
+            (undo-boundary)
+            (undo-only 1)
+            (should (equal (mapcar #'marker-position marks) '(2 2 3 3 4 4)))
+            (should (seq-every-p (lambda (m) (eq other (marker-buffer m))) marks))
+            (with-current-buffer other
+              (should (equal (mapcar #'position-bytes marks) '(2 2 5 5 9 9)))))
+        (kill-buffer other)))))
+
+(ert-deftest core-marker-undo-reassigned ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "abcd")
+    (let ((another (generate-new-buffer " *marker-other*"))
+          (m (copy-marker 3)))
+      (unwind-protect
+          (progn
+            (with-current-buffer another (insert "xyz"))
+            (undo-boundary)
+            (delete-region 2 4)
+            (undo-boundary)
+            (let ((after-change-functions
+                   (list (lambda (&rest _) (set-marker m 2 another)))))
+              (undo-only 1))
+            (should (equal (buffer-string) "abcd"))
+            (should (eq another (marker-buffer m)))
+            (should (= 2 m)))
+        (kill-buffer another)))))
+
 (ert-deftest core-snapshot-utf16 ()
   (should (cf-emacs-capability-p 'snapshot-utf16))
   (let (snapshot)

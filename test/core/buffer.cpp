@@ -28,9 +28,64 @@ verify (Snapshot s, std::string_view bytes)
   check (std::string_view (tree) == flat);
 }
 
+static void
+positions ()
+{
+  using Handle = std::shared_ptr<const Marker>;
+  Buffer b ("a中😀bc");
+  std::vector<Handle> markers;
+  for (size_t i = 0; i <= 5; ++i)
+    for (auto bias : {EMACS_POSITION_BEFORE, EMACS_POSITION_AFTER,
+                      EMACS_POSITION_POINT})
+      markers.push_back (b.track (i, bias));
+  Transaction batch (b.snapshot ());
+  batch.replace (1, 3, "新");
+  batch.insert (4, "😺z");
+  check (b.commit (batch, 1) == Result::too_large);
+  for (size_t i = 0; i < markers.size (); ++i)
+    check (markers[i]->position () == i / 3);
+  check (b.commit (batch) == Result::committed);
+  verify (b.snapshot (), "a新b😺zc");
+  const size_t expected[] = {0,0,0, 1,1,1, 1,1,2, 2,2,2, 3,5,5, 6,6,6};
+  check (b.commit (batch) == Result::stale);
+  for (size_t i = 0; i < markers.size (); ++i)
+    check (markers[i]->position () == expected[i]);
+  auto late = b.track (4, EMACS_POSITION_AFTER);
+  check (b.undo () && late->position () == 4);
+  for (size_t i = 0; i < markers.size (); ++i)
+    check (markers[i]->position () == i / 3);
+
+  Transaction erase (b.snapshot ());
+  erase.erase (0, 5);
+  check (b.commit (erase) == Result::committed);
+  for (auto &m : markers)
+    check (m->position () == 0);
+  auto before = b.track (0, EMACS_POSITION_BEFORE);
+  auto after = b.track (0, EMACS_POSITION_AFTER);
+  markers[4].reset ();
+  check (b.undo () && before->position () == 0 && after->position () == 5);
+  for (size_t i = 0; i < markers.size (); ++i)
+    if (markers[i])
+      check (markers[i]->position () == i / 3);
+  try { b.track (6, EMACS_POSITION_AFTER); std::abort (); }
+  catch (const std::out_of_range &) {}
+  b.reset ("new");
+  check (!before->position () && !after->position ());
+  Handle orphan;
+  {
+    Buffer tmp ("", 0);
+    orphan = tmp.track (0, EMACS_POSITION_POINT);
+    Transaction add (tmp.snapshot ());
+    add.insert (0, "😀");
+    check (tmp.commit (add) == Result::committed && orphan->position () == 1);
+  }
+  check (!orphan->position ());
+}
+
 int
 main ()
 {
+  positions ();
   Buffer b ("中😀abc", 2), other ("中😀abc");
   auto first = b.snapshot ();
   check (first.text ().read (1, 2) == "😀");

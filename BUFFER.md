@@ -29,6 +29,27 @@ the C++ buffer use the same leaf, index and edit implementation in
   and clears history. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
 
+## Live positions
+
+`Buffer::track` returns a writer-thread handle to a scalar offset. Dropping
+the handle releases the marker. The registry and undo records hold weak
+references. Reset or writer destruction makes `position()` empty. Snapshots
+never retain live positions.
+
+The editor and rope writer share [one transform](src/core/position.h).
+At an insertion, BEFORE stays and AFTER and POINT advance. A nonempty
+replacement keeps its start fixed, maps its end to the new end and
+collapses interior markers to the start. POINT maps the interior to
+the new end. The editor applies the rule separately to character and
+byte coordinates. It retains its Lisp marker chain and overlay tree.
+
+Publication applies edits right to left after validation and allocation.
+Undo restores the root and applies inverse edits left to right, including
+to markers created after publication. For nonempty removals it also
+restores original offsets in the closed range, since deletion can make
+both endpoints indistinguishable. Cost is linear in live markers times
+batch length in the worst case. Pure insertions skip the restoration scan.
+
 ## First migration
 
 Each page request resets the helper's buffer. A successful edit publishes
@@ -102,10 +123,30 @@ sizes. Its 500 MiB case took 902 ms to load and averaged 62 µs per insert
 with 1,081 MiB peak RSS. Guest scheduling and filesystem caching differ
 from the macOS runs.
 
+## Marker measurements
+
+Three further macOS Release runs with marker support enabled and no live
+markers gave these medians under the same protocol. Copied payload stayed
+at 32,443 bytes per insert. Undo now also discards the inverse edit log.
+
+| MiB | Load ms | Snapshot ns | Insert µs | Undo µs | Peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.01 | 3.45 | 24.72 | 0.040 | 4.0 |
+| 16 | 13.04 | 3.44 | 24.56 | 0.041 | 34.3 |
+| 100 | 83.27 | 3.44 | 26.48 | 0.037 | 203.8 |
+| 500 | 392.46 | 3.19 | 28.97 | 0.036 | 1010.4 |
+
+After building the benchmark, run `out/core/buffer_bench 16 10000` to
+retain 10,000 evenly spaced AFTER markers. At 100, 1,000 and 10,000
+markers, median insert/undo times in µs were 24.56/0.226, 29.08/2.140
+and 53.13/23.307. Scanning for collapsed positions even on pure inserts
+had cost 76.76 µs per insert at 10,000 markers. These are core timings.
+The editor still maintains its own marker objects.
+
 ## Next boundaries
 
-1. Move marker insertion affinity, point and restriction tracking into
-   the C++ writer. Retain shared undo and per-view write checks during
+1. Move ownership of editor markers, point and restrictions into the
+   C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in redisplay, search, file I/O and input methods. Remove the gap

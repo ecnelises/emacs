@@ -27,6 +27,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "intervals.h"
 #include "character.h"
 #include "buffer.h"
+#include "core/position.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
 #endif
@@ -241,80 +242,44 @@ adjust_suspend_auto_hscroll (ptrdiff_t from, ptrdiff_t to)
 }
 
 
-/* Adjust all markers for a deletion
-   whose range in bytes is FROM_BYTE to TO_BYTE.
-   The range in charpos is FROM to TO.
-
-   This function assumes that the gap is adjacent to
-   or inside of the range being deleted.  */
+/* Share the position transform with the rope writer.  The chain holds
+   markers from every view of this text.  Overlays have their own tree
+   and are updated by the caller in the original order.  */
+static void
+relocate_markers (ptrdiff_t from, ptrdiff_t from_byte,
+                  ptrdiff_t to, ptrdiff_t to_byte,
+                  ptrdiff_t chars, ptrdiff_t bytes, bool before_markers)
+{
+  for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+    {
+      if (from == to)
+        eassert (m->bytepos >= m->charpos
+                 && m->bytepos - m->charpos <= Z_BYTE - Z);
+      if (m->charpos < from && m->bytepos < from_byte)
+        continue;
+      enum emacs_position_bias bias = before_markers || m->insertion_type
+        ? EMACS_POSITION_AFTER : EMACS_POSITION_BEFORE;
+      m->charpos = emacs_map_offset (m->charpos, from, to, chars, bias);
+      m->bytepos = emacs_map_offset (m->bytepos, from_byte, to_byte, bytes, bias);
+    }
+}
 
 void
 adjust_markers_for_delete (ptrdiff_t from, ptrdiff_t from_byte,
-			   ptrdiff_t to, ptrdiff_t to_byte)
+                           ptrdiff_t to, ptrdiff_t to_byte)
 {
-  struct Lisp_Marker *m;
-  ptrdiff_t charpos;
-
   adjust_suspend_auto_hscroll (from, to);
-  for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-    {
-      charpos = m->charpos;
-      eassert (charpos <= Z);
-
-      /* If the marker is after the deletion,
-	 relocate by number of chars / bytes deleted.  */
-      if (charpos > to)
-	{
-	  m->charpos -= to - from;
-	  m->bytepos -= to_byte - from_byte;
-	}
-      /* Here's the case where a marker is inside text being deleted.  */
-      else if (charpos > from)
-	{
-	  m->charpos = from;
-	  m->bytepos = from_byte;
-	}
-    }
+  relocate_markers (from, from_byte, to, to_byte, 0, 0, false);
   adjust_overlays_for_delete (from, to - from);
 }
 
-
-/* Adjust markers for an insertion that stretches from FROM / FROM_BYTE
-   to TO / TO_BYTE.  We have to relocate the charpos of every marker
-   that points after the insertion (but not their bytepos).
-
-   When a marker points at the insertion point,
-   we advance it if either its insertion-type is t
-   or BEFORE_MARKERS is true.  */
-
 static void
 adjust_markers_for_insert (ptrdiff_t from, ptrdiff_t from_byte,
-			   ptrdiff_t to, ptrdiff_t to_byte, bool before_markers)
+                           ptrdiff_t to, ptrdiff_t to_byte, bool before_markers)
 {
-  struct Lisp_Marker *m;
-  ptrdiff_t nchars = to - from;
-  ptrdiff_t nbytes = to_byte - from_byte;
-
   adjust_suspend_auto_hscroll (from, to);
-  for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-    {
-      eassert (m->bytepos >= m->charpos
-	       && m->bytepos - m->charpos <= Z_BYTE - Z);
-
-      if (m->bytepos == from_byte)
-	{
-	  if (m->insertion_type || before_markers)
-	    {
-	      m->bytepos = to_byte;
-	      m->charpos = to;
-	    }
-	}
-      else if (m->bytepos > from_byte)
-	{
-	  m->bytepos += nbytes;
-	  m->charpos += nchars;
-	}
-    }
+  relocate_markers (from, from_byte, from, from_byte,
+                    to - from, to_byte - from_byte, before_markers);
   adjust_overlays_for_insert (from, to - from, before_markers);
 }
 
@@ -336,49 +301,30 @@ adjust_point (ptrdiff_t nchars, ptrdiff_t nbytes)
   eassert (PT_BYTE >= PT && PT_BYTE - PT <= ZV_BYTE - ZV);
 }
 
-/* Adjust markers for a replacement of a text at FROM (FROM_BYTE) of
-   length OLD_CHARS (OLD_BYTES) to a new text of length NEW_CHARS
-   (NEW_BYTES).  It is assumed that OLD_CHARS > 0, i.e., this is not
-   an insertion.  */
+static void
+relocate_point (ptrdiff_t from, ptrdiff_t from_byte,
+                ptrdiff_t to, ptrdiff_t to_byte,
+                ptrdiff_t chars, ptrdiff_t bytes, enum emacs_position_bias bias)
+{
+  ptrdiff_t next = emacs_map_offset (PT, from, to, chars, bias);
+  ptrdiff_t next_byte = emacs_map_offset (PT_BYTE, from_byte, to_byte, bytes, bias);
+  adjust_point (next - PT, next_byte - PT_BYTE);
+}
 
 static void
 adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
-			    ptrdiff_t old_chars, ptrdiff_t old_bytes,
-			    ptrdiff_t new_chars, ptrdiff_t new_bytes)
+                            ptrdiff_t old_chars, ptrdiff_t old_bytes,
+                            ptrdiff_t new_chars, ptrdiff_t new_bytes)
 {
-  register struct Lisp_Marker *m;
-  ptrdiff_t prev_to_byte = from_byte + old_bytes;
-  ptrdiff_t diff_chars = new_chars - old_chars;
-  ptrdiff_t diff_bytes = new_bytes - old_bytes;
-
   if (old_chars == 0)
     {
-      /* Just an insertion: markers at FROM may need to move or not depending
-	 on their marker type.  Delegate this special case to
-	 'adjust_markers_for_insert' so the loop below can remain oblivious
-	 to marker types.  */
-      adjust_markers_for_insert (from, from_byte,
-				 from + new_chars, from_byte + new_bytes,
-				 false);
+      adjust_markers_for_insert (from, from_byte, from + new_chars,
+                                 from_byte + new_bytes, false);
       return;
     }
-
   adjust_suspend_auto_hscroll (from, from + old_chars);
-
-  for (m = BUF_MARKERS (current_buffer); m; m = m->next)
-    {
-      if (m->bytepos >= prev_to_byte)
-	{
-	  m->charpos += diff_chars;
-	  m->bytepos += diff_bytes;
-	}
-      else if (m->bytepos > from_byte)
-	{
-	  m->charpos = from;
-	  m->bytepos = from_byte;
-	}
-    }
-
+  relocate_markers (from, from_byte, from + old_chars, from_byte + old_bytes,
+                    new_chars, new_bytes, false);
   check_markers ();
 
   adjust_overlays_for_insert (from + old_chars, new_chars, true);
@@ -1739,12 +1685,9 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 			 start_linecol, old_end_linecol, from + inschars);
 #endif
 
-  /* Relocate point as if it were a marker.  */
-  if (from < PT
-      /* Mimic 'insert' when FROM==TO==PT).  */
-      || PT == to)
-    adjust_point ((from + inschars - min (PT, to)),
-		  (from_byte + outgoing_insbytes - min (PT_BYTE, to_byte)));
+  if (from < PT || PT == to)
+    relocate_point (from, from_byte, to, to_byte, inschars,
+                    outgoing_insbytes, EMACS_POSITION_POINT);
 
   check_markers ();
 
@@ -1865,13 +1808,8 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   /* Relocate point as if it were a marker.  */
   if (from < PT && (nchars_del != inschars || nbytes_del != insbytes))
-    {
-      if (PT < to)
-	/* PT was within the deleted text.  Move it to FROM.  */
-	adjust_point (from - PT, from_byte - PT_BYTE);
-      else
-	adjust_point (inschars - nchars_del, insbytes - nbytes_del);
-    }
+    relocate_point (from, from_byte, to, to_byte, inschars, insbytes,
+                    EMACS_POSITION_BEFORE);
 
   check_markers ();
 
@@ -2102,8 +2040,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   /* Relocate point as if it were a marker.  */
   if (from < PT)
-    adjust_point (from - min (PT, to),
-		  from_byte - min (PT_BYTE, to_byte));
+    relocate_point (from, from_byte, to, to_byte, 0, 0, EMACS_POSITION_BEFORE);
 
   offset_intervals (current_buffer, from, - nchars_del);
 

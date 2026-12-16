@@ -9,7 +9,9 @@ and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
 defines the single-writer and snapshot contracts, the first migrated
 consumer and the 1, 16, 100 and 500 MiB baselines. The local snapshot cache
-now follows shared text ownership across base and indirect views. Keep GUI, TUI,
+now follows shared text ownership across base and indirect views.
+The C++ writer and local editor use the same marker and point relocation
+rules. The local editor still owns live Lisp markers. Keep GUI, TUI,
 Elisp and external Chez working during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
@@ -557,6 +559,12 @@ Lisp_Object has the same representation as a native pointer.
 ## Extension migration
 
 The public module ABI and existing hook signatures are unchanged.
+Rebuild the editor with its preloaded Lisp to pick up the change to
+`primitive-undo`. Undoing a deletion now restores markers in sibling
+views of the same text. A hook that detaches a marker or moves it to
+another buffer during reinsertion keeps that change. Remove any manual
+compensation for missed cross-view restoration. Scheme calls are unchanged.
+
 Check Elisp code that uses markers as input streams. Passing a detached
 marker to `read` now signals an error before accessing its buffer.
 If a detached marker means there is nothing to read, guard the call.

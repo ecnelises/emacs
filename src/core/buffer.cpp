@@ -81,6 +81,7 @@ Buffer::reset (std::string_view text)
 {
   head = Snapshot (capture (text), next_version ());
   history.clear ();
+  detach_markers ();
 }
 
 Result
@@ -112,14 +113,70 @@ Buffer::commit (const Transaction &tx, size_t limit)
   Snapshot next (storage, next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
+  publish (next, edits);
+  return Result::committed;
+}
+
+std::shared_ptr<const Marker>
+Buffer::track (size_t at, emacs_position_bias bias)
+{
+  if (at > head.storage.characters ())
+    throw std::out_of_range ("marker offset");
+  auto marker = std::shared_ptr<Marker> (new Marker (at, bias));
+  if (markers.size () == markers.capacity ())
+    std::erase_if (markers, [] (const auto &m) { return m.expired (); });
+  markers.emplace_back (marker);
+  return marker;
+}
+
+void
+Buffer::detach_markers () noexcept
+{
+  for (auto &ref : markers)
+    if (auto marker = ref.lock ())
+      marker->offset.reset ();
+  markers.clear ();
+}
+
+void
+Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits)
+{
+  std::erase_if (markers, [] (const auto &m) { return m.expired (); });
+  // Perform all fallible work before changing a live position.  The
+  // inverse also maps markers created after the original transaction.
   if (undo_limit)
     {
-      history.push_back (head.storage);
+      Undo record {head.storage, {}, {}};
+      record.changes.reserve (edits.size ());
+      for (auto &e : edits)
+        record.changes.push_back ({e.start, e.end - e.start, e.characters});
+      // A pure insertion batch never collapses positions.
+      auto first = std::find_if (edits.begin (), edits.end (),
+                                 [] (auto &e) { return e.start != e.end; });
+      if (first != edits.end ())
+        for (auto &ref : markers)
+          if (auto m = ref.lock ())
+            {
+              size_t at = *m->offset;
+              for (auto it = first; it != edits.end () && it->start <= at; ++it)
+                if (at <= it->end && it->start != it->end)
+                  {
+                    record.collapsed.push_back ({ref, at});
+                    break;
+                  }
+            }
+      history.push_back (std::move (record));
       if (history.size () > undo_limit)
         history.pop_front ();
     }
+  // Coordinates refer to the original version.  Apply right to left,
+  // exactly as the editor does when dispatching modification hooks.
+  for (auto &ref : markers)
+    if (auto m = ref.lock ())
+      for (auto it = edits.rbegin (); it != edits.rend (); ++it)
+        m->offset = emacs_map_offset (*m->offset, it->start, it->end,
+                                      it->characters, m->bias);
   head = next;
-  return Result::committed;
 }
 
 bool
@@ -127,7 +184,18 @@ Buffer::undo ()
 {
   if (history.empty ())
     return false;
-  head = Snapshot (history.back (), next_version ());
+  auto &record = history.back ();
+  Snapshot previous (record.storage, next_version ());
+  for (auto &ref : markers)
+    if (auto m = ref.lock ())
+      for (auto &e : record.changes)
+        m->offset = emacs_map_offset (*m->offset, e.start, e.start + e.inserted,
+                                      e.removed, m->bias);
+  // An inverse edit cannot infer where a collapsed position came from.
+  for (auto &saved : record.collapsed)
+    if (auto m = saved.marker.lock ())
+      m->offset = saved.offset;
+  head = previous;
   history.pop_back ();
   return true;
 }

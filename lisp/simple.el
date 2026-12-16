@@ -3726,6 +3726,7 @@ Return what remains of the list."
           ;; Element (STRING . POS) means STRING was deleted.
           (`(,(and string (pred stringp)) . ,(and pos (pred integerp)))
            (let ((valid-marker-adjustments nil)
+                 (owner (or (buffer-base-buffer) (current-buffer)))
                  (apos (abs pos)))
              (when (or (< apos (point-min)) (> apos (point-max)))
                (error "Changes to be undone are outside visible portion of buffer"))
@@ -3737,10 +3738,13 @@ Return what remains of the list."
              (while (and (markerp (car-safe (car list)))
                          (integerp (cdr-safe (car list))))
                (let* ((marker-adj (pop list))
-                      (m (car marker-adj)))
-                 (and (eq (marker-buffer m) (current-buffer))
-                      (= apos m)
-                      (push marker-adj valid-marker-adjustments))))
+                      (m (car marker-adj))
+                      (view (marker-buffer m)))
+                 ;; The undo list and marker chain belong to the text,
+                 ;; but each marker must remain in its original view.
+                 (when (and view (= apos m)
+                            (eq owner (or (buffer-base-buffer view) view)))
+                   (push (cons view marker-adj) valid-marker-adjustments))))
              ;; Insert string and adjust point
              (if (< pos 0)
                  (progn
@@ -3750,13 +3754,10 @@ Return what remains of the list."
                (insert string)
                (goto-char pos))
              ;; Adjust the valid marker adjustments
-             (dolist (adj valid-marker-adjustments)
-               ;; Insert might have invalidated some of the markers
-               ;; via modification hooks.  Update only the currently
-               ;; valid ones (bug#25599).
-               (if (marker-buffer (car adj))
-                   (set-marker (car adj)
-                               (- (car adj) (cdr adj)))))))
+             (pcase-dolist (`(,view ,m . ,delta) valid-marker-adjustments)
+               ;; Insertion hooks can detach or reassign a marker.
+               (when (eq view (marker-buffer m))
+                 (set-marker m (- m delta) view)))))
           ;; (MARKER . OFFSET) means a marker MARKER was adjusted by OFFSET.
           (`(,(and marker (pred markerp)) . ,(and offset (pred integerp)))
            (warn "Encountered %S entry in undo list with no matching (TEXT . POS) entry"

@@ -1004,6 +1004,7 @@
                           cf-review-pages cf-review-pages-check cf-review-long-fields
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
+                          core-marker-relocation core-marker-indirect-undo
                           core-snapshot-indirect-shared-root
                           core-snapshot-enclosing-view core-save-async-after-narrowed-read
                           core-snapshot-narrowed-batch core-save-async-after-narrowed-batch
