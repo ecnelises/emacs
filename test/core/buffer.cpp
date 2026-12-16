@@ -29,6 +29,35 @@ verify (Snapshot s, std::string_view bytes)
 }
 
 static void
+cursor_edits ()
+{
+  // Split a large leaf inside its UTF-8 payload.  The two unaffected
+  // sides keep their old bytes even after a long run of adjacent edits.
+  std::string left (12000, 'x'), right (12000, 'y');
+  Buffer b (left + "😀" + right, 4);
+  auto initial = b.snapshot ();
+  for (size_t i = 0; i < 1600; ++i)
+    {
+      Transaction tx (b.snapshot ());
+      tx.insert (left.size () + 1 + i, "中");
+      check (b.commit (tx) == Result::committed);
+      auto next = b.snapshot ();
+      check (next.text ().copied () <= 1024 + 3);
+      check (next.text ().span (0).data () == initial.text ().span (0).data ());
+      check (next.text ().span (12004 + 3 * (i + 1)).data ()
+             == initial.text ().span (12004).data ());
+    }
+  Transaction remove (b.snapshot ());
+  remove.erase (12001, 13601);
+  check (b.commit (remove) == Result::committed);
+  verify (b.snapshot (), left + "😀" + right);
+  check (b.snapshot ().text ().copied () == 0);
+  check (b.undo ());
+  check (b.snapshot ().text ().read (13600, 13602) == "中y");
+  verify (initial, left + "😀" + right);
+}
+
+static void
 positions ()
 {
   using Handle = std::shared_ptr<const Marker>;
@@ -85,6 +114,7 @@ positions ()
 int
 main ()
 {
+  cursor_edits ();
   positions ();
   Buffer b ("中😀abc", 2), other ("中😀abc");
   auto first = b.snapshot ();

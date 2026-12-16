@@ -333,17 +333,21 @@ A narrowed snapshot retains the leaves it uses. The base retains the
 published root across GC even if no Lisp client holds a snapshot. A
 clone does not copy that reference. The next publication replaces it,
 and killing the base clears it. Portable dumps omit this runtime state.
-Ordinary edits can therefore leave a stale baseline resident until
-the next capture. Line motion checks the character tick, multibyte
+An in-place rewrite or an edit without a current complete root
+can leave a stale baseline resident until the next capture. Line motion checks the character tick, multibyte
 mode, origin and both lengths before using the shared LF index.
 String extraction uses the same check, including when recording a
 deletion for undo. Text properties still come from editor intervals.
 The public substring functions retain their existing signatures and
 one-based buffer positions. No Scheme offset conversion changes.
 
-A later full-buffer save can replay ordinary edits since that capture.
-If the view extends outside the root or the tick has changed, ordinary
-capture takes over.
+When a current whole-buffer root exists, keyboard and string insertion,
+buffer insertion, deletion and same-encoding string replacement publish
+a successor before after-change hooks. A later save can use that root.
+Old snapshots held by extensions remain immutable and fail the current
+tick check. The public Elisp and Scheme edit protocols are unchanged.
+Without an enclosing current version, capture can still replay recorded
+changes.
 A narrowed transaction selects the current full root when available.
 It checks every range against the view before translating offsets to the
 full root. Buffer writes and hooks stay inside the original restriction.
@@ -378,7 +382,8 @@ with fewer than eight leaves are repacked during an update to limit
 fragmentation. Capture still runs on the editor thread.
 
 For captures larger than 32 KiB, the shared buffer text can keep up to
-64 recent edits. The insertion, replacement and deletion paths record
+64 recent edits for fallback capture. Publishing a live successor resets
+the log immediately. The insertion, replacement and deletion paths record
 the byte position and both lengths alongside the character tick, even
 with modification hooks inhibited. An equal-length `replace-match` can
 change the text and character count, so it also gets a record.
@@ -438,8 +443,10 @@ vectors or strings without changing the candidate. Tick and restriction
 checks guard the hooks. Publication checks the character and byte counts
 and installs the exact root used as the source. The previous post-edit
 leaf comparison and the Lisp loop translating narrowed batches are gone.
-The atomic change group still rolls back failed edits. Ordinary typing
-and undo still write the gap first.
+The atomic change group still rolls back failed edits. Undo replays
+the existing Lisp records. Its ordinary insertions and deletions also
+update a current complete root. The editor still needs the gap mirror,
+including for paths that write directly into its memory.
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
 

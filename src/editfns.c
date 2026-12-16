@@ -1742,6 +1742,42 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return install_snapshot (bind_snapshot (s, allocated), BEGV_BYTE);
 }
 
+/* The caller has prepared the target and allocated NEXT.  Consume
+   borrowed bytes synchronously before undo or interval bookkeeping.  */
+Lisp_Object
+build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+                   const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars)
+{
+  struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
+  size_t allocated;
+  next->rope = emacs_rope_edit (current_buffer_rope (), &edit, 1, NULL, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      /* Emacs raw bytes and non-Unicode characters have no UTF-8 root.  */
+      return Qnil;
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, next, PVEC_SNAPSHOT);
+  return result;
+}
+
+void
+publish_buffer_edit (Lisp_Object candidate)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (candidate);
+  struct emacs_rope_position end = emacs_rope_end (s->rope);
+  eassert (end.character == Z - BEG && end.byte == Z_BYTE - BEG_BYTE);
+  s->source = snapshot_owner ();
+  s->version = CHARS_MODIFF;
+  s->begin = BEG;
+  s->characters = end.character;
+  s->bytes = end.byte;
+  install_snapshot (candidate, BEG_BYTE);
+}
+
 DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
        Sinternal__snapshot_root, 0, 1, 0,
        doc: /* Return the last published snapshot of BUFFER's shared text.
@@ -1825,6 +1861,10 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
           if (old->version == CHARS_MODIFF && old->begin == BEGV
               && old->characters == chars && old->bytes == bytes)
             return storage;
+          /* A reader can supply an older baseline even when ordinary
+             editing has already published a complete successor.  */
+          if (BEGV == BEG && ZV == Z && current_buffer_rope ())
+            return BVAR (XBUFFER (old->source), snapshot_root);
           previous = old->rope;
           if (history && history->version == old->version
               && history->origin == BEGV_BYTE && old->begin == BEGV)

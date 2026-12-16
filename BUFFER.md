@@ -79,8 +79,8 @@ group handles rollback. The adapter checks hook effects and final lengths,
 then publishes the same candidate without reading back the gap. This removes
 the post-edit leaf walk, including the old full comparison when splice
 history was unavailable. A regression test independently recaptures the
-gap after a hook mutates the proposal. Ordinary typing and undo still use
-the splice history described in [EVOLUTION.md](EVOLUTION.md).
+gap after a hook mutates the proposal. Single-edit publication and its
+fallbacks are described below.
 
 Run the editor transaction benchmark after building the Terminal preset.
 
@@ -100,6 +100,56 @@ Both cases warm the gap first and defer automatic GC. Initial capture,
 file I/O and independent result checks are outside the timed interval.
 The insertion still copies 16 MiB into the compatibility buffer.
 
+## Ordinary editing with a live root
+
+A complete current Unicode root enables immediate publication in
+`insert_1_both`, string and buffer insertion, `del_range_2` and ordinary
+same-encoding string replacement. All three insertion paths now share
+one update of bounds, markers, intervals and the text tick. Direct input
+is copied out of the candidate into the gap. Encoding conversions and
+buffer copies can stage bytes in unused gap space before building the
+candidate. The editor roots it across undo bookkeeping and installs it
+on the base before after-change hooks. Narrowing still constrains the
+edit. Undo uses the same writers when replaying insertions and deletions.
+
+The single-edit builder retains untouched pages. It aliases large partial
+leaf edges and rebuilds their sparse indexes. Edges shorter than 1 KiB
+are packed with the payload to avoid one fragment per key. This bounds
+the extra edge bytes copied per operation, though rebuilding indexes and
+the page directory still costs time. Multi-edit batches retain their
+streaming builder.
+
+This path requires an existing complete root. Partial roots, raw bytes,
+in-place changes and direct gap writes still need fallback capture.
+The editor retains its gap allocation and Lisp undo list. The standalone
+C++ writer can restore a root directly, while editor undo replays changes.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el -f core-benchmark-live-edits`.
+The macOS Terminal benchmark starts with a full 16 MiB ASCII root, warms
+the gap, enables undo and defers automatic GC. Each trial inserts 1,000
+CJK characters at one cursor and backspaces over them. The reader case
+requests a snapshot after each operation. Values are medians of three
+trial means in microseconds, compared with `3fb4d9b16cf`.
+
+| Snapshot after each edit | Insert before | Insert now | Delete before | Delete now |
+| --- | ---: | ---: | ---: | ---: |
+| No | 0.509 | 2.295 | 0.280 | 2.007 |
+| Yes | 15.551 | 2.416 | 15.221 | 2.126 |
+
+Maintaining the root adds work with no readers. It avoids recapture for
+readers tracking each version. The benchmark excludes redisplay and GC.
+
+The standalone benchmark below was rerun with single-edit sharing.
+Payload counts exclude index metadata. The earlier builder copied
+32,443 bytes per distributed insertion on average.
+
+| MiB | Load ms | Snapshot ns | Insert µs | Undo µs | Payload bytes | Peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.05 | 3.56 | 23.73 | 0.038 | 42 | 4.0 |
+| 16 | 14.27 | 3.55 | 25.50 | 0.038 | 42 | 34.3 |
+| 100 | 85.29 | 3.60 | 27.92 | 0.032 | 42 | 203.8 |
+| 500 | 425.03 | 3.60 | 30.02 | 0.038 | 41 | 1010.4 |
+
 ## Shared views in the local editor
 
 The base buffer owns one GC-traced snapshot slot shared by all its
@@ -116,7 +166,7 @@ retained. For a partial leaf the new index aliases the selected bytes
 through the original shared owner and rebuilds the sparse prefixes for
 that range. The slice is readable after the parent dies. Empty ranges
 allocate no leaves. A view no longer needs a parent field. Publication
-replaces the base reference. Killing the base clears it. An ordinary edit
+replaces the base reference. Killing the base clears it. A fallback edit
 can leave a stale baseline resident until recapture. This costs up to
 one retained version per base, in addition to any explicit readers.
 

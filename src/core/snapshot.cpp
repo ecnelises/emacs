@@ -1023,6 +1023,60 @@ struct Editor
     return pending.size () < block || flush ();
   }
 
+  // For a single cursor edit, keep large edges as slices of their
+  // existing allocation.  Pack short adjacent runs with the replacement
+  // so typing does not make one new leaf per key.
+  bool single (const emacs_rope_edit_range &edit, size_t *output)
+  {
+    const auto &index = source.index;
+    size_t first = index.locate (edit.start, true);
+    size_t last = index.locate (edit.end, true);
+    if (first && index[first - 1].character_end == edit.start
+        && index[first - 1].leaf.size < stride)
+      --first;
+    result.index.retain (index, 0, first);
+    if (first < index.size ())
+      {
+        auto entry = index[first];
+        const auto &leaf = entry.leaf;
+        size_t bytes = leaf.byte_at (edit.start - (entry.character_end - leaf.characters));
+        if (bytes >= stride)
+          {
+            if (!result.index_leaf (leaf.data, bytes))
+              return false;
+          }
+        else if (!write (leaf.bytes ().first (bytes)))
+          return false;
+      }
+    if (output)
+      *output = result.index.bytes () + pending.size ();
+    if (!write ({edit.text, edit.bytes}))
+      return false;
+    if (last < index.size ())
+      {
+        auto entry = index[last];
+        const auto &leaf = entry.leaf;
+        size_t skip = leaf.byte_at (edit.end - (entry.character_end - leaf.characters));
+        if (leaf.size - skip < stride)
+          {
+            if (!write (leaf.bytes ().subspan (skip)))
+              return false;
+            ++last;
+          }
+        else if (skip)
+          {
+            if (!flush () || !result.index_leaf ({leaf.data, leaf.data.get () + skip},
+                                                leaf.size - skip))
+              return false;
+            ++last;
+          }
+      }
+    if (!flush ())
+      return false;
+    result.index.retain (index, last, index.size ());
+    return true;
+  }
+
   bool advance (size_t target, bool keep)
   {
     const auto &entries = source.index;
@@ -1090,21 +1144,31 @@ try
           return nullptr;
       }
     auto root = std::make_unique<emacs_rope> ();
+    root->local = true;
     root->index.reserve (std::min (source->index.size (),
                                    plan.characters / (block / 4) + 1));
     Editor editor {*source, *root, 0, 0, 0, {}};
-    for (size_t i = 0; i < count; ++i)
+    if (count == 1)
       {
-        const auto &e = edits[i];
-        if (!editor.advance (e.start, true) || !editor.advance (e.end, false))
-          return nullptr;
-        if (output)
-          output[i] = root->index.bytes () + editor.pending.size ();
-        if (!editor.write ({e.text, e.bytes}))
+        if (!editor.single (edits[0], output))
           return nullptr;
       }
-    if (!editor.advance (original, true) || !editor.flush ()
-        || root->index.characters () != plan.characters)
+    else
+      {
+        for (size_t i = 0; i < count; ++i)
+          {
+            const auto &e = edits[i];
+            if (!editor.advance (e.start, true) || !editor.advance (e.end, false))
+              return nullptr;
+            if (output)
+              output[i] = root->index.bytes () + editor.pending.size ();
+            if (!editor.write ({e.text, e.bytes}))
+              return nullptr;
+          }
+        if (!editor.advance (original, true) || !editor.flush ())
+          return nullptr;
+      }
+    if (root->index.characters () != plan.characters)
       return nullptr;
     *allocated = root->allocation ();
     return root.release ();

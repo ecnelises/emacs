@@ -20,6 +20,21 @@ current_buffer_rope (void)
     ? s->rope : NULL;
 }
 
+/* Allocate the GC owner before borrowing input bytes.  Only a complete
+   current root can supply the unchanged prefix and suffix.  */
+static inline struct Lisp_Snapshot *
+begin_buffer_edit (void)
+{
+  return current_buffer_rope ()
+    ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
+    : NULL;
+}
+
+extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
+                                      ptrdiff_t, const unsigned char *,
+                                      ptrdiff_t, ptrdiff_t);
+extern void publish_buffer_edit (Lisp_Object);
+
 /* Owned by buffer_text so indirect buffers see the same byte shifts.
    A history holds no text, Lisp objects or references to old roots.  */
 struct snapshot_history

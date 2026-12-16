@@ -565,6 +565,55 @@
         (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot))
                        (buffer-string)))))))
 
+(ert-deftest core-snapshot-live-ordinary-edits ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "前abcd後")
+    (should-not (internal--snapshot-root))
+    (let* ((original (internal--buffer-snapshot))
+           (base (current-buffer))
+           (view (make-indirect-buffer base " *live-edit*"))
+           (source (generate-new-buffer " *insert-source*"))
+           seen)
+      (unwind-protect
+          (progn
+            (with-current-buffer source (insert "🙂"))
+            (with-current-buffer view
+              (narrow-to-region 2 6)
+              (goto-char 3)
+              (undo-boundary)
+              (let ((after-change-functions
+                     (list (lambda (&rest _)
+                             ;; Inspect before any explicit capture.
+                             (garbage-collect)
+                             (let ((root (internal--snapshot-root)))
+                               (should (eq root (internal--snapshot-root base)))
+                               (should (internal--snapshot-restrict root))
+                               (push (internal--snapshot-copy-text root) seen))))))
+                (let ((last-command-event ?中)) (self-insert-command 1))
+                (insert-before-markers (propertize "😀" 'face 'bold))
+                (insert-buffer-substring source)
+                (delete-char -1)
+                (search-forward "bc")
+                (replace-match "字" t t)))
+            (should (equal (reverse seen)
+                           '("前a中bcd後" "前a中😀bcd後" "前a中😀🙂bcd後"
+                             "前a中😀bcd後" "前a中😀字d後")))
+            (should (eq 'bold (get-text-property 4 'face)))
+            (should (equal "前a中😀字d後"
+                           (internal--snapshot-copy-text (internal--buffer-snapshot))))
+            (undo-boundary)
+            (undo-only 1)
+            (let ((restored (internal--snapshot-root)))
+              (should (eq restored (internal--snapshot-restrict restored)))
+              (should-not (eq restored original))
+              (should (equal "前abcd後" (internal--snapshot-copy-text restored)))
+              (should (equal "前abcd後" (internal--snapshot-copy-text original)))
+              (should (equal "前abcd後"
+                             (internal--snapshot-copy-text (internal--buffer-snapshot))))))
+        (kill-buffer view)
+        (kill-buffer source)))))
+
 (ert-deftest core-snapshot-local-splice ()
   (with-temp-buffer
     (buffer-enable-undo)
@@ -609,7 +658,8 @@
         (insert "!")
         (check nil)
         (widen)
-        (check nil)
+        ;; Narrowed typing updated the full published root.
+        (check t)
         (goto-char 1)
         (let ((valid (cf-emacs-snapshot-text old)))
           (insert-char #x3fff80)
@@ -706,7 +756,9 @@
           (insert "é"))
         (let ((next (cf-emacs-buffer-snapshot)))
           (should (internal--snapshot-local-p (cf-emacs--snapshot-storage next)))
-          (should (equal (cf-emacs-snapshot-text next) (buffer-string)))
+          ;; Avoid comparing two reads of the same published root.
+          (should (equal (cf-emacs-snapshot-text next)
+                         (internal--snapshot-copy-text (internal--buffer-snapshot))))
           (should-not (cf-emacs-snapshot-current-p old))
           (setq old next))
         (when (zerop (% round 5)) (garbage-collect)))
@@ -715,7 +767,8 @@
       (should (equal initial (buffer-string)))
       (should (equal initial (cf-emacs-snapshot-text first)))
       (let ((restored (cf-emacs-buffer-snapshot)))
-        (should-not (internal--snapshot-local-p (cf-emacs--snapshot-storage restored)))
+        (should (internal--snapshot-local-p (cf-emacs--snapshot-storage restored)))
+        (should (equal initial (internal--snapshot-copy-text (internal--buffer-snapshot))))
         (should (equal initial (cf-emacs-snapshot-text restored)))))))
 
 (ert-deftest core-snapshot-ordinary-undo ()
@@ -945,13 +998,15 @@
         (should (< (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage after))
                    80000))
         (should (equal (cf-emacs-snapshot-text after) (buffer-string)))
-        ;; Exhaust the bounded history with separate edits.
+        ;; A live full root no longer depends on the 64-entry history.
         (dotimes (i 100)
           (goto-char (1+ (* 1100 i)))
           (insert "x"))
-        (let ((overflow (cf-emacs-buffer-snapshot)))
-          (should-not (internal--snapshot-local-p (cf-emacs--snapshot-storage overflow)))
-          (should (equal (cf-emacs-snapshot-text overflow) (buffer-string))))
+        (let ((live (internal--snapshot-root)))
+          (should (internal--snapshot-local-p live))
+          (should (eq live (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+          (should (equal (internal--snapshot-copy-text live)
+                         (internal--snapshot-copy-text (internal--buffer-snapshot)))))
         (should-not (cf-emacs-snapshot-current-p after))))))
 
 (defun core-snapshot-child (&rest command)

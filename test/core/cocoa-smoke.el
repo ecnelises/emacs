@@ -1007,6 +1007,7 @@
                           core-marker-relocation core-marker-indirect-undo
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing
+                          core-snapshot-live-ordinary-edits
                           core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion
                           core-snapshot-indirect-shared-root

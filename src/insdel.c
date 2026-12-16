@@ -30,6 +30,8 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "core/position.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+#else
+# define begin_buffer_edit() NULL
 #endif
 #include "window.h"
 #include "region-cache.h"
@@ -852,6 +854,68 @@ note_in_place_change (ptrdiff_t start)
   note_text_change (start, 0, 0, 0, false);
 }
 
+/* DATA is stable input, or NULL for bytes staged at the gap by a
+   conversion or buffer copy.  The text is still unchanged on entry.  */
+static void
+finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
+                  ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers)
+{
+#ifdef EMACS_CORE
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, PT, PT, data ? data : GPT_ADDR, nbytes, nchars)
+    : Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (!NILP (candidate))
+    {
+      record_gc_roots (&candidate, 1);
+      if (data && !emacs_rope_copy (next->rope, PT_BYTE - BEG_BYTE,
+                                    PT_BYTE - BEG_BYTE + nbytes, GPT_ADDR))
+        emacs_abort ();
+    }
+  else
+#endif
+    if (data)
+      memcpy (GPT_ADDR, data, nbytes);
+
+#ifdef BYTE_COMBINING_DEBUG
+  if (count_combining_before (GPT_ADDR, nbytes, PT, PT_BYTE)
+      || count_combining_after (GPT_ADDR, nbytes, PT, PT_BYTE))
+    emacs_abort ();
+#endif
+
+  record_insert (PT, nchars);
+  modiff_incr (&MODIFF, nchars);
+  note_text_change (PT, PT_BYTE, 0, nbytes, true);
+
+  GAP_SIZE -= nbytes;
+  GPT += nchars;
+  ZV += nchars;
+  Z += nchars;
+  GPT_BYTE += nbytes;
+  ZV_BYTE += nbytes;
+  Z_BYTE += nbytes;
+  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+
+  eassert (GPT <= GPT_BYTE);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      publish_buffer_edit (candidate);
+      unbind_to (roots, Qnil);
+    }
+#endif
+
+  /* The insert may have been in the unchanged region, so check again.  */
+  if (Z - GPT < END_UNCHANGED)
+    END_UNCHANGED = Z - GPT;
+
+  adjust_markers_for_insert (PT, PT_BYTE,
+			     PT + nchars, PT_BYTE + nbytes,
+			     before_markers);
+
+  offset_intervals (current_buffer, PT, nchars);
+}
+
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
    starting at STRING.  INHERIT non-zero means inherit the text
    properties from neighboring characters; zero means inserted text
@@ -889,41 +953,8 @@ insert_1_both (const char *string,
   if (GAP_SIZE < nbytes)
     make_gap (nbytes - GAP_SIZE);
 
-#ifdef BYTE_COMBINING_DEBUG
-  if (count_combining_before (string, nbytes, PT, PT_BYTE)
-      || count_combining_after (string, nbytes, PT, PT_BYTE))
-    emacs_abort ();
-#endif
-
-  /* Record deletion of the surrounding text that combines with
-     the insertion.  This, together with recording the insertion,
-     will add up to the right stuff in the undo list.  */
-  record_insert (PT, nchars);
-  modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, nbytes, true);
-
-  memcpy (GPT_ADDR, string, nbytes);
-
-  GAP_SIZE -= nbytes;
-  GPT += nchars;
-  ZV += nchars;
-  Z += nchars;
-  GPT_BYTE += nbytes;
-  ZV_BYTE += nbytes;
-  Z_BYTE += nbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-
-  eassert (GPT <= GPT_BYTE);
-
-  /* The insert may have been in the unchanged region, so check again.  */
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
-
-  adjust_markers_for_insert (PT, PT_BYTE,
-			     PT + nchars, PT_BYTE + nbytes,
-			     before_markers);
-
-  offset_intervals (current_buffer, PT, nchars);
+  finish_insertion (begin_buffer_edit (), (const unsigned char *) string,
+                    nchars, nbytes, before_markers);
 
   if (!inherit && buffer_intervals (current_buffer))
     set_text_properties (make_fixnum (PT), make_fixnum (PT + nchars),
@@ -1022,47 +1053,15 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
   if (GAP_SIZE < outgoing_nbytes)
     make_gap (outgoing_nbytes - GAP_SIZE);
 
-  /* Copy the string text into the buffer, perhaps converting
-     between single-byte and multibyte.  */
-  copy_text (SDATA (string) + pos_byte, GPT_ADDR, nbytes,
-	     STRING_MULTIBYTE (string),
-	     ! NILP (BVAR (current_buffer, enable_multibyte_characters)));
-
-#ifdef BYTE_COMBINING_DEBUG
-  /* We have copied text into the gap, but we have not altered
-     PT or PT_BYTE yet.  So we can pass PT and PT_BYTE
-     to these functions and get the same results as we would
-     have got earlier on.  Meanwhile, PT_ADDR does point to
-     the text that has been stored by copy_text.  */
-  if (count_combining_before (GPT_ADDR, outgoing_nbytes, PT, PT_BYTE)
-      || count_combining_after (GPT_ADDR, outgoing_nbytes, PT, PT_BYTE))
-    emacs_abort ();
-#endif
-
-  record_insert (PT, nchars);
-  modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes, true);
-
-  GAP_SIZE -= outgoing_nbytes;
-  GPT += nchars;
-  ZV += nchars;
-  Z += nchars;
-  GPT_BYTE += outgoing_nbytes;
-  ZV_BYTE += outgoing_nbytes;
-  Z_BYTE += outgoing_nbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-
-  eassert (GPT <= GPT_BYTE);
-
-  /* The insert may have been in the unchanged region, so check again.  */
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
-
-  adjust_markers_for_insert (PT, PT_BYTE, PT + nchars,
-			     PT_BYTE + outgoing_nbytes,
-			     before_markers);
-
-  offset_intervals (current_buffer, PT, nchars);
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  const unsigned char *data = SDATA (string) + pos_byte;
+  if (outgoing_nbytes != nbytes)
+    {
+      copy_text (data, GPT_ADDR, nbytes, STRING_MULTIBYTE (string),
+                 !NILP (BVAR (current_buffer, enable_multibyte_characters)));
+      data = NULL;
+    }
+  finish_insertion (next, data, nchars, outgoing_nbytes, before_markers);
 
   intervals = string_intervals (string);
   /* Get the intervals for the part of the string we are inserting.  */
@@ -1288,41 +1287,7 @@ insert_from_buffer_1 (struct buffer *buf,
 	       ! NILP (BVAR (buf, enable_multibyte_characters)),
 	       ! NILP (BVAR (current_buffer, enable_multibyte_characters)));
 
-#ifdef BYTE_COMBINING_DEBUG
-  /* We have copied text into the gap, but we have not altered
-     PT or PT_BYTE yet.  So we can pass PT and PT_BYTE
-     to these functions and get the same results as we would
-     have got earlier on.  Meanwhile, GPT_ADDR does point to
-     the text that has been stored by copy_text.  */
-  if (count_combining_before (GPT_ADDR, outgoing_nbytes, PT, PT_BYTE)
-      || count_combining_after (GPT_ADDR, outgoing_nbytes, PT, PT_BYTE))
-    emacs_abort ();
-#endif
-
-  record_insert (PT, nchars);
-  modiff_incr (&MODIFF, nchars);
-  note_text_change (PT, PT_BYTE, 0, outgoing_nbytes, true);
-
-  GAP_SIZE -= outgoing_nbytes;
-  GPT += nchars;
-  ZV += nchars;
-  Z += nchars;
-  GPT_BYTE += outgoing_nbytes;
-  ZV_BYTE += outgoing_nbytes;
-  Z_BYTE += outgoing_nbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-
-  eassert (GPT <= GPT_BYTE);
-
-  /* The insert may have been in the unchanged region, so check again.  */
-  if (Z - GPT < END_UNCHANGED)
-    END_UNCHANGED = Z - GPT;
-
-  adjust_markers_for_insert (PT, PT_BYTE, PT + nchars,
-			     PT_BYTE + outgoing_nbytes,
-			     false);
-
-  offset_intervals (current_buffer, PT, nchars);
+  finish_insertion (begin_buffer_edit (), NULL, nchars, outgoing_nbytes, false);
 
   /* Get the intervals for the part of the string we are inserting.  */
   intervals = buffer_intervals (buf);
@@ -1607,6 +1572,20 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         error ("Buffer changed while recording snapshot undo");
     }
 
+#ifdef EMACS_CORE
+  /* A snapshot batch already owns its final candidate.  For ordinary
+     string replacements build one now, before removing the old text.  */
+  struct Lisp_Snapshot *next = STRINGP (new) && outgoing_insbytes == insbytes
+    ? begin_buffer_edit () : NULL;
+  if (STRINGP (new))
+    insbeg_ptr = SDATA (new);
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, from, to, insbeg_ptr, insbytes, inschars) : Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (!NILP (candidate))
+    record_gc_roots (&candidate, 1);
+#endif
+
   GAP_SIZE += nbytes_del;
   ZV -= nchars_del;
   Z -= nchars_del;
@@ -1629,10 +1608,11 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* A validated fragment is already in the destination encoding.
      Write all leaves before exposing any of them to the editor.  */
 #ifdef EMACS_CORE
-  if (fragment)
+  if (fragment || !NILP (candidate))
     {
-      size_t offset = span ? span->offset : 0;
-      if (!emacs_rope_copy (XSNAPSHOT (new)->rope, offset, offset + insbytes,
+      Lisp_Object input = fragment ? new : candidate;
+      size_t offset = fragment ? (span ? span->offset : 0) : from_byte - BEG_BYTE;
+      if (!emacs_rope_copy (XSNAPSHOT (input)->rope, offset, offset + insbytes,
                             GPT_ADDR))
         emacs_abort ();
     }
@@ -1706,6 +1686,13 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      publish_buffer_edit (candidate);
+      unbind_to (roots, Qnil);
+    }
+#endif
 
   if (adjust_match_data)
     update_search_regs (from, to, from + inschars);
@@ -2056,6 +2043,15 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   else
     deletion = Qnil;
 
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, from, to, NULL, 0, 0) : Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (!NILP (candidate))
+    record_gc_roots (&candidate, 1);
+#endif
+
   /* Record marker adjustments, and text deletion into undo
      history.  */
   record_delete (from, deletion, true);
@@ -2086,6 +2082,13 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
     *(GPT_ADDR) = 0;
 
   eassert (GPT <= GPT_BYTE);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      publish_buffer_edit (candidate);
+      unbind_to (roots, Qnil);
+    }
+#endif
 
   if (GPT - BEG < BEG_UNCHANGED)
     BEG_UNCHANGED = GPT - BEG;
