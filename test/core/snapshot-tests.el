@@ -388,6 +388,72 @@
     (dolist (span '((-1 0) (2 1) (0 65542) (65542 nil) (1.5 2)))
       (should-error (apply #'cf-emacs-snapshot-text s span)))))
 
+(ert-deftest core-snapshot-statistics-gap ()
+  ;; The prefix of a split line contributes to its length, but must
+  ;; never advance the cursor in the following run.
+  (dolist (unibyte '(nil t))
+    (with-temp-buffer
+      (when unibyte (set-buffer-multibyte nil))
+      (insert "abcde\nx\nyz\n")
+      (dotimes (offset (1+ (buffer-size)))
+        (goto-char (1+ offset))
+        (insert "!")
+        (delete-char -1)
+        (should (equal (buffer-line-statistics) (list 3 5 (/ 8.0 3))))
+        (should (equal (buffer-hash) (sha1 "abcde\nx\nyz\n"))))))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((raw (unibyte-string 255 10 0 128)))
+      (insert raw)
+      (should (equal (buffer-line-statistics) '(2 2 1.5)))
+      (should (equal (buffer-hash) (sha1 raw))))))
+
+(ert-deftest core-snapshot-statistics-version ()
+  (with-temp-buffer
+    (let* ((head (make-string 400000 ?漢))
+           (tail (make-string 380000 ?한))
+           (original (concat head "\n" tail "𠀀\n\n"))
+           (longest (+ (string-bytes head) (string-bytes tail) 4))
+           (old-hash (sha1 (encode-coding-string original 'utf-8-unix))))
+      (insert original)
+      (buffer-enable-undo)
+      (let ((root (internal--buffer-snapshot))
+            (base (current-buffer))
+            (view (make-indirect-buffer (current-buffer)
+                                        (generate-new-buffer-name " *statistics*"))))
+        (unwind-protect
+            (with-current-buffer view
+              (narrow-to-region 400000 400004)
+              ;; Both primitives cover all text, regardless of restriction.
+              (should (equal (buffer-line-statistics)
+                             (list 3 (string-bytes head) (/ longest 3.0))))
+              (should (equal (buffer-hash) old-hash))
+              (delete-region 400001 400002)
+              (let ((gap (gap-position)))
+                (should (equal (buffer-line-statistics (buffer-name base))
+                               (list 2 longest (/ longest 2.0))))
+                (should (equal (buffer-hash base)
+                               (sha1 (encode-coding-string (concat head tail "𠀀\n\n")
+                                                           'utf-8-unix))))
+                (should (= gap (gap-position))))
+              (primitive-undo 1 buffer-undo-list)
+              (should (equal (buffer-hash base) old-hash))
+              (should (= (car (buffer-line-statistics base)) 3))
+              (should (equal original (internal--snapshot-copy-text root))))
+          (kill-buffer view))))))
+
+(ert-deftest core-snapshot-statistics-newline-edits ()
+  (with-temp-buffer
+    (internal--buffer-snapshot)
+    (should (equal (buffer-line-statistics) '(0 0 0.0)))
+    (insert "ab|cd|ef")
+    (subst-char-in-region 1 (point-max) ?| ?\n)
+    (should (equal (buffer-line-statistics) '(3 2 2.0)))
+    (subst-char-in-region 1 (point-max) ?a ?z)
+    (should (equal (buffer-line-statistics) '(3 2 2.0)))
+    (subst-char-in-region 1 (point-max) ?\n ?|)
+    (should (equal (buffer-line-statistics) '(1 8 8.0)))))
+
 (ert-deftest core-snapshot-lines ()
   (should (cf-emacs-capability-p 'snapshot-lines))
   (dolist (text '("" "\n" "a\n\n" "😀中\r\n\0e\u0301\n😸" "abc\rdef"))

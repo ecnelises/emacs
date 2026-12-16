@@ -99,6 +99,13 @@ struct emacs_rope *emacs_rope_slice (const struct emacs_rope *source,
                                     size_t start, size_t end, size_t *allocated);
 /* Count LF bytes in the editor representation, including shared pages.  */
 size_t emacs_rope_line_feeds (const struct emacs_rope *);
+/* Whole-buffer byte lengths exclude LF.  Count a nonempty final line
+   even if it has no terminator.  A null root has no lines.  */
+struct emacs_line_statistics
+{
+  size_t lines, longest, content_bytes;
+};
+struct emacs_line_statistics emacs_rope_line_statistics (const struct emacs_rope *);
 /* Logical lines and offsets are zero-based.  Ranges include the LF.
    EOF belongs to the final (possibly empty) line.  On failure the output
    is unchanged.  No allocation and no borrowed pointers in the result.  */

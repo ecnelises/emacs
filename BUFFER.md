@@ -785,6 +785,67 @@ before and 879.409 ms after the reader change for the unindexed path.
 The indexed path took 0.084 and 0.082 ms respectively. The fallback
 regression matters for temporary buffers and non-Unicode input.
 
+## Whole-buffer statistics
+
+`TextStorage::line_statistics()` and `emacs_rope_line_statistics` read
+an immutable root without traversing its pages. The summary for each
+range holds LF count, leading and trailing fragment lengths and the
+longest line in bytes. A join compares both maxima with the length of
+the left tail plus the right head. If a range contains no LF, both
+fragments cover its entire length. This handles a single line spanning
+many shared pages without scanning the unchanged text after each edit.
+A 32 KiB leaf uses four 16-bit fields in place of its old LF counter.
+Each 32-leaf page uses four 32-bit fields in the directory. The root
+uses native sizes.
+
+UTF-8 validation collects this information alongside scalar and UTF-16
+offsets. The scanner can consume eight plain ASCII bytes or eight LFs
+together. A mixed word containing LF or any high byte goes through the
+scalar loop. Existing per-KiB LF checkpoints still support line motion.
+Equal-width substitutions reuse the summary only when LF membership
+is unchanged. Splits index the new boundary slices.
+
+Elisp `buffer-line-statistics` counts a final unterminated line only
+when it has content. Thus an empty buffer has no lines and a trailing
+LF adds no extra empty line. The snapshot position API still assigns
+EOF a logical line. CR counts as content. Mean byte length is total
+bytes excluding LF divided by the line count, or zero for empty text.
+Both statistics and `buffer-hash` ignore narrowing. Hashing consumes
+each run in order and remains linear. Without a current full root the
+statistics scan tracks line start across runs. The old gap scan counted
+the pre-gap bytes twice when advancing past a split line. For example,
+a gap after `abc` in `abcde\nx\nyz\n` yielded two lines instead of three.
+
+Run the UTF-8 file benchmark in a separate process for each size and
+build. It checks 64-byte rows containing an emoji, a Han character,
+ASCII and LF. Each visit warms the query, then averages five calls or
+10,000 for a warm-up under 100 microseconds. Times include the Elisp
+loop and result list allocation. The table reports macOS Terminal
+medians across three visits against 3cf9bdb5f06. Load time includes
+index construction and excludes the statistics calls.
+
+```sh
+for mib in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+    --eval "(core-benchmark-buffer-load $mib nil 'statistics)"
+done
+```
+
+| MiB | Previous query µs | Indexed query µs | Load ms (old / new) |
+| ---: | ---: | ---: | ---: |
+| 1 | 109.8 | 0.128 | 0.853 / 0.425 |
+| 16 | 1737.2 | 0.127 | 12.002 / 5.792 |
+| 100 | 10093.4 | 0.130 | 72.811 / 36.112 |
+| 500 | 53148.8 | 0.135 | 361.303 / 190.685 |
+
+The load improvement depends on the long ASCII runs in this fixture.
+In a separate macOS check, 262,144 rows of 16 copies of 漢 followed
+by 𠀀かな한字 and LF took 22.277 / 19.302 ms to insert from a UTF-8 file
+into an empty indexed buffer (median of three). These rows use scalar
+validation for the multibyte text. In the Linux ARM64 guest the original
+100 MiB mixed fixture took 90.335 ms to load and 0.141 µs per indexed
+query at the median.
+
 ## Redisplay and absolute byte ranges
 
 `scan_buffer_lines` accepts absolute byte bounds. The Rope ranks LF

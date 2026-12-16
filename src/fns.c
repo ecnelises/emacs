@@ -33,6 +33,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "coding.h"
 #include "composite.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "intervals.h"
 #include "window.h"
 #include "gnutls.h"
@@ -6465,17 +6469,12 @@ It should not be used for anything security-related.  See
   b = XBUFFER (buffer);
   sha1_init_ctx (&ctx);
 
-  /* Process the first part of the buffer. */
-  sha1_process_bytes (BUF_BEG_ADDR (b),
-		      BUF_GPT_BYTE (b) - BUF_BEG_BYTE (b),
-		      &ctx);
-
-  /* If the gap is before the end of the buffer, process the last half
-     of the buffer. */
-  if (BUF_GPT_BYTE (b) < BUF_Z_BYTE (b))
-    sha1_process_bytes (BUF_GAP_END_ADDR (b),
-			BUF_Z_ADDR (b) - BUF_GAP_END_ADDR (b),
-			&ctx);
+  struct text_reader reader = text_reader_for (b);
+  for (ptrdiff_t pos = BEG_BYTE; pos < BUF_Z_BYTE (b); pos = reader.end)
+    {
+      const unsigned char *data = text_reader_at (&reader, pos);
+      sha1_process_bytes (data, reader.end - pos, &ctx);
+    }
 
   Lisp_Object digest = make_uninit_string (SHA1_DIGEST_SIZE * 2);
   sha1_finish_ctx (&ctx, SSDATA (digest));
@@ -6491,78 +6490,51 @@ the third is the mean line length.  The lengths returned are in bytes, not
 characters.  */ )
   (Lisp_Object buffer_or_name)
 {
-  Lisp_Object buffer;
-  ptrdiff_t lines = 0, longest = 0;
-  double mean = 0;
-  struct buffer *b;
-
-  if (NILP (buffer_or_name))
-    buffer = Fcurrent_buffer ();
-  else
-    buffer = Fget_buffer (buffer_or_name);
+  Lisp_Object buffer = NILP (buffer_or_name) ? Fcurrent_buffer ()
+    : Fget_buffer (buffer_or_name);
   if (NILP (buffer))
     nsberror (buffer_or_name);
 
-  b = XBUFFER (buffer);
-
-  unsigned char *start = BUF_BEG_ADDR (b);
-  ptrdiff_t area = BUF_GPT_BYTE (b) - BUF_BEG_BYTE (b), pre_gap = 0;
-
-  /* Process the first part of the buffer. */
-  while (area > 0)
+  struct buffer *b = XBUFFER (buffer);
+  struct text_reader reader = text_reader_for (b);
+  size_t lines, longest, content;
+#ifdef EMACS_CORE
+  if (reader.root)
     {
-      unsigned char *n = memchr (start, '\n', area);
-
-      if (n)
-	{
-	  ptrdiff_t this_line = n - start;
-	  if (this_line > longest)
-	    longest = this_line;
-	  lines++;
-	  /* Blame Knuth. */
-	  mean = mean + (this_line - mean) / lines;
-	  area = area - this_line - 1;
-	  start += this_line + 1;
-	}
-      else
-	{
-	  /* Didn't have a newline here, so save the rest for the
-	     post-gap calculation. */
-	  pre_gap = area;
-	  area = 0;
-	}
+      struct emacs_line_statistics stats = emacs_rope_line_statistics (reader.root);
+      lines = stats.lines;
+      longest = stats.longest;
+      content = stats.content_bytes;
     }
-
-  /* If the gap is before the end of the buffer, process the last half
-     of the buffer. */
-  if (BUF_GPT_BYTE (b) < BUF_Z_BYTE (b))
+  else
+#endif
     {
-      start = BUF_GAP_END_ADDR (b);
-      area = BUF_Z_ADDR (b) - BUF_GAP_END_ADDR (b);
-
-      while (area > 0)
-	{
-	  unsigned char *n = memchr (start, '\n', area);
-	  ptrdiff_t this_line = n? n - start + pre_gap: area + pre_gap;
-
-	  if (this_line > longest)
-	    longest = this_line;
-	  lines++;
-	  /* Blame Knuth again. */
-	  mean = mean + (this_line - mean) / lines;
-	  area = area - this_line - 1;
-	  start += this_line + 1;
-	  pre_gap = 0;
-	}
+      /* Unibyte or unindexed text.  Keep the start of an unfinished
+         line in buffer coordinates across physical run boundaries.  */
+      ptrdiff_t start = BEG_BYTE, end = BUF_Z_BYTE (b);
+      lines = longest = 0;
+      for (ptrdiff_t pos = start; pos < end; )
+        {
+          const unsigned char *data = text_reader_at (&reader, pos);
+          const unsigned char *lf = memchr (data, '\n', reader.end - pos);
+          if (!lf)
+            pos = reader.end;
+          else
+            {
+              pos += lf - data;
+              longest = max (longest, (size_t) (pos - start));
+              lines++;
+              start = ++pos;
+            }
+        }
+      content = end - BEG_BYTE - lines;
+      if (start < end)
+        {
+          longest = max (longest, (size_t) (end - start));
+          lines++;
+        }
     }
-  else if (pre_gap > 0)
-    {
-      if (pre_gap > longest)
-	longest = pre_gap;
-      lines++;
-      mean = mean + (pre_gap - mean) / lines;
-    }
-
+  double mean = lines ? (double) content / lines : 0;
   return list3 (make_int (lines), make_int (longest), make_float (mean));
 }
 

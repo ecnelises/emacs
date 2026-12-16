@@ -14,10 +14,46 @@
 #endif
 
 namespace {
+// Line fragments on the two sides of a join form one candidate line.
+// Without LF the whole range is both its leading and trailing fragment.
+template<typename T> struct Lines
+{
+  T feeds = 0, first = 0, last = 0, longest = 0;
+
+  template<typename U> void append (const Lines<U> &right)
+  {
+    longest = std::max ({longest, T (right.longest), T (last + right.first)});
+    if (!feeds)
+      first += right.first;
+    last = right.feeds ? right.last : last + right.last;
+    feeds += right.feeds;
+  }
+};
+
+// Collect line lengths in the UTF-8 validation pass.  Prefix checkpoints
+// split a leaf into short spans, so keep the line start relative to BASE.
+struct LeafScan
+{
+  const unsigned char *base;
+  Lines<uint16_t> lines {};
+  size_t start = 0, pairs = 0;
+
+  void newlines (const unsigned char *lf, size_t count)
+  {
+    size_t at = lf - base;
+    uint16_t length = at - start;
+    if (!lines.feeds)
+      lines.first = length;
+    lines.feeds += count;
+    lines.longest = std::max (lines.longest, length);
+    start = at + count;
+  }
+};
+
 // Emacs raw bytes, surrogate code points and characters above Unicode
 // must never reach a UTF-8 consumer at the original character offsets.
 bool
-consume (std::span<const unsigned char> bytes, size_t &remaining, size_t *pairs = nullptr)
+consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan = nullptr)
 {
   while (!bytes.empty ())
     {
@@ -25,13 +61,37 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, size_t *pairs 
         return false;
       --remaining;
       unsigned char lead = bytes.front ();
-      bytes = bytes.subspan (1);
       if (lead < 0x80)
-        continue;
+        {
+          if (scan && lead == '\n')
+            scan->newlines (bytes.data (), 1);
+          bytes = bytes.subspan (1);
+          // Skip plain ASCII in words.  XOR turns LF into a zero
+          // byte.  Subtracting one sets its high bit, and OR with
+          // the original word also stops at every non-ASCII byte.
+          while (bytes.size () >= 8 && remaining >= 8)
+            {
+              uint64_t word;
+              std::memcpy (&word, bytes.data (), sizeof word);
+              constexpr uint64_t ones = UINT64_MAX / 255;
+              constexpr uint64_t feeds = ones * '\n';
+              if (word == feeds)
+                {
+                  if (scan)
+                    scan->newlines (bytes.data (), 8);
+                }
+              else if ((word | ((word ^ feeds) - ones)) & (ones * 0x80))
+                break;
+              remaining -= 8;
+              bytes = bytes.subspan (8);
+            }
+          continue;
+        }
+      bytes = bytes.subspan (1);
       if (lead < 0xc2 || lead > 0xf4)
         return false;
-      if (pairs && lead >= 0xf0)
-        ++*pairs;
+      if (scan && lead >= 0xf0)
+        ++scan->pairs;
       size_t count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
       if (bytes.size () < count)
         return false;
@@ -179,7 +239,9 @@ struct Leaf
 {
   std::shared_ptr<const unsigned char[]> data;
   std::shared_ptr<const Prefix[]> prefixes;
-  size_t size, characters, line_feeds, units;
+  size_t size, characters;
+  Lines<uint16_t> lines;
+  size_t units;
   Bytes bytes () const { return {data.get (), size}; }
 
   // Start near the target for random seeks.  Dense edits can instead
@@ -254,15 +316,19 @@ restore_run (unsigned char *dest, const unsigned char *src, size_t n)
 class Index
 {
   static constexpr size_t width = 32;
+  static_assert (width * block <= UINT32_MAX);
   using Page = std::vector<Entry>;
   struct Ref
   {
     std::shared_ptr<const Page> page;
-    size_t first, byte, character, line_start, line_feeds, units, page_units;
+    size_t first, byte, character, line_start;
+    Lines<uint32_t> lines;
+    size_t units, page_units;
   };
   std::vector<Ref> pages;
   std::shared_ptr<Page> tail;
-  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, lfs = 0, units = 0;
+  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
+  Lines<size_t> lines;
 
   void seal ()
   {
@@ -290,7 +356,11 @@ public:
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
   size_t characters () const { return chars; }
-  size_t line_feeds () const { return lfs; }
+  size_t line_feeds () const { return lines.feeds; }
+  emacs_line_statistics statistics () const
+  {
+    return {lines.feeds + (lines.last != 0), lines.longest, length - lines.feeds};
+  }
   size_t shared_pages () const { return shared; }
   void reserve (size_t leaves) { pages.reserve (leaves / width + 1); }
 
@@ -340,9 +410,9 @@ public:
     for (const auto &entry : *ref.page)
       {
         const auto &leaf = entry.leaf;
-        if (line > leaf.line_feeds)
+        if (line > leaf.lines.feeds)
           {
-            line -= leaf.line_feeds;
+            line -= leaf.lines.feeds;
             continue;
           }
         auto base = leaf.prefix (line - 1, &Prefix::line_feeds);
@@ -366,7 +436,7 @@ public:
   size_t line_at (size_t offset, bool scalar = true) const
   {
     if (offset == (scalar ? chars : length))
-      return lfs;
+      return lines.feeds;
     const auto &ref = page_for (locate (offset, scalar));
     size_t line = ref.line_start;
     offset -= scalar ? ref.character : ref.byte;
@@ -376,16 +446,16 @@ public:
         size_t end = scalar ? entry.character_end : entry.end;
         if (offset >= end)
           {
-            line += leaf.line_feeds;
+            line += leaf.lines.feeds;
             continue;
           }
-        if (!leaf.line_feeds)
+        if (!leaf.lines.feeds)
           break;
         size_t remaining = offset - (end - (scalar ? leaf.characters : leaf.size));
         auto base = leaf.prefix (remaining, scalar ? &Prefix::character : &Prefix::byte);
         line += base.line_feeds;
         remaining -= scalar ? base.character : base.byte;
-        if (leaf.line_feeds != base.line_feeds)
+        if (leaf.lines.feeds != base.line_feeds)
           for (unsigned char c : leaf.bytes ().subspan (base.byte))
             {
               if (!remaining)
@@ -458,14 +528,14 @@ public:
       {
         seal ();
         tail = std::make_shared<Page> ();
-        pages.push_back ({tail, slots, length, chars, lfs, 0, units, 0});
+        pages.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0});
       }
     length += leaf.size;
     chars += leaf.characters;
     units += leaf.units;
     pages.back ().page_units += leaf.units;
-    lfs += leaf.line_feeds;
-    pages.back ().line_feeds += leaf.line_feeds;
+    lines.append (leaf.lines);
+    pages.back ().lines.append (leaf.lines);
     ++slots;
     tail->push_back ({leaf, length - pages.back ().byte, chars - pages.back ().character});
   }
@@ -540,10 +610,10 @@ public:
         if (n == page.size () && n >= width / 4)
           {
             seal ();
-            pages.push_back ({ref.page, slots, length, chars, lfs, ref.line_feeds,
+            pages.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
                               units, ref.page_units});
             units += ref.page_units;
-            lfs += ref.line_feeds;
+            lines.append (ref.lines);
             ++shared;
             slots += n;
             length += page.back ().end;
@@ -575,7 +645,9 @@ struct emacs_rope
     // Use already resident staging pages for the initial scan.  Reading
     // the second mapping here would fault every page into both views.
     auto data = source ? source : owner.get ();
-    size_t unused = n, lfs = 0, begin = 0, pairs = 0;
+    size_t unused = n, begin = 0;
+    LeafScan scan {data};
+    auto &lines = scan.lines;
     size_t count = (n - 1) / stride;
     std::shared_ptr<Prefix[]> prefixes;
     if (count)
@@ -585,16 +657,20 @@ struct emacs_rope
         size_t stop = i == count ? n : (i + 1) * stride;
         while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
           --stop;
-        if (stop == begin || !consume ({data + begin, stop - begin}, unused, &pairs))
+        if (stop == begin || !consume ({data + begin, stop - begin}, unused, &scan))
           return false;
-        lfs += std::count (data + begin, data + stop, '\n');
         if (i < count)
-          prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs),
-                         uint16_t (n - unused + pairs)};
+          prefixes[i] = {uint16_t (stop), uint16_t (n - unused), lines.feeds,
+                         uint16_t (n - unused + scan.pairs)};
         begin = stop;
       }
     prefix_bytes += count * sizeof (Prefix);
-    append ({std::move (owner), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
+    lines.last = n - scan.start;
+    if (!lines.feeds)
+      lines.first = lines.last;
+    lines.longest = std::max (lines.longest, lines.last);
+    append ({std::move (owner), std::move (prefixes), n, n - unused, lines,
+             n - unused + scan.pairs});
     return true;
   }
 
@@ -1217,7 +1293,7 @@ try
         // Only changing LF membership can invalidate the prefix index.
         if ((*from == '\n') == (*to == '\n'))
           result->append ({std::move (data), leaf.prefixes, leaf.size,
-                           leaf.characters, leaf.line_feeds, leaf.units});
+                           leaf.characters, leaf.lines, leaf.units});
         else if (!result->index_leaf (std::move (data), leaf.size))
           return nullptr;
       }
@@ -1288,6 +1364,12 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_line_statistics
+emacs_rope_line_statistics (const emacs_rope *rope)
+{
+  return rope ? rope->index.statistics () : emacs_line_statistics {};
+}
 
 size_t
 emacs_rope_line_feeds (const emacs_rope *rope)

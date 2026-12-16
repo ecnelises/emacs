@@ -174,6 +174,21 @@ main ()
     check (!text.byte_offset (4) && !text.character_at_byte (11));
     check (!text.utf16_offset (4) && !text.character_at_utf16 (5));
   }
+  {
+    Buffer doc ("a\n中\n𠀀");
+    auto old = doc.snapshot ();
+    Transaction edit (old);
+    edit.erase (1, 2);
+    edit.insert (5, "\n");
+    check (doc.commit (edit) == Result::committed);
+    auto current = doc.snapshot ();
+    auto stats = current.text ().line_statistics ();
+    check (stats.lines == 2 && stats.longest == 4 && stats.content_bytes == 8);
+    check (old.text ().line_statistics ().lines == 3);
+    check (current.text ().slice (1, 3).line_statistics ().longest == 3);
+    check (doc.undo () && doc.snapshot ().text ().line_statistics ().lines == 3);
+    check (current.text ().line_statistics ().lines == 2);
+  }
   transpositions ();
   cursor_edits ();
   positions ();

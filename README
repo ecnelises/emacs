@@ -125,6 +125,10 @@ next save.  The base buffer keeps the last published root across garbage
 collection.  Base and indirect views use its line index for forward and
 backward motion when it covers the whole current text.  The same root
 supplies buffer-string, buffer-substring and deleted text for undo.
+With a full current root, buffer-line-statistics reads cached byte
+lengths in constant time.  This includes lines that span several Rope
+pages.  buffer-hash streams the same text without moving the gap.
+Both functions cover the whole buffer even when narrowed.
 Large plain-text deletions can now share Rope storage through undo.
 Elisp packages inspecting buffer-undo-list should use undo-text-p
 and undo-text-length.  Call undo-text-string only when a string is

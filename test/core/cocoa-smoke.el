@@ -1165,6 +1165,9 @@
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-direct-fragment core-file-async-rollback
+                          core-snapshot-statistics-gap
+                          core-snapshot-statistics-version
+                          core-snapshot-statistics-newline-edits
                           core-snapshot-lines core-snapshot-line-edit core-snapshot-utf16
                           core-snapshot-decode-shared core-snapshot-decode-escaped
                           core-snapshot-decode-destination core-snapshot-decode-fallback

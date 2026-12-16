@@ -25,6 +25,8 @@ class TextStorage
 public:
   size_t bytes () const { return emacs_rope_end (root.get ()).byte; }
   size_t characters () const { return emacs_rope_end (root.get ()).character; }
+  emacs_line_statistics line_statistics () const
+  { return emacs_rope_line_statistics (root.get ()); }
   size_t copied () const { return emacs_rope_copied (root.get ()); }
   // Zero-based offsets, including EOF.  Interior UTF-8 bytes belong to
   // their enclosing scalar.  A split UTF-16 surrogate pair has no offset.

@@ -558,6 +558,17 @@ leaf has 31 entries (248 bytes before allocation and ownership overhead).
 The page directory also stores UTF-16 start offsets and page totals,
 so a shared page can move when an earlier edit changes the unit count.
 
+`TextStorage::line_statistics()` returns the number of lines, maximum
+byte length and total bytes excluding LF. Each shared page contributes
+its own summary when a new root is built. Elisp `buffer-line-statistics`
+reads the root in constant time, including for `so-long`. Previously a
+line split by the gap could cause the scanner to skip bytes of the next
+line. Unindexed and unibyte buffers now carry the unfinished line across
+runs using absolute byte positions. The mean is calculated by one division,
+so the last floating-point digits may differ. `buffer-hash` still computes
+the same raw SHA-1 over all runs. Elisp and Scheme calls are unchanged.
+See [whole-buffer statistics](BUFFER.md#whole-buffer-statistics).
+
 Ordinary multibyte buffers publish an empty root before the first
 buffer-list callback. The startup buffer acquires its root after dump
 restore. Buffers created with inhibited buffer hooks (including

@@ -27,12 +27,19 @@ read_chunk (void *context, unsigned char *out, size_t capacity)
 static bool
 matches (const struct emacs_rope *rope, const unsigned char *text, size_t length)
 {
-  size_t n, feeds = 0, chars = 0;
+  size_t n, feeds = 0, chars = 0, run = 0, longest = 0;
   for (size_t i = 0; i < length; ++i)
     {
-      feeds += text[i] == '\n';
+      if (text[i] == '\n')
+        ++feeds, run = 0;
+      else if (++run > longest)
+        longest = run;
       chars += (text[i] & 0xc0) != 0x80;
     }
+  struct emacs_line_statistics stats = emacs_rope_line_statistics (rope);
+  if (stats.lines != feeds + (run != 0) || stats.longest != longest
+      || stats.content_bytes != length - feeds)
+    return false;
   struct emacs_rope_position end = emacs_rope_end (rope);
   if (end.byte != length || end.character != chars
       || emacs_rope_line_feeds (rope) != feeds)
@@ -309,11 +316,36 @@ lines (void)
   memset (text, 'x', end);
   text[page - 1] = '\n';
   memcpy (text + end, "\xf0\x9f\x98\x80\n\n", 6);
+  /* An isolated high byte cannot be skipped by an ASCII word scan.
+     Check every byte value at each possible position within a word.  */
+  unsigned char word[25];
+  size_t allocation;
+  for (size_t i = 1; i <= 8; ++i)
+    for (int c = 0; c < 256; ++c)
+      {
+        memset (word, 'a', sizeof word);
+        word[i] = c;
+        CHECK (emacs_utf8_valid (word, sizeof word) == (c < 128));
+        struct emacs_rope *root = emacs_rope_from_utf8 (word, sizeof word,
+                                                        &allocation);
+        CHECK ((root != NULL) == (c < 128));
+        if (root)
+          CHECK (matches (root, word, sizeof word));
+        emacs_rope_release (root);
+      }
+  memset (word, '\n', sizeof word);
+  word[0] = 'x';
+  struct emacs_rope *dense = emacs_rope_from_utf8 (word, sizeof word, &allocation);
+  CHECK (dense && matches (dense, word, sizeof word));
+  emacs_rope_release (dense);
+  CHECK (!emacs_rope_line_statistics (NULL).lines);
   size_t allocated, line;
   struct emacs_rope *a = emacs_rope_capture (NULL, end + 3, text, page,
                                              text + page, sizeof text - page,
                                              &allocated);
   CHECK (a && emacs_rope_line_feeds (a) == 3);
+  CHECK (matches (a, text, sizeof text));
+  CHECK (emacs_rope_line_statistics (a).longest == 2 * page + 4);
   struct emacs_rope_range r;
   CHECK (emacs_rope_line_range (a, 1, &r));
   CHECK (r.start.byte == page && r.start.character == page);
@@ -355,6 +387,9 @@ lines (void)
   struct emacs_rope_edit_range edit = {0, 0, (const unsigned char *) "\n\n", 2, 2};
   struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, NULL, &allocated);
   CHECK (b && emacs_rope_shared_pages (b) >= 2);
+  struct emacs_line_statistics stats = emacs_rope_line_statistics (b);
+  CHECK (stats.longest == 2 * page + 4 && stats.lines == 5);
+  CHECK (stats.content_bytes == sizeof text - 3);
   emacs_rope_release (a);
   size_t pos;
   CHECK (emacs_rope_utf16_offset (b, end + 3, &pos) && pos == end + 4);

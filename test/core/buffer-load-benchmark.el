@@ -37,6 +37,7 @@ Use the symbol `middle' instead to time navigation and a midpoint edit.
 Use `growth' to paste 96 KiB at the midpoint with the gap at EOF.
 Use `file' to insert the first 96 KiB from disk at the same midpoint.
 Use `replace' to reload a file with one changed character in the middle.
+Use `statistics' to time warmed whole-buffer line queries per visit.
 Use `compact' to delete the middle three quarters and measure GC and undo."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
@@ -71,6 +72,20 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                                      (* 1000 (float-time (time-subtract loaded start)))
                                      (* 1000 (float-time (time-subtract end loaded)))
                                      (* 1000 (float-time (time-subtract end start)))))
+                      (when (eq append-test 'statistics)
+                        (buffer-line-statistics)
+                        (let* ((warm (current-time))
+                               (result (buffer-line-statistics))
+                               (count (if (< (float-time (time-since warm)) 0.0001)
+                                          10000 5))
+                               (start (current-time)))
+                          (dotimes (_ count)
+                            (setq result (buffer-line-statistics)))
+                          (let ((elapsed (float-time (time-since start))))
+                            (unless (equal result (list (* mib 16384) 63 63.0))
+                              (error "Unexpected line statistics %S" result))
+                            (princ (format "statistics %.3f us per query (%d calls)\n"
+                                           (/ (* 1000000 elapsed) count) count)))))
                       (when (eq append-test 'compact)
                         (core-benchmark--compact snapshot size row)
                         (set-buffer-modified-p nil))
@@ -89,7 +104,8 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                               (error "Incorrect replacement"))
                             (princ (format "replace %.3f ms\n" ms))))
                         (set-buffer-modified-p nil))
-                      (when (and append-test (not (memq append-test '(compact replace))))
+                      (when (and append-test
+                                 (not (memq append-test '(compact replace statistics))))
                         (when (memq append-test '(growth file))
                           (goto-char (point-max))
                           (insert "x")
