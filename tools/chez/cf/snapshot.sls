@@ -1,23 +1,68 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf snapshot)
-  (export read-snapshot write-edits)
+  (export read-snapshot fold-snapshot-chunks fold-snapshot-lines write-edits)
   (import (chezscheme))
 
-  ;; Chez's UTF-8 transcoder consumes an initial signature.  It is an
-  ;; ordinary character in editor text, including when repeated.
+  ;; Prime the transcoder with a single ASCII byte so even the first
+  ;; U+FEFF in the real input is text.  Never translate line endings.
+  (define (snapshot-port)
+    (let* ((input (standard-input-port))
+           (first? #t)
+           (raw (make-custom-binary-input-port
+                 "snapshot"
+                 (lambda (bytes start count)
+                   (cond
+                     ((zero? count) 0)
+                     (first?
+                      (set! first? #f)
+                      (bytevector-u8-set! bytes start 32)
+                      1)
+                     (else
+                      (let ((n (get-bytevector-n! input bytes start count)))
+                        (if (eof-object? n) 0 n)))))
+                 #f #f #f))
+           (port (transcoded-port raw (make-transcoder (utf-8-codec) 'none 'raise))))
+      (get-char port)
+      port))
+
   (define (read-snapshot)
-    (let ((bytes (get-bytevector-all (standard-input-port))))
-      (if (eof-object? bytes)
-          ""
-          (let* ((signature? (and (>= (bytevector-length bytes) 3)
-                                 (= (bytevector-u8-ref bytes 0) #xef)
-                                 (= (bytevector-u8-ref bytes 1) #xbb)
-                                 (= (bytevector-u8-ref bytes 2) #xbf)))
-                 (port (open-bytevector-input-port
-                        bytes (make-transcoder (utf-8-codec) 'none 'raise)))
-                 (text (get-string-all port)))
-            (string-append (if signature? "\xFEFF;" "")
-                           (if (eof-object? text) "" text))))))
+    (let ((text (get-string-all (snapshot-port))))
+      (if (eof-object? text) "" text)))
+
+  ;; Each call receives a fresh string and its zero-based scalar offset.
+  (define (fold-snapshot-chunks step seed)
+    (let ((port (snapshot-port)))
+      (let loop ((offset 0) (state seed))
+        (let ((chunk (get-string-n port 16384)))
+          (if (eof-object? chunk)
+              state
+              (loop (+ offset (string-length chunk)) (step state offset chunk)))))))
+
+  ;; Match the editor's logical lines, including LF and the empty line
+  ;; after a final LF.  Accumulate long lines without repeated prefix copies.
+  (define (fold-snapshot-lines step seed)
+    (let ((line 0) (start 0) (parts '()))
+      (define (emit state suffix)
+        (let ((text (if (null? parts) suffix
+                        (apply string-append (reverse (cons suffix parts))))))
+          (set! parts '())
+          (let ((next (step state line start text)))
+            (set! line (+ line 1))
+            (set! start (+ start (string-length text)))
+            next)))
+      (define (scan state offset chunk)
+        (let ((size (string-length chunk)))
+          (let loop ((i 0) (from 0) (state state))
+            (cond
+              ((= i size)
+               (when (< from size)
+                 (set! parts (cons (if (zero? from) chunk (substring chunk from size))
+                                   parts)))
+               state)
+              ((char=? (string-ref chunk i) #\newline)
+               (loop (+ i 1) (+ i 1) (emit state (substring chunk from (+ i 1)))))
+              (else (loop (+ i 1) from state))))))
+      (emit (fold-snapshot-chunks scan seed) "")))
 
   (define (write-json-string text port)
     (write-char #\" port)

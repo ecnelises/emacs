@@ -20,6 +20,12 @@ The script removes trailing whitespace in one undo step.  The second
 example, tools/chez/normalize.ss, normalizes changed lines to Unicode
 NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
+The Chez library (cf snapshot) offers fold-snapshot-chunks and
+fold-snapshot-lines for streaming input.  The trim and whitespace
+scripts scan chunks, and normalization keeps one logical line at a
+time.  Existing scripts can still call read-snapshot for a full string.
+Keep the tools/chez/cf directory alongside the scripts.
+
 Use M-x cf-emacs-chez-cancel in the source buffer to stop a pending
 edit or review.  If several requests are running, choose one by
 operation, script and process name.  Its pending edits are discarded.

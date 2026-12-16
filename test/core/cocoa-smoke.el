@@ -995,7 +995,8 @@
                             core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
-                          '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds))
+                          '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
+                            cf-chez-stream-lines cf-chez-stream-boundaries))
                         '(core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-save-async-backup-copy core-save-async-backup-conflicts

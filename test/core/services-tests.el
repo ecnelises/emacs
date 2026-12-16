@@ -641,6 +641,88 @@
           (should (equal (buffer-string) "outside\nA\nmore\nEOF")))
       (delete-file script))))
 
+(ert-deftest cf-chez-stream-input ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  ;; Existing scripts may still need the complete string.  Exercise the
+  ;; library directly so malformed input reaches its decoder.
+  (let ((script (make-temp-file "cf-stream-input-" nil ".ss"))
+        (coding-system-for-write 'no-conversion)
+        (coding-system-for-read 'no-conversion))
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    (format "(library-directories (cons %S (library-directories)))\n"
+                            (file-name-directory cf-test-script))
+                    "(import (cf snapshot))\n"
+                    "(put-bytevector (standard-output-port) (string->utf8 (read-snapshot)))\n"))
+          (dolist (text '("" "\ufeff" "\ufeff\ufeff😀\0中\r\nx\ry"))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (let ((bytes (encode-coding-string text 'utf-8-unix)))
+                (should (zerop (call-process-region bytes nil (cf-emacs--chez)
+                                                   nil t nil "--script" script)))
+                (should (equal bytes (buffer-string))))))
+          (dolist (bytes (list (unibyte-string #xc0 #x80)
+                               (unibyte-string #xed #xa0 #x80)
+                               (unibyte-string #xf0 #x90)))
+            (should-not (zerop (call-process-region bytes nil (cf-emacs--chez)
+                                                    nil nil nil "--script" script)))))
+      (delete-file script))))
+
+(ert-deftest cf-chez-stream-lines ()
+  (skip-unless (cf-emacs-capability-p 'chez-lines))
+  (let ((script (make-temp-file "cf-stream-" nil ".ss")))
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    (format "(library-directories (cons %S (library-directories)))\n"
+                            (file-name-directory cf-test-script))
+                    "(import (cf snapshot))\n"
+                    "(define (mark edits line start text)\n"
+                    "  (cons (vector start start\n"
+                    "          (format \"[~a:~a]\" line (string-length text))) edits))\n"
+                    "(write-edits (reverse (fold-snapshot-lines mark '())))\n"))
+          (dolist (text (list "" "\n\n" "\ufeff\ufeff中\0\r\nx\ry\n😀"
+                              (concat (make-string 16383 ?a) "\n"
+                                      (make-string 49153 ?😀) "e\u0301\r\n\n")))
+            (with-temp-buffer
+              (buffer-enable-undo)
+              (insert "<" text ">")
+              (narrow-to-region 2 (1- (point-max)))
+              (let* ((snapshot (cf-emacs-buffer-snapshot))
+                     (lines (cf-emacs-snapshot-line-count snapshot))
+                     (expected
+                      (mapconcat
+                       (lambda (i)
+                         (let ((line (cf-emacs-snapshot-line-text snapshot i)))
+                           (concat (format "[%d:%d]" i (length line)) line)))
+                       (number-sequence 0 (1- lines)) "")))
+                (should (equal lines (cf-test-run-script script)))
+                (should (equal expected (buffer-string)))))))
+      (delete-file script))))
+
+(ert-deftest cf-chez-stream-boundaries ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let* ((prefix (concat "\ufeff\ufeff" (make-string 16380 ?😀)))
+           (spaces (make-string 32769 ?\s))
+           (original (concat prefix spaces "\r\nx\t\ry  \n" spaces)))
+      (insert original)
+      (should (equal 4 (cf-test-run-script cf-test-script)))
+      (should (equal (buffer-string) (concat prefix "\r\nx\ry\n")))
+      (undo-only 1)
+      (should (equal (buffer-string) original))))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let ((prefix (make-string 16383 ?中)))
+      (insert prefix "e\u0301\rA\u030a\n")
+      (should (equal 2 (cf-test-run-script
+                        (expand-file-name "normalize.ss" (file-name-directory cf-test-script)))))
+      (should (equal (buffer-string) (concat prefix "é\rÅ\n"))))))
+
 (ert-deftest cf-chez-normalize ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   (let ((script (expand-file-name "normalize.ss" (file-name-directory cf-test-script)))

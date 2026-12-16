@@ -2102,6 +2102,50 @@ pattern. This example inserts a prefix only when the snapshot is nonempty.
 (write-edits (if (zero? (string-length text)) '() (list (vector 0 0 "> "))))
 ```
 
+For large inputs, choose one streaming fold instead of `read-snapshot`.
+All three operations consume stdin. This script prefixes each nonempty
+logical line with its one-based number, leaving empty lines alone.
+
+```scheme
+(import (chezscheme))
+(library-directories (cons (path-parent (car (command-line))) (library-directories)))
+(import (cf snapshot))
+
+(define (number-line edits line start text)
+  (if (or (string=? text "") (string=? text "\n"))
+      edits
+      (cons (vector start start (format "~a. " (+ line 1))) edits)))
+
+(write-edits (reverse (fold-snapshot-lines number-line '())))
+```
+
+- `(fold-snapshot-lines step seed)` calls `(step state line start text)`
+  with zero-based line and character offsets. LF ends a logical line
+  and remains in its text. A trailing LF yields a final empty line.
+  Empty input yields one empty line. CR counts as ordinary text.
+- `(fold-snapshot-chunks step seed)` calls `(step state start text)` for
+  each nonempty block of at most 16,384 Unicode scalars. Chunks may
+  split a line, a CRLF pair or a combining sequence. The next call gets
+  the previous return value as its state. Both folds return the final
+  state. Offsets start at zero even for selected-line requests.
+
+The editor uses the rope index to select the input range. The child
+receives UTF-8 and counts offsets within that range. A private ASCII
+prefix consumed by the decoder protects an initial U+FEFF. Malformed
+UTF-8 raises an exception. The trim and check scripts share
+`(cf whitespace)`, which tracks unfinished whitespace runs across chunks
+and counts CRLF as one break for diagnostics. The checker remembers
+the first violation and drains stdin. The line fold needs space for
+the longest logical line. Any edits retained by a script add to that
+cost, as does the JSON reply buffered by the editor.
+
+On macOS with Chez 10.4.1, three fresh processes per script read the
+16 MiB mixed UTF-8 benchmark file above from stdin. Median peak resident
+memory for each fell from 400.4 to 50.0 MiB. Median elapsed time for
+trim fell from 98.9 to 81.7 ms, normalization from 298.6 to 295.0 ms,
+and checking from 97.1 to 81.2 ms. This input needed no edits. These
+figures include Scheme startup and exclude editor work and pipe delays.
+
 `normalize.ss` uses NFC on each changed line, preserving line separators.
 It replaces whole changed lines, so text properties in those lines can
 be lost. Use it on plain text where canonical normalization is wanted.
