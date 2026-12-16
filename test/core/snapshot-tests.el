@@ -2562,6 +2562,68 @@
     (should (eq (process-status proc) 'exit))
     (should (zerop (process-exit-status proc)))))
 
+(ert-deftest core-snapshot-process-region ()
+  (dolist (coding '(utf-8-unix utf-8-dos utf-16le-with-signature-unix no-conversion))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (let ((proc (core-snapshot-child "cat"))
+            (text (if (eq coding 'no-conversion)
+                      (unibyte-string 255 0 10 128 254)
+                    (concat "中\0" (make-string 12000 ?𠀀) "\nかな한\r\n"))))
+        (unwind-protect
+            (progn
+              (set-process-coding-system proc 'no-conversion coding)
+              (with-temp-buffer
+                (when (eq coding 'no-conversion) (set-buffer-multibyte nil))
+                (insert "!" text "?")
+                (goto-char 4)
+                (insert "x")
+                (delete-char -1)
+                (narrow-to-region 2 (1- (point-max)))
+                (let ((gap (gap-position)) (pos (point)))
+                  (process-send-region proc (point-min) (point-min))
+                  (process-send-region proc (point-max) (point-min))
+                  (should (= pos (point)))
+                  (should (= gap (gap-position)))))
+              (process-send-eof proc)
+              (core-snapshot-wait proc)
+              (should (equal (buffer-string) (encode-coding-string text coding))))
+          (delete-process proc))))))
+
+(ert-deftest core-snapshot-process-reentrant ()
+  ;; The child waits before draining the pipe.  During backpressure
+  ;; replace the source and recursively send the new version and a trailer.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((proc (core-snapshot-child "sh" "-c" "sleep 0.2; cat"))
+          (text (concat "外" (make-string 400000 ?漢) "後"))
+          timer ran)
+      (unwind-protect
+          (progn
+            (set-process-coding-system proc 'no-conversion 'utf-8-unix)
+            (with-temp-buffer
+              (insert text)
+              (let ((source (current-buffer)))
+                (setq timer
+                      (run-at-time
+                       0 nil
+                       (lambda ()
+                         (with-current-buffer source
+                           (erase-buffer)
+                           (insert "あ한")
+                           (garbage-collect)
+                           (process-send-region proc 1 (point-max))
+                           (process-send-string proc "!")
+                           (setq ran t))))))
+              (process-send-region proc 1 (point-max))
+              (should ran))
+            (process-send-eof proc)
+            (core-snapshot-wait proc)
+            (should (equal (buffer-string)
+                           (encode-coding-string (concat text "あ한!") 'utf-8-unix))))
+        (when timer (cancel-timer timer))
+        (delete-process proc)))))
+
 (ert-deftest core-snapshot-pipe-range ()
   (skip-unless (fboundp 'internal--process-send-snapshot-range))
   (let* ((text (concat "X中" (make-string 120000 ?😀) "\0\r\n\ufeff文Y"))

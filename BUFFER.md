@@ -93,6 +93,57 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Synchronous process input
+
+`process-send-region` passes character bounds through connection setup,
+then resolves byte positions against the checked source version. With a
+full Unicode root and verbatim UTF-8 stream encoding, each write borrows
+one leaf span. The queue holds the snapshot and the byte offset and
+length of the entire remaining selection. A partial write advances the
+offset even when it ends inside a scalar. On backpressure the queue
+retains the old version across filters, GC and recursive sends.
+
+Datagrams retain a contiguous payload. Encodings requiring a BOM, EOL
+conversion, translation or a pre-write function still use the encoder
+and can allocate an output string. A split raw unibyte selection uses
+a string too. None of these paths needs to move the source gap to
+prepare a contiguous input pointer.
+
+For a blocked child input pipe with a separate descriptor and no
+registered callback, the Unix event loop includes that descriptor in
+its write set for one select at a time. It services other ready input
+before retrying. The existing 20 ms timeout remains an upper bound for
+each select. Windows and PTYs retain their previous wait policy.
+
+ARM64 macOS Terminal sent repeated 1 MiB blocks of 349,525 copies of 漢
+and one LF to `wc -c` over a local pipe. The table gives median elapsed
+milliseconds for three synchronous sends with an interior gap and a
+warm root. Each trial used a fresh child and verified its byte count
+after EOF. The timer excludes setup and verification. Peak RSS covers
+the entire editor process including setup, both text representations
+and all three trials at one size.
+
+| MiB | Previous ms (31.1.192) | New ms (31.1.195) | Previous / new peak MiB |
+| ---: | ---: | ---: | ---: |
+| 1 | 433.614 | 1.268 | 29.7 / 28.3 |
+| 16 | 7160.059 | 3.665 | 124.0 / 59.6 |
+| 100 | unmeasured | 21.922 | – / 229.1 |
+| 500 | unmeasured | 106.338 | – / 1037.7 |
+
+Streaming without the readiness change (31.1.194) kept the gap in place
+but still took 414.107 ms at 1 MiB. Waking on pipe readiness accounts
+for most of the latency improvement here. These results depend on
+pipe capacity and reader speed. The snapshot tests separately compare
+exact bytes for mixed CJK, NUL, CRLF, UTF-16 and recursive input.
+
+```sh
+for size in 1 16 100 500; do
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-process-region $size)"
+done
+```
+
 ## Character translation
 
 For a current full Unicode root, `translate-region-internal` uses

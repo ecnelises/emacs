@@ -203,4 +203,37 @@
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
+(defun core-benchmark-process-region (mib)
+  "Send MIB MiB of mixed UTF-8 to wc three times, with an interior gap."
+  (let ((block (concat (make-string 349525 ?漢) "\n")))
+    (with-temp-buffer
+      (dotimes (_ mib) (insert block))
+      (internal--buffer-snapshot)
+      (dotimes (_ 3)
+        (goto-char (1+ (/ (buffer-size) 2)))
+        (insert "x")
+        (delete-char -1)
+        (garbage-collect)
+        (let* ((output (generate-new-buffer " *byte count*"))
+               (proc (make-process :name "count" :command '("wc" "-c")
+                                   :coding 'utf-8-unix :connection-type 'pipe
+                                   :buffer output :sentinel #'ignore :noquery t))
+               (gap (gap-position))
+               (start (current-time)))
+          (unwind-protect
+              (progn
+                (process-send-region proc 1 (point-max))
+                (let ((elapsed (float-time (time-since start))))
+                  (process-send-eof proc)
+                  (while (process-live-p proc) (accept-process-output proc 0.1))
+                  (unless (and (zerop (process-exit-status proc))
+                               (= (* mib 1048576)
+                                  (with-current-buffer output
+                                    (string-to-number (string-trim (buffer-string))))))
+                    (error "Incomplete transfer"))
+                  (princ (format "%d MiB %.3f ms moved %s\n"
+                                 mib (* 1000 elapsed) (/= gap (gap-position))))))
+            (delete-process proc)
+            (kill-buffer output)))))))
+
 ;;; transaction-benchmark.el ends here

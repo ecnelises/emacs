@@ -108,6 +108,10 @@ static struct rlimit nofile_limit;
 #include "window.h"
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "coding.h"
 #include "process.h"
 #include "frame.h"
@@ -5592,11 +5596,10 @@ android_select_wrapper (int nfds, fd_set *readfds, fd_set *writefds,
    process if WAIT_PROC is null), zero if we attempted to receive
    input but got none, and negative if we didn't even try.  */
 
-int
-wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
-			     bool do_display,
-			     Lisp_Object wait_for_cell,
-			     struct Lisp_Process *wait_proc, int just_wait_proc)
+static int
+wait_process_io (intmax_t time_limit, int nsecs, int read_kbd, bool do_display,
+                 Lisp_Object wait_for_cell, struct Lisp_Process *wait_proc,
+                 int just_wait_proc, struct Lisp_Process *writer)
 {
   static int last_read_channel = -1;
   int channel, nfds;
@@ -5931,6 +5934,7 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 	 waiting for keyboard input or a cell change (which can be
 	 triggered by processing X events).  In the latter case, set
 	 nfds to 1 to avoid breaking the loop.  */
+      bool writer_ready = false;
       no_avail = 0;
       if ((read_kbd
 	   /* The following code doesn't make any sense for just the
@@ -6057,16 +6061,28 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 	    timeout = short_timeout;
 #endif
 
+          /* A synchronous pipe send owns no permanent descriptor
+             callback.  Watch it only in this select, so recursive sends
+             and nonlocal exits cannot leave a stale registration.  */
+          int write_fd = writer ? writer->outfd : -1;
+          int limit = max_desc + 1;
+          if (write_fd >= 0)
+            {
+              eassert (check_write && write_fd < FD_SETSIZE);
+              FD_SET (write_fd, &Writeok);
+              limit = max (limit, write_fd + 1);
+            }
+
 	  /* Android requires using a replacement for pselect in
 	     android.c to poll for events.  */
 #if defined HAVE_ANDROID && !defined ANDROID_STUBIFY
 #ifndef THREADS_ENABLED
-	  nfds = android_select (max_desc + 1,
+	  nfds = android_select (limit,
 				 &Available, (check_write ? &Writeok : 0),
 				 NULL, &timeout);
 #else /* THREADS_ENABLED */
 	  nfds = thread_select (android_select_wrapper,
-				max_desc + 1,
+				limit,
 				&Available, (check_write ? &Writeok : 0),
 				NULL, &timeout, NULL);
 #endif /* THREADS_ENABLED */
@@ -6075,21 +6091,27 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 	  /* Non-macOS HAVE_GLIB builds call thread_select in
 	     xgselect.c.  */
 #if defined HAVE_GLIB && !defined HAVE_NS
-	  nfds = xg_select (max_desc + 1,
+	  nfds = xg_select (limit,
 			    &Available, (check_write ? &Writeok : 0),
 			    NULL, &timeout, NULL);
 #elif defined HAVE_NS
           /* And NS builds call thread_select in ns_select. */
-          nfds = ns_select (max_desc + 1,
+          nfds = ns_select (limit,
 			    &Available, (check_write ? &Writeok : 0),
 			    NULL, &timeout, NULL);
 #else  /* !HAVE_GLIB */
-	  nfds = thread_select (pselect, max_desc + 1,
+	  nfds = thread_select (pselect, limit,
 				&Available,
 				(check_write ? &Writeok : 0),
 				NULL, &timeout, NULL);
 #endif	/* !HAVE_GLIB */
 #endif /* HAVE_ANDROID && !ANDROID_STUBIFY */
+
+          if (write_fd >= 0 && nfds > 0 && FD_ISSET (write_fd, &Writeok))
+            {
+              writer_ready = true;
+              FD_CLR (write_fd, &Writeok);
+            }
 
 #ifdef HAVE_GNUTLS
 	  /* Merge tls_available into Available. */
@@ -6447,6 +6469,8 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 		}
 	    }
 	}			/* End for each file descriptor.  */
+      if (writer_ready || (writer && NILP (writer->write_queue)))
+        break;
     }				/* End while exit conditions not met.  */
 
   unbind_to (count, Qnil);
@@ -6471,6 +6495,16 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
                                      - prev_wait_proc_nbytes_read));
 
   return got_some_output;
+}
+
+int
+wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
+			     bool do_display,
+			     Lisp_Object wait_for_cell,
+			     struct Lisp_Process *wait_proc, int just_wait_proc)
+{
+  return wait_process_io (time_limit, nsecs, read_kbd, do_display,
+                          wait_for_cell, wait_proc, just_wait_proc, NULL);
 }
 
 /* Given a list (FUNCTION ARGS...), apply FUNCTION to the ARGS.  */
@@ -6913,33 +6947,20 @@ Otherwise it discards the output.  */)
    handled by the write_queue element of struct process.  It is a list
    with each entry having the form
 
-   (string . (offset . length))
+   (owner . (offset . length))
 
-   where STRING is a lisp string, OFFSET is the offset into the
-   string's byte sequence from which we should begin to send, and
-   LENGTH is the number of bytes left to send.  */
-
-/* Create a new entry in write_queue.
-   INPUT_OBJ should be a buffer, string Qt, or Qnil.
-   BUF is a pointer to the string sequence of the input_obj or a C
-   string in case of Qt or Qnil.  */
+   OWNER is a string or immutable snapshot.  Keep the entire unsent
+   range together even when the next write covers just one leaf.  */
 
 static void
-write_queue_push (struct Lisp_Process *p, Lisp_Object input_obj,
-                  const char *buf, ptrdiff_t len, bool front)
+write_queue_push (struct Lisp_Process *p, Lisp_Object obj, const char *buf,
+                  ptrdiff_t offset, ptrdiff_t len, bool front)
 {
-  ptrdiff_t offset;
-  Lisp_Object entry, obj;
-
-  if (STRINGP (input_obj))
+  Lisp_Object entry;
+  if (NILP (obj) || EQ (obj, Qt))
     {
-      offset = buf - SSDATA (input_obj);
-      obj = input_obj;
-    }
-  else
-    {
+      obj = make_unibyte_string (buf + offset, len);
       offset = 0;
-      obj = make_unibyte_string (buf, len);
     }
 
   entry = Fcons (obj, Fcons (make_fixnum (offset), make_fixnum (len)));
@@ -6951,15 +6972,14 @@ write_queue_push (struct Lisp_Process *p, Lisp_Object input_obj,
 }
 
 /* Remove the first element in the write_queue of process P, put its
-   contents in OBJ, BUF and LEN, and return true.  If the
+   contents in OBJ, OFFSET and LEN, and return true.  If the
    write_queue is empty, return false.  */
 
 static bool
 write_queue_pop (struct Lisp_Process *p, Lisp_Object *obj,
-		 const char **buf, ptrdiff_t *len)
+		 ptrdiff_t *offset, ptrdiff_t *len)
 {
   Lisp_Object entry, offset_length;
-  ptrdiff_t offset;
 
   if (NILP (p->write_queue))
     return 0;
@@ -6971,14 +6991,14 @@ write_queue_pop (struct Lisp_Process *p, Lisp_Object *obj,
   offset_length = XCDR (entry);
 
   *len = XFIXNUM (XCDR (offset_length));
-  offset = XFIXNUM (XCAR (offset_length));
-  *buf = SSDATA (*obj) + offset;
+  *offset = XFIXNUM (XCAR (offset_length));
 
   return 1;
 }
 
 /* Send some data to process PROC.
-   BUF is the beginning of the data; LEN is the number of characters.
+   For a buffer, OFFSET and LEN specify a character range.  Otherwise
+   LEN counts bytes, OFFSET starts at zero and BUF supplies C data only.
    OBJECT is the Lisp object that the data comes from.  If OBJECT is
    nil or t, it means that the data comes from C string.
 
@@ -6989,11 +7009,13 @@ write_queue_pop (struct Lisp_Process *p, Lisp_Object *obj,
 
 static void
 send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
-	      Lisp_Object object)
+              Lisp_Object object, ptrdiff_t offset)
 {
   struct Lisp_Process *p = XPROCESS (proc);
   ssize_t rv;
   struct coding_system *coding;
+  modiff_count version
+    = BUFFERP (object) ? BUF_CHARS_MODIFF (XBUFFER (object)) : 0;
 
   if (NETCONN_P (proc))
     {
@@ -7048,7 +7070,7 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 	    {
 	      /* But, before changing the coding, we must flush out data.  */
 	      coding->mode |= CODING_MODE_LAST_BLOCK;
-	      send_process (proc, "", 0, Qt);
+	      send_process (proc, "", 0, Qt, 0);
 	      coding->mode &= CODING_MODE_LAST_BLOCK;
 	    }
 	  setup_coding_system (raw_text_coding_system
@@ -7059,65 +7081,111 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
     }
   coding->dst_multibyte = 0;
 
-  if (CODING_REQUIRE_ENCODING (coding))
+  if (BUFFERP (object))
     {
-      coding->dst_object = Qt;
-      if (BUFFERP (object))
-	{
-	  ptrdiff_t from_byte, from, to;
-	  ptrdiff_t save_pt, save_pt_byte;
-	  struct buffer *cur = current_buffer;
-
-	  set_buffer_internal (XBUFFER (object));
-	  save_pt = PT, save_pt_byte = PT_BYTE;
-
-	  from_byte = PTR_BYTE_POS ((unsigned char *) buf);
-	  from = BYTE_TO_CHAR (from_byte);
-	  to = BYTE_TO_CHAR (from_byte + len);
-	  TEMP_SET_PT_BOTH (from, from_byte);
-	  encode_coding_object (coding, object, from, from_byte,
-				to, from_byte + len, Qt);
-	  TEMP_SET_PT_BOTH (save_pt, save_pt_byte);
-	  set_buffer_internal (cur);
-	}
-      else if (STRINGP (object))
-	{
-	  encode_coding_object (coding, object, 0, 0, SCHARS (object),
-				SBYTES (object), Qt);
-	}
+      /* Connection setup and flushing can run filters.  Resolve byte
+         positions only after these calls, never from a saved address.  */
+      struct buffer *source = XBUFFER (object);
+      if (!BUFFER_LIVE_P (source) || BUF_CHARS_MODIFF (source) != version
+          || offset < BUF_BEGV (source) || offset + len > BUF_ZV (source))
+        error ("Buffer changed while preparing process input");
+      struct buffer *cur = current_buffer;
+      set_buffer_internal (source);
+      ptrdiff_t from = offset, to = from + len;
+      ptrdiff_t first = CHAR_TO_BYTE (from), last = CHAR_TO_BYTE (to);
+      offset = 0;
+#ifdef EMACS_CORE
+      struct Lisp_Snapshot *root = buffer_text_snapshot (source);
+      if (root && coding_writes_utf8_verbatim (coding)
+#ifdef DATAGRAM_SOCKETS
+          && !DATAGRAM_CHAN_P (p->outfd)
+#endif
+          )
+        {
+          XSETPSEUDOVECTOR (object, root, PVEC_SNAPSHOT);
+          offset = first - BEG_BYTE;
+          len = last - first;
+        }
       else
-	{
-	  coding->dst_object = make_unibyte_string (buf, len);
-	  coding->produced = len;
-	}
-
-      len = coding->produced;
-      object = coding->dst_object;
-      buf = SSDATA (object);
+#endif
+      if (CODING_REQUIRE_ENCODING (coding))
+        {
+          ptrdiff_t save_pt = PT, save_pt_byte = PT_BYTE;
+          TEMP_SET_PT_BOTH (from, first);
+          encode_coding_object (coding, object, from, first, to, last, Qt);
+          TEMP_SET_PT_BOTH (save_pt, save_pt_byte);
+          len = coding->produced;
+          object = coding->dst_object;
+        }
+      else
+        {
+          /* A contiguous raw range can be borrowed up to the first
+             wait.  The queue copies its unsent suffix before callbacks.
+             A split range needs one stable string even for datagrams.  */
+          len = last - first;
+          struct text_reader reader = text_reader_for (source);
+          if (len)
+            buf = (const char *) text_reader_at (&reader, first);
+          if (len && last <= reader.end)
+            object = Qnil;
+          else
+            object = make_buffer_string_both (from, first, to, last, false);
+        }
+      set_buffer_internal (cur);
+    }
+  else if (CODING_REQUIRE_ENCODING (coding))
+    {
+      if (STRINGP (object))
+        {
+          encode_coding_object (coding, object, 0, 0, SCHARS (object),
+                                SBYTES (object), Qt);
+          len = coding->produced;
+          object = coding->dst_object;
+        }
+      else
+        object = make_unibyte_string (buf, len);
     }
 
   /* If there is already data in the write_queue, put the new data
      in the back of queue.  Otherwise, ignore it.  */
   if (!NILP (p->write_queue))
-    write_queue_push (p, object, buf, len, 0);
+    write_queue_push (p, object, buf, offset, len, false);
 
   do   /* while !NILP (p->write_queue) */
     {
       ptrdiff_t cur_len = -1;
-      const char *cur_buf;
+      ptrdiff_t cur_offset;
       Lisp_Object cur_object;
 
       /* If write_queue is empty, ignore it.  */
-      if (!write_queue_pop (p, &cur_object, &cur_buf, &cur_len))
+      if (!write_queue_pop (p, &cur_object, &cur_offset, &cur_len))
 	{
 	  cur_len = len;
-	  cur_buf = buf;
+	  cur_offset = offset;
 	  cur_object = object;
 	}
 
       while (cur_len > 0)
 	{
-	  /* Send this batch, using one or more write calls.  */
+	  /* Reacquire after each write.  A recursive send can drain
+             the queue and replace or kill the original buffer.  */
+          ptrdiff_t batch = cur_len;
+          const char *cur_buf;
+#ifdef EMACS_CORE
+          if (PSEUDOVECTORP (cur_object, PVEC_SNAPSHOT))
+            {
+              size_t available;
+              const struct emacs_rope *rope = XSNAPSHOT (cur_object)->rope;
+              cur_buf = (const char *) emacs_rope_span (rope, cur_offset,
+                                                        &available);
+              if (!cur_buf || !available)
+                emacs_abort ();
+              batch = min (batch, available);
+            }
+          else
+#endif
+            cur_buf = ((STRINGP (cur_object) ? SSDATA (cur_object) : buf)
+                       + cur_offset);
 	  ptrdiff_t written = 0;
 	  int outfd = p->outfd;
           if (outfd < 0)
@@ -7129,7 +7197,7 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 	    {
 	      while (true)
 		{
-		  rv = sendto (outfd, cur_buf, cur_len, 0,
+		  rv = sendto (outfd, cur_buf, batch, 0,
 			       datagram_address[outfd].sa,
 			       datagram_address[outfd].len);
 		  if (! (rv < 0 && errno == EINTR))
@@ -7148,10 +7216,10 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 	    {
 #ifdef HAVE_GNUTLS
 	      if (p->gnutls_p && p->gnutls_state)
-		written = emacs_gnutls_write (p, cur_buf, cur_len);
+		written = emacs_gnutls_write (p, cur_buf, batch);
 	      else
 #endif
-		written = emacs_write_sig (outfd, cur_buf, cur_len);
+		written = emacs_write_sig (outfd, cur_buf, batch);
 	      rv = (written ? 0 : -1);
 	      if (p->read_output_delay > 0
 		  && p->adaptive_read_buffering == 1)
@@ -7195,9 +7263,16 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 #endif /* BROKEN_PTY_READ_AFTER_EAGAIN */
 
 		  /* Put what we should have written in write_queue.  */
-		  write_queue_push (p, cur_object, cur_buf, cur_len, 1);
-		  wait_reading_process_output (0, 20 * 1000 * 1000,
-					       0, 0, Qnil, NULL, 0);
+		  write_queue_push (p, cur_object, buf, cur_offset, cur_len, true);
+		  struct Lisp_Process *writer = NULL;
+#ifndef WINDOWSNT
+                  if (p->pid > 0 && !p->pty_in && p->infd != outfd
+                      && outfd == p->open_fd[WRITE_TO_SUBPROCESS]
+                      && !fd_callback_info[outfd].flags)
+                    writer = p;
+#endif
+                  wait_process_io (0, 20 * 1000 * 1000, 0, false,
+                                   Qnil, NULL, 0, writer);
 		  /* Reread queue, to see what is left.  */
 		  break;
 		}
@@ -7214,7 +7289,7 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 		/* This is a real error.  */
 		report_file_error ("Writing to process", proc);
 	    }
-	  cur_buf += written;
+	  cur_offset += written;
 	  cur_len -= written;
 	}
     }
@@ -7238,21 +7313,10 @@ set up yet, this function will block until socket setup has completed.  */)
   (Lisp_Object process, Lisp_Object start, Lisp_Object end)
 {
   Lisp_Object proc = get_process (process);
-  ptrdiff_t start_byte, end_byte;
 
   validate_region (&start, &end);
-
-  start_byte = CHAR_TO_BYTE (XFIXNUM (start));
-  end_byte = CHAR_TO_BYTE (XFIXNUM (end));
-
-  if (XFIXNUM (start) < GPT && XFIXNUM (end) > GPT)
-    move_gap_both (XFIXNUM (start), start_byte);
-
-  if (NETCONN_P (proc))
-    wait_while_connecting (proc);
-
-  send_process (proc, (char *) BYTE_POS_ADDR (start_byte),
-		end_byte - start_byte, Fcurrent_buffer ());
+  send_process (proc, NULL, XFIXNUM (end) - XFIXNUM (start),
+                Fcurrent_buffer (), XFIXNUM (start));
 
   return Qnil;
 }
@@ -7273,8 +7337,7 @@ set up yet, this function will block until socket setup has completed.  */)
 {
   CHECK_STRING (string);
   Lisp_Object proc = get_process (process);
-  send_process (proc, SSDATA (string),
-		SBYTES (string), string);
+  send_process (proc, NULL, SBYTES (string), string, 0);
   return Qnil;
 }
 
@@ -7408,7 +7471,7 @@ process_send_signal (Lisp_Object process, int signo, Lisp_Object current_group,
 
       if (sig_char && *sig_char != CDISABLE)
 	{
-	  send_process (proc, (char *) sig_char, 1, Qnil);
+	  send_process (proc, (char *) sig_char, 1, Qnil, 0);
 	  return;
 	}
       /* If we can't send the signal with a character,
@@ -7740,11 +7803,11 @@ process has been transmitted to the serial port.  */)
   if (coding && CODING_REQUIRE_FLUSHING (coding))
     {
       coding->mode |= CODING_MODE_LAST_BLOCK;
-      send_process (proc, "", 0, Qnil);
+      send_process (proc, "", 0, Qnil, 0);
     }
 
   if (XPROCESS (proc)->pty_in)
-    send_process (proc, "\004", 1, Qnil);
+    send_process (proc, "\004", 1, Qnil, 0);
   else if (EQ (XPROCESS (proc)->type, Qserial))
     {
 #if !defined WINDOWSNT && defined HAVE_TCDRAIN

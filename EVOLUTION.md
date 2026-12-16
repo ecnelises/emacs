@@ -312,6 +312,23 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Sending a region to a process
+
+Existing Elisp callers can keep using `process-send-region`. On a stream
+with plain `utf-8-unix` output and a full Unicode root, the send holds the
+selected version even when a filter edits the source and sends more text.
+The process receives the rest of the first selection before that later
+write. No Scheme protocol or coordinate changes are required.
+
+Connection setup can run Lisp. If that changes the source text, kills
+the buffer or moves the range outside its restriction before the send
+starts, select the range again before retrying. The operation remains
+synchronous. For asynchronous jobs that own the child's stdin, keep
+using the snapshot input API described below.
+
+See [synchronous process input](BUFFER.md#synchronous-process-input)
+for the encoding paths and measurements.
+
 ### Character translation
 
 With a current full Unicode root, `translate-region-internal` publishes

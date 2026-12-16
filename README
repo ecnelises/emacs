@@ -161,6 +161,12 @@ Undoing a deletion restores markers in all views sharing that text.
 Each marker stays attached to its own view.  No configuration change
 is needed.  See BUFFER.md for the C++ marker API and measurements.
 
+With utf-8-unix and a current Unicode root, process-send-region can
+stream a selection directly from the Rope without moving the gap.
+The send is synchronous.  Timers and process filters can run while
+the child catches up.  Later edits leave queued snapshot bytes intact.
+See BUFFER.md for the pipe benchmark and encoding limits.
+
 To read just one line, use (cf-emacs-snapshot-line-text snapshot 0)
 for the first line, including its terminating LF if present.  The
 snapshot-lines capability also provides a line count, character ranges
