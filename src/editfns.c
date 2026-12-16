@@ -1684,7 +1684,7 @@ use `buffer-substring-no-properties' instead.  */)
 
 #ifdef EMACS_CORE
 static Lisp_Object
-publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+bind_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 {
   consing_until_gc -= (ptrdiff_t) allocated;
   s->source = Fcurrent_buffer ();
@@ -1692,6 +1692,15 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   s->bytes = ZV_BYTE - BEGV_BYTE;
   s->version = CHARS_MODIFF;
   s->begin = BEGV;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
+  return result;
+}
+
+static Lisp_Object
+publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
+{
+  Lisp_Object result = bind_snapshot (s, allocated);
   struct snapshot_history *history = current_buffer->text->snapshot_history;
   if (history)
     {
@@ -1702,9 +1711,47 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
       history->origin = BEGV_BYTE;
       history->count = 0;
     }
-  Lisp_Object result;
-  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
   return result;
+}
+
+DEFUN ("internal--snapshot-restrict", Finternal__snapshot_restrict,
+       Sinternal__snapshot_restrict, 1, 1, 0,
+       doc: /* Capture the accessible range from a current enclosing STORAGE.
+Return nil if STORAGE cannot supply the range.  Leave the wider view's
+edit history intact so a subsequent full capture can replay changes.  */)
+  (Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return Qnil;
+  const struct Lisp_Snapshot *old = XSNAPSHOT (storage);
+  if (!EQ (old->source, Fcurrent_buffer ()) || old->version != CHARS_MODIFF
+      || BEGV < old->begin || ZV - old->begin > old->characters)
+    return Qnil;
+  if (BEGV == old->begin && ZV - BEGV == old->characters)
+    return old->bytes == ZV_BYTE - BEGV_BYTE ? storage : Qnil;
+
+  /* Trim the two excluded ranges in the immutable tree.  The editor
+     skips discarded pages and retains the interior without decoding it.  */
+  struct emacs_rope_edit_range trim[] =
+    {
+      {0, BEGV - old->begin, NULL, 0, 0},
+      {ZV - old->begin, old->characters, NULL, 0, 0}
+    };
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&storage, 1);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = emacs_rope_edit (XSNAPSHOT (storage)->rope, trim, 2, &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (ZV_BYTE - BEGV_BYTE);
+      return unbind_to (roots, Qnil);
+    }
+  eassert (emacs_rope_end (s->rope).byte == ZV_BYTE - BEGV_BYTE);
+  return unbind_to (roots, bind_snapshot (s, allocated));
 }
 
 /* Indirect buffers can publish different restrictions at the same tick.
@@ -5554,6 +5601,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__snapshot_restrict);
   defsubr (&Sinternal__page_digest);
   defsubr (&Sinternal__snapshot_load);
   defsubr (&Sinternal__snapshot_copy_text);

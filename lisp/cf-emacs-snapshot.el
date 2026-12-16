@@ -10,6 +10,7 @@
 (require 'cl-lib)
 
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
+(declare-function internal--snapshot-restrict "editfns.c" (storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
@@ -21,7 +22,7 @@
 
 (defvar cf-emacs--snapshot-cache
   (make-hash-table :test 'eq :weakness 'key-and-value)
-  "Latest live storage per buffer.  Native capture checks the version.")
+  "Live reference snapshot per buffer.  Read-only subranges keep their parent.")
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
@@ -52,10 +53,13 @@ to submit edits to the original buffer.  Read-only buffers can be read."
        (if (fboundp 'internal--buffer-snapshot)
            (let* ((source (current-buffer))
                   (old (gethash source cf-emacs--snapshot-cache))
-                  (new (internal--buffer-snapshot old)))
+                  (view (and old (buffer-narrowed-p)
+                             (fboundp 'internal--snapshot-restrict)
+                             (internal--snapshot-restrict old)))
+                  (new (or view (internal--buffer-snapshot old))))
              (unless new
                (user-error "Expected Unicode text without raw bytes or surrogates"))
-             (unless (eq old new)
+             (unless (or view (eq old new))
                (puthash source new cf-emacs--snapshot-cache))
              new)
          (cf-emacs--unicode-text

@@ -98,6 +98,11 @@ single change to Elisp hooks.  Hooks that edit the text or change the
 accessible bounds can abort the transaction.  Defer such edits until
 the command finishes.  Scheme scripts keep the same edit format.
 
+A snapshot taken after narrow-to-region contains only accessible text.
+When a current snapshot already covers that region, the editor shares
+its storage and keeps the wider snapshot available for the next save.
+Offsets still start at zero within the narrowed region.
+
 To read just one line, use (cf-emacs-snapshot-line-text snapshot 0)
 for the first line, including its terminating LF if present.  The
 snapshot-lines capability also provides a line count, character ranges

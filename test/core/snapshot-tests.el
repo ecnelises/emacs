@@ -522,6 +522,42 @@
           (should (equal original (cf-emacs-snapshot-text before)))
           (should-not (cf-emacs-snapshot-current-p after)))))))
 
+(ert-deftest core-snapshot-enclosing-view ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "前😀" (make-string 90000 ?文) "\n" (make-string 90000 ?a) "后")
+    (let* ((full (cf-emacs-buffer-snapshot))
+           (parent (cf-emacs--snapshot-storage full))
+           (end (point-max)))
+      (dolist (bounds (list (cons 1 1) (cons end end) (cons 2 2)
+                            (cons 2 end) (cons 1 (1- end)) (cons 2 (1- end))))
+        (save-restriction
+          (narrow-to-region (car bounds) (cdr bounds))
+          (let ((view (cf-emacs-buffer-snapshot)))
+            (should (cf-emacs-snapshot-current-p view))
+            (should (equal (cf-emacs-snapshot-text view) (buffer-string)))
+            (should (< (internal--snapshot-copied-bytes
+                        (cf-emacs--snapshot-storage view)) 70000))))
+        (should (eq parent (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot)))))
+      (with-temp-buffer
+        (insert "x")
+        (should-not (internal--snapshot-restrict parent)))
+      (undo-boundary)
+      (save-restriction
+        (narrow-to-region 2 (1- end))
+        (let ((view (cf-emacs-buffer-snapshot)))
+          (should (= 2 (cf-emacs-snapshot-line-count view)))
+          (should (= 2 (cf-emacs-snapshot-utf16-offset view 1)))
+          (cf-emacs-apply-edits view [[0 1 "新"]])
+          (should-not (internal--snapshot-restrict parent))
+          (should-not (cf-emacs-snapshot-current-p view))
+          (should (string-prefix-p "😀" (cf-emacs-snapshot-text view)))))
+      (should (equal (buffer-substring 1 3) "前新"))
+      (undo-boundary)
+      (undo-only 1)
+      (should (equal (buffer-string) (cf-emacs-snapshot-text full)))
+      (should-not (internal--snapshot-restrict parent)))))
+
 (ert-deftest core-snapshot-restricted-splices ()
   (with-temp-buffer
     (insert "前缀" (make-string 120000 ?文) "后缀")

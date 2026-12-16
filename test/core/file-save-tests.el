@@ -96,6 +96,32 @@
       (should (equal (core-saved-bytes path)
                      (encode-coding-string (concat text "old\n") 'utf-8-unix))))))
 
+(ert-deftest core-save-async-after-narrowed-read ()
+  (core-with-save-file
+    (goto-char (point-max))
+    (insert (make-string 100000 ?中) "😀" (make-string 100000 ?a) "\n")
+    (let* ((full (cf-emacs-buffer-snapshot))
+           (parent (cf-emacs--snapshot-storage full)))
+      (narrow-to-region 30 (- (point-max) 40))
+      (let ((view (cf-emacs-buffer-snapshot)))
+        (should (equal (buffer-string) (cf-emacs-snapshot-text view))))
+      (goto-char 80000)
+      (insert "文")
+      ;; Retain the worker's root before completion can release it to GC.
+      (let (saved)
+        (should (eq t (core-save-result
+                       (lambda (_process)
+                         (setq saved (gethash buffer cf-emacs--snapshot-cache))))))
+        (should (buffer-narrowed-p))
+        (should-not (buffer-modified-p))
+        (widen)
+        (should-not (eq parent saved))
+        (should (eq saved (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+        (should (internal--snapshot-local-p saved))
+        (should (< (internal--snapshot-copied-bytes saved) 70000))
+        (should (equal (core-saved-bytes path)
+                       (encode-coding-string (buffer-string) 'utf-8-unix)))))))
+
 (ert-deftest core-save-async-abort ()
   (dolist (action '(edit cancel rename kill readonly coding))
     (core-with-save-file

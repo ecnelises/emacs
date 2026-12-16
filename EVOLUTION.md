@@ -307,8 +307,24 @@ implementation took 22.4 ms for 1000 line reads in one local run. These
 are repeated lookups on one input, not random-access latency guarantees.
 
 With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
-latest live handle per buffer. A matching buffer identity, character tick,
+reference root per buffer. A matching buffer identity, character tick,
 accessible start, character count and byte count allow immediate reuse.
+After narrowing, `internal--snapshot-restrict` checks that the cached
+root belongs to the same buffer and tick and covers the requested region.
+It trims the excluded prefix and suffix with two immutable rope edits.
+The result owns its text independently. Reading this view leaves the
+wider root and its edit history in place. A later full-buffer save can
+therefore replay ordinary edits since that capture. If the view extends
+outside the root or the tick has changed, ordinary capture takes over.
+A transaction on the narrowed view publishes its own result as before.
+
+In a macOS terminal build, a 16 MiB ASCII buffer was captured once.
+Each of six iterations captured the middle 8 MiB, widened, inserted one
+three-byte character and captured the whole buffer again with GC deferred.
+The full capture copied 8,388,611 to 8,421,379 bytes before this change
+and 16,388 to 32,771 bytes after it. This measures new leaf payloads,
+excluding directory allocation, hooks and disk I/O.
+
 Changed versions can share leaves even when an insertion shifts the suffix.
 Each root owns a directory of pages with up to 32 leaves per page. Byte
 and character offsets within a page are relative to its start. When
