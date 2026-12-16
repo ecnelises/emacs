@@ -7011,6 +7011,20 @@ get_translation_table (Lisp_Object attrs, bool encodep, int *max_lookup)
   return translation_table;
 }
 
+/* A valid UTF-8 file range can be compared with indexed buffer bytes
+   before decoding only if no other conversion can change its text.  */
+bool
+coding_reads_utf8_verbatim (struct coding_system *coding)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  return (!disable_ascii_optimization
+          && EQ (CODING_ID_NAME (coding->id), Qutf_8_unix)
+          && CODING_UTF_8_BOM (coding) == utf_without_bom
+          && !CODING_REQUIRE_DETECTION (coding)
+          && NILP (CODING_ATTR_POST_READ (attrs))
+          && NILP (get_translation_table (attrs, false, NULL)));
+}
+
 /* A validated Unicode Rope already has the requested byte encoding.
    Check translations here, using the same rules as encode_coding.  */
 bool

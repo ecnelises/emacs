@@ -51,6 +51,7 @@ extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
 extern Lisp_Object detached_snapshot (struct Lisp_Snapshot *, size_t);
 extern void restore_rope_changes (const struct emacs_rope *,
                                   const struct emacs_rope *, size_t, size_t);
+extern void insert_snapshot_text (Lisp_Object);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
 extern void publish_buffer_edit (Lisp_Object);
 

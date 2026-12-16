@@ -1148,10 +1148,19 @@ DEFUN ("internal--undo-insert", Finternal__undo_insert,
   if (!PSEUDOVECTORP (text, PVEC_SNAPSHOT) || !NILP (XSNAPSHOT (text)->source)
       || NILP (BVAR (current_buffer, enable_multibyte_characters)))
     error ("Expected a detached fragment and a multibyte target");
+  insert_snapshot_text (text);
+  return Qnil;
+}
+
+/* Detached file and undo fragments use ordinary insertion semantics,
+   including modification hooks and relocation of point.  */
+void
+insert_snapshot_text (Lisp_Object text)
+{
   struct Lisp_Snapshot *s = XSNAPSHOT (text);
+  eassert (NILP (s->source));
   if (s->characters)
     insert_from_text (text, 0, 0, s->characters, s->bytes, false, false);
-  return Qnil;
 }
 #endif
 
@@ -1190,7 +1199,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
   if (!STRINGP (text))
     {
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-        error ("Buffer encoding changed during undo");
+        error ("Buffer encoding changed during snapshot insertion");
       if (nbytes > BUF_BYTES_MAX - Z_BYTE)
         buffer_overflow ();
     }

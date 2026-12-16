@@ -4251,6 +4251,69 @@ restore_window_points (Lisp_Object window_markers, ptrdiff_t inserted,
       }
 }
 
+#ifdef EMACS_CORE
+struct replacement_input
+{
+  int fd, error;
+  ptrdiff_t bytes;
+};
+
+/* Never unwind through the C++ reader.  Service quits after it returns
+   and reject a short read before publishing any of the changed text.  */
+static size_t
+read_replacement (void *context, unsigned char *out, size_t capacity)
+{
+  struct replacement_input *input = context;
+  size_t done = 0;
+  while (done < capacity)
+    {
+      if (QUITP)
+        return SIZE_MAX;
+      ptrdiff_t n = emacs_read (input->fd, out + done, capacity - done);
+      if (n <= 0)
+        {
+          if (n < 0)
+            input->error = errno;
+          return SIZE_MAX;
+        }
+      input->bytes += n;
+      done += n;
+    }
+  return done;
+}
+
+/* Both unchanged ranges already consist of complete Unicode characters
+   in the current Rope.  Validate just the intervening file range.  */
+static Lisp_Object
+read_utf8_replacement (emacs_fd fd, ptrdiff_t length, off_t *curpos,
+                       Lisp_Object filename)
+{
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+#ifdef WINDOWSNT
+  struct replacement_input input = { .fd = fd };
+#else
+  struct replacement_input input = { .fd = emacs_fd_to_int (fd) };
+  if (input.fd < 0)
+    return Qnil;
+#endif
+  size_t allocated;
+  part->rope = emacs_rope_from_reader (read_replacement, &input, length,
+                                       &allocated);
+  *curpos += input.bytes;
+  if (input.error)
+    report_file_errno ("Read error", filename, input.error);
+  if (!part->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (length);
+      maybe_quit ();
+      return Qnil;
+    }
+  return detached_snapshot (part, allocated);
+}
+#endif
+
 /* Match up to LIMIT bytes of buffer text against a file block or the
    decoded buffer.  AT is a buffer byte position, OFFSET a zero-based
    input offset.  Both are exclusive upper bounds for backward scans.
@@ -4702,25 +4765,18 @@ by calling `format-decode', which see.  */)
       set_coding_system = true;
     }
 
-  /* If requested, replace the accessible part of the buffer
-     with the file contents.  Avoid replacing text at the
-     beginning or end of the buffer that matches the file contents;
-     that preserves markers pointing to the unchanged parts.
-
-     Here we implement this feature in an optimized way
-     for the case where code conversion is NOT needed.
-     The following if-statement handles the case of conversion
-     in a less optimal way.
-
-     If the code conversion is "automatic" then we try using this
-     method and hope for the best.
-     But if we discover the need for conversion, we give up on this method
-     and let the following if-statement handle the replace job.  */
-  if ((!NILP (replace)
-       && !BASE_EQ (replace, Qunbound))
-      && BEGV < ZV
-      && (NILP (coding_system)
-	  || ! CODING_REQUIRE_DECODING (&coding)))
+  /* Compare raw bytes for byte-preserving input.  A current Unicode
+     root also proves that matching scalar-aligned UTF-8 ranges need no
+     conversion.  Stage the mismatch before any modification hooks.  */
+  bool replacing = !NILP (replace) && !BASE_EQ (replace, Qunbound) && BEGV < ZV;
+  bool direct_utf8 = false;
+#ifdef EMACS_CORE
+  Lisp_Object fragment = Qnil;
+  direct_utf8 = (replacing && regular && !NILP (coding_system)
+                 && current_buffer_rope () && coding_reads_utf8_verbatim (&coding));
+#endif
+  if (replacing && (direct_utf8 || NILP (coding_system)
+                    || !CODING_REQUIRE_DECODING (&coding)))
     {
       /* There is still a possibility we will find the need to do code
 	 conversion.  If that happens, set this variable to
@@ -4748,14 +4804,31 @@ by calling `format-decode', which see.  */)
 	    report_file_error ("Read error", orig_filename);
 	  else if (nread == 0)
 	    {
+              specpdl_ref this_count = SPECPDL_INDEX ();
+              /* EOF in the middle of a matching scalar needs the
+                 ordinary decoder to preserve the incomplete bytes.  */
+              if (direct_utf8)
+                {
+                  struct text_reader text = text_reader_for (current_buffer);
+                  if (file_change_boundary (&text, same_at_start, -1)
+                      != same_at_start)
+                    {
+                      giveup_match_end = true;
+                      break;
+                    }
+                  if (!NILP (visit) && BEG == BEGV && Z == ZV)
+                    specbind (Qbuffer_file_name, Qnil);
+                }
 	      /* Data inserted from the file match the buffer's leading bytes,
 		 so there's no need to replace anything.  */
 	      emacs_fd_close (fd);
 	      clear_unwind_protect (fd_index);
 
 	      /* Truncate the buffer to the size of the file.  */
-	      del_range_byte (same_at_start, same_at_end);
-	      goto handled;
+              if (same_at_start != same_at_end)
+                del_range_byte (same_at_start, same_at_end);
+              unbind_to (this_count, Qnil);
+              goto handled;
 	    }
 
 	  curpos += nread;
@@ -4768,7 +4841,7 @@ by calling `format-decode', which see.  */)
 	      setup_coding_system (coding_system, &coding);
 	    }
 
-	  if (CODING_REQUIRE_DECODING (&coding))
+	  if (!direct_utf8 && CODING_REQUIRE_DECODING (&coding))
 	    /* We found that the file should be decoded somehow.
                Let's give up here.  */
 	    {
@@ -4826,6 +4899,15 @@ by calling `format-decode', which see.  */)
 	    }
 	}
 
+      /* An inserted character can share leading bytes with the next
+         unchanged one.  Return those bytes to the suffix search before
+         limiting either range, just as in the decoded comparison.  */
+      if (!giveup_match_end)
+        {
+          struct text_reader text = text_reader_for (current_buffer);
+          same_at_start = file_change_boundary (&text, same_at_start, -1);
+        }
+
       /* The descriptor ends each read at the high end of the block.
          Advance the comparison cursor to its low end independently.
          Bound both inputs by their still unmatched lengths.  */
@@ -4864,7 +4946,7 @@ by calling `format-decode', which see.  */)
 	    {
 	      /* If this discrepancy is because of code conversion,
 		 we cannot use this method; giveup and try the other.  */
-	      if (same_at_end > same_at_start
+	      if (!direct_utf8 && same_at_end > same_at_start
 		  && *text_reader_at (&text, same_at_end - 1) >= 0200
 		  && ! NILP (BVAR (current_buffer, enable_multibyte_characters))
 		  && (CODING_MAY_REQUIRE_DECODING (&coding)))
@@ -4873,17 +4955,31 @@ by calling `format-decode', which see.  */)
 	    }
 	}
 
-      if (! giveup_match_end)
-	{
-	  ptrdiff_t temp;
-          specpdl_ref this_count = SPECPDL_INDEX ();
-
+      if (!giveup_match_end)
+        {
           struct text_reader text = text_reader_for (current_buffer);
-
-          same_at_start = file_change_boundary (&text, same_at_start, -1);
           same_at_end = file_change_boundary (&text, same_at_end, 1);
-	  same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
+          same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
+#ifdef EMACS_CORE
+          if (direct_utf8)
+            {
+              off_t first = beg_offset + (same_at_start - BEGV_BYTE);
+              off_t last = endpos - (ZV_BYTE - same_at_end);
+              if (first <= last && last - first <= STRING_BYTES_BOUND)
+                {
+                  if (curpos != first)
+                    curpos = xlseek (fd, first, SEEK_SET, orig_filename);
+                  fragment = read_utf8_replacement (fd, last - first,
+                                                     &curpos, orig_filename);
+                }
+            }
+#endif
+        }
 
+      if (!giveup_match_end && !direct_utf8)
+        {
+          ptrdiff_t temp;
+          specpdl_ref this_count = SPECPDL_INDEX ();
 	  /* Arrange to read only the nonmatching middle part of the file.  */
 	  beg_offset += same_at_start - BEGV_BYTE;
 	  end_offset = endpos - (ZV_BYTE - same_at_end);
@@ -4917,27 +5013,26 @@ by calling `format-decode', which see.  */)
 	}
     }
 
-  /* If requested, replace the accessible part of the buffer
-     with the file contents.  Avoid replacing text at the
-     beginning or end of the buffer that matches the file contents;
-     that preserves markers pointing to the unchanged parts.
-
-     Here we implement this feature for the case where code conversion
-     is needed, in a simple way that needs a lot of memory.
-     The preceding if-statement handles the case of no conversion
-     in a more optimized way.  */
-  if ((!NILP (replace)
-       && !BASE_EQ (replace, Qunbound))
-      && ! replace_handled && BEGV < ZV)
+  /* Conversions and invalid UTF-8 use the general decoder.  A validated
+     fragment already contains exactly the text to insert.  */
+  if (replacing && !replace_handled)
     {
-      ptrdiff_t same_at_start_charpos;
-      ptrdiff_t inserted_chars;
       ptrdiff_t temp;
       ptrdiff_t this;
       specpdl_ref this_count = SPECPDL_INDEX ();
       bool multibyte
-	= ! NILP (BVAR (current_buffer, enable_multibyte_characters));
-      Lisp_Object conversion_buffer;
+        = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+      Lisp_Object conversion_buffer = Qnil;
+#ifdef EMACS_CORE
+      if (!NILP (fragment))
+        {
+          record_gc_roots (&fragment, 1);
+          emacs_fd_close (fd);
+          clear_unwind_protect (fd_index);
+          maybe_quit ();
+          goto apply_replacement;
+        }
+#endif
 
       conversion_buffer = code_conversion_save (1, multibyte);
 
@@ -5037,15 +5132,15 @@ by calling `format-decode', which see.  */)
       same_at_end = file_change_boundary (&text, same_at_end, 1);
       same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
 
+      inserted -= (ZV_BYTE - same_at_end) + (same_at_start - BEGV_BYTE);
+
+#ifdef EMACS_CORE
+    apply_replacement:
+#endif
       /* If display currently starts at beginning of line,
 	 keep it that way.  */
       if (XBUFFER (XWINDOW (selected_window)->contents) == current_buffer)
 	XWINDOW (selected_window)->start_at_line_beg = !NILP (Fbolp ());
-
-      /* Replace the chars that we need to replace,
-	 and update INSERTED to equal the number of bytes
-	 we are taking from the decoded string.  */
-      inserted -= (ZV_BYTE - same_at_end) + (same_at_start - BEGV_BYTE);
 
       if (!NILP (visit) && BEG == BEGV && Z == ZV)
         /* See previous specbind for the reason behind this.  */
@@ -5063,18 +5158,29 @@ by calling `format-decode', which see.  */)
 	}
       /* Insert from the file at the proper position.  */
       SET_PT_BOTH (temp, same_at_start);
-      same_at_start_charpos
-	= buf_bytepos_to_charpos (XBUFFER (conversion_buffer),
-				  same_at_start - BEGV_BYTE
-				  + BUF_BEG_BYTE (XBUFFER (conversion_buffer)));
-      eassert (same_at_start_charpos == temp - (BEGV - BEG));
-      inserted_chars
-	= (buf_bytepos_to_charpos (XBUFFER (conversion_buffer),
-				   same_at_start + inserted - BEGV_BYTE
-				  + BUF_BEG_BYTE (XBUFFER (conversion_buffer)))
-	   - same_at_start_charpos);
-      insert_from_buffer (XBUFFER (conversion_buffer),
-			  same_at_start_charpos, inserted_chars, 0);
+#ifdef EMACS_CORE
+      if (!NILP (fragment))
+        {
+          if (XSNAPSHOT (fragment)->characters)
+            insert_snapshot_text (fragment);
+          else
+            {
+              /* Match the empty insertion notification of insert_from_buffer
+                 after a deletion with an unchanged suffix.  */
+              signal_after_change (PT, 0, 0);
+              update_compositions (PT, PT, CHECK_BORDER);
+            }
+        }
+      else
+#endif
+        {
+          struct buffer *source = XBUFFER (conversion_buffer);
+          ptrdiff_t first = same_at_start - BEGV_BYTE + BEG_BYTE;
+          ptrdiff_t start = buf_bytepos_to_charpos (source, first);
+          ptrdiff_t limit = buf_bytepos_to_charpos (source, first + inserted);
+          eassert (start == temp - (BEGV - BEG));
+          insert_from_buffer (source, start, limit - start, false);
+        }
       /* Set `inserted' to the number of inserted characters.  */
       inserted = PT - temp;
       /* Set point before the inserted characters.  */

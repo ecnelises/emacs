@@ -1137,6 +1137,10 @@
                           core-snapshot-middle-edits
                           core-snapshot-staged-file-lifetime
                           core-snapshot-file-replace-blocks
+                          core-snapshot-file-utf8-boundaries
+                          core-snapshot-file-utf8-fragment
+                          core-snapshot-file-utf8-translation
+                          core-snapshot-file-utf8-fallback
                           core-snapshot-file-replace-decoded
                           core-snapshot-file-growth
                           core-snapshot-utf8-file-input

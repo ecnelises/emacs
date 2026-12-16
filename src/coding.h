@@ -684,6 +684,7 @@ struct coding_system
 
 /* Extern declarations.  */
 extern Lisp_Object code_conversion_save (bool, bool);
+extern bool coding_reads_utf8_verbatim (struct coding_system *);
 extern bool coding_writes_utf8_verbatim (struct coding_system *);
 extern bool encode_coding_utf_8 (struct coding_system *);
 extern void setup_coding_system (Lisp_Object, struct coding_system *);

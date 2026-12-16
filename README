@@ -366,7 +366,11 @@ alignment can still require copying.  Inserting a file into an existing
 buffer uses the same space reservation before reading its first byte.
 When reloading a file, insert-file-contents with REPLACE compares runs
 from both ends and preserves markers in the unchanged suffix even when
-it spans multiple reads.  Decoded input can be compared across a gap.
+it spans multiple reads.  For a regular utf-8-unix file and a current
+Unicode Rope, the editor can read just the changed middle into new
+Rope leaves after comparing the two ends.  It still scans the file.
+Invalid UTF-8, translation tables and coding systems requiring conversion
+use the general decoder.  Decoded input can be compared across a gap.
 
 After a large deletion, garbage collection can shrink the writable
 view and restore the surviving suffix from the Rope.  On macOS the

@@ -628,7 +628,18 @@ replace much of an unchanged suffix. The returned insertion count can
 therefore be smaller and markers in that suffix keep their positions
 relative to the text. Elisp callers needing the total accessible length
 can use `(- (point-max) (point-min))` after the call. Scheme coordinates
-are unchanged. The decoded path still needs a conversion buffer.
+are unchanged.
+
+For a regular file with resolved `utf-8-unix` coding and a current full
+Rope, the matching ranges are already valid Unicode. The editor validates
+the changed middle directly into immutable leaves before any deletion.
+It shares those leaves through the same insertion code as snapshot undo.
+The prefix ends on a character boundary before the backward scan starts,
+including when adjacent Han characters share three leading bytes. No
+Elisp or Scheme call changes are required. Automatic detection still
+pending at comparison time, malformed input, translation tables and
+other conversions can require a full conversion buffer. See the
+[reload benchmark](BUFFER.md#reloading-utf-8-into-shared-leaves).
 
 GC can shrink a large gap using the current full Rope. On macOS,
 views reaching 1 MiB switch to anonymous mappings. Their allocation

@@ -1367,6 +1367,98 @@
               (should (equal (buffer-string) (concat "xy" tail))))))
       (delete-file path))))
 
+(ert-deftest core-snapshot-file-utf8-boundaries ()
+  ;; The first three bytes of both supplementary Han characters match.
+  ;; The suffix search must still see the entire unchanged character.
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix))
+    (ert-with-temp-file path
+      (dolist (case '(("a𠀀b" "a𠀁𠀀b" 1 ((2 3 0)))
+                      ("a𠀁𠀀b" "a𠀀b" 0 ((2 2 1) (2 2 0)))
+                      ("a𠀀b" "a" 0 ((2 2 2)))
+                      ("𠀀" "𠀀" 0 nil)
+                      ("中" "" 0 ((1 1 1)))))
+        (write-region (cadr case) nil path nil 'silent)
+        (with-temp-buffer
+          (insert (car case))
+          (internal--buffer-snapshot)
+          (let* ((changes nil)
+                 (after-change-functions
+                  (list (lambda (&rest args) (push args changes)))))
+            (should (= (nth 2 case) (cadr (insert-file-contents path nil nil nil t))))
+            (should (equal (nreverse changes) (nth 3 case)))
+            (core-snapshot--published (cadr case))))))))
+
+(ert-deftest core-snapshot-file-utf8-fragment ()
+  (let* ((coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix)
+         (head (make-string 40000 ?漢))
+         (tail (make-string 40000 ?한))
+         (body (concat (make-string 32767 ?x) "𠀀か\u3099" (make-string 80000 ?語)))
+         (new (concat head body tail))
+         (old (concat "外" head "旧" tail "後"))
+         (undo-outer-limit nil))
+    (ert-with-temp-file path
+      (write-region (concat "!" new "?") nil path nil 'silent)
+      (with-temp-buffer
+        (insert old)
+        (buffer-enable-undo)
+        (let ((before (internal--buffer-snapshot))
+              (marker (copy-marker (1- (point-max))))
+              (view (make-indirect-buffer (current-buffer)
+                                          (generate-new-buffer-name " *reload*"))))
+          (unwind-protect
+              (with-current-buffer view
+                (narrow-to-region 2 (1- (point-max)))
+                (let ((before-change-functions (list (lambda (&rest _) (garbage-collect)))))
+                  (should (= (length body)
+                             (cadr (insert-file-contents path nil 1
+                                                         (1+ (string-bytes new)) t)))))
+                (should (= marker (point-max)))
+                (widen)
+                (let ((root (core-snapshot--published (concat "外" new "後"))))
+                  ;; The newly read leaves are adopted without copying their payload.
+                  (should (zerop (internal--snapshot-copied-bytes root))))
+                (primitive-undo 1 buffer-undo-list))
+            (kill-buffer view))
+          (core-snapshot--published old)
+          (should (equal old (internal--snapshot-copy-text before))))))))
+
+(ert-deftest core-snapshot-file-utf8-translation ()
+  ;; Identical external bytes still require decoding when a character
+  ;; translation table is active.
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix))
+    (ert-with-temp-file path
+      (write-region "汉字" nil path nil 'silent)
+      (with-temp-buffer
+        (insert "汉字")
+        (internal--buffer-snapshot)
+        (let ((enable-character-translation t)
+              (standard-translation-table-for-decode
+               (make-char-table 'translation-table)))
+          (aset standard-translation-table-for-decode ?汉 ?漢)
+          (insert-file-contents path nil nil nil t)
+          (core-snapshot--published "漢字"))))))
+
+(ert-deftest core-snapshot-file-utf8-fallback ()
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'no-conversion))
+    (ert-with-temp-file path
+      (dolist (bytes (list (unibyte-string ?a #xf0 #xa0 #x80)
+                           (unibyte-string ?a #xed #xa0 #x80 ?b)
+                           (concat (make-string 40000 ?x) (unibyte-string #xff ?b))))
+        (write-region bytes nil path nil 'silent)
+        (let ((expected (with-temp-buffer
+                          (insert-file-contents path)
+                          (buffer-string))))
+          (with-temp-buffer
+            (insert "a𠀀b")
+            (let ((old (internal--buffer-snapshot)))
+              (insert-file-contents path nil nil nil t)
+              (should (equal expected (buffer-string)))
+              (should (equal "a𠀀b" (internal--snapshot-copy-text old))))))))))
+
 (ert-deftest core-snapshot-file-replace-decoded ()
   (dolist (coding '(utf-8-unix utf-16le-with-signature-unix))
     (let* ((head (concat (make-string 50000 ?字) "か\u3099"))

@@ -1141,7 +1141,7 @@ Run `(core-benchmark-buffer-load $mib nil 'replace)` with the direct
 UTF-8 benchmark below. After the visit, the benchmark changes one Han
 character at the midpoint and reloads the file. The timed call includes
 reading, decoding, matching both ends and editing the buffer. These
-macOS Terminal medians compare 05f03e45039 and this change over three
+macOS Terminal medians compare 05f03e45039 and 286128b07f6 over three
 visits per process, using separate processes for each build and size.
 
 | MiB | Previous ms | New ms |
@@ -1151,8 +1151,47 @@ visits per process, using separate processes for each build and size.
 | 100 | 355.892 | 323.845 |
 | 500 | 1785.774 | 1609.685 |
 
-Decoded reloads still stage the entire input in a conversion buffer.
-The cost remains linear in file size even for a one-character change.
+### Reloading UTF-8 into shared leaves
+
+For a regular file with resolved `utf-8-unix` coding and a current
+Unicode root, the prefix and suffix matching the root are already valid.
+Before searching backward, the reader rounds the prefix down to a
+character boundary. For example, inserting 𠀁 immediately before 𠀀
+must leave 𠀀 in the matching suffix despite three identical leading
+bytes. The reader rounds the end of the change up to a character
+boundary, then seeks to the unmatched file range.
+
+`emacs_rope_from_reader` reads that range into new immutable leaves.
+Its callback handles partial reads and reports failure to C++ before
+the editor processes a quit or signals a read error. A detached fragment
+survives collection in modification hooks. The destination adopts its
+leaves through the snapshot insertion path. The writable view still
+needs the inserted bytes. The published root's copied-byte counter
+excludes the initial file read and this writable materialization.
+
+An incomplete scalar at EOF, malformed input or a short read while
+building the fragment falls back to ordinary decoding before the
+buffer changes. Translation tables, post-read conversions and unresolved
+coding detection also retain the general path. That path can stage the
+whole file. Like the raw comparison, the two scans and reread do not
+give an atomic view of a file being modified by a concurrent writer.
+
+Run the same single-character replacement benchmark with the previous
+build (286128b07f6) and this change. The table reports macOS Terminal
+medians of three visits per process. Peak RSS from `/usr/bin/time -l`
+covers fixture creation, visits, retained snapshots and reloads. RSS
+can count both mappings of shared pages.
+
+| MiB | Previous ms | New ms | Peak RSS MiB (old / new) |
+| ---: | ---: | ---: | ---: |
+| 1 | 3.173 | 0.137 | 29.7 / 28.6 |
+| 16 | 51.933 | 2.244 | 86.5 / 69.8 |
+| 100 | 321.734 | 15.358 | 411.2 / 310.2 |
+| 500 | 1617.504 | 77.677 | 1957.1 / 1457.2 |
+
+The Linux ARM64 guest measured 35.601 ms median at 100 MiB with the
+new path. The scan remains linear in file size. Staging scales with the
+contiguous changed range, which can be large for edits far apart.
 
 ### Direct UTF-8 input
 
