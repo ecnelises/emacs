@@ -226,6 +226,49 @@ snapshots and overlapping ranges.  Commit as a single undo step."
             edits (cf-emacs--snapshot-size snapshot)))
   (length edits))
 
+(defun cf-emacs--apply-workspace (proposals)
+  "Commit validated (SNAPSHOT . BATCH) pairs together, one undo per buffer.
+Batches must be private, descending and nonempty.  Reserve every base
+buffer before any hook can launch another snapshot transaction."
+  (let ((cf-emacs--committing cf-emacs--committing)
+        (undo-outer-limit nil)
+        (undo-limit most-positive-fixnum)
+        (undo-strong-limit most-positive-fixnum)
+        group finished committed)
+    (pcase-dolist (`(,snapshot . ,_) proposals)
+      (unless (cf-emacs-snapshot-current-p snapshot)
+        (error "Stale workspace snapshot"))
+      (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
+        (barf-if-buffer-read-only)
+        (when (eq buffer-undo-list t) (error "Undo disabled"))
+        (let ((base (or (buffer-base-buffer) (current-buffer))))
+          (when (memq base cf-emacs--committing)
+            (error "Duplicate or busy workspace buffer"))
+          (push base cf-emacs--committing))
+        (setq group (nconc (prepare-change-group) group))))
+    (unwind-protect
+        (progn
+          (activate-change-group group)
+          (pcase-dolist (`(,snapshot . ,batch) proposals)
+            (unless (cf-emacs-snapshot-current-p snapshot)
+              (error "Workspace changed during commit"))
+            (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
+              (undo-boundary)
+              (cf-emacs--commit-batch (cf-emacs--snapshot-begin snapshot)
+                                      batch (cf-emacs--snapshot-storage snapshot))
+              (undo-boundary)
+              (push (cons (current-buffer) (buffer-chars-modified-tick)) committed)))
+          ;; A later document's hooks can change an earlier document.
+          (pcase-dolist (`(,buffer . ,tick) committed)
+            (unless (= tick (buffer-chars-modified-tick buffer))
+              (error "Workspace changed during commit")))
+          (setq finished t))
+      (if finished
+          (accept-change-group group)
+        (let ((inhibit-modification-hooks t)
+              (inhibit-read-only t))
+          (cancel-change-group group))))))
+
 (defun cf-emacs--apply-batch (snapshot batch)
   "Commit a validated, private descending BATCH to SNAPSHOT."
   (unless (cf-emacs--snapshot-buffer snapshot)

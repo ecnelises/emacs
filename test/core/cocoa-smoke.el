@@ -1000,7 +1000,8 @@
                             cf-chez-stream-lines cf-chez-stream-boundaries
                             cf-chez-stream-output cf-chez-response-buffer))
                         (when (executable-find "clangd") '(cf-eglot-review-clangd))
-                        '(cf-review-pages cf-review-pages-check cf-review-long-fields
+                        '(cf-eglot-rename-workspace cf-eglot-rename-rollback
+                          cf-review-pages cf-review-pages-check cf-review-long-fields
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-save-async-backup-copy core-save-async-backup-conflicts

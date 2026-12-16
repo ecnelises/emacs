@@ -113,6 +113,13 @@ edits, v to preview and a to apply all checked edits in one undo step.
 Use q to discard the proposal.  Widen narrowed buffers first.  Existing
 eglot-format and eglot-format-buffer commands still apply immediately.
 
+Use M-x eglot-rename-review for symbol renames across open documents
+managed by the same Eglot server.  RET inspects a document and q returns
+to the summary.  There, a applies every listed edit without saving files,
+and q discards the proposal.  Undo separately in each affected buffer.
+Check the file list against the project.  An incomplete server index can
+omit references.  A reply targeting an unopened document is rejected.
+
 For large UTF-8 files, load cf-emacs-refactoring and run
 M-x cf-emacs-view-large-file.  The read-only viewer starts with one
 32 KiB page.  Press w and enter 1 through 8 to view consecutive pages

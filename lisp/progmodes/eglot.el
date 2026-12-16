@@ -2616,6 +2616,8 @@ If it is activated, also signal textDocument/didOpen."
     ;; LSP-related commands (mostly Eglot's own commands).
     ["Rename symbol" eglot-rename
      :active (eglot-server-capable :renameProvider)]
+    ["Review rename" eglot-rename-review
+     :active (eglot-server-capable :renameProvider)]
     ["Format buffer" eglot-format-buffer
      :active (eglot-server-capable :documentFormattingProvider)]
     ["Review formatting" eglot-format-review
@@ -4633,6 +4635,9 @@ the edit was attempted and optionally why not."
          (format "Rename `%s' to: " (or def "unknown symbol"))
          nil nil nil nil def)))
 
+(autoload 'eglot-rename-review "cf-emacs-rename"
+  "Review a symbol rename across open Eglot documents." t)
+
 (defun eglot-rename (newname)
   "Rename the current symbol to NEWNAME."
   (interactive (eglot--rename-interactive))
@@ -5878,6 +5883,7 @@ lock machinery calls us again."
                eglot-semantic-tokens-mode
                eglot-reconnect
                eglot-rename
+               eglot-rename-review
                eglot-signal-didChangeConfiguration
                eglot-stderr-buffer
                eglot-describe-connection))

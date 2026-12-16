@@ -29,15 +29,15 @@
                       (when (<= byte (position-bytes (1+ limit)))
                         (let ((pos (byte-to-position byte)))
                           (and pos (= byte (position-bytes pos)) (1- pos))))))))))
-        (error "Invalid %s formatting position %S" encoding position))))
+        (error "Invalid %s edit position %S" encoding position))))
 
-(defun cf-emacs-eglot--review (snapshot encoding edits)
-  "Validate formatting EDITS and create a review for SNAPSHOT."
+(defun cf-emacs-eglot--batch (snapshot encoding edits)
+  "Convert Eglot EDITS to a validated descending batch for SNAPSHOT."
   (unless (and (eq (current-buffer) (cf-emacs--snapshot-buffer snapshot))
                (not (buffer-narrowed-p)) (cf-emacs-snapshot-current-p snapshot))
-    (user-error "Discarded stale formatting response"))
+    (user-error "Discarded stale edit response"))
   (unless (or (null edits) (vectorp edits))
-    (error "Expected a formatting edit array"))
+    (error "Expected a text edit array"))
   (let ((changes
          (mapcar (lambda (edit)
                    (let ((range (plist-get edit :range)))
@@ -47,8 +47,20 @@
                  edits)))
     ;; Servers can send disjoint edits out of order.  Stable sorting
     ;; preserves the order of multiple insertions at the same boundary.
-    (cf-emacs-review-edits
-     snapshot (vconcat (sort changes (lambda (a b) (< (aref a 0) (aref b 0))))))))
+    (internal--snapshot-prepare-edits
+     (vconcat (sort changes (lambda (a b) (< (aref a 0) (aref b 0)))))
+     (cf-emacs--snapshot-size snapshot))))
+
+(defun cf-emacs-eglot--review (snapshot encoding edits)
+  "Validate formatting EDITS and create a review for SNAPSHOT."
+  (cf-emacs-review--open snapshot (cf-emacs-eglot--batch snapshot encoding edits)))
+
+(defun cf-emacs-eglot--encoding ()
+  (pcase eglot-current-linepos-function
+    ('eglot-utf-16-linepos 'utf-16)
+    ('eglot-utf-8-linepos 'utf-8)
+    ('eglot-utf-32-linepos 'utf-32)
+    (_ (user-error "Unsupported Eglot position encoding"))))
 
 (defun eglot-format-review (&optional beg end)
   "Request asynchronous formatting for review without changing the source.
@@ -67,11 +79,7 @@ END for range formatting.  Use SPC to select edits and a to apply."
          (method (if range :textDocument/rangeFormatting :textDocument/formatting))
          (server (eglot--current-server-or-lose))
          (source (current-buffer))
-         (encoding (pcase eglot-current-linepos-function
-                     ('eglot-utf-16-linepos 'utf-16)
-                     ('eglot-utf-8-linepos 'utf-8)
-                     ('eglot-utf-32-linepos 'utf-32)
-                     (_ (user-error "Unsupported Eglot position encoding"))))
+         (encoding (cf-emacs-eglot--encoding))
          (snapshot (cf-emacs-buffer-snapshot))
          (version eglot--docver)
          (document (eglot--TextDocumentIdentifier)))

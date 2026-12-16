@@ -13,6 +13,7 @@
 
 (declare-function internal--snapshot-load "editfns.c" (fragment))
 
+(defvar-local cf-emacs-review--inspection-only nil)
 (defvar-local cf-emacs-review--snapshot nil)
 (defvar-local cf-emacs-review--edits nil)
 (defvar-local cf-emacs-review--selected nil)
@@ -132,6 +133,7 @@ The a command applies all checked edits across all pages."
 (defun cf-emacs-review-toggle ()
   "Toggle the current edit without changing its source."
   (interactive)
+  (when cf-emacs-review--inspection-only (user-error "Review the whole rename together"))
   (let* ((index (cf-emacs-review--index))
          (include (not (aref cf-emacs-review--selected index)))
          (inhibit-read-only t))
@@ -272,6 +274,7 @@ all accessible text including unsaved changes.  See `cf-emacs-snapshot-check'."
   "Apply checked edits across all pages as one undo step and close on success.
 With prefix CHECKED, require a passing check for this selection."
   (interactive "P")
+  (when cf-emacs-review--inspection-only (user-error "Apply from the rename summary"))
   (when (and checked (not (eq (cf-emacs-review-check-status) 'passed)))
     (user-error "Current proposal has no passing check"))
   (let ((review (current-buffer))

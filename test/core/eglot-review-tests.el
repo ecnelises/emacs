@@ -113,3 +113,119 @@
         (with-current-buffer source (set-buffer-modified-p nil))
         (kill-buffer source))
       (delete-directory project-dir t))))
+
+(load "cf-emacs-rename.el" nil t)
+
+(defun cf-test-rename-doc (name)
+  (buffer-enable-undo)
+  (insert "old😀")
+  (setq-local buffer-file-name (expand-file-name name temporary-file-directory)
+              eglot--docver 3
+              eglot--TextDocumentIdentifier-cache
+              (cons name (list :uri (concat "file:///" name))))
+  (cf-emacs-rename--capture))
+
+(defmacro cf-test-with-rename-buffer (&rest body)
+  "Discard the simulated file association before killing the test buffer."
+  (declare (indent 0))
+  `(with-temp-buffer
+     (let ((target (current-buffer)))
+       (unwind-protect (progn ,@body)
+         (with-current-buffer target (setq buffer-file-name nil))))))
+
+(ert-deftest cf-eglot-rename-workspace ()
+  (save-window-excursion
+    (cf-test-with-rename-buffer
+      (let* ((one (cf-test-rename-doc "one"))
+             (first (current-buffer)))
+        (cf-test-with-rename-buffer
+          (let* ((two (cf-test-rename-doc "two"))
+                 (second (current-buffer))
+                 (docs (make-hash-table :test #'equal))
+                 (edits (vector (cf-test-format-edit 0 3 "new")))
+                 (reply (list :changes (list :file:///one edits :file:///two edits)))
+                 (versions (list :documentChanges
+                                 (vector (list :textDocument '(:uri "file:///one" :version 3)
+                                               :edits edits))))
+                 review detail)
+            (puthash "file:///one" one docs)
+            (puthash "file:///two" two docs)
+            (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'server)))
+              (should (= 1 (length (cf-emacs-rename--prepare 'server docs versions))))
+              (should-error (cf-emacs-rename--prepare
+                             'server docs (list :documentChanges
+                                                (vector (list :textDocument
+                                                              '(:uri "file:///one" :version 2)
+                                                              :edits edits)))))
+              (should-error (cf-emacs-rename--prepare 'other docs reply))
+              (should-error (cf-emacs-rename--prepare
+                             'server docs (list :changes (list :file:///missing edits))))
+              (should-error (cf-emacs-rename--prepare
+                             'server docs '(:documentChanges [(:kind "delete")])))
+              (let ((eglot--docver 4))
+                (should-error (cf-emacs-rename--prepare 'server docs reply)))
+              (unwind-protect
+                  (progn
+                    (setq review (cf-emacs-rename--open
+                                  'server (cf-emacs-rename--prepare 'server docs reply) "new"))
+                    (switch-to-buffer review)
+                    (execute-kbd-macro (kbd "RET"))
+                    (setq detail (current-buffer))
+                    (should (derived-mode-p 'cf-emacs-review-mode))
+                    (should-error (cf-emacs-review-toggle) :type 'user-error)
+                    (should-error (cf-emacs-review-apply) :type 'user-error)
+                    (execute-kbd-macro "q")
+                    (should (eq review (current-buffer)))
+                    (cf-emacs-rename-apply)
+                    (dolist (buf (list first second))
+                      (with-current-buffer buf
+                        (should (equal (buffer-string) "new😀"))
+                        (undo-only 1)
+                        (should (equal (buffer-string) "old😀")))))
+                (when (buffer-live-p detail) (kill-buffer detail))
+                (when (buffer-live-p review) (kill-buffer review))))))))))
+
+(ert-deftest cf-eglot-rename-rollback ()
+  (dolist (failure '(stale read-only hook nested))
+    (cf-test-with-rename-buffer
+      (let* ((one (cf-test-rename-doc "first"))
+             (first (current-buffer))
+             (undo buffer-undo-list)
+             (snapshot (cf-emacs-buffer-snapshot)))
+        (cf-test-with-rename-buffer
+          (let* ((two (cf-test-rename-doc "second"))
+                 (docs (make-hash-table :test #'equal))
+                 (edits (vector (cf-test-format-edit 0 3 "new")))
+                 (reply (list :changes (list :file:///first edits :file:///second edits)))
+                 reached)
+            (puthash "file:///first" one docs)
+            (puthash "file:///second" two docs)
+            (cl-letf (((symbol-function 'eglot-current-server) (lambda () 'server)))
+              (let ((review (cf-emacs-rename--open
+                             'server (cf-emacs-rename--prepare 'server docs reply) "new")))
+                (unwind-protect
+                    (progn
+                      (pcase failure
+                        ('stale (insert "!"))
+                        ('read-only (setq buffer-read-only t))
+                        ('nested
+                         (with-current-buffer first
+                           (add-hook 'before-change-functions
+                                     (lambda (&rest _)
+                                       (setq reached t)
+                                       (cf-emacs-apply-edits snapshot [[0 1 "x"]])) nil t)))
+                        ('hook
+                         (add-hook 'before-change-functions
+                                   (lambda (&rest _)
+                                     (setq reached (with-current-buffer first (buffer-string)))
+                                     (error "Stop second edit")) nil t)))
+                      (with-current-buffer review (should-error (cf-emacs-rename-apply)))
+                      (when (eq failure 'hook)
+                        (should (equal reached "new😀"))
+                        (should (eq eglot--recent-changes :emacs-messup)))
+                      (when (eq failure 'nested) (should reached))
+                      (should (equal (buffer-string) (if (eq failure 'stale) "old😀!" "old😀")))
+                      (with-current-buffer first
+                        (should (equal (buffer-string) "old😀"))
+                        (should (eq undo buffer-undo-list))))
+                  (when (buffer-live-p review) (kill-buffer review)))))))))))

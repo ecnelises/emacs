@@ -764,6 +764,43 @@ a temporary project, applies the reply and checks undo. Apple clangd 21
 was separately exercised with each of UTF-8, UTF-16 and UTF-32 advertised
 alone for document and range requests.
 
+### Reviewing symbol renames
+
+Use **Eglot → Review rename** or `M-x eglot-rename-review` on a symbol.
+The interactive prompt uses Eglot's existing prepare-rename support.
+The rename request itself runs asynchronously. The command synchronizes
+pending changes for open documents managed by that server. It records
+document identifiers, versions and modification ticks before requesting
+the rename. Only documents in the reply need text snapshots.
+
+The summary lists paths and edit counts. Press **RET** on a document to
+inspect its paged edits. Use **d** for full details, **v** for the proposed
+document and **q** to return. Individual toggles and single-document
+application are disabled. In the summary **a** commits all listed edits
+and **q** discards the proposal. Save or undo separately in each buffer.
+There is no automatic file write or project-wide undo command.
+
+The server determines the set of references. Check the summary before
+applying. In a two-file C project Apple clangd 21 reported two edits in
+the source and one in the header with a compilation database and background
+indexing. Without the database and with background indexing disabled, only
+the source appeared. An absent reference cannot be detected by the client.
+
+Both `changes` and versioned `documentChanges` text replies are supported.
+An unknown URI, duplicate target, stale version, narrowed or closed target,
+annotated change or file operation rejects the entire proposal. Open missing
+documents under the same server and retry. The existing `eglot-rename`
+command remains available for other workspace operations.
+
+Before committing, the editor rechecks the originating document and each
+target. It reserves all base buffers against nested snapshot commits and
+uses one multi-buffer change group. If an edit fails, cancellation replays
+undo records with modification hooks inhibited. Eglot then queues a full
+text sync in place of partial incremental changes. Rollback covers buffer
+text, assuming buffers and undo records survive. It cannot reverse external
+effects of arbitrary Lisp hooks. Tests cover a failing hook in the second
+buffer, stale and read-only targets, and a nested transaction.
+
 ### Indexed snapshot lines
 
 With `(cf-emacs-capability-p 'snapshot-lines)`, use zero-based logical lines
