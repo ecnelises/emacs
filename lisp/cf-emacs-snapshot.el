@@ -20,9 +20,7 @@
 (declare-function internal--snapshot-after-edits "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
 
-(defvar cf-emacs--snapshot-cache
-  (make-hash-table :test 'eq :weakness 'key-and-value)
-  "Live reference snapshot per base buffer.  Read-only subranges keep their parent.")
+(declare-function internal--snapshot-root "editfns.c" (&optional buffer))
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
@@ -30,9 +28,7 @@
   (tick nil :read-only t)
   (begin nil :read-only t)
   (size nil :read-only t)
-  (storage nil :read-only t)
-  ;; Keep a borrowed baseline alive across GC while a view is in use.
-  (parent nil :read-only t))
+  (storage nil :read-only t))
 
 (defun cf-emacs--unicode-text (text)
   "Reject TEXT that cannot round-trip as UTF-8 scalar values."
@@ -48,10 +44,9 @@ to submit edits to the original buffer.  Read-only buffers can be read."
   (with-current-buffer (or buffer (current-buffer))
     (unless enable-multibyte-characters (user-error "Expected a text buffer"))
     (let* ((source (current-buffer))
-           (owner (or (buffer-base-buffer) source))
            (begin (point-min))
            (native (fboundp 'internal--buffer-snapshot))
-           (old (and native (gethash owner cf-emacs--snapshot-cache)))
+           (old (and native (internal--snapshot-root)))
            (view (and old (buffer-narrowed-p)
                       (fboundp 'internal--snapshot-restrict)
                       (internal--snapshot-restrict old)))
@@ -61,12 +56,9 @@ to submit edits to the original buffer.  Read-only buffers can be read."
                               (buffer-substring-no-properties begin (point-max)))))))
       (unless storage
         (user-error "Expected Unicode text without raw bytes or surrogates"))
-      (when (and native (not view) (not (eq old storage)))
-        (puthash owner storage cf-emacs--snapshot-cache))
       (cf-emacs--snapshot-create
        :buffer source :tick (buffer-chars-modified-tick) :begin begin
-       :size (- (point-max) begin) :storage storage
-       :parent (and view (not (eq view old)) old)))))
+       :size (- (point-max) begin) :storage storage))))
 
 
 (defun cf-emacs-snapshot-text (snapshot &optional start end)
@@ -189,8 +181,7 @@ past the line end.  Do not round or spill into the next line."
 (defun cf-emacs--full-snapshot-for-edit (storage)
   "Return a current full-buffer root enclosing the narrowed STORAGE."
   (when (and storage (buffer-narrowed-p) (fboundp 'internal--snapshot-restrict))
-    (let ((root (gethash (or (buffer-base-buffer) (current-buffer))
-                         cf-emacs--snapshot-cache)))
+    (let ((root (internal--snapshot-root)))
       ;; Check before running any hooks.  They can capture intermediate
       ;; versions, replacing both the cache entry and its edit history.
       (when (and root (not (eq root storage)))
@@ -232,9 +223,7 @@ their hooks run with the original restriction starting at BEGIN."
                 (internal--snapshot-replace (+ begin a) (+ begin b) replacement)))
             ;; A mismatch must abort while rollback is still possible.
             (when (and storage (not (stringp storage)))
-              (puthash (or (buffer-base-buffer) (current-buffer))
-                       (cf-emacs--verify-batch storage batch begin full)
-                       cf-emacs--snapshot-cache))))))))
+              (cf-emacs--verify-batch storage batch begin full))))))))
 
 (defvar cf-emacs--committing nil
   "Base buffers with an active snapshot transaction on this call stack.")

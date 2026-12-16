@@ -587,7 +587,7 @@
                                 suffix)))
           (should (equal (buffer-string) expected))
           (unless (eq mode 'stale)
-            (let ((root (gethash (current-buffer) cf-emacs--snapshot-cache)))
+            (let ((root (internal--snapshot-root)))
               (should (eq root (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
               (should (equal expected (internal--snapshot-copy-text root))))
             (undo-only 1)

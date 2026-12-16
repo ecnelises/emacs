@@ -110,7 +110,9 @@ A snapshot taken after narrow-to-region contains only accessible text.
 When a current snapshot already covers that region, the editor shares
 its storage.  If the cached snapshot covers the whole buffer, a batch
 edit in the narrowed region also updates the full snapshot for the
-next save.  Base and indirect buffers share this storage.  An edit
+next save.  The base buffer keeps the last published root across garbage
+collection.  Base and indirect views use its line index for forward and
+backward motion when it covers the whole current text.  An edit
 still targets the view that requested it and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.

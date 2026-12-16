@@ -49,7 +49,7 @@
       (widen)
       (should (equal (buffer-string) (concat "<a" text "b>")))
       (should (equal (internal--snapshot-copy-text
-                      (gethash (current-buffer) cf-emacs--snapshot-cache))
+                      (internal--snapshot-root))
                      (buffer-string)))
       (undo-only 1)
       (should (equal (buffer-string) "<ab>")))))
@@ -134,14 +134,13 @@
 
 (ert-deftest core-file-async-shared-insertion ()
   ;; Inspect the exact published root even if GC runs before the callback.
-  (let ((cf-emacs--snapshot-cache (make-hash-table :test 'eq))
-        (text (make-string 1200000 ?中)))
+  (let ((text (make-string 1200000 ?中)))
     (core-with-read-file (encode-coding-string text 'utf-8-unix)
       (insert "😀b")
       (goto-char 2)
       (let ((old (cf-emacs-buffer-snapshot)))
         (should (equal (length text) (core-read-result path)))
-        (let ((storage (gethash (current-buffer) cf-emacs--snapshot-cache)))
+        (let ((storage (internal--snapshot-root)))
           (should storage)
           (should (<= (internal--snapshot-copied-bytes storage) 5))
           (garbage-collect)
@@ -361,7 +360,6 @@
     (core-with-read-file (encode-coding-string text coding)
       (let* ((calls 0)
              (find-file-hook (list (lambda () (cl-incf calls))))
-             (cf-emacs--snapshot-cache (make-hash-table :test 'eq))
              (buffer (core-read-result path nil t)))
         (should (bufferp buffer))
         (unwind-protect
@@ -378,7 +376,7 @@
               (should (equal buffer-file-number
                              (file-attribute-file-identifier (file-attributes path))))
               (should (verify-visited-file-modtime buffer))
-              (let ((root (gethash buffer cf-emacs--snapshot-cache)))
+              (let ((root (internal--snapshot-root buffer)))
                 (should (zerop (internal--snapshot-copied-bytes root)))
                 (garbage-collect)
                 (should (equal (internal--snapshot-copy-text root) text)))

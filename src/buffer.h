@@ -334,6 +334,9 @@ struct buffer
   /* The last name of this buffer before it was renamed or killed.  */
   Lisp_Object last_name_;
 
+  /* Last published immutable text, traced with its base buffer.  */
+  Lisp_Object snapshot_root_;
+
   /* The name of the file visited in this buffer, or nil.  */
   Lisp_Object filename_;
 

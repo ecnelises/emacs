@@ -31,6 +31,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "charset.h"
 #include "region-cache.h"
 #include "core/newline.h"
+#ifdef EMACS_CORE
+# include "core/snapshot.h"
+#endif
 #include "blockinput.h"
 #include "intervals.h"
 #include "pdumper.h"
@@ -722,6 +725,32 @@ find_newline_internal (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
       else
 	end = BEGV, end_byte = BEGV_BYTE;
     }
+#ifdef EMACS_CORE
+  /* A complete published root indexes every LF, including across
+     restrictions.  Do not borrow it across a quit check.  */
+  struct buffer *owner = current_buffer->base_buffer
+    ? current_buffer->base_buffer : current_buffer;
+  Lisp_Object root = BVAR (owner, snapshot_root);
+  if (!NILP (root) && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    {
+      const struct Lisp_Snapshot *s = XSNAPSHOT (root);
+      struct emacs_rope_position pos;
+      ptrdiff_t found;
+      if (s->version == CHARS_MODIFF && s->begin == BEG
+          && s->characters == Z - BEG && s->bytes == Z_BYTE - BEG_BYTE
+          && emacs_rope_find_newline (s->rope, start - BEG, end - BEG,
+                                      count, &found, &pos))
+        {
+          if (counted)
+            *counted = found;
+          if (bytepos)
+            *bytepos = BEG_BYTE + pos.byte;
+          if (allow_quit)
+            maybe_quit ();
+          return BEG + pos.character;
+        }
+    }
+#endif
   if (end_byte == -1)
     end_byte = CHAR_TO_BYTE (end);
 

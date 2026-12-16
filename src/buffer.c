@@ -736,7 +736,8 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
       Lisp_Object obj;
 
       /* Don't touch the `name' which should be unique for every buffer.  */
-      if (offset == PER_BUFFER_VAR_OFFSET (name))
+      if (offset == PER_BUFFER_VAR_OFFSET (name)
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_root))
 	continue;
 
       obj = per_buffer_value (from, offset);
@@ -2179,6 +2180,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   bset_last_name (b, BVAR (b, name));
   bset_name (b, Qnil);
+  b->snapshot_root_ = Qnil;
 
   block_input ();
   if (b->base_buffer)

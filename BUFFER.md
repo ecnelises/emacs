@@ -64,9 +64,10 @@ digest still visits all bytes of the range.
 
 ## Shared views in the local editor
 
-The base buffer identifies a single text owner in both the native
-snapshot and the weak Elisp cache. Full views at the same character tick
-reuse the same root. A narrower view is derived only when the cached
+The base buffer owns one GC-traced snapshot slot shared by all its
+indirect views. Publication from capture, file load or transaction
+updates that slot. Full views at the same character tick reuse the
+same root. A narrower view is derived only when the cached
 range contains it. Otherwise the editor captures the accessible text
 from the gap. The cache holds one reference per base, so disjoint views
 without an enclosing snapshot can still displace each other.
@@ -76,8 +77,10 @@ Both ends use zero-based scalar offsets. Complete pages and leaves are
 retained. For a partial leaf the new index aliases the selected bytes
 through the original shared owner and rebuilds the sparse prefixes for
 that range. The slice is readable after the parent dies. Empty ranges
-allocate no leaves. A live Elisp view also pins its enclosing root for
-later transaction verification.
+allocate no leaves. A view no longer needs a parent field. Publication
+replaces the base reference. Killing the base clears it. An ordinary edit
+can leave a stale baseline resident until recapture. This costs up to
+one retained version per base, in addition to any explicit readers.
 
 In a macOS terminal test with a 16 MiB ASCII base, a fresh indirect
 view captured the middle 8 MiB and inserted a three-byte character.
@@ -90,6 +93,29 @@ Point, restrictions, hooks and read-only checks remain local to the
 requesting view. Character ticks and undo remain shared. A killed view
 cannot authorize writes through a surviving base. Only the base can
 start an asynchronous save. Public Elisp and Scheme APIs are unchanged.
+
+## Indexed line motion
+
+When a full Unicode root matches the current character tick and both
+lengths, `find_newline_internal` sends scalar bounds to the rope. It
+subtracts LF ranks and locates the matching line start, including the
+byte position needed by redisplay. Both directions return the position
+after the matching LF. Short scans and long jumps use the same rule.
+Missing, partial and stale versions still use the old scanner. A query
+does not trigger capture.
+
+Run from the repository root after building the Terminal preset.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/line-motion-benchmark.el -f core-benchmark-line-motion
+```
+
+On macOS the median of three trials for 100 pairs of long jumps was
+735.223 ms before publication and 0.081 ms with the index. Each pair
+starts at the beginning, moves 600,000 lines forward and 400,000 back.
+The benchmark checks the position sum and disables the region cache
+in both cases. It excludes capture, uses repeated targets and measures
+neither interactive redisplay nor short-distance motion.
 
 ## Baseline
 

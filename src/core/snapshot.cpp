@@ -927,6 +927,36 @@ emacs_rope_line_at (const emacs_rope *rope, size_t character, size_t *line)
   return true;
 }
 
+bool
+emacs_rope_find_newline (const emacs_rope *rope, size_t start, size_t limit,
+                         ptrdiff_t count, ptrdiff_t *found,
+                         emacs_rope_position *result)
+{
+  if (!rope || !result || !found || !count
+      || (count > 0 ? start > limit : start < limit)
+      || start > rope->index.characters () || limit > rope->index.characters ())
+    return false;
+  const auto &index = rope->index;
+  size_t first = index.line_at (start);
+  size_t last = index.line_at (limit);
+  // Unsigned subtraction handles PTRDIFF_MIN without negating it.
+  size_t distance = count > 0 ? last - first : first - last;
+  size_t wanted = count > 0 ? size_t (count) : 0 - size_t (count);
+  if (wanted <= distance)
+    {
+      size_t line = count > 0 ? first + wanted : first - wanted + 1;
+      *result = index.line_start (line);
+      *found = count;
+    }
+  else
+    {
+      result->character = limit;
+      emacs_rope_byte_offset (rope, limit, &result->byte);
+      *found = count > 0 ? ptrdiff_t (distance) : -ptrdiff_t (distance);
+    }
+  return true;
+}
+
 size_t
 emacs_rope_shared_pages (const emacs_rope *rope)
 {

@@ -317,8 +317,8 @@ Ten uncached captures took 114 ms with GC deferred. The initial page-only
 implementation took 22.4 ms for 1000 line reads in one local run. These
 are repeated lookups on one input, not random-access latency guarantees.
 
-With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
-reference root per base buffer. Matching text ownership, character tick,
+With `(cf-emacs-capability-p 'shared-snapshot)`, each base buffer owns
+one GC-traced reference to its last published root. Matching text ownership, character tick,
 accessible start, character count and byte count allow immediate reuse.
 After narrowing, `internal--snapshot-restrict` checks that the cached
 root belongs to the same base and tick and covers the requested region.
@@ -329,11 +329,13 @@ keep the originating view for user-facing operations. Killing that view
 prevents pending edits, even when the underlying text remains live.
 
 Reading a view leaves the wider root and its edit history in place.
-A live narrowed snapshot holds
-its parent storage across GC, including while waiting for a file reader
-or Chez process. A small view can therefore keep a large immutable root
-alive. The weak cache alone does not retain that root. Release finished
-views when retaining just a text excerpt is sufficient.
+A narrowed snapshot retains the leaves it uses. The base retains the
+published root across GC even if no Lisp client holds a snapshot. A
+clone does not copy that reference. The next publication replaces it,
+and killing the base clears it. Portable dumps omit this runtime state.
+Ordinary edits can therefore leave a stale baseline resident until
+the next capture. Line motion checks the character tick, multibyte
+mode, origin and both lengths before using the shared LF index.
 
 A later full-buffer save can replay ordinary edits since that capture.
 If the view extends outside the root or the tick has changed, ordinary
@@ -437,8 +439,8 @@ range covers it completely and the old root references the same immutable
 bytes at the mapped offset. It compares every other leaf directly across
 the gap, including all inserted file data. A missing or unusable history
 falls back to comparing every byte. Verification still walks the proposed
-leaf index on the editor thread. The weak cache can reuse the verified
-root until GC reclaims it. Ordinary editing and undo still modify the gap
+leaf index on the editor thread. The base retains the verified root
+for the next reader. Ordinary editing and undo still modify the gap
 buffer.
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
@@ -559,6 +561,11 @@ Lisp_Object has the same representation as a native pointer.
 ## Extension migration
 
 The public module ABI and existing hook signatures are unchanged.
+Rebuild the editor, portable dump and bundled Lisp together after the
+buffer layout change. Private `cf-emacs--snapshot-cache` and the private
+snapshot parent field are gone. Use `cf-emacs-buffer-snapshot` and
+`cf-emacs-snapshot-text` to read the accessible range. Scheme callers
+keep the same protocol.
 Rebuild the editor with its preloaded Lisp to pick up the change to
 `primitive-undo`. Undoing a deletion now restores markers in sibling
 views of the same text. A hook that detaches a marker or moves it to

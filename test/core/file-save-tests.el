@@ -111,7 +111,7 @@
       (let (saved)
         (should (eq t (core-save-result
                        (lambda (_process)
-                         (setq saved (gethash buffer cf-emacs--snapshot-cache))))))
+                         (setq saved (internal--snapshot-root buffer))))))
         (should (buffer-narrowed-p))
         (should-not (buffer-modified-p))
         (widen)
@@ -131,10 +131,10 @@
       (cf-emacs-buffer-snapshot)
       (narrow-to-region 100005 100008)
       (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[0 1 "文"] [2 3 "!!"]])
-      (let ((published (gethash buffer cf-emacs--snapshot-cache)) saved)
+      (let ((published (internal--snapshot-root buffer)) saved)
         (should (eq t (core-save-result
                        (lambda (_process)
-                         (setq saved (gethash buffer cf-emacs--snapshot-cache))))))
+                         (setq saved (internal--snapshot-root buffer))))))
         (if newline
             (progn
               (should-not (eq published saved))
@@ -155,12 +155,12 @@
           (with-current-buffer view
             (narrow-to-region 2 4)
             (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[0 2 "新😀"]])
-            (setq updated (cf-emacs-buffer-snapshot)))
+            (setq updated (internal--snapshot-root)))
         (kill-buffer view))
       (garbage-collect)
       (should-not (cf-emacs-snapshot-current-p original))
       (should (eq t (core-save-result)))
-      (should (eq (cf-emacs--snapshot-parent updated)
+      (should (eq updated
                   (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
       (should (equal (core-saved-bytes path)
                      (encode-coding-string "o新😀\n" 'utf-8-unix))))))

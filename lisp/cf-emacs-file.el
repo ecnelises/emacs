@@ -276,8 +276,7 @@ CALLBACK receives the character count on success or an error on failure."
             (with-current-buffer buffer
               (set-buffer-multibyte t)
               (let ((buffer-undo-list t))
-                (puthash buffer (internal--snapshot-load fragment)
-                         cf-emacs--snapshot-cache))
+                (internal--snapshot-load fragment))
               (set-buffer-modified-p nil)
               (set-buffer-auto-saved)
               (setq buffer-file-name path)

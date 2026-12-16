@@ -1712,6 +1712,7 @@ static Lisp_Object
 publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 {
   Lisp_Object result = bind_snapshot (s, allocated);
+  XBUFFER (s->source)->snapshot_root_ = result;
   struct snapshot_history *history = current_buffer->text->snapshot_history;
   if (history)
     {
@@ -1723,6 +1724,20 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
       history->count = 0;
     }
   return result;
+}
+
+DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
+       Sinternal__snapshot_root, 0, 1, 0,
+       doc: /* Return the last published snapshot of BUFFER's shared text.
+BUFFER defaults to the current buffer.  The root can be stale or wider
+than the current restriction.  Check it before reading current text.  */)
+  (Lisp_Object buffer)
+{
+  struct buffer *b = decode_buffer (buffer);
+  if (!BUFFER_LIVE_P (b))
+    return Qnil;
+  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+  return BVAR (owner, snapshot_root);
 }
 
 DEFUN ("internal--snapshot-restrict", Finternal__snapshot_restrict,
@@ -5606,6 +5621,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__snapshot_root);
   defsubr (&Sinternal__snapshot_restrict);
   defsubr (&Sinternal__page_digest);
   defsubr (&Sinternal__snapshot_load);

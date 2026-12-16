@@ -188,9 +188,7 @@ Each preview freezes the current selection.  Use q to return to review."
                 (cl-incf offset (+ (- a b) (length text))))))
           (with-current-buffer preview
             (buffer-disable-undo)
-            (puthash preview
-                     (internal--snapshot-load (cf-emacs--snapshot-storage candidate))
-                     cf-emacs--snapshot-cache)
+            (internal--snapshot-load (cf-emacs--snapshot-storage candidate))
             (set-buffer-modified-p nil)
             (goto-char (1+ offset))
             (cf-emacs-preview-mode))

@@ -4,6 +4,79 @@
 (require 'ert)
 (require 'cf-emacs-refactoring)
 
+(defun core-snapshot--replace-root (base weak)
+  (let (view)
+    (insert "前😀\n" (make-string 90000 ?中))
+    (puthash 'root (internal--buffer-snapshot) weak)
+    (setq view (make-indirect-buffer base " *root-clone*" t))
+    (text-mode)
+    (garbage-collect)
+    ;; ERT captures assertion arguments.  Only pass it counts,
+    ;; so the test does not retain the superseded root itself.
+    (should (= 1 (hash-table-count weak)))
+    (with-current-buffer view
+      (narrow-to-region 1 3))
+    ;; A live clone must not retain a superseded base root.
+    (insert "!")
+    (cf-emacs-buffer-snapshot)
+    view))
+
+(ert-deftest core-snapshot-root-lifetime ()
+  (let ((base (generate-new-buffer " *root-owner*"))
+        (weak (make-hash-table :weakness 'value))
+        view)
+    (unwind-protect
+        (with-current-buffer base
+          (setq view (core-snapshot--replace-root base weak))
+          (garbage-collect)
+          (should (zerop (hash-table-count weak)))
+          (should (eq (internal--snapshot-root) (internal--snapshot-root view)))
+          (with-current-buffer view
+            (should (equal "前😀" (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot))))))
+      (when (buffer-live-p base) (kill-buffer base)))
+    (should-not (internal--snapshot-root base))
+    (should-not (internal--snapshot-root view))))
+
+(ert-deftest core-snapshot-indexed-line-motion ()
+  (cl-labels ((motions ()
+                (let (results)
+                  (dolist (n '(-100 -3 -2 -1 0 1 2 3 100))
+                    (cl-loop for p from (point-min) to (point-max) do
+                             (goto-char p)
+                             (push (list (forward-line n) (point)
+                                         (position-bytes (point))
+                                         (line-beginning-position n)
+                                         (line-end-position n))
+                                   results)))
+                  results)))
+    (dolist (text '("中😀\n\n文a\nß" "\n中\n\n" "a😀" "" "\n"))
+      (with-temp-buffer
+        (insert "prefix\n" text "\nend")
+        (let* ((view (make-indirect-buffer (current-buffer) " *motion*"))
+               (expected (with-current-buffer view
+                           (narrow-to-region 8 (+ 8 (length text)))
+                           (motions))))
+          (unwind-protect
+              (progn
+                (cf-emacs-buffer-snapshot)
+                (with-current-buffer view
+                  (should (equal expected (motions)))))
+            (kill-buffer view)))))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "a\nb\nc")
+      (cf-emacs-buffer-snapshot)
+      ;; Same byte and character length, different LF ranks.
+      (subst-char-in-region 1 6 ?\n ?x)
+      (goto-char 1)
+      (should (= (forward-line 2) 1))
+      (should (= (point) 6))
+      (cf-emacs-buffer-snapshot)
+      (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[1 2 "\n"]])
+      (goto-char 1)
+      (forward-line 1)
+      (should (= (point) 3)))))
+
 (ert-deftest core-marker-relocation ()
   ;; START, interior, END and trailing boundaries use different rules.
   (dolist (pt '(1 2 3 4 5))
@@ -646,7 +719,7 @@
                                 [[0 1 "😀文"] [2 4 ""] [5 5 "!"]])
           (should (equal "😀文be!" (buffer-string)))
           (should (equal "😀文be!" (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)))))
-        (let ((root (gethash (current-buffer) cf-emacs--snapshot-cache)))
+        (let ((root (internal--snapshot-root)))
           (should (eq root (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
           (should (< (internal--snapshot-copied-bytes root) 70000))
           (should (equal (internal--snapshot-copy-text root)
@@ -724,7 +797,7 @@
            (full (cf-emacs-buffer-snapshot))
            (view (make-indirect-buffer base " *snapshot-shared*"))
            (other (make-indirect-buffer base " *snapshot-sibling*"))
-           before saved calls)
+           before saved published calls)
       (unwind-protect
           (progn
             (with-current-buffer other
@@ -750,7 +823,8 @@
                 (cf-emacs-apply-edits part [[1 2 "新字"]])
                 (should (equal calls (list view)))
                 (should (equal (buffer-string) "😀新字b\n"))
-                (setq saved (cf-emacs-buffer-snapshot))))
+                (setq saved (cf-emacs-buffer-snapshot)
+                      published (internal--snapshot-root))))
             (should-not (cf-emacs-snapshot-current-p full))
             (should-error (cf-emacs-apply-edits before [[0 1 "x"]]))
             (with-current-buffer other
@@ -760,7 +834,7 @@
             (should-not (cf-emacs-snapshot-current-p saved))
             (should (equal (cf-emacs-snapshot-text saved) "😀新字b\n"))
             (let ((next (cf-emacs-buffer-snapshot)))
-              (should (eq (cf-emacs--snapshot-parent saved)
+              (should (eq published
                           (cf-emacs--snapshot-storage next)))
               (should (equal (cf-emacs-snapshot-text next) (buffer-string))))
             (undo-only 1)
