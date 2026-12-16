@@ -565,6 +565,79 @@
         (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot))
                        (buffer-string)))))))
 
+(defun core-snapshot--published (text)
+  (let ((root (internal--snapshot-root)))
+    (should root)
+    (should (eq root (internal--snapshot-restrict root)))
+    (should (equal text (internal--snapshot-copy-text root)))
+    root))
+
+(ert-deftest core-snapshot-buffer-initialization ()
+  (let* ((name (generate-new-buffer-name "live-α"))
+         observed
+         (buffer-list-update-hook
+          (list (lambda ()
+                  (when-let* ((b (get-buffer name)))
+                    (unless observed
+                      (setq observed (internal--snapshot-root b)))))))
+         (buf (get-buffer-create name)))
+    (unwind-protect
+        (with-current-buffer buf
+          (should (eq observed (core-snapshot--published "")))
+          (insert "A中😀")
+          (garbage-collect)
+          (core-snapshot--published "A中😀")
+          (should (equal "" (internal--snapshot-copy-text observed)))
+          (set-buffer-multibyte nil)
+          (should-not (internal--snapshot-restrict (internal--snapshot-root)))
+          (insert "!")
+          (set-buffer-multibyte t)
+          (core-snapshot--published "A中😀!"))
+      (kill-buffer buf)))
+  (with-temp-buffer
+    (insert "private")
+    (should-not (internal--snapshot-root))))
+
+(ert-deftest core-snapshot-decoded-file ()
+  (dolist (case '((utf-8-unix "" nil)
+                  (utf-8-unix "前😀後\n" nil)
+                  (utf-8-with-signature-dos "A\n中\n😀" t)
+                  (utf-16le-with-signature-unix "前😀後\n" t)
+                  (iso-latin-1-unix "café\n" t)))
+    (let ((path (make-temp-file "snapshot-" nil ".txt"))
+          (text (cadr case))
+          (coding-system-for-write (car case))
+          (coding-system-for-read (and (nth 2 case) (car case)))
+          buf)
+      (unwind-protect
+          (progn
+            (write-region text nil path nil 'silent)
+            (setq buf (find-file-noselect path))
+            (with-current-buffer buf
+              (let ((loaded (core-snapshot--published text)))
+                (goto-char (point-min))
+                (insert "先")
+                (core-snapshot--published (concat "先" text))
+                (should (equal text (internal--snapshot-copy-text loaded)))
+                (set-buffer-modified-p nil)))
+            (kill-buffer buf)
+            (setq buf (generate-new-buffer "decoded"))
+            (with-current-buffer buf
+              (insert "左右")
+              (goto-char 2)
+              (let (seen)
+                (add-hook 'after-change-functions
+                          (lambda (&rest _)
+                            (setq seen (core-snapshot--published
+                                        (concat "左" text "右"))))
+                          nil t)
+                (insert-file-contents path)
+                (unless (equal text "") (should seen)))))
+        (when (buffer-live-p buf)
+          (with-current-buffer buf (set-buffer-modified-p nil))
+          (kill-buffer buf))
+        (delete-file path)))))
+
 (ert-deftest core-snapshot-live-ordinary-edits ()
   (with-temp-buffer
     (buffer-enable-undo)

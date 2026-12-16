@@ -30,6 +30,7 @@ begin_buffer_edit (void)
     : NULL;
 }
 
+extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, const unsigned char *,
                                       ptrdiff_t, ptrdiff_t);

@@ -35,6 +35,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "commands.h"
 #include "character.h"
 #include "buffer.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
 #include "region-cache.h"
 #include "indent.h"
 #include "blockinput.h"
@@ -679,6 +682,12 @@ even if it is dead.  The return value is never nil.  */)
   XSETBUFFER (buffer, b);
   Vbuffer_alist = nconc2 (Vbuffer_alist, list1 (Fcons (name, buffer)));
 
+#ifdef EMACS_CORE
+  /* Throwaway buffers such as with-temp-buffer opt in on first capture.
+     Publish before a buffer-list hook can write the first character.  */
+  if (initialized && !b->inhibit_buffer_hooks)
+    initialize_empty_snapshot (b);
+#endif
   run_buffer_list_update_hook (b);
 
   return buffer;
@@ -3043,6 +3052,15 @@ current buffer is cleared.  */)
 	}
     }
 
+#ifdef EMACS_CORE
+  /* Binary edits have no Unicode root.  Rebuild only once the marker
+     positions and indirect buffers agree on character boundaries.  */
+  if (NILP (flag))
+    current_buffer->snapshot_root_ = Qnil;
+  else if (initialized && !current_buffer->inhibit_buffer_hooks)
+    Finternal__buffer_snapshot (Qnil);
+#endif
+
   /* Restore the modifiedness of the buffer.  */
   if (!modified_p && !NILP (Fbuffer_modified_p (Qnil)))
     Fset_buffer_modified_p (Qnil);
@@ -4985,6 +5003,12 @@ init_buffer (void)
   Fset_buffer (Fget_buffer_create (scratch, Qnil));
   if (NILP (BVAR (&buffer_defaults, enable_multibyte_characters)))
     Fset_buffer_multibyte (Qnil);
+
+#ifdef EMACS_CORE
+  /* The portable dump deliberately omits native roots.  */
+  if (initialized && BEG == Z && NILP (BVAR (current_buffer, snapshot_root)))
+    initialize_empty_snapshot (current_buffer);
+#endif
 
   char const *pwd = emacs_wd;
 

@@ -109,7 +109,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #  include <sys/inotify.h>
 #  define FILE_TICK_WATCH 1
 # endif
-# include "core/snapshot.h"
+# include "snapshot-history.h"
 #endif
 #include <tempname.h>
 
@@ -5348,6 +5348,15 @@ by calling `format-decode', which see.  */)
       adjust_after_insert (PT, PT_BYTE, PT + inserted, PT_BYTE + inserted,
 			   inserted);
     }
+
+#ifdef EMACS_CORE
+  /* Streamed decoders can write many chunks before the text settles.
+     Publish once, before readers in the change hooks can observe it.  */
+  if (BEGV == BEG && ZV == Z && !current_buffer_rope ()
+      && !NILP (BVAR (current_buffer, enable_multibyte_characters))
+      && (!NILP (visit) || !NILP (BVAR (current_buffer, snapshot_root))))
+    Finternal__buffer_snapshot (Qnil);
+#endif
 
   /* Call after-change hooks for the inserted text, aside from the case
      of normal visiting (not with REPLACE), which is done in a new buffer

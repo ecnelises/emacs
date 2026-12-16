@@ -289,6 +289,11 @@ cloning on macOS.  Hooks and backup naming still run synchronously.
 Use ordinary save-buffer for links, custom writers and other encodings.
 C-x C-s is unchanged.
 
+In CMake builds, ordinary multibyte buffers start with an empty Rope.
+Opening a Unicode file builds its index during decoding, so the first
+snapshot can reuse it.  This shifts work into file loading.  The editor
+still keeps a gap buffer alongside the Rope.  See BUFFER.md for timings.
+
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
 share immutable text blocks and index pages across snapshots.  A single

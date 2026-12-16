@@ -228,6 +228,35 @@ capturing the root. The benchmark measures allocation and copying of
 plain strings. The regression test also checks properties, undo, raw
 bytes and 500 ranges against an independent flat string.
 
+## Decoded file visits
+
+An initial insertion builds indexed leaves directly from the supplied
+bytes. When the decoder leaves one complete run at the gap tail, the
+writer uses that span before updating the gap and publishes the new
+version before change hooks. For streamed conversions in a full buffer,
+file insertion captures settled text once if a visit or a previously
+published root requires it. Independent detached loads retain their own
+root. Binary buffers and invalid Unicode cannot supply a Unicode root.
+The gap still holds a second copy of ordinary file contents.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el -f core-benchmark-buffer-load
+```
+
+The macOS Terminal benchmark visits a freshly written 16 MiB mixed
+UTF-8 file in three fresh buffers per build. It fixes the coding system,
+defers GC, checks the length and final row, and excludes major-mode
+setup. Median times in milliseconds were as follows.
+
+| Publication | File visit | First public snapshot | Combined |
+| --- | ---: | ---: | ---: |
+| On demand | 41.913 | 12.052 | 53.965 |
+| During load | 54.377 | 0.002 | 54.378 |
+
+First snapshot acquisition now reuses the loaded root. Total time was
+similar across these trials. Readers that never take a snapshot still
+pay the indexing cost during the visit.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`

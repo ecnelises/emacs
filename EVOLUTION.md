@@ -304,6 +304,15 @@ leaf has 31 entries (248 bytes before allocation and ownership overhead).
 The page directory also stores UTF-16 start offsets and page totals,
 so a shared page can move when an earlier edit changes the unit count.
 
+Ordinary multibyte buffers publish an empty root before the first
+buffer-list callback. The startup buffer acquires its root after dump
+restore. Buffers created with inhibited buffer hooks (including
+`with-temp-buffer`) can still opt in by requesting a snapshot. Switching
+to unibyte mode drops the owner's root. Returning to multibyte mode
+reindexes ordinary buffers after updating indirect views. Previously
+held snapshots stay readable. Elisp and Chez callers keep the same API
+and must still handle buffers containing non-Unicode bytes.
+
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar
 scans, at most 1027 bytes each. A line spanning many pages requires copying

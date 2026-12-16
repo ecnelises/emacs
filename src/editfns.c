@@ -1722,18 +1722,42 @@ static Lisp_Object
 install_snapshot (Lisp_Object result, ptrdiff_t origin)
 {
   struct Lisp_Snapshot *s = XSNAPSHOT (result);
-  XBUFFER (s->source)->snapshot_root_ = result;
-  struct snapshot_history *history = current_buffer->text->snapshot_history;
+  struct buffer *owner = XBUFFER (s->source);
+  owner->snapshot_root_ = result;
+  struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
     {
-      history->version = CHARS_MODIFF;
-      history->exact_through = CHARS_MODIFF;
+      history->version = s->version;
+      history->exact_through = s->version;
       history->begin = s->begin;
       history->base_bytes = s->bytes;
       history->origin = origin;
       history->count = 0;
     }
   return result;
+}
+
+/* The new buffer need not be current.  Avoid switching views or
+   running Lisp during initialization.  */
+void
+initialize_empty_snapshot (struct buffer *b)
+{
+  eassert (!b->base_buffer && BUF_Z (b) == BEG);
+  if (NILP (BVAR (b, enable_multibyte_characters)))
+    return;
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = emacs_rope_from_utf8 (NULL, 0, &allocated);
+  if (!s->rope)
+    memory_full (0);
+  consing_until_gc -= (ptrdiff_t) allocated;
+  XSETBUFFER (s->source, b);
+  s->version = BUF_CHARS_MODIFF (b);
+  s->begin = BEG;
+  Lisp_Object root;
+  XSETPSEUDOVECTOR (root, s, PVEC_SNAPSHOT);
+  install_snapshot (root, BEG_BYTE);
 }
 
 static Lisp_Object
@@ -1750,7 +1774,11 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
 {
   struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
   size_t allocated;
-  next->rope = emacs_rope_edit (current_buffer_rope (), &edit, 1, NULL, &allocated);
+  /* A first insert already supplies the entire input.  Index and
+     validate it in one pass without planning a splice into empty text.  */
+  next->rope = Z == BEG
+    ? emacs_rope_capture (NULL, chars, data, bytes, NULL, 0, &allocated)
+    : emacs_rope_edit (current_buffer_rope (), &edit, 1, NULL, &allocated);
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)

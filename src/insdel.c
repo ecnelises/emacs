@@ -1150,11 +1150,30 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
      prepare_to_modify_buffer was already called by the deletion part
      of this dance.  */
   invalidate_buffer_caches (current_buffer, GPT, GPT);
+#ifdef EMACS_CORE
+  /* decode_coding_gap leaves a complete decoded run at the tail.
+     Head writes can be intermediate decoder chunks or a detached load
+     with its own root.  Do not index those chunks individually.  */
+  struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes, nbytes, nchars)
+    : Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (!NILP (candidate))
+    record_gc_roots (&candidate, 1);
+#endif
   record_insert (GPT, nchars);
   modiff_incr (&MODIFF, nchars);
   note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
 
   insert_from_gap_1 (nchars, nbytes, text_at_gap_tail);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      publish_buffer_edit (candidate);
+      unbind_to (roots, Qnil);
+    }
+#endif
 
   adjust_markers_for_insert (ins_charpos, ins_bytepos,
 			     ins_charpos + nchars, ins_bytepos + nbytes,
