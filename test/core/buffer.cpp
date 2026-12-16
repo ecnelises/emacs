@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "buffer.hpp"
+#include "blake3.h"
+
+#include <cstdlib>
+#include <stdexcept>
+
+using namespace emacs::text;
+
+static void
+check (bool ok)
+{
+  if (!ok)
+    std::abort ();
+}
+
+static void
+verify (Snapshot s, std::string_view bytes)
+{
+  auto &text = s.text ();
+  check (text.bytes () == bytes.size ());
+  check (text.read (0, text.characters ()) == bytes);
+  check (text.span (bytes.size ()).empty ());
+  char flat[65], tree[65];
+  emacs_blake3_hex (reinterpret_cast<const unsigned char *> (bytes.data ()),
+                    bytes.size (), flat);
+  text.digest (tree);
+  check (std::string_view (tree) == flat);
+}
+
+int
+main ()
+{
+  Buffer b ("中😀abc", 2), other ("中😀abc");
+  auto first = b.snapshot ();
+  check (first.text ().read (1, 2) == "😀");
+  Transaction tx (first);
+  tx.insert (0, "!");
+  tx.replace (1, 2, std::string ("x\0y", 3));
+  tx.erase (3, 5);
+  check (other.commit (tx) == Result::stale);
+  check (b.commit (tx, 7) == Result::too_large);
+  check (!b.undo ());
+  check (b.commit (tx, 8) == Result::committed);
+  auto second = b.snapshot ();
+  verify (second, std::string ("!中x\0ya", 8));
+  check (b.commit (tx) == Result::stale);
+  check (b.undo ());
+  verify (b.snapshot (), "中😀abc");
+  check (b.snapshot ().revision () == 3 && b.commit (tx) == Result::stale);
+  check (!b.undo ());
+  Transaction bad (b.snapshot ());
+  bad.insert (0, "prefix");
+  bad.insert (1, "\xED\xA0\x80");
+  check (b.commit (bad) == Result::invalid);
+  Transaction overlap (b.snapshot ());
+  overlap.erase (1, 3);
+  overlap.erase (2, 4);
+  check (b.commit (overlap) == Result::invalid);
+  try { b.reset ("\xff"); std::abort (); }
+  catch (const std::invalid_argument &) {}
+  verify (b.snapshot (), "中😀abc");
+  check (b.snapshot ().revision () == 3 && !b.undo ());
+  b.reset ("");
+  verify (b.snapshot (), "");
+  for (int i = 0; i < 3; ++i)
+    {
+      Transaction add (b.snapshot ());
+      add.insert (i, "字");
+      check (b.commit (add) == Result::committed);
+    }
+  check (b.undo () && b.undo () && !b.undo ());
+  verify (b.snapshot (), "字");
+  verify (first, "中😀abc");
+  verify (second, std::string ("!中x\0ya", 8));
+
+  // Vary both BLAKE3 chunk alignment and UTF-8 leaf boundaries.
+  std::string input (32767, 'a');
+  input += "😀";
+  input.append (1024 * 1024, 'b');
+  auto retained = [&] {
+    Buffer large (input, 0);
+    auto original = large.snapshot ();
+    Transaction edit (original);
+    edit.insert (32768, "新");
+    check (large.commit (edit) == Result::committed && !large.undo ());
+    verify (original, input);
+    return large.snapshot ();
+  } ();
+  input.insert (32771, "新");
+  verify (retained, input);
+  check (retained.text ().copied () < 70000);
+}

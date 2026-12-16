@@ -3,6 +3,7 @@
 #define EMACS_REMOTE_SAVE_H
 
 #include "file-stage.h"
+#include "buffer.hpp"
 #include "remote-watch.h"
 #include <algorithm>
 #include <limits>
@@ -40,13 +41,27 @@ copy_range (int source, int output, off_t start, off_t end)
   return true;
 }
 
+inline bool
+write_text (int fd, const emacs::text::TextStorage &text)
+{
+  for (size_t pos = 0; pos < text.bytes (); )
+    {
+      auto part = text.span (pos);
+      if (!send_all (fd, reinterpret_cast<const char *> (part.data ()), part.size ()))
+        return false;
+      pos += part.size ();
+    }
+  return true;
+}
+
 // A save ends the session.  Hold the advisory lock until the source
 // closes so two participating helpers cannot both publish this version.
 inline Save
 replace_range (int source, const char *path, const struct stat &original,
                const RemoteWatch &watch, off_t start, off_t end,
-               const unsigned char *bytes, size_t length)
+               const emacs::text::TextStorage &text)
 {
+  size_t length = text.bytes ();
   if (original.st_uid != geteuid () || original.st_nlink != 1
       || !(original.st_mode & S_IWUSR) || (original.st_mode & 07000)
       || start < 0 || start > end || end > original.st_size)
@@ -97,7 +112,7 @@ replace_range (int source, const char *path, const struct stat &original,
 
   struct stat staged, entry;
   bool ready = copy_range (source, output, 0, start)
-    && send_all (output, reinterpret_cast<const char *> (bytes), length)
+    && write_text (output, text)
     && copy_range (source, output, end, original.st_size)
     && ftruncate (output, kept + length) == 0
     && preserve_metadata (source, output, original, false)

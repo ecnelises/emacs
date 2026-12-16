@@ -2,7 +2,9 @@
 // A single file on stdin/stdout, read-only by default.  No path arguments,
 // shell parsing, directory traversal commands or listening sockets.
 #include "blake3.h"
-#include "snapshot.h"
+#include "buffer.hpp"
+#include <optional>
+#include <stdexcept>
 #include "remote-save.h"
 
 #include <algorithm>
@@ -109,43 +111,38 @@ public:
 class PageBranch
 {
   static constexpr size_t capacity = EMACS_PAGE_DRAFT_BYTES;
-  std::array<unsigned char, capacity> bytes;
-  size_t length = 0;
+  std::optional<emacs::text::Buffer> buffer;
   off_t first = 0, last = 0;
-  unsigned long long revision = 0;
-  std::unique_ptr<emacs_rope, decltype (&emacs_rope_release)> root
-    {nullptr, emacs_rope_release};
-
-  static size_t characters (const unsigned char *data, size_t count)
-  {
-    return std::count_if (data, data + count,
-                          [] (unsigned char c) { return (c & 0xc0) != 0x80; });
-  }
+  bool edited = false;
 
 public:
   void reset (const unsigned char *data, size_t count, off_t offset)
   {
+    std::string_view text (reinterpret_cast<const char *> (data), count);
+    if (buffer)
+      buffer->reset (text);
+    else
+      buffer.emplace (text, 0);
     first = offset;
     last = offset + count;
-    root.reset ();
-    std::copy_n (data, count, bytes.begin ());
-    length = count;
-    ++revision;
+    edited = false;
   }
 
   Status save (std::string_view request, int fd, const char *path,
                const struct stat &st, const RemoteWatch &watch) const
   {
-    if (!root)
+    if (!edited)
       return stale_edit;
+    auto snapshot = buffer->snapshot ();
+    unsigned long long revision = snapshot.revision ();
     char digest[65], expected[112];
-    emacs_blake3_hex (bytes.data (), length, digest);
+    snapshot.text ().digest (digest);
     std::snprintf (expected, sizeof expected, "S %s %llu\n", digest, revision);
     if (request != expected)
       return stale_edit;
     using emacs_stage::Save;
     switch (emacs_stage::replace_range (fd, path, st, watch, first, last,
-                                       bytes.data (), length))
+                                       snapshot.text ()))
       {
       case Save::conflict: return changed;
       case Save::refused: return save_refused;
@@ -180,10 +177,11 @@ public:
       return protocol;
     if (!field (request, count, '\n') || !request.empty () || count > capacity)
       return protocol;
-    if (!revision || expected != revision)
+    if (!buffer || expected != buffer->snapshot ().revision ())
       return stale_edit;
+    auto snapshot = buffer->snapshot ();
     char digest[65];
-    emacs_blake3_hex (bytes.data (), length, digest);
+    snapshot.text ().digest (digest);
     if (known != digest)
       return stale_edit;
 
@@ -195,12 +193,7 @@ public:
       return status;
     if (!watch.matches ())
       return changed;
-    // All replacements borrow the same bounded body and use coordinates
-    // of the acknowledged root.  Validate the whole plan before publishing.
-    std::unique_ptr<emacs_rope_edit_range[]> edits
-      (new (std::nothrow) emacs_rope_edit_range[ranges]);
-    if (!edits)
-      return io_error;
+    emacs::text::Transaction tx (snapshot);
     std::string_view input (body.get (), count);
     for (size_t i = 0; i < ranges; ++i)
       {
@@ -208,30 +201,20 @@ public:
         if (batch && (!field (input, start, ' ') || !field (input, end, ' ')
                       || !field (input, n, '\n') || n > input.size ()))
           return protocol;
-        auto data = reinterpret_cast<const unsigned char *> (input.data ());
-        edits[i] = {start, end, data, n, characters (data, n)};
+        tx.replace (start, end, input.substr (0, n));
         input.remove_prefix (n);
       }
     if (!input.empty ())
       return protocol;
-    size_t allocated;
-    if (!root)
-      root.reset (emacs_rope_capture (nullptr, characters (bytes.data (), length),
-                                      bytes.data (), length, nullptr, 0, &allocated));
-    if (!root)
-      return io_error;
-    decltype (root) next (emacs_rope_edit (root.get (), edits.get (), ranges, &allocated),
-                          emacs_rope_release);
-    if (!next || emacs_rope_end (next.get ()).byte > capacity)
+    if (buffer->commit (tx, capacity) != emacs::text::Result::committed)
       return invalid_edit;
-    length = emacs_rope_end (next.get ()).byte;
-    if (!emacs_rope_copy (next.get (), 0, length, bytes.data ()))
-      return io_error;
-    emacs_blake3_hex (bytes.data (), length, digest);
+    auto next = buffer->snapshot ();
+    next.text ().digest (digest);
     if (!watch.matches ())
       return changed;
-    root.swap (next);
-    if (std::printf ("EDIT %llu %s\n", ++revision, digest) < 0
+    edited = true;
+    unsigned long long revision = next.revision ();
+    if (std::printf ("EDIT %llu %s\n", revision, digest) < 0
         || std::fflush (stdout) != 0)
       return io_error;
     return ok;
@@ -525,8 +508,7 @@ serve (int fd, const char *path, Requests &requests, bool editable)
         return i;
       };
       size_t first = boundary (start), last = boundary (end);
-      if (end - base - (off_t) last > 3 || last < first || (size && first == last)
-          || !emacs_utf8_valid (data.get () + first, last - first))
+      if (end - base - (off_t) last > 3 || last < first || (size && first == last))
         return invalid_utf8;
       size_t count = last - first;
       branch->reset (data.get () + first, count, base + first);
@@ -620,7 +602,18 @@ main (int argc, char **argv)
       && std::printf ("CAPS 2 batch find reverse delta shift%s\n", editable ? " save" : "") < 0)
     result = io_error;
   else
-    result = serve (fd, path, requests, editable);
+    try
+      {
+        result = serve (fd, path, requests, editable);
+      }
+    catch (const std::invalid_argument &)
+      {
+        result = invalid_utf8;
+      }
+    catch (const std::exception &)
+      {
+        result = io_error;
+      }
   close (fd);
   return result;
 }

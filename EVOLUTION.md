@@ -4,6 +4,15 @@ The [README](README) gives the shortest path to a running editor.
 This guide covers the build stages, [extension changes](#extension-migration)
 and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 
+## Current priority
+
+Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
+defines the single-writer and snapshot contracts, the first migrated
+consumer and the 1, 16, 100 and 500 MiB baselines. The next local work
+is shared text ownership across base and indirect views. Keep GUI, TUI,
+Elisp and external Chez working during the transition. The longer-term
+Chez engine migration also needs startup and extension compatibility tests.
+
 ## Platform and feature status
 
 | Preset | Output | Verification |
@@ -1264,9 +1273,12 @@ to include the following page. Once the range loads, **e**
 Unicode buffer with normal local undo. In that buffer use **C-c C-c**
 (`cf-emacs-remote-sync`) to send the current changes to the helper.
 This is an explicit transfer of draft text to the selected host, even
-when the page was opened over SSH. The helper retains a private rope in
-memory. The source file stays read-only, the viewer continues showing
-its original range and synchronization leaves the modified flag alone.
+when the page was opened over SSH. The helper uses a private C++ `Buffer` for
+the range. It checks the revision and digest before applying one
+transaction, hashes the resulting snapshot and streams its leaves
+during an approved save. No flat draft copy survives alongside the rope.
+Synchronization leaves the source file unchanged, keeps the original
+range in the viewer and preserves the modified flag.
 
 Each reader has one attached draft for the whole range. **e** returns that
 buffer, or recreates it from the latest acknowledged text if it was

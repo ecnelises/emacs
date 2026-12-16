@@ -13,6 +13,14 @@ still runs Emacs Lisp and uses the conservative garbage collector.
 The optional Clang plugin checks selected pointer lifetimes across
 Lisp calls.  See EVOLUTION.md for the checks and their limits.
 
+The C++23 Buffer API owns the versioned text of remote page drafts.
+Local editing still uses the gap buffer.  See BUFFER.md for ownership,
+transaction rules and performance measurements.  On Unix, run the
+standalone benchmark with enough space for a 500 MiB temporary file.
+
+    cmake --preset core
+    cmake --build --preset core --target benchmark-buffer
+
 Elisp remains supported alongside an optional Chez Scheme process.
 For a working example, run M-x load-library RET cf-emacs-refactoring
 and M-x cf-emacs-chez-edit on tools/chez/trim.ss in a text buffer.

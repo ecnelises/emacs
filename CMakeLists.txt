@@ -6,7 +6,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
 endif()
 
 add_library(emacs_core STATIC src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
-                              src/core/snapshot.cpp src/core/scene.cpp
+                              src/core/snapshot.cpp src/core/buffer.cpp src/core/scene.cpp
                               src/core/damage.cpp src/core/raster.cpp
                               src/core/regions.cpp src/core/ttykey.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
@@ -77,6 +77,20 @@ if(BUILD_TESTING)
   add_executable(utf16_test test/core/utf16.c)
   target_link_libraries(utf16_test PRIVATE emacs_core)
   add_test(NAME core.utf16 COMMAND utf16_test)
+
+  add_executable(buffer_test test/core/buffer.cpp)
+  target_link_libraries(buffer_test PRIVATE emacs_core)
+  add_test(NAME core.buffer COMMAND buffer_test)
+  if(UNIX)
+    add_executable(buffer_bench EXCLUDE_FROM_ALL test/core/buffer-bench.cpp)
+    target_link_libraries(buffer_bench PRIVATE emacs_core)
+    add_custom_target(benchmark-buffer
+      COMMAND buffer_bench 1
+      COMMAND buffer_bench 16
+      COMMAND buffer_bench 100
+      COMMAND buffer_bench 500
+      DEPENDS buffer_bench USES_TERMINAL VERBATIM)
+  endif()
 
   add_executable(snapshot_test test/core/snapshot.c)
   target_link_libraries(snapshot_test PRIVATE emacs_core)

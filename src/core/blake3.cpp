@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One-shot BLAKE3 for content comparison.  No keyed or XOF modes.
 #include "blake3.h"
+#include "buffer.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -46,20 +47,21 @@ compress (Chain cv, Block m, std::uint64_t counter, Word len, Word flags)
 }
 
 Chain
-subtree (std::span<const unsigned char> bytes, std::uint64_t chunk, Word flags)
+subtree (const auto &read, size_t size, std::uint64_t chunk, Word flags)
 {
-  if (bytes.size () > 1024)
+  if (size > 1024)
     {
       // The left subtree is the largest complete tree strictly smaller
       // than the input.  Only the final compression carries ROOT.
-      size_t split = std::bit_floor (bytes.size () - 1);
-      auto left = subtree (bytes.first (split), chunk, 0);
-      auto right = subtree (bytes.subspan (split), chunk + split / 1024, 0);
+      size_t split = std::bit_floor (size - 1);
+      auto left = subtree (read, split, chunk, 0);
+      auto right = subtree (read, size - split, chunk + split / 1024, 0);
       Block pair;
       std::copy (left.begin (), left.end (), pair.begin ());
       std::copy (right.begin (), right.end (), pair.begin () + 8);
       return compress (iv, pair, 0, 64, parent | flags);
     }
+  auto bytes = read (chunk * 1024, size);
   Chain cv = iv;
   Word first = start;
   for (;;)
@@ -75,13 +77,11 @@ subtree (std::span<const unsigned char> bytes, std::uint64_t chunk, Word flags)
       bytes = bytes.subspan (64);
     }
 }
-}
 
 void
-emacs_blake3_hex (const unsigned char *data, size_t size, char out[65])
+hex (Chain digest, char out[65])
 {
   constexpr char digits[] = "0123456789abcdef";
-  auto digest = subtree ({data, size}, 0, root);
   for (int i = 0; i < 32; ++i)
     {
       Word byte = (digest[i / 4] >> (8 * (i % 4))) & 255;
@@ -89,4 +89,38 @@ emacs_blake3_hex (const unsigned char *data, size_t size, char out[65])
       out[2*i+1] = digits[byte & 15];
     }
   out[64] = 0;
+}
+
+}
+
+void
+emacs_blake3_hex (const unsigned char *data, size_t size, char out[65])
+{
+  auto read = [=] (size_t pos, size_t n) {
+    return std::span (data, size).subspan (pos, n);
+  };
+  hex (subtree (read, size, 0, root), out);
+}
+
+void
+emacs::text::TextStorage::digest (char out[65]) const
+{
+  // BLAKE3 chunk boundaries are independent of UTF-8 leaf boundaries.
+  // Only a straddling chunk needs a temporary copy.
+  unsigned char scratch[1024];
+  auto read = [&] (size_t pos, size_t n) -> std::span<const unsigned char> {
+    auto part = span (pos);
+    if (part.size () >= n)
+      return part.first (n);
+    for (size_t used = 0; used < n; )
+      {
+        size_t count = std::min (n - used, part.size ());
+        std::copy_n (part.data (), count, scratch + used);
+        used += count;
+        if (used < n)
+          part = span (pos + used);
+      }
+    return {scratch, n};
+  };
+  hex (subtree (read, bytes (), 0, ::root), out);
 }

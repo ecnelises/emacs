@@ -475,7 +475,10 @@ struct emacs_rope
                 --n;
               }
           }
-        auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
+        // Keep full leaves at the allocator's 32 KiB size class.  Putting
+        // a shared_ptr control block in the same allocation can round
+        // each one up to another OS page.
+        std::shared_ptr<unsigned char[]> data (new unsigned char[n]);
         gap.transfer (pos, n, [&] (size_t i, auto source, size_t count) {
           std::memcpy (data.get () + i, source, count);
           return true;
