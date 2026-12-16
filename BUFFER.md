@@ -257,6 +257,43 @@ First snapshot acquisition now reuses the loaded root. Total time was
 similar across these trials. Readers that never take a snapshot still
 pay the indexing cost during the visit.
 
+### Direct UTF-8 input
+
+The next change removes a gap-wide move for regular files whose size
+fits the reserved gap. For an empty buffer with a current root and an
+identity `utf-8-unix` conversion, `emacs_rope_from_utf8` validates the
+input, builds the index and supplies the scalar count for insertion.
+The editor publishes that same root through the regular insertion path.
+A failed validation leaves the bytes for the general decoder. Streams,
+coding probes that modify text, and files that shrink during a read
+can still require moving bytes.
+
+Run one process per size. The generator appends 1 MiB blocks to limit
+fixture memory. These macOS Terminal results compare the preceding
+eager publication build and direct input on the same mixed UTF-8 rows.
+Times include the visit and first public snapshot (median of three).
+Peak RSS covers the entire process including fixture preparation, three
+visits and collection between visits. It includes both text stores.
+
+```sh
+for mib in 1 16 100 500; do
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -l test/core/buffer-load-benchmark.el --eval "(core-benchmark-buffer-load $mib)"
+done
+```
+
+| MiB | Previous ms | Direct ms | Previous peak MiB | Direct peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 3.695 | 0.872 | 29.2 | 28.1 |
+| 16 | 54.089 | 13.423 | 80.7 | 80.7 |
+| 100 | 354.611 | 83.566 | 362.8 | 362.7 |
+| 500 | 1777.108 | 458.676 | 1704.2 | 1705.1 |
+
+With automatic detection (`(core-benchmark-buffer-load 16 t)`), the
+16 MiB medians were 33.814 and 33.880 ms. Detection still scans the
+input. The fixed-coding speedup does not generalize to that case, and
+the peak measurements show no substantial memory improvement.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`

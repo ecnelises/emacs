@@ -3,19 +3,22 @@
 
 (require 'cf-emacs-snapshot)
 
-(defun core-benchmark-buffer-load ()
-  "Time a 16 MiB UTF-8 visit and its first public snapshot."
+(defun core-benchmark-buffer-load (&optional mib detect)
+  "Time a UTF-8 visit of MIB MiB (default 16) and its first snapshot.
+With DETECT, let Emacs choose the coding system."
+  (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
         (row (concat "😀中" (make-string 56 ?x) "\n"))
-        (coding-system-for-read 'utf-8-unix)
+        (coding-system-for-read (unless detect 'utf-8-unix))
         (coding-system-for-write 'utf-8-unix)
         (gc-cons-threshold most-positive-fixnum))
     (unwind-protect
         (progn
           (with-temp-buffer
             (insert row)
-            (dotimes (_ 18) (insert-buffer-substring (current-buffer)))
-            (write-region (point-min) (point-max) path nil 'silent))
+            (dotimes (_ 14) (insert-buffer-substring (current-buffer)))
+            (dotimes (_ mib)
+              (write-region (point-min) (point-max) path t 'silent)))
           (dotimes (_ 3)
             (garbage-collect)
             (let ((buf (generate-new-buffer "buffer-load")))
@@ -26,9 +29,9 @@
                            (loaded (current-time))
                            (snapshot (cf-emacs-buffer-snapshot))
                            (end (current-time))
-                           (size (* (ash 1 18) (length row))))
+                           (size (* mib (ash 1 14) (length row))))
                       (unless (and (= (buffer-size) size)
-                                   (= (1- (position-bytes (point-max))) (* 16 1024 1024))
+                                   (= (1- (position-bytes (point-max))) (* mib 1024 1024))
                                    (equal row (cf-emacs-snapshot-text
                                                snapshot (- size (length row)) size)))
                         (error "Incorrect decoded snapshot"))

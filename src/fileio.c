@@ -4103,19 +4103,21 @@ decide_coding_unwind (Lisp_Object unwind_data)
         where the coding-system is `raw-text-unix`).
      Here we choose 2.  */
 
-  /* Move the bytes back to (the beginning of) the gap.
-     In general this may have to move all the bytes, but here
-     this can't move more bytes than were moved during the execution
-     of Vset_auto_coding_function, which is normally 0 (because it
-     normally doesn't modify the buffer).  */
-  move_gap_both (Z, Z_BYTE);
+  /* Probing normally leaves the gap at one end.  A callback can edit
+     the input, so restore a contiguous span at the nearer end.  */
+  bool at_tail = GPT_BYTE - BEG_BYTE < Z_BYTE - GPT_BYTE;
+  if (at_tail)
+    move_gap_both (BEG, BEG_BYTE);
+  else
+    move_gap_both (Z, Z_BYTE);
   ptrdiff_t inserted = Z_BYTE - BEG_BYTE;
   GAP_SIZE += inserted;
   ZV = Z = GPT = BEG;
   ZV_BYTE = Z_BYTE = GPT_BYTE = BEG_BYTE;
 
-  /* Pass the new `inserted` back.  */
+  /* Return both the length and the placement of the input.  */
   XSETCAR (unwind_data, make_fixnum (inserted));
+  XSETCDR (unwind_data, at_tail ? Qt : Qnil);
 
   /* Now we are safe to change the buffer's multibyteness directly.  */
   bset_enable_multibyte_characters (current_buffer, multibyte);
@@ -4334,6 +4336,7 @@ by calling `format-decode', which see.  */)
   Lisp_Object handler, val, insval, orig_filename, old_undo;
   Lisp_Object p;
   off_t total = 0;
+  bool at_tail = false;
   bool regular;
   int save_errno = 0;
   char read_buf[min (+MAX_ALLOCA, +INSERT_READ_SIZE_MAX)];
@@ -5141,6 +5144,11 @@ by calling `format-decode', which see.  */)
   {
     ptrdiff_t gap_size = GAP_SIZE;
 
+    /* With a bounded regular file, read straight into the decoder's
+       input span.  Keep the gap anchor intact.  Streams can grow the
+       gap during reads and must accumulate from its beginning.  */
+    at_tail = regular && 0 < total && total < gap_size
+      && !NILP (BVAR (current_buffer, enable_multibyte_characters));
     while (inserted < total)
       {
 	char *buf;
@@ -5152,7 +5160,8 @@ by calling `format-decode', which see.  */)
 	  }
 	else
 	  {
-	    buf = (char *) BEG_ADDR + PT_BYTE - BEG_BYTE + inserted;
+	    buf = (char *) (at_tail ? GAP_END_ADDR - total : GPT_ADDR);
+	    buf += inserted;
 	    bufsize = min (gap_size, INSERT_READ_SIZE_MAX);
 	  }
 	bufsize = min (bufsize, total - inserted);
@@ -5217,6 +5226,10 @@ by calling `format-decode', which see.  */)
       }
   }
 
+  /* EOF can arrive early if the file shrank after stat.  */
+  if (at_tail && inserted && inserted < total && !read_quit)
+    memmove (GAP_END_ADDR - inserted, GAP_END_ADDR - total, inserted);
+
   /* Now we have either read all the file data into the gap,
      or stop reading on I/O error or quit.  If nothing was
      read, undo marking the buffer modified.  */
@@ -5269,7 +5282,7 @@ by calling `format-decode', which see.  */)
 	  record_unwind_protect (decide_coding_unwind, unwind_data);
 
           /* Make the text read part of the buffer.  */
-          insert_from_gap_1 (inserted, inserted, false);
+          insert_from_gap_1 (inserted, inserted, at_tail);
 
 	  if (inserted > 0 && ! NILP (Vset_auto_coding_function))
 	    {
@@ -5290,6 +5303,7 @@ by calling `format-decode', which see.  */)
           /* Move the text back to the gap.  */
 	  unbind_to (count1, Qnil);
           inserted = XFIXNUM (XCAR (unwind_data));
+          at_tail = !NILP (XCDR (unwind_data));
         }
 
       if (NILP (coding_system))
@@ -5330,10 +5344,8 @@ by calling `format-decode', which see.  */)
   if (CODING_MAY_REQUIRE_DECODING (&coding)
       && (inserted > 0 || CODING_REQUIRE_FLUSHING (&coding)))
     {
-      /* Now we have all the new bytes at the beginning of the gap,
-         but `decode_coding_gap` can't have them at the beginning of the gap,
-         so we need to move them.  */
-      memmove (GAP_END_ADDR - inserted, GPT_ADDR, inserted);
+      if (!at_tail && inserted)
+        memmove (GAP_END_ADDR - inserted, GPT_ADDR, inserted);
       decode_coding_gap (&coding, inserted);
       inserted = coding.produced_char;
       coding_system = CODING_ID_NAME (coding.id);
@@ -5342,6 +5354,8 @@ by calling `format-decode', which see.  */)
     {
       /* Make the text read part of the buffer.  */
       eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
+      if (at_tail)
+        memmove (GPT_ADDR, GAP_END_ADDR - inserted, inserted);
       insert_from_gap_1 (inserted, inserted, false);
 
       invalidate_buffer_caches (current_buffer, PT, PT + inserted);

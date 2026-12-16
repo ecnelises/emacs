@@ -313,6 +313,15 @@ reindexes ordinary buffers after updating indirect views. Previously
 held snapshots stay readable. Elisp and Chez callers keep the same API
 and must still handle buffers containing non-Unicode bytes.
 
+For a full read of a regular file into a multibyte buffer, the reader
+can place bytes directly at the decoder's end of the gap. Early EOF
+requires realigning the shorter span. Coding probes can edit their
+temporary unibyte view, so unwinding reports both the new byte count
+and the end holding the result. An initial identity `utf-8-unix` load
+can use the Rope's scalar count directly. Failed validation leaves
+the input intact for the existing decoder, including raw byte handling.
+The public coding and snapshot interfaces are unchanged.
+
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar
 scans, at most 1027 bytes each. A line spanning many pages requires copying

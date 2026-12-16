@@ -1129,39 +1129,19 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
 #endif
 }
 
-/* Insert a sequence of NCHARS chars which occupy NBYTES bytes
-   starting at GAP_END_ADDR - NBYTES (if text_at_gap_tail) and at
-   GPT_ADDR (if not text_at_gap_tail).
-
-  If BEFORE_MARKERS is true, insert before markers.  At the moment only
-  read_and_insert_process_output in process.c sets this to true.  */
-
-void
-insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
-		 bool before_markers)
+/* Commit a decoded run, optionally publishing its validated version.  */
+static void
+commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
+                   bool before_markers, Lisp_Object candidate)
 {
   ptrdiff_t ins_charpos = GPT, ins_bytepos = GPT_BYTE;
 
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    nchars = nbytes;
-
-  /* No need to call prepare_to_modify_buffer, since this is called
-     from places that replace some region with a different text, so
-     prepare_to_modify_buffer was already called by the deletion part
-     of this dance.  */
-  invalidate_buffer_caches (current_buffer, GPT, GPT);
 #ifdef EMACS_CORE
-  /* decode_coding_gap leaves a complete decoded run at the tail.
-     Head writes can be intermediate decoder chunks or a detached load
-     with its own root.  Do not index those chunks individually.  */
-  struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes, nbytes, nchars)
-    : Qnil;
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
+  invalidate_buffer_caches (current_buffer, GPT, GPT);
   record_insert (GPT, nchars);
   modiff_incr (&MODIFF, nchars);
   note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
@@ -1190,6 +1170,66 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
     adjust_point (nchars, nbytes);
 
   check_markers ();
+}
+
+#ifdef EMACS_CORE
+/* For an initial UTF-8 load, validate and count scalars while building
+   the version.  Leave the original input untouched on decoder fallback.  */
+ptrdiff_t
+try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
+{
+  if (Z != BEG)
+    return -1;
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  if (!next)
+    return -1;
+  size_t allocated;
+  next->rope = emacs_rope_from_utf8 (GAP_END_ADDR - bytes, bytes, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return -1;
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  ptrdiff_t chars = emacs_rope_end (next->rope).character;
+  Lisp_Object candidate;
+  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+  commit_gap_insert (chars, bytes, true, before_markers, candidate);
+  return chars;
+}
+#endif
+
+/* Insert a sequence of NCHARS chars which occupy NBYTES bytes
+   starting at GAP_END_ADDR - NBYTES (if text_at_gap_tail) and at
+   GPT_ADDR (if not text_at_gap_tail).
+
+  If BEFORE_MARKERS is true, insert before markers.  At the moment only
+  read_and_insert_process_output in process.c sets this to true.  */
+
+void
+insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
+		 bool before_markers)
+{
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    nchars = nbytes;
+
+  /* No need to call prepare_to_modify_buffer, since this is called
+     from places that replace some region with a different text, so
+     prepare_to_modify_buffer was already called by the deletion part
+     of this dance.  */
+#ifdef EMACS_CORE
+  /* decode_coding_gap leaves a complete decoded run at the tail.
+     Head writes can be intermediate decoder chunks or a detached load
+     with its own root.  Do not index those chunks individually.  */
+  struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes, nbytes, nchars)
+    : Qnil;
+#else
+  Lisp_Object candidate = Qnil;
+#endif
+  commit_gap_insert (nchars, nbytes, text_at_gap_tail, before_markers, candidate);
 }
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the

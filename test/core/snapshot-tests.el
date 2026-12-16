@@ -598,6 +598,89 @@
     (insert "private")
     (should-not (internal--snapshot-root))))
 
+(ert-deftest core-snapshot-utf8-file-input ()
+  ;; Compare against the ordinary decoder in a buffer without a root.
+  (let ((file (make-temp-file "rope-utf8-"))
+        (coding-system-for-write 'no-conversion)
+        (coding-system-for-read 'utf-8-unix))
+    (unwind-protect
+        (dolist (bytes (list (encode-coding-string
+                              (concat (make-string (1- (ash 1 20)) ?x)
+                                      "😀\0中\r\n\ufeff") 'utf-8-unix)
+                             (unibyte-string #xef #xbb #xbf ?a #x0d #x0a)
+                             (unibyte-string #xc0 #x80 #xff)
+                             (unibyte-string ?a #xed #xa0 #x80 ?b)
+                             (unibyte-string #xf4 #x90 #x80 #x80)
+                             (unibyte-string ?a #xe2 #x80)))
+          (write-region bytes nil file nil 'silent)
+          (let ((expected (with-temp-buffer
+                            (insert-file-contents file)
+                            (buffer-string)))
+                (buf (generate-new-buffer "utf8-input")))
+            (unwind-protect
+                (with-current-buffer buf
+                  (buffer-enable-undo)
+                  (let ((end (copy-marker 1 t)))
+                    (should (= (cadr (insert-file-contents file)) (length expected)))
+                    (should (= end (point-max)))
+                    (should (= (point) 1))
+                    (should (equal (buffer-string) expected))
+                    (if (string-match-p "[^\0-\ud7ff\ue000-\U0010ffff]" expected)
+                        (should-error (cf-emacs-buffer-snapshot) :type 'user-error)
+                      (core-snapshot--published expected))
+                    (primitive-undo 1 buffer-undo-list)
+                    (should (= (buffer-size) 0))))
+              (kill-buffer buf))))
+      (delete-file file))))
+
+(ert-deftest core-snapshot-file-early-eof ()
+  ;; Shrink after the size check, before the first read.
+  (let ((file (make-temp-file "early-eof-" nil nil (make-string 1048576 ?x)))
+        (coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix)
+        (buf (generate-new-buffer "short-read")))
+    (unwind-protect
+        (with-current-buffer buf
+          (insert "aZ")
+          (goto-char 2)
+          (add-hook 'before-change-functions
+                    (lambda (&rest _)
+                      (write-region "中😀" nil file nil 'silent))
+                    nil t)
+          (should (= 2 (cadr (insert-file-contents file))))
+          (should (equal (buffer-string) "a中😀Z"))
+          (core-snapshot--published "a中😀Z"))
+      (kill-buffer buf)
+      (delete-file file))))
+
+(ert-deftest core-snapshot-file-probe ()
+  (let ((file (make-temp-file "rope-probe-" nil nil "abcdef"))
+        (coding-system-for-read nil)
+        (buf (generate-new-buffer "probe-input")))
+    (unwind-protect
+        (with-current-buffer buf
+          (let ((set-auto-coding-function
+                 (lambda (&rest _)
+                   (should-not enable-multibyte-characters)
+                   (should (equal "abcdef" (buffer-string)))
+                   (throw 'stop 'interrupted))))
+            (should (eq (catch 'stop (insert-file-contents file)) 'interrupted))
+            (should enable-multibyte-characters)
+            (core-snapshot--published ""))
+          (dolist (pos '(2 6))
+            (erase-buffer)
+            (let ((set-auto-coding-function
+                   (lambda (&rest _)
+                     (goto-char pos)
+                     (insert "!")
+                     'utf-8-unix)))
+              (insert-file-contents file)
+              (should (equal (buffer-string) (if (= pos 2) "a!bcdef" "abcde!f")))
+              (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot))
+                             (buffer-string))))))
+      (kill-buffer buf)
+      (delete-file file))))
+
 (ert-deftest core-snapshot-decoded-file ()
   (dolist (case '((utf-8-unix "" nil)
                   (utf-8-unix "前😀後\n" nil)

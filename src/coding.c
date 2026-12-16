@@ -7933,6 +7933,23 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
       && NILP (CODING_ATTR_POST_READ (attrs))
       && NILP (get_translation_table (attrs, 0, NULL)))
     {
+#ifdef EMACS_CORE
+      /* Only the identity conversion can publish the input as-is.
+         BOM removal, newline conversion and malformed data still use
+         the decoder below.  */
+      if (bytes && coding->dst_multibyte
+          && EQ (CODING_ID_NAME (coding->id), Qutf_8_unix)
+          && CODING_UTF_8_BOM (coding) == utf_without_bom)
+        {
+          ptrdiff_t n = try_insert_utf8_from_gap (bytes, coding->insert_before_markers);
+          if (n >= 0)
+            {
+              coding->produced = bytes;
+              coding->produced_char = n;
+              return;
+            }
+        }
+#endif
       ptrdiff_t chars = coding->head_ascii;
       if (chars < 0)
 	chars = check_ascii (coding);

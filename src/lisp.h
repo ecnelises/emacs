@@ -4357,6 +4357,9 @@ extern void insert_1_both (const char *, ptrdiff_t, ptrdiff_t,
 			   bool, bool, bool);
 extern void insert_from_gap_1 (ptrdiff_t, ptrdiff_t, bool);
 extern void insert_from_gap (ptrdiff_t, ptrdiff_t, bool, bool);
+#ifdef EMACS_CORE
+extern ptrdiff_t try_insert_utf8_from_gap (ptrdiff_t, bool);
+#endif
 extern void insert_from_string (Lisp_Object, ptrdiff_t, ptrdiff_t,
 				ptrdiff_t, ptrdiff_t, bool);
 extern void insert_from_buffer (struct buffer *, ptrdiff_t, ptrdiff_t, bool);
