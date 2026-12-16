@@ -1063,6 +1063,78 @@
           (check t)
           (should (equal valid (cf-emacs-snapshot-text old))))))))
 
+(ert-deftest core-snapshot-replace-captures ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let* ((a (make-string 40000 ?𠀀))
+           (b "かな한글😀")
+           (original (concat "前" a b "後"))
+           (expected (concat "前" b "・" a "\\" a b "後")))
+      (insert original)
+      (goto-char 20000)
+      (insert "x")
+      (delete-char -1)
+      (put-text-property 3 5 'face 'bold)
+      (undo-boundary)
+      (let ((old (internal--buffer-snapshot)))
+        (save-restriction
+          (narrow-to-region 2 (1- (point-max)))
+          (goto-char (point-min))
+          (should (re-search-forward "\\(𠀀+\\)\\(かな한글😀\\)\\(X\\)?"))
+          (replace-match (propertize "\\2・\\1\\\\\\&\\3" 'face 'italic) t)
+          (should (= (point) (point-max)))
+          (should-not (text-property-not-all (point-min) (point-max) 'face nil)))
+        (should (zerop (internal--snapshot-copied-bytes
+                        (core-snapshot--published expected))))
+        (should (equal (buffer-string) expected))
+        (should (equal (internal--snapshot-copy-text old) original))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) original))
+        (should (eq (get-text-property 3 'face) 'bold))))))
+
+(ert-deftest core-snapshot-replace-capture-hooks ()
+  (with-temp-buffer
+    (insert "甲ABC")
+    (internal--buffer-snapshot)
+    (goto-char 1)
+    (re-search-forward "\\(甲\\)\\(ABC\\)")
+    (let ((before-change-functions
+           (list (lambda (&rest _)
+                   (save-excursion (goto-char 1) (insert "乙") (delete-char 1))
+                   (garbage-collect)))))
+      (replace-match "\\1-\\&" t nil nil 2))
+    (core-snapshot--published "乙甲-ABC")
+    (goto-char 1)
+    (search-forward "ABC")
+    (replace-match "copy-\\&")
+    (should (equal (buffer-string) "乙甲-COPY-ABC"))))
+
+(ert-deftest core-snapshot-replace-capture-fallback ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 255 0 128))
+    (goto-char 2)
+    (insert "x")
+    (delete-char -1)
+    (set-match-data '(1 4))
+    (should-error (replace-match "\\" t))
+    (should-error (replace-match "\\z" t))
+    (replace-match "\\&:\\&" t)
+    (should (equal (buffer-string) (unibyte-string 255 0 128 58 255 0 128))))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "a")
+    (set-match-data '(1 2))
+    ;; U+015C has the same low byte as an ASCII backslash.
+    (replace-match "Ŝ1\\&" t)
+    (should (equal (buffer-string) "\\1a")))
+  (with-temp-buffer
+    (insert "中文")
+    (internal--buffer-snapshot)
+    (set-match-data '(1 3))
+    (replace-match (concat "\\&" (unibyte-string 255)) t)
+    (should (equal (buffer-string) (concat "中文" (unibyte-string 255))))))
+
 (ert-deftest core-snapshot-replace-match ()
   (with-temp-buffer
     (buffer-enable-undo)

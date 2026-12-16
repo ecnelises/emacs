@@ -1396,10 +1396,10 @@ buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
    Build the destination directly without an intermediate slice.  */
 static Lisp_Object
 buffer_range_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
-                   struct buffer *buf, ptrdiff_t start, ptrdiff_t chars)
+                   const struct emacs_rope *source, ptrdiff_t start,
+                   ptrdiff_t chars)
 {
-  const struct emacs_rope *source = next ? buffer_text_rope (buf) : NULL;
-  if (!source)
+  if (!next || !source)
     return Qnil;
   size_t allocated;
   next->rope = emacs_rope_replace_range (current_buffer_rope (), from - BEG,
@@ -1453,7 +1453,8 @@ insert_from_buffer_1 (struct buffer *buf,
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
-  Lisp_Object candidate = buffer_range_edit (next, PT, PT, buf, from, nchars);
+  Lisp_Object candidate = buffer_range_edit (next, PT, PT, buffer_text_rope (buf),
+                                             from, nchars);
   if (!NILP (candidate))
     commit_insertion (candidate, false, nchars, incoming_nbytes, false);
   else
@@ -1586,15 +1587,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   struct buffer *insbuf;
 #ifdef EMACS_CORE
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
+  bool match_fragment = fragment && run_mod_hooks && adjust_match_data && !span;
   if (fragment)
     {
       /* The caller roots NEW across hooks.  A hook can change the
          destination mode or disable undo before we get here.  */
-      if ((!span && from != to) || run_mod_hooks || !NILP (XSNAPSHOT (new)->source)
+      if (!NILP (XSNAPSHOT (new)->source)
           || NILP (BVAR (current_buffer, enable_multibyte_characters))
-          || EQ (BVAR (current_buffer, undo_list), Qt))
+          || (!match_fragment
+              && ((!span && from != to) || run_mod_hooks
+                  || EQ (BVAR (current_buffer, undo_list), Qt))))
         error ("Invalid snapshot insertion target");
-      if ((span ? span->bytes : XSNAPSHOT (new)->bytes) > BUF_BYTES_MAX - Z_BYTE)
+      if (!match_fragment
+          && (span ? span->bytes : XSNAPSHOT (new)->bytes) > BUF_BYTES_MAX - Z_BYTE)
         buffer_overflow ();
       insbuf = NULL;
       insbeg = 0;
@@ -1675,6 +1680,10 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       new_is_multibyte = true;
       insbytes = span ? span->bytes : XSNAPSHOT (new)->bytes;
+      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Buffer encoding changed during replacement");
+      if (insbytes > BUF_BYTES_MAX - (Z_BYTE - nbytes_del))
+        buffer_overflow ();
     }
   else
 #endif
@@ -1716,7 +1725,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       struct buffer *target = current_buffer;
       ptrdiff_t begin = BEGV, limit = ZV;
       deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
-      if ((span || insbuf)
+      if (!STRINGP (new)
           && (target != current_buffer || tick != CHARS_MODIFF
               || begin != BEGV || limit != ZV
               || EQ (BVAR (current_buffer, undo_list), Qt)))
@@ -1728,9 +1737,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     error ("Source changed while recording undo");
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
-  if (insbuf)
-    candidate = buffer_range_edit (begin_buffer_edit (), from, to,
-                                   insbuf, insbeg, inschars);
+  if (insbuf || match_fragment)
+    {
+      struct Lisp_Snapshot *next = begin_buffer_edit ();
+      const struct emacs_rope *source = insbuf ? buffer_text_rope (insbuf)
+                                              : XSNAPSHOT (new)->rope;
+      candidate = buffer_range_edit (next, from, to, source,
+                                     insbuf ? insbeg : BEG, inschars);
+    }
   else if (STRINGP (new) && outgoing_insbytes == insbytes)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();

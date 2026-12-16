@@ -31,6 +31,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "charset.h"
 #include "region-cache.h"
 #include "core/newline.h"
+#include "core/snapshot.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
 #endif
@@ -2007,6 +2008,113 @@ and `replace-match'.  */)
   return search_command (regexp, bound, noerror, count, 1, true, true);
 }
 
+/* Freeze captures before modification hooks can change their source.
+   Escaped replacements, unlike literal strings, carry no properties.  */
+static Lisp_Object
+expand_buffer_match (Lisp_Object text, ptrdiff_t sub)
+{
+  USE_SAFE_ALLOCA;
+  ptrdiff_t length = SBYTES (text), escapes = 0;
+  for (ptrdiff_t i = 0; i < length; ++i)
+    if (SREF (text, i) == '\\')
+      ++escapes;
+  struct emacs_rope_piece *pieces;
+  unsigned char *literal;
+  SAFE_NALLOCA (pieces, 2, min (escapes, length / 2) + 1);
+  /* Original multibyte runs cannot grow.  Each single byte needs
+     at most two bytes after conversion.  */
+  SAFE_NALLOCA (literal, 2, length);
+  bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+  bool str_multi = STRING_MULTIBYTE (text);
+  ptrdiff_t count = 0, start = 0, used = 0;
+  for (ptrdiff_t pos = 0, byte = 0; byte < length;)
+    {
+      int c = str_multi ? fetch_string_char_advance_no_check (text, &pos, &byte)
+                        : SREF (text, byte++);
+      /* Recognize syntax before byte conversion.  A Unicode scalar
+         whose low byte is a backslash is still literal text.  */
+      if (c != '\\')
+        {
+          if (str_multi && !multi)
+            c = CHAR_TO_BYTE8 (c);
+          else if (!str_multi && multi)
+            c = make_char_multibyte (c);
+          used += CHAR_STRING (c, literal + used);
+          continue;
+        }
+      /* All valid directives are ASCII.  */
+      int code = byte < length ? SREF (text, byte++) : -1;
+      ++pos;
+      if (code == '\\')
+        {
+          literal[used++] = '\\';
+          continue;
+        }
+      ptrdiff_t idx;
+      if (code == '&')
+        idx = sub;
+      else if ('1' <= code && code <= '9' && code - '0' < search_regs.num_regs)
+        idx = code - '0';
+      else
+        error ("Invalid use of `\\' in replacement text");
+      ptrdiff_t a = search_regs.start[idx], b = search_regs.end[idx];
+      if (a < BEG || a == b)
+        continue;
+      if (b < a || b > Z)
+        args_out_of_range (make_fixnum (a), make_fixnum (b));
+      if (used != start)
+        pieces[count++] = (struct emacs_rope_piece) {literal, start, used};
+      start = used;
+      pieces[count++] = (struct emacs_rope_piece) {NULL, a - BEG, b - BEG};
+    }
+  if (used != start)
+    pieces[count++] = (struct emacs_rope_piece) {literal, start, used};
+
+#ifdef EMACS_CORE
+  Lisp_Object fragment = compose_buffer_fragment (pieces, count);
+  if (!NILP (fragment))
+    {
+      SAFE_FREE ();
+      return fragment;
+    }
+#endif
+
+  /* Convert character ranges to buffer byte ranges once.  Read across
+     the gap without moving it, even for repeated or nested captures.  */
+  if (used > STRING_BYTES_BOUND)
+    buffer_overflow ();
+  ptrdiff_t bytes = used;
+  for (ptrdiff_t i = 0; i < count; ++i)
+    if (!pieces[i].literal)
+      {
+        pieces[i].start = CHAR_TO_BYTE (BEG + pieces[i].start);
+        pieces[i].end = CHAR_TO_BYTE (BEG + pieces[i].end);
+        ptrdiff_t n = pieces[i].end - pieces[i].start;
+        if (n > STRING_BYTES_BOUND - bytes)
+          buffer_overflow ();
+        bytes += n;
+      }
+  unsigned char *out = SAFE_ALLOCA (bytes + 1);
+  struct text_reader reader = text_reader_for (current_buffer);
+  ptrdiff_t written = 0;
+  for (ptrdiff_t i = 0; i < count; ++i)
+    {
+      ptrdiff_t a = pieces[i].start, b = pieces[i].end;
+      while (a < b)
+        {
+          const unsigned char *p = pieces[i].literal
+            ? literal + a : text_reader_at (&reader, a);
+          ptrdiff_t n = (pieces[i].literal ? b : min (b, reader.end)) - a;
+          memcpy (out + written, p, n);
+          a += n;
+          written += n;
+        }
+    }
+  Lisp_Object result = make_specified_string ((const char *) out, -1, bytes, multi);
+  SAFE_FREE ();
+  return result;
+}
+
 DEFUN ("replace-match", Freplace_match, Sreplace_match, 1, 5, 0,
        doc: /* Replace text matched by last search with NEWTEXT.
 Leave point at the end of the replacement text.
@@ -2116,12 +2224,16 @@ since only regular expressions have distinguished subexpressions.  */)
       some_nonuppercase_initial = 0;
       some_uppercase = 0;
 
+      struct text_reader reader = text_reader_for (current_buffer);
+      bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
       while (pos < last)
 	{
 	  if (NILP (string))
 	    {
-	      c = FETCH_CHAR_AS_MULTIBYTE (pos_byte);
-	      inc_both (&pos, &pos_byte);
+              const unsigned char *p = text_reader_at (&reader, pos_byte);
+              c = multi ? STRING_CHAR (p) : make_char_multibyte (*p);
+              pos_byte += multi ? BYTES_BY_CHAR_HEAD (*p) : 1;
+              ++pos;
 	    }
 	  else
 	    c = fetch_string_char_as_multibyte_advance (string,
@@ -2282,136 +2394,21 @@ since only regular expressions have distinguished subexpressions.  */)
   /* Record point.  A nonpositive OPOINT is actually an offset from ZV.  */
   opoint = PT <= sub_start ? PT : max (PT, sub_end) - ZV;
 
-  /* If we want non-literal replacement,
-     perform substitution on the replacement string.  */
+  specpdl_ref roots = SPECPDL_INDEX ();
   if (NILP (literal))
     {
-      ptrdiff_t length = SBYTES (newtext);
-      unsigned char *substed;
-      ptrdiff_t substed_alloc_size, substed_len;
-      bool buf_multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters));
-      bool str_multibyte = STRING_MULTIBYTE (newtext);
-      bool really_changed = 0;
-
-      substed_alloc_size = (length <= (STRING_BYTES_BOUND - 100) / 2
-			    ? length * 2 + 100
-			    : STRING_BYTES_BOUND);
-      substed = xmalloc (substed_alloc_size);
-      substed_len = 0;
-
-      /* Go thru NEWTEXT, producing the actual text to insert in
-	 SUBSTED while adjusting multibyteness to that of the current
-	 buffer.  */
-
-      for (pos_byte = 0, pos = 0; pos_byte < length;)
-	{
-	  unsigned char str[MAX_MULTIBYTE_LENGTH];
-	  const unsigned char *add_stuff = NULL;
-	  ptrdiff_t add_len = 0;
-	  ptrdiff_t idx = -1;
-	  ptrdiff_t begbyte UNINIT;
-
-	  if (str_multibyte)
-	    {
-	      c = fetch_string_char_advance_no_check (newtext,
-						      &pos, &pos_byte);
-	      if (!buf_multibyte)
-		c = CHAR_TO_BYTE8 (c);
-	    }
-	  else
-	    {
-	      /* Note that we don't have to increment POS.  */
-	      c = SREF (newtext, pos_byte++);
-	      if (buf_multibyte)
-		c = make_char_multibyte (c);
-	    }
-
-	  /* Either set ADD_STUFF and ADD_LEN to the text to put in SUBSTED,
-	     or set IDX to a match index, which means put that part
-	     of the buffer text into SUBSTED.  */
-
-	  if (c == '\\')
-	    {
-	      really_changed = 1;
-
-	      if (str_multibyte)
-		{
-		  c = fetch_string_char_advance_no_check (newtext,
-							  &pos, &pos_byte);
-		  if (!buf_multibyte && !ASCII_CHAR_P (c))
-		    c = CHAR_TO_BYTE8 (c);
-		}
-	      else
-		{
-		  c = SREF (newtext, pos_byte++);
-		  if (buf_multibyte)
-		    c = make_char_multibyte (c);
-		}
-
-	      if (c == '&')
-		idx = sub;
-	      else if ('1' <= c && c <= '9' && c - '0' < num_regs)
-		{
-		  if (search_regs.start[c - '0'] >= 1)
-		    idx = c - '0';
-		}
-	      else if (c == '\\')
-		add_len = 1, add_stuff = (unsigned char *) "\\";
-	      else
-		{
-		  xfree (substed);
-		  error ("Invalid use of `\\' in replacement text");
-		}
-	    }
-	  else
-	    {
-	      add_len = CHAR_STRING (c, str);
-	      add_stuff = str;
-	    }
-
-	  /* If we want to copy part of a previous match,
-	     set up ADD_STUFF and ADD_LEN to point to it.  */
-	  if (idx >= 0)
-	    {
-	      begbyte = CHAR_TO_BYTE (search_regs.start[idx]);
-	      add_len = CHAR_TO_BYTE (search_regs.end[idx]) - begbyte;
-	      if (search_regs.start[idx] < GPT && GPT < search_regs.end[idx])
-		move_gap_both (search_regs.start[idx], begbyte);
-	    }
-
-	  /* Now the stuff we want to add to SUBSTED
-	     is invariably ADD_LEN bytes starting at ADD_STUFF.  */
-
-	  /* Make sure SUBSTED is big enough.  */
-	  if (substed_alloc_size - substed_len < add_len)
-	    substed =
-	      xpalloc (substed, &substed_alloc_size,
-		       add_len - (substed_alloc_size - substed_len),
-		       STRING_BYTES_BOUND, 1);
-
-	  /* We compute this after the call to xpalloc, because that
-	     could cause buffer text be relocated when ralloc.c is used.  */
-	  if (idx >= 0)
-	    add_stuff = BYTE_POS_ADDR (begbyte);
-
-	  /* Now add to the end of SUBSTED.  */
-	  if (add_stuff)
-	    {
-	      memcpy (substed + substed_len, add_stuff, add_len);
-	      substed_len += add_len;
-	    }
-	}
-
-      if (really_changed)
-	newtext = make_specified_string ((const char *) substed, -1,
-					 substed_len, buf_multibyte);
-      xfree (substed);
+      newtext = expand_buffer_match (newtext, sub);
+      record_gc_roots (&newtext, 1);
     }
+#ifdef EMACS_CORE
+  if (!STRINGP (newtext))
+    newpoint = sub_start + XSNAPSHOT (newtext)->characters;
+  else
+#endif
+    newpoint = sub_start + SCHARS (newtext);
 
-  newpoint = sub_start + SCHARS (newtext);
-
-  /* Replace the old text with the new in the cleanest possible way.  */
   replace_range (sub_start, sub_end, newtext, true, false, true);
+  unbind_to (roots, Qnil);
 
   if (case_action == all_caps)
     Fupcase_region (make_fixnum (search_regs.start[sub]),

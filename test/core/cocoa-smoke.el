@@ -1015,6 +1015,9 @@
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents
+                          core-snapshot-replace-captures
+                          core-snapshot-replace-capture-hooks
+                          core-snapshot-replace-capture-fallback
                           core-snapshot-regexp-backreferences
                           core-snapshot-regexp-backtrack
                           core-snapshot-regexp-line-bounds

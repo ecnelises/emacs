@@ -68,6 +68,17 @@ struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      const unsigned char *right, size_t right_size,
                                      const struct emacs_rope_change *changes,
                                      size_t count, size_t *allocated);
+/* Concatenate half-open ranges.  With LITERAL, offsets are bytes in
+   that UTF-8 array.  Otherwise they are character offsets in SOURCE.
+   Only literal payloads are copied.  */
+struct emacs_rope_piece
+{
+  const unsigned char *literal;
+  size_t start, end;
+};
+struct emacs_rope *emacs_rope_compose (const struct emacs_rope *source,
+                                      const struct emacs_rope_piece *pieces,
+                                      size_t count, size_t *allocated);
 /* Retain the bytes of [START, END) in character coordinates.  The
    resulting root survives release of SOURCE, including partial leaves.  */
 struct emacs_rope *emacs_rope_slice (const struct emacs_rope *source,

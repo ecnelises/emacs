@@ -995,14 +995,35 @@ append_range (emacs_rope &result, const emacs_rope &source,
 emacs_rope *
 emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
                   size_t *allocated)
+{
+  const emacs_rope_piece piece {nullptr, start, end};
+  return emacs_rope_compose (source, &piece, 1, allocated);
+}
+
+emacs_rope *
+emacs_rope_compose (const emacs_rope *source, const emacs_rope_piece *pieces,
+                    size_t count, size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!source || start > end || end > source->index.characters ())
+    if (!source || (!pieces && count))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
-    if (!append_range (*result, *source, start, end))
-      return nullptr;
+    for (size_t i = 0; i < count; ++i)
+      {
+        auto [literal, start, end] = pieces[i];
+        if (start > end)
+          return nullptr;
+        if (literal)
+          {
+            Bytes bytes {literal + start, end - start};
+            if (!result->fill ({bytes, {}}, 0, bytes.size ()))
+              return nullptr;
+          }
+        else if (end > source->index.characters ()
+                 || !append_range (*result, *source, start, end))
+          return nullptr;
+      }
     *allocated = result->allocation ();
     return result.release ();
   }

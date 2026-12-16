@@ -39,6 +39,8 @@ extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, const unsigned char *,
                                       ptrdiff_t, ptrdiff_t);
+extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
+                                            size_t);
 extern void publish_buffer_edit (Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.

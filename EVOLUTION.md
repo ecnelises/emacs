@@ -319,6 +319,21 @@ Scheme signature changes are needed. In-tree C callers now use
 `re_search_buffer` and `re_match_input` in place of the two-span
 `re_search_2` and `re_match_2` entry points. See BUFFER.md for costs.
 
+### Reusing captures in replacement text
+
+Buffer-mode `replace-match` now freezes the selected captures before
+modification hooks run. The C++ core composes an immutable fragment
+from those ranges and the literal runs between them. A hook may edit
+the buffer or trigger GC without changing the already selected text.
+Case adjustment still runs after insertion. The old path that moved
+the gap to read captures and grew a temporary expansion is gone.
+
+No Elisp or Chez signature changes are required. In unibyte buffers,
+only an actual backslash introduces a directive. For example, the low
+byte of the Hangul syllable 한 (U+D55C) is 0x5C. It no longer starts a
+directive during conversion. Use a multibyte buffer to preserve the
+syllable itself. String-mode replacements keep their existing behavior.
+
 ### Snapshot storage and transport
 
 The CMake editor uses a persistent rope with a paged index for snapshots.

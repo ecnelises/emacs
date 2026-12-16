@@ -224,6 +224,39 @@ does not isolate the cost of comparing a backreference.
 On the Linux ARM64 guest, the same three operations took 3.062 ms,
 3.903 ms and 10.790 ms respectively at the median.
 
+## Reordering captures
+
+`emacs_rope_compose` interprets source ranges as scalar offsets and
+literal ranges as byte offsets. It retains shared pages and slices of
+edge leaves. The detached fragment has a GC owner during hooks.
+After hooks, `replace_range_1` splices it into the then-current root
+when available and materializes it into the compatibility gap. Escaped
+templates continue to drop text properties. Unibyte buffers, raw bytes
+and missing roots use a bounded run reader and a flat replacement
+string. Recording undo can still allocate the deleted text.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-replace-match
+```
+
+The benchmark swaps 8 MiB of supplementary Han characters with 8 MiB
+of emoji and inserts one ASCII colon. It retains the original snapshot,
+disables undo and times only `replace-match` with fixed case. It checks
+both versions and the live text after each trial. Median of three
+macOS Terminal runs, with a fresh buffer each time.
+
+| Implementation | Time (ms) | Payload copied into published root |
+| --- | ---: | ---: |
+| `fb47bc9080c` | 30.711 | 16,777,217 bytes |
+| Shared captures | 0.303 | 0 bytes |
+
+The counter excludes the one literal byte copied into the fragment,
+index allocations and compatibility gap writes. The latter can benefit
+from macOS copy-on-write mappings. These numbers do not measure a
+complete search or an undo-enabled interactive replacement. The same
+shared-capture trial on Linux ARM64 took 0.440 ms at the median,
+with zero payload bytes copied into the published root.
+
 ## Comparing and replacing live ranges
 
 The editor's diff keeps a cursor per Unicode root during comparison.

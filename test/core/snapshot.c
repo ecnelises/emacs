@@ -76,6 +76,16 @@ fragments (void)
   struct emacs_rope *self
     = emacs_rope_replace_range (a, 0, 2, a, 1, 3, &allocated);
   CHECK (self && !emacs_rope_copied (self));
+  struct emacs_rope_piece pieces[] = {
+    {NULL, 1, 3}, {text, 0, 1}, {NULL, 1, 2}
+  };
+  struct emacs_rope *mixed = emacs_rope_compose (a, pieces, 3, &allocated);
+  CHECK (mixed && emacs_rope_copied (mixed) == 1);
+  CHECK (emacs_rope_span (mixed, 0, &n) == middle);
+  CHECK (emacs_rope_span (mixed, 5, &n) == middle);
+  pieces[1].end = 2; /* Incomplete UTF-8.  */
+  CHECK (!emacs_rope_compose (a, pieces, 3, &allocated) && !allocated);
+  CHECK (!emacs_rope_compose (a, NULL, 1, &allocated));
   emacs_rope_release (both);
   emacs_rope_release (a);
   emacs_rope_release (b);
@@ -83,6 +93,8 @@ fragments (void)
   emacs_rope_release (result);
   CHECK (matches (shared, expected, sizeof expected - 1));
   CHECK (matches (self, (const unsigned char *) "\xe4\xb8\xad" "bb", 5));
+  CHECK (matches (mixed, (const unsigned char *) "\xe4\xb8\xad" "ba\xe4\xb8\xad", 8));
+  emacs_rope_release (mixed);
   emacs_rope_release (shared);
   emacs_rope_release (self);
   return 0;

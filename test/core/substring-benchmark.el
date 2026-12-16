@@ -75,4 +75,25 @@
                          (* 1000 (float-time (time-subtract end mid)))
                          (* 1000 (float-time (time-subtract done end))))))))))
 
+(defun core-benchmark-replace-match ()
+  "Swap two 8 MiB captures with undo disabled and a retained original."
+  (let ((a (make-string 2097152 ?𠀀))
+        (b (make-string 2097152 ?😀)))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert a b)
+        (let ((old (internal--buffer-snapshot))
+              (mid (1+ (length a))))
+          (set-match-data (list 1 (point-max) 1 mid mid (point-max)))
+          (let ((start (current-time)))
+            (replace-match "\\2:\\1" t)
+            (let ((ms (* 1000 (float-time (time-since start))))
+                  (root (internal--snapshot-root)))
+              (unless (and (equal (internal--snapshot-copy-text old) (concat a b))
+                           (equal (internal--snapshot-copy-text root) (concat b ":" a))
+                           (equal (buffer-string) (concat b ":" a)))
+                (error "Incorrect capture swap"))
+              (princ (format "%.3f ms, published root copied %d bytes\n"
+                             ms (internal--snapshot-copied-bytes root))))))))))
+
 ;;; substring-benchmark.el ends here

@@ -1970,6 +1970,25 @@ detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return result;
 }
 
+/* Freeze references before running the destination modification hooks.
+   Return nil for buffers or literal bytes outside the Unicode core.  */
+Lisp_Object
+compose_buffer_fragment (const struct emacs_rope_piece *pieces, size_t count)
+{
+  struct Lisp_Snapshot *s = begin_buffer_edit ();
+  if (!s)
+    return Qnil;
+  size_t allocated;
+  s->rope = emacs_rope_compose (current_buffer_rope (), pieces, count, &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (count);
+      return Qnil;
+    }
+  return detached_snapshot (s, allocated);
+}
+
 DEFUN ("internal--snapshot-utf8-chunks", Finternal__snapshot_utf8_chunks,
        Sinternal__snapshot_utf8_chunks, 2, 2, 0,
        doc: /* Freeze up to LIMIT bytes from a vector of unibyte CHUNKS.

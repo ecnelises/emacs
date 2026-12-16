@@ -329,6 +329,12 @@ use byte offsets, so a match can span many leaves.  Buffers without
 a current full root still use the gap.  Custom case tables can match
 characters of different UTF-8 widths, including in backreferences.
 
+In a buffer with a current Unicode root, replace-match can reuse
+captured text even when the replacement repeats or reorders groups.
+For example, after matching "\\(東京\\)\\(서울\\)", evaluating
+(replace-match "\\2・\\1" t) produces 서울・東京.  Use a multibyte
+buffer for Unicode text.  Existing Elisp and Chez calls still work.
+
 For edits submitted through cf-emacs-apply-edits
 or Chez, the editor builds a complete Rope version before running
 modification hooks.  It copies each replacement from that version
