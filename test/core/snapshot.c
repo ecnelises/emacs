@@ -55,6 +55,65 @@ matches (const struct emacs_rope *rope, const unsigned char *text, size_t length
 }
 
 static int
+append_versions (void)
+{
+  /* A checkpoint may fall exactly at the old end or inside a new scalar.  */
+  static const unsigned char row[] = "𠀀漢か\n한";
+  const size_t width = sizeof row - 1;
+  unsigned char text[20000];
+  for (size_t initial = 1020; initial <= 1023; ++initial)
+    {
+      memset (text, 'a', initial);
+      size_t allocated, bytes = initial, chars = initial, units = initial;
+      struct emacs_rope *root = emacs_rope_from_utf8 (text, initial, &allocated);
+      CHECK (root);
+      struct emacs_rope *saved = NULL;
+      for (size_t i = 0; i < 1000; ++i)
+        {
+          struct emacs_rope_edit_range edit = {chars, chars, row, width, 5};
+          struct emacs_rope_delta change;
+          struct emacs_rope *next = emacs_rope_edit (root, &edit, 1, &change, &allocated);
+          CHECK (next && change.first_byte == bytes && change.last_byte == bytes
+                 && change.offset == bytes && change.characters == 5);
+          if (i == 1)
+            {
+              size_t a, b;
+              CHECK (emacs_rope_span (root, 0, &a) == emacs_rope_span (next, 0, &b));
+              CHECK (a == bytes && b == a + width && emacs_rope_copied (next) == width);
+              saved = root;
+            }
+          else
+            emacs_rope_release (root);
+          root = next;
+          memcpy (text + bytes, row, width);
+          chars += 5;
+          units += 6;
+          bytes += width;
+          size_t offset;
+          CHECK (emacs_rope_byte_offset (root, chars - 1, &offset) && offset == bytes - 3);
+          CHECK (emacs_rope_utf16_offset (root, chars - 1, &offset) && offset == units - 1);
+          CHECK (emacs_rope_utf16_character (root, units - 1, &offset) && offset == chars - 1);
+          CHECK (!emacs_rope_utf16_character (root, units - 5, &offset));
+          if (!(i % 37))
+            CHECK (matches (root, text, bytes));
+        }
+      CHECK (matches (root, text, bytes));
+      CHECK (matches (saved, text, initial + width));
+      /* A second branch from a retained prefix must get independent bytes.  */
+      size_t end = initial + 5;
+      struct emacs_rope_edit_range edit = {end, end, (const unsigned char *) "!", 1, 1};
+      struct emacs_rope *branch = emacs_rope_edit (saved, &edit, 1, NULL, &allocated);
+      CHECK (branch && matches (root, text, bytes));
+      emacs_rope_release (root);
+      emacs_rope_release (saved);
+      text[initial + width] = '!';
+      CHECK (matches (branch, text, initial + width + 1));
+      emacs_rope_release (branch);
+    }
+  return 0;
+}
+
+static int
 fragments (void)
 {
   size_t allocated, n, m;
@@ -736,7 +795,10 @@ decode_crlf (void)
 int
 main (void)
 {
-  int failure = decode_crlf ();
+  int failure = append_versions ();
+  if (failure)
+    return failure;
+  failure = decode_crlf ();
   if (failure)
     return failure;
   failure = mapping ();

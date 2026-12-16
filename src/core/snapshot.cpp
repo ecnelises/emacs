@@ -2,6 +2,7 @@
 #include "snapshot.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -233,6 +234,17 @@ static_assert (block <= UINT16_MAX);
 struct Prefix
 {
   uint16_t byte, character, line_feeds, units;
+};
+
+// Only a successful claim can write beyond the published end.  Every
+// existing leaf keeps its byte length and checkpoint count.  A concurrent
+// branch that loses the claim builds its own leaf through the normal splice.
+struct AppendBlock
+{
+  static constexpr size_t capacity = 8 * stride;
+  std::atomic<size_t> used;
+  Prefix prefixes[capacity / stride - 1];
+  unsigned char data[capacity];
 };
 
 struct Leaf
@@ -651,16 +663,21 @@ public:
 struct emacs_rope
 {
   Index index;
-  size_t copied = 0, prefix_bytes = 0;
+  size_t copied = 0, extra_bytes = 0;
+  AppendBlock *extension = nullptr; // Owned by the last leaf's data pointer.
   bool local = false;
 
   void append (const Leaf &leaf) { index.append (leaf); }
 
-  size_t allocation () { return sizeof *this + index.finish () + copied + prefix_bytes; }
+  size_t allocation ()
+  {
+    // An append block was charged in full by its first version.
+    return sizeof *this + index.finish () + extra_bytes + (extension ? 0 : copied);
+  }
 
   // Index either newly copied bytes or an immutable subrange of a leaf.
   bool index_leaf (std::shared_ptr<const unsigned char[]> owner, size_t n,
-                   const unsigned char *source = nullptr)
+                   const unsigned char *source = nullptr, const Leaf *previous = nullptr)
   {
     // Use already resident staging pages for the initial scan.  Reading
     // the second mapping here would fault every page into both views.
@@ -670,21 +687,39 @@ struct emacs_rope
     auto &lines = scan.lines;
     size_t count = (n - 1) / stride;
     std::shared_ptr<Prefix[]> prefixes;
-    if (count)
-      prefixes.reset (new Prefix[count]);
-    for (size_t i = 0; i <= count; ++i)
+    size_t checkpoints = 0;
+    if (previous)
+      {
+        // Resume at a validated scalar boundary.  All earlier summaries
+        // belong to immutable bytes and need no further validation.
+        begin = previous->size;
+        unused -= previous->characters;
+        lines = previous->lines;
+        scan.start = begin - lines.last;
+        scan.pairs = previous->units - previous->characters;
+        checkpoints = (begin - 1) / stride;
+        if (count)
+          prefixes = {owner, extension->prefixes};
+      }
+    else if (count)
+      {
+        prefixes.reset (new Prefix[count]);
+        extra_bytes += count * sizeof (Prefix);
+      }
+    for (size_t i = checkpoints; i <= count; ++i)
       {
         size_t stop = i == count ? n : (i + 1) * stride;
         while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
           --stop;
-        if (stop == begin || !consume ({data + begin, stop - begin}, unused, &scan))
+        // A newly exposed checkpoint may equal the old end exactly.
+        if ((!previous && stop == begin)
+            || !consume ({data + begin, stop - begin}, unused, &scan))
           return false;
         if (i < count)
           prefixes[i] = {uint16_t (stop), uint16_t (n - unused), lines.feeds,
                          uint16_t (n - unused + scan.pairs)};
         begin = stop;
       }
-    prefix_bytes += count * sizeof (Prefix);
     lines.last = n - scan.start;
     if (!lines.feeds)
       lines.first = lines.last;
@@ -1717,12 +1752,60 @@ struct Editor
     return pending.size () < block || flush ();
   }
 
+  // Repeated small EOF writes can extend the last allocation without
+  // copying the old prefix.  Delay reserving space for one-off strings.
+  bool claim_tail (const Leaf &leaf, size_t bytes,
+                   std::shared_ptr<const unsigned char[]> &data)
+  {
+    size_t end = leaf.size + bytes;
+    if (auto *block = source.extension)
+      {
+        size_t expected = leaf.size;
+        if (end > AppendBlock::capacity
+            || !block->used.compare_exchange_strong (expected, end,
+                                                      std::memory_order_relaxed))
+          return false;
+        result.extension = block;
+        data = leaf.data;
+      }
+    else
+      {
+        if (leaf.size < stride / 4 || leaf.size >= stride)
+          return false;
+        auto fresh = std::make_shared_for_overwrite<AppendBlock> ();
+        fresh->used.store (end, std::memory_order_relaxed);
+        std::memcpy (fresh->data, leaf.data.get (), leaf.size);
+        result.extension = fresh.get ();
+        data = {fresh, fresh->data};
+        result.copied += leaf.size;
+        result.extra_bytes += sizeof (AppendBlock);
+      }
+    return true;
+  }
+
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
   bool single (const emacs_rope_edit_range &edit, emacs_rope_delta *output)
   {
     const auto &index = source.index;
+    if (edit.start == index.characters () && index.size ()
+        && edit.bytes && edit.bytes <= stride)
+      {
+        const auto &leaf = index[index.size () - 1].leaf;
+        std::shared_ptr<const unsigned char[]> data;
+        if (claim_tail (leaf, edit.bytes, data))
+          {
+            std::memcpy (result.extension->data + leaf.size, edit.text, edit.bytes);
+            result.copied += edit.bytes;
+            result.index.retain (index, 0, index.size () - 1);
+            if (output)
+              *output = {edit.start, edit.end, index.bytes (), index.bytes (),
+                         edit.characters, edit.bytes, index.bytes ()};
+            return result.index_leaf (std::move (data), leaf.size + edit.bytes,
+                                      nullptr, &leaf);
+          }
+      }
     size_t first = index.locate (edit.start, true);
     size_t last = index.locate (edit.end, true);
     if (first && index[first - 1].character_end == edit.start

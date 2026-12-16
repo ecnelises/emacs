@@ -991,6 +991,32 @@ The counter excludes the writable view and index metadata. This workload
 has long matching runs. Dense differences can still require many root
 updates and partial leaf indexes.
 
+## Short appends and retained versions
+
+For a single EOF insertion of up to 1 KiB, the C++ writer can move a
+256–1023 byte final leaf into an 8 KiB append block. The first version
+pays for the block and copies the existing tail once. Subsequent
+appends claim space beyond the last published byte and copy only the
+new payload. The index resumes UTF-8 validation, LF statistics and
+UTF-16 counting at the old scalar boundary. When a write crosses a
+KiB checkpoint, the new prefix entry can fall exactly at the old end.
+
+Each version exposes a fixed byte length and checkpoint count. Only
+one branch can extend a given end offset. A competing writer, a full
+block or a non-EOF edit uses the ordinary splice builder. The leaf's
+shared owner keeps the bytes and prefix entries alive independently
+of the writer. Holding a short slice can pin the entire block. The
+allocation estimate charges the block once, while the copied-byte
+counter records bytes written by each edit. The version handle now
+includes a pointer to the append block when eligible.
+
+`core.snapshot` exercises four starting alignments, 1000 mixed-width
+appends per alignment, a fork from an old version, UTF-16 surrogate
+boundaries, line statistics and byte offsets. A separate macOS check
+with address and undefined behavior sanitizers appended 3000 lines
+on each of eight threads from the same version and verified the
+source and every result against independent strings.
+
 ## Ordinary editing with a live root
 
 A complete current Unicode root enables immediate publication in
