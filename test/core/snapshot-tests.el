@@ -1222,6 +1222,89 @@
         (kill-buffer view)
         (kill-buffer source)))))
 
+(ert-deftest core-snapshot-substitute-shared ()
+  (with-temp-buffer
+    (let* ((body (make-string 80000 ?한))
+           (original (concat "𠀀𠀀" body "かな𠀀𠀀"))
+           (expected (concat "𠀀𠀁" body "かな𠀁𠀀"))
+           (stop (- (length original) 1)))
+      (insert original)
+      (put-text-property 2 3 'face 'bold)
+      (goto-char 40000)
+      (insert "x")
+      (delete-char -1)
+      (let* ((old (internal--buffer-snapshot))
+             (marker (copy-marker 40000))
+             (view (make-indirect-buffer (current-buffer)
+                                         (generate-new-buffer-name " *subst*")))
+             seen)
+        (unwind-protect
+            (with-current-buffer view
+              (narrow-to-region 2 (1+ stop))
+              (buffer-enable-undo)
+              (let ((after-change-functions
+                     (list (lambda (&rest args)
+                             (garbage-collect)
+                             (setq seen (cons args (internal--snapshot-root)))))))
+                (subst-char-in-region (point-min) (point-max) ?𠀀 ?𠀁))
+              (should (equal (car seen) (list 2 (1+ stop) (1- stop))))
+              (should (eq (cdr seen) (internal--snapshot-root)))
+              (should (<= (internal--snapshot-copied-bytes (cdr seen)) 65536))
+              (should (eq (get-text-property 2 'face) 'bold))
+              (should (= marker 40000))
+              (widen)
+              (core-snapshot--published expected)
+              (should (equal (internal--snapshot-copy-text old) original))
+              (undo-boundary)
+              (undo-only 1)
+              (core-snapshot--published original))
+          (kill-buffer view))))))
+
+(ert-deftest core-snapshot-substitute-runs ()
+  (dolist (pair '((?a ?\n) (?\n ?a) (?é ?ø) (?字 ?語) (?𠀀 ?😀)))
+    (with-temp-buffer
+      (let* ((from (car pair)) (to (cadr pair))
+             (source (concat (make-string 17003 from) "中𠀁가"
+                             (make-string 17001 from) "あ" (string from)))
+             (expected (concat (string from) (make-string 17002 to) "中𠀁가"
+                               (make-string 17001 to) "あ" (string from))))
+        (insert source)
+        (goto-char 12000)
+        (insert "x")
+        (delete-char -1)
+        (let ((old (internal--buffer-snapshot)))
+          (subst-char-in-region 2 (1- (point-max)) from to)
+          (core-snapshot--published expected)
+          ;; A fresh capture reads the writable view independently.
+          (should (equal expected (internal--snapshot-copy-text
+                                   (internal--buffer-snapshot))))
+          (should (equal source (internal--snapshot-copy-text old))))))))
+
+(ert-deftest core-snapshot-substitute-hooks ()
+  (with-temp-buffer
+    (insert "a中a")
+    (let* ((old (internal--buffer-snapshot))
+           (before-change-functions
+            (list (lambda (&rest _)
+                    (goto-char 1)
+                    (delete-char 1)
+                    (insert "b")
+                    (garbage-collect)))))
+      (subst-char-in-region 1 4 ?z ?x)
+      (should (eq old (internal--snapshot-root)))
+      (subst-char-in-region 1 4 ?a ?\n)
+      (core-snapshot--published "b中\n")
+      (should (equal (internal--snapshot-copy-text old) "a中a"))))
+  (with-temp-buffer
+    (insert (make-string 40000 ?字))
+    (internal--buffer-snapshot)
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (subst-char-in-region 1 (point-max) ?字 ?文 t)
+    (should-not (buffer-modified-p))
+    (should-not buffer-undo-list)
+    (core-snapshot--published (make-string 40000 ?文))))
+
 (ert-deftest core-snapshot-local-splice ()
   (with-temp-buffer
     (buffer-enable-undo)
@@ -1257,9 +1340,15 @@
         (goto-char 1)
         (insert "z")
         (check t)
-        ;; An in-place rewrite far from a later splice taints the chain.
+        ;; A native substitution preserves the root for distant edits.
         (subst-char-in-region 1 2 ?z ?w)
         (goto-char (point-max))
+        (insert "x")
+        (check t)
+        ;; A fontifier can observe intermediate changes and still
+        ;; requires incremental writes followed by recapture.
+        (let ((buffer-access-fontify-functions (list #'ignore)))
+          (subst-char-in-region 1 2 ?w ?z))
         (insert "x")
         (check nil)
         (narrow-to-region 2 (point-max))

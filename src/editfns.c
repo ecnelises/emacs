@@ -3250,6 +3250,91 @@ compareseq_early_abort (struct context *ctx)
 }
 
 
+#ifdef EMACS_CORE
+/* Materialize just the changed range on either side of the existing
+   gap.  GPT_BYTE already names the split in the new version.  */
+static void
+restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
+                          ptrdiff_t to)
+{
+  while (from < to)
+    {
+      ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
+      if (!emacs_rope_materialize (root, from - BEG_BYTE, stop - BEG_BYTE,
+                                   BYTE_POS_ADDR (from)))
+        emacs_abort ();
+      from = stop;
+    }
+}
+
+/* The before-change hook has run.  Recompute matches in its resulting
+   text and retain the old root until all undo entries have been made.
+   A fontification callback can observe intermediate edits and therefore
+   still requires the incremental path.  */
+static bool
+substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
+                 const unsigned char *to, size_t width, bool undo,
+                 ptrdiff_t *changed, ptrdiff_t *last_changed)
+{
+  if (undo && !NILP (Vbuffer_access_fontify_functions))
+    return false;
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  if (!next)
+    return false;
+  const struct emacs_rope *source = current_buffer_rope ();
+  size_t begin, limit, first, after, allocated;
+  if (!emacs_rope_byte_offset (source, start - BEG, &begin)
+      || !emacs_rope_byte_offset (source, end - BEG, &limit))
+    emacs_abort ();
+  next->rope = emacs_rope_substitute (source, begin, limit, from, to, width,
+                                      &first, &after, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (limit - begin);
+      return false;
+    }
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object candidate = detached_snapshot (next, allocated);
+  record_gc_roots (&candidate, 1);
+  if (first < after)
+    {
+      size_t pos, stop;
+      if (!emacs_rope_character_at_byte (source, first, &pos)
+          || !emacs_rope_character_at_byte (source, after, &stop))
+        emacs_abort ();
+      *changed = BEG + pos;
+      *last_changed = BEG + stop;
+      if (undo && !EQ (BVAR (current_buffer, undo_list), Qt))
+        for (size_t hit = first; hit < after;
+             hit = emacs_rope_find_scalar (source, hit + width, after, from, width))
+          {
+            if (!emacs_rope_character_at_byte (source, hit, &pos))
+              emacs_abort ();
+            record_change (BEG + pos, 1);
+          }
+
+      /* Substitution preserves leaf boundaries.  Shared spans already
+         have the correct bytes on both sides of the gap.  */
+      for (size_t offset = first; offset < after;)
+        {
+          size_t n, old;
+          const unsigned char *data = emacs_rope_span (next->rope, offset, &n);
+          const unsigned char *prior = emacs_rope_span (source, offset, &old);
+          eassert (n && old == n);
+          size_t finish = min (after, offset + n);
+          if (data != prior)
+            restore_rope_range (next->rope, BEG_BYTE + offset, BEG_BYTE + finish);
+          offset = finish;
+        }
+    }
+  note_prepared_change (start);
+  publish_buffer_edit (candidate);
+  unbind_to (refs, Qnil);
+  return true;
+}
+#endif
+
 static void
 subst_char_in_region_unwind (Lisp_Object arg)
 {
@@ -3338,6 +3423,22 @@ Both characters must have the same length of multi-byte form.  */)
       bset_filename (current_buffer, Qnil);
     }
 
+#ifdef EMACS_CORE
+  if (!changed && current_buffer_rope ())
+    {
+      const struct emacs_rope *source = current_buffer_rope ();
+      size_t hit = emacs_rope_find_scalar (source, pos_byte - BEG_BYTE,
+                                           end_byte - BEG_BYTE, fromstr, len);
+      if (hit == end_byte - BEG_BYTE)
+        return unbind_to (count, Qnil);
+      size_t first;
+      if (!emacs_rope_character_at_byte (source, hit, &first))
+        emacs_abort ();
+      pos = BEG + first;
+      goto prepare;
+    }
+#endif
+
   if (pos_byte < GPT_BYTE)
     stop = min (stop, GPT_BYTE);
   while (1)
@@ -3361,28 +3462,10 @@ Both characters must have the same length of multi-byte form.  */)
 		  && (len == 2 || (p[2] == fromstr[2]
 				 && (len == 3 || p[3] == fromstr[3]))))))
 	{
-	  if (changed < 0)
-	    /* We've already seen this and run the before-change-function;
-	       this time we only need to record the actual position. */
-	    changed = pos;
-	  else if (!changed)
-	    {
-	      changed = -1;
-	      modify_text (pos, XFIXNUM (end));
-
-	      if (! NILP (noundo))
-		{
-		  modiff_count m = MODIFF;
-		  if (SAVE_MODIFF == m - 1)
-		    SAVE_MODIFF = m;
-		  if (BUF_AUTOSAVE_MODIFF (current_buffer) == m - 1)
-		    BUF_AUTOSAVE_MODIFF (current_buffer) = m;
-		}
-
-	      /* The before-change-function may have moved the gap
-		 or even modified the buffer so we should start over. */
-	      goto restart;
-	    }
+          if (!changed)
+            goto prepare;
+          if (changed < 0)
+            changed = pos;
 
 	  if (NILP (noundo))
 	    {
@@ -3399,6 +3482,35 @@ Both characters must have the same length of multi-byte form.  */)
       pos++;
     }
 
+  goto done;
+
+ prepare:
+  changed = -1;
+  prepare_to_modify_buffer (pos, XFIXNUM (end), NULL);
+  validate_region (&start, &end);
+  if (multibyte_p != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Buffer encoding changed during substitution");
+  modiff_count previous = MODIFF;
+  mark_text_modified (pos, XFIXNUM (end));
+  if (!NILP (noundo))
+    {
+      modiff_count m = MODIFF;
+      if (SAVE_MODIFF == previous)
+        SAVE_MODIFF = m;
+      if (BUF_AUTOSAVE_MODIFF (current_buffer) == previous)
+        BUF_AUTOSAVE_MODIFF (current_buffer) = m;
+    }
+#ifdef EMACS_CORE
+  if (multibyte_p && substitute_rope (XFIXNUM (start), XFIXNUM (end),
+                                     fromstr, tostr, len, NILP (noundo),
+                                     &changed, &last_changed))
+    goto done;
+#endif
+  note_prepared_change (pos);
+  /* Hooks may have moved the gap or changed the text.  */
+  goto restart;
+
+ done:
   if (changed > 0)
     {
 #ifdef HAVE_TREE_SITTER
@@ -5437,23 +5549,6 @@ transpose_markers (struct emacs_transposition chars,
     }
 }
 
-#ifdef EMACS_CORE
-/* Materialize just the changed range on either side of the existing
-   gap.  GPT_BYTE already names the split in the new version.  */
-static void
-restore_transposed_range (const struct emacs_rope *root, ptrdiff_t from,
-                          ptrdiff_t to)
-{
-  while (from < to)
-    {
-      ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
-      if (!emacs_rope_materialize (root, from - BEG_BYTE, stop - BEG_BYTE,
-                                   BYTE_POS_ADDR (from)))
-        emacs_abort ();
-      from = stop;
-    }
-}
-#endif
 
 DEFUN ("transpose-regions", Ftranspose_regions, Stranspose_regions, 4, 5,
        "(if (< (length mark-ring) 2)\
@@ -5668,11 +5763,11 @@ ring.  */)
         }
       if (len1 == len2 && len1_byte == len2_byte)
         {
-          restore_transposed_range (next->rope, start1_byte, end1_byte);
-          restore_transposed_range (next->rope, start2_byte, end2_byte);
+          restore_rope_range (next->rope, start1_byte, end1_byte);
+          restore_rope_range (next->rope, start2_byte, end2_byte);
         }
       else
-        restore_transposed_range (next->rope, start1_byte, end2_byte);
+        restore_rope_range (next->rope, start1_byte, end2_byte);
     }
   else
 #endif

@@ -929,7 +929,7 @@ void
 note_in_place_change (ptrdiff_t start)
 {
   modiff_incr (&MODIFF, 1);
-  note_text_change (start, 0, 0, 0, false);
+  note_prepared_change (start);
 }
 
 /* Publish the prepared text before exposing its new intervals to hooks.
@@ -2346,6 +2346,13 @@ modify_text (ptrdiff_t start, ptrdiff_t end)
 {
   prepare_to_modify_buffer (start, end, NULL);
   mark_text_modified (start, end);
+  note_prepared_change (start);
+}
+
+/* Advance the text tick once a prepared in-place write is visible.  */
+void
+note_prepared_change (ptrdiff_t start)
+{
   note_text_change (start, 0, 0, 0, false);
 }
 

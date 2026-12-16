@@ -108,6 +108,18 @@ struct emacs_rope_range
 const unsigned char *emacs_rope_scalar (const struct emacs_rope *, size_t position,
                                        const unsigned char **begin,
                                        const unsigned char **end);
+/* Search [START, END) in byte coordinates.  Return END on a miss.
+   FROM and TO must each encode one UTF-8 scalar of WIDTH bytes.
+   Substitution retains unchanged leaves and reports the first and
+   past-last changed byte.  On a miss both offsets equal END.  */
+size_t emacs_rope_find_scalar (const struct emacs_rope *, size_t start,
+                               size_t end, const unsigned char *from, size_t width);
+struct emacs_rope *emacs_rope_substitute (const struct emacs_rope *,
+                                          size_t start, size_t end,
+                                          const unsigned char *from,
+                                          const unsigned char *to, size_t width,
+                                          size_t *first, size_t *after,
+                                          size_t *allocated);
 /* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
 bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
                              size_t *byte);

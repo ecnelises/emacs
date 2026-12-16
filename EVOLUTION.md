@@ -312,6 +312,23 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Character substitution
+
+`subst-char-in-region` uses a full current Unicode root, including
+through a narrowed indirect buffer. It finds the first match before
+running modification hooks, repeats the search on the resulting text
+and publishes one root before the after-change notification. An absent
+character leaves the tick and root alone. Packages should compare
+modification ticks for equality and avoid relying on an increment
+per occurrence. The function still requires equal encoded byte widths.
+
+`NOUNDO` now preserves a clean buffer even for multi-character ranges,
+where the modification counter can advance by more than one. Ordinary
+undo keeps one change record per occurrence. When recording can invoke
+a fontification callback, the incremental writer still exposes individual
+changes. Invalid Unicode replacements and unibyte buffers also use the
+existing fallback. No Elisp signature or Scheme coordinate changes.
+
 ### Elisp deletion records
 
 The car of a deletion record can now hold a detached Rope fragment.
@@ -506,7 +523,7 @@ A narrowed snapshot retains the leaves it uses. The base retains the
 published root across GC even if no Lisp client holds a snapshot. A
 clone does not copy that reference. The next publication replaces it,
 and killing the base clears it. Portable dumps omit this runtime state.
-An in-place rewrite or an edit without a current complete root
+An untracked rewrite or an edit without a current complete root
 can leave a stale baseline resident until the next capture. Line motion checks the character tick, multibyte
 mode, origin and both lengths before using the shared LF index.
 String extraction uses the same check, including when recording a
@@ -599,7 +616,7 @@ A narrowed region can use the same path. The shared history must match
 the previous view's start and byte length. Every edit must fit the
 accessible range as it evolves, and the final length must match the
 current restriction. A different start, an out-of-range edit, a gap
-in the tick history, an in-place rewrite or an unclassified edit
+in the tick history, an untracked rewrite or an unclassified edit
 selects full verification. The records then only predict where
 interior leaves moved. Every reused leaf must match the actual bytes.
 If the history overflows, capture still checks aligned leaves and the

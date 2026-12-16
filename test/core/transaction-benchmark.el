@@ -94,4 +94,27 @@
                          (* 1000 (float-time (time-subtract restored deleted)))
                          (internal--snapshot-copied-bytes root))))))))
 
+(defun core-benchmark-substitution (mib)
+  "Change the first and last ASCII byte in MIB MiB, then read the root."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (size (* mib 1024 1024)))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert "a" (make-string (- size 2) ?x) "a")
+        (let* ((old (internal--buffer-snapshot))
+               (start (current-time))
+               (_edit (subst-char-in-region 1 (point-max) ?a ?b))
+               (edited (current-time))
+               (root (internal--buffer-snapshot old))
+               (finish (current-time)))
+          (unless (and (equal "b" (internal--snapshot-copy-text root 0 1))
+                       (equal "b" (internal--snapshot-copy-text root (1- size) size))
+                       (equal "a" (internal--snapshot-copy-text old 0 1)))
+            (error "Substitution failed"))
+          (princ (format "%d MiB edit %.3f ms total %.3f ms copied %d\n"
+                         mib (* 1000 (float-time (time-subtract edited start)))
+                         (* 1000 (float-time (time-subtract finish start)))
+                         (internal--snapshot-copied-bytes root))))))))
+
 ;;; transaction-benchmark.el ends here

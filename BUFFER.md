@@ -93,6 +93,42 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Equal-width character substitution
+
+`emacs_rope_find_scalar` searches UTF-8 leaves for a single scalar.
+A scalar cannot cross a leaf boundary. `emacs_rope_substitute` retains
+runs of untouched leaves and copies each matching leaf once. It processes
+adjacent matches together. Equal byte widths preserve character and
+UTF-16 boundaries, so replacement leaves can share prefix indexes unless
+the change adds or removes a newline.
+
+The editor runs the before-change hook only after finding a match. It
+builds the successor from the post-hook root, records undo against that
+root and writes changed spans on either side of the existing gap. The
+gap stays at its old position. The new root is available to after-change
+hooks and later splices. Dense rewrites can still copy every leaf, and
+recording one undo entry per occurrence adds work for undo-enabled buffers.
+
+The table gives median milliseconds over three fresh macOS ARM64 Terminal
+buffers. Each trial replaces two ASCII characters at opposite ends of a
+buffer and requests the next snapshot. Undo is disabled. Initial capture,
+GC and verification are outside the timer. The baseline (31.1.179) scans
+the gap and verifies the next capture. The new build (31.1.182) searches
+the Rope and publishes the result directly. Both versions copy 65,536
+payload bytes into the successor. Search time still grows with range size.
+
+| MiB | Previous edit and snapshot | Rope edit and snapshot |
+| ---: | ---: | ---: |
+| 1 | 1.128 | 0.024 |
+| 16 | 16.504 | 0.314 |
+| 100 | 101.277 | 2.167 |
+| 500 | 504.979 | 11.391 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-substitution size))"
+```
+
 ## Shared editor undo
 
 For deletion, replacement and transposition, `make_undo_text` can retain
@@ -406,7 +442,7 @@ the page directory still costs time. Multi-edit batches retain their
 streaming builder.
 
 This path requires an existing complete root. Partial roots, raw bytes,
-in-place changes and direct gap writes still need fallback capture.
+untracked in-place changes and direct gap writes still need fallback capture.
 The editor retains its gap allocation and Lisp undo list. The standalone
 C++ writer can restore a root directly, while editor undo replays changes.
 

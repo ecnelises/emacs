@@ -4383,6 +4383,7 @@ extern Lisp_Object del_range_2 (ptrdiff_t, ptrdiff_t,
 extern int safe_del_range (ptrdiff_t, ptrdiff_t);
 extern void modify_text (ptrdiff_t, ptrdiff_t);
 extern void mark_text_modified (ptrdiff_t, ptrdiff_t);
+extern void note_prepared_change (ptrdiff_t);
 extern void note_in_place_change (ptrdiff_t);
 extern void prepare_to_modify_buffer (ptrdiff_t, ptrdiff_t, ptrdiff_t *);
 extern void prepare_to_modify_buffer_1 (ptrdiff_t, ptrdiff_t, ptrdiff_t *);

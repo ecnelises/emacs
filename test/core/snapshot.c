@@ -484,10 +484,45 @@ staging (void)
   return 0;
 }
 
+static int
+substitution (void)
+{
+  const size_t n = 4 * EMACS_ROPE_BLOCK_BYTES;
+  unsigned char *text = malloc (n);
+  CHECK (text);
+  memset (text, 'x', n);
+  text[0] = text[1] = text[n - 2] = text[n - 1] = 'a';
+  size_t allocated, first, after;
+  const unsigned char a[] = "a", lf[] = "\n", bad[] = {0xff};
+  struct emacs_rope *base = emacs_rope_capture (NULL, n, text, n, NULL, 0, &allocated);
+  CHECK (base && emacs_rope_find_scalar (base, 2, n, a, 1) == n - 2);
+  CHECK (!emacs_rope_substitute (base, 0, n, a, bad, 1, &first, &after, &allocated));
+  CHECK (!emacs_rope_substitute (base, 0, n + 1, a, lf, 1, &first, &after, &allocated));
+  struct emacs_rope *next = emacs_rope_substitute (base, 1, n - 1, a, lf, 1,
+                                                   &first, &after, &allocated);
+  CHECK (next && first == 1 && after == n - 1);
+  CHECK (emacs_rope_copied (next) == 2 * EMACS_ROPE_BLOCK_BYTES);
+  CHECK (matches (base, text, n));
+  emacs_rope_release (base);
+  text[1] = text[n - 2] = '\n';
+  CHECK (matches (next, text, n));
+  struct emacs_rope *same = emacs_rope_substitute (next, 1, n - 1, a, lf, 1,
+                                                   &first, &after, &allocated);
+  CHECK (same && first == n - 1 && after == first && !emacs_rope_copied (same));
+  emacs_rope_release (next);
+  CHECK (matches (same, text, n));
+  emacs_rope_release (same);
+  free (text);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = staging ();
+  int failure = substitution ();
+  if (failure)
+    return failure;
+  failure = staging ();
   if (failure)
     return failure;
   failure = byte_offsets ();

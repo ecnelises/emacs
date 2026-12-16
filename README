@@ -135,7 +135,10 @@ point and markers keep their character positions even when the new
 characters have different UTF-8 widths.
 With a current full Unicode root, ordinary typing, deletion, string
 replacement and their undo operations publish updated roots before
-after-change hooks run.  Untracked rewrites and raw bytes still require
+after-change hooks run.  With the same root, subst-char-in-region
+searches Unicode text in the Rope and shares leaves without matches.
+It preserves character positions and supports equal-width replacements
+such as 字 to 文.  Untracked rewrites and raw bytes still require
 recapture.  An edit targets the requesting view and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.

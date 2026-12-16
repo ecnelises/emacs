@@ -997,6 +997,126 @@ append_range (emacs_rope &result, const emacs_rope &source,
   return true;
 }
 
+// Leaves end at scalar boundaries.  A valid leading byte cannot occur
+// inside a different scalar, so matching needs no character decoding.
+static size_t
+find_scalar (Bytes bytes, size_t start, size_t end, Bytes key)
+{
+  while (end - start >= key.size ())
+    {
+      auto p = static_cast<const unsigned char *> (
+        std::memchr (bytes.data () + start, key.front (), end - start - key.size () + 1));
+      if (!p)
+        break;
+      start = p - bytes.data ();
+      if (key.size () == 1 || !std::memcmp (p, key.data (), key.size ()))
+        return start;
+      ++start;
+    }
+  return end;
+}
+
+size_t
+emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
+                        const unsigned char *from, size_t width)
+{
+  size_t remaining = 1;
+  if (!source || !from || !width || end > source->index.bytes ()
+      || !consume ({from, width}, remaining))
+    return end;
+  while (start < end)
+    {
+      size_t n;
+      auto data = emacs_rope_span (source, start, &n);
+      n = std::min (n, end - start);
+      size_t hit = find_scalar ({data, n}, 0, n, {from, width});
+      if (hit < n)
+        return start + hit;
+      start += n;
+    }
+  return end;
+}
+
+emacs_rope *
+emacs_rope_substitute (const emacs_rope *source, size_t start, size_t end,
+                       const unsigned char *from, const unsigned char *to,
+                       size_t width, size_t *first, size_t *after, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    size_t a = 1, b = 1;
+    if (!source || start > end || end > source->index.bytes () || !width
+        || !from || !to || !consume ({from, width}, a) || !consume ({to, width}, b))
+      return nullptr;
+    const auto &index = source->index;
+    auto result = std::make_unique<emacs_rope> ();
+    *first = *after = end;
+    size_t retained = 0;
+    for (size_t slot = index.locate (start); slot < index.size (); ++slot)
+      {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t base = entry.end - leaf.size;
+        if (base >= end)
+          break;
+        size_t limit = std::min (entry.end, end) - base;
+        auto next = [&] (size_t pos) {
+          return find_scalar (leaf.bytes (), pos, limit, {from, width});
+        };
+        size_t hit = next (std::max (start, base) - base);
+        if (hit == limit)
+          continue;
+        if (retained < slot)
+          result->index.retain (index, retained, slot);
+        retained = slot + 1;
+        auto data = std::make_shared_for_overwrite<unsigned char[]> (leaf.size);
+        std::memcpy (data.get (), leaf.data.get (), leaf.size);
+        *first = std::min (*first, base + hit);
+        // Adjacent matches form a run.  Avoid a fresh memchr and
+        // variable-sized memcpy for every scalar in dense conversions.
+        auto replace = [&]<size_t N> () {
+          do
+            {
+              do
+                {
+                  std::memcpy (data.get () + hit, to, N);
+                  hit += N;
+                }
+              while (limit - hit >= N && !std::memcmp (leaf.data.get () + hit, from, N));
+              *after = base + hit;
+              hit = next (hit);
+            }
+          while (hit < limit);
+        };
+        switch (width)
+          {
+          case 1: replace.operator()<1> (); break;
+          case 2: replace.operator()<2> (); break;
+          case 3: replace.operator()<3> (); break;
+          case 4: replace.operator()<4> (); break;
+          default: return nullptr;
+          }
+        result->copied += leaf.size;
+        // Equal UTF-8 widths preserve all scalar and UTF-16 offsets.
+        // Only changing LF membership can invalidate the prefix index.
+        if ((*from == '\n') == (*to == '\n'))
+          result->append ({std::move (data), leaf.prefixes, leaf.size,
+                           leaf.characters, leaf.line_feeds, leaf.units});
+        else if (!result->index_leaf (std::move (data), leaf.size))
+          return nullptr;
+      }
+    if (retained < index.size ())
+      result->index.retain (index, retained, index.size ());
+    result->local = true;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_transpose (const emacs_rope *source, emacs_transposition t,
                       size_t *allocated)
