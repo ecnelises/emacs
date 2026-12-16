@@ -20,4 +20,33 @@
             (princ (format "%s %.6f s, %d bytes\n"
                            backend (float-time (time-since start)) sum))))))))
 
+(defun core-benchmark-literal-reads (&optional mib)
+  "Compare matching prefixes and search both ways through MIB MiB of Han text."
+  (let ((side (make-string (* (or mib 16) 262144) ?𠀀))
+        (case-fold-search nil))
+    (with-temp-buffer
+      (insert "始" side "終")
+      (internal--buffer-snapshot)
+      (let ((other (current-buffer)))
+        (with-temp-buffer
+          (insert "始" side "末")
+          (internal--buffer-snapshot)
+          (dotimes (_ 3)
+            (garbage-collect)
+            (goto-char 1)
+            (let* ((start (current-time))
+                   (forward (search-forward "𠀀末"))
+                   (mid (current-time))
+                   (backward (search-backward "始𠀀"))
+                   (end (current-time))
+                   (compare (compare-buffer-substrings nil nil nil other nil nil))
+                   (done (current-time)))
+              (unless (and (= forward (point-max)) (= backward 1)
+                           (= compare (- -2 (length side))))
+                (error "Unexpected search or comparison result"))
+              (princ (format "forward %.3f ms backward %.3f ms compare %.3f ms\n"
+                             (* 1000 (float-time (time-subtract mid start)))
+                             (* 1000 (float-time (time-subtract end mid)))
+                             (* 1000 (float-time (time-subtract done end))))))))))))
+
 ;;; substring-benchmark.el ends here

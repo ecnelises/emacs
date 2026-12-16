@@ -1181,17 +1181,23 @@ emacs_rope_materialize (const emacs_rope *rope, size_t start, size_t end,
 }
 
 const unsigned char *
+emacs_rope_leaf (const emacs_rope *rope, size_t offset, size_t *start, size_t *end)
+{
+  if (!rope || !start || !end || offset >= rope->index.bytes ())
+    return nullptr;
+  auto entry = rope->index[rope->index.locate (offset)];
+  *start = entry.end - entry.leaf.size;
+  *end = entry.end;
+  return entry.leaf.data.get ();
+}
+
+const unsigned char *
 emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
 {
-  size_t slot = rope->index.locate (offset);
-  if (slot == rope->index.size ())
-    {
-      *available = 0;
-      return nullptr;
-    }
-  auto entry = rope->index[slot];
-  *available = entry.end - offset;
-  return entry.leaf.data.get () + (entry.leaf.size - *available);
+  size_t start, end;
+  auto data = emacs_rope_leaf (rope, offset, &start, &end);
+  *available = data ? end - offset : 0;
+  return data ? data + (offset - start) : nullptr;
 }
 
 namespace {

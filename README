@@ -323,6 +323,11 @@ snapshot, the editor records changes for later capture.  Changing
 the restriction or losing part of that history can still require a
 full scan.
 
+Literal searches and compare-buffer-substrings read current Rope
+leaves directly in either direction.  Nontrivial regular expressions
+still use the gap buffer.  Custom case tables can now match characters
+of different UTF-8 widths right up to the search bound.
+
 For edits submitted through cf-emacs-apply-edits
 or Chez, the editor builds a complete Rope version before running
 modification hooks.  It copies each replacement from that version

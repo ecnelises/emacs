@@ -288,6 +288,22 @@ Run the integration tests against an independent legacy executable with
 /path/to/emacs -Q --batch -l test/core/newline-tests.el -f ert-run-tests-batch-and-exit
 ```
 
+### Local literal searches
+
+`search-forward`, `search-backward` and literal patterns recognized
+by the regexp dispatcher use the same read path as
+`compare-buffer-substrings`. With a current Unicode root, the reader
+borrows one complete leaf at a time. Other buffers use the physical
+spans on either side of the gap. Forward and backward Boyer-Moore
+search share one candidate check, including matches across leaves.
+
+The scalar search now bounds the input by character count. A custom
+case table can map a short input to a wider pattern. Such a match at
+the search bound could previously fail. Elisp callers should use
+`match-beginning` and `match-end` for the actual range. No Scheme
+offset changes are required. Nontrivial regexps still borrow two gap
+spans from the editor. Remote file search has its own implementation.
+
 ### Snapshot storage and transport
 
 The CMake editor uses a persistent rope with a paged index for snapshots.

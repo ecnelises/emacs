@@ -141,6 +141,47 @@ In the Alpine Linux ARM64 guest the 100 MiB trial took 71.361 ms on
 first use and 12.991 ms at the median, with zero Rope payload bytes
 copied. The Linux writable view still requires a byte copy.
 
+## Literal search and substring comparison
+
+`src/text-reader.h` caches a scalar-aligned run and its one-based
+logical byte bounds. `emacs_rope_leaf` returns the containing leaf even
+when a backward probe lands on a continuation byte. No copy or trailing
+NUL is required. The fallback reader exposes one side of the gap.
+Readers are local to the operation and cannot survive a buffer edit.
+
+Boyer-Moore skips using offsets in one run and checks a candidate with
+a separate cursor that may cross any number of leaves. A failed probe
+leaves the skip cursor intact. Search registers are set after scanning,
+including the last partial result if a requested count was too large.
+The scalar path handles case mappings with different encoded widths.
+Substring comparison skips identical byte runs in matching encodings.
+For a differing run it decodes scalars and applies the caller's case
+table, then reports the signed character index of the first mismatch.
+
+Run the Terminal benchmark with
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-literal-reads
+```
+
+Two macOS runs of three trials each against `a5b0258d563`. Each buffer
+has 16 MiB of supplementary Han text between two delimiters. Search
+looks for a two-character literal at the far end in each direction.
+Comparison differs only at the final character. Times are medians in ms.
+
+| Operation | Previous run 1 / 2 | Rope run 1 / 2 |
+| --- | ---: | ---: |
+| Forward | 8.803 / 9.623 | 8.912 / 8.762 |
+| Backward | 2.283 / 2.479 | 2.432 / 2.289 |
+| Compare | 16.350 / 16.936 | 0.361 / 0.358 |
+
+The search timings varied in both directions. On a separate 4 MiB
+all-a input, a failed search for `ba` took 7.4 ms compared with 5.9 ms
+previously in one trial. Frequent rejected candidates remain a cost.
+The comparison speedup depends on long identical byte runs.
+The Linux ARM64 guest recorded medians of 8.636 ms forward, 2.314 ms
+backward and 4.223 ms for comparison on the same Han workload.
+
 ## Comparing and replacing live ranges
 
 The editor's diff keeps a cursor per Unicode root during comparison.
@@ -596,8 +637,9 @@ The editor still maintains its own marker objects.
    C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in redisplay, search, file I/O and input methods. Remove the gap
-   mirror only after editor transactions, rollback and text properties
+   access in redisplay, nontrivial regexp search, file I/O and input
+   methods. Remove the gap mirror only after editor transactions,
+   rollback and text properties
    have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

@@ -34,6 +34,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
 #endif
+#include "text-reader.h"
 #include "blockinput.h"
 #include "intervals.h"
 #include "pdumper.h"
@@ -71,7 +72,7 @@ static void set_search_regs (ptrdiff_t, ptrdiff_t);
 static void save_search_regs (void);
 static EMACS_INT simple_search (EMACS_INT, unsigned char *, ptrdiff_t,
 				ptrdiff_t, Lisp_Object, ptrdiff_t, ptrdiff_t,
-                                ptrdiff_t, ptrdiff_t);
+                                ptrdiff_t);
 static EMACS_INT boyer_moore (EMACS_INT, unsigned char *, ptrdiff_t,
                               Lisp_Object, Lisp_Object, ptrdiff_t,
                               ptrdiff_t, int);
@@ -1529,7 +1530,7 @@ search_buffer_non_re (Lisp_Object string, ptrdiff_t pos,
                       pos_byte, lim_byte,
                       char_base)
        : simple_search (n, pat, raw_pattern_size, len_byte, trt,
-                        pos, pos_byte, lim, lim_byte));
+                        pos, pos_byte, lim));
   SAFE_FREE ();
   return result;
 }
@@ -1580,7 +1581,7 @@ search_buffer (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 
 /* Do a simple string search N times for the string PAT,
    whose length is LEN/LEN_BYTE,
-   from buffer position POS/POS_BYTE until LIM/LIM_BYTE.
+   from buffer position POS/POS_BYTE until LIM.
    TRT is the translation table.
 
    Return the character position where the match is found.
@@ -1594,191 +1595,67 @@ static EMACS_INT
 simple_search (EMACS_INT n, unsigned char *pat,
 	       ptrdiff_t len, ptrdiff_t len_byte, Lisp_Object trt,
 	       ptrdiff_t pos, ptrdiff_t pos_byte,
-	       ptrdiff_t lim, ptrdiff_t lim_byte)
+	       ptrdiff_t lim)
 {
   bool multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
-  bool forward = n > 0;
-  /* Number of buffer bytes matched.  Note that this may be different
-     from len_byte in a multibyte buffer.  */
-  ptrdiff_t match_byte = PTRDIFF_MIN;
+  int direction = n > 0 ? 1 : -1;
+  struct text_reader reader = text_reader_for (current_buffer);
+  unsigned short checks = 0;
 
-  if (lim > pos && multibyte)
-    while (n > 0)
-      {
-	while (1)
-	  {
-	    /* Try matching at position POS.  */
-	    ptrdiff_t this_pos_byte = pos_byte;
-	    ptrdiff_t this_len = len;
-	    unsigned char *p = pat;
-	    if (pos + len > lim || pos_byte + len_byte > lim_byte)
-	      goto stop;
-
-	    while (this_len > 0)
-	      {
-		int charlen, pat_ch = string_char_and_length (p, &charlen);
-		int buf_charlen, buf_ch
-		  = string_char_and_length (BYTE_POS_ADDR (this_pos_byte),
-					    &buf_charlen);
-		TRANSLATE (buf_ch, trt, buf_ch);
-
-		if (buf_ch != pat_ch)
-		  break;
-
-		this_len--;
-		p += charlen;
-
-		this_pos_byte += buf_charlen;
-	      }
-
-	    if (this_len == 0)
-	      {
-		match_byte = this_pos_byte - pos_byte;
-		pos += len;
-		pos_byte += match_byte;
-		break;
-	      }
-
-	    inc_both (&pos, &pos_byte);
-	  }
-
-	n--;
-      }
-  else if (lim > pos)
-    while (n > 0)
-      {
-	while (1)
-	  {
-	    /* Try matching at position POS.  */
-	    ptrdiff_t this_pos = pos;
-	    ptrdiff_t this_len = len;
-	    unsigned char *p = pat;
-
-	    if (pos + len > lim)
-	      goto stop;
-
-	    while (this_len > 0)
-	      {
-		int pat_ch = *p++;
-		int buf_ch = FETCH_BYTE (this_pos);
-		TRANSLATE (buf_ch, trt, buf_ch);
-
-		if (buf_ch != pat_ch)
-		  break;
-
-		this_len--;
-		this_pos++;
-	      }
-
-	    if (this_len == 0)
-	      {
-		match_byte = len;
-		pos += len;
-		break;
-	      }
-
-	    pos++;
-	  }
-
-	n--;
-      }
-  /* Backwards search.  */
-  else if (lim < pos && multibyte)
-    while (n < 0)
-      {
-	while (1)
-	  {
-	    /* Try matching at position POS.  */
-	    ptrdiff_t this_pos = pos;
-	    ptrdiff_t this_pos_byte = pos_byte;
-	    ptrdiff_t this_len = len;
-	    const unsigned char *p = pat + len_byte;
-
-	    if (this_pos - len < lim || (pos_byte - len_byte) < lim_byte)
-	      goto stop;
-
-	    while (this_len > 0)
-	      {
-		int pat_ch, buf_ch;
-
-		dec_both (&this_pos, &this_pos_byte);
-		p -= raw_prev_char_len (p);
-		pat_ch = STRING_CHAR (p);
-		buf_ch = STRING_CHAR (BYTE_POS_ADDR (this_pos_byte));
-		TRANSLATE (buf_ch, trt, buf_ch);
-
-		if (buf_ch != pat_ch)
-		  break;
-
-		this_len--;
-	      }
-
-	    if (this_len == 0)
-	      {
-		match_byte = pos_byte - this_pos_byte;
-		pos = this_pos;
-		pos_byte = this_pos_byte;
-		break;
-	      }
-
-	    dec_both (&pos, &pos_byte);
-	  }
-
-	n++;
-      }
-  else if (lim < pos)
-    while (n < 0)
-      {
-	while (1)
-	  {
-	    /* Try matching at position POS.  */
-	    ptrdiff_t this_pos = pos - len;
-	    ptrdiff_t this_len = len;
-	    unsigned char *p = pat;
-
-	    if (this_pos < lim)
-	      goto stop;
-
-	    while (this_len > 0)
-	      {
-		int pat_ch = *p++;
-		int buf_ch = FETCH_BYTE (this_pos);
-		TRANSLATE (buf_ch, trt, buf_ch);
-
-		if (buf_ch != pat_ch)
-		  break;
-		this_len--;
-		this_pos++;
-	      }
-
-	    if (this_len == 0)
-	      {
-		match_byte = len;
-		pos -= len;
-		break;
-	      }
-
-	    pos--;
-	  }
-
-	n++;
-      }
-
- stop:
-  if (n == 0)
+  /* Folding can change the UTF-8 width.  Bound candidates in characters
+     and measure the actual byte length as we consume the input.  */
+  while (direction * (lim - pos) >= len)
     {
-      eassert (match_byte != PTRDIFF_MIN);
-      if (forward)
-	set_search_regs ((multibyte ? pos_byte : pos) - match_byte, match_byte);
+      ptrdiff_t probe = pos_byte, next = pos_byte;
+      const unsigned char *p = direction > 0 ? pat : pat + len_byte;
+      ptrdiff_t matched = 0;
+      while (matched < len)
+        {
+          rarely_quit (++checks);
+          const unsigned char *text;
+          if (direction > 0)
+            text = text_reader_at (&reader, probe);
+          else
+            {
+              text = text_reader_at (&reader, probe - 1);
+              if (multibyte)
+                while (!CHAR_HEAD_P (*text))
+                  --text;
+              probe = reader.start + (text - reader.data);
+              p -= multibyte ? raw_prev_char_len (p) : 1;
+            }
+          int ch = multibyte ? STRING_CHAR (text) : *text;
+          int wanted = multibyte ? STRING_CHAR (p) : *p;
+          if (direction > 0)
+            {
+              probe += multibyte ? BYTES_BY_CHAR_HEAD (*text) : 1;
+              p += multibyte ? BYTES_BY_CHAR_HEAD (*p) : 1;
+            }
+          if (!matched)
+            next = probe;
+          TRANSLATE (ch, trt, ch);
+          if (ch != wanted)
+            break;
+          ++matched;
+        }
+      if (matched == len)
+        {
+          pos += direction * len;
+          n -= direction;
+          if (!n)
+            {
+              set_search_regs (min (probe, pos_byte), direction * (probe - pos_byte));
+              return pos;
+            }
+          pos_byte = probe;
+        }
       else
-	set_search_regs (multibyte ? pos_byte : pos, match_byte);
-
-      return pos;
+        {
+          pos += direction;
+          pos_byte = next;
+        }
     }
-  else if (n > 0)
-    return -n;
-  else
-    return n;
+  return direction > 0 ? -n : n;
 }
 
 /* Do Boyer-Moore search N times for the string BASE_PAT,
@@ -1805,13 +1682,11 @@ boyer_moore (EMACS_INT n, unsigned char *base_pat,
 {
   int direction = ((n > 0) ? 1 : -1);
   register ptrdiff_t dirlen;
-  ptrdiff_t limit;
-  int stride_for_teases = 0;
-  int BM_tab[0400];
-  register unsigned char *cursor, *p_limit;
-  register ptrdiff_t i;
-  register int j;
-  unsigned char *pat, *pat_end;
+  ptrdiff_t stride_for_teases = 0;
+  ptrdiff_t BM_tab[0400];
+  ptrdiff_t i;
+  int j;
+  unsigned char *pat_end;
   bool multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
 
   unsigned char simple_translate[0400];
@@ -1957,255 +1832,86 @@ boyer_moore (EMACS_INT n, unsigned char *base_pat,
 	 for that character if the last character had been
 	 different.  */
     }
-  pos_byte += dirlen - ((direction > 0) ? direction : 0);
-  /* loop invariant - POS_BYTE points at where last char (first
-     char if reverse) of pattern would align in a possible match.  */
-  while (n != 0)
+  /* Align the far byte of each candidate with POS_BYTE.  Keep offsets
+     logical even when a stride skips multiple leaves.  Only the skip
+     loop needs a contiguous run, and it never forms a pointer outside
+     that run.  */
+  struct text_reader reader = text_reader_for (current_buffer);
+  pos_byte += dirlen - (direction > 0);
+  ptrdiff_t last = lim_byte - (direction > 0);
+  ptrdiff_t found = 0;
+  while ((last - pos_byte) * direction >= 0)
     {
-      ptrdiff_t tail_end;
-      unsigned char *tail_end_ptr;
-
-      /* It's been reported that some (broken) compiler thinks that
-	 Boolean expressions in an arithmetic context are unsigned.
-	 Using an explicit ?1:0 prevents this.  */
-      if ((lim_byte - pos_byte - ((direction > 0) ? 1 : 0)) * direction
-	  < 0)
-	return (n * (0 - direction));
-      /* First we do the part we can by pointers (maybe nothing) */
       maybe_quit ();
-      pat = base_pat;
-      limit = pos_byte - dirlen + direction;
-      if (direction > 0)
-	{
-	  limit = BUFFER_CEILING_OF (limit);
-	  /* LIMIT is now the last (not beyond-last!) value POS_BYTE
-	     can take on without hitting edge of buffer or the gap.  */
-	  limit = min (limit, pos_byte + 20000);
-	  limit = min (limit, lim_byte - 1);
-	}
-      else
-	{
-	  limit = BUFFER_FLOOR_OF (limit);
-	  /* LIMIT is now the last (not beyond-last!) value POS_BYTE
-	     can take on without hitting edge of buffer or the gap.  */
-	  limit = max (limit, pos_byte - 20000);
-	  limit = max (limit, lim_byte);
-	}
-      tail_end = BUFFER_CEILING_OF (pos_byte) + 1;
-      tail_end_ptr = BYTE_POS_ADDR (tail_end);
+      text_reader_at (&reader, pos_byte);
+      ptrdiff_t limit = direction > 0
+        ? min (min (reader.end - 1, last), pos_byte + 20000)
+        : max (max (reader.start, last), pos_byte - 20000);
+      const unsigned char *data = reader.data;
+      ptrdiff_t offset = pos_byte - reader.start;
+      limit -= reader.start;
+      for (;;)
+        {
+          if (direction > 0)
+            {
+              while (offset <= limit && BM_tab[data[offset]])
+                offset += BM_tab[data[offset]];
+            }
+          else
+            {
+              while (offset >= limit && BM_tab[data[offset]])
+                offset += BM_tab[data[offset]];
+            }
+          pos_byte = reader.start + offset;
+          if ((offset - limit) * direction > 0)
+            break;
 
-      if ((limit - pos_byte) * direction > 20)
-	{
-	  unsigned char *p2;
-
-	  p_limit = BYTE_POS_ADDR (limit);
-	  p2 = (cursor = BYTE_POS_ADDR (pos_byte));
-	  /* In this loop, pos + cursor - p2 is the surrogate for pos.  */
-	  while (1)		/* use one cursor setting as long as i can */
-	    {
-	      if (direction > 0) /* worth duplicating */
-		{
-		  while (cursor <= p_limit)
-		    {
-		      if (BM_tab[*cursor] == 0)
-			goto hit;
-		      cursor += BM_tab[*cursor];
-		    }
-		}
-	      else
-		{
-		  while (cursor >= p_limit)
-		    {
-		      if (BM_tab[*cursor] == 0)
-			goto hit;
-		      cursor += BM_tab[*cursor];
-		    }
-		}
-	      /* If you are here, cursor is beyond the end of the
-		 searched region.  You fail to match within the
-		 permitted region and would otherwise try a character
-		 beyond that region.  */
-	      break;
-
-	    hit:
-	      i = dirlen - direction;
-	      if (! NILP (trt))
-		{
-		  while ((i -= direction) + direction != 0)
-		    {
-		      int ch;
-		      cursor -= direction;
-		      /* Translate only the last byte of a character.  */
-		      if (! multibyte
-			  || ((cursor == tail_end_ptr
-			       || CHAR_HEAD_P (cursor[1]))
-			      && (CHAR_HEAD_P (cursor[0])
-				  /* Check if this is the last byte of
-				     a translatable character.  */
-				  || (translate_prev_byte1 == cursor[-1]
-				      && (CHAR_HEAD_P (translate_prev_byte1)
-					  || (translate_prev_byte2 == cursor[-2]
-					      && (CHAR_HEAD_P (translate_prev_byte2)
-						  || (translate_prev_byte3 == cursor[-3]))))))))
-			ch = simple_translate[*cursor];
-		      else
-			ch = *cursor;
-		      if (pat[i] != ch)
-			break;
-		    }
-		}
-	      else
-		{
-		  while ((i -= direction) + direction != 0)
-		    {
-		      cursor -= direction;
-		      if (pat[i] != *cursor)
-			break;
-		    }
-		}
-	      cursor += dirlen - i - direction;	/* fix cursor */
-	      if (i + direction == 0)
-		{
-		  ptrdiff_t position, start, end;
-#ifdef REL_ALLOC
-		  ptrdiff_t cursor_off;
-#endif
-
-		  cursor -= direction;
-
-		  position = pos_byte + cursor - p2 + ((direction > 0)
-						       ? 1 - len_byte : 0);
-#ifdef REL_ALLOC
-		  /* set_search_regs might call malloc, which could
-		     cause ralloc.c relocate buffer text.  We need to
-		     update pointers into buffer text due to that.  */
-		  cursor_off = cursor - p2;
-#endif
-		  set_search_regs (position, len_byte);
-#ifdef REL_ALLOC
-		  p_limit = BYTE_POS_ADDR (limit);
-		  p2 = BYTE_POS_ADDR (pos_byte);
-		  cursor = p2 + cursor_off;
-#endif
-
-		  if (NILP (Vinhibit_changing_match_data))
-		    {
-		      start = search_regs.start[0];
-		      end = search_regs.end[0];
-		    }
-		  else
-		    /* If Vinhibit_changing_match_data is non-nil,
-		       search_regs will not be changed.  So let's
-		       compute start and end here.  */
-		    {
-		      start = BYTE_TO_CHAR (position);
-		      end = BYTE_TO_CHAR (position + len_byte);
-		    }
-
-		  if ((n -= direction) != 0)
-		    cursor += dirlen; /* to resume search */
-		  else
-		    return direction > 0 ? end : start;
-		}
-	      else
-		cursor += stride_for_teases; /* <sigh> we lose -  */
-	    }
-	  pos_byte += cursor - p2;
-	}
-      else
-	/* Now we'll pick up a clump that has to be done the hard
-	   way because it covers a discontinuity.  */
-	{
-	  limit = ((direction > 0)
-		   ? BUFFER_CEILING_OF (pos_byte - dirlen + 1)
-		   : BUFFER_FLOOR_OF (pos_byte - dirlen - 1));
-	  limit = ((direction > 0)
-		   ? min (limit + len_byte, lim_byte - 1)
-		   : max (limit - len_byte, lim_byte));
-	  /* LIMIT is now the last value POS_BYTE can have
-	     and still be valid for a possible match.  */
-	  while (1)
-	    {
-	      /* This loop can be coded for space rather than
-		 speed because it will usually run only once.
-		 (the reach is at most len + 21, and typically
-		 does not exceed len).  */
-	      while ((limit - pos_byte) * direction >= 0)
-		{
-		  int ch = FETCH_BYTE (pos_byte);
-		  if (BM_tab[ch] == 0)
-		    goto hit2;
-		  pos_byte += BM_tab[ch];
-		}
-	      break;	/* ran off the end */
-
-	    hit2:
-	      /* Found what might be a match.  */
-	      i = dirlen - direction;
-	      while ((i -= direction) + direction != 0)
-		{
-		  int ch;
-		  unsigned char *ptr;
-		  pos_byte -= direction;
-		  ptr = BYTE_POS_ADDR (pos_byte);
-		  /* Translate only the last byte of a character.  */
-		  if (! multibyte
-		      || ((ptr == tail_end_ptr
-			   || CHAR_HEAD_P (ptr[1]))
-			  && (CHAR_HEAD_P (ptr[0])
-			      /* Check if this is the last byte of a
-				 translatable character.  */
-			      || (translate_prev_byte1 == ptr[-1]
-				  && (CHAR_HEAD_P (translate_prev_byte1)
-				      || (translate_prev_byte2 == ptr[-2]
-					  && (CHAR_HEAD_P (translate_prev_byte2)
-					      || translate_prev_byte3 == ptr[-3])))))))
-		    ch = simple_translate[*ptr];
-		  else
-		    ch = *ptr;
-		  if (pat[i] != ch)
-		    break;
-		}
-	      /* Above loop has moved POS_BYTE part or all the way
-		 back to the first pos (last pos if reverse).
-		 Set it once again at the last (first if reverse) char.  */
-	      pos_byte += dirlen - i - direction;
-	      if (i + direction == 0)
-		{
-		  ptrdiff_t position, start, end;
-		  pos_byte -= direction;
-
-		  position = pos_byte + ((direction > 0) ? 1 - len_byte : 0);
-		  set_search_regs (position, len_byte);
-
-		  if (NILP (Vinhibit_changing_match_data))
-		    {
-		      start = search_regs.start[0];
-		      end = search_regs.end[0];
-		    }
-		  else
-		    /* If Vinhibit_changing_match_data is non-nil,
-		       search_regs will not be changed.  So let's
-		       compute start and end here.  */
-		    {
-		      start = BYTE_TO_CHAR (position);
-		      end = BYTE_TO_CHAR (position + len_byte);
-		    }
-
-		  if ((n -= direction) != 0)
-		    pos_byte += dirlen; /* to resume search */
-		  else
-		    return direction > 0 ? end : start;
-		}
-	      else
-		pos_byte += stride_for_teases;
-	    }
-	  }
-      /* We have done one clump.  Can we continue? */
-      if ((lim_byte - pos_byte) * direction < 0)
-	return ((0 - n) * direction);
+          /* Check the candidate in the opposite direction.  A scalar
+             never straddles a leaf, even if the match spans many leaves.  */
+          struct text_reader check = reader;
+          ptrdiff_t probe = pos_byte;
+          ptrdiff_t advance = stride_for_teases;
+          for (i = dirlen - direction; ; i -= direction, probe -= direction)
+            {
+              const unsigned char *p = text_reader_at (&check, probe);
+              int ch = *p;
+              if (!NILP (trt))
+                {
+                  if (!multibyte || ASCII_CHAR_P (ch))
+                    ch = simple_translate[ch];
+                  else if (char_base && !CHAR_HEAD_P (ch)
+                           && (probe + 1 == check.end || CHAR_HEAD_P (p[1]))
+                           && p[-1] == translate_prev_byte1
+                           && (CHAR_HEAD_P (p[-1])
+                               || (p[-2] == translate_prev_byte2
+                                   && (CHAR_HEAD_P (p[-2])
+                                       || p[-3] == translate_prev_byte3))))
+                    ch = simple_translate[ch];
+                }
+              if (base_pat[i] != ch)
+                break;
+              if (!i)
+                {
+                  found = min (pos_byte, probe);
+                  n -= direction;
+                  if (!n)
+                    {
+                      set_search_regs (found, len_byte);
+                      return BYTE_TO_CHAR (direction > 0 ? found + len_byte : found);
+                    }
+                  advance = dirlen;
+                  break;
+                }
+              rarely_quit (i);
+            }
+          offset += advance;
+        }
     }
-  return BYTE_TO_CHAR (pos_byte);
+  /* Preserve the last partial match when COUNT could not be reached.
+     Delay register allocation until no borrowed span is in use.  */
+  if (found)
+    set_search_regs (found, len_byte);
+  return direction > 0 ? -n : n;
 }
 
 /* Record beginning BEG_BYTE and end BEG_BYTE + NBYTES

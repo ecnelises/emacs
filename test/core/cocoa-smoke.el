@@ -1015,6 +1015,9 @@
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents
+                          core-snapshot-literal-search
+                          core-snapshot-search-case-width
+                          core-snapshot-compare-ranges
                           core-snapshot-replace-diff-cursors
                           core-snapshot-replace-range-share
                           core-snapshot-replace-range-alias

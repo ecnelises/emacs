@@ -61,6 +61,10 @@ fragments (void)
   CHECK (emacs_rope_span (result, 0, &n) == emacs_rope_span (a, 0, &m));
   CHECK (emacs_rope_span (result, 12, &n) == emacs_rope_span (a, 4, &m));
   CHECK (emacs_rope_span (result, 4, &n) == emacs_rope_span (b, 0, &m));
+  const unsigned char *leaf = emacs_rope_leaf (result, 7, &n, &m);
+  CHECK (leaf && n == 4 && m == 8 && !memcmp (leaf, emoji, 4));
+  CHECK (!emacs_rope_leaf (result, 13, &n, &m));
+  CHECK (!emacs_rope_leaf (NULL, 0, &n, &m));
   CHECK (!emacs_rope_replace_range (a, 2, 1, a, 0, 1, &allocated));
   CHECK (!emacs_rope_replace_range (a, 0, 4, a, 0, 1, &allocated));
   CHECK (!emacs_rope_replace_range (a, 0, 1, a, 2, 1, &allocated));

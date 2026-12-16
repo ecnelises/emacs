@@ -128,6 +128,10 @@ bool emacs_rope_copy (const struct emacs_rope *, size_t start, size_t end,
    must be disjoint from the root and must not be shared or file-backed.  */
 bool emacs_rope_materialize (const struct emacs_rope *, size_t start, size_t end,
                              unsigned char *dest);
+/* Borrow the whole leaf containing OFFSET, with absolute byte bounds.
+   Both ends are scalar boundaries.  Return NULL outside the text.  */
+const unsigned char *emacs_rope_leaf (const struct emacs_rope *, size_t offset,
+                                      size_t *start, size_t *end);
 /* Borrow a contiguous run beginning at byte OFFSET until root release.
    Return NULL and zero available bytes at or beyond EOF.  */
 const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,

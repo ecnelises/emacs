@@ -56,6 +56,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "snapshot-history.h"
 #include "core/blake3.h"
 #endif
+#include "text-reader.h"
 #include "window.h"
 #include "blockinput.h"
 #include "coding.h"
@@ -2566,8 +2567,6 @@ determines whether case is significant or ignored.  */)
   register Lisp_Object trt
     = (!NILP (Vcase_fold_search)
        ? BVAR (current_buffer, case_canon_table) : Qnil);
-  ptrdiff_t chars = 0;
-  ptrdiff_t i1, i2, i1_byte, i2_byte;
 
   /* Find the first buffer and its substring.  */
 
@@ -2619,62 +2618,57 @@ determines whether case is significant or ignored.  */)
         && endp2 <= BUF_ZV (bp2)))
     args_out_of_range (start2, end2);
 
-  i1 = begp1;
-  i2 = begp2;
-  i1_byte = buf_charpos_to_bytepos (bp1, i1);
-  i2_byte = buf_charpos_to_bytepos (bp2, i2);
-
-  while (i1 < endp1 && i2 < endp2)
+  ptrdiff_t left = buf_charpos_to_bytepos (bp1, begp1);
+  ptrdiff_t right = buf_charpos_to_bytepos (bp2, begp2);
+  ptrdiff_t stop1 = buf_charpos_to_bytepos (bp1, endp1);
+  ptrdiff_t stop2 = buf_charpos_to_bytepos (bp2, endp2);
+  bool multi1 = !NILP (BVAR (bp1, enable_multibyte_characters));
+  bool multi2 = !NILP (BVAR (bp2, enable_multibyte_characters));
+  struct text_reader a = text_reader_for (bp1);
+  struct text_reader b = text_reader_for (bp2);
+  while (left < stop1 && right < stop2)
     {
-      /* When we find a mismatch, we must compare the
-	 characters, not just the bytes.  */
-      int c1, c2;
-
-      if (! NILP (BVAR (bp1, enable_multibyte_characters)))
-	{
-	  c1 = BUF_FETCH_MULTIBYTE_CHAR (bp1, i1_byte);
-	  i1_byte += buf_next_char_len (bp1, i1_byte);
-	  i1++;
-	}
-      else
-	{
-	  c1 = make_char_multibyte (BUF_FETCH_BYTE (bp1, i1));
-	  i1++;
-	}
-
-      if (! NILP (BVAR (bp2, enable_multibyte_characters)))
-	{
-	  c2 = BUF_FETCH_MULTIBYTE_CHAR (bp2, i2_byte);
-	  i2_byte += buf_next_char_len (bp2, i2_byte);
-	  i2++;
-	}
-      else
-	{
-	  c2 = make_char_multibyte (BUF_FETCH_BYTE (bp2, i2));
-	  i2++;
-	}
-
-      if (!NILP (trt))
-	{
-	  c1 = char_table_translate (trt, c1);
-	  c2 = char_table_translate (trt, c2);
-	}
-
-      if (c1 != c2)
-	return make_fixnum (c1 < c2 ? -1 - chars : chars + 1);
-
-      chars++;
-      rarely_quit (chars);
+      maybe_quit ();
+      const unsigned char *p = text_reader_at (&a, left);
+      const unsigned char *q = text_reader_at (&b, right);
+      ptrdiff_t n = min (min (stop1, a.end) - left, min (stop2, b.end) - right);
+      /* Equal runs end on a character boundary in both buffers.  A
+         bounded prefix of a longer run might split a scalar, so use
+         the scalar loop for large legacy spans.  */
+      if (multi1 == multi2 && n <= 65536 && (p == q || !memcmp (p, q, n)))
+        {
+          left += n;
+          right += n;
+          continue;
+        }
+      ptrdiff_t limit1 = min (min (stop1, a.end), left + 65536);
+      ptrdiff_t limit2 = min (stop2, b.end);
+      while (left < limit1 && right < limit2)
+        {
+          int c1 = multi1 ? STRING_CHAR (p) : make_char_multibyte (*p);
+          int c2 = multi2 ? STRING_CHAR (q) : make_char_multibyte (*q);
+          if (c1 != c2 && !NILP (trt))
+            {
+              c1 = char_table_translate (trt, c1);
+              c2 = char_table_translate (trt, c2);
+            }
+          if (c1 != c2)
+            {
+              ptrdiff_t offset = buf_bytepos_to_charpos (bp1, left) - begp1 + 1;
+              return make_fixnum (c1 < c2 ? -offset : offset);
+            }
+          int n1 = multi1 ? BYTES_BY_CHAR_HEAD (*p) : 1;
+          int n2 = multi2 ? BYTES_BY_CHAR_HEAD (*q) : 1;
+          p += n1;
+          q += n2;
+          left += n1;
+          right += n2;
+        }
     }
-
-  /* The strings match as far as they go.
-     If one is shorter, that one is less.  */
-  if (chars < endp1 - begp1)
-    return make_fixnum (chars + 1);
-  else if (chars < endp2 - begp2)
-    return make_fixnum (- chars - 1);
-
-  /* Same length too => they are equal.  */
+  if (left < stop1)
+    return make_fixnum (endp2 - begp2 + 1);
+  if (right < stop2)
+    return make_fixnum (begp1 - endp1 - 1);
   return make_fixnum (0);
 }
 
