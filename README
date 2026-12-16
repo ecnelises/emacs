@@ -327,9 +327,10 @@ Quick start from the checkout root
 ----------------------------------
 
 Use CMake 3.25 or newer, Ninja, C and C++23 compilers, GNU Make and
-the build dependencies listed in INSTALL.REPO and INSTALL.  Build
-one editor preset at a time because they still share generated
-preloaded Lisp and charset files.
+the build dependencies listed in INSTALL.REPO and INSTALL.  The
+terminal and cocoa presets can build concurrently in separate output
+directories.  CMake serializes access to shared generated files.
+Keep direct Make and Autotools builds separate from these runs.
 
 The terminal preset has been tested on macOS and ARM64 Alpine Linux.
 On Alpine include linux-headers for gnulib.  See EVOLUTION.md for the

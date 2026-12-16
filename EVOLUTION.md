@@ -30,7 +30,8 @@ Use CMake 3.25 or later, Ninja, a C compiler and a C++23 compiler.
 Editor presets also need GNU Make and the platform dependencies in
 INSTALL.REPO and INSTALL. The first editor configure in a Git checkout
 runs `./autogen.sh autoconf` if the generated configuration files are missing.
-It writes generated files in the checkout. Bootstrap one preset at a time.
+It writes generated files in the checkout. Separate CMake editor presets
+coordinate shared generation as described below.
 
 ```sh
 cmake --preset terminal
@@ -154,6 +155,32 @@ Keep each host configuration in its own directory.
    bytecode and its corresponding sources. On macOS editor.cocoa-bytecode
    runs the same checks through Emacs.app. The Eglot tests use the same
    load path as the editor.
+
+### Building editor presets concurrently
+
+The terminal and Cocoa presets can be started together in one checkout.
+Use separate binary directories and a local filesystem with advisory file
+locking. Each preset can compile its own native objects while the other
+is building. During host configuration, charset and preload generation,
+dump loading and service byte compilation, CMake acquires a checkout-wide
+lock at `out/editor-generation.lock`. These commands can wait for another
+preset. Nested Make jobs still use `EMACS_MAKE_JOBS` within their step.
+
+The empty file can remain after a build. A running process holds the
+lock. Do not remove it during a build. This coordination does not cover
+two builds of the same binary directory, direct Make or Autotools runs,
+manual changes to the checkout or other tools writing generated files.
+Keep the source tree stable until both builds finish.
+
+The `editor.generation-lock` test runs in an isolated directory. It checks
+that a child cannot take the lock while a generator is running, arguments
+survive the wrapper and failed commands propagate errors and release the
+lock. On macOS both presets configured and built concurrently from a
+single fresh source archive with six Ninja jobs per preset. The terminal
+and Cocoa CTest runs passed 38 and 40 targets respectively without the
+optional Clang audit. The development app passed 72 graphical checks.
+
+### Rebuilding individual stages
 
 Use CMake as the entry point for rebuilds. Running Make directly inside
 a preset directory bypasses native dependency tracking. Native Elisp

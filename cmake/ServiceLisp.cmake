@@ -18,7 +18,7 @@ function(editor_service name)
   endforeach()
   add_custom_command(OUTPUT "${link}c" BYPRODUCTS "${link}"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${source}" "${link}"
-    COMMAND ${run_clean} "${dump_dir}/emacs" -Q --batch
+    COMMAND ${run_shared} "${dump_dir}/emacs" -Q --batch
       --eval "(setq load-prefer-newer t)" -f batch-byte-compile "${link}"
     DEPENDS editor_dump ${inputs}
     COMMENT "Compiling ${name}.el" VERBATIM)

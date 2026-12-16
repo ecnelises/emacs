@@ -15,6 +15,7 @@ if(NOT EMACS_MAKE_JOBS MATCHES "^[1-9][0-9]*$")
 endif()
 set(editor_dir "${CMAKE_CURRENT_BINARY_DIR}/editor")
 file(MAKE_DIRECTORY "${editor_dir}")
+include("${CMAKE_CURRENT_LIST_DIR}/SharedGeneration.cmake")
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/configure" OR
    NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/config.in")
   execute_process(COMMAND ./autogen.sh autoconf
@@ -41,6 +42,8 @@ endif()
 # Refresh all configured Makefiles together before reading their selections.
 execute_process(COMMAND "${GNU_MAKE}" -s -C "${editor_dir}" Makefile
   COMMAND_ERROR_IS_FATAL ANY)
+
+file(LOCK "${editor_generation_lock}" RELEASE)
 
 function(read_host_settings directory rules target)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rules}")
@@ -129,7 +132,7 @@ else()
   # Native compilation has an additional bootstrap cycle for .eln files.
   set(native_dump "")
   add_custom_target(emacs ALL
-    COMMAND "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
+    COMMAND ${shared_generation} "${GNU_MAKE}" "-j${EMACS_MAKE_JOBS}" src
     WORKING_DIRECTORY "${editor_dir}"
     DEPENDS temacs editor_tools editor_doc
     USES_TERMINAL VERBATIM)
@@ -138,6 +141,9 @@ file(GENERATE OUTPUT "${editor_dir}/emacs-core.mk" CONTENT
   "EMACS_TEMACS := 1\nEMACS_NATIVE_TOOLS := ${native_tool_names}\nEMACS_NATIVE_DUMP := ${native_dump}\n")
 
 if(BUILD_TESTING)
+  add_test(NAME editor.generation-lock
+    COMMAND "${CMAKE_COMMAND}" -P "${PROJECT_SOURCE_DIR}/test/core/shared-generation.cmake")
+  set_tests_properties(editor.generation-lock PROPERTIES TIMEOUT 15)
   add_custom_target(check-tty-keyboard
     COMMAND "${editor_dir}/src/emacs" -Q --batch
       -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-keyboard.el"
