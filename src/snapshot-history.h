@@ -14,9 +14,8 @@ struct snapshot_history
   struct emacs_rope_change changes[64];
 };
 
-/* Record byte shifts without allocating on the editing path.  Coalesce
-   contiguous typing, forward deletes and backspaces.  EXACT is reserved
-   for ordinary inserts and deletes with known byte bounds.  */
+/* Record splices without allocating on the editing path.  EXACT means
+   bytes outside the given range are unchanged by this transition.  */
 static inline void
 record_snapshot_change (struct snapshot_history *h, ptrdiff_t byte,
                         size_t removed, size_t inserted, bool exact)
@@ -25,11 +24,12 @@ record_snapshot_change (struct snapshot_history *h, ptrdiff_t byte,
     return;
   /* Any missing transition or in-place rewrite disables local capture
      until a new complete baseline is published.  Hints remain usable.  */
-  if (!exact || h->exact_through != CHARS_MODIFF || removed == inserted)
+  if (!exact || h->exact_through != CHARS_MODIFF)
     h->exact_through = 0;
   else
     h->exact_through = MODIFF;
-  if (removed == inserted)
+  /* Equal-length replacements still invalidate interior leaves.  */
+  if (removed == inserted && (!exact || !removed))
     return;
   if (byte < h->origin)
     {
@@ -39,13 +39,14 @@ record_snapshot_change (struct snapshot_history *h, ptrdiff_t byte,
 
   size_t pos = byte - h->origin;
   struct emacs_rope_change *last = h->count ? &h->changes[h->count - 1] : NULL;
-  if (last && !removed && pos == last->start + last->inserted)
-    last->inserted += inserted;
-  else if (last && !inserted && !last->inserted
-           && (pos == last->start || pos + removed == last->start))
+  /* Consecutive edits touching either end of the last output consume
+     adjacent source ranges.  Merge them in either traversal order.  */
+  if (last && (pos == last->start + last->inserted
+               || pos + removed == last->start))
     {
-      last->start = pos;
+      last->start = min (last->start, pos);
       last->removed += removed;
+      last->inserted += inserted;
     }
   else if (h->count == ARRAYELTS (h->changes))
     h->version = 0;

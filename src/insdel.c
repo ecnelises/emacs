@@ -1749,7 +1749,7 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   check_markers ();
 
   modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, false);
+  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
 
   if (adjust_match_data)
     update_search_regs (from, to, from + inschars);

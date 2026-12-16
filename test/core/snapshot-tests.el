@@ -319,6 +319,70 @@
           (check t)
           (should (equal valid (cf-emacs-snapshot-text old))))))))
 
+(ert-deftest core-snapshot-replace-match ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert (make-string 50000 ?a) "中😀" (make-string 200000 ?a))
+    (undo-boundary)
+    (let* ((original (buffer-string))
+           (first (internal--buffer-snapshot))
+           (root first))
+      (cl-labels ((capture ()
+                    (setq root (internal--buffer-snapshot root))
+                    (should (internal--snapshot-local-p root))
+                    (should (equal (internal--snapshot-copy-text root)
+                                   (buffer-string)))))
+        ;; Equal byte counts can hide changes in both text and character
+        ;; count.  A distant length change must not mask either one.
+        (goto-char 1)
+        (search-forward "中")
+        (replace-match "文" t t)
+        (search-forward "😀")
+        (replace-match "abcd" t t)
+        (goto-char 180000)
+        (search-forward "aaa")
+        (replace-match "z" t t)
+        (capture)
+        ;; A run longer than the history must coalesce in both directions.
+        (goto-char 110000)
+        (dotimes (_ 100)
+          (search-forward "a")
+          (replace-match "b" t t))
+        (capture)
+        (goto-char 65000)
+        (dotimes (_ 100)
+          (search-forward "a")
+          (replace-match "中" t t))
+        (capture)
+        (dotimes (_ 100)
+          (search-backward "中")
+          (replace-match "xy" t t))
+        (capture)
+        (undo-boundary)
+        (undo-only 1)
+        (should (equal (buffer-string) original))
+        (should (equal (internal--snapshot-copy-text first) original))
+        (should (equal (internal--snapshot-copy-text
+                        (internal--buffer-snapshot root))
+                       original))))))
+
+(ert-deftest core-snapshot-replace-buffer-contents ()
+  (with-temp-buffer
+    (insert (make-string 50000 ?a) "中" (make-string 150000 ?b))
+    (let ((source (generate-new-buffer " *snapshot-source*"))
+          (before (internal--buffer-snapshot)))
+      (unwind-protect
+          (progn
+            (with-current-buffer source
+              (insert (make-string 50000 ?a) "文" (make-string 150000 ?b)))
+            (replace-buffer-contents source)
+            (let ((after (internal--buffer-snapshot before)))
+              (should (internal--snapshot-local-p after))
+              (should (< (internal--snapshot-copied-bytes after) 70000))
+              (should (equal (internal--snapshot-copy-text after)
+                             (with-current-buffer source (buffer-string))))))
+        (kill-buffer source)))))
+
 (ert-deftest core-snapshot-disjoint-splices ()
   ;; Coordinates in later operations refer to the already edited text.
   (with-temp-buffer

@@ -245,15 +245,19 @@ with fewer than eight leaves are repacked during an update to limit
 fragmentation. Capture still runs on the editor thread.
 
 For captures larger than 32 KiB, the shared buffer text can keep up to
-64 recent byte shifts. The insertion, replacement and deletion paths
-record them alongside the character tick, even with modification hooks
-inhibited. Contiguous typing, backspace and forward deletion coalesce.
-Indirect buffers share the history. It stores no text and keeps no roots
-alive. Closing the base buffer releases it.
+64 recent edits. The insertion, replacement and deletion paths record
+the byte position and both lengths alongside the character tick, even
+with modification hooks inhibited. An equal-length `replace-match` can
+change the text and character count, so it also gets a record.
+Consecutive edits touching either end of the last replacement coalesce.
+This covers typing, backspace, forward deletion and adjacent matches in
+either direction. Indirect buffers share the history. It stores no text
+and keeps no roots alive. Closing the base buffer releases it.
 
-When ordinary insertions and deletions account for every character tick
-and the accessible start is unchanged, `emacs_rope_splice` maps
-surviving source ranges through the changes in chronological order.
+When ordinary inserts, deletes and `replace_range` calls account for
+every character tick and the accessible start is unchanged,
+`emacs_rope_splice` maps surviving source ranges through the changes
+in chronological order.
 Each edit uses the coordinates in effect at that step. This handles
 distant changes, edits inside inserted text and deletions that cross
 earlier changes. The builder locates each surviving range by binary
@@ -261,17 +265,17 @@ search, shares its whole interior leaves without reading their bytes
 and validates UTF-8 at the seams and in all new text. It checks the
 byte deltas and resulting character count. The directory is rebuilt
 for each version. Mapping can take quadratic time in the number of
-recorded shifts, bounded by the 64-entry history.
+recorded edits, bounded by the 64-entry history.
 
 A narrowed region can use the same path. The shared history must match
-the previous view's start and byte length. Every shift must fit the
+the previous view's start and byte length. Every edit must fit the
 accessible range as it evolves, and the final length must match the
-current restriction. A different start, an out-of-range shift, a gap
+current restriction. A different start, an out-of-range edit, a gap
 in the tick history, an in-place rewrite or an unclassified edit
-selects full verification. The shifts
-then only predict where interior leaves moved. Every reused leaf must
-match the actual bytes. If the history overflows, capture still checks
-aligned leaves and the two ends. It rebuilds unmatched regions.
+selects full verification. The records then only predict where
+interior leaves moved. Every reused leaf must match the actual bytes.
+If the history overflows, capture still checks aligned leaves and the
+two ends. It rebuilds unmatched regions.
 
 The opaque `snapshot-storage` object traces the source buffer and owns one
 native root. Capture charges the new text and estimated index bytes to
