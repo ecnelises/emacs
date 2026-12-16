@@ -326,8 +326,12 @@ On macOS the initial contiguous decoded run can share private pages
 with the editor through copy-on-write. Holding a snapshot across edits,
 undo, buffer growth and buffer death keeps its original bytes. This
 also covers detected UTF-8 when decoding produces one complete run.
-See BUFFER.md for the first-append cost and platform limits. Scripts
-continue to use the same immutable snapshot interface.
+A distant edit near the opposite end can now reposition the writable
+view and read the two outer ranges from the full root. This avoids the
+first-append copy-on-write penalty for eligible buffers. The malloc
+backend tracks up to 16 KiB of extra space in shared buffer text.
+See BUFFER.md for measured costs, thresholds and fallback conditions.
+Elisp and Scheme callers keep the same snapshot and edit interfaces.
 
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar

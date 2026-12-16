@@ -204,6 +204,12 @@ BUF_TEMP_SET_PT (struct buffer *buffer, ptrdiff_t position)
 
 enum { GAP_BYTES_DFL = 2000 };
 
+#if defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS && !defined REL_ALLOC
+/* Only the malloc backend can position the compatibility view inside
+   its allocation.  Keep the reserve independent of the logical gap.  */
+# define BUFFER_VIEW_RESERVE 16384
+#endif
+
 /* Minimum gap size after compact_buffer, in bytes.  Also
    used in make_gap_smaller to avoid too small gap size.  */
 
@@ -244,6 +250,10 @@ struct buffer_text
        e.g. happen when malloc is called.  So, don't pass a pointer
        into a buffer's text to functions that malloc.  */
     unsigned char *beg;
+#ifdef BUFFER_VIEW_RESERVE
+    /* Unused bytes outside [beg, Z_ADDR], shared by all views.  */
+    uint16_t headroom, tailroom;
+#endif
 
     ptrdiff_t gpt;		/* Char pos of gap in buffer.  */
     ptrdiff_t z;		/* Char pos of end of buffer.  */

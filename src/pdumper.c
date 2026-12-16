@@ -2801,6 +2801,10 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       else
         eassert (buffer->own_text.beg == NULL);
 
+#ifdef BUFFER_VIEW_RESERVE
+      /* The dump contains only the logical view and its anchors.  */
+      out->own_text.headroom = out->own_text.tailroom = 0;
+#endif
       DUMP_FIELD_COPY (out, buffer, own_text.gpt);
       DUMP_FIELD_COPY (out, buffer, own_text.z);
       DUMP_FIELD_COPY (out, buffer, own_text.gpt_byte);

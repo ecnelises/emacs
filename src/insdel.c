@@ -107,6 +107,49 @@ move_gap_both (ptrdiff_t charpos, ptrdiff_t bytepos)
     gap_right (charpos, bytepos);
 }
 
+/* Edit callers do not retain pointers into the compatibility view.
+   For a long jump, shift that view by the gap width instead of writing
+   every page between the two positions.  The middle then already has
+   the right address.  Restore the two short ends from the live root.  */
+static void
+move_edit_gap (ptrdiff_t charpos, ptrdiff_t bytepos)
+{
+#ifdef BUFFER_VIEW_RESERVE
+  struct buffer_text *text = current_buffer->text;
+  bool right = bytepos > GPT_BYTE;
+  ptrdiff_t width = GAP_SIZE;
+  ptrdiff_t first = min (bytepos, GPT_BYTE) - BEG_BYTE;
+  ptrdiff_t last = max (bytepos, GPT_BYTE) - BEG_BYTE;
+  ptrdiff_t length = Z_BYTE - BEG_BYTE;
+  /* Bound work between quit checks.  This path never runs during the
+     temporary two-gap layout used by allocation and compaction.  */
+  if (last - first >= 1024 * 1024 && first + (length - last) <= 256 * 1024
+      && width > 0 && width <= (right ? text->tailroom : text->headroom)
+      && !QUITP)
+    {
+      const struct emacs_rope *root = current_buffer_rope ();
+      if (root)
+        {
+          ptrdiff_t shift = right ? width : -width;
+          unsigned char *beg = text->beg + shift;
+          if (!emacs_rope_copy (root, 0, first, beg)
+              || !emacs_rope_copy (root, last, length, beg + last + width))
+            emacs_abort ();
+          BUF_COMPUTE_UNCHANGED (current_buffer, charpos, GPT);
+          text->headroom += shift;
+          text->tailroom -= shift;
+          text->beg = beg;
+          GPT = charpos;
+          GPT_BYTE = bytepos;
+          *GPT_ADDR = *Z_ADDR = 0;
+          maybe_quit ();
+          return;
+        }
+    }
+#endif
+  move_gap_both (charpos, bytepos);
+}
+
 /* Move the gap to a position less than the current GPT.
    BYTEPOS describes the new position as a byte position,
    and CHARPOS is the corresponding char position.
@@ -949,7 +992,7 @@ insert_1_both (const char *string,
     prepare_to_modify_buffer (PT, PT, NULL);
 
   if (PT != GPT)
-    move_gap_both (PT, PT_BYTE);
+    move_edit_gap (PT, PT_BYTE);
   if (GAP_SIZE < nbytes)
     make_gap (nbytes - GAP_SIZE);
 
@@ -1049,7 +1092,7 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
   prepare_to_modify_buffer (PT, PT, NULL);
 
   if (PT != GPT)
-    move_gap_both (PT, PT_BYTE);
+    move_edit_gap (PT, PT_BYTE);
   if (GAP_SIZE < outgoing_nbytes)
     make_gap (outgoing_nbytes - GAP_SIZE);
 
@@ -1337,7 +1380,7 @@ insert_from_buffer_1 (struct buffer *buf,
   prepare_to_modify_buffer (PT, PT, NULL);
 
   if (PT != GPT)
-    move_gap_both (PT, PT_BYTE);
+    move_edit_gap (PT, PT_BYTE);
   if (GAP_SIZE < outgoing_nbytes)
     make_gap (outgoing_nbytes - GAP_SIZE);
 
@@ -1629,10 +1672,18 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       = count_size_as_multibyte (insbeg_ptr, insbytes);
 
   /* Make sure the gap is somewhere in or next to what we are deleting.  */
-  if (from > GPT)
-    gap_right (from, from_byte);
-  if (to < GPT)
-    gap_left (to, to_byte, 0);
+  if (insbuf && insbuf->text == current_buffer->text)
+    {
+      /* A source pointer into this allocation is already live.  */
+      if (from > GPT)
+        gap_right (from, from_byte);
+      else if (to < GPT)
+        gap_left (to, to_byte, 0);
+    }
+  else if (from > GPT)
+    move_edit_gap (from, from_byte);
+  else if (to < GPT)
+    move_edit_gap (to, to_byte);
 
   if (! EQ (BVAR (current_buffer, undo_list), Qt))
     {
@@ -2104,9 +2155,9 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   /* Make sure the gap is somewhere in or next to what we are deleting.  */
   if (from > GPT)
-    gap_right (from, from_byte);
-  if (to < GPT)
-    gap_left (to, to_byte, 0);
+    move_edit_gap (from, from_byte);
+  else if (to < GPT)
+    move_edit_gap (to, to_byte);
 
 #ifdef BYTE_COMBINING_DEBUG
   if (count_combining_before (BUF_BYTE_ADDRESS (current_buffer, to_byte),

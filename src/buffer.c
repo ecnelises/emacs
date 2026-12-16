@@ -4678,6 +4678,9 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
     }
 
   b->text->beg = p;
+#ifdef BUFFER_VIEW_RESERVE
+  b->text->headroom = b->text->tailroom = 0;
+#endif
   unblock_input ();
 }
 
@@ -4694,6 +4697,16 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
 
+#ifdef BUFFER_VIEW_RESERVE
+  ptrdiff_t offset = b->text->headroom;
+  ptrdiff_t reserve = new_nbytes >= 1024 * 1024 ? BUFFER_VIEW_RESERVE : offset;
+  if (new_nbytes > PTRDIFF_MAX - reserve)
+    {
+      unblock_input ();
+      buffer_overflow ();
+    }
+#endif
+
   if (pdumper_object_p (old_beg))
     b->text->beg = NULL;
   else
@@ -4704,7 +4717,14 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 #elif defined REL_ALLOC
   p = r_re_alloc ((void **) &b->text->beg, new_nbytes);
 #else
+# ifdef BUFFER_VIEW_RESERVE
+  /* Only the allocation base may be reallocated.  Preserve the existing
+     offset across growth, including when the allocator moves the block.  */
+  unsigned char *base = b->text->beg;
+  p = xrealloc (base ? base - offset : NULL, new_nbytes + reserve);
+# else
   p = xrealloc (b->text->beg, new_nbytes);
+# endif
 #endif
   __lsan_ignore_object (p);
 
@@ -4716,6 +4736,10 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
       memory_full (new_nbytes);
     }
 
+#ifdef BUFFER_VIEW_RESERVE
+  p = (unsigned char *) p + offset;
+  b->text->tailroom = reserve - offset;
+#endif
   if (old_beg)
     memcpy (p, old_beg, min (old_nbytes, new_nbytes));
 
@@ -4740,7 +4764,11 @@ free_buffer_text (struct buffer *b)
 #elif defined REL_ALLOC
       r_alloc_free ((void **) &b->text->beg);
 #else
+# ifdef BUFFER_VIEW_RESERVE
+      xfree (b->text->beg - b->text->headroom);
+# else
       xfree (b->text->beg);
+# endif
 #endif
     }
 

@@ -598,6 +598,59 @@
     (insert "private")
     (should-not (internal--snapshot-root))))
 
+(ert-deftest core-snapshot-distant-edits ()
+  (let* ((base (generate-new-buffer "distant-edits"))
+         (peer (generate-new-buffer "swap-edits"))
+         (text (concat "前😀\n" (make-string 1100000 ?x) "\n後😀"))
+         (expected text)
+         view original)
+    (unwind-protect
+        (with-current-buffer base
+          (insert text)
+          (setq original (core-snapshot--published text)
+                view (make-indirect-buffer base " *distant-view*"))
+          (let ((middle (copy-marker 500001)))
+            ;; Move the compatibility view in both directions.  The
+            ;; surviving prefix and suffix can each overlap the old gap.
+            (dotimes (i 12)
+              (let* ((left (zerop (% i 2)))
+                     (index (if left (+ 2 (* 1024 i))
+                              (- (length expected) 2 (* 1024 i))))
+                     (added (if left "中" "😀")))
+                (with-current-buffer (if left base view)
+                  (save-restriction
+                    (narrow-to-region 2 (1- (point-max)))
+                    (goto-char (1+ index))
+                    (insert added)))
+                (setq expected (concat (substring expected 0 index) added
+                                       (substring expected index)))
+                (core-snapshot--published expected)
+                ;; Force a capture from the two physical spans.  Public
+                ;; substring reads can otherwise verify the root against itself.
+                (should (equal expected (internal--snapshot-copy-text
+                                         (internal--buffer-snapshot))))))
+            (should (= middle 500007)))
+          (kill-buffer view)
+          (delete-region 2 4)
+          (setq expected (concat (substring expected 0 1) (substring expected 3)))
+          (goto-char (point-max))
+          (insert "!")
+          (setq expected (concat expected "!"))
+          (core-snapshot--published expected)
+          ;; Reallocate at a nonzero offset.  Swap the allocation and
+          ;; check the writable spans again before freeing both owners.
+          (let ((extra (make-string 70000 ?y)))
+            (insert extra)
+            (setq expected (concat expected extra)))
+          (buffer-swap-text peer)
+          (garbage-collect)
+          (with-current-buffer peer
+            (should (equal expected (internal--snapshot-copy-text
+                                     (internal--buffer-snapshot)))))
+          (should (equal text (internal--snapshot-copy-text original))))
+      (kill-buffer base)
+      (kill-buffer peer))))
+
 (ert-deftest core-snapshot-staged-file-lifetime ()
   (let* ((text (concat (make-string 1100000 ?a) "中😀\n"
                        (make-string 1100000 ?b) "末"))

@@ -331,6 +331,53 @@ the median first append rose from 1.637 to 12.378 ms. The timer starts
 after moving point to the end and includes insertion with the old root
 held. The test checks both versions afterward.
 
+### Distant edits with a live Rope
+
+When the compatibility gap travels from one end of a large buffer to
+the other, the editor can leave the middle bytes at their original
+addresses. Let `a` and `b` be the smaller and larger of the old and new
+gap byte offsets, and `g` the gap width. For a rightward move, advancing
+the start of the view by `g` makes the previous post-gap bytes in
+`[a, b)` the new pre-gap bytes. A leftward move subtracts `g`. The
+editor copies only the prefix before `a` and suffix after `b` from the
+current full Rope, then restores both NUL anchors. An exact jump from
+the start to the end needs no payload copy.
+
+The malloc backend reserves 16 KiB outside the logical view for
+allocations of at least 1 MiB. The base buffer and indirect buffers
+share the offset. Reallocation and free use the original allocation
+address. Dumped buffers contain only the logical view and anchors.
+A move must span at least 1 MiB and leave at most 256 KiB in the two
+outer ranges, bounding work between quit checks. Without sufficient
+space in the required direction, a complete current root or a supported
+allocator, ordinary gap movement remains in use. Editing near the
+middle can still privatize many pages.
+
+To reproduce the macOS Terminal comparison, use the direct UTF-8
+benchmark command above with `(core-benchmark-buffer-load $mib nil t)`.
+Each process visits three fresh buffers and retains the original snapshot
+through the first append in each. The median measures only insertion
+after positioning point. The first insertion of the process is also
+reported separately because it was consistently slower. Peak RSS is
+for the whole process.
+
+| MiB | Previous median ms | New median ms | First in process ms (old / new) | Peak MiB (old / new) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.021 | 0.004 | 1.491 / 1.482 | 28.2 / 27.2 |
+| 16 | 2.277 | 0.009 | 3.970 / 1.625 | 62.0 / 65.7 |
+| 100 | 14.608 | 0.015 | 16.410 / 1.598 | 262.3 / 261.4 |
+| 500 | 70.664 | 0.024 | 73.719 / 1.572 | 1203.9 / 1203.8 |
+
+In the Alpine Linux ARM64 guest, the same 100 MiB run measured
+3.456 ms for the first append in the process and 0.017 ms median.
+The Linux run uses separate storage for the original Rope leaves.
+
+The regression test alternates ends through narrowed indirect views,
+checks the published root against a reference string, and forces a
+fresh capture from the physical spans before continuing. It exercises
+allocation growth, swapping buffer text and retaining the first version
+through GC.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`
