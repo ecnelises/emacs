@@ -537,15 +537,15 @@ the cost of retaining versions from the cost of filling the editor gap.
 
 ### Deferred writable text
 
-On the malloc-backed editor builds, an unstaged Unicode insertion of
-at least 1 MiB into empty text with a complete candidate root can now
-publish that root without filling the writable copy. This includes
-restoring a detached undo fragment and loading a decoded snapshot.
-The base buffer and its indirect buffers share the same pending state.
-Insertions, deletions and complete Unicode replacements can move the
-logical split and publish another version without moving surviving
-text. Growth reserves space without copying stale contents. Compaction
-can release that space while the Rope continues to own both sides.
+On malloc-backed builds, the base buffer and its indirect views can
+release the entire writable allocation. A null text pointer now
+represents a logical split backed by the published full Unicode root.
+Even a one-character insertion into an empty indexed buffer can use
+this path. Raw access allocates space for the current text, gap and
+terminator on demand. The first pointer request can therefore fail
+under memory pressure. A splice with no writable allocation caps its
+remaining gap at 2000 bytes before after-change hooks. Elisp code
+must not infer allocation size or deletion length from `gap-size`.
 
 During a descending snapshot batch, intermediate roots share the
 inserted ranges with the frozen result. Change hooks can inspect or
@@ -559,9 +559,11 @@ change group for rollback. A hook requesting raw bytes may end deferral.
 character still counts as one character and a combining kana mark
 still has its own position. No Elisp or Scheme changes are needed.
 Rebuild native code that includes `buffer.h`. Obtain text addresses
-through the buffer accessors. A direct read of `text->beg` may see
-obsolete bytes. The internal probe `internal--buffer-view-deferred-p`
-reports whether a raw address request would still have to fill the view.
+through the buffer accessors. Native callers should prefer scalar,
+range or leaf readers. Direct access to `text->beg` can now encounter
+NULL in a live buffer. Do not keep borrowed pointers across an edit.
+The internal probe `internal--buffer-view-deferred-p` reports whether
+nonempty text currently has no writable allocation.
 
 See [editor timings and remaining copies](BUFFER.md#deferred-writable-view).
 
@@ -705,9 +707,8 @@ Automatic coding probes can inspect and edit their temporary unibyte
 view. The decoder therefore keeps staging those bytes and accounts for
 early EOF and changes made by probes. After freezing a large complete
 run in an initially empty rooted buffer, the editor can leave the view
-deferred. On Linux, it asks the kernel to discard the interior staging
-pages when the leaves own separate storage. A reader that already
-requested the view during publication prevents this discard.
+deferred. When the decoder no longer holds the staging layout, the
+editor can release it in full on both macOS and Linux.
 
 Ordinary synchronous saves now read from the same version as redisplay.
 For UTF-8 with Unix line endings, a current full root can supply the
@@ -770,8 +771,8 @@ pending at comparison time, malformed input, translation tables and
 other conversions can require a full conversion buffer. See the
 [reload benchmark](BUFFER.md#reloading-utf-8-into-shared-leaves).
 
-GC can shrink a large gap using the current full Rope. On macOS,
-views reaching 1 MiB switch to anonymous mappings. Their allocation
+GC can discard a large unpinned layout using the full Rope. On macOS,
+raw views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.
 Rebuild the editor and its dump together. Elisp code should compute
 text lengths from buffer positions and treat `gap-size` as transient

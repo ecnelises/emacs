@@ -171,6 +171,38 @@
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
+(defun core-benchmark-shared-layout (mib)
+  "Measure process memory for four independent copies of MIB MiB of Han."
+  (with-temp-buffer
+    (internal--buffer-snapshot)
+    (insert (make-string (ash mib 18) ?𠀀))
+    (garbage-collect)
+    (let ((source (current-buffer))
+          (before (process-attributes (emacs-pid)))
+          targets)
+      (unwind-protect
+          (progn
+            (dotimes (_ 4)
+              (push (generate-new-buffer " *shared-layout*") targets)
+              (with-current-buffer (car targets)
+                (internal--buffer-snapshot)
+                (insert-buffer-substring source)
+                (goto-char (1+ (/ (buffer-size) 2)))
+                (insert "中")
+                (unless (and (internal--buffer-view-deferred-p)
+                             (= (char-before) ?中) (= (char-after) ?𠀀)
+                             (= (buffer-size) (1+ (buffer-size source))))
+                  (error "Invalid edited copy"))))
+            (garbage-collect)
+            (let ((after (process-attributes (emacs-pid))))
+              (princ (format "%d MiB x 4, delta KiB" mib))
+              (dolist (key '(vsize rss))
+                (when (and (alist-get key before) (alist-get key after))
+                  (princ (format " %s %d" key (- (alist-get key after)
+                                                 (alist-get key before))))))
+              (terpri)))
+        (mapc #'kill-buffer targets)))))
+
 (defun core-benchmark-rooted-splice (mib)
   "Time the first midpoint insertion into MIB MiB of populated Han text."
   (dotimes (_ 3)

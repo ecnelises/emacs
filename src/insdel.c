@@ -21,12 +21,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 
 #include <intprops.h>
-#if defined __APPLE__ || defined __linux__
-# include <unistd.h>
-#endif
-#ifdef __linux__
-# include <sys/mman.h>
-#endif
 
 #include "lisp.h"
 #include "composite.h"
@@ -533,12 +527,13 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
   /* A full root makes the split purely logical.  Never discard bytes
      pinned by a decoder or a raw reader.  Check for quit before changing
      the layout, while the old version is still intact.  */
-  if (Z != BEG && !current_buffer->text->inhibit_shrinking
-      && current_buffer_rope ())
+  if (!current_buffer->text->inhibit_shrinking
+      && (current_buffer_rope ()
+          || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD)))
     {
       if (extra <= 0 && from <= GPT && GPT <= to)
         {
-          current_buffer->text->view_deferred = true;
+          discard_buffer_view (current_buffer);
           return;
         }
       maybe_quit ();
@@ -871,8 +866,9 @@ static bool
 defer_insertion (Lisp_Object candidate, ptrdiff_t bytes)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return !NILP (candidate) && (current_buffer->text->view_deferred
-                              || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD));
+  return (!NILP (candidate) && !current_buffer->text->inhibit_shrinking
+          && (!current_buffer->text->beg
+              || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD)));
 #else
   return false;
 #endif
@@ -883,7 +879,11 @@ publish_splice (Lisp_Object candidate, bool deferred)
 {
   publish_buffer_edit (candidate);
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  current_buffer->text->view_deferred = deferred;
+  if (deferred)
+    discard_buffer_view (current_buffer);
+  /* Never charge a future raw reader for a previously deleted range.  */
+  if (!current_buffer->text->beg)
+    GAP_SIZE = min (GAP_SIZE, GAP_BYTES_DFL);
 #endif
 }
 #endif
@@ -895,14 +895,20 @@ static bool
 begin_replacement (Lisp_Object candidate)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (current_buffer->text->view_deferred && !NILP (candidate))
-    {
-      current_buffer->text->view_deferred = false;
-      return true;
-    }
+  if (!current_buffer->text->beg && !NILP (candidate))
+    return true;
   (void) BEG_ADDR;
 #endif
   return false;
+}
+
+/* A logical gap has no address to anchor.  Materialization installs
+   both sentinels before returning any pointer.  */
+static inline void
+anchor_edit_gap (void)
+{
+  if (GAP_SIZE && current_buffer->text->beg)
+    current_buffer->text->beg[GPT_BYTE - BEG_BYTE] = 0;
 }
 
 /* Publish the prepared text before exposing its new intervals to hooks.
@@ -937,17 +943,13 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
   struct emacs_location start = current_buffer->view.point;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* No callbacks until publication.  The new anchor is written directly.  */
-  current_buffer->text->view_deferred = false;
-#endif
   edit_view (PT, PT_BYTE, PT, PT_BYTE, nchars, nbytes, EMACS_POSITION_POINT);
   GAP_SIZE -= nbytes;
   GPT += nchars;
   Z += nchars;
   GPT_BYTE += nbytes;
   Z_BYTE += nbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+  anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 #ifdef EMACS_CORE
@@ -1199,10 +1201,6 @@ finish_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* No callbacks until publication.  The new anchor is written directly.  */
-  current_buffer->text->view_deferred = false;
-#endif
   edit_view (GPT, GPT_BYTE, GPT, GPT_BYTE, nchars, nbytes, EMACS_POSITION_BEFORE);
   GAP_SIZE -= nbytes;
   if (! text_at_gap_tail)
@@ -1214,7 +1212,7 @@ finish_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   Z_BYTE += nbytes;
 
   /* Put an anchor to ensure multi-byte form ends at gap.  */
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0;
+  anchor_edit_gap ();
   eassert (GPT <= GPT_BYTE);
 
 #ifdef EMACS_CORE
@@ -1261,21 +1259,6 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
     deferred = defer_insertion (candidate, nbytes);
 #endif
   finish_gap_insert (nchars, nbytes, text_at_gap_tail, candidate, deferred);
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __linux__ && defined MADV_DONTNEED
-  /* Linux leaves own their bytes.  Release only whole private pages
-     inside the old input, never either anchor or allocator metadata.
-     Tree-sitter may have requested the writable view during publication.  */
-  if (text_at_gap_tail && current_buffer->text->view_deferred)
-    {
-      uintptr_t page = getpagesize ();
-      uintptr_t data = (uintptr_t) current_buffer->text->beg
-        + (GPT_BYTE - BEG_BYTE) + GAP_SIZE;
-      uintptr_t first = (data + page - 1) & -page;
-      uintptr_t end = (data + nbytes) & -page;
-      if (first < end)
-        (void) madvise ((void *) first, end - first, MADV_DONTNEED);
-    }
-#endif
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
@@ -1743,7 +1726,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
-  if (span && current_buffer->text->view_deferred && current_buffer_rope ())
+  if (span && !current_buffer->text->beg && current_buffer_rope ())
     {
       if (span->completes_full_text)
         candidate = new;
@@ -1809,7 +1792,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+  anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 
@@ -1856,7 +1839,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   Z += inschars;
   GPT_BYTE += outgoing_insbytes;
   Z_BYTE += outgoing_insbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+  anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 
@@ -1955,7 +1938,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+  anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 
@@ -1990,7 +1973,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
   Z += inschars;
   GPT_BYTE += insbytes;
   Z_BYTE += insbytes;
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
+  anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 
@@ -2250,29 +2233,21 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   offset_intervals (current_buffer, from, - nchars_del);
 
-#ifdef EMACS_CORE
-  bool deferred = false;
-# ifdef HAVE_DEFERRED_BUFFER_VIEW
-  deferred = (current_buffer->text->view_deferred && !NILP (candidate)
-              && nchars_del < Z - BEG);
-  current_buffer->text->view_deferred = false;
-# endif
-#endif
   GAP_SIZE += nbytes_del;
   Z -= nchars_del;
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;
-  if (GAP_SIZE > 0 && !current_buffer->text->inhibit_shrinking)
+  if (!current_buffer->text->inhibit_shrinking)
     /* Put an anchor, unless called from decode_coding_object which
        needs to access the previous gap contents.  */
-    *(GPT_ADDR) = 0;
+    anchor_edit_gap ();
 
   eassert (GPT <= GPT_BYTE);
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     {
-      publish_splice (candidate, deferred);
+      publish_splice (candidate, false);
       unbind_to (roots, Qnil);
     }
 #endif

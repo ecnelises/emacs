@@ -3529,6 +3529,64 @@
           (should (equal (buffer-string)
                          (encode-coding-string expected 'utf-8-unix))))))))
 
+(ert-deftest core-snapshot-deferred-rehydrate ()
+  ;; Each raw request must reconstruct both sides and both anchors.
+  ;; Even the first small insertion with a root can skip its layout.
+  (with-temp-buffer
+    (internal--buffer-snapshot)
+    (insert "中")
+    (should (internal--buffer-view-deferred-p))
+    (erase-buffer)
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 255))
+    (should (= (char-after 1) 255)))
+  ;; Drop the original buffer before editing the independent copy.
+  (let* ((body (make-string (ash 1 18) ?𠀀))
+         (text (concat "前" body "か\u3099한後"))
+         (source (generate-new-buffer " *layout-source*"))
+         (target (generate-new-buffer " *layout-target*"))
+         (undo-outer-limit nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer source
+            (internal--buffer-snapshot)
+            (insert text))
+          (with-current-buffer target
+            (internal--buffer-snapshot)
+            (insert-buffer-substring source)
+            (kill-buffer source)
+            (garbage-collect)
+            (dotimes (i 3)
+              (let ((pos (aref (vector 1 32769 (point-max)) i)))
+                (goto-char pos)
+                (insert "中")
+                (should (internal--buffer-view-deferred-p))
+                (set-buffer-multibyte nil)
+                (should (equal (buffer-string)
+                               (encode-coding-string
+                                (concat (substring text 0 (1- pos)) "中"
+                                        (substring text (1- pos)))
+                                'utf-8-unix)))
+                (set-buffer-multibyte t)
+                (internal--buffer-snapshot)
+                (delete-region pos (1+ pos))
+                (should (internal--buffer-view-deferred-p))
+                (core-snapshot--published text)))
+            (buffer-enable-undo)
+            (erase-buffer)
+            ;; A raw request before GC must not allocate the deleted size.
+            (should (< (gap-size) 65536))
+            (primitive-undo 1 buffer-undo-list)
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published text)
+            (goto-char 2)
+            (insert (byte-to-string 255))
+            (should-not (internal--buffer-view-deferred-p))
+            (should (equal (buffer-string)
+                           (concat "前" (byte-to-string 255) (substring text 1))))))
+      (when (buffer-live-p source) (kill-buffer source))
+      (kill-buffer target))))
+
 (ert-deftest core-snapshot-deferred-compatibility ()
   (let* ((text (concat (make-string (ash 1 18) ?𠀀) "東京한국"))
          (other (generate-new-buffer " *swap*")))

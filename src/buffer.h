@@ -208,6 +208,7 @@ enum { GAP_BYTES_DFL = 2000 };
 #if (defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS \
      && !defined REL_ALLOC && !defined BYTE_COMBINING_DEBUG)
 /* The malloc backend can discard the layout while retaining its capacity.  */
+extern void discard_buffer_view (struct buffer *);
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define HAVE_DEFERRED_BUFFER_VIEW 1
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
@@ -247,14 +248,11 @@ struct buffer_text
        this address might change when blocks are relocated which can
        e.g. happen when malloc is called.  So, don't pass a pointer
        into a buffer's text to functions that malloc.  */
+    /* NULL in a live deferred view.  Only its full root holds text.  */
     unsigned char *beg;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-    /* Only the published full root holds the current text bytes.  */
-    bool view_deferred;
-# ifdef __APPLE__
+#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
     /* Page-rounded allocation size, zero for malloc and dumped text.  */
     size_t mapped_bytes;
-# endif
 #endif
 
     ptrdiff_t gpt;		/* Char pos of gap in buffer.  */
@@ -964,7 +962,7 @@ INLINE unsigned char *
 buffer_view_address (struct buffer *buf)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (buf->text->view_deferred)
+  if (!buf->text->beg && !NILP (BVAR (buf, name)))
     materialize_buffer_view (buf);
 #endif
   return buf->text->beg;

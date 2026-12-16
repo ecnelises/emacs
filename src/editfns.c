@@ -1808,7 +1808,7 @@ DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
   (void)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return current_buffer->text->view_deferred ? Qt : Qnil;
+  return !current_buffer->text->beg && Z != BEG ? Qt : Qnil;
 #else
   return Qnil;
 #endif
@@ -3251,7 +3251,7 @@ restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
                     ptrdiff_t to)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (current_buffer->text->view_deferred)
+  if (!current_buffer->text->beg)
     return;
 #endif
   while (from < to)
@@ -3271,7 +3271,7 @@ restore_rope_changes (const struct emacs_rope *source,
                       const struct emacs_rope *result, size_t first, size_t after)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (current_buffer->text->view_deferred)
+  if (!current_buffer->text->beg)
     return;
 #endif
   while (first < after)
@@ -5777,7 +5777,7 @@ ring.  */)
       ptrdiff_t affected = separate ? len1_byte + len2_byte
                                    : end2_byte - start1_byte;
       if (affected >= BUFFER_VIEW_DEFER_THRESHOLD)
-        current_buffer->text->view_deferred = true;
+        discard_buffer_view (current_buffer);
 #endif
       if (start1 < GPT && GPT < end2)
         {
@@ -5785,8 +5785,7 @@ ring.  */)
           if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
             emacs_abort ();
           GPT_BYTE = BEG_BYTE + offset;
-          /* Only the gap anchor is live in a deferred view.  */
-          if (GAP_SIZE)
+          if (GAP_SIZE && current_buffer->text->beg)
             current_buffer->text->beg[offset] = 0;
         }
       if (separate)

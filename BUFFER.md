@@ -2,7 +2,7 @@
 
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
-The local editor reserves a compatibility gap. A full Unicode root can
+The local editor tracks a logical gap. A full Unicode root can
 be its only current copy of the text. Its Lisp snapshots and
 the C++ buffer use the same leaf, index and edit implementation in
 [snapshot.cpp](src/core/snapshot.cpp).
@@ -142,8 +142,8 @@ candidate across fontification. The new root supplies the byte offset
 of the existing gap character position. With equal character and byte
 lengths, the affected span counts only the two ranges. Otherwise it
 includes the middle. On the malloc backend, if the view is deferred
-or this span reaches 1 MiB, only the gap anchor needs updating when
-the split moves. Smaller swaps in populated views refresh the affected
+or this span reaches 1 MiB in an unpinned buffer, only the logical
+split needs updating. Smaller swaps in populated views refresh the affected
 bytes immediately. Fixed markers and point use the new scalar index
 to repair byte positions.
 The after-change hook sees the published version. Without a current
@@ -188,8 +188,8 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 These are medians of three macOS arm64 Terminal trials per size against
 848acc88a35, with undo disabled and 32 fixed markers. Only the call to
 `transpose-regions` is timed. All twelve new trials kept the writable
-view deferred through endpoint verification. The allocation remains
-reserved. A subsequent raw address request can still copy all bytes.
+view deferred through endpoint verification. This earlier build
+still reserved the allocation. A subsequent raw address request can still copy all bytes.
 
 ## Synchronous process input
 
@@ -345,7 +345,7 @@ synchronous parser borrows the runs without calling Lisp or running GC.
 The serializer owns its bytes until the ordinary insertion writer returns.
 Unibyte file input uses the same commit path as decoded runs. This removes
 the separate adjustment pass that temporarily pulled the text back into
-the gap. The writable view and the serializer's output allocation remain.
+the gap. The serializer still allocates its own output.
 
 For a single splice the leaf builder validates UTF-8 and the final scalar
 count checks the supplied length. Batches validate each payload before
@@ -522,24 +522,80 @@ undo from 0.030 to 0.041 µs across three processes.
 
 ### Deferred writable view
 
-The shared text owns a flag and a reserved address range. While the
-flag is set, only the base buffer's published full root is authoritative.
-The range can still contain old bytes. No second snapshot or validity
-map is retained. Edit preparation can invalidate the layout while the old
-root is still current. The splice publishes its successor and updates
-the flag before notifying tree-sitter or running after-change hooks.
-Staged decoder output, raw bytes, unibyte text and insertions without
-a full candidate stay eager.
+On the default macOS and Linux builds, a null `buffer_text::beg`
+means that live nonempty text is owned by the published full root.
+The old validity flag and the payload-sized reservation are gone.
+The base and indirect buffers share this state. A rooted splice can
+drop an existing malloc allocation or private mapping before changing
+the split. Its original version remains readable if preparation fails.
+A completed splice bounds the logical spare capacity at 2000 bytes
+when there is no allocation. Deleting all text needs no payload.
 
-A deferred splice moves the logical gap and its anchor. Growth and
-compaction need only reserve space and restore the two anchors.
-The old root remains readable if preparing the edit fails.
-Deleting everything drops the pending view after undo capture. An
-address request through any alias restores the prefix and suffix on
-opposite sides of the current gap. Changing multibyteness or swapping
-buffer text forces this step before detaching the old root. Raw
-replacements and legacy readers can also trigger it. Dropping the
-buffer releases the allocation without reading its contents.
+`buffer_view_address` allocates only when a caller asks for a pointer.
+It copies the prefix and suffix around the current split and writes
+the gap and end sentinels before exposing the allocation. Empty text
+needs only the gap and terminator. A raw request can now fail during
+allocation. Changing multibyteness, swapping buffer text, dumping and
+partial capture can require this path. Pinned raw readers and staged
+decoder input still have physical storage. After a complete tail run
+is frozen, its unpinned staging allocation can be freed in full.
+
+#### Independent buffers sharing one source
+
+Run each size three times in separate Terminal processes per build.
+
+```sh
+for size in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-shared-layout $size)"
+done
+```
+
+The benchmark samples `process-attributes` after GC with the U+20000
+source already loaded. It inserts the source into four independent
+buffers, adds 中 at each midpoint, verifies the edits, collects again
+and measures the process delta with all five buffers live. Values are
+macOS arm64 medians in KiB against 90066faa625.
+
+| Source MiB | Virtual before | Virtual now | RSS before | RSS now |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 4160 | 0 | 288 | 48 |
+| 16 | 65600 | 0 | 272 | 64 |
+| 100 | 409664 | 0 | 288 | 80 |
+| 500 | 2048064 | 0 | 464 | 240 |
+
+Zero means no observable growth in process virtual size. In a single
+ARM64 Alpine Linux guest trial, the 500 MiB case added 160 KiB of
+virtual size and 128 KiB of RSS. Metadata and edited leaves still
+need storage and can use existing allocator space.
+The previous reservations were mostly untouched. RSS excludes neither
+allocator caches nor other live objects. These are point samples,
+not peak usage or the cost of forcing all four raw views.
+
+#### Cost of releasing a populated view
+
+The first rooted edit releases an existing raw layout synchronously.
+For a deliberately populated document, this adds latency to the
+midpoint insertion. The same `core-benchmark-rooted-splice` command
+as in [distant edits](#distant-edits-with-a-live-rope) produced these
+macOS arm64 medians in ms over three trials per build and size.
+
+| MiB | Retain layout (90066faa625) | Release layout |
+| ---: | ---: | ---: |
+| 1 | 0.007 | 0.013 |
+| 16 | 0.004 | 0.114 |
+| 100 | 0.016 | 0.619 |
+| 500 | 0.030 | 3.100 |
+
+This cost recurs if a caller forces a full raw view between edits.
+Direct file input avoids creating that layout. With
+`(core-benchmark-buffer-load 500 nil 'middle)` and resolved UTF-8, the
+median initial load plus snapshot was 192.962 ms before and 180.019 ms
+after. The median first midpoint edit took 0.031 and 0.028 ms. The
+first edits in the two processes took 1.684 and 1.588 ms. These are
+three-visit observations on one machine, sensitive to file caching.
+
+#### Earlier measurements with reserved storage
 
 Run `core-benchmark-deletion-undo` as above. After timing primitive
 undo it verifies the endpoints, moves to the middle and times insertion
@@ -557,16 +613,14 @@ build. Each original document contains only U+20000.
 All twelve new trials still had a deferred view after insertion.
 In separate 500 MiB runs, calling `buffer-swap-text` with an empty
 buffer at this point took a median 7.405 ms including the forced fill.
-The reserved allocation remains and old resident pages may survive.
+That build kept its allocation and could retain old resident pages.
 These timings do not measure RSS savings or interactive redraw.
 
 ### Deferred growth and batch replacement
 
-When a deferred insertion outgrows the gap, the allocator needs no
-preserved prefix. On macOS a new mapping can replace the old one
-without transferring text pages. The malloc path reserves the new
-block before releasing the old block. This can temporarily require
-both address ranges. The gap still reserves space for the full text.
+Growing a deferred view only changes the split and logical capacity.
+The first raw request uses the current size. Raw growth after staging
+has begun must preserve the entire layout, including gap contents.
 
 Complete replacement roots also preserve deferral. A snapshot batch
 applies edits from right to left. For each intermediate version the
@@ -920,7 +974,7 @@ streaming builder.
 
 This path requires an existing complete root. Partial roots, raw bytes,
 untracked in-place changes and direct gap writes still need fallback capture.
-The editor retains its gap allocation and Lisp undo list. The standalone
+The editor retains its Lisp undo list. The standalone
 C++ writer can restore a root directly, while editor undo replays changes.
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/live-edit-benchmark.el -f core-benchmark-live-edits`.
@@ -1716,9 +1770,8 @@ path. The shared root preserves point, moves insertion-type markers
 and is visible to after-change hooks. The new root's copy counter
 excludes the initial read into owned leaves. Automatic detection still
 requires staging. A frozen tail run can defer its writable view as well.
-On Linux the editor can discard complete pages inside the former input
-using `MADV_DONTNEED`. The allocation and boundary pages remain. This
-step is best effort and cannot reduce the initial peak during decoding.
+The editor can release the entire former staging layout once unpinned.
+This cannot reduce the initial peak during decoding.
 
 Run `core-benchmark-buffer-load` with `'middle` to measure the visit
 plus first snapshot and a subsequent one-character insertion, excluding
@@ -1803,7 +1856,7 @@ populated layout for any splice into nonempty text backed by a full
 current root. A split inside the removed interval already suffices
 when the gap has enough capacity. Otherwise the editor checks for
 quit, reserves net growth and moves the split to the start of the
-edit. Only the anchors are written. No additional 16 KiB reserve,
+edit. The next raw request recreates the anchors. No extra 16 KiB reserve,
 base pointer shift, page padding or crossed-range restore is needed.
 
 The old root still describes the entire text if preparation fails.
@@ -1811,8 +1864,8 @@ A raw fallback requests the old bytes before changing lengths. During
 publication the new root supplies both surviving sides. A subsequent
 legacy address request can still materialize the entire buffer.
 Pinned layouts, raw decoder growth and buffers lacking a full root
-retain ordinary gap operations. The allocation still scales with text
-size and may retain stale resident pages.
+retain ordinary gap operations. Their allocations still scale with
+text size.
 
 Run the following with each Terminal build. Each trial inserts U+20000
 repeatedly as one string, then takes the first snapshot, leaving a
@@ -1845,18 +1898,16 @@ checks short direct reads followed by malformed input. The older
 
 ### Reclaiming space after deletion
 
-Previously the default malloc path ignored negative gap growth requests.
-At GC, the editor now checks the base buffer once for all indirect views.
-With a current full Unicode root, it can shrink the allocation while
-leaving both sides deferred. Point, gap position, markers and the
+Deferred splices bound the logical gap immediately. For remaining
+large layouts, GC checks the base buffer once for all indirect views.
+With a current full Unicode root, it can drop the allocation entirely. Point, gap position, markers and the
 modification tick stay unchanged. Decoder and regexp users can inhibit
 shrinking while borrowing storage.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
 byte length. The target gap is 10% of the end byte position clamped to
 20 through 2000 bytes. The legacy relocating and mmap allocators keep
-their existing shrink policy. On macOS, large private mappings return
-unused trailing pages. Linux realloc can still relocate a block.
+their existing shrink policy.
 
 The following historical comparison predates logical split movement.
 It used page-aligned suffix restoration on macOS.

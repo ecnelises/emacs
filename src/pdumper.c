@@ -2827,12 +2827,8 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       else
         eassert (buffer->own_text.beg == NULL);
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-      /* The dump contains only the logical view and its anchors.  */
-      out->own_text.view_deferred = false;
-# ifdef __APPLE__
+#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
       out->own_text.mapped_bytes = 0;
-# endif
 #endif
       DUMP_FIELD_COPY (out, buffer, own_text.gpt);
       DUMP_FIELD_COPY (out, buffer, own_text.z);
