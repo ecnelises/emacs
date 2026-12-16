@@ -2,13 +2,15 @@
 // Stage the snapshot and optional backup beside their destinations.
 // Only the editor can publish either file.
 #include "file-stage.h"
+#include <charconv>
 #ifdef __linux__
 # include <sys/inotify.h>
 # include <time.h>
 #endif
 
 namespace {
-enum Status { ok, usage, unsafe_file, create_error, write_error, metadata_error };
+enum Status { ok, usage, unsafe_file, create_error, write_error, metadata_error,
+              incomplete_input };
 
 using emacs_stage::send_all;
 
@@ -66,7 +68,7 @@ seal (int output, const struct stat &original, bool backup, const char *director
 
 Status
 stage (int source, int output, const struct stat &original, bool backup, int coding,
-       const char *directory)
+       const char *directory, size_t expected)
 {
   if (!backup && (coding & EMACS_FILE_BOM)
       && !send_all (output, "\xef\xbb\xbf", 3))
@@ -88,10 +90,19 @@ stage (int source, int output, const struct stat &original, bool backup, int cod
         {
           if (backup)
             return unsafe_file;
+          if (expected)
+            return incomplete_input;
           break;
         }
       if (backup)
         offset += n;
+      else
+        {
+          // Count input bytes before BOM and line-ending conversion.
+          if (static_cast<size_t> (n) > expected)
+            return incomplete_input;
+          expected -= n;
+        }
       int eol = coding & EMACS_FILE_EOL_MASK;
       if (!backup && eol != EMACS_FILE_LF)
         {
@@ -120,7 +131,7 @@ stage (int source, int output, const struct stat &original, bool backup, int cod
 
 Status
 stage_in (int source, const struct stat &original, const char *path, bool backup,
-          int coding)
+          int coding, size_t expected)
 {
   struct stat directory;
   int dir = open (path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
@@ -141,7 +152,7 @@ stage_in (int source, const struct stat &original, const char *path, bool backup
   if (output < 0)
     return create_error;
   Status result = cloned ? seal (output, original, true, path)
-                         : stage (source, output, original, backup, coding, path);
+                         : stage (source, output, original, backup, coding, path, expected);
   return close (output) < 0 && result == ok ? write_error : result;
 }
 }
@@ -157,6 +168,14 @@ main (int argc, char **argv)
         return usage;
       coding = value[0] - '0';
     }
+  if (argc < 5 || std::strncmp (argv[argc - 1], "--bytes=", 8))
+    return usage;
+  const char *value = argv[--argc] + 8;
+  const char *end = value + std::strlen (value);
+  size_t expected;
+  auto parsed = std::from_chars (value, end, expected);
+  if (parsed.ec != std::errc {} || parsed.ptr != end)
+    return usage;
   if ((argc != 4 && argc != 5) || argv[1][0] != '/' || argv[2][0] != '/'
       || (argc == 5 && argv[4][0] != '/'))
     return usage;
@@ -168,10 +187,10 @@ main (int argc, char **argv)
       || (original.st_mode & 07000) || !(original.st_mode & S_IWUSR)
       || !emacs_file_version (version, &original) || std::strcmp (version, argv[3]))
     return unsafe_file;
-  Status result = stage_in (source, original, argv[2], false, coding);
+  Status result = stage_in (source, original, argv[2], false, coding, expected);
   if (result != ok || argc == 4)
     return result;
-  result = stage_in (source, original, argv[4], true, EMACS_FILE_LF);
+  result = stage_in (source, original, argv[4], true, EMACS_FILE_LF, 0);
   struct stat current;
   if (fstat (source, &current) < 0 || !emacs_file_version (version, &current)
       || std::strcmp (version, argv[3]))

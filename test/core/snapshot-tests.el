@@ -643,6 +643,33 @@
       (mapc #'delete-process children)
       (mapc #'kill-buffer outputs))))
 
+(ert-deftest core-snapshot-stop-stale-pipe ()
+  (dolist (action '(edit kill))
+    (with-temp-buffer
+      (let* ((source (current-buffer))
+             (size (* 4 1024 1024))
+             (received 0)
+             (proc (core-snapshot-child "cat")))
+        (unwind-protect
+            (progn
+              (insert (make-string size ?x))
+              (set-process-buffer proc nil)
+              (set-process-filter
+               proc (lambda (_ chunk)
+                      (when (zerop received)
+                        (with-current-buffer source
+                          (if (eq action 'kill) (kill-buffer source)
+                            (let ((inhibit-modification-hooks t)) (insert "!")))))
+                      (cl-incf received (length chunk))))
+              (should-error (internal--process-send-current-snapshot proc "text"))
+              (should-error (internal--process-send-current-snapshot
+                             proc (internal--snapshot-fragment "text")))
+              (internal--process-send-current-snapshot proc (internal--buffer-snapshot))
+              (core-snapshot-wait proc)
+              (should (< 0 received size))
+              (should-not (internal--process-snapshot-sent-p proc)))
+          (delete-process proc))))))
+
 (ert-deftest core-snapshot-pipe-cancel ()
   (skip-unless (cf-emacs-capability-p 'async-snapshot-input))
   (with-temp-buffer

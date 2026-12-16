@@ -145,6 +145,8 @@ struct Lisp_Process
     ptrdiff_t snapshot_offset, snapshot_end;
     /* Keep the pipe reserved for another nonblocking protocol frame.  */
     bool snapshot_keep_open;
+    /* Stop a pending save when its source changes or dies.  */
+    bool snapshot_require_current;
     /* Descriptors that were created for this process and that need
        closing.  Unused entries are negative.  */
     int open_fd[PROCESS_OPEN_FDS];

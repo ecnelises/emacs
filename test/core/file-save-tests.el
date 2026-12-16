@@ -277,7 +277,7 @@
                  (lambda (&rest _) (ert-fail "Synchronous backup copy"))))
         (should (eq t (core-save-result
                        (lambda (p)
-                         (should (= 5 (length (process-command p))))
+                         (should (= 6 (length (process-command p))))
                          (should-not buffer-backed-up)
                          (should (equal (core-saved-bytes backup) "prior")))))))
       (should buffer-backed-up)
@@ -286,7 +286,7 @@
                                   (file-attributes backup))))
       (insert "again")
       (should (eq t (core-save-result
-                     (lambda (p) (should (= 4 (length (process-command p))))))))
+                     (lambda (p) (should (= 5 (length (process-command p))))))))
       (should (equal (core-saved-bytes backup) "old\n")))))
 
 (ert-deftest core-save-async-backup-conflicts ()
@@ -315,6 +315,80 @@
         (should (equal (core-saved-bytes path) "old\n"))
         (should (equal (core-saved-bytes backup)
                        (if (memq action '(appear replace)) "external" "prior")))))))
+
+(ert-deftest core-save-async-worker-size ()
+  (core-with-save-file
+    (let ((version (cf-emacs--version-header
+                    (cf-emacs--file-version (file-attributes path))))
+          (coding-system-for-write 'no-conversion))
+      (pcase-dolist (`(,size ,status) '(("2" 6) ("4" 6) ("-1" 1) ("3x" 1)
+                                       ("18446744073709551616" 1)))
+        (let ((stage (cf-emacs--save-stage path)))
+          (unwind-protect
+              (with-temp-buffer
+                (should (= status
+                           (call-process-region
+                            "abc" nil (cf-emacs--file-writer) nil t nil
+                            path (car stage) version (concat "--bytes=" size))))
+                (should (zerop (buffer-size))))
+            (cf-emacs--clear-save buffer (list stage)))))
+      (should (equal (core-saved-bytes path) "old\n")))))
+
+(ert-deftest core-save-async-short-stream ()
+  (core-with-async-backup
+    (insert (make-string 1000000 ?中))
+    (write-region "prior" nil backup nil 'silent)
+    (setq buffer-file-coding-system 'utf-8-with-signature-dos)
+    (let* (worker staged-backup
+           (result
+            (core-save-result
+             (lambda (p)
+               (setq worker p)
+               (let ((sentinel (process-sentinel p)))
+                 (set-process-sentinel
+                  p (lambda (proc event)
+                      (setq staged-backup
+                            (file-exists-p (expand-file-name "data" (nth 4 (process-command p)))))
+                      (funcall sentinel proc event))))
+               (let ((inhibit-modification-hooks t)) (insert "dirty"))))))
+      (should (string-match-p "Buffer changed" (error-message-string result)))
+      (should (= (process-exit-status worker) 6))
+      (should-not (internal--process-snapshot-sent-p worker))
+      (should-not staged-backup)
+      (should (equal (core-saved-bytes path) "old\n"))
+      (should (equal (core-saved-bytes backup) "prior"))
+      (should (buffer-modified-p))
+      (should-not buffer-backed-up))))
+
+(ert-deftest core-save-async-cancel-command ()
+  (core-with-async-backup
+    (let* ((other (make-indirect-buffer buffer " *save-view*"))
+           (before-save-hook (list (lambda () (insert "prepared"))))
+           answers
+           (p (cf-emacs-save-buffer-async (lambda (result) (push result answers))))
+           (old-sentinel (process-sentinel p)))
+      (unwind-protect
+          (progn
+            (with-temp-buffer
+              (should-error (cf-emacs-cancel-file-save) :type 'user-error))
+            (with-current-buffer other (call-interactively #'cf-emacs-cancel-file-save))
+            (should (string-match-p "cancelled" (error-message-string (car answers))))
+            (should-error (cf-emacs-cancel-file-save) :type 'user-error)
+            (should (buffer-modified-p))
+            (should (string-search "prepared" (buffer-string)))
+            (should (equal (core-saved-bytes path) "old\n"))
+            (should-not (file-exists-p backup))
+            (should-not (directory-files dir nil "\\`\\.cf-save-"))
+            (let ((before-save-hook nil))
+              (should (eq t (core-save-result
+                             (lambda (next)
+                               (funcall old-sentinel p "late notification")
+                               (should (eq cf-emacs--saving next)))))))
+            (should (= (length answers) 1))
+            (should (equal (core-saved-bytes backup) "old\n"))
+            (should (equal (core-saved-bytes path) (buffer-string))))
+        (when (process-live-p p) (delete-process p))
+        (kill-buffer other)))))
 
 (ert-deftest core-save-async-backup-versions ()
   (core-with-async-backup

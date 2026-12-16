@@ -4864,6 +4864,17 @@ snapshot_write (int fd, const unsigned char *data, size_t size)
 }
 
 static void
+finish_snapshot_input (struct Lisp_Process *p, bool complete)
+{
+  delete_write_fd (p->outfd);
+  pset_snapshot_input (p, complete ? Qt : Qfailed);
+  if (complete && p->snapshot_keep_open)
+    return;
+  p->outfd = -1;
+  close_process_fd (&p->open_fd[WRITE_TO_SUBPROCESS]);
+}
+
+static void
 write_snapshot_input (int fd, void *data)
 {
   Lisp_Object proc = *(Lisp_Object *) data;
@@ -4876,7 +4887,18 @@ write_snapshot_input (int fd, void *data)
 #ifdef EMACS_CORE
   if (PSEUDOVECTORP (input, PVEC_SNAPSHOT))
     {
-      bytes = emacs_rope_span (XSNAPSHOT (input)->rope, p->snapshot_offset,
+      struct Lisp_Snapshot *snapshot = XSNAPSHOT (input);
+      if (p->snapshot_require_current)
+        {
+          struct buffer *source = XBUFFER (snapshot->source);
+          if (!BUFFER_LIVE_P (source)
+              || BUF_CHARS_MODIFF (source) != snapshot->version)
+            {
+              finish_snapshot_input (p, false);
+              return;
+            }
+        }
+      bytes = emacs_rope_span (snapshot->rope, p->snapshot_offset,
                                &available);
       available = min (available, (size_t) left);
     }
@@ -4901,12 +4923,7 @@ write_snapshot_input (int fd, void *data)
           left = 0;
         }
     }
-  delete_write_fd (fd);
-  pset_snapshot_input (p, left ? Qfailed : Qt);
-  if (!left && p->snapshot_keep_open)
-    return;
-  p->outfd = -1;
-  close_process_fd (&p->open_fd[WRITE_TO_SUBPROCESS]);
+  finish_snapshot_input (p, !left);
 }
 
 static Lisp_Object
@@ -4935,6 +4952,7 @@ queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start,
   /* Root the handle until delivery.  Caller-owned strings can still change
      before the next event loop and need a private copy.  */
   p->snapshot_keep_open = keep_open;
+  p->snapshot_require_current = false;
   p->snapshot_offset = start;
   p->snapshot_end = end;
   if (!STRINGP (text))
@@ -4966,6 +4984,23 @@ No other writes may be made to PROCESS.  */)
 }
 
 #ifdef EMACS_CORE
+DEFUN ("internal--process-send-current-snapshot",
+       Finternal__process_send_current_snapshot,
+       Sinternal__process_send_current_snapshot, 2, 2, 0,
+       doc: /* Queue STORAGE for a save on a fresh child PROCESS pipe.
+If the source buffer dies or its text changes, close the pipe early
+and leave `internal--process-snapshot-sent-p' nil.  The recipient must
+check the input length and the caller must recheck before publishing.  */)
+  (Lisp_Object process, Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+      || !BUFFERP (XSNAPSHOT (storage)->source))
+    error ("Expected buffer snapshot storage");
+  queue_snapshot (process, storage, 0, XSNAPSHOT (storage)->bytes, false);
+  XPROCESS (process)->snapshot_require_current = true;
+  return Qnil;
+}
+
 DEFUN ("internal--process-send-frame", Finternal__process_send_frame,
        Sinternal__process_send_frame, 2, 2, 0,
        doc: /* Queue one literal unibyte FRAME on child PROCESS's stdin pipe.
@@ -9280,6 +9315,7 @@ sentinel or a process filter function has an error.  */);
   defsubr (&Sinternal__process_send_snapshot);
 # ifdef EMACS_CORE
   defsubr (&Sinternal__process_send_snapshot_range);
+  defsubr (&Sinternal__process_send_current_snapshot);
   defsubr (&Sinternal__process_send_frame);
   defsubr (&Sinternal__process_send_page_edit);
 # endif

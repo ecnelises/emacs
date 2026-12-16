@@ -1523,8 +1523,10 @@ when narrowed. The normal `C-x C-s` binding is unchanged.
 ```
 
 Setup errors signal immediately. The return value is a process. Cancel a
-pending write with `delete-process`. A second request on the same buffer
-is refused until completion. The callback receives t on success or a
+pending write with `M-x cf-emacs-cancel-file-save` in the source buffer
+or one of its indirect views. Elisp callers can still use `delete-process`
+on the returned worker. A second request on the same buffer is refused
+until completion. The callback receives t on success or a
 condition on failure. Capture the source buffer yourself if the callback
 needs it. A successful save can already have new unsaved changes from
 `after-save-hook`.
@@ -1532,8 +1534,27 @@ needs it. A successful save can already have new unsaved changes from
 The editor runs newline handling, `before-save-hook`, VC preparation,
 backup naming and retention prompts synchronously. Preparation edits
 survive cancellation. The native nonblocking pipe sends immutable UTF-8
-leaves to `cf-stage-file`. The worker writes the new text and any backup
-in private directories beside their respective destinations. It preserves
+leaves to `cf-stage-file`. Before each write, the editor checks the
+source buffer's lifetime and character tick. An edit or killed buffer
+closes the pipe on the next writable event, even when modification
+hooks are inhibited. The worker requires `--bytes=N` after the staging
+paths and version arguments and before any `--coding` option. It checks
+the input length before sealing or starting a backup. The count covers
+the entire widened buffer before signature and line-ending conversion.
+Short or excess input produces exit status 6. If all bytes have already
+been delivered, the final version checks still prevent a stale commit.
+
+Rebuild the editor, Lisp and helper together. Ordinary snapshot pipes
+for Chez and other consumers still deliver the captured version after
+a source edit. The save-specific primitive is
+`internal--process-send-current-snapshot`. In three macOS pipe trials
+a child echoed the first bytes of a 16 MiB snapshot while the editor
+changed the source on the first reply. The child received 80 KiB on
+the save path and the full 16 MiB on the ordinary path. The exact
+cutoff depends on pipe capacity and scheduling.
+
+The worker writes the new text and any backup in private directories
+beside their respective destinations. It preserves
 metadata and calls fsync on each file. Only the editor publishes files.
 
 Backup naming uses `find-backup-file-name`, including numbered versions

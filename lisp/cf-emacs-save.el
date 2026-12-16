@@ -9,7 +9,7 @@
 
 (require 'cf-emacs-file)
 
-(declare-function internal--process-send-snapshot "process.c" (process text))
+(declare-function internal--process-send-current-snapshot "process.c" (process storage))
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
 (declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected &optional backup coding))
 
@@ -25,7 +25,7 @@
   "Return the native staging helper if this editor can use it."
   (let ((writer (expand-file-name "cf-stage-file" exec-directory)))
     (and (fboundp 'internal--commit-staged-file)
-         (fboundp 'internal--process-send-snapshot)
+         (fboundp 'internal--process-send-current-snapshot)
          (fboundp 'internal--process-snapshot-sent-p)
          (file-regular-p writer) (file-executable-p writer) writer)))
 
@@ -135,6 +135,12 @@ If BACKUP was planned, publish it before installing the new text."
     (2 (error "File changed or unsafe for replacement"))
     (3 (error "Cannot create staging file"))
     (5 (error "Cannot preserve file metadata"))
+    (6 (let ((buffer (cf-emacs--snapshot-buffer snapshot)))
+         (unless (buffer-live-p buffer) (error "Save buffer killed"))
+         (unless (= (cf-emacs--snapshot-tick snapshot)
+                    (buffer-chars-modified-tick buffer))
+           (error "Buffer changed during save"))
+         (error "Incomplete file save")))
     (_ (error "Writing staged file failed")))
   (unless (internal--process-snapshot-sent-p process)
     (error "Incomplete file save"))
@@ -210,10 +216,22 @@ If BACKUP was planned, publish it before installing the new text."
         (delete-file (expand-file-name "data" directory))
         (delete-directory directory)))))
 
+(defun cf-emacs-cancel-file-save ()
+  "Cancel the pending asynchronous save of this buffer or its base.
+Leave preparation edits in place and notify the save callback."
+  (interactive)
+  (let* ((source (or (buffer-base-buffer) (current-buffer)))
+         (process (buffer-local-value 'cf-emacs--saving source)))
+    (unless (and (processp process) (eq (process-get process 'cf-save-source) source)
+                 (process-live-p process))
+      (user-error "No pending save for this buffer"))
+    (process-put process 'cf-save-cancelled t)
+    (delete-process process)))
+
 (defun cf-emacs-save-buffer-async (&optional callback)
   "Save the complete modified buffer to its existing local UTF-8 file.
 Encode line endings and a signature according to `buffer-file-coding-system'.
-Return a process.  Cancel with `delete-process'.  CALLBACK receives t
+Return a process.  Cancel with `cf-emacs-cancel-file-save'.  CALLBACK receives t
 on success or an error object.  Setup errors signal synchronously.
 Any intervening text edit aborts the save, leaving the disk file intact."
   (interactive)
@@ -231,6 +249,7 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                  (backup (cf-emacs--backup-plan path))
                  (coding (or (cf-emacs--save-coding) (user-error "Unsupported file coding")))
                  (snapshot (progn (widen) (cf-emacs-buffer-snapshot)))
+                 (bytes (1- (position-bytes (point-max))))
                  (default-directory exec-directory))
             (setq stages (list (cf-emacs--save-stage path)))
             (when backup
@@ -241,6 +260,7 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                    :name "cf-stage-file" :buffer nil :connection-type 'pipe
                    :command (append (list writer path (caar stages) expected)
                                     (and backup (list (caadr stages)))
+                                    (list (format "--bytes=%d" bytes))
                                     (unless (zerop coding) (list (format "--coding=%d" coding))))
                    :noquery t :coding '(no-conversion . utf-8-unix)
                    :filter (lambda (_p text)
@@ -249,20 +269,26 @@ Any intervening text edit aborts the save, leaving the disk file intact."
                    :sentinel
                    (lambda (p _event)
                      (when (and started (memq (process-status p) '(exit signal)))
+                       (setq started nil)
+                       (process-put p 'cf-save-source nil)
                        (set-process-sentinel p #'ignore)
                        (set-process-filter p #'ignore)
                        (let ((result
                               (unwind-protect
                                   (condition-case err
-                                      (cf-emacs--finish-save
-                                       p snapshot path stages sealed expected backup coding)
+                                      (if (process-get p 'cf-save-cancelled)
+                                          '(error "File save cancelled")
+                                        (cf-emacs--finish-save
+                                         p snapshot path stages sealed expected backup coding))
                                     ((error quit) err))
                                 (cf-emacs--clear-save buffer stages))))
                          (cond (callback (funcall callback result))
                                ((eq result t) (message "Saved %s" path))
                                (t (message "%s" (error-message-string result)))))))))
-            (internal--process-send-snapshot process (cf-emacs--snapshot-storage snapshot))
-            (setq started t)
+            (internal--process-send-current-snapshot
+             process (cf-emacs--snapshot-storage snapshot))
+            (process-put process 'cf-save-source buffer)
+            (setq cf-emacs--saving process started t)
             process))
       (unless started
         (when process (delete-process process))

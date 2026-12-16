@@ -213,8 +213,11 @@ timers keep running.  Cancel the sheet to leave the buffer alone.
 C-x C-f and the standard file dialogs keep their existing behavior.
 
 M-x cf-emacs-save-buffer-async writes a complete snapshot of a modified,
-existing local UTF-8 file.  Editing while it writes aborts the pending
-save.  The worker restores the selected UTF-8 signature and line endings.
+existing local UTF-8 file.  Use M-x cf-emacs-cancel-file-save in that
+buffer or an indirect view to cancel a pending save.  Preparation edits
+remain in the buffer.  Editing while it writes stops further transfers
+and aborts the pending save.  The worker checks the incoming byte count
+and restores the selected UTF-8 signature and line endings.
 The editor checks for disk changes before replacing the file.  On Linux
 a short inotify watch covers recent writes that can share a timestamp.
 If Emacs reports a conflict, compare the file with your buffer before
