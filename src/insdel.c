@@ -598,9 +598,18 @@ static void
 prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
                     ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
-  /* Establish the old layout before moving or rebasing its gap.  */
-  (void) BEG_ADDR;
   ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
+#ifdef BUFFER_VIEW_RESERVE
+  /* A deferred view has no prefix or suffix to move.  Reserve enough
+     room for the net change, even when the replacement spans the gap.  */
+  if (current_buffer->text->view_deferred && current_buffer_rope ())
+    {
+      resize_buffer_view (current_buffer, extra > 0 ? gap_growth (extra) : 0,
+                          from, from_byte);
+      return;
+    }
+#endif
+  (void) BEG_ADDR;
   if (GPT < from)
     move_edit_gap (from, from_byte);
 
@@ -637,32 +646,11 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
     make_gap (extra);
 }
 
-/* Without a populated view, repositioning the gap only changes the
-   split used by the first address request.  Keep both anchors valid
-   even if preparing the new version fails.  */
-static void
-prepare_splice (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
-                ptrdiff_t to_byte, ptrdiff_t bytes)
-{
-#ifdef BUFFER_VIEW_RESERVE
-  if (current_buffer->text->view_deferred && bytes <= GAP_SIZE
-      && current_buffer_rope ())
-    {
-      GPT = from;
-      GPT_BYTE = from_byte;
-      if (GAP_SIZE)
-        current_buffer->text->beg[from_byte - BEG_BYTE] = 0;
-      return;
-    }
-#endif
-  prepare_edit_space (from, from_byte, to, to_byte, bytes);
-}
-
 /* Reserve an insertion at point before writing any staged bytes.  */
 void
 prepare_insert_space (ptrdiff_t bytes)
 {
-  prepare_splice (PT, PT_BYTE, PT, PT_BYTE, bytes);
+  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
 }
 
 /* Add NBYTES to B's gap.  It's enough to temporarily
@@ -989,6 +977,23 @@ publish_splice (Lisp_Object candidate, bool deferred)
 #endif
 }
 #endif
+
+/* A partial batch result or a raw replacement still needs the old
+   bytes.  A complete successor can keep the view deferred until the
+   first address request.  No callbacks until publication.  */
+static bool
+begin_replacement (Lisp_Object candidate)
+{
+#ifdef BUFFER_VIEW_RESERVE
+  if (current_buffer->text->view_deferred && !NILP (candidate))
+    {
+      current_buffer->text->view_deferred = false;
+      return true;
+    }
+  (void) BEG_ADDR;
+#endif
+  return false;
+}
 
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
@@ -1804,6 +1809,27 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   prepare_edit_space (from, from_byte, to, to_byte, outgoing_insbytes);
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
+#ifdef BUFFER_VIEW_RESERVE
+  /* Descending edits expose intermediate text to Lisp.  Share each
+     replacement from the frozen result, then install that result itself
+     on the last edit.  The original proposal may have changed in a hook.  */
+  if (span && current_buffer->text->view_deferred && current_buffer_rope ())
+    {
+      if (span->completes_full_text)
+        candidate = new;
+      else
+        {
+          struct Lisp_Snapshot *next = begin_buffer_edit ();
+          const struct emacs_rope *result = XSNAPSHOT (new)->rope;
+          size_t start;
+          if (!emacs_rope_character_at_byte (result, span->edit->offset, &start))
+            emacs_abort ();
+          candidate = buffer_range_edit (next, from, to, result,
+                                         BEG + start, inschars);
+        }
+    }
+  else
+#endif
   if (insbuf || match_fragment)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();
@@ -1847,6 +1873,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
+  bool deferred = begin_replacement (candidate);
   GAP_SIZE += nbytes_del;
   Z -= nchars_del;
   Z_BYTE -= nbytes_del;
@@ -1865,8 +1892,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       Lisp_Object input = fragment ? new : candidate;
       size_t offset = fragment ? (span ? span->edit->offset : 0) : from_byte - BEG_BYTE;
-      if (!emacs_rope_materialize (XSNAPSHOT (input)->rope, offset,
-                                   offset + insbytes, GPT_ADDR))
+      if (!deferred
+          && !emacs_rope_materialize (XSNAPSHOT (input)->rope, offset,
+                                      offset + insbytes, GPT_ADDR))
         emacs_abort ();
     }
   else
@@ -1902,6 +1930,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   eassert (GPT <= GPT_BYTE);
 
+  /* Make the new bytes visible before marker or tree-sitter reads.  */
+  modiff_incr (&MODIFF, nchars_del + inschars);
+  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    publish_splice (candidate, deferred);
+#endif
+
   /* Adjust markers for the deletion and the insertion.  */
   adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
 			      inschars, outgoing_insbytes);
@@ -1929,14 +1965,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   check_markers ();
 
-  modiff_incr (&MODIFF, nchars_del + inschars);
-  note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
 #ifdef EMACS_CORE
   if (!NILP (candidate))
-    {
-      publish_buffer_edit (candidate);
-      unbind_to (roots, Qnil);
-    }
+    unbind_to (roots, Qnil);
 #endif
 
   if (adjust_match_data)
@@ -1988,6 +2019,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
   prepare_edit_space (from, from_byte, to, to_byte, insbytes);
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
+  bool deferred = begin_replacement (candidate);
   GAP_SIZE += nbytes_del;
   Z -= nchars_del;
   Z_BYTE -= nbytes_del;
@@ -2001,8 +2033,9 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
   if (!NILP (candidate))
     {
       size_t offset = from_byte - BEG_BYTE;
-      if (!emacs_rope_materialize (XSNAPSHOT (candidate)->rope, offset,
-                                   offset + insbytes, GPT_ADDR))
+      if (!deferred
+          && !emacs_rope_materialize (XSNAPSHOT (candidate)->rope, offset,
+                                      offset + insbytes, GPT_ADDR))
         emacs_abort ();
     }
   else
@@ -2036,7 +2069,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     {
-      publish_buffer_edit (candidate);
+      publish_splice (candidate, deferred);
       size_t offset;
       if (!emacs_rope_byte_offset (XSNAPSHOT (candidate)->rope,
                                    new_point - BEG, &offset))
@@ -2245,7 +2278,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
 
   /* Make sure the gap is somewhere in or next to what we are deleting.  */
-  prepare_splice (from, from_byte, to, to_byte, 0);
+  prepare_edit_space (from, from_byte, to, to_byte, 0);
 
 #ifdef BYTE_COMBINING_DEBUG
   if (count_combining_before (BUF_BYTE_ADDRESS (current_buffer, to_byte),

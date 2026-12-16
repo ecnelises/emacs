@@ -525,8 +525,17 @@ at least 1 MiB into empty text with a complete candidate root can now
 publish that root without filling the writable copy. This includes
 restoring a detached undo fragment and loading a decoded snapshot.
 The base buffer and its indirect buffers share the same pending state.
-An insertion that fits the gap or a deletion can move the logical split
-and publish another version without moving any of the surviving bytes.
+Insertions, deletions and complete Unicode replacements can move the
+logical split and publish another version without moving surviving
+text. Growth reserves space without copying stale contents. Compaction
+can release that space while the Rope continues to own both sides.
+
+During a descending snapshot batch, intermediate roots share the
+inserted ranges with the frozen result. Change hooks can inspect or
+retain each intermediate version. The final effective edit publishes
+the complete result before notifying readers, even when the plan
+contains trailing no-ops. The transaction still uses the existing
+change group for rollback. A hook requesting raw bytes may end deferral.
 
 `char-before`, `char-after`, `preceding-char`, `following-char`, `bolp` and
 `eolp` now read immutable runs when available. A supplementary Han

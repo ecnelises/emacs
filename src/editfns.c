@@ -1713,8 +1713,10 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   struct buffer *owner = XBUFFER (s->source);
   s->display_data = NULL;
   s->display_start = s->display_end = 0;
-  /* A deferred view still depends on the previous full root.  */
-  (void) BUF_BEG_ADDR (owner);
+  /* A complete successor also supplies the deferred view.  A partial
+     capture must leave the rest of the old text available.  */
+  if (origin != BEG_BYTE || s->bytes != BUF_Z_BYTE (owner) - BEG_BYTE)
+    (void) BUF_BEG_ADDR (owner);
   owner->snapshot_root_ = result;
   struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
@@ -2188,12 +2190,16 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
      captures the partially edited document and replaces the cache.  */
   ptrdiff_t begin = full ? BEG : BEGV;
   ptrdiff_t origin = full ? BEG_BYTE : BEGV_BYTE;
-  for (ptrdiff_t i = count; i-- > 0; )
+  ptrdiff_t last = 0;
+  while (last < count && changes[last].start == changes[last].end
+         && !changes[last].characters)
+    ++last;
+  for (ptrdiff_t i = count; i-- > last; )
     {
       const struct emacs_rope_delta *e = &changes[i];
       if (e->start == e->end && !e->characters)
         continue;
-      struct snapshot_span span = {previous, e, origin};
+      struct snapshot_span span = {previous, e, origin, full && i == last};
       apply_snapshot_edit (begin + e->start, begin + e->end, candidate,
                            e->characters, &span);
     }
@@ -2203,7 +2209,8 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       || s->characters != (full ? Z : ZV) - begin
       || s->bytes != (full ? Z_BYTE : ZV_BYTE) - origin)
     error ("Snapshot edit changed buffer bounds");
-  publish_edit (candidate, begin, origin);
+  if (!EQ (candidate, BVAR (XBUFFER (snapshot_owner ()), snapshot_root)))
+    publish_edit (candidate, begin, origin);
   return SAFE_FREE_UNBIND_TO (roots, candidate);
 }
 
@@ -3265,6 +3272,10 @@ void
 restore_rope_changes (const struct emacs_rope *source,
                       const struct emacs_rope *result, size_t first, size_t after)
 {
+#ifdef BUFFER_VIEW_RESERVE
+  if (current_buffer->text->view_deferred)
+    return;
+#endif
   while (first < after)
     {
       size_t n, old;

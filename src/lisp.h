@@ -4380,6 +4380,7 @@ struct snapshot_span
   const struct emacs_rope *original;
   const struct emacs_rope_delta *edit;
   ptrdiff_t origin;
+  bool completes_full_text;
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);

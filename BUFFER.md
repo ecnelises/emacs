@@ -504,13 +504,14 @@ map is retained. The flag is set after publication and before notifying
 tree-sitter or running after-change hooks. Staged decoder output, raw
 bytes, unibyte text and insertions without a full candidate stay eager.
 
-A deferred splice moves the logical gap and its anchor within existing
-capacity. The old root remains readable if preparing the edit fails.
+A deferred splice moves the logical gap and its anchor. Growth and
+compaction need only reserve space and restore the two anchors.
+The old root remains readable if preparing the edit fails.
 Deleting everything drops the pending view after undo capture. An
 address request through any alias restores the prefix and suffix on
 opposite sides of the current gap. Changing multibyteness or swapping
-buffer text forces this step before detaching the old root. Growth,
-replacement and legacy readers can also trigger it. Dropping the
+buffer text forces this step before detaching the old root. Raw
+replacements and legacy readers can also trigger it. Dropping the
 buffer releases the allocation without reading its contents.
 
 Run `core-benchmark-deletion-undo` as above. After timing primitive
@@ -531,6 +532,48 @@ In separate 500 MiB runs, calling `buffer-swap-text` with an empty
 buffer at this point took a median 7.405 ms including the forced fill.
 The reserved allocation remains and old resident pages may survive.
 These timings do not measure RSS savings or interactive redraw.
+
+### Deferred growth and batch replacement
+
+When a deferred insertion outgrows the gap, the allocator needs no
+preserved prefix. On macOS a new mapping can replace the old one
+without transferring text pages. The malloc path reserves the new
+block before releasing the old block. This can temporarily require
+both address ranges. The gap still reserves space for the full text.
+
+Complete replacement roots also preserve deferral. A snapshot batch
+applies edits from right to left. For each intermediate version the
+editor locates the inserted range in the frozen result by byte offset
+and shares that range with the current root. This costs an extra splice
+per intermediate version. A large number of edits can therefore incur
+index construction costs. The last effective edit uses the final root
+directly. An early raw access switches the remaining edits to the
+populated view. Same-width bulk substitution, translation and case
+conversion skip the changed-leaf copy while the view remains deferred.
+
+Run the following with each Terminal binary. Each trial starts with
+a deferred U+20000 document, inserts 48 KiB of Hangul at the midpoint,
+then commits two replacements in the prefix. Batch time includes the
+snapshot lookup and atomic change group. Times are medians in ms over
+three macOS arm64 trials, compared with the initial deferred view.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deferred-growth size))"
+```
+
+| MiB | Growth before | Growth now | Batch before | Batch now |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.158 | 0.058 | 0.098 | 0.088 |
+| 16 | 1.461 | 0.066 | 0.504 | 0.088 |
+| 100 | 8.689 | 0.084 | 2.691 | 0.099 |
+| 500 | 41.020 | 0.090 | 10.329 | 0.105 |
+
+In three separate processes per build, running only the 500 MiB case
+under `/usr/bin/time -l` reduced median maximum resident set size from
+1,533.4 to 1,033.0 MiB. This includes the input string, editor and
+Rope. All new trials ended with a deferred view. A later raw address
+request can still populate the entire reservation.
 
 ### Batch undo measurements
 

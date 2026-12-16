@@ -4691,7 +4691,8 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
 {
   block_input ();
   void *p;
-  unsigned char *old_beg = BUF_BEG_ADDR (b);
+  /* A zero prefix lets the caller discard the entire old layout.  */
+  unsigned char *old_beg = preserve ? BUF_BEG_ADDR (b) : b->text->beg;
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
@@ -4728,6 +4729,14 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
                             new_nbytes + reserve);
   else
 #  endif
+  if (!preserve && delta > 0 && base)
+    {
+      /* A moving realloc would copy stale pages.  Keep the old block
+         live until the new reservation succeeds.  */
+      p = xmalloc (new_nbytes + reserve);
+      xfree (base - offset);
+    }
+  else
     p = xrealloc (base ? base - offset : NULL, new_nbytes + reserve);
 # else
   p = xrealloc (b->text->beg, new_nbytes);
@@ -4775,18 +4784,23 @@ resize_buffer_view (struct buffer *b, ptrdiff_t delta,
 {
   ptrdiff_t first = byte - BEG_BYTE;
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
-  eassert (pos <= BUF_GPT (b) && byte <= BUF_GPT_BYTE (b));
-  eassert (buffer_text_rope (b) && BUF_GAP_SIZE (b) + delta > 0);
+  bool deferred = b->text->view_deferred;
+  eassert (deferred || (pos <= BUF_GPT (b) && byte <= BUF_GPT_BYTE (b)));
+  eassert (buffer_text_rope (b) && BUF_GAP_SIZE (b) + delta >= 0);
   block_input ();
-  resize_buffer_text (b, delta, first);
+  if (delta)
+    resize_buffer_text (b, delta, deferred ? 0 : first);
   BUF_GAP_SIZE (b) += delta;
   BUF_GPT (b) = pos;
   BUF_GPT_BYTE (b) = byte;
-  if (first < bytes
+  if (!deferred && first < bytes
       && !emacs_rope_materialize (buffer_text_rope (b), first, bytes,
                                   BUF_GAP_END_ADDR (b)))
     emacs_abort ();
-  *BUF_GPT_ADDR (b) = *BUF_Z_ADDR (b) = 0;
+  /* Only the two anchors are needed until a raw address is requested.  */
+  if (BUF_GAP_SIZE (b))
+    b->text->beg[first] = 0;
+  b->text->beg[bytes + BUF_GAP_SIZE (b)] = 0;
   unblock_input ();
 }
 #endif

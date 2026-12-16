@@ -170,6 +170,36 @@
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
+(defun core-benchmark-deferred-growth (mib)
+  "Grow an existing MIB MiB deferred buffer and replace two ranges."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (body (make-string 16384 ?한)))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (internal--buffer-snapshot)
+        (insert (make-string (* mib (ash 1 18)) ?𠀀))
+        (buffer-enable-undo)
+        (goto-char (1+ (/ (buffer-size) 2)))
+        (unless (and (internal--buffer-view-deferred-p)
+                     (< (gap-size) (string-bytes body)))
+          (error "Expected deferred text with a small gap"))
+        (let* ((start (current-time))
+               (_insert (insert body))
+               (grown (current-time))
+               (root (internal--buffer-snapshot))
+               (edits '([120000 120002 "日本"] [1 2 "字"]))
+               (result (atomic-change-group (internal--snapshot-commit root edits)))
+               (done (current-time)))
+          (unless (and (= (char-after 2) ?字) (= (char-after 120001) ?日)
+                       (= (char-before) ?한) (= (char-after) ?𠀀)
+                       (eq result (internal--snapshot-root)))
+            (error "Unexpected edit result"))
+          (princ (format "%d MiB growth %.3f ms batch %.3f ms deferred %s\n"
+                         mib (* 1000 (float-time (time-subtract grown start)))
+                         (* 1000 (float-time (time-subtract done grown)))
+                         (internal--buffer-view-deferred-p))))))))
+
 (defun core-benchmark-deletion-undo (&optional mib)
   "Delete and restore MIB MiB of plain text with a current full root."
   (let* ((mib (or mib 16))
