@@ -304,6 +304,75 @@ find_literal (int fd, off_t size, off_t from, std::string_view needle,
   return watch.matches () ? ok : changed;
 }
 
+// Offsets are relative to the validated UTF-8 range, never the file.
+// Match a fixed prefix and a suffix displaced by the file size change.
+// Hash each candidate once.  At most nine split points need comparison.
+struct ReusePlan
+{
+  struct Span { int start = -1, length = 0; };
+  using Slots = std::array<Span, EMACS_PAGE_RANGE_MAX>;
+  Slots fixed {}, shifted {}, chosen {};
+  int saved = 0;
+  bool moved = false;
+
+  void select (int width)
+  {
+    for (int split = width; split >= 0; --split)
+      {
+        Slots trial {};
+        int total = 0, end = 0;
+        for (int i = 0; i < width; ++i)
+          {
+            Span s = i < split ? fixed[i] : shifted[i];
+            if (s.start < end)
+              continue;
+            trial[i] = s;
+            end = s.start + s.length;
+            total += s.length;
+          }
+        if (total > saved)
+          {
+            chosen = trial;
+            saved = total;
+            moved = split < width;
+          }
+      }
+  }
+
+  Status send (const unsigned char *bytes, int count, off_t page, off_t size,
+               off_t start, int width, const int *lengths, int pages) const
+  {
+    char digest[65];
+    emacs_blake3_hex (bytes, count, digest);
+    if (std::printf ("%s %lld %lld %lld %d %s", moved ? "MOVE" : "PART",
+                     (long long) page, (long long) size, (long long) start,
+                     count, digest) < 0)
+      return io_error;
+    for (int i = 0; i < (moved ? width : pages); ++i)
+      {
+        int value = moved ? chosen[i].start : lengths[i];
+        if (std::printf (" %d", value) < 0)
+          return io_error;
+      }
+    if (std::putchar ('\n') == EOF)
+      return io_error;
+    int pos = 0;
+    for (Span s : chosen)
+      if (s.start >= 0)
+        {
+          size_t gap = s.start - pos;
+          if (gap && std::fwrite (bytes + pos, 1, gap, stdout) != gap)
+            return io_error;
+          pos = s.start + s.length;
+        }
+    size_t tail = count - pos;
+    if ((tail && std::fwrite (bytes + pos, 1, tail, stdout) != tail)
+        || std::fflush (stdout) != 0)
+      return io_error;
+    return ok;
+  }
+};
+
 Status
 serve (int fd, const char *path, Requests &requests, bool editable)
 {
@@ -337,7 +406,9 @@ serve (int fd, const char *path, Requests &requests, bool editable)
       off_t page, width = 1, hit = -1;
       std::string_view known;
       char hashes[64 * EMACS_PAGE_RANGE_MAX + 1];
-      bool delta = line[0] == 'D';
+      bool shift = line[0] == 'J';
+      bool delta = shift || line[0] == 'D';
+      off_t previous = size;
       if (line[0] == 'F' || line[0] == 'R')
         {
           bool backward = line[0] == 'R';
@@ -377,10 +448,11 @@ serve (int fd, const char *path, Requests &requests, bool editable)
       else if (delta)
         {
           std::string_view request (line);
-          if (!request.starts_with ("D "))
+          if (request[1] != ' ')
             return protocol;
           request.remove_prefix (2);
           if (!field (request, width, ' ') || width < 2 || width > EMACS_PAGE_RANGE_MAX
+              || (shift && (!field (request, previous, ' ') || previous < 0))
               || !parse (request.data (), "", page))
             return protocol;
           status = requests.read_frame (hashes, width * 64, Requests::payload, &watch);
@@ -460,44 +532,45 @@ serve (int fd, const char *path, Requests &requests, bool editable)
       branch->reset (data.get () + first, count, base + first);
       if (delta && count)
         {
-          // Keep the full range as one editable base.  Signed lengths
-          // describe the wire body only.  Negative pages stay on the client.
-          int lengths[EMACS_PAGE_RANGE_MAX];
-          int pages = 0;
-          bool reused = false;
-          char digest[65];
+          ReusePlan plan;
+          auto matches = [&] (int slot, size_t from, size_t to) {
+            char digest[65];
+            emacs_blake3_hex (data.get () + from, to - from, digest);
+            return std::string_view (hashes + slot * 64, 64) == digest;
+          };
+          int lengths[EMACS_PAGE_RANGE_MAX], pages = 0;
           for (size_t pos = first; pos < last; )
             {
               off_t next = start + std::min (end - start, (pages + 1) * page_size);
               size_t stop = boundary (next);
               int length = stop - pos;
-              emacs_blake3_hex (data.get () + pos, length, digest);
-              bool match = std::string_view (hashes + pages * 64, 64) == digest;
-              reused |= match;
+              bool match = matches (pages, pos, stop);
+              if (match)
+                plan.fixed[pages] = {int (pos - first), length};
               lengths[pages++] = match ? -length : length;
               pos = stop;
             }
-          if (reused)
+          // Bound the displacement before adding it to any offsets.
+          // Work relative to base even when the file size approaches OFF_MAX.
+          off_t displacement = size - previous;
+          if (displacement && std::abs (displacement) < width * page_size)
+            for (int i = 0; i < width; ++i)
+              {
+                off_t at = (start - base) + i * page_size + displacement;
+                if (at < 0 || at >= end - base)
+                  continue;
+                size_t from = boundary (base + at);
+                size_t to = boundary (base + std::min (at + page_size, end - base));
+                if (from >= first && from < to && to <= last && matches (i, from, to))
+                  plan.shifted[i] = {int (from - first), int (to - from)};
+              }
+          plan.select (width);
+          if (plan.saved)
             {
-              emacs_blake3_hex (data.get () + first, count, digest);
-              if (std::printf ("PART %lld %lld %lld %zu %s", (long long) page,
-                               (long long) size, (long long) (base + first), count, digest) < 0)
-                return io_error;
-              for (int i = 0; i < pages; ++i)
-                if (std::printf (" %d", lengths[i]) < 0)
-                  return io_error;
-              if (std::putchar ('\n') == EOF)
-                return io_error;
-              size_t pos = first;
-              for (int i = 0; i < pages; ++i)
-                {
-                  size_t n = std::abs (lengths[i]);
-                  if (lengths[i] > 0 && std::fwrite (data.get () + pos, 1, n, stdout) != n)
-                    return io_error;
-                  pos += n;
-                }
-              if (std::fflush (stdout) != 0)
-                return io_error;
+              status = plan.send (data.get () + first, count, page, size, base + first,
+                                  width, lengths, pages);
+              if (status != ok)
+                return status;
               continue;
             }
         }
@@ -544,7 +617,7 @@ main (int argc, char **argv)
   // ER1 output byte-for-byte compatible with existing clients.
   Status result = ok;
   if (capabilities
-      && std::printf ("CAPS 2 batch find reverse delta%s\n", editable ? " save" : "") < 0)
+      && std::printf ("CAPS 2 batch find reverse delta shift%s\n", editable ? " save" : "") < 0)
     result = io_error;
   else
     result = serve (fd, path, requests, editable);

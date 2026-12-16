@@ -76,7 +76,7 @@ struct Session
     close (input[0]);
     close (output[1]);
     send ("ER2 " + std::to_string (path.size ()) + "\n" + path + "P 1\n");
-    expect ("CAPS 2 batch find reverse delta save\nER1 1 65540 32768 32768\n" + string (32768, 'b'));
+    expect ("CAPS 2 batch find reverse delta shift save\nER1 1 65540 32768 32768\n" + string (32768, 'b'));
   }
 
   void send (const string &frame) { send_bytes (input[1], frame); }

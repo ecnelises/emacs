@@ -769,18 +769,20 @@ no network. The x86-64 binaries have only been cross-compiled.
 The editor sends `ER2 length`, LF, exactly that many UTF-8 bytes of
 absolute path (1 to 16,384 bytes, no NUL) and the first page request
 together. The helper prefixes the first response with one capability
-line, for example `CAPS 2 batch find reverse delta save` followed by LF.
+line, for example `CAPS 2 batch find reverse delta shift save` followed by LF.
 This adds no round trip or revision. ER2 guarantees single and
 multiple page reads, conditional cache validation and single edits.
 Optional flags enable batched edits, forward search, reverse search,
-per-page validation and reviewed saves. Without `batch` the editor sends one replacement.
+per-page validation, shifted page reuse and reviewed saves. Without
+`batch` the editor sends one replacement.
 Unknown flags are ignored. A save still requires an explicit prefix
 when opening the file and approval of the reviewed replacement.
 
 Call `(cf-emacs-remote-capabilities)` in the viewer after loading.
 The result contains symbols such as `page`, `range`, `cache`, `edit`,
-`batch`, `find`, `reverse`, `delta` and `save`. This describes the current
-connection. The global `cf-emacs-capability-p` checks local support.
+`batch`, `find`, `reverse`, `delta`, `shift` and `save`. This describes
+the current connection. The global `cf-emacs-capability-p` checks local
+support.
 
 Older clients may still open with `ER1 length` and receive the original
 responses without the capability line. If an ER2 opening exits with
@@ -898,17 +900,50 @@ bytes. These are decrypted response sizes, excluding request and SSH
 overhead. Saving the range invalidated the idle reader without another
 request in both cases.
 
-A local eight-page test used 32 KiB each of ASCII a through h and
-offered all eight original hashes. The response body was empty for
-unchanged data. Overwriting one byte 128 bytes into the fourth page
-sent 32 KiB. Inserting there sent 160 KiB. Inserting at the beginning
-sent all 256 KiB. Each reconstructed view matched the first 256 KiB
-of the new file. Fixed page positions limit reuse when text shifts.
+#### Reuse after insertion or deletion
+
+When the previous helper advertised both `delta` and `shift`, a
+multi-page refresh can send `J width previousSize number` plus LF and
+the same digest slots as `D`. The old file size is a hint. The helper
+also tries each page at its original position plus the file size change,
+rounding boundaries down to UTF-8 scalar starts. All reads remain inside
+the ordinary view and its boundary lookahead. At most eight additional
+hashes are needed. The helper compares fixed prefixes with displaced
+suffixes and chooses a nonoverlapping set. It keeps the ordinary
+`PART` or `ER1` response unless shifting saves more body bytes.
+
+    MOVE number fileSize start payloadSize digest offset ...
+
+Each requested slot has one offset in bytes from the returned range
+start, or -1 if unused. The body contains just the gaps in order.
+The editor rejects missing cache entries, overlaps, out-of-range spans
+and an incorrect combined BLAKE3 digest before replacing the view.
+The full range remains one editable revision. On a helper downgrade
+press **r** again to negotiate the available format. Public Elisp and
+Scheme APIs are unchanged.
+
+A local test offered eight original hashes for 32 KiB each of ASCII
+a through h. The fourth-page edits were 128 bytes into that page.
+Every reconstructed view matched the first 256 KiB of the new file.
+Counts exclude request and response headers.
+
+| Change | Fixed positions (D) | Shift enabled (J) |
+| --- | ---: | ---: |
+| None | 0 | 0 |
+| Overwrite one byte on page four | 32 KiB | 32 KiB |
+| Insert one byte on page four | 160 KiB | 64 KiB |
+| Insert one byte at the beginning | 256 KiB | 32 KiB |
+
+Over SSH to the ARM64 Linux guest, adding 3 or 35 bytes before a cached
+32 KiB page and editing the following text produced 163 and 196 byte
+responses respectively, including headers. Both reused the first page.
+The size hint cannot locate arbitrary moves, offsetting edits with no
+net size change or fragments of an old page outside the new viewport.
 
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
-session and provides no authentication. There is no whole-file hash,
-shifted-block matching or automatic disk synchronization.
+session and provides no authentication. There is no whole-file hash
+or automatic disk synchronization.
 The C++ core implements one-shot unkeyed BLAKE3 without a runtime LLVM
 dependency. `core.blake3` tests against independently generated LLVM
 digests at compression, chunk and page boundaries.
@@ -2407,8 +2442,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Evaluate reuse across shifted page boundaries against the eight-page
-   baseline. Verify draft recovery with a Linux editor and test reviewed
+6. Verify draft recovery with a Linux editor and test reviewed
    saves and idle notifications between physical machines.
    Compare parallel SSH startup on physical hosts with the
    loopback forwarding results above.

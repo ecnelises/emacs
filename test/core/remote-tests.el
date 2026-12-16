@@ -1112,6 +1112,78 @@ ask(2,'batch',[[0,'submit',1],[1,'submit',1]])")
           (should (equal (make-string 32766 ?x) (cf-page-wait)))
           (should cf-emacs-remote--reused))))))
 
+(ert-deftest cf-page-shifted-refresh ()
+  ;; Match the fixed prefix and displaced suffix, including a clipped end.
+  (let* ((text (mapconcat (lambda (c) (make-string 32768 c)) "abcdefgh" ""))
+         (at (+ (* 3 32768) 128)))
+    (cf-page-test text
+      (setq reader (cf-emacs-view-large-file path))
+      (with-current-buffer reader
+        (should (cf-page-wait))
+        (cf-emacs-remote-width 8)
+        (should (equal text (cf-page-wait)))
+        (dolist (case (list (list (concat (substring text 0 at) "X" (substring text at))
+                                  (* 6 32768))
+                            (list text (* 7 32768))
+                            (list (substring text 1) (* 7 32768))
+                            ;; Reinserting the first byte reuses even the short EOF page.
+                            (list text (1- (* 8 32768)))
+                            (list (concat "中" text) (* 7 32768))))
+          (let ((new (car case)) (old (buffer-string)))
+            (write-region new nil path nil 'silent)
+            (cf-page-wait-for-change old)
+            (cf-emacs-remote-refresh)
+            (should (equal (decode-coding-string
+                            (substring (encode-coding-string new 'utf-8-unix)
+                                       0 (min (string-bytes new) (* 8 32768)))
+                            'utf-8-unix)
+                           (cf-page-wait)))
+            (should (= (cadr case) cf-emacs-remote--skipped))))))))
+
+(ert-deftest cf-page-shifted-utf8 ()
+  ;; The old page starts one byte before its nominal position, inside
+  ;; the four-byte scalar's extent.  After insertion the view starts at
+  ;; the nominal position and the cached bytes start three bytes later.
+  (let* ((prefix (make-string 32767 ?p))
+         (tail (concat "😀" (make-string 32765 ?a) "tail"))
+         (text (concat prefix tail)))
+    (cf-page-test (encode-coding-string text 'utf-8-unix)
+      (setq reader (cf-emacs-view-large-file path 1))
+      (with-current-buffer reader
+        (should (cf-page-wait))
+        (cf-emacs-remote-width 2)
+        (should (equal tail (cf-page-wait)))
+        (should (= 32767 cf-emacs-remote--start))
+        (write-region (concat "1234" text) nil path nil 'silent)
+        (cf-page-wait-for-change tail)
+        (cf-emacs-remote-refresh)
+        (should (equal (concat "ppp" tail) (cf-page-wait)))
+        (should (= 32768 cf-emacs-remote--start))
+        (should (= (string-bytes tail) cf-emacs-remote--skipped))))))
+
+(ert-deftest cf-page-shifted-frames ()
+  (with-temp-buffer
+    (let* ((a (make-string 32768 ?a))
+           (text (concat "x" a "y"))
+           (header (format "MOVE 0 32770 0 32770 %s " (internal--page-digest text))))
+      (setq cf-emacs-remote--cache (list (cons 0 a) (cons 1 "z"))
+            cf-emacs-remote--pending 0 cf-emacs-remote--width 2
+            cf-emacs-remote--features '(delta shift)
+            cf-emacs-remote--delta-request 'delta)
+      (should-error (cf-emacs-remote--receive (concat header "1 -1\nxy")))
+      (setq cf-emacs-remote--delta-request 'shift)
+      (dolist (body '("1\nxy" "-1 -1\n" "-2 0\n" "1 2\n" "3 -1\n"
+                      "1 -1\nxx" "1 -1\nxyz"))
+        (setq cf-emacs-remote--input "" cf-emacs-remote--incoming nil)
+        (should-error (cf-emacs-remote--receive (concat header body)))
+        (should (zerop (buffer-size)))
+        (should (zerop cf-emacs-remote--revision)))
+      (setq cf-emacs-remote--input "" cf-emacs-remote--incoming nil)
+      (mapc (lambda (c) (cf-emacs-remote--receive (unibyte-string c)))
+            (concat header "1 -1\nxy"))
+      (should (equal text (buffer-string)))
+      (should (= cf-emacs-remote--revision 1)))))
+
 (ert-deftest cf-page-delta-resize ()
   (let* ((first (make-string 32768 ?a))
          (middle (make-string 32768 ?b))
@@ -1408,7 +1480,13 @@ With DUPLICATE, create an ambiguous boundary and expect recovery to stop."
           (with-current-buffer writer (should (cf-page-wait)))
           (setq save (with-current-buffer other (cf-emacs-remote-review-save)))
           (with-current-buffer save (cf-emacs-remote-approve-save))
-          (with-current-buffer writer (cf-page-wait) (should cf-emacs-remote--saved))
+          (with-current-buffer writer
+            (cf-page-wait)
+            (should cf-emacs-remote--saved)
+            ;; The first page now starts after the inserted UTF-8 prefix.
+            (cf-emacs-remote-refresh)
+            (should (equal disk (cf-page-wait)))
+            (should (= 32768 cf-emacs-remote--skipped)))
           (with-current-buffer reader (cf-page-wait-for-change base))
           (with-current-buffer stale
             (should-error (cf-emacs-remote-approve-save) :type 'user-error))

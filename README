@@ -91,9 +91,11 @@ zero-based page, r to reopen, C-u r to restart at page zero and q to
 close.  The viewer keeps eight distinct pages.  Changing the width
 can reuse pages read separately or as part of a wider view.  With
 a matching emacs-remote, refreshing a multi-page view can download
-only changed pages.  The editor checks the combined BLAKE3 digest
-before displaying a partial response.  The header shows Reused with
-the byte count for a partial hit, or Revalidated for a complete hit.
+only changed pages.  If an insertion or deletion moves unchanged
+pages, the helper also checks their likely new positions.  The
+editor checks the combined BLAKE3 digest before displaying a partial
+response.  The header shows Reused with the byte count for a partial
+hit, or Revalidated for a complete hit.
 Older helpers can still compare whole ranges.
 If the file changes while you read, the helper stops and leaves the
 last page visible.  Press r to load the new version when ready.
