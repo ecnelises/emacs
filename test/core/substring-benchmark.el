@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
 (defun core-benchmark-substrings ()
   "Time 1000 scattered 32-character reads in a fresh buffer per trial."
@@ -9,6 +11,7 @@
     (dotimes (_ 3)
       (dolist (backend '(gap rope))
         (with-temp-buffer
+          (when (eq backend 'gap) (core-test-use-gap))
           (insert text)
           (when (eq backend 'rope) (cf-emacs-buffer-snapshot))
           (let ((start (current-time)) (sum 0))

@@ -2,6 +2,42 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+
+(defun core-benchmark-temporary (mib)
+  "Measure inserting MIB MiB in one call and capturing the first snapshot."
+  (let ((text (make-string (ash mib 18) ?𠀀)))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (let* ((start (current-time))
+               (_write (insert text))
+               (written (current-time))
+               (root (internal--buffer-snapshot))
+               (done (current-time)))
+          (unless (and (= (internal--snapshot-length root) (length text))
+                       (= (char-after 1) ?𠀀) (= (char-before) ?𠀀))
+            (error "Invalid temporary text"))
+          (princ (format "%d MiB write %.3f ms snapshot %.3f ms total %.3f ms deferred=%S\n"
+                         mib (* 1000 (float-time (time-subtract written start)))
+                         (* 1000 (float-time (time-subtract done written)))
+                         (* 1000 (float-time (time-subtract done start)))
+                         (internal--buffer-view-deferred-p))))))))
+
+(defun core-benchmark-append-lines ()
+  "Measure 10000 short writes with normal garbage collection."
+  (dotimes (_ 3)
+    (garbage-collect)
+    (with-temp-buffer
+      (let ((start (current-time)) (collections gcs-done))
+        (dotimes (_ 10000) (insert "漢𠀀かな한\n"))
+        (let ((done (current-time)))
+          (unless (and (= (buffer-size) 60000) (= (line-number-at-pos) 10001))
+            (error "Incorrect line count"))
+          (princ (format "10000 appends %.3f ms GC %d\n"
+                         (* 1000 (float-time (time-subtract done start)))
+                         (- gcs-done collections))))))))
 
 (defun core-benchmark-charsets ()
   "Time five groups of five charset scans over indexed text."
@@ -112,6 +148,7 @@
   "Exchange unequal ends of MIB (default 4) MiB of Han with 32 fixed markers."
   (dotimes (_ 3)
     (with-temp-buffer
+      (core-test-use-gap)
       (let* ((n (ash (or mib 4) 18)) (step (/ n 64)) marks)
         (insert "漢" (make-string n ?𠀀) "ab한")
         (goto-char (/ n 2))
@@ -231,6 +268,7 @@
   (dotimes (_ 3)
     (garbage-collect)
     (with-temp-buffer
+      (core-test-use-gap)
       (insert (make-string (ash mib 18) ?𠀀))
       (goto-char (1+ (/ (buffer-size) 2)))
       (let ((old (internal--buffer-snapshot)))
@@ -482,9 +520,10 @@
                            mib (* 1000 elapsed) (/= gap (gap-position))))))))))
 
 (defun core-benchmark-detect-mixed ()
-  "Compare indexed text, a temporary buffer and raw UTF-8 near 16 MiB."
-  (dolist (kind '(temporary indexed raw))
+  "Compare indexed text, a gap buffer and raw UTF-8 near 16 MiB."
+  (dolist (kind '(gap indexed raw))
     (with-temp-buffer
+      (when (eq kind 'gap) (core-test-use-gap))
       (let ((block (mapconcat #'identity (make-list 1024 "漢字かな한𠀀ABC\n") "")))
         (when (eq kind 'raw)
           (set-buffer-multibyte nil)

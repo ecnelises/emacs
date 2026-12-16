@@ -684,9 +684,9 @@ even if it is dead.  The return value is never nil.  */)
   Vbuffer_alist = nconc2 (Vbuffer_alist, list1 (Fcons (name, buffer)));
 
 #ifdef EMACS_CORE
-  /* Throwaway buffers such as with-temp-buffer opt in on first capture.
-     Publish before a buffer-list hook can write the first character.  */
-  if (initialized && !b->inhibit_buffer_hooks)
+  /* Hook suppression does not change storage.  Publish before the
+     first write, including writes from buffer-list hooks.  */
+  if (initialized)
     initialize_empty_snapshot (b);
 #endif
   run_buffer_list_update_hook (b);
@@ -3014,7 +3014,7 @@ current buffer is cleared.  */)
      positions and indirect buffers agree on character boundaries.  */
   if (NILP (flag))
     current_buffer->snapshot_root_ = Qnil;
-  else if (initialized && !current_buffer->inhibit_buffer_hooks)
+  else if (initialized)
     Finternal__buffer_snapshot (Qnil);
 #endif
 

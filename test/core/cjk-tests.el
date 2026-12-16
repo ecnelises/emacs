@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
 (ert-deftest core-cjk-charset-translation ()
   (let ((table (make-translation-table '((?a . ?漢) (?字 . ?𠀀))))
@@ -85,6 +87,7 @@
   ;; The combining mark starts at byte offset 32768 in the full text.
   (dolist (root '(nil t))
     (with-temp-buffer
+      (unless root (core-test-use-gap))
       (let ((sample "か\u3099𠀀한中"))
         (insert (make-string 32765 ?a) sample (make-string 40000 ?b))
         (goto-char 32767)

@@ -391,7 +391,12 @@ find-charset-region scans the current Rope when available.  It now
 applies translation tables to ASCII runs even when a gap separates
 them from Han, kana or Hangul.  Omit TABLE to inspect the original text.
 
-In CMake builds, ordinary multibyte buffers start with an empty Rope.
+In CMake builds, multibyte buffers start with an empty Rope, including
+those created by with-temp-buffer.  Suppressing hooks no longer delays
+indexing.  Short appends can share the tail of a Rope while preserving
+older snapshots.  Many small writes still cost more than a single insert.
+For binary data, use set-buffer-multibyte with nil before writing.
+
 Opening a Unicode file builds its index during decoding, so the first
 snapshot can reuse it.  With utf-8-unix and no conversions, a seekable
 regular file of at least 1 MiB can load directly into Rope leaves in

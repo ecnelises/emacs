@@ -1017,6 +1017,55 @@ with address and undefined behavior sanitizers appended 3000 lines
 on each of eight threads from the same version and verified the
 source and every result against independent strings.
 
+## Temporary buffers
+
+Once the editor is initialized, hook suppression no longer selects a
+storage backend. Multibyte temporary buffers start with the same empty
+root as other buffers. The first Unicode insertion can publish its own
+version without allocating the writable layout. Restoring multibyte
+mode also attempts a full capture after the coordinates are updated.
+Raw bytes and unibyte text still use the compatibility layout.
+
+Tests and benchmarks that explicitly need the fallback use
+`core-test-use-gap` from `test/core/gap-fixture.el`. A raw byte followed
+by deletion leaves the old root stale. This exercises the unindexed
+reader until the next capture, including newline caches, CJK columns,
+regexp search, partial snapshots and indirect restrictions.
+
+Run the following against the previous and current Terminal editors.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-temporary size))"
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-append-lines
+```
+
+The first benchmark inserts one prebuilt string of U+20000 into a
+fresh temporary buffer, then requests its first snapshot. The table
+reports macOS arm64 medians of three trials in ms against ea358c0e18e.
+Each column is a separate median.
+
+| MiB | Old insert | New insert | Old snapshot | New snapshot | Old total | New total |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.053 | 0.623 | 0.605 | <0.001 | 0.658 | 0.623 |
+| 16 | 0.783 | 10.648 | 11.194 | <0.001 | 12.067 | 10.648 |
+| 100 | 4.808 | 61.476 | 63.719 | 0.001 | 68.527 | 61.477 |
+| 500 | 24.955 | 334.461 | 337.400 | 0.001 | 363.570 | 334.462 |
+
+Initial insertion now pays for validation and indexing. The first
+snapshot reuses that version and approaches timer resolution. A caller
+that never needs the index pays more for the write.
+
+The second benchmark appends 10000 short mixed-script lines with normal
+GC. The old temporary gap took 1.977 ms with no collections. Enabling
+persistent versions before optimizing the tail took 88.106 ms and 25
+collections. Shared tail storage reduced that to 28.503 ms and nine
+collections. Repeated short writes remain substantially slower than the
+unindexed path. Every insert still publishes a version and allocates
+index metadata. Constructing one string before insertion can reduce
+this cost when no intermediate change hooks are needed.
+
 ## Ordinary editing with a live root
 
 A complete current Unicode root enables immediate publication in

@@ -4,6 +4,8 @@
 (require 'ert)
 (require 'ert-x)
 (require 'cf-emacs-refactoring)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
 (defun core-snapshot--replace-root (base weak)
   (let (view)
@@ -788,6 +790,7 @@
 (ert-deftest core-snapshot-sharing ()
   (let (storage)
     (with-temp-buffer
+      (core-test-use-gap)
       (insert "a中😀b")
       (narrow-to-region 2 4)
       (setq storage (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot)))
@@ -818,6 +821,7 @@
 
 (ert-deftest core-snapshot-versions ()
   (with-temp-buffer
+    (core-test-use-gap)
     ;; The first 32 KiB boundary falls inside the emoji.
     (insert (make-string 32767 ?a) "😀" (make-string 120000 ?中) "end")
     (let* ((original (buffer-string))
@@ -942,7 +946,7 @@
                (expected (concat "前" right middle "あ後"))
                (end (1- (length expected)))
                (fixed (not seed)))
-          (when seed (internal--buffer-snapshot))
+          (unless seed (core-test-use-gap))
           (insert text)
           (goto-char 4)
           (insert "x")
@@ -1018,8 +1022,38 @@
           (core-snapshot--published "A中😀!"))
       (kill-buffer buf)))
   (with-temp-buffer
-    (insert "private")
-    (should-not (internal--snapshot-root))))
+    (let ((empty (core-snapshot--published "")))
+      (insert "私𠀀かな한")
+      (should (internal--buffer-view-deferred-p))
+      (core-snapshot--published "私𠀀かな한")
+      (should (equal "" (internal--snapshot-copy-text empty)))
+      (set-buffer-multibyte nil)
+      (should-not (internal--snapshot-root))
+      (set-buffer-multibyte t)
+      (core-snapshot--published "私𠀀かな한"))))
+
+(ert-deftest core-snapshot-temporary-append ()
+  (let ((prefix (make-string 1023 ?a))
+        (line "𠀀漢か\u3099한\n")
+        first)
+    (with-temp-buffer
+      (insert prefix)
+      (insert line)
+      (setq first (internal--snapshot-root))
+      (dotimes (_ 300) (insert line))
+      (let ((latest (internal--snapshot-root)))
+        (should (internal--buffer-view-deferred-p))
+        (should (eq latest (internal--buffer-snapshot)))
+        (should (= (string-bytes line) (internal--snapshot-copied-bytes latest)))
+        (should (= 302 (line-number-at-pos)))
+        (should (equal (internal--snapshot-copy-text latest)
+                       (concat prefix (apply #'concat (make-list 301 line)))))
+        (should (equal (internal--snapshot-copy-text
+                        (cdr (internal--snapshot-branch first '([1029 1029 "末"]))))
+                       (concat prefix line "末")))
+        (should (equal (buffer-substring (- (point-max) 6) (point-max)) line))))
+    (garbage-collect)
+    (should (equal (internal--snapshot-copy-text first) (concat prefix line)))))
 
 (ert-deftest core-snapshot-cjk-coordinates ()
   (let* ((buf (generate-new-buffer "cjk-coordinates"))
@@ -2121,7 +2155,8 @@
   (with-temp-buffer
     (buffer-enable-undo)
     (insert "前abcd後")
-    (should-not (internal--snapshot-root))
+    (core-snapshot--published "前abcd後")
+    (should (internal--buffer-view-deferred-p))
     (let* ((original (internal--buffer-snapshot))
            (base (current-buffer))
            (view (make-indirect-buffer base " *live-edit*"))
@@ -2411,6 +2446,7 @@
 (ert-deftest core-snapshot-skip-runs ()
   (dolist (root '(nil t))
     (with-temp-buffer
+      (unless root (core-test-use-gap))
       (let ((text (concat (make-string 20000 ?𠀀) "かな서울"
                           (make-string 75000 ?a) "中😀")))
         (insert "前" text "後")
@@ -2588,6 +2624,7 @@
 (ert-deftest core-snapshot-regexp-backreferences ()
   (dolist (live '(nil t))
     (with-temp-buffer
+      (unless live (core-test-use-gap))
       (let* ((unit (concat "a" (make-string 30000 ?𠀀) "かな한"))
              (text (concat unit ":" unit))
              (pattern "\\`\\([^:]+\\):\\1\\'"))
@@ -2674,6 +2711,7 @@
 (ert-deftest core-snapshot-literal-search ()
   (dolist (live '(nil t))
     (with-temp-buffer
+      (unless live (core-test-use-gap))
       (let* ((prefix (make-string 32766 ?x))
              (pattern "漢𠀀.かな한")
              (long (concat pattern (make-string 70000 ?y) pattern))
@@ -2805,6 +2843,7 @@
 (ert-deftest core-snapshot-replace-range-alias ()
   (dolist (live '(nil t))
     (with-temp-buffer
+      (unless live (core-test-use-gap))
       (insert "a" (propertize "漢𠀀" 'face 'bold) "bc")
       (when live (internal--buffer-snapshot))
       (replace-region-contents 1 4 (vector (current-buffer) 2 5) 0)
@@ -3357,6 +3396,7 @@
   (dolist (gap '(1 4 8))
     (dolist (kind '(insert delete replace grow))
       (with-temp-buffer
+        (core-test-use-gap)
         (let* ((text "前𠀀か\u3099한字後")
                (part (pcase kind ('grow (make-string 40000 ?漢))
                             ('delete "") (_ "中文")))
@@ -3391,6 +3431,7 @@
     (ert-with-temp-file path
       (write-region "𠀀かな한" nil path nil 'silent)
       (with-temp-buffer
+        (core-test-use-gap)
         (insert "前後")
         (internal--buffer-snapshot)
         (should-not (internal--buffer-view-deferred-p))
@@ -3644,6 +3685,7 @@
 
 (ert-deftest core-snapshot-swap-partial ()
   (with-temp-buffer
+    (core-test-use-gap)
     (insert "前あ後")
     (narrow-to-region 2 3)
     (let ((source (current-buffer)) (partial (internal--buffer-snapshot)))
@@ -3787,6 +3829,7 @@
 
 (ert-deftest core-snapshot-ordinary-undo ()
   (with-temp-buffer
+    (core-test-use-gap)
     (buffer-enable-undo)
     (insert "<" (apply #'concat (make-list 24000 "a中😀bcd")) ">")
     (narrow-to-region 2 (1- (point-max)))
@@ -3882,6 +3925,7 @@
 
 (ert-deftest core-snapshot-restricted-splices ()
   (with-temp-buffer
+    (core-test-use-gap)
     (insert "前缀" (make-string 120000 ?文) "后缀")
     (narrow-to-region 3 (- (point-max) 2))
     (let ((root (internal--buffer-snapshot)))
@@ -3915,6 +3959,7 @@
 
 (ert-deftest core-snapshot-indirect-restrictions ()
   (with-temp-buffer
+    (core-test-use-gap)
     (insert "甲" (make-string 120000 ?文) "乙")
     (narrow-to-region 1 (1- (point-max)))
     (let ((root (internal--buffer-snapshot))

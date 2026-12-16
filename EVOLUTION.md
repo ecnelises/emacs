@@ -700,12 +700,17 @@ Existing Elisp calls and DOM results are unchanged. See
 
 Ordinary multibyte buffers publish an empty root before the first
 buffer-list callback. The startup buffer acquires its root after dump
-restore. Buffers created with inhibited buffer hooks (including
-`with-temp-buffer`) can still opt in by requesting a snapshot. Switching
-to unibyte mode drops the owner's root. Returning to multibyte mode
-reindexes ordinary buffers after updating indirect views. Previously
-held snapshots stay readable. Elisp and Chez callers keep the same API
-and must still handle buffers containing non-Unicode bytes.
+restore. Inhibiting buffer hooks, including via `with-temp-buffer`,
+now affects callbacks only. Temporary Unicode buffers also publish
+their first edit immediately. Switching to unibyte mode drops the
+owner's root. Returning to multibyte mode attempts to reindex after
+updating indirect views. Previously held snapshots stay readable.
+
+Elisp and Chez callers keep the same coordinate and transaction APIs.
+Use unibyte buffers for binary data. A sequence of small inserts in a
+temporary buffer now builds intermediate versions, so prefer one
+insertion of a prepared string when intermediate changes are unneeded.
+See the [temporary buffer timings](BUFFER.md#temporary-buffers).
 
 For eligible `insert-file-contents` calls the reader now builds an
 immutable version before reserving any writable text. A regular file

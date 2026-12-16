@@ -1,10 +1,13 @@
 ;;; newline-tests.el --- Editor integration tests -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
 (ert-deftest core-newline-motion ()
   (dolist (cache '(nil t))
     (with-temp-buffer
+      (core-test-use-gap)
       (setq-local cache-long-scans cache)
       (insert "X甲\n\nβ\0\r\n尾Y")
       (narrow-to-region 2 (1- (point-max)))
@@ -26,6 +29,7 @@
 
 (ert-deftest core-newline-cache-after-edit ()
   (with-temp-buffer
+    (core-test-use-gap)
     (setq-local cache-long-scans t)
     (insert (make-string 32768 ?中) "\n\n")
     (goto-char (point-min))
@@ -38,6 +42,7 @@
 
 (ert-deftest core-newline-indirect-cache ()
   (with-temp-buffer
+    (core-test-use-gap)
     (setq-local cache-long-scans t)
     (insert "前\n甲\n\nかな\n한글\n後")
     (goto-char 1)
@@ -66,6 +71,7 @@
 (ert-deftest core-newline-absolute-display ()
   (dolist (root '(nil t))
     (with-temp-buffer
+      (unless root (core-test-use-gap))
       (insert (make-string 100 ?\n) "甲\r\nかな\r한\n")
       (goto-char 63)
       (insert "x")
@@ -83,6 +89,7 @@
   (skip-unless (fboundp 'treesit--linecol-at))
   (dolist (root '(nil t))
     (with-temp-buffer
+      (unless root (core-test-use-gap))
       (insert (make-string 32767 ?a) "\n𠀀\rかな\n한\n")
       (when root (internal--buffer-snapshot))
       (let ((last (point-max))
