@@ -322,6 +322,13 @@ can use the Rope's scalar count directly. Failed validation leaves
 the input intact for the existing decoder, including raw byte handling.
 The public coding and snapshot interfaces are unchanged.
 
+On macOS the initial contiguous decoded run can share private pages
+with the editor through copy-on-write. Holding a snapshot across edits,
+undo, buffer growth and buffer death keeps its original bytes. This
+also covers detected UTF-8 when decoding produces one complete run.
+See BUFFER.md for the first-append cost and platform limits. Scripts
+continue to use the same immutable snapshot interface.
+
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar
 scans, at most 1027 bytes each. A line spanning many pages requires copying

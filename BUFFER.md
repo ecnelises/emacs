@@ -294,6 +294,43 @@ With automatic detection (`(core-benchmark-buffer-load 16 t)`), the
 input. The fixed-coding speedup does not generalize to that case, and
 the peak measurements show no substantial memory improvement.
 
+### Copy-on-write staging on macOS
+
+For an initial contiguous Unicode run of at least 1 MiB at the tail
+of the gap, the editor gives `emacs_rope_from_staging` private anonymous
+memory that is stable during capture. On macOS, interior leaves use
+read-only Mach copy-on-write mappings of complete pages, each mapping
+covering at most 1 MiB. Adjacent windows may overlap by a page to
+accommodate unaligned scalar boundaries. A leaf keeps its mapping
+alive through a shared pointer. Neither the original address nor the
+file descriptor is needed after publication. The core test checks the
+VM object and offset before a write and verifies separation afterward.
+
+The indexer reads the original resident pages and leaves the read-only
+view untouched until a reader needs it. Visiting every mapped address
+during indexing caused both mappings to count towards RSS. GC still
+budgets the full logical payload. Boundary leaves, remap failures and
+other platforms use owned byte arrays. Only private staging allocations
+qualify. External file mappings can change independently and are excluded.
+
+The direct UTF-8 benchmark above gave these macOS results on a separate
+run before and after enabling page sharing. Each row reports median
+visit plus snapshot time and process peak RSS across three visits. Peak
+RSS includes allocator retention and can count both views of shared pages.
+
+| MiB | Owned ms | Shared ms | Owned peak MiB | Shared peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.758 | 0.793 | 28.1 | 27.1 |
+| 16 | 11.935 | 12.000 | 78.6 | 62.6 |
+| 100 | 71.193 | 72.877 | 360.6 | 260.1 |
+| 500 | 393.893 | 383.227 | 1703.1 | 1200.9 |
+
+The writable gap still exists. Moving it across the entire input can
+privatize the pages just shared. With `(core-benchmark-buffer-load 100 nil t)`
+the median first append rose from 1.637 to 12.378 ms. The timer starts
+after moving point to the end and includes insertion with the old root
+held. The test checks both versions afterward.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`

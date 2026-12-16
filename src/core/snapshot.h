@@ -34,6 +34,11 @@ struct emacs_rope *emacs_rope_from_chunks (const struct emacs_utf8_chunk *chunks
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);
+/* Freeze private anonymous editor memory, stable for this call only.
+   Never pass file mappings or shared memory.  Subsequent writes to the
+   original allocation cannot change the returned version.  */
+struct emacs_rope *emacs_rope_from_staging (const unsigned char *data,
+                                           size_t bytes, size_t *allocated);
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
                                       const unsigned char *left, size_t left_size,

@@ -8,6 +8,10 @@
 #include <memory>
 #include <vector>
 #include <span>
+#ifdef __APPLE__
+# include <mach/mach.h>
+# include <mach/mach_vm.h>
+#endif
 
 namespace {
 // Emacs raw bytes, surrogate code points and characters above Unicode
@@ -102,6 +106,53 @@ struct Gap
     });
   }
 };
+
+#ifdef __APPLE__
+// Freeze only whole pages inside a private, quiescent editor allocation.
+// A retained leaf pins at most one window, even after a large deletion.
+// Remapping with copy=true isolates later gap moves, realloc and free.
+struct Staging : Gap
+{
+  static constexpr size_t window = 1024 * 1024;
+  std::shared_ptr<const unsigned char[]> owner;
+  uintptr_t first = 0, limit = 0;
+
+  std::shared_ptr<const unsigned char[]> freeze (size_t pos, size_t n)
+  {
+    uintptr_t base = reinterpret_cast<uintptr_t> (left.data ());
+    uintptr_t start = base + pos;
+    if (start + n > limit)
+      {
+        uintptr_t mask = vm_page_size - 1;
+        uintptr_t page = start & ~mask;
+        uintptr_t end = (base + left.size ()) & ~mask;
+        if (page < base || end < start + n)
+          return {};
+        size_t length = std::min (window, end - page);
+        mach_vm_address_t address = 0;
+        vm_prot_t current, maximum;
+        auto task = mach_task_self ();
+        if (mach_vm_remap (task, &address, length, 0, VM_FLAGS_ANYWHERE,
+                           task, page, true, &current, &maximum,
+                           VM_INHERIT_COPY) != KERN_SUCCESS)
+          return {};
+        std::shared_ptr<const unsigned char[]> mapping (
+          reinterpret_cast<const unsigned char *> (address),
+          [length] (const unsigned char *p) {
+            mach_vm_deallocate (mach_task_self (),
+                                reinterpret_cast<uintptr_t> (p), length);
+          });
+        if (mach_vm_protect (task, address, length, false, VM_PROT_READ)
+            != KERN_SUCCESS)
+          return {};
+        owner = std::move (mapping);
+        first = page;
+        limit = page + length;
+      }
+    return {owner, owner.get () + (start - first)};
+  }
+};
+#endif
 
 // Anchor each KiB at a scalar boundary.  A prefix fits in eight bytes
 // and follows the immutable leaf across page splits and reused versions.
@@ -445,8 +496,12 @@ struct emacs_rope
   size_t allocation () { return sizeof *this + index.finish () + copied + prefix_bytes; }
 
   // Index either newly copied bytes or an immutable subrange of a leaf.
-  bool index_leaf (std::shared_ptr<const unsigned char[]> data, size_t n)
+  bool index_leaf (std::shared_ptr<const unsigned char[]> owner, size_t n,
+                   const unsigned char *source = nullptr)
   {
+    // Use already resident staging pages for the initial scan.  Reading
+    // the second mapping here would fault every page into both views.
+    auto data = source ? source : owner.get ();
     size_t unused = n, lfs = 0, begin = 0, pairs = 0;
     size_t count = (n - 1) / stride;
     std::shared_ptr<Prefix[]> prefixes;
@@ -457,16 +512,16 @@ struct emacs_rope
         size_t stop = i == count ? n : (i + 1) * stride;
         while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
           --stop;
-        if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused, &pairs))
+        if (stop == begin || !consume ({data + begin, stop - begin}, unused, &pairs))
           return false;
-        lfs += std::count (data.get () + begin, data.get () + stop, '\n');
+        lfs += std::count (data + begin, data + stop, '\n');
         if (i < count)
           prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs),
                          uint16_t (n - unused + pairs)};
         begin = stop;
       }
     prefix_bytes += count * sizeof (Prefix);
-    append ({std::move (data), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
+    append ({std::move (owner), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
     return true;
   }
 
@@ -489,6 +544,14 @@ struct emacs_rope
                 --n;
               }
           }
+        if constexpr (requires { gap.freeze (pos, n); })
+          if (auto view = gap.freeze (pos, n))
+            {
+              if (!index_leaf (std::move (view), n, gap.left.data () + pos))
+                return false;
+              pos += n;
+              continue;
+            }
         // Keep full leaves at the allocator's 32 KiB size class.  Putting
         // a shared_ptr control block in the same allocation can round
         // each one up to another OS page.
@@ -552,6 +615,30 @@ emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated
   emacs_utf8_chunk chunk {data, bytes};
   return emacs_rope_from_chunks (&chunk, 1, bytes, allocated);
 }
+
+emacs_rope *
+emacs_rope_from_staging (const unsigned char *data, size_t bytes, size_t *allocated)
+try
+  {
+#ifdef __APPLE__
+    if (data && bytes >= Staging::window)
+      {
+        *allocated = 0;
+        auto result = std::make_unique<emacs_rope> ();
+        if (!result->fill (Staging {{{data, bytes}, {}}, {}}, 0, bytes))
+          return nullptr;
+        // Budget retained pages for GC even while physically shared.
+        *allocated = result->allocation () + (bytes - result->copied);
+        return result.release ();
+      }
+#endif
+    return emacs_rope_from_utf8 (data, bytes, allocated);
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_from_chunks (const emacs_utf8_chunk *chunks, size_t count,

@@ -1173,8 +1173,26 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
 }
 
 #ifdef EMACS_CORE
-/* For an initial UTF-8 load, validate and count scalars while building
-   the version.  Leave the original input untouched on decoder fallback.  */
+/* The initial run is still private to the editor.  Freeze it before
+   exposing it to the legacy readers and writers.  */
+static Lisp_Object
+freeze_gap_input (struct Lisp_Snapshot *next, ptrdiff_t bytes)
+{
+  size_t allocated;
+  next->rope = emacs_rope_from_staging (GAP_END_ADDR - bytes, bytes, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return Qnil;
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object candidate;
+  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+  return candidate;
+}
+
+/* Leave the input untouched if it needs the general decoder.  */
 ptrdiff_t
 try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
 {
@@ -1183,18 +1201,10 @@ try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   if (!next)
     return -1;
-  size_t allocated;
-  next->rope = emacs_rope_from_utf8 (GAP_END_ADDR - bytes, bytes, &allocated);
-  if (!next->rope)
-    {
-      if (allocated == SIZE_MAX)
-        memory_full (bytes);
-      return -1;
-    }
-  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object candidate = freeze_gap_input (next, bytes);
+  if (NILP (candidate))
+    return -1;
   ptrdiff_t chars = emacs_rope_end (next->rope).character;
-  Lisp_Object candidate;
-  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
   commit_gap_insert (chars, bytes, true, before_markers, candidate);
   return chars;
 }
@@ -1223,9 +1233,16 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
      Head writes can be intermediate decoder chunks or a detached load
      with its own root.  Do not index those chunks individually.  */
   struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes, nbytes, nchars)
-    : Qnil;
+  Lisp_Object candidate = Qnil;
+  if (next && Z == BEG)
+    {
+      candidate = freeze_gap_input (next, nbytes);
+      if (!NILP (candidate) && emacs_rope_end (next->rope).character != nchars)
+        candidate = Qnil;
+    }
+  else if (next)
+    candidate = build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes,
+                                   nbytes, nchars);
 #else
   Lisp_Object candidate = Qnil;
 #endif

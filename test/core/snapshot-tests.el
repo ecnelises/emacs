@@ -598,6 +598,45 @@
     (insert "private")
     (should-not (internal--snapshot-root))))
 
+(ert-deftest core-snapshot-staged-file-lifetime ()
+  (let* ((text (concat (make-string 1100000 ?a) "中😀\n"
+                       (make-string 1100000 ?b) "末"))
+         (coding-system-for-write 'utf-8-unix)
+         (path (make-temp-file "staged-" nil ".txt" text)))
+    (unwind-protect
+        (dolist (coding '(utf-8-unix nil))
+          (let ((buf (generate-new-buffer "staged-file"))
+                (coding-system-for-read coding)
+                loaded edited)
+            (unwind-protect
+                (with-current-buffer buf
+                  (buffer-enable-undo)
+                  (insert-file-contents path t)
+                  (setq loaded (internal--snapshot-root))
+                  (should (eq loaded (internal--snapshot-restrict loaded)))
+                  (when (eq system-type 'darwin)
+                    (should (<= (internal--snapshot-copied-bytes loaded) 65536)))
+                  (goto-char 1100002)
+                  (undo-boundary)
+                  (insert "前")
+                  (setq edited (internal--snapshot-root))
+                  (should (equal "中前😀" (internal--snapshot-copy-text
+                                          edited 1100000 1100003)))
+                  (primitive-undo 1 buffer-undo-list)
+                  (core-snapshot--published text)
+                  (goto-char (point-max))
+                  (insert (make-string 250000 ?x))
+                  (erase-buffer))
+              (when (buffer-live-p buf)
+                (with-current-buffer buf (set-buffer-modified-p nil))
+                (kill-buffer buf)))
+            (garbage-collect)
+            (should (equal text (internal--snapshot-copy-text loaded)))
+            (should (equal (concat (substring text 0 1100001) "前"
+                                   (substring text 1100001))
+                           (internal--snapshot-copy-text edited)))))
+      (delete-file path))))
+
 (ert-deftest core-snapshot-utf8-file-input ()
   ;; Compare against the ordinary decoder in a buffer without a root.
   (let ((file (make-temp-file "rope-utf8-"))

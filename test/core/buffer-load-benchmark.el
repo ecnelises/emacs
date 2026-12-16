@@ -3,9 +3,10 @@
 
 (require 'cf-emacs-snapshot)
 
-(defun core-benchmark-buffer-load (&optional mib detect)
+(defun core-benchmark-buffer-load (&optional mib detect append-test)
   "Time a UTF-8 visit of MIB MiB (default 16) and its first snapshot.
-With DETECT, let Emacs choose the coding system."
+With DETECT, let Emacs choose the coding system.
+With APPEND-TEST, also time the first insertion at the end of the file."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
         (row (concat "😀中" (make-string 56 ?x) "\n"))
@@ -38,7 +39,20 @@ With DETECT, let Emacs choose the coding system."
                       (princ (format "load %.3f ms, snapshot %.3f ms, total %.3f ms\n"
                                      (* 1000 (float-time (time-subtract loaded start)))
                                      (* 1000 (float-time (time-subtract end loaded)))
-                                     (* 1000 (float-time (time-subtract end start)))))))
+                                     (* 1000 (float-time (time-subtract end start)))))
+                      (when append-test
+                        (goto-char (point-max))
+                        (let ((tick (current-time)))
+                          (insert "!")
+                          (princ (format "first append %.3f ms\n"
+                                         (* 1000 (float-time (time-since tick))))))
+                        (unless (and (= (buffer-size) (1+ size))
+                                     (equal row (cf-emacs-snapshot-text
+                                                 snapshot (- size (length row)) size))
+                                     (equal "!" (cf-emacs-snapshot-text
+                                                 (cf-emacs-buffer-snapshot) size)))
+                          (error "Incorrect version after append"))
+                        (set-buffer-modified-p nil))))
                 (kill-buffer buf)))))
       (delete-file path))))
 

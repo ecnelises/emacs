@@ -3,6 +3,11 @@
 
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
+#ifdef __APPLE__
+# include <mach/mach.h>
+# include <mach/mach_vm.h>
+#endif
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
 
@@ -342,10 +347,71 @@ pages (void)
   return 0;
 }
 
+#ifdef __APPLE__
+static bool
+page_info (const unsigned char *ptr, vm_page_info_basic_data_t *info)
+{
+  mach_msg_type_number_t count = VM_PAGE_INFO_BASIC_COUNT;
+  return mach_vm_page_info (mach_task_self (), (uintptr_t) ptr,
+                            VM_PAGE_INFO_BASIC, (vm_page_info_t) info,
+                            &count) == KERN_SUCCESS;
+}
+#endif
+
+static int
+staging (void)
+{
+  size_t n = 5 * 1024 * 1024 + 17, allocated;
+  unsigned char *area = malloc (n + 3), *expected = malloc (n);
+  CHECK (area && expected);
+  unsigned char *input = area + 3;
+  for (size_t i = 0; i < n; ++i)
+    expected[i] = 'a' + i % 26;
+  /* Scalars straddle leaf and mapping boundaries.  */
+  for (size_t i = 32767; i + 4 <= n; i += 32768)
+    memcpy (expected + i, "\xf0\x9f\x98\x80", 4);
+  memcpy (input, expected, n);
+  input[n - 1] = 0xff;
+  CHECK (!emacs_rope_from_staging (input, n, &allocated) && !allocated);
+  input[n - 1] = expected[n - 1];
+  struct emacs_rope *root = emacs_rope_from_staging (input, n, &allocated);
+  CHECK (root && allocated >= n);
+#ifdef __APPLE__
+  CHECK (emacs_rope_copied (root) <= 2 * EMACS_ROPE_BLOCK_BYTES);
+  size_t at = 2 * 1024 * 1024, available;
+  const unsigned char *view = emacs_rope_span (root, at, &available);
+  vm_page_info_basic_data_t source, frozen;
+  CHECK (view && view != input + at && available);
+  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
+  CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
+  input[at] = '!';
+  CHECK (view[0] == expected[at]);
+  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
+  CHECK (source.object_id != frozen.object_id || source.offset != frozen.offset);
+#else
+  CHECK (emacs_rope_copied (root) == n);
+#endif
+  memset (input, 'x', n);
+  CHECK (matches (root, expected, n));
+  free (area);
+  struct emacs_rope *part = emacs_rope_slice (root, 500000, 3500000, &allocated);
+  size_t first, last;
+  CHECK (part && emacs_rope_byte_offset (root, 500000, &first)
+         && emacs_rope_byte_offset (root, 3500000, &last));
+  emacs_rope_release (root);
+  CHECK (matches (part, expected + first, last - first));
+  emacs_rope_release (part);
+  free (expected);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = byte_offsets ();
+  int failure = staging ();
+  if (failure)
+    return failure;
+  failure = byte_offsets ();
   if (failure)
     return failure;
   failure = lines ();

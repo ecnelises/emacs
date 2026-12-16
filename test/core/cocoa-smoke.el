@@ -1008,6 +1008,7 @@
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing
                           core-snapshot-buffer-initialization
+                          core-snapshot-staged-file-lifetime
                           core-snapshot-utf8-file-input
                           core-snapshot-file-probe
                           core-snapshot-decoded-file

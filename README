@@ -294,7 +294,9 @@ Opening a Unicode file builds its index during decoding, so the first
 snapshot can reuse it.  For utf-8-unix input without conversions the
 Rope validates and counts characters as it builds the index.  Automatic
 encoding detection still examines the input separately.  The editor
-keeps a gap buffer alongside the Rope.  See BUFFER.md for timings.
+keeps a gap buffer alongside the Rope.  On macOS large contiguous
+loads can share their initial pages through copy-on-write.  Moving
+the gap can break that sharing.  See BUFFER.md for measurements.
 
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
