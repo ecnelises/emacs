@@ -1012,7 +1012,7 @@
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-direct-fragment core-file-async-rollback
-                          core-snapshot-lines core-snapshot-line-edit
+                          core-snapshot-lines core-snapshot-line-edit core-snapshot-utf16
                           core-snapshot-pipe core-snapshot-pipe-range core-snapshot-pipe-cancel
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks

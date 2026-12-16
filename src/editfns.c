@@ -2103,6 +2103,24 @@ DEFUN ("internal--snapshot-line-at", Finternal__snapshot_line_at,
   return make_fixnum (line);
 }
 
+DEFUN ("internal--snapshot-utf16", Finternal__snapshot_utf16,
+       Sinternal__snapshot_utf16, 2, 3, 0,
+       doc: /* Convert character OFFSET in STORAGE to a UTF-16 offset.
+With REVERSE, convert UTF-16 to characters.  Return nil for a split
+surrogate pair or a position beyond the end of the snapshot.  */)
+  (Lisp_Object storage, Lisp_Object offset, Lisp_Object reverse)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  CHECK_FIXNAT (offset);
+  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
+  size_t result;
+  bool valid = NILP (reverse)
+    ? emacs_rope_utf16_offset (rope, XFIXNAT (offset), &result)
+    : emacs_rope_utf16_character (rope, XFIXNAT (offset), &result);
+  return valid ? make_int (result) : Qnil;
+}
+
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
        Sinternal__snapshot_copy_text, 1, 3, 0,
        doc: /* Return a fresh mutable copy of the text in STORAGE.
@@ -5541,6 +5559,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);
   defsubr (&Sinternal__snapshot_line_at);
+  defsubr (&Sinternal__snapshot_utf16);
   defsubr (&Sinternal__snapshot_utf8_chunks);
   defsubr (&Sinternal__snapshot_fragment);
   defsubr (&Sinternal__snapshot_after_edits);

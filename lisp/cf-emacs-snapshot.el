@@ -11,6 +11,7 @@
 
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
+(declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
@@ -109,6 +110,42 @@ The result contains no text properties.  No other lines are copied."
   "Return the zero-based logical line at character OFFSET in SNAPSHOT.
 The LF belongs to the line it terminates.  The end offset is valid."
   (internal--snapshot-line-at (cf-emacs--snapshot-storage snapshot) offset))
+
+(defun cf-emacs-snapshot-utf16-offset (snapshot character)
+  "Return the UTF-16 offset of CHARACTER in SNAPSHOT, or nil beyond EOF.
+Both offsets count from zero at the captured accessible start."
+  (internal--snapshot-utf16 (cf-emacs--snapshot-storage snapshot) character))
+
+(defun cf-emacs-snapshot-utf16-character (snapshot offset)
+  "Return the character offset of UTF-16 OFFSET in SNAPSHOT.
+Return nil beyond EOF or inside a surrogate pair."
+  (internal--snapshot-utf16 (cf-emacs--snapshot-storage snapshot) offset t))
+
+(defun cf-emacs-snapshot-utf16-position (snapshot character)
+  "Return (LINE . UTF-16-COLUMN) for character offset CHARACTER in SNAPSHOT.
+Both coordinates count from zero.  LF terminates a line and CR counts
+as one unit.  Signal an error for an invalid character offset."
+  (let* ((line (cf-emacs-snapshot-line-at snapshot character))
+         (start (car (cf-emacs-snapshot-line-range snapshot line))))
+    (cons line (- (cf-emacs-snapshot-utf16-offset snapshot character)
+                  (cf-emacs-snapshot-utf16-offset snapshot start)))))
+
+(defun cf-emacs-snapshot-utf16-at (snapshot line column)
+  "Return the character offset at zero-based LINE and UTF-16 COLUMN.
+Use the same LF convention as `cf-emacs-snapshot-utf16-position'.
+Return nil for a nonexistent line, a split surrogate pair or a column
+past the line end.  Do not round or spill into the next line."
+  (cl-check-type line natnum)
+  (cl-check-type column natnum)
+  (let ((count (cf-emacs-snapshot-line-count snapshot)))
+    (when (< line count)
+      (pcase-let* ((`(,start . ,end) (cf-emacs-snapshot-line-range snapshot line))
+                   (limit (if (< (1+ line) count) (1- end) end)))
+        (when (<= column (* 2 (- limit start)))
+          (let ((offset (cf-emacs-snapshot-utf16-character
+                         snapshot (+ (cf-emacs-snapshot-utf16-offset snapshot start)
+                                     column))))
+            (and offset (<= offset limit) offset)))))))
 
 (defun cf-emacs-snapshot-current-p (snapshot)
   "Return non-nil if SNAPSHOT still matches its source text and bounds."

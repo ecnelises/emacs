@@ -38,6 +38,7 @@
   (pcase feature
     ('buffer-snapshot (and (fboundp 'cf-emacs-apply-edits)
                            (fboundp 'internal--snapshot-replace)))
+    ('snapshot-utf16 (fboundp 'internal--snapshot-utf16))
     ('snapshot-lines (and (fboundp 'internal--snapshot-line)
                           (fboundp 'internal--snapshot-line-at)))
     ('shared-snapshot (and (fboundp 'internal--buffer-snapshot)

@@ -13,7 +13,7 @@ namespace {
 // Emacs raw bytes, surrogate code points and characters above Unicode
 // must never reach a UTF-8 consumer at the original character offsets.
 bool
-consume (std::span<const unsigned char> bytes, size_t &remaining)
+consume (std::span<const unsigned char> bytes, size_t &remaining, size_t *pairs = nullptr)
 {
   while (!bytes.empty ())
     {
@@ -26,6 +26,8 @@ consume (std::span<const unsigned char> bytes, size_t &remaining)
         continue;
       if (lead < 0xc2 || lead > 0xf4)
         return false;
+      if (pairs && lead >= 0xf0)
+        ++*pairs;
       size_t count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
       if (bytes.size () < count)
         return false;
@@ -101,20 +103,20 @@ struct Gap
   }
 };
 
-// Anchor each KiB at a scalar boundary.  A prefix fits in six bytes
+// Anchor each KiB at a scalar boundary.  A prefix fits in eight bytes
 // and follows the immutable leaf across page splits and reused versions.
 constexpr size_t stride = 1024;
 static_assert (block <= UINT16_MAX);
 struct Prefix
 {
-  uint16_t byte, character, line_feeds;
+  uint16_t byte, character, line_feeds, units;
 };
 
 struct Leaf
 {
   std::shared_ptr<const unsigned char[]> data;
   std::shared_ptr<const Prefix[]> prefixes;
-  size_t size, characters, line_feeds;
+  size_t size, characters, line_feeds, units;
   Bytes bytes () const { return {data.get (), size}; }
 
   // Start near the target for random seeks.  Dense edits can instead
@@ -168,11 +170,11 @@ class Index
   struct Ref
   {
     std::shared_ptr<const Page> page;
-    size_t first, byte, character, line_start, line_feeds;
+    size_t first, byte, character, line_start, line_feeds, units, page_units;
   };
   std::vector<Ref> pages;
   std::shared_ptr<Page> tail;
-  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, lfs = 0;
+  size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, lfs = 0, units = 0;
 
   void seal ()
   {
@@ -303,16 +305,72 @@ public:
     return line;
   }
 
+  // Convert an absolute scalar offset to UTF-16 or vice versa.  Both
+  // coordinates are monotonic and no wider than the validated UTF-8.
+  template<bool reverse>
+  bool convert (size_t pos, size_t &result) const
+  {
+    size_t limit = reverse ? units : chars;
+    if (pos > limit)
+      return false;
+    if (pos == limit || units == chars)
+      {
+        result = pos == limit ? (reverse ? chars : units) : pos;
+        return true;
+      }
+    auto next = std::upper_bound (pages.begin (), pages.end (), pos,
+                                  [] (size_t n, const Ref &ref) {
+                                    return n < (reverse ? ref.units : ref.character);
+                                  });
+    const auto &ref = next[-1];
+    pos -= reverse ? ref.units : ref.character;
+    size_t out = reverse ? ref.character : ref.units;
+    for (const auto &entry : *ref.page)
+      {
+        const auto &leaf = entry.leaf;
+        size_t span = reverse ? leaf.units : leaf.characters;
+        if (pos >= span)
+          {
+            pos -= span;
+            out += reverse ? leaf.characters : leaf.units;
+            continue;
+          }
+        if (leaf.units != leaf.characters)
+          {
+            auto base = leaf.prefix (pos, reverse ? &Prefix::units : &Prefix::character);
+            pos -= reverse ? base.units : base.character;
+            out += reverse ? base.character : base.units;
+            for (auto c : leaf.bytes ().subspan (base.byte))
+              {
+                if (!pos)
+                  break;
+                if ((c & 0xc0) == 0x80)
+                  continue;
+                size_t width = 1 + (c >= 0xf0);
+                if (reverse && pos < width)
+                  return false; // Between the two halves of a surrogate pair.
+                pos -= reverse ? width : 1;
+                out += reverse ? 1 : width;
+              }
+          }
+        result = out + pos;
+        return true;
+      }
+    std::abort ();
+  }
+
   void append (const Leaf &leaf)
   {
     if (!tail || tail->size () == width)
       {
         seal ();
         tail = std::make_shared<Page> ();
-        pages.push_back ({tail, slots, length, chars, lfs, 0});
+        pages.push_back ({tail, slots, length, chars, lfs, 0, units, 0});
       }
     length += leaf.size;
     chars += leaf.characters;
+    units += leaf.units;
+    pages.back ().page_units += leaf.units;
     lfs += leaf.line_feeds;
     pages.back ().line_feeds += leaf.line_feeds;
     ++slots;
@@ -370,7 +428,9 @@ public:
         if (n == page.size () && n >= width / 4)
           {
             seal ();
-            pages.push_back ({ref.page, slots, length, chars, lfs, ref.line_feeds});
+            pages.push_back ({ref.page, slots, length, chars, lfs, ref.line_feeds,
+                              units, ref.page_units});
+            units += ref.page_units;
             lfs += ref.line_feeds;
             ++shared;
             slots += n;
@@ -420,27 +480,26 @@ struct emacs_rope
           std::memcpy (data.get () + i, source, count);
           return true;
         });
-        size_t unused = n, lfs = 0, begin = 0;
+        size_t unused = n, lfs = 0, begin = 0, pairs = 0;
         size_t count = (n - 1) / stride;
         std::shared_ptr<Prefix[]> prefixes;
         if (count)
-          // Allocate the six-byte entries separately.  Some libc++ versions
-          // round the combined control block and array down to whole words.
           prefixes.reset (new Prefix[count]);
         for (size_t i = 0; i <= count; ++i)
           {
             size_t stop = i == count ? n : (i + 1) * stride;
             while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
               --stop;
-            if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused))
+            if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused, &pairs))
               return false;
             lfs += std::count (data.get () + begin, data.get () + stop, '\n');
             if (i < count)
-              prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs)};
+              prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs),
+                             uint16_t (n - unused + pairs)};
             begin = stop;
           }
         prefix_bytes += count * sizeof (Prefix);
-        append ({std::move (data), std::move (prefixes), n, n - unused, lfs});
+        append ({std::move (data), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
         copied += n;
         pos += n;
       }
@@ -773,6 +832,18 @@ emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
       *byte = entry.end - entry.leaf.size + entry.leaf.byte_at (character - first);
     }
   return true;
+}
+
+bool
+emacs_rope_utf16_offset (const emacs_rope *rope, size_t character, size_t *offset)
+{
+  return rope && offset && rope->index.convert<false> (character, *offset);
+}
+
+bool
+emacs_rope_utf16_character (const emacs_rope *rope, size_t offset, size_t *character)
+{
+  return rope && character && rope->index.convert<true> (offset, *character);
 }
 
 bool

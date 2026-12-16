@@ -216,9 +216,11 @@ cumulative byte and character counts. Each leaf holds up to 32 KiB and
 records its scalar and LF counts. New leaves are validated before publishing
 the root. The page directory records the preceding LF count. Each leaf
 shares a sparse index with its future versions. Every internal KiB boundary
-has a six-byte entry for the byte, character and LF offsets at or immediately
-before that boundary, aligned to a complete scalar. A 32 KiB leaf has 31
-entries (186 bytes before allocation and ownership overhead).
+has an eight-byte entry for byte, character, LF and UTF-16 offsets at
+or immediately before that boundary, aligned to a complete scalar. A 32 KiB
+leaf has 31 entries (248 bytes before allocation and ownership overhead).
+The page directory also stores UTF-16 start offsets and page totals,
+so a shared page can move when an earlier edit changes the unit count.
 
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar
@@ -683,6 +685,53 @@ editable target.
           (cf-emacs-snapshot-current-p snapshot))))
 ;; => ("A😀B" "A中B!" nil)
 ```
+
+### UTF-16 snapshot positions
+
+Check `(cf-emacs-capability-p 'snapshot-utf16)` before using these
+functions. Coordinates are zero-based relative to the captured accessible
+text. They stay valid for that snapshot after source edits or buffer
+death, and also work on detached branches.
+
+- `cf-emacs-snapshot-utf16-offset` maps a character offset to an absolute
+  UTF-16 unit offset. `cf-emacs-snapshot-utf16-character` reverses it.
+  EOF is valid. Both return nil beyond EOF.
+- `cf-emacs-snapshot-utf16-position` maps a valid character offset to
+  `(line . column)`. Only LF starts another line. A literal CR occupies
+  one unit. Normalize line endings first if the sender uses different
+  line boundaries.
+- `cf-emacs-snapshot-utf16-at` converts a line and UTF-16 column to an
+  absolute character offset, returning nil past the line or document.
+  Both reverse conversions reject split surrogate pairs with nil.
+  Pass nonnegative integers. Check both endpoints before submitting edits.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(with-temp-buffer
+  (buffer-enable-undo)
+  (insert "中\na😀b")
+  (let* ((s (cf-emacs-buffer-snapshot))
+         (start (cf-emacs-snapshot-utf16-at s 1 1))
+         (end (cf-emacs-snapshot-utf16-at s 1 3)))
+    (when (and start end)
+      (cf-emacs-apply-edits s (vector (vector start end "ok"))))
+    (list (cf-emacs-snapshot-utf16-position s 4)
+          (cf-emacs-snapshot-utf16-at s 1 2) (buffer-string))))
+;; => ((1 . 3) nil "中\naokb")
+```
+
+The index counts supplementary characters during UTF-8 validation.
+Queries skip complete pages and leaves and scan at most one sparse
+interval per absolute lookup. If all characters fit in one unit, absolute
+conversion is constant time. The live Eglot and Cocoa buffer APIs retain
+their existing behavior. Chez still sends character offsets.
+
+On macOS terminal builds, seven fresh captures of 16 MiB gave median
+times of 10.3 ms before and 11.3 ms after indexing for ASCII, and
+12.9 ms before and 13.5 ms after for U+1F600. On an existing snapshot,
+10,000 character-to-unit-to-character round trips with a stride of
+1,753,469 characters modulo length took 5.3 ms and 11.1 ms respectively,
+including the Elisp loop.
 
 ### Indexed snapshot lines
 

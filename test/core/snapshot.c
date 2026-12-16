@@ -211,10 +211,26 @@ byte_offsets (void)
   struct emacs_rope *rope = emacs_rope_capture (NULL, count, data, n, NULL, 0,
                                                 &allocated);
   CHECK (rope);
-  size_t character = 0;
+  size_t character = 0, units = 0, pos;
   for (size_t i = 0; i < n; ++i)
     if ((data[i] & 0xc0) != 0x80)
-      CHECK (emacs_rope_byte_offset (rope, character++, &byte) && byte == i);
+      {
+        CHECK (emacs_rope_utf16_offset (rope, character, &pos) && pos == units);
+        CHECK (emacs_rope_utf16_character (rope, units, &pos) && pos == character);
+        if (data[i] >= 0xf0)
+          {
+            CHECK (!emacs_rope_utf16_character (rope, ++units, &pos));
+            CHECK (pos == character);
+          }
+        ++units;
+        CHECK (emacs_rope_byte_offset (rope, character++, &byte) && byte == i);
+      }
+  CHECK (emacs_rope_utf16_offset (rope, count, &pos) && pos == units);
+  CHECK (emacs_rope_utf16_character (rope, units, &pos) && pos == count);
+  CHECK (!emacs_rope_utf16_character (rope, units + 1, &pos) && pos == count);
+  CHECK (!emacs_rope_utf16_offset (rope, SIZE_MAX, &pos) && pos == count);
+  CHECK (!emacs_rope_utf16_offset (NULL, 0, &pos));
+  CHECK (!emacs_rope_utf16_character (rope, 0, NULL));
   CHECK (emacs_rope_byte_offset (rope, count, &byte) && byte == n);
   CHECK (!emacs_rope_byte_offset (rope, count + 1, &byte) && byte == n);
   CHECK (!emacs_rope_byte_offset (rope, SIZE_MAX, &byte) && byte == n);
@@ -255,6 +271,10 @@ lines (void)
   struct emacs_rope *b = emacs_rope_edit (a, &edit, 1, &allocated);
   CHECK (b && emacs_rope_shared_pages (b) >= 2);
   emacs_rope_release (a);
+  size_t pos;
+  CHECK (emacs_rope_utf16_offset (b, end + 3, &pos) && pos == end + 4);
+  CHECK (!emacs_rope_utf16_character (b, end + 3, &pos));
+  CHECK (emacs_rope_utf16_character (b, end + 4, &pos) && pos == end + 3);
   CHECK (emacs_rope_line_range (b, 3, &r));
   CHECK (r.start.byte == page + 2 && r.end.character == end + 4);
   CHECK (emacs_rope_line_at (b, 2 * page, &line) && line == 3);

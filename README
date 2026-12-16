@@ -101,7 +101,10 @@ the command finishes.  Scheme scripts keep the same edit format.
 To read just one line, use (cf-emacs-snapshot-line-text snapshot 0)
 for the first line, including its terminating LF if present.  The
 snapshot-lines capability also provides a line count, character ranges
-for edits and lookup by character offset.  See EVOLUTION.md for examples.
+for edits and lookup by character offset.  With snapshot-utf16, use
+(cf-emacs-snapshot-utf16-at snapshot line column) to convert a zero-based
+UTF-16 column to a character offset.  Reject nil before applying edits.
+See EVOLUTION.md for examples.
 
 For large UTF-8 files, load cf-emacs-refactoring and run
 M-x cf-emacs-view-large-file.  The read-only viewer starts with one
