@@ -312,6 +312,29 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Region case conversion
+
+With a current full Unicode root, region uppercasing, lowercasing,
+capitalization and initials now publish one successor before notifying
+after-change hooks. The Tree-sitter change is registered before these
+hooks as well. A fontification callback that edits text during undo
+recording aborts the outer conversion. Keep such callbacks limited to
+property changes, or schedule text edits after the current command.
+
+Converting ß to SS through an indirect buffer previously left the base
+buffer's visible end one character short. Other views now track the
+original boundaries of their point and narrowing through expansions.
+Ordinary markers keep their numeric character positions and receive
+updated byte offsets. No Elisp signature or Scheme offset changes are
+needed. Packages inspecting large plain deletion records should use
+the undo text accessors described below.
+
+The regression suite checks sigma across leaf boundaries, CJK mixed
+with Latin expansions, multiple narrowed views, sticky properties,
+reentrant fontification and shared undo followed by redo. The Turkish
+locale test accepts both `tr_TR.utf8` and `tr_TR.UTF-8`. See BUFFER.md
+for the costs of scanning and publishing.
+
 ### JSON and protocol buffers
 
 `json-parse-buffer` consumes bounded text runs at point, including in

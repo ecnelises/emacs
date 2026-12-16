@@ -93,6 +93,53 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
+## Mapping Unicode case across leaves
+
+`emacs_rope_map` takes a half-open scalar range and a synchronous run
+mapper. The callback receives a scalar-aligned span and a pointer to the
+next scalar within the selection, or null at its end. It must return
+normally. Returning the input span shares its storage. The writer
+validates replacement bytes while building the successor. It retains
+unchanged runs and the unselected prefix and suffix.
+
+The case adapter carries word state across leaves and uses one scratch
+area bounded by six bytes per character in a 32 KiB block. A sigma at
+the end of a leaf can inspect the following letter. Equal-width changes
+refresh only modified spans in the writable view. For changed widths,
+the writer installs the range from the first through the last change
+and uses the new index to repair marker byte positions. The gap still
+holds a writable copy. Raw bytes and missing roots use the scalar writer.
+
+Expansions in buffers with properties or other views can require another
+pass over the pinned source to locate interior boundaries. Temporary
+metadata scales with the number of views. Large plain undo records share
+the old leaves. When undo is disabled and no fontifier is installed,
+the writer skips extracting the deleted range.
+
+On macOS ARM64 Terminal each input contained an uppercase ASCII interior
+with one lowercase letter at either end. The table gives median milliseconds
+for `upcase-region` plus requesting the next snapshot across three fresh
+buffers per size. Undo was enabled with the outer limit disabled, and
+GC ran outside the timer. Both versions copied 65,536 payload bytes
+into the new Rope. Casing still scans the full selected range.
+
+| MiB | Previous (31.1.186) | Run mapper (31.1.189) |
+| ---: | ---: | ---: |
+| 1 | 5.805 | 5.465 |
+| 16 | 95.246 | 85.806 |
+| 100 | 595.344 | 549.166 |
+| 500 | 2902.648 | 2721.562 |
+
+Across the same four runs, converting 12,000 copies of ß to SS took
+0.305 ms before and 0.194 ms after (median of 12 trials). Separate
+100 MiB processes measured with `/usr/bin/time -l` peaked at 325.4 and
+325.6 MiB including setup. This measurement shows no peak memory saving.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
+```
+
 ## Streaming JSON across text runs
 
 The JSON parser consumes one run at a time through `text_reader`. Each

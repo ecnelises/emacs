@@ -1947,6 +1947,122 @@
   (seq-find (lambda (entry) (undo-text-p (car-safe entry)))
             (or entries buffer-undo-list)))
 
+(ert-deftest core-snapshot-case-boundaries ()
+  ;; The last sigma in each first leaf needs the following leaf's syntax.
+  (dolist (suffix '("Α " " Α"))
+    (with-temp-buffer
+      (let* ((prefix (make-string 32765 ?x))
+             (original (concat prefix "AΣ" suffix (make-string 40000 ?字)))
+             (expected (downcase original)))
+        (insert original)
+        (let ((old (internal--buffer-snapshot)) (gap (gap-position)))
+          (downcase-region 1 (point-max))
+          (let ((new (core-snapshot--published expected)))
+            (should (<= (internal--snapshot-copied-bytes new) 65536)))
+          (should (= gap (gap-position)))
+          (should (equal original (internal--snapshot-copy-text old)))
+          (should (equal expected (internal--snapshot-copy-text
+                                   (internal--buffer-snapshot)))))))))
+
+(ert-deftest core-snapshot-case-expansion ()
+  (with-temp-buffer
+    (let* ((original "前straße ﬁȿ後")
+           (expected "前STRASSE FIⱾ後")
+           (view (make-indirect-buffer (current-buffer)
+                                       (generate-new-buffer-name " *case*"))))
+      (unwind-protect
+          (progn
+            (insert original)
+            (put-text-property 3 8 'face 'italic)
+            (let ((marks (mapcar #'copy-marker '(2 7 8 10 11)))
+                  (old (internal--buffer-snapshot)) seen)
+              (with-current-buffer view
+                (narrow-to-region 2 (1- (point-max)))
+                (buffer-enable-undo)
+                (goto-char 7)
+                (let ((after-change-functions
+                       (list (lambda (&rest args)
+                               (garbage-collect)
+                               (setq seen (cons args (internal--snapshot-root)))))))
+                  (upcase-region (point-min) (point-max)))
+                (should (= (point) 8))
+                (should (equal (car seen) '(2 13 9)))
+                (should (eq (cdr seen) (internal--snapshot-root)))
+                (should (eq (get-text-property 8 'face) 'italic))
+                (should-not (get-text-property 9 'face)))
+              (core-snapshot--published expected)
+              (should (equal original (internal--snapshot-copy-text old)))
+              (dolist (m marks)
+                (let ((i (1- (marker-position m))))
+                  (should (= (position-bytes m)
+                             (1+ (string-bytes (substring expected 0 i)))))))
+              (with-current-buffer view
+                (widen)
+                (undo-boundary)
+                (undo-only 1))
+              (core-snapshot--published original)))
+        (kill-buffer view)))))
+
+(ert-deftest core-snapshot-case-view-boundaries ()
+  (with-temp-buffer
+    (insert "前ßaﬁbß後")
+    (goto-char 5)
+    (internal--buffer-snapshot)
+    (let ((left (make-indirect-buffer (current-buffer)
+                                      (generate-new-buffer-name " *case-left*")))
+          (right (make-indirect-buffer (current-buffer)
+                                       (generate-new-buffer-name " *case-right*"))))
+      (unwind-protect
+          (progn
+            (with-current-buffer left
+              (narrow-to-region 3 6)
+              (goto-char 4))
+            (with-current-buffer right
+              (narrow-to-region 2 7)
+              (upcase-region 2 7))
+            (should (= (point) 7))
+            (should (= (point-max) 11))
+            (core-snapshot--published "前SSAFIBSS後")
+            (with-current-buffer left
+              (should (equal (buffer-string) "AFIB"))
+              (should (= (point-min) 4))
+              (should (= (point) 5))
+              (should (= (position-bytes (point)) 7))
+              (should (= (point-max) 8))))
+        (kill-buffer left)
+        (kill-buffer right)))))
+
+(ert-deftest core-snapshot-case-shared-undo ()
+  (with-temp-buffer
+    (let* ((middle (make-string 80000 ?中))
+           (original (concat "a" middle "b"))
+           (expected (concat "A" middle "B")))
+      (insert original)
+      (internal--buffer-snapshot)
+      (buffer-enable-undo)
+      (upcase-region 1 (point-max))
+      (should (<= (internal--snapshot-copied-bytes
+                   (core-snapshot--published expected)) 65536))
+      (should (eq (type-of (car (core-snapshot--undo-deletion))) 'snapshot-storage))
+      (garbage-collect)
+      (undo-boundary)
+      (undo-only 1)
+      (core-snapshot--published original)
+      (undo-redo 1)
+      (core-snapshot--published expected))))
+
+(ert-deftest core-snapshot-case-reentrant-undo ()
+  (with-temp-buffer
+    (insert "abc")
+    (internal--buffer-snapshot)
+    (buffer-enable-undo)
+    (let ((buffer-access-fontify-functions
+           (list (lambda (&rest _)
+                   (let ((buffer-access-fontify-functions nil))
+                     (insert "文"))))))
+      (should-error (upcase-region 1 4)))
+    (core-snapshot--published "abc文")))
+
 (ert-deftest core-snapshot-undo-shared-deletion ()
   (dolist (at-end '(nil t))
     (with-temp-buffer

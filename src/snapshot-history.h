@@ -48,6 +48,9 @@ extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, ptrdiff_t);
 extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
                                             size_t);
+extern Lisp_Object detached_snapshot (struct Lisp_Snapshot *, size_t);
+extern void restore_rope_changes (const struct emacs_rope *,
+                                  const struct emacs_rope *, size_t, size_t);
 extern void publish_buffer_edit (Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.

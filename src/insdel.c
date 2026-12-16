@@ -408,15 +408,13 @@ adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
 /* Starting at POS (BYTEPOS), find the byte position corresponding to
    ENDPOS, which could be either before or after POS.  */
 static ptrdiff_t
-count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos, bool published)
+count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos)
 {
   eassert (BEG_BYTE <= bytepos && bytepos <= Z_BYTE
 	   && BEG <= endpos && endpos <= Z);
 
 #ifdef EMACS_CORE
-  /* In-place case changes can still have a pre-edit root with the
-     same sizes.  Only a completed transposition has published here.  */
-  const struct emacs_rope *root = published ? current_buffer_rope () : NULL;
+  const struct emacs_rope *root = current_buffer_rope ();
   if (root)
     {
       size_t offset;
@@ -456,7 +454,7 @@ adjust_markers_bytepos (ptrdiff_t from, ptrdiff_t from_byte,
   /* With LEAVE-MARKERS point also stays at its character position.
      A byte offset from before the swap can now split a scalar.  */
   if (!to_z && PT > from && PT < to)
-    TEMP_SET_PT_BOTH (PT, single ? PT : count_bytes (from, from_byte, PT, true));
+    TEMP_SET_PT_BOTH (PT, single ? PT : count_bytes (from, from_byte, PT));
 
   for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
     if (m->charpos > from && (to_z || m->charpos <= to))
@@ -467,7 +465,7 @@ adjust_markers_bytepos (ptrdiff_t from, ptrdiff_t from_byte,
             begbyte = from_byte;
           }
         m->bytepos = single ? m->charpos
-          : count_bytes (beg, begbyte, m->charpos, !to_z);
+          : count_bytes (beg, begbyte, m->charpos);
         beg = m->charpos;
         begbyte = m->bytepos;
       }
@@ -1852,27 +1850,15 @@ replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
 }
 #endif
 
-/* Replace the text from character positions FROM to TO with
-   the text in INS of length INSCHARS.
-   Keep the text properties that applied to the old characters
-   (extending them to all the new chars if there are more new chars).
-
-   Note that this does not yet handle markers quite right.
-
-   If MARKERS, relocate markers.
-
-   Unlike most functions at this level, never call
-   prepare_to_modify_buffer and never call signal_after_change.
-   Because this function is called in a loop, one character at a time.
-   The caller of 'replace_range_2' calls these hooks for the entire
-   region once.  Apart from signal_after_change, any caller of this
-   function should also call treesit_record_change.  */
-
+/* Install a width-changing case conversion.  CANDIDATE supplies the
+   complete successor or INS supplies one legacy scalar replacement.
+   Keep marker character positions and recompute their byte offsets.
+   The caller owns undo, change hooks and the Tree-sitter notification.  */
 void
-replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
-		 ptrdiff_t to, ptrdiff_t to_byte,
-		 const char *ins, ptrdiff_t inschars, ptrdiff_t insbytes,
-		 bool markers)
+replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
+                    ptrdiff_t to, ptrdiff_t to_byte,
+                    const char *ins, ptrdiff_t inschars, ptrdiff_t insbytes,
+                    Lisp_Object candidate, ptrdiff_t new_point)
 {
   ptrdiff_t nbytes_del, nchars_del;
 
@@ -1884,11 +1870,12 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   if (nbytes_del <= 0 && insbytes == 0)
     return;
 
-  /* Make sure the gap is somewhere in or next to what we are deleting.  */
   if (from > GPT)
-    gap_right (from, from_byte);
-  if (to < GPT)
-    gap_left (to, to_byte);
+    move_edit_gap (from, from_byte);
+  else if (to < GPT)
+    move_edit_gap (to, to_byte);
+  if (insbytes - nbytes_del > GAP_SIZE)
+    make_gap (insbytes - nbytes_del - GAP_SIZE);
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
@@ -1902,11 +1889,17 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   eassert (GPT <= GPT_BYTE);
 
-  if (GAP_SIZE < insbytes)
-    make_gap (insbytes - GAP_SIZE);
-
-  /* Copy the replacement text into the buffer.  */
-  memcpy (GPT_ADDR, ins, insbytes);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      size_t offset = from_byte - BEG_BYTE;
+      if (!emacs_rope_materialize (XSNAPSHOT (candidate)->rope, offset,
+                                   offset + insbytes, GPT_ADDR))
+        emacs_abort ();
+    }
+  else
+#endif
+    memcpy (GPT_ADDR, ins, insbytes);
 
 #ifdef BYTE_COMBINING_DEBUG
   /* We have copied text into the gap, but we have not marked
@@ -1930,35 +1923,28 @@ replace_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   eassert (GPT <= GPT_BYTE);
 
-  /* Adjust markers for the deletion and the insertion.  */
-  if (! (nchars_del == 1 && inschars == 1 && nbytes_del == insbytes))
-    {
-      if (markers)
-	adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
-				    inschars, insbytes);
-      else
-	{
-	  /* The character positions of the markers remain intact, but
-	     we still need to update their byte positions, because the
-	     deleted and the inserted text might have multibyte
-	     sequences which make the original byte positions of the
-	     markers invalid.  */
-	  adjust_markers_bytepos (from, from_byte, from + inschars,
-				  from_byte + insbytes, true);
-	}
-    }
-
-  offset_intervals (current_buffer, from, inschars - nchars_del);
-
-  /* Relocate point as if it were a marker.  */
-  if (from < PT && (nchars_del != inschars || nbytes_del != insbytes))
-    relocate_point (from, from_byte, to, to_byte, inschars, insbytes,
-                    EMACS_POSITION_BEFORE);
-
-  check_markers ();
-
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, insbytes, false);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    {
+      publish_buffer_edit (candidate);
+      size_t offset;
+      if (!emacs_rope_byte_offset (XSNAPSHOT (candidate)->rope,
+                                   new_point - BEG, &offset))
+        emacs_abort ();
+      TEMP_SET_PT_BOTH (new_point, BEG_BYTE + offset);
+    }
+  else
+#endif
+    if (from < PT)
+      relocate_point (from, from_byte, to, to_byte, inschars, insbytes,
+                      EMACS_POSITION_BEFORE);
+  adjust_markers_bytepos (from, from_byte, from + inschars,
+                          from_byte + insbytes, true);
+  if (NILP (candidate))
+    offset_intervals (current_buffer, from, inschars - nchars_del);
+  check_markers ();
 }
 
 /* Delete characters in current buffer

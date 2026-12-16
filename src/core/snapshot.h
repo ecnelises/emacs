@@ -120,6 +120,15 @@ struct emacs_rope *emacs_rope_substitute (const struct emacs_rope *,
                                           const unsigned char *to, size_t width,
                                           size_t *first, size_t *after,
                                           size_t *allocated);
+/* Transform a scalar range using bounded, scalar-aligned runs.  NEXT
+   points at the following scalar within the range or is NULL.  Return
+   INPUT unchanged to retain its storage, or supply replacement UTF-8
+   until the next call.  The callback must return normally.  */
+typedef struct emacs_utf8_chunk (*emacs_run_mapper)
+  (void *, struct emacs_utf8_chunk input, const unsigned char *next);
+struct emacs_rope *emacs_rope_map (const struct emacs_rope *, size_t start,
+                                   size_t end, emacs_run_mapper, void *,
+                                   size_t *allocated);
 /* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
 bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
                              size_t *byte);

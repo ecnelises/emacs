@@ -4400,8 +4400,9 @@ struct snapshot_span
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);
-extern void replace_range_2 (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
-			     const char *, ptrdiff_t, ptrdiff_t, bool);
+extern void replace_case_range (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
+                                const char *, ptrdiff_t, ptrdiff_t,
+                                Lisp_Object, ptrdiff_t);
 extern void syms_of_insdel (void);
 
 /* Defined in dispnew.c.  */

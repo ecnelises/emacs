@@ -21,6 +21,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 
 #include <config.h>
+#include <stdlib.h>
 
 #include "lisp.h"
 #include "character.h"
@@ -29,6 +30,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "syntax.h"
 #include "composite.h"
 #include "keymap.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+# include "text-reader.h"
+# include "intervals.h"
+#endif
 
 #ifdef HAVE_TREE_SITTER
 #include "treesit.h"
@@ -465,6 +471,187 @@ do_casify_unibyte_region (struct casing_context *ctx,
   return 0;
 }
 
+#ifdef EMACS_CORE
+struct case_run
+{
+  struct casing_context ctx;
+  unsigned char *scratch;
+  ptrdiff_t pos, point, first, last;
+  bool resized;
+};
+
+/* No allocation or Lisp callbacks here.  Carry word state across runs
+   and use the next leaf for the final-sigma lookahead.  */
+static struct emacs_utf8_chunk
+map_case_run (void *data, struct emacs_utf8_chunk input,
+              const unsigned char *next)
+{
+  struct case_run *run = data;
+  const unsigned char *src = input.data, *pending = src;
+  const unsigned char *limit = src + input.size;
+  unsigned char *out = run->scratch;
+  while (src < limit)
+    {
+      const unsigned char *before = src;
+      int ch = string_char_advance (&src);
+      struct casing_str_buf buf;
+      if (!case_character (&buf, &run->ctx, ch, src < limit ? src : next))
+        {
+          ++run->pos;
+          continue;
+        }
+      /* A nonstandard case table may request a deletion.  The legacy
+         writer handles the individual adjustments for that case.  */
+      if (!buf.len_chars)
+        return (struct emacs_utf8_chunk) {NULL, 1};
+      if (run->first < 0)
+        run->first = run->pos;
+      if (run->point > run->pos)
+        run->point += (ptrdiff_t) buf.len_chars - 1;
+      run->resized |= buf.len_chars != 1 || buf.len_bytes != src - before;
+      run->pos += buf.len_chars;
+      run->last = run->pos;
+      if (pending < before)
+        {
+          memcpy (out, pending, before - pending);
+          out += before - pending;
+        }
+      memcpy (out, buf.data, buf.len_bytes);
+      out += buf.len_bytes;
+      pending = src;
+    }
+  if (pending == input.data)
+    return input;
+  memcpy (out, pending, limit - pending);
+  return (struct emacs_utf8_chunk) {run->scratch, out - run->scratch + (limit - pending)};
+}
+
+static int
+compare_case_markers (const void *a, const void *b)
+{
+  ptrdiff_t x = (*(struct Lisp_Marker *const *) a)->charpos;
+  ptrdiff_t y = (*(struct Lisp_Marker *const *) b)->charpos;
+  return (x > y) - (x < y);
+}
+
+/* Ordinary case markers keep their character positions.  Saved points
+   and restrictions in other views must instead follow the same input
+   boundaries as the active view.  Revisit the pinned input only for
+   interior boundaries or sticky properties, without a per-scalar log.  */
+static void
+expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
+                      ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t end,
+                      ptrdiff_t total)
+{
+  USE_SAFE_ALLOCA;
+  struct Lisp_Marker **marks = NULL;
+  ptrdiff_t count = 0, index = 0;
+  if (current_buffer->indirections)
+    {
+      struct buffer *base = current_buffer->base_buffer;
+      if (!base)
+        base = current_buffer;
+      SAFE_NALLOCA (marks, 3, base->indirections);
+      for (struct Lisp_Marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+        {
+          struct buffer *b = m->buffer;
+          if (b != current_buffer && m->charpos > pos && !NILP (BVAR (b, pt_marker))
+              && (m == XMARKER (BVAR (b, pt_marker))
+                  || m == XMARKER (BVAR (b, begv_marker))
+                  || m == XMARKER (BVAR (b, zv_marker))))
+            marks[count++] = m;
+        }
+      qsort (marks, count, sizeof *marks, compare_case_markers);
+    }
+  const struct emacs_rope *root = current_buffer_rope ();
+  ptrdiff_t added = 0;
+  bool properties = buffer_intervals (current_buffer) != NULL;
+  while (index < count || (properties && added < total))
+    {
+      if (index < count && (marks[index]->charpos <= pos || added == total
+                            || (!properties && marks[index]->charpos >= end)))
+        {
+          struct Lisp_Marker *m = marks[index++];
+          m->charpos += m->charpos >= end ? total : added;
+          size_t offset;
+          if (!emacs_rope_byte_offset (root, m->charpos - BEG, &offset))
+            emacs_abort ();
+          m->bytepos = BEG_BYTE + offset;
+          continue;
+        }
+      eassert (pos < end);
+      struct casing_str_buf buf;
+      int ch = text_reader_next (input, &pos, &byte);
+      const unsigned char *next = pos < end ? text_reader_at (input, byte) : NULL;
+      if (case_character (&buf, ctx, ch, next) && buf.len_chars > 1)
+        {
+          if (properties)
+            offset_intervals (current_buffer, pos - 1 + added, buf.len_chars - 1);
+          added += buf.len_chars - 1;
+        }
+    }
+  SAFE_FREE ();
+}
+
+static bool
+casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
+             ptrdiff_t *added)
+{
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  if (!next)
+    return false;
+  USE_SAFE_ALLOCA;
+  size_t capacity = min (*end - *start, EMACS_ROPE_BLOCK_BYTES);
+  struct case_run run = {
+    .ctx = *ctx, .pos = *start, .point = PT, .first = -1,
+    .scratch = SAFE_ALLOCA (capacity * sizeof ((struct casing_str_buf *) 0)->data)
+  };
+  const struct emacs_rope *source = current_buffer_rope ();
+  size_t allocated;
+  next->rope = emacs_rope_map (source, *start - BEG, *end - BEG,
+                               map_case_run, &run, &allocated);
+  SAFE_FREE ();
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (Z_BYTE - BEG_BYTE);
+      return false;
+    }
+  *added = run.pos - *end;
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object owner = Qnil, candidate = detached_snapshot (next, allocated);
+  record_gc_roots (&candidate, 1);
+  if (run.resized)
+    {
+      struct text_reader input = text_reader_for (current_buffer);
+      bool metadata = *added && (buffer_intervals (current_buffer)
+                                 || current_buffer->indirections);
+      if (metadata)
+        text_reader_pin (&input, &owner);
+      ptrdiff_t begin = CHAR_TO_BYTE (*start);
+      ptrdiff_t stop = run.last - *added;
+      ptrdiff_t from = CHAR_TO_BYTE (run.first), to = CHAR_TO_BYTE (stop);
+      ptrdiff_t bytes = next->bytes - ((Z_BYTE - BEG_BYTE) - (to - from));
+      replace_case_range (run.first, from, stop, to, NULL, run.last - run.first,
+                          bytes, candidate, run.point);
+      if (metadata)
+        expand_case_metadata (ctx, &input, *start, begin, *end, *added);
+    }
+  else
+    {
+      if (run.first >= 0)
+        restore_rope_changes (source, next->rope, CHAR_TO_BYTE (run.first) - BEG_BYTE,
+                              CHAR_TO_BYTE (run.last) - BEG_BYTE);
+      note_prepared_change (*start);
+      publish_buffer_edit (candidate);
+    }
+  unbind_to (refs, Qnil);
+  *start = run.first;
+  *end = run.last;
+  return true;
+}
+#endif
+
 /* Based on CTX, case region in a multibyte buffer from *STARTP to *ENDP.
 
    Return number of added characters (may be negative if more characters were
@@ -501,10 +688,9 @@ do_casify_multibyte_region (struct casing_context *ctx,
 	{
 	  /* Replace one character with the other(s), keeping text
 	     properties the same.  */
-	  replace_range_2 (pos, pos_byte, pos + 1, pos_byte + len,
-			   (const char *) buf.data, buf.len_chars,
-			   buf.len_bytes,
-			   0);
+          replace_case_range (pos, pos_byte, pos + 1, pos_byte + len,
+                              (const char *) buf.data, buf.len_chars,
+                              buf.len_bytes, Qnil, 0);
 	  added += (ptrdiff_t) buf.len_chars - 1;
 	  if (opoint > pos)
 	    opoint += (ptrdiff_t) buf.len_chars - 1;
@@ -537,12 +723,17 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
   if (start == end)
     /* Not modifying because nothing marked.  */
     return end;
-  modify_text (start, end);
+  struct buffer *target = current_buffer;
+  prepare_to_modify_buffer (start, end, NULL);
+  if (target != current_buffer || start < BEGV || end > ZV)
+    error ("Case conversion target changed during preparation");
+  mark_text_modified (start, end);
+  modiff_count version = CHARS_MODIFF;
   prepare_casing_context (&ctx, flag, true);
 
-#ifdef HAVE_TREE_SITTER
   ptrdiff_t start_byte = CHAR_TO_BYTE (start);
   ptrdiff_t old_end_byte = CHAR_TO_BYTE (end);
+#ifdef HAVE_TREE_SITTER
   struct ts_linecol start_linecol
     = treesit_linecol_maybe (start, start_byte,
 			     BUF_TS_LINECOL_POINT (current_buffer));
@@ -551,26 +742,28 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
 			      BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
-  ptrdiff_t orig_end = end;
-  record_delete (start, make_buffer_string (start, end, true), false);
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+  ptrdiff_t orig_start = start, orig_end = end;
+  if (!EQ (BVAR (current_buffer, undo_list), Qt)
+      || !NILP (Vbuffer_access_fontify_functions))
     {
-      record_insert (start, end - start);
-      added = do_casify_unibyte_region (&ctx, &start, &end);
+      Lisp_Object text = make_undo_text (start, start_byte, end, old_end_byte);
+      if (target != current_buffer || version != CHARS_MODIFF
+          || start < BEGV || end > ZV)
+        error ("Case conversion target changed during undo recording");
+      record_delete (start, text, false);
     }
-  else
+#ifdef EMACS_CORE
+  if (!casify_rope (&ctx, &start, &end, &added))
+#endif
     {
-      ptrdiff_t len = end - start, ostart = start;
-      added = do_casify_multibyte_region (&ctx, &start, &end);
-      record_insert (ostart, len + added);
+      note_prepared_change (start);
+      added = NILP (BVAR (current_buffer, enable_multibyte_characters))
+        ? do_casify_unibyte_region (&ctx, &start, &end)
+        : do_casify_multibyte_region (&ctx, &start, &end);
+      if (start >= 0)
+        note_in_place_change (start);
     }
-
-  if (start >= 0)
-    {
-      note_in_place_change (start);
-      signal_after_change (start, end - start - added, end - start);
-      update_compositions (start, end, CHECK_ALL);
-    }
+  record_insert (orig_start, orig_end - orig_start + added);
 #ifdef HAVE_TREE_SITTER
   ptrdiff_t new_end = orig_end + added;
   ptrdiff_t new_end_byte = CHAR_TO_BYTE (new_end);
@@ -579,6 +772,11 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
 			 start_linecol, old_end_linecol, new_end);
 #endif
 
+  if (start >= 0)
+    {
+      signal_after_change (start, end - start - added, end - start);
+      update_compositions (start, end, CHECK_ALL);
+    }
   return orig_end + added;
 }
 

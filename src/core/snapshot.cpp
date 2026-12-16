@@ -1009,6 +1009,50 @@ append_range (emacs_rope &result, const emacs_rope &source,
   return true;
 }
 
+emacs_rope *
+emacs_rope_map (const emacs_rope *source, size_t start, size_t end,
+                emacs_run_mapper map, void *context, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || !map || start > end || end > source->index.characters ())
+      return nullptr;
+    const auto &index = source->index;
+    auto result = std::make_unique<emacs_rope> ();
+    size_t retained = 0;
+    for (size_t slot = index.locate (start, true); start < end; ++slot)
+      {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t origin = entry.character_end - leaf.characters;
+        size_t stop = std::min (entry.character_end, end);
+        size_t a = leaf.byte_at (start - origin);
+        size_t b = leaf.byte_at (stop - origin);
+        const unsigned char *next = stop < end ? index[slot + 1].leaf.data.get () : nullptr;
+        emacs_utf8_chunk input {leaf.data.get () + a, b - a};
+        auto output = map (context, input, next);
+        if (output.data != input.data || output.size != input.size)
+          {
+            if ((!output.data && output.size)
+                || !append_range (*result, *source, retained, start)
+                || !result->fill ({{output.data, output.size}, {}}, 0, output.size))
+              return nullptr;
+            retained = stop;
+          }
+        start = stop;
+      }
+    if (!append_range (*result, *source, retained, index.characters ()))
+      return nullptr;
+    result->local = true;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 // Leaves end at scalar boundaries.  A valid leading byte cannot occur
 // inside a different scalar, so matching needs no character decoding.
 static size_t

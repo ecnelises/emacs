@@ -145,4 +145,33 @@
                            (* 1000 (float-time (time-subtract captured start)))
                            (* 1000 (float-time (time-subtract finish begin)))))))))))
 
+(defun core-benchmark-case (mib)
+  "Measure a sparse case edit and a dense expansion with undo enabled."
+  (dolist (kind '(sparse expansion))
+    (let* ((text (if (eq kind 'sparse)
+                     (concat "a" (make-string (- (* mib 1024 1024) 2) ?X) "b")
+                   (make-string 12000 ?ß)))
+           (expected (upcase text))
+           (gc-cons-threshold most-positive-fixnum)
+           (undo-outer-limit nil))
+      (dotimes (_ 3)
+        (garbage-collect)
+        (with-temp-buffer
+          (insert text)
+          (buffer-enable-undo)
+          (let* ((old (internal--buffer-snapshot))
+                 (start (current-time))
+                 (_case (upcase-region 1 (point-max)))
+                 (edited (current-time))
+                 (root (internal--buffer-snapshot old))
+                 (finish (current-time)))
+            (unless (and (equal expected (internal--snapshot-copy-text root))
+                         (equal text (internal--snapshot-copy-text old)))
+              (error "Case conversion failed"))
+            (princ (format "%s %d bytes edit %.3f with snapshot %.3f ms copied %d\n"
+                           kind (string-bytes text)
+                           (* 1000 (float-time (time-subtract edited start)))
+                           (* 1000 (float-time (time-subtract finish start)))
+                           (internal--snapshot-copied-bytes root)))))))))
+
 ;;; transaction-benchmark.el ends here

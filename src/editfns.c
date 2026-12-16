@@ -1964,7 +1964,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
 
 /* Detached roots own their leaves independently of any source buffer.
    Use the index totals for both concatenated fragments and branches.  */
-static Lisp_Object
+Lisp_Object
 detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 {
   struct emacs_rope_position end = emacs_rope_end (s->rope);
@@ -3267,6 +3267,25 @@ restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
     }
 }
 
+/* For byte-preserving edits, shared ranges already have the right
+   contents in the writable view.  Boundary leaves may have split.  */
+void
+restore_rope_changes (const struct emacs_rope *source,
+                      const struct emacs_rope *result, size_t first, size_t after)
+{
+  while (first < after)
+    {
+      size_t n, old;
+      const unsigned char *data = emacs_rope_span (result, first, &n);
+      const unsigned char *prior = emacs_rope_span (source, first, &old);
+      eassert (n && old);
+      size_t finish = min (after, first + min (n, old));
+      if (data != prior)
+        restore_rope_range (result, BEG_BYTE + first, BEG_BYTE + finish);
+      first = finish;
+    }
+}
+
 /* The before-change hook has run.  Recompute matches in its resulting
    text and retain the old root until all undo entries have been made.
    A fontification callback can observe intermediate edits and therefore
@@ -3314,19 +3333,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
             record_change (BEG + pos, 1);
           }
 
-      /* Substitution preserves leaf boundaries.  Shared spans already
-         have the correct bytes on both sides of the gap.  */
-      for (size_t offset = first; offset < after;)
-        {
-          size_t n, old;
-          const unsigned char *data = emacs_rope_span (next->rope, offset, &n);
-          const unsigned char *prior = emacs_rope_span (source, offset, &old);
-          eassert (n && old == n);
-          size_t finish = min (after, offset + n);
-          if (data != prior)
-            restore_rope_range (next->rope, BEG_BYTE + offset, BEG_BYTE + finish);
-          offset = finish;
-        }
+      restore_rope_changes (source, next->rope, first, after);
     }
   note_prepared_change (start);
   publish_buffer_edit (candidate);

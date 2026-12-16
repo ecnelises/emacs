@@ -144,7 +144,11 @@ replacement and their undo operations publish updated roots before
 after-change hooks run.  With the same root, subst-char-in-region
 searches Unicode text in the Rope and shares leaves without matches.
 It preserves character positions and supports equal-width replacements
-such as 字 to 文.  Untracked rewrites and raw bytes still require
+such as 字 to 文.  Region case commands also share unchanged text.
+When a character expands, as in ß to SS, other views keep the same
+narrowing boundaries and point follows the converted text.
+Ordinary markers keep their character positions.
+Untracked rewrites and raw bytes still require
 recapture.  An edit targets the requesting view and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.

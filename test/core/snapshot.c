@@ -497,6 +497,43 @@ staging (void)
   return 0;
 }
 
+static struct emacs_utf8_chunk
+map_run (void *context, struct emacs_utf8_chunk input, const unsigned char *next)
+{
+  const struct emacs_utf8_chunk *replacement = context;
+  return next && *next == 'y' ? *replacement : input;
+}
+
+static int
+mapping (void)
+{
+  enum { block = EMACS_ROPE_BLOCK_BYTES, size = 4 * block };
+  static unsigned char text[size];
+  memset (text, 'x', size);
+  text[block] = 'y';
+  size_t allocated, n, m;
+  struct emacs_rope *base = emacs_rope_capture (NULL, size, text, size, NULL, 0,
+                                                &allocated);
+  CHECK (base);
+  struct emacs_utf8_chunk output = {(const unsigned char *) "\xff", 1};
+  CHECK (!emacs_rope_map (base, block - 1, size, map_run, &output, &allocated));
+  CHECK (!emacs_rope_map (base, 0, size + 1, map_run, &output, &allocated));
+  CHECK (!emacs_rope_map (base, 0, size, NULL, &output, &allocated));
+  output = (struct emacs_utf8_chunk) {(const unsigned char *) "AB", 2};
+  struct emacs_rope *result = emacs_rope_map (base, block - 1, size - 1,
+                                               map_run, &output, &allocated);
+  CHECK (result && emacs_rope_copied (result) == 2);
+  CHECK (emacs_rope_span (result, block + 1, &n) == emacs_rope_span (base, block, &m));
+  CHECK (matches (base, text, size));
+  emacs_rope_release (base);
+  unsigned char edge[4];
+  CHECK (emacs_rope_end (result).character == size + 1);
+  CHECK (emacs_rope_copy (result, block - 2, block + 2, edge));
+  CHECK (!memcmp (edge, "xABy", 4));
+  emacs_rope_release (result);
+  return 0;
+}
+
 static int
 substitution (void)
 {
@@ -532,7 +569,10 @@ substitution (void)
 int
 main (void)
 {
-  int failure = substitution ();
+  int failure = mapping ();
+  if (failure)
+    return failure;
+  failure = substitution ();
   if (failure)
     return failure;
   failure = staging ();
