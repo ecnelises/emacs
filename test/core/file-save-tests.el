@@ -122,6 +122,30 @@
         (should (equal (core-saved-bytes path)
                        (encode-coding-string (buffer-string) 'utf-8-unix)))))))
 
+(ert-deftest core-save-async-after-narrowed-batch ()
+  (dolist (newline '(nil t))
+    (core-with-save-file
+      (setq-local require-final-newline newline)
+      (goto-char (point-max))
+      (insert (make-string 100000 ?中) "abc" (make-string 100000 ?😀))
+      (cf-emacs-buffer-snapshot)
+      (narrow-to-region 100005 100008)
+      (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[0 1 "文"] [2 3 "!!"]])
+      (let ((published (gethash buffer cf-emacs--snapshot-cache)) saved)
+        (should (eq t (core-save-result
+                       (lambda (_process)
+                         (setq saved (gethash buffer cf-emacs--snapshot-cache))))))
+        (if newline
+            (progn
+              (should-not (eq published saved))
+              (should (internal--snapshot-local-p saved)))
+          (should (eq published saved)))
+        (should (equal (buffer-string) "文b!!"))
+        (widen)
+        (should (eq newline (eq (char-before (point-max)) ?\n)))
+        (should (equal (core-saved-bytes path)
+                       (encode-coding-string (buffer-string) 'utf-8-unix)))))))
+
 (ert-deftest core-save-async-abort ()
   (dolist (action '(edit cancel rename kill readonly coding))
     (core-with-save-file

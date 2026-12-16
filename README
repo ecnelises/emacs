@@ -100,8 +100,9 @@ the command finishes.  Scheme scripts keep the same edit format.
 
 A snapshot taken after narrow-to-region contains only accessible text.
 When a current snapshot already covers that region, the editor shares
-its storage and keeps the wider snapshot available for the next save.
-Offsets still start at zero within the narrowed region.
+its storage.  If the cached snapshot covers the whole buffer, a batch
+edit in the narrowed region also updates the full snapshot for the
+next save.  Offsets still start at zero within the narrowed region.
 
 To read just one line, use (cf-emacs-snapshot-line-text snapshot 0)
 for the first line, including its terminating LF if present.  The

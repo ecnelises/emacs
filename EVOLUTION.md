@@ -316,7 +316,23 @@ The result owns its text independently. Reading this view leaves the
 wider root and its edit history in place. A later full-buffer save can
 therefore replay ordinary edits since that capture. If the view extends
 outside the root or the tick has changed, ordinary capture takes over.
-A transaction on the narrowed view publishes its own result as before.
+A narrowed transaction checks for a matching whole-buffer root before
+the first edit. If available, it holds that root across modification
+hooks. Buffer writes and hooks stay inside the restriction. For final
+verification, the editor translates the private batch from view-relative
+to buffer-relative character offsets, sharing replacement strings and
+immutable file fragments. It checks the full result while rollback is
+still possible and publishes that root to the cache. Without a current
+whole-buffer root, verification and publication use the accessible range.
+Public offsets and undo grouping are unchanged.
+
+A save can reuse the published root directly. If preparation adds a
+final newline, the next capture can replay that extra change. In six
+iterations on a 16 MiB ASCII buffer, each inserting one three-byte
+character through a batch in the middle 8 MiB, the next full capture
+previously copied about 8 MiB per iteration. It now reuses the batch
+result without copying any additional leaves. Building that result
+copied 16,388 to 32,771 bytes per iteration in the macOS terminal build.
 
 In a macOS terminal build, a 16 MiB ASCII buffer was captured once.
 Each of six iterations captured the middle 8 MiB, widened, inserted one

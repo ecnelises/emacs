@@ -38,6 +38,7 @@
   (let ((text (concat "\ufeff" (make-string 65532 ?a) "😀中\0\r\n\r\ne\u0301")))
     (core-with-read-file (encode-coding-string text 'utf-8-unix)
       (insert "<ab>")
+      (cf-emacs-buffer-snapshot)
       (narrow-to-region 2 4)
       (goto-char 3)
       (should (= (length text)
@@ -47,6 +48,9 @@
       (should (= (point) (point-min)))
       (widen)
       (should (equal (buffer-string) (concat "<a" text "b>")))
+      (should (equal (internal--snapshot-copy-text
+                      (gethash (current-buffer) cf-emacs--snapshot-cache))
+                     (buffer-string)))
       (undo-only 1)
       (should (equal (buffer-string) "<ab>")))))
 

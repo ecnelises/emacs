@@ -1005,6 +1005,7 @@
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-snapshot-enclosing-view core-save-async-after-narrowed-read
+                          core-snapshot-narrowed-batch core-save-async-after-narrowed-batch
                           core-save-async-backup-copy core-save-async-backup-conflicts
                           core-save-async-backup-versions core-save-async-short-stream
                           core-save-async-cancel-command core-snapshot-stop-stale-pipe

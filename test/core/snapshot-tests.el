@@ -558,6 +558,36 @@
       (should (equal (buffer-string) (cf-emacs-snapshot-text full)))
       (should-not (internal--snapshot-restrict parent)))))
 
+(ert-deftest core-snapshot-narrowed-batch ()
+  (dolist (prefix '("" "前😀"))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert prefix "abcde" (make-string 180000 ?中))
+      (let* ((original (cf-emacs-buffer-snapshot))
+             (start (1+ (length prefix)))
+             (after-change-functions
+              (list (lambda (&rest _)
+                      ;; Capture an intermediate root without displacing
+                      ;; the original used to verify the whole transaction.
+                      (should (= start (point-min)))
+                      (should (buffer-narrowed-p))
+                      (cf-emacs-buffer-snapshot)
+                      (garbage-collect)))))
+        (save-restriction
+          (narrow-to-region start (+ 5 start))
+          (cf-emacs-apply-edits (cf-emacs-buffer-snapshot)
+                                [[0 1 "😀文"] [2 4 ""] [5 5 "!"]])
+          (should (equal "😀文be!" (buffer-string)))
+          (should (equal "😀文be!" (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)))))
+        (let ((root (gethash (current-buffer) cf-emacs--snapshot-cache)))
+          (should (eq root (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+          (should (< (internal--snapshot-copied-bytes root) 70000))
+          (should (equal (internal--snapshot-copy-text root)
+                         (concat prefix "😀文be!" (make-string 180000 ?中)))))
+        (let ((after-change-functions nil))
+          (undo-only 1))
+        (should (equal (buffer-string) (cf-emacs-snapshot-text original)))))))
+
 (ert-deftest core-snapshot-restricted-splices ()
   (with-temp-buffer
     (insert "前缀" (make-string 120000 ?文) "后缀")
@@ -958,6 +988,7 @@
         (buffer-enable-undo)
         (insert "<abcd>")
         (set-buffer-modified-p nil)
+        (cf-emacs-buffer-snapshot)
         (narrow-to-region 2 6)
         (let ((calls 0))
           (add-hook hook
