@@ -5854,6 +5854,22 @@ wait_reading_process_output (intmax_t time_limit, int nsecs, int read_kbd,
 		}
 	    }
 
+	  /* Another readable descriptor (often the child's stderr)
+	     can keep the nonblocking poll above from dispatching
+	     sentinels.  We break before selecting that descriptor, so
+	     repeated waits for this exited child would never progress.
+	     Its output is now drained.  Honor JUST-THIS-ONE by avoiding
+	     a global notification pass for restricted waits.  */
+	  if (!just_wait_proc && wait_proc->tick != wait_proc->update_tick
+	      && CONSP (wait_proc->status)
+	      && (EQ (XCAR (wait_proc->status), Qexit)
+		  || EQ (XCAR (wait_proc->status), Qsignal)))
+	    {
+	      int notified = status_notify (NULL, wait_proc);
+	      if (got_some_output < notified)
+		got_some_output = notified;
+	    }
+
 	  if (read_some_bytes && do_display)
 	    redisplay_preserve_echo_area (10);
 

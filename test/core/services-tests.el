@@ -187,6 +187,33 @@
       (kill-buffer review)
       (should-not (process-live-p proc)))))
 
+(ert-deftest cf-process-exit-with-readable-stderr ()
+  (skip-unless (executable-find "sh"))
+  (with-temp-buffer
+    (let* (calls
+           (err (make-pipe-process :name "cf-stderr" :noquery t
+                                   :filter #'ignore :sentinel #'ignore))
+           (proc (make-process
+                  :name "cf-writer" :command '("sh" "-c" "printf out; printf err >&2")
+                  :buffer (current-buffer) :connection-type 'pipe :stderr err :noquery t
+                  :sentinel (lambda (p _msg)
+                              (push (list (process-status p)
+                                          (with-current-buffer (process-buffer p)
+                                            (buffer-string)))
+                                    calls)))))
+      (unwind-protect
+          (progn
+            ;; Let SIGCHLD arrive without draining either pipe first.
+            (let ((deadline (+ 2 (float-time))))
+              (while (and (eq (process-status proc) 'run)
+                          (< (float-time) deadline))))
+            (should (eq (process-status proc) 'exit))
+            (should-not calls)
+            (dotimes (_ 3) (accept-process-output proc 0.01))
+            (should (equal calls '((exit "out")))))
+        (delete-process proc)
+        (delete-process err)))))
+
 (ert-deftest cf-snapshot-check-pipe ()
   (skip-unless (cf-emacs-capability-p 'snapshot-check))
   (require 'cf-emacs-check)
@@ -897,7 +924,12 @@
                           (accept-process-output proc 0.02)))
                       (should-not answers)
                       (cf-emacs-chez-cancel proc))
-                    (with-timeout (5 (ert-fail "Streaming reply timed out"))
+                    (with-timeout
+                        (5 (ert-fail
+                            (list "Streaming reply timed out" mode (process-status proc)
+                                  :sent (internal--process-snapshot-sent-p proc)
+                                  :received (and (buffer-live-p (process-buffer proc))
+                                                 (buffer-size (process-buffer proc))))))
                       (while (not answers) (accept-process-output proc 0.02)))
                     (should (= 1 (length answers)))
                     (should-not (buffer-live-p (process-buffer proc)))

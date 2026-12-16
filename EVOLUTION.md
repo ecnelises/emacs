@@ -1678,6 +1678,11 @@ the accessible start, including combining marks separately. Empty ranges
 insert text. Overlap, stale replies, invalid ranges and process failures
 reject the batch. The optional callback receives an edit count or error object.
 Stdout is parsed as strict UTF-8 JSON. Diagnostics on stderr are separate.
+When waiting for an exited child with `accept-process-output`, Emacs
+drains its remaining output and dispatches pending exit notifications
+even if another descriptor is readable. This avoids starving a completion
+callback when stderr is still pending. The extra notification pass does
+not run for waits restricted with `JUST-THIS-ONE`.
 Concurrent callbacks can arrive in either order.
 
 Check `(cf-emacs-capability-p 'async-snapshot-input)` for nonblocking
