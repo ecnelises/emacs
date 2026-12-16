@@ -151,7 +151,9 @@ Keep each host configuration in its own directory.
    includes the dump and services and assembles the macOS development
    bundle. The editor.bytecode test checks coverage of the cf-emacs
    sources and verifies that normal feature loading finds the generated
-   bytecode. The Eglot tests use the same load path as the editor.
+   bytecode and its corresponding sources. On macOS editor.cocoa-bytecode
+   runs the same checks through Emacs.app. The Eglot tests use the same
+   load path as the editor.
 
 Use CMake as the entry point for rebuilds. Running Make directly inside
 a preset directory bypasses native dependency tracking. Native Elisp
@@ -176,18 +178,26 @@ regenerating the bootstrap dump.
 
 Register each new service and its required providers in
 `cmake/ServiceLisp.cmake`. CMake orders the byte compiler invocations by
-these dependencies. The resulting .elc files live next to their sources
-on the development load path, so cleaning one preset can remove bytecode
-used by another. Rebuild before switching presets. The compiler uses
-`load-prefer-newer` during compilation only. Restart an editor that
-already loaded the previous definitions.
+these dependencies. Each preset owns a flat `editor/service-lisp`
+directory containing compiled libraries and symbolic links to the
+corresponding sources. Use distinct library basenames. The development
+editor searches that directory before the checkout's Lisp tree. Emacs.app
+uses a link in Contents/Resources to the Cocoa preset's directory. The
+dump process keeps its original search path. Explicit EMACSLOADPATH
+entries still take precedence when placed before the default path.
+
+Run the build for each preset after editing a service library. The
+compiler uses `load-prefer-newer` during compilation only. Restart an
+editor that already loaded the previous definitions. Preloaded Lisp
+and charset generation still write shared files in the checkout.
 
 In an incremental terminal build, updating the timestamp on
 `cf-emacs-check.el` rebuilt that file and seven dependents. Neither temacs
 nor the portable dump changed. The next build compiled no service files.
-In the Linux guest, moving cf-emacs-eglot.elc out of the source tree and
-rebuilding regenerated just that library and cf-emacs-rename.elc. The
-bytecode load test passed again.
+Moving cf-emacs-eglot.elc out of the terminal preset and rebuilding
+regenerated just that library and cf-emacs-rename.elc. The Cocoa preset
+and existing bytecode in the checkout kept their inode numbers and
+modification times. The bytecode load test passed again.
 
 A separate Autotools build still compiles and links its own editor.
 Presets use no pre-existing build/ objects. Generated Lisp and charset

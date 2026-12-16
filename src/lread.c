@@ -5323,6 +5323,18 @@ load_path_check (Lisp_Object lpath)
     }
 }
 
+#ifdef EMACS_CORE
+/* CMake builds on-demand libraries separately for each preset.  Look
+   next to the development tree's Lisp directory, never relative to
+   the working directory or an arbitrary invocation symlink.  */
+static Lisp_Object
+prepend_service_lisp (Lisp_Object root, Lisp_Object path)
+{
+  Lisp_Object dir = Fexpand_file_name (build_string ("service-lisp"), root);
+  return NILP (Ffile_accessible_directory_p (dir)) ? path : Fcons (dir, path);
+}
+#endif
+
 /* Return the default load-path, to be used if EMACSLOADPATH is unset.
    This does not include the standard site-lisp directories
    under the installation prefix (i.e., PATH_SITELOADSEARCH),
@@ -5438,6 +5450,9 @@ load_path_default (void)
               if (NILP (Fmember (tem, lpath)))
                 lpath = Fcons (tem, lpath);
 
+#ifdef EMACS_CORE
+              lpath = prepend_service_lisp (Vinstallation_directory, lpath);
+#endif
               if (!no_site_lisp)
                 {
                   tem = Fexpand_file_name (build_string ("site-lisp"),
@@ -5453,6 +5468,12 @@ load_path_default (void)
         } /* Vinstallation_directory != Vsource_directory */
 
     } /* if Vinstallation_directory */
+#if defined EMACS_CORE && defined NS_SELF_CONTAINED
+  /* In a development app, ns_relocate resolves the default Lisp
+     directory to an absolute path under Contents/Resources.  */
+  else if (CONSP (lpath) && !NILP (Ffile_name_absolute_p (XCAR (lpath))))
+    lpath = prepend_service_lisp (Ffile_name_directory (XCAR (lpath)), lpath);
+#endif
 
   return lpath;
 }

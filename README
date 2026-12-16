@@ -328,7 +328,8 @@ Quick start from the checkout root
 
 Use CMake 3.25 or newer, Ninja, C and C++23 compilers, GNU Make and
 the build dependencies listed in INSTALL.REPO and INSTALL.  Build
-one editor preset at a time because they share generated Lisp files.
+one editor preset at a time because they still share generated
+preloaded Lisp and charset files.
 
 The terminal preset has been tested on macOS and ARM64 Alpine Linux.
 On Alpine include linux-headers for gnulib.  See EVOLUTION.md for the
@@ -341,9 +342,10 @@ For a terminal editor on a Unix host, run
     ctest --preset terminal
     out/terminal/editor/src/emacs -Q -nw
 
-The normal build also compiles Eglot and the fork's cf-emacs libraries.
-After editing those Lisp sources, you can rebuild just their target and
-its prerequisites.  Restart the editor to pick up already loaded code.
+The normal build compiles Eglot and the fork's cf-emacs libraries in
+each preset's own editor/service-lisp directory.  After editing those
+sources, rebuild the target for the editor you use.  Restart the editor
+to pick up changes to libraries already loaded.
 
     cmake --build --preset terminal --target editor_services
     ctest --preset terminal -R '^editor\.bytecode$'

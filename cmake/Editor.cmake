@@ -292,6 +292,12 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
         -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
         -f core-check-cocoa-and-exit
       DEPENDS emacs USES_TERMINAL VERBATIM)
+    if(TARGET editor_services)
+      add_test(NAME editor.cocoa-bytecode COMMAND ${run_clean}
+        "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs" -Q --batch
+        -l "${PROJECT_SOURCE_DIR}/test/core/service-bytecode.el"
+        -f core-check-service-bytecode ${service_bytecode})
+    endif()
     add_test(NAME editor.cocoa-bundle
       COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs" -Q --batch
         -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"

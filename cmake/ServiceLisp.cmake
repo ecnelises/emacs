@@ -1,22 +1,28 @@
 # These libraries are loaded on demand.  Keep them out of the preload
-# stamp so an extension edit never causes a new portable dump.  Both
-# terminal load-path and the development app point to the checkout.
+# stamp so an extension edit never causes a new portable dump.  Keep
+# source links beside the bytecode for find-function and load-prefer-newer.
+set(service_dir "${editor_dir}/service-lisp")
+file(MAKE_DIRECTORY "${service_dir}")
 add_custom_target(editor_dump DEPENDS "${dump_dir}/emacs" "${dump_dir}/emacs.pdmp")
 
 function(editor_service name)
   set(source "${PROJECT_SOURCE_DIR}/lisp/${name}.el")
+  get_filename_component(base "${name}" NAME)
+  set(link "${service_dir}/${base}.el")
   set(inputs "${source}" "${CMAKE_CURRENT_FUNCTION_LIST_FILE}"
       "${PROJECT_SOURCE_DIR}/lisp/emacs-lisp/bytecomp.el"
       "${PROJECT_SOURCE_DIR}/lisp/emacs-lisp/byte-opt.el")
   foreach(dep IN LISTS ARGN)
-    list(APPEND inputs "${PROJECT_SOURCE_DIR}/lisp/${dep}.elc")
+    get_filename_component(provider "${dep}" NAME)
+    list(APPEND inputs "${service_dir}/${provider}.elc")
   endforeach()
-  add_custom_command(OUTPUT "${source}c"
+  add_custom_command(OUTPUT "${link}c" BYPRODUCTS "${link}"
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${source}" "${link}"
     COMMAND ${run_clean} "${dump_dir}/emacs" -Q --batch
-      --eval "(setq load-prefer-newer t)" -f batch-byte-compile "${source}"
+      --eval "(setq load-prefer-newer t)" -f batch-byte-compile "${link}"
     DEPENDS editor_dump ${inputs}
     COMMENT "Compiling ${name}.el" VERBATIM)
-  set(service_bytecode ${service_bytecode} "${source}c" PARENT_SCOPE)
+  set(service_bytecode ${service_bytecode} "${link}c" PARENT_SCOPE)
 endfunction()
 
 # Compile providers first.  Macro and cl-defstruct consumers must be
