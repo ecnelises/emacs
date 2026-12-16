@@ -148,6 +148,25 @@
         (should (buffer-modified-p))
         (should (equal (buffer-string) "newold\n"))))))
 
+(ert-deftest core-save-async-tick-watch ()
+  (skip-unless (fboundp 'internal--file-tick-watch))
+  (core-with-save-file
+    ;; Force a fresh guard without depending on the host's tick rate.
+    (let* ((future (time-add (current-time) 1))
+           (watch (internal--file-tick-watch path future)))
+      (should-not (internal--file-tick-watch path 0))
+      (should-not (memq watch '(nil t)))
+      (should-not (internal--file-tick-clean-p t))
+      (write-region "ext\n" nil path nil 'silent)
+      (should-not (internal--file-tick-clean-p watch))
+      (should-not (internal--file-tick-clean-p watch))
+      ;; Even when the recorded timestamps match, a dirty guard wins.
+      (revert-buffer t t)
+      (setq files--visited-tick watch)
+      (insert "draft")
+      (should-error (cf-emacs-save-buffer-async) :type 'user-error)
+      (should (equal (core-saved-bytes path) "ext\n")))))
+
 (ert-deftest core-save-async-version-history ()
   (core-with-save-file
     (let ((mtime (visited-file-modtime)))

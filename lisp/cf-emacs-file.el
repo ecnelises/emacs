@@ -195,8 +195,8 @@ the character count on success or an error object on failure."
                   (after-insert-file-set-coding (buffer-size) t))
                 ;; From here hooks may edit or display the buffer.  Keep
                 ;; those edits even if a later hook signals an error.
-                (setq files--visited-ctime (file-attribute-status-change-time attrs)
-                      published t)
+                (files--record-visited-version path (file-attribute-status-change-time attrs))
+                (setq published t)
                 (files--finish-visit path (abbreviate-file-name true)
                                      (file-attribute-file-identifier attrs)
                                      nil nil nil)

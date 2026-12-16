@@ -13,6 +13,11 @@
 (declare-function internal--process-snapshot-sent-p "process.c" (process))
 (declare-function internal--commit-staged-file "fileio.c" (staged snapshot sealed expected &optional backup coding))
 
+(declare-function internal--file-tick-clean-p "fileio.c" (watch))
+
+(defun cf-emacs--tick-clean-p (watch)
+  (or (null watch) (internal--file-tick-clean-p watch)))
+
 (defvar-local cf-emacs--saving nil "Non-nil during an asynchronous save.")
 (put 'cf-emacs--saving 'permanent-local t)
 
@@ -60,13 +65,13 @@
                  (time-equal-p (visited-file-modtime) (file-attribute-modification-time attrs))
                  (verify-visited-file-modtime (current-buffer)))
       (user-error "File changed since visit"))
-    (unless (and files--visited-ctime
+    (unless (and files--visited-ctime (cf-emacs--tick-clean-p files--visited-tick)
                  (time-equal-p files--visited-ctime (file-attribute-status-change-time attrs)))
       (user-error "File status changed since visit or save"))
     version))
 
 (cl-defstruct (cf-emacs--backup (:constructor cf-emacs--make-backup))
-  path previous prune)
+  path previous guard prune)
 
 (defun cf-emacs--version-header (version)
   "Serialize VERSION exactly as the native workers do."
@@ -96,9 +101,12 @@
                        (= (user-uid) (file-attribute-user-id prior))
                        (not (file-equal-p file path))
                        (not (equal file target)))
-              (push (cons file (cf-emacs--file-version prior)) prune))))
+              (push (list file (cf-emacs--file-version prior)
+                          (files--tick-watch file (file-attribute-status-change-time prior)))
+                    prune))))
         (cf-emacs--make-backup
          :path target :prune prune
+         :guard (and attrs (files--tick-watch target (file-attribute-status-change-time attrs)))
          :previous (and attrs (cf-emacs--version-header
                                (cf-emacs--file-version attrs))))))))
 
@@ -148,6 +156,8 @@ If BACKUP was planned, publish it before installing the new text."
           (error "File coding changed during save"))
         (let ((recent (recent-auto-save-p))
               (inhibit-quit t))
+          (when (and backup (not (cf-emacs--tick-clean-p (cf-emacs--backup-guard backup))))
+            (error "Backup changed during save"))
           (internal--commit-staged-file
            (expand-file-name "data" (caar stages))
            (cf-emacs--snapshot-storage snapshot) sealed expected
@@ -165,8 +175,8 @@ If BACKUP was planned, publish it before installing the new text."
                                 (cl-subseq (mapcar #'string-to-number
                                                    (split-string sealed)) 0 5)))
               (error "File replaced again after save"))
-            (setq files--visited-ctime (file-attribute-status-change-time attrs)
-                  buffer-file-number (file-attribute-file-identifier attrs)
+            (files--record-visited-version path (file-attribute-status-change-time attrs))
+            (setq buffer-file-number (file-attribute-file-identifier attrs)
                   buffer-file-coding-system (aref cf-emacs--file-codings coding)))
           (when backup (setq buffer-backed-up t))
           (set-buffer-modified-p nil)
@@ -175,7 +185,8 @@ If BACKUP was planned, publish it before installing the new text."
         (when backup
           (dolist (entry (cf-emacs--backup-prune backup))
             (with-demoted-errors "File saved, backup cleanup failed: %S"
-              (when (equal (cdr entry) (cf-emacs--file-version (file-attributes (car entry))))
+              (when (and (cf-emacs--tick-clean-p (nth 2 entry))
+                         (equal (cadr entry) (cf-emacs--file-version (file-attributes (car entry)))))
                 (delete-file (car entry))))))
         (with-demoted-errors "File saved, post-save error: %S"
           (vc-after-save)

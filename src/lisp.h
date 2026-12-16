@@ -4909,14 +4909,15 @@ XMODULE_FUNCTION (Lisp_Object o)
   return XUNTAG (o, Lisp_Vectorlike, struct Lisp_Module_Function);
 }
 
+#if defined HAVE_MODULES || defined EMACS_CORE
+extern Lisp_Object make_user_ptr (void (*finalizer) (void *), void *p);
+#endif
+
 #ifdef HAVE_MODULES
 /* A function pointer type good enough for lisp.h.  Actual module
    function pointers are of a different type that relies on details
    internal to emacs-module.c.  */
 typedef void (*module_funcptr) (void);
-
-/* Defined in alloc.c.  */
-extern Lisp_Object make_user_ptr (void (*finalizer) (void *), void *p);
 
 /* Defined in emacs-module.c.  */
 extern Lisp_Object funcall_module (Lisp_Object, ptrdiff_t, Lisp_Object *);

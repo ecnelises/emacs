@@ -9,13 +9,14 @@ and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 | Preset | Output | Verification |
 | --- | --- | --- |
 | `core` | C++23 library, hexl and standalone tests | Tested on macOS with Clang and GCC |
-| `terminal` | Terminal Emacs with portable dump | Built and tested on macOS, including a clean source tree |
+| `terminal` | Terminal Emacs with portable dump | Built and tested on macOS and ARM64 Alpine Linux |
 | `cocoa` | Development Emacs.app | Built and tested on macOS, including graphical frames |
 
 The standalone helper and eleven core tests ran in an ARM64 Linux
-guest after a [static cross-build](#static-linux-helper). A native Linux
-editor build and test run remain open. On Windows only the portable
-preset is offered and it has not been verified there.
+guest after a [static cross-build](#static-linux-helper). The full
+terminal editor also built natively in an ARM64 Linux guest with GCC
+14.2, musl and CMake 3.31.7. On Windows only the portable preset is
+offered and it has not been verified there.
 The full editor depends on Unix host configuration. The current
 editor uses the gap buffer, Elisp and conservative GC. The C++ handle
 tests simulate relocation. The collector does not relocate objects.
@@ -37,6 +38,23 @@ cmake --build --preset terminal
 ctest --preset terminal
 out/terminal/editor/src/emacs -Q -nw
 ```
+
+On Alpine 3.22 the following packages were used in a disposable guest.
+Include `linux-headers` for gnulib's copy-file-range implementation.
+Use an ordinary user for the build and tests after installing packages.
+
+```sh
+apk add build-base linux-headers cmake ninja autoconf automake texinfo \
+  ncurses ncurses-dev gnutls-dev zlib-dev jansson-dev python3 bash \
+  findutils coreutils diffutils grep sed gawk perl gzip tar pkgconf util-linux-misc
+```
+
+The Linux 6.12.28 guest ran the terminal suite on tmpfs with 34 CTest
+passes and one skip (`editor.chez`, Chez unavailable). Individual ERT
+cases requiring a GUI or kqueue skipped as well. The five extra terminal
+targets for keyboard input, layout, colors, RGB and synchronized output
+also passed. The macOS Clang plugin checks run separately from this GCC
+configuration. No Linux graphical build was tested.
 
 For the macOS GUI, use the application bundle so the Cocoa runtime can
 locate the Lisp libraries, DOC and helper programs even when launched
@@ -1107,8 +1125,9 @@ for 20 rounds, then edited and submitted both branches. Both proposals
 applied locally, retaining text typed during the exchange. The median
 interval between consecutive read requests at the editor was 0.633 ms
 over 19 intervals. This includes processing on both ends of the local
-virtual link and excludes SSH startup. Physical hosts, WAN latency and
-the Python example on Linux remain untested.
+virtual link and excludes SSH startup. The Linux editor also tested
+the Python example locally through `editor.peer-pipe`. Physical hosts
+and WAN latency remain untested.
 
 ### Recover a detached draft
 
@@ -1256,8 +1275,9 @@ The ARM64 Linux guest passed conditional reads, batched edits, lock
 conflicts and reviewed saves on tmpfs and a temporary disk mounted
 with the ext4 driver. The latter also verified that a failed save
 preserved user extended attributes and the original file. This check
-is conditional on filesystem support. Separate machines and a full
-Linux editor session remain unverified.
+is conditional on filesystem support. The native Linux terminal editor
+passed all 54 page tests, including draft recovery and ambiguous boundary
+rejection with the local SSH stand-in. Separate machines remain untested.
 
 ### Asynchronous file insertion
 
@@ -1481,8 +1501,21 @@ page and root. The editor can verify the encoded size, including every
 extra CR in DOS output, without scanning the full snapshot again.
 
 Special permission bits are rejected. macOS uses copyfile metadata
-copying. The Linux path refuses extended attributes and has not been
-verified on Linux. Existing public Elisp and Chez calls require no
+copying. Linux refuses extended attributes. On Linux 6.12 tmpfs an
+equal-length rewrite with restored mtime could also retain ctime within
+a single coarse clock tick. This let the original, a staged file or a
+backup change undetected. Linux CMake builds now watch fresh local
+versions with inotify until the tick advances. The editor checks the
+queue directly before saving. Events invalidate the guard even after
+its descriptor closes. Setup failures prevent async replacement or
+pruning of the affected file. A timer normally retires the watch after
+100 ms. The worker waits for a fresh stage's tick to pass before
+reporting its version, with a bounded wait and a watch on the private
+staging directory. The editor does not sleep for this check.
+
+These checks complement the metadata comparisons. They cannot detect
+changes before watch registration or protect against every filesystem's
+timestamp granularity. Existing public Elisp and Chez calls require no
 signature changes. Advice on the internal `find-file-noselect-1`
 should accept and forward its new optional trailing ctime argument.
 
@@ -2442,8 +2475,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Verify draft recovery with a Linux editor and test reviewed
-   saves and idle notifications between physical machines.
+6. Test reviewed saves, draft recovery and idle notifications over SSH
+   between physical machines, including a native Linux editor.
    Compare parallel SSH startup on physical hosts with the
    loopback forwarding results above.
    Measure peer round-trip costs on higher-latency links. Keep the local

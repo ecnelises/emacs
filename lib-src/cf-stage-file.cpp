@@ -2,14 +2,51 @@
 // Stage the snapshot and optional backup beside their destinations.
 // Only the editor can publish either file.
 #include "file-stage.h"
+#ifdef __linux__
+# include <sys/inotify.h>
+# include <time.h>
+#endif
 
 namespace {
 enum Status { ok, usage, unsafe_file, create_error, write_error, metadata_error };
 
 using emacs_stage::send_all;
 
+#ifdef __linux__
+// Do not hand a same-tick timestamp to the editor as a stable seal.
+// Wait in the worker only.  The private staging directory must remain
+// unchanged until a subsequent write would advance the file's ctime.
+bool
+stable_tick (const char *directory, const timespec &stamp)
+{
+  timespec now;
+  auto elapsed = [&] {
+    return clock_gettime (CLOCK_REALTIME_COARSE, &now) == 0
+      && (stamp.tv_sec < now.tv_sec
+          || (stamp.tv_sec == now.tv_sec && stamp.tv_nsec < now.tv_nsec));
+  };
+  if (elapsed ())
+    return true;
+  int fd = inotify_init1 (IN_NONBLOCK | IN_CLOEXEC);
+  if (fd < 0)
+    return false;
+  bool stable = false;
+  if (inotify_add_watch (fd, directory, IN_MODIFY | IN_ATTRIB | IN_DELETE
+                         | IN_MOVE | IN_MOVE_SELF | IN_DELETE_SELF) >= 0)
+    {
+      constexpr timespec pause {0, 500000};
+      for (int i = 0; i < 200 && !elapsed (); ++i)
+        nanosleep (&pause, nullptr);
+      char events[4096];
+      stable = elapsed () && read (fd, events, sizeof events) < 0 && errno == EAGAIN;
+    }
+  close (fd);
+  return stable;
+}
+#endif
+
 Status
-seal (int output, const struct stat &original, bool backup)
+seal (int output, const struct stat &original, bool backup, const char *directory)
 {
   if (fsync (output) < 0)
     return write_error;
@@ -18,13 +55,18 @@ seal (int output, const struct stat &original, bool backup)
       || result.st_gid != original.st_gid || result.st_mode != original.st_mode
       || result.st_nlink != 1 || (backup && result.st_size != original.st_size))
     return metadata_error;
+#ifdef __linux__
+  if (!stable_tick (directory, result.st_ctim))
+    return unsafe_file;
+#endif
   char header[EMACS_FILE_VERSION_SIZE];
   int len = emacs_file_version (header, &result);
   return len && send_all (STDOUT_FILENO, header, len) ? ok : write_error;
 }
 
 Status
-stage (int source, int output, const struct stat &original, bool backup, int coding)
+stage (int source, int output, const struct stat &original, bool backup, int coding,
+       const char *directory)
 {
   if (!backup && (coding & EMACS_FILE_BOM)
       && !send_all (output, "\xef\xbb\xbf", 3))
@@ -73,7 +115,7 @@ stage (int source, int output, const struct stat &original, bool backup, int cod
     }
   if (!emacs_stage::preserve_metadata (source, output, original, backup))
     return metadata_error;
-  return seal (output, original, backup);
+  return seal (output, original, backup, directory);
 }
 
 Status
@@ -98,8 +140,8 @@ stage_in (int source, const struct stat &original, const char *path, bool backup
   close (dir);
   if (output < 0)
     return create_error;
-  Status result = cloned ? seal (output, original, true)
-                         : stage (source, output, original, backup, coding);
+  Status result = cloned ? seal (output, original, true, path)
+                         : stage (source, output, original, backup, coding, path);
   return close (output) < 0 && result == ok ? write_error : result;
 }
 }

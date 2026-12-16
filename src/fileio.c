@@ -105,6 +105,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <stat-time.h>
 #ifdef EMACS_CORE
 # include "core/file-version.h"
+# if defined __linux__ && defined CLOCK_REALTIME_COARSE
+#  include <sys/inotify.h>
+#  define FILE_TICK_WATCH 1
+# endif
 # include "core/snapshot.h"
 #endif
 #include <tempname.h>
@@ -2726,6 +2730,96 @@ is case-insensitive.  */)
 }
 
 #ifdef EMACS_CORE
+#ifdef FILE_TICK_WATCH
+/* Some Linux filesystems assign ctime from the current coarse clock
+   tick.  Rewriting the same number of bytes and restoring mtime during
+   that tick can defeat all the stat checks.  Watch just that interval,
+   independently of file-notify event dispatch or Lisp callbacks.  */
+struct file_tick_watch
+{
+  struct timespec stamp;
+  int fd;
+  bool changed;
+};
+
+static void
+free_file_tick_watch (void *ptr)
+{
+  struct file_tick_watch *watch = ptr;
+  if (watch)
+    {
+      if (watch->fd >= 0)
+        emacs_close (watch->fd);
+      xfree (watch);
+    }
+}
+
+DEFUN ("internal--file-tick-watch", Finternal__file_tick_watch,
+       Sinternal__file_tick_watch, 2, 2, 0,
+       doc: /* Guard local PATH if CTIME shares the current Linux clock tick.
+Return nil for an older timestamp, or t if a needed watch failed.  */)
+  (Lisp_Object path, Lisp_Object ctime)
+{
+  struct timespec stamp = lisp_time_argument (ctime), now;
+  if (clock_gettime (CLOCK_REALTIME_COARSE, &now) != 0)
+    return Qt;
+  if (timespec_cmp (stamp, now) < 0)
+    return Qnil;
+  CHECK_STRING (path);
+  path = ENCODE_FILE (path);
+  CHECK_STRING_NULL_BYTES (path);
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&path, 1);
+  Lisp_Object token = make_user_ptr (free_file_tick_watch, NULL);
+  record_gc_roots (&token, 1);
+  struct file_tick_watch *watch = xmalloc (sizeof *watch);
+  XUSER_PTR (token)->p = watch;
+  watch->stamp = now;
+  watch->changed = false;
+  watch->fd = inotify_init1 (IN_NONBLOCK | IN_CLOEXEC);
+  if (watch->fd < 0
+      || inotify_add_watch (watch->fd, SSDATA (path),
+                            IN_MODIFY | IN_ATTRIB | IN_MOVE_SELF | IN_DELETE_SELF) < 0)
+    {
+      free_file_tick_watch (watch);
+      XUSER_PTR (token)->p = NULL;
+      token = Qt;
+    }
+  return unbind_to (roots, token);
+}
+
+DEFUN ("internal--file-tick-clean-p", Finternal__file_tick_clean_p,
+       Sinternal__file_tick_clean_p, 1, 1, 0,
+       doc: /* Check WATCH and retire its descriptor after the guarded tick.
+Any event, including queue overflow, permanently invalidates WATCH.  */)
+  (Lisp_Object watch)
+{
+  if (!USER_PTRP (watch) || XUSER_PTR (watch)->finalizer != free_file_tick_watch)
+    return Qnil;
+  struct file_tick_watch *w = XUSER_PTR (watch)->p;
+  if (!w)
+    return Qnil;
+  if (w->fd >= 0)
+    {
+      struct timespec now;
+      bool elapsed = (clock_gettime (CLOCK_REALTIME_COARSE, &now) == 0
+                      && timespec_cmp (w->stamp, now) < 0);
+      char event[sizeof (struct inotify_event)];
+      ssize_t n;
+      do
+        n = read (w->fd, event, sizeof event);
+      while (n < 0 && errno == EINTR);
+      w->changed = n >= 0 || errno != EAGAIN;
+      if (elapsed || w->changed)
+        {
+          emacs_close (w->fd);
+          w->fd = -1;
+        }
+    }
+  return w->changed ? Qnil : Qt;
+}
+#endif
+
 /* Check both names immediately before rename.  Unlike rename-file, this
    operation cannot fall back to copying across file systems.  */
 static bool
@@ -7140,6 +7234,10 @@ This includes interactive calls to `delete-file' and
   defsubr (&Sdelete_file_internal);
   defsubr (&Sfile_name_case_insensitive_p);
 #ifdef EMACS_CORE
+#ifdef FILE_TICK_WATCH
+  defsubr (&Sinternal__file_tick_watch);
+  defsubr (&Sinternal__file_tick_clean_p);
+#endif
   defsubr (&Sinternal__commit_staged_file);
 #endif
   defsubr (&Srename_file);
