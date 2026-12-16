@@ -44,6 +44,9 @@ readers operate independently.  The default allows parallel opens."
 (defvar-local cf-emacs-remote--cache-size nil
   "Last published file size, retained across opens to clip cache lookups.")
 (defvar-local cf-emacs-remote--reused nil)
+(defvar-local cf-emacs-remote--delta-supported nil)
+(defvar-local cf-emacs-remote--delta-request nil)
+(defvar-local cf-emacs-remote--skipped 0)
 (defconst cf-emacs-remote--block 32768)
 (defconst cf-emacs-remote--max-width 8)
 (defconst cf-emacs-remote--draft-limit
@@ -83,7 +86,7 @@ and after disconnection return nil."
 (defvar-local cf-emacs-remote--input "")
 (defvar-local cf-emacs-remote--incoming nil)
 (cl-defstruct (cf-emacs-remote--body (:copier nil))
-  page size start remaining chunks)
+  page size start remaining chunks digest lengths)
 (defvar-local cf-emacs-remote--failure nil)
 ;; The version counts accepted page reads and draft edits on this pipe.
 (defvar-local cf-emacs-remote--revision 0)
@@ -130,7 +133,8 @@ and after disconnection return nil."
       (delete-process proc)))
   (unless retry (cf-emacs-remote--release-opening))
   (cf-emacs-remote--clear-search)
-  (setq cf-emacs-remote--protocol nil cf-emacs-remote--features nil
+  (setq cf-emacs-remote--delta-request nil
+        cf-emacs-remote--protocol nil cf-emacs-remote--features nil
         cf-emacs-remote--process nil cf-emacs-remote--stderr nil
         cf-emacs-remote--pending nil cf-emacs-remote--input ""
         cf-emacs-remote--incoming nil cf-emacs-remote--recover-from nil
@@ -168,7 +172,10 @@ and after disconnection return nil."
           (format " %s/%d   Byte %d of %d%s"
                   (cf-emacs-remote--page-label) (cf-emacs-remote--last)
                   cf-emacs-remote--start cf-emacs-remote--size
-                  (if cf-emacs-remote--reused "   Revalidated" ""))))
+                  (cond (cf-emacs-remote--reused "   Revalidated")
+                        ((> cf-emacs-remote--skipped 0)
+                         (format "   Reused %d bytes" cf-emacs-remote--skipped))
+                        (t "")))))
    (if (eq cf-emacs-remote--protocol 1) "   Legacy helper: local drafts only" "")
    (if cf-emacs-remote--recover-from "   m Review recovery" "")
    "   n/p Next/previous   g Jump   / ? Find   . , Repeat   w Width   e Draft   r Refresh   q Close"))
@@ -494,9 +501,23 @@ Across opens these bytes are only a candidate for a digest comparison."
     (setq cf-emacs-remote--cache entries cf-emacs-remote--cache-size size)))
 
 (defun cf-emacs-remote--request (page width)
-  "Offer the exact cached range for content comparison by the helper."
+  "Offer a range digest or individual page digests for host validation."
   (let ((bytes (cf-emacs-remote--cached page width)))
-    (cond (bytes (format "C %s %s%d\n" (internal--page-digest bytes)
+    ;; A live session cannot change version.  Prefer one short digest
+    ;; for a complete hit there, but offer individual pages on refresh.
+    (setq cf-emacs-remote--delta-request
+          (and cf-emacs-remote--delta-supported (> width 1)
+               (or (not bytes) (not cf-emacs-remote--size))
+               (cl-loop for i from page below (+ page width)
+                        thereis (and (assq i cf-emacs-remote--cache) t))))
+    (cond (cf-emacs-remote--delta-request
+           (concat (format "D %d %d\n" width page)
+                   (mapconcat (lambda (i)
+                                (if-let* ((part (alist-get i cf-emacs-remote--cache)))
+                                    (internal--page-digest part)
+                                  (make-string 64 ?-)))
+                              (number-sequence page (+ page width -1)) "")))
+          (bytes (format "C %s %s%d\n" (internal--page-digest bytes)
                          (if (= width 1) "" (format "%d " width)) page))
           ((= width 1) (format "P %d\n" page))
           (t (format "W %d %d\n" width page)))))
@@ -656,7 +677,7 @@ to the file host if needed.  Only a new page detaches a draft."
   (let ((page (or cf-emacs-remote--page 0)))
     (cf-emacs-remote-goto (if (zerop page) -1 (max 0 (- page cf-emacs-remote--width))))))
 
-(defun cf-emacs-remote--publish (page size start payload reused)
+(defun cf-emacs-remote--publish (page size start payload reused &optional skipped)
   (when (buffer-modified-p) (error "Page has local edits"))
   (let* ((text (cf-emacs--unicode-text (decode-coding-string payload 'utf-8-unix)))
          (inhibit-read-only t))
@@ -676,7 +697,8 @@ to the file host if needed.  Only a new page detaches a draft."
     (cf-emacs-remote--remember page size start payload)
     (setq cf-emacs-remote--revision (1+ cf-emacs-remote--revision)
           cf-emacs-remote--draft nil cf-emacs-remote--head text
-          cf-emacs-remote--reused reused
+          cf-emacs-remote--reused reused cf-emacs-remote--skipped (or skipped 0)
+          cf-emacs-remote--delta-request nil
           cf-emacs-remote--page page cf-emacs-remote--size size
           cf-emacs-remote--start start cf-emacs-remote--input ""
           cf-emacs-remote--pending nil)
@@ -699,11 +721,14 @@ to the file host if needed.  Only a new page detaches a draft."
       (let ((names (cddr (split-string line))))
         (setq cf-emacs-remote--features
               (append '(page range cache edit)
-                      (cl-loop for feature in '(batch find reverse save)
+                      (cl-loop for feature in '(batch find reverse delta save)
                                when (and (member (symbol-name feature) names)
                                          (or (not (eq feature 'save)) cf-emacs-remote--target))
                                collect feature))))
-      (setq cf-emacs-remote--input "" cf-emacs-remote--protocol 2)
+      (setq cf-emacs-remote--input "" cf-emacs-remote--protocol 2
+            cf-emacs-remote--delta-supported (memq 'delta cf-emacs-remote--features))
+      (when (and cf-emacs-remote--delta-request (not cf-emacs-remote--delta-supported))
+        (error "Helper lost delta support, press r to reopen"))
       (cf-emacs-remote--release-opening)
       (cf-emacs-remote--receive-page (substring chunk (1+ newline))))))
 
@@ -713,6 +738,44 @@ to the file host if needed.  Only a new page detaches a draft."
    ((memq cf-emacs-remote--pending '(edit save)) (cf-emacs-remote--ack chunk))
    ((eq cf-emacs-remote--pending 'find) (cf-emacs-remote--receive-find chunk))
    (t (cf-emacs-remote--receive-page chunk))))
+
+(defun cf-emacs-remote--delta-size (page size start bytes lengths)
+  "Validate the signed LENGTHS and return the required wire byte count."
+  (let* ((block cf-emacs-remote--block)
+         (end (min (+ page cf-emacs-remote--width) (ceiling size block)))
+         (pos start) (wire 0))
+    (unless (and cf-emacs-remote--delta-request (memq 'delta cf-emacs-remote--features)
+                 (= (length lengths) (- end page)) (cl-some #'cl-minusp lengths))
+      (error "Unexpected delta response"))
+    (dolist (n lengths)
+      (when (or (zerop n)
+                (and (< n 0) (/= (- n) (length (alist-get page cf-emacs-remote--cache)))))
+        (error "Invalid delta page"))
+      (setq pos (+ pos (abs n)) page (1+ page) wire (+ wire (max 0 n)))
+      (let ((limit (min size (* page block))))
+        (unless (<= (if (= limit size) limit (- limit 3)) pos limit)
+          (error "Invalid delta boundary"))))
+    (unless (= pos (+ start bytes)) (error "Invalid delta length"))
+    wire))
+
+(defun cf-emacs-remote--finish-body (body wire)
+  "Reconstruct a full range from WIRE and verify it before publication."
+  (let* ((page (cf-emacs-remote--body-page body))
+         (lengths (cf-emacs-remote--body-lengths body))
+         (payload wire))
+    (when lengths
+      (let ((offset 0) (i page) parts)
+        (dolist (n lengths)
+          (push (if (< n 0) (alist-get i cf-emacs-remote--cache)
+                  (substring wire offset (setq offset (+ offset n))))
+                parts)
+          (setq i (1+ i)))
+        (setq payload (apply #'concat (nreverse parts))))
+      (unless (equal (internal--page-digest payload) (cf-emacs-remote--body-digest body))
+        (error "Delta digest mismatch")))
+    (cf-emacs-remote--publish
+     page (cf-emacs-remote--body-size body) (cf-emacs-remote--body-start body)
+     payload (and lengths (zerop (length wire))) (- (length payload) (length wire)))))
 
 (defun cf-emacs-remote--receive-body (chunk)
   "Collect fragments without recopying the entire prefix at each read."
@@ -724,10 +787,8 @@ to the file host if needed.  Only a new page detaches a draft."
     (setf (cf-emacs-remote--body-remaining body) left)
     (when (zerop left)
       (setq cf-emacs-remote--incoming nil)
-      (cf-emacs-remote--publish
-       (cf-emacs-remote--body-page body) (cf-emacs-remote--body-size body)
-       (cf-emacs-remote--body-start body)
-       (mapconcat #'identity (nreverse (cf-emacs-remote--body-chunks body)) "") nil))))
+      (cf-emacs-remote--finish-body
+       body (mapconcat #'identity (nreverse (cf-emacs-remote--body-chunks body)) "")))))
 
 (defun cf-emacs-remote--receive-page (chunk)
   "Validate framed bytes before replacing the displayed range."
@@ -736,17 +797,25 @@ to the file host if needed.  Only a new page detaches a draft."
       (cf-emacs-remote--receive-body chunk)
     (let* ((newline (string-search "\n" chunk))
            (header-size (+ (length cf-emacs-remote--input) (or newline (length chunk)))))
-      (when (> header-size 127) (error "Oversized page header"))
+      (when (> header-size (if cf-emacs-remote--delta-request 192 127))
+        (error "Oversized page header"))
       (setq cf-emacs-remote--input
             (concat cf-emacs-remote--input (substring chunk 0 newline)))
       (when newline
         (let ((header cf-emacs-remote--input)
               (case-fold-search nil))
-          (unless (string-match "\\`\\(?:ER1\\|SAME\\) [0-9]+ [0-9]+ [0-9]+ [0-9]+\\'" header)
+          (unless (string-match-p
+                   (if (string-prefix-p "PART " header)
+                       (rx bos "PART " (+ digit) " " (+ digit) " " (+ digit) " " (+ digit)
+                           " " (= 64 (any "0-9a-f")) (** 1 8 " " (? "-") (+ digit)) eos)
+                     (rx bos (or "ER1" "SAME") (= 4 " " (+ digit)) eos))
+                   header)
             (error "Invalid page header"))
-          (pcase-let* ((`(,page ,size ,start ,bytes)
-                        (mapcar #'string-to-number (cdr (split-string header))))
-                       (same (string-prefix-p "SAME " header))
+          (pcase-let* ((`(,tag ,p ,s ,a ,b . ,extra) (split-string header))
+                       (`(,page ,size ,start ,bytes)
+                        (mapcar #'string-to-number (list p s a b)))
+                       (same (equal tag "SAME"))
+                       (lengths (mapcar #'string-to-number (cdr extra)))
                        (width cf-emacs-remote--width)
                        (cached (and same (cf-emacs-remote--cached page width)))
                        (nominal (* page cf-emacs-remote--block))
@@ -761,7 +830,8 @@ to the file host if needed.  Only a new page detaches a draft."
                          (or (> bytes 0) (zerop size))
                          (if same
                              (and (memq 'cache cf-emacs-remote--features)
-                                  (not cf-emacs-remote--hit) cached
+                                  (not cf-emacs-remote--hit)
+                                  (not cf-emacs-remote--delta-request) cached
                                   (zerop received) (= bytes (length cached)))
                            (<= received bytes)))
               (error "Invalid page range"))
@@ -769,7 +839,12 @@ to the file host if needed.  Only a new page detaches a draft."
                 (cf-emacs-remote--publish page size start cached t)
               (setq cf-emacs-remote--incoming
                     (make-cf-emacs-remote--body :page page :size size
-                                                :start start :remaining bytes))
+                                                :start start :digest (car extra) :lengths lengths
+                                                :remaining
+                                                (if lengths
+                                                    (cf-emacs-remote--delta-size
+                                                     page size start bytes lengths)
+                                                  bytes)))
               (cf-emacs-remote--receive-body (substring chunk (1+ newline))))))))))
 
 (defun cf-emacs-remote--exit (proc)
@@ -833,7 +908,8 @@ to the file host if needed.  Only a new page detaches a draft."
                          (cf-emacs-remote--request page cf-emacs-remote--width)))))
     (condition-case err
         (progn
-          (setq cf-emacs-remote--protocol (if legacy 1 'opening)
+          (setq cf-emacs-remote--delta-supported nil
+                cf-emacs-remote--protocol (if legacy 1 'opening)
                 cf-emacs-remote--features (and legacy '(page))
                 cf-emacs-remote--stderr
                 (make-pipe-process :name "page-stderr" :buffer nil :coding 'utf-8-unix

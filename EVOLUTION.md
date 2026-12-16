@@ -769,17 +769,17 @@ no network. The x86-64 binaries have only been cross-compiled.
 The editor sends `ER2 length`, LF, exactly that many UTF-8 bytes of
 absolute path (1 to 16,384 bytes, no NUL) and the first page request
 together. The helper prefixes the first response with one capability
-line, for example `CAPS 2 batch find reverse save` followed by LF.
+line, for example `CAPS 2 batch find reverse delta save` followed by LF.
 This adds no round trip or revision. ER2 guarantees single and
 multiple page reads, conditional cache validation and single edits.
-Optional flags enable batched edits, forward search, reverse search
-and reviewed saves. Without `batch` the editor sends one replacement.
+Optional flags enable batched edits, forward search, reverse search,
+per-page validation and reviewed saves. Without `batch` the editor sends one replacement.
 Unknown flags are ignored. A save still requires an explicit prefix
 when opening the file and approval of the reviewed replacement.
 
 Call `(cf-emacs-remote-capabilities)` in the viewer after loading.
 The result contains symbols such as `page`, `range`, `cache`, `edit`,
-`batch`, `find`, `reverse` and `save`. This describes the current
+`batch`, `find`, `reverse`, `delta` and `save`. This describes the current
 connection. The global `cf-emacs-capability-p` checks local support.
 
 Older clients may still open with `ER1 length` and receive the original
@@ -858,23 +858,52 @@ pages. A view clipped at EOF occupies only the pages it contains.
 An empty file has one empty page. Changing width can combine pages
 fetched separately or select part of a larger cached view.
 
-For a fully cached range, including after reopening, the viewer sends
+For a fully cached range on a live session, a single cached page on
+refresh or a cached range on an older ER2 helper, the viewer sends
 `C digest number` or `C digest width number` with the 64-digit lowercase
 BLAKE3-256 hex digest of the exact cached range. The helper reads and
 validates the requested range as usual. A match replaces the
 normal reply with `SAME number fileSize start payloadSize` and LF only.
 The viewer checks the range and cached length before redisplaying the
-bytes. The last known size clips the candidate only. The helper decides
-against the current file. Even pages retained from different versions
-must match as a single range before reuse. A missing page or a digest
-miss transfers the entire requested range. A legacy connection always
-requests one full page with `P`.
+bytes. A digest miss on `C` transfers the whole range. A legacy
+connection always requests one full page with `P`.
 
-In both conflict recovery cases over independent SSH connections to an
-ARM64 Linux guest, the writer first read two pages separately. Combining
-them for editing returned just `SAME 0 32837 0 32837` plus LF (21 bytes
-of protocol data after decryption, excluding SSH overhead). Saving the
-range invalidated the idle reader without another request in both cases.
+With `delta`, a partially cached view or a multi-page refresh with
+cached pages can send `D width number` plus LF and exactly 64 bytes per
+requested page (width 2 to 8). Each slot is a lowercase BLAKE3 digest
+or 64 hyphens for a missing page. Refresh uses the previous capability
+as a hint so no extra round trip is needed. If the helper was downgraded
+and no longer advertises it, the viewer stops. Press **r** again for
+a fresh whole-range request. No Elisp or Scheme API changes are needed.
+
+The helper clips to the current EOF, validates the file and establishes
+one editable base as usual. With no hits it returns the full ER1 frame.
+Otherwise it sends the following header, LF and the changed pages in order.
+
+    PART number fileSize start payloadSize digest signedLength ...
+
+The digest covers the entire reconstructed range. Each actual page
+has one nonzero length. A negative value refers to that cached page,
+a positive value consumes that many bytes from the body. The viewer
+checks the count, UTF-8 boundary bounds, cached lengths, total size,
+digest and decoded text before publication. The header is limited to
+192 bytes before LF. A fully reused range has no body. A malformed
+reply stops the session without replacing the displayed text.
+
+In two conflict recovery cases over independent SSH connections to an
+ARM64 Linux guest, combining two already cached pages for editing took
+a 21-byte `SAME` reply. With only the first page cached, the equivalent
+32,837-byte view took a 96-byte `PART` header including LF and 69 body
+bytes. These are decrypted response sizes, excluding request and SSH
+overhead. Saving the range invalidated the idle reader without another
+request in both cases.
+
+A local eight-page test used 32 KiB each of ASCII a through h and
+offered all eight original hashes. The response body was empty for
+unchanged data. Overwriting one byte 128 bytes into the fourth page
+sent 32 KiB. Inserting there sent 160 KiB. Inserting at the beginning
+sent all 256 KiB. Each reconstructed view matched the first 256 KiB
+of the new file. Fixed page positions limit reuse when text shifts.
 
 This saves transfer on unchanged pages. It still costs a round trip and
 a disk read per request. The digest compares content within a trusted
@@ -2378,10 +2407,10 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    Extend asynchronous presentation to native Metal drawing. Preserve
    background, glyph and decoration order. Compare full redraws and
    latency with Cocoa before switching.
-6. Extend conditional transfer to skip unchanged pages within a
-   partially changed range. Verify draft recovery with a Linux editor
-   and test reviewed saves and idle notifications between physical
-   machines. Compare parallel SSH startup on physical hosts with the
+6. Evaluate reuse across shifted page boundaries against the eight-page
+   baseline. Verify draft recovery with a Linux editor and test reviewed
+   saves and idle notifications between physical machines.
+   Compare parallel SSH startup on physical hosts with the
    loopback forwarding results above.
    Measure peer round-trip costs on higher-latency links. Keep the local
    server, remote agent and clients separate.

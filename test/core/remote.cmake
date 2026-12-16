@@ -22,7 +22,7 @@ foreach(mode --stdio --edit)
   file(WRITE "${dir}/input" "ER2 ${length}\n${path}P 1\nP 1\n")
   execute_process(COMMAND "${READER}" "${mode}" INPUT_FILE "${dir}/input"
     OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
-  if(NOT result STREQUAL "CAPS 2 batch find reverse${extra}\nER1 1 32775 32767 8\n😀tailER1 1 32775 32767 8\n😀tail")
+  if(NOT result STREQUAL "CAPS 2 batch find reverse delta${extra}\nER1 1 32775 32767 8\n😀tailER1 1 32775 32767 8\n😀tail")
     message(FATAL_ERROR "Unexpected capability response for ${mode}")
   endif()
 endforeach()
@@ -55,6 +55,12 @@ function(reject input expected)
 endfunction()
 reject("ER1 3\nabcP 0\n" 1)
 reject("ER1 100000\n" 1)
+string(REPEAT "-" 128 missing)
+reject("${open}D 1 0\n${missing}" 1)
+reject("${open}D 9 0\n${missing}" 1)
+reject("${open}D 2 0\nshort" 1)
+reject("${open}D 2 0\na${missing}" 1)
+reject("${open}D 2 0\nZ${missing}" 1)
 reject("${open}W 0 0\n" 1)
 reject("${open}W 9 0\n" 1)
 reject("${open}W 2 2\n" 7)
@@ -78,9 +84,23 @@ reject("ER1 ${dir_length}\n${dir}P 0\n" 3)
 
 # Conditional requests must still check the range.  Only a matching
 # BLAKE3 digest can omit the payload, with no separator before the next frame.
-file(WRITE "${path}" "abc")
 set(digest "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
 string(REPEAT "0" 64 miss)
+# Reuse the tail, then serve an unconditional page on the same pipe.
+# This also checks that the fixed-size digest list consumes no extra byte.
+string(REPEAT "p" 32768 first)
+file(WRITE "${path}" "${first}abc")
+file(WRITE "${dir}/input" "${open}D 2 0\n${miss}${digest}P 1\n")
+execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
+  OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)
+string(SUBSTRING "${result}" 0 21 head)
+string(SUBSTRING "${result}" 21 64 hash)
+string(SUBSTRING "${result}" 85 -1 body)
+if(NOT head STREQUAL "PART 0 32771 0 32771 " OR NOT hash MATCHES "^[0-9a-f]+$"
+   OR NOT body STREQUAL " 32768 -3\n${first}ER1 1 32771 32768 3\nabc")
+  message(FATAL_ERROR "Unexpected delta response")
+endif()
+file(WRITE "${path}" "abc")
 file(WRITE "${dir}/input" "${open}C ${digest} 0\nC ${miss} 0\n")
 execute_process(COMMAND "${READER}" --stdio INPUT_FILE "${dir}/input"
   OUTPUT_VARIABLE result COMMAND_ERROR_IS_FATAL ANY TIMEOUT 4)

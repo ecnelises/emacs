@@ -10,6 +10,7 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
@@ -335,6 +336,8 @@ serve (int fd, const char *path, Requests &requests, bool editable)
         }
       off_t page, width = 1, hit = -1;
       std::string_view known;
+      char hashes[64 * EMACS_PAGE_RANGE_MAX + 1];
+      bool delta = line[0] == 'D';
       if (line[0] == 'F' || line[0] == 'R')
         {
           bool backward = line[0] == 'R';
@@ -370,6 +373,26 @@ serve (int fd, const char *path, Requests &requests, bool editable)
           page = hit / page_size;
           if (hit % page_size + static_cast<off_t> (length) > page_size)
             width = std::max<off_t> (width, 2);
+        }
+      else if (delta)
+        {
+          std::string_view request (line);
+          if (!request.starts_with ("D "))
+            return protocol;
+          request.remove_prefix (2);
+          if (!field (request, width, ' ') || width < 2 || width > EMACS_PAGE_RANGE_MAX
+              || !parse (request.data (), "", page))
+            return protocol;
+          status = requests.read_frame (hashes, width * 64, Requests::payload, &watch);
+          if (status != ok)
+            return status;
+          for (int i = 0; i < width; ++i)
+            {
+              std::string_view hash (hashes + 64 * i, 64);
+              if (hash.find_first_not_of ("0123456789abcdef") != hash.npos
+                  && hash.find_first_not_of ('-') != hash.npos)
+                return protocol;
+            }
         }
       else if (line[0] == 'C' || line[0] == 'W')
         {
@@ -435,6 +458,49 @@ serve (int fd, const char *path, Requests &requests, bool editable)
         return invalid_utf8;
       size_t count = last - first;
       branch->reset (data.get () + first, count, base + first);
+      if (delta && count)
+        {
+          // Keep the full range as one editable base.  Signed lengths
+          // describe the wire body only.  Negative pages stay on the client.
+          int lengths[EMACS_PAGE_RANGE_MAX];
+          int pages = 0;
+          bool reused = false;
+          char digest[65];
+          for (size_t pos = first; pos < last; )
+            {
+              off_t next = start + std::min (end - start, (pages + 1) * page_size);
+              size_t stop = boundary (next);
+              int length = stop - pos;
+              emacs_blake3_hex (data.get () + pos, length, digest);
+              bool match = std::string_view (hashes + pages * 64, 64) == digest;
+              reused |= match;
+              lengths[pages++] = match ? -length : length;
+              pos = stop;
+            }
+          if (reused)
+            {
+              emacs_blake3_hex (data.get () + first, count, digest);
+              if (std::printf ("PART %lld %lld %lld %zu %s", (long long) page,
+                               (long long) size, (long long) (base + first), count, digest) < 0)
+                return io_error;
+              for (int i = 0; i < pages; ++i)
+                if (std::printf (" %d", lengths[i]) < 0)
+                  return io_error;
+              if (std::putchar ('\n') == EOF)
+                return io_error;
+              size_t pos = first;
+              for (int i = 0; i < pages; ++i)
+                {
+                  size_t n = std::abs (lengths[i]);
+                  if (lengths[i] > 0 && std::fwrite (data.get () + pos, 1, n, stdout) != n)
+                    return io_error;
+                  pos += n;
+                }
+              if (std::fflush (stdout) != 0)
+                return io_error;
+              continue;
+            }
+        }
       bool same = false;
       if (!known.empty ())
         {
@@ -478,7 +544,7 @@ main (int argc, char **argv)
   // ER1 output byte-for-byte compatible with existing clients.
   Status result = ok;
   if (capabilities
-      && std::printf ("CAPS 2 batch find reverse%s\n", editable ? " save" : "") < 0)
+      && std::printf ("CAPS 2 batch find reverse delta%s\n", editable ? " save" : "") < 0)
     result = io_error;
   else
     result = serve (fd, path, requests, editable);
