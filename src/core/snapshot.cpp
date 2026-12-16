@@ -1676,7 +1676,7 @@ struct Editor
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
-  bool single (const emacs_rope_edit_range &edit, size_t *output)
+  bool single (const emacs_rope_edit_range &edit, emacs_rope_delta *output)
   {
     const auto &index = source.index;
     size_t first = index.locate (edit.start, true);
@@ -1699,7 +1699,10 @@ struct Editor
           return false;
       }
     if (output)
-      *output = result.index.bytes () + pending.size ();
+      {
+        size_t at = result.index.bytes () + pending.size ();
+        *output = {edit.start, edit.end, at, index.bytes (), edit.characters, edit.bytes, at};
+      }
     if (!write ({edit.text, edit.bytes}))
       return false;
     if (last < index.size ())
@@ -1707,6 +1710,8 @@ struct Editor
         auto entry = index[last];
         const auto &leaf = entry.leaf;
         size_t skip = leaf.byte_at (edit.end - (entry.character_end - leaf.characters));
+        if (output)
+          output->last_byte = entry.end - leaf.size + skip;
         if (leaf.size - skip < stride)
           {
             if (!write (leaf.bytes ().subspan (skip)))
@@ -1725,6 +1730,11 @@ struct Editor
       return false;
     result.index.retain (index, last, index.size ());
     return true;
+  }
+
+  size_t source_byte () const
+  {
+    return (slot ? source.index[slot - 1].end : 0) + offset;
   }
 
   bool advance (size_t target, bool keep)
@@ -1778,7 +1788,7 @@ struct Editor
 
 emacs_rope *
 emacs_rope_edit (const emacs_rope *source, const emacs_rope_edit_range *edits,
-                 size_t count, size_t *output, size_t *allocated)
+                 size_t count, emacs_rope_delta *output, size_t *allocated)
 try
   {
     *allocated = 0;
@@ -1820,10 +1830,14 @@ try
         for (size_t i = 0; i < count; ++i)
           {
             const auto &e = edits[i];
-            if (!editor.advance (e.start, true) || !editor.advance (e.end, false))
+            if (!editor.advance (e.start, true))
+              return nullptr;
+            size_t first = output ? editor.source_byte () : 0;
+            if (!editor.advance (e.end, false))
               return nullptr;
             if (output)
-              output[i] = root->index.bytes () + editor.pending.size ();
+              output[i] = {e.start, e.end, first, editor.source_byte (),
+                           e.characters, e.bytes, root->index.bytes () + editor.pending.size ()};
             if (!editor.write ({e.text, e.bytes}))
               return nullptr;
           }

@@ -492,6 +492,11 @@ or serialization, use `(undo-text-string (car entry))` and treat the result
 as read-only. CUA, ERC and rcirc recognize both forms. Ordinary undo,
 substring extraction and Scheme calls need no changes.
 
+Each eligible deletion in a snapshot batch now yields a fragment,
+including in a narrowed Unicode region with raw bytes outside it.
+A single undo group can mix fragments and strings. Properties and
+fontification still require the string representation.
+
 The 32 KiB threshold counts bytes. For example, 8,192 copies of U+20000
 qualify even though they occupy only 8,192 editor positions. Tests cover
 both sides of this threshold, mixed Chinese, Japanese and Korean text,
@@ -852,8 +857,12 @@ skips large deletions using the character index, retains whole interior
 leaves and packs adjacent fragments together. The original root remains
 readable. The result also shares complete index pages where possible.
 
-The builder emits each replacement's byte offset in the candidate,
-including pending bytes that have yet to fill a leaf. The native
+The builder emits a shared `emacs_rope_delta` for each replacement.
+The internal C interface to `emacs_rope_edit` now takes an optional
+array of these records in place of the old `size_t` output array.
+Recompile native callers and read `.offset` for the candidate byte
+position. The record also carries original character and byte bounds
+and replacement lengths. It contains no borrowed text. The native
 transaction holds that candidate across GC and applies its spans to the
 gap in descending source order. A hook can change the original list,
 vectors or strings without changing the candidate. Tick and restriction

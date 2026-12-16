@@ -414,10 +414,11 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 ## Shared editor undo
 
 For deletion, replacement and transposition, `make_undo_text` can retain
-a detached slice of a current full Unicode root. A plain range of at
-least one Rope block (32 KiB) qualifies when no buffer access fontifier
-is installed. Smaller ranges, properties in the range, raw bytes, missing
-roots and operations returning deleted strings keep the string path.
+a detached slice of the current Unicode root or the pinned original
+of a batch. A plain range of at least one Rope block (32 KiB) qualifies
+when no buffer access fontifier is installed. Smaller ranges, properties
+in the range, raw bytes, missing roots and operations returning deleted
+strings keep the string path.
 A slice can keep a larger backing allocation alive. Both passes over
 the undo list charge the snapshot header and logical UTF-8 bytes even
 when the leaves are shared. Normal undo limits still apply.
@@ -454,6 +455,39 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deletion-undo size))"
 ```
 
+### Batch undo measurements
+
+`core-benchmark-batch-undo` in `test/core/transaction-benchmark.el`
+replaces eight adjacent equal runs of U+20000 with one 字 each in a
+single atomic change group. It restores the group with `primitive-undo`.
+The old path shared the rightmost range. After that edit invalidated
+the cached full root, it copied the other seven into Lisp strings.
+All eight now share leaves. In the 500 MiB case this removes 437.5 MiB
+of string payloads. The gap mirror and the original root remain live.
+
+macOS arm64 Terminal medians in milliseconds over three fresh buffers
+per process, before (`94637c8b49b`) and after. Each size and build ran
+in a separate process. Peak resident memory includes setup, initial
+capture and all three trials. The timings exclude setup and GC. The
+benchmark raises `gc-cons-threshold` and disables `undo-outer-limit`.
+
+| MiB | Commit before | Commit after | Undo before | Undo after | Peak MiB before | Peak MiB after |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.201 | 0.006 | 0.605 | 0.026 | 29.1 | 27.2 |
+| 16 | 3.962 | 0.011 | 9.308 | 0.208 | 101.0 | 72.6 |
+| 100 | 24.916 | 0.021 | 60.879 | 1.395 | 502.7 | 326.1 |
+| 500 | 130.688 | 0.047 | 307.400 | 7.303 | 2415.6 | 1533.5 |
+
+```sh
+for size in 1 16 100 500; do
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -l test/core/transaction-benchmark.el --eval "(core-benchmark-batch-undo $size)"
+done
+```
+
+Contiguous ranges keep gap movement cheap. Sparse edits, text properties,
+fontifiers and interactive undo limits can produce different results.
+
 ## First migration
 
 Each page request resets the helper's buffer. A successful edit publishes
@@ -475,6 +509,19 @@ The C++ builder streams edits in ascending order. While building the new
 root it records each payload's output byte position, including any bytes
 in the partial leaf. Detached file inserts retain their input leaves and
 use the old insertion boundary for the output offset.
+
+The builder records both original byte endpoints alongside the scalar
+range and replacement lengths. The standalone writer moves this array
+into its undo history and uses it in both directions for marker motion.
+On a 64-bit build each record takes 56 bytes, up from 32 for the former
+standalone undo delta. The editor uses the same records until publication.
+Applying edits right to left leaves the prefix before each replacement
+intact. Even if a hook recaptures intermediate text, that prefix is
+available from the pinned original. Large plain deletions retain slices.
+Smaller or styled ranges copy their text from the same version and
+get properties from live intervals. A restricted root uses its own byte
+origin. Document-wide and restricted commits share the final binding
+of owner, modification tick and history.
 
 Only after building the candidate does the editor run modification hooks.
 It updates the compatibility gap from immutable byte spans in reverse
@@ -1784,8 +1831,9 @@ They exclude file loading and redisplay.
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
-   writer. Point and restriction relocation are shared, but version
-   publication and undo records still have separate owners. Preserve
+   writer. Both consume the same splice records. The standalone writer
+   restores a prior root directly, while the editor still replays
+   individual undo entries and publishes against its own tick. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in display invalidation, input decoding and input methods.

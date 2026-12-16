@@ -175,16 +175,18 @@ versions (void)
     {0, 0, marker, 1, 1}, {0, 0, marker + 1, 1, 1},
     {size + 1, size + 1, marker, 2, 2}
   };
-  size_t offsets[3];
+  struct emacs_rope_delta offsets[3];
   struct emacs_rope *p = emacs_rope_edit (b, edits, 3, offsets, &allocated);
-  CHECK (p && offsets[0] == 0 && offsets[1] == 1 && offsets[2] == size + 6);
+  CHECK (p && offsets[0].offset == 0 && offsets[1].offset == 1 && offsets[2].offset == size + 6);
+  CHECK (offsets[2].first_byte == size + 4 && offsets[2].last_byte == size + 4);
   CHECK (p && emacs_rope_copied (p) == 4);
   CHECK (emacs_rope_span (p, pos + 2, &n) == emacs_rope_span (b, pos, &m));
   CHECK (!memcmp (emacs_rope_span (p, 0, &n), marker, 2));
   CHECK (n == 2);
   CHECK (!memcmp (emacs_rope_span (p, size + 6, &n), marker, 2));
   struct emacs_rope_edit_range cut = {2, size + 3, NULL, 0, 0};
-  struct emacs_rope *q = emacs_rope_edit (p, &cut, 1, NULL, &allocated);
+  struct emacs_rope *q = emacs_rope_edit (p, &cut, 1, offsets, &allocated);
+  CHECK (q && offsets[0].first_byte == 2 && offsets[0].last_byte == size + 6);
   emacs_rope_release (p);
   const unsigned char expected[] = {0, 'x', 0, 'x'};
   CHECK (q && matches (q, expected, sizeof expected));
@@ -266,6 +268,31 @@ byte_offsets (void)
   struct emacs_rope *rope = emacs_rope_capture (NULL, count, data, n, NULL, 0,
                                                 &allocated);
   CHECK (rope);
+  /* Include a shared boundary, a skipped interior and a final insertion.
+     Compare the streaming cursor against independent index seeks.  */
+  const struct emacs_rope_edit_range edits[] = {
+    {0, 1, samples[3], 4, 1}, {1, 1, samples[1], 2, 1},
+    {719, 80321, NULL, 0, 0}, {80322, 80329, samples[2], 3, 1},
+    {count, count, samples[0], 1, 1}
+  };
+  enum { n_edits = sizeof edits / sizeof *edits };
+  struct emacs_rope_delta changes[n_edits];
+  struct emacs_rope *result = emacs_rope_edit (rope, edits, n_edits, changes, &allocated);
+  CHECK (result);
+  size_t consumed = 0, produced = 0;
+  for (size_t i = 0; i < n_edits; ++i)
+    {
+      const struct emacs_rope_delta *d = &changes[i];
+      CHECK (d->start == edits[i].start && d->end == edits[i].end);
+      CHECK (d->characters == edits[i].characters && d->bytes == edits[i].bytes);
+      CHECK (emacs_rope_byte_offset (rope, d->start, &byte) && byte == d->first_byte);
+      CHECK (emacs_rope_byte_offset (rope, d->end, &byte) && byte == d->last_byte);
+      produced += d->start - consumed;
+      CHECK (emacs_rope_byte_offset (result, produced, &byte) && byte == d->offset);
+      produced += d->characters;
+      consumed = d->end;
+    }
+  emacs_rope_release (result);
   size_t character = 0, units = 0, pos;
   for (size_t i = 0; i < n; ++i)
     if ((data[i] & 0xc0) != 0x80)

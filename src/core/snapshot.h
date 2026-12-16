@@ -207,11 +207,19 @@ struct emacs_rope_edit_range
   size_t bytes, characters;
 };
 
-/* When supplied, OUTPUT receives the starting byte of each replacement
-   in the resulting immutable text.  Ignore these offsets on failure.  */
+/* A committed splice has no borrowed text.  START..END and
+   FIRST_BYTE..LAST_BYTE are half-open ranges in the original version.
+   OFFSET addresses the replacement in the result, including pending
+   bytes in a partial leaf.  Ignore OUTPUT on failure.  */
+struct emacs_rope_delta
+{
+  size_t start, end, first_byte, last_byte;
+  size_t characters, bytes, offset;
+};
 struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
-                                   size_t count, size_t *output, size_t *allocated);
+                                   size_t count, struct emacs_rope_delta *output,
+                                   size_t *allocated);
 /* Replace [FIRST, LAST) with INPUT's [START, END), in characters.
    Both roots stay immutable and may be identical.  */
 struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,

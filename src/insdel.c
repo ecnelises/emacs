@@ -1596,12 +1596,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
               && ((!span && from != to) || run_mod_hooks
                   || EQ (BVAR (current_buffer, undo_list), Qt))))
         error ("Invalid snapshot insertion target");
-      if (!match_fragment
-          && (span ? span->bytes : XSNAPSHOT (new)->bytes) > BUF_BYTES_MAX - Z_BYTE)
-        buffer_overflow ();
       insbuf = NULL;
       insbeg = 0;
-      inschars = span ? span->characters : XSNAPSHOT (new)->characters;
+      inschars = span ? (ptrdiff_t) span->edit->characters : XSNAPSHOT (new)->characters;
     }
   else
 #endif
@@ -1650,8 +1647,18 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (to > ZV)
     to = ZV;
 
-  from_byte = CHAR_TO_BYTE (from);
-  to_byte = CHAR_TO_BYTE (to);
+#ifdef EMACS_CORE
+  if (span)
+    {
+      from_byte = span->origin + span->edit->first_byte;
+      to_byte = span->origin + span->edit->last_byte;
+    }
+  else
+#endif
+    {
+      from_byte = CHAR_TO_BYTE (from);
+      to_byte = CHAR_TO_BYTE (to);
+    }
 
   nchars_del = to - from;
   nbytes_del = to_byte - from_byte;
@@ -1677,7 +1684,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (fragment)
     {
       new_is_multibyte = true;
-      insbytes = span ? span->bytes : XSNAPSHOT (new)->bytes;
+      insbytes = span ? (ptrdiff_t) span->edit->bytes : XSNAPSHOT (new)->bytes;
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Buffer encoding changed during replacement");
       if (insbytes > BUF_BYTES_MAX - (Z_BYTE - nbytes_del))
@@ -1717,7 +1724,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       modiff_count tick = CHARS_MODIFF;
       struct buffer *target = current_buffer;
       ptrdiff_t begin = BEGV, limit = ZV;
-      deletion = make_undo_text (from, from_byte, to, to_byte);
+      deletion = make_undo_text (from, from_byte, to, to_byte, span);
       if (target != current_buffer || tick != CHARS_MODIFF
           || begin != BEGV || limit != ZV
           || (!STRINGP (new) && EQ (BVAR (current_buffer, undo_list), Qt)))
@@ -1790,7 +1797,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (fragment || !NILP (candidate))
     {
       Lisp_Object input = fragment ? new : candidate;
-      size_t offset = fragment ? (span ? span->offset : 0) : from_byte - BEG_BYTE;
+      size_t offset = fragment ? (span ? span->edit->offset : 0) : from_byte - BEG_BYTE;
       if (!emacs_rope_materialize (XSNAPSHOT (input)->rope, offset,
                                    offset + insbytes, GPT_ADDR))
         emacs_abort ();
@@ -2180,9 +2187,9 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
 
   if (ret_string)
-    deletion = make_buffer_string_both (from, from_byte, to, to_byte, true);
+    deletion = make_buffer_string_both (from, from_byte, to, to_byte, true, NULL);
   else if (!EQ (BVAR (current_buffer, undo_list), Qt))
-    deletion = make_undo_text (from, from_byte, to, to_byte);
+    deletion = make_undo_text (from, from_byte, to, to_byte, NULL);
   else
     deletion = Qnil;
 

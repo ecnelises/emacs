@@ -1584,13 +1584,13 @@ make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
           || !emacs_rope_byte_offset (rope, end - BEG, &last))
         emacs_abort ();
       return make_buffer_string_both (start, BEG_BYTE + first,
-                                      end, BEG_BYTE + last, props);
+                                      end, BEG_BYTE + last, props, NULL);
     }
 #endif
   ptrdiff_t start_byte = CHAR_TO_BYTE (start);
   ptrdiff_t end_byte = CHAR_TO_BYTE (end);
 
-  return make_buffer_string_both (start, start_byte, end, end_byte, props);
+  return make_buffer_string_both (start, start_byte, end, end_byte, props, NULL);
 }
 
 /* Return a Lisp_String containing the text of the current buffer from
@@ -1610,7 +1610,8 @@ make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
 
 Lisp_Object
 make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
-			 ptrdiff_t end, ptrdiff_t end_byte, bool props)
+                         ptrdiff_t end, ptrdiff_t end_byte, bool props,
+                         const struct snapshot_span *span)
 {
   Lisp_Object result, tem, tem1;
   if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
@@ -1622,10 +1623,13 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
      survive a call to a fontification hook.  */
   unsigned char *dest = SDATA (result);
 #ifdef EMACS_CORE
-  const struct emacs_rope *rope = current_buffer_rope ();
+  /* During a descending batch only the unedited prefix still matches
+     the original root.  SPAN identifies exactly the range being saved.  */
+  const struct emacs_rope *rope = span ? span->original : current_buffer_rope ();
   if (rope)
     {
-      if (!emacs_rope_copy (rope, start_byte - BEG_BYTE, end_byte - BEG_BYTE, dest))
+      ptrdiff_t origin = span ? span->origin : BEG_BYTE;
+      if (!emacs_rope_copy (rope, start_byte - origin, end_byte - origin, dest))
         emacs_abort ();
     }
   else
@@ -1803,18 +1807,26 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   return result;
 }
 
+/* Bind only after the compatibility view and modification tick agree.  */
+static void
+publish_edit (Lisp_Object candidate, ptrdiff_t begin, ptrdiff_t origin)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (candidate);
+  s->source = snapshot_owner ();
+  s->version = CHARS_MODIFF;
+  s->begin = begin;
+  install_snapshot (candidate, origin);
+}
+
 void
 publish_buffer_edit (Lisp_Object candidate)
 {
   struct Lisp_Snapshot *s = XSNAPSHOT (candidate);
   struct emacs_rope_position end = emacs_rope_end (s->rope);
   eassert (end.character == Z - BEG && end.byte == Z_BYTE - BEG_BYTE);
-  s->source = snapshot_owner ();
-  s->version = CHARS_MODIFF;
-  s->begin = BEG;
   s->characters = end.character;
   s->bytes = end.byte;
-  install_snapshot (candidate, BEG_BYTE);
+  publish_edit (candidate, BEG, BEG_BYTE);
 }
 
 DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
@@ -2121,9 +2133,9 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   USE_SAFE_ALLOCA;
   struct emacs_rope_edit_range *edits;
   SAFE_NALLOCA (edits, 1, count);
-  size_t *offsets = NULL;
+  struct emacs_rope_delta *changes = NULL;
   if (!detached)
-    SAFE_NALLOCA (offsets, 1, count);
+    SAFE_NALLOCA (changes, 1, count);
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   /* Borrow string data only after all allocations.  The editor commits
@@ -2161,7 +2173,7 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   const struct emacs_rope *previous = XSNAPSHOT (storage)->rope;
   s->rope = fragment
     ? emacs_rope_insert (previous, edits[0].start, &fragment, 1, &allocated)
-    : emacs_rope_edit (previous, edits, count, offsets, &allocated);
+    : emacs_rope_edit (previous, edits, count, changes, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2172,29 +2184,38 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   if (detached)
     return SAFE_FREE_UNBIND_TO (roots, candidate);
   record_gc_roots (&candidate, 1);
-  if (fragment && !emacs_rope_byte_offset (previous, edits[0].start, offsets))
-    emacs_abort ();
+  if (fragment)
+    {
+      size_t byte;
+      if (!emacs_rope_byte_offset (previous, edits[0].start, &byte))
+        emacs_abort ();
+      changes[0] = (struct emacs_rope_delta) {
+        edits[0].start, edits[0].end, byte, byte, edits[0].characters, edits[0].bytes, byte
+      };
+    }
 
+  /* Each earlier edit lies in the untouched prefix of the pinned
+     original.  Its byte positions remain valid even when a hook
+     captures the partially edited document and replaces the cache.  */
   ptrdiff_t begin = full ? BEG : BEGV;
+  ptrdiff_t origin = full ? BEG_BYTE : BEGV_BYTE;
   for (ptrdiff_t i = count; i-- > 0; )
     {
-      const struct emacs_rope_edit_range *e = &edits[i];
+      const struct emacs_rope_delta *e = &changes[i];
       if (e->start == e->end && !e->characters)
         continue;
-      struct snapshot_span span = {offsets[i], e->bytes, e->characters};
+      struct snapshot_span span = {previous, e, origin};
       apply_snapshot_edit (begin + e->start, begin + e->end, candidate,
-                           span.characters, &span);
+                           e->characters, &span);
     }
 
   s = XSNAPSHOT (candidate);
-  ptrdiff_t origin = full ? BEG_BYTE : BEGV_BYTE;
-  if (s->characters != (full ? Z : ZV) - begin
+  if ((!full && origin != BEGV_BYTE)
+      || s->characters != (full ? Z : ZV) - begin
       || s->bytes != (full ? Z_BYTE : ZV_BYTE) - origin)
     error ("Snapshot edit changed buffer bounds");
-  s->source = snapshot_owner ();
-  s->version = CHARS_MODIFF;
-  s->begin = begin;
-  return SAFE_FREE_UNBIND_TO (roots, install_snapshot (candidate, origin));
+  publish_edit (candidate, begin, origin);
+  return SAFE_FREE_UNBIND_TO (roots, candidate);
 }
 
 DEFUN ("internal--snapshot-commit", Finternal__snapshot_commit,
@@ -2525,7 +2546,7 @@ into the result string; if you don't want the text properties,
 use `buffer-substring-no-properties' instead.  */)
   (void)
 {
-  return make_buffer_string_both (BEGV, BEGV_BYTE, ZV, ZV_BYTE, 1);
+  return make_buffer_string_both (BEGV, BEGV_BYTE, ZV, ZV_BYTE, true, NULL);
 }
 
 DEFUN ("insert-buffer-substring", Finsert_buffer_substring, Sinsert_buffer_substring,

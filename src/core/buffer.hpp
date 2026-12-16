@@ -132,7 +132,6 @@ class Buffer
   friend class View;
   std::shared_ptr<Marker> make_marker (size_t at, emacs_position_bias bias);
   Snapshot head;
-  struct Delta { size_t start, removed, inserted, inserted_bytes; };
   struct Restore
   {
     std::weak_ptr<Marker> marker;
@@ -142,7 +141,7 @@ class Buffer
   struct Undo
   {
     TextStorage storage;
-    std::vector<Delta> changes;
+    std::vector<emacs_rope_delta> changes;
     std::vector<Restore> collapsed;
     std::optional<emacs_transposition> inverse;
   };
@@ -150,7 +149,7 @@ class Buffer
   emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
   Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit);
-  void publish (emacs_view *writer, Snapshot next, std::span<const emacs_rope_edit_range> edits,
+  void publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> changes,
                 std::optional<emacs_transposition> exchange);
   size_t undo_limit;
   std::uint64_t next_version () const;

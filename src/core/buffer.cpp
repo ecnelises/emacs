@@ -152,10 +152,11 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
       edits.push_back ({a, b, data, s.size (), chars});
     }
   size_t allocated;
+  std::vector<emacs_rope_delta> changes (markers || undo_limit ? edits.size () : 0);
   auto root = tx.exchange
     ? emacs_rope_transpose (head.storage.root.get (), *tx.exchange, &allocated)
     : emacs_rope_edit (head.storage.root.get (), edits.data (), edits.size (),
-                       nullptr, &allocated);
+                       changes.empty () ? nullptr : changes.data (), &allocated);
   if (!root)
     {
       if (allocated == SIZE_MAX)
@@ -166,7 +167,7 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
   Snapshot next (storage, next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
-  publish (writer, next, edits, tx.exchange);
+  publish (writer, next, std::move (changes), tx.exchange);
   return Result::committed;
 }
 
@@ -275,11 +276,10 @@ Buffer::detach_markers () noexcept
 // Applying a batch right to left (undo left to right) leaves both
 // coordinates of each remaining start equal to their original values.
 static void
-relocate (emacs_marker *markers, emacs_view *writer, const TextStorage &original,
-          size_t start, size_t end, size_t chars, size_t bytes, bool inverse)
+relocate (emacs_marker *markers, emacs_view *writer, const emacs_rope_delta &edit,
+          bool inverse)
 {
-  size_t first = *original.byte_offset (start);
-  size_t last = start == end ? first : *original.byte_offset (end);
+  auto [start, end, first, last, chars, bytes, offset] = edit;
   if (inverse)
     emacs_markers_replace (markers, nullptr, start, first, start + chars, first + bytes,
                            end - start, last - first, false);
@@ -303,22 +303,20 @@ exchange_positions (emacs_marker *markers, const TextStorage &text,
 }
 
 void
-Buffer::publish (emacs_view *writer, Snapshot next, std::span<const emacs_rope_edit_range> edits,
+Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> changes,
                  std::optional<emacs_transposition> exchange)
 {
   // Perform all fallible work before changing a live position.  The
   // inverse also maps markers created after the original transaction.
+  std::span<const emacs_rope_delta> edits (changes);
   if (undo_limit)
     {
-      Undo record {head.storage, {}, {}, {}};
+      Undo record {head.storage, std::move (changes), {}, {}};
       if (exchange)
         {
           auto [a, b, c, d] = *exchange;
           record.inverse = emacs_transposition {a, a + (d - c), d - (b - a), d};
         }
-      record.changes.reserve (edits.size ());
-      for (auto &e : edits)
-        record.changes.push_back ({e.start, e.end - e.start, e.characters, e.bytes});
       // A pure insertion batch never collapses positions.
       auto first = std::find_if (edits.begin (), edits.end (),
                                  [] (auto &e) { return e.start != e.end; });
@@ -353,8 +351,7 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::span<const emacs_rope_e
     exchange_positions (markers, head.storage, *exchange);
   else if (markers)
     for (auto it = edits.rbegin (); it != edits.rend (); ++it)
-      relocate (markers, writer, head.storage, it->start, it->end,
-                it->characters, it->bytes, false);
+      relocate (markers, writer, *it, false);
   head = next;
 }
 
@@ -369,8 +366,7 @@ Buffer::undo ()
     exchange_positions (markers, head.storage, *record.inverse);
   else if (markers)
     for (auto &e : record.changes)
-      relocate (markers, nullptr, record.storage, e.start, e.start + e.removed,
-                e.inserted, e.inserted_bytes, true);
+      relocate (markers, nullptr, e, true);
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)
     if (auto m = saved.marker.lock (); m && m->manual_revision == saved.manual_revision)

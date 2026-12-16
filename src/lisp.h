@@ -4374,9 +4374,12 @@ extern void adjust_markers_for_delete (ptrdiff_t, ptrdiff_t,
 extern void adjust_markers_bytepos (ptrdiff_t, ptrdiff_t,
 				    ptrdiff_t, ptrdiff_t, int);
 extern void replace_range (ptrdiff_t, ptrdiff_t, Lisp_Object, bool, bool, bool);
+/* The transaction pins both versions across change hooks.  */
 struct snapshot_span
 {
-  ptrdiff_t offset, bytes, characters;
+  const struct emacs_rope *original;
+  const struct emacs_rope_delta *edit;
+  ptrdiff_t origin;
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);
@@ -4949,7 +4952,8 @@ extern Lisp_Object save_restriction_save (void);
 extern void save_restriction_restore (Lisp_Object);
 extern Lisp_Object make_buffer_string (ptrdiff_t, ptrdiff_t, bool);
 extern Lisp_Object make_buffer_string_both (ptrdiff_t, ptrdiff_t, ptrdiff_t,
-					    ptrdiff_t, bool);
+                                            ptrdiff_t, bool,
+                                            const struct snapshot_span *);
 extern void labeled_narrow_to_region (Lisp_Object, Lisp_Object, Lisp_Object);
 extern void reset_outermost_restrictions (void);
 extern void labeled_restrictions_remove_in_current_buffer (void);
@@ -5276,7 +5280,8 @@ extern void syms_of_macros (void);
 /* Defined in undo.c.  */
 extern void truncate_undo_list (struct buffer *);
 extern void record_insert (ptrdiff_t, ptrdiff_t);
-extern Lisp_Object make_undo_text (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t);
+extern Lisp_Object make_undo_text (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
+                                   const struct snapshot_span *);
 extern void record_delete (ptrdiff_t, Lisp_Object, bool);
 extern void record_first_change (void);
 extern void record_change (ptrdiff_t, ptrdiff_t);

@@ -7129,7 +7129,7 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
           if (len && last <= reader.end)
             object = Qnil;
           else
-            object = make_buffer_string_both (from, first, to, last, false);
+            object = make_buffer_string_both (from, first, to, last, false, NULL);
         }
       set_buffer_internal (cur);
     }

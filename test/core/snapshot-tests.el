@@ -3067,6 +3067,73 @@
       (undo-redo 1)
       (should (equal (buffer-string) "前한後")))))
 
+(ert-deftest core-snapshot-undo-batch-origin ()
+  (dolist (partial '(nil t))
+    (with-temp-buffer
+      (let* ((a (make-string 12000 ?漢))
+             (b (make-string 12000 ?𠀀))
+             (c (make-string 12000 ?한))
+             (body (concat a b c))
+             (undo-outer-limit nil))
+        ;; A raw byte outside the restriction prevents a full Unicode root.
+        (when partial (insert (unibyte-string 255)))
+        (insert "前" body "後")
+        (unless partial (internal--buffer-snapshot))
+        (let ((first (- (point-max) 1 (length body))))
+          (narrow-to-region first (1- (point-max)))
+          (buffer-enable-undo)
+          (let* ((base (internal--buffer-snapshot))
+                 (result (atomic-change-group
+                           (internal--snapshot-commit
+                            base '([24000 36000 "末"] [12000 24000 "𠀀x"]
+                                   [0 12000 "始"]))))
+                 (entries (seq-filter (lambda (x) (undo-text-p (car-safe x)))
+                                      buffer-undo-list)))
+            (should (eq result (internal--snapshot-root)))
+            (should (equal (buffer-string) "始𠀀x末"))
+            (should (= (length entries) 3))
+            (garbage-collect)
+            (dolist (entry entries)
+              (should (eq (type-of (car entry)) 'snapshot-storage))
+              (should (zerop (internal--snapshot-copied-bytes (car entry)))))
+            (should (equal (mapcar (lambda (x) (undo-text-string (car x))) entries)
+                           (list a b c)))
+            (undo-boundary)
+            (undo-only 1)
+            (should (equal (buffer-string) body))
+            (undo-redo 1)
+            (should (equal (buffer-string) "始𠀀x末"))))))))
+
+(ert-deftest core-snapshot-undo-batch-hooks ()
+  (with-temp-buffer
+    (let* ((text (concat "前" (make-string 12000 ?漢) "字" (make-string 12000 ?한) "後"))
+           (edits '([12002 24002 "𠀀"] [12001 12002 "かな"] [1 12001 "a"]))
+           (calls 0))
+      (insert text)
+      (put-text-property 12002 12003 'face 'bold)
+      (buffer-enable-undo)
+      (let ((after-change-functions
+             (list (lambda (&rest _)
+                     (internal--buffer-snapshot)
+                     (garbage-collect)
+                     (when (= 3 (cl-incf calls)) (error "Rollback batch"))))))
+        (should-error (atomic-change-group
+                        (internal--snapshot-commit (internal--buffer-snapshot) edits))))
+      (should (>= calls 3))
+      (should (equal text (buffer-string)))
+      (should (eq 'bold (get-text-property 12002 'face)))
+      (atomic-change-group
+        (internal--snapshot-commit (internal--buffer-snapshot) edits))
+      (let ((entries (seq-filter (lambda (x) (undo-text-p (car-safe x)))
+                                 buffer-undo-list)))
+        (should (equal (mapcar (lambda (x) (type-of (car x))) entries)
+                       '(snapshot-storage string snapshot-storage)))
+        (should (eq 'bold (get-text-property 0 'face (car (nth 1 entries))))))
+      (undo-boundary)
+      (undo-only 1)
+      (should (equal (buffer-string) text))
+      (should (eq 'bold (get-text-property 12002 'face))))))
+
 (ert-deftest core-snapshot-undo-fallbacks ()
   (dolist (mode '(props fontify returned small raw))
     (with-temp-buffer

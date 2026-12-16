@@ -143,7 +143,10 @@ To encode CJK text as UTF-8 bytes, use (base64-encode-string
 continue to accept ASCII and raw bytes.
 XML and HTML region parsers read UTF-8 across Rope leaves without
 moving the gap, including when a character spans two parser reads.
-Large plain-text deletions can now share Rope storage through undo.
+Large plain-text deletions can share Rope storage through undo.
+Every eligible range in a snapshot batch now shares the original
+leaves, even after another range in that batch has been replaced.
+See BUFFER.md for the batch undo benchmark and memory costs.
 Elisp packages inspecting buffer-undo-list should use undo-text-p
 and undo-text-length.  Call undo-text-string only when a string is
 required.  Signed positions and Scheme offsets are unchanged.

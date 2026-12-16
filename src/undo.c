@@ -166,24 +166,31 @@ record_marker_adjustments (ptrdiff_t from, ptrdiff_t to)
    backing allocation.  Preserve property and fontification semantics
    whenever the plain-text representation would lose information.  */
 Lisp_Object
-make_undo_text (ptrdiff_t from, ptrdiff_t from_byte,
-                ptrdiff_t to, ptrdiff_t to_byte)
+make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+                const struct snapshot_span *span)
 {
 #ifdef EMACS_CORE
   if (to_byte - from_byte >= EMACS_ROPE_BLOCK_BYTES
-      && current_buffer_rope () && NILP (Vbuffer_access_fontify_functions)
+      && (span || current_buffer_rope ()) && NILP (Vbuffer_access_fontify_functions)
       && (!buffer_intervals (current_buffer)
           || (NILP (Ftext_properties_at (make_fixnum (from), Qnil))
               && EQ (Fnext_property_change (make_fixnum (from), Qnil,
                                             make_fixnum (to)), make_fixnum (to)))))
     {
-      struct emacs_rope_piece piece = {NULL, from - BEG, to - BEG};
-      Lisp_Object fragment = compose_buffer_fragment (&piece, 1);
-      if (!NILP (fragment))
-        return fragment;
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      const struct emacs_rope *source = span ? span->original : current_buffer_rope ();
+      size_t first = span ? span->edit->start : from - BEG;
+      size_t last = span ? span->edit->end : to - BEG;
+      size_t allocated;
+      part->rope = emacs_rope_slice (source, first, last, &allocated);
+      if (part->rope)
+        return detached_snapshot (part, allocated);
+      if (allocated == SIZE_MAX)
+        memory_full (to_byte - from_byte);
     }
 #endif
-  return make_buffer_string_both (from, from_byte, to, to_byte, true);
+  return make_buffer_string_both (from, from_byte, to, to_byte, true, span);
 }
 
 /* Record the deletion of TEXT at BEG.  The signed position and
@@ -235,7 +242,7 @@ record_change (ptrdiff_t beg, ptrdiff_t length)
     return;
   ptrdiff_t end = beg + length;
   Lisp_Object text = make_undo_text (beg, CHAR_TO_BYTE (beg), end,
-                                     CHAR_TO_BYTE (end));
+                                     CHAR_TO_BYTE (end), NULL);
   record_delete (beg, text, false);
   record_insert (beg, length);
 }

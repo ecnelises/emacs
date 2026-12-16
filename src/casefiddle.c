@@ -743,7 +743,7 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
   if (!EQ (BVAR (current_buffer, undo_list), Qt)
       || !NILP (Vbuffer_access_fontify_functions))
     {
-      Lisp_Object text = make_undo_text (start, start_byte, end, old_end_byte);
+      Lisp_Object text = make_undo_text (start, start_byte, end, old_end_byte, NULL);
       if (target != current_buffer || version != CHARS_MODIFF
           || start < BEGV || end > ZV)
         error ("Case conversion target changed during undo recording");
