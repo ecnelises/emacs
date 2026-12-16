@@ -32,6 +32,85 @@
   (dolist (c '(?《 ?「 ?【))
     (should (aref (char-category-set c) ?<))))
 
+(ert-deftest core-cjk-column-runs ()
+  ;; The combining mark starts at byte offset 32768 in the full text.
+  (dolist (root '(nil t))
+    (with-temp-buffer
+      (let ((sample "か\u3099𠀀한中"))
+        (insert (make-string 32765 ?a) sample (make-string 40000 ?b))
+        (goto-char 32767)
+        (insert "x")
+        (delete-char -1)
+        (when root (internal--buffer-snapshot))
+        (narrow-to-region 32766 (+ 32766 (length sample)))
+        (goto-char (point-max))
+        (should (= (current-column) 8))
+        (save-window-excursion
+          (dolist (show '(nil t))
+            ;; The selected window supplies geometry even when its
+            ;; displayed buffer has no character at this offset.
+            (when show (switch-to-buffer (current-buffer)))
+            (let ((motion (compute-motion (point-min) '(0 . 0) (point-max)
+                                          nil 40 nil nil)))
+              (should (= (car motion) (point-max)))
+              (should (= (cadr motion) 8)))))
+        (let* ((glyphs (composition-get-gstring (point-min) (point-max) nil nil))
+               (header (aref glyphs 0)))
+          (should (equal (cdr (append header nil)) (string-to-list sample))))
+        (goto-char (point-min))
+        (should (= (move-to-column 3) 4))
+        (should (= (point) (+ (point-min) 3)))
+        (put-text-property (point) (1+ (point)) 'display
+                           '(space :relative-width 3))
+        (goto-char (point-max))
+        (should (= (current-column) 12))
+        (should (equal (buffer-string) sample))))))
+
+(ert-deftest core-cjk-indentation-runs ()
+  (with-temp-buffer
+    (setq-local tab-width 8 indent-tabs-mode nil)
+    (insert (make-string 65536 ?\s) "見えない\t  한\n中\t後")
+    (put-text-property 65537 65541 'invisible t)
+    (internal--buffer-snapshot)
+    (goto-char 1)
+    (should (= (current-indentation) 65546))
+    (goto-char (point-max))
+    (should (= (current-column) 10))
+    (should (= (move-to-column 5 t) 5))
+    (should (equal (buffer-substring (line-beginning-position)
+                                     (line-end-position))
+                   "中      後"))
+    (should (equal (internal--snapshot-copy-text (internal--snapshot-root))
+                   (buffer-string))))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 160 32 9 255))
+    (should (= (current-indentation) 8))
+    (should (= (current-column) 12))))
+
+(ert-deftest core-cjk-composition-gc ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "xP中P")
+      (internal--buffer-snapshot)
+      (let* ((auto-composition-mode t)
+             (composition-function-table (make-char-table nil))
+             (calls 0)
+             (auto-composition-function
+              (lambda (&rest _)
+                ;; Drop the buffer's reference to the reader's version.
+                (internal--buffer-snapshot)
+                (garbage-collect)
+                (setq calls (1+ calls))
+                nil)))
+        (set-char-table-range composition-function-table ?P (list [nil 0 ignore]))
+        (should (= (current-column) 5))
+        (should (> calls 0))
+        (setq calls 0)
+        (should (= (cadr (compute-motion 1 '(0 . 0) 5 nil 40 nil nil)) 5))
+        (should (> calls 0))))))
+
 ;; Batch frames do not perform interactive word wrapping.
 (unless noninteractive
   (ert-deftest core-cjk-visual-breaks ()

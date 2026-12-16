@@ -26,8 +26,10 @@ category-based wrapping by default.  It can break between Han characters
 and keeps punctuation such as ，。》 with the preceding text where
 possible.  This changes screen lines only.  To restore whitespace-only
 word wrapping, put (setq word-wrap-by-category nil) in your init file.
-Combining kana marks now take zero extra columns.  No font, input
-method or language environment is selected for you.
+Combining kana marks take zero extra columns even when the mark
+and its base are in different Rope leaves.  Column motion, indentation
+and glyph construction use the current Unicode root when available.
+No font, input method or language environment is selected for you.
 
 Elisp remains supported alongside an optional Chez Scheme process.
 For a working example, run M-x load-library RET cf-emacs-refactoring

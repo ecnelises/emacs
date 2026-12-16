@@ -872,6 +872,18 @@ latter still contains two scalars. Width is independent of the byte
 and UTF-16 offsets described below. Glyph availability depends on
 installed fonts and terminal rendering.
 
+Column and indentation scans now read the same published text as
+search. The composition iterator keeps byte and character positions
+when it looks behind or retries a rule. It acquires a fresh run after
+a Lisp callback. A column scan pins its input version while a shaping
+callback can publish another root and trigger GC.
+
+On graphical frames, `compute-motion` can still take geometry and a
+display table from a window showing another buffer. It skips automatic
+font shaping in that case because the character offsets belong to the
+current buffer. Pass a window displaying that buffer for font-specific
+shaping. No Elisp or Chez signature changes are required.
+
 Run `ctest --preset terminal -R editor.cjk` for locale and category
 checks. An interactive Emacs session can load `test/core/cjk-tests.el`
 and run `M-x ert RET core-cjk-visual-breaks RET` to check actual screen

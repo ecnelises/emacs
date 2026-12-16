@@ -3353,9 +3353,7 @@ re_execute (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
 {
   specpdl_ref count = SPECPDL_INDEX ();
   struct re_input input = { .size = size };
-#ifdef EMACS_CORE
   Lisp_Object owner;
-#endif
   if (string)
     {
       input.reader.data = (re_char *) string;
@@ -3365,15 +3363,7 @@ re_execute (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
     {
       input.origin = BEGV_BYTE;
       input.reader = text_reader_for (current_buffer);
-#ifdef EMACS_CORE
-      if (input.reader.root)
-        {
-          struct buffer *base = current_buffer->base_buffer;
-          owner = BVAR (base ? base : current_buffer, snapshot_root);
-          record_gc_roots (&owner, 1);
-        }
-      else
-#endif
+      if (!text_reader_pin (&input.reader, &owner))
         {
           /* Only a borrowed gap span can move when syntax callbacks
              trigger allocation or compaction.  Protect it for the scan.  */

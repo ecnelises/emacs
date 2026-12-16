@@ -31,6 +31,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "intervals.h"
 #include "dispextern.h"
 #include "region-cache.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 
 #define CR 015
 
@@ -50,7 +54,8 @@ ptrdiff_t last_known_column_point;
 
 static modiff_count last_known_column_modified;
 
-static ptrdiff_t current_column_1 (void);
+static void scan_for_column (ptrdiff_t, ptrdiff_t, ptrdiff_t *, EMACS_INT *,
+                             ptrdiff_t *, ptrdiff_t *, ptrdiff_t *);
 static ptrdiff_t position_indentation (ptrdiff_t);
 
 /* Get the display table to use for the current buffer.  */
@@ -249,15 +254,6 @@ skip_invisible (ptrdiff_t pos, ptrdiff_t *next_boundary_p, ptrdiff_t to, Lisp_Ob
       tmp = Fnext_single_property_change (position, Qinvisible,
 					  buffer, proplimit);
       end = XFIXNAT (tmp);
-#if 0
-      /* Don't put the boundary in the middle of multibyte form if
-         there is no actual property change.  */
-      if (end == pos + 100
-	  && !NILP (current_buffer->enable_multibyte_characters)
-	  && end < ZV)
-	while (pos < end && !CHAR_HEAD_P (POS_ADDR (end)))
-	  end--;
-#endif
       *next_boundary_p = end;
     }
   /* if the `invisible' property is set, we can skip to
@@ -329,7 +325,6 @@ ptrdiff_t
 current_column (void)
 {
   ptrdiff_t col;
-  unsigned char *ptr, *stop;
   bool tab_seen;
   ptrdiff_t post_tab;
   int c;
@@ -341,8 +336,9 @@ current_column (void)
       && MODIFF == last_known_column_modified)
     return last_known_column;
 
+  ptrdiff_t line_byte;
   ptrdiff_t line_beg = find_newline (PT, PT_BYTE, BEGV, BEGV_BYTE, -1,
-				     NULL, NULL, 1);
+                                     NULL, &line_byte, true);
 
   /* Avoid becoming abysmally slow for very long lines.  */
   if (current_buffer->long_line_optimizations_p
@@ -354,46 +350,27 @@ current_column (void)
   if (buffer_intervals (current_buffer)
       || buffer_has_overlays ()
       || Z != Z_BYTE)
-    return current_column_1 ();
+    {
+      EMACS_INT goal = MOST_POSITIVE_FIXNUM;
+      ptrdiff_t end = PT;
+      scan_for_column (line_beg, line_byte, &end, &goal, NULL, NULL, NULL);
+      return goal;
+    }
 
   /* Scan backwards from point to the previous newline,
      counting width.  Tab characters are the only complicated case.  */
 
-  /* Make a pointer for decrementing through the chars before point.  */
-  ptr = BYTE_POS_ADDR (PT_BYTE - 1) + 1;
-  /* Make a pointer to where consecutive chars leave off,
-     going backwards from point.  */
-  if (PT == BEGV)
-    stop = ptr;
-  else if (PT <= GPT || BEGV > GPT)
-    stop = BEGV_ADDR;
-  else
-    stop = GAP_END_ADDR;
-
+  struct text_reader reader = text_reader_for (current_buffer);
+  /* A display table may override LF, so only use the indexed line
+     boundary when the default representation is in effect.  */
+  ptrdiff_t lower = dp ? BEGV_BYTE : line_byte;
   col = 0, tab_seen = 0, post_tab = 0;
 
-  while (1)
+  for (ptrdiff_t byte = PT_BYTE; byte > lower; )
     {
       ptrdiff_t i, n;
       Lisp_Object charvec;
-
-      if (ptr == stop)
-	{
-	  /* We stopped either for the beginning of the buffer
-	     or for the gap.  */
-	  if (ptr == BEGV_ADDR)
-	    break;
-
-	  /* It was the gap.  Jump back over it.  */
-	  stop = BEGV_ADDR;
-	  ptr = GPT_ADDR;
-
-	  /* Check whether that brings us to beginning of buffer.  */
-	  if (BEGV >= GPT)
-	    break;
-	}
-
-      c = *--ptr;
+      c = *text_reader_at (&reader, --byte);
 
       if (dp && VECTORP (DISP_CHAR_VECTOR (dp, c)))
 	{
@@ -426,7 +403,6 @@ current_column (void)
 		   || (c == '\r'
 		       && EQ (BVAR (current_buffer, selective_display), Qt)))
 	    {
-	      ptr++;
 	      goto start_of_line_found;
 	    }
 	  else if (c == '\t')
@@ -584,7 +560,8 @@ check_display_width (Lisp_Object window,
 	      && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
 	    {
 	      int b, wd;
-	      unsigned char *p = BYTE_POS_ADDR (CHAR_TO_BYTE (pos));
+	      struct text_reader reader = text_reader_for (current_buffer);
+              const unsigned char *p = text_reader_at (&reader, pos_byte);
 
 	      MULTIBYTE_BYTES_WIDTH (p, buffer_display_table (), b, wd);
 	      width *= wd;
@@ -604,7 +581,8 @@ check_display_width (Lisp_Object window,
    strictly smaller than the goal column), and PREVPOS and PREVBPOS get set
    to the corresponding buffer character and byte positions.  */
 static void
-scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
+scan_for_column (ptrdiff_t scan, ptrdiff_t scan_byte,
+                 ptrdiff_t *endpos, EMACS_INT *goalcol,
 		 ptrdiff_t *prevpos, ptrdiff_t *prevbpos, ptrdiff_t *prevcol)
 {
   int tab_width = SANE_TAB_WIDTH (current_buffer);
@@ -615,13 +593,16 @@ scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
   Lisp_Object window;
   struct window *w;
 
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  struct text_reader reader = text_reader_for (current_buffer);
+  bool pinned = text_reader_pin (&reader, &owner);
+
   /* Start the scan at the beginning of this line with column number 0.  */
   register ptrdiff_t col = 0, prev_col = 0;
   EMACS_INT goal = goalcol ? *goalcol : MOST_POSITIVE_FIXNUM;
   ptrdiff_t end = endpos ? *endpos : PT;
-  ptrdiff_t scan, scan_byte, next_boundary, prev_pos, prev_bpos;
-
-  scan = find_newline (PT, PT_BYTE, BEGV, BEGV_BYTE, -1, NULL, &scan_byte, 1);
+  ptrdiff_t next_boundary, prev_pos, prev_bpos;
 
   window = Fget_buffer_window (Fcurrent_buffer (), Qnil);
   w = ! NILP (window) ? XWINDOW (window) : NULL;
@@ -746,7 +727,8 @@ scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
 	  continue;
 	}
 
-      c = FETCH_BYTE (scan_byte);
+      const unsigned char *ptr = text_reader_resume (&reader, scan_byte);
+      c = *ptr;
 
       /* See if there is a display table and it relates
 	 to this character.  */
@@ -805,10 +787,7 @@ scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
 	  else if (multibyte && LEADING_CODE_P (c))
 	    {
 	      /* Start of multi-byte form.  */
-	      unsigned char *ptr;
 	      int bytes, width;
-
-	      ptr = BYTE_POS_ADDR (scan_byte);
 	      MULTIBYTE_BYTES_WIDTH (ptr, dp, bytes, width);
 	      /* Subtract one to compensate for the increment
 		 that is going to happen below.  */
@@ -827,6 +806,8 @@ scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
 
     }
  endloop:
+  if (pinned)
+    unbind_to (roots, Qnil);
 
   last_known_column = col;
   last_known_column_point = PT;
@@ -843,101 +824,6 @@ scan_for_column (ptrdiff_t *endpos, EMACS_INT *goalcol,
   if (prevcol)
     *prevcol = prev_col;
 }
-
-/* Return the column number of point
-   by scanning forward from the beginning of the line.
-   This function handles characters that are invisible
-   due to text properties or overlays.  */
-
-static ptrdiff_t
-current_column_1 (void)
-{
-  EMACS_INT col = MOST_POSITIVE_FIXNUM;
-  ptrdiff_t opoint = PT;
-
-  scan_for_column (&opoint, &col, NULL, NULL, NULL);
-  return col;
-}
-
-
-#if 0 /* Not used.  */
-
-/* Return the width in columns of the part of STRING from BEG to END.
-   If BEG is nil, that stands for the beginning of STRING.
-   If END is nil, that stands for the end of STRING.  */
-
-static double
-string_display_width (Lisp_Object string, Lisp_Object beg, Lisp_Object end)
-{
-  int col;
-  unsigned char *ptr, *stop;
-  bool tab_seen;
-  int post_tab;
-  int c;
-  int tab_width = SANE_TAB_WIDTH (current_buffer);
-  bool ctl_arrow = !NILP (current_buffer->ctl_arrow);
-  struct Lisp_Char_Table *dp = buffer_display_table ();
-  int b, e;
-
-  if (NILP (end))
-    e = SCHARS (string);
-  else
-    {
-      CHECK_FIXNUM (end);
-      e = XFIXNUM (end);
-    }
-
-  if (NILP (beg))
-    b = 0;
-  else
-    {
-      CHECK_FIXNUM (beg);
-      b = XFIXNUM (beg);
-    }
-
-  /* Make a pointer for decrementing through the chars before point.  */
-  ptr = SDATA (string) + e;
-  /* Make a pointer to where consecutive chars leave off,
-     going backwards from point.  */
-  stop = SDATA (string) + b;
-
-  col = 0, tab_seen = 0, post_tab = 0;
-
-  while (1)
-    {
-      if (ptr == stop)
-	break;
-
-      c = *--ptr;
-      if (dp != 0 && VECTORP (DISP_CHAR_VECTOR (dp, c)))
-	col += ASIZE (DISP_CHAR_VECTOR (dp, c));
-      else if (c >= 040 && c < 0177)
-	col++;
-      else if (c == '\n')
-	break;
-      else if (c == '\t')
-	{
-	  if (tab_seen)
-	    col = ((col + tab_width) / tab_width) * tab_width;
-
-	  post_tab += col;
-	  col = 0;
-	  tab_seen = 1;
-	}
-      else
-	col += (ctl_arrow && c < 0200) ? 2 : 4;
-    }
-
-  if (tab_seen)
-    {
-      col = ((col + tab_width) / tab_width) * tab_width;
-      col += post_tab;
-    }
-
-  return col;
-}
-
-#endif /* 0 */
 
 
 DEFUN ("indent-to", Findent_to, Sindent_to, 1, 2, "NIndent to column: ",
@@ -1008,85 +894,65 @@ Text that has an invisible property is considered as having width 0, unless
 static ptrdiff_t
 position_indentation (ptrdiff_t pos_byte)
 {
-  register ptrdiff_t column = 0;
+  ptrdiff_t column = 0;
   int tab_width = SANE_TAB_WIDTH (current_buffer);
-  register unsigned char *p;
-  register unsigned char *stop;
-  unsigned char *start;
-  ptrdiff_t next_boundary_byte = pos_byte;
-  ptrdiff_t ceiling = next_boundary_byte;
+  bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
 
-  p = BYTE_POS_ADDR (pos_byte);
-  /* STOP records the value of P at which we will need
-     to think about the gap, or about invisible text,
-     or about the end of the buffer.  */
-  stop = p;
-  /* START records the starting value of P.  */
-  start = p;
-  while (1)
+  while (pos_byte < ZV_BYTE)
     {
-      while (p == stop)
-	{
-	  ptrdiff_t stop_pos_byte;
-
-	  /* If we have updated P, set POS_BYTE to match.
-	     The first time we enter the loop, POS_BYTE is already right.  */
-	  if (p != start)
-	    pos_byte = PTR_BYTE_POS (p);
-	  /* Consider the various reasons STOP might have been set here.  */
-	  if (pos_byte == ZV_BYTE)
-	    return column;
-	  if (pos_byte == next_boundary_byte)
-	    {
-	      ptrdiff_t next_boundary;
-	      ptrdiff_t pos = BYTE_TO_CHAR (pos_byte);
-	      pos = skip_invisible (pos, &next_boundary, ZV, Qnil);
-	      pos_byte = CHAR_TO_BYTE (pos);
-	      next_boundary_byte = CHAR_TO_BYTE (next_boundary);
-	    }
-	  if (pos_byte >= ceiling)
-	    ceiling = BUFFER_CEILING_OF (pos_byte) + 1;
-	  /* Compute the next place we need to stop and think,
-	     and set STOP accordingly.  */
-	  stop_pos_byte = min (ceiling, next_boundary_byte);
-	  /* The -1 and +1 arrange to point at the first byte of gap
-	     (if STOP_POS_BYTE is the position of the gap)
-	     rather than at the data after the gap.  */
-
-	  stop = BYTE_POS_ADDR (stop_pos_byte - 1) + 1;
-	  p = BYTE_POS_ADDR (pos_byte);
-	}
-      switch (*p++)
-	{
-	case 0240:
-	  if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	    return column;
-	  FALLTHROUGH;
-	case ' ':
-	  column++;
-	  break;
-	case '\t':
-	  column += tab_width - column % tab_width;
-	  break;
-	default:
-	  if (ASCII_CHAR_P (p[-1])
-	      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	    return column;
-	  {
-	    int c;
-	    pos_byte = PTR_BYTE_POS (p - 1);
-	    c = FETCH_MULTIBYTE_CHAR (pos_byte);
-	    if (CHAR_HAS_CATEGORY (c, ' '))
-	      {
-		column++;
-		pos_byte += next_char_len (pos_byte);
-		p = BYTE_POS_ADDR (pos_byte);
-	      }
-	    else
-	      return column;
-	  }
-	}
+      ptrdiff_t boundary;
+      ptrdiff_t pos = BYTE_TO_CHAR (pos_byte);
+      ptrdiff_t visible = skip_invisible (pos, &boundary, ZV, Qnil);
+      if (visible != pos)
+        {
+          pos_byte = CHAR_TO_BYTE (visible);
+          continue;
+        }
+      ptrdiff_t limit = CHAR_TO_BYTE (min (boundary, ZV));
+      struct text_reader reader = text_reader_for (current_buffer);
+      while (pos_byte < limit)
+        {
+          const unsigned char *p = text_reader_at (&reader, pos_byte);
+          const unsigned char *end = p + (min (limit, reader.end) - pos_byte);
+          while (p < end)
+            {
+              if (*p == ' ' || (!multi && *p == 0240))
+                ++column;
+              else if (*p == '\t')
+                column += tab_width - column % tab_width;
+              else if (multi && !ASCII_CHAR_P (*p)
+                       && CHAR_HAS_CATEGORY (STRING_CHAR (p), ' '))
+                {
+                  ++column;
+                  p += BYTES_BY_CHAR_HEAD (*p);
+                  continue;
+                }
+              else
+                return column;
+              ++p;
+            }
+          pos_byte = min (limit, reader.end);
+        }
     }
+  return column;
+}
+
+/* Isolated probes must not read the sentinel following a Rope leaf.  */
+static bool
+column_byte_is (ptrdiff_t byte, unsigned char c)
+{
+  if (byte < BEG_BYTE || byte >= Z_BYTE)
+    return false;
+  struct text_reader reader = text_reader_for (current_buffer);
+  return *text_reader_at (&reader, byte) == c;
+}
+
+static void
+previous_position (ptrdiff_t *pos, ptrdiff_t *byte)
+{
+  struct text_reader reader = text_reader_for (current_buffer);
+  text_reader_previous (&reader, byte);
+  --*pos;
 }
 
 /* Test whether the line beginning at POS is indented beyond COLUMN.
@@ -1096,12 +962,8 @@ position_indentation (ptrdiff_t pos_byte)
 bool
 indented_beyond_p (ptrdiff_t pos, ptrdiff_t pos_byte, EMACS_INT column)
 {
-  while (pos > BEGV && FETCH_BYTE (pos_byte) == '\n')
-    {
-      dec_both (&pos, &pos_byte);
-      pos = find_newline (pos, pos_byte, BEGV, BEGV_BYTE,
-			  -1, NULL, &pos_byte, 0);
-    }
+  while (pos > BEGV && column_byte_is (pos_byte, '\n'))
+    pos = find_newline_no_quit (pos - 1, -1, -1, &pos_byte);
   return position_indentation (pos_byte) >= column;
 }
 
@@ -1139,7 +1001,11 @@ The return value is the current column.  */)
 
   col = goal;
   pos = ZV;
-  scan_for_column (&pos, &col, &prev_pos, &prev_bpos, &prev_col);
+  ptrdiff_t line_byte;
+  ptrdiff_t line_beg = find_newline (PT, PT_BYTE, BEGV, BEGV_BYTE, -1,
+                                     NULL, &line_byte, true);
+  scan_for_column (line_beg, line_byte, &pos, &col, &prev_pos, &prev_bpos,
+                   &prev_col);
 
   SET_PT (pos);
 
@@ -1147,10 +1013,8 @@ The return value is the current column.  */)
      and scan through it again.  */
   if (!NILP (force) && col > goal)
     {
-      int c;
-
-      c = FETCH_CHAR (prev_bpos);
-      if (c == '\t' && prev_col < goal && prev_bpos < PT_BYTE)
+      if (prev_col < goal && prev_bpos < PT_BYTE
+          && column_byte_is (prev_bpos, '\t'))
 	{
 	  ptrdiff_t goal_pt, goal_pt_byte;
 
@@ -1305,6 +1169,20 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 
   struct composition_it cmp_it;
 
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  struct text_reader reader = text_reader_for (current_buffer);
+  bool pinned = text_reader_pin (&reader, &owner);
+
+  /* WINDOW supplies geometry even when displaying another buffer.
+     In that case font_range cannot use our offsets in its text.  */
+  struct window *composition_window = win;
+#ifdef HAVE_WINDOW_SYSTEM
+  if (FRAME_WINDOW_P (XFRAME (win->frame))
+      && !EQ (win->contents, Fcurrent_buffer ()))
+    composition_window = NULL;
+#endif
+
   XSETWINDOW (window, win);
 
   if (cache_buffer->base_buffer)
@@ -1422,7 +1300,7 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 	    }
 	  if (newpos > cmp_it.stop_pos && cmp_it.id < 0)
 	    composition_reseat_it (&cmp_it, pos, pos_byte, to,
-				   win, -1, NULL, Qnil);
+                                   composition_window, -1, NULL, Qnil);
 
 	  rarely_quit (++quit_count);
 	}
@@ -1646,8 +1524,8 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 	  /* Check composition sequence.  */
 	  if (cmp_it.id >= 0
 	      || (pos == cmp_it.stop_pos
-		  && composition_reseat_it (&cmp_it, pos, pos_byte, to, win,
-					    -1, NULL, Qnil)))
+		  && composition_reseat_it (&cmp_it, pos, pos_byte, to,
+                                            composition_window, -1, NULL, Qnil)))
 	    composition_update_it (&cmp_it, pos, pos_byte, Qnil);
 	  if (cmp_it.id >= 0)
 	    {
@@ -1665,7 +1543,7 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 	      continue;
 	    }
 
-	  c = FETCH_BYTE (pos_byte);
+	  c = *text_reader_resume (&reader, pos_byte);
 	  pos++, pos_byte++;
 
 	  /* Perhaps add some info to the width_run_cache.  */
@@ -1746,7 +1624,7 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 			    {
 			      pos = find_before_next_newline (pos, to, 1, &pos_byte);
 			      if (pos < to)
-				inc_both (&pos, &pos_byte);
+				++pos, ++pos_byte; /* LF */
 			      rarely_quit (++quit_count);
 			    }
 			  while (pos < to
@@ -1759,7 +1637,7 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 			      if (hpos >= width)
 				hpos = width;
 			    }
-			  dec_both (&pos, &pos_byte);
+			  previous_position (&pos, &pos_byte);
 			  /* We have skipped the invis text, but not the
 			     newline after.  */
 			}
@@ -1800,11 +1678,11 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 	      else if (multibyte && LEADING_CODE_P (c))
 		{
 		  /* Start of multi-byte form.  */
-		  unsigned char *ptr;
+		  const unsigned char *ptr;
 		  int mb_bytes, mb_width;
 
 		  pos_byte--;	/* rewind POS_BYTE */
-		  ptr = BYTE_POS_ADDR (pos_byte);
+		  ptr = text_reader_resume (&reader, pos_byte);
 		  MULTIBYTE_BYTES_WIDTH (ptr, dp, mb_bytes, mb_width);
 		  pos_byte += mb_bytes;
 		  if (mb_width > 1 && BYTES_BY_CHAR_HEAD (*ptr) == mb_bytes)
@@ -1840,6 +1718,8 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
   /* Nonzero if have just continued a line */
   val_compute_motion.contin = (contin_hpos && prev_hpos == 0);
 
+  if (pinned)
+    unbind_to (roots, Qnil);
   return &val_compute_motion;
 }
 
@@ -1999,12 +1879,10 @@ vmotion (ptrdiff_t from, ptrdiff_t from_byte,
 
       while ((vpos > vtarget || first) && from > BEGV)
 	{
-	  ptrdiff_t bytepos = from_byte;
+	  ptrdiff_t bytepos;
 	  Lisp_Object propval;
 
-	  prevline = from;
-	  dec_both (&prevline, &bytepos);
-	  prevline = find_newline_no_quit (prevline, bytepos, -1, &bytepos);
+	  prevline = find_newline_no_quit (from - 1, -1, -1, &bytepos);
 
 	  while (prevline > BEGV
 		 && ((selective > 0
@@ -2016,8 +1894,7 @@ vmotion (ptrdiff_t from, ptrdiff_t from_byte,
 						       text_prop_object),
 			 TEXT_PROP_MEANS_INVISIBLE (propval))))
 	    {
-	      dec_both (&prevline, &bytepos);
-	      prevline = find_newline_no_quit (prevline, bytepos, -1, &bytepos);
+	      prevline = find_newline_no_quit (prevline - 1, -1, -1, &bytepos);
 	    }
 	  pos = *compute_motion (prevline, bytepos, 0, lmargin, 0, from,
 				 /* Don't care for VPOS...  */
@@ -2050,7 +1927,7 @@ vmotion (ptrdiff_t from, ptrdiff_t from_byte,
   /* Moving downward is simple, but must calculate from
      beg of line to determine hpos of starting point.  */
 
-  if (from > BEGV && FETCH_BYTE (from_byte - 1) != '\n')
+  if (from > BEGV && !column_byte_is (from_byte - 1, '\n'))
     {
       ptrdiff_t bytepos;
       Lisp_Object propval;
@@ -2066,8 +1943,7 @@ vmotion (ptrdiff_t from, ptrdiff_t from_byte,
 						   text_prop_object),
 		     TEXT_PROP_MEANS_INVISIBLE (propval))))
 	{
-	  dec_both (&prevline, &bytepos);
-	  prevline = find_newline_no_quit (prevline, bytepos, -1, &bytepos);
+	  prevline = find_newline_no_quit (prevline - 1, -1, -1, &bytepos);
 	}
       pos = *compute_motion (prevline, bytepos, 0, lmargin, 0, from,
 			     /* Don't care for VPOS...  */
@@ -2397,7 +2273,7 @@ buffer, whether or not it is currently displayed in some window.  */)
 	   far back.  */
 	move_it_to (&it,
 		    (!disp_string_at_start_p
-		     || FETCH_BYTE (IT_BYTEPOS (it)) == '\n')
+		     || column_byte_is (IT_BYTEPOS (it), '\n'))
 		    ? PT
 		    : PT - 1,
 		    -1, -1, -1, MOVE_TO_POS);
@@ -2445,7 +2321,7 @@ buffer, whether or not it is currently displayed in some window.  */)
 	  overshoot_handled = 1;
 	}
       else if (IT_CHARPOS (it) == PT - 1
-	       && FETCH_BYTE (PT_BYTE - 1) == '\n'
+	       && column_byte_is (PT_BYTE - 1, '\n')
 	       && nlines <= 0)
 	{
 	  /* The position we started from was covered by a display

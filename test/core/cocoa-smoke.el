@@ -1012,6 +1012,8 @@
                           core-snapshot-commit-rejects-before-writing
                           core-snapshot-buffer-initialization
                           core-cjk-column-widths core-cjk-wrap-defaults
+                          core-cjk-column-runs core-cjk-indentation-runs
+                          core-cjk-composition-gc
                           core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-replace-buffer-contents

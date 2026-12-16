@@ -114,4 +114,24 @@
             (princ (format " %.3f" ms))))
         (terpri)))))
 
+(defun core-benchmark-columns ()
+  "Measure column scans over 1 MiB with a published root and a middle gap."
+  (dolist (ch '(?\s ?a ?𠀀))
+    (with-temp-buffer
+      (let ((n (/ 1048576 (string-bytes (string ch)))))
+        (insert (make-string n ch))
+        (goto-char (1+ (/ n 2)))
+        (insert "x")
+        (delete-char -1)
+        (internal--buffer-snapshot)
+        (dotimes (_ 3)
+          (goto-char (point-min))
+          (current-column)
+          (goto-char (point-max))
+          (let* ((start (current-time))
+                 (cols (if (= ch ?\s) (current-indentation) (current-column)))
+                 (ms (* 1000 (float-time (time-since start)))))
+            (unless (= cols (* n (char-width ch))) (error "Bad column %d" cols))
+            (princ (format "U+%04X %.3f ms\n" ch ms))))))))
+
 ;;; substring-benchmark.el ends here

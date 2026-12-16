@@ -54,4 +54,60 @@ text_reader_at (struct text_reader *r, ptrdiff_t byte)
   return r->data + (byte - r->start);
 }
 
+/* Keep a published version alive across display and syntax callbacks.
+   OWNER must remain on the caller's stack until it unwinds the binding.  */
+static inline bool
+text_reader_pin (struct text_reader *r, Lisp_Object *owner)
+{
+#ifdef EMACS_CORE
+  if (r->root)
+    {
+      struct buffer *b = r->buffer;
+      *owner = BVAR (b->base_buffer ? b->base_buffer : b, snapshot_root);
+      record_gc_roots (owner, 1);
+      return true;
+    }
+#endif
+  return false;
+}
+
+/* A pinned leaf survives allocation.  A fallback span may have moved,
+   so fetch it anew.  Never attach a new unpinned root mid-scan.  */
+static inline const unsigned char *
+text_reader_resume (struct text_reader *r, ptrdiff_t byte)
+{
+#ifdef EMACS_CORE
+  if (!r->root)
+#endif
+    r->start = r->end = 0;
+  return text_reader_at (r, byte);
+}
+
+/* Return the preceding character head and update the byte cursor.  */
+static inline const unsigned char *
+text_reader_previous (struct text_reader *r, ptrdiff_t *byte)
+{
+  const unsigned char *p = text_reader_at (r, --*byte);
+  if (!NILP (BVAR (r->buffer, enable_multibyte_characters)))
+    while (!CHAR_HEAD_P (*p))
+      --p, --*byte;
+  return p;
+}
+
+static inline int
+text_reader_next (struct text_reader *r, ptrdiff_t *pos, ptrdiff_t *byte)
+{
+  const unsigned char *p = text_reader_at (r, *byte);
+  ++*pos;
+  if (NILP (BVAR (r->buffer, enable_multibyte_characters)))
+    {
+      ++*byte;
+      return *p;
+    }
+  int bytes;
+  int c = string_char_and_length (p, &bytes);
+  *byte += bytes;
+  return c;
+}
+
 #endif

@@ -482,6 +482,41 @@ In the same column order, Linux ARM64 medians for the reader were
 4.133, 4.096, 28.750 and 28.938 ms for ASCII and 3.113, 6.797, 10.683
 and 13.085 ms for supplementary Han.
 
+## Indentation, columns and composition
+
+`current-column` finds the line start once and reuses both coordinates
+for the general width scan. The single-byte path can scan backward to
+that boundary unless a display table can override LF. Indentation scans
+stop at invisible-property boundaries and at reader run boundaries.
+The existing approximations for very long lines still apply.
+
+`text_reader_pin` registers the full snapshot owner for a scan that can
+call Lisp. `text_reader_resume` can reuse an immutable leaf across GC
+and reacquires movable fallback bytes on each probe. Composition
+lookbehind saves offsets instead of pointers and reacquires input after
+regexp and shaping callbacks. The reader never requires a trailing NUL
+in leaf storage. Display tables, overlays, font selection and composition
+rules still belong to the editor.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-columns
+```
+
+Median milliseconds for three macOS Terminal trials on 1 MiB lines
+with a gap in the middle and a published root. The benchmark resets
+the cached column at the beginning of the line before each trial.
+It checks the resulting width and excludes initial snapshot capture.
+
+| Operation | `a1d4ba1137a` | Reader |
+| --- | ---: | ---: |
+| Indentation, spaces | 0.541 | 0.621 |
+| Current column, ASCII | 1.622 | 1.352 |
+| Current column, supplementary Han | 5.430 | 5.305 |
+
+Space-only indentation regressed in this sample. The benchmark excludes
+interactive redisplay and variable font metrics. Linux ARM64 reader
+medians in the same order were 0.814, 0.793 and 4.951 ms.
+
 ## Live substring reads
 
 `current_buffer_rope` supplies the same full-version check to line
