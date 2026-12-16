@@ -1696,7 +1696,8 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   if (history)
     {
       history->version = CHARS_MODIFF;
-      history->exact_through = BEGV == BEG && ZV == Z ? CHARS_MODIFF : 0;
+      history->exact_through = CHARS_MODIFF;
+      history->begin = BEGV;
       history->base_bytes = s->bytes;
       history->origin = BEGV_BYTE;
       history->count = 0;
@@ -1733,7 +1734,10 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
               && history->origin == BEGV_BYTE && old->begin == BEGV)
             {
               change_count = history->count;
-              local = (change_count > 0 && BEGV == BEG && ZV == Z
+              /* Indirect buffers can publish different restrictions at the
+                 same tick.  Match the original view, then let map_runs
+                 check each edit and the final accessible byte length.  */
+              local = (change_count > 0 && old->begin == history->begin
                        && old->bytes == history->base_bytes
                        && history->exact_through == CHARS_MODIFF);
             }

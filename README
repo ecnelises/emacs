@@ -223,14 +223,13 @@ C-x C-s is unchanged.
 
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
-share immutable text blocks across snapshots.  Ordinary typing, deletion
-and undo can reuse blocks between distant changes while the previous
-snapshot is live.  For edits submitted through cf-emacs-apply-edits or
-Chez, the editor verifies the resulting snapshot against the buffer
-before accepting the undo group.  Snapshots share unchanged index
-pages.  Ordinary inserts and deletions in a full buffer can refresh
-just the affected blocks, even when the edits are far apart.  Narrowing
-or incomplete change records can still require a full scan.
+share immutable text blocks and index pages across snapshots.  While
+the previous snapshot is live, ordinary typing, deletion and undo can
+refresh just the affected blocks, even inside a narrowed region.
+Changing the restriction or losing part of the edit history can still
+require a full scan.  For edits submitted through cf-emacs-apply-edits
+or Chez, the editor verifies the resulting snapshot against the buffer
+before accepting the undo group.
 See EVOLUTION.md for the API, Scheme library and roadmap.
 M-x cf-emacs-jank-report shows slow commands and their hook timings.
 

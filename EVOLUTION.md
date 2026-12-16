@@ -251,8 +251,8 @@ inhibited. Contiguous typing, backspace and forward deletion coalesce.
 Indirect buffers share the history. It stores no text and keeps no roots
 alive. Closing the base buffer releases it.
 
-When both snapshots cover the entire buffer and ordinary insertions and
-deletions account for every character tick, `emacs_rope_splice` maps
+When ordinary insertions and deletions account for every character tick
+and the accessible start is unchanged, `emacs_rope_splice` maps
 surviving source ranges through the changes in chronological order.
 Each edit uses the coordinates in effect at that step. This handles
 distant changes, edits inside inserted text and deletions that cross
@@ -263,8 +263,12 @@ byte deltas and resulting character count. The directory is rebuilt
 for each version. Mapping can take quadratic time in the number of
 recorded shifts, bounded by the 64-entry history.
 
-A gap in the tick history, an in-place rewrite, narrowing or an
-unclassified edit selects full verification. The shifts
+A narrowed region can use the same path. The shared history must match
+the previous view's start and byte length. Every shift must fit the
+accessible range as it evolves, and the final length must match the
+current restriction. A different start, an out-of-range shift, a gap
+in the tick history, an in-place rewrite or an unclassified edit
+selects full verification. The shifts
 then only predict where interior leaves moved. Every reused leaf must
 match the actual bytes. If the history overflows, capture still checks
 aligned leaves and the two ends. It rebuilds unmatched regions.

@@ -9,7 +9,7 @@
 struct snapshot_history
 {
   modiff_count version, exact_through;
-  ptrdiff_t origin, base_bytes;
+  ptrdiff_t begin, origin, base_bytes;
   size_t count;
   struct emacs_rope_change changes[64];
 };

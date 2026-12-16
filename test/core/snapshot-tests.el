@@ -370,16 +370,79 @@
       (insert "😀")
       (undo-boundary)
       (let ((after (cf-emacs-buffer-snapshot)))
+        (should (internal--snapshot-local-p (cf-emacs--snapshot-storage after)))
         (should (< (internal--snapshot-copied-bytes (cf-emacs--snapshot-storage after))
                    80000))
         (should (equal (cf-emacs-snapshot-text after) (buffer-string)))
         (undo-only 1)
         (let ((restored (cf-emacs-buffer-snapshot)))
+          (should (internal--snapshot-local-p (cf-emacs--snapshot-storage restored)))
           (should (< (internal--snapshot-copied-bytes
                       (cf-emacs--snapshot-storage restored)) 100000))
           (should (equal original (cf-emacs-snapshot-text restored)))
           (should (equal original (cf-emacs-snapshot-text before)))
           (should-not (cf-emacs-snapshot-current-p after)))))))
+
+(ert-deftest core-snapshot-restricted-splices ()
+  (with-temp-buffer
+    (insert "前缀" (make-string 120000 ?文) "后缀")
+    (narrow-to-region 3 (- (point-max) 2))
+    (let ((root (internal--buffer-snapshot)))
+      (cl-labels ((capture (local)
+                    (setq root (internal--buffer-snapshot root))
+                    (should (eq (internal--snapshot-local-p root) local))
+                    (should (equal (internal--snapshot-copy-text root)
+                                   (buffer-string)))))
+        (goto-char (point-min))
+        (insert "😀")
+        (goto-char (point-max))
+        (insert "é")
+        (capture t)
+        ;; A balanced pair beyond the right edge passes a total-size
+        ;; check but cannot be mapped through the accessible range.
+        (save-restriction
+          (widen)
+          (goto-char (point-max))
+          (insert "x")
+          (delete-char -1))
+        (capture nil)
+        (save-restriction
+          (widen)
+          (goto-char 1)
+          (insert "字"))
+        (capture nil)
+        (goto-char (+ 50000 (point-min)))
+        (insert "a")
+        (narrow-to-region (point-min) (1- (point-max)))
+        (capture nil)))))
+
+(ert-deftest core-snapshot-indirect-restrictions ()
+  (with-temp-buffer
+    (insert "甲" (make-string 120000 ?文) "乙")
+    (narrow-to-region 1 (1- (point-max)))
+    (let ((root (internal--buffer-snapshot))
+          (other (make-indirect-buffer (current-buffer) " *snapshot-view*")))
+      (unwind-protect
+          (progn
+            ;; Same tick and length, different origin.  The shared history
+            ;; now describes the indirect view.
+            (with-current-buffer other
+              (widen)
+              (narrow-to-region 2 (point-max))
+              (internal--buffer-snapshot)
+              (goto-char 70000)
+              (insert "😀"))
+            (setq root (internal--buffer-snapshot root))
+            (should-not (internal--snapshot-local-p root))
+            (should (equal (internal--snapshot-copy-text root) (buffer-string)))
+            ;; A subsequent edit in the other buffer fits our new baseline.
+            (with-current-buffer other
+              (goto-char 50000)
+              (delete-char 2))
+            (setq root (internal--buffer-snapshot root))
+            (should (internal--snapshot-local-p root))
+            (should (equal (internal--snapshot-copy-text root) (buffer-string))))
+        (kill-buffer other)))))
 
 (ert-deftest core-snapshot-indirect-history ()
   (with-temp-buffer
