@@ -8427,7 +8427,7 @@ decode_coding_object (struct coding_system *coding,
           if (NILP (fragment) && from != GPT)
             move_gap_both (from, from_byte);
           need_marker_adjustment = emacs_markers_prepare_conversion
-            (BUF_MARKERS (current_buffer), from, to);
+            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
           current_buffer->text->inhibit_shrinking = NILP (fragment);
 	  del_range_2 (from, from_byte, to, to_byte, false);
 	  coding->src_pos = -chars;
@@ -8561,7 +8561,7 @@ decode_coding_object (struct coding_system *coding,
 
       if (need_marker_adjustment)
         emacs_markers_finish_conversion
-          (BUF_MARKERS (current_buffer), from, from_byte,
+          (BUF_MARKERS (current_buffer), &current_buffer->view, from, from_byte,
            NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? coding->produced : coding->produced_char, coding->produced);
     }
@@ -8634,7 +8634,7 @@ encode_coding_object (struct coding_system *coding,
     {
       same_buffer = true;
       need_marker_adjustment = emacs_markers_prepare_conversion
-        (BUF_MARKERS (XBUFFER (src_object)), from, to);
+        (BUF_MARKERS (XBUFFER (src_object)), &XBUFFER (src_object)->view, from, to);
     }
 
   if (! NILP (CODING_ATTR_PRE_WRITE (attrs)))
@@ -8788,7 +8788,7 @@ encode_coding_object (struct coding_system *coding,
 
       if (need_marker_adjustment)
         emacs_markers_finish_conversion
-          (BUF_MARKERS (current_buffer), from, from_byte,
+          (BUF_MARKERS (current_buffer), &current_buffer->view, from, from_byte,
            NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? coding->produced : coding->produced_char, coding->produced);
     }

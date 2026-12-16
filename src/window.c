@@ -1781,7 +1781,7 @@ window_point (struct window *w)
 {
   return (w == XWINDOW (selected_window)
           ? BUF_PT (XBUFFER (w->contents))
-          : XMARKER (w->pointm)->position.charpos);
+          : marker_location (XMARKER (w->pointm))->charpos);
 }
 
 DEFUN ("window-point", Fwindow_point, Swindow_point, 0, 1, 0,
@@ -5660,11 +5660,11 @@ set correctly.  See the code of `split-window' for how this is done.  */)
       /* Get dead window back its old buffer and markers.  */
       wset_buffer (n, n->old_buffer);
       set_marker_restricted
-	(n->start, make_fixnum (XMARKER (n->start)->position.charpos), n->contents);
+	(n->start, make_fixnum (marker_location (XMARKER (n->start))->charpos), n->contents);
       set_marker_restricted
-	(n->pointm, make_fixnum (XMARKER (n->pointm)->position.charpos), n->contents);
+	(n->pointm, make_fixnum (marker_location (XMARKER (n->pointm))->charpos), n->contents);
       set_marker_restricted
-	(n->old_pointm, make_fixnum (XMARKER (n->old_pointm)->position.charpos),
+	(n->old_pointm, make_fixnum (marker_location (XMARKER (n->old_pointm))->charpos),
 	 n->contents);
 
       Vwindow_list = Qnil;

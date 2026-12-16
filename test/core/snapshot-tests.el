@@ -127,6 +127,72 @@
       (forward-line 1)
       (should (= (point) 3)))))
 
+(ert-deftest core-view-indirect-inherits-live-bounds ()
+  (with-temp-buffer
+    (insert "a漢字z")
+    (internal--buffer-snapshot)
+    (narrow-to-region 2 4)
+    (goto-char 3)
+    (let* ((base (current-buffer))
+           (writer (make-indirect-buffer base (generate-new-buffer-name " *writer*"))))
+      (with-current-buffer writer
+        (widen)
+        (goto-char 1)
+        (insert "𠀀")
+        ;; Neither creation path may require switching back to BASE.
+        (dolist (clone '(nil t))
+          (let ((new (make-indirect-buffer base (generate-new-buffer-name " *new*") clone)))
+            (with-current-buffer new
+              (should (equal (list (point-min) (point) (point-max)
+                                   (position-bytes (point)) (buffer-string))
+                             '(3 4 5 9 "漢字")))
+              (widen)
+              (goto-char 1))
+            (kill-buffer new)))
+        (garbage-collect))
+      (should (equal (list (point-min) (point) (point-max)) '(3 4 5)))
+      (should (equal (buffer-string) "漢字")))))
+
+(ert-deftest core-view-restriction-undo ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "a漢𠀀한z")
+    (internal--buffer-snapshot)
+    (let ((view (make-indirect-buffer (current-buffer) (generate-new-buffer-name " *view*"))))
+      (with-current-buffer view
+        (narrow-to-region 2 5)
+        (goto-char 4))
+      (undo-boundary)
+      (delete-region 1 (point-max))
+      (with-current-buffer view
+        (should (= 1 (point-min) (point-max) (point))))
+      (undo-boundary)
+      (undo-only 1)
+      (with-current-buffer view
+        (should (equal (list (point-min) (point) (point-max) (position-bytes (point)))
+                       '(2 4 5 9)))
+        (should (equal (buffer-string) "漢𠀀한")))
+      (save-restriction
+        (narrow-to-region 3 4)
+        (set-buffer view))
+      (should (eq (current-buffer) view))
+      (should (equal (buffer-string) "漢𠀀한")))))
+
+(ert-deftest core-view-transpose-bounds ()
+  (with-temp-buffer
+    (insert "a漢𠀀한z")
+    (let ((whole (make-indirect-buffer (current-buffer) (generate-new-buffer-name " *whole*")))
+          (part (make-indirect-buffer (current-buffer) (generate-new-buffer-name " *part*"))))
+      (with-current-buffer part
+        (narrow-to-region 1 3)
+        (goto-char 1))
+      (transpose-regions 1 2 3 5)
+      (with-current-buffer whole
+        (should (equal (buffer-string) "𠀀한漢az")))
+      (with-current-buffer part
+        (should (<= (point-min) (point) (point-max)))
+        (should (equal (position-bytes (point)) 11))))))
+
 (ert-deftest core-marker-chain-lifetime ()
   (with-temp-buffer
     (insert "文𠀀한")

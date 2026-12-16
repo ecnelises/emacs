@@ -3787,7 +3787,7 @@ build_marker (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t bytepos)
   struct Lisp_Marker *m = ALLOCATE_PLAIN_PSEUDOVECTOR (struct Lisp_Marker,
 						       PVEC_MARKER);
   m->buffer = buf;
-  m->position = (struct emacs_marker) { .charpos = charpos, .bytepos = bytepos };
+  m->position = (struct emacs_marker) { .local = {charpos, bytepos} };
   emacs_marker_link (&BUF_MARKERS (buf), &m->position);
   return make_lisp_ptr (m, Lisp_Vectorlike);
 }

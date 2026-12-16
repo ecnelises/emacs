@@ -4057,27 +4057,13 @@ To gain access to other portions of the buffer, use
   Lisp_Object buf = Fcurrent_buffer ();
   Lisp_Object label = labeled_restrictions_peek_label (buf);
 
-  if (NILP (label))
-    {
-      if (BEG != BEGV || Z != ZV)
-	current_buffer->clip_changed = 1;
-      BEGV = BEG;
-      BEGV_BYTE = BEG_BYTE;
-      SET_BUF_ZV_BOTH (current_buffer, Z, Z_BYTE);
-    }
-  else
+  struct emacs_location begin = {BEG, BEG_BYTE}, end = {Z, Z_BYTE};
+  if (!NILP (label))
     {
       Lisp_Object begv = labeled_restrictions_get_bound (buf, true, false);
       Lisp_Object zv = labeled_restrictions_get_bound (buf, false, false);
-      eassert (! NILP (begv) && ! NILP (zv));
-      ptrdiff_t begv_charpos = marker_position (begv);
-      ptrdiff_t zv_charpos = marker_position (zv);
-      if (begv_charpos != BEGV || zv_charpos != ZV)
-	current_buffer->clip_changed = 1;
-      SET_BUF_BEGV_BOTH (current_buffer,
-			 begv_charpos, marker_byte_position (begv));
-      SET_BUF_ZV_BOTH (current_buffer,
-		       zv_charpos, marker_byte_position (zv));
+      begin = *marker_location (XMARKER (begv));
+      end = *marker_location (XMARKER (zv));
       /* If the only remaining bounds in labeled_restrictions for
 	 current_buffer are the bounds that were set by the user, no
 	 labeled restriction is in effect in current_buffer anymore:
@@ -4085,6 +4071,8 @@ To gain access to other portions of the buffer, use
       if (BASE_EQ (label, Qoutermost_restriction))
 	labeled_restrictions_pop (buf);
     }
+  if (emacs_view_restrict (&current_buffer->view, begin, end))
+    current_buffer->clip_changed = 1;
   /* Changing the buffer bounds invalidates any recorded current column.  */
   invalidate_current_column ();
   return Qnil;
@@ -4135,16 +4123,17 @@ argument.  To gain access to other portions of the buffer, use
       if (e > zv_charpos) e = zv_charpos;
     }
 
-  if (BEGV != s || ZV != e)
+  struct emacs_location begin = {s, CHAR_TO_BYTE (s)};
+  struct emacs_location limit = {e, CHAR_TO_BYTE (e)};
+  struct emacs_view next = current_buffer->view;
+  if (emacs_view_restrict (&next, begin, limit))
     current_buffer->clip_changed = 1;
-
-  SET_BUF_BEGV (current_buffer, s);
-  SET_BUF_ZV (current_buffer, e);
-
-  if (PT < s)
-    SET_PT (s);
-  if (e < PT)
-    SET_PT (e);
+  /* Preserve point motion hooks and text properties.  They must see
+     the original point and the new accessible range.  */
+  current_buffer->view.begin = next.begin;
+  current_buffer->view.end = next.end;
+  if (PT != next.point.charpos)
+    SET_PT_BOTH (next.point.charpos, next.point.bytepos);
   /* Changing the buffer bounds invalidates any recorded current column.  */
   invalidate_current_column ();
   return Qnil;
@@ -4211,70 +4200,29 @@ save_restriction_save_1 (void)
 static void
 save_restriction_restore_1 (Lisp_Object data)
 {
-  struct buffer *cur = NULL;
-  struct buffer *buf = (CONSP (data)
-			? XMARKER (XCAR (data))->buffer
-			: XBUFFER (data));
-
-  if (buf && buf != current_buffer && !NILP (BVAR (buf, pt_marker)))
-    { /* If `buf' uses markers to keep track of PT, BEGV, and ZV (as
-	 is the case if it is or has an indirect buffer), then make
-	 sure it is current before we update BEGV, so
-	 set_buffer_internal takes care of managing those markers.  */
-      cur = current_buffer;
-      set_buffer_internal (buf);
-    }
-
   if (CONSP (data))
-    /* A pair of marks bounding a saved restriction.  */
     {
       struct Lisp_Marker *beg = XMARKER (XCAR (data));
       struct Lisp_Marker *end = XMARKER (XCDR (data));
+      struct buffer *buf = beg->buffer;
       eassert (buf == end->buffer);
-
-      if (buf /* Verify marker still points to a buffer.  */
-	  && (beg->position.charpos != BUF_BEGV (buf) || end->position.charpos != BUF_ZV (buf)))
-	/* The restriction has changed from the saved one, so restore
-	   the saved restriction.  */
-	{
-	  ptrdiff_t pt = BUF_PT (buf);
-
-	  SET_BUF_BEGV_BOTH (buf, beg->position.charpos, beg->position.bytepos);
-	  SET_BUF_ZV_BOTH (buf, end->position.charpos, end->position.bytepos);
-
-	  if (pt < beg->position.charpos || pt > end->position.charpos)
-	    /* The point is outside the new visible range, move it inside. */
-	    SET_BUF_PT_BOTH (buf,
-			     clip_to_bounds (beg->position.charpos, pt, end->position.charpos),
-			     clip_to_bounds (beg->position.bytepos, BUF_PT_BYTE (buf),
-					     end->position.bytepos));
-
-	  buf->clip_changed = 1; /* Remember that the narrowing changed. */
-	}
-      /* Detach the markers, and free the cons instead of waiting for GC.  */
+      if (buf && emacs_view_restrict (&buf->view,
+                                      *marker_location (beg),
+                                      *marker_location (end)))
+        buf->clip_changed = 1;
       detach_marker (XCAR (data));
       detach_marker (XCDR (data));
       free_cons (XCONS (data));
     }
   else
-    /* A buffer, which means that there was no old restriction.  */
     {
-      if (buf /* Verify marker still points to a buffer.  */
-	  && (BUF_BEGV (buf) != BUF_BEG (buf) || BUF_ZV (buf) != BUF_Z (buf)))
-	/* The buffer has been narrowed, get rid of the narrowing.  */
-	{
-	  SET_BUF_BEGV_BOTH (buf, BUF_BEG (buf), BUF_BEG_BYTE (buf));
-	  SET_BUF_ZV_BOTH (buf, BUF_Z (buf), BUF_Z_BYTE (buf));
-
-	  buf->clip_changed = 1; /* Remember that the narrowing changed. */
-	}
+      struct buffer *buf = XBUFFER (data);
+      if (BUFFER_LIVE_P (buf)
+          && emacs_view_restrict (&buf->view, (struct emacs_location) {BEG, BEG_BYTE},
+                                  (struct emacs_location) {BUF_Z (buf), BUF_Z_BYTE (buf)}))
+        buf->clip_changed = 1;
     }
-
-  /* Changing the buffer bounds invalidates any recorded current column.  */
   invalidate_current_column ();
-
-  if (cur)
-    set_buffer_internal (cur);
 }
 
 Lisp_Object
@@ -5595,7 +5543,8 @@ transpose_markers (struct emacs_transposition chars,
 {
   TEMP_SET_PT_BOTH (emacs_transpose_offset (PT, chars),
                     emacs_transpose_offset (PT_BYTE, bytes));
-  emacs_markers_transpose (BUF_MARKERS (current_buffer), chars, bytes);
+  emacs_markers_transpose (BUF_MARKERS (current_buffer), &current_buffer->view,
+                           chars, bytes);
 }
 
 

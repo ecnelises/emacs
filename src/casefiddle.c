@@ -529,8 +529,8 @@ map_case_run (void *data, struct emacs_utf8_chunk input,
 static int
 compare_case_markers (const void *a, const void *b)
 {
-  ptrdiff_t x = (*(struct emacs_marker *const *) a)->charpos;
-  ptrdiff_t y = (*(struct emacs_marker *const *) b)->charpos;
+  ptrdiff_t x = emacs_marker_at ((*(struct emacs_marker *const *) a))->charpos;
+  ptrdiff_t y = emacs_marker_at ((*(struct emacs_marker *const *) b))->charpos;
   return (x > y) - (x < y);
 }
 
@@ -554,11 +554,8 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
       SAFE_NALLOCA (marks, 3, base->indirections);
       for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
         {
-          struct buffer *b = marker_owner (m)->buffer;
-          if (b != current_buffer && m->charpos > pos && !NILP (BVAR (b, pt_marker))
-              && (marker_owner (m) == XMARKER (BVAR (b, pt_marker))
-                  || marker_owner (m) == XMARKER (BVAR (b, begv_marker))
-                  || marker_owner (m) == XMARKER (BVAR (b, zv_marker))))
+          if (m->anchor != EMACS_LOCAL && m->view != &current_buffer->view
+              && emacs_marker_at (m)->charpos > pos)
             marks[count++] = m;
         }
       qsort (marks, count, sizeof *marks, compare_case_markers);
@@ -568,15 +565,15 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
   bool properties = buffer_intervals (current_buffer) != NULL;
   while (index < count || (properties && added < total))
     {
-      if (index < count && (marks[index]->charpos <= pos || added == total
-                            || (!properties && marks[index]->charpos >= end)))
+      if (index < count && (emacs_marker_at (marks[index])->charpos <= pos || added == total
+                            || (!properties && emacs_marker_at (marks[index])->charpos >= end)))
         {
           struct emacs_marker *m = marks[index++];
-          m->charpos += m->charpos >= end ? total : added;
+          emacs_marker_at (m)->charpos += emacs_marker_at (m)->charpos >= end ? total : added;
           size_t offset;
-          if (!emacs_rope_byte_offset (root, m->charpos - BEG, &offset))
+          if (!emacs_rope_byte_offset (root, emacs_marker_at (m)->charpos - BEG, &offset))
             emacs_abort ();
-          m->bytepos = BEG_BYTE + offset;
+          emacs_marker_at (m)->bytepos = BEG_BYTE + offset;
           continue;
         }
       eassert (pos < end);

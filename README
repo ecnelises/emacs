@@ -116,6 +116,11 @@ single change to Elisp hooks.  Hooks that edit the text or change the
 accessible bounds can abort the transaction.  Defer such edits until
 the command finishes.  Scheme scripts keep the same edit format.
 
+Point and narrowing now live in one native view per buffer.  Changes
+through another view update both character and byte coordinates without
+a buffer switch.  New indirect buffers inherit the live base bounds.
+Elisp and Scheme calls are unchanged.  See BUFFER.md for Buffer::view.
+
 A snapshot taken after narrow-to-region contains only accessible text.
 When a current snapshot already covers that region, the editor shares
 its storage.  Capturing the smaller view keeps the full root available

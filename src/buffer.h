@@ -38,21 +38,21 @@ INLINE_HEADER_BEGIN
 enum { BEG = 1, BEG_BYTE = BEG };
 
 /* Position of beginning of accessible range of buffer.  */
-#define BEGV (current_buffer->begv)
-#define BEGV_BYTE (current_buffer->begv_byte)
+#define BEGV (current_buffer->view.begin.charpos)
+#define BEGV_BYTE (current_buffer->view.begin.bytepos)
 
 /* Position of point in buffer.  The "+ 0" makes this
    not an l-value, so you can't assign to it.  Use SET_PT instead.  */
-#define PT (current_buffer->pt + 0)
-#define PT_BYTE (current_buffer->pt_byte + 0)
+#define PT (current_buffer->view.point.charpos + 0)
+#define PT_BYTE (current_buffer->view.point.bytepos + 0)
 
 /* Position of gap in buffer.  */
 #define GPT (current_buffer->text->gpt)
 #define GPT_BYTE (current_buffer->text->gpt_byte)
 
 /* Position of end of accessible range of buffer.  */
-#define ZV (current_buffer->zv)
-#define ZV_BYTE (current_buffer->zv_byte)
+#define ZV (current_buffer->view.end.charpos)
+#define ZV_BYTE (current_buffer->view.end.bytepos)
 
 /* Position of end of buffer.  */
 #define Z (current_buffer->text->z)
@@ -72,10 +72,10 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define BEG_ADDR (current_buffer->text->beg)
 
 /* Address of beginning of accessible range of buffer.  */
-#define BEGV_ADDR (BYTE_POS_ADDR (current_buffer->begv_byte))
+#define BEGV_ADDR (BYTE_POS_ADDR (current_buffer->view.begin.bytepos))
 
 /* Address of point in buffer.  */
-#define PT_ADDR (BYTE_POS_ADDR (current_buffer->pt_byte))
+#define PT_ADDR (BYTE_POS_ADDR (current_buffer->view.point.bytepos))
 
 /* Address of beginning of gap in buffer.  */
 #define GPT_ADDR (current_buffer->text->beg + current_buffer->text->gpt_byte - BEG_BYTE)
@@ -84,7 +84,7 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define GAP_END_ADDR (current_buffer->text->beg + current_buffer->text->gpt_byte + current_buffer->text->gap_size - BEG_BYTE)
 
 /* Address of end of accessible range of buffer.  */
-#define ZV_ADDR (BYTE_POS_ADDR (current_buffer->zv_byte))
+#define ZV_ADDR (BYTE_POS_ADDR (current_buffer->view.end.bytepos))
 
 /* Address of end of buffer.  */
 #define Z_ADDR (current_buffer->text->beg + current_buffer->text->gap_size + current_buffer->text->z_byte - BEG_BYTE)
@@ -502,19 +502,10 @@ struct buffer
      invalidate the width run cache, and re-initialize width_table.  */
   Lisp_Object width_table_;
 
-  /* In an indirect buffer, or a buffer that is the base of an
-     indirect buffer, this holds a marker that records
-     PT for this buffer when the buffer is not current.  */
+  /* Undo identities for views of shared text.  These native anchors
+     refer directly to view, including when the buffer is inactive.  */
   Lisp_Object pt_marker_;
-
-  /* In an indirect buffer, or a buffer that is the base of an
-     indirect buffer, this holds a marker that records
-     BEGV for this buffer when the buffer is not current.  */
   Lisp_Object begv_marker_;
-
-  /* In an indirect buffer, or a buffer that is the base of an
-     indirect buffer, this holds a marker that records
-     ZV for this buffer when the buffer is not current.  */
   Lisp_Object zv_marker_;
 
   /* This holds the point value before the last scroll operation.
@@ -623,23 +614,8 @@ struct buffer
      In an indirect buffer, this is the own_text field of another buffer.  */
   struct buffer_text *text;
 
-  /* Char position of point in buffer.  */
-  ptrdiff_t pt;
-
-  /* Byte position of point in buffer.  */
-  ptrdiff_t pt_byte;
-
-  /* Char position of beginning of accessible range.  */
-  ptrdiff_t begv;
-
-  /* Byte position of beginning of accessible range.  */
-  ptrdiff_t begv_byte;
-
-  /* Char position of end of accessible range.  */
-  ptrdiff_t zv;
-
-  /* Byte position of end of accessible range.  */
-  ptrdiff_t zv_byte;
+  /* Authoritative even when another view of the same text is current.  */
+  struct emacs_view view;
 
   /* In an indirect buffer, this points to the base buffer.
      In an ordinary buffer, it is 0.  */
@@ -932,51 +908,39 @@ BUFFER_FLOOR_OF (ptrdiff_t bytepos)
 INLINE ptrdiff_t
 BUF_BEGV (struct buffer *buf)
 {
-  return (buf == current_buffer ? BEGV
-	  : NILP (BVAR (buf, begv_marker)) ? buf->begv
-	  : marker_position (BVAR (buf, begv_marker)));
+  return buf->view.begin.charpos;
 }
 
 INLINE ptrdiff_t
 BUF_BEGV_BYTE (struct buffer *buf)
 {
-  return (buf == current_buffer ? BEGV_BYTE
-	  : NILP (BVAR (buf, begv_marker)) ? buf->begv_byte
-	  : marker_byte_position (BVAR (buf, begv_marker)));
+  return buf->view.begin.bytepos;
 }
 
 /* Position of point in buffer.  */
 INLINE ptrdiff_t
 BUF_PT (struct buffer *buf)
 {
-  return (buf == current_buffer ? PT
-	  : NILP (BVAR (buf, pt_marker)) ? buf->pt
-	  : marker_position (BVAR (buf, pt_marker)));
+  return buf->view.point.charpos;
 }
 
 INLINE ptrdiff_t
 BUF_PT_BYTE (struct buffer *buf)
 {
-  return (buf == current_buffer ? PT_BYTE
-	  : NILP (BVAR (buf, pt_marker)) ? buf->pt_byte
-	  : marker_byte_position (BVAR (buf, pt_marker)));
+  return buf->view.point.bytepos;
 }
 
 /* Position of end of accessible range of buffer.  */
 INLINE ptrdiff_t
 BUF_ZV (struct buffer *buf)
 {
-  return (buf == current_buffer ? ZV
-	  : NILP (BVAR (buf, zv_marker)) ? buf->zv
-	  : marker_position (BVAR (buf, zv_marker)));
+  return buf->view.end.charpos;
 }
 
 INLINE ptrdiff_t
 BUF_ZV_BYTE (struct buffer *buf)
 {
-  return (buf == current_buffer ? ZV_BYTE
-	  : NILP (BVAR (buf, zv_marker)) ? buf->zv_byte
-	  : marker_byte_position (BVAR (buf, zv_marker)));
+  return buf->view.end.bytepos;
 }
 
 /* Similar functions to operate on a specified buffer.  */
@@ -1050,36 +1014,36 @@ BUF_COMPUTE_UNCHANGED (struct buffer *buf, ptrdiff_t start, ptrdiff_t end)
 INLINE void
 SET_BUF_BEGV (struct buffer *buf, ptrdiff_t charpos)
 {
-  buf->begv_byte = buf_charpos_to_bytepos (buf, charpos);
-  buf->begv = charpos;
+  buf->view.begin.bytepos = buf_charpos_to_bytepos (buf, charpos);
+  buf->view.begin.charpos = charpos;
 }
 
 INLINE void
 SET_BUF_ZV (struct buffer *buf, ptrdiff_t charpos)
 {
-  buf->zv_byte = buf_charpos_to_bytepos (buf, charpos);
-  buf->zv = charpos;
+  buf->view.end.bytepos = buf_charpos_to_bytepos (buf, charpos);
+  buf->view.end.charpos = charpos;
 }
 
 INLINE void
 SET_BUF_BEGV_BOTH (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t byte)
 {
-  buf->begv = charpos;
-  buf->begv_byte = byte;
+  buf->view.begin.charpos = charpos;
+  buf->view.begin.bytepos = byte;
 }
 
 INLINE void
 SET_BUF_ZV_BOTH (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t byte)
 {
-  buf->zv = charpos;
-  buf->zv_byte = byte;
+  buf->view.end.charpos = charpos;
+  buf->view.end.bytepos = byte;
 }
 
 INLINE void
 SET_BUF_PT_BOTH (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t byte)
 {
-  buf->pt = charpos;
-  buf->pt_byte = byte;
+  buf->view.point.charpos = charpos;
+  buf->view.point.bytepos = byte;
 }
 
 /* Functions to access a character or byte in the current buffer,

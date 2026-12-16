@@ -57,6 +57,7 @@ public:
 class Transaction
 {
   friend class Buffer;
+  friend class View;
   struct Change { size_t start, end; std::string replacement; };
   Snapshot base;
   std::vector<Change> changes;
@@ -77,14 +78,16 @@ enum class Result { committed, stale, invalid, too_large };
 // follows edits.  Reset and destruction detach it from the document.
 class Marker final : private emacs_marker
 {
+  friend class View;
   friend class Buffer;
   emacs_marker **chain;
   std::weak_ptr<Marker> self;
+  std::uint64_t manual_revision = 0;
   Marker (emacs_marker **head, size_t at, size_t byte, emacs_position_bias affinity)
     : emacs_marker {}, chain (head)
   {
-    charpos = at;
-    bytepos = byte;
+    local.charpos = at;
+    local.bytepos = byte;
     bias = affinity;
     emacs_marker_link (head, this);
   }
@@ -94,18 +97,48 @@ public:
   Marker &operator= (const Marker &) = delete;
   ~Marker () { if (chain) emacs_marker_unlink (chain, this); }
   std::optional<size_t> position () const
-  { return chain ? std::optional<size_t> (charpos) : std::nullopt; }
+  { return chain ? std::optional<size_t> (local.charpos) : std::nullopt; }
   std::optional<size_t> byte_position () const
-  { return chain ? std::optional<size_t> (bytepos) : std::nullopt; }
+  { return chain ? std::optional<size_t> (local.bytepos) : std::nullopt; }
+};
+
+// A live, writer-thread view.  Every coordinate is zero-based and
+// absolute in the document, even while the accessible range is narrow.
+class View final
+{
+  friend class Buffer;
+  class Buffer *owner;
+  emacs_view state;
+  std::shared_ptr<Marker> point, begin, end;
+  explicit View (Buffer &buffer);
+  void require_live () const;
+
+public:
+  View (const View &) = delete;
+  View &operator= (const View &) = delete;
+  bool live () const { return point->chain != nullptr; }
+  emacs_view positions () const { require_live (); return state; }
+  void move (size_t at);
+  void narrow (size_t first, size_t last);
+  void widen ();
+  TextStorage text () const;
+  Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);
 };
 
 // One writer owns publication.  Readers can retain snapshots across edits,
 // undo, reload and destruction of the buffer.
 class Buffer
 {
+  friend class View;
+  std::shared_ptr<Marker> make_marker (size_t at, emacs_position_bias bias);
   Snapshot head;
   struct Delta { size_t start, removed, inserted, inserted_bytes; };
-  struct Restore { std::weak_ptr<Marker> marker; ptrdiff_t character, byte; };
+  struct Restore
+  {
+    std::weak_ptr<Marker> marker;
+    emacs_location position;
+    std::uint64_t manual_revision;
+  };
   struct Undo
   {
     TextStorage storage;
@@ -128,6 +161,7 @@ public:
   Buffer (const Buffer &) = delete;
   Buffer &operator= (const Buffer &) = delete;
   Snapshot snapshot () const { return head; }
+  View view () { return View (*this); }
   std::shared_ptr<const Marker> track (size_t at, emacs_position_bias bias);
   void reset (std::string_view text);
   Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);

@@ -179,9 +179,81 @@ transpositions ()
   verify (swapped, "前かな한xy𠀀後");
 }
 
+static void
+views ()
+{
+  Buffer b ("a漢𠀀한z");
+  auto writer = b.view ();
+  auto sibling = b.view ();
+  sibling.move (5);
+  sibling.narrow (4, 1);
+  auto pos = sibling.positions ();
+  check (pos.begin.bytepos == 1 && pos.end.bytepos == 11);
+  check (pos.point.charpos == 4 && pos.point.bytepos == 11);
+  try { sibling.move (0); std::abort (); }
+  catch (const std::out_of_range &) {}
+  try { sibling.narrow (0, 6); std::abort (); }
+  catch (const std::out_of_range &) {}
+  auto frozen = sibling.text ();
+  check (frozen.copied () == 0 && frozen.read (0, 3) == "漢𠀀한");
+  writer.move (2);
+  sibling.move (2);
+  Transaction outside (b.snapshot ());
+  outside.insert (2, "字");
+  outside.erase (4, 5);
+  check (sibling.commit (outside) == Result::invalid);
+  check (b.snapshot ().revision () == 1 && !b.undo ());
+  Transaction add (b.snapshot ());
+  add.insert (2, "文");
+  check (writer.commit (add, 1) == Result::too_large);
+  check (writer.commit (add) == Result::committed);
+  check (writer.positions ().point.charpos == 3 && writer.positions ().point.bytepos == 7);
+  check (sibling.positions ().point.charpos == 2 && sibling.positions ().end.bytepos == 14);
+  check (sibling.commit (add) == Result::stale);
+  check (b.undo ());
+  Transaction remove (b.snapshot ());
+  remove.erase (0, 5);
+  check (writer.commit (remove) == Result::committed);
+  check (sibling.text ().bytes () == 0);
+  check (b.undo ());
+  check (sibling.positions ().point.bytepos == 4 && sibling.positions ().end.bytepos == 11);
+  check (sibling.text ().read (0, 3) == "漢𠀀한");
+  sibling.widen ();
+  Transaction flip (b.snapshot ());
+  flip.transpose (0, 1, 2, 4);
+  check (writer.commit (flip) == Result::committed);
+  check (sibling.text ().characters () == 5);
+  check (b.undo ());
+  sibling.narrow (0, 2);
+  sibling.move (0);
+  Transaction again (b.snapshot ());
+  again.transpose (0, 1, 2, 4);
+  check (writer.commit (again) == Result::committed);
+  check (b.undo ());
+  check (sibling.positions ().begin.charpos == 0 && sibling.positions ().end.charpos == 2);
+  check (sibling.positions ().point.charpos == 0);
+  Transaction cut (b.snapshot ());
+  cut.erase (0, 2);
+  check (writer.commit (cut) == Result::committed);
+  sibling.widen ();
+  sibling.move (3);
+  check (b.undo ());
+  check (sibling.positions ().point.charpos == 5 && sibling.positions ().point.bytepos == 12);
+  check (sibling.text ().characters () == 5);
+  b.reset ("新");
+  check (!writer.live () && !sibling.live ());
+  check (sibling.commit (add) == Result::stale);
+  try { sibling.widen (); std::abort (); }
+  catch (const std::logic_error &) {}
+  check (frozen.read (0, 3) == "漢𠀀한");
+  auto expired = Buffer ("temporary").view ();
+  check (!expired.live ());
+}
+
 int
 main ()
 {
+  views ();
   {
     auto text = Buffer ("語𠀀한").snapshot ().text ();
     check (text.byte_offset (2) == 7 && text.character_at_byte (6) == 1);

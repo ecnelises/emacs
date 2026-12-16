@@ -29,6 +29,56 @@ the C++ buffer use the same leaf, index and edit implementation in
   and clears history. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
 
+## Live views
+
+Each local buffer has one `emacs_view` containing three character and byte
+pairs for point and the accessible bounds. When a document gains another
+view, three marker nodes refer to these pairs directly. The nodes keep
+their Lisp identities for undo. Switching buffers and temporary redisplay
+selection no longer copy coordinates to or from marker objects. GC and
+buffer death unlink the nodes. Swapping text rebinds them to the receiving
+view. The portable dump resolves a view pointer through its buffer owner.
+
+The editor updates the writing view during the edit so that hooks and
+interval changes run in their usual order. The marker walk skips those
+three anchors and moves sibling views. The core clips point as a pair,
+including on restoration into an inactive view. Labeled restrictions and
+Elisp point motion hooks still belong to the editor.
+
+The standalone writer returns a noncopyable `View` from `Buffer::view()`.
+Keep it on the writer thread. Use absolute zero-based scalar offsets for
+`move`, `narrow` and transactions. Reversed bounds are accepted. Moving
+outside the restriction throws. A view rejects a transaction with any
+out-of-range edit before publishing changes. Use `Buffer::commit` for a
+document-wide operation. Undo belongs to the document. The writing point
+follows insertions, while a sibling point at the same location stays put.
+
+```cpp
+using namespace emacs::text;
+Buffer doc ("a漢𠀀한z");
+auto view = doc.view ();
+view.narrow (1, 4);
+view.move (2);
+auto retained = view.text ();  // Shared slice with its own zero origin.
+Transaction tx (doc.snapshot ());
+tx.insert (2, "文");
+if (view.commit (tx) == Result::committed)
+  assert (view.positions ().point.bytepos == 7);
+```
+
+A reset or writer destruction detaches the view. `live()` becomes false,
+commits return `Result::stale` and position or text queries throw
+`std::logic_error`. Previously retained slices remain readable. Undo
+recovers collapsed coordinates unless the caller has repositioned them
+since the edit.
+
+In macOS arm64 Terminal, 100,000 round trips between a base and a
+narrowed indirect buffer took 15.832 ms before this change (7c0697487ef)
+and 14.028 ms with live coordinates. These are medians of five timed
+loops in `(core-benchmark-view-switch 100000)` from
+`test/core/transaction-benchmark.el`. The benchmark excludes setup,
+redisplay and verification.
+
 ## Live positions
 
 `Buffer::track` returns a live handle. `position()` and `byte_position()`
@@ -1688,9 +1738,9 @@ exclude editor hooks. Edits still walk the chain.
 
 ## Next boundaries
 
-1. Move active point and restrictions into the C++ writer. The shared
-   marker nodes already track saved positions for inactive views.
-   Retain shared undo and per-view write checks during the transition.
+1. Consolidate the editor's active point updates and transaction
+   publication with the standalone writer. Preserve per-view write
+   checks, shared undo, point motion hooks and labeled restrictions.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in display invalidation, input decoding and input methods.
    Remove the gap mirror only after editor transactions, rollback and

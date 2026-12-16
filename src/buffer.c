@@ -621,12 +621,8 @@ even if it is dead.  The return value is never nil.  */)
   if (! BUF_BEG_ADDR (b))
     buffer_memory_full (BUF_GAP_SIZE (b) + 1);
 
-  b->pt = BEG;
-  b->begv = BEG;
-  b->zv = BEG;
-  b->pt_byte = BEG_BYTE;
-  b->begv_byte = BEG_BYTE;
-  b->zv_byte = BEG_BYTE;
+  struct emacs_location start = {BEG, BEG_BYTE};
+  b->view = (struct emacs_view) {start, start, start};
 
   BUF_GPT (b) = BEG;
   BUF_GPT_BYTE (b) = BEG_BYTE;
@@ -759,7 +755,7 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
 	{
 	  struct Lisp_Marker *m = XMARKER (obj);
 
-	  obj = build_marker (to, m->position.charpos, m->position.bytepos);
+	  obj = build_marker (to, marker_location (m)->charpos, marker_location (m)->bytepos);
 	  XMARKER (obj)->position.bias = m->position.bias;
 	}
 
@@ -776,51 +772,27 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
 }
 
 
-/* If buffer B has markers to record PT, BEGV and ZV when it is not
-   current, update these markers.  */
-
+/* Keep Lisp identities for undo, with the live coordinates in B.  */
 static void
-record_buffer_markers (struct buffer *b)
+bind_view_anchors (struct buffer *b)
 {
-  if (! NILP (BVAR (b, pt_marker)))
-    {
-      Lisp_Object buffer;
-
-      eassert (!NILP (BVAR (b, begv_marker)));
-      eassert (!NILP (BVAR (b, zv_marker)));
-
-      XSETBUFFER (buffer, b);
-      set_marker_both (BVAR (b, pt_marker), buffer, b->pt, b->pt_byte);
-      set_marker_both (BVAR (b, begv_marker), buffer, b->begv, b->begv_byte);
-      set_marker_both (BVAR (b, zv_marker), buffer, b->zv, b->zv_byte);
-    }
+  if (NILP (BVAR (b, pt_marker)))
+    return;
+  emacs_view_bind (&b->view, &XMARKER (BVAR (b, pt_marker))->position,
+                   &XMARKER (BVAR (b, begv_marker))->position,
+                   &XMARKER (BVAR (b, zv_marker))->position);
 }
 
-
-/* If buffer B has markers to record PT, BEGV and ZV when it is not
-   current, fetch these values into B->begv etc.  */
-
 static void
-fetch_buffer_markers (struct buffer *b)
+track_buffer_view (struct buffer *b)
 {
-  if (! NILP (BVAR (b, pt_marker)))
-    {
-      Lisp_Object m;
-
-      eassert (!NILP (BVAR (b, begv_marker)));
-      eassert (!NILP (BVAR (b, zv_marker)));
-
-      m = BVAR (b, pt_marker);
-      SET_BUF_PT_BOTH (b, marker_position (m), marker_byte_position (m));
-
-      m = BVAR (b, begv_marker);
-      SET_BUF_BEGV_BOTH (b, marker_position (m), marker_byte_position (m));
-
-      m = BVAR (b, zv_marker);
-      SET_BUF_ZV_BOTH (b, marker_position (m), marker_byte_position (m));
-    }
+  if (!NILP (BVAR (b, pt_marker)))
+    return;
+  bset_pt_marker (b, build_marker (b, BUF_PT (b), BUF_PT_BYTE (b)));
+  bset_begv_marker (b, build_marker (b, BUF_BEGV (b), BUF_BEGV_BYTE (b)));
+  bset_zv_marker (b, build_marker (b, BUF_ZV (b), BUF_ZV_BYTE (b)));
+  bind_view_anchors (b);
 }
-
 
 DEFUN ("make-indirect-buffer", Fmake_indirect_buffer, Smake_indirect_buffer,
        2, 4,
@@ -883,12 +855,7 @@ Interactively, CLONE and INHIBIT-BUFFER-HOOKS are nil.  */)
 
   memset (&b->local_flags, 0, sizeof (b->local_flags));
 
-  b->pt = b->base_buffer->pt;
-  b->begv = b->base_buffer->begv;
-  b->zv = b->base_buffer->zv;
-  b->pt_byte = b->base_buffer->pt_byte;
-  b->begv_byte = b->base_buffer->begv_byte;
-  b->zv_byte = b->base_buffer->zv_byte;
+  b->view = b->base_buffer->view;
   b->inhibit_buffer_hooks = !NILP (inhibit_buffer_hooks);
 
   b->newline_cache = 0;
@@ -924,40 +891,15 @@ Interactively, CLONE and INHIBIT-BUFFER-HOOKS are nil.  */)
   bset_enable_multibyte_characters
     (b, BVAR (b->base_buffer, enable_multibyte_characters));
 
-  /* Make sure the base buffer has markers for its narrowing.  */
-  if (NILP (BVAR (b->base_buffer, pt_marker)))
-    {
-      eassert (NILP (BVAR (b->base_buffer, begv_marker)));
-      eassert (NILP (BVAR (b->base_buffer, zv_marker)));
-
-      bset_pt_marker (b->base_buffer,
-		      build_marker (b->base_buffer, b->base_buffer->pt,
-				    b->base_buffer->pt_byte));
-
-      bset_begv_marker (b->base_buffer,
-			build_marker (b->base_buffer, b->base_buffer->begv,
-				      b->base_buffer->begv_byte));
-
-      bset_zv_marker (b->base_buffer,
-		      build_marker (b->base_buffer, b->base_buffer->zv,
-				    b->base_buffer->zv_byte));
-
-      XMARKER (BVAR (b->base_buffer, zv_marker))->position.bias = 1;
-    }
-
+  track_buffer_view (b->base_buffer);
   if (NILP (clone))
-    {
-      /* Give the indirect buffer markers for its narrowing.  */
-      bset_pt_marker (b, build_marker (b, b->pt, b->pt_byte));
-      bset_begv_marker (b, build_marker (b, b->begv, b->begv_byte));
-      bset_zv_marker (b, build_marker (b, b->zv, b->zv_byte));
-      XMARKER (BVAR (b, zv_marker))->position.bias = 1;
-    }
+    track_buffer_view (b);
   else
     {
       specpdl_ref count = SPECPDL_INDEX ();
 
       clone_per_buffer_values (b->base_buffer, b);
+      bind_view_anchors (b);
       bset_filename (b, Qnil);
       bset_file_truename (b, Qnil);
       bset_display_count (b, make_fixnum (0));
@@ -2403,26 +2345,13 @@ void set_buffer_internal_2 (register struct buffer *b)
   current_buffer = b;
   last_known_column_point = -1;   /* Invalidate indentation cache.  */
 
-  if (old_buf)
-    {
-      /* Put the undo list back in the base buffer, so that it appears
-	 that an indirect buffer shares the undo list of its base.  */
-      if (old_buf->base_buffer)
-	bset_undo_list (old_buf->base_buffer, BVAR (old_buf, undo_list));
-
-      /* If the old current buffer has markers to record PT, BEGV and ZV
-	 when it is not current, update them now.  */
-      record_buffer_markers (old_buf);
-    }
+  if (old_buf && old_buf->base_buffer)
+    bset_undo_list (old_buf->base_buffer, BVAR (old_buf, undo_list));
 
   /* Get the undo list from the base buffer, so that it appears
      that an indirect buffer shares the undo list of its base.  */
   if (b->base_buffer)
     bset_undo_list (b, BVAR (b->base_buffer, undo_list));
-
-  /* If the new current buffer has markers to record PT, BEGV and ZV
-     when it is not current, fetch them now.  */
-  fetch_buffer_markers (b);
 
   /* Look down buffer's list of local Lisp variables
      to find and update any that forward into C variables.  */
@@ -2450,21 +2379,7 @@ void set_buffer_internal_2 (register struct buffer *b)
 void
 set_buffer_temp (struct buffer *b)
 {
-  register struct buffer *old_buf;
-
-  if (current_buffer == b)
-    return;
-
-  old_buf = current_buffer;
   current_buffer = b;
-
-  /* If the old current buffer has markers to record PT, BEGV and ZV
-     when it is not current, update them now.  */
-  record_buffer_markers (old_buf);
-
-  /* If the new current buffer has markers to record PT, BEGV and ZV
-     when it is not current, fetch them now.  */
-  fetch_buffer_markers (b);
 }
 
 DEFUN ("set-buffer", Fset_buffer, Sset_buffer, 1, 1, 0,
@@ -2665,12 +2580,7 @@ results, see Info node `(elisp)Swapping Text'.  */)
 			  (void **) &current_buffer->own_text.beg);
 #endif /* REL_ALLOC */
 
-  swapfield (pt, ptrdiff_t);
-  swapfield (pt_byte, ptrdiff_t);
-  swapfield (begv, ptrdiff_t);
-  swapfield (begv_byte, ptrdiff_t);
-  swapfield (zv, ptrdiff_t);
-  swapfield (zv_byte, ptrdiff_t);
+  swapfield (view, struct emacs_view);
   eassert (!current_buffer->base_buffer);
   eassert (!other_buffer->base_buffer);
   swapfield (indirections, ptrdiff_t);
@@ -2689,11 +2599,11 @@ results, see Info node `(elisp)Swapping Text'.  */)
   swapfield_ (bidi_paragraph_direction, Lisp_Object);
   swapfield_ (bidi_paragraph_separate_re, Lisp_Object);
   swapfield_ (bidi_paragraph_start_re, Lisp_Object);
-  /* FIXME: Not sure what we should do with these *_marker fields.
-     Hopefully they're just nil anyway.  */
   swapfield_ (pt_marker, Lisp_Object);
   swapfield_ (begv_marker, Lisp_Object);
   swapfield_ (zv_marker, Lisp_Object);
+  bind_view_anchors (current_buffer);
+  bind_view_anchors (other_buffer);
   bset_point_before_scroll (current_buffer, Qnil);
   bset_point_before_scroll (other_buffer, Qnil);
 
@@ -2855,7 +2765,7 @@ current buffer is cleared.  */)
 
 
       for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
-	tail->charpos = tail->bytepos;
+	emacs_marker_at (tail)->charpos = emacs_marker_at (tail)->bytepos;
 
       /* Convert multibyte form of 8-bit characters to unibyte.  */
       pos = BEG;
@@ -3014,8 +2924,8 @@ current buffer is cleared.  */)
 
       for (; tail; tail = tail->next)
 	{
-	  tail->bytepos = advance_to_char_boundary (tail->bytepos);
-	  tail->charpos = BYTE_TO_CHAR (tail->bytepos);
+	  emacs_marker_at (tail)->bytepos = advance_to_char_boundary (emacs_marker_at (tail)->bytepos);
+	  emacs_marker_at (tail)->charpos = BYTE_TO_CHAR (emacs_marker_at (tail)->bytepos);
 	}
 
       /* Make sure no markers were put on the chain

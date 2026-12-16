@@ -1664,6 +1664,7 @@ enum dump_fixup_type
     DUMP_FIXUP_LISP_OBJECT,
     DUMP_FIXUP_LISP_OBJECT_RAW,
     DUMP_FIXUP_MARKER_NODE,
+    DUMP_FIXUP_MARKER_VIEW,
     DUMP_FIXUP_PTR_DUMP_RAW,
     DUMP_FIXUP_BIGNUM_DATA,
   };
@@ -2147,7 +2148,7 @@ dump_marker_link (struct dump_context *ctx, const void *object,
 static dump_off
 dump_marker (struct dump_context *ctx, const struct Lisp_Marker *marker)
 {
-#if CHECK_STRUCTS && (!defined (HASH_Lisp_Marker_7C89E4BD2D) || !defined (HASH_emacs_marker_5F54B9678E))
+#if CHECK_STRUCTS && (!defined (HASH_Lisp_Marker_7C89E4BD2D) || !defined (HASH_emacs_marker_7859E5D52F))
 # error "Lisp_Marker changed. See CHECK_STRUCTS comment in config.h."
 #endif
 
@@ -2161,8 +2162,15 @@ dump_marker (struct dump_context *ctx, const struct Lisp_Marker *marker)
 			    Lisp_Vectorlike, WEIGHT_NORMAL);
       dump_marker_link (ctx, marker, &marker->position.next);
       dump_marker_link (ctx, marker, &marker->position.prev);
-      DUMP_FIELD_COPY (out, marker, position.charpos);
-      DUMP_FIELD_COPY (out, marker, position.bytepos);
+      DUMP_FIELD_COPY (out, marker, position.anchor);
+      if (marker->position.anchor == EMACS_LOCAL)
+        DUMP_FIELD_COPY (out, marker, position.local);
+      else if (ctx->flags.dump_object_contents)
+        dump_push (&ctx->fixups,
+                   list3 (make_fixnum (DUMP_FIXUP_MARKER_VIEW),
+                          dump_off_to_lisp (ctx->obj_offset
+                                            + dump_offsetof (struct Lisp_Marker, position.view)),
+                          make_lisp_ptr (marker->buffer, Lisp_Vectorlike)));
     }
   return finish_dump_pvec (ctx, &out->header);
 }
@@ -2768,7 +2776,7 @@ dump_obarray (struct dump_context *ctx, Lisp_Object object)
 static dump_off
 dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
 {
-#if CHECK_STRUCTS && !defined HASH_buffer_DA2C49A1A2
+#if CHECK_STRUCTS && (!defined HASH_buffer_7FE3485D15 || !defined HASH_emacs_view_6699A7091E || !defined HASH_emacs_location_0A3BBDFD42)
 # error "buffer changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct buffer munged_buffer = *in_buffer;
@@ -2858,12 +2866,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
      ctx->obj_offset + dump_offsetof (struct buffer, text),
      base_offset + dump_offsetof (struct buffer, own_text));
 
-  DUMP_FIELD_COPY (out, buffer, pt);
-  DUMP_FIELD_COPY (out, buffer, pt_byte);
-  DUMP_FIELD_COPY (out, buffer, begv);
-  DUMP_FIELD_COPY (out, buffer, begv_byte);
-  DUMP_FIELD_COPY (out, buffer, zv);
-  DUMP_FIELD_COPY (out, buffer, zv_byte);
+  DUMP_FIELD_COPY (out, buffer, view);
 
   if (buffer->base_buffer)
     {
@@ -4019,11 +4022,14 @@ dump_do_fixup (struct dump_context *ctx,
             dump_reloc_dump_to_dump_ptr_raw (ctx, ctx->offset);
         }
       break;
+    case DUMP_FIXUP_MARKER_VIEW:
     case DUMP_FIXUP_MARKER_NODE:
       dump_value = dump_recall_object (ctx, arg);
       if (dump_value <= 0)
         error ("Marker owner not dumped");
-      dump_value += dump_offsetof (struct Lisp_Marker, position);
+      dump_value += type == DUMP_FIXUP_MARKER_VIEW
+        ? dump_offsetof (struct buffer, view)
+        : dump_offsetof (struct Lisp_Marker, position);
       dump_reloc_dump_to_dump_ptr_raw (ctx, ctx->offset);
       break;
     case DUMP_FIXUP_PTR_DUMP_RAW:

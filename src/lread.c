@@ -394,8 +394,8 @@ source_marker_get (source_t *src)
 	c = BYTE8_TO_CHAR (c);
       bytepos++;
     }
-  XMARKER (m)->position.bytepos = bytepos;
-  XMARKER (m)->position.charpos++;
+  marker_location (XMARKER (m))->bytepos = bytepos;
+  marker_location (XMARKER (m))->charpos++;
   return c;
 }
 
@@ -405,9 +405,9 @@ source_marker_unget (source_t *src, int c)
   Lisp_Object m = src->object;
   struct buffer *b = XMARKER (m)->buffer;
   ptrdiff_t bytepos = marker_byte_position (m);
-  XMARKER (m)->position.charpos--;
+  marker_location (XMARKER (m))->charpos--;
   bytepos -= src->multibyte ? buf_prev_char_len (b, bytepos) : 1;
-  XMARKER (m)->position.bytepos = bytepos;
+  marker_location (XMARKER (m))->bytepos = bytepos;
 }
 
 static int
@@ -2538,7 +2538,7 @@ read_internal_start (Lisp_Object stream, Lisp_Object start, Lisp_Object end,
 {
   Lisp_Object retval;
 
-  readchar_offset = BUFFERP (stream) ? XBUFFER (stream)->pt : 0;
+  readchar_offset = BUFFERP (stream) ? BUF_PT (XBUFFER (stream)) : 0;
   /* We can get called from readevalloop which may have set these
      already.  */
   if (! HASH_TABLE_P (read_objects_map)

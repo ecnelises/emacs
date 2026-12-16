@@ -3,6 +3,30 @@
 
 (require 'cf-emacs-snapshot)
 
+(defun core-benchmark-view-switch (count)
+  "Time COUNT round trips between two views of the same CJK text."
+  (with-temp-buffer
+    (insert "a漢𠀀한z")
+    (internal--buffer-snapshot)
+    (let* ((base (current-buffer))
+           (other (make-indirect-buffer base (generate-new-buffer-name " *view-bench*")))
+           (gc-cons-threshold most-positive-fixnum))
+      (goto-char 2)
+      (with-current-buffer other
+        (narrow-to-region 2 5)
+        (goto-char 4))
+      (dotimes (_ 5)
+        (let ((start (current-time)))
+          (dotimes (_ count)
+            (set-buffer other)
+            (set-buffer base))
+          (princ (format "%d round trips %.3f ms\n"
+                         count (* 1000 (float-time (time-since start))))))
+        (unless (and (= (point) 2)
+                     (with-current-buffer other
+                       (and (= (point) 4) (= (point-min) 2) (= (point-max) 5))))
+          (error "View coordinates changed"))))))
+
 (defun core-benchmark-marker-detach (count)
   "Detach COUNT live markers in creation order, oldest first."
   (let ((gc-cons-threshold most-positive-fixnum))

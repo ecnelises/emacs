@@ -10,11 +10,27 @@ Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
 defines the single-writer and snapshot contracts, the first migrated
 consumer and the 1, 16, 100 and 500 MiB baselines. The local snapshot cache
 now follows shared text ownership across base and indirect views.
-The C++ writer and local editor share the native marker chain and
-relocation code. Lisp retains marker identities, view references and
-garbage collection. Keep GUI, TUI, Elisp and external Chez working
+The C++ writer and local editor share native point and restriction
+state, the marker chain and relocation code. Lisp retains marker
+identities and garbage collection. Keep GUI, TUI, Elisp and external Chez working
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
+
+### Live indirect views
+
+`make-indirect-buffer` now copies the current coordinates of the base
+even if another view edited the text since the base was last selected.
+For example, inserting 𠀀 before a narrowed region advances both bounds
+and point by one character and four UTF-8 bytes. A new view used to
+inherit obsolete byte positions, which could land inside that character.
+Packages can remove workarounds that switch to the base before creating
+a view. A transposition inside a sibling's accessible range keeps that
+range open. When endpoints cross, the core orders them and clips point.
+
+Elisp positions remain one-based. Scheme snapshot offsets are unchanged.
+Rebuild the portable dump together with the editor. The C++ API uses
+absolute zero-based document positions for writes through a view.
+See [view ownership and examples](BUFFER.md#live-views).
 
 ## Platform and feature status
 

@@ -2964,7 +2964,7 @@ internal_equal_1 (Lisp_Object o1, Lisp_Object o2, enum equal_kind equal_kind,
 	  case PVEC_MARKER:
 	    return (XMARKER (o1)->buffer == XMARKER (o2)->buffer
 		    && (XMARKER (o1)->buffer == 0
-			|| XMARKER (o1)->position.bytepos == XMARKER (o2)->position.bytepos));
+			|| marker_location (XMARKER (o1))->bytepos == marker_location (XMARKER (o2))->bytepos));
 
 	  case PVEC_BOOL_VECTOR:
 	    {
@@ -3214,8 +3214,8 @@ value_cmp (Lisp_Object a, Lisp_Object b, int maxdepth)
 		  int cmp = value_cmp (buf_a, buf_b, maxdepth - 1);
 		  if (cmp != 0)
 		    return cmp;
-		  ptrdiff_t pa = XMARKER (a)->position.charpos;
-		  ptrdiff_t pb = XMARKER (b)->position.charpos;
+		  ptrdiff_t pa = marker_location (XMARKER (a))->charpos;
+		  ptrdiff_t pb = marker_location (XMARKER (b))->charpos;
 		  return pa < pb ? -1 : pa > pb;
 		}
 
@@ -5561,7 +5561,7 @@ sxhash_obj (Lisp_Object obj, int depth)
 	else if (pvec_type == PVEC_MARKER)
 	  {
 	    ptrdiff_t bytepos
-	      = XMARKER (obj)->buffer ? XMARKER (obj)->position.bytepos : 0;
+	      = XMARKER (obj)->buffer ? marker_location (XMARKER (obj))->bytepos : 0;
 	    EMACS_UINT hash
 	      = sxhash_combine ((intptr_t) XMARKER (obj)->buffer, bytepos);
 	    return hash;

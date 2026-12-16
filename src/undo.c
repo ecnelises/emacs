@@ -133,7 +133,9 @@ record_marker_adjustments (ptrdiff_t from, ptrdiff_t to)
 
   for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
     {
-      ptrdiff_t charpos = m->charpos;
+      if (emacs_marker_active (m, &current_buffer->view))
+        continue;
+      ptrdiff_t charpos = emacs_marker_at (m)->charpos;
       eassert (charpos <= Z);
 
       if (from <= charpos && charpos <= to)

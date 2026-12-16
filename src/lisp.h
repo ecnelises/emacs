@@ -2819,6 +2819,12 @@ struct Lisp_Marker
   struct emacs_marker position;
 } GCALIGNED_STRUCT;
 
+INLINE struct emacs_location *
+marker_location (struct Lisp_Marker *marker)
+{
+  return emacs_marker_at (&marker->position);
+}
+
 INLINE struct Lisp_Marker *
 marker_owner (struct emacs_marker *node)
 {

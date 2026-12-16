@@ -167,12 +167,98 @@ Buffer::commit (const Transaction &tx, size_t limit)
 std::shared_ptr<const Marker>
 Buffer::track (size_t at, emacs_position_bias bias)
 {
+  return make_marker (at, bias);
+}
+
+std::shared_ptr<Marker>
+Buffer::make_marker (size_t at, emacs_position_bias bias)
+{
   auto byte = head.storage.byte_offset (at);
   if (!byte)
     throw std::out_of_range ("marker offset");
   auto marker = std::shared_ptr<Marker> (new Marker (&markers, at, *byte, bias));
   marker->self = marker;
   return marker;
+}
+
+View::View (Buffer &buffer)
+  : owner (&buffer), state {},
+    point (buffer.make_marker (0, EMACS_POSITION_BEFORE)),
+    begin (buffer.make_marker (0, EMACS_POSITION_BEFORE)),
+    end (buffer.make_marker (buffer.head.text ().characters (), EMACS_POSITION_AFTER))
+{
+  state.end = end->local;
+  emacs_view_bind (&state, point.get (), begin.get (), end.get ());
+}
+
+void
+View::require_live () const
+{
+  if (!live ())
+    throw std::logic_error ("detached buffer view");
+}
+
+void
+View::move (size_t at)
+{
+  require_live ();
+  if (at < size_t (state.begin.charpos) || at > size_t (state.end.charpos))
+    throw std::out_of_range ("point outside accessible text");
+  point->manual_revision = owner->head.revision ();
+  state.point = {ptrdiff_t (at), ptrdiff_t (*owner->head.text ().byte_offset (at))};
+}
+
+void
+View::narrow (size_t first, size_t last)
+{
+  require_live ();
+  auto &text = owner->head.text ();
+  auto a = text.byte_offset (first), b = text.byte_offset (last);
+  if (!a || !b)
+    throw std::out_of_range ("restriction outside document");
+  begin->manual_revision = end->manual_revision = owner->head.revision ();
+  auto previous = state.point.charpos;
+  emacs_view_restrict (&state, {ptrdiff_t (first), ptrdiff_t (*a)},
+                       {ptrdiff_t (last), ptrdiff_t (*b)});
+  if (previous != state.point.charpos)
+    point->manual_revision = owner->head.revision ();
+}
+
+void
+View::widen ()
+{
+  require_live ();
+  narrow (0, owner->head.text ().characters ());
+}
+
+TextStorage
+View::text () const
+{
+  require_live ();
+  return owner->head.text ().slice (state.begin.charpos, state.end.charpos);
+}
+
+Result
+View::commit (const Transaction &tx, size_t limit)
+{
+  if (!live () || tx.base.revision () != owner->head.revision ())
+    return Result::stale;
+  auto outside = [&] (size_t a, size_t b) {
+    return a < size_t (state.begin.charpos) || b > size_t (state.end.charpos);
+  };
+  if (tx.exchange && outside (tx.exchange->a, tx.exchange->d))
+    return Result::invalid;
+  for (const auto &edit : tx.changes)
+    if (outside (edit.start, edit.end))
+      return Result::invalid;
+  // Sibling points stay before insertions.  Only the writing point follows.
+  struct RestoreBias
+  {
+    emacs_position_bias &bias;
+    ~RestoreBias () { bias = EMACS_POSITION_BEFORE; }
+  } restore {point->bias};
+  point->bias = EMACS_POSITION_POINT;
+  return owner->commit (tx, limit);
 }
 
 void
@@ -196,17 +282,17 @@ relocate (emacs_marker *markers, const TextStorage &original, size_t start,
   size_t first = *original.byte_offset (start);
   size_t last = start == end ? first : *original.byte_offset (end);
   if (inverse)
-    emacs_markers_replace (markers, start, first, start + chars, first + bytes,
+    emacs_markers_replace (markers, nullptr, start, first, start + chars, first + bytes,
                            end - start, last - first, false);
   else
-    emacs_markers_replace (markers, start, first, end, last, chars, bytes, false);
+    emacs_markers_replace (markers, nullptr, start, first, end, last, chars, bytes, false);
 }
 
 static void
 exchange_positions (emacs_marker *markers, const TextStorage &text,
                     emacs_transposition t)
 {
-  emacs_markers_transpose (markers, t,
+  emacs_markers_transpose (markers, nullptr, t,
                            {*text.byte_offset (t.a), *text.byte_offset (t.b),
                             *text.byte_offset (t.c), *text.byte_offset (t.d)});
 }
@@ -231,17 +317,26 @@ Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
       // A pure insertion batch never collapses positions.
       auto first = std::find_if (edits.begin (), edits.end (),
                                  [] (auto &e) { return e.start != e.end; });
-      if (first != edits.end ())
+      if (exchange || first != edits.end ())
         for (auto *m = markers; m; m = m->next)
           {
-            size_t at = m->charpos;
+            // Clipping a view after a transposition can lose its old point.
+            if (exchange && m->anchor == EMACS_LOCAL)
+              continue;
+            auto *pos = emacs_marker_at (m);
+            size_t at = pos->charpos;
+            bool save = exchange.has_value ();
             for (auto it = first; it != edits.end () && it->start <= at; ++it)
               if (at <= it->end && it->start != it->end)
                 {
-                  record.collapsed.push_back ({static_cast<Marker *> (m)->self,
-                                               m->charpos, m->bytepos});
+                  save = true;
                   break;
                 }
+            if (save)
+              {
+                auto *marker = static_cast<Marker *> (m);
+                record.collapsed.push_back ({marker->self, *pos, marker->manual_revision});
+              }
           }
       history.push_back (std::move (record));
       if (history.size () > undo_limit)
@@ -272,11 +367,13 @@ Buffer::undo ()
                 e.inserted, e.inserted_bytes, true);
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)
-    if (auto m = saved.marker.lock ())
-      {
-        m->charpos = saved.character;
-        m->bytepos = saved.byte;
-      }
+    if (auto m = saved.marker.lock (); m && m->manual_revision == saved.manual_revision)
+      *emacs_marker_at (m.get ()) = saved.position;
+  // A user may have moved point or changed a restriction since the edit.
+  if (!record.collapsed.empty ())
+    for (auto *m = markers; m; m = m->next)
+      if (m->anchor == EMACS_VIEW_POINT)
+        emacs_view_restrict (m->view, m->view->begin, m->view->end);
   head = previous;
   history.pop_back ();
   return true;

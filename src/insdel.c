@@ -86,11 +86,11 @@ check_markers (void)
     {
       if (marker_owner (tail)->buffer->text != current_buffer->text)
 	emacs_abort ();
-      if (tail->charpos > Z)
+      if (emacs_marker_at (tail)->charpos > Z)
 	emacs_abort ();
-      if (tail->bytepos > Z_BYTE)
+      if (emacs_marker_at (tail)->bytepos > Z_BYTE)
 	emacs_abort ();
-      if (multibyte && ! CHAR_HEAD_P (FETCH_BYTE (tail->bytepos)))
+      if (multibyte && ! CHAR_HEAD_P (FETCH_BYTE (emacs_marker_at (tail)->bytepos)))
 	emacs_abort ();
     }
 }
@@ -312,8 +312,8 @@ adjust_suspend_auto_hscroll (ptrdiff_t from, ptrdiff_t to)
 
       if (BUFFERP (w->contents)
 	  && XBUFFER (w->contents) == current_buffer
-	  && XMARKER (w->old_pointm)->position.charpos >= from
-	  && XMARKER (w->old_pointm)->position.charpos <= to)
+	  && marker_location (XMARKER (w->old_pointm))->charpos >= from
+	  && marker_location (XMARKER (w->old_pointm))->charpos <= to)
 	w->suspend_auto_hscroll = 0;
     }
 }
@@ -324,7 +324,8 @@ adjust_markers_for_delete (ptrdiff_t from, ptrdiff_t from_byte,
                            ptrdiff_t to, ptrdiff_t to_byte)
 {
   adjust_suspend_auto_hscroll (from, to);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, to, to_byte, 0, 0, false);
+  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
+                         from, from_byte, to, to_byte, 0, 0, false);
   adjust_overlays_for_delete (from, to - from);
 }
 
@@ -333,7 +334,8 @@ adjust_markers_for_insert (ptrdiff_t from, ptrdiff_t from_byte,
                            ptrdiff_t to, ptrdiff_t to_byte, bool before_markers)
 {
   adjust_suspend_auto_hscroll (from, to);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, from, from_byte,
+  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
+                         from, from_byte, from, from_byte,
                     to - from, to_byte - from_byte, before_markers);
   adjust_overlays_for_insert (from, to - from, before_markers);
 }
@@ -378,7 +380,8 @@ adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
       return;
     }
   adjust_suspend_auto_hscroll (from, from + old_chars);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), from, from_byte, from + old_chars, from_byte + old_bytes,
+  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
+                         from, from_byte, from + old_chars, from_byte + old_bytes,
                     new_chars, new_bytes, false);
   check_markers ();
 
@@ -438,18 +441,20 @@ adjust_markers_bytepos (ptrdiff_t from, ptrdiff_t from_byte,
     TEMP_SET_PT_BOTH (PT, single ? PT : count_bytes (from, from_byte, PT));
 
   for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
-    if (m->charpos > from && (to_z || m->charpos <= to))
-      {
-        if (m->charpos < beg && beg - m->charpos > m->charpos - from)
-          {
-            beg = from;
-            begbyte = from_byte;
-          }
-        m->bytepos = single ? m->charpos
-          : count_bytes (beg, begbyte, m->charpos);
-        beg = m->charpos;
-        begbyte = m->bytepos;
-      }
+    {
+      struct emacs_location *pos = emacs_marker_at (m);
+      if (emacs_marker_active (m, &current_buffer->view)
+          || pos->charpos <= from || (!to_z && pos->charpos > to))
+        continue;
+      if (pos->charpos < beg && beg - pos->charpos > pos->charpos - from)
+        {
+          beg = from;
+          begbyte = from_byte;
+        }
+      pos->bytepos = single ? pos->charpos : count_bytes (beg, begbyte, pos->charpos);
+      beg = pos->charpos;
+      begbyte = pos->bytepos;
+    }
 
   /* Make sure cached charpos/bytepos is invalid.  */
   clear_charpos_cache (current_buffer);
