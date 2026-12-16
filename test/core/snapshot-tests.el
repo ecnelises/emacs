@@ -52,6 +52,30 @@
             (when (zerop (% round 6)) (garbage-collect))
             (should (equal (buffer-string) (cf-emacs-snapshot-text branch)))))))))
 
+(ert-deftest core-snapshot-verify-actual-edits ()
+  (with-temp-buffer
+    (insert (make-string 500000 ?a))
+    (let ((base (internal--buffer-snapshot)))
+      (goto-char 430001)
+      (search-forward "a")
+      (replace-match "b" t t)
+      (goto-char 90001)
+      (insert "中")
+      ;; The omitted edit lies in a leaf shared with BASE.  A matching
+      ;; byte count and character count cannot prove this proposal.
+      (should-error (internal--snapshot-after-edits base '([90000 90000 "中"])))
+      (should-error (internal--snapshot-after-edits
+                     base '([430000 430001 "b"] [90000 90000 "文"])))
+      (let ((next (internal--snapshot-after-edits
+                   base '([430000 430001 "b"] [90000 90000 "中"]))))
+        (should (equal (internal--snapshot-copy-text next) (buffer-string)))
+        ;; An untracked in-place rewrite disables all shortcuts.
+        (subst-char-in-region 2 3 ?a ?x)
+        (goto-char (point-max))
+        (insert "!")
+        (should-error (internal--snapshot-after-edits
+                       next '([500001 500001 "!"])))))))
+
 (ert-deftest core-snapshot-branch-sharing ()
   (with-temp-buffer
     (insert (make-string 1000000 ?a))

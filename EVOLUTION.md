@@ -299,9 +299,16 @@ readable. The result also shares complete index pages where possible.
 
 Before accepting the undo group, the C adapter compares the resulting
 rope with the accessible gap-buffer spans, including the character count.
-Any mismatch aborts the transaction. This full comparison is linear in
-the visible byte count. The weak cache can reuse the verified root until
-GC reclaims it. Ordinary editing and undo still modify the gap buffer.
+Any mismatch aborts the transaction. With an exact history,
+`emacs_rope_matches_after` maps the edits actually made to the buffer
+independently of the proposal. It skips a leaf only when one surviving
+range covers it completely and the old root references the same immutable
+bytes at the mapped offset. It compares every other leaf directly across
+the gap, including all inserted file data. A missing or unusable history
+falls back to comparing every byte. Verification still walks the proposed
+leaf index on the editor thread. The weak cache can reuse the verified
+root until GC reclaims it. Ordinary editing and undo still modify the gap
+buffer.
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
 

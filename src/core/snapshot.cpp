@@ -343,12 +343,15 @@ public:
       }
   }
 
-  bool matches (Gap gap) const
+  bool matches (Gap gap, auto skip) const
   {
     for (const auto &ref : pages)
       for (const auto &entry : *ref.page)
-        if (!gap.matches (ref.byte + entry.end - entry.leaf.size, entry.leaf.bytes ()))
-          return false;
+        {
+          size_t pos = ref.byte + entry.end - entry.leaf.size;
+          if (!skip (pos, entry.leaf) && !gap.matches (pos, entry.leaf.bytes ()))
+            return false;
+        }
     return true;
   }
 
@@ -915,11 +918,60 @@ emacs_rope_matches (const emacs_rope *rope, size_t characters,
                     const unsigned char *left, size_t left_size,
                     const unsigned char *right, size_t right_size)
 {
+  return emacs_rope_matches_after (rope, characters, left, left_size, right,
+                                   right_size, nullptr, nullptr, 0, nullptr);
+}
+
+bool
+emacs_rope_matches_after (const emacs_rope *rope, size_t characters,
+                          const unsigned char *left, size_t left_size,
+                          const unsigned char *right, size_t right_size,
+                          const emacs_rope *previous,
+                          const emacs_rope_change *changes, size_t count,
+                          size_t *compared)
+{
   if (!rope || characters != rope->index.characters () || (left_size && !left)
       || (right_size && !right) || right_size > SIZE_MAX - left_size
       || (right_size && (right[0] & 0xc0) == 0x80))
     return false;
   if (rope->index.bytes () != left_size + right_size)
     return false;
-  return rope->index.matches ({{left, left_size}, {right, right_size}});
+  Gap gap {{left, left_size}, {right, right_size}};
+  if (compared)
+    *compared = left_size + right_size;
+  std::vector<Run> runs;
+  if (previous && changes && count)
+    try
+      {
+        if (!map_runs (runs, previous->index.bytes (), rope->index.bytes (),
+                       {changes, count}))
+          runs.clear ();
+      }
+    catch (...)
+      {
+        // Verification can finish without a temporary index.
+        runs.clear ();
+      }
+  if (runs.empty ())
+    return rope->index.matches (gap, [] (size_t, const Leaf &) { return false; });
+
+  // The proposed edits and the edits actually made are independent.
+  // A shared leaf can have moved, or a hook can have replaced bytes in
+  // its interior.  Only trust a whole leaf within one surviving run.
+  auto run = runs.begin ();
+  return rope->index.matches (gap, [&] (size_t pos, const Leaf &leaf) {
+    while (run != runs.end () && run->current + run->size <= pos)
+      ++run;
+    if (run == runs.end () || pos < run->current
+        || leaf.size > run->current + run->size - pos)
+      return false;
+    size_t available;
+    size_t source = run->source + (pos - run->current);
+    if (emacs_rope_span (previous, source, &available) != leaf.data.get ()
+        || available < leaf.size)
+      return false;
+    if (compared)
+      *compared -= leaf.size;
+    return true;
+  });
 }

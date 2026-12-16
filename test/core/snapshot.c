@@ -84,6 +84,27 @@ versions (void)
   CHECK (local && emacs_rope_local (local) && matches (local, changed, size + 4));
   CHECK (emacs_rope_copied (local) == 32768 + 4);
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (local, 21, &m));
+  size_t compared;
+  CHECK (emacs_rope_matches_after (local, size + 1, changed, pos,
+                                   changed + pos, size + 4 - pos,
+                                   a, &insert, 1, &compared));
+  CHECK (compared == 32768 + 4);
+  /* The proposal retained a leaf touched by an extra equal-size edit.
+     Check the whole leaf even when the gap splits it.  */
+  struct emacs_rope_change actual[] = {insert, {42, 1, 1}};
+  changed[42] ^= 1;
+  CHECK (!emacs_rope_matches_after (local, size + 1, changed, 42,
+                                    changed + 42, size + 4 - 42,
+                                    a, actual, 2, NULL));
+  changed[42] ^= 1;
+  CHECK (emacs_rope_matches_after (local, size + 1, changed, 42,
+                                   changed + 42, size + 4 - 42,
+                                   a, actual, 2, &compared));
+  CHECK (compared == 2 * 32768 + 4);
+  /* Unusable history falls back to comparing every byte.  */
+  CHECK (emacs_rope_matches_after (local, size + 1, changed, size + 4,
+                                   NULL, 0, a, &remove, 1, &compared));
+  CHECK (compared == size + 4);
   struct emacs_rope *restored = emacs_rope_splice (local, size, original, size,
                                                    NULL, 0, &remove, 1, &allocated);
   emacs_rope_release (local);

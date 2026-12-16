@@ -1707,6 +1707,19 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return result;
 }
 
+/* Indirect buffers can publish different restrictions at the same tick.
+   Match the original view before trusting the recorded transitions.
+   map_runs checks each edit and the final accessible byte length.  */
+static bool
+exact_snapshot_history (const struct snapshot_history *history,
+                        const struct Lisp_Snapshot *old)
+{
+  return (history && history->count && history->version == old->version
+          && history->origin == BEGV_BYTE && history->begin == old->begin
+          && old->begin == BEGV && old->bytes == history->base_bytes
+          && history->exact_through == CHARS_MODIFF);
+}
+
 DEFUN ("internal--buffer-snapshot", Finternal__buffer_snapshot,
        Sinternal__buffer_snapshot, 0, 1, 0,
        doc: /* Capture accessible Unicode text, reusing matching STORAGE.
@@ -1734,12 +1747,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
               && history->origin == BEGV_BYTE && old->begin == BEGV)
             {
               change_count = history->count;
-              /* Indirect buffers can publish different restrictions at the
-                 same tick.  Match the original view, then let map_runs
-                 check each edit and the final accessible byte length.  */
-              local = (change_count > 0 && old->begin == history->begin
-                       && old->bytes == history->base_bytes
-                       && history->exact_through == CHARS_MODIFF);
+              local = exact_snapshot_history (history, old);
             }
         }
     }
@@ -1911,9 +1919,13 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
     return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, allocated));
 
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
-  if (!emacs_rope_matches (s->rope, ZV - BEGV,
-                           BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
-                           BYTE_POS_ADDR (split), ZV_BYTE - split))
+  const struct snapshot_history *history = current_buffer->text->snapshot_history;
+  bool exact = exact_snapshot_history (history, XSNAPSHOT (storage));
+  if (!emacs_rope_matches_after (s->rope, ZV - BEGV,
+                                 BYTE_POS_ADDR (BEGV_BYTE), split - BEGV_BYTE,
+                                 BYTE_POS_ADDR (split), ZV_BYTE - split, previous,
+                                 exact ? history->changes : NULL,
+                                 exact ? history->count : 0, NULL))
     {
       emacs_rope_release (s->rope);
       s->rope = NULL;
