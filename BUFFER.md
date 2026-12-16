@@ -620,6 +620,51 @@ First snapshot acquisition now reuses the loaded root. Total time was
 similar across these trials. Readers that never take a snapshot still
 pay the indexing cost during the visit.
 
+### Synchronous file output
+
+For ordinary `write-region`, each unconverted buffer interval pins the
+current full root across interruptible writes and clips its final run
+to the requested end. Annotations still pass through the string writer.
+The pin ends with that interval. This does not turn a synchronous save
+into an atomic file replacement or add asynchronous conflict detection.
+The buffer still has a gap mirror.
+
+A validated UTF-8 root supplies bytes directly for Unix line endings
+when the coding system needs no BOM, translation, selective display or
+pre-write conversion. Other formats consume runs through the encoder.
+The encoder tracks character and byte positions separately, including
+during translation lookahead. It reads movable spans when no current
+root is available. For unibyte buffers, at most five bytes of scratch
+space bridge a sequence split by the gap. Converted output still uses
+blocks of up to 8,388,608 characters. Input decoding and in-place conversions
+can still use the gap as staging space.
+
+Run the following with a CMake Terminal build.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-buffer-save size))"
+```
+
+Median elapsed milliseconds for three synchronous writes on macOS
+Terminal, using 64-byte rows with emoji, Han, ASCII and LF. Construction,
+publication, GC before each trial and fsync are excluded. The check
+verifies file size. Times include opening, writing and closing a local
+temporary file, and depend on filesystem caching.
+
+| MiB | Previous encoder | Direct Rope |
+| ---: | ---: | ---: |
+| 1 | 5.248 | 0.310 |
+| 16 | 46.087 | 2.765 |
+| 100 | 247.447 | 17.290 |
+| 500 | 1246.507 | 108.916 |
+
+Separate differential tests compared SHA-256 digests from 448 writes
+with the previous build across 14 encodings, including Shift JIS,
+ISO-2022-JP, GB18030 and Korean ISO 8-bit. All matched. The snapshot
+suite checks narrowed output, indirect edits, annotations, translation
+keys, unibyte splits and preservation of the gap position.
+
 ### Direct UTF-8 input
 
 The next change removes a gap-wide move for regular files whose size
@@ -837,7 +882,7 @@ The editor still maintains its own marker objects.
    C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in display invalidation, file I/O and input methods.
+   access in display invalidation, input decoding and input methods.
    Remove the gap mirror only after editor transactions, rollback and
    text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

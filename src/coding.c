@@ -299,6 +299,10 @@ encode_coding_XXX (struct coding_system *coding)
 #include "ccl.h"
 #include "composite.h"
 #include "coding.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "termhooks.h"
 #include "pdumper.h"
 
@@ -6925,6 +6929,20 @@ get_translation_table (Lisp_Object attrs, bool encodep, int *max_lookup)
   return translation_table;
 }
 
+/* A validated Unicode Rope already has the requested byte encoding.
+   Check translations here, using the same rules as encode_coding.  */
+bool
+coding_writes_utf8_verbatim (struct coding_system *coding)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  return (coding->encoder == encode_coding_utf_8
+          && CODING_UTF_8_BOM (coding) == utf_without_bom
+          && EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
+          && !(coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
+          && NILP (CODING_ATTR_PRE_WRITE (attrs))
+          && NILP (get_translation_table (attrs, true, NULL)));
+}
+
 #define LOOKUP_TRANSLATION_TABLE(table, c, trans)		\
   do {								\
     trans = Qnil;						\
@@ -7603,17 +7621,74 @@ handle_charset_annotation (ptrdiff_t pos, ptrdiff_t limit,
 }
 
 
+/* BYTE is an absolute buffer byte position or an offset in DATA.
+   The cursor lives outside the input so translation lookahead can
+   read ahead across runs without consuming the key.  */
+struct encoding_input
+{
+  struct text_reader reader;
+  const unsigned char *data;
+  ptrdiff_t end;
+  bool multibyte, raw;
+};
+
+static inline int
+encoding_next (struct encoding_input *input, ptrdiff_t *pos, ptrdiff_t *byte)
+{
+  bool buffer = input->reader.buffer != NULL;
+  const unsigned char *p = (buffer ? text_reader_at (&input->reader, *byte)
+                            : input->data + *byte);
+  int n = 1, c = *p;
+  if (input->multibyte)
+    c = string_char_and_length (p, &n);
+  else if (!input->raw && !ASCII_CHAR_P (c))
+    {
+      /* A unibyte buffer can hold a multibyte sequence split by the
+         gap.  Assemble at most one character, respecting the region.  */
+      unsigned char head[MAX_MULTIBYTE_LENGTH];
+      ptrdiff_t size = min (input->end - *byte, MAX_MULTIBYTE_LENGTH);
+      if (buffer && input->reader.end - *byte < size)
+        {
+          for (int i = 0; i < size; i++)
+            head[i] = *text_reader_at (&input->reader, *byte + i);
+          p = head;
+        }
+      if (multibyte_length (p, p + size, true, true))
+        c = string_char_and_length (p, &n);
+      else
+        c = BYTE8_TO_CHAR (c);
+    }
+  *pos += input->multibyte ? 1 : n;
+  *byte += n;
+  return c;
+}
+
 static void
 consume_chars (struct coding_system *coding, Lisp_Object translation_table,
-	       int max_lookup)
+               int max_lookup)
 {
   int *buf = coding->charbuf;
   int *buf_end = coding->charbuf + coding->charbuf_size;
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
+  struct encoding_input input = {
+    .multibyte = coding->src_multibyte,
+    .raw = (coding->encoder == encode_coding_raw_text
+            || coding->encoder == encode_coding_ccl)
+  };
+  ptrdiff_t base = 0;
+  if (BUFFERP (coding->src_object) && coding->src_pos >= BEG)
+    {
+      input.reader = text_reader_for (XBUFFER (coding->src_object));
+      base = coding->src_pos_byte;
+    }
+  else
+    {
+      coding_set_source (coding);
+      input.data = coding->source;
+    }
+  input.end = base + coding->src_bytes;
+  ptrdiff_t byte = base + coding->consumed;
   ptrdiff_t pos = coding->src_pos + coding->consumed_char;
   ptrdiff_t end_pos = coding->src_pos + coding->src_chars;
-  bool multibytep = coding->src_multibyte;
   Lisp_Object eol_type;
   int c;
   ptrdiff_t stop, stop_composition, stop_charset;
@@ -7662,22 +7737,7 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
 	  stop = min (stop_composition, stop_charset);
 	}
 
-      if (! multibytep)
-	{
-	  if (coding->encoder == encode_coding_raw_text
-	      || coding->encoder == encode_coding_ccl)
-	    c = *src++, pos++;
-	  else
-	    {
-	      int bytes = multibyte_length (src, src_end, true, true);
-	      if (0 < bytes)
-		c = STRING_CHAR_ADVANCE_NO_UNIFY (src), pos += bytes;
-	      else
-		c = BYTE8_TO_CHAR (*src), src++, pos++;
-	    }
-	}
-      else
-	c = STRING_CHAR_ADVANCE_NO_UNIFY (src), pos++;
+      c = encoding_next (&input, &pos, &byte);
       if ((c == '\r') && (coding->mode & CODING_MODE_SELECTIVE_DISPLAY))
 	c = '\n';
       if (! EQ (eol_type, Qunix))
@@ -7699,12 +7759,12 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
 	{
 	  ptrdiff_t from_nchars = 1, to_nchars = 1;
 	  int *lookup_buf_end;
-	  const unsigned char *p = src;
-	  int i;
+          ptrdiff_t peek = byte, next = pos;
+          int i = 1;
 
-	  lookup_buf[0] = c;
-	  for (i = 1; i < max_lookup && p < src_end; i++)
-	    lookup_buf[i] = string_char_advance (&p);
+          lookup_buf[0] = c;
+          while (i < max_lookup && peek < input.end)
+            lookup_buf[i++] = encoding_next (&input, &next, &peek);
 	  lookup_buf_end = lookup_buf + i;
 	  trans = get_translation (trans, lookup_buf, lookup_buf_end,
 				   &from_nchars);
@@ -7722,12 +7782,12 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
 	  *buf++ = c;
 	  for (i = 1; i < to_nchars; i++)
 	    *buf++ = XFIXNUM (AREF (trans, i));
-	  for (i = 1; i < from_nchars; i++, pos++)
-	    src += multibyte_length (src, NULL, false, true);
-	}
+          for (i = 1; i < from_nchars; i++)
+            encoding_next (&input, &pos, &byte);
+        }
     }
 
-  coding->consumed = src - coding->source;
+  coding->consumed = byte - base;
   coding->consumed_char = pos - coding->src_pos;
   coding->charbuf_used = buf - coding->charbuf;
   coding->chars_at_source = 0;
@@ -7790,7 +7850,6 @@ encode_coding (struct coding_system *coding)
       setup_ccl_program (&cclspec.ccl, CODING_CCL_ENCODER (coding));
     }
   do {
-    coding_set_source (coding);
     consume_chars (coding, translation_table, max_lookup);
     coding_set_destination (coding);
     /* The CODING_MODE_LAST_BLOCK flag should be set only for the last
@@ -8376,8 +8435,6 @@ encode_coding_object (struct coding_system *coding,
       if (XBUFFER (coding->src_object) != current_buffer)
 	kill_src_buffer = 1;
       coding->src_object = Fcurrent_buffer ();
-      if (BEG != GPT)
-	move_gap_both (BEG, BEG_BYTE);
       coding->src_chars = Z - BEG;
       coding->src_bytes = Z_BYTE - BEG_BYTE;
       coding->src_pos = BEG;
@@ -8408,8 +8465,6 @@ encode_coding_object (struct coding_system *coding,
 	}
       else
 	{
-	  if (from < GPT && to >= GPT)
-	    move_gap_both (from, from_byte);
 	  coding->src_pos = from;
 	  coding->src_pos_byte = from_byte;
 	}

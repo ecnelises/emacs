@@ -104,4 +104,30 @@ Use the symbol `middle' instead to time navigation and a midpoint edit."
                                    (internal--snapshot-copied-bytes root)))))))))
       (delete-file path))))
 
+(defun core-benchmark-buffer-save (&optional mib)
+  "Time three UTF-8 writes of a published MIB MiB buffer, excluding fsync."
+  (setq mib (or mib 16))
+  (let ((path (make-temp-file "buffer-save-"))
+        (row (concat "😀中" (make-string 56 ?x) "\n"))
+        (coding-system-for-write 'utf-8-unix)
+        (write-region-inhibit-fsync t))
+    (unwind-protect
+        (with-temp-buffer
+          (insert row)
+          (dotimes (_ 14) (insert-buffer-substring (current-buffer)))
+          (dotimes (_ (1- mib))
+            (insert-buffer-substring (current-buffer) 1 (1+ (* 16384 (length row)))))
+          (cf-emacs-buffer-snapshot)
+          (unless (internal--snapshot-root) (error "Missing root"))
+          (dotimes (_ 3)
+            (garbage-collect)
+            (let ((start (current-time)))
+              (write-region (point-min) (point-max) path nil 'silent)
+              (let ((ms (* 1000 (float-time (time-since start)))))
+                (unless (= (file-attribute-size (file-attributes path))
+                           (* mib 1024 1024))
+                  (error "Incorrect file length"))
+                (princ (format "%d MiB %.3f ms\n" mib ms))))))
+      (delete-file path))))
+
 ;;; buffer-load-benchmark.el ends here

@@ -402,6 +402,16 @@ can use the Rope's scalar count directly. Failed validation leaves
 the input intact for the existing decoder, including raw byte handling.
 The public coding and snapshot interfaces are unchanged.
 
+Ordinary synchronous saves now read from the same version as redisplay.
+For UTF-8 with Unix line endings, a current full root can supply the
+output bytes directly when no BOM, translation, selective display or
+pre-write conversion is needed. Annotations split the write into
+separate intervals. The encoder for other formats can cross a leaf or
+gap boundary even in the middle of a translation key. Unibyte input
+can also split a multibyte sequence at the gap. Neither case needs to
+move the gap. No Elisp or Scheme migration is required. See BUFFER.md
+for measurements and the distinction from asynchronous saves.
+
 On macOS the initial contiguous decoded run can share private pages
 with the editor through copy-on-write. Holding a snapshot across edits,
 undo, buffer growth and buffer death keeps its original bytes. This

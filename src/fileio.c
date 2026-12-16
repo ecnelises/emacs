@@ -111,6 +111,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 # endif
 # include "snapshot-history.h"
 #endif
+#include "text-reader.h"
 #include <tempname.h>
 
 #include <binary-io.h>
@@ -6266,10 +6267,32 @@ a_write (int desc, Lisp_Object string, ptrdiff_t pos,
   return 1;
 }
 
-/* Maximum number of characters that the next
-   function encodes per one loop iteration.  */
-
-enum { E_WRITE_MAX = 8 * 1024 * 1024 };
+/* Write one annotation-free interval.  A signal can run during I/O,
+   so keep the version alive and reacquire movable compatibility spans.
+   Preserve the failing write's errno across the GC root unwind.  */
+static bool
+write_text_runs (int desc, ptrdiff_t byte, ptrdiff_t end)
+{
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  struct text_reader reader = text_reader_for (current_buffer);
+  bool pinned = text_reader_pin (&reader, &owner);
+  while (byte < end)
+    {
+      const unsigned char *p = text_reader_resume (&reader, byte);
+      ptrdiff_t n = min (reader.end, end) - byte;
+      if (emacs_write_quit (desc, p, n) != n)
+        break;
+      byte += n;
+    }
+  if (pinned)
+    {
+      int saved_errno = errno;
+      unbind_to (refs, Qnil);
+      errno = saved_errno;
+    }
+  return byte == end;
+}
 
 /* Write text in the range START and END into descriptor DESC,
    encoding them with coding system CODING.  If STRING is nil, START
@@ -6286,87 +6309,52 @@ e_write (int desc, Lisp_Object string, ptrdiff_t start, ptrdiff_t end,
       end = SCHARS (string);
     }
 
-  /* We used to have a code for handling selective display here.  But,
-     now it is handled within encode_coding.  */
-
+  /* Bound the allocation for encodings that need a conversion pass.  */
+  enum { E_WRITE_MAX = 8 * 1024 * 1024 };
   while (start < end)
     {
-      if (STRINGP (string))
-	{
-	  coding->src_multibyte = SCHARS (string) < SBYTES (string);
-	  if (CODING_REQUIRE_ENCODING (coding))
-	    {
-	      ptrdiff_t nchars = min (end - start, E_WRITE_MAX);
+      bool from_string = STRINGP (string);
+      ptrdiff_t start_byte = from_string ? string_char_to_byte (string, start)
+                                         : CHAR_TO_BYTE (start);
+      ptrdiff_t end_byte = from_string ? SBYTES (string) : CHAR_TO_BYTE (end);
+      coding->src_multibyte = end - start < end_byte - start_byte;
+      bool direct = !CODING_REQUIRE_ENCODING (coding);
+#ifdef EMACS_CORE
+      if (!direct && !from_string && current_buffer_rope ())
+        direct = coding_writes_utf8_verbatim (coding);
+#endif
+      if (direct)
+        {
+          if (!from_string)
+            return write_text_runs (desc, start_byte, end_byte);
+          ptrdiff_t n = end_byte - start_byte;
+          return emacs_write_quit (desc, SSDATA (string) + start_byte, n) == n;
+        }
 
-	      /* Avoid creating huge Lisp string in encode_coding_object.  */
-	      if (nchars == E_WRITE_MAX)
-		coding->raw_destination = 1;
-
-	      encode_coding_object
-		(coding, string, start, string_char_to_byte (string, start),
-		 start + nchars, string_char_to_byte (string, start + nchars),
-		 Qt);
-	    }
-	  else
-	    {
-	      coding->dst_object = string;
-	      coding->consumed_char = SCHARS (string);
-	      coding->produced = SBYTES (string);
-	    }
-	}
-      else
-	{
-	  ptrdiff_t start_byte = CHAR_TO_BYTE (start);
-	  ptrdiff_t end_byte = CHAR_TO_BYTE (end);
-
-	  coding->src_multibyte = (end - start) < (end_byte - start_byte);
-	  if (CODING_REQUIRE_ENCODING (coding))
-	    {
-	      ptrdiff_t nchars = min (end - start, E_WRITE_MAX);
-
-	      /* Likewise.  */
-	      if (nchars == E_WRITE_MAX)
-		coding->raw_destination = 1;
-
-	      encode_coding_object
-		(coding, Fcurrent_buffer (), start, start_byte,
-		 start + nchars, CHAR_TO_BYTE (start + nchars), Qt);
-	    }
-	  else
-	    {
-	      coding->dst_object = Qnil;
-	      coding->dst_pos_byte = start_byte;
-	      if (start >= GPT || end <= GPT)
-		{
-		  coding->consumed_char = end - start;
-		  coding->produced = end_byte - start_byte;
-		}
-	      else
-		{
-		  coding->consumed_char = GPT - start;
-		  coding->produced = GPT_BYTE - start_byte;
-		}
-	    }
-	}
+      ptrdiff_t nchars = min (end - start, E_WRITE_MAX);
+      ptrdiff_t stop = start + nchars;
+      if (stop < end)
+        end_byte = from_string ? string_char_to_byte (string, stop)
+                               : CHAR_TO_BYTE (stop);
+      /* Avoid allocating a huge Lisp string for a full block.  */
+      coding->raw_destination = nchars == E_WRITE_MAX;
+      encode_coding_object (coding, from_string ? string : Fcurrent_buffer (),
+                            start, start_byte, stop, end_byte, Qt);
 
       if (coding->produced > 0)
-	{
-	  char *buf = (coding->raw_destination ? (char *) coding->destination
-		       : (STRINGP (coding->dst_object)
-			  ? SSDATA (coding->dst_object)
-			  : (char *) BYTE_POS_ADDR (coding->dst_pos_byte)));
-	  coding->produced -= emacs_write_quit (desc, buf, coding->produced);
-
-	  if (coding->raw_destination)
-	    {
-	      /* We're responsible for freeing this, see
-		 encode_coding_object to check why.  */
-	      xfree (coding->destination);
-	      coding->raw_destination = 0;
-	    }
-	  if (coding->produced)
-	    return 0;
-	}
+        {
+          const char *buf = (coding->raw_destination
+                             ? (const char *) coding->destination
+                             : SSDATA (coding->dst_object));
+          coding->produced -= emacs_write_quit (desc, buf, coding->produced);
+        }
+      if (coding->raw_destination)
+        {
+          xfree (coding->destination);
+          coding->raw_destination = 0;
+        }
+      if (coding->produced)
+        return false;
       start += coding->consumed_char;
     }
 

@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
+(require 'ert-x)
 (require 'cf-emacs-refactoring)
 
 (defun core-snapshot--replace-root (base weak)
@@ -835,6 +836,103 @@
                                    (substring text 1100001))
                            (internal--snapshot-copy-text edited)))))
       (delete-file path))))
+
+(defun core-snapshot--file-bytes (file)
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert-file-contents-literally file)
+    (buffer-string)))
+
+(ert-deftest core-snapshot-write-encodings ()
+  (ert-with-temp-file path
+    (dolist (publish '(nil t))
+      (with-temp-buffer
+        (insert "前" (make-string 32766 ?a) "中\nかな한\0"
+                (make-string 40000 ?𠀀) "後")
+        (goto-char 32768)
+        (insert "字")
+        (let ((root (when publish (internal--buffer-snapshot)))
+              (gap (gap-position)))
+          (narrow-to-region 2 (1- (point-max)))
+          (dolist (coding '(utf-8-unix utf-8-dos utf-8-with-signature-unix
+                            utf-16le-with-signature utf-16be-unix no-conversion))
+            (ert-info ((format "Published %s, coding %s" publish coding))
+              (let ((coding-system-for-write coding)
+                    (expected (encode-coding-string (buffer-string) coding)))
+                (write-region (point-min) (point-max) path nil 'silent)
+                (should (= gap (gap-position)))
+                (should (equal expected (core-snapshot--file-bytes path)))
+                (when root (should (eq root (internal--snapshot-root))))))))))))
+
+(ert-deftest core-snapshot-write-annotations ()
+  (ert-with-temp-file path
+    (with-temp-buffer
+      (insert "外中\r文끝外")
+      (internal--buffer-snapshot)
+      (narrow-to-region 2 6)
+      (let ((coding-system-for-write 'utf-8-unix)
+            (write-region-annotate-functions
+             (list (lambda (_beg _end) '((2 . "前") (4 . "あ") (6 . "後"))))))
+        (dolist (selective '(nil t))
+          (setq-local selective-display selective)
+          (write-region (point-min) (point-max) path nil 'silent)
+          (should (equal (core-snapshot--file-bytes path)
+                         (encode-coding-string
+                          (if selective "前中\nあ文끝後" "前中\rあ文끝後")
+                          'utf-8-unix))))))))
+
+(ert-deftest core-snapshot-write-unibyte-split ()
+  (ert-with-temp-file path
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (let ((bytes (unibyte-string 0 255 #xf0 #xa0 #x80 #x80 10 255)))
+        (insert bytes)
+        (dolist (coding '(no-conversion utf-8-unix utf-8-dos utf-16be-unix))
+          (let ((coding-system-for-write coding)
+                (expected (encode-coding-string bytes coding)))
+            (dotimes (i 3)
+              (goto-char (+ 4 i))
+              (insert "a")
+              (delete-char -1)
+              (write-region (point-min) (point-max) path nil 'silent)
+              (should (= (gap-position) (+ 4 i)))
+              (should (equal expected (core-snapshot--file-bytes path))))))))))
+
+(ert-deftest core-snapshot-write-indirect ()
+  (ert-with-temp-file path
+    (with-temp-buffer
+      (insert "前" (make-string 40000 ?字) "한後")
+      (let ((old (internal--buffer-snapshot))
+            (view (make-indirect-buffer (current-buffer) " *save-view*"))
+            (coding-system-for-write 'utf-8-unix))
+        (unwind-protect
+            (with-current-buffer view
+              (narrow-to-region 2 (1- (point-max)))
+              (goto-char 20000)
+              (insert "あ")
+              (write-region (point-min) (point-max) path nil 'silent)
+              (should (equal (core-snapshot--file-bytes path)
+                             (encode-coding-string (buffer-string) 'utf-8-unix)))
+              (should (equal (internal--snapshot-copy-text old 19999 20000)
+                             "字")))
+          (kill-buffer view))))))
+
+(ert-deftest core-snapshot-write-translation ()
+  ;; Split a two-character key at the gap and at a 32 KiB leaf boundary.
+  (ert-with-temp-file path
+    (dolist (publish '(nil t))
+      (with-temp-buffer
+        (insert (make-string 32765 ?x) "語!")
+        (goto-char 32766)
+        (insert "日")
+        (when publish (internal--buffer-snapshot))
+        (let ((standard-translation-table-for-encode
+               (make-char-table 'translation-table))
+              (coding-system-for-write 'utf-8-unix))
+          (aset standard-translation-table-for-encode ?日 '(([?日 ?語] . ?A)))
+          (set-char-table-extra-slot standard-translation-table-for-encode 1 2)
+          (write-region 32766 (point-max) path nil 'silent)
+          (should (equal (core-snapshot--file-bytes path) "A!")))))))
 
 (ert-deftest core-snapshot-utf8-file-input ()
   ;; Compare against the ordinary decoder in a buffer without a root.
