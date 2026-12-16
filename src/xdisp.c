@@ -38706,20 +38706,16 @@ turned on, as it could produce confusing results.  */);
 
   DEFVAR_BOOL("word-wrap-by-category", word_wrap_by_category, doc: /*
     Non-nil means also wrap after characters of a certain category.
-Normally when `word-wrap' is on, Emacs only breaks lines after
-whitespace characters.  When this option is turned on, Emacs also
-breaks lines after characters that have the "|" category (defined in
-characters.el).  This is useful for allowing breaking after CJK
-characters and improves the word-wrapping for CJK text mixed with
-Latin text.
+When `word-wrap' is on, allow breaks after characters in category
+"|" as well as whitespace.  This is enabled by default for mixed CJK
+and Latin text.  Set this option to nil for whitespace-only breaks.
 
-If this variable is set using Customize, Emacs automatically loads
-kinsoku.el.  When kinsoku.el is loaded, Emacs respects kinsoku rules
+With this option enabled, Emacs uses the preloaded kinsoku rules
 when breaking lines.  That means characters with the ">" category
 don't appear at the beginning of a line (e.g., FULLWIDTH COMMA), and
 characters with the "<" category don't appear at the end of a line
 (e.g., LEFT DOUBLE ANGLE BRACKET).  */);
-  word_wrap_by_category = false;
+  word_wrap_by_category = true;
 
   DEFVAR_LISP ("line-number-display-limit", Vline_number_display_limit,
     doc: /* Maximum buffer size for which line number should be displayed.

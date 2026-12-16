@@ -215,6 +215,9 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/file-save-tests.el"
     -f ert-run-tests-batch-and-exit)
   set_tests_properties(editor.file-save PROPERTIES TIMEOUT 30)
+  add_test(NAME editor.cjk COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cjk-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.utf16 COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/utf16-tests.el"
     -f ert-run-tests-batch-and-exit)

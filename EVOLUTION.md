@@ -772,6 +772,36 @@ mode changes and gesture boundaries. The graphical suite sends synthetic
 samples through a real Cocoa view and checks events with `read-event`.
 Physical trackpad feel and momentum at buffer limits remain unverified.
 
+### CJK display defaults
+
+The editor preloads `kinsoku` and enables `word-wrap-by-category`.
+With `word-wrap` active (for example in `visual-line-mode`), a Han
+character can end a visual line without a space. The display engine
+prefers to keep closing punctuation on the preceding line and opening
+punctuation with the next character. These are break preferences. Very
+narrow windows can still force a break. This change does not enable
+visual wrapping in buffers that previously truncated lines.
+
+To restore the previous wrapping policy in Elisp, use
+`(setq word-wrap-by-category nil)`. Category rules can also affect
+ASCII punctuation on wrapped lines. No Scheme API changes are needed.
+
+The width table treats combining kana voicing marks (U+3099–U+309A),
+ideographic tone marks (U+302A–U+302D) and U+16FE4 as zero additional
+columns. U+309B and U+309C remain spacing marks. The Chinese, Japanese
+and Korean width tables preserve zero-width entries when applying
+locale overrides, including combining accents in Latin text. This
+does not change the choice of wide or narrow ambiguous spacing symbols.
+For example, `が` and `か\u3099` both occupy two columns, while the
+latter still contains two scalars. Width is independent of the byte
+and UTF-16 offsets described below. Glyph availability depends on
+installed fonts and terminal rendering.
+
+Run `ctest --preset terminal -R editor.cjk` for locale and category
+checks. An interactive Emacs session can load `test/core/cjk-tests.el`
+and run `M-x ert RET core-cjk-visual-breaks RET` to check actual screen
+lines. The Cocoa GUI suite includes this check.
+
 ### UTF-16 buffer positions
 
 Cocoa and Eglot share the same conversion routines. Both terminal and

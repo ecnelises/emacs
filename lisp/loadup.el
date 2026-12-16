@@ -213,6 +213,7 @@
 (if (featurep 'charprop)
     (setq redisplay--inhibit-bidi nil))
 (load "international/characters")
+(load "international/kinsoku")
 (load "composite")
 
 ;; Load language-specific files.

@@ -2249,19 +2249,18 @@ a globalized version of that mode called
 @findex modify-category-entry
 @findex char-category-set
 @findex category-set-mnemonics
-  Only breaking after whitespace character produces incorrect
-results when CJK and Latin text are mixed
-together (because CJK characters don't use whitespace to separate
-words).  You can customize the option @code{word-wrap-by-category} to
-allow Emacs to break lines after any character with @samp{|} category
-(@pxref{Categories,,, elisp, the Emacs Lisp Reference Manual}), which
-provides better support for CJK characters.  Also, if this variable is
-set using Customize, Emacs automatically loads @file{kinsoku.el}.
-When @file{kinsoku.el} is loaded, Emacs respects kinsoku rules when
-breaking lines.  That means characters with the @samp{>} category don't
-appear at the beginning of a line (e.g., U+FF0C @sc{fullwidth comma}), and
-characters with the @samp{<} category don't appear at the end of a line
-(e.g., U+300A @sc{left double angle bracket}).  You can view the category
+  By default, when word wrapping is enabled, Emacs can break lines
+after characters with the @samp{|} category
+(@pxref{Categories,,, elisp, the Emacs Lisp Reference Manual}).
+This allows breaks in mixed CJK and Latin text without requiring spaces
+between Han characters.  Set @code{word-wrap-by-category} to @code{nil}
+to restrict word wrapping to whitespace.
+
+  The preloaded @file{kinsoku.el} library supplies punctuation rules.
+When category-based wrapping is enabled, Emacs tries to keep characters
+in category @samp{>} off the beginning of a line (for example, U+FF0C
+@sc{fullwidth comma}), and characters in category @samp{<} off the end
+of a line (for example, U+300A @sc{left double angle bracket}).  You can view the category
 set of a character using the commands @code{char-category-set} and
 @code{category-set-mnemonics}, or by typing @kbd{C-u C-x =} with point
 on the character and looking at the ``category'' section in the

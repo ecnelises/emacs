@@ -983,6 +983,7 @@
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
         (load-file (expand-file-name "snapshot-tests.el" dir))
+        (load-file (expand-file-name "cjk-tests.el" dir))
         (load-file (expand-file-name "file-async-tests.el" dir))
         (load-file (expand-file-name "file-save-tests.el" dir))
         (load-file (expand-file-name "services-tests.el" dir))
@@ -1010,7 +1011,8 @@
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing
                           core-snapshot-buffer-initialization
-                          core-snapshot-cjk-coordinates
+                          core-cjk-column-widths core-cjk-wrap-defaults
+                          core-cjk-visual-breaks core-snapshot-cjk-coordinates
                           core-snapshot-distant-edits
                           core-snapshot-staged-file-lifetime
                           core-snapshot-utf8-file-input

@@ -83,6 +83,12 @@ The value 0 means there's no limitation.")
 	  idx (1+ idx))
     (modify-category-entry ch ?>)))
 
+;; Keep nonspacing marks and variation selectors with their base when
+;; wrapping mixed-script text.  Do not change their scalar positions.
+(dolist (range '((#x302A . #x302D) (#x3099 . #x309A)
+                 (#xFE00 . #xFE0F) (#xE0100 . #xE01EF)))
+  (modify-category-entry range ?>))
+
 ;; Setting character category `<' for characters which should not be
 ;; placed at end of line.
 (let* ((kinsoku-eol
