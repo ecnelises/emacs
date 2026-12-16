@@ -1277,6 +1277,49 @@ little across all sizes. The writable view still spans the full text.
 The Alpine Linux ARM64 guest measured 5.008 ms for the first 100 MiB
 midpoint insertion and 1.702 ms median with separate leaf storage.
 
+### Growing the writable view during a paste
+
+`prepare_edit_space` counts the bytes being removed as available space.
+It reserves any shortfall while the old length and root are still valid.
+A gap inside the replacement can stay there. For a gap to the right,
+the malloc backend with a full current root grows the allocation and
+restores the suffix starting at the end of the replaced range directly
+at its final address. This removes the intermediate leftward move and
+second gap. For a gap to the left, it first restores the crossed prefix.
+Quit checks bracket the suffix restore so callbacks see a complete view.
+Raw staging, other allocators and buffers without a current root retain
+the two-gap growth path.
+
+For suffixes of at least 1 MiB on macOS, growth preserves the page
+offset of the longer of the two original spans when size limits allow.
+This can add less than a page of slack. Reallocation can still move the
+entire view, and a fragmented or unaligned suffix can require byte copies.
+
+Run `(core-benchmark-buffer-load $mib nil 'growth)` with the UTF-8
+benchmark above. Each visit retains the original snapshot and inserts
+then deletes one character at EOF to position the gap. The timed paste
+inserts 32,768 copies of 漢 (96 KiB) at the midpoint. It excludes the
+visit, positioning, payload construction and verification. These macOS
+Terminal medians compare the previous build (5af1bed6ed6) with this
+change. Each size and build ran in a separate process with three visits.
+Peak RSS includes file creation and all visits.
+
+| MiB | Previous median ms | New median ms | Peak RSS MiB (old / new) |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.155 | 0.136 | 27.6 / 28.1 |
+| 16 | 1.534 | 0.192 | 62.6 / 65.1 |
+| 100 | 9.925 | 1.211 | 263.0 / 262.6 |
+| 500 | 51.700 | 2.607 | 1212.7 / 1204.3 |
+
+A separate run with all sizes in one process per build measured
+40.942 / 1.222 ms at 500 MiB. The Alpine Linux ARM64 guest measured a
+2.246 ms median for the new 100 MiB case. These timings depend on
+alignment and allocator state. The editor still allocates a full
+writable view. The regression tests exercise narrowed indirect
+views, self-replacement across the gap, undo and recursive fontification.
+Switching to unibyte mode checks physical UTF-8 bytes independently of
+the published multibyte version.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`

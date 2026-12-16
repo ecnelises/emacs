@@ -21,6 +21,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 
 #include <intprops.h>
+#ifdef __APPLE__
+# include <unistd.h>
+#endif
 
 #include "lisp.h"
 #include "composite.h"
@@ -481,6 +484,18 @@ buffer_overflow (void)
   error ("Maximum buffer size exceeded");
 }
 
+/* Keep proportional slack for repeated growth, but allow a final
+   insertion close to the maximum even when the slack would not fit.  */
+static ptrdiff_t
+gap_growth (ptrdiff_t requested)
+{
+  ptrdiff_t room = BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE;
+  if (requested > room)
+    buffer_overflow ();
+  ptrdiff_t growth = min (room, max (requested, (Z - BEG) / 64));
+  return growth + min (GAP_BYTES_DFL, room - growth);
+}
+
 /* Make the gap NBYTES_ADDED bytes longer.  */
 
 static void
@@ -490,16 +505,7 @@ make_gap_larger (ptrdiff_t nbytes_added)
   ptrdiff_t real_gap_loc;
   ptrdiff_t real_gap_loc_byte;
   ptrdiff_t old_gap_size;
-  ptrdiff_t current_size = Z_BYTE - BEG_BYTE + GAP_SIZE;
-
-  if (BUF_BYTES_MAX - current_size < nbytes_added)
-    buffer_overflow ();
-
-  /* If we have to get more space, get enough to last a while;
-     but do not exceed the maximum buffer size.  */
-  nbytes_added = min (nbytes_added + GAP_BYTES_DFL,
-		      BUF_BYTES_MAX - current_size);
-
+  nbytes_added = gap_growth (nbytes_added);
   enlarge_buffer_text (current_buffer, nbytes_added);
 
   /* Prevent quitting in gap_left.  We cannot allow a quit there,
@@ -610,11 +616,63 @@ make_gap (ptrdiff_t nbytes_added)
      * a non-empty buffer (e.g. use buffer-swap-text instead).
      * We chose /64 because it already brings almost the best performance while
      * limiting the potential wasted memory to 1.5%.  */
-    make_gap_larger (max (nbytes_added, (Z - BEG) / 64));
+    make_gap_larger (nbytes_added);
 #if defined USE_MMAP_FOR_BUFFERS || defined REL_ALLOC || defined DOUG_LEA_MALLOC
   else
     make_gap_smaller (-nbytes_added);
 #endif
+}
+
+/* Reserve the net insertion while the old text and its complete root
+   still agree.  A gap anywhere in the deleted interval can absorb it.
+   Neither temporary decoder storage nor raw allocator calls use this.  */
+static void
+prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
+                    ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
+{
+  ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
+  if (GPT < from)
+    move_edit_gap (from, from_byte);
+
+#ifdef BUFFER_VIEW_RESERVE
+  if (extra > 0 && Z != BEG && current_buffer_rope ())
+    {
+      /* Growing a gap shifts the suffix.  For a leftward move, that
+         suffix already includes the entire crossed range.  Materialize
+         it once in its final position, without a second temporary gap.  */
+      maybe_quit ();
+      ptrdiff_t pos = min (GPT, to), byte = min (GPT_BYTE, to_byte);
+      ptrdiff_t growth = gap_growth (extra);
+#ifdef __APPLE__
+      /* Preserve page alignment for the longer run.  Bytes before the
+         old gap shift by the new width, bytes after it by GROWTH.  */
+      if (Z_BYTE - byte >= 1024 * 1024)
+        {
+          ptrdiff_t shift = growth;
+          if (GPT_BYTE - byte > Z_BYTE - GPT_BYTE)
+            shift += GAP_SIZE;
+          ptrdiff_t padding = -shift & (getpagesize () - 1);
+          if (padding <= BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE - growth)
+            growth += padding;
+        }
+#endif
+      enlarge_buffer_text (current_buffer, growth);
+      GAP_SIZE += growth;
+      GPT = pos;
+      GPT_BYTE = byte;
+      if (byte < Z_BYTE
+          && !emacs_rope_materialize (current_buffer_rope (), byte - BEG_BYTE,
+                                      Z_BYTE - BEG_BYTE, GAP_END_ADDR))
+        emacs_abort ();
+      *GPT_ADDR = *Z_ADDR = 0;
+      maybe_quit ();
+      return;
+    }
+#endif
+  if (GPT > to)
+    move_edit_gap (to, to_byte);
+  if (extra > 0)
+    make_gap (extra);
 }
 
 /* Add NBYTES to B's gap.  It's enough to temporarily
@@ -1024,10 +1082,7 @@ insert_1_both (const char *string,
        or make it smaller.  */
     prepare_to_modify_buffer (PT, PT, NULL);
 
-  if (PT != GPT)
-    move_edit_gap (PT, PT_BYTE);
-  if (GAP_SIZE < nbytes)
-    make_gap (nbytes - GAP_SIZE);
+  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, nbytes);
 
   finish_insertion (begin_buffer_edit (), (const unsigned char *) string,
                     nchars, nbytes, before_markers);
@@ -1142,10 +1197,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     }
 #endif
 
-  if (PT != GPT)
-    move_edit_gap (PT, PT_BYTE);
-  if (GAP_SIZE < outgoing_nbytes)
-    make_gap (outgoing_nbytes - GAP_SIZE);
+  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, outgoing_nbytes);
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
@@ -1315,10 +1367,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
     }
   if (bytes)
     {
-      if (PT != GPT)
-        move_edit_gap (PT, PT_BYTE);
-      if (GAP_SIZE < bytes)
-        make_gap (bytes - GAP_SIZE);
+      prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
       if (!emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
         emacs_abort ();
       commit_gap_insert (chars, bytes, false, before_markers, candidate);
@@ -1514,10 +1563,7 @@ insert_from_buffer_1 (struct buffer *buf,
   else if (!multi)
     outgoing_nbytes = buffer_range_bytes (buf, from_byte, to_byte, NULL, true);
 
-  if (PT != GPT)
-    move_edit_gap (PT, PT_BYTE);
-  if (GAP_SIZE < outgoing_nbytes)
-    make_gap (outgoing_nbytes - GAP_SIZE);
+  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, outgoing_nbytes);
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
@@ -1702,11 +1748,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       ? buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes, NULL, true)
       : count_size_as_multibyte (SDATA (new), insbytes);
 
-  if (from > GPT)
-    move_edit_gap (from, from_byte);
-  else if (to < GPT)
-    move_edit_gap (to, to_byte);
-
   if (! EQ (BVAR (current_buffer, undo_list), Qt))
     {
       /* A before-change hook can re-enable fontification.  Do not
@@ -1715,16 +1756,16 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       struct buffer *target = current_buffer;
       ptrdiff_t begin = BEGV, limit = ZV;
       deletion = make_undo_text (from, from_byte, to, to_byte);
-      if (!STRINGP (new)
-          && (target != current_buffer || tick != CHARS_MODIFF
-              || begin != BEGV || limit != ZV
-              || EQ (BVAR (current_buffer, undo_list), Qt)))
+      if (target != current_buffer || tick != CHARS_MODIFF
+          || begin != BEGV || limit != ZV
+          || (!STRINGP (new) && EQ (BVAR (current_buffer, undo_list), Qt)))
         error ("Buffer changed while recording snapshot undo");
     }
 
   if (insbuf && (!BUFFER_LIVE_P (insbuf)
                  || source_tick != BUF_CHARS_MODIFF (insbuf)))
     error ("Source changed while recording undo");
+  prepare_edit_space (from, from_byte, to, to_byte, outgoing_insbytes);
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
   if (insbuf || match_fragment)
@@ -1771,8 +1812,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   eassert (GPT <= GPT_BYTE);
 
-  if (GAP_SIZE < outgoing_insbytes)
-    make_gap (outgoing_insbytes - GAP_SIZE);
+  eassert (GAP_SIZE >= outgoing_insbytes);
 
   /* A validated fragment is already in the destination encoding.
      Write all leaves before exposing any of them to the editor.  */
@@ -1915,12 +1955,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
   if (nbytes_del <= 0 && insbytes == 0)
     return;
 
-  if (from > GPT)
-    move_edit_gap (from, from_byte);
-  else if (to < GPT)
-    move_edit_gap (to, to_byte);
-  if (insbytes - nbytes_del > GAP_SIZE)
-    make_gap (insbytes - nbytes_del - GAP_SIZE);
+  prepare_edit_space (from, from_byte, to, to_byte, insbytes);
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
@@ -2186,10 +2221,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
 
   /* Make sure the gap is somewhere in or next to what we are deleting.  */
-  if (from > GPT)
-    move_edit_gap (from, from_byte);
-  else if (to < GPT)
-    move_edit_gap (to, to_byte);
+  prepare_edit_space (from, from_byte, to, to_byte, 0);
 
 #ifdef BYTE_COMBINING_DEBUG
   if (count_combining_before (BUF_BYTE_ADDRESS (current_buffer, to_byte),

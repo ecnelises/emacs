@@ -843,6 +843,70 @@
                         (core-snapshot--published "漢漢𠀀c𠀀c"))))
         (should (equal "漢𠀀c" (internal--snapshot-copy-text old)))))))
 
+(ert-deftest core-snapshot-growth-paste ()
+  (let ((original (concat "前" (make-string 380000 ?漢) "𠀀か\u3099"
+                          (make-string 370000 ?한) "後")))
+    (dolist (start '(2 380002 750005))
+      (with-temp-buffer
+        (insert original)
+        (goto-char start)
+        (insert "x")
+        (delete-char -1)
+        (let* ((old (internal--buffer-snapshot))
+               (mark (copy-marker 380005))
+               (payload (make-string (+ (gap-size) 8192) ?字))
+               (view (make-indirect-buffer (current-buffer)
+                                           (generate-new-buffer-name " *paste*"))))
+          (unwind-protect
+              (with-current-buffer view
+                (narrow-to-region 2 (1- (point-max)))
+                (goto-char 380002)
+                (insert payload)
+                (should (= (point-max) (+ (length original) (length payload)))))
+            (kill-buffer view))
+          (should (= mark (+ 380005 (length payload))))
+          (should (equal original (internal--snapshot-copy-text old)))
+          (let ((expected (concat (substring original 0 380001) payload
+                                  (substring original 380001))))
+            (core-snapshot--published expected)
+            ;; Discard the multibyte root before inspecting physical bytes.
+            (set-buffer-multibyte nil)
+            (should (equal (buffer-string)
+                           (encode-coding-string expected 'utf-8-unix)))))))))
+
+(ert-deftest core-snapshot-growth-replace ()
+  (with-temp-buffer
+    (let* ((body (make-string 400000 ?漢))
+           (original (concat "前𠀀か\u3099" body "後")))
+      (insert original)
+      (goto-char 3)
+      (insert "x")
+      (delete-char -1)
+      (internal--buffer-snapshot)
+      (buffer-enable-undo)
+      (should (< (gap-size) (string-bytes body)))
+      (replace-region-contents 2 5 (vector (current-buffer) 5 (+ 5 (length body))) 0)
+      (let ((edited (core-snapshot--published (concat "前" body body "後"))))
+        (garbage-collect)
+        (primitive-undo 1 buffer-undo-list)
+        (core-snapshot--published original)
+        (should (equal (internal--snapshot-copy-text edited) (concat "前" body body "後")))
+        (set-buffer-multibyte nil)
+        (should (equal (buffer-string) (encode-coding-string original 'utf-8-unix)))))))
+
+(ert-deftest core-snapshot-growth-reentrant-undo ()
+  (with-temp-buffer
+    (insert "漢字")
+    (internal--buffer-snapshot)
+    (buffer-enable-undo)
+    (search-backward "漢")
+    (let ((buffer-access-fontify-functions
+           (list (lambda (&rest _)
+                   (let ((buffer-access-fontify-functions nil))
+                     (insert "文"))))))
+      (should-error (replace-match (make-string 8192 ?中) t t)))
+    (core-snapshot--published "文漢字")))
+
 (ert-deftest core-snapshot-middle-edits ()
   ;; The four-byte scalar straddles the first MiB.  Move through more
   ;; than one checkpoint in each direction, then change the gap width.

@@ -607,7 +607,15 @@ initial large file visit can leave a page-wide gap so interior edits
 can reuse whole pages. This changes the observable gap size. The editor
 still maintains a full writable view. See BUFFER.md for measured costs,
 thresholds and fallback conditions.
-Elisp and Scheme callers keep the same snapshot and edit interfaces.
+Insertions and replacements now reserve space for net growth before
+changing text lengths. A paste to the left of the gap can restore
+the suffix from the current root in one pass. On macOS a large suffix
+may add up to one page minus one byte to the requested growth for
+alignment. Elisp and Scheme callers keep the same edit interfaces.
+If a fontification hook changes the target text or restriction while
+recording undo, even a string replacement now signals an error.
+Keep these hooks limited to text properties and defer text changes
+until the replacement has finished.
 
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar
