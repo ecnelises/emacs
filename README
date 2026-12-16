@@ -73,7 +73,9 @@ with this command from the repository root
 In *Peer proposals*, press RET on a review to inspect it.  Session 0
 trims the line.  Session 1 also normalizes Unicode and is discarded if
 the results would be identical.  Applying one alternative invalidates
-the other.  The Elisp API can also supply distinct buffers to one child.
+the other.  The matching v2 helper can prepare both proposals in three
+round trips for lines up to 4,096 characters.  Longer lines use extra
+reads.  The Elisp API can also supply distinct buffers to one child.
 See "Multiplexed peer pipe protocol v2" in EVOLUTION.md.
 
 Elisp extensions can use cf-emacs-buffer-snapshot and cf-emacs-apply-edits

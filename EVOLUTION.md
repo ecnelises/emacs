@@ -1854,15 +1854,56 @@ round trips as v1. Send `[0,"hello",2]`. The reply is
 Slots start at zero. Send `[id,"batch",requests]` with consecutive
 round IDs starting at 1. Each nonempty round can address a subset of
 slots, at most once per slot. Use v1 operations with the slot in place
-of the request ID. The total successful reads per round are limited
-to 8,192 characters. The following rounds read two ranges and then
-submit one edited branch while discarding the other.
+of the request ID. Successful reads share a limit of 8,192 characters
+per round. Two optional v2 forms reduce round trips.
+
+- `[slot,"line",rev,limit]` returns `[start,end,prefix]` for the cursor
+  line. The limit is 1 to 8,192 characters. The full line bounds include
+  any LF. The prefix starts at `start` and only the returned characters
+  count toward the round limit. Use `read` for any remainder.
+- `[slot,"submit",rev,edits]` applies one validated edit batch to the
+  private branch and seals it at the new revision. Invalid edits leave
+  that slot open at its prior revision. The editor still requires a
+  clean exit and manual review before changes reach the source.
+
+For example, after hello, read both cursor lines with up to 4,096
+characters each. Assuming slot 0 starts with the character to replace,
+submit one edited branch and discard the other.
 
 ```json
-[1,"batch",[[0,"read",0,0,3],[1,"read",0,0,3]]]
-[2,"batch",[[0,"edit",0,[[0,1,"A"]]],[1,"discard",0]]]
-[3,"batch",[[0,"submit",1]]]
+[1,"batch",[[0,"line",0,4096],[1,"line",0,4096]]]
+[2,"batch",[[0,"submit",0,[[0,1,"A"]]],[1,"discard",0]]]
 ```
+
+The Python example falls back to separate operations if an older v2
+host rejects both line prefixes. That probe adds one round on old hosts.
+If a combined submission exceeds the frame limit, it sends trims
+separately before normalization. Each replacement must still fit a
+single frame. Existing v1, Elisp and Scheme clients need no changes.
+
+#### Round-trip measurements
+
+The macOS terminal build ran the two-slot example on a short line with
+decomposed Unicode, an emoji, trailing spaces and CRLF. Both proposals
+were checked against expected text. These are median elapsed times
+for five runs per cell, including Python startup and review creation.
+The child slept for half the requested delay before and after each
+exchange. Scheduler delays are included. No network or SSH startup
+was involved.
+
+| Added delay per round | Original client (6 rounds) | Combined client (3 rounds) |
+| --- | ---: | ---: |
+| 0 ms | 84 ms | 85 ms |
+| 50 ms | 500 ms | 311 ms |
+| 250 ms | 1,696 ms | 901 ms |
+
+To reproduce a single run, load `test/core/peer-rpc-tests.el` and
+evaluate `(cf-rpc-test-rounds "" nil 0.25)` for the current client.
+Pass the path to `tools/peer/clean_line.py` from commit `7179c0510f5`
+instead of nil for the original client. The result contains the number
+of rounds including hello and the elapsed milliseconds.
+
+#### Replies and completion
 
 Replies are `[id,[[slot,revision,cursor,characterCount,value],...]]`
 in request order. The value follows v1 on success. An operation error
@@ -2511,7 +2552,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    between physical machines, including a native Linux editor.
    Compare parallel SSH startup on physical hosts with the
    loopback forwarding results above.
-   Measure peer round-trip costs on higher-latency links. Keep the local
-   server, remote agent and clients separate.
+   Compare peer round-trip costs on physical links with the simulated
+   delays. Keep the local server, remote agent and clients separate.
 7. Explore in-process Chez interoperability and shared object lifetimes.
    Benchmark cons sweep changes and audit nonlocal exits before moving GC.

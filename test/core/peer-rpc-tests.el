@@ -93,6 +93,103 @@ ask(2,'batch',[[0,'submit',0],[1,'discard',0]])" nil buffers)))
                       "ask(0,'hello',2);ask(1,'batch',[[0,'submit',0],[1,'discard',0]]);sys.exit(2)"))
         (should (eq 'error (car (cf-rpc-test-call body nil buffers))))))))
 
+(ert-deftest cf-rpc-inline-line-and-submit ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "a\n😀b\nrest")
+    (goto-char 3)
+    (let ((results
+           (cf-rpc-test-call
+            "ask(0,'hello',2)
+r=ask(1,'batch',[[0,'line',0,1],[1,'line',0,4096]])[1]
+assert r[0][4]==[2,5,'😀'] and r[1][4]==[2,5,'😀b'+chr(10)]
+r=ask(2,'batch',[[0,'submit',1,[[2,3,'X']]],[1,'submit',0,[[2,99,'Y']]]])[1]
+assert r[0][4]==['error','stale'] and r[1][4]==['error','invalid']
+r=ask(3,'batch',[[0,'submit',0,[[2,3,'X']]],[1,'line',0,0]])[1]
+assert r[0]==[0,1,3,9,None] and r[1][4]==['error','invalid']
+r=ask(4,'batch',[[0,'read',1,0,1],[1,'line',0,8193]])[1]
+assert r[0][4]==['error','closed'] and r[1][4]==['error','invalid']
+ask(5,'batch',[[1,'discard',0]])"
+            nil (make-vector 2 (current-buffer)))))
+      (should (vectorp results))
+      (unwind-protect
+          (progn
+            (should (eq :discarded (aref results 1)))
+            (should (equal "a\n😀b\nrest" (buffer-string)))
+            (with-current-buffer (aref results 0) (cf-emacs-review-apply))
+            (should (equal "a\nXb\nrest" (buffer-string))))
+        (when (buffer-live-p (aref results 0)) (kill-buffer (aref results 0)))))))
+
+(ert-deftest cf-rpc-inline-budget ()
+  (with-temp-buffer
+    (insert (make-string 8192 0))
+    (goto-char 1)
+    (should
+     (equal [0 0]
+            (cf-rpc-test-call
+             "ask(0,'hello',2)
+r=ask(1,'batch',[[0,'line',0,8192],[1,'read',0,0,1]])[1]
+assert r[0][4]==[0,8192,chr(0)*8192] and r[1][4]==['error','invalid']
+r=ask(2,'batch',[[1,'read',0,0,8192],[0,'line',0,1]])[1]
+assert r[0][4]==chr(0)*8192 and r[1][4]==['error','invalid']
+ask(3,'batch',[[0,'submit',0],[1,'submit',0]])"
+             nil (make-vector 2 (current-buffer)))))))
+
+(defun cf-rpc-test-rounds (prefix &optional program delay)
+  "Compare two proposals after PREFIX.  Return (ROUNDS MILLISECONDS).
+PROGRAM defaults to the example.  DELAY simulates seconds per round
+in the child, with half the delay on each side of the pipe exchange."
+  (require 'cf-emacs-peer-rpc)
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert prefix "e\u0301😀  \r\n")
+    (goto-char 1)
+    (let ((request (symbol-function 'cf-emacs-rpc--request))
+          (command
+           (list "python3" "-I" "-c"
+                 "import runpy,sys,time
+compare=runpy.run_path(sys.argv[1])['compare']
+exchange=compare.__globals__['exchange']
+delay=float(sys.argv[2])/2
+def delayed(frame):
+    if delay: time.sleep(delay)
+    r=exchange(frame)
+    if delay: time.sleep(delay)
+    return r
+compare.__globals__['exchange']=delayed
+compare()"
+                 (or program cf-rpc-example) (number-to-string (or delay 0))))
+          (rounds 0) (begin (float-time)) proc results)
+      (unwind-protect
+          (cl-letf (((symbol-function 'cf-emacs-rpc--request)
+                     (lambda (channel frame)
+                       (cl-incf rounds)
+                       (funcall request channel frame))))
+            (setq proc (cf-emacs-peer-run-many command (make-vector 2 (current-buffer))
+                                               (lambda (r) (setq results r))))
+            (with-timeout (10 (ert-fail "Comparison timed out"))
+              (while (not results) (accept-process-output nil 0.01)))
+            (let ((elapsed (* 1000 (- (float-time) begin))))
+              (should (vectorp results))
+              (should (equal (buffer-string) (concat prefix "e\u0301😀  \r\n")))
+              (should (equal (mapcar (lambda (review)
+                                       (with-current-buffer review
+                                         (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+                                     results)
+                             (list (concat prefix "e\u0301😀\r\n") (concat prefix "é😀\r\n"))))
+              (list rounds elapsed)))
+        (when (and proc (process-live-p proc)) (delete-process proc))
+        (when (vectorp results)
+          (seq-doseq (review results)
+            (when (buffer-live-p review) (kill-buffer review))))))))
+
+(ert-deftest cf-rpc-multi-rounds ()
+  (should (= 3 (car (cf-rpc-test-rounds ""))))
+  ;; A combining sequence straddles the first read boundary.
+  (should (= 4 (car (cf-rpc-test-rounds (make-string 4095 ?x)))))
+  ;; The combined submission exceeds 64 KiB.  The separate frames fit.
+  (should (= 20 (car (cf-rpc-test-rounds (make-string 65450 ?x))))))
+
 (ert-deftest cf-rpc-multi-compare ()
   (save-window-excursion
     (with-temp-buffer
@@ -197,6 +294,8 @@ ask(6,'submit',2)")))
     (insert "abc")
     (dolist (body
              '("ask(0,'hello',2)"
+               "ask(0,'hello',1);ask(1,'line',0,1)"
+               "ask(0,'hello',1);ask(1,'submit',0,[[0,1,'X']])"
                "ask(0,'hello',1);ask(1,'move',0,1);ask(2,'edit',0,[])"
                "ask(0,'hello',1);ask(2,'line',0)"
                "ask(0,'hello',1);ask(1,'read',0,0,4)"

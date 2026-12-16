@@ -5,10 +5,14 @@ import sys
 import unicodedata
 
 
+class FrameTooLarge(ValueError):
+    """Rejected locally before any bytes were sent."""
+
+
 def exchange(frame):
     data = json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode()
     if len(data) >= 65536:
-        raise ValueError("request too large")
+        raise FrameTooLarge("request too large")
     sys.stdout.buffer.write(data + b"\n")
     sys.stdout.buffer.flush()
     reply = sys.stdin.buffer.readline(65537)
@@ -62,13 +66,15 @@ def compare():
         raise ValueError("expected two slots")
     sequence = 0
 
-    def batch(*operations):
+    def batch(*operations, probe=False):
         nonlocal sequence
-        sequence += 1
         requests = [[i, op, slots[i][1], *args] for i, op, *args in operations]
-        _, replies = exchange([sequence, "batch", requests])
+        _, replies = exchange([sequence + 1, "batch", requests])
+        sequence += 1
         if [r[0] for r in replies] != [q[0] for q in requests]:
             raise ValueError("unexpected slots")
+        if probe and all(r[4] == ["error", "invalid"] for r in replies):
+            return None  # Original v2 host, neither slot advanced.
         for reply in replies:
             i, _, _, _, value = reply
             if isinstance(value, list) and value[0] == "error":
@@ -76,14 +82,29 @@ def compare():
             slots[i] = reply
         return [r[4] for r in replies]
 
-    spans = batch((0, "line"), (1, "line"))
-    texts = [[], []]
-    for offset in range(0, max(b - a for a, b in spans), 4096):
+    lines = batch((0, "line", 4096), (1, "line", 4096), probe=True)
+    if lines is None:
+        spans = batch((0, "line"), (1, "line"))
+        texts = [[], []]
+    else:
+        spans = [(a, b) for a, b, _ in lines]
+        texts = [[prefix] for _, _, prefix in lines]
+    for offset in range(4096 if lines else 0, max(b - a for a, b in spans), 4096):
         reads = [(i, "read", a + offset, min(b, a + offset + 4096))
                  for i, (a, b) in enumerate(spans) if a + offset < b]
         for request, text in zip(reads, batch(*reads)):
             texts[request[0]].append(text)
     plans = [changes(a, "".join(texts[i])) for i, (a, _) in enumerate(spans)]
+    if lines is not None:
+        # Both edits use the original offsets, in ascending order.
+        trim, nfc = plans[1]
+        first = (0, "submit", plans[0][0]) if plans[0][0] else (0, "submit")
+        second = (1, "submit", nfc + trim) if nfc else (1, "discard")
+        try:
+            batch(first, second)
+            return
+        except FrameTooLarge:
+            pass  # Send trims separately when combining edits exceeds the cap.
     trims = [(i, "edit", trim) for i, (trim, _) in enumerate(plans) if trim]
     if trims:
         batch(*trims)
