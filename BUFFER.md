@@ -355,7 +355,11 @@ Payload counts exclude index metadata. The earlier builder copied
 The base buffer owns one GC-traced snapshot slot shared by all its
 indirect views. Publication from capture, file load or transaction
 updates that slot. Full views at the same character tick reuse the
-same root. A narrower view is derived only when the cached
+same root. The native capture checks the optional caller baseline and
+the published root. A missing or stale argument no longer forces a
+second copy when a current enclosing version is available. Returning a
+slice leaves the owner slot and its splice history unchanged.
+A narrower view is derived only when the cached
 range contains it. Otherwise the editor captures the accessible text
 from the gap. The cache holds one reference per base, so disjoint views
 without an enclosing snapshot can still displace each other.

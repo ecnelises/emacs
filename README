@@ -118,8 +118,9 @@ the command finishes.  Scheme scripts keep the same edit format.
 
 A snapshot taken after narrow-to-region contains only accessible text.
 When a current snapshot already covers that region, the editor shares
-its storage.  If the cached snapshot covers the whole buffer, a batch
-edit in the narrowed region also updates the full snapshot for the
+its storage.  Capturing the smaller view keeps the full root available
+to other views and future edits.  If the cached snapshot covers the whole
+buffer, a batch edit in the narrowed region updates the full snapshot for the
 next save.  The base buffer keeps the last published root across garbage
 collection.  Base and indirect views use its line index for forward and
 backward motion when it covers the whole current text.  The same root

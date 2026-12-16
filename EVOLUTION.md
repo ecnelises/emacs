@@ -451,6 +451,9 @@ are repeated lookups on one input, not random-access latency guarantees.
 With `(cf-emacs-capability-p 'shared-snapshot)`, each base buffer owns
 one GC-traced reference to its last published root. Matching text ownership, character tick,
 accessible start, character count and byte count allow immediate reuse.
+Both direct callers and `cf-emacs-buffer-snapshot` now rely on
+`internal--buffer-snapshot` to select the enclosing version, including
+when an indirect view requests a snapshot with no baseline argument.
 After narrowing, `internal--snapshot-restrict` checks that the cached
 root belongs to the same base and tick and covers the requested region.
 It calls the same rope slice operation as C++ TextStorage. The slice

@@ -573,6 +573,25 @@
     (should (equal text (internal--snapshot-copy-text root)))
     root))
 
+(ert-deftest core-snapshot-native-restricted-owner ()
+  (with-temp-buffer
+    (insert "外" (make-string 70000 ?漢) "後")
+    (let ((old (internal--buffer-snapshot)))
+      (should (eq old (internal--buffer-snapshot)))
+      (goto-char 25000)
+      (insert "한")
+      (let ((full (internal--snapshot-root)))
+        (should-not (eq old full))
+        (narrow-to-region 2 (1- (point-max)))
+        (dolist (baseline (list nil old full))
+          (let ((slice (internal--buffer-snapshot baseline)))
+            (should (eq full (internal--snapshot-root)))
+            (should (= 0 (internal--snapshot-copied-bytes slice)))
+            (should (equal (buffer-string) (internal--snapshot-copy-text slice)))
+            (should (eq slice (internal--buffer-snapshot slice)))))
+        (widen)
+        (should (eq full (internal--buffer-snapshot)))))))
+
 (ert-deftest core-snapshot-buffer-initialization ()
   (let* ((name (generate-new-buffer-name "live-α"))
          observed

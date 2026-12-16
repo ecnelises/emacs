@@ -1886,6 +1886,22 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
 
+  /* A restricted read must not replace the shared full root.  Keep
+     an explicit matching view, then prefer the published version over
+     a stale caller baseline.  */
+  Lisp_Object published = BVAR (XBUFFER (snapshot_owner ()), snapshot_root);
+  if (NILP (storage))
+    storage = published;
+  Lisp_Object view = Finternal__snapshot_restrict (storage);
+  if (!NILP (view))
+    return view;
+  if (!EQ (storage, published))
+    {
+      view = Finternal__snapshot_restrict (published);
+      if (!NILP (view))
+        return view;
+    }
+
   ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
   const struct emacs_rope *previous = NULL;
   struct snapshot_history *history = current_buffer->text->snapshot_history;
@@ -1896,13 +1912,6 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
       if (EQ (old->source, snapshot_owner ()))
         {
-          if (old->version == CHARS_MODIFF && old->begin == BEGV
-              && old->characters == chars && old->bytes == bytes)
-            return storage;
-          /* A reader can supply an older baseline even when ordinary
-             editing has already published a complete successor.  */
-          if (BEGV == BEG && ZV == Z && current_buffer_rope ())
-            return BVAR (XBUFFER (old->source), snapshot_root);
           previous = old->rope;
           if (history && history->version == old->version
               && history->origin == BEGV_BYTE && old->begin == BEGV)

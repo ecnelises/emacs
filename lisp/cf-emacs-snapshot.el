@@ -10,7 +10,6 @@
 (require 'cl-lib)
 
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
-(declare-function internal--snapshot-restrict "editfns.c" (storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
@@ -20,7 +19,6 @@
 (declare-function internal--snapshot-commit "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
 
-(declare-function internal--snapshot-root "editfns.c" (&optional buffer))
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
@@ -45,15 +43,10 @@ to submit edits to the original buffer.  Read-only buffers can be read."
     (unless enable-multibyte-characters (user-error "Expected a text buffer"))
     (let* ((source (current-buffer))
            (begin (point-min))
-           (native (fboundp 'internal--buffer-snapshot))
-           (old (and native (internal--snapshot-root)))
-           (view (and old (buffer-narrowed-p)
-                      (fboundp 'internal--snapshot-restrict)
-                      (internal--snapshot-restrict old)))
-           (storage (cond (view)
-                          (native (internal--buffer-snapshot old))
-                          (t (cf-emacs--unicode-text
-                              (buffer-substring-no-properties begin (point-max)))))))
+           (storage (if (fboundp 'internal--buffer-snapshot)
+                        (internal--buffer-snapshot)
+                      (cf-emacs--unicode-text
+                       (buffer-substring-no-properties begin (point-max))))))
       (unless storage
         (user-error "Expected Unicode text without raw bytes or surrogates"))
       (cf-emacs--snapshot-create
