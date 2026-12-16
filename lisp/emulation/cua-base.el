@@ -978,7 +978,7 @@ See also `exchange-point-and-mark'."
 	(setq pos elt))
        ((not (consp elt)))
        ((and (integerp (cdr elt))
-	     (or (integerp (car elt)) (stringp (car elt))))
+	     (or (integerp (car elt)) (undo-text-p (car elt))))
 	(setq pos (cdr elt)))
        ((and (eq (car elt) 'apply) (consp (cdr elt)) (integerp (cadr elt)))
 	(setq pos (nth 3 elt)))))

@@ -41,8 +41,13 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "treesit.h"
 #endif
 
-static void insert_from_string_1 (Lisp_Object, ptrdiff_t, ptrdiff_t, ptrdiff_t,
-				  ptrdiff_t, bool, bool);
+#ifdef EMACS_CORE
+static Lisp_Object buffer_range_edit (struct Lisp_Snapshot *, ptrdiff_t, ptrdiff_t,
+                                     const struct emacs_rope *, ptrdiff_t,
+                                     ptrdiff_t);
+#endif
+static void insert_from_text (Lisp_Object, ptrdiff_t, ptrdiff_t, ptrdiff_t,
+			      ptrdiff_t, bool, bool);
 static void insert_from_buffer_1 (struct buffer *, ptrdiff_t, ptrdiff_t, bool);
 static void gap_left (ptrdiff_t, ptrdiff_t, bool);
 static void gap_right (ptrdiff_t, ptrdiff_t);
@@ -1072,15 +1077,11 @@ void
 insert_from_string (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 		    ptrdiff_t length, ptrdiff_t length_byte, bool inherit)
 {
-  ptrdiff_t opoint = PT;
-
   if (SCHARS (string) == 0)
     return;
 
-  insert_from_string_1 (string, pos, pos_byte, length, length_byte,
-			inherit, 0);
-  signal_after_change (opoint, 0, PT - opoint);
-  update_compositions (opoint, PT, CHECK_BORDER);
+  insert_from_text (string, pos, pos_byte, length, length_byte,
+		    inherit, false);
 }
 
 /* Like `insert_from_string' except that all markers pointing
@@ -1092,24 +1093,37 @@ insert_from_string_before_markers (Lisp_Object string,
 				   ptrdiff_t length, ptrdiff_t length_byte,
 				   bool inherit)
 {
-  ptrdiff_t opoint = PT;
-
   if (SCHARS (string) == 0)
     return;
 
-  insert_from_string_1 (string, pos, pos_byte, length, length_byte,
-			inherit, 1);
-  signal_after_change (opoint, 0, PT - opoint);
-  update_compositions (opoint, PT, CHECK_BORDER);
+  insert_from_text (string, pos, pos_byte, length, length_byte,
+		    inherit, true);
 }
+
+#ifdef EMACS_CORE
+DEFUN ("internal--undo-insert", Finternal__undo_insert,
+       Sinternal__undo_insert, 1, 1, 0,
+       doc: /* Insert a detached undo fragment TEXT at point.  */)
+  (Lisp_Object text)
+{
+  if (!PSEUDOVECTORP (text, PVEC_SNAPSHOT) || !NILP (XSNAPSHOT (text)->source)
+      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Expected a detached fragment and a multibyte target");
+  struct Lisp_Snapshot *s = XSNAPSHOT (text);
+  if (s->characters)
+    insert_from_text (text, 0, 0, s->characters, s->bytes, false, false);
+  return Qnil;
+}
+#endif
 
 /* Subroutine of the insertion functions above.  */
 
 static void
-insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
-		      ptrdiff_t nchars, ptrdiff_t nbytes,
-		      bool inherit, bool before_markers)
+insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
+		  ptrdiff_t nchars, ptrdiff_t nbytes,
+		  bool inherit, bool before_markers)
 {
+  ptrdiff_t opoint = PT;
   ptrdiff_t outgoing_nbytes = nbytes;
   INTERVAL intervals;
 
@@ -1118,9 +1132,9 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
 
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     outgoing_nbytes = nchars;
-  else if (! STRING_MULTIBYTE (string))
+  else if (STRINGP (text) && !STRING_MULTIBYTE (text))
     outgoing_nbytes
-      = count_size_as_multibyte (SDATA (string) + pos_byte,
+      = count_size_as_multibyte (SDATA (text) + pos_byte,
 				 nbytes);
 
 #ifdef HAVE_TREE_SITTER
@@ -1133,6 +1147,15 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
      because the before-change hooks might move the gap
      or make it smaller.  */
   prepare_to_modify_buffer (PT, PT, NULL);
+#ifdef EMACS_CORE
+  if (!STRINGP (text))
+    {
+      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Buffer encoding changed during undo");
+      if (nbytes > BUF_BYTES_MAX - Z_BYTE)
+        buffer_overflow ();
+    }
+#endif
 
   if (PT != GPT)
     move_edit_gap (PT, PT_BYTE);
@@ -1140,19 +1163,32 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
     make_gap (outgoing_nbytes - GAP_SIZE);
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
-  const unsigned char *data = SDATA (string) + pos_byte;
-  if (outgoing_nbytes != nbytes)
+#ifdef EMACS_CORE
+  if (!STRINGP (text))
     {
-      copy_text (data, GPT_ADDR, nbytes, STRING_MULTIBYTE (string),
-                 !NILP (BVAR (current_buffer, enable_multibyte_characters)));
-      data = NULL;
+      const struct emacs_rope *source = XSNAPSHOT (text)->rope;
+      Lisp_Object candidate = buffer_range_edit (next, PT, PT, source, BEG, nchars);
+      if (NILP (candidate)
+          && !emacs_rope_materialize (source, 0, nbytes, GPT_ADDR))
+        emacs_abort ();
+      commit_insertion (candidate, NILP (candidate), nchars, nbytes, false);
+      intervals = NULL;
     }
-  finish_insertion (next, data, nchars, outgoing_nbytes, before_markers);
-
-  intervals = string_intervals (string);
-  /* Get the intervals for the part of the string we are inserting.  */
-  if (nbytes < SBYTES (string))
-    intervals = copy_intervals (intervals, pos, nchars);
+  else
+#endif
+    {
+      const unsigned char *data = SDATA (text) + pos_byte;
+      if (outgoing_nbytes != nbytes)
+        {
+          copy_text (data, GPT_ADDR, nbytes, STRING_MULTIBYTE (text),
+                     !NILP (BVAR (current_buffer, enable_multibyte_characters)));
+          data = NULL;
+        }
+      finish_insertion (next, data, nchars, outgoing_nbytes, before_markers);
+      intervals = string_intervals (text);
+      if (nbytes < SBYTES (text))
+        intervals = copy_intervals (intervals, pos, nchars);
+    }
 
   /* Insert those intervals.  */
   graft_intervals_into_buffer (intervals, PT, nchars,
@@ -1169,6 +1205,8 @@ insert_from_string_1 (Lisp_Object string, ptrdiff_t pos, ptrdiff_t pos_byte,
   adjust_point (nchars, outgoing_nbytes);
 
   check_markers ();
+  signal_after_change (opoint, 0, PT - opoint);
+  update_compositions (opoint, PT, CHECK_BORDER);
 }
 
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
@@ -1723,7 +1761,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       modiff_count tick = CHARS_MODIFF;
       struct buffer *target = current_buffer;
       ptrdiff_t begin = BEGV, limit = ZV;
-      deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
+      deletion = make_undo_text (from, from_byte, to, to_byte);
       if (!STRINGP (new)
           && (target != current_buffer || tick != CHARS_MODIFF
               || begin != BEGV || limit != ZV
@@ -1826,7 +1864,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
      the markers before and after this text separate.  */
   if (!NILP (deletion))
     {
-      record_insert (from + SCHARS (deletion), inschars);
+      record_insert (from + nchars_del, inschars);
       record_delete (from, deletion, false);
     }
 
@@ -2226,8 +2264,10 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
     emacs_abort ();
 #endif
 
-  if (ret_string || ! EQ (BVAR (current_buffer, undo_list), Qt))
-    deletion = make_buffer_string_both (from, from_byte, to, to_byte, 1);
+  if (ret_string)
+    deletion = make_buffer_string_both (from, from_byte, to, to_byte, true);
+  else if (!EQ (BVAR (current_buffer, undo_list), Qt))
+    deletion = make_undo_text (from, from_byte, to, to_byte);
   else
     deletion = Qnil;
 
@@ -2787,6 +2827,9 @@ DEFUN ("combine-after-change-execute", Fcombine_after_change_execute,
 void
 syms_of_insdel (void)
 {
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__undo_insert);
+#endif
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);
   combine_after_change_list = Qnil;

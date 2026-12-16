@@ -2023,7 +2023,7 @@ PROCESS is the process object for the current connection."
               ((integerp (car elt))     ; (BEGIN . END)
                (incf (car elt) shift)
                (incf (cdr elt) shift))
-              ((stringp (car elt))      ; (TEXT . POSITION)
+              ((undo-text-p (car elt))  ; (TEXT . POSITION)
                (incf (cdr elt) (* (if (natnump (cdr elt)) 1 -1) shift)))
               ((null (car elt))         ; (nil PROPERTY VALUE BEG . END)
                (let ((cons (nthcdr 3 elt)))

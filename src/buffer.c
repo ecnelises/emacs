@@ -5812,8 +5812,10 @@ Recent changes come first; older changes follow newer.
 An entry (BEG . END) represents an insertion which begins at
 position BEG and ends at position END.
 
-An entry (TEXT . POSITION) represents the deletion of the string TEXT
-from (abs POSITION).  If POSITION is positive, point was at the front
+An entry (TEXT . POSITION) represents the deletion of TEXT from
+(abs POSITION).  TEXT can be a string or an immutable snapshot fragment.
+Use `undo-text-p', `undo-text-length' and `undo-text-string' to read it.
+If POSITION is positive, point was at the front
 of the text being deleted; if negative, point was at the end.
 
 An entry (t . TIMESTAMP), where TIMESTAMP is in the style of

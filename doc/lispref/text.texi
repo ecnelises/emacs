@@ -1402,7 +1402,11 @@ buffer.
 
 @item (@var{text} . @var{position})
 This kind of element indicates how to reinsert text that was deleted.
-The deleted text itself is the string @var{text}.  The place to
+The deleted @var{text} is a string or an immutable snapshot fragment.
+Use @code{undo-text-p} to recognize either form and
+@code{undo-text-length} to count characters without copying them.
+Use @code{undo-text-string} when a string is required and treat its
+result as read-only.  The place to
 reinsert it is @code{(abs @var{position})}.  If @var{position} is
 positive, point was at the beginning of the deleted text, otherwise it
 was at the end.  Zero or more (@var{marker} . @var{adjustment})

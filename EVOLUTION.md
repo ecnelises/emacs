@@ -312,14 +312,37 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Elisp deletion records
+
+The car of a deletion record can now hold a detached Rope fragment.
+This affects packages inspecting `buffer-undo-list`, including selective
+undo. Keep the signed position and check the payload separately.
+
+```elisp
+(when (and (undo-text-p (car-safe entry)) (integerp (cdr entry)))
+  (cons (abs (cdr entry)) (undo-text-length (car entry))))
+```
+
+Replace `stringp` on the payload with `undo-text-p`. For string operations
+or serialization, use `(undo-text-string (car entry))` and treat the result
+as read-only. CUA, ERC and rcirc recognize both forms. Ordinary undo,
+substring extraction and Scheme calls need no changes.
+
+The 32 KiB threshold counts bytes. For example, 8,192 copies of U+20000
+qualify even though they occupy only 8,192 editor positions. Tests cover
+both sides of this threshold, mixed Chinese, Japanese and Korean text,
+marker movement in indirect views, narrowing, GC after source buffer
+death, selective undo, rollback and redo. See BUFFER.md for timing and
+memory measurements.
+
 ### Transposition and live positions
 
 `Transaction::transpose(a, b, c, d)` exchanges two ordered half-open
 scalar ranges in one commit. The C++ writer and `transpose-regions`
 use the same Rope operation and position transform. The C++ undo record
 retains the previous root and inverse permutation. Editor undo still
-uses the ordinary Elisp change records and can copy the intervening
-text. With undo disabled and no fontification callback, the editor
+uses Elisp change records. Eligible records share the intervening
+text with the old root. With undo disabled and no fontification callback, the editor
 skips the unused undo string.
 
 Keeping markers fixed also keeps point at a valid character boundary.

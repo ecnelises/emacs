@@ -2343,6 +2343,16 @@ surrogate pair or a position beyond the end of the snapshot.  */)
   return valid ? make_int (result) : Qnil;
 }
 
+DEFUN ("internal--snapshot-length", Finternal__snapshot_length,
+       Sinternal__snapshot_length, 1, 1, 0,
+       doc: /* Return the character count of STORAGE without copying its text.  */)
+  (Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  return make_fixnum (XSNAPSHOT (storage)->characters);
+}
+
 DEFUN ("internal--snapshot-copy-text", Finternal__snapshot_copy_text,
        Sinternal__snapshot_copy_text, 1, 3, 0,
        doc: /* Return a fresh mutable copy of the text in STORAGE.
@@ -5824,6 +5834,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_restrict);
   defsubr (&Sinternal__page_digest);
   defsubr (&Sinternal__snapshot_load);
+  defsubr (&Sinternal__snapshot_length);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);
   defsubr (&Sinternal__snapshot_line_at);

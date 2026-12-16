@@ -74,7 +74,7 @@ root the editor retains the contiguous swap path.
 
 Editor undo restores text and properties through ordinary change
 records. It does not apply the C++ inverse to the Lisp marker chain.
-For unequal character lengths it can still allocate a string spanning
+An exchange with properties can still allocate a string spanning
 the entire exchange. The core tests enumerate all 210 ordered boundary
 tuples in a six-character document and check undo and marker positions.
 
@@ -92,6 +92,49 @@ took 1.732 ms. Undo is disabled and setup and verification are outside
 the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
+
+## Shared editor undo
+
+For deletion, replacement and transposition, `make_undo_text` can retain
+a detached slice of a current full Unicode root. A plain range of at
+least one Rope block (32 KiB) qualifies when no buffer access fontifier
+is installed. Smaller ranges, properties in the range, raw bytes, missing
+roots and operations returning deleted strings keep the string path.
+A slice can keep a larger backing allocation alive. Both passes over
+the undo list charge the snapshot header and logical UTF-8 bytes even
+when the leaves are shared. Normal undo limits still apply.
+
+Replay splices the fragment into the destination root and populates
+the writable gap view. Without a current root, replay copies the range
+directly into that view. Both paths use normal insertion hooks, marker
+adjustments and Tree-sitter notifications. Character counts determine
+point and selective undo offsets. See EVOLUTION.md for Elisp migration.
+
+On macOS ARM64 Terminal, the table compares string records (31.1.176)
+and shared records (31.1.178). Each time is the median in milliseconds
+of three fresh buffers filled with U+20000. Initial capture and GC
+precede the timed deletion and single `primitive-undo` call. The benchmark
+binds `undo-outer-limit` to nil and raises `gc-cons-threshold` for the trial.
+
+| MiB | Delete string | Delete shared | Undo string | Undo shared |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.013 | 0.002 | 0.770 | 0.015 |
+| 16 | 0.294 | 0.003 | 13.178 | 0.191 |
+| 100 | 4.894 | 0.023 | 78.028 | 1.459 |
+| 500 | 25.416 | 0.029 | 422.779 | 8.030 |
+
+The restored Rope reported zero copied payload bytes at all four sizes,
+down from the entire input. This counter excludes the writable gap.
+In a separate 100 MiB trial with one buffer per process and GC after
+capture, `/usr/bin/time -l` measured peak RSS including setup of 426.9 MiB
+with strings and 325.3 MiB with fragments. In a Linux ARM64 VM, the
+16 MiB shared case took 0.005 ms to delete and 0.339 ms to restore
+(medians of three), with zero payload bytes copied into the Rope.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deletion-undo size))"
+```
 
 ## First migration
 
@@ -622,7 +665,7 @@ motion and string extraction. For multibyte text with non-ASCII bytes,
 `make_buffer_string` converts both scalar endpoints through the sparse
 leaf indexes. After allocating the result, `make_buffer_string_both`
 reacquires the root and copies only the requested bytes into the Lisp
-string. This also supplies deleted text for undo. The editor continues
+string. This also supplies string-backed undo records. The editor continues
 to handle intervals and fontification. No leaf pointer crosses a hook.
 When the guard fails, the fallback splits the range at the current gap.
 

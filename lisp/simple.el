@@ -3642,6 +3642,23 @@ then call `undo-more' one or more times to undo them."
     (if (null pending-undo-list)
 	(setq pending-undo-list t))))
 
+(declare-function internal--snapshot-length "editfns.c" (storage))
+(declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
+(declare-function internal--undo-insert "insdel.c" (text))
+
+(defun undo-text-p (object)
+  "Return non-nil if OBJECT is text in a deletion undo entry."
+  (or (stringp object) (eq (type-of object) 'snapshot-storage)))
+
+(defun undo-text-length (text)
+  "Return the number of characters in undo TEXT without copying it."
+  (if (stringp text) (length text) (internal--snapshot-length text)))
+
+(defun undo-text-string (text)
+  "Return undo TEXT as a string, copying a shared fragment if necessary.
+Treat the returned string as read-only."
+  (if (stringp text) text (internal--snapshot-copy-text text)))
+
 (defun primitive-undo (n list)
   "Undo N records from the front of the list LIST.
 Return what remains of the list."
@@ -3723,15 +3740,15 @@ Return what remains of the list."
              (unless (eq currbuff (current-buffer))
                (error "Undo function switched buffer"))
              (setq did-apply t)))
-          ;; Element (STRING . POS) means STRING was deleted.
-          (`(,(and string (pred stringp)) . ,(and pos (pred integerp)))
+          ;; Element (TEXT . POS) means TEXT was deleted.
+          (`(,(and text (pred undo-text-p)) . ,(and pos (pred integerp)))
            (let ((valid-marker-adjustments nil)
                  (owner (or (buffer-base-buffer) (current-buffer)))
                  (apos (abs pos)))
              (when (or (< apos (point-min)) (> apos (point-max)))
                (error "Changes to be undone are outside visible portion of buffer"))
              ;; Check that marker adjustments which were recorded
-             ;; with the (STRING . POS) record are still valid, ie
+             ;; with the (TEXT . POS) record are still valid, ie
              ;; the markers haven't moved.  We check their validity
              ;; before reinserting the string so as we don't need to
              ;; mind marker insertion-type.
@@ -3745,13 +3762,11 @@ Return what remains of the list."
                  (when (and view (= apos m)
                             (eq owner (or (buffer-base-buffer view) view)))
                    (push (cons view marker-adj) valid-marker-adjustments))))
-             ;; Insert string and adjust point
-             (if (< pos 0)
-                 (progn
-                   (goto-char (- pos))
-                   (insert string))
-               (goto-char pos)
-               (insert string)
+             (goto-char apos)
+             (if (stringp text)
+                 (insert text)
+               (internal--undo-insert text))
+             (when (> pos 0)
                (goto-char pos))
              ;; Adjust the valid marker adjustments
              (pcase-dolist (`(,view ,m . ,delta) valid-marker-adjustments)
@@ -3902,7 +3917,7 @@ list can be applied to the current buffer."
                 (push adjusted-undo-elt selective-list)
                 ;; Keep (MARKER . ADJUSTMENT) if their (TEXT . POS) was
                 ;; kept.  primitive-undo may discard them later.
-                (when (and (stringp (car-safe adjusted-undo-elt))
+                (when (and (undo-text-p (car-safe adjusted-undo-elt))
                            (integerp (cdr-safe adjusted-undo-elt)))
                   (let ((list-i (cdr ulist)))
                     (while (markerp (car-safe (car list-i)))
@@ -3927,7 +3942,7 @@ marker adjustment's corresponding (TEXT . POS) element."
 	 t)
 	((atom undo-elt)
 	 nil)
-	((stringp (car undo-elt))
+	((undo-text-p (car undo-elt))
 	 ;; (TEXT . POSITION)
 	 (<= start (abs (cdr undo-elt)) end))
 	((and (consp undo-elt) (markerp (car undo-elt)))
@@ -3969,7 +3984,7 @@ is not *inside* the region START...END."
     (`(,(and beg (pred integerp)) . ,(and end (pred integerp)))
      (undo-adjust-beg-end beg end deltas))
     ;; (TEXT . POSITION)
-    (`(,(and text (pred stringp)) . ,(and pos (pred integerp)))
+    (`(,(and text (pred undo-text-p)) . ,(and pos (pred integerp)))
      (cons text (* (if (< pos 0) -1 1)
                    (undo-adjust-pos (abs pos) deltas))))
     ;; (nil PROPERTY VALUE BEG . END)
@@ -4028,9 +4043,9 @@ with < or <= based on USE-<."
 ;; the undo.
 (defun undo-delta (undo-elt)
   (if (consp undo-elt)
-      (cond ((stringp (car undo-elt))
+      (cond ((undo-text-p (car undo-elt))
 	     ;; (TEXT . POSITION)
-	     (cons (abs (cdr undo-elt)) (length (car undo-elt))))
+	     (cons (abs (cdr undo-elt)) (undo-text-length (car undo-elt))))
 	    ((integerp (car undo-elt))
 	     ;; (BEGIN . END)
 	     (cons (car undo-elt) (- (car undo-elt) (cdr undo-elt))))

@@ -23,6 +23,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "buffer.h"
 #include "keyboard.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
 
 /* The first time a command records something for undo.
    it also allocates the undo-boundary object
@@ -156,22 +159,47 @@ record_marker_adjustments (ptrdiff_t from, ptrdiff_t to)
     }
 }
 
-/* Record that a deletion is about to take place, of the characters in
-   STRING, at location BEG.  Optionally record adjustments for markers
-   in the region STRING occupies in the current buffer.  */
+/* A detached slice keeps only the selected leaves alive.  Small
+   strings are cheaper than a native index and do not pin a large
+   backing allocation.  Preserve property and fontification semantics
+   whenever the plain-text representation would lose information.  */
+Lisp_Object
+make_undo_text (ptrdiff_t from, ptrdiff_t from_byte,
+                ptrdiff_t to, ptrdiff_t to_byte)
+{
+#ifdef EMACS_CORE
+  if (to_byte - from_byte >= EMACS_ROPE_BLOCK_BYTES
+      && current_buffer_rope () && NILP (Vbuffer_access_fontify_functions)
+      && (!buffer_intervals (current_buffer)
+          || (NILP (Ftext_properties_at (make_fixnum (from), Qnil))
+              && EQ (Fnext_property_change (make_fixnum (from), Qnil,
+                                            make_fixnum (to)), make_fixnum (to)))))
+    {
+      struct emacs_rope_piece piece = {NULL, from - BEG, to - BEG};
+      Lisp_Object fragment = compose_buffer_fragment (&piece, 1);
+      if (!NILP (fragment))
+        return fragment;
+    }
+#endif
+  return make_buffer_string_both (from, from_byte, to, to_byte, true);
+}
+
+/* Record the deletion of TEXT at BEG.  The signed position and
+   marker adjustments use character counts for both representations.  */
 void
-record_delete (ptrdiff_t beg, Lisp_Object string, bool record_markers)
+record_delete (ptrdiff_t beg, Lisp_Object text, bool record_markers)
 {
   Lisp_Object sbeg;
 
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return;
 
+  ptrdiff_t length = STRINGP (text) ? SCHARS (text) : XSNAPSHOT (text)->characters;
   prepare_record ();
 
   record_point (beg);
 
-  if (PT == beg + SCHARS (string))
+  if (PT == beg + length)
     {
       XSETINT (sbeg, -beg);
     }
@@ -184,11 +212,11 @@ record_delete (ptrdiff_t beg, Lisp_Object string, bool record_markers)
      immediately before the deletion is recorded.  See bug 16818
      discussion.  */
   if (record_markers)
-    record_marker_adjustments (beg, beg + SCHARS (string));
+    record_marker_adjustments (beg, beg + length);
 
   bset_undo_list
     (current_buffer,
-     Fcons (Fcons (string, sbeg), BVAR (current_buffer, undo_list)));
+     Fcons (Fcons (text, sbeg), BVAR (current_buffer, undo_list)));
 }
 
 /* Record that a replacement is about to take place,
@@ -203,7 +231,10 @@ record_change (ptrdiff_t beg, ptrdiff_t length)
   if (EQ (BVAR (current_buffer, undo_list), Qt)
       && NILP (Vbuffer_access_fontify_functions))
     return;
-  record_delete (beg, make_buffer_string (beg, beg + length, true), false);
+  ptrdiff_t end = beg + length;
+  Lisp_Object text = make_undo_text (beg, CHAR_TO_BYTE (beg), end,
+                                     CHAR_TO_BYTE (end));
+  record_delete (beg, text, false);
   record_insert (beg, length);
 }
 
@@ -286,6 +317,26 @@ but another undo command will undo to the previous boundary.  */)
   return Qnil;
 }
 
+/* Charge logical payload size even when the text shares storage.
+   Otherwise a long sequence of deletions could bypass the undo limits.  */
+static intmax_t
+undo_entry_size (Lisp_Object elt)
+{
+  intmax_t size = sizeof (struct Lisp_Cons);
+  if (CONSP (elt))
+    {
+      size += sizeof (struct Lisp_Cons);
+      Lisp_Object text = XCAR (elt);
+      if (STRINGP (text))
+        size += sizeof (struct Lisp_String) - 1 + SCHARS (text);
+#ifdef EMACS_CORE
+      else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+        size += sizeof (struct Lisp_Snapshot) + XSNAPSHOT (text)->bytes;
+#endif
+    }
+  return size;
+}
+
 /* At garbage collection time, make an undo list shorter at the end,
    returning the truncated list.  How this is done depends on the
    variables undo-limit, undo-strong-limit and undo-outer-limit.
@@ -337,14 +388,7 @@ truncate_undo_list (struct buffer *b)
       elt = XCAR (next);
 
       /* Add in the space occupied by this element and its chain link.  */
-      size_so_far += sizeof (struct Lisp_Cons);
-      if (CONSP (elt))
-	{
-	  size_so_far += sizeof (struct Lisp_Cons);
-	  if (STRINGP (XCAR (elt)))
-	    size_so_far += (sizeof (struct Lisp_String) - 1
-			    + SCHARS (XCAR (elt)));
-	}
+      size_so_far += undo_entry_size (elt);
 
       /* Advance to next element.  */
       prev = next;
@@ -396,14 +440,7 @@ truncate_undo_list (struct buffer *b)
 	}
 
       /* Add in the space occupied by this element and its chain link.  */
-      size_so_far += sizeof (struct Lisp_Cons);
-      if (CONSP (elt))
-	{
-	  size_so_far += sizeof (struct Lisp_Cons);
-	  if (STRINGP (XCAR (elt)))
-	    size_so_far += (sizeof (struct Lisp_String) - 1
-			    + SCHARS (XCAR (elt)));
-	}
+      size_so_far += undo_entry_size (elt);
 
       /* Advance to next element.  */
       prev = next;

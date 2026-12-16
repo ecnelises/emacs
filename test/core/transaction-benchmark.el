@@ -65,4 +65,33 @@
               (error "Invalid transposition"))
             (princ (format "transpose %.3f ms\n" ms))))))))
 
+(defun core-benchmark-deletion-undo (&optional mib)
+  "Delete and restore MIB MiB of plain text with a current full root."
+  (let* ((mib (or mib 16))
+         (chars (* mib (ash 1 18)))
+         (undo-outer-limit nil)
+         (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert (make-string chars ?𠀀))
+        (internal--buffer-snapshot)
+        (buffer-enable-undo)
+        (let* ((start (current-time))
+               (_delete (delete-region (point-min) (point-max)))
+               (deleted (current-time))
+               (entry (car buffer-undo-list))
+               (_restore (primitive-undo 1 buffer-undo-list))
+               (restored (current-time))
+               (root (internal--snapshot-root)))
+          (unless (and (= (buffer-size) chars) (= (point) (point-max))
+                       (= (char-after 1) ?𠀀) (= (char-before) ?𠀀)
+                       (eq root (internal--snapshot-restrict root)))
+            (error "Undo failed"))
+          (princ (format "%d MiB %s delete %.3f ms undo %.3f ms copied %d\n"
+                         mib (type-of (car entry))
+                         (* 1000 (float-time (time-subtract deleted start)))
+                         (* 1000 (float-time (time-subtract restored deleted)))
+                         (internal--snapshot-copied-bytes root))))))))
+
 ;;; transaction-benchmark.el ends here
