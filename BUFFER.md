@@ -39,9 +39,19 @@ selection no longer copy coordinates to or from marker objects. GC and
 buffer death unlink the nodes. Swapping text rebinds them to the receiving
 view. The portable dump resolves a view pointer through its buffer owner.
 
-The editor updates the writing view during the edit so that hooks and
-interval changes run in their usual order. The marker walk skips those
-three anchors and moves sibling views. The core clips point as a pair,
+Both editor edits and standalone view transactions pass the writing
+view to `emacs_view_replace`. It maps point and updates the accessible
+end by the net character and byte deltas of the splice. The lower bound
+is fixed because the edit lies inside the restriction. A batch applies
+these changes right to left. No marker bias is temporarily overwritten.
+The marker walk skips the writer's three anchors and moves sibling views.
+A document-wide commit and undo have no distinguished writer.
+
+The editor records replacement undo before staging the new bytes. It
+keeps the insertion origin for property grafting and parser notifications.
+Decoder insertions use before affinity at point. Case conversions that
+expand characters can still supply a more precise point from the new
+root. The core clips point as a pair,
 including on restoration into an inactive view. Labeled restrictions and
 Elisp point motion hooks still belong to the editor.
 
@@ -1761,11 +1771,22 @@ live markers, standalone insert/undo fell from 41.85/26.092 µs to
 measurements were 9.95/0.032 µs and 10.03/0.034 µs. These figures
 exclude editor hooks. Edits still walk the chain.
 
+### Writing view transaction cost
+
+On macOS arm64 Terminal, `core-benchmark-transactions` compared
+`ca3c343f036` with shared writing view updates. Median times across
+six samples in two processes per build were 0.281 and 0.283 ms for
+100 alternating replacements in a 16 MiB buffer. A detached 16 MiB
+insertion into a preallocated gap took 0.259 and 0.257 ms. These
+measurements include undo recording and show little timing difference.
+They exclude file loading and redisplay.
+
 ## Next boundaries
 
-1. Consolidate the editor's active point updates and transaction
-   publication with the standalone writer. Preserve per-view write
-   checks, shared undo, point motion hooks and labeled restrictions.
+1. Consolidate editor transaction publication with the standalone
+   writer. Point and restriction relocation are shared, but version
+   publication and undo records still have separate owners. Preserve
+   point motion hooks, labeled restrictions and per-view write checks.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in display invalidation, input decoding and input methods.
    Remove the gap mirror only after editor transactions, rollback and

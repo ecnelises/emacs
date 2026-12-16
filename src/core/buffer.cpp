@@ -130,6 +130,12 @@ Buffer::reset (std::string_view text)
 Result
 Buffer::commit (const Transaction &tx, size_t limit)
 {
+  return commit_from (nullptr, tx, limit);
+}
+
+Result
+Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
+{
   if (tx.base.version != head.version || tx.base.storage.root != head.storage.root)
     return Result::stale;
   // One exchange or a nonempty splice batch, never both.
@@ -160,7 +166,7 @@ Buffer::commit (const Transaction &tx, size_t limit)
   Snapshot next (storage, next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
-  publish (next, edits, tx.exchange);
+  publish (writer, next, edits, tx.exchange);
   return Result::committed;
 }
 
@@ -251,14 +257,7 @@ View::commit (const Transaction &tx, size_t limit)
   for (const auto &edit : tx.changes)
     if (outside (edit.start, edit.end))
       return Result::invalid;
-  // Sibling points stay before insertions.  Only the writing point follows.
-  struct RestoreBias
-  {
-    emacs_position_bias &bias;
-    ~RestoreBias () { bias = EMACS_POSITION_BEFORE; }
-  } restore {point->bias};
-  point->bias = EMACS_POSITION_POINT;
-  return owner->commit (tx, limit);
+  return owner->commit_from (&state, tx, limit);
 }
 
 void
@@ -276,8 +275,8 @@ Buffer::detach_markers () noexcept
 // Applying a batch right to left (undo left to right) leaves both
 // coordinates of each remaining start equal to their original values.
 static void
-relocate (emacs_marker *markers, const TextStorage &original, size_t start,
-          size_t end, size_t chars, size_t bytes, bool inverse)
+relocate (emacs_marker *markers, emacs_view *writer, const TextStorage &original,
+          size_t start, size_t end, size_t chars, size_t bytes, bool inverse)
 {
   size_t first = *original.byte_offset (start);
   size_t last = start == end ? first : *original.byte_offset (end);
@@ -285,7 +284,13 @@ relocate (emacs_marker *markers, const TextStorage &original, size_t start,
     emacs_markers_replace (markers, nullptr, start, first, start + chars, first + bytes,
                            end - start, last - first, false);
   else
-    emacs_markers_replace (markers, nullptr, start, first, end, last, chars, bytes, false);
+    {
+      if (writer)
+        emacs_view_replace (writer, {ptrdiff_t (start), ptrdiff_t (first)},
+                            {ptrdiff_t (end), ptrdiff_t (last)},
+                            {ptrdiff_t (chars), ptrdiff_t (bytes)}, EMACS_POSITION_POINT);
+      emacs_markers_replace (markers, writer, start, first, end, last, chars, bytes, false);
+    }
 }
 
 static void
@@ -298,7 +303,7 @@ exchange_positions (emacs_marker *markers, const TextStorage &text,
 }
 
 void
-Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
+Buffer::publish (emacs_view *writer, Snapshot next, std::span<const emacs_rope_edit_range> edits,
                  std::optional<emacs_transposition> exchange)
 {
   // Perform all fallible work before changing a live position.  The
@@ -348,7 +353,8 @@ Buffer::publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
     exchange_positions (markers, head.storage, *exchange);
   else if (markers)
     for (auto it = edits.rbegin (); it != edits.rend (); ++it)
-      relocate (markers, head.storage, it->start, it->end, it->characters, it->bytes, false);
+      relocate (markers, writer, head.storage, it->start, it->end,
+                it->characters, it->bytes, false);
   head = next;
 }
 
@@ -363,7 +369,7 @@ Buffer::undo ()
     exchange_positions (markers, head.storage, *record.inverse);
   else if (markers)
     for (auto &e : record.changes)
-      relocate (markers, record.storage, e.start, e.start + e.removed,
+      relocate (markers, nullptr, record.storage, e.start, e.start + e.removed,
                 e.inserted, e.inserted_bytes, true);
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)

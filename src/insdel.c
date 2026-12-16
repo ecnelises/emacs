@@ -340,32 +340,17 @@ adjust_markers_for_insert (ptrdiff_t from, ptrdiff_t from_byte,
   adjust_overlays_for_insert (from, to - from, before_markers);
 }
 
-/* Adjust point for an insertion of NBYTES bytes, which are NCHARS characters.
-
-   This is used only when the value of point changes due to an insert
-   or delete; it does not represent a conceptual change in point as a
-   marker.  In particular, point is not crossing any interval
-   boundaries, so there's no need to use the usual SET_PT macro.  In
-   fact it would be incorrect to do so, because either the old or the
-   new value of point is out of sync with the current set of
-   intervals.  */
-
+/* Relocate the writing view without crossing interval boundaries or
+   running motion hooks.  Sibling views follow the marker chain.  */
 static void
-adjust_point (ptrdiff_t nchars, ptrdiff_t nbytes)
+edit_view (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+           ptrdiff_t chars, ptrdiff_t bytes, enum emacs_position_bias bias)
 {
-  SET_BUF_PT_BOTH (current_buffer, PT + nchars, PT_BYTE + nbytes);
-  /* In a single-byte buffer, the two positions must be equal.  */
+  emacs_view_replace (&current_buffer->view,
+                      (struct emacs_location) {from, from_byte},
+                      (struct emacs_location) {to, to_byte},
+                      (struct emacs_location) {chars, bytes}, bias);
   eassert (PT_BYTE >= PT && PT_BYTE - PT <= ZV_BYTE - ZV);
-}
-
-static void
-relocate_point (ptrdiff_t from, ptrdiff_t from_byte,
-                ptrdiff_t to, ptrdiff_t to_byte,
-                ptrdiff_t chars, ptrdiff_t bytes, enum emacs_position_bias bias)
-{
-  ptrdiff_t next = emacs_map_offset (PT, from, to, chars, bias);
-  ptrdiff_t next_byte = emacs_map_offset (PT_BYTE, from_byte, to_byte, bytes, bias);
-  adjust_point (next - PT, next_byte - PT_BYTE);
 }
 
 static void
@@ -989,12 +974,12 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
   modiff_incr (&MODIFF, nchars);
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
+  struct emacs_location start = current_buffer->view.point;
+  edit_view (PT, PT_BYTE, PT, PT_BYTE, nchars, nbytes, EMACS_POSITION_POINT);
   GAP_SIZE -= nbytes;
   GPT += nchars;
-  ZV += nchars;
   Z += nchars;
   GPT_BYTE += nbytes;
-  ZV_BYTE += nbytes;
   Z_BYTE += nbytes;
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
 
@@ -1007,11 +992,9 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
     }
 #endif
 
-  adjust_markers_for_insert (PT, PT_BYTE,
-			     PT + nchars, PT_BYTE + nbytes,
-			     before_markers);
-
-  offset_intervals (current_buffer, PT, nchars);
+  adjust_markers_for_insert (start.charpos, start.bytepos, PT, PT_BYTE,
+                             before_markers);
+  offset_intervals (current_buffer, start.charpos, nchars);
 }
 
 /* DATA is stable input, or NULL for bytes staged at the gap by a
@@ -1066,22 +1049,18 @@ insert_1_both (const char *string,
 
   prepare_insert_space (nbytes);
 
+  struct emacs_location start = current_buffer->view.point;
   finish_insertion (begin_buffer_edit (), (const unsigned char *) string,
                     nchars, nbytes, before_markers);
 
   if (!inherit && buffer_intervals (current_buffer))
-    set_text_properties (make_fixnum (PT), make_fixnum (PT + nchars),
+    set_text_properties (make_fixnum (start.charpos), make_fixnum (PT),
 			 Qnil, Qnil, Qnil);
 
 #ifdef HAVE_TREE_SITTER
-  eassert (nbytes >= 0);
-  eassert (PT_BYTE >= 0);
-
-  treesit_record_change (PT_BYTE, PT_BYTE, PT_BYTE + nbytes,
-			 start_linecol, start_linecol, PT + nchars);
+  treesit_record_change (start.bytepos, start.bytepos, PT_BYTE,
+                         start_linecol, start_linecol, PT);
 #endif
-
-  adjust_point (nchars, nbytes);
 
   check_markers ();
 }
@@ -1189,6 +1168,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
 #endif
 
   prepare_insert_space (outgoing_nbytes);
+  struct emacs_location start = current_buffer->view.point;
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
@@ -1219,18 +1199,13 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     }
 
   /* Insert those intervals.  */
-  graft_intervals_into_buffer (intervals, PT, nchars,
+  graft_intervals_into_buffer (intervals, start.charpos, nchars,
 			       current_buffer, inherit);
 
 #ifdef HAVE_TREE_SITTER
-  eassert (nbytes >= 0);
-  eassert (PT_BYTE >= 0);
-
-  treesit_record_change (PT_BYTE, PT_BYTE, PT_BYTE + nbytes,
-			 start_linecol, start_linecol, PT + nchars);
+  treesit_record_change (start.bytepos, start.bytepos, PT_BYTE,
+                         start_linecol, start_linecol, PT);
 #endif
-
-  adjust_point (nchars, outgoing_nbytes);
 
   check_markers ();
   signal_after_change (opoint, 0, PT - opoint);
@@ -1257,15 +1232,14 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
+  edit_view (GPT, GPT_BYTE, GPT, GPT_BYTE, nchars, nbytes, EMACS_POSITION_BEFORE);
   GAP_SIZE -= nbytes;
   if (! text_at_gap_tail)
     {
       GPT += nchars;
       GPT_BYTE += nbytes;
     }
-  ZV += nchars;
   Z += nchars;
-  ZV_BYTE += nbytes;
   Z_BYTE += nbytes;
 
   /* Put an anchor to ensure multi-byte form ends at gap.  */
@@ -1318,9 +1292,6 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
       graft_intervals_into_buffer (NULL, ins_charpos, nchars,
 				   current_buffer, 0);
     }
-
-  if (ins_charpos < PT)
-    adjust_point (nchars, nbytes);
 
   check_markers ();
 }
@@ -1555,6 +1526,7 @@ insert_from_buffer_1 (struct buffer *buf,
     outgoing_nbytes = buffer_range_bytes (buf, from_byte, to_byte, NULL, true);
 
   prepare_insert_space (outgoing_nbytes);
+  struct emacs_location start = current_buffer->view.point;
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
@@ -1575,15 +1547,14 @@ insert_from_buffer_1 (struct buffer *buf,
   intervals = buffer_intervals (buf);
   if (nchars < BUF_Z (buf) - BUF_BEG (buf))
     {
-      if (buf == current_buffer && PT <= from)
+      if (buf == current_buffer && start.charpos <= from)
 	from += nchars;
       intervals = copy_intervals (intervals, from, nchars);
     }
 
   /* Insert those intervals.  */
-  graft_intervals_into_buffer (intervals, PT, nchars, current_buffer, inherit);
-
-  adjust_point (nchars, outgoing_nbytes);
+  graft_intervals_into_buffer (intervals, start.charpos, nchars,
+                               current_buffer, inherit);
 }
 
 /* Replace the text from character positions FROM to TO with the
@@ -1791,11 +1762,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       new_is_multibyte = target_multi;
     }
 
+  /* Record the insertion first, so that when we undo,
+     the deletion will be undone first.  Thus, undo
+     will insert before deleting, and thus will keep
+     the markers before and after this text separate.  */
+  if (!NILP (deletion))
+    {
+      record_insert (from + nchars_del, inschars);
+      record_delete (from, deletion, false);
+    }
+
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
-  ZV -= nchars_del;
   Z -= nchars_del;
-  ZV_BYTE -= nbytes_del;
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;
@@ -1838,22 +1817,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     emacs_abort ();
 #endif
 
-  /* Record the insertion first, so that when we undo,
-     the deletion will be undone first.  Thus, undo
-     will insert before deleting, and thus will keep
-     the markers before and after this text separate.  */
-  if (!NILP (deletion))
-    {
-      record_insert (from + nchars_del, inschars);
-      record_delete (from, deletion, false);
-    }
-
+  edit_view (from, from_byte, to, to_byte, inschars, outgoing_insbytes,
+             EMACS_POSITION_POINT);
   GAP_SIZE -= outgoing_insbytes;
   GPT += inschars;
-  ZV += inschars;
   Z += inschars;
   GPT_BYTE += outgoing_insbytes;
-  ZV_BYTE += outgoing_insbytes;
   Z_BYTE += outgoing_insbytes;
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
 
@@ -1883,10 +1852,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   treesit_record_change (from_byte, to_byte, from_byte + outgoing_insbytes,
 			 start_linecol, old_end_linecol, from + inschars);
 #endif
-
-  if (from < PT || PT == to)
-    relocate_point (from, from_byte, to, to_byte, inschars,
-                    outgoing_insbytes, EMACS_POSITION_POINT);
 
   check_markers ();
 
@@ -1950,9 +1915,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   GAP_SIZE += nbytes_del;
-  ZV -= nchars_del;
   Z -= nchars_del;
-  ZV_BYTE -= nbytes_del;
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;
@@ -1983,12 +1946,12 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
     emacs_abort ();
 #endif
 
+  edit_view (from, from_byte, to, to_byte, inschars, insbytes,
+             EMACS_POSITION_BEFORE);
   GAP_SIZE -= insbytes;
   GPT += inschars;
-  ZV += inschars;
   Z += inschars;
   GPT_BYTE += insbytes;
-  ZV_BYTE += insbytes;
   Z_BYTE += insbytes;
   if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
 
@@ -2006,11 +1969,7 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
         emacs_abort ();
       TEMP_SET_PT_BOTH (new_point, BEG_BYTE + offset);
     }
-  else
 #endif
-    if (from < PT)
-      relocate_point (from, from_byte, to, to_byte, inschars, insbytes,
-                      EMACS_POSITION_BEFORE);
   adjust_markers_bytepos (from, from_byte, from + inschars,
                           from_byte + insbytes, true);
   if (NILP (candidate))
@@ -2248,16 +2207,12 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   modiff_incr (&MODIFF, nchars_del);
   note_text_change (from, from_byte, nbytes_del, 0, true);
 
-  /* Relocate point as if it were a marker.  */
-  if (from < PT)
-    relocate_point (from, from_byte, to, to_byte, 0, 0, EMACS_POSITION_BEFORE);
+  edit_view (from, from_byte, to, to_byte, 0, 0, EMACS_POSITION_BEFORE);
 
   offset_intervals (current_buffer, from, - nchars_del);
 
   GAP_SIZE += nbytes_del;
-  ZV -= nchars_del;
   Z -= nchars_del;
-  ZV_BYTE -= nbytes_del;
   Z_BYTE -= nbytes_del;
   GPT = from;
   GPT_BYTE = from_byte;

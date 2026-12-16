@@ -149,7 +149,8 @@ class Buffer
   std::deque<Undo> history;
   emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
-  void publish (Snapshot next, std::span<const emacs_rope_edit_range> edits,
+  Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit);
+  void publish (emacs_view *writer, Snapshot next, std::span<const emacs_rope_edit_range> edits,
                 std::optional<emacs_transposition> exchange);
   size_t undo_limit;
   std::uint64_t next_version () const;

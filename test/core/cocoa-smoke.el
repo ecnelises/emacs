@@ -1096,7 +1096,7 @@
                           cf-review-pages cf-review-pages-check cf-review-long-fields
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
-                          core-view-indirect-inherits-live-bounds
+                          core-view-writing-point core-view-indirect-inherits-live-bounds
                           core-view-restriction-undo core-view-transpose-bounds
                           core-marker-chain-lifetime core-marker-undo-reassigned
                           core-marker-relocation core-marker-indirect-undo

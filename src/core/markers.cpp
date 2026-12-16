@@ -38,6 +38,19 @@ emacs_view_restrict (emacs_view *view, emacs_location begin, emacs_location end)
 }
 
 void
+emacs_view_replace (emacs_view *writer, emacs_location from, emacs_location to,
+                    emacs_location inserted, emacs_position_bias point_bias)
+{
+  auto &point = writer->point;
+  point.charpos = emacs_map_offset (point.charpos, from.charpos, to.charpos,
+                                    inserted.charpos, point_bias);
+  point.bytepos = emacs_map_offset (point.bytepos, from.bytepos, to.bytepos,
+                                    inserted.bytepos, point_bias);
+  writer->end.charpos += inserted.charpos - (to.charpos - from.charpos);
+  writer->end.bytepos += inserted.bytepos - (to.bytepos - from.bytepos);
+}
+
+void
 emacs_marker_link (emacs_marker **head, emacs_marker *node)
 {
   node->prev = nullptr;

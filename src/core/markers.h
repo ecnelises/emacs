@@ -28,6 +28,11 @@ enum emacs_anchor
 bool emacs_view_restrict (struct emacs_view *view, struct emacs_location begin,
                           struct emacs_location end);
 
+/* Apply an edit inside the writing view.  Its lower bound stays put,
+   including at an insertion into an empty restriction.  */
+void emacs_view_replace (struct emacs_view *writer, struct emacs_location from,
+                         struct emacs_location to, struct emacs_location inserted,
+                         enum emacs_position_bias point_bias);
 
 /* One weak chain per document, including all indirect views.  Hosts
    embed the node in stable storage and unlink before reclaiming it.

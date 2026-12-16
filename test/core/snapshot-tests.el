@@ -153,6 +153,34 @@
       (should (equal (list (point-min) (point) (point-max)) '(3 4 5)))
       (should (equal (buffer-string) "漢字")))))
 
+(ert-deftest core-view-writing-point ()
+  (with-temp-buffer
+    (insert "a漢𠀀한z")
+    (internal--buffer-snapshot)
+    (narrow-to-region 2 5)
+    (goto-char 3)
+    (let* (events
+           (after-change-functions
+            (list (lambda (beg end old)
+                    (push (list beg end old (point-min) (point) (point-max)
+                                (position-bytes (point)))
+                          events)))))
+      (insert (propertize "𠀀" 'script 'han))
+      (insert-buffer-substring (current-buffer) 3 4)
+      (should (eq (get-text-property 3 'script) 'han))
+      (should (eq (get-text-property 4 'script) 'han))
+      (should-not (get-text-property 5 'script))
+      (delete-region 2 (point-max))
+      (insert-before-markers "한")
+      (insert-char ?漢)
+      (should (equal (buffer-string) "한漢"))
+      (should (equal (nreverse events)
+                     '((3 4 0 2 4 6 9)
+                       (4 5 0 2 5 7 13)
+                       (2 2 5 2 2 2 2)
+                       (2 3 0 2 3 3 5)
+                       (3 4 0 2 4 4 8)))))))
+
 (ert-deftest core-view-restriction-undo ()
   (with-temp-buffer
     (buffer-enable-undo)

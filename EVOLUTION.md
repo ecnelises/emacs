@@ -27,6 +27,13 @@ Packages can remove workarounds that switch to the base before creating
 a view. A transposition inside a sibling's accessible range keeps that
 range open. When endpoints cross, the core orders them and clips point.
 
+Ordinary insertions, deletions and replacements now update point and
+the upper bound together through the same C++ function as a view
+transaction. Inserting into an empty restriction keeps the lower bound
+in place and opens the range around the inserted text. Decoder output
+can keep point at the insertion start. Properties and Tree-sitter
+notifications use the original insertion location.
+
 Elisp positions remain one-based. Scheme snapshot offsets are unchanged.
 Rebuild the portable dump together with the editor. The C++ API uses
 absolute zero-based document positions for writes through a view.

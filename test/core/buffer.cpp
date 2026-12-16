@@ -180,6 +180,46 @@ transpositions ()
 }
 
 static void
+writing_view ()
+{
+  Buffer b ("a漢𠀀한z");
+  auto writer = b.view ();
+  auto sibling = b.view ();
+  writer.narrow (1, 4);
+  writer.move (2);
+  sibling.move (2);
+  Transaction batch (b.snapshot ());
+  batch.replace (1, 3, "日本");
+  batch.insert (4, "𠀀");
+  check (writer.commit (batch, 1) == Result::too_large);
+  check (writer.positions ().point.bytepos == 4 && writer.positions ().end.bytepos == 11);
+  check (writer.commit (batch) == Result::committed);
+  auto pos = writer.positions ();
+  check (pos.begin.charpos == 1 && pos.begin.bytepos == 1);
+  check (pos.point.charpos == 3 && pos.point.bytepos == 7);
+  check (pos.end.charpos == 5 && pos.end.bytepos == 14);
+  check (sibling.positions ().point.bytepos == 1);
+  check (writer.text ().read (0, 4) == "日本한𠀀");
+  check (b.undo ());
+  check (writer.positions ().point.bytepos == 4 && writer.positions ().end.bytepos == 11);
+  check (sibling.positions ().point.bytepos == 4);
+
+  writer.narrow (2, 2);
+  Transaction add (b.snapshot ());
+  add.insert (2, "𠀀");
+  check (writer.commit (add) == Result::committed);
+  pos = writer.positions ();
+  check (pos.begin.bytepos == 4 && pos.point.bytepos == 8 && pos.end.bytepos == 8);
+  check (sibling.positions ().point.bytepos == 4);
+  check (b.undo () && writer.text ().bytes () == 0);
+  // A document-wide edit has no writing point, even after a view commit.
+  Transaction external (b.snapshot ());
+  external.insert (2, "字");
+  check (b.commit (external) == Result::committed);
+  check (writer.positions ().point.bytepos == 4 && writer.positions ().end.bytepos == 7);
+}
+
+static void
 views ()
 {
   Buffer b ("a漢𠀀한z");
@@ -253,6 +293,7 @@ views ()
 int
 main ()
 {
+  writing_view ();
   views ();
   {
     auto text = Buffer ("語𠀀한").snapshot ().text ();

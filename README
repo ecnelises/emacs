@@ -119,6 +119,9 @@ the command finishes.  Scheme scripts keep the same edit format.
 Point and narrowing now live in one native view per buffer.  Changes
 through another view update both character and byte coordinates without
 a buffer switch.  New indirect buffers inherit the live base bounds.
+The editor and C++ View commits use the same rule for ordinary insertions.
+The writing point follows inserted text.  A sibling point at the same
+position stays before it.
 Elisp and Scheme calls are unchanged.  See BUFFER.md for Buffer::view.
 
 A snapshot taken after narrow-to-region contains only accessible text.
