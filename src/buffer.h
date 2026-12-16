@@ -205,11 +205,11 @@ BUF_TEMP_SET_PT (struct buffer *buffer, ptrdiff_t position)
 
 enum { GAP_BYTES_DFL = 2000 };
 
-#if defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS && !defined REL_ALLOC
-/* Only the malloc backend can position the compatibility view inside
-   its allocation.  Keep the reserve independent of the logical gap.  */
+#if (defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS \
+     && !defined REL_ALLOC && !defined BYTE_COMBINING_DEBUG)
+/* The malloc backend can discard the layout while retaining its capacity.  */
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
-# define BUFFER_VIEW_RESERVE 16384
+# define HAVE_DEFERRED_BUFFER_VIEW 1
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
 
@@ -248,9 +248,7 @@ struct buffer_text
        e.g. happen when malloc is called.  So, don't pass a pointer
        into a buffer's text to functions that malloc.  */
     unsigned char *beg;
-#ifdef BUFFER_VIEW_RESERVE
-    /* Unused bytes outside [beg, Z_ADDR], shared by all views.  */
-    uint16_t headroom, tailroom;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
     /* Only the published full root holds the current text bytes.  */
     bool view_deferred;
 # ifdef __APPLE__
@@ -956,7 +954,7 @@ BUF_BEG_BYTE (struct buffer *buf)
   return BEG_BYTE;
 }
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
 extern void materialize_buffer_view (struct buffer *);
 #endif
 
@@ -965,7 +963,7 @@ extern void materialize_buffer_view (struct buffer *);
 INLINE unsigned char *
 buffer_view_address (struct buffer *buf)
 {
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (buf->text->view_deferred)
     materialize_buffer_view (buf);
 #endif

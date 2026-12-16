@@ -171,6 +171,25 @@
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
+(defun core-benchmark-rooted-splice (mib)
+  "Time the first midpoint insertion into MIB MiB of populated Han text."
+  (dotimes (_ 3)
+    (garbage-collect)
+    (with-temp-buffer
+      (insert (make-string (ash mib 18) ?𠀀))
+      (goto-char (1+ (/ (buffer-size) 2)))
+      (let ((old (internal--buffer-snapshot)))
+        (when (internal--buffer-view-deferred-p)
+          (error "Expected a populated view"))
+        (let ((start (current-time)))
+          (insert "中")
+          (let ((ms (* 1000 (float-time (time-since start)))))
+            (unless (and (= (buffer-size) (1+ (internal--snapshot-length old)))
+                         (= (char-before) ?中) (= (char-after) ?𠀀))
+              (error "Unexpected splice result"))
+            (princ (format "%d MiB midpoint %.3f ms deferred=%S\n"
+                           mib ms (internal--buffer-view-deferred-p)))))))))
+
 (defun core-benchmark-deferred-growth (mib)
   "Grow an existing MIB MiB deferred buffer and replace two ranges."
   (let ((gc-cons-threshold most-positive-fixnum)

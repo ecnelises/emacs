@@ -389,13 +389,16 @@ In CMake builds, ordinary multibyte buffers start with an empty Rope.
 Opening a Unicode file builds its index during decoding, so the first
 snapshot can reuse it.  With utf-8-unix and no conversions, a seekable
 regular file of at least 1 MiB can load directly into Rope leaves in
-an empty buffer.  Later file insertions can use the same path while
-the writable view is deferred, even for short byte ranges.  Automatic
-coding detection still stages input for Elisp probes.  A large complete
-decoded run can then supply edits directly from its frozen Rope.
-Legacy readers can still request the writable view.  Once populated,
-the editor can restore crossed ranges from the Rope on distant edits.
-On macOS aligned pages can stay shared until written.
+an empty buffer.  A nonempty destination with a full current Unicode
+root can accept even short ranges this way.  Automatic coding detection
+still stages input for Elisp probes.
+
+On the default macOS and Linux builds, insertions, deletions and
+replacements in nonempty buffers with a full Unicode root can leave
+the writable copy unfilled.  Moving the logical gap no longer copies
+intervening text.  A legacy reader requesting an address can still
+force a full copy.  Raw bytes and buffers without a complete root
+continue to use the gap buffer.
 
 When reloading a file, insert-file-contents with REPLACE compares runs
 from both ends and preserves markers in the unchanged suffix even when
@@ -406,7 +409,7 @@ Invalid UTF-8, translation tables and coding systems requiring conversion
 use the general decoder.  Decoded input can be compared across a gap.
 
 After a large deletion, garbage collection can shrink the writable
-view and restore the surviving suffix from the Rope.  On macOS the
+view without restoring the surviving suffix.  On macOS the
 editor returns unused pages of large views directly to the system.
 Undo and older snapshots can still retain the deleted text.  See
 BUFFER.md for memory measurements and collection costs.
@@ -419,7 +422,7 @@ have current full Unicode roots, insert-buffer-substring and
 replace-region-contents share source text, including partial leaves.
 The difference algorithm reads Unicode scalars from Rope leaves and
 can scan in either direction without moving the source gap.  The
-destination still needs a writable view.  With only a partial
+destination still reserves address space.  With only a partial
 snapshot, the editor records changes for later capture.  Changing
 the restriction or losing part of that history can still require a
 full scan.

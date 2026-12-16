@@ -118,79 +118,6 @@ move_gap_both (ptrdiff_t charpos, ptrdiff_t bytepos)
     gap_right (charpos, bytepos);
 }
 
-/* Edit callers do not retain pointers into the compatibility view.
-   A current full root supplies all text needed to reposition that view.
-   The allocator and coding machinery still move raw gaps separately.  */
-static void
-move_edit_gap (ptrdiff_t charpos, ptrdiff_t bytepos)
-{
-#ifdef BUFFER_VIEW_RESERVE
-  const struct emacs_rope *root = current_buffer_rope ();
-  if (!root)
-    {
-      move_gap_both (charpos, bytepos);
-      return;
-    }
-
-  struct buffer_text *text = current_buffer->text;
-  bool right = bytepos > GPT_BYTE;
-  ptrdiff_t width = GAP_SIZE;
-  ptrdiff_t first = min (bytepos, GPT_BYTE) - BEG_BYTE;
-  ptrdiff_t last = max (bytepos, GPT_BYTE) - BEG_BYTE;
-  ptrdiff_t length = Z_BYTE - BEG_BYTE;
-
-  if (width && last - first >= 1024 * 1024 && first + (length - last) <= 256 * 1024
-      && width <= (right ? text->tailroom : text->headroom) && !QUITP)
-    {
-      /* Moving the view by the gap width keeps the middle in place.
-         Only the two short outer ranges need to be restored.  */
-      ptrdiff_t shift = right ? width : -width;
-      unsigned char *beg = text->beg + shift;
-      if (!emacs_rope_copy (root, 0, first, beg)
-          || !emacs_rope_copy (root, last, length, beg + last + width))
-        emacs_abort ();
-      text->headroom += shift;
-      text->tailroom -= shift;
-      text->beg = beg;
-      GPT = charpos;
-      GPT_BYTE = bytepos;
-      *Z_ADDR = 0;
-    }
-  else if (!width)
-    {
-      GPT = charpos;
-      GPT_BYTE = bytepos;
-    }
-  else
-    {
-      /* Restore only the crossed interval.  Keep the gap at a scalar
-         boundary at every quit check, including on reverse moves.  */
-      enum { step = 1024 * 1024 };
-      while (GPT != charpos && !QUITP)
-        {
-          ptrdiff_t next = right ? min (charpos, GPT + step)
-            : max (charpos, GPT - step);
-          size_t offset = bytepos - BEG_BYTE;
-          if (next != charpos
-              && !emacs_rope_byte_offset (root, next - BEG, &offset))
-            emacs_abort ();
-          size_t here = GPT_BYTE - BEG_BYTE;
-          size_t start = min (here, offset);
-          if (!emacs_rope_materialize (root, start, max (here, offset),
-                                       BEG_ADDR + start + (right ? 0 : width)))
-            emacs_abort ();
-          GPT = next;
-          GPT_BYTE = BEG_BYTE + offset;
-        }
-    }
-  if (width)
-    *GPT_ADDR = 0;
-  maybe_quit ();
-#else
-  move_gap_both (charpos, bytepos);
-#endif
-}
-
 /* Move the gap to a position less than the current GPT.
    BYTEPOS describes the new position as a byte position,
    and CHARPOS is the corresponding char position.  */
@@ -602,11 +529,19 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
                     ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
   ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
-#ifdef BUFFER_VIEW_RESERVE
-  /* A deferred view has no prefix or suffix to move.  Reserve enough
-     room for the net change, even when the replacement spans the gap.  */
-  if (current_buffer->text->view_deferred && current_buffer_rope ())
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  /* A full root makes the split purely logical.  Never discard bytes
+     pinned by a decoder or a raw reader.  Check for quit before changing
+     the layout, while the old version is still intact.  */
+  if (Z != BEG && !current_buffer->text->inhibit_shrinking
+      && current_buffer_rope ())
     {
+      if (extra <= 0 && from <= GPT && GPT <= to)
+        {
+          current_buffer->text->view_deferred = true;
+          return;
+        }
+      maybe_quit ();
       resize_buffer_view (current_buffer, extra > 0 ? gap_growth (extra) : 0,
                           from, from_byte);
       return;
@@ -614,37 +549,9 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
   (void) BEG_ADDR;
   if (GPT < from)
-    move_edit_gap (from, from_byte);
-
-#ifdef BUFFER_VIEW_RESERVE
-  if (extra > 0 && Z != BEG && current_buffer_rope ())
-    {
-      /* Growing a gap shifts the suffix.  For a leftward move, that
-         suffix already includes the entire crossed range.  Materialize
-         it once in its final position, without a second temporary gap.  */
-      maybe_quit ();
-      ptrdiff_t pos = min (GPT, to), byte = min (GPT_BYTE, to_byte);
-      ptrdiff_t growth = gap_growth (extra);
-#ifdef __APPLE__
-      /* Preserve page alignment for the longer run.  Bytes before the
-         old gap shift by the new width, bytes after it by GROWTH.  */
-      if (Z_BYTE - byte >= 1024 * 1024)
-        {
-          ptrdiff_t shift = growth;
-          if (GPT_BYTE - byte > Z_BYTE - GPT_BYTE)
-            shift += GAP_SIZE;
-          ptrdiff_t padding = -shift & (getpagesize () - 1);
-          if (padding <= BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE - growth)
-            growth += padding;
-        }
-#endif
-      resize_buffer_view (current_buffer, growth, pos, byte);
-      maybe_quit ();
-      return;
-    }
-#endif
-  if (GPT > to)
-    move_edit_gap (to, to_byte);
+    move_gap_both (from, from_byte);
+  else if (GPT > to)
+    move_gap_both (to, to_byte);
   if (extra > 0)
     make_gap (extra);
 }
@@ -963,7 +870,7 @@ note_in_place_change (ptrdiff_t start)
 static bool
 defer_insertion (Lisp_Object candidate, ptrdiff_t bytes)
 {
-#if defined BUFFER_VIEW_RESERVE && !defined BYTE_COMBINING_DEBUG
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   return !NILP (candidate) && (current_buffer->text->view_deferred
                               || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD));
 #else
@@ -975,7 +882,7 @@ static void
 publish_splice (Lisp_Object candidate, bool deferred)
 {
   publish_buffer_edit (candidate);
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   current_buffer->text->view_deferred = deferred;
 #endif
 }
@@ -987,7 +894,7 @@ publish_splice (Lisp_Object candidate, bool deferred)
 static bool
 begin_replacement (Lisp_Object candidate)
 {
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (current_buffer->text->view_deferred && !NILP (candidate))
     {
       current_buffer->text->view_deferred = false;
@@ -1030,7 +937,7 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
   struct emacs_location start = current_buffer->view.point;
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* No callbacks until publication.  The new anchor is written directly.  */
   current_buffer->text->view_deferred = false;
 #endif
@@ -1292,7 +1199,7 @@ finish_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* No callbacks until publication.  The new anchor is written directly.  */
   current_buffer->text->view_deferred = false;
 #endif
@@ -1354,7 +1261,7 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
     deferred = defer_insertion (candidate, nbytes);
 #endif
   finish_gap_insert (nchars, nbytes, text_at_gap_tail, candidate, deferred);
-#if defined BUFFER_VIEW_RESERVE && defined __linux__ && defined MADV_DONTNEED
+#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __linux__ && defined MADV_DONTNEED
   /* Linux leaves own their bytes.  Release only whole private pages
      inside the old input, never either anchor or allocator metadata.
      Tree-sitter may have requested the writable view during publication.  */
@@ -1832,7 +1739,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   prepare_edit_space (from, from_byte, to, to_byte, outgoing_insbytes);
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
@@ -2345,7 +2252,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
 #ifdef EMACS_CORE
   bool deferred = false;
-# ifdef BUFFER_VIEW_RESERVE
+# ifdef HAVE_DEFERRED_BUFFER_VIEW
   deferred = (current_buffer->text->view_deferred && !NILP (candidate)
               && nchars_del < Z - BEG);
   current_buffer->text->view_deferred = false;

@@ -5230,14 +5230,14 @@ by calling `format-decode', which see.  */)
     del_range (BEGV, ZV);
 
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* A resolved identity decoder can read straight into Rope leaves.
      Use stat only to choose the path.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
   if (regular && NILP (replace) && total > 0
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
       && ((Z == BEG && inserted_estimate >= 1024 * 1024)
-          || (current_buffer->text->view_deferred && current_buffer_rope ())))
+          || (Z != BEG && current_buffer_rope ())))
     {
       if (NILP (coding_system) && EQ (Vcoding_system_for_read, Qutf_8_unix))
         {
@@ -5272,16 +5272,7 @@ by calling `format-decode', which see.  */)
   ptrdiff_t needed = 0;
   if (GAP_SIZE <= inserted_estimate)
     {
-      ptrdiff_t extra = 1;
-#if defined __APPLE__ && defined BUFFER_VIEW_RESERVE
-      /* Leave a page-wide gap after an initial file load.  The staged
-         Rope can then restore aligned interior pages on a distant edit.
-         make_gap_larger already adds GAP_BYTES_DFL spare bytes.  */
-      if (regular && Z == BEG && inserted_estimate >= 1024 * 1024
-          && current_buffer_rope ())
-        extra = max (1, getpagesize () - GAP_BYTES_DFL);
-#endif
-      if (ckd_add (&needed, inserted_estimate, extra))
+      if (ckd_add (&needed, inserted_estimate, 1))
         buffer_overflow ();
     }
   /* Once input is staged, further growth must preserve the raw gap.  */
@@ -5381,7 +5372,7 @@ by calling `format-decode', which see.  */)
   if (at_tail && inserted && inserted < total && !read_quit)
     memmove (GAP_END_ADDR - inserted, GAP_END_ADDR - total, inserted);
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
  input_read:
 #endif
   /* Reading into the gap or Rope has finished.  If nothing was
@@ -5490,7 +5481,7 @@ by calling `format-decode', which see.  */)
 	}
     }
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (!NILP (fragment))
     {
       if (inserted)
@@ -5519,7 +5510,7 @@ by calling `format-decode', which see.  */)
       insert_from_gap (inserted, inserted, at_tail, false);
     }
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
  decoded_input:
 #endif
 #ifdef EMACS_CORE

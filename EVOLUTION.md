@@ -53,8 +53,9 @@ terminal editor also built natively in an ARM64 Linux guest with GCC
 14.2, musl and CMake 3.31.7. On Windows only the portable preset is
 offered and it has not been verified there.
 The full editor depends on Unix host configuration. The current
-editor uses the gap buffer, Elisp and conservative GC. The C++ handle
-tests simulate relocation. The collector does not relocate objects.
+editor uses Rope storage, a compatibility gap, Elisp and conservative
+GC. The C++ handle tests simulate relocation. The collector does not
+relocate objects.
 
 Keep the original Autotools build in a separate directory as a comparison.
 Do not reuse its config.status or generated objects in a CMake build.
@@ -646,7 +647,7 @@ syllable itself. String-mode replacements keep their existing behavior.
 ### Snapshot storage and transport
 
 The CMake editor uses a persistent rope with a paged index for snapshots.
-Editing still uses the gap buffer. The C adapter in `editfns.c` lends
+For capture from a gap buffer, the C adapter in `editfns.c` lends
 `emacs_rope_recapture` two spans split at a character boundary. No editor
 pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
 cumulative byte and character counts. Each leaf holds up to 32 KiB and
@@ -693,7 +694,8 @@ For eligible `insert-file-contents` calls the reader now builds an
 immutable version before reserving any writable text. A regular file
 must be seekable, use resolved `utf-8-unix` without translation or
 post-read conversion, and either target an empty multibyte buffer
-with at least 1 MiB of estimated input or a deferred Unicode buffer.
+with at least 1 MiB of estimated input or a nonempty destination with
+a current full Unicode root.
 Byte ranges can start at nonzero offsets. Invalid UTF-8 causes a rewind
 to the original offset and normal decoding. REPLACE retains its
 separate prefix and suffix matching. No Elisp or Chez API changes
@@ -728,30 +730,26 @@ On macOS the initial contiguous decoded run can share private pages
 with the editor through copy-on-write. Holding a snapshot across edits,
 undo, buffer growth and buffer death keeps its original bytes. This
 also covers detected UTF-8 when decoding produces one complete run.
-A distant edit near the opposite end can now reposition the writable
-view and read the two outer ranges from the full root. This avoids the
-first-append copy-on-write penalty for eligible buffers. The editor
-tracks up to 16 KiB of extra space in shared buffer text.
-For other edits with a current full root, the default backend now
-restores the crossed interval directly from the Rope. On macOS an
-initial large file visit can leave a page-wide gap so interior edits
-can reuse whole pages. This changes the observable gap size. The editor
-still maintains a full writable view. See BUFFER.md for measured costs,
-thresholds and fallback conditions.
-Insertions and replacements now reserve space for net growth before
-changing text lengths. A paste to the left of the gap can restore
-the suffix from the current root in one pass. On macOS a large suffix
-may add up to one page minus one byte to the requested growth for
-alignment. Elisp and Scheme callers keep the same edit interfaces.
+
+On the default macOS and Linux builds, edits to nonempty text with a
+full current root now invalidate the writable layout even for a single
+insertion at the gap. The editor can move the split, grow capacity and
+compact after deletion without copying the prefix or suffix. The old
+16 KiB reserve and the routines for shifting the allocation base and
+restoring crossed ranges have been removed. Staged decoder input and
+pinned raw readers still need real bytes. See the
+[midpoint insertion comparison](BUFFER.md#distant-edits-with-a-live-rope).
+
+Rebuild the editor and portable dump together. Elisp packages should
+use buffer positions and avoid depending on a particular `gap-size`
+after file input, growth or GC. Scheme coordinates are unchanged.
 If a fontification hook changes the target text or restriction while
 recording undo, even a string replacement now signals an error.
 Keep these hooks limited to text properties and defer text changes
 until the replacement has finished.
 
-File insertion now reserves space through the same path as paste and
-undo. On macOS a relocated mapping transfers only the prefix when the
-Rope supplies the suffix. Once the read starts, streaming growth keeps
-all staged input. Elisp and Scheme file APIs are unchanged.
+When a file needs staging, the editor reserves space before reading.
+Subsequent raw growth preserves all staged input.
 
 With REPLACE, `insert-file-contents` now compares text runs in both
 directions. A backward scan previously re-read the same block and could

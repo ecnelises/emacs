@@ -2,7 +2,8 @@
 
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
-The local Emacs editor still owns a gap buffer. Its Lisp snapshots and
+The local editor reserves a compatibility gap. A full Unicode root can
+be its only current copy of the text. Its Lisp snapshots and
 the C++ buffer use the same leaf, index and edit implementation in
 [snapshot.cpp](src/core/snapshot.cpp).
 
@@ -524,8 +525,9 @@ undo from 0.030 to 0.041 µs across three processes.
 The shared text owns a flag and a reserved address range. While the
 flag is set, only the base buffer's published full root is authoritative.
 The range can still contain old bytes. No second snapshot or validity
-map is retained. Publication and flag updates occur together without
-callbacks, before notifying tree-sitter or running after-change hooks.
+map is retained. Edit preparation can invalidate the layout while the old
+root is still current. The splice publishes its successor and updates
+the flag before notifying tree-sitter or running after-change hooks.
 Staged decoder output, raw bytes, unibyte text and insertions without
 a full candidate stay eager.
 
@@ -572,8 +574,9 @@ editor locates the inserted range in the frozen result by byte offset
 and shares that range with the current root. This costs an extra splice
 per intermediate version. A large number of edits can therefore incur
 index construction costs. The last effective edit uses the final root
-directly. An early raw access switches the remaining edits to the
-populated view. Same-width bulk substitution, translation and case
+directly. A raw access can populate the view between edits.
+The next rooted splice can invalidate it again. Same-width bulk
+substitution, translation and case
 conversion skip the changed-leaf copy while the view remains deferred.
 
 Run the following with each Terminal binary. Each trial starts with
@@ -704,8 +707,8 @@ the destination retains the source leaves and both sides of its own
 insertion point. Partial leaves alias their immutable allocation and
 rebuild only their indexes. Self-insertion reads the previous root.
 A small slice can keep a larger allocation alive. Text properties still
-use editor intervals. The destination materializes the inserted bytes
-into its writable view without reading back the gap to construct a root.
+use editor intervals. A rooted destination can defer the writable copy
+without reading back the gap to construct a root.
 
 Run the following with a Terminal build. Each process creates a UTF-8
 file, opens it once, then inserts the entire source between two Han
@@ -735,7 +738,7 @@ measurements cover a full source with a warm index. The first insertion
 in each shared-build process was slower than the subsequent two.
 In the Alpine Linux ARM64 guest the 100 MiB trial took 71.361 ms on
 first use and 12.991 ms at the median, with zero Rope payload bytes
-copied. The Linux writable view still requires a byte copy.
+copied. That build still copied bytes into the Linux writable view.
 
 ## Literal search and substring comparison
 
@@ -826,7 +829,7 @@ On the Linux ARM64 guest, the same three operations took 3.062 ms,
 literal ranges as byte offsets. It retains shared pages and slices of
 edge leaves. The detached fragment has a GC owner during hooks.
 After hooks, `replace_range_1` splices it into the then-current root
-when available and materializes it into the compatibility gap. Escaped
+when available. Only eager views need the inserted bytes. Escaped
 templates continue to drop text properties. Unibyte buffers, raw bytes
 and missing roots use a bounded run reader and a flat replacement
 string. Recording undo can still allocate the deleted text.
@@ -866,7 +869,7 @@ diagonals and change bitmaps proportional to the input lengths.
 the selected source range and the destination suffix. Insertion is the
 empty destination range case. The inputs may be the same root. No
 temporary slice is needed. Each changed run in a diff publishes its
-own successor. The writable view is restored from that version.
+own successor. A raw reader can recover the view from that version.
 Conversions and buffers without two complete roots use the same
 two-span reader for insertion and replacement. Overlapping fallback
 replacements stage their bytes before deletion. Undo continues to
@@ -902,7 +905,7 @@ A complete current Unicode root enables immediate publication in
 `insert_1_both`, string and buffer insertion, `del_range_2`, buffer replacement and ordinary
 same-encoding string replacement. All three insertion paths now share
 one update of bounds, markers, intervals and the text tick. Direct input
-is materialized from the candidate into the gap. Encoding conversions
+can leave a nonempty rooted view deferred. Encoding conversions
 and copies without two current Unicode roots can stage bytes in unused
 gap space before building the candidate. The editor roots it across undo bookkeeping and installs it
 on the base before after-change hooks. Narrowing still constrains the
@@ -1018,7 +1021,7 @@ the initial snapshot retained. Microsecond measurements are approximate.
 | 500 | 98.149 | 0.001 | 36.191 | 36.405 |
 
 At this stage midpoint insertion still moved half the compatibility
-buffer. See “Restoring the crossed interval” below for the next change.
+buffer. See [distant edits](#distant-edits-with-a-live-rope) for current costs.
 
 ## Indexed line motion
 
@@ -1521,8 +1524,8 @@ both conversions while filling the first set of leaves.
 The same insertion operation now installs decoded regions and detached
 file loads. An empty destination can acquire its first Unicode root.
 An indexed destination shares the inserted leaves and retains its
-prefix and suffix. The writable gap view still receives the output,
-including for an in-place edit. The editor keeps the existing deletion
+prefix and suffix. An eager destination also receives the output
+in its writable gap. The editor keeps the existing deletion
 and insertion undo records and publishes before the after-change hook.
 A nonempty unindexed destination can still require capture. Unibyte
 destinations, translation tables, post-read hooks and BOM conversion
@@ -1631,9 +1634,8 @@ boundary, then seeks to the unmatched file range.
 Its callback handles partial reads and reports failure to C++ before
 the editor processes a quit or signals a read error. A detached fragment
 survives collection in modification hooks. The destination adopts its
-leaves through the snapshot insertion path. The writable view still
-needs the inserted bytes. The published root's copied-byte counter
-excludes the initial file read and this writable materialization.
+leaves through the snapshot insertion path. The published root's copied-byte
+counter excludes the initial file read and any later materialization.
 
 An incomplete scalar at EOF, malformed input or a short read while
 building the fragment falls back to ordinary decoding before the
@@ -1701,8 +1703,8 @@ the peak measurements show no substantial memory improvement.
 On the default macOS and Linux builds, a seekable regular file with
 resolved `utf-8-unix` coding and no conversion can use the same leaf
 reader as a reload. An initial read into empty multibyte text qualifies
-when the estimated range is at least 1 MiB. A deferred destination can
-also accept shorter reads. The estimate only selects the path. The
+when the estimated range is at least 1 MiB. A nonempty destination with
+a complete current root can also accept shorter reads. The estimate only selects the path. The
 reader honors END or EOF even if a before-change hook has changed the
 file size. Reloads with a precomputed suffix still require an exact read.
 An incomplete or invalid scalar causes a seek back to the start of the
@@ -1788,186 +1790,76 @@ RSS includes allocator retention and can count both views of shared pages.
 | 100 | 71.193 | 72.877 | 360.6 | 260.1 |
 | 500 | 393.893 | 383.227 | 1703.1 | 1200.9 |
 
-The writable gap still exists. Moving it across the entire input can
-privatize the pages just shared. With `(core-benchmark-buffer-load 100 nil t)`
+In that build, moving the gap across the input could privatize the
+pages just shared. With `(core-benchmark-buffer-load 100 nil t)`
 the median first append rose from 1.637 to 12.378 ms. The timer starts
 after moving point to the end and includes insertion with the old root
 held. The test checks both versions afterward.
 
 ### Distant edits with a live Rope
 
-When the compatibility gap travels from one end of a large buffer to
-the other, the editor can leave the middle bytes at their original
-addresses. Let `a` and `b` be the smaller and larger of the old and new
-gap byte offsets, and `g` the gap width. For a rightward move, advancing
-the start of the view by `g` makes the previous post-gap bytes in
-`[a, b)` the new pre-gap bytes. A leftward move subtracts `g`. The
-editor copies only the prefix before `a` and suffix after `b` from the
-current full Rope, then restores both NUL anchors. An exact jump from
-the start to the end needs no payload copy.
+On the default malloc backend, `prepare_edit_space` can discard a
+populated layout for any splice into nonempty text backed by a full
+current root. A split inside the removed interval already suffices
+when the gap has enough capacity. Otherwise the editor checks for
+quit, reserves net growth and moves the split to the start of the
+edit. Only the anchors are written. No additional 16 KiB reserve,
+base pointer shift, page padding or crossed-range restore is needed.
 
-The default CMake backend reserves 16 KiB outside the logical view for
-allocations of at least 1 MiB. The base buffer and indirect buffers
-share the offset. Reallocation and free use the original allocation
-address. Dumped buffers contain only the logical view and anchors.
-A move must span at least 1 MiB and leave at most 256 KiB in the two
-outer ranges, bounding work between quit checks. Without sufficient
-space in the required direction, the editor can restore the crossed
-interval instead. Other allocators and buffers without a complete
-current root still use ordinary gap movement.
+The old root still describes the entire text if preparation fails.
+A raw fallback requests the old bytes before changing lengths. During
+publication the new root supplies both surviving sides. A subsequent
+legacy address request can still materialize the entire buffer.
+Pinned layouts, raw decoder growth and buffers lacking a full root
+retain ordinary gap operations. The allocation still scales with text
+size and may retain stale resident pages.
 
-To reproduce the macOS Terminal comparison, use the direct UTF-8
-benchmark command above with `(core-benchmark-buffer-load $mib nil t)`.
-Each process visits three fresh buffers and retains the original snapshot
-through the first append in each. The median measures only insertion
-after positioning point. The first insertion of the process is also
-reported separately because it was consistently slower. Peak RSS is
-for the whole process.
+Run the following with each Terminal build. Each trial inserts U+20000
+repeatedly as one string, then takes the first snapshot, leaving a
+populated view and the gap at EOF. The timer covers inserting 中 at
+the midpoint. Undo is disabled. Setup, positioning and checking the
+new length and adjacent characters are outside the timer.
 
-| MiB | Previous median ms | New median ms | First in process ms (old / new) | Peak MiB (old / new) |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.021 | 0.004 | 1.491 / 1.482 | 28.2 / 27.2 |
-| 16 | 2.277 | 0.009 | 3.970 / 1.625 | 62.0 / 65.7 |
-| 100 | 14.608 | 0.015 | 16.410 / 1.598 | 262.3 / 261.4 |
-| 500 | 70.664 | 0.024 | 73.719 / 1.572 | 1203.9 / 1203.8 |
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 16 100 500)) (core-benchmark-rooted-splice size))"
+```
 
-In the Alpine Linux ARM64 guest, the same 100 MiB run measured
-3.456 ms for the first append in the process and 0.017 ms median.
-The Linux run uses separate storage for the original Rope leaves.
-
-The regression test alternates ends through narrowed indirect views,
-checks the published root against a reference string, and forces a
-fresh capture from the physical spans before continuing. It exercises
-allocation growth, swapping buffer text and retaining the first version
-through GC.
-
-### Restoring the crossed interval
-
-For normal edits on the default backend with a current full Unicode
-root, the editor can reconstruct either side of the gap directly from
-the immutable version. It updates the gap position at Unicode scalar
-boundaries and checks for quit every 1,048,576 characters. The test
-`core-snapshot-middle-edits` crosses a four-byte Han character at the
-first MiB, reverses direction, exercises undo and checks the writable
-spans against a reference string and the old snapshot against the
-original text.
-
-On macOS, initial reads of regular files estimated at 1 MiB or larger
-into empty buffers with a live root request a page of spare space when
-growing the gap. Adjacent slices with the same owner form a run. For
-runs of at least 64 KiB with matching source and destination page
-offsets, `mach_vm_copy` restores whole pages with copy-on-write.
-Unaligned edges, shorter runs, mismatched offsets, failed VM copies
-and other platforms use byte copies. Insertions can change alignment
-on the next move. Ordinary string copies never replace VM pages.
-
-The macOS terminal benchmark used `(core-benchmark-buffer-load $mib nil 'middle)`
-with explicit UTF-8 and three fresh buffers per process. Each insertion
-retains the initial snapshot. Times exclude navigation and loading.
-The previous build already used indexed navigation and the end-to-end
-optimization. RSS covers the entire process, including file generation.
-
-| MiB | Previous median ms | New median ms | First in process ms (old / new) | Peak RSS MiB (old / new) |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 0.014 | 0.032 | 1.450 / 1.483 | 27.2 / 27.2 |
-| 16 | 1.200 | 0.116 | 2.686 / 1.810 | 62.7 / 62.7 |
-| 100 | 6.667 | 0.863 | 8.912 / 2.362 | 260.5 / 261.3 |
-| 500 | 34.314 | 4.519 | 37.029 / 4.519 | 1202.0 / 1201.8 |
-
-The 1 MiB median increased by 18 microseconds. Peak RSS changed
-little across all sizes. The writable view still spans the full text.
-The Alpine Linux ARM64 guest measured 5.008 ms for the first 100 MiB
-midpoint insertion and 1.702 ms median with separate leaf storage.
-
-### Growing the writable view during a paste
-
-`prepare_edit_space` counts the bytes being removed as available space.
-It reserves any shortfall while the old length and root are still valid.
-A gap inside the replacement can stay there. For a gap to the right,
-the default backend with a full current root grows the allocation and
-restores the suffix starting at the end of the replaced range directly
-at its final address. This removes the intermediate leftward move and
-second gap. For a gap to the left, it first restores the crossed prefix.
-Quit checks bracket the suffix restore so callbacks see a complete view.
-File input reserves space through the same path before reading. Once
-input is staged, raw growth must preserve every byte in the gap. Other
-allocators and buffers without a current root retain two-gap growth.
-
-GC and insertion share `resize_buffer_view`. On macOS, when a mapping
-moves, it transfers only the prefix through the last complete page and
-copies any partial prefix bytes. The suffix comes from the Rope directly
-at its final address. Ordinary realloc can still copy the whole allocation.
-
-For `(core-benchmark-buffer-load $mib nil 'file)` the gap starts at EOF.
-The timed operation inserts the first 96 KiB of the same file at the
-midpoint, including file I/O and decoding. macOS Terminal medians for
-three visits per build and size compare bb795443d97 with this change.
-
-| MiB | Previous ms | New ms |
+| MiB | b5a0cdff7fa (ms) | Logical split (ms) |
 | ---: | ---: | ---: |
-| 1 | 0.478 | 0.412 |
-| 16 | 2.585 | 1.532 |
-| 100 | 15.415 | 9.378 |
-| 500 | 77.431 | 45.964 |
+| 1 | 0.014 | 0.005 |
+| 16 | 0.147 | 0.006 |
+| 100 | 0.745 | 0.009 |
+| 500 | 3.910 | 0.024 |
 
-The cost still grows with the destination size. These timings cover the
-entire file insertion call and do not isolate mapping costs.
+These are macOS arm64 medians of three trials per size, one process
+per build. The first 1 MiB trials took 2.089 and 1.375 ms respectively.
+All twelve new trials ended with a deferred view. The comparison
+excludes later raw address requests and does not measure RSS.
 
-For suffixes of at least 1 MiB on macOS, growth preserves the page
-offset of the longer of the two original spans when size limits allow.
-This can add less than a page of slack. Reallocation can still move the
-entire view, and a fragmented or unaligned suffix can require byte copies.
-
-Run `(core-benchmark-buffer-load $mib nil 'growth)` with the UTF-8
-benchmark above. Each visit retains the original snapshot and inserts
-then deletes one character at EOF to position the gap. The timed paste
-inserts 32,768 copies of 漢 (96 KiB) at the midpoint. It excludes the
-visit, positioning, payload construction and verification. These macOS
-Terminal medians compare the previous build (5af1bed6ed6) with this
-change. Each size and build ran in a separate process with three visits.
-Peak RSS includes file creation and all visits.
-
-| MiB | Previous median ms | New median ms | Peak RSS MiB (old / new) |
-| ---: | ---: | ---: | ---: |
-| 1 | 0.155 | 0.136 | 27.6 / 28.1 |
-| 16 | 1.534 | 0.192 | 62.6 / 65.1 |
-| 100 | 9.925 | 1.211 | 263.0 / 262.6 |
-| 500 | 51.700 | 2.607 | 1212.7 / 1204.3 |
-
-A separate run with all sizes in one process per build measured
-40.942 / 1.222 ms at 500 MiB. The Alpine Linux ARM64 guest measured a
-2.246 ms median for the new 100 MiB case. These timings depend on
-alignment and allocator state. The editor still allocates a full
-writable view. The regression tests exercise narrowed indirect
-views, self-replacement across the gap, undo and recursive fontification.
-Switching to unibyte mode checks physical UTF-8 bytes independently of
-the published multibyte version.
+`core-snapshot-deferred-splice` starts with a populated view and
+exercises both directions, a split inside the deletion, local growth,
+undo and forced UTF-8 recovery. `core-snapshot-file-populated-view`
+checks short direct reads followed by malformed input. The older
+`core-snapshot-middle-edits` test covers large mixed-width spans.
 
 ### Reclaiming space after deletion
 
 Previously the default malloc path ignored negative gap growth requests.
 At GC, the editor now checks the base buffer once for all indirect views.
-With a current full Unicode root, it can shrink the allocation first and
-restore the surviving suffix at its new offset from the root. The prefix,
-point, gap position, markers and modification tick stay unchanged. Both
-NUL anchors are restored before input resumes. Decoder and regexp users
-can inhibit shrinking while borrowing storage.
+With a current full Unicode root, it can shrink the allocation while
+leaving both sides deferred. Point, gap position, markers and the
+modification tick stay unchanged. Decoder and regexp users can inhibit
+shrinking while borrowing storage.
 
-To bound work relative to reclaimed space, excess capacity must be at
-least 512 KiB and at least half the remaining byte length. The target gap
-is 10% of the end byte position clamped to 20 through 2000 bytes. On macOS
-a suffix of at least 1 MiB rounds the reduction down to whole pages for
-copy-on-write. A stale or missing root skips this optimization. The
-legacy relocating and mmap allocators keep their existing shrink policy.
+Excess capacity must be at least 512 KiB and at least half the remaining
+byte length. The target gap is 10% of the end byte position clamped to
+20 through 2000 bytes. The legacy relocating and mmap allocators keep
+their existing shrink policy. On macOS, large private mappings return
+unused trailing pages. Linux realloc can still relocate a block.
 
-On macOS the default backend switches at 1 MiB to a private anonymous
-mapping. Shrinking unmaps the unused tail. Growth beyond the page-rounded
-capacity transfers the mapping with `mach_vm_copy` or falls back to a
-byte copy. A view that shrinks below the threshold stays mapped until
-freed. This avoids the large allocation cache retaining successive tails
-across repeated deletion and undo. Linux uses realloc and copies the
-suffix from immutable leaves. In both cases the editor still needs a
-writable view of the surviving text.
+The following historical comparison predates logical split movement.
+It used page-aligned suffix restoration on macOS.
 
 Run `(core-benchmark-buffer-load $mib nil 'compact)` with the direct
 UTF-8 benchmark. It holds the original snapshot, deletes the middle

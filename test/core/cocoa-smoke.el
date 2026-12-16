@@ -1116,6 +1116,8 @@
                           core-view-restriction-undo core-view-transpose-bounds
                           core-marker-chain-lifetime core-marker-undo-reassigned
                           core-marker-relocation core-marker-indirect-undo
+                          core-snapshot-deferred-splice
+                          core-snapshot-file-populated-view
                           core-snapshot-deferred-transpose
                           core-snapshot-transpose-indirect-undo
                           core-snapshot-deferred-syntax

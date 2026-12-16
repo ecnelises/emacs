@@ -1821,7 +1821,7 @@ compact_buffer_gap (struct buffer *b)
   ptrdiff_t remove = BUF_GAP_SIZE (b) - keep;
   if (remove <= 0)
     return;
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
   /* Bound the work done during GC, even if realloc moves the prefix.  */
   if (remove < 512 * 1024 || remove < bytes / 2 || !buffer_text_rope (b))
@@ -1832,11 +1832,6 @@ compact_buffer_gap (struct buffer *b)
       return;
     }
 
-# ifdef __APPLE__
-  /* Preserve the page offset of a large suffix for copy-on-write.  */
-  if (BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) >= 1024 * 1024)
-    remove -= remove % getpagesize ();
-# endif
   resize_buffer_view (b, -remove, BUF_GPT (b), BUF_GPT_BYTE (b));
 #else
   make_gap_1 (b, -remove);
@@ -4603,8 +4598,7 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
     }
 
   b->text->beg = p;
-#ifdef BUFFER_VIEW_RESERVE
-  b->text->headroom = b->text->tailroom = 0;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   b->text->view_deferred = false;
 # ifdef __APPLE__
   b->text->mapped_bytes = 0;
@@ -4613,7 +4607,7 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
   unblock_input ();
 }
 
-#if defined BUFFER_VIEW_RESERVE && defined __APPLE__
+#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
 /* Large writable views use private anonymous pages.  Returning the tail
    directly avoids retaining a different large malloc block on each
    delete/undo cycle.  Keep a small view mapped once it has crossed the
@@ -4638,8 +4632,7 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
         return NULL;
       if (old)
         {
-          /* The suffix of a live view comes from the Rope.  Transfer
-             only complete prefix pages and the partial boundary page.  */
+          /* Only raw growth needs the old layout, including staged input.  */
           size_t whole = used & -page;
           if (whole && mach_vm_copy (mach_task_self (), (uintptr_t) base, whole,
                                      (uintptr_t) dest) != KERN_SUCCESS)
@@ -4700,7 +4693,7 @@ buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
 }
 #endif
 
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* Local edits may have moved the logical gap.  No allocation,
    Lisp calls or new roots are needed to expose the bytes.  */
 void
@@ -4724,29 +4717,17 @@ materialize_buffer_view (struct buffer *b)
 }
 #endif
 
-/* Resize by DELTA bytes.  PRESERVE is the length of the prefix that
-   must survive relocation, or PTRDIFF_MAX for all available bytes.  */
+/* Preserve the complete raw layout or discard it for a rooted edit.  */
 static void
-resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
+resize_buffer_text (struct buffer *b, ptrdiff_t delta, bool preserve)
 {
   block_input ();
   void *p;
-  /* A zero prefix lets the caller discard the entire old layout.  */
   unsigned char *old_beg = preserve ? BUF_BEG_ADDR (b) : b->text->beg;
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
-  preserve = min (preserve, min (old_nbytes, new_nbytes));
-
-#ifdef BUFFER_VIEW_RESERVE
-  ptrdiff_t offset = b->text->headroom;
-  ptrdiff_t reserve = new_nbytes >= 1024 * 1024 ? BUFFER_VIEW_RESERVE : offset;
-  if (new_nbytes > PTRDIFF_MAX - reserve)
-    {
-      unblock_input ();
-      buffer_overflow ();
-    }
-#endif
+  ptrdiff_t keep = preserve ? min (old_nbytes, new_nbytes) : 0;
 
   if (pdumper_object_p (old_beg))
     b->text->beg = NULL;
@@ -4758,31 +4739,27 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
 #elif defined REL_ALLOC
   p = r_re_alloc ((void **) &b->text->beg, new_nbytes);
 #else
-# ifdef BUFFER_VIEW_RESERVE
-  /* Only the allocation base may be reallocated.  Preserve the existing
-     offset across growth, including when the allocator moves the block.  */
+# ifdef HAVE_DEFERRED_BUFFER_VIEW
   unsigned char *base = b->text->beg;
 #  ifdef __APPLE__
   if (b->text->mapped_bytes || new_nbytes >= 1024 * 1024)
-    p = resize_mapped_view (b->text, base ? base - offset : NULL,
-                            offset + preserve,
-                            new_nbytes + reserve);
+    p = resize_mapped_view (b->text, base, keep, new_nbytes);
   else
 #  endif
   if (!preserve && delta > 0 && base)
     {
       /* A moving realloc would copy stale pages.  Keep the old block
          live until the new reservation succeeds.  */
-      p = xmalloc (new_nbytes + reserve);
-      xfree (base - offset);
+      p = xmalloc (new_nbytes);
+      xfree (base);
     }
   else
-    p = xrealloc (base ? base - offset : NULL, new_nbytes + reserve);
+    p = xrealloc (base, new_nbytes);
 # else
   p = xrealloc (b->text->beg, new_nbytes);
 # endif
 #endif
-#if defined BUFFER_VIEW_RESERVE && defined __APPLE__
+#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
   if (!b->text->mapped_bytes)
 #endif
     __lsan_ignore_object (p);
@@ -4795,12 +4772,8 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
       memory_full (new_nbytes);
     }
 
-#ifdef BUFFER_VIEW_RESERVE
-  p = (unsigned char *) p + offset;
-  b->text->tailroom = reserve - offset;
-#endif
   if (old_beg)
-    memcpy (p, old_beg, preserve);
+    memcpy (p, old_beg, keep);
 
   b->text->beg = p;
   unblock_input ();
@@ -4811,33 +4784,27 @@ resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
 void
 enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 {
-  resize_buffer_text (b, delta, PTRDIFF_MAX);
+  resize_buffer_text (b, delta, true);
 }
 
-#ifdef BUFFER_VIEW_RESERVE
-/* The text before BYTE is already contiguous.  Rebuild the remaining
-   bytes from the published root after resizing.  No input handler can
-   see the view between discarding the old suffix and restoring it.  */
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+/* The full root owns both sides of the new split.  No text has to
+   survive relocation.  Publish the flag and anchors before allowing
+   input handlers to request the new layout.  */
 void
 resize_buffer_view (struct buffer *b, ptrdiff_t delta,
                     ptrdiff_t pos, ptrdiff_t byte)
 {
   ptrdiff_t first = byte - BEG_BYTE;
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
-  bool deferred = b->text->view_deferred;
-  eassert (deferred || (pos <= BUF_GPT (b) && byte <= BUF_GPT_BYTE (b)));
   eassert (buffer_text_rope (b) && BUF_GAP_SIZE (b) + delta >= 0);
   block_input ();
   if (delta)
-    resize_buffer_text (b, delta, deferred ? 0 : first);
+    resize_buffer_text (b, delta, false);
   BUF_GAP_SIZE (b) += delta;
   BUF_GPT (b) = pos;
   BUF_GPT_BYTE (b) = byte;
-  if (!deferred && first < bytes
-      && !emacs_rope_materialize (buffer_text_rope (b), first, bytes,
-                                  BUF_GAP_END_ADDR (b)))
-    emacs_abort ();
-  /* Only the two anchors are needed until a raw address is requested.  */
+  b->text->view_deferred = bytes != 0;
   if (BUF_GAP_SIZE (b))
     b->text->beg[first] = 0;
   b->text->beg[bytes + BUF_GAP_SIZE (b)] = 0;
@@ -4861,26 +4828,21 @@ free_buffer_text (struct buffer *b)
 #elif defined REL_ALLOC
       r_alloc_free ((void **) &b->text->beg);
 #else
-# ifdef BUFFER_VIEW_RESERVE
-      unsigned char *base = b->text->beg - b->text->headroom;
-#  ifdef __APPLE__
+# if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
       if (b->text->mapped_bytes)
         {
-          if (munmap (base, b->text->mapped_bytes) != 0)
+          if (munmap (b->text->beg, b->text->mapped_bytes) != 0)
             emacs_abort ();
           b->text->mapped_bytes = 0;
         }
       else
-#  endif
-        xfree (base);
-# else
-      xfree (b->text->beg);
 # endif
+        xfree (b->text->beg);
 #endif
     }
 
   b->text->beg = NULL;
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   b->text->view_deferred = false;
 #endif
   unblock_input ();

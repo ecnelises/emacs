@@ -3351,6 +3351,60 @@
               (should (internal--buffer-view-deferred-p)))
           (kill-buffer view))))))
 
+(ert-deftest core-snapshot-deferred-splice ()
+  ;; Start with a populated view.  Exercise both directions, a deletion
+  ;; across the split, an edit at the split, and growth without motion.
+  (dolist (gap '(1 4 8))
+    (dolist (kind '(insert delete replace grow))
+      (with-temp-buffer
+        (let* ((text "前𠀀か\u3099한字後")
+               (part (pcase kind ('grow (make-string 40000 ?漢))
+                            ('delete "") (_ "中文")))
+               (end (if (memq kind '(insert grow)) 4 6))
+               (expected (concat (substring text 0 3) part
+                                 (substring text (1- end)))))
+          (insert text)
+          (goto-char gap)
+          (insert "x")
+          (delete-char -1)
+          (let ((old (internal--buffer-snapshot)))
+            (should-not (internal--buffer-view-deferred-p))
+            (buffer-enable-undo)
+            (goto-char 4)
+            (pcase kind
+              ('delete (delete-region 4 end))
+              ('replace (internal--snapshot-replace 4 end part))
+              (_ (insert part)))
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published expected)
+            (should (equal text (internal--snapshot-copy-text old)))
+            (primitive-undo 1 buffer-undo-list)
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published text)
+            (set-buffer-multibyte nil)
+            (should (equal (buffer-string)
+                           (encode-coding-string text 'utf-8-unix)))))))))
+
+(ert-deftest core-snapshot-file-populated-view ()
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix))
+    (ert-with-temp-file path
+      (write-region "𠀀かな한" nil path nil 'silent)
+      (with-temp-buffer
+        (insert "前後")
+        (internal--buffer-snapshot)
+        (should-not (internal--buffer-view-deferred-p))
+        (goto-char 2)
+        (should (= 4 (cadr (insert-file-contents path))))
+        (should (internal--buffer-view-deferred-p))
+        (core-snapshot--published "前𠀀かな한後")
+        (let ((coding-system-for-write 'no-conversion))
+          (write-region (unibyte-string 255) nil path nil 'silent))
+        (insert-file-contents path)
+        (should (equal (buffer-string)
+                       (concat "前" (byte-to-string 255) "𠀀かな한後")))
+        (should-not (internal--buffer-view-deferred-p))))))
+
 (ert-deftest core-snapshot-deferred-growth ()
   (with-temp-buffer
     (let* ((prefix (make-string 150000 ?𠀀))

@@ -1807,7 +1807,7 @@ DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
        doc: /* Return non-nil if only the Rope holds current text bytes.  */)
   (void)
 {
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   return current_buffer->text->view_deferred ? Qt : Qnil;
 #else
   return Qnil;
@@ -3250,7 +3250,7 @@ static void
 restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
                     ptrdiff_t to)
 {
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (current_buffer->text->view_deferred)
     return;
 #endif
@@ -3270,7 +3270,7 @@ void
 restore_rope_changes (const struct emacs_rope *source,
                       const struct emacs_rope *result, size_t first, size_t after)
 {
-#ifdef BUFFER_VIEW_RESERVE
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (current_buffer->text->view_deferred)
     return;
 #endif
@@ -5770,7 +5770,7 @@ ring.  */)
   if (next)
     {
       bool separate = len1 == len2 && len1_byte == len2_byte;
-#if defined BUFFER_VIEW_RESERVE && !defined BYTE_COMBINING_DEBUG
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
       /* A shifted middle can span the entire buffer.  Invalidate the
          writable view before moving the split.  No address requests or
          callbacks until the new full root has been published.  */
