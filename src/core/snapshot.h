@@ -63,6 +63,10 @@ struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      const unsigned char *right, size_t right_size,
                                      const struct emacs_rope_change *changes,
                                      size_t count, size_t *allocated);
+/* Retain the bytes of [START, END) in character coordinates.  The
+   resulting root survives release of SOURCE, including partial leaves.  */
+struct emacs_rope *emacs_rope_slice (const struct emacs_rope *source,
+                                    size_t start, size_t end, size_t *allocated);
 /* Count LF bytes in the editor representation, including shared pages.  */
 size_t emacs_rope_line_feeds (const struct emacs_rope *);
 /* Logical lines and offsets are zero-based.  Ranges include the LF.

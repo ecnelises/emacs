@@ -649,6 +649,58 @@
             (should (equal (internal--snapshot-copy-text root) (buffer-string))))
         (kill-buffer other)))))
 
+(ert-deftest core-snapshot-indirect-shared-root ()
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (insert "前" (make-string 90000 ?文) "😀ab\n" (make-string 90000 ?界) "后")
+    (let* ((base (current-buffer))
+           (full (cf-emacs-buffer-snapshot))
+           (view (make-indirect-buffer base " *snapshot-shared*"))
+           (other (make-indirect-buffer base " *snapshot-sibling*"))
+           before saved calls)
+      (unwind-protect
+          (progn
+            (with-current-buffer other
+              (should (eq (cf-emacs--snapshot-storage full)
+                          (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+              (narrow-to-region 2 6)
+              (setq before (cf-emacs-buffer-snapshot)))
+            (with-current-buffer view
+              (narrow-to-region 90002 90006)
+              (let* ((part (cf-emacs-buffer-snapshot))
+                     (after-change-functions
+                      (list (lambda (&rest _) (push (current-buffer) calls)))))
+                (should (eq view (cf-emacs--snapshot-buffer part)))
+                (should (equal "😀ab\n" (cf-emacs-snapshot-text part)))
+                (should (zerop (internal--snapshot-copied-bytes
+                                (cf-emacs--snapshot-storage part))))
+                (should (= 2 (cf-emacs-snapshot-utf16-offset part 1)))
+                (should (= 2 (cf-emacs-snapshot-line-count part)))
+                (let ((buffer-read-only t))
+                  (should-error (cf-emacs-apply-edits part [[1 2 "x"]])
+                                :type 'buffer-read-only))
+                (garbage-collect)
+                (cf-emacs-apply-edits part [[1 2 "新字"]])
+                (should (equal calls (list view)))
+                (should (equal (buffer-string) "😀新字b\n"))
+                (setq saved (cf-emacs-buffer-snapshot))))
+            (should-not (cf-emacs-snapshot-current-p full))
+            (should-error (cf-emacs-apply-edits before [[0 1 "x"]]))
+            (with-current-buffer other
+              (should (equal (buffer-string) "文文文文")))
+            (kill-buffer view)
+            (garbage-collect)
+            (should-not (cf-emacs-snapshot-current-p saved))
+            (should (equal (cf-emacs-snapshot-text saved) "😀新字b\n"))
+            (let ((next (cf-emacs-buffer-snapshot)))
+              (should (eq (cf-emacs--snapshot-parent saved)
+                          (cf-emacs--snapshot-storage next)))
+              (should (equal (cf-emacs-snapshot-text next) (buffer-string))))
+            (undo-only 1)
+            (should (equal (buffer-string) (cf-emacs-snapshot-text full))))
+        (dolist (b (list other view))
+          (when (buffer-live-p b) (kill-buffer b)))))))
+
 (ert-deftest core-snapshot-indirect-history ()
   (with-temp-buffer
     (insert (apply #'concat (make-list 24000 "a中😀bcd")))

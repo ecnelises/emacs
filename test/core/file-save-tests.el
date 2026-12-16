@@ -146,6 +146,25 @@
         (should (equal (core-saved-bytes path)
                        (encode-coding-string (buffer-string) 'utf-8-unix)))))))
 
+(ert-deftest core-save-async-after-indirect-edit ()
+  (core-with-save-file
+    (let ((view (make-indirect-buffer buffer " *save-view*"))
+          (original (cf-emacs-buffer-snapshot))
+          updated)
+      (unwind-protect
+          (with-current-buffer view
+            (narrow-to-region 2 4)
+            (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[0 2 "新😀"]])
+            (setq updated (cf-emacs-buffer-snapshot)))
+        (kill-buffer view))
+      (garbage-collect)
+      (should-not (cf-emacs-snapshot-current-p original))
+      (should (eq t (core-save-result)))
+      (should (eq (cf-emacs--snapshot-parent updated)
+                  (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot))))
+      (should (equal (core-saved-bytes path)
+                     (encode-coding-string "o新😀\n" 'utf-8-unix))))))
+
 (ert-deftest core-save-async-abort ()
   (dolist (action '(edit cancel rename kill readonly coding))
     (core-with-save-file

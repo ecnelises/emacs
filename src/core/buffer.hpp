@@ -25,6 +25,7 @@ public:
   size_t characters () const { return emacs_rope_end (root.get ()).character; }
   size_t copied () const { return emacs_rope_copied (root.get ()); }
   std::span<const unsigned char> span (size_t offset) const;
+  TextStorage slice (size_t begin, size_t end) const;
   std::string read (size_t begin, size_t end) const;
   void digest (char out[65]) const;
 };

@@ -593,6 +593,39 @@
             (undo-only 1)
             (should (equal (buffer-string) (concat prefix body suffix)))))))))
 
+(ert-deftest cf-chez-indirect-transaction ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (dolist (mode '(apply stale killed))
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "left  \n中😀  \nright  ")
+      (let ((view (make-indirect-buffer (current-buffer) " *chez-view*"))
+            (original (cf-emacs-buffer-snapshot))
+            reply proc)
+        (unwind-protect
+            (progn
+              (with-current-buffer view
+                (narrow-to-region 8 13)
+                (setq proc (cf-emacs-chez-edit cf-test-script
+                                               (lambda (r) (setq reply r)))))
+              (pcase mode
+                ('stale (insert "!"))
+                ('killed (kill-buffer view)))
+              (garbage-collect)
+              (with-timeout (5 (ert-fail "Chez view timed out"))
+                (while (not reply) (accept-process-output proc 0.05)))
+              (if (eq mode 'apply)
+                  (progn
+                    (should (equal reply 1))
+                    (should (equal (buffer-string) "left  \n中😀\nright  "))
+                    (undo-only 1)
+                    (should (equal (buffer-string) (cf-emacs-snapshot-text original))))
+                (should (consp reply))
+                (should (equal (buffer-string)
+                               (concat (cf-emacs-snapshot-text original)
+                                       (if (eq mode 'stale) "!" ""))))))
+          (when (buffer-live-p view) (kill-buffer view)))))))
+
 (ert-deftest cf-chez-swap-during-request ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   (with-temp-buffer

@@ -15,6 +15,20 @@ TextStorage::span (size_t offset) const
   return {data, count};
 }
 
+TextStorage
+TextStorage::slice (size_t begin, size_t end) const
+{
+  size_t allocated;
+  auto part = emacs_rope_slice (root.get (), begin, end, &allocated);
+  if (!part)
+    {
+      if (allocated == SIZE_MAX)
+        throw std::bad_alloc ();
+      throw std::out_of_range ("character range");
+    }
+  return TextStorage (part);
+}
+
 std::string
 TextStorage::read (size_t begin, size_t end) const
 {

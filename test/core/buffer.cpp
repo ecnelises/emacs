@@ -90,4 +90,33 @@ main ()
   input.insert (32771, "新");
   verify (retained, input);
   check (retained.text ().copied () < 70000);
+
+  // The head, interior and tail all alias the original UTF-8 bytes.
+  auto &text = retained.text ();
+  auto view = text.slice (2, text.characters () - 2);
+  check (view.copied () == 0);
+  check (view.read (0, view.characters ()) == input.substr (2, input.size () - 4));
+  for (size_t pos = 0; pos < view.bytes (); )
+    {
+      auto part = view.span (pos);
+      check (!part.empty () && part.data () == text.span (pos + 2).data ());
+      pos += part.size ();
+    }
+  auto nested = view.slice (32765, 32767);
+  check (nested.read (0, 2) == "😀新" && nested.copied () == 0);
+  check (view.slice (0, 0).bytes () == 0);
+  check (view.slice (view.characters (), view.characters ()).bytes () == 0);
+  try { view.slice (3, 2); std::abort (); }
+  catch (const std::out_of_range &) {}
+  try { view.slice (0, view.characters () + 1); std::abort (); }
+  catch (const std::out_of_range &) {}
+  auto orphan = Buffer ("a😀b").snapshot ().text ().slice (1, 2);
+  check (orphan.read (0, 1) == "😀");
+  auto aligned = Buffer (std::string (3 * 32768, 'x')).snapshot ();
+  for (size_t a : {0u, 1u, 32768u, 32769u})
+    for (size_t z : {32769u, 65536u, 65537u, 98304u})
+      {
+        auto range = aligned.text ().slice (a, z);
+        check (range.bytes () == z - a && range.copied () == 0);
+      }
 }

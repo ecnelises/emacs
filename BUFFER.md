@@ -41,6 +41,35 @@ It now writes leaf spans directly and hashes the rope in BLAKE3 order.
 Only a 1 KiB hash chunk crossing a leaf needs a scratch copy. Computing a
 digest still visits all bytes of the range.
 
+## Shared views in the local editor
+
+The base buffer identifies a single text owner in both the native
+snapshot and the weak Elisp cache. Full views at the same character tick
+reuse the same root. A narrower view is derived only when the cached
+range contains it. Otherwise the editor captures the accessible text
+from the gap. The cache holds one reference per base, so disjoint views
+without an enclosing snapshot can still displace each other.
+
+The C++ `TextStorage::slice` and the editor call `emacs_rope_slice`.
+Both ends use zero-based scalar offsets. Complete pages and leaves are
+retained. For a partial leaf the new index aliases the selected bytes
+through the original shared owner and rebuilds the sparse prefixes for
+that range. The slice is readable after the parent dies. Empty ranges
+allocate no leaves. A live Elisp view also pins its enclosing root for
+later transaction verification.
+
+In a macOS terminal test with a 16 MiB ASCII base, a fresh indirect
+view captured the middle 8 MiB and inserted a three-byte character.
+The view previously allocated 8 MiB of new text and now allocates zero
+text bytes. The base reused the root published by that transaction
+after the view was killed. Index metadata and the edit itself still
+allocate memory.
+
+Point, restrictions, hooks and read-only checks remain local to the
+requesting view. Character ticks and undo remain shared. A killed view
+cannot authorize writes through a surviving base. Only the base can
+start an asynchronous save. Public Elisp and Scheme APIs are unchanged.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`
@@ -75,9 +104,9 @@ from the macOS runs.
 
 ## Next boundaries
 
-1. Bind base and indirect views to shared storage with independent
-   restrictions, points and marker insertion affinity. Preserve undo and
-   stale checks across edits from either view.
+1. Move marker insertion affinity, point and restriction tracking into
+   the C++ writer. Retain shared undo and per-view write checks during
+   the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in redisplay, search, file I/O and input methods. Remove the gap
    mirror only after editor transactions, rollback and text properties

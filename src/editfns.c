@@ -1683,11 +1683,22 @@ use `buffer-substring-no-properties' instead.  */)
 }
 
 #ifdef EMACS_CORE
+/* Storage belongs to the shared text.  The Lisp snapshot keeps the
+   originating view for restrictions, write permission and hooks.  */
+static Lisp_Object
+snapshot_owner (void)
+{
+  Lisp_Object owner;
+  XSETBUFFER (owner, current_buffer->base_buffer ? current_buffer->base_buffer
+              : current_buffer);
+  return owner;
+}
+
 static Lisp_Object
 bind_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 {
   consing_until_gc -= (ptrdiff_t) allocated;
-  s->source = Fcurrent_buffer ();
+  s->source = snapshot_owner ();
   s->characters = ZV - BEGV;
   s->bytes = ZV_BYTE - BEGV_BYTE;
   s->version = CHARS_MODIFF;
@@ -1725,25 +1736,19 @@ edit history intact so a subsequent full capture can replay changes.  */)
       || NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
   const struct Lisp_Snapshot *old = XSNAPSHOT (storage);
-  if (!EQ (old->source, Fcurrent_buffer ()) || old->version != CHARS_MODIFF
+  if (!EQ (old->source, snapshot_owner ()) || old->version != CHARS_MODIFF
       || BEGV < old->begin || ZV - old->begin > old->characters)
     return Qnil;
   if (BEGV == old->begin && ZV - BEGV == old->characters)
     return old->bytes == ZV_BYTE - BEGV_BYTE ? storage : Qnil;
 
-  /* Trim the two excluded ranges in the immutable tree.  The editor
-     skips discarded pages and retains the interior without decoding it.  */
-  struct emacs_rope_edit_range trim[] =
-    {
-      {0, BEGV - old->begin, NULL, 0, 0},
-      {ZV - old->begin, old->characters, NULL, 0, 0}
-    };
+  size_t start = BEGV - old->begin, end = ZV - old->begin;
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
   struct Lisp_Snapshot *s
     = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  s->rope = emacs_rope_edit (XSNAPSHOT (storage)->rope, trim, 2, &allocated);
+  s->rope = emacs_rope_slice (XSNAPSHOT (storage)->rope, start, end, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -1784,7 +1789,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   if (PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     {
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
-      if (EQ (old->source, Fcurrent_buffer ()))
+      if (EQ (old->source, snapshot_owner ()))
         {
           if (old->version == CHARS_MODIFF && old->begin == BEGV
               && old->characters == chars && old->bytes == bytes)
@@ -1954,7 +1959,7 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
   if (!detached
-      && (!EQ (XSNAPSHOT (storage)->source, Fcurrent_buffer ())
+      && (!EQ (XSNAPSHOT (storage)->source, snapshot_owner ())
           || XSNAPSHOT (storage)->begin != BEGV
           || NILP (BVAR (current_buffer, enable_multibyte_characters))))
     error ("Snapshot source changed");

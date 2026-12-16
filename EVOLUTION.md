@@ -8,8 +8,8 @@ and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 
 Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
 defines the single-writer and snapshot contracts, the first migrated
-consumer and the 1, 16, 100 and 500 MiB baselines. The next local work
-is shared text ownership across base and indirect views. Keep GUI, TUI,
+consumer and the 1, 16, 100 and 500 MiB baselines. The local snapshot cache
+now follows shared text ownership across base and indirect views. Keep GUI, TUI,
 Elisp and external Chez working during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
@@ -316,21 +316,26 @@ implementation took 22.4 ms for 1000 line reads in one local run. These
 are repeated lookups on one input, not random-access latency guarantees.
 
 With `(cf-emacs-capability-p 'shared-snapshot)`, a weak table remembers the
-reference root per buffer. A matching buffer identity, character tick,
+reference root per base buffer. Matching text ownership, character tick,
 accessible start, character count and byte count allow immediate reuse.
 After narrowing, `internal--snapshot-restrict` checks that the cached
-root belongs to the same buffer and tick and covers the requested region.
-It trims the excluded prefix and suffix with two immutable rope edits.
-The result owns its text independently. Reading this view leaves the
-wider root and its edit history in place. A live narrowed snapshot holds
+root belongs to the same base and tick and covers the requested region.
+It calls the same rope slice operation as C++ TextStorage. The slice
+retains the original leaf bytes, including both partial edges. Its
+sparse indexes describe only accessible characters. Lisp snapshots
+keep the originating view for user-facing operations. Killing that view
+prevents pending edits, even when the underlying text remains live.
+
+Reading a view leaves the wider root and its edit history in place.
+A live narrowed snapshot holds
 its parent storage across GC, including while waiting for a file reader
 or Chez process. A small view can therefore keep a large immutable root
 alive. The weak cache alone does not retain that root. Release finished
 views when retaining just a text excerpt is sufficient.
 
-A later full-buffer save can
-therefore replay ordinary edits since that capture. If the view extends
-outside the root or the tick has changed, ordinary capture takes over.
+A later full-buffer save can replay ordinary edits since that capture.
+If the view extends outside the root or the tick has changed, ordinary
+capture takes over.
 A narrowed transaction checks for a matching whole-buffer root before
 the first edit. If available, it holds that root across modification
 hooks. Buffer writes and hooks stay inside the restriction. For final

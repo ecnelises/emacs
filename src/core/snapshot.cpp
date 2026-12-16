@@ -456,6 +456,32 @@ struct emacs_rope
 
   size_t allocation () { return sizeof *this + index.finish () + copied + prefix_bytes; }
 
+  // Index either newly copied bytes or an immutable subrange of a leaf.
+  bool index_leaf (std::shared_ptr<const unsigned char[]> data, size_t n)
+  {
+    size_t unused = n, lfs = 0, begin = 0, pairs = 0;
+    size_t count = (n - 1) / stride;
+    std::shared_ptr<Prefix[]> prefixes;
+    if (count)
+      prefixes.reset (new Prefix[count]);
+    for (size_t i = 0; i <= count; ++i)
+      {
+        size_t stop = i == count ? n : (i + 1) * stride;
+        while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
+          --stop;
+        if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused, &pairs))
+          return false;
+        lfs += std::count (data.get () + begin, data.get () + stop, '\n');
+        if (i < count)
+          prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs),
+                         uint16_t (n - unused + pairs)};
+        begin = stop;
+      }
+    prefix_bytes += count * sizeof (Prefix);
+    append ({std::move (data), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
+    return true;
+  }
+
   template<typename Source = Gap>
   bool fill (Source gap, size_t pos, size_t end)
   {
@@ -483,26 +509,8 @@ struct emacs_rope
           std::memcpy (data.get () + i, source, count);
           return true;
         });
-        size_t unused = n, lfs = 0, begin = 0, pairs = 0;
-        size_t count = (n - 1) / stride;
-        std::shared_ptr<Prefix[]> prefixes;
-        if (count)
-          prefixes.reset (new Prefix[count]);
-        for (size_t i = 0; i <= count; ++i)
-          {
-            size_t stop = i == count ? n : (i + 1) * stride;
-            while (stop < n && stop > begin && (data[stop] & 0xc0) == 0x80)
-              --stop;
-            if (stop == begin || !consume ({data.get () + begin, stop - begin}, unused, &pairs))
-              return false;
-            lfs += std::count (data.get () + begin, data.get () + stop, '\n');
-            if (i < count)
-              prefixes[i] = {uint16_t (stop), uint16_t (n - unused), uint16_t (lfs),
-                             uint16_t (n - unused + pairs)};
-            begin = stop;
-          }
-        prefix_bytes += count * sizeof (Prefix);
-        append ({std::move (data), std::move (prefixes), n, n - unused, lfs, n - unused + pairs});
+        if (!index_leaf (std::move (data), n))
+          return false;
         copied += n;
         pos += n;
       }
@@ -813,6 +821,54 @@ emacs_rope_end (const emacs_rope *rope)
   return rope ? emacs_rope_position {rope->index.bytes (), rope->index.characters ()}
               : emacs_rope_position {};
 }
+
+emacs_rope *
+emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
+                  size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || start > end || end > source->index.characters ())
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    if (start < end)
+      {
+        const auto &index = source->index;
+        size_t first = index.locate (start, true);
+        size_t last = index.locate (end, true);
+        auto edge = [&] (size_t slot, size_t from, size_t to) {
+          auto entry = index[slot];
+          const Leaf &leaf = entry.leaf;
+          size_t origin = entry.character_end - leaf.characters;
+          size_t a = leaf.byte_at (from - origin);
+          size_t b = leaf.byte_at (to - origin);
+          return result->index_leaf ({leaf.data, leaf.data.get () + a}, b - a);
+        };
+        auto entry = index[first];
+        if (first < last && start > entry.character_end - entry.leaf.characters)
+          {
+            if (!edge (first, start, entry.character_end))
+              return nullptr;
+            ++first;
+          }
+        if (first < last)
+          result->index.retain (index, first, last);
+        if (last < index.size ())
+          {
+            auto tail = index[last];
+            size_t origin = tail.character_end - tail.leaf.characters;
+            if (end > origin && !edge (last, std::max (origin, start), end))
+              return nullptr;
+          }
+      }
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 size_t
 emacs_rope_line_feeds (const emacs_rope *rope)

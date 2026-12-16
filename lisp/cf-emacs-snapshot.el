@@ -22,7 +22,7 @@
 
 (defvar cf-emacs--snapshot-cache
   (make-hash-table :test 'eq :weakness 'key-and-value)
-  "Live reference snapshot per buffer.  Read-only subranges keep their parent.")
+  "Live reference snapshot per base buffer.  Read-only subranges keep their parent.")
 
 (cl-defstruct (cf-emacs--snapshot (:constructor cf-emacs--snapshot-create)
                                  (:copier nil))
@@ -48,9 +48,10 @@ to submit edits to the original buffer.  Read-only buffers can be read."
   (with-current-buffer (or buffer (current-buffer))
     (unless enable-multibyte-characters (user-error "Expected a text buffer"))
     (let* ((source (current-buffer))
+           (owner (or (buffer-base-buffer) source))
            (begin (point-min))
            (native (fboundp 'internal--buffer-snapshot))
-           (old (and native (gethash source cf-emacs--snapshot-cache)))
+           (old (and native (gethash owner cf-emacs--snapshot-cache)))
            (view (and old (buffer-narrowed-p)
                       (fboundp 'internal--snapshot-restrict)
                       (internal--snapshot-restrict old)))
@@ -61,7 +62,7 @@ to submit edits to the original buffer.  Read-only buffers can be read."
       (unless storage
         (user-error "Expected Unicode text without raw bytes or surrogates"))
       (when (and native (not view) (not (eq old storage)))
-        (puthash source storage cf-emacs--snapshot-cache))
+        (puthash owner storage cf-emacs--snapshot-cache))
       (cf-emacs--snapshot-create
        :buffer source :tick (buffer-chars-modified-tick) :begin begin
        :size (- (point-max) begin) :storage storage
@@ -188,7 +189,8 @@ past the line end.  Do not round or spill into the next line."
 (defun cf-emacs--full-snapshot-for-edit (storage)
   "Return a current full-buffer root enclosing the narrowed STORAGE."
   (when (and storage (buffer-narrowed-p) (fboundp 'internal--snapshot-restrict))
-    (let ((root (gethash (current-buffer) cf-emacs--snapshot-cache)))
+    (let ((root (gethash (or (buffer-base-buffer) (current-buffer))
+                         cf-emacs--snapshot-cache)))
       ;; Check before running any hooks.  They can capture intermediate
       ;; versions, replacing both the cache entry and its edit history.
       (when (and root (not (eq root storage)))
@@ -230,7 +232,7 @@ their hooks run with the original restriction starting at BEGIN."
                 (internal--snapshot-replace (+ begin a) (+ begin b) replacement)))
             ;; A mismatch must abort while rollback is still possible.
             (when (and storage (not (stringp storage)))
-              (puthash (current-buffer)
+              (puthash (or (buffer-base-buffer) (current-buffer))
                        (cf-emacs--verify-batch storage batch begin full)
                        cf-emacs--snapshot-cache))))))))
 
