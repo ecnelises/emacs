@@ -175,30 +175,45 @@
         (cf-emacs--apply-batch snapshot batch)
         (length edits)))))
 
+(defun cf-emacs--chez-response (output)
+  "Read exactly one UTF-8 JSON value directly from unibyte OUTPUT."
+  (with-current-buffer output
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (prog1 (json-parse-buffer)
+        ;; Unlike json-parse-string, the buffer parser accepts another
+        ;; value after the first.  Only JSON whitespace may follow.
+        (skip-chars-forward " \t\r\n")
+        (unless (eobp)
+          (signal 'json-trailing-content
+                  (list (line-number-at-pos) nil (- (point) (point-min)))))))))
+
+(defun cf-emacs--collect-chez (process output stderr async)
+  "Check PROCESS and release its raw response before preparing edits."
+  (unwind-protect
+      (progn
+        (when (process-get process 'cf-chez-cancelled)
+          (error "Chez request cancelled"))
+        (unless (and (eq (process-status process) 'exit)
+                     (zerop (process-exit-status process)))
+          (let ((detail (process-get stderr 'diagnostics)))
+            (error "Chez process failed (%s)%s"
+                   (process-exit-status process)
+                   (if detail (concat " " (string-trim detail)) ""))))
+        (when (and async (not (internal--process-snapshot-sent-p process)))
+          (error "Chez exited before snapshot delivery"))
+        (cf-emacs--chez-response output))
+    (delete-process stderr)
+    (when (buffer-live-p output) (kill-buffer output))))
+
 (defun cf-emacs--finish (process output stderr async consume callback review)
   "Validate the completed PROCESS response and deliver the result."
   (let ((result
          (condition-case err
-             (unwind-protect
-                 (progn
-                   (when (process-get process 'cf-chez-cancelled)
-                     (error "Chez request cancelled"))
-                   (unless (and (eq (process-status process) 'exit)
-                                (zerop (process-exit-status process)))
-                     (let ((detail (process-get stderr 'diagnostics)))
-                       (error "Chez process failed (%s)%s"
-                              (process-exit-status process)
-                              (if detail (concat " " (string-trim detail)) ""))))
-                   (when (and async (not (internal--process-snapshot-sent-p process)))
-                     (error "Chez exited before snapshot delivery"))
-                   ;; The native JSON parser validates UTF-8 directly
-                   ;; from the unibyte response, including split reads.
-                   (let ((edits (with-current-buffer output
-                                  (json-parse-string (buffer-string))))
-                         (inhibit-read-only nil))
-                     (funcall consume edits)))
-               (delete-process stderr)
-               (when (buffer-live-p output) (kill-buffer output)))
+             (let ((edits (cf-emacs--collect-chez process output stderr async))
+                   (inhibit-read-only nil))
+               (funcall consume edits))
            (error err))))
     (cond (callback (funcall callback result))
           ((bufferp result)

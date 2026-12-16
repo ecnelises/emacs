@@ -1,6 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf snapshot)
-  (export read-snapshot fold-snapshot-chunks fold-snapshot-lines write-edits)
+  (export read-snapshot fold-snapshot-chunks fold-snapshot-lines
+          call-with-edit-writer write-edits)
   (import (chezscheme))
 
   ;; Prime the transcoder with a single ASCII byte so even the first
@@ -77,25 +78,38 @@
      text)
     (write-char #\" port))
 
-  ;; Edits are ordered vectors #(start end replacement).  Let the host
-  ;; check the upper bound and version against its original snapshot.
-  (define (write-edits edits)
+  ;; Only a normal return completes the array.  The host waits for
+  ;; successful exit and validates all offsets against the same snapshot.
+  (define (call-with-edit-writer produce)
     (let ((out (transcoded-port (standard-output-port)
-                                (make-transcoder (utf-8-codec) 'none 'raise))))
-      (display "[" out)
-      (let loop ((rest edits) (last 0))
-        (unless (null? rest)
-          (let ((edit (car rest)))
-            (unless (and (vector? edit) (= (vector-length edit) 3)
-                         (fixnum? (vector-ref edit 0)) (fixnum? (vector-ref edit 1))
-                         (<= last (vector-ref edit 0) (vector-ref edit 1))
-                         (string? (vector-ref edit 2)))
-              (error 'write-edits "invalid or unordered edit" edit))
-            (unless (eq? rest edits) (display "," out))
-            (fprintf out "[~a,~a," (vector-ref edit 0) (vector-ref edit 1))
-            (write-json-string (vector-ref edit 2) out)
-            (display "]" out)
-            (loop (cdr rest) (vector-ref edit 1)))))
-      (display "]" out)
+                                (make-transcoder (utf-8-codec) 'none 'raise)))
+          (first? #t) (last 0))
+      (define (emit start end text)
+        (unless (and (fixnum? start) (fixnum? end)
+                     (<= last start end) (string? text))
+          (error 'write-edits "invalid or unordered edit" start end text))
+        (unless first? (write-char #\, out))
+        (write-char #\[ out)
+        (display start out)
+        (write-char #\, out)
+        (display end out)
+        (write-char #\, out)
+        (write-json-string text out)
+        (write-char #\] out)
+        (set! last end)
+        (set! first? #f))
+      (write-char #\[ out)
+      (produce emit)
+      (write-char #\] out)
       (newline out)
-      (flush-output-port out))))
+      (flush-output-port out)))
+
+  (define (write-edits edits)
+    (call-with-edit-writer
+     (lambda (emit)
+       (for-each
+        (lambda (edit)
+          (unless (and (vector? edit) (= (vector-length edit) 3))
+            (error 'write-edits "invalid edit" edit))
+          (emit (vector-ref edit 0) (vector-ref edit 1) (vector-ref edit 2)))
+        edits)))))

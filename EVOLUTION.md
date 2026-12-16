@@ -2136,8 +2136,41 @@ UTF-8 raises an exception. The trim and check scripts share
 `(cf whitespace)`, which tracks unfinished whitespace runs across chunks
 and counts CRLF as one break for diagnostics. The checker remembers
 the first violation and drains stdin. The line fold needs space for
-the longest logical line. Any edits retained by a script add to that
-cost, as does the JSON reply buffered by the editor.
+the longest logical line.
+
+For dense changes, `call-with-edit-writer` supplies a procedure that
+writes one edit at a time. The same numbering example can avoid holding
+a list of proposals in the child.
+
+```scheme
+(call-with-edit-writer
+ (lambda (emit)
+   (fold-snapshot-lines
+    (lambda (state line start text)
+      (unless (or (string=? text "") (string=? text "\n"))
+        (emit start start (format "~a. " (+ line 1)))))
+    #f)))
+```
+
+Call `(emit start end replacement)` in ascending order, using offsets
+in the original input. Repeated insertions at the same offset retain
+their order. The writer checks ranges and escapes strings using the
+same rules as `write-edits`. Only a normal return closes the JSON array.
+The editor drains stdout while sending input, then checks delivery and
+exit status. It parses one JSON value directly in the unibyte response
+buffer, rejects trailing non-whitespace and releases the buffer before
+preparing edits. A late failure or cancellation discards the entire
+proposal. The host still holds the response until parsing finishes and
+allocates edit objects for validation, review and undo.
+
+With 500,000 copies of `"x \n"` for trim and `"e\u0301\n"` for NFC,
+the old and new writers produced byte-identical replies. Across three
+fresh macOS processes per case with Chez 10.4.1, median child peak RSS
+fell from 78.4 to 50.0 MiB for trim and 88.1 to 50.0 MiB for NFC.
+Median script times fell from 171.9 to 103.0 ms and 204.5 to 157.2 ms
+respectively. Parsing the 9,759,266-byte trim reply in Emacs eliminated
+a response-sized string copy, measured with `memory-use-counts`.
+These measurements exclude applying the proposed edits.
 
 On macOS with Chez 10.4.1, three fresh processes per script read the
 16 MiB mixed UTF-8 benchmark file above from stdin. Median peak resident

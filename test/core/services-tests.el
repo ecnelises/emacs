@@ -767,6 +767,82 @@
                 (should (equal (buffer-string) "A"))))))
       (delete-file script))))
 
+(ert-deftest cf-chez-response-buffer ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    ;; Split the actual gap inside the UTF-8 sequence.
+    (insert (encode-coding-string "[[0,0,\"😀\"]] \t\r\n" 'utf-8-unix))
+    (goto-char 10)
+    (insert "x")
+    (delete-char -1)
+    (should (equal (cf-emacs--chez-response (current-buffer)) [[0 0 "😀"]]))
+    (dolist (junk '("[]" "\0" "\f" "false"))
+      (save-restriction
+        (goto-char (point-max))
+        (insert junk)
+        (narrow-to-region (point-min) (- (point-max) (length junk)))
+        (should-error (cf-emacs--chez-response (current-buffer))
+                      :type 'json-trailing-content))))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "[]" (make-string 1000000 ?\s))
+    (let ((before (nth 4 (memory-use-counts))))
+      (should (equal (cf-emacs--chez-response (current-buffer)) []))
+      (should (< (- (nth 4 (memory-use-counts)) before) 100000)))))
+
+(ert-deftest cf-chez-stream-output ()
+  (skip-unless (and (cf-emacs-capability-p 'chez-snapshot)
+                    (cf-emacs-capability-p 'async-snapshot-input)))
+  (let ((script (make-temp-file "cf-emit-" nil ".ss")))
+    (unwind-protect
+        (dolist (mode '(success invalid cancel))
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    (format "(library-directories (cons %S (library-directories)))\n"
+                            (file-name-directory cf-test-script))
+                    "(import (cf snapshot))\n"
+                    "(call-with-edit-writer\n"
+                    " (lambda (emit)\n"
+                    "   (emit 0 0 \"A\") (emit 0 0 \"B\")\n"
+                    "   (emit 0 1 (make-string 200000 #\\x))\n"
+                    (pcase mode
+                      ('success "   (read-snapshot) (emit 1 2 \"!\")")
+                      ('invalid "   (read-snapshot) (emit 0 1 \"overlap\")")
+                      ('cancel "   (sleep (make-time 'time-duration 0 10))"))
+                    "))\n"))
+          (with-temp-buffer
+            (buffer-enable-undo)
+            (insert "ab" (make-string 300000 ?中))
+            (let* ((original (buffer-string))
+                   (tick (buffer-chars-modified-tick))
+                   answers
+                   (proc (cf-emacs-chez-edit script (lambda (r) (push r answers)))))
+              (unwind-protect
+                  (progn
+                    (when (eq mode 'cancel)
+                      (with-timeout (5 (ert-fail "No partial reply"))
+                        (while (< (buffer-size (process-buffer proc)) 100000)
+                          (accept-process-output proc 0.02)))
+                      (should-not answers)
+                      (cf-emacs-chez-cancel proc))
+                    (with-timeout (5 (ert-fail "Streaming reply timed out"))
+                      (while (not answers) (accept-process-output proc 0.02)))
+                    (should (= 1 (length answers)))
+                    (should-not (buffer-live-p (process-buffer proc)))
+                    (if (eq mode 'success)
+                        (progn
+                          (should (equal answers '(4)))
+                          (should (equal (buffer-string)
+                                         (concat "AB" (make-string 200000 ?x)
+                                                 "!" (substring original 2))))
+                          (undo-only 1))
+                      (should (= tick (buffer-chars-modified-tick)))
+                      (should (string-match-p (if (eq mode 'cancel) "cancelled" "failed")
+                                              (error-message-string (car answers)))))
+                    (should (equal original (buffer-string))))
+                (when (process-live-p proc) (delete-process proc))))))
+      (delete-file script))))
+
 (ert-deftest cf-chez-large-response ()
   (skip-unless (cf-emacs-capability-p 'chez-snapshot))
   ;; Force multiple reads while UTF-8 sequences cross pipe boundaries.

@@ -3,8 +3,8 @@
 (library-directories (cons (path-parent (car (command-line))) (library-directories)))
 (import (cf snapshot) (cf whitespace))
 
-(write-edits
- (reverse
-  (fold-trailing-whitespace
-   (lambda (edits line start end) (cons (vector start end "") edits))
-   '())))
+(call-with-edit-writer
+ (lambda (emit)
+   (fold-trailing-whitespace
+    (lambda (state line start end) (emit start end ""))
+    #f)))

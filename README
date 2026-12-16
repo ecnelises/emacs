@@ -23,7 +23,9 @@ NFC.  Only run trusted local scripts.  They receive unsaved text too.
 The Chez library (cf snapshot) offers fold-snapshot-chunks and
 fold-snapshot-lines for streaming input.  The trim and whitespace
 scripts scan chunks, and normalization keeps one logical line at a
-time.  Existing scripts can still call read-snapshot for a full string.
+time.  Use call-with-edit-writer to emit ordered edits as they are found.
+The editor waits for a complete, successful reply before applying edits.
+Existing scripts can still use read-snapshot and write-edits.
 Keep the tools/chez/cf directory alongside the scripts.
 
 Use M-x cf-emacs-chez-cancel in the source buffer to stop a pending
