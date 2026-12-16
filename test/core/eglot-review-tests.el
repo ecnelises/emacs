@@ -1,8 +1,7 @@
 ;;; eglot-review-tests.el --- LSP proposal checks -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
-(load "eglot.el" nil t)
-(load "cf-emacs-eglot.el" nil t)
+(require 'cf-emacs-eglot)
 
 (defun cf-test-format-edit (start end text)
   (list :range (list :start (list :line 0 :character start)
@@ -114,7 +113,7 @@
         (kill-buffer source))
       (delete-directory project-dir t))))
 
-(load "cf-emacs-rename.el" nil t)
+(require 'cf-emacs-rename)
 
 (defun cf-test-rename-doc (name)
   (buffer-enable-undo)

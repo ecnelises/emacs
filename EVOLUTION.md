@@ -49,9 +49,10 @@ apk add build-base linux-headers cmake ninja autoconf automake texinfo \
   findutils coreutils diffutils grep sed gawk perl gzip tar pkgconf util-linux-misc
 ```
 
-The Linux 6.12.28 guest passed all 35 terminal CTest targets on tmpfs
-with Chez Scheme 10.4.1. Five individual ERT cases requiring a GUI or
-kqueue skipped. Without Chez, `editor.chez` skips. The five extra terminal
+The Linux 6.12.28 guest passed all 37 terminal CTest targets on tmpfs
+with Chez Scheme 10.4.1 in a clean source build. Six individual ERT cases
+requiring a GUI, kqueue or clangd skipped. Without Chez, `editor.chez`
+skips. The five extra terminal
 targets for keyboard input, layout, colors, RGB and synchronized output
 also passed. The macOS Clang plugin checks run separately from this GCC
 configuration. No Linux graphical build was tested.
@@ -140,11 +141,17 @@ Keep each host configuration in its own directory.
    files. The editor_lisp target asks GNU Make to check the Unicode,
    autoload and bytecode rules. The generated cmake-lisp.stamp records
    changes to the preload list and its inputs.
-5. The emacs target publishes the executable and runs loadup.el in pdump
+5. The editor_dump target publishes the executable and runs loadup.el in pdump
    mode with the configured destination paths. CMake copies the final
-   dump to the bootstrap location and assembles the macOS development
-   bundle. The editor.data test checks the loaded dump, build-files and
-   variable and function documentation against the active build tree.
+   dump to the bootstrap location. The editor.data test checks the loaded
+   dump, build-files and variable and function documentation against the
+   active build tree.
+6. The editor_services target uses the dumped editor to byte-compile
+   Eglot and the fork's on-demand Lisp libraries. The emacs target
+   includes the dump and services and assembles the macOS development
+   bundle. The editor.bytecode test checks coverage of the cf-emacs
+   sources and verifies that normal feature loading finds the generated
+   bytecode. The Eglot tests use the same load path as the editor.
 
 Use CMake as the entry point for rebuilds. Running Make directly inside
 a preset directory bypasses native dependency tracking. Native Elisp
@@ -156,14 +163,31 @@ To inspect the stages independently, build these targets in order.
 ```sh
 cmake --build --preset terminal --target editor_bootstrap
 cmake --build --preset terminal --target editor_lisp
+cmake --build --preset terminal --target editor_dump
+cmake --build --preset terminal --target editor_services
 cmake --build --preset terminal --target emacs
-ctest --preset terminal -R editor.data
+ctest --preset terminal -R '^editor\.(data|bytecode)$'
 ```
 
 An unchanged rebuild still checks generated Lisp dependencies. A change
 to a preloaded library such as lisp/simple.el should recompile that
 library and regenerate the final dump without relinking temacs or
 regenerating the bootstrap dump.
+
+Register each new service and its required providers in
+`cmake/ServiceLisp.cmake`. CMake orders the byte compiler invocations by
+these dependencies. The resulting .elc files live next to their sources
+on the development load path, so cleaning one preset can remove bytecode
+used by another. Rebuild before switching presets. The compiler uses
+`load-prefer-newer` during compilation only. Restart an editor that
+already loaded the previous definitions.
+
+In an incremental terminal build, updating the timestamp on
+`cf-emacs-check.el` rebuilt that file and seven dependents. Neither temacs
+nor the portable dump changed. The next build compiled no service files.
+In the Linux guest, moving cf-emacs-eglot.elc out of the source tree and
+rebuilding regenerated just that library and cf-emacs-rename.elc. The
+bytecode load test passed again.
 
 A separate Autotools build still compiles and links its own editor.
 Presets use no pre-existing build/ objects. Generated Lisp and charset
@@ -610,7 +634,7 @@ graphical builds provide these primitives. After loading
 
 No init changes are needed. Eglot still advances past a split pair and
 clips excessive columns to line end. Its UTF-16 path now requires this
-fork's primitives. Recompile old eglot.elc files when reusing a checkout.
+fork's primitives. The editor presets now rebuild Eglot bytecode.
 Chez snapshot edits still use character positions.
 
 The first document-wide lookup can scan the whole multibyte prefix.
@@ -739,7 +763,7 @@ In a managed buffer choose **Eglot → Review formatting** or run
 `M-x eglot-format-review`. An active region requests range formatting.
 Otherwise the server must support document formatting. Both use the
 same options as `eglot-format`. From Lisp, use `(eglot-format-review beg end)`
-for a range. Recompile a stale `eglot.elc` if reusing an older build tree.
+for a range. Rebuild `editor_services` if reusing an older build tree.
 
 The command captures the entire Unicode document, flushes pending changes
 to the connected server and sends an asynchronous request. The server can

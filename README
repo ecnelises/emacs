@@ -341,6 +341,13 @@ For a terminal editor on a Unix host, run
     ctest --preset terminal
     out/terminal/editor/src/emacs -Q -nw
 
+The normal build also compiles Eglot and the fork's cf-emacs libraries.
+After editing those Lisp sources, you can rebuild just their target and
+its prerequisites.  Restart the editor to pick up already loaded code.
+
+    cmake --build --preset terminal --target editor_services
+    ctest --preset terminal -R '^editor\.bytecode$'
+
 To check cursor positions, wrapping and split-window margins, run this
 on a host with a UTF-8 locale, xterm-256color and PTY access. The test
 starts an isolated 80-column editor and leaves your session alone.

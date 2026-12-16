@@ -124,8 +124,7 @@
         (core-utf16-check (point-max))))))
 
 (ert-deftest core-utf16-eglot ()
-  ;; Reused build trees can contain old bytecode for non-preloaded Lisp.
-  (load "eglot.el" nil t)
+  (require 'eglot)
   (with-temp-buffer
     (insert "😀\na😺中\nnext")
     (goto-char 3)

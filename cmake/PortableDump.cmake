@@ -52,7 +52,8 @@ add_custom_command(OUTPUT "${dump_dir}/emacs" "${dump_dir}/emacs.pdmp"
   WORKING_DIRECTORY "${dump_dir}"
   DEPENDS temacs editor_lisp "${lisp_stamp}" "${editor_dir}/etc/DOC"
   USES_TERMINAL VERBATIM)
-add_custom_target(emacs ALL DEPENDS "${dump_dir}/emacs" "${dump_dir}/emacs.pdmp")
+include("${CMAKE_CURRENT_LIST_DIR}/ServiceLisp.cmake")
+add_custom_target(emacs ALL DEPENDS editor_dump editor_services)
 if(HOST_BUNDLE STREQUAL "ns-app" AND NOT APPLE)
   add_custom_command(TARGET emacs POST_BUILD
     COMMAND ${run_clean} "${GNU_MAKE}" -C "${editor_dir}/nextstep" all VERBATIM)
