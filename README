@@ -20,6 +20,11 @@ The script removes trailing whitespace in one undo step.  The second
 example, tools/chez/normalize.ss, normalizes changed lines to Unicode
 NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
+Use M-x cf-emacs-chez-cancel in the source buffer to stop a pending
+edit or review.  If several requests are running, choose one by
+operation, script and process name.  Its pending edits are discarded.
+This cannot undo file changes or other actions performed by the script.
+
 To inspect changes first, use M-x cf-emacs-chez-review.  Add C-u before
 M-x to send only selected lines or the current line.  Switch to the
 review window, move with n and p, and press SPC to exclude or include
@@ -214,7 +219,7 @@ cloning on macOS.  Hooks and backup naming still run synchronously.
 Use ordinary save-buffer for links, custom writers and other encodings.
 C-x C-s is unchanged.
 
-On macOS, Chez input now drains through the event loop so a
+On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
 share immutable text blocks across snapshots.  Ordinary typing, deletion
 and undo can reuse blocks between distant changes while the previous

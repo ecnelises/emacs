@@ -49,12 +49,30 @@ apk add build-base linux-headers cmake ninja autoconf automake texinfo \
   findutils coreutils diffutils grep sed gawk perl gzip tar pkgconf util-linux-misc
 ```
 
-The Linux 6.12.28 guest ran the terminal suite on tmpfs with 34 CTest
-passes and one skip (`editor.chez`, Chez unavailable). Individual ERT
-cases requiring a GUI or kqueue skipped as well. The five extra terminal
+The Linux 6.12.28 guest passed all 35 terminal CTest targets on tmpfs
+with Chez Scheme 10.4.1. Five individual ERT cases requiring a GUI or
+kqueue skipped. Without Chez, `editor.chez` skips. The five extra terminal
 targets for keyboard input, layout, colors, RGB and synchronized output
 also passed. The macOS Clang plugin checks run separately from this GCC
 configuration. No Linux graphical build was tested.
+
+To reproduce the Chez checks on Alpine, build the 10.4.1 release
+archive as an ordinary user. From its extracted source directory run
+
+```sh
+./configure --threads --disable-x11 --installprefix="$HOME/.local/chez" --installschemename=chez
+make -j3
+make install
+```
+
+Then in the Emacs checkout select that executable explicitly. This
+also makes a missing runtime an error during the integration test.
+
+```sh
+cmake --preset terminal -DEMACS_CHEZ_EXECUTABLE="$HOME/.local/chez/bin/chez"
+cmake --build --preset terminal
+ctest --preset terminal -R '^editor\.chez$'
+```
 
 For the macOS GUI, use the application bundle so the Cocoa runtime can
 locate the Lisp libraries, DOC and helper programs even when launched
@@ -1585,13 +1603,27 @@ Concurrent callbacks can arrive in either order.
 Check `(cf-emacs-capability-p 'async-snapshot-input)` for nonblocking
 input delivery. When available, the command returns with the input queued.
 Let the event loop run and use the callback for completion. The returned
-process owns its stdin until EOF. Use `delete-process` to cancel it.
+process owns its stdin until EOF.
 Replies from a child that exits before all bytes reach the pipe are
 discarded. A successful write only confirms that the pipe accepted the
 data. The host cannot tell how much the script actually read.
 
-This path has been exercised on macOS. Linux has a separate SIGPIPE
-handling path awaiting native verification. Other builds fall back to
+Use **M-x cf-emacs-chez-cancel** in the source buffer to stop a pending
+edit, line edit or review. Choose one when several are running. From
+Elisp, pass the process returned by the command to
+`(cf-emacs-chez-cancel process)` in the same buffer. Omitting the process
+requires exactly one matching request. The callback receives
+`(error "Chez request cancelled")` once, even if valid JSON had already
+arrived before cancellation. A finished request cannot be cancelled.
+This does not roll back external effects of the script. Peer requests
+remain independently managed by `cf-emacs-peer-close`. Existing callers
+can keep using `delete-process`. No Scheme protocol changes are required.
+
+The macOS and Linux terminal builds passed the Chez integration tests.
+On ARM64 Linux, `core-snapshot-pipe-broken` kept the child alive with
+stdin closed to exercise the SIGPIPE handling path. A separate test
+cancelled a blocked four-million-byte line request and ran another
+line edit successfully. Other builds fall back to
 `process-send-string` if the native writer is unavailable. Snapshot
 capture, JSON parsing and edit application still run on the editor thread.
 The native writer streams leaves without flattening the rope. Plain string

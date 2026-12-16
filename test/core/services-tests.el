@@ -98,6 +98,7 @@
             (should (equal "😀\n中\t\n" (cf-emacs-snapshot-text (cf-emacs-peer-snapshot one))))
             (let ((proc (cf-emacs-peer-chez two 2 cf-test-script
                                             (lambda (r) (push r cancelled)))))
+              (should-error (cf-emacs-chez-cancel proc) :type 'user-error)
               (cf-emacs-peer-close two)
               (should-not (process-live-p proc))
               (should (= 1 (length cancelled)))
@@ -738,6 +739,79 @@
             (undo-only 1)
             (should (equal (buffer-string) "abc")))
         (kill-buffer other)))))
+
+(ert-deftest cf-chez-cancel ()
+  (skip-unless (cf-emacs-capability-p 'chez-snapshot))
+  (let ((script (make-temp-file "cf-cancel-" nil ".ss"))
+        edit review answers)
+    (unwind-protect
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert "old")
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    "(get-bytevector-all (standard-input-port))\n"
+                    "(display \"[[0,1,\\\"X\\\"]]\") (flush-output-port)\n"
+                    "(sleep (make-time 'time-duration 0 10))\n"))
+          (let ((done (lambda (r) (push r answers)))
+                (tick (buffer-chars-modified-tick)))
+            (setq edit (cf-emacs-chez-edit script done)
+                  review (cf-emacs-chez-review script nil done))
+            ;; Both children have returned valid JSON but neither has exited.
+            (with-timeout (4 (ert-fail "No pending Chez output"))
+              (while (seq-some (lambda (p) (zerop (buffer-size (process-buffer p))))
+                               (list edit review))
+                (accept-process-output nil 0.02)))
+            (should-error (cf-emacs-chez-cancel) :type 'user-error)
+            (with-temp-buffer
+              (should-error (cf-emacs-chez-cancel edit) :type 'user-error))
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_ choices &rest _)
+                         (should (= 2 (length choices)))
+                         (should (string-prefix-p "Edit buffer" (car (rassq edit choices))))
+                         (should (string-prefix-p "Review" (car (rassq review choices))))
+                         (car (rassq review choices)))))
+              (call-interactively #'cf-emacs-chez-cancel))
+            (should-not (process-live-p review))
+            (should (process-live-p edit))
+            (should-error (cf-emacs-chez-cancel review) :type 'user-error)
+            (call-interactively #'cf-emacs-chez-cancel)
+            (should-not (process-live-p edit))
+            (should-not (cf-emacs--chez-jobs))
+            (should (equal answers '((error "Chez request cancelled")
+                                     (error "Chez request cancelled"))))
+            (dolist (p (list edit review))
+              (should-not (buffer-live-p (process-buffer p)))
+              (should-not (process-get p 'cf-chez-source)))
+            (should (= tick (buffer-chars-modified-tick)))
+            (should (equal "old" (buffer-string)))))
+      (dolist (p (list edit review))
+        (when (and p (process-live-p p)) (delete-process p)))
+      (delete-file script))))
+
+(ert-deftest cf-chez-cancel-pending-input ()
+  (skip-unless (cf-emacs-capability-p 'chez-lines))
+  (let ((script (make-temp-file "cf-blocked-" nil ".ss")) answers proc)
+    (unwind-protect
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert (make-string 1000000 ?😀) "\nnext  \n")
+          (with-temp-file script
+            (insert "(import (chezscheme))\n(display \"[]\") (flush-output-port)\n"
+                    "(sleep (make-time 'time-duration 0 10))\n"))
+          (setq proc (cf-emacs-chez-edit-lines script 0 1 (lambda (r) (push r answers))))
+          (with-timeout (4 (ert-fail "Chez did not start"))
+            (while (zerop (buffer-size (process-buffer proc)))
+              (accept-process-output proc 0.02)))
+          (should-not (internal--process-snapshot-sent-p proc))
+          (cf-emacs-chez-cancel proc)
+          (should-not (process-live-p proc))
+          (should-not (internal--process-snapshot-sent-p proc))
+          (should (equal (cf-test-chez-lines cf-test-script 1 2) 1))
+          (should (equal (buffer-substring (- (point-max) 5) (point-max)) "next\n"))
+          (should (equal answers '((error "Chez request cancelled")))))
+      (when (and proc (process-live-p proc)) (delete-process proc))
+      (delete-file script))))
 
 (ert-deftest cf-chez-truncated-input ()
   (skip-unless (and (cf-emacs-capability-p 'chez-snapshot)

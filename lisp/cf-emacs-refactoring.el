@@ -181,6 +181,8 @@
          (condition-case err
              (unwind-protect
                  (progn
+                   (when (process-get process 'cf-chez-cancelled)
+                     (error "Chez request cancelled"))
                    (unless (and (eq (process-status process) 'exit)
                                 (zerop (process-exit-status process)))
                      (let ((detail (process-get stderr 'diagnostics)))
@@ -260,11 +262,47 @@ changes, or an error object.  Without CALLBACK, show the review."
   (barf-if-buffer-read-only)
   (let* ((snapshot (cf-emacs-buffer-snapshot))
          (span (and lines (cf-emacs--chez-span snapshot lines)))
-         (origin (and review (expand-file-name script))))
-    (cf-emacs--start-chez
-     script snapshot span
-     (lambda (edits) (cf-emacs--apply-chez-edits snapshot span edits origin))
-     callback review)))
+         (origin (and review (expand-file-name script)))
+         (process (cf-emacs--start-chez
+                   script snapshot span
+                   (lambda (edits) (cf-emacs--apply-chez-edits snapshot span edits origin))
+                   callback review)))
+    ;; Peer requests share the transport but have their own lifetime.
+    (process-put process 'cf-chez-source (current-buffer))
+    (process-put process 'cf-chez-operation
+                 (cond (review "Review") (span "Edit lines") (t "Edit buffer")))
+    process))
+
+(defun cf-emacs--chez-jobs ()
+  "Return live edit and review processes started from the current buffer."
+  (seq-filter (lambda (p) (and (eq (process-get p 'cf-chez-source) (current-buffer))
+                               (process-live-p p)))
+              (process-list)))
+
+(defun cf-emacs-chez-cancel (&optional process)
+  "Cancel a running Chez edit or review in the current buffer.
+When several requests are running, prompt for one interactively.
+From Lisp, pass the returned PROCESS to disambiguate concurrent requests.
+The completion callback receives an error and any output is discarded."
+  (interactive
+   (let ((jobs (cf-emacs--chez-jobs)))
+     (when (cdr jobs)
+       (let ((choices (mapcar (lambda (p)
+                                (cons (format "%s  %s  [%s]" (process-get p 'cf-chez-operation)
+                                              (car (last (process-command p)))
+                                              (process-name p))
+                                      p))
+                              jobs)))
+         (list (or (cdr (assoc (completing-read "Cancel Chez request: " choices nil t)
+                               choices))
+                   (user-error "No Chez request selected")))))))
+  (let ((jobs (cf-emacs--chez-jobs)))
+    (unless process
+      (when (cdr jobs) (user-error "Specify which Chez process to cancel"))
+      (setq process (car jobs)))
+    (unless (memq process jobs) (user-error "No matching Chez request in this buffer"))
+    (process-put process 'cf-chez-cancelled t)
+    (delete-process process)))
 
 (defun cf-emacs--start-chez (script snapshot span consume callback &optional review)
   "Send SNAPSHOT or SPAN to SCRIPT and pass parsed edits to CONSUME.
@@ -295,6 +333,7 @@ edit or REVIEW.  CONSUME determines which version may accept the edits."
                    (when (and started
                               (memq (process-status process) '(exit signal)))
                      (set-process-sentinel process #'ignore)
+                     (process-put process 'cf-chez-source nil)
                      (cf-emacs--finish process output stderr async consume
                                        callback review)))))
           (cond
