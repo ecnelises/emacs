@@ -1136,6 +1136,7 @@
                           core-snapshot-growth-reentrant-undo
                           core-snapshot-middle-edits
                           core-snapshot-staged-file-lifetime
+                          core-snapshot-file-growth
                           core-snapshot-utf8-file-input
                           core-snapshot-file-probe
                           core-snapshot-decoded-file

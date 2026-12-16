@@ -165,6 +165,7 @@ extern void temp_set_point_both (struct buffer *,
 				 ptrdiff_t, ptrdiff_t);
 extern void set_point_from_marker (Lisp_Object);
 extern void enlarge_buffer_text (struct buffer *, ptrdiff_t);
+extern void prepare_insert_space (ptrdiff_t);
 
 INLINE void
 SET_PT (ptrdiff_t position)
@@ -207,6 +208,7 @@ enum { GAP_BYTES_DFL = 2000 };
 #if defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS && !defined REL_ALLOC
 /* Only the malloc backend can position the compatibility view inside
    its allocation.  Keep the reserve independent of the logical gap.  */
+extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define BUFFER_VIEW_RESERVE 16384
 #endif
 

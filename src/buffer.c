@@ -1890,21 +1890,12 @@ compact_buffer_gap (struct buffer *b)
       return;
     }
 
-  ptrdiff_t first = BUF_GPT_BYTE (b) - BEG_BYTE;
 # ifdef __APPLE__
   /* Preserve the page offset of a large suffix for copy-on-write.  */
-  if (bytes - first >= 1024 * 1024)
+  if (BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) >= 1024 * 1024)
     remove -= remove % getpagesize ();
 # endif
-  block_input ();
-  enlarge_buffer_text (b, -remove);
-  BUF_GAP_SIZE (b) -= remove;
-  if (first < bytes
-      && !emacs_rope_materialize (buffer_text_rope (b), first, bytes,
-                                  BUF_GAP_END_ADDR (b)))
-    emacs_abort ();
-  *BUF_GPT_ADDR (b) = *BUF_Z_ADDR (b) = 0;
-  unblock_input ();
+  resize_buffer_view (b, -remove, BUF_GPT (b), BUF_GPT_BYTE (b));
 #else
   make_gap_1 (b, -remove);
 #endif
@@ -4749,9 +4740,13 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
         return NULL;
       if (old)
         {
-          if (mach_vm_copy (mach_task_self (), (uintptr_t) base, old,
-                            (uintptr_t) dest) != KERN_SUCCESS)
-            memcpy (dest, base, old);
+          /* The suffix of a live view comes from the Rope.  Transfer
+             only complete prefix pages and the partial boundary page.  */
+          size_t whole = used & -page;
+          if (whole && mach_vm_copy (mach_task_self (), (uintptr_t) base, whole,
+                                     (uintptr_t) dest) != KERN_SUCCESS)
+            whole = 0;
+          memcpy (dest + whole, base + whole, used - whole);
           if (munmap (base, old) != 0)
             emacs_abort ();
         }
@@ -4767,11 +4762,10 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
 }
 #endif
 
-/* Enlarge buffer B's text buffer by DELTA bytes.  DELTA < 0 means
-   shrink it.  */
-
-void
-enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
+/* Resize by DELTA bytes.  PRESERVE is the length of the prefix that
+   must survive relocation, or PTRDIFF_MAX for all available bytes.  */
+static void
+resize_buffer_text (struct buffer *b, ptrdiff_t delta, ptrdiff_t preserve)
 {
   block_input ();
   void *p;
@@ -4779,6 +4773,7 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
+  preserve = min (preserve, min (old_nbytes, new_nbytes));
 
 #ifdef BUFFER_VIEW_RESERVE
   ptrdiff_t offset = b->text->headroom;
@@ -4807,7 +4802,7 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 #  ifdef __APPLE__
   if (b->text->mapped_bytes || new_nbytes >= 1024 * 1024)
     p = resize_mapped_view (b->text, base ? base - offset : NULL,
-                            offset + min (old_nbytes, new_nbytes),
+                            offset + preserve,
                             new_nbytes + reserve);
   else
 #  endif
@@ -4834,12 +4829,45 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
   b->text->tailroom = reserve - offset;
 #endif
   if (old_beg)
-    memcpy (p, old_beg, min (old_nbytes, new_nbytes));
+    memcpy (p, old_beg, preserve);
 
   BUF_BEG_ADDR (b) = p;
   unblock_input ();
 }
 
+
+/* Raw callers may have staged input anywhere in the gap.  */
+void
+enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
+{
+  resize_buffer_text (b, delta, PTRDIFF_MAX);
+}
+
+#ifdef BUFFER_VIEW_RESERVE
+/* The text before BYTE is already contiguous.  Rebuild the remaining
+   bytes from the published root after resizing.  No input handler can
+   see the view between discarding the old suffix and restoring it.  */
+void
+resize_buffer_view (struct buffer *b, ptrdiff_t delta,
+                    ptrdiff_t pos, ptrdiff_t byte)
+{
+  ptrdiff_t first = byte - BEG_BYTE;
+  ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
+  eassert (pos <= BUF_GPT (b) && byte <= BUF_GPT_BYTE (b));
+  eassert (buffer_text_rope (b) && BUF_GAP_SIZE (b) + delta > 0);
+  block_input ();
+  resize_buffer_text (b, delta, first);
+  BUF_GAP_SIZE (b) += delta;
+  BUF_GPT (b) = pos;
+  BUF_GPT_BYTE (b) = byte;
+  if (first < bytes
+      && !emacs_rope_materialize (buffer_text_rope (b), first, bytes,
+                                  BUF_GAP_END_ADDR (b)))
+    emacs_abort ();
+  *BUF_GPT_ADDR (b) = *BUF_Z_ADDR (b) = 0;
+  unblock_input ();
+}
+#endif
 
 /* Free buffer B's text buffer.  */
 

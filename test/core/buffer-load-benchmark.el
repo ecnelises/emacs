@@ -35,6 +35,7 @@ With DETECT, let Emacs choose the coding system.
 With APPEND-TEST, also time the first insertion at the end of the file.
 Use the symbol `middle' instead to time navigation and a midpoint edit.
 Use `growth' to paste 96 KiB at the midpoint with the gap at EOF.
+Use `file' to insert the first 96 KiB from disk at the same midpoint.
 Use `compact' to delete the middle three quarters and measure GC and undo."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
@@ -73,34 +74,42 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                         (core-benchmark--compact snapshot size row)
                         (set-buffer-modified-p nil))
                       (when (and append-test (not (eq append-test 'compact)))
-                        (when (eq append-test 'growth)
+                        (when (memq append-test '(growth file))
                           (goto-char (point-max))
                           (insert "x")
                           (delete-char -1)
                           (unless (< (gap-size) (* 96 1024))
                             (error "Initial gap too large for growth benchmark")))
-                        (let* ((growth (eq append-test 'growth))
-                               (payload (if growth (make-string 32768 ?漢) "!"))
+                        (let* ((file (eq append-test 'file))
+                               (growth (or file (eq append-test 'growth)))
+                               (payload (cond (file (cf-emacs-snapshot-text
+                                                     snapshot 0 (* 1536 (length row))))
+                                              (growth (make-string 32768 ?漢))
+                                              (t "!")))
                                (middle (or growth (eq append-test 'middle)))
                                (at (if middle (/ size 2) size))
                                (start (current-time))
                                (_move (goto-char (1+ at)))
                                (tick (current-time)))
-                          (insert payload)
+                          (if file
+                              (insert-file-contents path nil 0 (* 96 1024))
+                            (insert payload))
                           (princ (format "goto %.3f ms, first %s %.3f ms\n"
                                          (* 1000 (float-time (time-subtract tick start)))
-                                         (cond (growth "growth") (middle "middle edit") (t "append"))
+                                         (cond (file "file insertion") (growth "growth")
+                                               (middle "middle edit") (t "append"))
                                          (* 1000 (float-time (time-since tick)))))
                           (unless (and (= (buffer-size) (+ size (length payload)))
-                                       (= (point) (+ at 1 (length payload)))
+                                       (= (point) (+ at 1 (if file 0 (length payload))))
                                        (equal row (cf-emacs-snapshot-text
                                                    snapshot (- at (length row)) at))
                                        (equal payload (cf-emacs-snapshot-text
                                                        (cf-emacs-buffer-snapshot)
                                                        at (+ at (length payload))))
                                        (or (not middle)
-                                           (equal row (buffer-substring-no-properties
-                                                       (point) (+ (point) (length row))))))
+                                           (let ((end (+ at 1 (length payload))))
+                                             (equal row (buffer-substring-no-properties
+                                                         end (+ end (length row)))))))
                             (error "Incorrect version after insertion")))
                         (set-buffer-modified-p nil))))
                 (kill-buffer buf)))))

@@ -362,7 +362,8 @@ interior edits with a current full Rope, the editor restores
 the crossed range from the Rope.  When a paste needs a larger gap to
 the left, it restores the suffix once at its final address.  On macOS
 aligned pages can stay shared until written.  Edits that change
-alignment can still require copying.
+alignment can still require copying.  Inserting a file into an existing
+buffer uses the same space reservation before reading its first byte.
 
 After a large deletion, garbage collection can shrink the writable
 view and restore the surviving suffix from the Rope.  On macOS the

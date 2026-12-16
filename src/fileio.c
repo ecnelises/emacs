@@ -5123,15 +5123,13 @@ by calling `format-decode', which see.  */)
   if (BASE_EQ (replace, Qunbound))
     del_range (BEGV, ZV);
 
-  move_gap_both (PT, PT_BYTE);
-
   /* Ensure the gap is at least one byte larger than needed for the
      estimated insertion, so that in the usual case we read
      without reallocating.  */
   off_t inserted_estimate = likely_end - beg_offset;
+  ptrdiff_t needed = 0;
   if (GAP_SIZE <= inserted_estimate)
     {
-      ptrdiff_t growth;
       ptrdiff_t extra = 1;
 #if defined __APPLE__ && defined BUFFER_VIEW_RESERVE
       /* Leave a page-wide gap after an initial file load.  The staged
@@ -5141,10 +5139,11 @@ by calling `format-decode', which see.  */)
           && current_buffer_rope ())
         extra = max (1, getpagesize () - GAP_BYTES_DFL);
 #endif
-      if (ckd_sub (&growth, inserted_estimate, GAP_SIZE - extra))
+      if (ckd_add (&needed, inserted_estimate, extra))
         buffer_overflow ();
-      make_gap (growth);
     }
+  /* Once input is staged, further growth must preserve the raw gap.  */
+  prepare_insert_space (needed);
 
   /* Total bytes inserted.  */
   inserted = 0;

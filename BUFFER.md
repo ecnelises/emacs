@@ -1287,8 +1287,29 @@ restores the suffix starting at the end of the replaced range directly
 at its final address. This removes the intermediate leftward move and
 second gap. For a gap to the left, it first restores the crossed prefix.
 Quit checks bracket the suffix restore so callbacks see a complete view.
-Raw staging, other allocators and buffers without a current root retain
-the two-gap growth path.
+File input reserves space through the same path before reading. Once
+input is staged, raw growth must preserve every byte in the gap. Other
+allocators and buffers without a current root retain two-gap growth.
+
+GC and insertion share `resize_buffer_view`. On macOS, when a mapping
+moves, it transfers only the prefix through the last complete page and
+copies any partial prefix bytes. The suffix comes from the Rope directly
+at its final address. Ordinary realloc can still copy the whole allocation.
+
+For `(core-benchmark-buffer-load $mib nil 'file)` the gap starts at EOF.
+The timed operation inserts the first 96 KiB of the same file at the
+midpoint, including file I/O and decoding. macOS Terminal medians for
+three visits per build and size compare bb795443d97 with this change.
+
+| MiB | Previous ms | New ms |
+| ---: | ---: | ---: |
+| 1 | 0.478 | 0.412 |
+| 16 | 2.585 | 1.532 |
+| 100 | 15.415 | 9.378 |
+| 500 | 77.431 | 45.964 |
+
+The cost still grows with the destination size. These timings cover the
+entire file insertion call and do not isolate mapping costs.
 
 For suffixes of at least 1 MiB on macOS, growth preserves the page
 offset of the longer of the two original spans when size limits allow.

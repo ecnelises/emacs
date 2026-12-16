@@ -617,6 +617,11 @@ recording undo, even a string replacement now signals an error.
 Keep these hooks limited to text properties and defer text changes
 until the replacement has finished.
 
+File insertion now reserves space through the same path as paste and
+undo. On macOS a relocated mapping transfers only the prefix when the
+Rope supplies the suffix. Once the read starts, streaming growth keeps
+all staged input. Elisp and Scheme file APIs are unchanged.
+
 GC can shrink a large gap using the current full Rope. On macOS,
 views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.

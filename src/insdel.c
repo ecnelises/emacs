@@ -656,15 +656,7 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
             growth += padding;
         }
 #endif
-      enlarge_buffer_text (current_buffer, growth);
-      GAP_SIZE += growth;
-      GPT = pos;
-      GPT_BYTE = byte;
-      if (byte < Z_BYTE
-          && !emacs_rope_materialize (current_buffer_rope (), byte - BEG_BYTE,
-                                      Z_BYTE - BEG_BYTE, GAP_END_ADDR))
-        emacs_abort ();
-      *GPT_ADDR = *Z_ADDR = 0;
+      resize_buffer_view (current_buffer, growth, pos, byte);
       maybe_quit ();
       return;
     }
@@ -673,6 +665,13 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
     move_edit_gap (to, to_byte);
   if (extra > 0)
     make_gap (extra);
+}
+
+/* Reserve an insertion at point before writing any staged bytes.  */
+void
+prepare_insert_space (ptrdiff_t bytes)
+{
+  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
 }
 
 /* Add NBYTES to B's gap.  It's enough to temporarily
@@ -1082,7 +1081,7 @@ insert_1_both (const char *string,
        or make it smaller.  */
     prepare_to_modify_buffer (PT, PT, NULL);
 
-  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, nbytes);
+  prepare_insert_space (nbytes);
 
   finish_insertion (begin_buffer_edit (), (const unsigned char *) string,
                     nchars, nbytes, before_markers);
@@ -1197,7 +1196,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     }
 #endif
 
-  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, outgoing_nbytes);
+  prepare_insert_space (outgoing_nbytes);
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
@@ -1367,7 +1366,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
     }
   if (bytes)
     {
-      prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
+      prepare_insert_space (bytes);
       if (!emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
         emacs_abort ();
       commit_gap_insert (chars, bytes, false, before_markers, candidate);
@@ -1563,7 +1562,7 @@ insert_from_buffer_1 (struct buffer *buf,
   else if (!multi)
     outgoing_nbytes = buffer_range_bytes (buf, from_byte, to_byte, NULL, true);
 
-  prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, outgoing_nbytes);
+  prepare_insert_space (outgoing_nbytes);
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
