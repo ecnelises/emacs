@@ -334,7 +334,9 @@ characters of different UTF-8 widths, including in backreferences.
 Redisplay and bidirectional layout read the current Rope.  Line
 numbers and Tree-sitter byte columns use its newline index without
 changing the visible range.  In narrowed buffers, (line-number-at-pos
-position t) can also count past the accessible end.
+position t) can also count past the accessible end.  Tree-sitter
+reads contiguous runs from its own buffer, clipped to the visible
+range even when another buffer is current.
 
 The skip-chars and skip-syntax commands also read Rope leaves in
 both directions.  A limit inside a leaf, a syntax property change

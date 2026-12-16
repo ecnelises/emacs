@@ -29859,8 +29859,8 @@ display_count_lines (ptrdiff_t start_byte,
 {
   bool selective = (!NILP (BVAR (current_buffer, selective_display))
                     && !FIXNUMP (BVAR (current_buffer, selective_display)));
-  ptrdiff_t found = scan_buffer_lines (start_byte, limit_byte, count,
-                                       byte_pos_ptr, selective);
+  ptrdiff_t found = scan_buffer_lines (current_buffer, start_byte, limit_byte,
+                                       count, byte_pos_ptr, selective);
   /* Exclude the newline immediately before a successful backward stop.  */
   return count < 0 && -found == count ? found - 1 : found;
 }

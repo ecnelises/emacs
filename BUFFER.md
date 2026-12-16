@@ -461,6 +461,21 @@ Tree-sitter adapter counts all intervening breaks and finds the start
 of the target line only when the line changed. Selective display uses
 a run scan for CR and LF. No query changes the buffer restriction.
 
+The Tree-sitter input cursor belongs to a single synchronous
+`ts_parser_parse` call. Its offsets are relative to the parser's
+visible start. The callback stops at the visible end or the current
+leaf boundary, whichever comes first. Without a current full root
+it stops at the gap or buffer end instead of reading through the gap.
+The buffer owns the borrowed text. A parser that runs asynchronously
+or calls Lisp during parsing would need to pin its version explicitly.
+
+On macOS Terminal, `core-benchmark-parser-input` in
+`test/core/line-motion-benchmark.el` took 9.475 ms with the previous
+one-character callback and 7.839 ms with runs (median of three fresh
+parses, tree-sitter-json 0.24.8). The input is a quoted 4 MiB payload
+of U+20000. Timing excludes buffer construction, snapshot publication
+and parser creation. This measures initial parsing, not edit latency.
+
 Each editor snapshot has an editor-thread cursor for isolated display
 probes, three machine words on a 64-bit build. Publication clears the
 cursor. The snapshot owns the leaf storage, so redisplay can reacquire
@@ -822,7 +837,7 @@ The editor still maintains its own marker objects.
    C++ writer. Retain shared undo and per-view write checks during
    the transition from the gap buffer.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in display invalidation, parser input, file I/O and input methods.
+   access in display invalidation, file I/O and input methods.
    Remove the gap mirror only after editor transactions, rollback and
    text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

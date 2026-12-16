@@ -27,6 +27,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "treesit.h"
 
 #if HAVE_TREE_SITTER
+#include "character.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 
 
 /* Dynamic loading of libtree-sitter.  */
@@ -339,13 +344,9 @@ init_treesit_functions (void)
      in Emacs's use cases.
 
    - Many tree-sitter functions take a TSPoint, which is basically a
-     line and column.  Emacs uses a gap buffer and does not keep
-     information about the line and column positions in a buffer, so
-     it's hard for us to pass it to tree-sitter.  Instead we just give
-     it dummy values.  But there are certain languages that does need
-     the line and column positions to work right, like Haskell.  So we
-     added optional line and column tracking.  See the linecol section
-     below.
+     line and column.  Languages that require valid coordinates on
+     incremental edits opt into line tracking.  For these parsers the
+     editor uses LF ranks and byte offsets from the parser's buffer.
 
    treesit.h has some commentary on the two main data structure for
    the parser and node.  treesit_sync_visible_region has some
@@ -1012,11 +1013,11 @@ treesit_buf_tracks_linecol_p (struct buffer *buf)
 }
 
 static void
-treesit_debug_validate_linecol (struct ts_linecol linecol)
+treesit_debug_validate_linecol (struct buffer *buf, struct ts_linecol linecol)
 {
-  eassert (linecol.bytepos <= Z_BYTE);
+  eassert (linecol.bytepos <= BUF_Z_BYTE (buf));
   ptrdiff_t unused;
-  ptrdiff_t lines = scan_buffer_lines (BEG_BYTE, linecol.bytepos, PTRDIFF_MAX,
+  ptrdiff_t lines = scan_buffer_lines (buf, BEG_BYTE, linecol.bytepos, PTRDIFF_MAX,
                                        &unused, false);
   eassert (lines + 1 == linecol.line);
 }
@@ -1025,18 +1026,19 @@ treesit_debug_validate_linecol (struct ts_linecol linecol)
    entire interval once, then locate the preceding LF only if we crossed
    a line.  Neither query changes narrowing or selective display.  */
 static struct ts_linecol
-treesit_linecol_of_pos (ptrdiff_t target, struct ts_linecol cache)
+treesit_linecol_of_pos (struct buffer *buf, ptrdiff_t target,
+                        struct ts_linecol cache)
 {
   if (!cache.bytepos)
     cache = TREESIT_BOB_LINECOL;
   if (TREESIT_DEBUG_LINECOL)
-    treesit_debug_validate_linecol (cache);
+    treesit_debug_validate_linecol (buf, cache);
   if (target == cache.bytepos)
     return cache;
 
   ptrdiff_t stop;
   bool forward = target > cache.bytepos;
-  ptrdiff_t lines = scan_buffer_lines (cache.bytepos, target,
+  ptrdiff_t lines = scan_buffer_lines (buf, cache.bytepos, target,
                                        forward ? PTRDIFF_MAX : -PTRDIFF_MAX,
                                        &stop, false);
   struct ts_linecol result = cache;
@@ -1046,11 +1048,11 @@ treesit_linecol_of_pos (ptrdiff_t target, struct ts_linecol cache)
   else
     {
       result.line += forward ? lines : -lines;
-      scan_buffer_lines (target, BEG_BYTE, -1, &stop, false);
+      scan_buffer_lines (buf, target, BEG_BYTE, -1, &stop, false);
       result.col = target - stop;
     }
   if (TREESIT_DEBUG_LINECOL)
-    treesit_debug_validate_linecol (result);
+    treesit_debug_validate_linecol (buf, result);
   return result;
 }
 
@@ -1223,21 +1225,24 @@ compute_new_linecol_by_change (struct ts_linecol pos_linecol,
   else if (target_bytepos - start_linecol.bytepos
 	   < eabs (target_bytepos - new_end_linecol.bytepos))
     {
-      new_linecol = treesit_linecol_of_pos (target_bytepos, start_linecol);
+      new_linecol = treesit_linecol_of_pos (current_buffer, target_bytepos,
+                                            start_linecol);
     }
   else
     {
-      new_linecol = treesit_linecol_of_pos (target_bytepos, new_end_linecol);
+      new_linecol = treesit_linecol_of_pos (current_buffer, target_bytepos,
+                                            new_end_linecol);
     }
 
   /* Now new_linecol is a valid linecol, scan from it to target_bytepos.  */
   if (new_linecol.bytepos != target_bytepos)
     {
-      new_linecol = treesit_linecol_of_pos (target_bytepos, new_linecol);
+      new_linecol = treesit_linecol_of_pos (current_buffer, target_bytepos,
+                                            new_linecol);
     }
 
   if (TREESIT_DEBUG_LINECOL)
-    treesit_debug_validate_linecol (new_linecol);
+    treesit_debug_validate_linecol (current_buffer, new_linecol);
 
   return new_linecol;
 }
@@ -1399,7 +1404,7 @@ treesit_linecol_maybe (ptrdiff_t pos, ptrdiff_t pos_byte,
       || !treesit_buf_tracks_linecol_p (current_buffer))
     return TREESIT_EMPTY_LINECOL;
 
-  return treesit_linecol_of_pos (pos_byte, cache);
+  return treesit_linecol_of_pos (current_buffer, pos_byte, cache);
 }
 
 /* Update each parser's tree after the user made an edit.  This function
@@ -1548,10 +1553,12 @@ treesit_sync_visible_region (Lisp_Object parser)
     ? XTS_PARSER (parser)->visi_end_linecol : TREESIT_EMPTY_LINECOL;
 
   struct ts_linecol buffer_begv_linecol = track_linecol
-    ? treesit_linecol_of_pos (BUF_BEGV_BYTE (buffer), BUF_TS_LINECOL_BEGV (buffer))
+    ? treesit_linecol_of_pos (buffer, BUF_BEGV_BYTE (buffer),
+                              BUF_TS_LINECOL_BEGV (buffer))
     : TREESIT_EMPTY_LINECOL;
   struct ts_linecol buffer_zv_linecol = track_linecol
-    ? treesit_linecol_of_pos (BUF_ZV_BYTE (buffer), BUF_TS_LINECOL_ZV (buffer))
+    ? treesit_linecol_of_pos (buffer, BUF_ZV_BYTE (buffer),
+                              BUF_TS_LINECOL_ZV (buffer))
     : TREESIT_EMPTY_LINECOL;
 
   if (track_linecol) eassert (visi_beg_linecol.bytepos == visible_beg);
@@ -1772,6 +1779,32 @@ treesit_call_after_change_functions (Lisp_Object parser, Lisp_Object ranges)
   unbind_to (count, Qnil);
 }
 
+/* A synchronous parse borrows one version of the parser's buffer.
+   Neither the input cursor nor a leaf pointer lives on the parser.  */
+struct treesit_input
+{
+  struct text_reader reader;
+  ptrdiff_t begin, end;
+};
+
+static const char *
+treesit_read_buffer (void *payload, uint32_t index, TSPoint position,
+                     uint32_t *bytes_read)
+{
+  struct treesit_input *input = payload;
+  if (!BUFFER_LIVE_P (input->reader.buffer)
+      || index >= input->end - input->begin)
+    {
+      *bytes_read = 0;
+      return NULL;
+    }
+  ptrdiff_t byte = input->begin + index;
+  const unsigned char *p = text_reader_at (&input->reader, byte);
+  ptrdiff_t stop = min (input->reader.end, input->end);
+  *bytes_read = stop - byte;
+  return (const char *) p;
+}
+
 /* Parse the buffer.  We don't parse until we have to.  When we have to,
    we call this function to parse and update the tree.  Return the
    affected ranges (a list of (BEG . END)).  If reparse didn't happen
@@ -1798,8 +1831,14 @@ treesit_ensure_parsed (Lisp_Object parser)
 
   TSParser *treesit_parser = XTS_PARSER (parser)->parser;
   TSTree *tree = XTS_PARSER (parser)->tree;
-  TSInput input = XTS_PARSER (parser)->input;
-
+  /* No Lisp calls, edits or restriction changes until parse returns.
+     The live buffer owns the version for this entire interval.  */
+  struct treesit_input source = {text_reader_for (buffer),
+                                 XTS_PARSER (parser)->visible_beg,
+                                 XTS_PARSER (parser)->visible_end};
+  eassert (source.begin == BUF_BEGV_BYTE (buffer));
+  eassert (source.end == BUF_ZV_BYTE (buffer));
+  TSInput input = {&source, treesit_read_buffer, TSInputEncodingUTF8};
   TSTree *new_tree = ts_parser_parse (treesit_parser, tree, input);
   /* This should be very rare (impossible, really): it only happens
      when 1) language is not set (impossible in Emacs because the user
@@ -1827,63 +1866,6 @@ treesit_ensure_parsed (Lisp_Object parser)
   return ranges;
 }
 
-/* This is the read function provided to tree-sitter to read from a
-   buffer.  It reads one character at a time and automatically skips
-   the gap.  */
-static const char*
-treesit_read_buffer (void *parser, uint32_t byte_index,
-		     TSPoint position, uint32_t *bytes_read)
-{
-  struct buffer *buffer = XBUFFER (((struct Lisp_TS_Parser *) parser)->buffer);
-  ptrdiff_t visible_beg = ((struct Lisp_TS_Parser *) parser)->visible_beg;
-  ptrdiff_t visible_end = ((struct Lisp_TS_Parser *) parser)->visible_end;
-  ptrdiff_t byte_pos = byte_index + visible_beg;
-  /* We will make sure visible_beg = BUF_BEGV_BYTE before re-parse (in
-     treesit_ensure_parsed), so byte_pos will never be smaller than
-     BUF_BEG_BYTE.  */
-  eassert (visible_beg = BUF_BEGV_BYTE (buffer));
-  eassert (visible_end = BUF_ZV_BYTE (buffer));
-
-  /* Read one character.  Tree-sitter wants us to set bytes_read to 0
-     if it reads to the end of buffer.  It doesn't say what it wants
-     for the return value in that case, so we just give it an empty
-     string.  */
-  char *beg;
-  int len;
-  /* This function could run from a user command, so it is better to
-     do nothing instead of raising an error.  (It was a pain in the a**
-     to decrypt mega-if-conditions in Emacs source, so I wrote the two
-     branches separately, you are welcome.)  */
-  if (!BUFFER_LIVE_P (buffer))
-    {
-      beg = NULL;
-      len = 0;
-    }
-  /* Reached visible end-of-buffer, tell tree-sitter to read no more.  */
-  else if (byte_pos >= visible_end)
-    {
-      beg = NULL;
-      len = 0;
-    }
-    /* Normal case, read a character.  We can't give tree-sitter the
-       whole buffer range because we move the gap around, realloc the
-       buffer, etc; and there's no way to invalidate the previously
-       given range in tree-sitter.  Move over, benchmark shows there's
-       very little difference between passing a whole chunk vs passing a
-       single char at once.  The only cost is funcall I guess.  */
-  else
-    {
-      beg = (char *) BUF_BYTE_ADDRESS (buffer, byte_pos);
-      len = BYTES_BY_CHAR_HEAD ((int) *beg);
-    }
-  /* We never let tree-sitter to parse buffers that large so this
-     assertion should never hit.  */
-  eassert (len < UINT32_MAX);
-  *bytes_read = (uint32_t) len;
-  return beg;
-}
-
-
 /*** Functions for parser and node object  */
 
 /* Wrap the parser in a Lisp_Object to be used in the Lisp
@@ -1906,8 +1888,6 @@ make_treesit_parser (Lisp_Object buffer, TSParser *parser,
   lisp_parser->buffer = buffer;
   lisp_parser->parser = parser;
   lisp_parser->tree = tree;
-  TSInput input = {lisp_parser, treesit_read_buffer, TSInputEncodingUTF8};
-  lisp_parser->input = input;
   lisp_parser->need_reparse = true;
   lisp_parser->visible_beg = BUF_BEGV_BYTE (XBUFFER (buffer));
   lisp_parser->visible_end = BUF_ZV_BYTE (XBUFFER (buffer));
@@ -1919,17 +1899,12 @@ make_treesit_parser (Lisp_Object buffer, TSParser *parser,
 
   if (tracks_linecol)
     {
-      struct buffer *old_buf = current_buffer;
-      set_buffer_internal (XBUFFER (buffer));
-
-      /* treesit_linecol_of_pos doesn't signal, so no need to
-	 unwind-protect.  */
+      struct buffer *buf = XBUFFER (buffer);
       lisp_parser->visi_beg_linecol
-	= treesit_linecol_of_pos (BEGV_BYTE, TREESIT_BOB_LINECOL);
+        = treesit_linecol_of_pos (buf, BUF_BEGV_BYTE (buf), TREESIT_BOB_LINECOL);
       lisp_parser->visi_end_linecol
-	= treesit_linecol_of_pos (ZV_BYTE, lisp_parser->visi_beg_linecol);
-
-      set_buffer_internal (old_buf);
+        = treesit_linecol_of_pos (buf, BUF_ZV_BYTE (buf),
+                                  lisp_parser->visi_beg_linecol);
     }
   else
     {
@@ -5077,7 +5052,7 @@ This is used for internal testing and debugging ONLY.  */)
 {
   treesit_check_position (pos, current_buffer);
   struct ts_linecol pos_linecol
-    = treesit_linecol_of_pos (CHAR_TO_BYTE (fix_position (pos)),
+    = treesit_linecol_of_pos (current_buffer, CHAR_TO_BYTE (fix_position (pos)),
 			      BUF_TS_LINECOL_POINT (current_buffer));
   return Fcons (make_fixnum (pos_linecol.line), make_fixnum (pos_linecol.col));
 }

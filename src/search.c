@@ -609,7 +609,7 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
                    bool allow_quit)
 {
   bool forward = *remaining > 0;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = text_reader_for (buf);
   while (from != limit)
     {
       ptrdiff_t first, last, next, found;
@@ -653,7 +653,7 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
       if (allow_quit && (found || from != limit))
         maybe_quit ();
       if (cache || allow_quit)
-        reader = text_reader_for (current_buffer);
+        reader = text_reader_for (buf);
     }
   return from;
 }
@@ -663,15 +663,15 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
    after the matching break, or at LIMIT_BYTE.  Never widen or invoke
    Lisp.  SELECTIVE also recognizes CR for selective display.  */
 ptrdiff_t
-scan_buffer_lines (ptrdiff_t start_byte, ptrdiff_t limit_byte, ptrdiff_t count,
-                   ptrdiff_t *byte_pos_ptr, bool selective)
+scan_buffer_lines (struct buffer *buf, ptrdiff_t start_byte, ptrdiff_t limit_byte,
+                   ptrdiff_t count, ptrdiff_t *byte_pos_ptr, bool selective)
 {
   bool forward = count > 0;
   *byte_pos_ptr = limit_byte;
   if (!count || (forward ? start_byte >= limit_byte : start_byte <= limit_byte))
     return 0;
 
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = text_reader_for (buf);
 #ifdef EMACS_CORE
   /* Selective display also counts CR, which the LF index excludes.  */
   if (reader.root && !selective)
@@ -692,7 +692,7 @@ scan_buffer_lines (ptrdiff_t start_byte, ptrdiff_t limit_byte, ptrdiff_t count,
     {
       ptrdiff_t remaining = count;
       *byte_pos_ptr = scan_line_segment (start_byte, limit_byte, &remaining,
-                                         current_buffer, NULL, false);
+                                         buf, NULL, false);
       return forward ? count - remaining : remaining - count;
     }
 

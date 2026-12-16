@@ -232,6 +232,44 @@
       (kill-buffer base)
       (kill-buffer indirect))))
 
+(declare-function internal--buffer-snapshot "editfns.c")
+(declare-function internal--snapshot-copy-text "editfns.c")
+
+(ert-deftest treesit-reparse-narrowed-cjk ()
+  "Read across leaves, then change versions and restrict from another buffer."
+  (skip-unless (and (fboundp 'internal--buffer-snapshot)
+                    (treesit-language-available-p 'json)))
+  (dolist (published '(nil t))
+    (with-temp-buffer
+      (let ((treesit-languages-require-line-column-tracking '(json)))
+        (insert "前[\"" (make-string 40000 ?𠀀) "\",\n\"かな한\"]後")
+        (goto-char 8192)
+        (insert "x")
+        (delete-char -1)
+        (let ((old (when published (internal--buffer-snapshot)))
+              (original (buffer-string)))
+          (narrow-to-region 2 (1- (point-max)))
+          (let* ((parser (treesit-parser-create 'json))
+                 (root (treesit-parser-root-node parser)))
+            (should-not (treesit-node-check root 'has-error))
+            (should (equal (treesit-node-text root t) (buffer-string)))
+            (unless published
+              (save-restriction
+                (widen)
+                (setq old (internal--buffer-snapshot))))
+            (insert "漢")
+            (garbage-collect)
+            (setq root (treesit-parser-root-node parser))
+            (should-not (treesit-node-check root 'has-error))
+            (should (equal (treesit-node-text root t) (buffer-string)))
+            (should (equal (internal--snapshot-copy-text old) original))
+            (goto-char (point-max))
+            (search-backward "\"かな한\"")
+            (narrow-to-region (point) (1- (point-max)))
+            (setq root (with-temp-buffer (treesit-parser-root-node parser)))
+            (should-not (treesit-node-check root 'has-error))
+            (should (equal (treesit-node-text root t) "\"かな한\""))))))))
+
 ;;; Linecol
 
 (ert-deftest treesit-linecol-basic ()

@@ -43,4 +43,21 @@
           (princ (format " linecol %.3f ms" ms))))
       (terpri))))
 
+(defun core-benchmark-parser-input ()
+  "Time a fresh JSON parse with a published 4 MiB string payload."
+  (require 'treesit)
+  (dotimes (_ 3)
+    (with-temp-buffer
+      (insert "\"" (make-string 1048576 ?𠀀) "\"")
+      (cf-emacs-buffer-snapshot)
+      (unless (internal--snapshot-root) (error "Missing full root"))
+      (let* ((parser (treesit-parser-create 'json))
+             (start (current-time))
+             (root (treesit-parser-root-node parser))
+             (ms (* 1000 (float-time (time-since start)))))
+        (unless (and (= (treesit-node-end root) (point-max))
+                     (not (treesit-node-check root 'has-error)))
+          (error "Invalid JSON parse"))
+        (princ (format "JSON %.3f ms\n" ms))))))
+
 ;;; line-motion-benchmark.el ends here

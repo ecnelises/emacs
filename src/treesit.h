@@ -80,8 +80,6 @@ struct Lisp_TS_Parser
   /* Pointer to the syntax tree.  Initially is NULL, so check for NULL
      before use.  */
   TSTree *tree;
-  /* Teaches tree-sitter how to read an Emacs buffer.  */
-  TSInput input;
   /* Re-parsing an unchanged buffer is not free for tree-sitter, so we
      only make it re-parse when need_reparse == true.  That usually
      means some change is made in the buffer.  But others could set

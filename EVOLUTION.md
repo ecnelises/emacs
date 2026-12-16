@@ -312,6 +312,16 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Tree-sitter input
+
+A synchronous parse now reads a leaf at a time from the parser's
+buffer. Switching the current buffer before requesting a reparse
+could previously send the line scanner past the end of unrelated
+text. The scanner now takes an explicit buffer. The JSON regression
+covers narrowing across a newline, supplementary Han characters,
+kana and Hangul, an edit, GC and a retained pre-edit snapshot.
+Existing Elisp and Scheme callers need no changes.
+
 ### Local literal searches
 
 `search-forward`, `search-backward` and literal patterns recognized

@@ -4440,8 +4440,8 @@ extern void update_echo_area (void);
 extern void truncate_echo_area (ptrdiff_t);
 extern void redisplay (void);
 extern ptrdiff_t count_lines (ptrdiff_t start_byte, ptrdiff_t end_byte);
-extern ptrdiff_t scan_buffer_lines (ptrdiff_t, ptrdiff_t, ptrdiff_t,
-                                    ptrdiff_t *, bool);
+extern ptrdiff_t scan_buffer_lines (struct buffer *, ptrdiff_t, ptrdiff_t,
+                                    ptrdiff_t, ptrdiff_t *, bool);
 extern ptrdiff_t display_count_lines (ptrdiff_t start_byte,
 				      ptrdiff_t limit_byte,
 				      ptrdiff_t count,
