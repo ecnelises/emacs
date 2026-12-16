@@ -100,15 +100,56 @@ Both cases warm the gap first and defer automatic GC. Initial capture,
 file I/O and independent result checks are outside the timed interval.
 The insertion still copies 16 MiB into the compatibility buffer.
 
+## Inserting text from a live buffer
+
+After before-change hooks run, `insert-buffer-substring` resolves source
+positions against the updated text. With two current full Unicode roots
+the destination retains the source leaves and both sides of its own
+insertion point. Partial leaves alias their immutable allocation and
+rebuild only their indexes. Self-insertion reads the previous root.
+A small slice can keep a larger allocation alive. Text properties still
+use editor intervals. The destination materializes the inserted bytes
+into its writable view without reading back the gap to construct a root.
+
+Run the following with a Terminal build. Each process creates a UTF-8
+file, opens it once, then inserts the entire source between two Han
+characters in each of three fresh buffers. Timings include growing the
+destination gap. File preparation and verification are outside the timer.
+
+```sh
+for mib in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+    --eval "(core-benchmark-buffer-insert $mib)"
+done
+```
+
+Local macOS medians compared with the build at `7bbc12baa24`. Peak RSS
+includes source preparation and all three trials in one process per size.
+
+| MiB | Previous median ms | Shared median ms | First in process ms (old / new) | Peak RSS MiB (old / new) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.545 | 0.019 | 6.208 / 1.569 | 29.4 / 30.3 |
+| 16 | 25.171 | 0.246 | 27.815 / 2.492 | 103.0 / 84.8 |
+| 100 | 136.665 | 1.559 | 147.287 / 7.302 | 445.8 / 341.2 |
+| 500 | 704.768 | 7.866 | 704.768 / 28.776 | 2059.0 / 1550.8 |
+
+For every size the Rope payload counter fell from the file length plus
+six bytes to zero. It excludes indexes and the writable view. These
+measurements cover a full source with a warm index. The first insertion
+in each shared-build process was slower than the subsequent two.
+In the Alpine Linux ARM64 guest the 100 MiB trial took 71.361 ms on
+first use and 12.991 ms at the median, with zero Rope payload bytes
+copied. The Linux writable view still requires a byte copy.
+
 ## Ordinary editing with a live root
 
 A complete current Unicode root enables immediate publication in
 `insert_1_both`, string and buffer insertion, `del_range_2` and ordinary
 same-encoding string replacement. All three insertion paths now share
 one update of bounds, markers, intervals and the text tick. Direct input
-is copied out of the candidate into the gap. Encoding conversions and
-buffer copies can stage bytes in unused gap space before building the
-candidate. The editor roots it across undo bookkeeping and installs it
+is materialized from the candidate into the gap. Encoding conversions
+and copies without two current Unicode roots can stage bytes in unused
+gap space before building the candidate. The editor roots it across undo bookkeeping and installs it
 on the base before after-change hooks. Narrowing still constrains the
 edit. Undo uses the same writers when replaying insertions and deletions.
 

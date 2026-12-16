@@ -53,7 +53,9 @@ fragments (void)
   CHECK (both && !emacs_rope_copied (both));
   parts[0] = both;
   struct emacs_rope *result = emacs_rope_insert (a, 2, parts, 1, &allocated);
-  CHECK (result && emacs_rope_copied (result) == 5);
+  CHECK (result && !emacs_rope_copied (result));
+  CHECK (emacs_rope_span (result, 0, &n) == emacs_rope_span (a, 0, &m));
+  CHECK (emacs_rope_span (result, 12, &n) == emacs_rope_span (a, 4, &m));
   CHECK (emacs_rope_span (result, 4, &n) == emacs_rope_span (b, 0, &m));
   emacs_rope_release (both);
   emacs_rope_release (a);

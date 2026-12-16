@@ -928,28 +928,23 @@ note_in_place_change (ptrdiff_t start)
   note_text_change (start, 0, 0, 0, false);
 }
 
-/* DATA is stable input, or NULL for bytes staged at the gap by a
-   conversion or buffer copy.  The text is still unchanged on entry.  */
+/* Publish the prepared text before exposing its new intervals to hooks.
+   Staged conversions already occupy the writable view.  */
 static void
-finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
-                  ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers)
+commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
+                  ptrdiff_t nbytes, bool before_markers)
 {
 #ifdef EMACS_CORE
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, PT, PT, data ? data : GPT_ADDR, nbytes, nchars)
-    : Qnil;
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     {
       record_gc_roots (&candidate, 1);
-      if (data && !emacs_rope_copy (next->rope, PT_BYTE - BEG_BYTE,
-                                    PT_BYTE - BEG_BYTE + nbytes, GPT_ADDR))
+      size_t start = PT_BYTE - BEG_BYTE;
+      if (!staged && !emacs_rope_materialize (XSNAPSHOT (candidate)->rope,
+                                              start, start + nbytes, GPT_ADDR))
         emacs_abort ();
     }
-  else
 #endif
-    if (data)
-      memcpy (GPT_ADDR, data, nbytes);
 
 #ifdef BYTE_COMBINING_DEBUG
   if (count_combining_before (GPT_ADDR, nbytes, PT, PT_BYTE)
@@ -988,6 +983,24 @@ finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
 			     before_markers);
 
   offset_intervals (current_buffer, PT, nchars);
+}
+
+/* DATA is stable input, or NULL for bytes staged at the gap by a
+   conversion or buffer copy.  The text is still unchanged on entry.  */
+static void
+finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
+                  ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers)
+{
+#ifdef EMACS_CORE
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, PT, PT, data ? data : GPT_ADDR, nbytes, nchars)
+    : Qnil;
+#else
+  Lisp_Object candidate = Qnil;
+#endif
+  if (NILP (candidate) && data)
+    memcpy (GPT_ADDR, data, nbytes);
+  commit_insertion (candidate, !data, nchars, nbytes, before_markers);
 }
 
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
@@ -1364,80 +1377,84 @@ static void
 insert_from_buffer_1 (struct buffer *buf,
 		      ptrdiff_t from, ptrdiff_t nchars, bool inherit)
 {
-  ptrdiff_t chunk, chunk_expanded;
+  if (nchars == 0)
+    return;
+
+  /* A hook can edit the source, including through an indirect view.
+     Resolve the byte bounds and borrow its version only afterwards.  */
+  prepare_to_modify_buffer (PT, PT, NULL);
+  if (!BUFFER_LIVE_P (buf) || from < BEG || nchars > BUF_Z (buf) - from)
+    error ("Source range no longer available");
   ptrdiff_t from_byte = buf_charpos_to_bytepos (buf, from);
   ptrdiff_t to_byte = buf_charpos_to_bytepos (buf, from + nchars);
   ptrdiff_t incoming_nbytes = to_byte - from_byte;
   ptrdiff_t outgoing_nbytes = incoming_nbytes;
   INTERVAL intervals;
 
-  if (nchars == 0)
-    return;
-
-  /* Make OUTGOING_NBYTES describe the text
-     as it will be inserted in this buffer.  */
-
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+  bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
+  bool target_multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+  if (!target_multi)
     outgoing_nbytes = nchars;
-  else if (NILP (BVAR (buf, enable_multibyte_characters)))
+  else if (!multi)
     {
-      ptrdiff_t outgoing_before_gap = 0;
-      ptrdiff_t outgoing_after_gap = 0;
-
-      if (from < BUF_GPT (buf))
-	{
-	  chunk =  BUF_GPT_BYTE (buf) - from_byte;
-	  if (chunk > incoming_nbytes)
-	    chunk = incoming_nbytes;
-	  outgoing_before_gap
-	    = count_size_as_multibyte (BUF_BYTE_ADDRESS (buf, from_byte),
-				       chunk);
-	}
-      else
-	chunk = 0;
-
-      if (chunk < incoming_nbytes)
-	outgoing_after_gap
-	  = count_size_as_multibyte (BUF_BYTE_ADDRESS (buf,
-						       from_byte + chunk),
-				     incoming_nbytes - chunk);
-
-      outgoing_nbytes = outgoing_before_gap + outgoing_after_gap;
+      outgoing_nbytes = 0;
+      for (ptrdiff_t pos = from_byte; pos < to_byte; )
+        {
+          ptrdiff_t end = pos < BUF_GPT_BYTE (buf)
+            ? min (to_byte, BUF_GPT_BYTE (buf)) : to_byte;
+          outgoing_nbytes += count_size_as_multibyte (BUF_BYTE_ADDRESS (buf, pos),
+                                                      end - pos);
+          pos = end;
+        }
     }
-
-  /* Do this before moving and increasing the gap,
-     because the before-change hooks might move the gap
-     or make it smaller.  */
-  prepare_to_modify_buffer (PT, PT, NULL);
 
   if (PT != GPT)
     move_edit_gap (PT, PT_BYTE);
   if (GAP_SIZE < outgoing_nbytes)
     make_gap (outgoing_nbytes - GAP_SIZE);
 
-  if (from < BUF_GPT (buf))
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+#ifdef EMACS_CORE
+  const struct emacs_rope *source = next ? buffer_text_rope (buf) : NULL;
+  if (source)
     {
-      chunk = BUF_GPT_BYTE (buf) - from_byte;
-      if (chunk > incoming_nbytes)
-	chunk = incoming_nbytes;
-      /* Record number of output bytes, so we know where
-	 to put the output from the second copy_text.  */
-      chunk_expanded
-	= copy_text (BUF_BYTE_ADDRESS (buf, from_byte),
-		     GPT_ADDR, chunk,
-		     ! NILP (BVAR (buf, enable_multibyte_characters)),
-		     ! NILP (BVAR (current_buffer, enable_multibyte_characters)));
+      /* A self-insertion reads the old immutable root throughout.  */
+      size_t allocated;
+      struct emacs_rope *slice = NULL;
+      if (from != BEG || nchars != BUF_Z (buf) - BEG)
+        {
+          slice = emacs_rope_slice (source, from - BEG, from - BEG + nchars,
+                                    &allocated);
+          if (!slice)
+            memory_full (incoming_nbytes);
+          source = slice;
+        }
+      next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
+                                      &source, 1, &allocated);
+      emacs_rope_release (slice);
+      if (!next->rope)
+        memory_full (incoming_nbytes);
+      consing_until_gc -= (ptrdiff_t) allocated;
+      Lisp_Object candidate;
+      XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+      commit_insertion (candidate, false, nchars, incoming_nbytes, false);
     }
   else
-    chunk_expanded = chunk = 0;
-
-  if (chunk < incoming_nbytes)
-    copy_text (BUF_BYTE_ADDRESS (buf, from_byte + chunk),
-	       GPT_ADDR + chunk_expanded, incoming_nbytes - chunk,
-	       ! NILP (BVAR (buf, enable_multibyte_characters)),
-	       ! NILP (BVAR (current_buffer, enable_multibyte_characters)));
-
-  finish_insertion (begin_buffer_edit (), NULL, nchars, outgoing_nbytes, false);
+#endif
+    {
+      /* Recompute the split after moving the gap for a self-copy.  */
+      ptrdiff_t written = 0;
+      for (ptrdiff_t pos = from_byte; pos < to_byte; )
+        {
+          ptrdiff_t end = pos < BUF_GPT_BYTE (buf)
+            ? min (to_byte, BUF_GPT_BYTE (buf)) : to_byte;
+          written += copy_text (BUF_BYTE_ADDRESS (buf, pos), GPT_ADDR + written,
+                                end - pos, multi, target_multi);
+          pos = end;
+        }
+      eassert (written == outgoing_nbytes);
+      finish_insertion (next, NULL, nchars, outgoing_nbytes, false);
+    }
 
   /* Get the intervals for the part of the string we are inserting.  */
   intervals = buffer_intervals (buf);

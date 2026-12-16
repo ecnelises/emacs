@@ -382,6 +382,15 @@ Old snapshots held by extensions remain immutable and fail the current
 tick check. The public Elisp and Scheme edit protocols are unchanged.
 Without an enclosing current version, capture can still replay recorded
 changes.
+
+With complete Unicode roots, `insert-buffer-substring` retains the
+source range directly, including when the source is an indirect view
+or the destination itself. A before-change hook can alter the source.
+The editor now resolves byte positions after that hook and signals an
+error if the source died or the requested characters no longer exist.
+Hooks that edit the source should leave the selected range valid.
+The Elisp signature and Scheme protocol are unchanged.
+
 A narrowed transaction selects the current full root when available.
 It checks every range against the view before translating offsets to the
 full root. Buffer writes and hooks stay inside the original restriction.

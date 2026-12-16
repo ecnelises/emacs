@@ -313,9 +313,14 @@ that change alignment can still require copying.  See BUFFER.md for measurements
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds
 share immutable text blocks and index pages across snapshots.  A single
-edit can share both untouched sides of a leaf.  With only a partial
-snapshot, the editor records changes for later capture.  Changing the
-restriction or losing part of that history can still require a full scan.  For edits submitted through cf-emacs-apply-edits
+edit can share both untouched sides of a leaf.  When both buffers
+have current full Unicode roots, insert-buffer-substring shares the
+source text, including partial leaves.  The destination still needs
+a writable view.  With only a partial snapshot, the editor records
+changes for later capture.  Changing the restriction or losing part
+of that history can still require a full scan.
+
+For edits submitted through cf-emacs-apply-edits
 or Chez, the editor builds a complete Rope version before running
 modification hooks.  It copies each replacement from that version
 into the gap and publishes the root after all hooks succeed.  A hook

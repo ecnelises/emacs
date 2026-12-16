@@ -693,6 +693,71 @@
       (kill-buffer base)
       (kill-buffer peer))))
 
+(ert-deftest core-snapshot-insert-buffer-share ()
+  (let* ((source (generate-new-buffer "rope-source"))
+         (view (make-indirect-buffer source "rope-view"))
+         (target (generate-new-buffer "rope-target"))
+         (part (concat "𠀀" (make-string 400000 ?漢) "한か\u3099"))
+         (expected (concat "前" part "後")))
+    (unwind-protect
+        (progn
+          (with-current-buffer source
+            (insert "a" (propertize part 'face 'bold) "b")
+            (internal--buffer-snapshot))
+          (with-current-buffer view
+            (narrow-to-region 2 (1- (point-max))))
+          (with-current-buffer target
+            (insert "前後")
+            (internal--buffer-snapshot)
+            (buffer-enable-undo)
+            (goto-char 2)
+            (undo-boundary)
+            (let ((marker (copy-marker (point) t)))
+              (insert-buffer-substring view)
+              (should (= marker (point))))
+            (should (eq (get-text-property 2 'face) 'bold))
+            (should (zerop (internal--snapshot-copied-bytes
+                            (core-snapshot--published expected))))
+            (with-current-buffer source (erase-buffer))
+            (kill-buffer source)
+            (garbage-collect)
+            (core-snapshot--published expected)
+            (should (equal expected (internal--snapshot-copy-text
+                                     (internal--buffer-snapshot))))
+            (primitive-undo 1 buffer-undo-list)
+            (core-snapshot--published "前後")))
+      (dolist (b (list view source target))
+        (when (buffer-live-p b) (kill-buffer b))))))
+
+(ert-deftest core-snapshot-insert-buffer-hooks ()
+  (with-temp-buffer
+    (let ((source (current-buffer)))
+      (insert "abc")
+      (internal--buffer-snapshot)
+      (with-temp-buffer
+        (internal--buffer-snapshot)
+        (let ((before-change-functions
+               (list (lambda (&rest _)
+                       (with-current-buffer source
+                         (erase-buffer)
+                         (insert "漢𠀀c"))
+                       (garbage-collect)))))
+          (insert-buffer-substring source 2 4))
+        (core-snapshot--published "𠀀c")
+        (let ((before-change-functions
+               (list (lambda (&rest _)
+                       (with-current-buffer source (delete-region 2 4))))))
+          (should-error (insert-buffer-substring source)))
+        (core-snapshot--published "𠀀c"))
+      (goto-char (point-max))
+      (insert "𠀀c")
+      (goto-char 2)
+      (let ((old (internal--snapshot-root)))
+        (insert-buffer-substring source)
+        (should (zerop (internal--snapshot-copied-bytes
+                        (core-snapshot--published "漢漢𠀀c𠀀c"))))
+        (should (equal "漢𠀀c" (internal--snapshot-copy-text old)))))))
+
 (ert-deftest core-snapshot-middle-edits ()
   ;; The four-byte scalar straddles the first MiB.  Move through more
   ;; than one checkpoint in each direction, then change the gap width.

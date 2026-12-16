@@ -953,6 +953,45 @@ emacs_rope_end (const emacs_rope *rope)
               : emacs_rope_position {};
 }
 
+// Append a validated character range, including partial boundary leaves.
+// An empty range needs no lookup, even at the end of an empty root.
+static bool
+append_range (emacs_rope &result, const emacs_rope &source,
+              size_t start, size_t end)
+{
+  if (start < end)
+    {
+      const auto &index = source.index;
+      size_t first = index.locate (start, true);
+      size_t last = index.locate (end, true);
+      auto edge = [&] (size_t slot, size_t from, size_t to) {
+        auto entry = index[slot];
+        const Leaf &leaf = entry.leaf;
+        size_t origin = entry.character_end - leaf.characters;
+        size_t a = leaf.byte_at (from - origin);
+        size_t b = leaf.byte_at (to - origin);
+        return result.index_leaf ({leaf.data, leaf.data.get () + a}, b - a);
+      };
+      auto entry = index[first];
+      if (first < last && start > entry.character_end - entry.leaf.characters)
+        {
+          if (!edge (first, start, entry.character_end))
+            return false;
+          ++first;
+        }
+      if (first < last)
+        result.index.retain (index, first, last);
+      if (last < index.size ())
+        {
+          auto tail = index[last];
+          size_t origin = tail.character_end - tail.leaf.characters;
+          if (end > origin && !edge (last, std::max (origin, start), end))
+            return false;
+        }
+    }
+  return true;
+}
+
 emacs_rope *
 emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
                   size_t *allocated)
@@ -962,36 +1001,8 @@ try
     if (!source || start > end || end > source->index.characters ())
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
-    if (start < end)
-      {
-        const auto &index = source->index;
-        size_t first = index.locate (start, true);
-        size_t last = index.locate (end, true);
-        auto edge = [&] (size_t slot, size_t from, size_t to) {
-          auto entry = index[slot];
-          const Leaf &leaf = entry.leaf;
-          size_t origin = entry.character_end - leaf.characters;
-          size_t a = leaf.byte_at (from - origin);
-          size_t b = leaf.byte_at (to - origin);
-          return result->index_leaf ({leaf.data, leaf.data.get () + a}, b - a);
-        };
-        auto entry = index[first];
-        if (first < last && start > entry.character_end - entry.leaf.characters)
-          {
-            if (!edge (first, start, entry.character_end))
-              return nullptr;
-            ++first;
-          }
-        if (first < last)
-          result->index.retain (index, first, last);
-        if (last < index.size ())
-          {
-            auto tail = index[last];
-            size_t origin = tail.character_end - tail.leaf.characters;
-            if (end > origin && !edge (last, std::max (origin, start), end))
-              return nullptr;
-          }
-      }
+    if (!append_range (*result, *source, start, end))
+      return nullptr;
     *allocated = result->allocation ();
     return result.release ();
   }
@@ -1375,12 +1386,11 @@ try
         bytes += parts[i]->index.bytes ();
       }
     auto root = std::make_unique<emacs_rope> ();
-    Editor editor {*source, *root, 0, 0, 0, {}};
-    if (!editor.advance (offset, true) || !editor.flush ())
+    if (!append_range (*root, *source, 0, offset))
       return nullptr;
     for (size_t i = 0; i < count; ++i)
       root->index.retain (parts[i]->index, 0, parts[i]->index.size ());
-    if (!editor.advance (original, true) || !editor.flush ()
+    if (!append_range (*root, *source, offset, original)
         || root->index.bytes () != bytes)
       return nullptr;
     *allocated = root->allocation ();

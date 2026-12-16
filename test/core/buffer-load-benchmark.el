@@ -63,4 +63,45 @@ Use the symbol `middle' instead to time navigation and a midpoint edit."
                 (kill-buffer buf)))))
       (delete-file path))))
 
+(defun core-benchmark-buffer-insert (mib)
+  "Insert a live MIB MiB source into three fresh Unicode buffers."
+  (let ((path (make-temp-file "buffer-insert-"))
+        (row (concat "😀中" (make-string 56 ?x) "\n"))
+        (coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix))
+    (unwind-protect
+        (progn
+          (with-temp-buffer
+            (insert row)
+            (dotimes (_ 14) (insert-buffer-substring (current-buffer)))
+            (dotimes (_ mib)
+              (write-region (point-min) (point-max) path t 'silent)))
+          (with-temp-buffer
+            (insert-file-contents path)
+            (let ((source (current-buffer)) (size (buffer-size)))
+              (internal--buffer-snapshot)
+              (dotimes (_ 3)
+                (with-temp-buffer
+                  (insert "前後")
+                  (goto-char 2)
+                  (internal--buffer-snapshot)
+                  (garbage-collect)
+                  (let* ((start (current-time))
+                         (_copy (insert-buffer-substring source))
+                         (elapsed (float-time (time-since start)))
+                         (root (internal--snapshot-root)))
+                    (unless (and (= (buffer-size) (+ size 2))
+                                 (= (position-bytes (point)) (+ 4 (* mib 1048576)))
+                                 (eq root (internal--snapshot-restrict root))
+                                 (equal row (internal--snapshot-copy-text
+                                             root 1 (1+ (length row))))
+                                 (equal row (buffer-substring-no-properties
+                                             (- (point) (length row)) (point)))
+                                 (eq (char-after) ?後))
+                      (error "Incorrect buffer insertion"))
+                    (princ (format "%d MiB %.3f ms, %d payload bytes copied by Rope\n"
+                                   mib (* 1000 elapsed)
+                                   (internal--snapshot-copied-bytes root)))))))))
+      (delete-file path))))
+
 ;;; buffer-load-benchmark.el ends here
