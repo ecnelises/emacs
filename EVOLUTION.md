@@ -336,6 +336,10 @@ and killing the base clears it. Portable dumps omit this runtime state.
 Ordinary edits can therefore leave a stale baseline resident until
 the next capture. Line motion checks the character tick, multibyte
 mode, origin and both lengths before using the shared LF index.
+String extraction uses the same check, including when recording a
+deletion for undo. Text properties still come from editor intervals.
+The public substring functions retain their existing signatures and
+one-based buffer positions. No Scheme offset conversion changes.
 
 A later full-buffer save can replay ordinary edits since that capture.
 If the view extends outside the root or the tick has changed, ordinary

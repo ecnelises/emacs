@@ -112,7 +112,9 @@ its storage.  If the cached snapshot covers the whole buffer, a batch
 edit in the narrowed region also updates the full snapshot for the
 next save.  The base buffer keeps the last published root across garbage
 collection.  Base and indirect views use its line index for forward and
-backward motion when it covers the whole current text.  An edit
+backward motion when it covers the whole current text.  The same root
+supplies buffer-string, buffer-substring and deleted text for undo.
+Ordinary edits invalidate these reads until the next capture.  An edit
 still targets the view that requested it and respects its read-only
 state and narrowing.  Offsets start at zero within the accessible text.
 A text edit through any view invalidates pending edits on the others.

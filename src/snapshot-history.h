@@ -4,6 +4,22 @@
 
 #include "core/snapshot.h"
 
+/* Borrow the current full text only until the next allocation or
+   callback.  A stale root is still useful as a recapture baseline.  */
+static inline const struct emacs_rope *
+current_buffer_rope (void)
+{
+  struct buffer *owner = current_buffer->base_buffer
+    ? current_buffer->base_buffer : current_buffer;
+  Lisp_Object root = BVAR (owner, snapshot_root);
+  if (NILP (root) || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return NULL;
+  const struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  return (s->version == CHARS_MODIFF && s->begin == BEG
+          && s->characters == Z - BEG && s->bytes == Z_BYTE - BEG_BYTE)
+    ? s->rope : NULL;
+}
+
 /* Owned by buffer_text so indirect buffers see the same byte shifts.
    A history holds no text, Lisp objects or references to old roots.  */
 struct snapshot_history

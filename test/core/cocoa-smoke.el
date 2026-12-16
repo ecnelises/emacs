@@ -1005,6 +1005,7 @@
                           core-save-async-event-loop core-save-async-conflict
                           core-save-async-roundtrip core-save-async-abort
                           core-marker-relocation core-marker-indirect-undo
+                          core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion
                           core-snapshot-indirect-shared-root
                           core-snapshot-enclosing-view core-save-async-after-narrowed-read

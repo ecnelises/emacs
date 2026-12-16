@@ -1564,6 +1564,20 @@ from adjoining text, if those properties are sticky.  */)
 Lisp_Object
 make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
 {
+#ifdef EMACS_CORE
+  /* Resolve distant bounds without walking the mutable text or
+     installing temporary markers in the editor's position cache.  */
+  const struct emacs_rope *rope = current_buffer_rope ();
+  if (rope && Z_BYTE != Z)
+    {
+      size_t first, last;
+      if (!emacs_rope_byte_offset (rope, start - BEG, &first)
+          || !emacs_rope_byte_offset (rope, end - BEG, &last))
+        emacs_abort ();
+      return make_buffer_string_both (start, BEG_BYTE + first,
+                                      end, BEG_BYTE + last, props);
+    }
+#endif
   ptrdiff_t start_byte = CHAR_TO_BYTE (start);
   ptrdiff_t end_byte = CHAR_TO_BYTE (end);
 
@@ -1590,34 +1604,30 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
 			 ptrdiff_t end, ptrdiff_t end_byte, bool props)
 {
   Lisp_Object result, tem, tem1;
-  ptrdiff_t beg0, end0, beg1, end1, size;
-
-  if (start_byte < GPT_BYTE && GPT_BYTE < end_byte)
-    {
-      /* Two regions, before and after the gap.  */
-      beg0 = start_byte;
-      end0 = GPT_BYTE;
-      beg1 = GPT_BYTE + GAP_SIZE - BEG_BYTE;
-      end1 = end_byte + GAP_SIZE - BEG_BYTE;
-    }
-  else
-    {
-      /* The only region.  */
-      beg0 = start_byte;
-      end0 = end_byte;
-      beg1 = -1;
-      end1 = -1;
-    }
-
   if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
     result = make_uninit_multibyte_string (end - start, end_byte - start_byte);
   else
     result = make_uninit_string (end - start);
 
-  size = end0 - beg0;
-  memcpy (SDATA (result), BYTE_POS_ADDR (beg0), size);
-  if (beg1 != -1)
-    memcpy (SDATA (result) + size, BEG_ADDR + beg1, end1 - beg1);
+  /* Resolve storage after allocation.  Neither source pointer may
+     survive a call to a fontification hook.  */
+  unsigned char *dest = SDATA (result);
+#ifdef EMACS_CORE
+  const struct emacs_rope *rope = current_buffer_rope ();
+  if (rope)
+    {
+      if (!emacs_rope_copy (rope, start_byte - BEG_BYTE, end_byte - BEG_BYTE, dest))
+        emacs_abort ();
+    }
+  else
+#endif
+    {
+      ptrdiff_t split = clip_to_bounds (start_byte, GPT_BYTE, end_byte);
+      if (start_byte < split)
+        memcpy (dest, BYTE_POS_ADDR (start_byte), split - start_byte);
+      if (split < end_byte)
+        memcpy (dest + (split - start_byte), BYTE_POS_ADDR (split), end_byte - split);
+    }
 
   /* If desired, update and copy the text properties.  */
   if (props)

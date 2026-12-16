@@ -117,6 +117,29 @@ The benchmark checks the position sum and disables the region cache
 in both cases. It excludes capture, uses repeated targets and measures
 neither interactive redisplay nor short-distance motion.
 
+## Live substring reads
+
+`current_buffer_rope` supplies the same full-version check to line
+motion and string extraction. For multibyte text with non-ASCII bytes,
+`make_buffer_string` converts both scalar endpoints through the sparse
+leaf indexes. After allocating the result, `make_buffer_string_both`
+reacquires the root and copies only the requested bytes into the Lisp
+string. This also supplies deleted text for undo. The editor continues
+to handle intervals and fontification. No leaf pointer crosses a hook.
+When the guard fails, the fallback splits the range at the current gap.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el -f core-benchmark-substrings
+```
+
+A macOS Terminal run measured 1,000 scattered 32-character reads from
+1.2 million mixed Unicode characters. Three fresh buffers per path gave
+median totals of 2.867 ms before capture and 0.894 ms after publication.
+Both returned 58,750 bytes. This excludes preparing the buffer and
+capturing the root. The benchmark measures allocation and copying of
+plain strings. The regression test also checks properties, undo, raw
+bytes and 500 ranges against an independent flat string.
+
 ## Baseline
 
 Run `cmake --preset core` and `cmake --build --preset core --target benchmark-buffer`
