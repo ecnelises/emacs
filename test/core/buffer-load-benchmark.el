@@ -3,12 +3,39 @@
 
 (require 'cf-emacs-snapshot)
 
+(defun core-benchmark--compact (snapshot size row)
+  "Keep SNAPSHOT live across deletion and undo in a SIZE character buffer."
+  (let* ((undo-outer-limit nil)
+         (gc-cons-threshold most-positive-fixnum)
+         (at (/ size 8))
+         (end (- size at)))
+    (buffer-enable-undo)
+    (setq buffer-undo-list nil)
+    (delete-region (1+ at) (1+ end))
+    (let* ((before (gap-size))
+           (start (current-time))
+           (_gc (garbage-collect))
+           (elapsed (float-time (time-since start)))
+           (after (gap-size))
+           (rss (alist-get 'rss (process-attributes (emacs-pid))))
+           (tick (current-time)))
+      (primitive-undo 1 buffer-undo-list)
+      (let ((undo (float-time (time-since tick))))
+        (unless (and (= (buffer-size) size)
+                     (equal row (cf-emacs-snapshot-text snapshot at (+ at (length row))))
+                     (equal row (buffer-substring-no-properties
+                                 (1+ at) (+ 1 at (length row)))))
+          (error "Incorrect version after compaction and undo"))
+        (princ (format "compact gap %d -> %d bytes, GC %.3f ms, RSS %s KiB, undo %.3f ms\n"
+                       before after (* 1000 elapsed) (or rss "unknown") (* 1000 undo)))))))
+
 (defun core-benchmark-buffer-load (&optional mib detect append-test)
   "Time a UTF-8 visit of MIB MiB (default 16) and its first snapshot.
 With DETECT, let Emacs choose the coding system.
 With APPEND-TEST, also time the first insertion at the end of the file.
 Use the symbol `middle' instead to time navigation and a midpoint edit.
-Use `growth' to paste 96 KiB at the midpoint with the gap at EOF."
+Use `growth' to paste 96 KiB at the midpoint with the gap at EOF.
+Use `compact' to delete the middle three quarters and measure GC and undo."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-load-"))
         (row (concat "😀中" (make-string 56 ?x) "\n"))
@@ -42,7 +69,10 @@ Use `growth' to paste 96 KiB at the midpoint with the gap at EOF."
                                      (* 1000 (float-time (time-subtract loaded start)))
                                      (* 1000 (float-time (time-subtract end loaded)))
                                      (* 1000 (float-time (time-subtract end start)))))
-                      (when append-test
+                      (when (eq append-test 'compact)
+                        (core-benchmark--compact snapshot size row)
+                        (set-buffer-modified-p nil))
+                      (when (and append-test (not (eq append-test 'compact)))
                         (when (eq append-test 'growth)
                           (goto-char (point-max))
                           (insert "x")

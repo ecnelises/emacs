@@ -358,11 +358,17 @@ keeps a gap buffer alongside the Rope.  On macOS large contiguous
 loads can share their initial pages through copy-on-write.  For edits
 that jump between opposite ends, the editor can keep the middle pages
 in place and rebuild the short outer ranges from the Rope.  For
-interior edits with a current full Rope, the malloc backend restores
+interior edits with a current full Rope, the editor restores
 the crossed range from the Rope.  When a paste needs a larger gap to
 the left, it restores the suffix once at its final address.  On macOS
 aligned pages can stay shared until written.  Edits that change
-alignment can still require copying.  See BUFFER.md for measurements.
+alignment can still require copying.
+
+After a large deletion, garbage collection can shrink the writable
+view and restore the surviving suffix from the Rope.  On macOS the
+editor returns unused pages of large views directly to the system.
+Undo and older snapshots can still retain the deleted text.  See
+BUFFER.md for memory measurements and collection costs.
 
 On macOS and Linux, Chez input drains through the event loop so a
 slow script can wait while Emacs handles other events.  CMake builds

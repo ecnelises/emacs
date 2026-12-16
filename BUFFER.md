@@ -1204,7 +1204,7 @@ editor copies only the prefix before `a` and suffix after `b` from the
 current full Rope, then restores both NUL anchors. An exact jump from
 the start to the end needs no payload copy.
 
-The malloc backend reserves 16 KiB outside the logical view for
+The default CMake backend reserves 16 KiB outside the logical view for
 allocations of at least 1 MiB. The base buffer and indirect buffers
 share the offset. Reallocation and free use the original allocation
 address. Dumped buffers contain only the logical view and anchors.
@@ -1241,7 +1241,7 @@ through GC.
 
 ### Restoring the crossed interval
 
-For normal edits on the malloc backend with a current full Unicode
+For normal edits on the default backend with a current full Unicode
 root, the editor can reconstruct either side of the gap directly from
 the immutable version. It updates the gap position at Unicode scalar
 boundaries and checks for quit every 1,048,576 characters. The test
@@ -1282,7 +1282,7 @@ midpoint insertion and 1.702 ms median with separate leaf storage.
 `prepare_edit_space` counts the bytes being removed as available space.
 It reserves any shortfall while the old length and root are still valid.
 A gap inside the replacement can stay there. For a gap to the right,
-the malloc backend with a full current root grows the allocation and
+the default backend with a full current root grows the allocation and
 restores the suffix starting at the end of the replaced range directly
 at its final address. This removes the intermediate leftward move and
 second gap. For a gap to the left, it first restores the crossed prefix.
@@ -1319,6 +1319,55 @@ writable view. The regression tests exercise narrowed indirect
 views, self-replacement across the gap, undo and recursive fontification.
 Switching to unibyte mode checks physical UTF-8 bytes independently of
 the published multibyte version.
+
+### Reclaiming space after deletion
+
+Previously the default malloc path ignored negative gap growth requests.
+At GC, the editor now checks the base buffer once for all indirect views.
+With a current full Unicode root, it can shrink the allocation first and
+restore the surviving suffix at its new offset from the root. The prefix,
+point, gap position, markers and modification tick stay unchanged. Both
+NUL anchors are restored before input resumes. Decoder and regexp users
+can inhibit shrinking while borrowing storage.
+
+To bound work relative to reclaimed space, excess capacity must be at
+least 512 KiB and at least half the remaining byte length. The target gap
+is 10% of the end byte position clamped to 20 through 2000 bytes. On macOS
+a suffix of at least 1 MiB rounds the reduction down to whole pages for
+copy-on-write. A stale or missing root skips this optimization. The
+legacy relocating and mmap allocators keep their existing shrink policy.
+
+On macOS the default backend switches at 1 MiB to a private anonymous
+mapping. Shrinking unmaps the unused tail. Growth beyond the page-rounded
+capacity transfers the mapping with `mach_vm_copy` or falls back to a
+byte copy. A view that shrinks below the threshold stays mapped until
+freed. This avoids the large allocation cache retaining successive tails
+across repeated deletion and undo. Linux uses realloc and copies the
+suffix from immutable leaves. In both cases the editor still needs a
+writable view of the surviving text.
+
+Run `(core-benchmark-buffer-load $mib nil 'compact)` with the direct
+UTF-8 benchmark. It holds the original snapshot, deletes the middle
+three quarters, forces one GC, samples process RSS and undoes the edit.
+The macOS Terminal table compares 4591d0cc093 with this change. Values
+are medians over three visits per process, one process per build and
+size. RSS is sampled **after GC and before undo**. It includes shared
+mappings, retained versions and allocator caches. It does not measure
+peak memory or unique physical pages.
+
+| MiB | RSS MiB (old / new) | GC ms (old / new) | Undo ms (old / new) |
+| ---: | ---: | ---: | ---: |
+| 1 | 27.4 / 27.5 | 3.004 / 2.836 | 0.044 / 0.026 |
+| 16 | 62.8 / 45.9 | 2.826 / 2.862 | 0.056 / 0.039 |
+| 100 | 248.3 / 160.0 | 3.288 / 3.270 | 0.395 / 0.216 |
+| 500 | 1140.7 / 702.3 | 3.225 / 4.355 | 1.511 / 0.913 |
+
+At 500 MiB the gap fell from 393,232,384 bytes to 16,384 bytes.
+GC took an extra 1.13 ms. In a separate 500 MiB growth benchmark the
+96 KiB midpoint paste took 2.324 / 2.352 ms. In the Linux ARM64 guest
+the new 100 MiB compaction run retained a 2000-byte gap and measured
+166.1 MiB RSS, 6.477 ms GC and 11.145 ms undo. Undo can require
+reallocating space immediately after GC.
 
 ## Baseline
 

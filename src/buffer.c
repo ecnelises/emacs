@@ -26,6 +26,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#ifdef __APPLE__
+# include <mach/mach.h>
+# include <mach/mach_vm.h>
+# include <sys/mman.h>
+#endif
 
 #include "lisp.h"
 #include "intervals.h"
@@ -1863,6 +1868,48 @@ No argument or nil as argument means do this for the current buffer.  */)
   return Qnil;
 }
 
+/* Shrink a mostly empty writable view without moving its suffix through
+   the deleted bytes.  The current version owns that suffix independently
+   of the allocation, including when an indirect buffer made the edit.  */
+static void
+compact_buffer_gap (struct buffer *b)
+{
+  ptrdiff_t keep = clip_to_bounds (GAP_BYTES_MIN, BUF_Z_BYTE (b) / 10,
+                                   GAP_BYTES_DFL);
+  ptrdiff_t remove = BUF_GAP_SIZE (b) - keep;
+  if (remove <= 0)
+    return;
+#ifdef BUFFER_VIEW_RESERVE
+  ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
+  /* Bound the work done during GC, even if realloc moves the prefix.  */
+  if (remove < 512 * 1024 || remove < bytes / 2 || !buffer_text_rope (b))
+    {
+# ifdef DOUG_LEA_MALLOC
+      make_gap_1 (b, -remove);
+# endif
+      return;
+    }
+
+  ptrdiff_t first = BUF_GPT_BYTE (b) - BEG_BYTE;
+# ifdef __APPLE__
+  /* Preserve the page offset of a large suffix for copy-on-write.  */
+  if (bytes - first >= 1024 * 1024)
+    remove -= remove % getpagesize ();
+# endif
+  block_input ();
+  enlarge_buffer_text (b, -remove);
+  BUF_GAP_SIZE (b) -= remove;
+  if (first < bytes
+      && !emacs_rope_materialize (buffer_text_rope (b), first, bytes,
+                                  BUF_GAP_END_ADDR (b)))
+    emacs_abort ();
+  *BUF_GPT_ADDR (b) = *BUF_Z_ADDR (b) = 0;
+  unblock_input ();
+#else
+  make_gap_1 (b, -remove);
+#endif
+}
+
 /* Truncate undo list and shrink the gap of BUFFER.  */
 
 void
@@ -1883,18 +1930,8 @@ compact_buffer (struct buffer *buffer)
       if (!EQ (BVAR(buffer, undo_list), Qt))
 	truncate_undo_list (buffer);
 
-      /* Shrink buffer gaps.  */
       if (!buffer->text->inhibit_shrinking)
-	{
-	  /* If a buffer's gap size is more than 10% of the buffer
-	     size, or larger than GAP_BYTES_DFL bytes, then shrink it
-	     accordingly.  Keep a minimum size of GAP_BYTES_MIN bytes.  */
-	  ptrdiff_t size = clip_to_bounds (GAP_BYTES_MIN,
-					   BUF_Z_BYTE (buffer) / 10,
-					   GAP_BYTES_DFL);
-	  if (BUF_GAP_SIZE (buffer) > size)
-	    make_gap_1 (buffer, -(BUF_GAP_SIZE (buffer) - size));
-	}
+        compact_buffer_gap (buffer);
       BUF_COMPACT (buffer) = BUF_MODIFF (buffer);
     }
 }
@@ -4680,9 +4717,55 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
   b->text->beg = p;
 #ifdef BUFFER_VIEW_RESERVE
   b->text->headroom = b->text->tailroom = 0;
+# ifdef __APPLE__
+  b->text->mapped_bytes = 0;
+# endif
 #endif
   unblock_input ();
 }
+
+#if defined BUFFER_VIEW_RESERVE && defined __APPLE__
+/* Large writable views use private anonymous pages.  Returning the tail
+   directly avoids retaining a different large malloc block on each
+   delete/undo cycle.  Keep a small view mapped once it has crossed the
+   threshold, so shrinking never requires a second allocation.  */
+static unsigned char *
+resize_mapped_view (struct buffer_text *text, unsigned char *base,
+                    size_t used, size_t requested)
+{
+  size_t page = getpagesize ();
+  size_t size = (requested + page - 1) & -page;
+  size_t old = text->mapped_bytes;
+  if (size <= old)
+    {
+      if (size < old && munmap (base + size, old - size) != 0)
+        emacs_abort ();
+    }
+  else
+    {
+      unsigned char *dest = mmap (NULL, size, PROT_READ | PROT_WRITE,
+                                  MAP_PRIVATE | MAP_ANON, -1, 0);
+      if (dest == MAP_FAILED)
+        return NULL;
+      if (old)
+        {
+          if (mach_vm_copy (mach_task_self (), (uintptr_t) base, old,
+                            (uintptr_t) dest) != KERN_SUCCESS)
+            memcpy (dest, base, old);
+          if (munmap (base, old) != 0)
+            emacs_abort ();
+        }
+      else if (base)
+        {
+          memcpy (dest, base, used);
+          xfree (base);
+        }
+      base = dest;
+    }
+  text->mapped_bytes = size;
+  return base;
+}
+#endif
 
 /* Enlarge buffer B's text buffer by DELTA bytes.  DELTA < 0 means
    shrink it.  */
@@ -4721,12 +4804,22 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
   /* Only the allocation base may be reallocated.  Preserve the existing
      offset across growth, including when the allocator moves the block.  */
   unsigned char *base = b->text->beg;
-  p = xrealloc (base ? base - offset : NULL, new_nbytes + reserve);
+#  ifdef __APPLE__
+  if (b->text->mapped_bytes || new_nbytes >= 1024 * 1024)
+    p = resize_mapped_view (b->text, base ? base - offset : NULL,
+                            offset + min (old_nbytes, new_nbytes),
+                            new_nbytes + reserve);
+  else
+#  endif
+    p = xrealloc (base ? base - offset : NULL, new_nbytes + reserve);
 # else
   p = xrealloc (b->text->beg, new_nbytes);
 # endif
 #endif
-  __lsan_ignore_object (p);
+#if defined BUFFER_VIEW_RESERVE && defined __APPLE__
+  if (!b->text->mapped_bytes)
+#endif
+    __lsan_ignore_object (p);
 
   if (p == NULL)
     {
@@ -4765,7 +4858,17 @@ free_buffer_text (struct buffer *b)
       r_alloc_free ((void **) &b->text->beg);
 #else
 # ifdef BUFFER_VIEW_RESERVE
-      xfree (b->text->beg - b->text->headroom);
+      unsigned char *base = b->text->beg - b->text->headroom;
+#  ifdef __APPLE__
+      if (b->text->mapped_bytes)
+        {
+          if (munmap (base, b->text->mapped_bytes) != 0)
+            emacs_abort ();
+          b->text->mapped_bytes = 0;
+        }
+      else
+#  endif
+        xfree (base);
 # else
       xfree (b->text->beg);
 # endif

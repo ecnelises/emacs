@@ -599,9 +599,9 @@ undo, buffer growth and buffer death keeps its original bytes. This
 also covers detected UTF-8 when decoding produces one complete run.
 A distant edit near the opposite end can now reposition the writable
 view and read the two outer ranges from the full root. This avoids the
-first-append copy-on-write penalty for eligible buffers. The malloc
-backend tracks up to 16 KiB of extra space in shared buffer text.
-For other edits with a current full root, the malloc backend now
+first-append copy-on-write penalty for eligible buffers. The editor
+tracks up to 16 KiB of extra space in shared buffer text.
+For other edits with a current full root, the default backend now
 restores the crossed interval directly from the Rope. On macOS an
 initial large file visit can leave a page-wide gap so interior edits
 can reuse whole pages. This changes the observable gap size. The editor
@@ -616,6 +616,16 @@ If a fontification hook changes the target text or restriction while
 recording undo, even a string replacement now signals an error.
 Keep these hooks limited to text properties and defer text changes
 until the replacement has finished.
+
+GC can shrink a large gap using the current full Rope. On macOS,
+views reaching 1 MiB switch to anonymous mappings. Their allocation
+size follows shared text across buffer swaps and is cleared in the dump.
+Rebuild the editor and its dump together. Elisp code should compute
+text lengths from buffer positions and treat `gap-size` as transient
+even when the modification tick stays constant. Scheme snapshot
+coordinates and transaction APIs are unchanged. See [the compaction
+benchmark](BUFFER.md#reclaiming-space-after-deletion) for the GC cost
+and the memory still retained by older versions.
 
 Line lookup binary searches the page directory, skips whole leaves by
 count and searches the sparse index. Only the boundary spans need scalar

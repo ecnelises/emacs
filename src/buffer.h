@@ -253,6 +253,10 @@ struct buffer_text
 #ifdef BUFFER_VIEW_RESERVE
     /* Unused bytes outside [beg, Z_ADDR], shared by all views.  */
     uint16_t headroom, tailroom;
+# ifdef __APPLE__
+    /* Page-rounded allocation size, zero for malloc and dumped text.  */
+    size_t mapped_bytes;
+# endif
 #endif
 
     ptrdiff_t gpt;		/* Char pos of gap in buffer.  */

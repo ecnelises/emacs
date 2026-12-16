@@ -1129,6 +1129,8 @@
                           core-snapshot-replace-range-convert
                           core-snapshot-insert-buffer-share
                           core-snapshot-insert-buffer-hooks
+                          core-snapshot-compact-indirect
+                          core-snapshot-compact-edges
                           core-snapshot-growth-paste
                           core-snapshot-growth-replace
                           core-snapshot-growth-reentrant-undo
