@@ -385,19 +385,16 @@ them from Han, kana or Hangul.  Omit TABLE to inspect the original text.
 
 In CMake builds, ordinary multibyte buffers start with an empty Rope.
 Opening a Unicode file builds its index during decoding, so the first
-snapshot can reuse it.  For utf-8-unix input without conversions the
-Rope validates and counts characters as it builds the index.  Automatic
-encoding detection still examines the input separately.  The editor
-keeps a gap buffer alongside the Rope.  On macOS large contiguous
-loads can share their initial pages through copy-on-write.  For edits
-that jump between opposite ends, the editor can keep the middle pages
-in place and rebuild the short outer ranges from the Rope.  For
-interior edits with a current full Rope, the editor restores
-the crossed range from the Rope.  When a paste needs a larger gap to
-the left, it restores the suffix once at its final address.  On macOS
-aligned pages can stay shared until written.  Edits that change
-alignment can still require copying.  Inserting a file into an existing
-buffer uses the same space reservation before reading its first byte.
+snapshot can reuse it.  With utf-8-unix and no conversions, a seekable
+regular file of at least 1 MiB can load directly into Rope leaves in
+an empty buffer.  Later file insertions can use the same path while
+the writable view is deferred, even for short byte ranges.  Automatic
+coding detection still stages input for Elisp probes.  A large complete
+decoded run can then supply edits directly from its frozen Rope.
+Legacy readers can still request the writable view.  Once populated,
+the editor can restore crossed ranges from the Rope on distant edits.
+On macOS aligned pages can stay shared until written.
+
 When reloading a file, insert-file-contents with REPLACE compares runs
 from both ends and preserves markers in the unchanged suffix even when
 it spans multiple reads.  For a regular utf-8-unix file and a current

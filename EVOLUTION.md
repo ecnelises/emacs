@@ -666,14 +666,23 @@ reindexes ordinary buffers after updating indirect views. Previously
 held snapshots stay readable. Elisp and Chez callers keep the same API
 and must still handle buffers containing non-Unicode bytes.
 
-For a full read of a regular file into a multibyte buffer, the reader
-can place bytes directly at the decoder's end of the gap. Early EOF
-requires realigning the shorter span. Coding probes can edit their
-temporary unibyte view, so unwinding reports both the new byte count
-and the end holding the result. An initial identity `utf-8-unix` load
-can use the Rope's scalar count directly. Failed validation leaves
-the input intact for the existing decoder, including raw byte handling.
-The public coding and snapshot interfaces are unchanged.
+For eligible `insert-file-contents` calls the reader now builds an
+immutable version before reserving any writable text. A regular file
+must be seekable, use resolved `utf-8-unix` without translation or
+post-read conversion, and either target an empty multibyte buffer
+with at least 1 MiB of estimated input or a deferred Unicode buffer.
+Byte ranges can start at nonzero offsets. Invalid UTF-8 causes a rewind
+to the original offset and normal decoding. REPLACE retains its
+separate prefix and suffix matching. No Elisp or Chez API changes
+are required. See [direct file input](BUFFER.md#direct-file-input).
+
+Automatic coding probes can inspect and edit their temporary unibyte
+view. The decoder therefore keeps staging those bytes and accounts for
+early EOF and changes made by probes. After freezing a large complete
+run in an initially empty rooted buffer, the editor can leave the view
+deferred. On Linux, it asks the kernel to discard the interior staging
+pages when the leaves own separate storage. A reader that already
+requested the view during publication prevents this discard.
 
 Ordinary synchronous saves now read from the same version as redisplay.
 For UTF-8 with Unix line endings, a current full root can supply the

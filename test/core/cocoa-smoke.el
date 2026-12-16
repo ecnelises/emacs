@@ -1145,6 +1145,9 @@
                           core-snapshot-growth-replace
                           core-snapshot-growth-reentrant-undo
                           core-snapshot-middle-edits
+                          core-snapshot-file-direct-range
+                          core-snapshot-file-direct-eof
+                          core-snapshot-file-direct-fallback
                           core-snapshot-staged-file-lifetime
                           core-snapshot-file-replace-blocks
                           core-snapshot-file-utf8-boundaries

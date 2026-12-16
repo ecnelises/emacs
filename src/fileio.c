@@ -4252,18 +4252,19 @@ restore_window_points (Lisp_Object window_markers, ptrdiff_t inserted,
 }
 
 #ifdef EMACS_CORE
-struct replacement_input
+struct utf8_file_input
 {
   int fd, error;
   ptrdiff_t bytes;
+  bool exact;
 };
 
-/* Never unwind through the C++ reader.  Service quits after it returns
-   and reject a short read before publishing any of the changed text.  */
+/* Never unwind through the C++ reader.  Only a reload matching an
+   existing suffix requires the full range to remain available.  */
 static size_t
-read_replacement (void *context, unsigned char *out, size_t capacity)
+read_utf8_block (void *context, unsigned char *out, size_t capacity)
 {
-  struct replacement_input *input = context;
+  struct utf8_file_input *input = context;
   size_t done = 0;
   while (done < capacity)
     {
@@ -4272,6 +4273,8 @@ read_replacement (void *context, unsigned char *out, size_t capacity)
       ptrdiff_t n = emacs_read (input->fd, out + done, capacity - done);
       if (n <= 0)
         {
+          if (!n && !input->exact)
+            return done;
           if (n < 0)
             input->error = errno;
           return SIZE_MAX;
@@ -4282,23 +4285,23 @@ read_replacement (void *context, unsigned char *out, size_t capacity)
   return done;
 }
 
-/* Both unchanged ranges already consist of complete Unicode characters
-   in the current Rope.  Validate just the intervening file range.  */
+/* Read and validate up to LENGTH bytes into immutable leaves.  */
 static Lisp_Object
-read_utf8_replacement (emacs_fd fd, ptrdiff_t length, off_t *curpos,
-                       Lisp_Object filename)
+read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
+                 Lisp_Object filename, bool exact)
 {
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
 #ifdef WINDOWSNT
-  struct replacement_input input = { .fd = fd };
+  struct utf8_file_input input = { .fd = fd };
 #else
-  struct replacement_input input = { .fd = emacs_fd_to_int (fd) };
+  struct utf8_file_input input = { .fd = emacs_fd_to_int (fd) };
   if (input.fd < 0)
     return Qnil;
 #endif
+  input.exact = exact;
   size_t allocated;
-  part->rope = emacs_rope_from_reader (read_replacement, &input, length,
+  part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
                                        &allocated);
   *curpos += input.bytes;
   if (input.error)
@@ -4441,6 +4444,9 @@ by calling `format-decode', which see.  */)
   Lisp_Object p;
   off_t total = 0;
   bool at_tail = false;
+#ifdef EMACS_CORE
+  Lisp_Object fragment = Qnil;
+#endif
   bool regular;
   int save_errno = 0;
   char read_buf[min (+MAX_ALLOCA, +INSERT_READ_SIZE_MAX)];
@@ -4771,7 +4777,6 @@ by calling `format-decode', which see.  */)
   bool replacing = !NILP (replace) && !BASE_EQ (replace, Qunbound) && BEGV < ZV;
   bool direct_utf8 = false;
 #ifdef EMACS_CORE
-  Lisp_Object fragment = Qnil;
   direct_utf8 = (replacing && regular && !NILP (coding_system)
                  && current_buffer_rope () && coding_reads_utf8_verbatim (&coding));
 #endif
@@ -4969,8 +4974,8 @@ by calling `format-decode', which see.  */)
                 {
                   if (curpos != first)
                     curpos = xlseek (fd, first, SEEK_SET, orig_filename);
-                  fragment = read_utf8_replacement (fd, last - first,
-                                                     &curpos, orig_filename);
+                  fragment = read_utf8_range (fd, last - first, &curpos,
+                                              orig_filename, true);
                 }
             }
 #endif
@@ -5224,10 +5229,46 @@ by calling `format-decode', which see.  */)
   if (BASE_EQ (replace, Qunbound))
     del_range (BEGV, ZV);
 
-  /* Ensure the gap is at least one byte larger than needed for the
-     estimated insertion, so that in the usual case we read
-     without reallocating.  */
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
+#ifdef BUFFER_VIEW_RESERVE
+  /* A resolved identity decoder can read straight into Rope leaves.
+     Use stat only to choose the path.  A regular file may grow or
+     shrink between stat and the read, including in a change hook.  */
+  if (regular && NILP (replace) && total > 0
+      && !NILP (BVAR (current_buffer, enable_multibyte_characters))
+      && ((Z == BEG && inserted_estimate >= 1024 * 1024)
+          || (current_buffer->text->view_deferred && current_buffer_rope ())))
+    {
+      if (NILP (coding_system) && EQ (Vcoding_system_for_read, Qutf_8_unix))
+        {
+          coding_system = Qutf_8_unix;
+          setup_coding_system (coding_system, &coding);
+          set_coding_system = true;
+        }
+      if (!NILP (coding_system) && coding_reads_utf8_verbatim (&coding))
+        {
+          off_t start = emacs_fd_lseek (fd, 0, SEEK_CUR);
+          if (start >= 0)
+            {
+              off_t pos = start;
+              ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE + 1);
+              fragment = read_utf8_range (fd, limit, &pos, orig_filename, false);
+              if (!NILP (fragment))
+                {
+                  record_gc_roots (&fragment, 1);
+                  inserted = XSNAPSHOT (fragment)->bytes;
+                  if (inserted == limit && total > limit)
+                    buffer_overflow ();
+                  goto input_read;
+                }
+              /* Malformed input still belongs to the ordinary decoder.  */
+              if (pos != start)
+                xlseek (fd, start, SEEK_SET, orig_filename);
+            }
+        }
+    }
+#endif
+  /* Leave an extra byte for the anchor when staging decoder input.  */
   ptrdiff_t needed = 0;
   if (GAP_SIZE <= inserted_estimate)
     {
@@ -5340,8 +5381,10 @@ by calling `format-decode', which see.  */)
   if (at_tail && inserted && inserted < total && !read_quit)
     memmove (GAP_END_ADDR - inserted, GAP_END_ADDR - total, inserted);
 
-  /* Now we have either read all the file data into the gap,
-     or stop reading on I/O error or quit.  If nothing was
+#ifdef BUFFER_VIEW_RESERVE
+ input_read:
+#endif
+  /* Reading into the gap or Rope has finished.  If nothing was
      read, undo marking the buffer modified.  */
 
   if (inserted == 0)
@@ -5447,6 +5490,15 @@ by calling `format-decode', which see.  */)
 	}
     }
 
+#ifdef BUFFER_VIEW_RESERVE
+  if (!NILP (fragment))
+    {
+      if (inserted)
+        insert_decoded_snapshot (fragment, coding.insert_before_markers);
+      inserted = XSNAPSHOT (fragment)->characters;
+      goto decoded_input;
+    }
+#endif
   eassert (PT == GPT);
 
   coding.dst_multibyte
@@ -5467,6 +5519,9 @@ by calling `format-decode', which see.  */)
       insert_from_gap (inserted, inserted, at_tail, false);
     }
 
+#ifdef BUFFER_VIEW_RESERVE
+ decoded_input:
+#endif
 #ifdef EMACS_CORE
   /* Streamed decoders can write many chunks before the text settles.
      Publish once, before readers in the change hooks can observe it.  */

@@ -1633,6 +1633,67 @@ With automatic detection (`(core-benchmark-buffer-load 16 t)`), the
 input. The fixed-coding speedup does not generalize to that case, and
 the peak measurements show no substantial memory improvement.
 
+### Direct file input
+
+On the default macOS and Linux builds, a seekable regular file with
+resolved `utf-8-unix` coding and no conversion can use the same leaf
+reader as a reload. An initial read into empty multibyte text qualifies
+when the estimated range is at least 1 MiB. A deferred destination can
+also accept shorter reads. The estimate only selects the path. The
+reader honors END or EOF even if a before-change hook has changed the
+file size. Reloads with a precomputed suffix still require an exact read.
+An incomplete or invalid scalar causes a seek back to the start of the
+requested range before the ordinary decoder runs. No partial version is
+published. The input descriptor closes before publication.
+
+The editor inserts the detached result through the decoded snapshot
+path. The shared root preserves point, moves insertion-type markers
+and is visible to after-change hooks. The new root's copy counter
+excludes the initial read into owned leaves. Automatic detection still
+requires staging. A frozen tail run can defer its writable view as well.
+On Linux the editor can discard complete pages inside the former input
+using `MADV_DONTNEED`. The allocation and boundary pages remain. This
+step is best effort and cannot reduce the initial peak during decoding.
+
+Run `core-benchmark-buffer-load` with `'middle` to measure the visit
+plus first snapshot and a subsequent one-character insertion, excluding
+cursor motion. These macOS arm64 Terminal values are medians in ms
+over three visits per size and mode against 60ebce589e3.
+
+```sh
+for mib in 1 16 100 500; do
+  for detect in nil t; do
+    out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+      --eval "(core-benchmark-buffer-load $mib $detect 'middle)"
+  done
+done
+```
+
+| MiB | Coding | Visit before | Visit now | Edit before | Edit now |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | utf-8-unix | 0.436 | 0.333 | 0.017 | 0.005 |
+| 16 | utf-8-unix | 6.052 | 5.306 | 0.082 | 0.009 |
+| 100 | utf-8-unix | 35.221 | 30.117 | 0.796 | 0.015 |
+| 500 | utf-8-unix | 183.410 | 182.896 | 2.728 | 0.033 |
+| 1 | detected | 3.425 | 3.206 | 0.012 | 0.007 |
+| 16 | detected | 53.711 | 50.368 | 0.111 | 0.013 |
+| 100 | detected | 334.504 | 316.929 | 0.716 | 0.020 |
+| 500 | detected | 1542.358 | 1550.031 | 2.925 | 0.029 |
+
+The largest visits show little change in load time. In separate runs
+of `(core-benchmark-buffer-load 500 nil 'file)`, inserting a 96 KiB
+file range at the midpoint after a local edit took 50.485 ms before
+and 0.149 ms now (median of nine insertions). Median peak RSS from
+`/usr/bin/time -l` across three processes per build fell from 1,701.8
+to 1,204.0 MiB. This includes file generation, three visits and
+verification. A later legacy address request can still fill the view.
+
+In one Linux arm64 VM run, automatic detection of a 64 MiB file of
+Han text and LF left a deferred view. After GC, `process-attributes`
+reported 99,284 KiB RSS. Switching to unibyte mode forced the full
+view and raised RSS to 164,820 KiB. This measures resident memory at
+two points in the same process, excluding the peak during detection.
+
 ### Copy-on-write staging on macOS
 
 For an initial contiguous Unicode run of at least 1 MiB at the tail

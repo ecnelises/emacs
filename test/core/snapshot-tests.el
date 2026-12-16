@@ -1309,6 +1309,89 @@
       (kill-buffer buf)
       (delete-file file))))
 
+(ert-deftest core-snapshot-file-direct-range ()
+  (let* ((coding-system-for-read 'utf-8-unix)
+         (coding-system-for-write 'utf-8-unix)
+         (body (concat (make-string 32767 ?x) "𠀀\0か\u3099한\r\n"
+                       (make-string 350000 ?漢)))
+         (bytes (string-bytes body))
+         (path (make-temp-file "direct-range-" nil nil (concat "!" body "?"))))
+    (unwind-protect
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (let* ((end (copy-marker 1 t))
+                 (calls 0)
+                 (after-change-functions
+                  (list (lambda (start stop old)
+                          (should (internal--buffer-view-deferred-p))
+                          (should (= old 0))
+                          (should (= start 1))
+                          (should (= stop (point-max)))
+                          (garbage-collect)
+                          (cl-incf calls)))))
+            (should (= (length body)
+                       (cadr (insert-file-contents path nil 1 (1+ bytes)))))
+            (should (= calls 1))
+            (should (= (point) 1))
+            (should (= end (point-max)))
+            (should (eq last-coding-system-used 'utf-8-unix)))
+          (let ((root (core-snapshot--published body))
+                (undo-outer-limit nil))
+            (undo-boundary)
+            (goto-char 32768)
+            (should (= 1 (cadr (insert-file-contents path nil 32768 32772))))
+            (should (internal--buffer-view-deferred-p))
+            (should (= 32768 (point)))
+            (should (equal "𠀀𠀀" (buffer-substring 32768 32770)))
+            (primitive-undo 1 buffer-undo-list)
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published body)
+            (write-region "changed" nil path nil 'silent)
+            (should (equal body (internal--snapshot-copy-text root)))
+            (set-buffer-multibyte nil)
+            (should (equal (buffer-string) (encode-coding-string body 'utf-8-unix)))))
+      (delete-file path))))
+
+(ert-deftest core-snapshot-file-direct-eof ()
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'utf-8-unix)
+        (seed (make-string (ash 1 20) ?x)))
+    (ert-with-temp-file path
+      (dolist (actual (list "" "新𠀀" (concat seed "한字")))
+        (write-region seed nil path nil 'silent)
+        (with-temp-buffer
+          (let ((before-change-functions
+                 (list (lambda (&rest _)
+                         (write-region actual nil path nil 'silent)))))
+            (should (= (length actual) (cadr (insert-file-contents path))))
+            (should (equal actual (buffer-string)))))))))
+
+(ert-deftest core-snapshot-file-direct-fallback ()
+  (let ((coding-system-for-read 'utf-8-unix)
+        (coding-system-for-write 'no-conversion)
+        (prefix (make-string (ash 1 20) ?x)))
+    (ert-with-temp-file path
+      (dolist (tail (list (unibyte-string #xf0 #xa0 #x80)
+                          (unibyte-string #xff ?z)))
+        (write-region (concat "!" prefix tail) nil path nil 'silent)
+        (let ((expected (with-temp-buffer
+                          (let ((disable-ascii-optimization t))
+                            (insert-file-contents path nil 1))
+                          (buffer-string))))
+          (with-temp-buffer
+            (insert-file-contents path nil 1)
+            (should (equal expected (buffer-string)))
+            (should-not (internal--buffer-view-deferred-p)))))
+      (write-region (concat prefix (encode-coding-string "汉" 'utf-8-unix))
+                    nil path nil 'silent)
+      (with-temp-buffer
+        (let ((enable-character-translation t)
+              (standard-translation-table-for-decode
+               (make-char-table 'translation-table)))
+          (aset standard-translation-table-for-decode ?汉 ?漢)
+          (insert-file-contents path)
+          (should (= (char-before (point-max)) ?漢)))))))
+
 (ert-deftest core-snapshot-staged-file-lifetime ()
   (let* ((text (concat (make-string 1100000 ?a) "中😀\n"
                        (make-string 1100000 ?b) "末"))
@@ -1324,6 +1407,7 @@
                   (buffer-enable-undo)
                   (insert-file-contents path t)
                   (setq loaded (internal--snapshot-root))
+                  (should (internal--buffer-view-deferred-p))
                   (should (eq loaded (internal--snapshot-restrict loaded)))
                   (when (eq system-type 'darwin)
                     (should (<= (internal--snapshot-copied-bytes loaded) 65536)))
@@ -1337,6 +1421,11 @@
                   (core-snapshot--published text)
                   (goto-char (point-max))
                   (insert (make-string 250000 ?x))
+                  (should (internal--buffer-view-deferred-p))
+                  (set-buffer-multibyte nil)
+                  (should (equal (buffer-string)
+                                 (concat (encode-coding-string text 'utf-8-unix)
+                                         (make-string 250000 ?x))))
                   (erase-buffer))
               (when (buffer-live-p buf)
                 (with-current-buffer buf (set-buffer-modified-p nil))
@@ -1868,7 +1957,7 @@
       (delete-file path))))
 
 (ert-deftest core-snapshot-utf8-file-input ()
-  ;; Compare against the ordinary decoder in a buffer without a root.
+  ;; Disable the direct reader for the reference decode.
   (let ((file (make-temp-file "rope-utf8-"))
         (coding-system-for-write 'no-conversion)
         (coding-system-for-read 'utf-8-unix))
@@ -1883,7 +1972,8 @@
                              (unibyte-string ?a #xe2 #x80)))
           (write-region bytes nil file nil 'silent)
           (let ((expected (with-temp-buffer
-                            (insert-file-contents file)
+                            (let ((disable-ascii-optimization t))
+                              (insert-file-contents file))
                             (buffer-string)))
                 (buf (generate-new-buffer "utf8-input")))
             (unwind-protect

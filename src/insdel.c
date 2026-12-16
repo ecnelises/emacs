@@ -21,8 +21,11 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 
 #include <intprops.h>
-#ifdef __APPLE__
+#if defined __APPLE__ || defined __linux__
 # include <unistd.h>
+#endif
+#ifdef __linux__
+# include <sys/mman.h>
 #endif
 
 #include "lisp.h"
@@ -1345,7 +1348,27 @@ commit_gap_insert (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   modiff_incr (&MODIFF, nchars);
   note_text_change (GPT, GPT_BYTE, 0, nbytes, false);
 
+#ifdef EMACS_CORE
+  /* A complete frozen run no longer needs its decoder layout.  */
+  if (text_at_gap_tail)
+    deferred = defer_insertion (candidate, nbytes);
+#endif
   finish_gap_insert (nchars, nbytes, text_at_gap_tail, candidate, deferred);
+#if defined BUFFER_VIEW_RESERVE && defined __linux__ && defined MADV_DONTNEED
+  /* Linux leaves own their bytes.  Release only whole private pages
+     inside the old input, never either anchor or allocator metadata.
+     Tree-sitter may have requested the writable view during publication.  */
+  if (text_at_gap_tail && current_buffer->text->view_deferred)
+    {
+      uintptr_t page = getpagesize ();
+      uintptr_t data = (uintptr_t) current_buffer->text->beg
+        + (GPT_BYTE - BEG_BYTE) + GAP_SIZE;
+      uintptr_t first = (data + page - 1) & -page;
+      uintptr_t end = (data + nbytes) & -page;
+      if (first < end)
+        (void) madvise ((void *) first, end - first, MADV_DONTNEED);
+    }
+#endif
 #ifdef EMACS_CORE
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
