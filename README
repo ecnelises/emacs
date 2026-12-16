@@ -133,6 +133,8 @@ Base64 region commands read across Rope leaves and split buffers.
 To encode CJK text as UTF-8 bytes, use (base64-encode-string
 (encode-coding-string text 'utf-8-unix) t).  The region commands
 continue to accept ASCII and raw bytes.
+XML and HTML region parsers read UTF-8 across Rope leaves without
+moving the gap, including when a character spans two parser reads.
 Large plain-text deletions can now share Rope storage through undo.
 Elisp packages inspecting buffer-undo-list should use undo-text-p
 and undo-text-length.  Call undo-text-string only when a string is

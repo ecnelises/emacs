@@ -1165,6 +1165,7 @@
                           core-file-async-panel-visit core-file-async-visit-window
                           core-file-async-visit-replaced-after-exit
                           core-snapshot-direct-fragment core-file-async-rollback
+                          core-snapshot-xml-runs
                           core-snapshot-base64-runs
                           core-snapshot-base64-padding
                           core-snapshot-base64-invalid

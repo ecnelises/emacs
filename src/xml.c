@@ -23,6 +23,12 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #ifdef HAVE_LIBXML2
 
+#include "character.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
+
 #include <libxml/tree.h>
 #include <libxml/parser.h>
 #include <libxml/HTMLparser.h>
@@ -34,10 +40,12 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 # include "w32common.h"
 # include "w32.h"
 
-DEF_DLL_FN (htmlDocPtr, htmlReadMemory,
-	     (const char *, int, const char *, const char *, int));
-DEF_DLL_FN (xmlDocPtr, xmlReadMemory,
-	     (const char *, int, const char *, const char *, int));
+DEF_DLL_FN (htmlDocPtr, htmlReadIO,
+	     (xmlInputReadCallback, xmlInputCloseCallback, void *,
+              const char *, const char *, int));
+DEF_DLL_FN (xmlDocPtr, xmlReadIO,
+	     (xmlInputReadCallback, xmlInputCloseCallback, void *,
+              const char *, const char *, int));
 DEF_DLL_FN (xmlNodePtr, xmlDocGetRootElement, (xmlDocPtr));
 DEF_DLL_FN (void, xmlFreeDoc, (xmlDocPtr));
 DEF_DLL_FN (void, xmlCleanupParser, (void));
@@ -51,25 +59,25 @@ libxml2_loaded_p (void)
   return CONSP (found) && EQ (XCDR (found), Qt);
 }
 
-# undef htmlReadMemory
+# undef htmlReadIO
 # undef xmlCheckVersion
 # undef xmlCleanupParser
 # undef xmlDocGetRootElement
 # undef xmlFreeDoc
-# undef xmlReadMemory
+# undef xmlReadIO
 
-# define htmlReadMemory fn_htmlReadMemory
+# define htmlReadIO fn_htmlReadIO
 # define xmlCheckVersion fn_xmlCheckVersion
 # define xmlCleanupParser fn_xmlCleanupParser
 # define xmlDocGetRootElement fn_xmlDocGetRootElement
 # define xmlFreeDoc fn_xmlFreeDoc
-# define xmlReadMemory fn_xmlReadMemory
+# define xmlReadIO fn_xmlReadIO
 
 static bool
 load_dll_functions (HMODULE library)
 {
-  LOAD_DLL_FN (library, htmlReadMemory);
-  LOAD_DLL_FN (library, xmlReadMemory);
+  LOAD_DLL_FN (library, htmlReadIO);
+  LOAD_DLL_FN (library, xmlReadIO);
   LOAD_DLL_FN (library, xmlDocGetRootElement);
   LOAD_DLL_FN (library, xmlFreeDoc);
   LOAD_DLL_FN (library, xmlCleanupParser);
@@ -174,6 +182,32 @@ make_dom (xmlNode *node)
     return Qnil;
 }
 
+/* libxml pulls bytes synchronously.  Its read boundaries can split
+   a UTF-8 sequence, and the region can end inside a Rope leaf.  */
+struct xml_region
+{
+  struct text_reader reader;
+  ptrdiff_t pos, end;
+};
+
+static int
+read_xml_region (void *context, char *dst, int capacity)
+{
+  struct xml_region *region = context;
+  int used = 0;
+  while (used < capacity && region->pos < region->end)
+    {
+      const unsigned char *src = text_reader_resume (&region->reader,
+                                                     region->pos);
+      ptrdiff_t end = min (region->end, region->reader.end);
+      int n = min (end - region->pos, capacity - used);
+      memcpy (dst + used, src, n);
+      used += n;
+      region->pos += n;
+    }
+  return used;
+}
+
 static Lisp_Object
 parse_region (Lisp_Object start, Lisp_Object end, Lisp_Object base_url,
 	      Lisp_Object discard_comments, bool htmlp)
@@ -181,9 +215,6 @@ parse_region (Lisp_Object start, Lisp_Object end, Lisp_Object base_url,
   xmlDoc *doc;
   Lisp_Object result = Qnil;
   const char *burl = "";
-  ptrdiff_t istart, iend, istart_byte, iend_byte;
-  unsigned char *buftext;
-
   xmlCheckVersion (LIBXML_VERSION);
 
   if (NILP (start))
@@ -194,45 +225,26 @@ parse_region (Lisp_Object start, Lisp_Object end, Lisp_Object base_url,
 
   validate_region (&start, &end);
 
-  istart = XFIXNUM (start);
-  iend = XFIXNUM (end);
-  istart_byte = CHAR_TO_BYTE (istart);
-  iend_byte = CHAR_TO_BYTE (iend);
-
-  if (istart < GPT && GPT < iend)
-    move_gap_both (iend, iend_byte);
-
   if (! NILP (base_url))
     {
       CHECK_STRING (base_url);
       burl = SSDATA (base_url);
     }
 
-  buftext = BYTE_POS_ADDR (istart_byte);
-#ifdef REL_ALLOC
-  /* Prevent ralloc.c from relocating the current buffer while libxml2
-     functions below read its text.  */
-  r_alloc_inhibit_buffer_relocation (1);
-#endif
+  struct xml_region region = {
+    .reader = text_reader_for (current_buffer),
+    .pos = CHAR_TO_BYTE (XFIXNUM (start)),
+    .end = CHAR_TO_BYTE (XFIXNUM (end))
+  };
   if (htmlp)
-    doc = htmlReadMemory ((char *)buftext,
-			  iend_byte - istart_byte, burl, "utf-8",
-			  HTML_PARSE_RECOVER|HTML_PARSE_NONET|
-			  HTML_PARSE_NOWARNING|HTML_PARSE_NOERROR|
-			  HTML_PARSE_NOBLANKS);
+    doc = htmlReadIO (read_xml_region, NULL, &region, burl, "utf-8",
+                      HTML_PARSE_RECOVER | HTML_PARSE_NONET
+                      | HTML_PARSE_NOWARNING | HTML_PARSE_NOERROR
+                      | HTML_PARSE_NOBLANKS);
   else
-    doc = xmlReadMemory ((char *)buftext,
-			 iend_byte - istart_byte, burl, "utf-8",
-			 XML_PARSE_NONET|XML_PARSE_NOWARNING|
-			 XML_PARSE_NOBLANKS |XML_PARSE_NOERROR);
-
-#ifdef REL_ALLOC
-  r_alloc_inhibit_buffer_relocation (0);
-#endif
-  /* If the assertion below fails, malloc was called inside the above
-     libxml2 functions, and ralloc.c caused relocation of buffer text,
-     so we could have read from unrelated memory.  */
-  eassert (buftext == BYTE_POS_ADDR (istart_byte));
+    doc = xmlReadIO (read_xml_region, NULL, &region, burl, "utf-8",
+                     XML_PARSE_NONET | XML_PARSE_NOWARNING
+                     | XML_PARSE_NOBLANKS | XML_PARSE_NOERROR);
 
   if (doc != NULL)
     {

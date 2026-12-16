@@ -574,6 +574,11 @@ current Rope or the two physical spans before invoking edit hooks.
 A rejected conversion leaves the gap in place. Elisp and Scheme
 signatures are unchanged. See [Base64 regions](BUFFER.md#base64-regions).
 
+The libxml2 region parsers pull UTF-8 through the same text reader.
+They preserve the gap position even when parsing a narrowed document.
+Existing Elisp calls and DOM results are unchanged. See
+[XML and HTML regions](BUFFER.md#xml-and-html-regions).
+
 Ordinary multibyte buffers publish an empty root before the first
 buffer-list callback. The startup buffer acquires its root after dump
 restore. Buffers created with inhibited buffer hooks (including

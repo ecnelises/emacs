@@ -785,6 +785,23 @@ before and 879.409 ms after the reader change for the unindexed path.
 The indexed path took 0.084 and 0.082 ms respectively. The fallback
 regression matters for temporary buffers and non-Unicode input.
 
+## XML and HTML regions
+
+`xmlReadIO` and `htmlReadIO` request bytes synchronously. The callback
+copies at most the requested count into libxml2's input buffer, bounded
+by the region end. It refreshes fallback addresses after allocations.
+The parser handles partial UTF-8 characters across requests. There is
+no editor-side copy of the full input. Building the DOM still costs
+memory proportional to the document.
+
+On macOS arm64 Terminal, parsing a single `<p>` containing 2,097,152
+copies of 漢 with a current Rope took 16.23 ms before this change
+and 16.20 ms after it (median of seven fresh buffers, timing only
+`libxml-parse-xml-region`). The gap started at character position 5.
+It previously moved to 2,097,160 and now stays at 5. Treat the timing
+difference as noise. The regression test checks the DOM and gap for
+both indexed text and unibyte UTF-8, including a split inside 𠀀.
+
 ## Base64 regions
 
 The input cursor refills between octets. Triplets, quartets, wrapping
