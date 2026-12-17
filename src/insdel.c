@@ -33,6 +33,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #else
 # define begin_buffer_edit() NULL
 #endif
+#include "text-reader.h"
 #include "window.h"
 #include "region-cache.h"
 #include "pdumper.h"
@@ -1434,19 +1435,19 @@ insert_from_buffer (struct buffer *buf,
 #endif
 }
 
-/* Visit at most two physical spans for conversions or buffers without
-   a complete Unicode root.  With no destination, size the conversion.  */
+/* A conversion or an unindexed destination still needs only the requested
+   source runs.  With no destination, size the conversion to multibyte.  */
 static ptrdiff_t
 buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
                     unsigned char *dest, bool target_multi)
 {
   bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
+  struct text_reader reader = text_reader_for (buf);
   ptrdiff_t written = 0;
   while (start < limit)
     {
-      ptrdiff_t end = start < BUF_GPT_BYTE (buf)
-        ? min (limit, BUF_GPT_BYTE (buf)) : limit;
-      const unsigned char *data = BUF_BYTE_ADDRESS (buf, start);
+      const unsigned char *data = text_reader_at (&reader, start);
+      ptrdiff_t end = min (limit, reader.end);
       written += dest ? copy_text (data, dest + written, end - start,
                                    multi, target_multi)
         : count_size_as_multibyte (data, end - start);

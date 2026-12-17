@@ -442,6 +442,9 @@ share immutable text blocks and index pages across snapshots.  A single
 edit can share both untouched sides of a leaf.  When both buffers
 have current full Unicode roots, insert-buffer-substring and
 replace-region-contents share source text, including partial leaves.
+Copying from a Unicode root to a unibyte buffer reads only the selected
+runs.  It still keeps the low byte of each character.  To obtain UTF-8
+bytes, use encode-coding-string with utf-8-unix.
 The difference algorithm reads Unicode scalars from Rope leaves and
 can scan in either direction without moving the source gap.  With only a
 partial snapshot, the editor records changes for later capture.  Changing

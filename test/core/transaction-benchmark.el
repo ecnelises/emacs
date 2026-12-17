@@ -25,6 +25,32 @@
                          (* 1000 (float-time (time-subtract done start)))
                          (internal--buffer-view-deferred-p))))))))
 
+(defun core-benchmark-unibyte-copy (mib)
+  "Copy seven characters from a MIB MiB Unicode version into a binary buffer."
+  (with-temp-buffer
+    (let ((base (current-buffer))
+          (block (make-string (ash 1 18) ?𠀀)))
+      (dotimes (_ mib) (insert block))
+      (dotimes (_ 3)
+        (with-temp-buffer
+          (insert-buffer-substring base)
+          (let ((source (current-buffer))
+                (middle (ash (buffer-size) -1)))
+            (unless (internal--buffer-view-deferred-p)
+              (error "Expected a shared source"))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (garbage-collect)
+              (let ((start (current-time)))
+                (insert-buffer-substring source (- middle 3) (+ middle 4))
+                (let ((elapsed (float-time (time-subtract (current-time) start))))
+                  (unless (equal (buffer-string) (make-string 7 0))
+                    (error "Unexpected binary conversion"))
+                  (princ (format "%d MiB copy %.3f us deferred=%S\n"
+                                 mib (* 1e6 elapsed)
+                                 (with-current-buffer source
+                                   (internal--buffer-view-deferred-p)))))))))))))
+
 (defun core-benchmark-append-lines ()
   "Measure 10000 short writes with normal garbage collection."
   (dotimes (_ 3)

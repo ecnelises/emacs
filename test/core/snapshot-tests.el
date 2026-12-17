@@ -1186,6 +1186,32 @@
       (dolist (b (list view source target))
         (when (buffer-live-p b) (kill-buffer b))))))
 
+(ert-deftest core-snapshot-copy-to-raw-buffer ()
+  ;; Force several leaves, including a supplementary scalar at a seam.
+  (let* ((part (concat (make-string 32763 ?a) "𠀀漢か\u3099한\0"
+                       (make-string 40000 ?中)))
+         (bytes (concat (make-string 32763 ?a) (unibyte-string 0 34 75 153 92 0)
+                        (make-string 40000 45))))
+    (dolist (replace '(nil t))
+      (dolist (binary '(nil t))
+        (with-temp-buffer
+          (insert (concat "前" (propertize part 'face 'bold) "後"))
+          (let ((source (current-buffer))
+                (root (internal--snapshot-root))
+                (end (+ 2 (length part))))
+            (should (internal--buffer-view-deferred-p))
+            (with-temp-buffer
+              (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+              (insert (if replace "<old>" "<>"))
+              (goto-char 2)
+              (if replace
+                  (replace-region-contents 2 5 (vector source 2 end) 0)
+                (insert-buffer-substring source 2 end))
+              (should (equal (buffer-string) (concat "<" (if binary bytes part) ">")))
+              (should (eq (get-text-property 2 'face) 'bold)))
+            (should (eq root (internal--snapshot-root)))
+            (should (internal--buffer-view-deferred-p))))))))
+
 (ert-deftest core-snapshot-insert-buffer-hooks ()
   (with-temp-buffer
     (let ((source (current-buffer)))

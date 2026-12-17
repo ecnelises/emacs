@@ -832,6 +832,41 @@ In the Alpine Linux ARM64 guest the 100 MiB trial took 71.361 ms on
 first use and 12.991 ms at the median, with zero Rope payload bytes
 copied. That build still copied bytes into the Linux writable view.
 
+### Copying into a buffer without a root
+
+The conversion path in `buffer_range_bytes` borrows scalar-aligned runs
+from the same reader as search. It clips each run to the requested end.
+A unibyte destination or a multibyte destination without a current root
+can still stage its own writes in the gap. Neither needs a writable copy
+of a rooted source. The reader also handles the two spans of an unindexed
+source when sizing and writing a conversion.
+
+```sh
+for mib in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-unibyte-copy $mib)"
+done
+```
+
+Each trial starts with a fresh shared Unicode source and copies seven
+supplementary Han characters around its midpoint to a unibyte buffer.
+The timer excludes source setup, GC before the copy and verification of
+the seven zero bytes. These are medians of three macOS arm64 Terminal
+trials per size. The shortest times are near the timer resolution.
+
+| Source MiB | At `88fda47003b` µs | With run reader µs |
+| ---: | ---: | ---: |
+| 1 | 71 | 2 |
+| 16 | 808 | 1 |
+| 100 | 4930 | 1 |
+| 500 | 23571 | 3 |
+
+All twelve old trials materialized the source. All twelve new trials
+kept it deferred. In a separate 500 MiB trial with a directly populated
+source, the change in process RSS reported by `process-attributes` across
+one copy fell from 512048 KiB to 32 KiB. These are process samples,
+which include incidental allocations and do not measure peak usage.
+
 ## Literal search and substring comparison
 
 `src/text-reader.h` caches a scalar-aligned run and its one-based

@@ -862,6 +862,13 @@ error if the source died or the requested characters no longer exist.
 Hooks that edit the source should leave the selected range valid.
 The Elisp signature and Scheme protocol are unchanged.
 
+When a destination lacks a full root, insertion and region replacement
+read the selected source leaves directly. A unibyte destination still
+receives only the low eight bits of each character, including zero for
+`𠀀`. For lossless UTF-8, insert the result of
+`(encode-coding-string text 'utf-8-unix)` into the unibyte buffer.
+See [cross-buffer conversion measurements](BUFFER.md#copying-into-a-buffer-without-a-root).
+
 `replace-buffer-contents` and `replace-region-contents` can now compare
 live Unicode versions directly. Each changed range publishes a new root
 before after-change hooks. The source gap stays put when reading a
