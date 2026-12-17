@@ -2374,6 +2374,32 @@ parses, tree-sitter-json 0.24.8). The input is a quoted 4 MiB payload
 of U+20000. Timing excludes buffer construction, snapshot publication
 and parser creation. This measures initial parsing, not edit latency.
 
+The parser borrows private mixed leaves as well. The callback supplies
+the same internal byte stream as the gap reader, including invalid UTF-8
+for byte escapes. Keep those offsets consistent with the edit and
+line-column APIs. This change does not authorize private storage for
+Unicode snapshot services. The JSON differential test compares trees
+and node positions before insertion of an escape, after insertion and
+after repair, with collection and a buffer switch between parses.
+
+Run with tree-sitter-json 0.24.8 in GRAMMARS. Each fresh parser reads
+a quoted 4 KiB payload after a hidden prefix of ASCII and one escape.
+The following macOS Terminal numbers are the median of three process
+medians, each covering five first parses without setup or GC.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+    -l test/core/line-motion-benchmark.el \
+    --eval "(dolist (n '(1 100)) (core-benchmark-parser-mixed n))"
+done
+```
+
+| Hidden MiB | 5a3b0d71345 ms | Mixed leaves ms | Full copies before / after |
+|---|---:|---:|---:|
+| 1 | 0.021 | 0.009 | 15 / 0 |
+| 100 | 0.707 | 0.009 | 15 / 0 |
+
 Each editor snapshot has an editor-thread cursor for scalar probes
 including display, three machine words on a 64-bit build. Publication clears the
 cursor. The snapshot owns the leaf storage, so redisplay can reacquire

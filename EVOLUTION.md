@@ -886,6 +886,9 @@ could previously send the line scanner past the end of unrelated
 text. The scanner now takes an explicit buffer. The JSON regression
 covers narrowing across a newline, supplementary Han characters,
 kana and Hangul, an edit, GC and a retained pre-edit snapshot.
+Mixed storage also supplies leaves directly. Raw bytes keep their
+internal representation and offsets during incremental parses.
+A parser can still report syntax errors for malformed text.
 Existing Elisp and Scheme callers need no changes.
 
 ### Local literal searches

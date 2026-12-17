@@ -1832,8 +1832,11 @@ treesit_ensure_parsed (Lisp_Object parser)
   TSParser *treesit_parser = XTS_PARSER (parser)->parser;
   TSTree *tree = XTS_PARSER (parser)->tree;
   /* No Lisp calls, edits or restriction changes until parse returns.
-     The live buffer owns the version for this entire interval.  */
-  struct treesit_input source = {text_reader_for (buffer),
+     The live buffer owns the version for this entire interval.
+     Preserve the internal byte stream, including byte8 escapes, just
+     as the raw layout does.  Transcoding here would invalidate the
+     byte offsets used by ts_tree_edit and the line column cache.  */
+  struct treesit_input source = {storage_reader_for (buffer),
                                  XTS_PARSER (parser)->visible_beg,
                                  XTS_PARSER (parser)->visible_end};
   eassert (source.begin == BUF_BEGV_BYTE (buffer));

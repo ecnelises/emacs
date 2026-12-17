@@ -4,6 +4,42 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(ert-deftest core-treesit-mixed-input ()
+  "Match the byte stream and node coordinates of the raw layout."
+  (skip-unless (and (fboundp 'treesit-language-available-p)
+                    (treesit-language-available-p 'json)))
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (let ((treesit-languages-require-line-column-tracking '(json))
+        (jank-profiler-enabled t)
+        expected)
+    (dolist (gap '(t nil))
+      (with-temp-buffer
+        (when gap (core-test-use-gap))
+        (insert (byte-to-string 254) "[\"" (make-string 20000 ?𠀀) "\",\n123]尾")
+        (narrow-to-region 2 (1- (point-max)))
+        (goto-char 8193)
+        (let ((parser (treesit-parser-create 'json)) observed)
+          (dolist (step '(clean escape repair))
+            (pcase step
+              ('escape (insert (byte-to-string 255)))
+              ('repair (delete-char -1) (insert "漢")))
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let* ((root (with-temp-buffer (treesit-parser-root-node parser)))
+                   (array (treesit-node-child root 0 t))
+                   (number (treesit-node-child array -1 t)))
+              (unless gap
+                (should-not (assq 'rope-materialize (jank-profiler-summary)))
+                (should (internal--buffer-view-deferred-p t)))
+              (should (= (treesit-node-start root) (point-min)))
+              (should (= (treesit-node-end root) (point-max)))
+              (should (equal (treesit-node-text number t) "123"))
+              (push (list (treesit-node-string root) (treesit-node-start number)
+                          (treesit-node-end number)) observed)))
+          (if gap (setq expected observed)
+            (should (equal expected observed))))))))
+
 (ert-deftest core-newline-motion ()
   (dolist (cache '(nil t))
     (with-temp-buffer

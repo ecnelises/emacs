@@ -63,6 +63,36 @@
           (error "Invalid JSON parse"))
         (princ (format "JSON %.3f ms\n" ms))))))
 
+(defun core-benchmark-parser-mixed (mib)
+  "Parse a 4 KiB JSON string with MIB MiB of inaccessible mixed storage."
+  (require 'cf-emacs-refactoring)
+  (require 'treesit)
+  (let ((chunk (make-string (ash 1 20) ?a))
+        (jank-profiler-enabled t)
+        (gc-cons-threshold most-positive-fixnum)
+        (copies 0) samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (insert (byte-to-string 255))
+        (dotimes (_ mib) (insert chunk))
+        (let ((at (point)))
+          (insert "\"" (make-string 1024 ?𠀀) "\"")
+          (narrow-to-region at (point)))
+        (let ((parser (treesit-parser-create 'json)))
+          (garbage-collect)
+          (unless (internal--buffer-view-deferred-p t) (error "Expected Rope"))
+          (jank-profiler-reset)
+          (let* ((start (current-time))
+                 (root (treesit-parser-root-node parser)))
+            (push (* 1000 (float-time (time-since start))) samples)
+            (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+            (unless (and (= (treesit-node-end root) (point-max))
+                         (not (treesit-node-check root 'has-error))
+                         (equal (treesit-node-text root t) (buffer-string)))
+              (error "Invalid JSON parse"))))))
+    (princ (format "%d MiB JSON %.3f ms materialized=%d/5\n"
+                   mib (nth 2 (sort samples #'<)) copies))))
+
 (defun core-benchmark-syntax-read (mib)
   "Measure first word motion and repeated syntax scans on MIB MiB."
   (let ((gc-cons-threshold most-positive-fixnum)
