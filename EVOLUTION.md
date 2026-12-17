@@ -5064,6 +5064,52 @@ scheduling. All offers resolved without Rope materialization. The
 API validation the GUI tests passed 198 Cocoa, 207 atlas and 209
 verification cases. Verification checked 93 offscreen surfaces.
 
+### Attributing synchronous flush and writer costs
+
+Explicit redisplay drains events before layout and calls `flush_frame`
+after closing the redisplay span. On Cocoa this second call can run
+the AppKit event loop and display the layer. The profiler now records
+`frame-flush` with Lisp unwind protection. Its exclusive time excludes
+nested layer work and includes uninstrumented native event processing.
+It does not measure GPU completion.
+
+`cocoa-prepare` times initial writer population including the source
+lock, full Cocoa copies and decisions to defer Metal repairs. It excludes
+the destination lock. `cocoa-repair` covers nonempty band requests,
+including deferred work inside a later clip. `cocoa-repair-scroll`
+times attempts to combine repair and movement in the core, including
+rejected attempts. `metal-handoff` covers scene freezing and the
+synchronous presenter call. The detached `metal-submit` event still
+times command buffer commit. Elisp consumers with event allowlists
+should accept these five new symbols. They are reserved native phases.
+The vector format and Scheme interfaces are unchanged.
+
+Repeat the three-line atlas command above on 0d08cd914fd with its
+original driver and twice on this build. Each row has 120 requests per
+run on an occluded 597 × 508 window. All figures are P95 milliseconds.
+Phase columns use per-request exclusive times, including zero when the
+phase did not run. Percentiles do not add up to the total.
+
+| Lines | Hz | Main before | Main runs 1 / 2 | Flush 1 / 2 | Combined repair 1 / 2 |
+|---:|---:|---:|---:|---:|---:|
+| +3 | 60 | 2.369 | 2.017 / 2.105 | 0.100 / 0.109 | 0.264 / 0.301 |
+| +3 | 120 | 3.361 | 2.133 / 3.350 | 0.110 / 1.218 | 0 / 0 |
+| −3 | 60 | 1.987 | 3.697 / 2.118 | 1.673 / 0.106 | 0.316 / 0.312 |
+| −3 | 120 | 3.699 | 2.420 / 1.918 | 0.104 / 0.075 | 0 / 0 |
+
+The two −3 runs at 60 Hz had similar combined copy times but very
+different flush costs. At 120 Hz only two or three requests per direction
+in the first run used the combined path. The largest individual stalls
+in that run spent 11.908 and 11.155 ms in GC mark. The benchmark retains
+samples and allocates during the run. This spread cannot establish
+sub-percent recorder overhead or a visible rendering advantage.
+
+The driver checks for a flush in every complete call, one handoff per
+offer in aggregate and a terminal outcome for every offered frame ID.
+Metal API validation passed 209 verification, 207 atlas and 198 Cocoa
+cases, with 89 offscreen surfaces checked. Visible presentation and
+daily editing still need separate measurements.
+
 ### Reducing GC mark stack traffic
 
 The collector skips runs of fixnums and nil in array entries while

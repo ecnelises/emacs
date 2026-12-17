@@ -154,6 +154,8 @@
     (should-error (jank-profiler-call 'eglot #'jank-profiler-call
                                       'lsp #'error "sensitive-data"))
     (should-error (jank-profiler-call 'sensitive-data #'ignore))
+    (dolist (phase '(frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll metal-handoff))
+      (should-error (jank-profiler-call phase #'ignore)))
     (jank-profiler-call 'remote-rpc #'identity "sensitive-data")
     (let* ((events (jank-profiler-events))
            (child (car events)) (parent (cadr events))

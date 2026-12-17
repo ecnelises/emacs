@@ -18296,6 +18296,9 @@ redisplay_preserve_echo_area (int from_where)
   else
     redisplay_internal ();
 
+  /* The native event pump can run layer display after redisplay_internal
+     closes its scope.  Keep this work under the invoking command.  */
+  jank_scope (JANK_FRAME_FLUSH);
   flush_frame (SELECTED_FRAME ());
   unbind_to (count, Qnil);
 }

@@ -29,9 +29,13 @@
   (let* ((jank-profiler-enabled nil)
          (calls (jank-profiler-breakdown 'benchmark events)))
     (unless (and (= 120 (length calls))
-                 (seq-every-p (lambda (c) (zerop (plist-get c :missing-ms))) calls))
+                 (seq-every-p (lambda (c)
+                                (and (zerop (plist-get c :missing-ms))
+                                     (assq 'frame-flush (plist-get c :self-ms))))
+                              calls))
       (error "Incomplete scroll timing history"))
-    (dolist (kind '(layout layout-reuse glyph cocoa-scroll))
+    (dolist (kind '(benchmark frame-flush layout layout-reuse glyph cocoa-scroll
+                    cocoa-prepare cocoa-repair cocoa-repair-scroll cocoa-damage metal-handoff))
       (let ((times (mapcar (lambda (call)
                              (alist-get kind (plist-get call :self-ms) 0.0))
                            calls)))
@@ -110,7 +114,8 @@
                  (unless (gethash id pending)
                    (error "Missing or duplicate frame outcome %d" id))
                  (remhash id pending)))
-          (when (memq kind '(cocoa-damage metal-queue metal-drawable metal-encode metal-submit
+          (when (memq kind '(frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll
+                             cocoa-damage metal-handoff metal-queue metal-drawable metal-encode metal-submit
                              metal-gpu metal-coalesced metal-skipped metal-display metal-present))
             (push (/ (aref event 5) 1e6) (alist-get kind phases)))
           (when (eq kind 'metal-display)
@@ -144,6 +149,9 @@
     (when (and (equal (getenv "EMACS_COCOA_METAL") "atlas")
                (not (assq 'metal-submit phases)))
       (error "No Metal frames submitted"))
+    (unless (= offered (length (alist-get 'metal-handoff phases)))
+      (error "Missing or duplicate main-thread handoff"))
+    (unless (zerop (hash-table-count pending)) (error "Unresolved Metal offers"))
     (unless (zerop materialized) (error "Scroll populated a compatibility view"))))
 
 (defun core-cocoa-scroll-and-exit ()

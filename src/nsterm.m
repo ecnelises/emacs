@@ -11835,7 +11835,10 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
           return nil;
         }
 
-      if (![self copyContentsTo:surface])
+      intmax_t token = jank_begin (JANK_COCOA_PREPARE);
+      BOOL ready = [self copyContentsTo:surface];
+      jank_end (token);
+      if (!ready)
         {
           IOSurfaceUnlock (surface, 0, nil);
           [cache addObject:(id)surface];
@@ -11934,7 +11937,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (presenter)
         {
           if (changed)
-            [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollPlan];
+            {
+              token = jank_begin (JANK_METAL_HANDOFF);
+              [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollPlan];
+              jank_end (token);
+            }
         }
       else
 #endif

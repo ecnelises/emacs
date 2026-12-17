@@ -332,6 +332,7 @@ surface_layout (IOSurfaceRef surface)
   bands &= pendingBands;
   if (!bands)
     return;
+  intmax_t token = jank_begin (JANK_COCOA_REPAIR);
   struct emacs_damage subset = {0};
   pendingBands &= ~bands;
   for (uint64_t todo = bands; todo; todo &= todo - 1)
@@ -354,6 +355,7 @@ surface_layout (IOSurfaceRef surface)
         }
   if (!pendingBands)
     [self discardRepair];
+  jank_end (token);
 }
 
 /* For the first tracked scroll, stale source bands can be read
@@ -404,10 +406,13 @@ surface_layout (IOSurfaceRef surface)
   if (!another || !repeat)
     for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
       {
+        intmax_t token = previous ? jank_begin (JANK_COCOA_REPAIR_SCROLL) : 0;
         size_t repaired = 0;
         written = emacs_repair_and_scroll (layout, data, move, latestScroll.moves[i],
                                            &latestChanges, bands, trace, previous,
                                            previous ? &remaining : NULL, &repaired);
+        if (token)
+          jank_end (token);
         copiedBytes += repaired;
       }
   if (previous)

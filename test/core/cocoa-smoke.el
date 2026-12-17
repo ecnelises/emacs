@@ -531,6 +531,9 @@
               (save-excursion (forward-line 1) (insert "changed ")))
             (jank-profiler-reset)
             (redisplay t)
+            (let ((flush (jank-profiler-breakdown 'frame-flush)))
+              (should (= 1 (length flush)))
+              (should (zerop (plist-get (car flush) :missing-ms))))
             ;; Layout can reuse glyphs but must leave pixel copies
             ;; to the frame update.
             (should-not (seq-some (lambda (span)
