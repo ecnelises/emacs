@@ -101,7 +101,8 @@ static NSUInteger repairErrors;
   NSMutableArray *scrollReaders;
   id pendingReader;
   struct emacs_scroll_plan latestScroll;
-  NSUInteger scrollCopies, scrollPixels;
+  struct emacs_damage latestChanges;
+  NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested;
   struct emacs_fill_stats solid;
   id latest;
   EmacsMetalScene *latestScene;
@@ -253,7 +254,8 @@ static NSUInteger repairErrors;
            @(candidates), @(drawnRuns), @(drawnGlyphs),
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
-           @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels)];
+           @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
+           @(scrollWritten), @(scrollRequested)];
 }
 
 static struct emacs_surface_layout
@@ -293,6 +295,51 @@ surface_layout (IOSurfaceRef surface)
     }
 }
 
+/* The writer has been repaired to the latest CPU image.  A verified
+   move and the damage mask describe that same image even if the GPU
+   skipped it.  Only verification builds a separate reference copy.  */
+- (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
+        writes:(uint64_t)bands
+{
+  struct emacs_surface_layout layout = surface_layout (writer);
+  if ((size_t)move.x + move.width > layout.width
+      || (size_t)MAX (move.from, move.to) + move.height > layout.height)
+    return NO;
+  unsigned char *data = IOSurfaceGetBaseAddress (writer);
+  size_t width = (size_t)move.width * 4;
+  scrollRequested += width * move.height;
+  NSMutableData *expected = nil;
+  if (verify && latestScroll.count)
+    {
+      expected = [NSMutableData dataWithLength:width * move.height];
+      for (size_t i = 0; i < move.height; ++i)
+        memcpy ((char *)expected.mutableBytes + i * width,
+                data + (move.from + i) * layout.stride + move.x * 4UL, width);
+    }
+  for (unsigned i = 0; i < latestScroll.count; ++i)
+    {
+      size_t written = emacs_scroll_surface (layout, data, move, latestScroll.moves[i],
+                                             &latestChanges, bands);
+      if (written == SIZE_MAX)
+        continue;
+      scrollWritten += written;
+      if (expected)
+        for (size_t y = 0; y < move.height; ++y)
+          {
+            unsigned char *dst = data + (move.to + y) * layout.stride + move.x * 4UL;
+            const char *src = (const char *)expected.bytes + y * width;
+            if (memcmp (dst, src, width))
+              {
+                repairErrors++;
+                memcpy (dst, src, width);
+              }
+          }
+      return YES;
+    }
+  scrollWritten += width * move.height;
+  return NO;
+}
+
 /* Compare final pixels instead of inferring writes from redisplay
    requests.  Every older surface accumulates the changes, even for
    frames coalesced before they reach the render queue.  */
@@ -325,6 +372,8 @@ surface_layout (IOSurfaceRef surface)
                   changed = YES;
                 }
             }
+          if (changed)
+            latestChanges = changes;
           if (changed)
             for (unsigned i = 0; i < proposed.count; ++i)
               {

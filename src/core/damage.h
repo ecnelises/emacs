@@ -46,6 +46,15 @@ struct emacs_scroll_blit emacs_compose_scroll (struct emacs_scroll_blit,
                                                struct emacs_scroll_blit);
 void emacs_record_scroll (struct emacs_scroll_plan *, struct emacs_scroll_blit);
 
+/* Scroll a repaired writer using a verified translation from the last
+   frame and its change mask.  WRITES covers all bands already touched
+   in this writer.  Return bytes copied, or SIZE_MAX without modification
+   when the caller should use ordinary row moves.  */
+size_t emacs_scroll_surface (struct emacs_surface_layout, void *pixels,
+                             struct emacs_scroll_blit move,
+                             struct emacs_scroll_blit verified,
+                             const struct emacs_damage *changes, uint64_t writes);
+
 /* Find the longest consecutive run of exact matches in a proposed
    scroll after all cursor, selection and text painting has finished.  */
 struct emacs_scroll_blit emacs_match_scroll (struct emacs_surface_layout,

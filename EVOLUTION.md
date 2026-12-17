@@ -4073,6 +4073,52 @@ successful rectangles, so multiple copies can belong to one frame.
 The CPU still moves reference pixels and checks each candidate. Reducing
 those costs and measuring visible presentation remain open.
 
+### Reusing equal pixels in the CPU scroll image
+
+For a verified translation from row A to row B, the latest B equals
+the older A. If the tile containing A did not change between those
+frames, the latest A and B agree. This also proves equality for a
+reverse scroll. The C++ damage core copies only the remaining horizontal
+spans in overlap-safe row order. Drawing earlier in the current writer
+invalidates this proof for both source and destination bands. A raw
+context, changed displacement, different horizontal extent or missing
+history falls back to ordinary row moves. The presenter keeps the mask
+with the latest CPU frame even when that frame awaits GPU submission.
+No extra pixel scan is needed. Verification saves a separate copy of
+the source before moving, then compares the destination row by row.
+
+Run `cmake --build --preset cocoa --target check-cocoa-metal` to exercise
+both CPU and GPU comparisons. The six bidirectional moves wrote 7,303,680
+of 28,311,552 requested CPU bytes. The GPU still copied 6,856,704 pixels.
+No Elisp or Scheme changes are required.
+
+Run `cmake --build --preset cocoa --target bench-cocoa-scroll` to compare
+the mixed-script workload with `80fc8cc3814`, which moved every requested
+row. One macOS run at 597 × 508 logical pixels gave the following results.
+Both runs had zero visible samples, so these times measure synchronous
+redisplay only. The byte counts exclude writer repair and GPU copies.
+
+| Requested Hz | Offers | Requested bytes | Written bytes | Main P95 before ms | Main P95 after ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 120 | 508723200 | 61243392 | 4.287 | 3.824 |
+| 120 | 61 | 508723200 | 497577984 | 4.707 | 2.856 |
+
+Multiple scrolls per writer often yield a different verified displacement
+from the next single step. The 120 Hz run saved little traffic, and the
+timing variation does not establish a display latency improvement.
+
+The portable `damage_bench` below also alternates 32-row moves up and
+down. In the sparse case the first 64 bytes vary per row and the rest
+repeat every 32 rows. In the dense case all columns vary. The benchmark
+computes damage and verifies each move outside the timed section, then
+checks final image equality. Median microseconds on the same Mac over
+100 moves after ten warmups were as follows.
+
+| Width | Sparse full | Sparse reuse | Dense full | Dense reuse |
+| ---: | ---: | ---: | ---: | ---: |
+| 1920 | 125.9 | 5.5 | 113.0 | 106.7 |
+| 3840 | 402.9 | 30.2 | 483.2 | 440.1 |
+
 ### Four-phase Metal glyph atlas
 
 Run the offscreen renderer independently on a Mac with Metal support.

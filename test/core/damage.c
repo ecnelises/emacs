@@ -55,6 +55,63 @@ exercise (size_t width, size_t height)
 }
 
 static int
+scroll_writer (unsigned width)
+{
+  enum { height = 85 };
+  size_t stride = width * 4 + 7, bytes = height * stride;
+  struct emacs_surface_layout layout = {width, height, stride};
+  unsigned char *old = malloc (bytes), *now = malloc (bytes);
+  unsigned char *ref = malloc (bytes), *work = malloc (bytes);
+  CHECK (old && now && ref && work);
+  for (unsigned trial = 0; trial < 100; ++trial)
+    {
+      unsigned step = 1 + trial % 19;
+      unsigned x = trial % 5, count = width - x - trial % 7;
+      unsigned from = trial & 1 ? step : 0, to = step - from;
+      struct emacs_scroll_blit last = {x, from, to, count, height - step};
+      for (unsigned y = 0; y < height; ++y)
+        {
+          memset (old + y * stride, y % step, stride);
+          old[y * stride + 4 * ((trial * 79 + y * 5) % width)] = y;
+        }
+      memcpy (now, old, bytes);
+      for (unsigned i = 0; i < last.height; ++i)
+        memcpy (now + (to + i) * stride + 4 * x,
+                old + (from + i) * stride + 4 * x, 4 * count);
+      // Change a prior destination and then paint in the new writer.
+      now[(to + trial % last.height) * stride + 4 * x] ^= 127;
+      struct emacs_damage changes;
+      emacs_surface_diff (layout, old, now, UINT64_MAX, &changes);
+      struct emacs_scroll_blit match = emacs_match_scroll (layout, old, now, last);
+      unsigned cursor = trial * 31 % height;
+      now[cursor * stride + 4 * (x + count - 1)] ^= 255;
+      uint64_t writes = emacs_damage_bands (height, cursor, cursor + 1);
+      for (unsigned reverse = 0; reverse < 2; ++reverse)
+        {
+          struct emacs_scroll_blit move = last;
+          if (reverse)
+            move.from = to, move.to = from;
+          memcpy (work, now, bytes);
+          memcpy (ref, now, bytes);
+          for (unsigned i = 0; i < move.height; ++i)
+            memcpy (ref + (move.to + i) * stride + 4 * x,
+                    now + (move.from + i) * stride + 4 * x, 4 * count);
+          CHECK (emacs_scroll_surface (layout, work, move, match, &changes,
+                                       UINT64_MAX) == SIZE_MAX);
+          CHECK (!memcmp (work, now, bytes));
+          CHECK (emacs_scroll_surface (layout, work, move, match, &changes, writes)
+                 <= 4 * count * move.height);
+          CHECK (!memcmp (ref, work, bytes));
+        }
+    }
+  free (old);
+  free (now);
+  free (ref);
+  free (work);
+  return 0;
+}
+
+static int
 split_scroll (void)
 {
   struct emacs_scroll_plan plan = {0};
@@ -153,7 +210,8 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
+  return scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
+    || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
     || exercise (1024, 512)
     || exercise (2047, 1081) || exercise (3840, 2160);
 }

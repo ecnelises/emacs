@@ -81,11 +81,13 @@
            'external-debugging-output)
     (when before
       (let ((after (core-cocoa-metal-probe)))
-        (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d\n"
+        (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d moved=%d requested=%d\n"
                        (- (core-metal-scroll-copies after) (core-metal-scroll-copies before))
                        (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))
                        (- (core-metal-copied after) (core-metal-copied before))
-                       (- (core-metal-full after) (core-metal-full before)))
+                       (- (core-metal-full after) (core-metal-full before))
+                       (- (core-metal-scroll-written after) (core-metal-scroll-written before))
+                       (- (core-metal-scroll-requested after) (core-metal-scroll-requested before)))
                'external-debugging-output)))
     (dolist (phase phases)
       (princ (format "Scroll %s %S\n" (car phase) (core-scroll-percentiles (cdr phase)))

@@ -356,7 +356,7 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         BOOL visible = ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
         NSArray *status = [[layer metalStatus] arrayByAddingObject:@(visible)];
         /* Lisp calls can drain the autorelease pool mid-enumeration.  */
-        intmax_t values[32];
+        intmax_t values[40];
         NSUInteger count = status.count;
         if (count > sizeof values / sizeof *values)
           return env->intern (env, "nil");

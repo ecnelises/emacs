@@ -48,6 +48,8 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 /* The writer is locked for both calls.  Repair runs before any drawing
    with the latest source read-locked.  Record runs after CGContextFlush.  */
 - (void)repair:(IOSurfaceRef)writer;
+- (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
+        writes:(uint64_t)bands;
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
                scroll:(struct emacs_scroll_plan *)move;
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene

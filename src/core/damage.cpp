@@ -75,16 +75,72 @@ emacs_record_scroll (emacs_scroll_plan *plan, emacs_scroll_blit move)
     plan->moves[smallest] = move;
 }
 
+static bool
+valid_scroll (emacs_surface_layout layout, emacs_scroll_blit move)
+{
+  const auto bottom = std::max (move.from, move.to);
+  return layout.height <= UINT32_MAX && move.width && move.height
+    && move.from != move.to && move.x < layout.width
+    && move.width <= layout.width - move.x && bottom < layout.height
+    && move.height <= layout.height - bottom;
+}
+
+size_t
+emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
+                      emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes)
+{
+  if (!pixels || !changes || writes == UINT64_MAX
+      || !valid_scroll (layout, move) || !valid_scroll (layout, verified)
+      || move.x != verified.x || move.width != verified.width)
+    return SIZE_MAX;
+  const int64_t delta = int64_t (move.to) - move.from;
+  const int64_t prior = int64_t (verified.to) - verified.from;
+  const bool reverse = delta == -prior;
+  if (!reverse && delta != prior)
+    return SIZE_MAX;
+  const size_t first = reverse ? verified.from : verified.to;
+  const size_t end = first + verified.height;
+  if (end <= move.to || first >= size_t (move.to) + move.height)
+    return SIZE_MAX;
+
+  const grid g (layout);
+  auto base = static_cast<unsigned char *> (pixels);
+  const size_t left = size_t (move.x) * 4, right = left + size_t (move.width) * 4;
+  const uint64_t columns = (UINT64_MAX << (left / g.tile_bytes))
+    & (UINT64_MAX >> (63 - (right - 1) / g.tile_bytes));
+  size_t written = 0;
+  // The last verified scroll proved latest[to] == older[from].
+  // If the old source tile did not change, latest[to] == latest[from].
+  // The same equality works in reverse.  Any intervening drawing in
+  // either band invalidates the proof.  Copy in overlap-safe row order.
+  for (uint32_t i = 0; i < move.height; ++i)
+    {
+      size_t row = move.to > move.from ? move.height - 1 - i : i;
+      size_t src = move.from + row, dst = move.to + row;
+      size_t a = src / g.tile_height, b = dst / g.tile_height;
+      uint64_t dirty = columns;
+      if (dst >= first && dst < end && !((writes >> a | writes >> b) & 1))
+        dirty &= changes->rows[reverse ? b : a];
+      while (dirty)
+        {
+          unsigned start = std::countr_zero (dirty);
+          unsigned stop = start + std::countr_one (dirty >> start);
+          dirty = stop == 64 ? 0 : dirty & (UINT64_MAX << stop);
+          size_t x = std::max (left, start * g.tile_bytes);
+          size_t n = std::min (right, stop * g.tile_bytes) - x;
+          std::memcpy (base + dst * layout.stride + x,
+                       base + src * layout.stride + x, n);
+          written += n;
+        }
+    }
+  return written;
+}
+
 emacs_scroll_blit
 emacs_match_scroll (emacs_surface_layout layout, const void *previous,
                     const void *current, emacs_scroll_blit move)
 {
-  if (!previous || !current || layout.height > UINT32_MAX
-      || !move.width || !move.height
-      || move.from == move.to || move.x >= layout.width
-      || move.width > layout.width - move.x
-      || std::max (move.from, move.to) >= layout.height
-      || move.height > layout.height - std::max (move.from, move.to))
+  if (!previous || !current || !valid_scroll (layout, move))
     return {};
   auto src = static_cast<const unsigned char *> (previous)
     + move.from * layout.stride + size_t (move.x) * 4;
