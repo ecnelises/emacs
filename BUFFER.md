@@ -2624,8 +2624,7 @@ For a string result or a separate destination, the editor pins the
 Unicode root before running destination hooks. Each decoder keeps its
 state across leaf and output buffer boundaries. ISO-2022 designations,
 JIS pairs and UTF-16 code units can straddle a leaf. Backtracking uses
-offsets into the same version. Only a truncated final sequence needs
-contiguous scratch space for the final flush. Output and annotations
+offsets into the same version, including the final flush. Output and annotations
 still use the existing conversion buffer.
 
 A DOS decoder holds a trailing CR only when more input can follow.
@@ -2656,18 +2655,69 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### Emacs Mule and CCL region input
+
+All built-in decoders accept a pinned Unicode source. This removes the
+last decoder allowlist and the cross-leaf selection allocation in
+`prepare_decode_source`. A pinned run cannot contain raw byte escapes.
+Emacs Mule therefore passes existing Unicode scalars to the normal
+translation and EOL stages, just like UTF-8. Equal character and byte
+counts permit widening ASCII directly into the conversion work array.
+For external Mule bytes the composition parser uses byte offsets and
+refreshes movable input after charset loading. DOS conversion holds a
+trailing CR only on nonfinal blocks. A lone CR no longer consumes the
+following non-byte scalar.
+
+CCL fills its existing 1024-character input array across leaf boundaries.
+The byte index table maps the prefix consumed by the interpreter back
+to the selection when the output array fills. Only the last input batch
+of a final block signals EOF. The final binary flush reads by offset
+and emits bounded batches, even if conversion stopped early.
+
+The tests compare pinned and movable sources, narrowed replacement,
+undo and a CCL expansion with three outputs per scalar and a single
+EOF suffix. Its destination hook erases the live source and forces GC.
+The retained version still supplies all input. No Elisp or Scheme
+signature changes are needed. Remove workarounds for lost characters
+after a lone CR with `emacs-mule-dos`.
+
+Compare d3b8ca8b839 and this build using the same new driver and
+`test/core/codec-fixture.el`. Each ARM64 macOS Terminal process checks
+five 8 MiB ASCII selections surrounded by sentinel bytes. The CCL
+fixture disables the ASCII shortcut. Times are medians of three process
+medians, RSS includes setup and the output string, and copy counts
+are trials with a `rope-materialize` event out of fifteen.
+
+```sh
+for coding in emacs-mule core-snapshot-ccl; do
+  for trial in 1 2 3; do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-auto-decode 8 '$coding)"
+  done
+done
+```
+
+| Decoder | ms before / after | Peak MiB before / after | Copies before / after |
+|---|---:|---:|---:|
+| Emacs Mule | 27.792 / 18.202 | 74.5 / 66.5 | 15 / 0 |
+| CCL | 46.021 / 42.501 | 74.4 / 66.5 | 15 / 0 |
+
+These results cover Unicode sources only. Input without a pinnable root
+still needs a private selection copy across callbacks. General conversion
+can still stage the full decoded output and its annotations.
+
 ### Detecting the region encoding before allocating input
 
 For a pinned Unicode selection, `undecided` and automatic UTF-16 now
 probe byte offsets on the same immutable root that the decoder reads.
 The ASCII scan stops at controls and checks CRLF across leaf boundaries.
-The selected decoder determines whether a contiguous copy is needed.
+The selected decoder continues reading from the same root.
 Raw text can copy runs straight to the output or convert one character
 at a time for a unibyte destination. The editor holds the root across
 destination hooks and releases it on unwind.
 
-For codecs still requiring contiguous input, including Emacs Mule,
-a cross-leaf copy emits a
+Earlier revisions reported a cross-leaf Emacs Mule or CCL copy with a
 `rope-materialize` span. This event can describe a selection as well
 as a whole buffer view. Elisp consumers of profiler events should use
 the enclosing decode span and check `internal--buffer-view-deferred-p`
@@ -3306,8 +3356,7 @@ properties. The original document stays intact during decoding. A
 single edit publishes the result while preserving the deletion and
 insertion order for markers and undo.
 
-For detection and other contiguous codecs the same replacement uses
-a borrowed leaf or a temporary copy of the selected bytes. A movable input requires a
+Detection and decoding share the pinned selection. A movable input requires a
 copy of the selection and a private work buffer can hold the entire
 decoded result. The decoder can publish a Unicode root immediately if
 the result replaces the whole document or covers every exact
@@ -3358,15 +3407,12 @@ kept the document layout deferred. The first 500 MiB replacement took
 
 ### Region reads
 
-Some general decoders still expect a stable contiguous source during
-detection and conversion. For a string result or a separate destination, the editor
-pins the current Unicode root before destination hooks. A selection of
-up to 32 KiB can borrow a single leaf. If it crosses a boundary, the
-editor copies just the selected bytes into temporary storage released on
-unwind. This preserves the original input across a source edit and GC.
-This also applies to selections larger than a leaf. Peak scratch
-space for contiguous codecs scales with selected bytes, which can still
-equal the whole file. In-place conversion uses the same selection reader. Tests that need to force a raw view use
+For a string result or separate destination, the editor pins the
+current Unicode root before destination hooks. All decoders can now
+read selections across leaves, including in-place conversion. This
+preserves input across source edits and GC. The measurements below
+describe the earlier transition to selection-sized copies.
+Tests that need to force a raw view use
 `internal--materialize-buffer-view` explicitly. Lisp callers of
 `decode-coding-region` need no changes.
 
@@ -3422,7 +3468,7 @@ invalidates the prepared conversion.
 
 String results, unibyte destinations, unrooted input, unresolved
 character encodings and custom conversions still use the general
-decoder. That path can require a contiguous copy of the selection.
+decoder. Unrooted input can require a contiguous copy of the selection.
 Raw text consumes a block once even if conversion to unibyte reports
 an invalid source character. A trailing CR waits for another byte
 only on nonfinal DOS blocks. At EOF it is ordinary data. Elisp callers

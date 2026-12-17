@@ -1,6 +1,8 @@
 ;;; snapshot-tests.el --- Native snapshots and stdin delivery -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(require 'core-codec-fixture
+         (expand-file-name "codec-fixture" (file-name-directory load-file-name)))
 (require 'ert)
 (require 'ert-x)
 (require 'cf-emacs-refactoring)
@@ -2313,7 +2315,7 @@
   ;; A lone CR before a non-byte scalar must not swallow it.  Put
   ;; a CRLF on either side of a leaf boundary and across it.
   (dolist (coding '(latin-1-dos shift_jis-dos chinese-big5-dos
-                    korean-iso-8bit-dos iso-2022-jp-dos))
+                    korean-iso-8bit-dos iso-2022-jp-dos emacs-mule-dos))
     (dolist (n '(32766 32767 32768))
       (with-temp-buffer
         (let ((left (make-string n ?x))
@@ -2418,9 +2420,73 @@
                   (setq reference result)
                 (should (equal result reference))
                 (should (internal--buffer-view-deferred-p))
-                ;; The legacy Emacs Mule decoder still requests a copy.
-                (should (eq (and (assq 'rope-materialize (jank-profiler-summary)) t)
-                            (eq (car case) 'emacs-mule)))))))))))
+                (should-not (assq 'rope-materialize (jank-profiler-summary)))))))))))
+
+(ert-deftest core-snapshot-decode-mule-ccl ()
+  ;; Offset the input so CCL batches straddle both output and leaf
+  ;; boundaries.  A lone CR must preserve the following scalar.
+  (dolist (coding '(emacs-mule-dos core-snapshot-ccl))
+    (let* ((prefix (make-string 32765 ?a))
+           (suffix (make-string 40000 ?b))
+           (body (concat prefix "\r漢𠀀\r\n" suffix "\r"))
+           (expected (if (eq coding 'emacs-mule-dos)
+                         (concat prefix "\r漢𠀀\n" suffix "\r")
+                       body))
+           (jank-profiler-enabled t))
+      (dolist (flat '(t nil))
+        (with-temp-buffer
+          (when flat (core-test-use-gap))
+          (insert (concat "前" body "後"))
+          (narrow-to-region 2 (1- (point-max)))
+          (buffer-enable-undo)
+          (jank-profiler-reset)
+          (should (equal expected
+                         (decode-coding-region (point-min) (point-max) coding t)))
+          (should (= (length expected)
+                     (decode-coding-region (point-min) (point-max) coding)))
+          (unless flat
+            (should (internal--buffer-view-deferred-p))
+            (should-not (assq 'rope-materialize (jank-profiler-summary))))
+          (should (equal (buffer-string) expected))
+          (widen)
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal (buffer-string) (concat "前" body "後"))))))))
+
+(ert-deftest core-snapshot-decode-ccl-batches ()
+  ;; Three outputs per input force suspension inside a 1024-character
+  ;; batch.  The EOF program must run exactly once.
+  (unless (coding-system-p 'core-snapshot-expand)
+    (define-ccl-program core-snapshot-expand
+      '(3 ((loop (read r0) (write r0) (write 33) (write 63) (repeat)))
+          ((write 46))))
+    (define-coding-system 'core-snapshot-expand "Expand input."
+      :mnemonic ?X :coding-type 'ccl :eol-type 'unix
+      :ascii-compatible-p nil :default-char 0 :charset-list '(unicode)
+      :ccl-decoder 'core-snapshot-expand :ccl-encoder 'core-snapshot-expand))
+  (with-temp-buffer
+    (let* ((source (current-buffer))
+           (target (generate-new-buffer " *ccl-target*"))
+           (body (apply #'concat (make-list 10000 "ab漢𠀀")))
+           (expected (concat (apply #'concat (make-list 10000 "a!?b!?漢!?𠀀!?")) "."))
+           (jank-profiler-enabled t))
+      (unwind-protect
+          (progn
+            (insert "!" body "?")
+            (with-current-buffer target
+              (setq-local before-change-functions
+                          (list (lambda (&rest _)
+                                  (with-current-buffer source
+                                    (erase-buffer)
+                                    (garbage-collect))))))
+            (jank-profiler-reset)
+            (should (= (length expected)
+                       (decode-coding-region 2 (1- (point-max)) 'core-snapshot-expand target)))
+            (should-not (assq 'rope-materialize (jank-profiler-summary)))
+            (should (zerop (buffer-size)))
+            (with-current-buffer target
+              (should (internal--buffer-view-deferred-p))
+              (should (equal expected (buffer-string)))))
+        (kill-buffer target)))))
 
 (ert-deftest core-snapshot-decode-raw-unibyte ()
   (let ((body (concat (make-string 32767 ?x) "漢𠀀\r\n" (make-string 40000 ?y)))
@@ -3142,14 +3208,6 @@
                 (should (internal--buffer-view-deferred-p))))))))))
 
 (ert-deftest core-snapshot-file-staged-codecs ()
-  (require 'ccl)
-  (unless (coding-system-p 'core-snapshot-ccl)
-    (define-ccl-program core-snapshot-copy-ccl
-      '(1 ((loop (read r0) (write r0) (repeat)))))
-    (define-coding-system 'core-snapshot-ccl "Byte copy without ASCII shortcut."
-      :mnemonic ?X :coding-type 'ccl :eol-type 'unix
-      :ascii-compatible-p nil :default-char 0 :charset-list '(unicode)
-      :ccl-decoder 'core-snapshot-copy-ccl :ccl-encoder 'core-snapshot-copy-ccl))
   (ert-with-temp-file path
     (dolist (coding '(no-conversion raw-text-unix raw-text-dos raw-text-mac
                       emacs-mule-unix core-snapshot-ccl

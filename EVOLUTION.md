@@ -444,8 +444,7 @@ No Scheme signature changes are needed. See the
 
 ### In-place region decoding
 
-With a full Unicode root, both streaming and contiguous decoders
-can now publish the decoded selection in one
+With a full Unicode root, all region decoders can publish the decoded selection in one
 replacement. For example, calling `(decode-coding-region 2 10 'iso-2022-jp)`
 on `"前\e$B4A\e(B後"` produces `"前漢後"` and returns 1. The middle
 character retains its Japanese charset property. The after-change hook
@@ -480,8 +479,11 @@ regardless of selection size. A destination
 hook may replace the source and run GC. Decoding still uses the original
 selection. To include a source edit in the result, make that edit before
 calling the decoder and recompute the bounds. String results also avoid
-moving the source gap. Contiguous decoders may copy the selection
-into temporary storage. Elisp and Scheme signatures are unchanged.
+moving the source gap. Emacs Mule and CCL now read across leaves too.
+A movable source without a Unicode root still requires a private copy.
+Remove workarounds that reinsert a character after a lone CR when using
+`emacs-mule-dos`. Elisp and Scheme signatures are unchanged.
+See [Mule and CCL measurements](BUFFER.md#emacs-mule-and-ccl-region-input).
 See [selection measurements](BUFFER.md#region-reads).
 
 ### Decoding UTF-8 regions

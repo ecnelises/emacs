@@ -626,17 +626,20 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
                          mib region (nth 2 (sort samples #'<)))))
       (kill-buffer target))))
 
+(require 'core-codec-fixture
+         (expand-file-name "codec-fixture" (file-name-directory load-file-name)))
+
 (defun core-benchmark-auto-decode (mib coding)
-  "Detect and decode MIB MiB across leaves using utf-16, undecided or raw-text."
+  "Detect and decode MIB MiB across leaves using CODING."
   (let* ((n (ash mib 20))
          (utf16 (eq coding 'utf-16))
          (expected (cond (utf16 (make-string (/ n 2) ?漢))
-                         ((eq coding 'raw-text) (make-string n ?x))
+                         ((memq coding '(raw-text emacs-mule core-snapshot-ccl)) (make-string n ?x))
                          (t (concat (make-string 32766 ?a) "漢"
                                     (make-string (- n 32774) ?b)))))
          (bytes (encode-coding-string expected (if utf16 'utf-16be-unix 'iso-2022-jp)))
          (jank-profiler-enabled t)
-         samples)
+         (copies 0) samples)
     (with-temp-buffer
       (insert "!" bytes "?")
       (unless (and (= (buffer-size) (+ n 2)) (internal--buffer-view-deferred-p))
@@ -647,9 +650,12 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
         (let* ((start (current-time))
                (result (decode-coding-region 2 (1- (point-max)) coding t)))
           (push (* 1000 (float-time (time-since start))) samples)
+          (when (seq-some (lambda (e) (eq (aref e 3) 'rope-materialize))
+                          (jank-profiler-events))
+            (cl-incf copies))
           (unless (equal result expected) (error "Unexpected %s output" coding))))
-      (princ (format "%d MiB %s median %.3f ms deferred=%S\n"
-                     mib coding (nth 2 (sort samples #'<))
+      (princ (format "%d MiB %s median %.3f ms copies=%d deferred=%S\n"
+                     mib coding (nth 2 (sort samples #'<)) copies
                      (internal--buffer-view-deferred-p))))))
 
 (defun core-benchmark-run-decode (mib &optional in-place)

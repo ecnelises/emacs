@@ -187,8 +187,8 @@ detect_coding_XXX (struct coding_system *coding,
 /*** GENERAL NOTES on `decode_coding_XXX ()' functions ***
 
   These functions decode a byte sequence specified as a source by
-  CODING.  Decoders using DECODE_BYTE can also traverse a pinned Rope
-  through INPUT.  ONE_MORE_BYTE requires contiguous storage.  Store
+  CODING.  All decoders can traverse a pinned Rope through INPUT.
+  Reserve ONE_MORE_BYTE for contiguous sources.  Store
   the resulting text in CODING->charbuf, up to CODING->charbuf_size
   entries.
 
@@ -897,26 +897,7 @@ record_conversion_result (struct coding_system *coding,
     }
 }
 
-/* These wrapper macros are used to preserve validity of pointers into
-   buffer text across calls to decode_char, encode_char, etc, which
-   could cause relocation of buffers if it loads a charset map,
-   because loading a charset map allocates large structures.  */
-
-#define CODING_DECODE_CHAR(coding, src, src_base, src_end, charset, code, c) \
-  do {									     \
-    ptrdiff_t offset;							     \
-									     \
-    charset_map_loaded = 0;						     \
-    c = DECODE_CHAR (charset, code);					     \
-    if (charset_map_loaded						     \
-	&& (offset = coding_change_source (coding)))			     \
-      {									     \
-	src += offset;							     \
-	src_base += offset;						     \
-	src_end += offset;						     \
-      }									     \
-  } while (0)
-
+/* Preserve destination pointers across charset loading.  */
 #define CODING_ENCODE_CHAR(coding, dst, dst_end, charset, c, code)	\
   do {									\
     ptrdiff_t offset;							\
@@ -1014,18 +995,6 @@ coding_set_source (struct coding_system *coding)
       /* Otherwise, the source is C string and is never relocated
 	 automatically.  Thus we don't have to update anything.  */
     }
-}
-
-
-/* Set coding->source from coding->src_object, and return how many
-   bytes coding->source was changed.  */
-
-static ptrdiff_t
-coding_change_source (struct coding_system *coding)
-{
-  const unsigned char *orig = coding->source;
-  coding_set_source (coding);
-  return coding->source - orig;
 }
 
 
@@ -1388,42 +1357,68 @@ detect_coding_utf_8 (struct coding_system *coding,
 }
 
 
+/* Pinned Unicode runs contain complete characters and no byte
+   escapes.  Both UTF-8 and Emacs Mule pass through existing scalars
+   and flag non-byte input.  Leave translation and EOL conversion to
+   the output stages.  */
+static void
+decode_unicode_runs (struct coding_system *coding, struct detection_input *input)
+{
+  while (coding->consumed < coding->src_bytes
+         && coding->charbuf_used < coding->charbuf_size)
+    {
+      const unsigned char *p = detection_at (input, coding->consumed);
+      ptrdiff_t end = min (coding->src_bytes,
+                           input->reader->end - input->start);
+      const unsigned char *limit = p + (end - coding->consumed);
+      bool hold = (end == coding->src_bytes
+                   && !(coding->mode & CODING_MODE_LAST_BLOCK)
+                   && !inhibit_eol_conversion
+                   && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos)
+                   && limit[-1] == '\r');
+      if (hold)
+        --limit;
+
+      /* Equal byte and character counts prove the whole pinned range
+         is ASCII.  Widen a run at once without per-scalar checks.  */
+      if (!input->multibyte)
+        {
+          ptrdiff_t n = min (limit - p,
+                             coding->charbuf_size - coding->charbuf_used);
+          int *out = coding->charbuf + coding->charbuf_used;
+          for (ptrdiff_t i = 0; i < n; ++i)
+            out[i] = p[i];
+          coding->charbuf_used += n;
+          coding->consumed_char += n;
+          p += n;
+        }
+      else
+        while (p < limit && coding->charbuf_used < coding->charbuf_size)
+          {
+            int c = string_char_advance (&p);
+            if (!ASCII_CHAR_P (c))
+              record_conversion_result (coding, CODING_RESULT_INVALID_SRC);
+            coding->charbuf[coding->charbuf_used++] = c;
+            coding->consumed_char++;
+          }
+      coding->consumed = end - hold - (limit - p);
+      if (hold && p == limit)
+        {
+          record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
+          return;
+        }
+    }
+}
+
 static void
 decode_coding_utf_8 (struct coding_system *coding,
                      struct detection_input *input)
 {
   if (input->reader)
     {
-      /* Pinned Unicode runs contain complete characters and no byte
-         escapes.  A leading U+FEFF is already decoded text.  Leave
-         translation and newline handling to the usual output stages.  */
+      /* A leading U+FEFF is already decoded text.  */
       CODING_UTF_8_BOM (coding) = utf_without_bom;
-      while (coding->consumed < coding->src_bytes
-             && coding->charbuf_used < coding->charbuf_size)
-        {
-          const unsigned char *p = detection_at (input, coding->consumed);
-          ptrdiff_t end = min (coding->src_bytes,
-                               input->reader->end - input->start);
-          const unsigned char *limit = p + (end - coding->consumed);
-          while (p < limit && coding->charbuf_used < coding->charbuf_size)
-            {
-              if (*p == '\r' && end == coding->src_bytes && p + 1 == limit
-                  && !(coding->mode & CODING_MODE_LAST_BLOCK)
-                  && !inhibit_eol_conversion
-                  && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos))
-                {
-                  coding->consumed = end - 1;
-                  record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
-                  return;
-                }
-              int c = string_char_advance (&p);
-              if (!ASCII_CHAR_P (c))
-                record_conversion_result (coding, CODING_RESULT_INVALID_SRC);
-              coding->charbuf[coding->charbuf_used++] = c;
-              coding->consumed_char++;
-            }
-          coding->consumed = end - (limit - p);
-        }
+      decode_unicode_runs (coding, input);
       return;
     }
 
@@ -2100,6 +2095,22 @@ detect_coding_emacs_mule (struct coding_system *coding,
 }
 
 
+/* Charset loading may relocate borrowed Lisp storage.  Offsets stay
+   valid and a pinned Rope needs no pointer adjustment.  */
+static inline int
+decode_input_char (struct coding_system *coding, struct detection_input *input,
+                   struct charset *charset, unsigned code)
+{
+  charset_map_loaded = 0;
+  int c = DECODE_CHAR (charset, code);
+  if (charset_map_loaded && !input->reader)
+    {
+      coding_set_source (coding);
+      input->data = coding->source;
+    }
+  return c;
+}
+
 /* Parse emacs-mule multibyte sequence at SRC and return the decoded
    character.  If CMP_STATUS indicates that we must expect MSEQ or
    RULE described above, decode it and return the negative value of
@@ -2107,20 +2118,19 @@ detect_coding_emacs_mule (struct coding_system *coding,
    -1.  If SRC is too short, return -2.  */
 
 static int
-emacs_mule_char (struct coding_system *coding, const unsigned char *src,
-		 int *nbytes, int *nchars, int *id,
+emacs_mule_char (struct coding_system *coding, struct detection_input *input,
+                 ptrdiff_t src, int *nbytes, int *nchars, int *id,
 		 struct composition_status *cmp_status)
 {
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base = src;
-  bool multibytep = coding->src_multibyte;
+  ptrdiff_t src_end = coding->src_bytes;
+  ptrdiff_t src_base = src;
   int charset_ID;
   unsigned code;
   int c;
   ptrdiff_t consumed_chars = 0;
   bool mseq_found = 0;
 
-  ONE_MORE_BYTE (c);
+  DECODE_BYTE (c);
   if (c < 0)
     {
       c = -c;
@@ -2137,7 +2147,7 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 		{
 		  if (c == 0xA0)
 		    {
-		      ONE_MORE_BYTE (c);
+		      DECODE_BYTE (c);
 		      c -= 0x80;
 		      if (c < 0)
 			goto invalid_code;
@@ -2162,7 +2172,7 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 	case 2:
 	  if ((charset_ID = emacs_mule_charset[c]) < 0)
 	    goto invalid_code;
-	  ONE_MORE_BYTE (c);
+	  DECODE_BYTE (c);
 	  if (c < 0xA0)
 	    goto invalid_code;
 	  code = c & 0x7F;
@@ -2172,10 +2182,10 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 	  if (c == EMACS_MULE_LEADING_CODE_PRIVATE_11
 	      || c == EMACS_MULE_LEADING_CODE_PRIVATE_12)
 	    {
-	      ONE_MORE_BYTE (c);
+	      DECODE_BYTE (c);
 	      if (c < 0xA0 || (charset_ID = emacs_mule_charset[c]) < 0)
 		goto invalid_code;
-	      ONE_MORE_BYTE (c);
+	      DECODE_BYTE (c);
 	      if (c < 0xA0)
 		goto invalid_code;
 	      code = c & 0x7F;
@@ -2184,11 +2194,11 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 	    {
 	      if ((charset_ID = emacs_mule_charset[c]) < 0)
 		goto invalid_code;
-	      ONE_MORE_BYTE (c);
+	      DECODE_BYTE (c);
 	      if (c < 0xA0)
 		goto invalid_code;
 	      code = (c & 0x7F) << 8;
-	      ONE_MORE_BYTE (c);
+	      DECODE_BYTE (c);
 	      if (c < 0xA0)
 		goto invalid_code;
 	      code |= c & 0x7F;
@@ -2196,14 +2206,14 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 	  break;
 
 	case 4:
-	  ONE_MORE_BYTE (c);
+	  DECODE_BYTE (c);
 	  if (c < 0 || (charset_ID = emacs_mule_charset[c]) < 0)
 	    goto invalid_code;
-	  ONE_MORE_BYTE (c);
+	  DECODE_BYTE (c);
 	  if (c < 0xA0)
 	    goto invalid_code;
 	  code = (c & 0x7F) << 8;
-	  ONE_MORE_BYTE (c);
+	  DECODE_BYTE (c);
 	  if (c < 0xA0)
 	    goto invalid_code;
 	  code |= c & 0x7F;
@@ -2217,8 +2227,7 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 	default:
 	  emacs_abort ();
 	}
-      CODING_DECODE_CHAR (coding, src, src_base, src_end,
-			  CHARSET_FROM_ID (charset_ID), code, c);
+      c = decode_input_char (coding, input, CHARSET_FROM_ID (charset_ID), code);
       if (c < 0)
 	goto invalid_code;
     }
@@ -2322,7 +2331,7 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
     gref = c - 0x20;					\
     if (gref < 0 || gref >= 81)				\
       goto invalid_code;				\
-    ONE_MORE_BYTE (c);					\
+    DECODE_BYTE (c);					\
     nref = c - 0x20;					\
     if (nref < 0 || nref >= 81)				\
       goto invalid_code;				\
@@ -2340,13 +2349,13 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
     enum composition_method method = c - 0xF2;				\
     int nbytes, nchars;							\
     									\
-    ONE_MORE_BYTE (c);							\
+    DECODE_BYTE (c);							\
     if (c < 0)								\
       goto invalid_code;						\
     nbytes = c - 0xA0;							\
     if (nbytes < 3 || (method == COMPOSITION_RELATIVE && nbytes != 4))	\
       goto invalid_code;						\
-    ONE_MORE_BYTE (c);							\
+    DECODE_BYTE (c);							\
     nchars = c - 0xA0;							\
     if (nchars <= 0 || nchars >= MAX_COMPOSITION_COMPONENTS)		\
       goto invalid_code;						\
@@ -2391,9 +2400,9 @@ emacs_mule_char (struct coding_system *coding, const unsigned char *src,
 
 #define DECODE_EMACS_MULE_COMPOSITION_START()		\
   do {							\
-    const unsigned char *current_src = src;		\
+    ptrdiff_t current_src = src;			\
     							\
-    ONE_MORE_BYTE (c);					\
+    DECODE_BYTE (c);					\
     if (c < 0)						\
       goto invalid_code;				\
     if (c - 0xF2 >= COMPOSITION_RELATIVE		\
@@ -2483,11 +2492,16 @@ emacs_mule_finish_composition (int *charbuf,
 
 static void
 decode_coding_emacs_mule (struct coding_system *coding,
-                          MAYBE_UNUSED struct detection_input *input)
+                          struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  /* Mule designations and composition headers require raw high bytes,
+     which cannot occur in a Unicode root.  */
+  if (input->reader)
+    {
+      decode_unicode_runs (coding, input);
+      return;
+    }
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   /* We may produce two annotations (charset and composition) in one
      loop and one more charset annotation at the end.  */
@@ -2496,13 +2510,11 @@ decode_coding_emacs_mule (struct coding_system *coding,
       /* We can produce up to 2 characters in a loop.  */
       - 1;
   ptrdiff_t consumed_chars = 0, consumed_chars_base;
-  bool multibytep = coding->src_multibyte;
   ptrdiff_t char_offset = coding->produced_char;
   ptrdiff_t last_offset = char_offset;
   int last_id = charset_ascii;
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
   struct composition_status *cmp_status = &coding->spec.emacs_mule.cmp_status;
 
   if (cmp_status->state != COMPOSING_NO)
@@ -2525,17 +2537,9 @@ decode_coding_emacs_mule (struct coding_system *coding,
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr >= 0)
-	c = byte_after_cr, byte_after_cr = -1;
-      else
-	ONE_MORE_BYTE (c);
-
+      DECODE_BYTE (c);
       if (c < 0 || c == 0x80)
 	{
 	  EMACS_MULE_MAYBE_FINISH_COMPOSITION ();
@@ -2551,8 +2555,8 @@ decode_coding_emacs_mule (struct coding_system *coding,
 
       if (c < 0x80)
 	{
-	  if (eol_dos && c == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
+	  if (eol_dos && hold_final_cr (coding, c, src_end - src, 1))
+            goto no_more_source;
 	  id = charset_ascii;
 	  if (cmp_status->state != COMPOSING_NO)
 	    {
@@ -2565,23 +2569,8 @@ decode_coding_emacs_mule (struct coding_system *coding,
       else
 	{
 	  int nchars UNINIT, nbytes UNINIT;
-	  /* emacs_mule_char can load a charset map from a file, which
-	     allocates a large structure and might cause buffer text
-	     to be relocated as result.  Thus, we need to remember the
-	     original pointer to buffer text, and fix up all related
-	     pointers after the call.  */
-	  const unsigned char *orig = coding->source;
-	  ptrdiff_t offset;
-
-	  c = emacs_mule_char (coding, src_base, &nbytes, &nchars, &id,
-			       cmp_status);
-	  offset = coding->source - orig;
-	  if (offset)
-	    {
-	      src += offset;
-	      src_base += offset;
-	      src_end += offset;
-	    }
+          c = emacs_mule_char (coding, input, src_base, &nbytes, &nchars,
+                               &id, cmp_status);
 	  if (c < 0)
 	    {
 	      if (c == -1)
@@ -2700,7 +2689,7 @@ decode_coding_emacs_mule (struct coding_system *coding,
       EMACS_MULE_MAYBE_FINISH_COMPOSITION ();
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = ASCII_CHAR_P (c) ? c : BYTE8_TO_CHAR (c);
       char_offset++;
     }
@@ -2722,7 +2711,7 @@ decode_coding_emacs_mule (struct coding_system *coding,
   if (last_id != charset_ascii)
     ADD_CHARSET_DATA (charbuf, char_offset - last_offset, last_id);
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -3440,22 +3429,6 @@ detect_coding_iso_2022 (struct coding_system *coding,
    sequence:
 	[ ESC '0' ]
 */
-
-/* Charset loading may relocate borrowed Lisp storage.  Offsets stay
-   valid and a pinned Rope needs no pointer adjustment.  */
-static inline int
-decode_input_char (struct coding_system *coding, struct detection_input *input,
-                   struct charset *charset, unsigned code)
-{
-  charset_map_loaded = 0;
-  int c = DECODE_CHAR (charset, code);
-  if (charset_map_loaded && !input->reader)
-    {
-      coding_set_source (coding);
-      input->data = coding->source;
-    }
-  return c;
-}
 
 /* Decode a composition rule C1 and maybe one more byte from the
    source, and set RULE to the encoded composition rule.  If the rule
@@ -5264,11 +5237,9 @@ detect_coding_ccl (struct coding_system *coding,
 }
 
 static void
-decode_coding_ccl (struct coding_system *coding,
-                   MAYBE_UNUSED struct detection_input *input)
+decode_coding_ccl (struct coding_system *coding, struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   int *charbuf_end = coding->charbuf + coding->charbuf_size;
   ptrdiff_t consumed_chars = 0;
@@ -5282,43 +5253,50 @@ decode_coding_ccl (struct coding_system *coding,
 
   while (1)
     {
-      const unsigned char *p = src;
-      ptrdiff_t offset;
+      ptrdiff_t pos = src;
       int i = 0;
 
+      /* Fill a whole CCL batch across leaves.  Only the driver's
+         consumed prefix advances SRC when output fills first.  */
+      while (i < 1024 && pos < src_end)
+        {
+          const unsigned char *p = detection_at (input, pos);
+          ptrdiff_t end = src_end;
+          if (input->reader)
+            end = min (end, input->reader->end - input->start);
+          const unsigned char *limit = p + (end - pos);
+          if (multibytep)
+            while (i < 1024 && p < limit)
+              {
+                source_byteidx[i] = (end - src) - (limit - p);
+                source_charbuf[i++] = string_char_advance (&p);
+              }
+          else
+            while (i < 1024 && p < limit)
+              source_charbuf[i++] = *p++;
+          pos = end - (limit - p);
+        }
       if (multibytep)
-	{
-	  while (i < 1024 && p < src_end)
-	    {
-	      source_byteidx[i] = p - src;
-	      source_charbuf[i++] = string_char_advance (&p);
-	    }
-	  source_byteidx[i] = p - src;
-	}
-      else
-	while (i < 1024 && p < src_end)
-	  source_charbuf[i++] = *p++;
+        source_byteidx[i] = pos - src;
 
-      if (p == src_end && coding->mode & CODING_MODE_LAST_BLOCK)
+      if (pos == src_end && coding->mode & CODING_MODE_LAST_BLOCK)
 	ccl->last_block = true;
       /* As ccl_driver calls DECODE_CHAR, buffer may be relocated.  */
       charset_map_loaded = 0;
       ccl_driver (ccl, source_charbuf, charbuf, i, charbuf_end - charbuf,
 		  charset_list);
-      if (charset_map_loaded
-	  && (offset = coding_change_source (coding)))
-	{
-	  p += offset;
-	  src += offset;
-	  src_end += offset;
-	}
+      if (charset_map_loaded && !input->reader)
+        {
+          coding_set_source (coding);
+          input->data = coding->source;
+        }
       charbuf += ccl->produced;
       if (multibytep)
 	src += source_byteidx[ccl->consumed];
       else
 	src += ccl->consumed;
       consumed_chars += ccl->consumed;
-      if (p == src_end || ccl->status != CCL_STAT_SUSPEND_BY_SRC)
+      if (pos == src_end || ccl->status != CCL_STAT_SUSPEND_BY_SRC)
 	break;
     }
 
@@ -5339,7 +5317,7 @@ decode_coding_ccl (struct coding_system *coding,
       break;
     }
   coding->consumed_char += consumed_chars;
-  coding->consumed = src - coding->source;
+  coding->consumed = src;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -7619,69 +7597,57 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   if (coding->consumed < coding->src_bytes)
     {
       ptrdiff_t nbytes = coding->src_bytes - coding->consumed;
-      const unsigned char *src;
-
       coding_set_source (coding);
       coding_set_destination (coding);
-      /* A truncated final code unit may straddle leaves.  Only this
-         unfinished sequence needs contiguous storage for the flush.  */
-#ifdef EMACS_CORE
-      if (reader)
+      struct detection_input tail = {
+        .reader = reader, .start = reader ? coding->src_pos_byte : 0,
+        .data = coding->source, .multibyte = coding->src_multibyte
+      };
+      ptrdiff_t pos = coding->consumed;
+      if (coding->mode & CODING_MODE_LAST_BLOCK)
         {
-          unsigned char *tail = SAFE_ALLOCA (nbytes);
-          size_t end = coding->src_pos_byte - BEG_BYTE + coding->src_bytes;
-          if (!emacs_rope_materialize (reader->root, end - nbytes, end, tail))
-            emacs_abort ();
-          src = tail;
+          /* A partial code unit usually fits in one batch, but an
+             interrupted CCL program can leave a longer binary tail.  */
+          coding->chars_at_source = 0;
+          while (pos < coding->src_bytes)
+            {
+              coding->charbuf_used = 0;
+              while (pos < coding->src_bytes
+                     && coding->charbuf_used < coding->charbuf_size)
+                {
+                  const unsigned char *p = detection_at (&tail, pos);
+                  int c = *p;
+                  /* A raw byte escape occupies two internal bytes.  */
+                  if (coding->src_multibyte && CHAR_BYTE8_HEAD_P (c)
+                      && coding->src_bytes - pos > 1)
+                    {
+                      c = STRING_CHAR (p);
+                      pos += 2;
+                    }
+                  else
+                    {
+                      pos++;
+                      if (c & 0x80)
+                        c = BYTE8_TO_CHAR (c);
+                    }
+                  coding->charbuf[coding->charbuf_used++] = c;
+                }
+              produce_chars (coding, Qnil, 1, NULL);
+              if (pos < coding->src_bytes)
+                {
+                  coding_set_source (coding);
+                  tail.data = coding->source;
+                  coding_set_destination (coding);
+                }
+            }
         }
       else
-#endif
-        src = coding->source + coding->consumed;
-
-      if (coding->mode & CODING_MODE_LAST_BLOCK)
-	{
-	  /* Flush out unprocessed data as binary chars.  We are sure
-	     that the number of data is less than the size of
-	     coding->charbuf.  */
-	  coding->charbuf_used = 0;
-	  coding->chars_at_source = 0;
-
-	  while (nbytes-- > 0)
-	    {
-	      int c;
-
-	      /* Copy raw bytes in their 2-byte forms from multibyte
-		 text as single characters.  */
-	      if (coding->src_multibyte
-		  && CHAR_BYTE8_HEAD_P (*src) && nbytes > 0)
-		{
-		  c = string_char_advance (&src);
-		  nbytes--;
-		}
-	      else
-		{
-		  c = *src++;
-
-		  if (c & 0x80)
-		    c = BYTE8_TO_CHAR (c);
-		}
-	      coding->charbuf[coding->charbuf_used++] = c;
-	    }
-	  produce_chars (coding, Qnil, 1, NULL);
-	}
-      else
-	{
-	  /* Record unprocessed bytes in coding->carryover.  We are
-	     sure that the number of data is less than the size of
-	     coding->carryover.  */
-	  unsigned char *p = coding->carryover;
-
-	  if (nbytes > sizeof coding->carryover)
-	    nbytes = sizeof coding->carryover;
-	  coding->carryover_bytes = nbytes;
-	  while (nbytes-- > 0)
-	    *p++ = *src++;
-	}
+        {
+          nbytes = min (nbytes, sizeof coding->carryover);
+          coding->carryover_bytes = nbytes;
+          for (ptrdiff_t i = 0; i < nbytes; ++i)
+            coding->carryover[i] = *detection_at (&tail, pos + i);
+        }
       coding->consumed = coding->src_bytes;
     }
 
@@ -8771,49 +8737,12 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
   return fragment;
 }
 
-static bool
-decoder_reads_runs (struct coding_system *coding)
-{
-  return coding->decoder == decode_coding_charset
-    || coding->decoder == decode_coding_sjis
-    || coding->decoder == decode_coding_big5
-    || coding->decoder == decode_coding_iso_2022
-    || coding->decoder == decode_coding_utf_8
-    || coding->decoder == decode_coding_raw_text
-    || coding->decoder == decode_coding_utf_16;
-}
-
-/* Every file decoder can consume contiguous input in a private buffer,
-   including those that cannot read Rope runs.  Post-read callbacks run
-   after publication.  Never erase the destination to obtain scratch.  */
+/* Stage file input separately from the destination.  Post-read
+   callbacks run after publication.  */
 bool
 coding_can_stage_file (void)
 {
   return !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
-}
-
-/* INPUT is pinned until conversion unwinds.  Some codecs
-   need contiguous bytes.  Copy at most the selection, never its neighbors.  */
-static void
-set_contiguous_decode_source (struct coding_system *coding,
-                              struct text_reader *input, ptrdiff_t from_byte)
-{
-  ptrdiff_t bytes = coding->src_bytes;
-  coding->src_object = Qnil;
-  coding->src_pos = coding->src_pos_byte = 0;
-  coding->source = bytes ? text_reader_at (input, from_byte)
-                         : (const unsigned char *) "";
-  if (bytes && from_byte + bytes > input->end)
-    {
-      unsigned char *copy = xmalloc (bytes);
-      record_unwind_protect_ptr (xfree, copy);
-      intmax_t token = jank_begin (JANK_MATERIALIZE);
-      if (!emacs_rope_materialize (input->root, from_byte - BEG_BYTE,
-                                   from_byte - BEG_BYTE + bytes, copy))
-        emacs_abort ();
-      jank_end (token);
-      coding->source = copy;
-    }
 }
 
 /* Retain immutable leaves across conversion and destination hooks.
@@ -8841,16 +8770,14 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
       coding->source = NULL;
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
-      /* Resolve the byte order or choose a decoder before deciding
-         whether contiguous storage is necessary.  */
-      if (coding->src_bytes && detect)
+      if (coding->src_bytes)
         {
-          detect_coding (coding, input);
-          detect = false;
+          if (detect)
+            detect_coding (coding, input);
+          return input;
         }
-      if (coding->src_bytes && decoder_reads_runs (coding))
-        return input;
-      set_contiguous_decode_source (coding, input, from_byte);
+      coding->src_pos = coding->src_pos_byte = 0;
+      coding->source = (const unsigned char *) "";
     }
   if (detect)
     detect_coding (coding, NULL);
