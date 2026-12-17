@@ -5309,7 +5309,7 @@ by calling `format-decode', which see.  */)
   if (NILP (visit) && NILP (replace) && total > 0
       && !NILP (coding_system) && current_buffer_rope ()
       && !current_buffer->text->inhibit_shrinking
-      && coding_can_stage_file (&coding))
+      && coding_can_stage_file ())
     {
       target = Fcurrent_buffer ();
       target_version = CHARS_MODIFF;

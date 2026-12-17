@@ -2202,6 +2202,44 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 500 | 61.202 | 0.296 |
 | 1024 | 124.658 | 0.313 |
 
+### Fixed raw, Emacs Mule and CCL file input
+
+All resolved file decoders can now use the same private work buffer
+for ordinary insertions into an unpinned Unicode root. A codec needs
+Rope span support only to read directly from a fragmented source.
+File input already arrives in contiguous scratch space. The work
+buffer must remain distinct from the target, including indirect views.
+A decoded Unicode result uses a Rope splice. Raw byte escapes still
+require a writable layout at publication. Visits and replacements
+keep their separate paths. Elisp and Scheme APIs are unchanged.
+
+The Terminal benchmark inserts 32 KiB of ASCII at the midpoint of
+each document. The table gives ARM64 macOS medians of five insertions
+in milliseconds at `8c536918db1` and after this change. In all nine
+cases, trials with a `rope-materialize` event fell from five to zero.
+Both versions returned a deferred view. A materialization event can
+include virtual memory remapping, so its presence alone does not
+measure physical bytes copied.
+
+| MiB | no-conversion before / after | raw-text-dos before / after | emacs-mule-unix before / after |
+| ---: | ---: | ---: | ---: |
+| 100 | 0.173 / 0.052 | 0.175 / 0.055 | 0.175 / 0.083 |
+| 500 | 0.476 / 0.057 | 0.494 / 0.065 | 0.482 / 0.049 |
+| 1024 | 0.902 / 0.058 | 1.038 / 0.062 | 0.929 / 0.079 |
+
+Use the current benchmark with both builds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(100 500 1024)) (dolist (c '(no-conversion raw-text-dos emacs-mule-unix)) (core-benchmark-file-decode m nil c) (garbage-collect)))"
+```
+
+`core-snapshot-file-staged-codecs` checks narrowing, marker affinity,
+undo, hooks, EOL conversion and a CCL program with the ASCII shortcut
+disabled. `core-snapshot-file-literal-bytes` inserts all 256 byte
+values between Unicode characters and checks byte recovery and undo.
+The stream test includes literal and DOS-style reads from /dev/zero.
+
 ### Automatic file detection in a live Rope
 
 Regular file insertions can also detect the codec, byte order and EOL

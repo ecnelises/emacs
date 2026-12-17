@@ -513,12 +513,15 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.
-With DETECT, write UTF-8 and let the reader detect the encoding."
+With DETECT t, write UTF-8 and let the reader detect the encoding.
+With a coding system as DETECT, insert 32 KiB of ASCII using that codec."
   (require 'cf-emacs-refactoring)
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
-        (coding-system-for-read (unless detect 'utf-16le-unix))
+        (coding-system-for-read (cond ((not detect) 'utf-16le-unix)
+                                      ((not (eq detect t)) detect)))
         (coding-system-for-write (if detect 'utf-8-unix 'utf-16le-unix))
+        (character (if (or (not detect) (eq detect t)) ?漢 ?b))
         (jank-profiler-enabled t)
         (materializations 0)
         (file (make-temp-file "file-decode"))
@@ -526,7 +529,7 @@ With DETECT, write UTF-8 and let the reader detect the encoding."
     (unwind-protect
         (with-temp-buffer
           (unless (eq process 'device)
-            (write-region (make-string 32768 ?漢) nil file nil 'silent))
+            (write-region (make-string 32768 character) nil file nil 'silent))
           (dotimes (_ mib) (insert chunk))
           (dotimes (_ 5)
             (goto-char (point-max))
@@ -552,14 +555,14 @@ With DETECT, write UTF-8 and let the reader detect the encoding."
               (goto-char pos)
               (setq deferred (internal--buffer-view-deferred-p))
               (unless (and (= result 32768)
-                           (= (char-after) (if (eq process 'device) 0 ?漢))
+                           (= (char-after) (if (eq process 'device) 0 character))
                            (= (char-after (+ (point) result)) ?a))
                 (error "Unexpected output"))
               (delete-region (point) (+ (point) result)))))
       (delete-file file))
     (princ (format "%d MiB %s median %.3f ms deferred=%S materialized=%d/5\n"
                    mib (cond ((eq process 'device) "device") (process "process")
-                             (detect "auto") (t "file"))
+                             ((eq detect t) "auto") (detect detect) (t "file"))
                    (nth 2 (sort samples #'<)) deferred materializations))))
 
 (defun core-benchmark-decode-target (mib &optional region)

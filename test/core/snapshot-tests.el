@@ -2303,13 +2303,26 @@
                 (should (internal--buffer-view-deferred-p))))))))))
 
 (ert-deftest core-snapshot-file-staged-codecs ()
+  (require 'ccl)
+  (unless (coding-system-p 'core-snapshot-ccl)
+    (define-ccl-program core-snapshot-copy-ccl
+      '(1 ((loop (read r0) (write r0) (repeat)))))
+    (define-coding-system 'core-snapshot-ccl "Byte copy without ASCII shortcut."
+      :mnemonic ?X :coding-type 'ccl :eol-type 'unix
+      :ascii-compatible-p nil :default-char 0 :charset-list '(unicode)
+      :ccl-decoder 'core-snapshot-copy-ccl :ccl-encoder 'core-snapshot-copy-ccl))
   (ert-with-temp-file path
-    (dolist (coding '(utf-16le-unix utf-16be-dos utf-16le-with-signature-dos
+    (dolist (coding '(no-conversion raw-text-unix raw-text-dos raw-text-mac
+                      emacs-mule-unix core-snapshot-ccl
+                      utf-16le-unix utf-16be-dos utf-16le-with-signature-dos
                       japanese-shift-jis iso-2022-jp big5 iso-latin-1))
       (let* ((coding-system-for-write 'no-conversion)
              (coding-system-for-read coding)
              (text (concat (make-string 32769 ?a)
-                           (if (eq coding 'iso-latin-1) "été" "漢字") "\n"))
+                           (pcase (coding-system-type coding)
+                             ((or 'raw-text 'ccl) "x\0y")
+                             (_ (if (eq coding 'iso-latin-1) "été" "漢字")))
+                           "\n"))
              (bytes (encode-coding-string text coding))
              (expected (decode-coding-string bytes coding))
              (used last-coding-system-used))
@@ -2434,7 +2447,7 @@
 (ert-deftest core-snapshot-file-stream ()
   (skip-unless (and (file-readable-p "/dev/zero")
                     (file-readable-p "/dev/null")))
-  (dolist (coding '(utf-16le-unix utf-8-unix undecided))
+  (dolist (coding '(utf-16le-unix utf-8-unix undecided no-conversion raw-text-dos))
     (with-temp-buffer
       (insert "甲前後乙")
       (narrow-to-region 2 4)
@@ -2461,10 +2474,32 @@
         (widen)
         (should (equal "甲前後乙" (buffer-string)))))))
 
+(ert-deftest core-snapshot-file-literal-bytes ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'no-conversion)
+          (bytes (apply #'unibyte-string (number-sequence 0 255))))
+      (write-region bytes nil path nil 'silent)
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (buffer-enable-undo)
+        (let ((old (internal--buffer-snapshot))
+              (left (copy-marker 2))
+              (right (copy-marker 2 t)))
+          (should (= 256 (cadr (insert-file-contents-literally path))))
+          (should (= left (point) 2))
+          (should (= right 258))
+          (should (equal bytes (string-as-unibyte (buffer-substring left right))))
+          (should (equal "前後" (internal--snapshot-copy-text old)))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal "前後" (buffer-string)))
+          (should (= left right 2)))))))
+
 (ert-deftest core-snapshot-file-staged-malformed ()
   (ert-with-temp-file path
     (let ((coding-system-for-write 'no-conversion))
-      (dolist (coding '(utf-16le-unix japanese-shift-jis big5))
+      (dolist (coding '(utf-16le-unix japanese-shift-jis big5 no-conversion
+                        raw-text-unix raw-text-dos emacs-mule-unix))
         (let* ((coding-system-for-read coding)
                (bytes (unibyte-string 65 66 #x81))
                (expected (decode-coding-string bytes coding)))

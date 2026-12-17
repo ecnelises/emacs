@@ -8442,14 +8442,13 @@ decoder_reads_runs (struct coding_system *coding)
         && CODING_UTF_16_BOM (coding) != utf_detect_bom);
 }
 
-/* Detection and decoding use private bytes.  File callbacks run only
-   after publishing the result.  Never erase the target as scratch.  */
+/* Every file decoder can consume contiguous input in a private buffer,
+   including those that cannot read Rope runs.  Post-read callbacks run
+   after publication.  Never erase the destination to obtain scratch.  */
 bool
-coding_can_stage_file (struct coding_system *coding)
+coding_can_stage_file (void)
 {
-  return (decoder_reads_runs (coding) || CODING_REQUIRE_DETECTION (coding)
-          || coding->decoder == decode_coding_utf_8)
-    && !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
+  return !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
 }
 
 /* INPUT is pinned until conversion unwinds.  Detection and some codecs
