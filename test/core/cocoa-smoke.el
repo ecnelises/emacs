@@ -1512,6 +1512,7 @@
                           core-snapshot-transpose-indirect-undo
                           core-snapshot-deferred-syntax
                           core-snapshot-deferred-lisp-stream
+                          core-snapshot-retained-batch-steps
                           core-snapshot-deferred-batch
                           core-snapshot-deferred-growth
                           core-snapshot-deferred-cjk

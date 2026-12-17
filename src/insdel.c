@@ -1881,6 +1881,24 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     {
       if (span->completes_full_text)
         candidate = new;
+      else if (span->full)
+        {
+          /* The prefix is untouched.  All later edits already agree
+             with the final suffix, including insertions at FROM.  */
+          struct Lisp_Snapshot *next = begin_buffer_edit ();
+          size_t allocated;
+          next->rope = emacs_rope_batch_step (span->original, span->edit->first_byte,
+                                              XSNAPSHOT (new)->rope,
+                                              span->edit->offset, &allocated);
+          if (!next->rope)
+            {
+              if (allocated == SIZE_MAX)
+                memory_full (insbytes);
+              error ("Invalid intermediate snapshot boundary");
+            }
+          consing_until_gc -= (ptrdiff_t) allocated;
+          XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+        }
       else
         {
           struct Lisp_Snapshot *next = begin_buffer_edit ();

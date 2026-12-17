@@ -434,6 +434,19 @@ class Index
   size_t changed_slot = SIZE_MAX;
   std::shared_ptr<const Entry> changed;
 
+  // A descending transaction has only one moving boundary.  Both
+  // sides refer directly to sealed indexes, never to the preceding
+  // intermediate version.  SLOT counts the leaves before the seam
+  // on the left, and the discarded complete leaves on the right.
+  struct Side
+  {
+    std::shared_ptr<const Index> index;
+    size_t slot, byte, character, units, feeds;
+    Leaf edge {};
+  };
+  struct Seam { Side left, right; };
+  std::shared_ptr<const Seam> seam;
+
   const Entry &entry_at (const Ref &ref, size_t i) const
   {
     return ref.first + i == changed_slot ? *changed : (*ref.page)[i];
@@ -505,12 +518,72 @@ public:
     size_t end, character_end;
   };
 
+  bool joined () const { return bool (seam); }
+
+  template<typename Clip>
+  bool join (const Index &original, size_t prefix, const Index &result,
+             size_t suffix, Clip clip)
+  {
+    auto split = std::make_shared<Seam> ();
+    auto side = [&] (Side &s, const Index &source, size_t byte, bool left) {
+      auto index = std::make_shared<Index> ();
+      index->share (source);
+      s.index = std::move (index);
+      s.byte = byte;
+      s.slot = source.locate (byte);
+      if (s.slot == source.size ())
+        {
+          s.character = source.chars;
+          s.units = source.units;
+          s.feeds = source.lines.feeds;
+          return true;
+        }
+      auto entry = source[s.slot];
+      const auto &leaf = entry.leaf;
+      size_t start = entry.end - leaf.size;
+      size_t offset = byte - start;
+      s.character = entry.character_end - leaf.characters;
+      if (offset)
+        {
+          if ((leaf.data[offset] & 0xc0) == 0x80
+              || !clip (leaf, left ? 0 : offset, left ? offset : leaf.size - offset,
+                        &s.edge))
+            return false;
+          s.character += left ? s.edge.characters : leaf.characters - s.edge.characters;
+          s.slot += left;
+        }
+      s.feeds = source.line_at (byte, false);
+      return source.convert<false> (s.character, s.units);
+    };
+    auto &[a, b] = *split;
+    if (!side (a, original, prefix, true) || !side (b, result, suffix, false))
+      return false;
+    slots = a.slot + (result.slots - b.slot);
+    length = prefix + (result.length - suffix);
+    chars = a.character + (result.chars - b.character);
+    units = a.units + (result.units - b.units);
+    lines.feeds = a.feeds + (result.lines.feeds - b.feeds);
+    shared = a.index->shared + b.index->shared;
+    owned = sizeof (Seam) + 2 * sizeof (Index);
+    seam = std::move (split);
+    return true;
+  }
+
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
   size_t characters () const { return chars; }
   size_t line_feeds () const { return lines.feeds; }
   emacs_line_statistics statistics () const
   {
+    if (seam)
+      {
+        // Only aggregate statistics require the longest line on both
+        // sides.  Ordinary line queries use the two existing indexes.
+        Lines<size_t> total;
+        auto add = [&] (const auto &entry) { total.append (entry.lines); };
+        visit (0, slots, add, add);
+        return {total.feeds + (total.last != 0), total.longest, length - total.feeds};
+      }
     return {lines.feeds + (lines.last != 0), lines.longest, length - lines.feeds};
   }
   size_t shared_pages () const { return shared; }
@@ -529,10 +602,11 @@ public:
   // valid without rebasing, including the last partially filled page.
   void share (const Index &source)
   {
+    seam = source.seam;
     pages = source.pages;
     changed_slot = source.changed_slot;
     changed = source.changed;
-    shared = pages ? pages->size () : 0;
+    shared = seam ? source.shared : pages ? pages->size () : 0;
     slots = source.slots;
     length = source.length;
     chars = source.chars;
@@ -559,7 +633,7 @@ public:
   // Moving to another slot first folds the old override into a page.
   void rewrite (const Index &source, size_t slot, Leaf leaf)
   {
-    if (source.changed && slot != source.changed_slot)
+    if (source.seam || (source.changed && slot != source.changed_slot))
       {
         retain (source, 0, slot);
         append (leaf);
@@ -577,6 +651,20 @@ public:
 
   View operator[] (size_t slot) const
   {
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        if (slot < a.slot)
+          {
+            if (slot + 1 == a.slot && a.edge.size)
+              return {a.edge, a.byte, a.character};
+            return (*a.index)[slot];
+          }
+        auto entry = (*b.index)[slot - a.slot + b.slot];
+        return {slot == a.slot && b.edge.size ? b.edge : entry.leaf,
+                a.byte + (entry.end - b.byte),
+                a.character + (entry.character_end - b.character)};
+      }
     const auto &ref = page_for (slot);
     const auto &e = entry_at (ref, slot - ref.first);
     return {e.leaf, ref.byte + e.end, ref.character + e.character_end};
@@ -587,6 +675,15 @@ public:
   {
     if (pos >= (by_character ? chars : length))
       return slots;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t cut = by_character ? a.character : a.byte;
+        if (pos < cut)
+          return a.index->locate (pos, by_character);
+        size_t offset = pos - cut + (by_character ? b.character : b.byte);
+        return a.slot + (b.index->locate (offset, by_character) - b.slot);
+      }
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [=] (size_t p, const Ref &r) {
                                     return p < (by_character ? r.character : r.byte);
@@ -610,6 +707,14 @@ public:
   {
     if (!line)
       return {0, 0};
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        if (line <= a.feeds)
+          return a.index->line_start (line);
+        auto pos = b.index->line_start (line - a.feeds + b.feeds);
+        return {a.byte + (pos.byte - b.byte), a.character + (pos.character - b.character)};
+      }
     auto next = std::lower_bound (pages->begin (), pages->end (), line,
                                   [] (const Ref &r, size_t n) {
                                     return r.line_start < n;
@@ -647,6 +752,15 @@ public:
   {
     if (offset == (scalar ? chars : length))
       return lines.feeds;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t cut = scalar ? a.character : a.byte;
+        if (offset < cut)
+          return a.index->line_at (offset, scalar);
+        offset = offset - cut + (scalar ? b.character : b.byte);
+        return a.feeds + (b.index->line_at (offset, scalar) - b.feeds);
+      }
     const auto &ref = page_for (locate (offset, scalar));
     size_t line = ref.line_start;
     offset -= scalar ? ref.character : ref.byte;
@@ -690,6 +804,18 @@ public:
     if (pos == limit || units == chars)
       {
         result = pos == limit ? (reverse ? chars : units) : pos;
+        return true;
+      }
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t cut = reverse ? a.units : a.character;
+        if (pos < cut)
+          return a.index->convert<reverse> (pos, result);
+        size_t in = pos - cut + (reverse ? b.units : b.character), out;
+        if (!b.index->convert<reverse> (in, out))
+          return false;
+        result = (reverse ? a.character : a.units) + (out - (reverse ? b.character : b.units));
         return true;
       }
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
@@ -760,6 +886,18 @@ public:
       return false;
     if (start == end)
       return true;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        if (start < a.byte
+            && !a.index->copy<restore> (start, std::min (a.byte, end), dest))
+          return false;
+        if (end <= a.byte)
+          return true;
+        size_t at = std::max (a.byte, start);
+        return b.index->copy<restore> (at - a.byte + b.byte, end - a.byte + b.byte,
+                                       dest + (at - start));
+      }
     const Leaf *run = nullptr;
     const unsigned char *data = nullptr;
     size_t pending = 0;
@@ -809,32 +947,63 @@ public:
 
   void retain (const Index &source, size_t first, size_t last)
   {
+    auto page = [&] (const Ref &ref) {
+      seal ();
+      draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
+                        units, ref.page_units});
+      units += ref.page_units;
+      lines.append (ref.lines);
+      ++shared;
+      slots += ref.page->size ();
+      length += ref.page->back ().end;
+      chars += ref.page->back ().character_end;
+    };
+    auto leaf = [&] (const Leaf &entry) { append (entry); };
+    source.visit (first, last, page, leaf);
+  }
+
+private:
+  // Deliver complete reusable pages and individual boundary leaves.
+  // Both retention and aggregate statistics must honor clipped edges,
+  // overridden entries and extensions of the final leaf.
+  template<typename PageFn, typename LeafFn>
+  void visit (size_t first, size_t last, PageFn &page, LeafFn &leaf) const
+  {
     if (first == last)
       return;
-    const Ref *next = &source.page_for (first);
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t whole = a.slot - (a.edge.size != 0);
+        if (first < whole)
+          a.index->visit (first, std::min (whole, last), page, leaf);
+        if (a.edge.size && first < a.slot && last >= a.slot)
+          leaf (a.edge);
+        if (last > a.slot)
+          {
+            size_t begin = std::max (first, a.slot) - a.slot;
+            if (!begin && b.edge.size)
+              {
+                leaf (b.edge);
+                ++begin;
+              }
+            b.index->visit (b.slot + begin, b.slot + (last - a.slot), page, leaf);
+          }
+        return;
+      }
+    const Ref *next = &page_for (first);
     while (first < last)
       {
         const auto &ref = *next++;
-        const auto &page = *ref.page;
         size_t start = first - ref.first;
-        size_t n = std::min (last - first, page.size () - start);
+        size_t n = std::min (last - first, ref.page->size () - start);
         // Repack small pages to bound fragmentation across many versions.
-        if (n == page.size () && n >= width / 4
-            && !(first <= source.changed_slot && source.changed_slot < first + n))
-          {
-            seal ();
-            draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
-                              units, ref.page_units});
-            units += ref.page_units;
-            lines.append (ref.lines);
-            ++shared;
-            slots += n;
-            length += page.back ().end;
-            chars += page.back ().character_end;
-          }
+        if (n == ref.page->size () && n >= width / 4
+            && !(first <= changed_slot && changed_slot < first + n))
+          page (ref);
         else
           for (size_t i = 0; i < n; ++i)
-            append (source.entry_at (ref, start + i).leaf);
+            leaf (entry_at (ref, start + i).leaf);
         first += n;
       }
   }
@@ -867,23 +1036,27 @@ struct emacs_rope
   // Uniform, single-line text has the same checkpoints from every
   // scalar boundary.  Reuse the prefix of the existing table even
   // when a cut starts in the middle of a leaf.
-  bool retain_edge (const Leaf &leaf, size_t start, size_t length)
+  bool retain_edge (const Leaf &leaf, size_t start, size_t length, Leaf *out = nullptr)
   {
     std::shared_ptr<const unsigned char[]> data {leaf.data, leaf.data.get () + start};
     size_t width = leaf.uniform_width ();
     if (!width || leaf.lines.feeds)
-      return index_leaf (std::move (data), length);
+      return index_leaf (std::move (data), length, nullptr, nullptr, out);
     auto n = static_cast<uint16_t> (length);
     size_t chars = length / width;
-    append ({std::move (data), leaf.prefixes, length, chars,
-             {0, n, n, n}, width == 4 ? 2 * chars : chars});
+    Leaf part {std::move (data), leaf.prefixes, length, chars,
+               {0, n, n, n}, width == 4 ? 2 * chars : chars};
+    if (out)
+      *out = std::move (part);
+    else
+      append (part);
     return true;
   }
 
   // Index either newly copied bytes or an immutable subrange of a leaf.
   bool index_leaf (std::shared_ptr<const unsigned char[]> owner, size_t n,
                    const Leaf *previous = nullptr,
-                   const Index *base = nullptr)
+                   const Index *base = nullptr, Leaf *out = nullptr)
   {
     auto data = owner.get ();
     size_t unused = n, begin = 0;
@@ -936,7 +1109,9 @@ struct emacs_rope
       }
     Leaf leaf {std::move (owner), std::move (prefixes), n, n - unused, total,
                n - unused + scan.pairs};
-    if (base)
+    if (out)
+      *out = std::move (leaf);
+    else if (base)
       index.extend (*base, *previous, std::move (leaf), lines);
     else
       append (leaf);
@@ -1769,6 +1944,50 @@ append_range (emacs_rope &result, const emacs_rope &source,
     }
   return true;
 }
+
+emacs_rope *
+emacs_rope_batch_step (const emacs_rope *original, size_t prefix,
+                       const emacs_rope *result, size_t suffix, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!original || !result || prefix > original->index.bytes ()
+        || suffix > result->index.bytes ()
+        || result->index.bytes () - suffix > SIZE_MAX - prefix)
+      return nullptr;
+    auto root = std::make_unique<emacs_rope> ();
+    root->local = true;
+    if (original->index.joined () || result->index.joined ())
+      {
+        // A retained intermediate can itself be a branch input.
+        // Flatten references here to keep the routing depth bounded.
+        auto boundary = [] (const emacs_rope *text, size_t byte, size_t &at) {
+          size_t exact;
+          return emacs_rope_character_at_byte (text, byte, &at)
+            && emacs_rope_byte_offset (text, at, &exact) && byte == exact;
+        };
+        size_t a, b;
+        if (!boundary (original, prefix, a) || !boundary (result, suffix, b)
+            || !append_range (*root, *original, 0, a)
+            || !append_range (*root, *result, b, result->index.characters ()))
+          return nullptr;
+      }
+    else
+      {
+        auto clip = [&] (const Leaf &leaf, size_t at, size_t bytes, Leaf *edge) {
+          return root->retain_edge (leaf, at, bytes, edge);
+        };
+        if (!root->index.join (original->index, prefix, result->index, suffix, clip))
+          return nullptr;
+      }
+    *allocated = root->allocation ();
+    return root.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_map (const emacs_rope *source, size_t start, size_t end,

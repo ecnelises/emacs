@@ -273,6 +273,13 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, struct emacs_rope_delta *output,
                                    size_t *allocated);
+/* A descending transaction after applying one more delta.  Join
+   ORIGINAL[0,PREFIX) with RESULT[SUFFIX,EOF) at scalar-aligned byte
+   offsets.  The returned version can outlive both input handles.  */
+struct emacs_rope *emacs_rope_batch_step (const struct emacs_rope *original,
+                                         size_t prefix,
+                                         const struct emacs_rope *result,
+                                         size_t suffix, size_t *allocated);
 /* Like emacs_rope_edit, checking FINAL_LIMIT on the result and STEP_LIMIT
    after each right-to-left splice, in bytes.  SIZE_MAX disables a limit.
    A capacity rejection sets TOO_LARGE and allocates no result.  */

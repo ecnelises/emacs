@@ -5598,6 +5598,40 @@
           (should (equal (buffer-string)
                          (encode-coding-string expected 'utf-8-unix))))))))
 
+(ert-deftest core-snapshot-retained-batch-steps ()
+  (let* ((prefix (concat (make-string 40000 ?漢) "\n"))
+         (suffix (concat "\n" (make-string 70000 ?𠀀)))
+         (text (concat prefix "ab中" suffix))
+         (edits [[0 1 "甲"] [1 1 "乙"] [1 1 "𠀀\n"] [1 3 ""]])
+         seen)
+    (with-temp-buffer
+      (insert text)
+      (narrow-to-region (1+ (length prefix)) (+ 4 (length prefix)))
+      (buffer-enable-undo)
+      (let ((after-change-functions
+             (list (lambda (&rest _)
+                     (push (cons (internal--snapshot-root)
+                                 (cf-emacs-buffer-snapshot))
+                           seen)))))
+        (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) edits)))
+    (garbage-collect)
+    (should (= (length seen) 4))
+    (cl-mapc
+     (lambda (step expected)
+       (let ((full (car step)) (view (cdr step)))
+         (should (equal (concat prefix expected suffix)
+                        (internal--snapshot-copy-text full)))
+         (should (equal expected (cf-emacs-snapshot-text view)))
+         (should (equal (concat "X" expected)
+                        (cf-emacs-snapshot-text
+                         (cf-emacs-snapshot-branch view [[0 0 "X"]]))))
+         (should (= (length (split-string expected "\n"))
+                    (cf-emacs-snapshot-line-count view)))
+         (should (= (length expected)
+                    (cf-emacs-snapshot-utf16-character
+                     view (cf-emacs-snapshot-utf16-offset view (length expected)))))))
+     (nreverse seen) '("a" "a𠀀\n" "a乙𠀀\n" "甲乙𠀀\n"))))
+
 (ert-deftest core-snapshot-deferred-batch ()
   (dolist (rollback '(nil t))
     (with-temp-buffer

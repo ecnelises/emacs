@@ -1253,12 +1253,10 @@ The first raw request uses the current size. Raw growth after staging
 has begun must preserve the entire layout, including gap contents.
 
 Complete replacement roots also preserve deferral. A snapshot batch
-applies edits from right to left. For each intermediate version the
-editor locates the inserted range in the frozen result by byte offset
-and shares that range with the current root. This costs an extra splice
-per intermediate version. A large number of edits can therefore incur
-index construction costs. The last effective edit uses the final root
-directly. A raw access can populate the view between edits.
+applies edits from right to left. With a full root, each
+[intermediate version](#intermediate-transaction-snapshots) shares
+the original prefix and final suffix. The last effective edit uses
+the final root directly. A raw access can populate the view between edits.
 The next full publication releases it again. Same-width substitution,
 translation and case conversion no longer compare leaves to maintain
 an unpinned copy.
@@ -1365,6 +1363,75 @@ the post-edit leaf walk, including the old full comparison when splice
 history was unavailable. A regression test independently recaptures the
 gap after a hook mutates the proposal. Single-edit publication and its
 fallbacks are described below.
+
+### Intermediate transaction snapshots
+
+Given a complete original root and a frozen result, a descending
+commit has only one moving boundary. Immediately after delta `e`, the
+text is the original prefix ending at `e.first_byte` followed by the
+result suffix starting at `e.offset`. Earlier replacements have not
+run. All later replacements are already present. This also works for
+deletions and consecutive insertions at the same original offset.
+
+`emacs_rope_batch_step` shares both sealed directories and any overridden
+entries. Each side stores its byte, scalar, UTF-16, leaf and LF offsets.
+Only the two leaves intersecting the boundary may require new checkpoint
+tables. This costs two logarithmic searches plus bounded leaf work and
+does not allocate a directory proportional to the document. Byte spans
+stop at the boundary. Copying a crossing range uses at most two walks.
+Line and UTF-16 lookups translate coordinates through the corresponding
+side, including an LF immediately before the join and the interior of
+a surrogate pair. Whole-document longest-line statistics on an intermediate
+version visit shared page summaries and the remaining individual leaves.
+
+A retained version owns the two directory references independently of
+both input handles. It can keep excluded text alive. No reference points
+to the preceding intermediate version. Using a joined input in another
+join flattens its selected ranges into a conventional directory, bounding
+the lookup depth. Ordinary edits on these versions retain shared pages
+and clipped leaves. The last effective edit still publishes the prepared
+final root. Without a complete original root the editor retains the
+per-splice fallback. Pinned writable views still require updates.
+
+Run with both Terminal binaries on macOS arm64, using the same benchmark
+source. The change hook retains every intermediate snapshot. Each edit
+replaces one scalar with 新𠀀. Uniform text repeats 𠀀, mixed text repeats
+𠀀aé and LF. Verification reads each replacement from the retained root
+outside the timer. Undo can leave split leaves, so first-commit times
+are separate from the median of five subsequent commits at the same
+positions. GC and undo are outside the timed intervals.
+
+```sh
+"$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+  '(progn
+     (dolist (m (quote (1 100)))
+       (core-benchmark-intermediate m 256)
+       (core-benchmark-intermediate m 256 t))
+     (core-benchmark-intermediate 100 4096 t)
+     (core-benchmark-intermediate 1024 256 t))'
+/usr/bin/time -l "$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-intermediate 100 4096 t t)'
+```
+
+Median milliseconds over three processes per build, in old/new,
+new/old, old/new order. The old build was f6c210346e4.
+
+| MiB | Input | Steps | First old | First joined | Warm old | Warm joined |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Uniform | 256 | 2.473 | 2.418 | 0.991 | 0.961 |
+| 1 | Mixed | 256 | 2.697 | 2.187 | 1.084 | 1.101 |
+| 100 | Uniform | 256 | 5.458 | 3.341 | 1.175 | 0.431 |
+| 100 | Mixed | 256 | 7.522 | 4.496 | 1.228 | 0.465 |
+| 100 | Mixed | 4096 | 133.876 | 66.399 | 69.180 | 7.246 |
+| 1024 | Mixed | 256 | 10.769 | 4.625 | 9.269 | 0.672 |
+
+The warm 1 MiB mixed case increased by 0.017 ms. First-time mixed
+cuts can still spend substantial time indexing partial leaves. In the
+separate single-commit run without undo, median process peak RSS for
+100 MiB and 4,096 edits fell from 547.6 to 264.2 MiB. This includes
+input creation, the editor and the retained versions.
+
+### Local editor transaction benchmark
 
 Run the editor transaction benchmark after building the Terminal preset.
 

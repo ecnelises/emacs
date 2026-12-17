@@ -333,6 +333,55 @@
             (when (marker-buffer (aref marks i))
               (error "Marker %d still attached" i))))))))
 
+(defun core-benchmark-intermediate (mib count &optional mixed once)
+  "Commit COUNT scattered splices to MIB MiB while retaining every step.
+MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
+  (let* ((gc-cons-threshold most-positive-fixnum)
+         (undo-outer-limit nil)
+         (row (if mixed "𠀀aé\n" "𠀀𠀀"))
+         (unit (apply #'concat (make-list 1024 row)))
+         (block (apply #'concat (make-list 128 unit)))
+         (chars (* mib (length block)))
+         (edits (make-vector count nil))
+         times)
+    (dotimes (i count)
+      (let ((at (/ (* chars (1+ i)) (1+ count))))
+        (aset edits i (vector at (1+ at) "新𠀀"))))
+    (with-temp-buffer
+      (dotimes (_ mib) (insert block))
+      (buffer-enable-undo)
+      (let ((base (internal--snapshot-root)))
+        (dotimes (_ (if once 1 6))
+          (setq buffer-undo-list nil)
+          (garbage-collect)
+          (let* ((original (cf-emacs-buffer-snapshot))
+                 seen
+                 (after-change-functions
+                  (list (lambda (&rest _) (push (internal--snapshot-root) seen))))
+                 (start (current-time)))
+            (cf-emacs-apply-edits original edits)
+            (push (* 1000 (float-time (time-since start))) times)
+            (unless (and (= (length seen) count) (= (buffer-size) (+ chars count))
+                         (internal--buffer-view-deferred-p))
+              (error "Incomplete batch"))
+            (dotimes (i count)
+              (let ((at (aref (aref edits i) 0)))
+                (unless (equal "新𠀀" (internal--snapshot-copy-text
+                                        (pop seen) at (+ at 2)))
+                  (error "Wrong intermediate text"))))
+            (unless once
+              (setq after-change-functions nil)
+              (primitive-undo 1 (if (car buffer-undo-list)
+                                    buffer-undo-list
+                                  (cdr buffer-undo-list)))
+              (unless (and (= (buffer-size) chars)
+                           (equal row (internal--snapshot-copy-text base 0 (length row))))
+                (error "Incorrect undo")))))))
+    (princ (format "%d MiB %s %d steps first %.3f ms%s\n" mib
+                   (if mixed "mixed" "uniform") count (car (last times))
+                   (if once ""
+                     (format " warm %.3f ms" (nth 2 (sort (butlast times) #'<))))))))
+
 (defun core-benchmark-edit-vector (count size &optional branch)
   "Time COUNT replacements of SIZE characters in a branch or live buffer."
   (let ((gc-cons-threshold most-positive-fixnum)

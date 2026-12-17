@@ -1376,6 +1376,70 @@ covered_changes (void)
 }
 
 static int
+batch_steps (void)
+{
+  static const unsigned char a[] = "中\n𠀀a\0\nか";
+  static const unsigned char b[] = "é\n𠀀X\n字";
+  unsigned char text[sizeof a + sizeof b], copy[sizeof text];
+  size_t allocated, x, y;
+  struct emacs_rope *left = emacs_rope_from_utf8 (a, sizeof a - 1, &allocated);
+  struct emacs_rope *right = emacs_rope_from_utf8 (b, sizeof b - 1, &allocated);
+  CHECK (left && right);
+  for (size_t i = 0; i < sizeof a; ++i)
+    for (size_t j = 0; j < sizeof b; ++j)
+      {
+        struct emacs_rope *step = emacs_rope_batch_step (left, i, right, j, &allocated);
+        if ((a[i] & 0xc0) == 0x80 || (b[j] & 0xc0) == 0x80)
+          {
+            CHECK (!step && !allocated);
+            continue;
+          }
+        size_t n = i + sizeof b - 1 - j;
+        memcpy (text, a, i);
+        memcpy (text + i, b + j, n - i);
+        CHECK (step && matches (step, text, n) && !emacs_rope_copied (step));
+        CHECK (emacs_rope_copy (step, 0, n, copy) && !memcmp (copy, text, n));
+        size_t chars = 0, units = 0, line = 0, start = 0;
+        for (size_t p = 0; p <= n; ++p)
+          {
+            if (p < n && (text[p] & 0xc0) == 0x80)
+              {
+                CHECK (emacs_rope_character_at_byte (step, p, &x) && x == chars - 1);
+                continue;
+              }
+            CHECK (emacs_rope_byte_offset (step, chars, &x) && x == p);
+            CHECK (emacs_rope_character_at_byte (step, p, &x) && x == chars);
+            CHECK (emacs_rope_utf16_offset (step, chars, &x) && x == units);
+            CHECK (emacs_rope_utf16_character (step, units, &x) && x == chars);
+            CHECK (emacs_rope_line_at (step, chars, &x) && x == line);
+            struct emacs_rope_range range;
+            CHECK (emacs_rope_line_range (step, line, &range) && range.start.byte == start);
+            if (p == n)
+              break;
+            if (text[p] == '\n')
+              {
+                ++line;
+                start = p + 1;
+                CHECK (range.end.byte == start && range.end.character == chars + 1);
+              }
+            if (text[p] >= 0xf0)
+              CHECK (!emacs_rope_utf16_character (step, ++units, &y));
+            ++units;
+            ++chars;
+          }
+        /* Feed a retained intermediate back through the builder.  */
+        struct emacs_rope *again = emacs_rope_batch_step (step, i, step, i, &allocated);
+        emacs_rope_release (step);
+        CHECK (again && matches (again, text, n));
+        emacs_rope_release (again);
+      }
+  CHECK (!emacs_rope_batch_step (left, sizeof a, right, 0, &allocated));
+  emacs_rope_release (left);
+  emacs_rope_release (right);
+  return 0;
+}
+
+static int
 bounded_edits (void)
 {
   static const unsigned char old[] = "𠀀字a", end[] = "é";
@@ -1417,7 +1481,10 @@ bounded_edits (void)
 int
 main (void)
 {
-  int failure = bounded_edits ();
+  int failure = batch_steps ();
+  if (failure)
+    return failure;
+  failure = bounded_edits ();
   if (failure)
     return failure;
   failure = covered_changes ();

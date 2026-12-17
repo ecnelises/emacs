@@ -2427,7 +2427,7 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       const struct emacs_rope_delta *e = &changes[i];
       if (e->start == e->end && !e->characters)
         continue;
-      struct snapshot_span span = {previous, e, origin, full && i == last};
+      struct snapshot_span span = {previous, e, origin, full, full && i == last};
       apply_snapshot_edit (begin + e->start, begin + e->end, candidate,
                            e->characters, &span);
     }

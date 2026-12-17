@@ -77,6 +77,15 @@ rewrite_branches ()
   emacs_rope *removed;
   auto rest = own (emacs_rope_cut (saved.get (), at, at + block, &removed, &allocated));
   auto part = own (removed);
+  // Split inside the overridden leaf.  Each worker will edit across
+  // the join and append independently while retaining the original.
+  auto joined = own (emacs_rope_batch_step (saved.get (), at + 9, base.get (),
+                                             at + 9, &allocated));
+  auto isolated = own (emacs_rope_batch_step (base.get (), at + 9, saved.get (),
+                                               at + 9, &allocated));
+  check (copy (isolated) == copy (base));
+  base.reset ();
+  split.reset ();
   std::barrier start (2);
   auto branch = [&] (unsigned char value) {
     start.arrive_and_wait ();
@@ -89,6 +98,11 @@ rewrite_branches ()
     auto redo = own (emacs_rope_cut (current.get (), at, at + block, &fragment, &bytes));
     auto deleted = own (fragment);
     check (copy (redo) == copy (rest) && copy (deleted) == copy (part));
+    auto clipped = own (emacs_rope_slice (joined.get (), at - 3, at + 36, &bytes));
+    check (copy (clipped) == text.substr (at - 3, 39));
+    auto stats = emacs_rope_line_statistics (joined.get ());
+    check (stats.lines == 3 && stats.longest == text.size () - at - 32);
+    current = joined;
     for (size_t i = 2; i < 500; ++i)
       {
         if (expected[at + i] == '\n')
@@ -110,7 +124,7 @@ rewrite_branches ()
     emacs_rope_range line;
     check (emacs_rope_line_range (current.get (), 1, &line)
            && line.start.byte == at + 9 && line.end.byte == at + 32);
-    check (copy (current) == expected && copy (saved) == text);
+    check (copy (current) == expected && copy (saved) == text && copy (joined) == text);
   };
   std::jthread first (branch, 'd'), second (branch, 'e');
 }

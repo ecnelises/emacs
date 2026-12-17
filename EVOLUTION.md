@@ -683,9 +683,14 @@ hook arguments for edit lengths. Scheme offsets are unchanged. Buffer
 access fontification that modifies text while preparing a deletion
 invalidates the pending deletion. Keep these hooks property-only.
 
-During a descending snapshot batch, intermediate roots share the
-inserted ranges with the frozen result. Change hooks can inspect or
-retain each intermediate version. The final effective edit publishes
+During a descending snapshot batch on a full root, intermediate versions
+share the original prefix and the frozen result suffix. Change hooks
+can inspect or retain each version, including after the buffer dies.
+A retained intermediate can keep both input directories alive. Public
+Elisp and Scheme coordinates and change notifications are unchanged.
+See [intermediate snapshots](BUFFER.md#intermediate-transaction-snapshots)
+for lookup costs, memory measurements and fallback paths.
+The final effective edit publishes
 the complete result before notifying readers, even when the plan
 contains trailing no-ops. The transaction still uses the existing
 change group for rollback. A hook requesting raw bytes may end deferral.
