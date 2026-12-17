@@ -25,6 +25,29 @@
                          (* 1000 (float-time (time-subtract done start)))
                          (internal--buffer-view-deferred-p))))))))
 
+(defun core-benchmark-decode-string (mib)
+  "Decode a short UTF-8 string at the midpoint of a MIB MiB document."
+  (with-temp-buffer
+    (let* ((base (current-buffer))
+           (block (make-string (ash 1 18) ?𠀀))
+           (text "漢𠀀か\u3099한\n")
+           (bytes (encode-coding-string text 'utf-8-unix)))
+      (dotimes (_ mib) (insert block))
+      (dotimes (_ 3)
+        (with-temp-buffer
+          (insert-buffer-substring base)
+          (goto-char (1+ (ash (buffer-size) -1)))
+          (garbage-collect)
+          (let* ((pos (point))
+                 (start (current-time))
+                 (n (decode-coding-string bytes 'utf-8-unix nil (current-buffer)))
+                 (elapsed (float-time (time-subtract (current-time) start))))
+            (unless (and (= pos (point)) (= n (length text))
+                         (equal text (buffer-substring pos (+ pos n))))
+              (error "Wrong decoded insertion"))
+            (princ (format "%d MiB decode %.3f us deferred=%S\n" mib
+                           (* 1e6 elapsed) (internal--buffer-view-deferred-p)))))))))
+
 (defun core-benchmark-unibyte-copy (mib)
   "Copy seven characters from a MIB MiB Unicode version into a binary buffer."
   (with-temp-buffer

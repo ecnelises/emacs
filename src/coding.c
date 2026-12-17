@@ -8193,9 +8193,9 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 #ifdef EMACS_CORE
 struct region_decoder
 {
-  struct text_reader input;
+  struct detection_input input;
   ptrdiff_t byte, end;
-  bool multibyte, decoded_text;
+  bool decoded_text;
   int eol;
 };
 
@@ -8209,10 +8209,12 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
   size_t written = 0;
   while (written < capacity && r->byte < r->end)
     {
-      const unsigned char *p = text_reader_at (&r->input, r->byte);
-      ptrdiff_t available = min (r->end, r->input.end) - r->byte;
+      const unsigned char *p = detection_at (&r->input, r->byte);
+      ptrdiff_t available = r->end - r->byte;
+      if (r->input.reader)
+        available = min (available, r->input.reader->end - r->input.start - r->byte);
       size_t n = min (capacity - written, available);
-      if (!r->multibyte && r->eol != EOL_SEEN_CR && r->eol != EOL_SEEN_CRLF)
+      if (!r->input.multibyte && r->eol != EOL_SEEN_CR && r->eol != EOL_SEEN_CRLF)
         {
           memcpy (dest + written, p, n);
           written += n;
@@ -8230,17 +8232,17 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
               else if (r->eol == EOL_SEEN_CRLF)
                 {
                   ptrdiff_t next = r->byte + available - (end - p);
-                  if (next < r->end && *text_reader_at (&r->input, next) == '\n')
+                  if (next < r->end && *detection_at (&r->input, next) == '\n')
                     continue;
                 }
             }
-          else if (r->multibyte && CHAR_BYTE8_HEAD_P (c))
+          else if (r->input.multibyte && CHAR_BYTE8_HEAD_P (c))
             {
               if (p == end)
                 return SIZE_MAX;
               c = ((c & 1) << 6) | *p++;
             }
-          else if (r->multibyte && !ASCII_CHAR_P (c))
+          else if (r->input.multibyte && !ASCII_CHAR_P (c))
             r->decoded_text = true;
           dest[written++] = c;
         }
@@ -8249,13 +8251,13 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
   return written;
 }
 
-/* Speculate before changing either buffer.  Invalid Unicode and coding
+/* Decode a region or an external byte string.  Invalid Unicode and coding
    hooks use the general decoder.  Defer changing the coding ID until
    the entire region has passed UTF-8 validation.  */
 static Lisp_Object
-decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
-                    ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
-                    Lisp_Object dst)
+decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
+                      ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+                      Lisp_Object dst)
 {
   Lisp_Object name = CODING_ID_NAME (coding->id);
   if (from == to || (!EQ (name, Qutf_8_unix) && !EQ (name, Qutf_8)
@@ -8271,28 +8273,31 @@ decode_region_utf8 (struct coding_system *coding, ptrdiff_t from,
 
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  struct region_decoder r = {
-    .input = text_reader_for (current_buffer),
-    .byte = from_byte, .end = to_byte, .multibyte = coding->src_multibyte
-  };
+  struct text_reader reader = {0};
+  struct region_decoder r = { .end = to_byte - from_byte };
+  if (STRINGP (coding->src_object))
+    r.input.data = SDATA (coding->src_object) + from_byte;
+  else
+    {
+      reader = text_reader_for (current_buffer);
+      r.input.reader = &reader;
+      r.input.start = from_byte;
+      r.input.multibyte = coding->src_multibyte;
+    }
   if (!inhibit_eol_conversion)
     {
       if (EQ (name, Qutf_8))
-        {
-          struct detection_input input = { .reader = &r.input, .start = from_byte };
-          r.eol = detect_eol (&input, to_byte - from_byte,
-                              coding_category_raw_text, true);
-        }
+        r.eol = detect_eol (&r.input, r.end, coding_category_raw_text, true);
       else if (EQ (name, Qutf_8_dos))
         r.eol = EOL_SEEN_CRLF;
       else if (EQ (name, Qutf_8_mac))
         r.eol = EOL_SEEN_CR;
     }
   size_t allocated;
-  if (r.input.root)
+  if (reader.root)
     {
-      part->rope = emacs_rope_slice (r.input.root, from - BEG, to - BEG, &allocated);
-      r.decoded_text = r.multibyte;
+      part->rope = emacs_rope_slice (reader.root, from - BEG, to - BEG, &allocated);
+      r.decoded_text = r.input.multibyte;
       if (part->rope && (r.eol == EOL_SEEN_CRLF || r.eol == EOL_SEEN_CR))
         {
           struct emacs_rope *slice = part->rope;
@@ -8401,7 +8406,7 @@ decode_coding_object (struct coding_system *coding,
     {
       set_buffer_internal (XBUFFER (src_object));
 #ifdef EMACS_CORE
-      fragment = decode_region_utf8 (coding, from, from_byte, to, to_byte, dst_object);
+      fragment = decode_utf8_fragment (coding, from, from_byte, to, to_byte, dst_object);
       if (!NILP (fragment))
         {
           record_gc_roots (&fragment, 1);
@@ -8481,6 +8486,16 @@ decode_coding_object (struct coding_system *coding,
     }
 
 #ifdef EMACS_CORE
+  /* Borrow string bytes only after destination hooks.  A hook can
+     mutate the string or trigger GC.  The builder copies the selected
+     bytes into private leaves before any further Lisp call.  */
+  if (STRINGP (src_object) && BUFFERP (dst_object)
+      && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
+    {
+      fragment = decode_utf8_fragment (coding, from, from_byte, to, to_byte, dst_object);
+      if (!NILP (fragment))
+        record_gc_roots (&fragment, 1);
+    }
   if (!NILP (fragment))
     {
       set_buffer_internal (XBUFFER (dst_object));

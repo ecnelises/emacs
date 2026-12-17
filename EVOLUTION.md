@@ -353,6 +353,18 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Decoding a byte string into a buffer
+
+`(decode-coding-string bytes 'utf-8-unix nil target)` now uses the same
+Rope builder as region decoding for nonempty, valid unibyte UTF-8 input
+and a multibyte destination. The caller can also request automatic,
+DOS or Mac line endings. The decoder reads the byte string after the
+destination's before-change hooks. Edits to that string after insertion
+cannot change the published text. The after-change hook sees the new
+version in an indexed destination. Point, the return value, Elisp call
+signature and Scheme protocol are unchanged.
+See [string decoding measurements](BUFFER.md#decoding-strings-into-live-buffers).
+
 ### Decoding UTF-8 regions
 
 The four arguments to `decode-coding-region` are unchanged. Eligible

@@ -1718,6 +1718,45 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(core-benchmark-detect-mixed)"
 ```
 
+### Decoding strings into live buffers
+
+`decode-coding-string` with a buffer destination and `decode-coding-region`
+now feed the same UTF-8 leaf builder. Its input cursor uses relative
+byte offsets for either a unibyte string or a sequence of buffer runs.
+String storage is borrowed after destination preparation and only
+during the synchronous build. Each decoded byte belongs to the new
+leaves. The insertion shares the surrounding version and does not
+retain a pointer into a mutable Lisp string.
+
+This path handles nonempty valid UTF-8 with Unix, DOS, Mac or automatic
+line endings. Unibyte destinations, multibyte string input, BOM removal,
+translation tables and post-read conversion use the general decoder.
+Validation failure discards the private fragment before fallback.
+A destination without a full root may still need writable storage.
+Returning a string without a buffer argument uses the existing converter.
+
+```sh
+for mib in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-decode-string $mib)"
+done
+```
+
+Each macOS arm64 Terminal trial decodes six scalars including a combining
+kana mark, a supplementary Han character and LF at the midpoint of a
+fresh shared document. Times are medians of three calls per size,
+excluding document setup and verification of point, length and text.
+The old build materialized every destination. All twelve new trials
+kept the writable view deferred. These timings cover a small insertion,
+not throughput for large incoming strings.
+
+| Destination MiB | At `d49229249a8` µs | Direct insertion µs |
+| ---: | ---: | ---: |
+| 1 | 66 | 3 |
+| 16 | 870 | 3 |
+| 100 | 5637 | 4 |
+| 500 | 28901 | 12 |
+
 ### UTF-8 region decoding
 
 For `utf-8-unix` the editor can take a detached slice of the current

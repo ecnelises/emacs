@@ -215,6 +215,13 @@ or a split CRLF.  String results and insertions into another buffer
 leave the source gap in place on this path.  See BUFFER.md for
 conversion costs and EVOLUTION.md for change hook behavior.
 
+To decode UTF-8 bytes directly into a multibyte buffer, use
+(decode-coding-string bytes 'utf-8-unix nil buffer).  This returns the
+character count and leaves point before the inserted text.  Valid UTF-8
+can go straight into Rope leaves without a writable copy of the document.
+Use utf-8 for automatic line endings.  With utf-8-dos, consecutive
+trailing CR characters are now preserved.
+
 With utf-8-unix and a current Unicode root, process-send-region can
 stream a selection directly from the Rope without moving the gap.
 The send is synchronous.  Timers and process filters can run while

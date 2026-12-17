@@ -1626,6 +1626,49 @@
               (should (equal "<>" (buffer-string))))))
       (kill-buffer target))))
 
+(ert-deftest core-snapshot-decode-string-destination ()
+  (dolist (coding '(utf-8 utf-8-unix utf-8-dos utf-8-mac))
+    (let* ((input (concat (make-string 32767 ?a) "\r\n𠀀漢か\u3099한\0\r\n"))
+           (bytes (encode-coding-string input 'utf-8-unix))
+           (expected (decode-coding-string bytes coding))
+           (used last-coding-system-used))
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (buffer-enable-undo)
+        (let* ((target (current-buffer))
+               (old (internal--snapshot-root))
+               (left (copy-marker 2))
+               (right (copy-marker 2 t))
+               (text (concat "前" expected "後"))
+               (seen nil)
+               (after-change-functions
+                (list (lambda (start end removed)
+                        (garbage-collect)
+                        (push (list start end removed (core-snapshot--published text))
+                              seen)))))
+          (with-temp-buffer
+            (should (= (length expected) (decode-coding-string bytes coding nil target)))
+            (should (eq used last-coding-system-used)))
+          (aset bytes 0 ?!)
+          (should (internal--buffer-view-deferred-p))
+          (should (equal seen (list (list 2 (+ 2 (length expected)) 0
+                                          (core-snapshot--published text)))))
+          (should (= 2 (point) left))
+          (should (= (+ 2 (length expected)) right))
+          (should (equal "前後" (internal--snapshot-copy-text old)))
+          (let ((after-change-functions nil))
+            (primitive-undo 1 buffer-undo-list))
+          (core-snapshot--published "前後"))))))
+
+(ert-deftest core-snapshot-decode-string-hook ()
+  (let ((bytes (encode-coding-string "A𠀀" 'utf-8-unix)))
+    (with-temp-buffer
+      (let ((before-change-functions
+             (list (lambda (&rest _) (aset bytes 0 ?B) (garbage-collect)))))
+        (should (= 2 (decode-coding-string bytes 'utf-8-unix nil (current-buffer)))))
+      (core-snapshot--published "B𠀀"))))
+
 (ert-deftest core-snapshot-decode-eol ()
   (dolist (example '(("文\r\nかな\r한" utf-8 "文\nかな\r한" utf-8-dos)
                      ("漢\r𠀀\r" utf-8 "漢\n𠀀\n" utf-8-mac)
