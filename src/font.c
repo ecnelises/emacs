@@ -3179,6 +3179,40 @@ font_clear_prop (Lisp_Object *attrs, enum font_property_index prop)
   attrs[LFACE_FONT_INDEX] = font;
 }
 
+/* Would clearing FONT_FAMILY_INDEX on the open FONT yield SPEC?
+   Only weight, slant and the retained extra properties survive the
+   copy and clear above.  Compare by identity as copy_font_spec shares
+   the property values but makes private alist cells.  */
+bool
+font_family_base_p (Lisp_Object font, Lisp_Object spec)
+{
+  if (!FONT_SPEC_P (spec))
+    return false;
+  for (int i = FONT_TYPE_INDEX; i < FONT_EXTRA_INDEX; ++i)
+    {
+      Lisp_Object expected = (i == FONT_WEIGHT_INDEX || i == FONT_SLANT_INDEX
+                              ? AREF (font, i) : Qnil);
+      if (!EQ (expected, AREF (spec, i)))
+        return false;
+    }
+
+  Lisp_Object extra = AREF (spec, FONT_EXTRA_INDEX);
+  for (Lisp_Object tail = AREF (font, FONT_EXTRA_INDEX);
+       CONSP (tail); tail = XCDR (tail))
+    {
+      Lisp_Object pair = XCAR (tail);
+      if (EQ (XCAR (pair), QCfont_entity)
+          || (EQ (XCAR (pair), QCname) && !NILP (XCDR (pair))))
+        continue;
+      if (!CONSP (extra)
+          || !EQ (XCAR (XCAR (extra)), XCAR (pair))
+          || !EQ (XCDR (XCAR (extra)), XCDR (pair)))
+        return false;
+      extra = XCDR (extra);
+    }
+  return NILP (extra);
+}
+
 /* Select a font from ENTITIES (list of one or more font-entity
    vectors) that supports the character C (if non-negative) and is the
    best match for ATTRS and PIXEL_SIZE.  */

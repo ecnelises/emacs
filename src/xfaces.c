@@ -2287,6 +2287,29 @@ merge_face_heights (Lisp_Object from, Lisp_Object to, Lisp_Object invalid)
 }
 
 
+/* A family override discards the old family before lookup.  Reuse
+   that intermediate spec only for window display, never when returning
+   mutable attributes to Lisp.  Later property changes copy the spec
+   before writing, as does font selection on a face cache miss.  */
+static void
+clear_display_family (struct window *w, struct frame *f, Lisp_Object *to)
+{
+  Lisp_Object font = to[LFACE_FONT_INDEX];
+  if (w && FONT_OBJECT_P (font) && FRAME_FACE_CACHE (f))
+    {
+      Lisp_Object base = FRAME_FACE_CACHE (f)->family_base;
+      if (font_family_base_p (font, base))
+        to[LFACE_FONT_INDEX] = base;
+      else
+        {
+          font_clear_prop (to, FONT_FAMILY_INDEX);
+          FRAME_FACE_CACHE (f)->family_base = to[LFACE_FONT_INDEX];
+        }
+    }
+  else
+    font_clear_prop (to, FONT_FAMILY_INDEX);
+}
+
 /* Merge two Lisp face attribute vectors on frame F, FROM and TO, and
    store the resulting attributes in TO, which must be already be
    completely specified and contain only absolute attributes.  Every
@@ -2335,10 +2358,11 @@ merge_face_vectors (struct window *w,
 	else if (i != LFACE_FONT_INDEX && ! EQ (to[i], from[i]))
 	  {
 	    to[i] = from[i];
-	    if (i >= LFACE_FAMILY_INDEX && i <= LFACE_SLANT_INDEX)
+	    if (i == LFACE_FAMILY_INDEX)
+	      clear_display_family (w, f, to);
+	    else if (i >= LFACE_FOUNDRY_INDEX && i <= LFACE_SLANT_INDEX)
 	      font_clear_prop (to,
-	                       (i == LFACE_FAMILY_INDEX ? FONT_FAMILY_INDEX
-			        : i == LFACE_FOUNDRY_INDEX ? FONT_FOUNDRY_INDEX
+	                       (i == LFACE_FOUNDRY_INDEX ? FONT_FOUNDRY_INDEX
 				: i == LFACE_SWIDTH_INDEX ? FONT_WIDTH_INDEX
 				: i == LFACE_HEIGHT_INDEX ? FONT_SIZE_INDEX
 				: i == LFACE_WEIGHT_INDEX ? FONT_WEIGHT_INDEX
@@ -2817,7 +2841,7 @@ merge_face_ref (struct window *w,
 		  if (STRINGP (value))
 		    {
 		      to[LFACE_FAMILY_INDEX] = value;
-		      font_clear_prop (to, FONT_FAMILY_INDEX);
+		      clear_display_family (w, f, to);
 		    }
 		  else
 		    err = true;
@@ -4844,6 +4868,7 @@ make_face_cache (struct frame *f)
   struct face_cache *c = xmalloc (sizeof *c);
 
   c->buckets = xzalloc (FACE_CACHE_BUCKETS_SIZE * sizeof *c->buckets);
+  c->family_base = Qnil;
   c->size = 50;
   c->used = 0;
   c->faces_by_id = xmalloc (c->size * sizeof *c->faces_by_id);
@@ -4908,6 +4933,7 @@ free_realized_faces (struct face_cache *c)
 
       /* Forget the escape-glyph and glyphless-char faces.  */
       forget_escape_and_glyphless_faces ();
+      c->family_base = Qnil;
       c->used = 0;
       size = FACE_CACHE_BUCKETS_SIZE * sizeof *c->buckets;
       memset (c->buckets, 0, size);

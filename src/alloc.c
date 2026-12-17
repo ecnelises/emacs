@@ -6263,6 +6263,7 @@ mark_face_cache (struct face_cache *c)
 {
   if (c)
     {
+      mark_object (c->family_base);
       for (int i = 0; i < c->used; i++)
 	{
 	  struct face *face = FACE_FROM_ID_OR_NULL (c->f, i);

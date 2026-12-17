@@ -891,6 +891,7 @@ extern Lisp_Object font_spec_from_name (Lisp_Object font_name);
 extern Lisp_Object font_get_frame (Lisp_Object font_object);
 extern int font_has_char (struct frame *, Lisp_Object, int);
 
+extern bool font_family_base_p (Lisp_Object, Lisp_Object);
 extern void font_clear_prop (Lisp_Object *attrs,
                              enum font_property_index prop);
 extern Lisp_Object font_find_for_lface (struct frame *f, Lisp_Object *lface,

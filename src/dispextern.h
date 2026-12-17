@@ -1984,6 +1984,9 @@ enum face_id
 
 struct face_cache
 {
+  /* Private, read-only font spec for display-time family overrides.  */
+  Lisp_Object family_base;
+
   /* Hash table of cached realized faces.  */
   struct face **buckets;
 

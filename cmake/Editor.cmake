@@ -302,6 +302,12 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
     add_custom_target(check-cocoa-atlas
       COMMAND "$<TARGET_FILE:glyph_atlas_test>"
       DEPENDS glyph_atlas_test USES_TERMINAL VERBATIM)
+    add_custom_target(bench-cocoa-face
+      COMMAND "${CMAKE_COMMAND}" -E env --unset=EMACS_COCOA_METAL
+        "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+        -Q --no-splash -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-face-bench.el"
+        -f core-cocoa-face-and-exit
+      DEPENDS emacs USES_TERMINAL VERBATIM)
     if("emacs-module.c" IN_LIST editor_C_sources)
       add_library(cocoa_input_probe MODULE EXCLUDE_FROM_ALL test/core/cocoa-input.m)
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")

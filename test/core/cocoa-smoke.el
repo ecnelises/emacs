@@ -1145,6 +1145,38 @@
             (should (= (font-get font :size) 13))))
       (delete-frame frame))))
 
+(ert-deftest core-cocoa-family-override ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (insert (propertize "M" 'face '(:family "Menlo"))
+              (propertize "W" 'face '(:family "Helvetica"))
+              (propertize "X" 'face '(:family "Menlo" :weight bold))
+              (propertize "Y" 'face '(:family "Menlo" :height 125))
+              (propertize "Z" 'face '(:family "Menlo")) "中文")
+      (goto-char 1)
+      (redisplay t)
+      (let ((first (font-at 1))
+            (pixels (secure-hash 'sha256 (core-cocoa-text-pixels))))
+        (should-not (eq first (font-at 2)))
+        (should-not (eq first (font-at 3)))
+        (should (= 12.5 (font-get (font-at 4) :core-text-size)))
+        (should (eq first (font-at 5)))
+        (garbage-collect)
+        (should (eq first (font-at 1)))
+        ;; A hot family change must not allocate one spec per character.
+        (let ((start vector-cells-consed))
+          (dotimes (_ 100) (font-at 1) (font-at 2))
+          (should (< (- vector-cells-consed start) 100)))
+        (clear-face-cache t)
+        (garbage-collect)
+        (redraw-frame)
+        (redisplay t)
+        (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels))))
+        (should (eq (font-at 1) (font-at 5)))))))
+
 (ert-deftest core-cocoa-font-size ()
   (save-window-excursion
     (delete-other-windows)
@@ -1491,7 +1523,7 @@
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog
-                            core-cocoa-default-size core-cocoa-font-size
+                            core-cocoa-default-size core-cocoa-font-size core-cocoa-family-override
                             core-cocoa-cell-advance core-cocoa-mixed-advances
                             core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))

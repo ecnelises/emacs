@@ -5110,6 +5110,61 @@ Metal API validation passed 209 verification, 207 atlas and 198 Cocoa
 cases, with 89 offscreen surfaces checked. Visible presentation and
 daily editing still need separate measurements.
 
+### Avoiding repeated font copies during family overrides
+
+A native allocation trace of a warmed Cocoa redisplay showed calls
+through minibuffer face inheritance to `font_clear_prop`. Each change of
+family on an open font copied a 13-slot font spec and the extra property
+alist, even on a subsequent face cache hit. The same pattern occurs for
+explicit family properties in buffer text. Recording on and off produced
+identical allocation counts in the isolated loop.
+
+Each frame face cache now owns one GC-marked spec with the old family
+removed. Both named faces and inline properties can use it during
+window display. Weight, slant, and the ordered keys and values surviving
+the copy are checked by identity on every hit. All other basic fields
+must be nil. The original clear function handles misses. The new family
+still lives in the face attributes. Subsequent overrides and font loading
+copy before modifying the spec. Freeing realized faces drops the cache.
+The helper does not apply when producing mutable attributes for Lisp.
+Elisp and Scheme interfaces are unchanged.
+
+Run `cmake --build out/cocoa --target bench-cocoa-face` three times. For
+the baseline on 3496d8e76ef, load this revision's driver directly on
+both builds using the following command.
+
+```sh
+out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l "$PWD/test/core/cocoa-face-bench.el" -f core-cocoa-face-and-exit
+```
+
+ARM64 macOS, Cocoa, mixed-script lines with a Menlo prefix. Each row
+reports the recorded loop after an unrecorded warmup. The driver forces
+GC before each loop and raises its threshold during timing. Counts
+include loop overhead. Times are medians of three runs in milliseconds.
+
+| Workload | Conses before / after | Vector slots before / after | Time before / after |
+|---|---:|---:|---:|
+| 10000 font lookups | 120008 / 20008 | 130000 / 0 | 2.991 / 2.217 |
+| 100 unchanged redisplays | 14408 / 408 | 18200 / 0 | 4.329 / 4.394 |
+| 100 three-line scrolls | 26608 / 7608 | 26600 / 1900 | 27.549 / 28.055 |
+
+With the separate three-line atlas driver above and normal GC, each
+of four 120-request trials went from one collection to zero. Conses
+fell from 46564–47101 to 13257–13497 and vector slots from 46372–46740
+to 3060. Main-thread P95 in ms at +3 lines was 2.105 / 3.846 at 60 Hz
+and 3.350 / 1.859 at 120 Hz. At −3 lines it was 2.118 / 2.046 and
+1.918 / 1.928 respectively. These occluded runs establish lower
+allocation pressure, with no consistent end-to-end timing improvement.
+
+The GUI regression alternates families, weight and half-point size,
+checks hot lookup allocation after GC and compares pixels after full
+cache invalidation. Metal validation passed 210 verification, 208 atlas
+and 199 Cocoa cases with 88 offscreen surfaces checked. The ASan
+snapshot suite reached its 20-second limit during concurrent testing
+and passed alone in 18.77 seconds. The full serial ASan rerun passed
+all 44 tests, including the snapshot suite in 18.29 seconds.
+
 ### Reducing GC mark stack traffic
 
 The collector skips runs of fixnums and nil in array entries while
