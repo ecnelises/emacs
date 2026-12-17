@@ -4126,7 +4126,7 @@ decide_coding_unwind (Lisp_Object unwind_data)
   bset_undo_list (current_buffer, undo_list);
 }
 
-/* Read from a non-regular file.  Return the number of bytes read.  */
+/* Read from a non-regular file, keeping the result across a quit.  */
 
 union read_non_regular
 {
@@ -4142,6 +4142,7 @@ union read_non_regular
 
     /* Number of bytes to try to read.  */
     ptrdiff_t bufsize;
+    ptrdiff_t result;
   } s;
   GCALIGNED_UNION_MEMBER
 };
@@ -4157,7 +4158,12 @@ read_non_regular (Lisp_Object state)
 		      : ((char *) BEG_ADDR + PT_BYTE - BEG_BYTE
 			 + data->s.inserted)),
 		     data->s.bufsize);
-  return make_int (nbytes < 0 ? -errno : nbytes);
+  data->s.result = nbytes < 0 ? -errno : nbytes;
+  /* A restarted read may return bytes or EOF with a quit pending.
+     Catch it here, before decoder setup can discard the prefix.  */
+  if (nbytes >= 0 && QUITP)
+    maybe_quit ();
+  return Qt;
 }
 
 
@@ -5298,8 +5304,9 @@ by calling `format-decode', which see.  */)
     }
 
   /* Keep the raw input and decoder growth off a rooted document.
-     The work buffer is protected by code_conversion_save until commit.  */
-  if (regular && NILP (visit) && NILP (replace) && total > 0
+     Streams can grow the private gap across partial reads.  Preserve
+     the short input on quit and publish it before resuming the quit.  */
+  if (NILP (visit) && NILP (replace) && total > 0
       && !NILP (coding_system) && current_buffer_rope ()
       && !current_buffer->text->inhibit_shrinking
       && coding_can_stage_file (&coding))
@@ -5328,6 +5335,12 @@ by calling `format-decode', which see.  */)
      decode_coding_gap after all data are read into the buffer.  */
   {
     ptrdiff_t gap_size = GAP_SIZE;
+    Lisp_Object quit_handler = regular ? Qnil : list1 (Qquit);
+#ifdef EMACS_CORE
+    specpdl_ref read_depth = SPECPDL_INDEX ();
+    if (!regular)
+      record_gc_roots (&quit_handler, 1);
+#endif
 
     /* With a bounded regular file, read straight into the decoder's
        input span.  Keep the gap anchor intact.  Streams can grow the
@@ -5353,27 +5366,13 @@ by calling `format-decode', which see.  */)
 
 	if (!regular)
 	  {
-	    Lisp_Object nbytes;
-	    intmax_t number;
-
-	    /* Read from the file, capturing `quit'.  When an
-	       error occurs, end the loop, and arrange for a quit
-	       to be signaled after decoding the text we read.
-	       This way, we do not lose any data read.  */
-	    union read_non_regular data
-	      = {{fd, buf == read_buf ? buf : NULL, inserted, bufsize}};
-	    nbytes = internal_condition_case_1
-	      (read_non_regular, make_pointer_integer (&data),
-	       Qerror, read_non_regular_quit);
-
-	    if (NILP (nbytes))
-	      {
-		read_quit = -1;
-		break;
-	      }
-
-	    integer_to_intmax (nbytes, &number);
-	    this = number;
+            union read_non_regular data
+              = {{fd, buf == read_buf ? buf : NULL, inserted, bufsize, 0}};
+            if (NILP (internal_condition_case_1
+                      (read_non_regular, make_pointer_integer (&data),
+                       quit_handler, read_non_regular_quit)))
+              read_quit = -1;
+            this = data.s.result;
 	  }
 	else
 	  /* Allow quitting out of the actual I/O.  We don't make text
@@ -5388,7 +5387,8 @@ by calling `format-decode', which see.  */)
 
 	if (this <= 0)
 	  {
-	    read_quit = -this;
+            if (this < 0)
+              read_quit = -this;
 	    break;
 	  }
 
@@ -5408,7 +5408,13 @@ by calling `format-decode', which see.  */)
 	  }
 	gap_size -= this;
 	inserted += this;
+        if (read_quit)
+          break;
       }
+#ifdef EMACS_CORE
+    if (!regular)
+      unbind_to (read_depth, Qnil);
+#endif
   }
 
   /* EOF can arrive early if the file shrank after stat.  */

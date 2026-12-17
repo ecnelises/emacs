@@ -2038,8 +2038,7 @@ ISO-2022 or fixed-endian UTF-16 decoder stages input in a private
 conversion buffer. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
 Malformed bytes that need the raw representation still use the
-writable layout. Visits, replacements and streams retain their existing
-paths. Temporary space can grow with the input.
+writable layout. Visits and replacements retain their existing paths. Temporary space can grow with the input.
 Elisp and Scheme calls are unchanged.
 
 On ARM64 macOS the Terminal benchmark inserts 64 KiB of UTF-16LE
@@ -2093,6 +2092,39 @@ least one full materialization. Both builds returned a deferred view.
 | 100 | 0.354 | 0.264 | 5 / 0 |
 | 500 | 0.661 | 0.255 | 5 / 0 |
 | 1024 | 1.027 | 0.282 | 5 / 0 |
+
+### Pipe and device input
+
+For plain insertion into a rooted document the same private decoder
+handles non-regular input. Reads append to temporary storage until EOF,
+the byte limit or a quit. On systems that restart a blocked read, a quit
+can become pending while the kernel returns data or EOF. Record the
+byte count before handling that quit. Publish the received prefix,
+finish the normal insertion notifications, then signal quit. Other
+errors propagate normally. Temporary space can grow with the stream.
+A blocking read may still need data or EOF to wake up.
+
+`core-snapshot-file-stream` checks bounded device reads and empty input.
+`core-snapshot-file-stream-quit` sends split UTF-8 to a batch child,
+interrupts its pipe and checks both publication and undo. A separate
+named FIFO run on macOS retained 180,003 characters on EOF and on
+SIGINT followed by EOF. Callers catching `quit` should account for the
+inserted prefix before retrying. No Elisp or Scheme API changes.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(100 500 1024)) (core-benchmark-file-decode m 'device))"
+```
+
+ARM64 macOS Terminal medians of five 64 KiB UTF-16LE reads from
+`/dev/zero` at the midpoint of each document. All fifteen calls
+materialized the destination before this change, none afterward.
+
+| Document MiB | bce26c8624f ms | Private stream ms |
+| ---: | ---: | ---: |
+| 100 | 13.092 | 0.200 |
+| 500 | 65.296 | 0.219 |
+| 1024 | 150.604 | 0.229 |
 
 ### Process output into a live Rope
 

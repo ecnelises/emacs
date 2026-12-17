@@ -512,7 +512,7 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
 
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
-With PROCESS, read through the cat subprocess.
+With PROCESS, read through the cat subprocess, or /dev/zero for `device'.
 With DETECT, write UTF-8 and let the reader detect the encoding."
   (require 'cf-emacs-refactoring)
   (let ((chunk (make-string (* 1024 1024) ?a))
@@ -525,7 +525,8 @@ With DETECT, write UTF-8 and let the reader detect the encoding."
         samples deferred)
     (unwind-protect
         (with-temp-buffer
-          (write-region (make-string 32768 ?漢) nil file nil 'silent)
+          (unless (eq process 'device)
+            (write-region (make-string 32768 ?漢) nil file nil 'silent))
           (dotimes (_ mib) (insert chunk))
           (dotimes (_ 5)
             (goto-char (point-max))
@@ -538,24 +539,27 @@ With DETECT, write UTF-8 and let the reader detect the encoding."
             (jank-profiler-reset)
             (let* ((start (current-time))
                    (pos (point))
-                   (result (if process
-                               (progn
-                                 (unless (zerop (call-process "cat" file t))
-                                   (error "cat failed"))
-                                 (- (point) pos))
-                             (cadr (insert-file-contents file)))))
+                   (result (cond ((eq process 'device)
+                                  (cadr (insert-file-contents "/dev/zero" nil nil 65536)))
+                                 (process
+                                  (unless (zerop (call-process "cat" file t))
+                                    (error "cat failed"))
+                                  (- (point) pos))
+                                 (t (cadr (insert-file-contents file))))))
               (push (* 1000 (float-time (time-since start))) samples)
               (when (assq 'rope-materialize (jank-profiler-summary))
                 (cl-incf materializations))
               (goto-char pos)
               (setq deferred (internal--buffer-view-deferred-p))
-              (unless (and (= result 32768) (= (char-after) ?漢)
+              (unless (and (= result 32768)
+                           (= (char-after) (if (eq process 'device) 0 ?漢))
                            (= (char-after (+ (point) result)) ?a))
                 (error "Unexpected output"))
               (delete-region (point) (+ (point) result)))))
       (delete-file file))
     (princ (format "%d MiB %s median %.3f ms deferred=%S materialized=%d/5\n"
-                   mib (cond (process "process") (detect "auto") (t "file"))
+                   mib (cond ((eq process 'device) "device") (process "process")
+                             (detect "auto") (t "file"))
                    (nth 2 (sort samples #'<)) deferred materializations))))
 
 (defun core-benchmark-decode-target (mib &optional region)
