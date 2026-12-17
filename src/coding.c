@@ -8587,8 +8587,10 @@ decode_coding_object (struct coding_system *coding,
               coding->src_object = Qnil;
               coding->source = NULL;
             }
-          else if (NILP (fragment) && bytes <= EMACS_ROPE_BLOCK_BYTES
-                   && text_reader_pin (&input, &source_root))
+          /* Detection and non-streaming codecs need contiguous bytes.
+             Limit the temporary copy to the selected range, even when
+             it spans many leaves.  Keep the source stable across hooks.  */
+          else if (NILP (fragment) && text_reader_pin (&input, &source_root))
             {
               coding->src_object = Qnil;
               coding->src_pos = coding->src_pos_byte = 0;

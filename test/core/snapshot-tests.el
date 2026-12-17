@@ -1022,7 +1022,9 @@
                   (list (lambda (&rest _)
                           (core-snapshot--published expected)))))
             (should (internal--buffer-view-deferred-p))
-            (when (eq seed 'large) (decode-coding-region 4 8197 'raw-text t))
+            (when (eq seed 'large)
+              (internal--materialize-buffer-view)
+              (should-not (internal--buffer-view-deferred-p)))
             (transpose-regions 2 3 (- (1+ end) (length right)) (1+ end) fixed)
             (should (internal--buffer-view-deferred-p))
             (should (= (gap-position) 4))
@@ -1791,7 +1793,8 @@
 (ert-deftest core-snapshot-decode-short ()
   (dolist (coding '(undecided raw-text latin-1 shift_jis chinese-big5 korean-iso-8bit))
     (when (coding-system-p coding)
-      (dolist (body (list "" "abc\r\n" "が漢한𠀀" (make-string 32768 ?a)))
+      (dolist (body (list "" "abc\r\n" "が漢한𠀀" (make-string 32768 ?a)
+                          (concat (make-string 65537 ?a) "漢𠀀\r\n")))
         (let ((expected (with-temp-buffer
                           (core-test-use-gap)
                           (insert body)
@@ -1806,14 +1809,14 @@
                 (should (= split (gap-position)))
                 (should (internal--buffer-view-deferred-p))))))))))
 
-(ert-deftest core-snapshot-decode-short-source-lifetime ()
+(defun core-snapshot--decode-source-lifetime (body coding)
   (dolist (offset '(3 32766))
     (with-temp-buffer
       (let ((source (current-buffer))
-            (target (generate-new-buffer " *short-decode*")))
+            (target (generate-new-buffer " *decode-target*")))
         (unwind-protect
             (progn
-              (insert (concat (make-string offset ?x) "abcdef" (make-string 70000 ?y)))
+              (insert (concat (make-string offset ?x) body (make-string 70000 ?y)))
               (with-current-buffer target
                 (setq-local before-change-functions
                             (list (lambda (&rest _)
@@ -1821,11 +1824,18 @@
                                       (erase-buffer)
                                       (insert "new")
                                       (garbage-collect))))))
-              (should (= 6 (decode-coding-region (1+ offset) (+ offset 7)
-                                                  'latin-1 target)))
+              (should (= (length body)
+                         (decode-coding-region (1+ offset) (+ offset 1 (length body))
+                                               coding target)))
               (should (equal (buffer-string) "new"))
-              (should (equal (with-current-buffer target (buffer-string)) "abcdef")))
+              (should (equal (with-current-buffer target (buffer-string)) body)))
           (kill-buffer target))))))
+
+(ert-deftest core-snapshot-decode-short-source-lifetime ()
+  (core-snapshot--decode-source-lifetime "abcdef" 'latin-1))
+
+(ert-deftest core-snapshot-decode-large-source-lifetime ()
+  (core-snapshot--decode-source-lifetime (make-string 65537 ?b) 'raw-text))
 
 (ert-deftest core-snapshot-decode-in-place-markers ()
   (with-temp-buffer
@@ -3934,8 +3944,8 @@
              (expected (concat prefix tail)))
         (insert text)
         (let ((old (internal--buffer-snapshot)))
-          ;; The general decoder can request a contiguous source again.
-          (decode-coding-region 5 (point-max) 'raw-text t)
+          (internal--materialize-buffer-view)
+          (should-not (internal--buffer-view-deferred-p))
           (buffer-enable-undo)
           (let ((after-change-functions
                  (list (lambda (&rest _)

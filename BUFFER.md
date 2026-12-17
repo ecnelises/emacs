@@ -630,7 +630,7 @@ A pinned reader needs its existing bytes updated until it finishes.
 
 The following macOS ARM64 Terminal trials swap two four-byte Han
 characters at opposite ends after forcing a raw read. The current
-fixture reads just over 32 KiB to stay on the contiguous fallback. Run each size
+fixture explicitly requests a compatibility view for this test. Run each size
 in a separate process. The timer includes the synchronous release.
 RSS deltas compare samples immediately before and after the swap.
 They exclude the peak during the earlier raw read. Each column gives
@@ -1919,7 +1919,7 @@ The 1 MiB median increased by 0.006 ms. All twelve replacement trials
 kept the document layout deferred. The first 500 MiB replacement took
 2.250 ms. These timings cover a fixed selection as the document grows.
 
-### Short region reads
+### Region reads
 
 Some general decoders still expect a stable contiguous source during
 detection and conversion. For a string result or a separate destination, the editor
@@ -1927,9 +1927,29 @@ pins the current Unicode root before destination hooks. A selection of
 up to 32 KiB can borrow a single leaf. If it crosses a boundary, the
 editor copies just the selected bytes into temporary storage released on
 unwind. This preserves the original input across a source edit and GC.
-Decoders requiring contiguous input still use the writable layout for
-in-place decoding and longer reads. The run readers above and the dedicated UTF-8
-path below have no such size limit.
+This also applies to selections larger than a leaf. Peak scratch
+space for contiguous codecs scales with selected bytes, which can still
+equal the whole file. In-place conversion for those codecs continues to
+use the writable layout. Tests that need to force a raw view use
+`internal--materialize-buffer-view` explicitly. Lisp callers of
+`decode-coding-region` need no changes.
+
+On ARM64 macOS, run the following function from the current benchmark
+file with both Terminal binaries. Each trial first edits the end of the
+document to drop any previous layout and then decodes the same 64 KiB
+of ASCII as raw text. The table gives medians of five trials. Only the
+previous binary created a writable view.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-region-read '(1 100 500))"
+```
+
+| MiB | 60532964b35 ms | Selection only ms |
+| ---: | ---: | ---: |
+| 1 | 0.065 | 0.008 |
+| 100 | 5.308 | 0.008 |
+| 500 | 26.681 | 0.010 |
 
 The benchmark decodes six ASCII bytes as Latin-1 across the first
 32 KiB boundary. Run each size in a fresh Terminal process. On ARM64

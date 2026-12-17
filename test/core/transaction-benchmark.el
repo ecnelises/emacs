@@ -381,6 +381,27 @@
         (princ (format "%d MiB read %.3f ms deferred=%S\n"
                        mib ms (internal--buffer-view-deferred-p)))))))
 
+(defun core-benchmark-region-read (mib)
+  "Decode a 64 KiB sample crossing Rope leaves in a MIB MiB buffer."
+  (let ((chunk (make-string (* 1024 1024) ?a))
+        (gc-cons-threshold most-positive-fixnum)
+        samples deferred)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (dotimes (_ 5)
+        (goto-char (point-max))
+        (insert "a")
+        (delete-char -1)
+        (garbage-collect)
+        (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
+        (let* ((start (current-time))
+               (result (decode-coding-region 2 65538 'raw-text t)))
+          (push (* 1000 (float-time (time-since start))) samples)
+          (unless (equal result (make-string 65536 ?a)) (error "Wrong sample size"))
+          (setq deferred (internal--buffer-view-deferred-p)))))
+    (princ (format "%d MiB region median %.3f ms deferred=%S\n"
+                   mib (nth 2 (sort samples #'<)) deferred))))
+
 (defun core-benchmark-rooted-splice (mib &optional transpose)
   "Time a midpoint insertion into MIB MiB after a raw read.
 With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
@@ -392,7 +413,7 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
       (goto-char (1+ (/ (buffer-size) 2)))
       (let ((old (internal--buffer-snapshot)))
         ;; The first full capture may already have released the layout.
-        (decode-coding-region 1 8194 'raw-text t)
+        (internal--materialize-buffer-view)
         (when (internal--buffer-view-deferred-p)
           (error "Expected a populated view"))
         (let* ((before (alist-get 'rss (process-attributes (emacs-pid))))

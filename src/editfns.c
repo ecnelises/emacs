@@ -1857,6 +1857,16 @@ publish_buffer_edit (Lisp_Object candidate)
   publish_buffer_root (XBUFFER (snapshot_owner ()), candidate);
 }
 
+DEFUN ("internal--materialize-buffer-view", Finternal__materialize_buffer_view,
+       Sinternal__materialize_buffer_view, 0, 0, 0,
+       doc: /* Populate the current buffer's raw view for storage tests.
+This can copy the entire document.  Return nil.  */)
+  (void)
+{
+  buffer_view_address (current_buffer);
+  return Qnil;
+}
+
 DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
        Sinternal__buffer_view_deferred_p, 0, 0, 0,
        doc: /* Return non-nil if only the Rope holds current text bytes.  */)
@@ -5983,6 +5993,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sbuffer_substring);
 #ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
+  defsubr (&Sinternal__materialize_buffer_view);
   defsubr (&Sinternal__buffer_view_deferred_p);
   defsubr (&Sinternal__snapshot_root);
   defsubr (&Sinternal__snapshot_restrict);
