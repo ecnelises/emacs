@@ -483,8 +483,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
                 return;
               if (display)
                 jank_publish (trace, JANK_DISPLAY, trace.start, display);
-              if (trace.id && visible)
-                jank_publish (trace, JANK_PRESENT, trace.start, end);
+              if (trace.id)
+                jank_publish (trace, visible ? JANK_PRESENT : JANK_SKIPPED,
+                              trace.start, end);
               if (!live->verify)
                 return;
               live->acknowledged = MAX (live->acknowledged, serial);
@@ -560,7 +561,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 {
   if (pending && latestTrace.id)
     jank_publish (latestTrace, JANK_COALESCED, latestTrace.start, jank_clock ());
-  latestTrace = jank_capture_frame ();
+  latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
   latestScene = scene;
   offered++;

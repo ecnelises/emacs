@@ -1588,7 +1588,13 @@ during idle time and recursive commands. Metal captures INPUT and FRAME
 by value when offered, including coalesced updates. The render queue
 only reads clocks. The main queue publishes queue delay, drawable
 acquisition, encoding, commit, GPU execution, display and callback
-spans. A replaced pending frame records `metal-coalesced`. GPU and
+spans. Each `metal-offer` starts a frame. A replaced pending frame
+records `metal-coalesced`. A presentation handler with zero host time
+records `metal-skipped`. A positive host time records `metal-present`.
+The benchmark pairs these terminal events to offers by frame ID.
+Unresolved offers can indicate delayed callbacks, detached layers or
+missing feedback. Existing clients may ignore the new event names.
+GPU and
 display use the command buffer's GPU times and the drawable's positive
 `presentedTime`, anchored to the recorder clock when the editor offers
 the surface. Missing host timestamps yield no event. The optional
@@ -3699,6 +3705,35 @@ Command encoding took 0.151 ms, commit 0.013 ms and GPU execution
 queue depth before increasing atlas throughput. These synthetic results
 do not establish the refresh targets or a real editing advantage over
 Cocoa. Keep Cocoa as the default.
+
+### Queue depth comparison
+
+A second series compared the editor's two in-flight surfaces and
+the default three drawable slots against smaller limits. To reproduce,
+change the `busy.count` threshold in `src/nsmetal.m` from two to one
+for the single-surface case and set `layer.maximumDrawableCount` to
+two after assigning the device for the double-drawable case. Rebuild
+Cocoa and repeat `bench-cocoa-scroll` under the same conditions.
+The table covers 120 requests at 120 Hz for each combination.
+
+| In flight | Drawable slots | Displayed | P95 offer to display ms | P95 interval ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 3 | 120 | 31.496 | 8.334 |
+| 1 | 3 | 112 | 48.072 | 16.667 |
+| 2 | 2 | 118 | 40.081 | 8.334 |
+| 1 | 2 | 116 | 39.242 | 8.336 |
+
+Shortening the queue did not reliably improve display latency. All
+configurations displayed 120 of 120 requests at 60 Hz. The two
+baseline runs also varied substantially at 120 Hz. Keep the current
+limits. The new per-frame outcome events distinguish downstream skips
+from coalescing on subsequent runs. With the original limits restored,
+the next visible run recorded 120 offers at 60 Hz and 119 at 120 Hz.
+All 239 offers had a positive presentation outcome. The 120 Hz case
+had one fewer offer than requests, which needs investigation before
+the point of submission. Offer-to-display P95 was 40.160 ms there.
+The separate burst test verified at least nine coalesced frames in a
+12-offer burst.
 
 ### Four-phase Metal glyph atlas
 

@@ -118,7 +118,9 @@ uint64_t jank_clock () { return now (); }
 jank_frame
 jank_frame_start ()
 {
-  return {++editor.serial, editor.input, now (), editor.generation};
+  jank_frame frame {++editor.serial, editor.input, now (), editor.generation};
+  append ({frame.id, 0, frame.input, frame.start, 0, 0, frame.id, JANK_OFFER});
+  return frame;
 }
 
 void

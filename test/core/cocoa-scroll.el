@@ -21,6 +21,7 @@
   "Scroll one line per request on a schedule of HZ requests per second."
   (let ((period (/ 1.0 hz))
         timings display-times phases gaps
+        (pending (make-hash-table :test #'eql)) (offered 0)
         cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
     (set-window-start nil (point))
@@ -50,9 +51,16 @@
             (when (core-cocoa-metal-probe 'visible)
               (setq visible (1+ visible)))
             (dolist (event (aref batch 2))
-              (let ((kind (aref event 3)))
+              (let ((kind (aref event 3)) (id (aref event 7)))
+                (cond ((eq kind 'metal-offer)
+                       (setq offered (1+ offered))
+                       (puthash id t pending))
+                      ((memq kind '(metal-skipped metal-coalesced metal-present))
+                       (unless (gethash id pending)
+                         (error "Missing or duplicate frame outcome %d" id))
+                       (remhash id pending)))
                 (when (memq kind '(metal-queue metal-drawable metal-encode metal-submit
-                                   metal-gpu metal-coalesced metal-display metal-present))
+                                   metal-gpu metal-coalesced metal-skipped metal-display metal-present))
                   (push (/ (aref event 5) 1e6) (alist-get kind phases)))
                 (when (eq kind 'metal-display)
                   (push (+ (aref event 4) (aref event 5)) display-times))
@@ -62,11 +70,11 @@
     (while (cdr display-times)
       (push (/ (- (cadr display-times) (car display-times)) 1e6) gaps)
       (pop display-times))
-    (princ (format "Scroll backend=%s hz=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S materializations=%d\n"
+    (princ (format "Scroll backend=%s hz=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S offered=%d unresolved=%d materializations=%d\n"
                    (or (getenv "EMACS_COCOA_METAL") "cocoa") hz
                    (/ 119.0 elapsed) visible (frame-pixel-width) (frame-pixel-height)
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
-                   materialized)
+                   offered (hash-table-count pending) materialized)
            'external-debugging-output)
     (dolist (phase phases)
       (princ (format "Scroll %s %S\n" (car phase) (core-scroll-percentiles (cdr phase)))

@@ -16,8 +16,12 @@ int main ()
   check (jank_size () == 3 && jank_get (2).exclusive == 70);
   check (jank_get (1).parent == command && jank_get (2).input == key.id);
   auto frame = jank_frame_start ();
-  jank_publish (frame, JANK_SUBMIT, 200, 230);
+  check (jank_get (3).kind == JANK_OFFER && jank_get (3).id == frame.id);
   check (jank_get (3).frame == frame.id && jank_get (3).input == key.id);
+  jank_publish (frame, JANK_SUBMIT, 200, 230);
+  jank_publish (frame, JANK_SKIPPED, 200, 250);
+  check (jank_get (4).kind == JANK_SUBMIT && jank_get (4).frame == frame.id);
+  check (jank_get (5).kind == JANK_SKIPPED && jank_get (5).frame == frame.id);
   auto stale = jank_open (JANK_COMMAND);
   jank_clear ();
   jank_publish (frame, JANK_PRESENT, 200, 400);
