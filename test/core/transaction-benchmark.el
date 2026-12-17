@@ -569,6 +569,33 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
+(defun core-benchmark-utf8-auto (mib mixed)
+  "Decode MIB MiB of ASCII or MIXED Unicode with automatic UTF-8 detection."
+  (let* ((n (ash mib 20))
+         (body (if mixed
+                   (concat (make-string 32766 ?a) "漢𠀀"
+                           (make-string (- (/ n 4) 8194) ?😀) "xyz")
+                 (make-string n ?a)))
+         (jank-profiler-enabled t)
+         (copies 0) samples)
+    (with-temp-buffer
+      (insert (concat "!" body "?"))
+      (unless (and (= (string-bytes body) n) (internal--buffer-view-deferred-p))
+        (error "Expected deferred Unicode input"))
+      (dotimes (_ 5)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (let* ((start (current-time))
+               (result (decode-coding-region 2 (1- (point-max)) 'utf-8-auto t)))
+          (push (* 1000 (float-time (time-since start))) samples)
+          (unless (equal result body) (error "Unexpected UTF-8 output"))
+          (when (memq 'rope-materialize
+                      (mapcar (lambda (e) (aref e 3)) (jank-profiler-events)))
+            (cl-incf copies))))
+      (princ (format "%d MiB mixed=%S median %.3f ms copies=%d/5 deferred=%S\n"
+                     mib mixed (nth 2 (sort samples #'<)) copies
+                     (internal--buffer-view-deferred-p))))))
+
 (defun core-benchmark-auto-decode (mib coding)
   "Detect and decode MIB MiB across leaves using utf-16, undecided or raw-text."
   (let* ((n (ash mib 20))

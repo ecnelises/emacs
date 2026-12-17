@@ -2412,7 +2412,7 @@
         (kill-buffer target)))))
 
 (ert-deftest core-snapshot-decode-short ()
-  (dolist (coding '(undecided raw-text latin-1 shift_jis chinese-big5 korean-iso-8bit))
+  (dolist (coding '(undecided raw-text utf-8-auto latin-1 shift_jis chinese-big5 korean-iso-8bit))
     (when (coding-system-p coding)
       (dolist (body (list "" "abc\r\n" "が漢한𠀀" (make-string 32768 ?a)
                           (concat (make-string 65537 ?a) "漢𠀀\r\n")))
@@ -2451,6 +2451,66 @@
               (should (equal (buffer-string) "new"))
               (should (equal (with-current-buffer target (buffer-string)) body)))
           (kill-buffer target))))))
+
+(ert-deftest core-snapshot-utf8-auto ()
+  ;; Compare the slice, the general translation path and unibyte output
+  ;; with the same selected text in flat storage.
+  (let ((jank-profiler-enabled t)
+        (translation (make-translation-table '((?漢 . ?字) (?x . ?y)))))
+    (dolist (body (list "\ufeff" "\ufeff\ufeff漢\r\n" "a\r\n\rb\n" "x\r"
+                        (concat (make-string 32766 ?x) "\r\n漢" (make-string 20000 ?😀))
+                        (concat "\ufeff" (make-string 65537 ?漢) "𠀀\r\n")))
+      (dolist (kind '(slice translate binary))
+        (let ((standard-translation-table-for-decode
+               (and (eq kind 'translate) translation))
+              reference)
+          (dolist (flat '(t nil))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (let ((target (if (eq kind 'binary) (current-buffer) t)))
+                (with-temp-buffer
+                  (when flat (core-test-use-gap))
+                  (insert (concat "!" body "?"))
+                  (narrow-to-region 2 (1- (point-max)))
+                  (jank-profiler-reset)
+                  (let* ((last-code-conversion-error nil)
+                         (output (decode-coding-region (point-min) (point-max)
+                                                       'utf-8-auto target))
+                         (state (list last-coding-system-used last-code-conversion-error
+                                      output (and (bufferp target)
+                                                  (with-current-buffer target
+                                                    (buffer-string))))))
+                    (if flat
+                        (setq reference state)
+                      (should (equal state reference))
+                      (should (internal--buffer-view-deferred-p))
+                      (should-not (assq 'rope-materialize (jank-profiler-summary))))))))))))))
+
+(ert-deftest core-snapshot-utf8-auto-in-place ()
+  (with-temp-buffer
+    (let* ((body (concat "\ufeff" (make-string 40000 ?𠀀) "\n漢"))
+           (text (concat "前" body "後")))
+      (insert text)
+      (buffer-enable-undo)
+      (let ((old (internal--buffer-snapshot))
+            (end (copy-marker (1- (point-max)) t)))
+        (narrow-to-region 2 end)
+        (should (= (length body)
+                   (decode-coding-region (point-min) (point-max) 'utf-8-auto)))
+        (should (equal body (buffer-string)))
+        (should (= (marker-position end) (point-max)))
+        (should (= 0 (internal--snapshot-copied-bytes (internal--snapshot-root))))
+        (widen)
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal text (buffer-string)))
+        (should (equal text (internal--snapshot-copy-text old)))))))
+
+(ert-deftest core-snapshot-utf8-auto-source-lifetime ()
+  (let ((body (concat "\ufeff" (make-string 32766 ?x) "漢𠀀" (make-string 40000 ?y))))
+    (core-snapshot--decode-source-lifetime body 'utf-8-auto)
+    ;; Disable slice sharing and exercise the pinned decoder across GC.
+    (let ((standard-translation-table-for-decode (make-translation-table '((?a . ?b)))))
+      (core-snapshot--decode-source-lifetime body 'utf-8-auto))))
 
 (ert-deftest core-snapshot-decode-short-source-lifetime ()
   (core-snapshot--decode-source-lifetime "abcdef" 'latin-1))

@@ -1390,8 +1390,43 @@ detect_coding_utf_8 (struct coding_system *coding,
 
 static void
 decode_coding_utf_8 (struct coding_system *coding,
-                     MAYBE_UNUSED struct detection_input *input)
+                     struct detection_input *input)
 {
+  if (input->reader)
+    {
+      /* Pinned Unicode runs contain complete characters and no byte
+         escapes.  A leading U+FEFF is already decoded text.  Leave
+         translation and newline handling to the usual output stages.  */
+      CODING_UTF_8_BOM (coding) = utf_without_bom;
+      while (coding->consumed < coding->src_bytes
+             && coding->charbuf_used < coding->charbuf_size)
+        {
+          const unsigned char *p = detection_at (input, coding->consumed);
+          ptrdiff_t end = min (coding->src_bytes,
+                               input->reader->end - input->start);
+          const unsigned char *limit = p + (end - coding->consumed);
+          while (p < limit && coding->charbuf_used < coding->charbuf_size)
+            {
+              if (*p == '\r' && end == coding->src_bytes && p + 1 == limit
+                  && !(coding->mode & CODING_MODE_LAST_BLOCK)
+                  && !inhibit_eol_conversion
+                  && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos))
+                {
+                  coding->consumed = end - 1;
+                  record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
+                  return;
+                }
+              int c = string_char_advance (&p);
+              if (!ASCII_CHAR_P (c))
+                record_conversion_result (coding, CODING_RESULT_INVALID_SRC);
+              coding->charbuf[coding->charbuf_used++] = c;
+              coding->consumed_char++;
+            }
+          coding->consumed = end - (limit - p);
+        }
+      return;
+    }
+
   const unsigned char *src = coding->source + coding->consumed;
   const unsigned char *src_end = coding->source + coding->src_bytes;
   const unsigned char *src_base;
@@ -6584,11 +6619,12 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
 
   coding->consumed = coding->consumed_char = 0;
   coding->produced = coding->produced_char = 0;
-  coding_set_source (coding);
+  if (!reader)
+    coding_set_source (coding);
 
   struct detection_input input = {
     .reader = reader, .start = reader ? coding->src_pos_byte : 0,
-    .data = coding->source, .multibyte = coding->src_multibyte
+    .data = reader ? NULL : coding->source, .multibyte = coding->src_multibyte
   };
   src_end = coding->src_bytes;
 
@@ -6789,8 +6825,14 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
     {
       Lisp_Object coding_systems
 	= AREF (CODING_ID_ATTRS (coding->id), coding_attr_utf_bom);
-      eassert (!reader);
-      if (check_ascii (coding) == coding->src_bytes)
+      /* A pinned Unicode range has one byte per character exactly
+         when it is ASCII.  Otherwise probe its signature at offset 0.
+         Newlines are resolved on the selected output.  */
+      if (reader)
+        coding->head_ascii = input.multibyte ? 0 : coding->src_bytes;
+      else
+        check_ascii (coding);
+      if (coding->head_ascii == coding->src_bytes)
 	{
 	  if (CONSP (coding_systems))
 	    found = XCDR (coding_systems);
@@ -8557,6 +8599,7 @@ decoder_reads_runs (struct coding_system *coding)
     || coding->decoder == decode_coding_sjis
     || coding->decoder == decode_coding_big5
     || coding->decoder == decode_coding_iso_2022
+    || coding->decoder == decode_coding_utf_8
     || coding->decoder == decode_coding_raw_text
     || coding->decoder == decode_coding_utf_16;
 }
@@ -8620,11 +8663,8 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
       /* Resolve the byte order or choose a decoder before deciding
-         whether contiguous storage is necessary.  Only the UTF-8
-         auto detector still calls check_ascii on a flat input.  */
-      if (coding->src_bytes && detect
-          && (coding->decoder == decode_coding_utf_16
-              || EQ (CODING_ATTR_TYPE (CODING_ID_ATTRS (coding->id)), Qundecided)))
+         whether contiguous storage is necessary.  */
+      if (coding->src_bytes && detect)
         {
           detect_coding (coding, input);
           detect = false;
@@ -8734,6 +8774,16 @@ decode_coding_object (struct coding_system *coding,
     {
       set_buffer_internal (XBUFFER (src_object));
 #ifdef EMACS_CORE
+      /* Resolve automatic UTF-8 before testing for a shareable slice.
+         The probe runs synchronously, before any destination hooks.  */
+      if (bytes && coding->decoder == decode_coding_utf_8
+          && CODING_UTF_8_BOM (coding) == utf_detect_bom
+          && current_buffer_rope ())
+        {
+          struct text_reader probe = text_reader_for (current_buffer);
+          coding->src_pos_byte = from_byte;
+          detect_coding (coding, &probe);
+        }
       fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
                                           dst_object);
       if (!NILP (fragment))

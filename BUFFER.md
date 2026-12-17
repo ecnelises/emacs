@@ -2586,8 +2586,8 @@ Raw text can copy runs straight to the output or convert one character
 at a time for a unibyte destination. The editor holds the root across
 destination hooks and releases it on unwind.
 
-For codecs still requiring contiguous input, including Emacs Mule and
-the general UTF-8 auto decoder, a cross-leaf copy now emits a
+For codecs still requiring contiguous input, including Emacs Mule,
+a cross-leaf copy emits a
 `rope-materialize` span. This event can describe a selection as well
 as a whole buffer view. Elisp consumers of profiler events should use
 the enclosing decode span and check `internal--buffer-view-deferred-p`
@@ -2624,6 +2624,51 @@ measurements. Both automatic decoders took longer in this run. Keep
 profiling per-byte traversal and the separate output work buffer.
 The differential tests compare the detected coding and text with
 flat storage, including split controls and non-byte Unicode scalars.
+
+### Automatic UTF-8 on Unicode roots
+
+A Unicode root contains scalar-aligned runs and no escaped bytes. For
+`utf-8-auto`, the editor compares the byte and character counts to
+identify ASCII and probes the start of a non-ASCII selection for a
+signature. It resolves the coding before attempting a shared slice.
+A leading U+FEFF already in the editor remains part of the selection.
+The existing newline scan and persistent CRLF or CR conversion operate
+on the selected range. A string result still needs its own storage.
+
+If character translation or unibyte output requires the general UTF-8
+decoder, it fills the conversion buffer from the pinned runs. This
+retains the input across a destination hook that edits the original
+buffer and runs GC. External strings, streams and buffers containing
+escaped bytes keep the byte decoder for incomplete or invalid sequences.
+No Elisp or Scheme changes are required.
+
+Run the same benchmark file on f165a59a626 and this build.
+
+```sh
+for mixed in nil t; do
+  for trial in 1 2 3; do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-utf8-auto 8 $mixed)"
+  done
+done
+```
+
+Each process decodes an 8 MiB selection to a string five times and
+checks the complete result. The table reports medians of three process
+medians on macOS arm64 Terminal. Peak RSS includes fixture creation.
+
+| Selection | Before ms | After ms | Before peak MiB | After peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 24.963 | 0.436 | 66.6 | 49.5 |
+| ASCII, Han and emoji | 38.044 | 0.441 | 74.8 | 57.8 |
+
+All 30 baseline conversions emitted a selection materialization event.
+The new runs emitted none. Both builds kept the source view deferred.
+These samples contain no line breaks or translations. They measure the
+shared slice and string result path. Translation, binary destinations
+and EOL conversion have separate correctness tests. The general
+decoder still stages output in a writable buffer.
 
 ### General decoders with a separate Rope destination
 
