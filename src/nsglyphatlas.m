@@ -56,12 +56,15 @@ static NSString *const shader =
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
   NSUInteger allocations;
+  size_t marginBudget;
   NSMutableData *scratch;
 }
 
 - (void)beginFrame
 {
   allocations = 0;
+  _backdropPixels = 0;
+  marginBudget = 256 * 1024;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
@@ -294,12 +297,14 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
 
 - (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
+            backdrop:(struct emacs_pixel_rect)backdrop
               pixels:(const unsigned char *)pixels stride:(size_t)stride
                 size:(MTLSize)size regions:(struct emacs_regions *)regions
              encoder:(id<MTLRenderCommandEncoder>)encoder
 {
   struct quad q[capacity];
   if (!encoder || !pixels || !regions || !size.width || !size.height
+      || regions->width != size.width || regions->height != size.height
       || size.width > stride / 4 || size.height > SIZE_MAX / stride
       || ![self prepare:glyphs count:count font:font scale:scale bitmap:YES quads:q])
     return NO;
@@ -349,35 +354,62 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
               }
         }
     }
-  if (x0 >= x1)
-    return NO;
-  /* Capture the actual destination color transform once per coverage
-     level.  Conflicting colors at any level disqualify the entire run.  */
   uint32_t palette[256] = {0};
-  for (int y = y0; y < y1; y++)
-    {
-      const unsigned char *p = pixels + y * stride + x0 * 4;
-      for (int x = x0; x < x1; x++, p += 4)
-        {
-          unsigned level = mask[(y - first) * span + (x - left)];
-          uint32_t bgra;
-          memcpy (&bgra, p, sizeof bgra);
-          if (p[3] != 255 || (palette[level] && palette[level] != bgra))
-            return NO;
-          palette[level] = bgra;
-        }
-    }
-  if (!palette[0] || !palette[255] || palette[0] == palette[255])
-    return NO;
   vector_float4 indexed = {0, 0, 0, -1};
-  struct emacs_pixel_rect rect = {x0, y0, x1 - x0, y1 - y0};
-  if (!emacs_regions_add (regions, rect))
-    return NO;
+  struct emacs_pixel_rect rect;
+  if (x0 >= x1)
+    {
+      /* A selected run of spaces has no ink from which to infer a
+         palette.  Validate its entire cell area before drawing.  */
+      size_t area = (size_t)backdrop.width * backdrop.height;
+      if (!area || area > marginBudget || backdrop.width > UINT16_MAX
+          || backdrop.height > UINT16_MAX || backdrop.x >= size.width
+          || backdrop.y >= size.height)
+        return NO;
+      marginBudget -= area;
+      memcpy (palette, pixels + backdrop.y * stride + (size_t)backdrop.x * 4, 4);
+      if (!emacs_regions_add_solid (regions, backdrop, palette[0], pixels, stride))
+        return NO;
+      _backdropPixels += area;
+      rect = backdrop;
+    }
+  else
+    {
+      /* Capture the actual destination color transform once per coverage
+         level.  Conflicting colors at any level disqualify the entire run.  */
+      for (int y = y0; y < y1; y++)
+        {
+          const unsigned char *p = pixels + y * stride + x0 * 4;
+          for (int x = x0; x < x1; x++, p += 4)
+            {
+              unsigned level = mask[(y - first) * span + (x - left)];
+              uint32_t bgra;
+              memcpy (&bgra, p, sizeof bgra);
+              if (p[3] != 255 || (palette[level] && palette[level] != bgra))
+                return NO;
+              palette[level] = bgra;
+            }
+        }
+      if (!palette[0] || !palette[255] || palette[0] == palette[255])
+        return NO;
+      rect = (struct emacs_pixel_rect){x0, y0, x1 - x0, y1 - y0};
+      if (backdrop.width
+          && emacs_regions_add_backdrop (regions, backdrop, rect, palette[0],
+                                         pixels, stride, &marginBudget))
+        {
+          _backdropPixels += (size_t)backdrop.width * backdrop.height
+            - (size_t)rect.width * rect.height;
+          rect = backdrop;
+        }
+      else if (!emacs_regions_add (regions, rect))
+        return NO;
+    }
   [encoder setScissorRect:(MTLScissorRect){rect.x, rect.y, rect.width, rect.height}];
   [encoder setFragmentBytes:palette length:sizeof palette atIndex:3];
-  struct quad background = {x0, y0, UINT_MAX, x1 - x0, y1 - y0};
+  struct quad background = {rect.x, rect.y, UINT_MAX, rect.width, rect.height};
   [self encode:&background count:1 color:indexed size:size encoder:encoder];
-  [self encode:q count:count color:indexed size:size encoder:encoder];
+  if (x0 < x1)
+    [self encode:q count:count color:indexed size:size encoder:encoder];
   return YES;
 }
 

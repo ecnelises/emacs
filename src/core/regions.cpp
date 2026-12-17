@@ -42,14 +42,12 @@ emacs_regions_add (emacs_regions *plan, emacs_pixel_rect r)
   return true;
 }
 
-bool
-emacs_regions_add_solid (emacs_regions *plan, emacs_pixel_rect r,
-                         uint32_t bgra, const unsigned char *pixels, size_t stride)
+static bool
+solid_pixels (emacs_pixel_rect r, uint32_t bgra,
+              const unsigned char *pixels, size_t stride)
 {
-  if (!pixels || (bgra >> 24) != 255 || !fits (*plan, r)
-      || stride / 4 < plan->width || stride > SIZE_MAX / plan->height
-      || plan->count >= EMACS_MAX_REGIONS)
-    return false;
+  if (!r.width || !r.height)
+    return true;
   for (size_t y = r.y; y < r.y + r.height; ++y)
     {
       const auto *row = pixels + y * stride + size_t (r.x) * 4;
@@ -61,7 +59,50 @@ emacs_regions_add_solid (emacs_regions *plan, emacs_pixel_rect r,
             return false;
         }
     }
+  return true;
+}
+
+bool
+emacs_regions_add_solid (emacs_regions *plan, emacs_pixel_rect r,
+                         uint32_t bgra, const unsigned char *pixels, size_t stride)
+{
+  if (!pixels || (bgra >> 24) != 255 || !fits (*plan, r)
+      || stride / 4 < plan->width || stride > SIZE_MAX / plan->height
+      || plan->count >= EMACS_MAX_REGIONS)
+    return false;
+  if (!solid_pixels (r, bgra, pixels, stride))
+    return false;
   return emacs_regions_add (plan, r);
+}
+
+bool
+emacs_regions_add_backdrop (emacs_regions *plan, emacs_pixel_rect outer,
+                            emacs_pixel_rect ink, uint32_t bgra,
+                            const unsigned char *pixels, size_t stride, size_t *budget)
+{
+  if (!pixels || !budget || (bgra >> 24) != 255 || !fits (*plan, outer)
+      || !fits (*plan, ink) || stride / 4 < plan->width
+      || stride > SIZE_MAX / plan->height || plan->count >= EMACS_MAX_REGIONS
+      || outer.width > UINT16_MAX || outer.height > UINT16_MAX
+      || ink.x < outer.x || ink.y < outer.y
+      || ink.x + ink.width > outer.x + outer.width
+      || ink.y + ink.height > outer.y + outer.height)
+    return false;
+  size_t area = size_t (outer.width) * outer.height - size_t (ink.width) * ink.height;
+  if (!area || area > *budget)
+    return false;
+  *budget -= area;
+  auto right = ink.x + ink.width, bottom = ink.y + ink.height;
+  const emacs_pixel_rect margins[] = {
+    {outer.x, outer.y, outer.width, ink.y - outer.y},
+    {outer.x, bottom, outer.width, outer.y + outer.height - bottom},
+    {outer.x, ink.y, ink.x - outer.x, ink.height},
+    {right, ink.y, outer.x + outer.width - right, ink.height}
+  };
+  for (auto margin : margins)
+    if (!solid_pixels (margin, bgra, pixels, stride))
+      return false;
+  return emacs_regions_add (plan, outer);
 }
 
 size_t

@@ -23,7 +23,8 @@
 - (void)fill:(CGRect)rect color:(CGColorRef)color kind:(enum emacs_fill_kind)kind
        scale:(CGFloat)scale context:(CGContextRef)ctx;
 - (BOOL)append:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
-          font:(CTFontRef)font scale:(CGFloat)scale ink:(uint64_t)ink;
+          font:(CTFontRef)font scale:(CGFloat)scale ink:(uint64_t)ink
+      backdrop:(struct emacs_pixel_rect)backdrop;
 - (EmacsMetalScene *)freeze;
 @end
 
@@ -34,7 +35,7 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
                          CGContextRef context, uint64_t ink,
                          CTFontRef font, CGFloat scale,
                          CGPoint origin, const CGGlyph *glyphs,
-                         const CGPoint *positions, int count,
+                         const CGPoint *positions, int count, CGRect backdrop,
                          void (*draw) (void *), void *opaque);
 
 /* Called on the main thread after the Core Graphics writer unlocks

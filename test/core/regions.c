@@ -51,6 +51,40 @@ main (void)
   CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, sizeof data[0]));
   CHECK (solid.count == 1 && !check_cover (&solid));
 
+  /* The center already belongs to the glyph pass.  Check every possible
+     single-pixel overwrite of the surrounding selection, with padding.  */
+  struct emacs_regions text = {.width = 8, .height = 6};
+  const struct emacs_pixel_rect outer = {1, 1, 6, 4}, ink = {2, 2, 4, 2};
+  uint32_t rows[6][11] = {0};
+  const uint32_t color = 0xff345678;
+  for (int y = 1; y < 5; ++y)
+    for (int x = 1; x < 7; ++x)
+      if (y == 1 || y == 4 || x == 1 || x == 6)
+        rows[y][x] = color;
+  size_t budget = 15;
+#define RESERVE(r) emacs_regions_add_backdrop (&text, outer, r, color, \
+                        (const unsigned char *)rows, sizeof rows[0], &budget)
+  CHECK (!RESERVE (ink) && budget == 15);
+  budget = 16;
+  CHECK (!RESERVE (outer));
+  CHECK (!RESERVE (((struct emacs_pixel_rect){0, 2, 4, 2})));
+  CHECK (!RESERVE (((struct emacs_pixel_rect){2, 2, UINT32_MAX, 2})));
+  CHECK (budget == 16 && text.count == 0);
+  for (int y = 1; y < 5; ++y)
+    for (int x = 1; x < 7; ++x)
+      if (rows[y][x])
+        {
+          rows[y][x] = 0;
+          budget = 16;
+          CHECK (!RESERVE (ink) && !text.count && !budget);
+          rows[y][x] = color;
+        }
+  budget = 32;
+  CHECK (RESERVE (ink) && budget == 16 && text.count == 1);
+  CHECK (text.drawn[0].width == outer.width && !check_cover (&text));
+  CHECK (!RESERVE (ink) && !budget && text.count == 1);
+#undef RESERVE
+
   struct emacs_regions plan = {.width = 64, .height = 64};
   CHECK (!check_cover (&plan));
   CHECK (!emacs_regions_add (&plan, (struct emacs_pixel_rect){1, 1, UINT32_MAX, 1}));

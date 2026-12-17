@@ -32,6 +32,7 @@ struct emacs_glyph_command
   uint32_t font, first, count;
   double scale;
   uint64_t ink;
+  struct emacs_pixel_rect backdrop;
 };
 
 #ifdef __cplusplus
@@ -88,7 +89,8 @@ public:
   /* A rejected run leaves the visible prefix intact.  The renderer can
      still use reference pixels for that run.  */
   bool append (uint32_t font, double scale, uint64_t ink,
-               std::span<const emacs_scene_glyph> input) noexcept
+               std::span<const emacs_scene_glyph> input,
+               emacs_pixel_rect backdrop = {}) noexcept
   {
     if (input.empty () || !(scale > 0) || !std::isfinite (scale)
         || input.size () > UINT32_MAX
@@ -106,7 +108,8 @@ public:
           commands.reserve (commands.size () * 2 + 1);
         const auto first = static_cast<uint32_t> (glyphs.size ());
         glyphs.insert (glyphs.end (), input.begin (), input.end ());
-        commands.push_back ({font, first, static_cast<uint32_t> (input.size ()), scale, ink});
+        commands.push_back ({font, first, static_cast<uint32_t> (input.size ()),
+                             scale, ink, backdrop});
         return true;
       }
     catch (...)

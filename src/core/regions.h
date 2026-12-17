@@ -35,6 +35,13 @@ bool emacs_regions_add_solid (struct emacs_regions *, struct emacs_pixel_rect,
                               uint32_t bgra, const unsigned char *pixels,
                               size_t stride);
 
+/* INK has already passed coverage validation.  Reserve OUTER only if
+   its margins are solid.  Charge the scan even when a pixel differs.  */
+bool emacs_regions_add_backdrop (struct emacs_regions *, struct emacs_pixel_rect outer,
+                                 struct emacs_pixel_rect ink, uint32_t bgra,
+                                 const unsigned char *pixels, size_t stride,
+                                 size_t *budget);
+
 /* Write the exact complement in at most EMACS_MAX_COPIES rectangles.
    Returns SIZE_MAX for an invalid plan.  */
 size_t emacs_regions_copies (const struct emacs_regions *,

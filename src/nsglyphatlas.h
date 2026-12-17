@@ -29,6 +29,7 @@ struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
    in REGIONS before emitting any geometry.  */
 - (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
+            backdrop:(struct emacs_pixel_rect)backdrop
               pixels:(const unsigned char *)pixels stride:(size_t)stride
                 size:(MTLSize)size regions:(struct emacs_regions *)regions
              encoder:(id<MTLRenderCommandEncoder>)encoder;
@@ -36,6 +37,7 @@ struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
      count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
       size:(MTLSize)size regions:(struct emacs_regions *)regions
    encoder:(id<MTLRenderCommandEncoder>)encoder;
+@property (readonly) NSUInteger backdropPixels;
 @property (readonly) NSUInteger hits;
 @property (readonly) NSUInteger misses;
 @property (readonly) NSUInteger pages;

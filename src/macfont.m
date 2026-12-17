@@ -3257,10 +3257,17 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
                 : [layer metalPresenter];
               uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
                 | ((uint64_t) ns_use_srgb_colorspace << 32);
+              /* Selection overlays have already been merged into the face.
+                 Preserve the full run, including leading and trailing space.  */
+              CGRect backdrop = CGRectZero;
+              struct face *base = FRAME_DEFAULT_FACE (f);
+              if (base && face->background != base->background
+                  && !s->for_overlaps && !s->stippled_p)
+                backdrop = CGRectMake (s->x, s->y, s->width, s->height);
               drawn = emacs_metal_record (runs, presenter, context, ink,
                                           macfont_info->macfont, scale,
                                           CGPointMake (x, y), glyphs,
-                                          positions, len,
+                                          positions, len, backdrop,
                                           macfont_paint_foreground, &paint);
             }
         }

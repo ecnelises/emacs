@@ -39,7 +39,7 @@ BOOL
 emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presenter,
                     CGContextRef context, uint64_t ink, CTFontRef font, CGFloat scale,
                     CGPoint origin, const CGGlyph *glyphs,
-                    const CGPoint *positions, int count,
+                    const CGPoint *positions, int count, CGRect backdrop,
                     void (*draw) (void *), void *opaque)
 {
   if (count < 1 || count > 256 || runs.count >= EMACS_MAX_REGIONS)
@@ -55,7 +55,17 @@ emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presenter,
       batch[i] = (struct emacs_scene_glyph){glyphs[i], (x - floor (x)) * 4,
                                           floor (x), y};
     }
-  if (![runs append:batch count:count font:font scale:scale ink:ink])
+  struct emacs_pixel_rect bounds = {0};
+  if (backdrop.size.width > 0)
+    {
+      CGFloat x = backdrop.origin.x * scale, y = backdrop.origin.y * scale;
+      CGFloat w = backdrop.size.width * scale, h = backdrop.size.height * scale;
+      if (x >= 0 && y >= 0 && x + w <= 65536 && y + h <= 65536
+          && w > 0 && h > 0 && w <= UINT16_MAX && h <= UINT16_MAX
+          && x == floor (x) && y == floor (y) && w == floor (w) && h == floor (h))
+        bounds = (struct emacs_pixel_rect){x, y, w, h};
+    }
+  if (![runs append:batch count:count font:font scale:scale ink:ink backdrop:bounds])
     return NO;
   struct native_draw native = {context, draw, opaque};
   return [presenter paint:batch count:count font:font scale:scale context:context ink:ink draw:&native];
@@ -96,7 +106,7 @@ static NSUInteger repairErrors;
   id latest;
   EmacsMetalScene *latestScene;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
-  NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches;
+  NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
   NSUInteger replayed, validated;
   NSMapTable<id, NSMutableData *> *stale;
@@ -243,7 +253,7 @@ static NSUInteger repairErrors;
            @(candidates), @(drawnRuns), @(drawnGlyphs),
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
-           @(solid.backgrounds), @(solid.decorations), @(solid.cursors)];
+           @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels)];
 }
 
 static struct emacs_surface_layout
@@ -433,7 +443,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
                                          {move.x, move.to, move.width, move.height}))
         history = nil;
     }
-  NSUInteger glyphCount = 0, mixed = 0;
+  NSUInteger glyphCount = 0, mixed = 0, margins = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   struct emacs_fill_stats fills = {0};
   BOOL hasScene = scene.count || scene.fillCount;
@@ -464,6 +474,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           const struct emacs_scene_glyph *g = glyphs + run->first;
           CTFontRef font = [scene fontAtIndex:run->font];
           if ([atlas drawMatching:g count:run->count font:font scale:run->scale
+                         backdrop:run->backdrop
                            pixels:IOSurfaceGetBaseAddress (surface) stride:stride
                              size:extent regions:&regions encoder:encoder])
             {
@@ -474,6 +485,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               glyphCount += run->count;
             }
         }
+      margins = atlas.backdropPixels;
       if (scene.fillCount)
         fills = [atlas drawFills:scene.fills count:scene.fillCount
                           pixels:IOSurfaceGetBaseAddress (surface) stride:stride
@@ -495,7 +507,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       copies[0] = (struct emacs_pixel_rect){0, 0, width, height};
       count = 1;
       history = nil;
-      n = glyphCount = mixed = 0;
+      n = glyphCount = mixed = margins = 0;
       fills = (struct emacs_fill_stats){0};
     }
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
@@ -571,6 +583,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
+          self->backdropPixels += margins;
           self->mixedSwitches += mixed;
           self->solid.backgrounds += fills.backgrounds;
           self->solid.decorations += fills.decorations;

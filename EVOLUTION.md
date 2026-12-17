@@ -4003,7 +4003,7 @@ Scroll and glyph regions take priority. The renderer reserves disjoint
 fills and submits them in one instanced draw, even without a font page.
 The reference surface supplies the remaining pixels, including clipped,
 overpainted or translucent content. Cocoa remains the default. Ordered
-composition, selection over text, eliminating redundant CPU work,
+composition, eliminating redundant CPU work,
 incremental layout and a shared terminal consumer remain open.
 
 ```sh
@@ -4031,6 +4031,46 @@ execution and presentation are excluded.
 No application Elisp or Scheme changes are required. The private test
 probe adds three counters before visibility. Use the named accessors
 in `test/core/cocoa-metal.el` for that list.
+
+### Selection and text backgrounds
+
+Region overlays resolve to faces before the macOS font driver runs.
+For ordinary text with a non-default background, the driver passes
+the full run bounds through the immutable glyph command. The render
+queue receives no overlay, face or buffer reference.
+
+The indexed atlas pass used to draw only the bounding box of the ink.
+It can now extend the background quad and scissor to the run boundary
+without adding a draw call. The four margins must agree with the
+zero-coverage color and the expanded rectangle must remain disjoint
+from earlier draws. A mismatch keeps the original ink-only path. A
+run with no ink can draw a single background quad after a complete
+uniformity check. Both cases share an additional 262,144-pixel scan
+budget per frame. A failed scan consumes its allowance. Stippled or
+overlapping text, glyphs overhanging their cells and complex shaping
+can still require reference pixels.
+
+Run the Cocoa commands above to reproduce `core-cocoa-metal-region`.
+It activates a real mark, shrinks the region to spaces, clears it and
+selects those spaces again. Shrinking leaves the unchanged spaces in
+place. The two paths must produce identical text-area hashes and both
+must restore the plain line. The new private `core-metal-backdrop-pixels`
+accessor counts completed GPU background pixels outside the ink box
+for **all** eligible faces. Public Elisp and Scheme APIs are unchanged.
+
+The default, atlas and verification runs passed 192, 197 and 199 cases.
+Both Metal modes drew 5,316 additional background pixels for the text
+selection and 1,320 for three spaces. Previously both margins came from
+the reference blit. Verification matched 53 surfaces with a visible
+window and one skipped presentation. Region and concurrent scene tests
+also passed under ASan/UBSan and separately under TSan.
+
+The scene benchmark now cycles through plain glyphs, separate fills
+and full text backgrounds. On ARM64 macOS, after one warmup cycle,
+the median of five 2,000-frame batches was 13.609 µs for plain text
+and 13.759 µs with 80 background bounds. This measures recording cost.
+The renderer still consults the CPU surface and frame-time gains
+remain unverified.
 
 ### Reusing text on the editor thread
 

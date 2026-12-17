@@ -29,9 +29,10 @@ main (void)
       CGColorRef color = CGColorCreate (space, rgb);
       if (!ctx || !color)
         return 1;
-      for (int trial = 0; trial < 12; ++trial)
+      for (int trial = 0; trial < 18; ++trial)
         {
-          int fills = trial % 2 ? 80 : 0;
+          int fills = trial % 3 == 1 ? 80 : 0;
+          int backdrops = trial % 3 == 2 ? 80 : 0;
           double start = CACurrentMediaTime ();
           for (int frame = 0; frame < 2000; ++frame)
             @autoreleasepool
@@ -40,15 +41,18 @@ main (void)
                 for (int row = 0; row < 80; ++row)
                   emacs_metal_record (runs, nil, NULL, 1, font, 2,
                                       CGPointMake (0, row * 16), glyphs,
-                                      positions, 80, NULL, NULL);
+                                      positions, 80,
+                                      backdrops ? CGRectMake (0, row * 16, 580, 16)
+                                      : CGRectZero, NULL, NULL);
                 for (int row = 0; row < fills; ++row)
                   [runs fill:CGRectMake (0, row * 16, 580, 1) color:color
                         kind:EMACS_FILL_DECORATION scale:2 context:ctx];
                 EmacsMetalScene *scene = [runs freeze];
-                if (scene.fillCount != fills || scene.count != 80)
+                if (scene.fillCount != fills || scene.count != 80
+                    || scene.commands[79].backdrop.width != (backdrops ? 1160 : 0))
                   return 1;
               }
-          printf ("%d fills %.3f us/frame\n", fills,
+          printf ("%d fills %d backdrops %.3f us/frame\n", fills, backdrops,
                   (CACurrentMediaTime () - start) * 500);
         }
       CGColorRelease (color);

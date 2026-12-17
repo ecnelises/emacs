@@ -51,13 +51,14 @@
 
 - (BOOL)append:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
           font:(CTFontRef)font scale:(CGFloat)scale ink:(uint64_t)ink
+      backdrop:(struct emacs_pixel_rect)backdrop
 {
   if (!font || !glyphs || !count || count > 256 || _recorder.size () >= EMACS_MAX_REGIONS)
     return NO;
   id resource = (__bridge id)font;
   bool reuse = _fonts.lastObject == resource;
   uint32_t index = (uint32_t)_fonts.count - reuse;
-  if (!_recorder.append (index, scale, ink, {glyphs, count}))
+  if (!_recorder.append (index, scale, ink, {glyphs, count}, backdrop))
     return NO;
   if (!reuse)
     [_fonts addObject:resource];

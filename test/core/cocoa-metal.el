@@ -8,7 +8,7 @@
   submitted completed busy pending coalesced checked failed offered
   presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
   replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels
-  backgrounds decorations cursors visible)
+  backgrounds decorations cursors backdrop-pixels visible)
 
 (provide 'cocoa-metal)
 ;;; cocoa-metal.el ends here

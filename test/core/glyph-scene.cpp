@@ -26,7 +26,9 @@ verify (const emacs::glyph_scene &frame, unsigned serial)
   for (const auto &cmd : frame.commands ())
     {
       if (cmd.font != i % 3 || cmd.first != i * 256 || cmd.count != 256
-          || cmd.ink != serial || cmd.scale != 1.5)
+          || cmd.ink != serial || cmd.scale != 1.5
+          || cmd.backdrop.x != i || cmd.backdrop.y != serial
+          || cmd.backdrop.width != 256 || cmd.backdrop.height != 20)
         return false;
       unsigned j = 0;
       for (const auto &g : frame.glyphs ().subspan (cmd.first, cmd.count))
@@ -75,7 +77,7 @@ main ()
       {
         for (int j = 0; j < 256; ++j)
           input[j] = {uint16_t (j), uint16_t (j % 4), j - 3, int (i + serial)};
-        if (!recorder.append (i % 3, 1.5, serial, input))
+        if (!recorder.append (i % 3, 1.5, serial, input, {i, serial, 256, 20}))
           return false;
       }
     return true;
