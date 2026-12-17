@@ -8716,14 +8716,15 @@ decode_coding_object (struct coding_system *coding,
       insert_decoded_snapshot (fragment, coding->insert_before_markers);
     }
   else if (BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
-           && (STRINGP (src_object) || BUFFERP (src_object))
            && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
-           && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
+           && (NILP (src_object)
+               || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
            && !XBUFFER (dst_object)->text->inhibit_shrinking
            && buffer_text_rope (XBUFFER (dst_object)))
     {
-      /* Destination hooks have finished.  Decode only the selected
-         input and publish its text and annotations together.  */
+      /* Destination hooks have finished.  A nil source denotes a
+         caller-owned block (including process output).  Keep decoder
+         state and carryover in CODING across successive blocks.  */
       specpdl_ref depth = SPECPDL_INDEX ();
       modiff_count version = BUF_CHARS_MODIFF (XBUFFER (dst_object));
       Lisp_Object work = code_conversion_save (true, true);

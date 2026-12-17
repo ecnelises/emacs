@@ -1940,6 +1940,33 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 500 | 61.202 | 0.296 |
 | 1024 | 124.658 | 0.313 |
 
+### Process output into a live Rope
+
+`call-process` and the fast default asynchronous process filter pass
+caller-owned blocks to the same private decoder. Only the output of
+each read is staged. Decoder carryover remains with the process across
+reads, including splits inside a UTF-8 scalar or UTF-16 surrogate pair.
+The asynchronous filter advances ordinary markers at the insertion
+point. Synchronous output leaves them in place. Custom filters still
+receive strings. No Elisp or Scheme migration is required.
+
+These five-call medians on ARM64 macOS include launching `cat` and
+inserting its 64 KiB UTF-16LE output at the document midpoint. Startup
+noise matters for small documents. The test does not measure sustained
+filter throughput or time spent in custom Lisp filters.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (n '(1 100 500 1024)) (core-benchmark-file-decode n t))"
+```
+
+| Document MiB | d1a08571374 ms | Staged blocks ms |
+| ---: | ---: | ---: |
+| 1 | 1.750 | 1.507 |
+| 100 | 14.256 | 1.474 |
+| 500 | 67.331 | 1.439 |
+| 1024 | 127.891 | 1.316 |
+
 ### Encoding into a separate buffer
 
 With no pre-write function, the encoder consumes the source before

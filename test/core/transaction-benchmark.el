@@ -432,8 +432,9 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
-(defun core-benchmark-file-decode (mib)
-  "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document."
+(defun core-benchmark-file-decode (mib &optional process)
+  "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
+With PROCESS, read through the cat subprocess."
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
         (coding-system-for-read 'utf-16le-unix)
@@ -453,16 +454,23 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
             (garbage-collect)
             (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
             (let* ((start (current-time))
-                   (result (cadr (insert-file-contents file))))
+                   (pos (point))
+                   (result (if process
+                               (progn
+                                 (unless (zerop (call-process "cat" file t))
+                                   (error "cat failed"))
+                                 (- (point) pos))
+                             (cadr (insert-file-contents file)))))
               (push (* 1000 (float-time (time-since start))) samples)
+              (goto-char pos)
               (setq deferred (internal--buffer-view-deferred-p))
               (unless (and (= result 32768) (= (char-after) ?漢)
                            (= (char-after (+ (point) result)) ?a))
                 (error "Unexpected output"))
               (delete-region (point) (+ (point) result)))))
       (delete-file file))
-    (princ (format "%d MiB file median %.3f ms deferred=%S\n"
-                   mib (nth 2 (sort samples #'<)) deferred))))
+    (princ (format "%d MiB %s median %.3f ms deferred=%S\n"
+                   mib (if process "process" "file") (nth 2 (sort samples #'<)) deferred))))
 
 (defun core-benchmark-decode-target (mib &optional region)
   "Decode a 64 KiB string or REGION into a MIB MiB document."

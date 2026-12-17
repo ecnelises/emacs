@@ -4906,6 +4906,58 @@
     (should (eq (process-status proc) 'exit))
     (should (zerop (process-exit-status proc)))))
 
+(ert-deftest core-snapshot-process-decoded ()
+  (dolist (coding '(utf-8-unix utf-16le-unix))
+    (with-temp-buffer
+      (insert "前後")
+      (goto-char 2)
+      (let* ((fast-read-process-output t)
+             (old (internal--buffer-snapshot))
+             (marker (copy-marker 2))
+             (text (concat "a𠀀中" (make-string 40000 ?漢) "\n"))
+             (bytes (encode-coding-string text coding))
+             (split (if (eq coding 'utf-8-unix) 3 4))
+             (proc (make-process :name "snapshot-decode" :command '("cat")
+                                 :buffer (current-buffer)
+                                 :coding (cons coding 'no-conversion)
+                                 :connection-type 'pipe :noquery t :sentinel #'ignore)))
+        (unwind-protect
+            (progn
+              (set-marker (process-mark proc) 2)
+              (process-send-string proc (substring bytes 0 split))
+              ;; Wait for the ASCII prefix before completing the scalar.
+              (let ((deadline (+ (float-time) 5)))
+                (while (and (= 2 (buffer-size)) (< (float-time) deadline))
+                  (accept-process-output proc 0.05 nil t)))
+              (should (equal "前a後" (buffer-string)))
+              (should (internal--buffer-view-deferred-p))
+              (process-send-string proc (substring bytes split))
+              (process-send-eof proc)
+              (core-snapshot-wait proc)
+              (should (= (point) marker (+ 2 (length text))))
+              (should (internal--buffer-view-deferred-p))
+              (should (equal "前後" (internal--snapshot-copy-text old)))
+              (core-snapshot--published (concat "前" text "後")))
+          (delete-process proc))))))
+
+(ert-deftest core-snapshot-process-decoded-sync ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-read 'utf-16le-unix)
+          (coding-system-for-write 'utf-16le-unix)
+          (text (concat "𠀀" (make-string 40000 ?中) "\n")))
+      (write-region text nil path nil 'silent)
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (let ((marker (copy-marker 2))
+              (old (internal--buffer-snapshot)))
+          (should (zerop (call-process "cat" path t)))
+          (should (= marker 2))
+          (should (= (point) (+ 2 (length text))))
+          (should (internal--buffer-view-deferred-p))
+          (should (equal "前後" (internal--snapshot-copy-text old)))
+          (core-snapshot--published (concat "前" text "後")))))))
+
 (ert-deftest core-snapshot-process-region ()
   (dolist (coding '(utf-8-unix utf-8-dos utf-16le-with-signature-unix no-conversion))
     (with-temp-buffer
