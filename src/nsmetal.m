@@ -107,6 +107,8 @@ static NSUInteger repairErrors;
   struct emacs_fill_stats solid;
   id latest;
   EmacsMetalScene *latestScene;
+  id targetSpace;
+  NSUInteger colorGlyphs;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
@@ -145,6 +147,7 @@ static NSUInteger repairErrors;
   layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
   layer.framebufferOnly = NO;
   layer.opaque = NO;
+  targetSpace = (__bridge id)space;
   layer.colorspace = space;
   layer.contentsScale = owner.contentsScale;
   layer.frame = owner.bounds;
@@ -256,7 +259,7 @@ static NSUInteger repairErrors;
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
-           @(scrollWritten), @(scrollRequested)];
+           @(scrollWritten), @(scrollRequested), @(colorGlyphs)];
 }
 
 static struct emacs_surface_layout
@@ -521,12 +524,13 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               move.moves[accepted++] = r;
           }
     }
-  NSUInteger glyphCount = 0, mixed = 0, margins = 0;
+  NSUInteger glyphCount = 0, mixed = 0, margins = 0, colors = 0, n = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   struct emacs_fill_stats fills = {0};
   BOOL hasScene = scene.count || scene.fillCount;
   if (hasScene && !atlas)
-    atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device];
+    atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device
+                                       colorSpace:(__bridge CGColorSpaceRef)targetSpace];
   if (hasScene && atlas
       && IOSurfaceLock (surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
     {
@@ -560,9 +564,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
                 mixed++;
               previousFont = font;
               previousBaseline = g->baseline;
+              ++n;
               glyphCount += run->count;
             }
         }
+      colors = atlas.colorGlyphs;
       margins = atlas.backdropPixels;
       if (scene.fillCount)
         fills = [atlas drawFills:scene.fills count:scene.fillCount
@@ -576,8 +582,6 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
      malformed plan falls back to the complete reference image.  */
   struct emacs_pixel_rect copies[EMACS_MAX_COPIES];
   size_t count = emacs_regions_copies (&regions, copies);
-  NSUInteger n = regions.count - accepted
-    - fills.backgrounds - fills.decorations - fills.cursors;
   if (count == SIZE_MAX)
     {
       if (verify)
@@ -585,7 +589,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       copies[0] = (struct emacs_pixel_rect){0, 0, width, height};
       count = 1;
       accepted = 0;
-      n = glyphCount = mixed = margins = 0;
+      n = glyphCount = mixed = margins = colors = 0;
       fills = (struct emacs_fill_stats){0};
     }
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
@@ -665,6 +669,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
+          self->colorGlyphs += colors;
           self->backdropPixels += margins;
           self->mixedSwitches += mixed;
           self->solid.backgrounds += fills.backgrounds;

@@ -24,6 +24,10 @@ static NSString *const shader =
   " return {float4(p.x*2-1, 1-p.y*2, 0, 1), uv, q[j].offset}; }\n"
   "fragment float4 solid_fragment(V v [[stage_in]]) {"
   " return float4(as_type<uchar4>(v.base).bgra) / 255.0f; }\n"
+  "fragment float4 color_fragment(V v [[stage_in]],"
+  " device const uchar4 *page [[buffer(0)]], constant uint &side [[buffer(2)]]) {"
+  " uint2 xy = uint2(v.uv);"
+  " return float4(page[v.base + xy.y * side + xy.x].bgra) / 255.0f; }\n"
   "fragment float4 glyph_fragment(V v [[stage_in]],"
   " device const uchar *page [[buffer(0)]], constant float4 &ink [[buffer(1)]],"
   " constant uint &side [[buffer(2)]], constant uchar4 *palette [[buffer(3)]]) {"
@@ -43,7 +47,7 @@ static NSString *const shader =
   struct quad metrics[capacity];
   id font;
   CGFloat scale;
-  BOOL bitmap;
+  BOOL bitmap, color;
   NSMutableDictionary<NSNumber *, NSNumber *> *slots;
 }
 @end
@@ -52,7 +56,8 @@ static NSString *const shader =
 
 @implementation EmacsGlyphAtlas
 {
-  id<MTLRenderPipelineState> pipeline, solidPipeline;
+  id<MTLRenderPipelineState> pipeline, solidPipeline, colorPipeline;
+  id colorSpace;
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
   NSUInteger allocations;
@@ -63,15 +68,16 @@ static NSString *const shader =
 - (void)beginFrame
 {
   allocations = 0;
-  _backdropPixels = 0;
+  _backdropPixels = _colorGlyphs = 0;
   marginBudget = 256 * 1024;
 }
 
-- (instancetype)initWithDevice:(id<MTLDevice>)device
+- (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space
 {
   self = [super init];
   if (!self)
     return nil;
+  colorSpace = (__bridge id)space;
   NSError *error = nil;
   id<MTLLibrary> library = [device newLibraryWithSource:shader options:nil error:&error];
   if (!library)
@@ -94,6 +100,8 @@ static NSString *const shader =
       NSLog (@"Glyph pipeline failed: %@", error);
       return nil;
     }
+  desc.fragmentFunction = [library newFunctionWithName:@"color_fragment"];
+  colorPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   desc.fragmentFunction = [library newFunctionWithName:@"solid_fragment"];
   target.blendingEnabled = NO;
   solidPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
@@ -161,16 +169,63 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   return YES;
 }
 
+/* Rasterize premultiplied BGRA in the target color space.  The editor
+   uses an opaque cell color for exact edges.  Standalone draws retain
+   the alpha channel for source-over blending.  */
+static BOOL
+rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
+                 CGPoint origin, uint32_t *pixels, uint32_t bg, CGColorSpaceRef space,
+                 struct quad *q)
+{
+  for (size_t i = 0; i < side * side; ++i)
+    pixels[i] = bg;
+  CGContextRef ctx = CGBitmapContextCreate (pixels, side, side, 8, side * 4, space,
+    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+  if (!ctx)
+    return NO;
+  CGContextScaleCTM (ctx, scale, scale);
+  CGPoint pos = {(-origin.x + phase * 0.25) / scale, (side + origin.y) / scale};
+  CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
+  CGContextRelease (ctx);
+  int left = side, top = side, right = 0, bottom = 0;
+  for (int y = 0; y < side; ++y)
+    for (int x = 0; x < side; ++x)
+      if (pixels[y * side + x] != bg)
+        {
+          left = MIN (left, x);
+          top = MIN (top, y);
+          right = MAX (right, x + 1);
+          bottom = MAX (bottom, y + 1);
+        }
+  if (left >= right || !left || !top || right == side || bottom == side)
+    return NO;
+  q->x += left;
+  q->y += top;
+  q->width = right - left;
+  q->height = bottom - top;
+  q->offset += top * side + left;
+  return YES;
+}
+
 - (BOOL)prepare:(const struct emacs_scene_glyph *)glyphs
        count:(NSUInteger)count
         font:(CTFontRef)font
        scale:(CGFloat)scale
-       bitmap:(BOOL)bitmap quads:(struct quad *)quads
+      bitmap:(BOOL)bitmap colorFont:(BOOL)color
+  background:(uint32_t)bg quads:(struct quad *)quads
 {
   if (!font || !glyphs || !count || count > capacity
-      || !(scale > 0) || !isfinite (scale)
-      || (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait))
+      || !(scale > 0) || !isfinite (scale))
     return NO;
+  unsigned limit = color ? capacity / 4 : capacity;
+  if (count > limit || (color && !colorPipeline))
+    return NO;
+  if (color && !colorSpace)
+    {
+      colorSpace = CFBridgingRelease (CGColorSpaceCreateDeviceRGB ());
+      if (!colorSpace)
+        return NO;
+    }
 
   /* Keep the most recently used page at the end.  Switching fonts
      within a line must not discard the previous font's slots.  */
@@ -204,6 +259,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
           fresh->font = (__bridge id)font;
           fresh->scale = scale;
           fresh->bitmap = bitmap;
+          fresh->color = color;
           fresh->slots = [NSMutableDictionary dictionary];
           if (current)
             [pool removeLastObject];
@@ -221,13 +277,13 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
           struct emacs_scene_glyph g = glyphs[i];
           if (g.phase >= 4)
             return NO;
-          NSNumber *key = @(4u * g.glyph + g.phase);
+          NSNumber *key = @(((uint64_t)bg << 32) | (4u * g.glyph + g.phase));
           NSNumber *slot = slots[key];
           if (slot)
             _hits++;
           else
             {
-              if (slots.count == capacity)
+              if (slots.count == limit)
                 break;
               CGRect bounds = CTFontGetBoundingRectsForGlyphs
                 (font, kCTFontOrientationHorizontal, &g.glyph, NULL, 1);
@@ -241,12 +297,20 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
               unsigned index = slots.count;
               unsigned offset = index * side * side;
               unsigned char *dst = (unsigned char *)current->buffer.contents + offset;
-              if (!(bitmap
+              struct quad metrics = {origin.x, origin.y, offset, w, h};
+              if (color)
+                {
+                  uint32_t *pixels = (uint32_t *)current->buffer.contents + offset;
+                  if (!rasterize_color (font, scale, g.glyph, g.phase, origin, pixels,
+                                        bg, (__bridge CGColorSpaceRef)colorSpace, &metrics))
+                    return NO;
+                }
+              else if (!(bitmap
                     ? rasterize_bitmap (font, scale, g.glyph, g.phase, origin, dst)
                     : rasterize (font, scale, g.glyph, g.phase, origin, dst)))
                 return NO;
               _misses++;
-              current->metrics[index] = (struct quad){origin.x, origin.y, offset, w, h};
+              current->metrics[index] = metrics;
               slots[key] = slot = @(index);
             }
           struct quad q = current->metrics[slot.unsignedIntValue];
@@ -267,7 +331,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
 {
   vector_float2 extent = {size.width, size.height};
   unsigned dimension = side;
-  [encoder setRenderPipelineState:pipeline];
+  [encoder setRenderPipelineState:current->color ? colorPipeline : pipeline];
   [encoder setVertexBytes:quads length:sizeof *quads * count atIndex:0];
   [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
   [encoder setFragmentBuffer:current->buffer offset:0 atIndex:0];
@@ -286,13 +350,56 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
      encoder:(id<MTLRenderCommandEncoder>)encoder
 {
   struct quad quads[capacity];
+  BOOL colorFont = font && (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait);
   if (!encoder || !size.width || !size.height
-      || ![self prepare:glyphs count:count font:font scale:scale bitmap:NO quads:quads])
+      || ![self prepare:glyphs count:count font:font scale:scale
+                 bitmap:NO colorFont:colorFont background:0 quads:quads])
     return NO;
   uint32_t unused = 0;
   [encoder setFragmentBytes:&unused length:sizeof unused atIndex:3];
   [self encode:quads count:count color:color size:size encoder:encoder];
   return YES;
+}
+
+/* A color run owns a disjoint rectangle per glyph.  Validate the entire
+   run before emitting geometry.  Only the rectangle count needs rollback
+   because the planner appends and never changes earlier reservations.  */
+- (BOOL)drawColor:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+             font:(CTFontRef)font scale:(CGFloat)scale
+         backdrop:(struct emacs_pixel_rect)backdrop
+           pixels:(const unsigned char *)pixels stride:(size_t)stride
+             size:(MTLSize)size regions:(struct emacs_regions *)regions
+          encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  if (!backdrop.width || !backdrop.height || backdrop.x >= size.width
+      || backdrop.y >= size.height || count > capacity / 4)
+    return NO;
+  uint32_t bg;
+  memcpy (&bg, pixels + backdrop.y * stride + (size_t)backdrop.x * 4, 4);
+  struct quad q[capacity / 4];
+  if (bg >> 24 != 255
+      || ![self prepare:glyphs count:count font:font scale:scale
+                 bitmap:YES colorFont:YES background:bg quads:q])
+    return NO;
+  size_t saved = regions->count;
+  for (size_t i = 0; i < count; ++i)
+    {
+      struct emacs_pixel_rect r = {q[i].x, q[i].y, q[i].width, q[i].height};
+      if (!emacs_regions_add (regions, r))
+        goto reject;
+      const uint32_t *texels = (const uint32_t *)current->buffer.contents + q[i].offset;
+      for (size_t y = 0; y < r.height; ++y)
+        if (memcmp (texels + y * side, pixels + (r.y + y) * stride + (size_t)r.x * 4,
+                    (size_t)r.width * 4))
+          goto reject;
+    }
+  [encoder setScissorRect:(MTLScissorRect){0, 0, size.width, size.height}];
+  [self encode:q count:count color:(vector_float4){0} size:size encoder:encoder];
+  _colorGlyphs += count;
+  return YES;
+ reject:
+  regions->count = saved;
+  return NO;
 }
 
 - (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
@@ -305,8 +412,13 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   struct quad q[capacity];
   if (!encoder || !pixels || !regions || !size.width || !size.height
       || regions->width != size.width || regions->height != size.height
-      || size.width > stride / 4 || size.height > SIZE_MAX / stride
-      || ![self prepare:glyphs count:count font:font scale:scale bitmap:YES quads:q])
+      || size.width > stride / 4 || size.height > SIZE_MAX / stride || !font)
+    return NO;
+  if (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait)
+    return [self drawColor:glyphs count:count font:font scale:scale backdrop:backdrop
+                    pixels:pixels stride:stride size:size regions:regions encoder:encoder];
+  if (![self prepare:glyphs count:count font:font scale:scale
+               bitmap:YES colorFont:NO background:0 quads:q])
     return NO;
 
   int left = INT_MAX, right = 0, first = INT_MAX, last = 0;

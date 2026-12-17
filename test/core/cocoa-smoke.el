@@ -692,6 +692,32 @@
           (should (equal original (secure-hash 'sha256 (core-cocoa-text-pixels))))
           (should (zerop (core-metal-errors (core-cocoa-metal-probe)))))))))
 
+(ert-deftest core-cocoa-color-atlas ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (redraw-frame)
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)))
+        (dolist (background '("white" "#203040"))
+          (insert "中文 text " (propertize "😀😀 🍎 🌏 👩‍💻" 'face
+                                       `(:family "Apple Color Emoji" :height 160
+                                         :background ,background))
+                  " end\n"))
+        (goto-char 1)
+        (redraw-frame)
+        (redisplay t)
+        (let* ((after (core-cocoa-drain-atlas before))
+               (count (- (core-metal-color-glyphs after) (core-metal-color-glyphs before))))
+          (princ (format "Window atlas %d color glyphs\n" count)
+                 'external-debugging-output)
+          (should (>= count 10))
+          (should (zerop (core-metal-errors after)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after)))))))))
+
 (ert-deftest core-cocoa-mixed-window-atlas ()
   (save-window-excursion
     (delete-other-windows)
@@ -1482,6 +1508,7 @@
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
+                            core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches))

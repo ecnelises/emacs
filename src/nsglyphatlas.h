@@ -12,11 +12,13 @@ _Static_assert (sizeof (struct emacs_scene_glyph) == 12, "geometry keys must hav
 struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
 
 @interface EmacsGlyphAtlas : NSObject
-- (instancetype)initWithDevice:(id<MTLDevice>)device;
+/* One immutable target space per layer.  NULL uses device RGB.  */
+- (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space;
 /* Reset the page allocation budget once per command buffer.  */
 - (void)beginFrame;
 /* Encode one ordered run into a BGRA8Unorm render pass.  On failure
-   nothing has been drawn and the caller can use the original run.  */
+   nothing has been drawn and the caller can use the original run.
+   Color fonts retain premultiplied CoreText colors and ignore tint.  */
 - (BOOL)draw:(const struct emacs_scene_glyph *)glyphs
        count:(NSUInteger)count
         font:(CTFontRef)font
@@ -24,9 +26,9 @@ struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
        color:(vector_float4)color
         size:(MTLSize)size
      encoder:(id<MTLRenderCommandEncoder>)encoder;
-/* Encode a byte-exact opaque rectangle using a per-run color table.
-   Pixels must be read-locked BGRA.  Reserve the ink rectangle
-   in REGIONS before emitting any geometry.  */
+/* Match opaque ink against read-locked BGRA pixels.  Reserve one
+   rectangle per color glyph or one per grayscale run in REGIONS
+   before emitting any geometry.  */
 - (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
             backdrop:(struct emacs_pixel_rect)backdrop
@@ -38,6 +40,7 @@ struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
       size:(MTLSize)size regions:(struct emacs_regions *)regions
    encoder:(id<MTLRenderCommandEncoder>)encoder;
 @property (readonly) NSUInteger backdropPixels;
+@property (readonly) NSUInteger colorGlyphs;
 @property (readonly) NSUInteger hits;
 @property (readonly) NSUInteger misses;
 @property (readonly) NSUInteger pages;

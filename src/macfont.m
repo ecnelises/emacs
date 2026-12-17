@@ -3244,8 +3244,12 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
                                     len, no_antialias_p, scale};
       bool drawn = false;
 #if defined EMACS_CORE && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
-      if (scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
-          && !automatic && !macfont_info->synthetic_italic_p
+      /* Color glyphs use the native advances above.  Recording their
+         positions must not change the reference CoreText draw.  */
+      bool color = macfont_info->color_bitmap_p;
+      double recording_scale = color ? fabs (CGContextGetCTM (context).a) : scale;
+      if (recording_scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
+          && (!automatic || color) && !macfont_info->synthetic_italic_p
           && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
         {
           EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
@@ -3253,7 +3257,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
           if (runs)
             {
               /* Overlap draws can have a two-rectangle clip.  */
-              EmacsMetalPresenter *presenter = s->for_overlaps ? nil
+              EmacsMetalPresenter *presenter = (color || s->for_overlaps) ? nil
                 : [layer metalPresenter];
               uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
                 | ((uint64_t) ns_use_srgb_colorspace << 32);
@@ -3261,11 +3265,11 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
                  Preserve the full run, including leading and trailing space.  */
               CGRect backdrop = CGRectZero;
               struct face *base = FRAME_DEFAULT_FACE (f);
-              if (base && face->background != base->background
+              if ((color || (base && face->background != base->background))
                   && !s->for_overlaps && !s->stippled_p)
                 backdrop = CGRectMake (s->x, s->y, s->width, s->height);
               drawn = emacs_metal_record (runs, presenter, context, ink,
-                                          macfont_info->macfont, scale,
+                                          macfont_info->macfont, recording_scale,
                                           CGPointMake (x, y), glyphs,
                                           positions, len, backdrop,
                                           macfont_paint_foreground, &paint);

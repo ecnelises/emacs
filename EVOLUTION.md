@@ -4183,8 +4183,8 @@ fresh page before emitting any geometry. Call `beginFrame` once per
 command buffer. Each frame may allocate up to four new pages. Once
 that budget is exhausted, resident pages can still serve draws. Earlier
 commands retain their own buffers until completion, so total in-flight
-memory can exceed the 4 MiB resident mask pool. Runs longer than 256
-glyphs, color fonts and oversized masks use the CPU fallback.
+memory can exceed the 4 MiB resident atlas pool. Runs longer than 256
+monochrome glyphs and oversized masks use the CPU fallback.
 
 The test compares GPU pixels with an independent full-size CoreText
 alpha bitmap for Menlo at 12.5 and 15.5 points, covering 1x and 2x
@@ -4194,6 +4194,50 @@ blue and red glyphs allow one byte of rounding in blended channels.
 The test fills a page, exhausts the allocation budget and returns to
 an earlier font. A second command buffer exercises eviction and reuse
 without waiting for the first. Only the test waits for GPU completion.
+
+### Color glyph pages
+
+The mac-ct driver records color glyphs at their existing CoreText
+positions, including automatic compositions. It leaves the reference
+draw and advances unchanged. Each color page uses the same 1 MiB
+allocation as a grayscale page but fits 64 premultiplied BGRA glyphs.
+The atlas holds the layer's color space for its lifetime. The color
+fragment shader reads the original channels without tinting them.
+Offscreen draws preserve alpha for source-over blending.
+
+Window draws sample the cell corner for an opaque background and include
+its four bytes in the slot key. CoreText draws directly on that background
+to preserve the target's edge colors. The renderer trims padding and
+checks every remaining pixel against the final surface. Each accepted
+glyph reserves one rectangle. A conflict or mismatch rolls back every
+reservation in that run before encoding. Oversized glyphs, unsupported
+phases, nonopaque cells and runs exceeding 64 color glyphs use the
+reference path. The CPU reference draw still runs, and individual
+rectangles can exhaust the frame's region budget. Elisp and Scheme
+need no migration.
+
+With Metal validation enabled, the offscreen test above compares eight
+Apple Color Emoji draws at 1× and 2× with an independent full-size
+CoreText image. Before this change the first color run was rejected.
+The GPU now matches all bytes, including 5,692 pixels with different red
+and blue values, with four hits and four misses. A one-byte change in
+the second glyph rejects the pair without disturbing earlier geometry.
+The window test in `check-cocoa-metal` recorded ten color glyphs in
+mixed Chinese and Latin text on two backgrounds, including the joined
+woman technologist emoji. Whole-frame readback matched the CPU surface.
+
+The mixed-script `bench-cocoa-scroll` Atlas workload was run with A =
+`e6cbf67dc17` and B = this change in order A B B A A B. The table gives
+medians across three processes for each statistic in milliseconds.
+
+| Requests/s | Main P50 A | Main P50 B | Main P95 A | Main P95 B | Encode P95 A | Encode P95 B |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 2.399 | 2.251 | 3.456 | 3.620 | 0.333 | 0.333 |
+| 120 | 1.774 | 1.637 | 2.601 | 4.543 | 0.349 | 0.275 |
+
+The higher main-thread P95, particularly at 120 requests/s, needs
+investigation. Encoder P95 did not show the same increase. All windows
+were occluded. This measures coverage and processing costs only.
 
 ### Window glyph rendering
 

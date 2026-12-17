@@ -9,10 +9,131 @@ enum { width = 256, height = 144 };
 static unsigned char reference[height][width], pixels[height][width][4];
 
 static int
+color_glyphs (void)
+{
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
+  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device colorSpace:NULL];
+  CHECK (atlas);
+  [atlas beginFrame];
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    width:width height:height mipmapped:NO];
+  desc.usage = MTLTextureUsageRenderTarget;
+  desc.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> target = [device newTextureWithDescriptor:desc];
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = target;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake (0, 0, 0, 0);
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  id<MTLCommandBuffer> cmd = [queue commandBuffer];
+  id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+  MTLSize size = MTLSizeMake (width, height, 1);
+  CTFontRef font = CTFontCreateWithName (CFSTR ("Apple Color Emoji"), 16, NULL);
+  CHECK (font && (CTFontGetSymbolicTraits (font) & kCTFontColorGlyphsTrait));
+  UniChar chars[] = {0xd83d, 0xde00};
+  CGGlyph ids[2] = {};
+  CHECK (CTFontGetGlyphsForCharacters (font, chars, ids, 2) && ids[0]);
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB ();
+  memset (pixels, 0, sizeof pixels);
+  CGContextRef ctx = CGBitmapContextCreate (pixels, width, height, 8, width * 4,
+    space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+  CHECK (ctx);
+  for (int scale = 1; scale <= 2; ++scale)
+    {
+      CGContextSaveGState (ctx);
+      CGContextScaleCTM (ctx, scale, scale);
+      struct emacs_scene_glyph run[4];
+      for (int i = 0; i < 4; ++i)
+        {
+          run[i] = (struct emacs_scene_glyph){ids[0], i % 2, 10 + i * 60, scale * 56};
+          CGPoint pos = {(run[i].x + run[i].phase * .25) / scale,
+                         (height - run[i].baseline) / (CGFloat)scale};
+          CTFontDrawGlyphs (font, ids, &pos, 1, ctx);
+        }
+      CGContextRestoreGState (ctx);
+      vector_float4 ink = {0, 0, 0, 1};
+      CHECK ([atlas draw:run count:4 font:font scale:scale color:ink size:size encoder:encoder]);
+    }
+  CGContextRelease (ctx);
+  [encoder endEncoding];
+  id<MTLBuffer> result = [device newBufferWithLength:sizeof pixels
+                                             options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> copy = [cmd blitCommandEncoder];
+  [copy copyFromTexture:target sourceSlice:0 sourceLevel:0
+           sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:size
+               toBuffer:result destinationOffset:0 destinationBytesPerRow:width * 4
+  destinationBytesPerImage:sizeof pixels];
+  [copy endEncoding];
+  [cmd commit];
+  [cmd waitUntilCompleted];
+  CHECK (cmd.status == MTLCommandBufferStatusCompleted);
+  CHECK (!memcmp (pixels, result.contents, sizeof pixels));
+  unsigned colored = 0;
+  for (int y = 0; y < height; ++y)
+    for (int x = 0; x < width; ++x)
+      colored += pixels[y][x][0] != pixels[y][x][2];
+  CHECK (colored > 1000 && atlas.hits == 4 && atlas.misses == 4);
+  printf ("Metal color atlas %u colored pixels, 4 hits, 4 misses\n", colored);
+
+  /* The first glyph is valid, but a late overwrite of the second must
+     release both reservations without disturbing the existing one.  */
+  [atlas beginFrame];
+  cmd = [queue commandBuffer];
+  encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+  struct emacs_scene_glyph pair[] = {{ids[0], 0, 16, 60}, {ids[0], 0, 96, 60}};
+  struct emacs_pixel_rect cell = {16, 20, 120, 48};
+  struct emacs_regions plan = {.width = width, .height = height};
+  CHECK (emacs_regions_add (&plan, (struct emacs_pixel_rect){0, 0, 1, 1}));
+  memset (pixels, 255, sizeof pixels);
+  ctx = CGBitmapContextCreate (pixels, width, height, 8, width * 4, space,
+    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+  CHECK (ctx);
+  CGContextScaleCTM (ctx, 2, 2);
+  for (int i = 0; i < 2; ++i)
+    {
+      CGPoint pos = {pair[i].x / 2, (height - pair[i].baseline) / 2};
+      CTFontDrawGlyphs (font, ids, &pos, 1, ctx);
+    }
+  CGContextRelease (ctx);
+  unsigned char *changed = NULL;
+  for (int y = 0; y < height && !changed; ++y)
+    for (int x = 96; x < width; ++x)
+      if (pixels[y][x][0] != pixels[y][x][2])
+        {
+          changed = pixels[y][x];
+          break;
+        }
+  CHECK (changed);
+  *changed ^= 1;
+  CHECK (![atlas drawMatching:pair count:2 font:font scale:2 backdrop:cell
+                        pixels:(unsigned char *)pixels stride:sizeof pixels[0]
+                          size:size regions:&plan encoder:encoder]);
+  CHECK (plan.count == 1);
+  *changed ^= 1;
+  CHECK ([atlas drawMatching:pair count:2 font:font scale:2 backdrop:cell
+                       pixels:(unsigned char *)pixels stride:sizeof pixels[0]
+                         size:size regions:&plan encoder:encoder]);
+  CHECK (plan.count == 3);
+  CHECK (![atlas drawMatching:pair count:2 font:font scale:2 backdrop:cell
+                        pixels:(unsigned char *)pixels stride:sizeof pixels[0]
+                          size:size regions:&plan encoder:encoder]);
+  CHECK (plan.count == 3);
+  [encoder endEncoding];
+  [cmd commit];
+  [cmd waitUntilCompleted];
+  CHECK (cmd.status == MTLCommandBufferStatusCompleted);
+  CGColorSpaceRelease (space);
+  CFRelease (font);
+  return 0;
+}
+
+static int
 exercise (void)
 {
   id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
-  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device];
+  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device colorSpace:NULL];
   CHECK (atlas);
   [atlas beginFrame];
   CTFontRef firstFont = NULL;
@@ -213,6 +334,6 @@ main (void)
 {
   @autoreleasepool
     {
-      return exercise ();
+      return exercise () || color_glyphs ();
     }
 }
