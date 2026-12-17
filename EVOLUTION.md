@@ -1621,6 +1621,33 @@ went from 7.338 ms with full reads at `b900dec9a3b` to 0.354 ms with
 a cursor. Both include recording and converting the selected spans
 to Lisp values. This measures polling cost separately from idle overhead.
 
+Frequent readers can reuse a caller-owned flat vector. Allocate
+`(make-vector (* 4096 8) nil)` once per reader and call
+`(jank-profiler-read-into cursor storage)` with a nil cursor initially.
+The result is `[NEXT LOST COUNT]`. Event i occupies slots 8i through
+8i+7 in the same field order as the list reader. An optional offset
+in events lets callers append to a larger vector. The primitive checks
+capacity before writing. It leaves unused slots intact, so inspect
+only COUNT records and copy any data needed beyond the next overwrite.
+Existing Elisp and Scheme readers need no migration.
+
+Run `core-benchmark-profiler-storage` from the same benchmark file.
+For 25 reads of the same 4096 completions, alternating reader order
+across ten trials, Terminal median elapsed time fell from 1.199 to
+0.305 ms. Counters for conses and vector slots including the measurement
+itself fell from 102477 and 819277 to 77 and 77. Storage was preallocated.
+The original list reader still took 0.347 ms per 100 incremental reads.
+
+The scroll driver reads every six steps and processes both formats
+after timing. It runs GC once before each trial and leaves automatic
+collection enabled. Run the atlas command with that driver on ba0b0e2c0f2
+and this build in AB BA AB BA order. Median vector slots during 120
+requests fell from 106844 to 72384 at 60 Hz and 102632 to 72200 at
+120 Hz. Both readers still saw two collections per trial. Occluded
+main-thread P95 went from 1.853 to 1.931 ms and 1.524 to 1.598 ms
+respectively. This only establishes lower reader allocation. Investigate
+the remaining redisplay allocations and repeat visible presentation tests.
+
 Summary reports nearest-rank P50/P95/P99 in milliseconds and cumulative
 counts at 8, 16, 33 and 100 ms. INPUT is the latest dequeued key or a
 synthetic sequence dispatch. It can include unrelated work, especially

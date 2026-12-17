@@ -24,10 +24,9 @@
   (set-window-start nil (point))
   (redisplay t))
 
-(defun core-scroll-breakdown (batches)
+(defun core-scroll-breakdown (events)
   "Report the slowest five percent of the 120 timed scroll calls."
   (let* ((jank-profiler-enabled nil)
-         (events (apply #'append (reverse batches)))
          (calls (jank-profiler-breakdown 'benchmark events)))
     (unless (and (= 120 (length calls))
                  (seq-every-p (lambda (c) (zerop (plist-get c :missing-ms))) calls))
@@ -48,16 +47,24 @@
 (defun core-scroll-sample (hz)
   "Scroll one line per request on a schedule of HZ requests per second."
   (let ((period (/ 1.0 hz))
-        timings display-times phases gaps batches
+        ;; Two ringfuls suffice for this fixture.  A full buffer signals
+        ;; before overwriting any part of the history.
+        (storage (and (fboundp 'jank-profiler-read-into)
+                      (make-vector (* 8192 8) nil)))
+        (count 0) alloc collections timings display-times phases gaps batches events
         (pending (make-hash-table :test #'eql)) (offered 0)
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
     (set-window-start nil (point))
     (redisplay t)
     (core-scroll-wait 0.2)
+    ;; Keep the preceding rate's reporting allocations out of this
+    ;; measurement.  Automatic GC stays enabled throughout the trial.
+    (garbage-collect)
     (setq before (core-cocoa-metal-probe))
     (jank-profiler-reset)
-    (setq cursor (aref (jank-profiler-read) 0) started (current-time))
+    (setq cursor (aref (jank-profiler-read) 0)
+          collections gcs-done alloc (memory-use-counts) started (current-time))
     (dotimes (i 120)
       (let ((start (current-time)))
         (when (= i 119) (setq elapsed (float-time (time-since started))))
@@ -72,28 +79,43 @@
             (core-scroll-wait 0.2)
           (core-scroll-wait (- (* (1+ i) period) (float-time (time-since started)))))
         (when (= (mod i 6) 5)
-          (let ((batch (jank-profiler-read cursor)))
+          (let ((batch (if storage (jank-profiler-read-into cursor storage count)
+                         (jank-profiler-read cursor))))
             (setq cursor (aref batch 0))
-            (push (aref batch 2) batches)
+            (if storage
+                (cl-incf count (aref batch 2))
+              (push (aref batch 2) batches)
+              (cl-incf count (length (aref batch 2))))
             (unless (zerop (aref batch 1)) (error "Event ring overrun"))
             (when (core-cocoa-metal-probe 'visible)
-              (setq visible (1+ visible)))
-            (dolist (event (aref batch 2))
-              (let ((kind (aref event 3)) (id (aref event 7)))
-                (cond ((eq kind 'metal-offer)
-                       (setq offered (1+ offered))
-                       (puthash id t pending))
-                      ((memq kind '(metal-skipped metal-coalesced metal-present))
-                       (unless (gethash id pending)
-                         (error "Missing or duplicate frame outcome %d" id))
-                       (remhash id pending)))
-                (when (memq kind '(cocoa-damage metal-queue metal-drawable metal-encode metal-submit
-                                   metal-gpu metal-coalesced metal-skipped metal-display metal-present))
-                  (push (/ (aref event 5) 1e6) (alist-get kind phases)))
-                (when (eq kind 'metal-display)
-                  (push (+ (aref event 4) (aref event 5)) display-times))
-                (when (eq kind 'rope-materialize)
-                  (setq materialized (1+ materialized)))))))))
+              (setq visible (1+ visible)))))))
+    (let ((end (memory-use-counts)))
+      (princ (format "Scroll reader=%s events=%d cons=%d cells=%d gc=%d\n"
+                     (if storage 'flat 'list) count (- (car end) (car alloc))
+                     (- (nth 2 end) (nth 2 alloc)) (- gcs-done collections))
+             'external-debugging-output))
+    ;; Decode and account only after the last timed update.
+    (let ((jank-profiler-enabled nil))
+      (setq events (if storage
+                       (cl-loop for i from 0 below (* 8 count) by 8
+                                collect (seq-subseq storage i (+ i 8)))
+                     (apply #'append (nreverse batches))))
+      (dolist (event events)
+        (let ((kind (aref event 3)) (id (aref event 7)))
+          (cond ((eq kind 'metal-offer)
+                 (setq offered (1+ offered))
+                 (puthash id t pending))
+                ((memq kind '(metal-skipped metal-coalesced metal-present))
+                 (unless (gethash id pending)
+                   (error "Missing or duplicate frame outcome %d" id))
+                 (remhash id pending)))
+          (when (memq kind '(cocoa-damage metal-queue metal-drawable metal-encode metal-submit
+                             metal-gpu metal-coalesced metal-skipped metal-display metal-present))
+            (push (/ (aref event 5) 1e6) (alist-get kind phases)))
+          (when (eq kind 'metal-display)
+            (push (+ (aref event 4) (aref event 5)) display-times))
+          (when (eq kind 'rope-materialize)
+            (setq materialized (1+ materialized))))))
     (setq display-times (sort display-times #'<))
     (while (cdr display-times)
       (push (/ (- (cadr display-times) (car display-times)) 1e6) gaps)
@@ -104,7 +126,7 @@
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (hash-table-count pending) materialized)
            'external-debugging-output)
-    (core-scroll-breakdown batches)
+    (core-scroll-breakdown events)
     (when before
       (let ((after (core-cocoa-metal-probe)))
         (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d moved=%d requested=%d\n"

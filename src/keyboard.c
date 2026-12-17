@@ -1410,7 +1410,8 @@ DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
 }
 
 static Lisp_Object
-jank_events_since (Lisp_Object cursor, bool batch)
+jank_events_since (Lisp_Object cursor, bool batch, Lisp_Object storage,
+                   Lisp_Object offset)
 {
   if (!main_thread_p (current_thread))
     error ("Profiler requires the main thread");
@@ -1421,18 +1422,37 @@ jank_events_since (Lisp_Object cursor, bool batch)
   uint64_t start = NILP (cursor) ? oldest : check_uinteger_max (cursor, next);
   uint64_t lost = start < oldest ? oldest - start : 0;
   int first = start + lost - oldest;
-  Lisp_Object result = Qnil;
-  for (int i = jank_size (); i > first; --i)
+  enum { width = 8 };
+  int count = jank_size () - first;
+  bool flat = !NILP (storage);
+  ptrdiff_t base = 0;
+  if (flat)
     {
-      struct jank_event e = jank_get (i - 1);
-      Lisp_Object item = CALLN (Fvector, make_uint (e.id), make_uint (e.parent),
-                                make_uint (e.input), jank_symbol (e.kind),
-                                make_uint (e.start), make_uint (e.duration),
-                                make_uint (e.exclusive), make_uint (e.frame));
-      result = Fcons (item, result);
+      ptrdiff_t capacity = ASIZE (storage) / width;
+      base = NILP (offset) ? 0 : check_uinteger_max (offset, capacity);
+      if (count > capacity - base)
+        error ("Need room for %d profiler events at offset %"pD"d", count, base);
+    }
+  Lisp_Object result = Qnil;
+  for (int i = count; i-- > 0;)
+    {
+      struct jank_event e = jank_get (first + i);
+      Lisp_Object item = flat ? storage : make_vector (width, Qnil);
+      ptrdiff_t at = flat ? (base + i) * width : 0;
+      ASET (item, at, make_uint (e.id));
+      ASET (item, at + 1, make_uint (e.parent));
+      ASET (item, at + 2, make_uint (e.input));
+      ASET (item, at + 3, jank_symbol (e.kind));
+      ASET (item, at + 4, make_uint (e.start));
+      ASET (item, at + 5, make_uint (e.duration));
+      ASET (item, at + 6, make_uint (e.exclusive));
+      ASET (item, at + 7, make_uint (e.frame));
+      if (!flat)
+        result = Fcons (item, result);
     }
   if (batch)
-    result = CALLN (Fvector, make_uint (next), make_uint (lost), result);
+    result = CALLN (Fvector, make_uint (next), make_uint (lost),
+                    flat ? make_fixnum (count) : result);
   return unbind_to (depth, result);
 }
 
@@ -1444,7 +1464,7 @@ no parent or input.  INPUT identifies the latest dispatched key sequence.
 START uses a monotonic clock.  All time fields are in nanoseconds.  */)
   (void)
 {
-  return jank_events_since (Qnil, false);
+  return jank_events_since (Qnil, false, Qnil, Qnil);
 }
 
 DEFUN ("jank-profiler-read", Fjank_profiler_read, Sjank_profiler_read,
@@ -1456,7 +1476,22 @@ reset since CURSOR.  EVENTS has the format of `jank-profiler-events'.
 Each reader has an independent cursor.  Reads never consume events.  */)
   (Lisp_Object cursor)
 {
-  return jank_events_since (cursor, true);
+  return jank_events_since (cursor, true, Qnil, Qnil);
+}
+
+DEFUN ("jank-profiler-read-into", Fjank_profiler_read_into,
+       Sjank_profiler_read_into, 2, 3, 0,
+       doc: /* Copy completions since CURSOR to VECTOR and return [NEXT LOST COUNT].
+CURSOR, NEXT and LOST have the same meanings as in `jank-profiler-read'.
+Nil CURSOR reads the retained history.  Write COUNT events consecutively,
+each occupying eight slots in `jank-profiler-events' order.  OFFSET is the
+zero-based event index in VECTOR, defaulting to zero.  Signal an error
+before writing if the remaining capacity cannot hold all unread events.
+A vector of 32768 slots can hold an entire ring at offset zero.  */)
+  (Lisp_Object cursor, Lisp_Object vector, Lisp_Object offset)
+{
+  CHECK_VECTOR (vector);
+  return jank_events_since (cursor, true, vector, offset);
 }
 
 DEFUN ("internal--jank-request-start", Finternal__jank_request_start,
@@ -14143,6 +14178,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qbenchmark, "benchmark");
   defsubr (&Sjank_profiler_events);
   defsubr (&Sjank_profiler_read);
+  defsubr (&Sjank_profiler_read_into);
   defsubr (&Sjank_profiler_reset);
   defsubr (&Sjank_profiler_call);
   defsubr (&Sinternal__jank_request_start);
