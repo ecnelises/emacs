@@ -1344,16 +1344,8 @@ freeze_gap_input (ptrdiff_t bytes, size_t characters)
       && !text->inhibit_shrinking)
     {
       eassert (Z == BEG && GPT == BEG);
-      next->rope = emacs_rope_take_mapping (text->beg, text->mapped_bytes,
-                                            data - text->beg, bytes, characters,
-                                            &allocated);
-      if (next->rope)
-        {
-          /* No address from this layout may be used after the handoff.
-             Keep the logical gap until finish_gap_insert publishes.  */
-          text->beg = NULL;
-          text->mapped_bytes = 0;
-        }
+      next->rope = take_buffer_mapping (0, data - text->beg, bytes,
+                                        characters, &allocated);
     }
   else
 #endif

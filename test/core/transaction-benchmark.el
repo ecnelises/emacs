@@ -5,6 +5,31 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-gap-capture (mib)
+  "Time the first full snapshot of MIB MiB of raw text split at midpoint."
+  (let ((block (make-string (ash 1 18) ?𠀀)))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (core-test-use-gap)
+        (dotimes (_ mib) (insert block))
+        (goto-char (1+ (/ (buffer-size) 2)))
+        (insert "x")
+        (delete-char -1)
+        (garbage-collect)
+        (let* ((split (gap-position))
+               (start (current-time))
+               (root (internal--buffer-snapshot))
+               (ms (* 1000 (float-time (time-since start)))))
+          (unless (and (= (buffer-size) (ash mib 18))
+                       (= split (point) (gap-position))
+                       (equal (internal--snapshot-copy-text root (- split 2) split)
+                              "𠀀𠀀"))
+            (error "Invalid split capture"))
+          (princ (format "capture %d MiB %.3f ms copied=%d deferred=%S\n"
+                         mib ms (internal--snapshot-copied-bytes root)
+                         (internal--buffer-view-deferred-p))))))))
+
 (defun core-benchmark-temporary (mib)
   "Measure inserting MIB MiB in one call and capturing the first snapshot."
   (let ((text (make-string (ash mib 18) ?𠀀)))

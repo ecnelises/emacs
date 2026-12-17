@@ -1026,32 +1026,37 @@ emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated
 
 #if defined __APPLE__ || defined __linux__
 emacs_rope *
-emacs_rope_take_mapping (unsigned char *base, size_t size, size_t offset,
-                         size_t bytes, size_t characters, size_t *allocated)
+emacs_rope_take_mapping (unsigned char *base, size_t size, size_t left,
+                         size_t gap, size_t right, size_t characters,
+                         size_t *allocated)
 try
   {
     *allocated = 0;
     size_t page = getpagesize ();
-    if (!base || !bytes || size > PTRDIFF_MAX || offset > size || bytes > size - offset
+    if (!base || (!left && !right) || size > PTRDIFF_MAX || left > size
+        || gap > size - left || right > size - left - gap
         || uintptr_t (base) % page || size % page || Mapping::window % page)
       return nullptr;
     std::vector<Mapping::Owner> windows;
     for (size_t pos = 0; pos < size; pos += Mapping::window)
       windows.push_back (std::make_shared<Mapping::Window> ());
-    Mapping input {{{base + offset, bytes}, {}}, windows, offset};
+    // A leaf cannot span the physical gap.  Both runs share the same
+    // window owners even when the split lies inside a single page.
+    Mapping prefix {{{base, left}, {}}, windows, 0};
+    Mapping suffix {{{base + left + gap, right}, {}}, windows, left + gap};
     auto result = std::make_unique<emacs_rope> ();
-    if (!result->fill (input, 0, bytes)
+    if (!result->fill (prefix, 0, left) || !result->fill (suffix, 0, right)
         || (characters != SIZE_MAX && characters != result->index.characters ()))
       return nullptr;
     size_t retained = 0;
     // No owner may release a page until all allocation and checks succeed.
     size_t cost = result->allocation ();
     size_t pos = 0;
-    for (auto &owner : input.windows)
+    for (auto &owner : windows)
       {
         owner->base = base + pos;
         owner->size = std::min (size - pos, Mapping::window);
-        if (pos < offset + bytes && offset < pos + owner->size)
+        if (owner.use_count () > 1)
           retained += owner->size + sizeof (Mapping::Window);
         pos += owner->size;
       }

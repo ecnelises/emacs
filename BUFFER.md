@@ -574,8 +574,8 @@ not peak usage or the cost of forcing all four raw views.
 
 #### Cost of releasing a populated view
 
-The first rooted edit releases an existing raw layout synchronously.
-For a deliberately populated document, this adds latency to the
+In this earlier benchmark the first rooted edit released an existing raw
+layout synchronously. For a deliberately populated document, this added latency to the
 midpoint insertion. The same `core-benchmark-rooted-splice` command
 as in [distant edits](#distant-edits-with-a-live-rope) produced these
 macOS arm64 medians in ms over three trials per build and size.
@@ -2094,6 +2094,46 @@ Han text and LF left a deferred view. After GC, `process-attributes`
 reported 99,284 KiB RSS. Switching to unibyte mode forced the full
 view and raised RSS to 164,820 KiB. This measures resident memory at
 two points in the same process, excluding the peak during detection.
+
+### Taking both sides of a gap
+
+A full capture of at least 1 MiB in the default macOS and Linux editor
+can take the private mapping of a raw multibyte buffer. This covers
+conversion back from unibyte mode and the first full snapshot after
+removing invalid bytes. A successful incremental splice still takes
+precedence so unchanged leaves can stay shared with the previous
+version. The editor can release the raw layout after that splice too.
+
+The Rope indexes the prefix and suffix separately. No leaf crosses the
+physical gap. Both runs share the window owners described below, so
+even a gap shorter than a page needs no boundary copy. A window wholly
+inside the gap is unmapped on success. Checking the suffix or the total
+character count can still fail after the prefix has been indexed. In
+that case the editor retains both runs. Pinned layouts and narrowed
+captures remain available to their other readers.
+
+Run the following once per size and binary. The benchmark constructs
+a raw buffer of U+20000 characters with its gap in the middle. Timing
+covers only the first full snapshot. Peak RSS includes setup and all
+three trials. The table compares ARM64 macOS Terminal medians with
+`e8142a93755`. The Rope copy counter fell from the full text size to
+zero in every row. Validation and indexing still scan the text.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-gap-capture 100)'
+```
+
+| MiB | Previous ms | Transfer ms | Previous peak MiB | Transfer peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.758 | 0.616 | 27.2 | 26.3 |
+| 16 | 13.025 | 14.088 | 57.6 | 41.5 |
+| 100 | 73.222 | 70.992 | 226.9 | 126.5 |
+| 500 | 345.903 | 327.293 | 1034.2 | 531.9 |
+
+On an ARM64 Linux VM, the same 100 MiB benchmark took 54.885 ms at
+the median over three trials. Each reported zero copied bytes and a
+deferred writable view.
 
 ### Decoder mapping ownership
 

@@ -422,7 +422,10 @@ snapshots stay immutable.  Translation tables, post-read conversion
 and Elisp probes can still require staging.  On macOS and Linux,
 a complete decoded run of at least 1 MiB in an empty multibyte buffer
 can transfer its private storage to the Rope, even after an Elisp
-coding probe edits the temporary bytes.
+coding probe edits the temporary bytes.  When a large raw buffer
+becomes valid Unicode, its first full snapshot can take ownership
+of both sides of the gap without moving the text.  In a 500 MiB
+macOS test this reduced peak memory from 1034 MiB to 532 MiB.
 
 On the default macOS and Linux builds, a full Unicode Rope can hold
 the only copy of a buffer's text.  Ordinary insertions, deletions and

@@ -707,9 +707,14 @@ syllable itself. String-mode replacements keep their existing behavior.
 ### Snapshot storage and transport
 
 The CMake editor uses a persistent rope with a paged index for snapshots.
-For capture from a gap buffer, the C adapter in `editfns.c` lends
-`emacs_rope_recapture` two spans split at a character boundary. No editor
-pointer escapes into C++. A root indexes immutable UTF-8 leaves by their
+When a complete edit history is available, the C adapter in `editfns.c`
+tries a splice first. On macOS and Linux a full capture of at least
+1 MiB can transfer both sides of an unpinned private mapping to C++.
+The editor keeps the logical split. Partial captures and pinned storage
+can lend `emacs_rope_recapture` two spans for the duration of the call.
+See [split captures](BUFFER.md#taking-both-sides-of-a-gap).
+
+A root indexes immutable UTF-8 leaves by their
 cumulative byte and character counts. Each leaf holds up to 32 KiB and
 records its scalar and LF counts. New leaves are validated before publishing
 the root. The page directory records the preceding LF count. Each leaf
@@ -782,7 +787,9 @@ Snapshots retain their bytes across edits, undo, growth and buffer death.
 
 Native users of `emacs_rope_from_staging` should use `emacs_rope_from_utf8`
 to keep ownership, or `emacs_rope_take_mapping` to transfer an exclusive
-anonymous mapping on success. Rebuild the editor and dump together
+anonymous mapping on success. Native callers now pass three byte counts
+after the mapping size (prefix, gap, suffix). For a contiguous run at
+an offset, pass `0, offset, bytes`. Rebuild the editor and dump together
 because the Linux buffer layout changed. Elisp and Scheme need no changes.
 See [decoder ownership and benchmarks](BUFFER.md#decoder-mapping-ownership).
 

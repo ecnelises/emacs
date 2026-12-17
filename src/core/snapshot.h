@@ -59,11 +59,12 @@ struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);
 #if defined __APPLE__ || defined __linux__
 /* Transfer an exclusive private anonymous mapping on success only.
-   BASE and SIZE must be page aligned.  OFFSET and BYTES delimit the
-   decoded input.  SIZE_MAX skips the expected character count check.
+   BASE and SIZE must be page aligned.  LEFT and RIGHT count UTF-8
+   bytes before and after GAP unused bytes.  Each run must end at a
+   character boundary.  SIZE_MAX skips the character count check.
    On failure the caller still owns the complete, unmodified mapping.  */
 struct emacs_rope *emacs_rope_take_mapping (unsigned char *base, size_t size,
-                                           size_t offset, size_t bytes,
+                                           size_t left, size_t gap, size_t right,
                                            size_t characters, size_t *allocated);
 #endif
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,

@@ -750,13 +750,13 @@ staging (void)
   memcpy (expected + cross, "\xf0\xa0\x80\x80", 4);
   memcpy (area + 3, expected, n);
   area[n + 2] = 0xff;
-  CHECK (!emacs_rope_take_mapping (area, size, 3, n, SIZE_MAX, &allocated)
+  CHECK (!emacs_rope_take_mapping (area, size, 0, 3, n, SIZE_MAX, &allocated)
          && !allocated);
   area[n + 2] = expected[n - 1];
-  CHECK (!emacs_rope_take_mapping (area, size, 3, n, n, &allocated) && !allocated);
-  CHECK (!emacs_rope_take_mapping (area, size, size, n, SIZE_MAX, &allocated));
+  CHECK (!emacs_rope_take_mapping (area, size, 0, 3, n, n, &allocated) && !allocated);
+  CHECK (!emacs_rope_take_mapping (area, size, 0, size, n, SIZE_MAX, &allocated));
   CHECK (!memcmp (area + 3, expected, n));
-  struct emacs_rope *root = emacs_rope_take_mapping (area, size, 3, n,
+  struct emacs_rope *root = emacs_rope_take_mapping (area, size, 0, 3, n,
                                                     SIZE_MAX, &allocated);
   CHECK (root && allocated >= size && !emacs_rope_copied (root));
   size_t available;
@@ -767,6 +767,31 @@ staging (void)
   CHECK (emacs_rope_character_at_byte (root, cross, &pos));
   struct emacs_rope *seam = emacs_rope_slice (root, pos, pos + 1, &allocated);
   CHECK (seam);
+
+  /* A wide gap leaves a whole window unused.  A failed second run
+     must not unmap the already indexed prefix.  */
+  size_t gap = 3 * 1024 * 1024;
+  unsigned char *split = mmap (NULL, gap + size, PROT_READ | PROT_WRITE,
+                               MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (split != MAP_FAILED);
+  memcpy (split, expected, cross);
+  memcpy (split + gap + cross, expected + cross, n - cross);
+  split[gap + n - 1] = 0xff;
+  CHECK (!emacs_rope_take_mapping (split, gap + size, cross, gap, n - cross,
+                                   SIZE_MAX, &allocated) && !allocated);
+  CHECK (!memcmp (split, expected, cross));
+  split[gap + n - 1] = expected[n - 1];
+  CHECK (!emacs_rope_take_mapping (split, gap + size, cross + 1, gap,
+                                   n - cross - 1, SIZE_MAX, &allocated));
+  struct emacs_rope *joined = emacs_rope_take_mapping (split, gap + size, cross,
+                                                       gap, n - cross, SIZE_MAX,
+                                                       &allocated);
+  CHECK (joined && allocated < gap + size && !emacs_rope_copied (joined));
+  CHECK (matches (joined, expected, n));
+  CHECK (emacs_rope_span (joined, cross - 1, &available) == split + cross - 1
+         && available == 1);
+  CHECK (emacs_rope_span (joined, cross, &available) == split + gap + cross);
+  emacs_rope_release (joined);
 #else
   struct emacs_rope *root = emacs_rope_from_utf8 (expected, n, &allocated);
   CHECK (root);

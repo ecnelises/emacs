@@ -1962,8 +1962,19 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       if (!s->rope && allocated == SIZE_MAX)
         memory_full (bytes);
     }
-  if (!s->rope)
-    s->rope = emacs_rope_recapture (previous, chars, left, left_size,
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  /* A verified splice already shares unchanged leaves.  Otherwise
+     take both physical runs without comparing them to a stale version.
+     A restricted capture must preserve inaccessible bytes.  */
+  bool whole = BEGV == BEG && ZV == Z && bytes >= BUFFER_VIEW_DEFER_THRESHOLD;
+  if (!s->rope && whole && current_buffer->text->mapped_bytes
+      && !current_buffer->text->inhibit_shrinking)
+    s->rope = take_buffer_mapping (left_size, GAP_SIZE, right_size, chars,
+                                   &allocated);
+  else
+#endif
+    if (!s->rope)
+      s->rope = emacs_rope_recapture (previous, chars, left, left_size,
                                      right, right_size,
                                      change_count ? history->changes : NULL,
                                      change_count, &allocated);
@@ -1973,7 +1984,12 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
         memory_full (bytes);
       return unbind_to (roots, Qnil);
     }
-  return unbind_to (roots, publish_snapshot (s, allocated));
+  Lisp_Object result = publish_snapshot (s, allocated);
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (whole)
+    discard_buffer_view (current_buffer);
+#endif
+  return unbind_to (roots, result);
 }
 
 /* Detached roots own their leaves independently of any source buffer.

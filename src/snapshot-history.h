@@ -17,6 +17,27 @@ current_buffer_rope (void)
   return buffer_text_rope (current_buffer);
 }
 
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+/* Transfer the complete private layout only after both runs validate.
+   Callers must publish the returned root before requesting raw bytes.  */
+static inline struct emacs_rope *
+take_buffer_mapping (size_t left, size_t gap, size_t right,
+                     size_t characters, size_t *allocated)
+{
+  struct buffer_text *text = current_buffer->text;
+  eassert (text->mapped_bytes && !text->inhibit_shrinking);
+  struct emacs_rope *root = emacs_rope_take_mapping (text->beg, text->mapped_bytes,
+                                                     left, gap, right, characters,
+                                                     allocated);
+  if (root)
+    {
+      text->beg = NULL;
+      text->mapped_bytes = 0;
+    }
+  return root;
+}
+#endif
+
 /* Allocate the GC owner before borrowing input bytes.  Only a complete
    current root can supply the unchanged prefix and suffix.  */
 static inline struct Lisp_Snapshot *
