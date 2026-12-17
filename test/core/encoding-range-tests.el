@@ -112,6 +112,78 @@
               (should (internal--buffer-view-deferred-p))
               (should (equal (buffer-string) (concat edge edge))))))))))
 
+(ert-deftest core-mixed-copy-ranges ()
+  (require 'cf-emacs-refactoring)
+  (let* ((raw (apply #'concat (make-list 9000 (unibyte-string 255 128 10 0))))
+         (expected (string-to-multibyte raw)))
+    (dolist (kind '(mixed flat binary))
+      (dolist (replace '(nil t))
+        (with-temp-buffer
+          (pcase kind
+            ('binary (set-buffer-multibyte nil))
+            ('flat (core-test-use-gap)))
+          (insert "[" (propertize raw 'face 'bold) "]")
+          (goto-char 16385)
+          (insert "x")
+          (delete-char -1)
+          (let ((source (current-buffer))
+                (end (+ 2 (length raw))))
+            (with-temp-buffer
+              (insert "前" (byte-to-string 254) (if replace "old" "") "後")
+              (goto-char 3)
+              (buffer-enable-undo)
+              (let ((right (copy-marker (1- (point-max)) t)))
+                (jank-profiler-reset)
+                (if replace
+                    (replace-region-contents 3 6 (vector source 2 end) 0)
+                  (insert-buffer-substring source 2 end))
+                (should (= right (+ 3 (length raw))))
+                (should (equal expected (buffer-substring 3 right)))
+                (should (eq 'bold (get-text-property 16385 'face)))
+                (should (zerop (compare-buffer-substrings source 2 end nil 3 right)))
+                (should-not (assq 'rope-materialize (jank-profiler-summary)))
+                (should-not (internal--buffer-snapshot))
+                (primitive-undo 1 buffer-undo-list)
+                (should (= (char-after 2) (unibyte-char-to-multibyte 254)))
+                (delete-region 2 3)
+                (should (internal--buffer-view-deferred-p))
+                (should (equal (buffer-string) (if replace "前old後" "前後")))))))))))
+
+(ert-deftest core-mixed-overlapping-insertion ()
+  (require 'cf-emacs-refactoring)
+  (dolist (indirect '(nil t))
+    (dolist (pos '(1 3 5 8))
+      (with-temp-buffer
+        (insert "ab" (byte-to-string 255) "cdef")
+        (dotimes (i 7)
+          (put-text-property (1+ i) (+ 2 i) 'index i))
+        (let ((source (if indirect (clone-indirect-buffer nil nil) (current-buffer)))
+              (part (buffer-substring 2 7)))
+          (unwind-protect
+              (progn
+                (goto-char pos)
+                (jank-profiler-reset)
+                (insert-buffer-substring source 2 7)
+                (should (equal-including-properties
+                         part (buffer-substring pos (+ pos 5))))
+                (should-not (assq 'rope-materialize (jank-profiler-summary))))
+            (when indirect (kill-buffer source))))))))
+
+(ert-deftest core-mixed-staged-output ()
+  (require 'cf-emacs-refactoring)
+  (with-temp-buffer
+    (insert "前後")
+    (goto-char 2)
+    (let ((target (current-buffer)))
+      (with-temp-buffer
+        (insert "日本語")
+        (jank-profiler-reset)
+        (encode-coding-region 1 (point-max) 'japanese-shift-jis target))
+      (should-not (assq 'rope-materialize (jank-profiler-summary)))
+      (decode-coding-region 2 (1- (point-max)) 'japanese-shift-jis)
+      (should (internal--buffer-view-deferred-p))
+      (should (equal (buffer-string) "前日本語後")))))
+
 (ert-deftest core-decoding-byte-boundaries ()
   ;; Vary the distance to the first leaf boundary.  Include malformed
   ;; sequences followed by complete code points and incomplete tails.

@@ -2995,8 +2995,8 @@ determines whether case is significant or ignored.  */)
   ptrdiff_t stop2 = buf_charpos_to_bytepos (bp2, endp2);
   bool multi1 = !NILP (BVAR (bp1, enable_multibyte_characters));
   bool multi2 = !NILP (BVAR (bp2, enable_multibyte_characters));
-  struct text_reader a = text_reader_for (bp1);
-  struct text_reader b = text_reader_for (bp2);
+  struct text_reader a = storage_reader_for (bp1);
+  struct text_reader b = storage_reader_for (bp2);
   while (left < stop1 && right < stop2)
     {
       maybe_quit ();

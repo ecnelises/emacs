@@ -129,6 +129,20 @@ mixed_storage (void)
       CHECK (emacs_rope_character_at_byte (dense, pos, &character) && character == i);
       CHECK (emacs_rope_character_at_byte (dense, pos + 1, &character) && character == i);
     }
+  unsigned char binary[] = {128, 255, 0, 191, 192};
+  unsigned char escaped[] = {'a', 192, 128, 193, 191, 0, 192, 191, 193, 128};
+  for (size_t split = 0; split <= sizeof binary; ++split)
+    {
+      struct emacs_utf8_chunk left = {binary, split};
+      struct emacs_utf8_chunk right = {binary + split, sizeof binary - split};
+      struct emacs_rope *copy = emacs_rope_storage_copy (
+        base, 1, 1, left, right, true, 5, 9, &n);
+      CHECK (copy && emacs_rope_has_byte8 (copy));
+      CHECK (matches (copy, escaped, sizeof escaped));
+      emacs_rope_release (copy);
+      CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, true, 5, 8, &n));
+      CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, false, 5, 5, &n));
+    }
   emacs_rope_release (dense);
   emacs_rope_release (source);
   emacs_rope_release (base);

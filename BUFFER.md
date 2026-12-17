@@ -1622,16 +1622,67 @@ A small slice can keep a larger allocation alive. Text properties still
 use editor intervals. A rooted destination can defer the writable copy
 without reading back the gap to construct a root.
 
+### Copying mixed text between buffers
+
+After modification hooks, the editor resolves the source range against
+the current version. The private storage splice accepts either strict or
+mixed versions on both sides. It can share an entire source index, retain
+full pages or reindex clipped edges. The result's escape flags describe
+only the characters that survived. A strict selection taken from mixed
+storage can therefore produce a Unicode destination. Public snapshot
+replacement still rejects either mixed argument. Comparisons and
+copies into binary buffers read private leaves directly.
+
+For an unindexed source, the editor borrows at most two runs during one
+core call. Multibyte input is validated across the split. Binary input
+expands high bytes into escapes in blocks of at most 16 KiB. The core
+checks the character and storage byte counts before publication.
+Staged conversions can use the same path for a multibyte destination.
+Pinned writable layouts, unindexed destinations and Emacs characters
+outside Unicode and byte escapes can still require the raw writer.
+Binary destinations still use contiguous storage.
+
+When two views share text, insertion can split an interval inside the
+source range or move it before the copy. The editor captures the selected
+properties before insertion. This covers both self-insertion and
+indirect buffers. Separate buffers can still use the original intervals
+when copying their complete text.
+
+Compare 244f54153f0 and this revision with the same updated harness
+on ARM64 macOS Terminal. The destination shares an initial document of
+supplementary Han characters. The mixed source starts from that same
+version and adds the 4 KiB selection at its midpoint. The binary source
+contains the selection between two delimiters. The repeated bytes are
+FF, 00, 80 and LF. Insert at the destination midpoint or replace one
+character there with an explicit zero diff budget. The timer excludes
+setup, garbage collection and checks of the entire copied selection,
+size and neighbors. Each cell gives the median of three process medians
+of five fresh trials in milliseconds, before → after. All 180 original
+calls recorded materialization. None of the 180 new calls did.
+
+```sh
+for mib in 100 500 1024; do
+  for trial in 1 2 3; do
+    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-mixed-copy $mib)" || exit 1
+  done
+done
+```
+
+| MiB | Mixed insert | Mixed replace | Binary insert | Binary replace |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 2.461 → 0.004 | 2.396 → 0.006 | 0.086 → 0.007 | 0.083 → 0.008 |
+| 500 | 13.156 → 0.009 | 12.974 → 0.008 | 0.381 → 0.010 | 0.375 → 0.011 |
+| 1024 | 25.859 → 0.020 | 25.805 → 0.016 | 0.763 → 0.018 | 0.759 → 0.020 |
+
 ### Selecting Unicode from an unindexed source
 
 A current destination root also supports `insert-buffer-substring` and
 `replace-region-contents` from a source with no usable Unicode root.
-After hooks run, a single run uses the ordinary text splice. For a
-selection across two runs, the Rope core validates the literals and
-retains the destination prefix and suffix. Bytes outside the requested
-range can be invalid. A selection containing raw byte escapes still
-requires writable storage. ASCII from unibyte sources uses the same
-Unicode path. No Elisp or Scheme migration is needed.
+After hooks run, the Rope core validates one or two runs and retains
+the destination prefix and suffix. Bytes outside the requested range
+can be invalid. ASCII from unibyte sources uses the same Unicode path.
+Selections with escapes now use the private splice described above. No Elisp or Scheme migration is needed.
 
 The macOS ARM64 Terminal benchmark inserts 64 KiB of supplementary Han
 characters or replaces one ASCII character with that text. The source
@@ -3561,8 +3612,8 @@ When direct encoding is unavailable, the encoder reads the selected
 Unicode runs into a private buffer before replacing the original range. It
 checks the document version after preparation and conversion. This
 keeps the input intact if encoding fails and avoids a temporary source
-string. Unicode output shares the work buffer's immutable leaves. Byte
-escapes still require writable storage. Pinned layouts and insertion
+string. Unicode output shares the work buffer's immutable leaves.
+Byte escapes can enter private mixed storage. Pinned layouts and insertion
 before markers can still use the legacy path.
 
 The same 64 KiB ASCII region was encoded with UTF-8 Unix in place
@@ -3676,8 +3727,8 @@ Unicode text of a conversion buffer. The private splice retains the
 prefix and suffix with their escape flags. Removing the last escape
 publishes Unicode storage directly. A surviving escape keeps the new
 version private. The public replacement API still rejects mixed roots.
-Invalid input producing more byte escapes can still require a writable
-destination. Unindexed input may require a copy of the selection.
+A staged result containing further byte escapes can enter private
+mixed storage. Unindexed input may require a copy of the selection.
 
 Compare 99fd4159ede and this revision with the same updated benchmark
 on ARM64 macOS Terminal. Each process creates five fresh documents of

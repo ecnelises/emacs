@@ -2829,6 +2829,87 @@ emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
     });
 }
 
+// SIZE includes one extra byte per high input byte.  Both callers
+// bound the external run to half a leaf before measuring it.
+static bool
+append_escaped_block (emacs_rope &result, Bytes input, size_t size)
+{
+  auto data = std::make_shared_for_overwrite<unsigned char[]> (size);
+  escape_block (data.get (), input, size);
+  result.copied += size;
+  if (size != 2 * input.size ())
+    return result.index_leaf (std::move (data), size);
+
+  // All bytes were escaped, so every character occupies two bytes
+  // and no newline is possible.  No second scan is needed.
+  static_assert (stride % 2 == 0);
+  size_t count = (size - 1) / stride;
+  std::shared_ptr<Prefix[]> prefixes;
+  if (count)
+    {
+      prefixes.reset (new Prefix[count]);
+      result.extra_bytes += count * sizeof (Prefix);
+      for (size_t i = 0; i < count; ++i)
+        {
+          uint16_t at = (i + 1) * stride, pos = at / 2;
+          prefixes[i] = {at, pos, 0, pos};
+        }
+    }
+  auto n = static_cast<uint16_t> (size);
+  result.append ({std::move (data), std::move (prefixes), size, input.size (),
+                   {0, n, n, n}, uint32_t (input.size ()), true});
+  return true;
+}
+
+emacs_rope *
+emacs_rope_storage_copy (const emacs_rope *base, size_t first, size_t last,
+                         emacs_utf8_chunk left, emacs_utf8_chunk right,
+                         bool binary, size_t chars, size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || first > last || last > base->index.characters ()
+        || (left.size && !left.data) || (right.size && !right.data)
+        || left.size > SIZE_MAX - right.size || chars > bytes
+        || (binary ? chars : bytes) != left.size + right.size
+        || bytes > SIZE_MAX - base->index.bytes ())
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = result->allow_byte8 = true;
+    if (!append_range (*result, *base, 0, first))
+      return nullptr;
+    size_t prefix = result->index.bytes ();
+    Gap runs {{left.data, left.size}, {right.data, right.size}};
+    if (!binary || chars == bytes)
+      {
+        if (!result->fill (runs, 0, bytes))
+          return nullptr;
+      }
+    else
+      for (auto run : {runs.left, runs.right})
+        while (!run.empty ())
+          {
+            Bytes part = run.first (std::min (run.size (), block / 2));
+            size_t high = std::count_if (part.begin (), part.end (),
+                                         [] (unsigned char c) { return c >= 0x80; });
+            if (part.size () + high > bytes - (result->index.bytes () - prefix)
+                || !append_escaped_block (*result, part, part.size () + high))
+              return nullptr;
+            run = run.subspan (part.size ());
+          }
+    if (result->index.bytes () - prefix != bytes
+        || result->index.characters () - first != chars
+        || !append_range (*result, *base, last, base->index.characters ()))
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_encode_splice (const emacs_rope *base, size_t first, size_t last,
                           const emacs_rope *source, size_t start, size_t end,
@@ -2850,31 +2931,7 @@ try
       if (size > bytes - total || input.size () > chars)
         return false;
       chars -= input.size ();
-      auto data = std::make_shared_for_overwrite<unsigned char[]> (size);
-      escape_block (data.get (), input, size);
-      result->copied += size;
-      if (size != 2 * input.size ())
-        return result->index_leaf (std::move (data), size);
-
-      // All bytes were escaped, so every character occupies two bytes
-      // and no newline is possible.  No second scan is needed.
-      static_assert (stride % 2 == 0);
-      size_t count = (size - 1) / stride;
-      std::shared_ptr<Prefix[]> prefixes;
-      if (count)
-        {
-          prefixes.reset (new Prefix[count]);
-          result->extra_bytes += count * sizeof (Prefix);
-          for (size_t i = 0; i < count; ++i)
-            {
-              uint16_t at = (i + 1) * stride, pos = at / 2;
-              prefixes[i] = {at, pos, 0, pos};
-            }
-        }
-      auto n = static_cast<uint16_t> (size);
-      result->append ({std::move (data), std::move (prefixes), size, input.size (),
-                       {0, n, n, n}, uint32_t (input.size ()), true});
-      return true;
+      return append_escaped_block (*result, input, size);
     };
     if (encode_blocks<block / 2> (source, start, end, format, emit) != bytes
         || chars || !append_range (*result, *base, last, base->index.characters ()))
@@ -3513,7 +3570,7 @@ emacs_rope_replace_range (const emacs_rope *base, size_t first, size_t last,
                           const emacs_rope *input, size_t start, size_t end,
                           size_t *allocated)
 {
-  if (base && base->index.mixed ())
+  if ((base && base->index.mixed ()) || (input && input->index.mixed ()))
     {
       *allocated = 0;
       return nullptr;
@@ -3528,7 +3585,7 @@ emacs_rope_storage_replace_range (const emacs_rope *base, size_t first, size_t l
 try
   {
     *allocated = 0;
-    if (!base || !input || input->index.mixed ()
+    if (!base || !input
         || first > last || last > base->index.characters ()
         || start > end || end > input->index.characters ())
       return nullptr;
@@ -3558,7 +3615,7 @@ try
       return nullptr;
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
-    root->allow_byte8 = base->index.mixed ();
+    root->allow_byte8 = base->index.mixed () || input->index.mixed ();
     if (!append_range (*root, *base, 0, first)
         || !append_range (*root, *input, start, end)
         || !append_range (*root, *base, last, base->index.characters ()))

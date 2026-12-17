@@ -1107,13 +1107,21 @@ tick check. The public Elisp and Scheme edit protocols are unchanged.
 Without an enclosing current version, capture can still replay recorded
 changes.
 
-With complete Unicode roots, `insert-buffer-substring` retains the
+With indexed text, `insert-buffer-substring` retains the
 source range directly, including when the source is an indirect view
 or the destination itself. A before-change hook can alter the source.
 The editor now resolves byte positions after that hook and signals an
 error if the source died or the requested characters no longer exist.
 Hooks that edit the source should leave the selected range valid.
 The Elisp signature and Scheme protocol are unchanged.
+
+`insert-buffer-substring` and `replace-region-contents` can copy byte
+escapes between private Rope versions. Binary sources expand high bytes
+into escaped characters in bounded blocks. Overlapping insertions now
+preserve each character's original properties, including through an
+indirect buffer. Remove any workaround that reapplies those properties.
+Elisp and Scheme signatures are unchanged. Pinned or unindexed targets
+may still need writable storage. See [mixed copies](BUFFER.md#copying-mixed-text-between-buffers).
 
 When a destination lacks a full root, insertion and region replacement
 read the selected source leaves directly. A unibyte destination still

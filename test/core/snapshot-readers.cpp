@@ -162,8 +162,20 @@ rewrite_branches ()
     check (copy (encoded) == stored && copy (joined) == text);
     check (!emacs_rope_replace_range (mixed.get (), at, at + 4, joined.get (),
                                       at, at + 1, &bytes));
-    check (!emacs_rope_storage_replace_range (joined.get (), at, at + 1, mixed.get (),
-                                              at, at + 4, &bytes));
+    check (!emacs_rope_replace_range (joined.get (), at, at + 1, mixed.get (),
+                                      at, at + 4, &bytes));
+    auto copied = own (emacs_rope_storage_replace_range (
+      joined.get (), at, at, mixed.get (), at, at + 4, &bytes));
+    check (emacs_rope_has_byte8 (copied.get ()) && copy (copied) == copy (mixed));
+    check (emacs_rope_copied (copied.get ()) == 0);
+    auto overlap = own (emacs_rope_storage_replace_range (
+      mixed.get (), at, at + 2, mixed.get (), at + 1, at + 3, &bytes));
+    auto duplicate = copy (mixed);
+    duplicate.replace (at, 4, duplicate.substr (at + 2, 4));
+    check (copy (overlap) == duplicate);
+    auto strict = own (emacs_rope_storage_replace_range (
+      mixed.get (), at, at + 5, mixed.get (), at + 4, at + 5, &bytes));
+    check (!emacs_rope_has_byte8 (strict.get ()) && copy (strict) == text);
     auto partway = own (emacs_rope_storage_replace_range (
       mixed.get (), at + 1, at + 3, joined.get (), at, at + 1, &bytes));
     check (emacs_rope_has_byte8 (partway.get ()));

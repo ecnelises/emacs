@@ -189,6 +189,51 @@
     (princ (format "%d MiB repair median %.3f ms published=%d/5\n"
                    mib (nth 2 (sort samples #'<)) published))))
 
+(defun core-benchmark-mixed-copy (mib)
+  "Copy a small range from mixed or binary storage into MIB MiB of text."
+  (require 'cf-emacs-refactoring)
+  (let* ((chunk (make-string (ash 1 18) ?𠀀))
+         (raw (apply #'concat (make-list 1024 (unibyte-string 255 0 128 10))))
+         (expected (string-to-multibyte raw))
+         (gc-cons-threshold most-positive-fixnum))
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((base (current-buffer)) (at (1+ (/ (buffer-size) 2))))
+        (dolist (kind '(mixed binary))
+          (dolist (replace '(nil t))
+            (let ((copies 0) samples)
+              (dotimes (_ 5)
+                (with-temp-buffer
+                  (if (eq kind 'mixed)
+                      (insert-buffer-substring base)
+                    (set-buffer-multibyte nil)
+                    (insert "[]"))
+                  (let ((source (current-buffer))
+                        (beg (if (eq kind 'mixed) at 2)))
+                    (goto-char beg)
+                    (insert raw)
+                    (with-temp-buffer
+                      (insert-buffer-substring base)
+                      (goto-char at)
+                      (garbage-collect)
+                      (jank-profiler-reset)
+                      (let ((start (current-time))
+                            (end (+ beg (length raw))))
+                        (if replace
+                            (replace-region-contents at (1+ at) (vector source beg end) 0)
+                          (insert-buffer-substring source beg end))
+                        (push (* 1000 (float-time (time-since start))) samples))
+                      (when (assq 'rope-materialize (jank-profiler-summary))
+                        (cl-incf copies))
+                      (unless (and (= (buffer-size) (+ (* mib (length chunk))
+                                                       (length raw) (if replace -1 0)))
+                                   (equal expected (buffer-substring at (+ at (length raw))))
+                                   (= ?𠀀 (char-before at) (char-after (+ at (length raw)))))
+                        (error "Bad mixed copy"))))))
+              (princ (format "%d MiB %s/%s %.3f ms materialized=%d/5\n"
+                             mib kind (if replace 'replace 'insert)
+                             (nth 2 (sort samples #'<)) copies)))))))))
+
 (defun core-benchmark-raw-source (mib &optional replace)
   "Copy 64 KiB from two raw runs into a MIB MiB Rope, optionally REPLACE."
   (let ((chunk (make-string (* 1024 1024) ?a))
