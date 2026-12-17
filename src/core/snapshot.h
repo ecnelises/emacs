@@ -379,6 +379,11 @@ struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,
                                             const struct emacs_rope *input,
                                             size_t start, size_t end,
                                             size_t *allocated);
+/* Private editor variant.  BASE may contain escape characters.  INPUT
+   must be strict Unicode.  Check the result before exposing a snapshot.  */
+struct emacs_rope *emacs_rope_storage_replace_range (
+  const struct emacs_rope *base, size_t first, size_t last,
+  const struct emacs_rope *input, size_t start, size_t end, size_t *allocated);
 /* Insert immutable PARTS at character OFFSET, retaining their leaves.
    A null SOURCE denotes an empty document for concatenation.  */
 struct emacs_rope *emacs_rope_insert (const struct emacs_rope *source,

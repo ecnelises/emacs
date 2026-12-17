@@ -3512,10 +3512,23 @@ emacs_rope *
 emacs_rope_replace_range (const emacs_rope *base, size_t first, size_t last,
                           const emacs_rope *input, size_t start, size_t end,
                           size_t *allocated)
+{
+  if (base && base->index.mixed ())
+    {
+      *allocated = 0;
+      return nullptr;
+    }
+  return emacs_rope_storage_replace_range (base, first, last, input, start, end, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_replace_range (const emacs_rope *base, size_t first, size_t last,
+                                  const emacs_rope *input, size_t start, size_t end,
+                                  size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!base || !input || base->index.mixed () || input->index.mixed ()
+    if (!base || !input || input->index.mixed ()
         || first > last || last > base->index.characters ()
         || start > end || end > input->index.characters ())
       return nullptr;
@@ -3523,7 +3536,7 @@ try
         && end == input->index.characters ())
       return share_version (*input, true, allocated);
     const auto &cut = input->cut;
-    if (cut && first == last && first == cut->at && !start
+    if (!base->index.mixed () && cut && first == last && first == cut->at && !start
         && end == input->index.characters () && cut->removed.matches (input->index)
         && cut->after.matches (base->index))
       {
@@ -3545,6 +3558,7 @@ try
       return nullptr;
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
+    root->allow_byte8 = base->index.mixed ();
     if (!append_range (*root, *base, 0, first)
         || !append_range (*root, *input, start, end)
         || !append_range (*root, *base, last, base->index.characters ()))

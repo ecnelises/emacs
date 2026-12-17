@@ -112,6 +112,86 @@
               (should (internal--buffer-view-deferred-p))
               (should (equal (buffer-string) (concat edge edge))))))))))
 
+(ert-deftest core-decoding-byte-boundaries ()
+  ;; Vary the distance to the first leaf boundary.  Include malformed
+  ;; sequences followed by complete code points and incomplete tails.
+  (let ((seed 193))
+    (dotimes (i 500)
+      (let* ((bytes (apply #'unibyte-string
+                           (cl-loop repeat (+ 2 (% i 23))
+                                    collect (progn
+                                              (setq seed (logand #x7fffffff
+                                                                 (+ (* seed 1103515245) 12345)))
+                                              (logand (ash seed -16) 255)))))
+             (prefix (make-string (- 32768 (% i 12)) ?x)))
+        (with-temp-buffer
+          (insert (concat prefix (string-to-multibyte bytes)
+                          (string-to-multibyte (byte-to-string 255))))
+          (let ((beg (1+ (length prefix))) (end (1- (point-max))))
+            (should (equal (detect-coding-string bytes)
+                           (detect-coding-region beg end)))
+            (dolist (coding '(utf-8-unix utf-16le-unix japanese-shift-jis latin-1
+                              utf-8-with-signature-dos raw-text-dos emacs-mule))
+              (should (equal (decode-coding-string bytes coding)
+                             (decode-coding-region beg end coding t))))))))))
+
+(ert-deftest core-decoding-mixed-storage ()
+  (require 'cf-emacs-refactoring)
+  (dolist (coding '(utf-8-dos utf-16le-with-signature-dos utf-16 japanese-shift-jis))
+    (let* ((body (apply #'concat (make-list 5000 "日本語\n")))
+           (bytes (encode-coding-string body coding))
+           (expected (decode-coding-string bytes coding))
+           (detected (detect-coding-string bytes t)))
+      (with-temp-buffer
+        (insert "前" (byte-to-string 255) bytes "後")
+        (buffer-enable-undo)
+        (let ((end (1- (point-max))) (right (copy-marker (1- (point-max)) t)))
+          (narrow-to-region 3 end)
+          (jank-profiler-reset)
+          (should (eq detected (detect-coding-region 3 end t)))
+          (should (equal expected (decode-coding-region 3 end coding t)))
+          (should (= (length expected) (decode-coding-region 3 end coding)))
+          (should (= right (point-max) (+ 3 (length expected))))
+          (should (equal expected (buffer-string)))
+          (should-not (assq 'rope-materialize (jank-profiler-summary)))
+          (widen)
+          (should (= (char-after 2) (unibyte-char-to-multibyte 255)))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal (buffer-substring 3 end) (string-to-multibyte bytes)))
+          (delete-region 2 end)
+          (should (internal--buffer-view-deferred-p))
+          (should (equal (buffer-string) "前後")))))))
+
+(ert-deftest core-decoding-mixed-target-hook ()
+  (require 'cf-emacs-refactoring)
+  (dolist (coding '(utf-8-unix japanese-shift-jis))
+    (let* ((text (make-string 20000 ?漢))
+           (bytes (encode-coding-string text coding)))
+      (with-temp-buffer
+        (insert "[]" (byte-to-string 255))
+        (goto-char 2)
+        (let ((target (current-buffer)))
+          (with-temp-buffer
+            (insert bytes)
+            (let ((source (current-buffer)))
+              (with-current-buffer target
+                (setq-local before-change-functions
+                            (list (lambda (&rest _)
+                                    (with-current-buffer source
+                                      (erase-buffer)
+                                      (insert "changed"))
+                                    (garbage-collect)))))
+              (jank-profiler-reset)
+              (should (= (length text)
+                         (decode-coding-region 1 (point-max) coding target)))))
+          (setq-local before-change-functions nil)
+          (should (= 2 (point)))
+          (should (equal text (buffer-substring 2 (+ 2 (length text)))))
+          (should-not (assq 'rope-materialize (jank-profiler-summary)))
+          (delete-region (1- (point-max)) (point-max))
+          (should (internal--buffer-view-deferred-p))
+          (should (equal (concat "[" text "]") (buffer-string))))))))
+
 (ert-deftest core-encoding-target-recovery ()
   ;; Both a direct encoding and a staged conversion can restore the
   ;; original target's Unicode prefix and suffix on the very next edit.

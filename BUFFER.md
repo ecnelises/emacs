@@ -1145,11 +1145,11 @@ Unicode snapshot shares a validated slice. Its cache belongs to this
 revision. A restriction containing any escape yields nil. The full
 private root never enters the snapshot API.
 
-`text_reader_for` remains strict for codecs and external formats. A
-request for writable addresses expands the private version and drops
-its handle. Pinned conversions, byte escapes produced by region
-encoding, unindexed sources and some buffer-to-buffer operations
-can still take that path. `internal--buffer-view-deferred-p` continues
+`text_reader_for` remains strict for Unicode encoders and external
+formats. Decoders and coding detectors use `storage_reader_for` to
+interpret byte escapes. A writable address request expands the
+private version and drops its handle. Pinned conversions, unindexed
+sources and some buffer-to-buffer operations can still take that path. `internal--buffer-view-deferred-p` continues
 to test for a current Unicode root without a writable view. Its nil
 result does not imply that a raw address is already available.
 
@@ -3661,6 +3661,58 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-empty-conversion '(1 100 500))"
 ```
 
+#### Decoding selections with escaped bytes
+
+The region detectors and decoders consume scalar-aligned internal
+character runs. A mixed input can be pinned across a destination hook
+even if the hook rewrites the source. For the shortcut that reuses
+already decoded characters, a strict root proves the absence of byte
+escapes. A mixed root requires checking the selected bytes for C0 and
+C1. Escaped input goes through the byte decoder, including when the
+two bytes of an external UTF-16 code unit occupy different leaves.
+
+An indexed destination accepts a validated Unicode fragment or the
+Unicode text of a conversion buffer. The private splice retains the
+prefix and suffix with their escape flags. Removing the last escape
+publishes Unicode storage directly. A surviving escape keeps the new
+version private. The public replacement API still rejects mixed roots.
+Invalid input producing more byte escapes can still require a writable
+destination. Unindexed input may require a copy of the selection.
+
+Compare 99fd4159ede and this revision with the same updated benchmark
+on ARM64 macOS Terminal. Each process creates five fresh documents of
+supplementary Han characters. At the midpoint it inserts the external
+encoding of 4 KiB of UTF-8 text including LF. The mixed case adds byte
+255 just before the selection. The timer covers in-place decoding.
+Checks of the full result and both neighbors are outside it. Cells
+show medians of three process medians in milliseconds, before → after.
+
+```sh
+for mib in 100 500 1024; do
+  for trial in 1 2 3; do
+    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+      --eval "(dolist (c '(utf-8-dos utf-16le-with-signature-dos))
+                (dolist (keep '(nil t))
+                  (core-benchmark-decoded-selection $mib c keep)))" || exit 1
+  done
+done
+```
+
+| MiB | UTF-8 Unicode | UTF-8 mixed | UTF-16 Unicode | UTF-16 mixed |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 2.794 → 0.016 | 2.480 → 0.015 | 2.771 → 0.018 | 2.588 → 0.016 |
+| 500 | 13.725 → 0.030 | 13.114 → 0.027 | 13.536 → 0.030 | 12.810 → 0.031 |
+| 1024 | 29.932 → 0.052 | 29.747 → 0.047 | 31.502 → 0.052 | 30.193 → 0.054 |
+
+All 180 baseline calls recorded Rope materialization. None of the 180
+indexed calls did. These fixed-codec samples use valid external data.
+The differential test separately checks 500 byte strings against
+string decoding across seven codecs, including malformed sequences.
+The general UTF-8 decoder now advances by logical input offsets so it
+can retry a valid sequence immediately after a malformed one, even
+across leaves. Emacs Mule also distinguishes mixed input from runs
+of existing Unicode characters.
+
 ### In-place region decoding
 
 For a nonempty selection in a document with a full Unicode root, the
@@ -3675,9 +3727,10 @@ insertion order for markers and undo.
 Detection and decoding share the pinned selection. A movable input requires a
 copy of the selection and a private work buffer can hold the entire
 decoded result. The decoder can publish a Unicode root immediately if
-the result replaces the whole document or covers every exact
-change since the previous root. Raw bytes outside the selection,
-incomplete history and pinned layouts can prevent this recovery.
+the result replaces the last escape in indexed storage. For a
+contiguous target, replacing the whole document or covering every
+exact change since the previous root can restore Unicode storage.
+Pinned layouts can prevent this recovery.
 Scratch buffers and output outside Unicode can still need writable
 storage.
 

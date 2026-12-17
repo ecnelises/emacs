@@ -1181,19 +1181,32 @@ alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
 #define UTF_8_BOM_2 0xBB
 #define UTF_8_BOM_3 0xBF
 
-/* A Unicode root cannot contain byte escapes.  In an unindexed
-   multibyte buffer only C0 and C1 introduce raw bytes, so ordinary
-   characters need no second decoding pass.  */
+/* A pinned reader can also refer to private mixed storage.  Only
+   strict roots and ASCII selections can bypass byte decoding.  */
+static bool
+unicode_run_input (const struct detection_input *input)
+{
+  if (!input->reader)
+    return false;
+  if (!input->multibyte)
+    return true;
+#ifdef EMACS_CORE
+  return input->reader->root && !emacs_rope_has_byte8 (input->reader->root);
+#else
+  return false;
+#endif
+}
+
+/* Only C0 and C1 introduce byte escapes in mixed or unindexed
+   multibyte storage.  Ordinary characters need no second decoding.  */
 static bool
 detection_has_only_characters (const struct detection_input *input,
                                ptrdiff_t bytes)
 {
   if (!input->reader || !input->multibyte)
     return false;
-#ifdef EMACS_CORE
-  if (input->reader->root)
+  if (unicode_run_input (input))
     return true;
-#endif
   for (ptrdiff_t pos = 0; pos < bytes; )
     {
       const unsigned char *p = detection_at (input, pos);
@@ -1414,7 +1427,7 @@ static void
 decode_coding_utf_8 (struct coding_system *coding,
                      struct detection_input *input)
 {
-  if (input->reader)
+  if (unicode_run_input (input))
     {
       /* A leading U+FEFF is already decoded text.  */
       CODING_UTF_8_BOM (coding) = utf_without_bom;
@@ -1422,9 +1435,7 @@ decode_coding_utf_8 (struct coding_system *coding,
       return;
     }
 
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   int *charbuf_end = coding->charbuf + coding->charbuf_size;
   ptrdiff_t consumed_chars = 0, consumed_chars_base = 0;
@@ -1438,17 +1449,17 @@ decode_coding_utf_8 (struct coding_system *coding,
       int c1, c2, c3;
 
       src_base = src;
-      ONE_MORE_BYTE (c1);
+      DECODE_BYTE (c1);
       if (! UTF_8_3_OCTET_LEADING_P (c1))
 	src = src_base;
       else
 	{
-	  ONE_MORE_BYTE (c2);
+	  DECODE_BYTE (c2);
 	  if (! UTF_8_EXTRA_OCTET_P (c2))
 	    src = src_base;
 	  else
 	    {
-	      ONE_MORE_BYTE (c3);
+	      DECODE_BYTE (c3);
 	      if (! UTF_8_EXTRA_OCTET_P (c3))
 		src = src_base;
 	      else
@@ -1462,6 +1473,9 @@ decode_coding_utf_8 (struct coding_system *coding,
 	    }
 	}
     }
+  /* A failed signature probe rewound every byte it inspected.  */
+  if (src == coding->consumed)
+    consumed_chars = 0;
   CODING_UTF_8_BOM (coding) = utf_without_bom;
 
   while (1)
@@ -1474,46 +1488,25 @@ decode_coding_utf_8 (struct coding_system *coding,
       if (charbuf >= charbuf_end)
 	break;
 
-      /* In the simple case, rapidly handle ordinary characters */
-      if (multibytep && ! eol_dos
-	  && charbuf < charbuf_end - 6 && src < src_end - 6)
-	{
-	  while (charbuf < charbuf_end - 6 && src < src_end - 6)
-	    {
-	      c1 = *src;
-	      if (c1 & 0x80)
-		break;
-	      src++;
-	      consumed_chars++;
-	      *charbuf++ = c1;
+      /* Widen ASCII only up to this leaf's boundary.  */
+      if (multibytep && !eol_dos && src < src_end)
+        {
+          const unsigned char *p = detection_at (input, src);
+          ptrdiff_t stop = min (src_end - src, charbuf_end - charbuf);
+          if (input->reader)
+            stop = min (stop, input->reader->end - input->start - src);
+          ptrdiff_t n = 0;
+          while (n < stop && ASCII_CHAR_P (p[n]))
+            *charbuf++ = p[n++];
+          if (n)
+            {
+              src += n;
+              consumed_chars += n;
+              continue;
+            }
+        }
 
-	      c1 = *src;
-	      if (c1 & 0x80)
-		break;
-	      src++;
-	      consumed_chars++;
-	      *charbuf++ = c1;
-
-	      c1 = *src;
-	      if (c1 & 0x80)
-		break;
-	      src++;
-	      consumed_chars++;
-	      *charbuf++ = c1;
-
-	      c1 = *src;
-	      if (c1 & 0x80)
-		break;
-	      src++;
-	      consumed_chars++;
-	      *charbuf++ = c1;
-	    }
-	  /* If we handled at least one character, restart the main loop.  */
-	  if (src != src_base)
-	    continue;
-	}
-
-      ONE_MORE_BYTE (c1);
+      DECODE_BYTE (c1);
       if (c1 < 0)
 	{
 	  c = - c1;
@@ -1533,7 +1526,7 @@ decode_coding_utf_8 (struct coding_system *coding,
 	}
       else
 	{
-	  ONE_MORE_BYTE (c2);
+	  DECODE_BYTE (c2);
 	  if (c2 < 0 || ! UTF_8_EXTRA_OCTET_P (c2))
 	    goto invalid_code;
 	  if (UTF_8_2_OCTET_LEADING_P (c1))
@@ -1547,7 +1540,7 @@ decode_coding_utf_8 (struct coding_system *coding,
 	    }
 	  else
 	    {
-	      ONE_MORE_BYTE (c3);
+	      DECODE_BYTE (c3);
 	      if (c3 < 0 || ! UTF_8_EXTRA_OCTET_P (c3))
 		goto invalid_code;
 	      if (UTF_8_3_OCTET_LEADING_P (c1))
@@ -1560,7 +1553,7 @@ decode_coding_utf_8 (struct coding_system *coding,
 		}
 	      else
 		{
-		  ONE_MORE_BYTE (c4);
+		  DECODE_BYTE (c4);
 		  if (c4 < 0 || ! UTF_8_EXTRA_OCTET_P (c4))
 		    goto invalid_code;
 		  if (UTF_8_4_OCTET_LEADING_P (c1))
@@ -1572,7 +1565,7 @@ decode_coding_utf_8 (struct coding_system *coding,
 		    }
 		  else
 		    {
-		      ONE_MORE_BYTE (c5);
+		      DECODE_BYTE (c5);
 		      if (c5 < 0 || ! UTF_8_EXTRA_OCTET_P (c5))
 			goto invalid_code;
 		      if (UTF_8_5_OCTET_LEADING_P (c1))
@@ -1596,13 +1589,13 @@ decode_coding_utf_8 (struct coding_system *coding,
     invalid_code:
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = ASCII_CHAR_P (c) ? c : BYTE8_TO_CHAR (c);
     }
 
  no_more_source:
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -2496,7 +2489,7 @@ decode_coding_emacs_mule (struct coding_system *coding,
 {
   /* Mule designations and composition headers require raw high bytes,
      which cannot occur in a Unicode root.  */
-  if (input->reader)
+  if (unicode_run_input (input))
     {
       decode_unicode_runs (coding, input);
       return;
@@ -8688,6 +8681,8 @@ decoded_region_slice (struct coding_system *coding, struct text_reader *reader,
   Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
   if (!NILP (CODING_ATTR_POST_READ (attrs))
       || !NILP (get_translation_table (attrs, false, NULL))
+      || (coding->src_multibyte
+          && !detection_has_only_characters (&input, coding->src_bytes))
       || !preserves_unicode_region (coding, &input))
     return Qnil;
   enum emacs_utf8_eol format = region_eol_format (coding);
@@ -8753,7 +8748,7 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     r.input.data = SDATA (coding->src_object) + from_byte;
   else
     {
-      reader = text_reader_for (current_buffer);
+      reader = storage_reader_for (current_buffer);
       r.input.reader = &reader;
       r.input.start = from_byte;
       r.input.multibyte = coding->src_multibyte;
@@ -8834,7 +8829,7 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
                        Lisp_Object *owner, ptrdiff_t from, ptrdiff_t from_byte)
 {
   bool detect = CODING_REQUIRE_DETECTION (coding);
-  *input = text_reader_for (current_buffer);
+  *input = storage_reader_for (current_buffer);
   if (!text_reader_pin (input, owner))
     {
       ptrdiff_t bytes = coding->src_bytes;
@@ -8968,7 +8963,7 @@ decode_coding_object (struct coding_system *coding,
           && CODING_UTF_16_BOM (coding) == utf_detect_bom
           && (coding->mode & CODING_MODE_LAST_BLOCK))
         {
-          struct text_reader probe = text_reader_for (current_buffer);
+          struct text_reader probe = storage_reader_for (current_buffer);
           coding->src_pos_byte = from_byte;
           detect_coding (coding, &probe);
           /* With no signature the general decoder uses the configured
@@ -9139,7 +9134,7 @@ decode_coding_object (struct coding_system *coding,
     && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
     && (NILP (src_object) || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
     && !XBUFFER (dst_object)->text->inhibit_shrinking
-    && buffer_text_rope (XBUFFER (dst_object));
+    && buffer_storage_rope (XBUFFER (dst_object));
   /* Use the pinned version across destination hooks.  Borrow movable
      string bytes only now, after hooks that can mutate them or run GC.  */
   if (reader && BUFFERP (dst_object) && coding->dst_multibyte)
@@ -9180,7 +9175,7 @@ decode_coding_object (struct coding_system *coding,
       if (NILP (Fbuffer_live_p (dst_object)))
         error ("Buffer killed while decoding");
       set_buffer_internal (XBUFFER (dst_object));
-      if (version != CHARS_MODIFF || !current_buffer_rope ())
+      if (version != CHARS_MODIFF || !buffer_storage_rope (current_buffer))
         error ("Destination changed while decoding");
       coding->dst_object = dst_object;
       coding->dst_pos = PT;
@@ -10261,7 +10256,7 @@ highest priority.  */)
   from_byte = CHAR_TO_BYTE (from);
   to_byte = CHAR_TO_BYTE (to);
 
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   struct detection_input input = {
     .reader = &reader, .start = from_byte,
     .multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters))
@@ -10355,7 +10350,7 @@ start_coding_scan (struct coding_scan *scan, Lisp_Object string,
     return false;
   if (!STRINGP (string))
     {
-      scan->reader = text_reader_for (current_buffer);
+      scan->reader = storage_reader_for (current_buffer);
       text_reader_pin (&scan->reader, &scan->owner);
     }
   return true;

@@ -501,8 +501,13 @@ UTF-16 decoder, `decode-coding-region` now pins a complete Unicode source
 for a string result or a different destination at any selection size.
 Destination hooks see the same behavior as for short reads below.
 The selection size is measured in internal bytes. A Unicode root can
-contain a seven-bit ISO-2022 escape sequence. Raw non-Unicode input
-and unibyte buffers still need the compatibility path.
+contain a seven-bit ISO-2022 escape sequence. Private mixed roots
+also support detection and decoding across leaves. A valid Unicode
+result shares the destination's unaffected ranges even when other
+byte escapes remain. A mixed version stays private until its last
+escape disappears. Unindexed and unibyte buffers can still require
+a selection copy. Elisp and Scheme calls are unchanged. See
+[measurements and limitations](BUFFER.md#decoding-selections-with-escaped-bytes).
 
 DOS conversion in these decoders now preserves characters following
 a lone CR. For example, decoding `"a\r漢\r\n"` with `shift_jis-dos`
@@ -521,7 +526,7 @@ hook may replace the source and run GC. Decoding still uses the original
 selection. To include a source edit in the result, make that edit before
 calling the decoder and recompute the bounds. String results also avoid
 moving the source gap. Emacs Mule and CCL now read across leaves too.
-A movable source without a Unicode root still requires a private copy.
+A movable source without an indexed root still requires a private copy.
 Remove workarounds that reinsert a character after a lone CR when using
 `emacs-mule-dos`. Elisp and Scheme signatures are unchanged.
 When only line endings change, eligible decoders now reuse Unicode

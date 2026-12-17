@@ -1509,6 +1509,14 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
       XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
       record_gc_roots (&candidate, 1);
     }
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  else if (bytes && !current_buffer->text->inhibit_shrinking)
+    {
+      candidate = buffer_range_edit (begin_storage_edit (), PT, PT, input, BEG, chars);
+      if (!NILP (candidate))
+        record_gc_roots (&candidate, 1);
+    }
+#endif
   if (bytes)
     {
       bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
@@ -1519,6 +1527,9 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
     }
   else if (!NILP (candidate))
     publish_buffer_edit (candidate);
+  /* A private mixed version belongs only to the buffer.  */
+  if (!NILP (candidate) && emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
+    candidate = Qnil;
   return unbind_to (refs, candidate);
 }
 
@@ -1685,9 +1696,9 @@ buffer_range_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   if (!next || !source)
     return Qnil;
   size_t allocated;
-  next->rope = emacs_rope_replace_range (current_buffer_rope (), from - BEG,
-                                         to - BEG, source, start - BEG,
-                                         start - BEG + chars, &allocated);
+  next->rope = emacs_rope_storage_replace_range (
+    buffer_storage_rope (current_buffer), from - BEG, to - BEG,
+    source, start - BEG, start - BEG + chars, &allocated);
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2015,11 +2026,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (encoded)
+    candidate = encoded_candidate (new, encoded, from, to);
+  /* A strict fragment or a decoded work buffer can replace the last
+     escape or leave other escapes on either side of the selection.  */
+  else if (!span && (fragment || (insbuf && buffer_text_rope (insbuf)))
+           && !current_buffer->text->inhibit_shrinking && !current_buffer_rope ()
+           && buffer_storage_rope (current_buffer))
+    candidate = buffer_range_edit (begin_storage_edit (), from, to,
+                                   insbuf ? buffer_text_rope (insbuf) : XSNAPSHOT (new)->rope,
+                                   insbuf ? insbeg : BEG, inschars);
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
-  if (encoded)
-    candidate = encoded_candidate (new, encoded, from, to);
   else if (span && !current_buffer->text->inhibit_shrinking && current_buffer_rope ())
     {
       if (span->completes_full_text)

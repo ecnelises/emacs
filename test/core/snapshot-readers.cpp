@@ -160,6 +160,19 @@ rewrite_branches ()
     auto stored = copy (mixed);
     stored.replace (at + 2, 4, reinterpret_cast<const char *> (escaped), output.size () + 4);
     check (copy (encoded) == stored && copy (joined) == text);
+    check (!emacs_rope_replace_range (mixed.get (), at, at + 4, joined.get (),
+                                      at, at + 1, &bytes));
+    check (!emacs_rope_storage_replace_range (joined.get (), at, at + 1, mixed.get (),
+                                              at, at + 4, &bytes));
+    auto partway = own (emacs_rope_storage_replace_range (
+      mixed.get (), at + 1, at + 3, joined.get (), at, at + 1, &bytes));
+    check (emacs_rope_has_byte8 (partway.get ()));
+    check (copy (partway) == text.substr (0, at) + "\xc0\x80" + text[at] + "\xc1\xbf"
+           + text.substr (at));
+    auto restored = own (emacs_rope_storage_replace_range (
+      partway.get (), at, at + 4, joined.get (), at, at + 1, &bytes));
+    check (!emacs_rope_has_byte8 (restored.get ()) && copy (restored) == text);
+    check (emacs_rope_shared_pages (restored.get ()) > 0);
     auto stats = emacs_rope_line_statistics (joined.get ());
     check (stats.lines == 3 && stats.longest == text.size () - at - 32);
     current = joined;

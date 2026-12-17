@@ -1192,6 +1192,36 @@ With SEPARATE, insert the result from another source buffer."
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib coding (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-decoded-selection (mib coding keep)
+  "Decode a 4 KiB sample in MIB MiB of text, retaining another escape if KEEP."
+  (require 'cf-emacs-refactoring)
+  (let* ((chunk (make-string (ash 1 18) ?𠀀))
+         (body (apply #'concat (make-list 512 "中𠀀\n")))
+         (encoded (encode-coding-string body coding))
+         (gc-cons-threshold most-positive-fixnum)
+         (copies 0) samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (dotimes (_ mib) (insert chunk))
+        (goto-char (1+ (/ (buffer-size) 2)))
+        (when keep (insert (byte-to-string 255)))
+        (let ((at (point)))
+          (insert encoded)
+          (garbage-collect)
+          (jank-profiler-reset)
+          (let* ((start (current-time))
+                 (n (decode-coding-region at (point) coding)))
+            (push (* 1000 (float-time (time-since start))) samples)
+            (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+            (unless (and (= n (length body))
+                         (equal body (buffer-substring at (+ at n)))
+                         (= (char-before at) (if keep (unibyte-char-to-multibyte 255) ?𠀀))
+                         (= (char-after (+ at n)) ?𠀀))
+              (error "Incorrect decoded selection"))))))
+    (princ (format "%d MiB %s/%s %.3f ms materialized=%d/5\n"
+                   mib (if keep 'mixed 'unicode) coding
+                   (nth 2 (sort samples #'<)) copies))))
+
 (defun core-benchmark-encoded-selection (mib coding same)
   "Encode 4 KiB into MIB MiB of Unicode using CODING, in place if SAME."
   (require 'cf-emacs-refactoring)
