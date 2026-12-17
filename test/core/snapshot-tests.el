@@ -1021,9 +1021,10 @@
                  (after-change-functions
                   (list (lambda (&rest _)
                           (core-snapshot--published expected)))))
-            (should (eq (and seed t) (internal--buffer-view-deferred-p)))
+            (should (internal--buffer-view-deferred-p))
+            (unless seed (decode-coding-region 4 5 'raw-text t))
             (transpose-regions 2 3 (- (1+ end) (length right)) (1+ end) fixed)
-            (should (eq (and seed t) (internal--buffer-view-deferred-p)))
+            (should (internal--buffer-view-deferred-p))
             (should (= (gap-position) 4))
             (should (= (marker-position mark) (if fixed 2 end)))
             (should (= (point) (if fixed 4 (+ 3 (length right)))))
@@ -3635,6 +3636,39 @@
               (should (internal--buffer-view-deferred-p)))
           (kill-buffer view))))))
 
+(ert-deftest core-snapshot-republish-after-raw-read ()
+  (dolist (kind '(case subst table transpose))
+    (with-temp-buffer
+      (let* ((text "前a漢が한𠀀b後")
+             (expected (pcase kind
+                         ('case "前A漢が한𠀀B後")
+                         ('subst "前a字が한𠀀b後")
+                         ('table "前a漢が한𠀁b後")
+                         ('transpose "前b漢が한𠀀a後"))))
+        (insert text)
+        (let ((old (internal--buffer-snapshot)))
+          ;; The general decoder can request a contiguous source again.
+          (decode-coding-region 5 6 'raw-text t)
+          (buffer-enable-undo)
+          (let ((after-change-functions
+                 (list (lambda (&rest _)
+                         (should (internal--buffer-view-deferred-p))
+                         (core-snapshot--published expected)))))
+            (pcase kind
+              ('case (upcase-region 2 9))
+              ('subst (subst-char-in-region 2 9 ?漢 ?字))
+              ('table (let ((table (make-char-table 'translation-table)))
+                        (aset table ?𠀀 ?𠀁)
+                        (translate-region-internal 2 9 table)))
+              ('transpose (transpose-regions 2 3 8 9))))
+          (should (internal--buffer-view-deferred-p))
+          (should (equal text (internal--snapshot-copy-text old)))
+          (core-snapshot--published expected)
+          (primitive-undo 1 buffer-undo-list)
+          (core-snapshot--published text)
+          (set-buffer-multibyte nil)
+          (should (equal (buffer-string) (encode-coding-string text 'utf-8-unix))))))))
+
 (ert-deftest core-snapshot-deferred-splice ()
   ;; Start with a populated view.  Exercise both directions, a deletion
   ;; across the split, an edit at the split, and growth without motion.
@@ -3652,8 +3686,9 @@
           (goto-char gap)
           (insert "x")
           (delete-char -1)
+          (should-not (internal--buffer-view-deferred-p))
           (let ((old (internal--buffer-snapshot)))
-            (should-not (internal--buffer-view-deferred-p))
+            (should (internal--buffer-view-deferred-p))
             (buffer-enable-undo)
             (goto-char 4)
             (pcase kind
@@ -3678,8 +3713,9 @@
       (with-temp-buffer
         (core-test-use-gap)
         (insert "前後")
-        (internal--buffer-snapshot)
         (should-not (internal--buffer-view-deferred-p))
+        (internal--buffer-snapshot)
+        (should (internal--buffer-view-deferred-p))
         (goto-char 2)
         (should (= 4 (cadr (insert-file-contents path))))
         (should (internal--buffer-view-deferred-p))

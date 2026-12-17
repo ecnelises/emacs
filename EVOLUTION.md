@@ -636,11 +636,13 @@ text with the old root. With undo disabled and no fontification callback, the ed
 skips the unused undo string.
 
 The editor now computes the gap's byte offset in the new root without
-requesting the old byte array. On the malloc backend, an exchange
-keeps an already deferred view lazy. A populated view becomes deferred
-when updating it would write at least 1 MiB. This includes the middle
-when the two ranges differ in character or byte length. See BUFFER.md
-for the four benchmark sizes and the cost of subsequent raw access.
+requesting the old byte array. On the default backend the same publication
+rule applies to exchanges, translations, substitutions, case conversions
+and splices. A complete nonempty version replaces any unpinned writable
+layout regardless of edit size. Native code must also reacquire raw
+addresses after a full snapshot capture, even if the modification tick
+stays unchanged. Elisp and Scheme calls are unchanged. See the
+[release measurements](BUFFER.md#publishing-after-a-raw-read).
 
 Keeping markers fixed also keeps point at a valid character boundary.
 For example, after transposing the first two characters of `a中b` with

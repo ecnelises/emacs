@@ -55,8 +55,18 @@ extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
 extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
                                             size_t);
 extern Lisp_Object detached_snapshot (struct Lisp_Snapshot *, size_t);
-extern void restore_rope_changes (const struct emacs_rope *,
-                                  const struct emacs_rope *, size_t, size_t);
+/* A complete successor replaces every unpinned writable layout.  */
+static inline bool
+buffer_edit_needs_copy (void)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  return current_buffer->text->inhibit_shrinking && current_buffer->text->beg;
+#else
+  return true;
+#endif
+}
+
+extern void write_pinned_range (const struct emacs_rope *, ptrdiff_t, ptrdiff_t);
 extern void insert_snapshot_text (Lisp_Object);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
 extern void publish_buffer_edit (Lisp_Object);

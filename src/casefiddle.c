@@ -636,9 +636,9 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
     }
   else
     {
-      if (run.first >= 0)
-        restore_rope_changes (source, next->rope, CHAR_TO_BYTE (run.first) - BEG_BYTE,
-                              CHAR_TO_BYTE (run.last) - BEG_BYTE);
+      if (run.first >= 0 && buffer_edit_needs_copy ())
+        write_pinned_range (next->rope, CHAR_TO_BYTE (run.first),
+                            CHAR_TO_BYTE (run.last));
       note_prepared_change (*start);
       publish_buffer_edit (candidate);
     }

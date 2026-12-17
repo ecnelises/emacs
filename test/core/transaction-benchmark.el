@@ -337,25 +337,38 @@
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
-(defun core-benchmark-rooted-splice (mib)
-  "Time the first midpoint insertion into MIB MiB of populated Han text."
+(defun core-benchmark-rooted-splice (mib &optional transpose)
+  "Time a midpoint insertion into MIB MiB after a raw read.
+With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
   (dotimes (_ 3)
     (garbage-collect)
     (with-temp-buffer
       (core-test-use-gap)
-      (insert (make-string (ash mib 18) ?𠀀))
+      (insert "𠀁" (make-string (1- (ash mib 18)) ?𠀀))
       (goto-char (1+ (/ (buffer-size) 2)))
       (let ((old (internal--buffer-snapshot)))
+        ;; The first full capture may already have released the layout.
+        (decode-coding-region 1 2 'raw-text t)
         (when (internal--buffer-view-deferred-p)
           (error "Expected a populated view"))
-        (let ((start (current-time)))
-          (insert "中")
-          (let ((ms (* 1000 (float-time (time-since start)))))
-            (unless (and (= (buffer-size) (1+ (internal--snapshot-length old)))
-                         (= (char-before) ?中) (= (char-after) ?𠀀))
+        (let* ((before (alist-get 'rss (process-attributes (emacs-pid))))
+               (start (current-time)))
+          (if transpose
+              (transpose-regions 1 2 (1- (point-max)) (point-max) t)
+            (insert "中"))
+          (let ((ms (* 1000 (float-time (time-since start))))
+                (after (alist-get 'rss (process-attributes (emacs-pid)))))
+            (unless (and (equal "𠀁" (internal--snapshot-copy-text old 0 1))
+                         (if transpose
+                             (and (= (char-after 1) ?𠀀)
+                                  (= (char-before (point-max)) ?𠀁))
+                           (and (= (buffer-size) (1+ (internal--snapshot-length old)))
+                                (= (char-before) ?中) (= (char-after) ?𠀀))))
               (error "Unexpected splice result"))
-            (princ (format "%d MiB midpoint %.3f ms deferred=%S\n"
-                           mib ms (internal--buffer-view-deferred-p)))))))))
+            (princ (format "%d MiB %s %.3f ms deferred=%S RSS delta %s KiB\n"
+                           mib (if transpose "swap" "midpoint") ms
+                           (internal--buffer-view-deferred-p)
+                           (if (and before after) (- after before) "unknown")))))))))
 
 (defun core-benchmark-deferred-growth (mib)
   "Grow an existing MIB MiB deferred buffer and replace two ranges."

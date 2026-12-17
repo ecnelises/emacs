@@ -428,9 +428,9 @@ of both sides of the gap without moving the text.  In a 500 MiB
 macOS test this reduced peak memory from 1034 MiB to 532 MiB.
 
 On the default macOS and Linux builds, a full Unicode Rope can hold
-the only copy of a buffer's text.  Ordinary insertions, deletions and
-replacements can release the writable gap buffer completely.  This
-also applies to the first small insertion with a current root.  Four
+the only copy of a buffer's text.  Publishing any full nonempty root
+releases the unpinned writable layout, including after small captures,
+case conversion, translation, substitution and transposition.  Four
 copies of a 500 MiB document can share the leaves and edit independently
 without reserving four more 500 MiB address ranges.  See BUFFER.md for
 virtual and resident memory measurements.

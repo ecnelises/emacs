@@ -1709,9 +1709,21 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   s->leaf_start = s->leaf_end = 0;
   /* A complete successor also supplies the deferred view.  A partial
      capture must leave the rest of the old text available.  */
-  if (origin != BEG_BYTE || s->bytes != BUF_Z_BYTE (owner) - BEG_BYTE)
+  bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
+  if (!complete)
     (void) BUF_BEG_ADDR (owner);
   owner->snapshot_root_ = result;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  /* Once the complete root is visible, readers can reconstruct a raw
+     layout from it.  An empty buffer can still hold staged input.  */
+  if (complete)
+    {
+      if (s->bytes)
+        discard_buffer_view (owner);
+      if (!owner->text->beg)
+        BUF_GAP_SIZE (owner) = min (BUF_GAP_SIZE (owner), GAP_BYTES_DFL);
+    }
+#endif
   struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
     {
@@ -1984,12 +1996,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
         memory_full (bytes);
       return unbind_to (roots, Qnil);
     }
-  Lisp_Object result = publish_snapshot (s, allocated);
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-  if (whole)
-    discard_buffer_view (current_buffer);
-#endif
-  return unbind_to (roots, result);
+  return unbind_to (roots, publish_snapshot (s, allocated));
 }
 
 /* Detached roots own their leaves independently of any source buffer.
@@ -3277,16 +3284,13 @@ compareseq_early_abort (struct context *ctx)
 
 
 #ifdef EMACS_CORE
-/* Materialize just the changed range on either side of the existing
-   gap.  GPT_BYTE already names the split in the new version.  */
-static void
-restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
-                    ptrdiff_t to)
+/* Only pinned or non-deferable layouts survive full publication.
+   GPT_BYTE already names the split in the new version.  */
+void
+write_pinned_range (const struct emacs_rope *root, ptrdiff_t from, ptrdiff_t to)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (!current_buffer->text->beg)
+  if (!buffer_edit_needs_copy ())
     return;
-#endif
   while (from < to)
     {
       ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
@@ -3294,29 +3298,6 @@ restore_rope_range (const struct emacs_rope *root, ptrdiff_t from,
                                    BYTE_POS_ADDR (from)))
         emacs_abort ();
       from = stop;
-    }
-}
-
-/* For byte-preserving edits, shared ranges already have the right
-   contents in the writable view.  Boundary leaves may have split.  */
-void
-restore_rope_changes (const struct emacs_rope *source,
-                      const struct emacs_rope *result, size_t first, size_t after)
-{
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (!current_buffer->text->beg)
-    return;
-#endif
-  while (first < after)
-    {
-      size_t n, old;
-      const unsigned char *data = emacs_rope_span (result, first, &n);
-      const unsigned char *prior = emacs_rope_span (source, first, &old);
-      eassert (n && old);
-      size_t finish = min (after, first + min (n, old));
-      if (data != prior)
-        restore_rope_range (result, BEG_BYTE + first, BEG_BYTE + finish);
-      first = finish;
     }
 }
 
@@ -3367,7 +3348,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
             record_change (BEG + pos, 1);
           }
 
-      restore_rope_changes (source, next->rope, first, after);
+      write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);
     }
   note_prepared_change (start);
   publish_buffer_edit (candidate);
@@ -3730,7 +3711,7 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
                                                    BUF_TS_LINECOL_POINT (current_buffer));
   struct ts_linecol last = treesit_linecol_maybe (run.after, to, first);
 #endif
-  restore_rope_changes (source, next->rope, from - BEG_BYTE, to - BEG_BYTE);
+  write_pinned_range (next->rope, from, to);
   note_prepared_change (start);
   publish_buffer_edit (candidate);
   unbind_to (refs, Qnil);
@@ -3763,7 +3744,7 @@ translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
   Lisp_Object candidate = next
     ? build_buffer_edit (next, pos, pos + 1, buf, width, 1) : Qnil;
   if (!NILP (candidate))
-    restore_rope_range (next->rope, byte, byte + width);
+    write_pinned_range (next->rope, byte, byte + width);
   else
 #endif
     memcpy (BYTE_POS_ADDR (byte), buf, width);
@@ -5803,31 +5784,22 @@ ring.  */)
   if (next)
     {
       bool separate = len1 == len2 && len1_byte == len2_byte;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-      /* A shifted middle can span the entire buffer.  Invalidate the
-         writable view before moving the split.  No address requests or
-         callbacks until the new full root has been published.  */
-      ptrdiff_t affected = separate ? len1_byte + len2_byte
-                                   : end2_byte - start1_byte;
-      if (affected >= BUFFER_VIEW_DEFER_THRESHOLD)
-        discard_buffer_view (current_buffer);
-#endif
       if (start1 < GPT && GPT < end2)
         {
           size_t offset;
           if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
             emacs_abort ();
           GPT_BYTE = BEG_BYTE + offset;
-          if (GAP_SIZE && current_buffer->text->beg)
+          if (GAP_SIZE && buffer_edit_needs_copy ())
             current_buffer->text->beg[offset] = 0;
         }
       if (separate)
         {
-          restore_rope_range (next->rope, start1_byte, end1_byte);
-          restore_rope_range (next->rope, start2_byte, end2_byte);
+          write_pinned_range (next->rope, start1_byte, end1_byte);
+          write_pinned_range (next->rope, start2_byte, end2_byte);
         }
       else
-        restore_rope_range (next->rope, start1_byte, end2_byte);
+        write_pinned_range (next->rope, start1_byte, end2_byte);
     }
   else
 #endif

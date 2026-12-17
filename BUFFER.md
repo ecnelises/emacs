@@ -139,12 +139,10 @@ does not collapse positions.
 In the editor, preparation runs before building the candidate, and
 undo recording can still read the original root. The writer pins the
 candidate across fontification. The new root supplies the byte offset
-of the existing gap character position. With equal character and byte
-lengths, the affected span counts only the two ranges. Otherwise it
-includes the middle. On the malloc backend, if the view is deferred
-or this span reaches 1 MiB in an unpinned buffer, only the logical
-split needs updating. Smaller swaps in populated views refresh the affected
-bytes immediately. Fixed markers and point use the new scalar index
+of the existing gap character position. Only the logical split needs
+updating on an unpinned default layout. Pinned layouts need both ranges
+updated, including the middle when character or byte lengths differ.
+Fixed markers and point use the new scalar index
 to repair byte positions.
 The after-change hook sees the published version. Without a current
 root the editor retains the contiguous swap path.
@@ -170,8 +168,8 @@ the timer. Results depend on page sharing and marker placement.
 A separate 2,500-case randomized check compared mixed-width text,
 point byte positions and the writable bytes after dropping the root.
 
-To isolate the cost of refreshing a populated view, start each trial
-with the gap in the middle and capture the root after insertion.
+These earlier trials started with the gap in the middle and captured
+the root after insertion. A full capture now releases that layout.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
@@ -248,7 +246,8 @@ For a current full Unicode root, `translate-region-internal` uses
 `emacs_rope_map` when intermediate states are unobserved. Each changed
 run uses the same temporary area of at most 32 KiB. The writer records
 individual undo entries by comparing only unshared spans of the two
-versions, refreshes changed ranges in the gap view, and publishes once.
+versions and publishes once. Only pinned or non-deferable layouts
+need the changed bytes written back.
 No matches leave the original root current.
 
 Properties, overlays, fontifiers and active or pending after-change
@@ -411,8 +410,8 @@ the change adds or removes a newline.
 
 The editor runs the before-change hook only after finding a match. It
 builds the successor from the post-hook root, records undo against that
-root and writes changed spans on either side of the existing gap. The
-gap stays at its old position. The new root is available to after-change
+root and publishes without updating an unpinned writable layout.
+The logical gap stays at its old position. The new root is available to after-change
 hooks and later splices. Dense rewrites can still copy every leaf, and
 recording one undo entry per occurrence adds work for undo-enabled buffers.
 
@@ -572,6 +571,38 @@ The previous reservations were mostly untouched. RSS excludes neither
 allocator caches nor other live objects. These are point samples,
 not peak usage or the cost of forcing all four raw views.
 
+#### Publishing after a raw read
+
+`install_snapshot` now releases the unpinned writable layout on every
+full nonempty publication. This also covers short raw captures and
+same-width edits. Partial snapshots preserve the inaccessible text.
+An empty buffer can still have decoder input staged inside the gap.
+A pinned reader needs its existing bytes updated until it finishes.
+
+The following macOS ARM64 Terminal trials swap two four-byte Han
+characters at opposite ends after forcing a raw read. Run each size
+in a separate process. The timer includes the synchronous release.
+RSS deltas compare samples immediately before and after the swap.
+They exclude the peak during the earlier raw read. Each column gives
+the median of three runs compared with `86503e8e4d8`.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-rooted-splice 100 t)'
+```
+
+| MiB | Previous ms | Release ms | Previous RSS change KiB | Release RSS change KiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.043 | 0.049 | 32 | -1008 |
+| 16 | 0.046 | 0.115 | 16 | -16368 |
+| 100 | 0.057 | 0.636 | 16 | -102400 |
+| 500 | 0.079 | 3.027 | 32 | -512000 |
+
+With the 500 MiB view already populated the first edit trades about
+3 ms for the release of 500 MiB. Repeated raw reads between edits can
+therefore be expensive. The peak during setup was 1530.4 MiB in both
+builds, including the original input string.
+
 #### Cost of releasing a populated view
 
 In this earlier benchmark the first rooted edit released an existing raw
@@ -667,9 +698,9 @@ and shares that range with the current root. This costs an extra splice
 per intermediate version. A large number of edits can therefore incur
 index construction costs. The last effective edit uses the final root
 directly. A raw access can populate the view between edits.
-The next rooted splice can invalidate it again. Same-width bulk
-substitution, translation and case
-conversion skip the changed-leaf copy while the view remains deferred.
+The next full publication releases it again. Same-width substitution,
+translation and case conversion no longer compare leaves to maintain
+an unpinned copy.
 
 Run the following with each Terminal binary. Each trial starts with
 a deferred U+20000 document, inserts 48 KiB of Hangul at the midpoint,
@@ -2211,9 +2242,9 @@ Pinned layouts, raw decoder growth and buffers lacking a full root
 retain ordinary gap operations. Their allocations still scale with
 text size.
 
-Run the following with each Terminal build. Each trial inserts U+20000
-repeatedly as one string, then takes the first snapshot, leaving a
-populated view and the gap at EOF. The timer covers inserting 中 at
+The earlier trials below inserted U+20000 repeatedly and took the
+first snapshot, leaving a populated view and the gap at EOF. The
+current benchmark explicitly requests raw bytes after capture. The timer covers inserting 中 at
 the midpoint. Undo is disabled. Setup, positioning and checking the
 new length and adjacent characters are outside the timer.
 
