@@ -3766,6 +3766,38 @@
                 (should (equal expected (core-snapshot--file-bytes path)))
                 (when root (should (eq root (internal--snapshot-root))))))))))))
 
+(ert-deftest core-snapshot-write-stream-signature ()
+  (ert-with-temp-file path
+    (with-temp-buffer
+      (let ((body (concat (make-string 32767 ?\n) "𠀀\r\n中\uFEFF"
+                          (make-string 65536 ?😀))))
+        (insert "前" body "後")
+        (let ((root (internal--buffer-snapshot))
+              (jank-profiler-enabled t))
+          (narrow-to-region 2 (1- (point-max)))
+          (dolist (coding '(utf-8-with-signature-dos utf-8-mac
+                            utf-16le-with-signature-dos utf-16be-with-signature-mac))
+            (dolist (first '(nil t))
+              (let* ((coding-system-for-write coding)
+                     (write-region-annotate-functions
+                      (list (lambda (beg end)
+                              (append (when first (list (cons beg "頭\n")))
+                                      (list (cons (+ beg 32768) "甲\n")
+                                            (cons end "終"))))))
+                     (expected (encode-coding-string
+                                (concat (when first "頭\n") (substring body 0 32768)
+                                        "甲\n" (substring body 32768) "終")
+                                coding)))
+                (jank-profiler-reset)
+                (write-region (point-min) (point-max) path nil 'silent)
+                (let ((events (jank-profiler-events)))
+                  (should (seq-some (lambda (e) (eq (aref e 3) 'encode)) events))
+                  (should-not (seq-some (lambda (e) (eq (aref e 3) 'rope-materialize))
+                                        events)))
+                (should (eq root (internal--snapshot-root)))
+                (should (internal--buffer-view-deferred-p))
+                (should (equal expected (core-snapshot--file-bytes path)))))))))))
+
 (ert-deftest core-snapshot-write-annotations ()
   (ert-with-temp-file path
     (with-temp-buffer

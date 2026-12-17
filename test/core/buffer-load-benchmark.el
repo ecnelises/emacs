@@ -236,12 +236,12 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                                    (internal--snapshot-copied-bytes root)))))))))
       (delete-file path))))
 
-(defun core-benchmark-buffer-save (&optional mib)
-  "Time three UTF-8 writes of a published MIB MiB buffer, excluding fsync."
+(defun core-benchmark-buffer-save (&optional mib coding)
+  "Time three CODING writes of a published MIB MiB buffer, excluding fsync."
   (setq mib (or mib 16))
   (let ((path (make-temp-file "buffer-save-"))
         (row (concat "😀中" (make-string 56 ?x) "\n"))
-        (coding-system-for-write 'utf-8-unix)
+        (coding-system-for-write (or coding 'utf-8-unix))
         (write-region-inhibit-fsync t))
     (unwind-protect
         (with-temp-buffer
@@ -251,15 +251,18 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
             (insert-buffer-substring (current-buffer) 1 (1+ (* 16384 (length row)))))
           (cf-emacs-buffer-snapshot)
           (unless (internal--snapshot-root) (error "Missing root"))
-          (dotimes (_ 3)
-            (garbage-collect)
-            (let ((start (current-time)))
-              (write-region (point-min) (point-max) path nil 'silent)
-              (let ((ms (* 1000 (float-time (time-since start)))))
-                (unless (= (file-attribute-size (file-attributes path))
-                           (* mib 1024 1024))
-                  (error "Incorrect file length"))
-                (princ (format "%d MiB %.3f ms\n" mib ms))))))
+          (let* ((one (length (encode-coding-string row coding-system-for-write)))
+                 (two (length (encode-coding-string (concat row row) coding-system-for-write)))
+                 (expected (+ one (* (1- (* mib 16384)) (- two one)))))
+            (dotimes (_ 3)
+              (garbage-collect)
+              (let ((start (current-time)))
+                (write-region (point-min) (point-max) path nil 'silent)
+                (let ((ms (* 1000 (float-time (time-since start)))))
+                  (unless (= (file-attribute-size (file-attributes path))
+                             expected)
+                    (error "Incorrect file length"))
+                  (princ (format "%d MiB %.3f ms\n" mib ms)))))))
       (delete-file path))))
 
 (defun core-benchmark-small-file (bytes repeats)

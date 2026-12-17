@@ -2672,6 +2672,108 @@ emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
   return data ? data + (offset - start) : nullptr;
 }
 
+// The Rope already guarantees shortest-form UTF-8 and scalar-aligned
+// leaves.  Reserve four bytes for either a surrogate pair or UTF-16 CRLF.
+namespace {
+template<bool little>
+size_t
+encode_utf16_run (Bytes input, unsigned char *out, size_t room,
+                  emacs_utf8_eol eol, size_t &used)
+{
+  auto p = out;
+  auto unit = [&] (unsigned value) {
+    p[little] = value >> 8;
+    p[!little] = value;
+    p += 2;
+  };
+  used = 0;
+  while (used < input.size () && size_t (p - out) <= room - 4)
+    {
+      unsigned c = input[used++];
+      if (c >= 0xc0)
+        {
+          unsigned extra = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+          c &= 0x3f >> extra;
+          while (extra--)
+            c = (c << 6) | (input[used++] & 0x3f);
+        }
+      else if (c == '\n')
+        {
+          if (eol == EMACS_UTF8_CRLF)
+            unit ('\r');
+          else if (eol == EMACS_UTF8_CR)
+            c = '\r';
+        }
+      if (c >= 0x10000)
+        {
+          c -= 0x10000;
+          unit (0xd800 + (c >> 10));
+          c = 0xdc00 + (c & 0x3ff);
+        }
+      unit (c);
+    }
+  return p - out;
+}
+
+size_t
+encode_utf8_run (Bytes input, unsigned char *out, size_t room,
+                 emacs_utf8_eol eol, size_t &used)
+{
+  size_t n = 0;
+  used = 0;
+  while (used < input.size () && room - n >= 4)
+    {
+      auto start = input.data () + used;
+      size_t take = std::min (input.size () - used, room - n);
+      auto lf = eol == EMACS_UTF8_LF || eol == EMACS_UTF8_AUTO ? nullptr
+        : static_cast<const unsigned char *> (std::memchr (start, '\n', take));
+      if (lf)
+        take = lf - start;
+      else
+        while (used + take < input.size () && (start[take] & 0xc0) == 0x80)
+          --take;
+      std::memcpy (out + n, start, take);
+      used += take;
+      n += take;
+      if (!lf || (eol == EMACS_UTF8_CRLF && room - n < 2))
+        break;
+      out[n++] = '\r';
+      if (eol == EMACS_UTF8_CRLF)
+        out[n++] = '\n';
+      ++used;
+    }
+  return n;
+}
+}
+
+size_t
+emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
+                   emacs_unicode_output format, unsigned char *out, size_t room)
+{
+  if (!rope || !offset || !out || *offset > end || end > rope->index.bytes ()
+      || room < 4)
+    return SIZE_MAX;
+  auto boundary = [&] (size_t at) {
+    size_t available;
+    auto p = emacs_rope_span (rope, at, &available);
+    return !p || (*p & 0xc0) != 0x80;
+  };
+  if (!boundary (*offset) || !boundary (end))
+    return SIZE_MAX;
+  auto encode = !format.utf16 ? encode_utf8_run
+    : format.little_endian ? encode_utf16_run<true> : encode_utf16_run<false>;
+  size_t n = 0;
+  while (*offset < end && room - n >= 4)
+    {
+      size_t available, used;
+      auto data = emacs_rope_span (rope, *offset, &available);
+      Bytes input {data, std::min (available, end - *offset)};
+      n += encode (input, out + n, room - n, format.eol, used);
+      *offset += used;
+    }
+  return n;
+}
+
 // A match against a published Unicode run proves both validity and
 // character count without allocating a second index.  A pipe read may
 // split a scalar at either end.  Leave those reads to the stream decoder.

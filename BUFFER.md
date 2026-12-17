@@ -2370,15 +2370,14 @@ current full root across interruptible writes and clips its final run
 to the requested end. Annotations still pass through the string writer.
 The pin ends with that interval. This does not turn a synchronous save
 into an atomic file replacement or add asynchronous conflict detection.
-The buffer still has a gap mirror.
 
 A validated UTF-8 root supplies bytes directly for Unix line endings
 when the coding system needs no BOM, translation, selective display or
-pre-write conversion. Other formats consume runs through the encoder.
+pre-write conversion. Other Unicode formats use bounded output as described below.
 The encoder tracks character and byte positions separately, including
 during translation lookahead. It reads movable spans when no current
 root is available. For unibyte buffers, at most five bytes of scratch
-space bridge a sequence split by the gap. Converted output still uses
+space bridge a sequence split by the gap. The general encoder still uses
 blocks of up to 8,388,608 characters. Input decoding and in-place conversions
 can still use the gap as staging space.
 
@@ -2407,6 +2406,46 @@ with the previous build across 14 encodings, including Shift JIS,
 ISO-2022-JP, GB18030 and Korean ISO 8-bit. All matched. The snapshot
 suite checks narrowed output, indirect edits, annotations, translation
 keys, unibyte splits and preservation of the gap position.
+
+### Bounded Unicode output
+
+For synchronous saves of Unicode roots, `emacs_rope_encode` converts
+UTF-16 in either byte order and UTF-8 with line ending conversion or
+a signature. Each call advances the source byte offset only over
+complete scalars. A surrogate pair or generated CRLF stays in one
+output block. For each nonempty interval between annotations the C
+writer pins the root and reserves at most 128 KiB plus three bytes.
+The signature flag is consumed once in the coding context shared with
+the string writer, even when an annotation precedes the first scalar.
+The C++23 encoder returns before any interruptible write. The Lisp
+unwind stack releases the root and scratch storage on quit or error.
+Profiler `encode` events inside `write` measure each conversion block
+and exclude the subsequent write.
+
+Selective display, translation tables, pre-write callbacks, strings
+and non-Unicode buffers retain the general encoder. The scratch bound
+applies to the new conversion path only. Async file staging uses a
+separate protocol. Elisp and Scheme callers need no changes.
+
+Run the updated benchmark on a1356f0b31b and this revision. The values
+are medians of three local Terminal writes on ARM64 macOS. Each source
+contains 16 MiB of 64-byte rows with emoji, Han, ASCII and LF. The
+timer includes opening and closing the file but excludes setup, GC,
+fsync and the output size check. Results depend on filesystem caching.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+  --eval "(dolist (c '(utf-8-dos utf-8-with-signature-unix
+                       utf-16le-unix utf-16be-with-signature-dos))
+            (princ c) (terpri) (core-benchmark-buffer-save 16 c))"
+```
+
+| Coding | General ms | Bounded ms |
+| --- | ---: | ---: |
+| utf-8-dos | 86.336 | 26.946 |
+| utf-8-with-signature-unix | 212.244 | 25.158 |
+| utf-16le-unix | 88.714 | 36.595 |
+| utf-16be-with-signature-dos | 95.845 | 34.891 |
 
 ### Charset queries
 

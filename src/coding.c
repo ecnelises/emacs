@@ -8505,6 +8505,33 @@ region_eol_format (struct coding_system *coding)
     : EQ (type, Qmac) ? EMACS_UTF8_CR : EMACS_UTF8_LF;
 }
 
+/* Share signature state with the general string encoder when annotations
+   alternate with Rope intervals.  Only claim a nonempty interval.  */
+bool
+coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_output *out)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  bool utf16 = coding->encoder == encode_coding_utf_16;
+  if ((!utf16 && coding->encoder != encode_coding_utf_8)
+      || (coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
+      || !NILP (CODING_ATTR_PRE_WRITE (attrs))
+      || !NILP (get_translation_table (attrs, true, NULL)))
+    return false;
+  enum emacs_utf8_eol eol = region_eol_format (coding);
+  *out = (struct emacs_unicode_output) {
+    .eol = eol == EMACS_UTF8_AUTO ? EMACS_UTF8_LF : eol,
+    .utf16 = utf16,
+    .little_endian = utf16 && CODING_UTF_16_ENDIAN (coding) == utf_16_little_endian,
+    .signature = (utf16 ? CODING_UTF_16_BOM (coding) : CODING_UTF_8_BOM (coding))
+      != utf_without_bom
+  };
+  if (utf16)
+    CODING_UTF_16_BOM (coding) = utf_without_bom;
+  else
+    CODING_UTF_8_BOM (coding) = utf_without_bom;
+  return true;
+}
+
 struct emacs_utf8_format
 coding_utf8_input_format (struct coding_system *coding)
 {

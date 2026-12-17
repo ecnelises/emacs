@@ -74,6 +74,63 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+encode_blocks (void)
+{
+  const unsigned char text[] = "a\0é中𠀀\n\n\r😀";
+  const unsigned char dos[] = "a\0é中𠀀\r\n\r\n\r😀";
+  const unsigned char mac[] = "a\0é中𠀀\r\r\r😀";
+  const unsigned char be[] = {
+    0, 'a', 0, 0, 0, 0xe9, 0x4e, 0x2d, 0xd8, 0x40, 0xdc, 0,
+    0, 13, 0, 10, 0, 13, 0, 10, 0, 13, 0xd8, 0x3d, 0xde, 0
+  };
+  size_t allocated, end = sizeof text - 1;
+  struct emacs_rope *r = emacs_rope_capture (NULL, 9, text, end, NULL, 0, &allocated);
+  CHECK (r);
+  struct emacs_unicode_output format = { .eol = EMACS_UTF8_CRLF };
+  unsigned char bytes[64];
+  size_t at = 0;
+  CHECK (emacs_rope_encode (r, &at, end, format, bytes, 3) == SIZE_MAX);
+  CHECK (emacs_rope_encode (r, &at, end - 1, format, bytes, 8) == SIZE_MAX);
+  CHECK (at == 0);
+  at = 3;
+  CHECK (emacs_rope_encode (r, &at, end, format, bytes, 8) == SIZE_MAX);
+  CHECK (at == 3);
+  for (size_t room = 4; room <= 32; ++room)
+    for (int mode = 0; mode < 5; ++mode)
+      {
+        format.utf16 = mode >= 3;
+        format.little_endian = mode == 4;
+        format.eol = mode == 0 ? EMACS_UTF8_LF : mode == 1 ? EMACS_UTF8_CR
+          : EMACS_UTF8_CRLF;
+        size_t n = 0;
+        at = 0;
+        while (at < end)
+          {
+            size_t before = at;
+            memset (bytes + n, 0xaa, room + 1);
+            size_t written = emacs_rope_encode (r, &at, end, format, bytes + n, room);
+            CHECK (written && written <= room && at > before && at <= end);
+            CHECK (bytes[n + written] == 0xaa);
+            n += written;
+            CHECK (n <= sizeof be);
+          }
+        if (format.utf16)
+          {
+            CHECK (n == sizeof be);
+            for (size_t i = 0; i < n; ++i)
+              CHECK (bytes[i] == be[i ^ format.little_endian]);
+          }
+        else
+          {
+            CHECK (n == (mode == 2 ? sizeof dos - 1 : end));
+            CHECK (!memcmp (bytes, mode == 0 ? text : mode == 1 ? mac : dos, n));
+          }
+      }
+  emacs_rope_release (r);
+  return 0;
+}
+
+static int
 reader_utf16 (void)
 {
   size_t allocated;
@@ -1635,6 +1692,9 @@ main (void)
   if (failure)
     return failure;
   failure = reader_sharing ();
+  if (failure)
+    return failure;
+  failure = encode_blocks ();
   if (failure)
     return failure;
   failure = reader_utf16 ();

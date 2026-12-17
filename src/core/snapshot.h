@@ -270,6 +270,17 @@ const unsigned char *emacs_rope_leaf (const struct emacs_rope *, size_t offset,
 const unsigned char *emacs_rope_span (const struct emacs_rope *, size_t offset,
                                       size_t *available);
 
+struct emacs_unicode_output
+{
+  enum emacs_utf8_eol eol;
+  bool utf16, little_endian, signature;
+};
+/* Encode complete scalars from [*OFFSET, END), advancing the byte offset.
+   The stream owner emits any signature separately.  Return bytes written
+   or SIZE_MAX for invalid boundaries or less than four bytes of room.  */
+size_t emacs_rope_encode (const struct emacs_rope *, size_t *offset, size_t end,
+                          struct emacs_unicode_output, unsigned char *out, size_t room);
+
 /* Character ranges refer to the original root, in ascending order.
    Replacement data is borrowed only during emacs_rope_edit.  */
 struct emacs_rope_edit_range

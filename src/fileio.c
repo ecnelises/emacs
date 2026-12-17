@@ -6685,6 +6685,64 @@ write_text_runs (int desc, ptrdiff_t byte, ptrdiff_t end)
   return byte == end;
 }
 
+#ifdef EMACS_CORE
+/* Encode one pinned interval.  Only C owns the scratch allocation and
+   handles interruptible writes.  The C++ encoder cannot call Lisp.  */
+static bool
+write_unicode_runs (int desc, size_t offset, size_t end,
+                    struct emacs_unicode_output format)
+{
+  specpdl_ref refs = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  struct text_reader reader = text_reader_for (current_buffer);
+  if (!text_reader_pin (&reader, &owner))
+    emacs_abort ();
+  /* Four bytes per LF in UTF-16 DOS, plus a possible signature.  */
+  size_t capacity = 4 * min (end - offset, EMACS_ROPE_BLOCK_BYTES) + 3;
+  unsigned char *buf = record_xmalloc (capacity);
+  size_t prefix = 0;
+  if (format.signature)
+    {
+      if (format.utf16)
+        {
+          buf[format.little_endian] = 0xfe;
+          buf[!format.little_endian] = 0xff;
+          prefix = 2;
+        }
+      else
+        {
+          memcpy (buf, "\xef\xbb\xbf", 3);
+          prefix = 3;
+        }
+    }
+  bool ok = true;
+  while (offset < end)
+    {
+      intmax_t token = jank_begin (JANK_ENCODE);
+      size_t n = emacs_rope_encode (reader.root, &offset, end, format,
+                                    buf + prefix, capacity - prefix);
+      jank_end (token);
+      if (!n || n == SIZE_MAX)
+        {
+          errno = EINVAL;
+          ok = false;
+          break;
+        }
+      ptrdiff_t size = n + prefix;
+      if (emacs_write_quit (desc, buf, size) != size)
+        {
+          ok = false;
+          break;
+        }
+      prefix = 0;
+    }
+  int saved_errno = errno;
+  unbind_to (refs, Qnil);
+  errno = saved_errno;
+  return ok;
+}
+#endif
+
 /* Write text in the range START and END into descriptor DESC,
    encoding them with coding system CODING.  If STRING is nil, START
    and END are character positions of the current buffer, else they
@@ -6712,7 +6770,16 @@ e_write (int desc, Lisp_Object string, ptrdiff_t start, ptrdiff_t end,
       bool direct = !CODING_REQUIRE_ENCODING (coding);
 #ifdef EMACS_CORE
       if (!direct && !from_string && current_buffer_rope ())
-        direct = coding_writes_utf8_verbatim (coding);
+        {
+          struct emacs_unicode_output format;
+          if (coding_take_unicode_output (coding, &format))
+            {
+              if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF)
+                return write_unicode_runs (desc, start_byte - BEG_BYTE,
+                                           end_byte - BEG_BYTE, format);
+              direct = true;
+            }
+        }
 #endif
       if (direct)
         {
