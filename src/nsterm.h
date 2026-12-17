@@ -767,6 +767,7 @@ enum ns_return_frame_mode
   EmacsMetalRecorder *metalRuns;
   uint64_t scanBands, stepWrites;
   struct emacs_scroll_plan scrollPlan;
+  struct emacs_scroll_trace scrollTrace;
 #endif
   CGContextRef context;
   bool doubleBuffered;

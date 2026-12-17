@@ -110,8 +110,11 @@ valid_scroll (emacs_surface_layout layout, emacs_scroll_blit move)
 
 size_t
 emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
-                      emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes)
+                      emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes,
+                      emacs_scroll_trace *trace)
 {
+  if (trace)
+    trace->move.height = 0;
   if (!pixels || !changes || writes == UINT64_MAX
       || !valid_scroll (layout, move) || !valid_scroll (layout, verified)
       || move.x != verified.x || move.width != verified.width)
@@ -132,6 +135,8 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
   const uint64_t columns = (UINT64_MAX << (left / g.tile_bytes))
     & (UINT64_MAX >> (63 - (right - 1) / g.tile_bytes));
   size_t written = 0;
+  if (trace)
+    *trace = {move, writes, 0, {}};
   // The last verified scroll proved latest[to] == older[from].
   // If the old source tile did not change, latest[to] == latest[from].
   // The same equality works in reverse.  Any intervening drawing in
@@ -144,6 +149,8 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
       uint64_t dirty = columns;
       if (dst >= first && dst < end && !((writes >> a | writes >> b) & 1))
         dirty &= changes->rows[reverse ? b : a];
+      if (trace)
+        trace->copied.rows[b] |= dirty;
       while (dirty)
         {
           unsigned start = std::countr_zero (dirty);
@@ -159,23 +166,67 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
   return written;
 }
 
+// Compose the proof only over the intersection of the old destination
+// and the new source.  For each intervening write, also invalidate its
+// translated bands.  The band grid need not align with the scroll step.
+static void
+extend_trace (emacs_scroll_trace &trace, emacs_scroll_blit move,
+              uint64_t frame_writes, uint64_t writes, size_t height, const grid &g)
+{
+  const auto prior = trace.move;
+  if (prior.height && prior.x == move.x && prior.width == move.width
+      && prior.to < move.from + move.height && move.from < prior.to + prior.height)
+    {
+      const auto combined = emacs_compose_scroll (prior, move);
+      if (combined.height)
+        {
+          uint64_t uncertain = 0;
+          for (uint64_t todo = writes | trace.uncertain; todo; todo &= todo - 1)
+            {
+              size_t top = std::countr_zero (todo) * g.tile_height;
+              size_t first = std::max<size_t> (top, move.from);
+              size_t end = std::min<size_t> (top + g.tile_height, move.from + move.height);
+              if (first < end)
+                uncertain |= emacs_damage_bands (height, first - move.from + move.to,
+                                                 end - move.from + move.to);
+            }
+          trace.move = combined;
+          trace.before |= writes;
+          trace.uncertain = uncertain;
+          return;
+        }
+    }
+  trace = {move, frame_writes, 0, {}};
+}
+
 size_t
 emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
-                       uint64_t writes, emacs_scroll_steps *cache)
+                       uint64_t writes, emacs_scroll_steps *cache, uint64_t frame_writes,
+                       emacs_scroll_trace *trace)
 {
   const auto old = cache->move;
   const unsigned valid = cache->valid;
   cache->valid = 0;
   if (!pixels || !valid_scroll (layout, move))
-    return SIZE_MAX;
+    {
+      if (trace)
+        trace->move.height = 0;
+      return SIZE_MAX;
+    }
   const bool down = move.to > move.from;
   const size_t step = down ? move.to - move.from : move.from - move.to;
   const size_t count = (move.height - 1) / step + 1;
   if (count < 2 || count > EMACS_SCROLL_STRIPS)
-    return SIZE_MAX;
+    {
+      if (trace)
+        trace->move.height = 0;
+      return SIZE_MAX;
+    }
   const bool same = old.x == move.x && old.width == move.width
     && old.from == move.from && old.to == move.to && old.height == move.height;
   const grid g (layout);
+  if (trace)
+    extend_trace (*trace, move, frame_writes, writes, layout.height, g);
   auto base = static_cast<unsigned char *> (pixels) + size_t (move.x) * 4;
   const size_t width = size_t (move.width) * 4;
   const uint64_t all = UINT64_MAX >> (63 - (width - 1) / g.tile_bytes);
@@ -191,6 +242,19 @@ emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_b
         && !(writes & emacs_damage_bands (layout.height, top, top + step + height));
       uint64_t dirty = reuse ? cache->dirty[i]
         : strip_changes (src, dst, layout.stride, width, height, g.tile_bytes, all);
+      if (trace && dirty)
+        {
+          // Strip columns start at move.x, unlike surface tile columns.
+          // An unaligned strip tile can touch two surface columns.
+          const size_t left = size_t (move.x) * 4;
+          uint64_t mask = dirty << (left / g.tile_bytes);
+          if (left % g.tile_bytes)
+            mask |= mask << 1;
+          const size_t first = move.to + row;
+          for (size_t band = first / g.tile_height;
+               band <= (first + height - 1) / g.tile_height; ++band)
+            trace->copied.rows[band] |= mask;
+        }
       // Both sides of pair i move into pair i-1.  The incoming edge
       // and a partial pair have no complete successor proof.
       if (i && height == step)
@@ -211,9 +275,10 @@ emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_b
   return written;
 }
 
-emacs_scroll_blit
-emacs_match_scroll (emacs_surface_layout layout, const void *previous,
-                    const void *current, emacs_scroll_blit move)
+static emacs_scroll_blit
+match_scroll (emacs_surface_layout layout, const void *previous,
+              const void *current, emacs_scroll_blit move,
+              const emacs_scroll_trace *trace, uint64_t after)
 {
   if (!previous || !current || !valid_scroll (layout, move))
     return {};
@@ -221,11 +286,23 @@ emacs_match_scroll (emacs_surface_layout layout, const void *previous,
     + move.from * layout.stride + size_t (move.x) * 4;
   auto dst = static_cast<const unsigned char *> (current)
     + move.to * layout.stride + size_t (move.x) * 4;
+  if (trace && (move.from != trace->move.from || move.to != trace->move.to
+                || move.height != trace->move.height || move.x != trace->move.x
+                || move.width != trace->move.width))
+    trace = nullptr;
+  if (trace)
+    after |= trace->uncertain;
+  const size_t step = band_height (layout.height);
   uint32_t begin = 0, best = 0, length = 0;
   for (uint32_t row = 0; row < move.height; ++row)
     {
       const size_t offset = row * layout.stride;
-      if (std::memcmp (src + offset, dst + offset, size_t (move.width) * 4))
+      // The move assigned every destination pixel its source value,
+      // including pixels proved equal.  Recheck only when the source
+      // changed before the move or the destination changed afterward.
+      const bool known = trace && !((trace->before >> ((move.from + row) / step)
+                                    | after >> ((move.to + row) / step)) & 1);
+      if (!known && std::memcmp (src + offset, dst + offset, size_t (move.width) * 4))
         {
           begin = row + 1;
           if (move.height - begin <= length)
@@ -240,6 +317,13 @@ emacs_match_scroll (emacs_surface_layout layout, const void *previous,
   return {move.x, move.from + best, move.to + best, move.width, length};
 }
 
+emacs_scroll_blit
+emacs_match_scroll (emacs_surface_layout layout, const void *previous,
+                    const void *current, emacs_scroll_blit move)
+{
+  return match_scroll (layout, previous, current, move, nullptr, 0);
+}
+
 uint64_t
 emacs_damage_bands (size_t height, size_t top, size_t bottom)
 {
@@ -251,9 +335,10 @@ emacs_damage_bands (size_t height, size_t top, size_t bottom)
   return (UINT64_MAX << (top / step)) & (UINT64_MAX >> (63 - last));
 }
 
-bool
-emacs_surface_diff (emacs_surface_layout layout, const void *previous,
-                    const void *current, uint64_t bands, emacs_damage *out)
+static bool
+surface_diff (emacs_surface_layout layout, const void *previous,
+              const void *current, uint64_t bands, emacs_damage *out,
+              const emacs_scroll_trace *trace, uint64_t after)
 {
   const grid g (layout);
   auto old = static_cast<const unsigned char *> (previous);
@@ -268,12 +353,53 @@ emacs_surface_diff (emacs_surface_layout layout, const void *previous,
       if (first >= layout.height)
         continue;
       const size_t offset = first * layout.stride;
-      mask = strip_changes (old + offset, now + offset, layout.stride, g.row_bytes,
-                            std::min (g.tile_height, layout.height - first),
-                            g.tile_bytes, g.all);
+      const size_t height = std::min (g.tile_height, layout.height - first);
+      // In a band untouched by other drawing, only tiles actually
+      // written by the scroll can differ from the repaired image.
+      uint64_t scan = trace && !(((trace->before | after) >> band) & 1)
+        ? trace->copied.rows[band] & g.all : g.all;
+      while (scan)
+        {
+          const unsigned left = std::countr_zero (scan);
+          const unsigned end = left + std::countr_one (scan >> left);
+          scan = end == 64 ? 0 : scan & (UINT64_MAX << end);
+          const size_t x = left * g.tile_bytes;
+          const size_t bytes = std::min (g.row_bytes, end * g.tile_bytes) - x;
+          const uint64_t span = UINT64_MAX >> (64 - (end - left));
+          mask |= strip_changes (old + offset + x, now + offset + x,
+                                 layout.stride, bytes, height, g.tile_bytes, span) << left;
+        }
       changed |= mask != 0;
     }
   return changed;
+}
+
+bool
+emacs_surface_diff (emacs_surface_layout layout, const void *previous,
+                    const void *current, uint64_t bands, emacs_damage *out)
+{
+  return surface_diff (layout, previous, current, bands, out, nullptr, 0);
+}
+
+bool
+emacs_surface_finish (emacs_surface_layout layout, const void *previous,
+                      const void *current, uint64_t bands,
+                      const emacs_scroll_trace *trace, uint64_t after,
+                      emacs_damage *out, emacs_scroll_plan *plan)
+{
+  if (trace && !valid_scroll (layout, trace->move))
+    trace = nullptr;
+  const unsigned count = plan->count;
+  plan->count = 0;
+  if (!surface_diff (layout, previous, current, bands, out, trace, after))
+    return false;
+  for (unsigned i = 0; i < count; ++i)
+    {
+      auto match = match_scroll (layout, previous, current, plan->moves[i], trace, after);
+      if (match.height)
+        plan->moves[plan->count++] = match;
+    }
+  return true;
 }
 
 void

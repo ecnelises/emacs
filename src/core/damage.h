@@ -36,6 +36,17 @@ struct emacs_damage
   uint64_t rows[64];
 };
 
+/* Zero initialize for each repaired writer.  BEFORE covers bands
+   drawn before or between tracked steps.  COPIED covers scroll stores.
+   UNCERTAIN follows intervening drawing to its final destination.
+   A zero-height move disables reuse.  */
+struct emacs_scroll_trace
+{
+  struct emacs_scroll_blit move;
+  uint64_t before, uncertain;
+  struct emacs_damage copied;
+};
+
 /* Adjacent strips of one scroll step, ordered from the outgoing edge.
    Zero initialize for each surface generation.  No pixel ownership.  */
 enum { EMACS_SCROLL_STRIPS = 128 };
@@ -59,18 +70,22 @@ void emacs_record_scroll (struct emacs_scroll_plan *, struct emacs_scroll_blit);
 /* Scroll a repaired writer using a verified translation from the last
    frame and its change mask.  WRITES covers all bands already touched
    in this writer.  Return bytes copied, or SIZE_MAX without modification
-   when the caller should use ordinary row moves.  */
+   when the caller should use ordinary row moves.  Optional TRACE is
+   invalidated on failure and belongs only to this writer.  */
 size_t emacs_scroll_surface (struct emacs_surface_layout, void *pixels,
                              struct emacs_scroll_blit move,
                              struct emacs_scroll_blit verified,
-                             const struct emacs_damage *changes, uint64_t writes);
+                             const struct emacs_damage *changes, uint64_t writes,
+                             struct emacs_scroll_trace *trace);
 
 /* WRITES covers drawing since the preceding step, across frame boundaries.
    Set valid to zero after any untracked scroll.  SIZE_MAX leaves pixels
-   unchanged and requests a normal copy.  */
+   unchanged and requests a normal copy.  FRAME_WRITES covers all
+   preceding stores since repair, including earlier scrolls.  */
 size_t emacs_scroll_repeated (struct emacs_surface_layout, void *pixels,
                               struct emacs_scroll_blit move, uint64_t writes,
-                              struct emacs_scroll_steps *);
+                              struct emacs_scroll_steps *, uint64_t frame_writes,
+                              struct emacs_scroll_trace *trace);
 
 /* Find the longest consecutive run of exact matches in a proposed
    scroll after all cursor, selection and text painting has finished.  */
@@ -89,6 +104,14 @@ uint64_t emacs_damage_bands (size_t height, size_t top, size_t bottom);
 bool emacs_surface_diff (struct emacs_surface_layout layout,
                          const void *previous, const void *current,
                          uint64_t bands, struct emacs_damage *out);
+/* Compare final pixels and replace PLAN with verified moves.  Supply
+   TRACE only for the last successful tracked scroll on this writer
+   and AFTER for all drawing since then.  Null requests ordinary scans.
+   BANDS covers all changes since repair, including scroll destinations.  */
+bool emacs_surface_finish (struct emacs_surface_layout, const void *previous,
+                           const void *current, uint64_t bands,
+                           const struct emacs_scroll_trace *trace, uint64_t after,
+                           struct emacs_damage *out, struct emacs_scroll_plan *plan);
 void emacs_damage_merge (struct emacs_damage *stale,
                          const struct emacs_damage *changes);
 /* Copy stale tiles from the latest image into a distinct writer.

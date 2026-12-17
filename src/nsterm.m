@@ -11725,7 +11725,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       BOOL another = scrollPlan.count != 0;
       emacs_record_scroll (&scrollPlan, move);
       if ([presenter scroll:currentSurface move:move writes:scanBands
-                 stepWrites:stepWrites another:another])
+                 stepWrites:stepWrites another:another trace:&scrollTrace])
         {
           /* This translation is already reflected in the step cache.
              The frame comparison still needs the destination bands.  */
@@ -11855,6 +11855,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
       [metalRuns removeAllObjects];
       scrollPlan = (struct emacs_scroll_plan){0};
+      scrollTrace.move.height = 0;
       rawWriter = NO;
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
@@ -11884,7 +11885,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
   if (displaying && presenter)
     changed = [presenter recordChanges:currentSurface
-                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan];
+                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan
+                     trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
 #endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)

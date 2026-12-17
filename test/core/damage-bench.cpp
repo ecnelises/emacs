@@ -64,6 +64,7 @@ scroll (unsigned width, bool dense, bool compare)
     for (unsigned x = 0; x < layout.stride; ++x)
       pixels[y * layout.stride + x] = (x < 64 || dense) ? y : (y % 32) ^ x;
   std::vector<double> samples;
+  std::vector<double> finish;
   size_t written = 0;
   auto last = pixels;
   emacs_damage changes {};
@@ -73,10 +74,11 @@ scroll (unsigned width, bool dense, bool compare)
       unsigned from = i % 2 ? 32 : 0, to = 32 - from;
       emacs_scroll_blit move {0, from, to, width, height - 32};
       last = pixels;
+      emacs_scroll_trace trace {};
       auto start = steady_clock::now ();
       size_t bytes = (height - 32) * layout.stride;
       if (compare && i)
-        bytes = emacs_scroll_surface (layout, pixels.data (), move, verified, &changes, 0);
+        bytes = emacs_scroll_surface (layout, pixels.data (), move, verified, &changes, 0, &trace);
       else
         for (unsigned j = 0; j < height - 32; ++j)
           {
@@ -85,18 +87,24 @@ scroll (unsigned width, bool dense, bool compare)
                           pixels.data () + (row + from) * layout.stride, layout.stride);
           }
       duration<double, std::micro> elapsed = steady_clock::now () - start;
-      emacs_surface_diff (layout, last.data (), pixels.data (), UINT64_MAX, &changes);
-      verified = emacs_match_scroll (layout, last.data (), pixels.data (), move);
+      emacs_scroll_plan plan {1, {move}};
+      const auto submitted = steady_clock::now ();
+      emacs_surface_finish (layout, last.data (), pixels.data (), UINT64_MAX,
+                            compare ? &trace : nullptr, 0, &changes, &plan);
+      duration<double, std::micro> scanned = steady_clock::now () - submitted;
+      verified = plan.count ? plan.moves[0] : emacs_scroll_blit {};
       if (i >= 10)
         {
           samples.push_back (elapsed.count ());
+          finish.push_back (scanned.count ());
           written += bytes;
         }
     }
   std::sort (samples.begin (), samples.end ());
-  std::printf ("%u scroll %s %s p50 %.1f us p95 %.1f us %zu bytes\n", width,
+  std::sort (finish.begin (), finish.end ());
+  std::printf ("%u scroll %s %s p50 %.1f us p95 %.1f us %zu bytes finish %.1f/%.1f us\n", width,
                dense ? "dense" : "sparse", compare ? "reuse" : "move",
-               samples[49], samples[94], written / 100);
+               samples[49], samples[94], written / 100, finish[49], finish[94]);
   return pixels;
 }
 

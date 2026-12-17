@@ -4379,8 +4379,9 @@ starts with exactly the latest image. Drawing in either strip forces a
 fresh comparison. The incoming edge and partial strips are rechecked.
 Raw contexts invalidate every band through the end of the writer.
 Changing geometry, direction or layer generation discards the cached
-comparisons. The cache holds no surface addresses. GPU copies still
-require an independent final comparison with the preceding frame.
+comparisons. The cache holds no surface addresses. At this stage GPU copies still
+required an independent final comparison with the preceding frame.
+The later store tracking section describes how to narrow that scan.
 
 Run `check-cocoa-metal` for bidirectional batches of four redisplays,
 CPU reference checks and GPU readback. The portable `core.damage` test
@@ -4890,6 +4891,71 @@ thumb with a full redraw after chains of 16 steps in both directions
 using mixed scripts, emoji and varying font sizes. It checks that
 pixel copies stay outside layout and that text edits, scroll hooks
 and line numbers prevent reuse.
+
+### Tracking stores across scrolls
+
+The CPU writer starts with the latest repaired frame. For each tracked
+scroll, the C++ core records which destination tiles received stores.
+After Core Graphics flushes, bands touched by other drawing still get
+a full comparison. Elsewhere only spans of stored tiles can differ.
+Even a stored tile can be unchanged, so compare its final pixels before
+marking it stale. This preserves the exact mask used by subsequent
+repairs and by the next scroll.
+
+A scroll also establishes equality between its source before the move
+and its destination afterward. For a matching GPU proposal, recheck
+rows if the source was touched before the move or the destination was
+touched afterward. When several steps share a writer, intersect their
+translations and carry intervening writes forward to all affected
+destination bands. Strip masks are relative to the window. An unaligned
+column can cover two surface columns. Other proposals keep the original
+row comparisons. Raw context access forces the full path.
+
+Each layer owns one fixed-size record without surface or Lisp pointers.
+It expires on writer replacement. The private C helpers for single and
+repeated moves now take an optional trace. The latter also needs the
+bands touched since repair. Elisp and Scheme APIs are unchanged.
+Verification recomputes both the entire tile mask and the ordered GPU
+copy plan without the trace. Any mismatch uses the reference result
+and increments the error counter.
+
+The portable damage test compares both paths after cursor writes,
+overlapping moves, direction reversals and changes to window geometry.
+It checks 400 repeated steps in five-step batches on padded surfaces,
+including a 1194 × 1016 backing image. The GUI suites passed 198 Cocoa,
+207 atlas and 209 verification cases with Metal API validation enabled.
+Verification checked 92 offscreen surfaces. No visible presentation
+was observed.
+
+Use the three-line scroll command above with 1de77c2a59d and this build.
+Each column reports the median of three per-process percentiles in ms.
+Damage measures context flush, pixel comparison, scroll verification
+and unlock. The profiler reports this phase separately because AppKit
+can run it outside the synchronous request.
+
+| Lines | Hz | Damage P50 before / after | Damage P95 before / after | Main P95 before / after | Main P99 before / after |
+|---:|---:|---:|---:|---:|---:|
+| +3 | 60 | 0.980 / 0.263 | 1.409 / 0.305 | 2.123 / 2.135 | 2.254 / 2.214 |
+| +3 | 120 | 0.878 / 0.405 | 1.088 / 0.557 | 3.386 / 2.048 | 4.147 / 2.320 |
+| −3 | 60 | 1.322 / 0.210 | 1.375 / 0.291 | 1.994 / 2.184 | 2.174 / 2.724 |
+| −3 | 120 | 0.946 / 0.394 | 1.265 / 0.515 | 1.808 / 2.204 | 2.139 / 3.098 |
+
+Damage P95 fell in all four cases. Main-thread P95 improved only for
+forward 120 Hz. All offers resolved without Rope materialization. The
+windows were occluded throughout. Test visible frames before changing
+the default backend.
+
+Run `cmake --build out/core --target damage_bench` and
+`out/core/damage_bench` for the portable control. The `finish` pair
+reports median and P95 microseconds for final comparison and scroll
+matching, separately from moving pixels. For 3840 × 2160 sparse frames
+the full scan took 1314.7 / 1333.5 µs and tracked reuse took 3.1 / 3.2 µs.
+For dense frames the values were 632.6 / 684.7 and 23.2 / 25.8 µs.
+The two paths also use different preceding copies, so the cache state
+can differ. Dense moves themselves still wrote 32,547,840 bytes on
+average and their median rose from 488.9 to 666.8 µs. This synthetic
+control excludes all painting between scrolls. It does not measure
+interactive latency.
 
 ## Remaining stages
 

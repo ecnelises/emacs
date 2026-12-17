@@ -304,11 +304,15 @@ surface_layout (IOSurfaceRef surface)
    skipped it.  Only verification builds a separate reference copy.  */
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
         writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another
+         trace:(struct emacs_scroll_trace *)trace
 {
   struct emacs_surface_layout layout = surface_layout (writer);
   if ((size_t)move.x + move.width > layout.width
       || (size_t)MAX (move.from, move.to) + move.height > layout.height)
-    return NO;
+    {
+      trace->move.height = 0;
+      return NO;
+    }
   unsigned char *data = IOSurfaceGetBaseAddress (writer);
   size_t width = (size_t)move.width * 4;
   scrollRequested += width * move.height;
@@ -330,9 +334,9 @@ surface_layout (IOSurfaceRef surface)
   if (!another || !repeat)
     for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
       written = emacs_scroll_surface (layout, data, move, latestScroll.moves[i],
-                                      &latestChanges, bands);
+                                      &latestChanges, bands, trace);
   if (written == SIZE_MAX && repeat)
-    written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps);
+    written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps, bands, trace);
   else
     {
       steps.move = move;
@@ -349,11 +353,13 @@ surface_layout (IOSurfaceRef surface)
             if (memcmp (dst, src, width))
               {
                 repairErrors++;
+                trace->move.height = 0;
                 memcpy (dst, src, width);
               }
           }
       return YES;
     }
+  trace->move.height = 0;
   scrollWritten += width * move.height;
   return NO;
 }
@@ -363,6 +369,7 @@ surface_layout (IOSurfaceRef surface)
    frames coalesced before they reach the render queue.  */
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
                scroll:(struct emacs_scroll_plan *)move
+                trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after
 {
   struct emacs_scroll_plan proposed = *move;
   *move = (struct emacs_scroll_plan){0};
@@ -373,35 +380,30 @@ surface_layout (IOSurfaceRef surface)
     {
       if (IOSurfaceLock (previous, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
         {
-          changed = emacs_surface_diff (surface_layout (writer),
-                                        IOSurfaceGetBaseAddress (previous),
-                                        IOSurfaceGetBaseAddress (writer),
-                                        bands, &changes);
+          struct emacs_surface_layout layout = surface_layout (writer);
+          const void *old = IOSurfaceGetBaseAddress (previous);
+          const void *now = IOSurfaceGetBaseAddress (writer);
+          *move = proposed;
+          changed = emacs_surface_finish (layout, old, now, bands, trace, after,
+                                          &changes, move);
           if (verify)
             {
               struct emacs_damage all;
-              emacs_surface_diff (surface_layout (writer),
-                                  IOSurfaceGetBaseAddress (previous),
-                                  IOSurfaceGetBaseAddress (writer), UINT64_MAX, &all);
-              if (memcmp (&changes, &all, sizeof all))
+              struct emacs_scroll_plan reference = proposed;
+              BOOL full = emacs_surface_finish (layout, old, now, UINT64_MAX, NULL, 0,
+                                                &all, &reference);
+              if (changed != full || memcmp (&changes, &all, sizeof all)
+                  || move->count != reference.count
+                  || memcmp (move->moves, reference.moves, reference.count * sizeof *move->moves))
                 {
                   repairErrors++;
                   changes = all;
-                  changed = YES;
+                  changed = full;
+                  *move = reference;
                 }
             }
           if (changed)
             latestChanges = changes;
-          if (changed)
-            for (unsigned i = 0; i < proposed.count; ++i)
-              {
-                struct emacs_scroll_blit match
-                  = emacs_match_scroll (surface_layout (writer),
-                                        IOSurfaceGetBaseAddress (previous),
-                                        IOSurfaceGetBaseAddress (writer), proposed.moves[i]);
-                if (match.height)
-                  move->moves[move->count++] = match;
-              }
           IOSurfaceUnlock (previous, kIOSurfaceLockReadOnly, NULL);
           if (changed)
             for (NSMutableData *mask in stale.objectEnumerator)
