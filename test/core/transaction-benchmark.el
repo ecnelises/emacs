@@ -30,6 +30,26 @@
                          mib ms (internal--snapshot-copied-bytes root)
                          (internal--buffer-view-deferred-p))))))))
 
+(defun core-benchmark-new-buffers (count action)
+  "Create COUNT temporary buffers and measure initial capacity and ACTION."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        samples capacity)
+    (dotimes (_ 5)
+      (garbage-collect)
+      (setq capacity 0)
+      (let ((start (current-time)))
+        (dotimes (_ count)
+          (with-temp-buffer
+            (cl-incf capacity (gap-size))
+            (pcase action
+              ('empty nil)
+              ('edit (insert "漢😀") (delete-char -2))
+              ('binary (set-buffer-multibyte nil) (insert "a\0b")
+                       (unless (= (buffer-size) 3) (error "Bad binary insert"))))))
+        (push (* 1000 (float-time (time-since start))) samples)))
+    (princ (format "%d %s median %.3f ms initial gap bytes %d\n"
+                   count action (nth 2 (sort samples #'<)) capacity))))
+
 (defun core-benchmark-temporary (mib)
   "Measure inserting MIB MiB in one call and capturing the first snapshot."
   (let ((text (make-string (ash mib 18) ?𠀀)))

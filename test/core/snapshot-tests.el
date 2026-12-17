@@ -1270,15 +1270,19 @@
 
 (ert-deftest core-snapshot-buffer-initialization ()
   (let* ((name (generate-new-buffer-name "live-α"))
-         observed
+         observed deferred
          (buffer-list-update-hook
           (list (lambda ()
                   (when-let* ((b (get-buffer name)))
                     (unless observed
-                      (setq observed (internal--snapshot-root b)))))))
+                      (setq observed (internal--snapshot-root b)
+                            deferred (with-current-buffer b
+                                       (internal--buffer-view-deferred-p))))))))
          (buf (get-buffer-create name)))
     (unwind-protect
         (with-current-buffer buf
+          (should deferred)
+          (should (zerop (gap-size)))
           (should (eq observed (core-snapshot--published "")))
           (insert "A中😀")
           (garbage-collect)
@@ -1300,6 +1304,46 @@
       (should-not (internal--snapshot-root))
       (set-buffer-multibyte t)
       (core-snapshot--published "私𠀀かな한"))))
+
+(ert-deftest core-snapshot-empty-layout ()
+  (with-temp-buffer
+    (let ((empty (core-snapshot--published ""))
+          (view (make-indirect-buffer (current-buffer) " *empty-layout*" t)))
+      (unwind-protect
+          (progn
+            (should (internal--buffer-view-deferred-p))
+            (should (= (point-min) (point-max) (gap-position) 1))
+            (should (zerop (gap-size)))
+            (set-buffer-multibyte nil)
+            (should-not (internal--snapshot-root))
+            (set-buffer-multibyte t)
+            (should-not (internal--snapshot-restrict empty))
+            (should (internal--buffer-view-deferred-p))
+            (with-current-buffer view
+              (should (internal--buffer-view-deferred-p))
+              (internal--materialize-buffer-view))
+            (should-not (internal--buffer-view-deferred-p))
+            (should (zerop (gap-size)))
+            (insert "中😀")
+            (should (internal--buffer-view-deferred-p))
+            (with-current-buffer view
+              (should (equal "中😀" (buffer-string))))
+            (should (equal "" (internal--snapshot-copy-text empty))))
+        (kill-buffer view)))))
+
+(ert-deftest core-snapshot-empty-first-binary-write ()
+  (dolist (size '(1 19 20 21 8192 1048576))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (should (zerop (gap-size)))
+      (let ((bytes (make-string size 0)))
+        (aset bytes (1- size) 255)
+        (insert bytes)
+        (should (equal bytes (buffer-string)))
+        (should (= (point) (1+ size)))
+        (goto-char 1)
+        (insert "!")
+        (should (equal (buffer-string) (concat "!" bytes)))))))
 
 (ert-deftest core-snapshot-temporary-append ()
   (let ((prefix (make-string 1023 ?a))
@@ -5252,7 +5296,9 @@
       (should (internal--buffer-view-deferred-p))
       (buffer-enable-undo)
       (erase-buffer)
-      (should-not (internal--buffer-view-deferred-p))
+      (should (internal--buffer-view-deferred-p))
+      (should (zerop (gap-size)))
+      (core-snapshot--published "")
       (primitive-undo 1 buffer-undo-list)
       (garbage-collect)
       (should (internal--buffer-view-deferred-p))

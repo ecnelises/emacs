@@ -689,7 +689,10 @@ through the buffer accessors. Native callers should prefer scalar,
 range or leaf readers. Direct access to `text->beg` can now encounter
 NULL in a live buffer. Do not keep borrowed pointers across an edit.
 The internal probe `internal--buffer-view-deferred-p` reports whether
-nonempty text currently has no writable allocation.
+a current Unicode root has no writable allocation, even for empty text.
+Use `buffer-size` to check for content. A new runtime buffer on the
+default backend starts with zero gap capacity. See
+[empty runtime buffers](BUFFER.md#empty-runtime-buffers).
 
 See [editor timings and remaining copies](BUFFER.md#deferred-writable-view).
 
@@ -842,8 +845,9 @@ buffer-list callback. The startup buffer acquires its root after dump
 restore. Inhibiting buffer hooks, including via `with-temp-buffer`,
 now affects callbacks only. Temporary Unicode buffers also publish
 their first edit immediately. Switching to unibyte mode drops the
-owner's root. Returning to multibyte mode attempts to reindex after
-updating indirect views. Previously held snapshots stay readable.
+owner's root. Returning to multibyte mode indexes valid UTF-8 before
+remapping markers and overlays across all views. Previously held
+snapshots stay readable.
 
 Elisp and Chez callers keep the same coordinate and transaction APIs.
 Use unibyte buffers for binary data. A sequence of small inserts in a

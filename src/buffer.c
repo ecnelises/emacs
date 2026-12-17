@@ -615,14 +615,24 @@ even if it is dead.  The return value is never nil.  */)
 
   memset (&b->local_flags, 0, sizeof (b->local_flags));
 
-  BUF_GAP_SIZE (b) = 20;
-  block_input ();
-  /* We allocate extra 1-byte at the tail and keep it always '\0' for
-     anchoring a search.  */
-  alloc_buffer_text (b, BUF_GAP_SIZE (b) + 1);
-  unblock_input ();
-  if (! BUF_BEG_ADDR (b))
-    buffer_memory_full (BUF_GAP_SIZE (b) + 1);
+  /* A runtime buffer starts without a writable layout.  Bootstrap
+     buffers still supply their bytes to the portable dumper.  */
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (initialized)
+    {
+      b->text->beg = NULL;
+      BUF_GAP_SIZE (b) = 0;
+# ifdef HAVE_MAPPED_BUFFER_VIEW
+      b->text->mapped_bytes = 0;
+# endif
+    }
+  else
+#endif
+    {
+      BUF_GAP_SIZE (b) = GAP_BYTES_MIN;
+      alloc_buffer_text (b, GAP_BYTES_MIN + 1);
+      b->text->beg[0] = b->text->beg[GAP_BYTES_MIN] = 0;
+    }
 
   struct emacs_location start = {BEG, BEG_BYTE};
   b->view = (struct emacs_view) {start, start, start};
@@ -645,7 +655,6 @@ even if it is dead.  The return value is never nil.  */)
   BUF_OVERLAY_UNCHANGED_MODIFIED (b) = 1;
   BUF_END_UNCHANGED (b) = 0;
   BUF_BEG_UNCHANGED (b) = 0;
-  *(BUF_GPT_ADDR (b)) = *(BUF_Z_ADDR (b)) = 0; /* Put an anchor '\0'.  */
   b->text->inhibit_shrinking = false;
   b->text->redisplay = false;
 
@@ -2831,7 +2840,8 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 #ifdef EMACS_CORE
   unicode = current_buffer_rope () != NULL;
 #endif
-  (void) BEG_ADDR;
+  if (Z != BEG)
+    (void) BEG_ADDR;
   /* Don't record these buffer changes.  We will put a special undo entry
      instead.  */
   bset_undo_list (current_buffer, Qt);
@@ -2862,7 +2872,11 @@ If undo is enabled, the change is recorded in the current buffer.  */)
   if (!modified_p)
     SAVE_MODIFF = MODIFF;
 
-  if (NILP (flag))
+  /* Empty text has no positions to remap.  Do not request an anchor
+     or disturb input that a decoder may have staged in the layout.  */
+  if (Z == BEG)
+    bset_enable_multibyte_characters (current_buffer, NILP (flag) ? Qnil : Qt);
+  else if (NILP (flag))
     {
       ptrdiff_t pos, stop;
       unsigned char *p;
@@ -3098,6 +3112,8 @@ If undo is enabled, the change is recorded in the current buffer.  */)
      attempt capture once all views agree on character boundaries.  */
   if (NILP (flag))
     current_buffer->snapshot_root_ = Qnil;
+  else if (initialized && Z == BEG)
+    initialize_empty_snapshot (current_buffer);
   else if (initialized && !current_buffer_rope ())
     Finternal__buffer_snapshot (Qnil);
 #endif

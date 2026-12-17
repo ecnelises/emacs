@@ -533,7 +533,8 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
      the layout, while the old version is still intact.  */
   if (!current_buffer->text->inhibit_shrinking
       && (current_buffer_rope ()
-          || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD)))
+          || (Z == BEG && (!current_buffer->text->beg
+                           || bytes >= BUFFER_VIEW_DEFER_THRESHOLD))))
     {
       if (extra <= 0 && from <= GPT && GPT <= to)
         {
@@ -541,7 +542,11 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
           return;
         }
       maybe_quit ();
-      ptrdiff_t growth = extra > 0 ? gap_growth (extra) : 0;
+      /* Reserve a small first binary write without allocating an
+         intermediate layout for just the anchor.  */
+      ptrdiff_t growth = extra <= 0 ? 0
+        : Z == BEG && !GAP_SIZE && extra <= GAP_BYTES_MIN ? GAP_BYTES_MIN
+        : gap_growth (extra);
 #ifdef __APPLE__
       /* Keep both sides page-aligned when restoring a large Rope.  */
       if (growth && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD)

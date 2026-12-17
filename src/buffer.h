@@ -251,7 +251,8 @@ struct buffer_text
        this address might change when blocks are relocated which can
        e.g. happen when malloc is called.  So, don't pass a pointer
        into a buffer's text to functions that malloc.  */
-    /* NULL in a live deferred view.  Only its full root holds text.  */
+    /* NULL before the first raw address request in an empty buffer,
+       or while the entire nonempty text is owned by the Rope.  */
     unsigned char *beg;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
     /* Page-rounded allocation size, zero for malloc and dumped text.  */

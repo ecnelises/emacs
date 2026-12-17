@@ -928,7 +928,7 @@ See also `gap-size'.  */)
 }
 
 DEFUN ("gap-size", Fgap_size, Sgap_size, 0, 0, 0,
-       doc: /* Return the reserved gap size, zero after a direct Rope splice.
+       doc: /* Return the reserved gap size, zero for a new Rope or after a direct splice.
 See also `gap-position'.  */)
   (void)
 {
@@ -1874,11 +1874,11 @@ storage fixture in an empty base buffer.  Return nil.  */)
 
 DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
        Sinternal__buffer_view_deferred_p, 0, 0, 0,
-       doc: /* Return non-nil if only the Rope holds current text bytes.  */)
+       doc: /* Return non-nil if the current Rope has no writable view, even when empty.  */)
   (void)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return !current_buffer->text->beg && Z != BEG ? Qt : Qnil;
+  return !current_buffer->text->beg && current_buffer_rope () ? Qt : Qnil;
 #else
   return Qnil;
 #endif

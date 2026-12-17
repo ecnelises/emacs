@@ -770,6 +770,43 @@ require this path. Pinned raw readers and staged
 decoder input still have physical storage. After a complete tail run
 is frozen, the editor can give its unpinned pages to the Rope.
 
+#### Empty runtime buffers
+
+On builds with deferred writable views, a new runtime buffer starts
+with a null layout, no gap capacity and no allocated terminator.
+The first Unicode edit can go directly from the empty root to the
+successor. Changing the mode of an empty buffer updates the revision,
+undo and indirect views without requesting an address. A first raw
+insertion reserves space for the bytes and the terminator together.
+A decoder that has already staged input in an empty buffer retains
+its storage. Bootstrap buffers and allocators without deferred views
+still allocate the initial gap.
+
+Elisp code should use `buffer-size` to check for empty text. A new
+buffer can report zero from `gap-size`. The internal diagnostic
+`internal--buffer-view-deferred-p` now includes empty Unicode roots
+without a writable allocation, including after a direct erase.
+A zero gap alone does not prove the absence of an allocation.
+There is no Scheme change.
+
+Each ARM64 macOS Terminal trial creates and kills 10,000 temporary
+buffers. The initial gap capacities summed to 200,000 bytes at
+`92395fd9f5e` and zero after the change. This measures cumulative
+reservation, excluding terminators and allocator overhead. Peak resident
+memory was not measured. The table shows the median of three process medians,
+each from five trials. The timings overlap across runs.
+
+| Operation per buffer | Before ms | After ms |
+| --- | ---: | ---: |
+| Create and kill | 12.087 | 12.080 |
+| Insert and erase two Unicode characters | 17.576 | 17.583 |
+| Switch to binary and insert three bytes | 15.583 | 15.942 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (action '(empty edit binary)) (core-benchmark-new-buffers 10000 action))"
+```
+
 #### Returning from raw bytes to Unicode
 
 If a raw insertion or replacement leaves a complete Unicode root
@@ -1416,13 +1453,13 @@ Once the editor is initialized, hook suppression no longer selects a
 storage backend. Multibyte temporary buffers start with the same empty
 root as other buffers. The first Unicode insertion can publish its own
 version without allocating the writable layout. Restoring multibyte
-mode also attempts a full capture after the coordinates are updated.
-Raw bytes and unibyte text still use the compatibility layout.
+mode can build the index while validating the UTF-8 input. Raw bytes
+and nonempty unibyte text still use the compatibility layout.
 
 Tests and benchmarks that explicitly need the fallback use
-`core-test-use-gap` from `test/core/gap-fixture.el`. A raw byte followed
-by deletion leaves the old root stale. This exercises the unindexed
-reader until the next capture, including newline caches, CJK columns,
+`core-test-use-gap` from `test/core/gap-fixture.el`. The fixture requests
+a writable address and drops the empty root explicitly. This exercises
+the unindexed reader until the next capture, including newline caches, CJK columns,
 regexp search, partial snapshots and indirect restrictions.
 
 Run the following against the previous and current Terminal editors.
