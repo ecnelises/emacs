@@ -2695,7 +2695,23 @@ size_t
 emacs_rope_encoded_size (const emacs_rope *rope, size_t start, size_t end,
                          emacs_unicode_output format)
 {
-  if (!rope || rope->index.mixed () || start > end || end > rope->index.characters ())
+  if (emacs_rope_has_byte8 (rope))
+    return SIZE_MAX;
+  return emacs_rope_storage_encoded_size (rope, start, end, format, 0);
+}
+
+static bool
+valid_replacement (unsigned c)
+{
+  return c <= 0x10ffff && (c < 0xd800 || c > 0xdfff);
+}
+
+size_t
+emacs_rope_storage_encoded_size (const emacs_rope *rope, size_t start, size_t end,
+                                 emacs_unicode_output format, unsigned replacement)
+{
+  if (!rope || start > end || end > rope->index.characters ()
+      || (format.utf16 && !valid_replacement (replacement)))
     return SIZE_MAX;
   auto offset = format.utf16 ? emacs_rope_utf16_offset : emacs_rope_byte_offset;
   size_t a, b;
@@ -2703,6 +2719,37 @@ emacs_rope_encoded_size (const emacs_rope *rope, size_t start, size_t end,
     return SIZE_MAX;
   size_t extra = format.eol == EMACS_UTF8_CRLF
     ? rope->index.line_at (end) - rope->index.line_at (start) : 0;
+  // The index counts an escape as two internal bytes and one UTF-16
+  // unit.  Only flagged leaves can need a correction.  C0 and C1
+  // occur exclusively as escape leads, never as continuation bytes.
+  if (rope->index.mixed () && start < end && (!format.utf16 || replacement > 0xffff))
+    {
+      size_t escapes = 0;
+      const auto &index = rope->index;
+      for (size_t slot = index.locate (start, true); start < end; ++slot)
+        {
+          auto entry = index[slot];
+          const auto &leaf = entry.leaf;
+          size_t stop = std::min (entry.character_end, end);
+          if (leaf.byte8)
+            {
+              size_t origin = entry.character_end - leaf.characters;
+              auto p = leaf.data.get ();
+              escapes += std::count_if (p + leaf.byte_at (start - origin),
+                                        p + leaf.byte_at (stop - origin),
+                                        [] (unsigned char c) { return (c & 0xfe) == 0xc0; });
+            }
+          start = stop;
+        }
+      if (format.utf16)
+        {
+          if (escapes > SIZE_MAX - extra)
+            return SIZE_MAX;
+          extra += escapes;
+        }
+      else
+        b -= escapes;
+    }
   size_t width = format.utf16 ? 2 : 1;
   size_t prefix = format.signature ? (format.utf16 ? 2 : 3) : 0;
   size_t limit = (SIZE_MAX - prefix) / width;
@@ -2788,8 +2835,7 @@ emacs_rope_storage_encode_block (const emacs_rope *rope, size_t *offset, size_t 
                                  unsigned char *out, size_t room)
 {
   if (!format || !out || room < (format->signature ? 7u : 4u)
-      || (format->utf16 && (replacement > 0x10ffff
-                            || (replacement >= 0xd800 && replacement <= 0xdfff))))
+      || (format->utf16 && !valid_replacement (replacement)))
     return SIZE_MAX;
   size_t prefix = format->signature ? (format->utf16 ? 2 : 3) : 0;
   size_t n = encode_content (rope, offset, end, *format, replacement,
@@ -2806,7 +2852,17 @@ bool
 emacs_rope_encode_exact (const emacs_rope *rope, size_t start, size_t end,
                          emacs_unicode_output format, unsigned char *out, size_t size)
 {
-  if (!rope || !out || start > end || end > rope->index.bytes ())
+  return !emacs_rope_has_byte8 (rope)
+    && emacs_rope_storage_encode_exact (rope, start, end, format, 0, out, size);
+}
+
+bool
+emacs_rope_storage_encode_exact (const emacs_rope *rope, size_t start, size_t end,
+                                 emacs_unicode_output format, unsigned replacement,
+                                 unsigned char *out, size_t size)
+{
+  if (!rope || !out || start > end || end > rope->index.bytes ()
+      || (format.utf16 && !valid_replacement (replacement)))
     return false;
   if (start == end)
     {
@@ -2826,9 +2882,9 @@ emacs_rope_encode_exact (const emacs_rope *rope, size_t start, size_t end,
       unsigned char tail[7];
       size_t left = size - written;
       bool small = left < sizeof tail;
-      size_t n = emacs_rope_encode_block (rope, &start, end, &format,
-                                          small ? tail : out + written,
-                                          small ? sizeof tail : left);
+      size_t n = emacs_rope_storage_encode_block (
+        rope, &start, end, &format, replacement, small ? tail : out + written,
+        small ? sizeof tail : left);
       if (!n || n > left)
         return false;
       if (small)
@@ -2869,7 +2925,7 @@ escape_block (unsigned char *out, Bytes bytes, size_t size)
 template<size_t room, typename Sink>
 static size_t
 encode_blocks (const emacs_rope *rope, size_t start, size_t end,
-               emacs_unicode_output format, Sink emit)
+               emacs_unicode_output format, unsigned replacement, Sink emit)
 {
   if (start >= end)
     return SIZE_MAX;
@@ -2877,7 +2933,8 @@ encode_blocks (const emacs_rope *rope, size_t start, size_t end,
   while (start < end)
     {
       unsigned char bytes[room];
-      size_t n = emacs_rope_encode_block (rope, &start, end, &format, bytes, room);
+      size_t n = emacs_rope_storage_encode_block (rope, &start, end, &format,
+                                                  replacement, bytes, room);
       if (!n || n == SIZE_MAX)
         return SIZE_MAX;
       size_t high = std::count_if (bytes, bytes + n,
@@ -2894,7 +2951,9 @@ size_t
 emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
                          emacs_unicode_output format, unsigned char *out, size_t capacity)
 {
-  return encode_blocks<4096> (rope, start, end, format,
+  if (emacs_rope_has_byte8 (rope))
+    return SIZE_MAX;
+  return encode_blocks<4096> (rope, start, end, format, 0,
     [=] (Bytes bytes, size_t size, size_t total) {
       if (out)
         {
@@ -2906,7 +2965,7 @@ emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
     });
 }
 
-// SIZE includes one extra byte per high input byte.  Both callers
+// SIZE includes one extra byte per high input byte.  Callers
 // bound the external run to half a leaf before measuring it.
 static bool
 append_escaped_block (emacs_rope &result, Bytes input, size_t size)
@@ -2937,6 +2996,29 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size)
                    {0, n, n, n}, uint32_t (input.size ()), true});
   return true;
 }
+
+emacs_rope *
+emacs_rope_storage_encode_fragment (const emacs_rope *source, size_t start, size_t end,
+                                    emacs_unicode_output format, unsigned replacement,
+                                    size_t *allocated)
+try
+  {
+    *allocated = 0;
+    auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = result->local = true;
+    auto emit = [&] (Bytes input, size_t size, size_t) {
+      return append_escaped_block (*result, input, size);
+    };
+    if (encode_blocks<block / 2> (source, start, end, format, replacement, emit) == SIZE_MAX)
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_storage_copy (const emacs_rope *base, size_t first, size_t last,
@@ -3010,7 +3092,8 @@ try
       chars -= input.size ();
       return append_escaped_block (*result, input, size);
     };
-    if (encode_blocks<block / 2> (source, start, end, format, emit) != bytes
+    if (emacs_rope_has_byte8 (source)
+        || encode_blocks<block / 2> (source, start, end, format, 0, emit) != bytes
         || chars || !append_range (*result, *base, last, base->index.characters ()))
       return nullptr;
     *allocated = result->allocation ();

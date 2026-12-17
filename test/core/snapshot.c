@@ -94,6 +94,40 @@ mixed_stream (void)
         struct emacs_unicode_output format = {
           .eol = EMACS_UTF8_CRLF, .utf16 = wide, .signature = true
         };
+        size_t size = wide ? sizeof utf16 : sizeof utf8;
+        const unsigned char *expected = wide ? utf16 : utf8;
+        CHECK (emacs_rope_storage_encoded_size (root, 0, 5, format, 0x1f600) == size);
+        CHECK (emacs_rope_storage_encoded_size (root, 1, 3, format, '?')
+               == (wide ? 6 : 5));
+        CHECK (emacs_rope_storage_encoded_size (root, 3, 4, format, '?')
+               == (wide ? 6 : 7));
+        unsigned char exact[48];
+        memset (exact, 0xaa, sizeof exact);
+        CHECK (!emacs_rope_storage_encode_exact (root, 0, 10, format, 0x1f600,
+                                                exact, size - 1));
+        CHECK (exact[size - 1] == 0xaa);
+        CHECK (emacs_rope_storage_encode_exact (root, 0, 10, format, 0x1f600,
+                                               exact, size));
+        CHECK (!memcmp (exact, expected, size) && exact[size] == 0xaa);
+        CHECK (!emacs_rope_encode_exact (root, 0, 10, format, exact, size));
+        struct emacs_rope *part = emacs_rope_storage_encode_fragment (
+          root, 0, 10, format, 0x1f600, &allocated);
+        CHECK (part && emacs_rope_has_byte8 (part));
+        CHECK (emacs_rope_end (part).character == size);
+        CHECK (emacs_rope_copy (part, 0, emacs_rope_end (part).byte, exact));
+        size_t pos = 0;
+        for (size_t k = 0; k < size; ++k)
+          {
+            unsigned char c = expected[k];
+            if (c >= 128)
+              {
+                CHECK (exact[pos++] == (c >= 192 ? 193 : 192));
+                c = 128 + c % 64;
+              }
+            CHECK (exact[pos++] == c);
+          }
+        CHECK (pos == emacs_rope_end (part).byte);
+        emacs_rope_release (part);
         size_t at = 0, n = 0;
         unsigned char out[48];
         memset (out, 0xaa, sizeof out);

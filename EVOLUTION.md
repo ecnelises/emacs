@@ -449,6 +449,12 @@ string. UTF-8 and UTF-16 conversions can now write directly into it
 from a Unicode root. No Elisp or Scheme migration is needed. See the
 [size calculation and measurements](BUFFER.md#encoding-a-region-to-a-string).
 
+For [mixed selections](BUFFER.md#encoding-a-selection-containing-escaped-bytes),
+UTF-8 and raw text emit escaped bytes verbatim. UTF-16 uses the coding
+system's replacement character. The direct paths preserve the existing
+Elisp and Scheme interfaces, including the external byte count for
+buffer destinations. A UTF-8 result can contain invalid bytes.
+
 ### Encoding directly into buffers
 
 `encode-coding-region` can share unchanged ASCII in a multibyte target

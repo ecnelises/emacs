@@ -1388,8 +1388,8 @@ write_encoded_region (Lisp_Object owner, const struct encoded_region *plan)
 {
   const struct emacs_rope *root = XSNAPSHOT (owner)->rope;
   return plan->bytes == plan->chars
-    ? emacs_rope_encode_exact (root, plan->start, plan->end, plan->format,
-                               GPT_ADDR, plan->bytes)
+    ? emacs_rope_storage_encode_exact (root, plan->start, plan->end, plan->format,
+                                       plan->replacement, GPT_ADDR, plan->bytes)
     : emacs_rope_encode_byte8 (root, plan->start, plan->end, plan->format,
                                GPT_ADDR, plan->bytes) == (size_t) plan->bytes;
 }
@@ -1514,7 +1514,9 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
     buffer_overflow ();
   const struct emacs_rope *input = snapshot_exact_rope (fragment);
   Lisp_Object candidate = Qnil;
-  if (Z == BEG || current_buffer_rope ())
+  /* A detached encoded fragment may itself contain byte escapes.
+     Keep those out of the strict insertion API even for empty targets.  */
+  if (!emacs_rope_has_byte8 (input) && (Z == BEG || current_buffer_rope ()))
     {
       struct Lisp_Snapshot *next
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -1537,6 +1539,8 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
 #endif
   if (bytes)
     {
+      if (NILP (candidate) && emacs_rope_has_byte8 (input))
+        remember_raw_baseline ();
       bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
       if (!direct && !emacs_rope_materialize (input, 0, bytes, GPT_ADDR))
         emacs_abort ();

@@ -298,6 +298,21 @@ size_t emacs_rope_storage_encode_block (
   const struct emacs_rope *, size_t *offset, size_t end,
   struct emacs_unicode_output *format, unsigned replacement,
   unsigned char *out, size_t room);
+/* Private output from a non-public storage root.  Measure the external
+   bytes of a character range, then encode the corresponding byte range
+   into exact space.  REPLACEMENT has the same meaning as above.  */
+size_t emacs_rope_storage_encoded_size (const struct emacs_rope *, size_t start,
+                                       size_t end, struct emacs_unicode_output,
+                                       unsigned replacement);
+bool emacs_rope_storage_encode_exact (const struct emacs_rope *, size_t start,
+                                      size_t end, struct emacs_unicode_output,
+                                      unsigned replacement, unsigned char *out,
+                                      size_t capacity);
+/* Encode a nonempty byte range into private multibyte leaves.  Each
+   external byte becomes one character.  Never expose as Unicode.  */
+struct emacs_rope *emacs_rope_storage_encode_fragment (
+  const struct emacs_rope *, size_t start, size_t end, struct emacs_unicode_output,
+  unsigned replacement, size_t *allocated);
 /* Write the complete byte range, including an optional signature.  The
    caller provides exactly the capacity reported by emacs_rope_encoded_size.
    Discard the output on failure.  */

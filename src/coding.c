@@ -8478,7 +8478,7 @@ coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_o
   return true;
 }
 
-/* Files and process streams can consume private mixed versions.
+/* Files, process streams and region encoders accept private mixed versions.
    Raw text uses the same external byte mapping as UTF-8 without BOM.  */
 bool
 coding_take_storage_output (struct coding_system *coding, struct emacs_unicode_output *out)
@@ -8519,20 +8519,22 @@ static Lisp_Object
 encode_region_string (struct coding_system *coding, ptrdiff_t from,
                       ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte)
 {
-  struct text_reader reader = text_reader_for (XBUFFER (coding->src_object));
+  struct text_reader reader = storage_reader_for (XBUFFER (coding->src_object));
   struct emacs_unicode_output format;
-  if (!reader.root || !coding_take_unicode_output (coding, &format))
+  if (!reader.root || !coding_take_storage_output (coding, &format))
     return Qnil;
 
   specpdl_ref depth = SPECPDL_INDEX ();
   Lisp_Object owner;
   text_reader_pin (&reader, &owner);
-  size_t size = emacs_rope_encoded_size (reader.root, from - BEG, to - BEG, format);
+  size_t size = emacs_rope_storage_encoded_size (
+    reader.root, from - BEG, to - BEG, format, coding->default_char);
   if (size > STRING_BYTES_BOUND)
     string_overflow ();
   Lisp_Object result = make_uninit_string (size);
-  if (!emacs_rope_encode_exact (reader.root, from_byte - BEG_BYTE,
-                                to_byte - BEG_BYTE, format, SDATA (result), size))
+  if (!emacs_rope_storage_encode_exact (reader.root, from_byte - BEG_BYTE,
+                                        to_byte - BEG_BYTE, format, coding->default_char,
+                                        SDATA (result), size))
     error ("Inconsistent Unicode region size");
   coding->src_pos = from;
   coding->src_pos_byte = from_byte;
@@ -9295,16 +9297,16 @@ prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
   coding->dst_pos_byte = PT_BYTE;
 }
 
-/* Share ASCII output as a snapshot.  Binary and byte-escaped output
-   use a pinned version and a measured plan.  In-place callers root the
-   returned snapshot through undo recording and marker adjustment.  */
+/* Keep the source pinned for a measured write or build an immutable
+   output fragment.  In-place callers root the returned object through
+   undo recording and marker adjustment.  */
 static bool
 encode_pinned_region (struct coding_system *coding, Lisp_Object target,
                       ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
                       ptrdiff_t to_byte, bool multi, Lisp_Object *replacement,
                       struct encoded_region *plan)
 {
-  struct text_reader reader = text_reader_for (XBUFFER (coding->src_object));
+  struct text_reader reader = storage_reader_for (XBUFFER (coding->src_object));
   if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK))
     return false;
   struct emacs_unicode_output format;
@@ -9316,18 +9318,49 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   specpdl_ref depth = SPECPDL_INDEX ();
   Lisp_Object owner;
   text_reader_pin (&reader, &owner);
-  size_t size = emacs_rope_encoded_size (reader.root, from - BEG, to - BEG, format);
-  if (size > BUF_BYTES_MAX)
-    buffer_overflow ();
   size_t start = from_byte - BEG_BYTE, end = to_byte - BEG_BYTE;
-  size_t bytes = size;
-  if (multi && (coding->src_multibyte || format.signature || format.utf16))
+  size_t size, bytes;
+  Lisp_Object output = owner;
+  bool fragment = multi && emacs_rope_has_byte8 (reader.root);
+  if (fragment)
     {
-      bytes = emacs_rope_encode_byte8 (reader.root, start, end, format, NULL, 0);
+      /* Only the finished leaves cross destination hooks.  Count the
+         external bytes and their internal escapes in the same pass.  */
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      size_t allocated;
+      part->rope = emacs_rope_storage_encode_fragment (
+        reader.root, start, end, format, coding->default_char, &allocated);
+      if (!part->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (coding->src_bytes);
+          error ("Invalid mixed encoding range");
+        }
+      output = detached_snapshot (part, allocated);
+      record_gc_roots (&output, 1);
+      size = part->characters;
+      bytes = part->bytes;
       if (bytes > BUF_BYTES_MAX)
         buffer_overflow ();
     }
-  *plan = (struct encoded_region) {start, end, format, size, bytes};
+  else
+    {
+      size = emacs_rope_storage_encoded_size (
+        reader.root, from - BEG, to - BEG, format, coding->default_char);
+      if (size > BUF_BYTES_MAX)
+        buffer_overflow ();
+      bytes = size;
+      if (multi && (coding->src_multibyte || format.signature || format.utf16))
+        {
+          bytes = emacs_rope_encode_byte8 (reader.root, start, end, format, NULL, 0);
+          if (bytes > BUF_BYTES_MAX)
+            buffer_overflow ();
+        }
+      *plan = (struct encoded_region) {
+        start, end, format, size, bytes, coding->default_char
+      };
+    }
   coding->src_pos = from;
   coding->src_pos_byte = from_byte;
   coding->dst_multibyte = multi;
@@ -9336,8 +9369,7 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   coding->produced = bytes;
   coding->produced_char = size;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  Lisp_Object output = owner;
-  if (multi && bytes == size)
+  if (!fragment && multi && bytes == size)
     {
       struct Lisp_Snapshot *part
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -9358,7 +9390,7 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   else
     {
       prepare_encoded_output (coding, target);
-      if (multi && bytes == size)
+      if (fragment || (multi && bytes == size))
         insert_decoded_snapshot (output, coding->insert_before_markers);
       else
         insert_encoded_region (owner, plan, coding->insert_before_markers);

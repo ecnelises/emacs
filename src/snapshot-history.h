@@ -88,6 +88,7 @@ struct encoded_region
   size_t start, end;
   struct emacs_unicode_output format;
   ptrdiff_t chars, bytes;
+  unsigned replacement;
 };
 extern void insert_encoded_region (Lisp_Object, const struct encoded_region *, bool);
 extern void replace_encoded_region (ptrdiff_t, ptrdiff_t, Lisp_Object,

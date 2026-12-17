@@ -3560,7 +3560,7 @@ final span uses seven bytes on the stack to meet the encoder's minimum
 capacity even with a signature. The string is returned only after both
 the input offset and output length match. The region command measures
 the conversion once. Empty ranges, character translations, pre-write
-callbacks, selective display, other codecs and raw storage still use
+callbacks, selective display, other codecs and unindexed input still use
 the general encoder. A Lisp string necessarily occupies contiguous
 space proportional to the result.
 
@@ -3595,6 +3595,51 @@ done
 | utf-8-with-signature-dos | 31.775 | 0.470 | 140.9 | 60.8 |
 | utf-16le-unix | 23.794 | 7.219 | 140.8 | 60.8 |
 | utf-16be-with-signature-dos | 23.985 | 7.083 | 140.9 | 60.7 |
+
+### Encoding a selection containing escaped bytes
+
+A complete mixed root supports direct UTF-8, UTF-16 and raw text
+encoding. For a string or unibyte destination, use the character,
+byte, UTF-16 and newline indexes to measure the output. For UTF-8
+and raw text subtract one byte per escape. A supplementary UTF-16
+replacement adds one code unit per escape. Only these corrections
+require scanning for C0 and C1 in flagged leaves of the selection.
+The exact writer carries the replacement scalar and signature state
+through the last short block. It borrows the final destination only
+after any hooks finish. No UTF-8 validity is implied by a raw byte.
+
+For a multibyte target, the C++ encoder builds an immutable fragment
+in one pass. Each external byte is one editor character. Each block
+of at most 16 KiB expands to at most one 32 KiB leaf. The fragment's
+index supplies both lengths. Keep the fragment rooted across hooks
+and splice it into the destination, including for in-place replacement.
+A private fragment with escapes never enters the strict insertion API.
+This still allocates space proportional to the encoded result. A
+pinned or unindexed destination can require an additional copy.
+
+Run the current benchmark against eff534ad3c6 and the new macOS
+Terminal build. Each sample encodes 8 MiB of repeated 漢, 𠀀 and LF
+with a single escaped byte at the midpoint. Compare every output byte
+against the string encoder after stopping the timer. Values in ms are
+medians of three process medians, five trials each. Neither version
+materialized the source. The previous multibyte path staged the result
+in a conversion buffer.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+    "(dolist (c '(utf-8-dos utf-16le-with-signature-dos raw-text-unix))
+       (dolist (m '(string in-place target binary))
+         (core-benchmark-mixed-region 8 c m)))"
+done
+```
+
+| Destination | UTF-8 CRLF before → after | UTF-16LE BOM CRLF | Raw LF |
+|---|---:|---:|---:|
+| String | 16.578 → 5.410 | 15.787 → 3.076 | 15.844 → 0.138 |
+| In place | 191.349 → 12.725 | 100.563 → 9.561 | 170.304 → 7.019 |
+| Multibyte buffer | 188.558 → 12.617 | 99.292 → 9.554 | 172.688 → 6.972 |
+| Unibyte buffer | 14.956 → 5.901 | 13.701 → 3.585 | 13.570 → 0.449 |
 
 ### Encoding directly into buffers
 

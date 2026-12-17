@@ -1338,6 +1338,43 @@ With SEPARATE, insert the result from another source buffer."
                    mib (if keep 'mixed 'unicode) coding
                    (nth 2 (sort samples #'<)) copies))))
 
+(defun core-benchmark-mixed-region (mib coding mode)
+  "Encode MIB MiB of mixed text using CODING into MODE."
+  (require 'cf-emacs-refactoring)
+  (let* ((block (apply #'concat (make-list 131072 "漢𠀀\n")))
+         (body (concat (apply #'concat (make-list (/ mib 2) block))
+                       (byte-to-string 255)
+                       (apply #'concat (make-list (- mib (/ mib 2)) block))))
+         (bytes (encode-coding-string body coding))
+         (expected (if (memq mode '(string binary)) bytes (string-to-multibyte bytes)))
+         (gc-cons-threshold most-positive-fixnum)
+         (jank-profiler-enabled t)
+         (copies 0) samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (when (eq mode 'binary) (set-buffer-multibyte nil))
+        (let ((target (current-buffer)))
+          (with-temp-buffer
+            (insert "前" body "後")
+            (unless (internal--buffer-view-deferred-p t) (error "Missing mixed root"))
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let* ((dest (pcase mode ('string t) ('in-place nil) (_ target)))
+                   (start (current-time))
+                   (result (encode-coding-region 2 (1- (point-max)) coding dest)))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+              (unless (and (or (stringp result) (= result (length bytes)))
+                           (= (char-after 1) ?前) (= (char-before (point-max)) ?後)
+                           (equal expected
+                                  (pcase mode
+                                    ('string result)
+                                    ('in-place (buffer-substring 2 (1- (point-max))))
+                                    (_ (with-current-buffer target (buffer-string))))))
+                (error "Incorrect %s encoding with %s" mode coding)))))))
+    (princ (format "%d MiB %s %s %.3f ms materialized=%d/5\n"
+                   mib coding mode (nth 2 (sort samples #'<)) copies))))
+
 (defun core-benchmark-encoded-selection (mib coding same)
   "Encode 4 KiB into MIB MiB of Unicode using CODING, in place if SAME."
   (require 'cf-emacs-refactoring)
