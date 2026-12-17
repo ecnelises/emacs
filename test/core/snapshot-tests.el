@@ -937,6 +937,103 @@
             (should (equal (buffer-string)
                            (encode-coding-string expected 'utf-8-unix)))))))))
 
+(ert-deftest core-snapshot-promote-utf8-positions ()
+  ;; Put the physical split and point on every possible byte, including
+  ;; continuations.  Positions inside a scalar advance to its end.
+  (let* ((text "aé漢𠀀z")
+         (bytes (encode-coding-string text 'utf-8-unix))
+         (expected '(1 2 3 3 4 4 4 5 5 5 5 6)))
+    (dotimes (i (length expected))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert bytes)
+        (goto-char (1+ i))
+        (insert "x")
+        (delete-char -1)
+        (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max))))
+              (before (buffer-chars-modified-tick)))
+          (set-buffer-modified-p nil)
+          (set-buffer-multibyte t)
+          (should (< before (buffer-chars-modified-tick)))
+          (should-not (buffer-modified-p))
+          (should (= (point) (nth i expected)))
+          (should (equal (mapcar #'marker-position marks) expected))
+          (should (internal--buffer-view-deferred-p))
+          (let ((root (core-snapshot--published text)))
+            (set-buffer-multibyte nil)
+            (should (equal bytes (buffer-string)))
+            (should (equal (mapcar #'marker-position marks)
+                           '(1 2 4 4 7 7 7 11 11 11 11 12)))
+            (should-not (internal--snapshot-root))
+            (should (equal text (internal--snapshot-copy-text root)))))))))
+
+(ert-deftest core-snapshot-promote-invalid-suffix ()
+  ;; Validation can fail after indexing a large prefix.  Both physical
+  ;; runs must remain available to the byte escape converter.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let* ((head (make-string 262144 ?𠀀))
+           (bytes (concat (encode-coding-string head 'utf-8-unix)
+                          (unibyte-string 255 65))))
+      (insert bytes)
+      (goto-char 524289)
+      (insert "x")
+      (delete-char -1)
+      (set-buffer-multibyte t)
+      (should-not (internal--buffer-snapshot))
+      (should (= (point) 131073))
+      (should (= (char-after) ?𠀀))
+      (should (= (char-before) ?𠀀))
+      (should (= (char-before (point-max)) ?A))
+      (set-buffer-multibyte nil)
+      (should (equal bytes (buffer-string))))))
+
+(ert-deftest core-snapshot-undo-mode-switch ()
+  (with-temp-buffer
+    (insert "前漢𠀀後")
+    (goto-char 3)
+    (buffer-enable-undo)
+    (let ((old (internal--buffer-snapshot))
+          (mark (point-marker)))
+      (set-buffer-multibyte nil)
+      (should (= (point) mark 7))
+      (primitive-undo 1 buffer-undo-list)
+      (should enable-multibyte-characters)
+      (should (= (point) mark 3))
+      (should-not (internal--snapshot-restrict old))
+      (core-snapshot--published "前漢𠀀後"))))
+
+(ert-deftest core-snapshot-multibyte-view-overlays ()
+  (with-temp-buffer
+    (insert "A漢𠀀Z")
+    (put-text-property 3 4 'sample t)
+    (let* ((clone (make-indirect-buffer (current-buffer) " *byte-overlay*" t))
+           (overlays (list (make-overlay 3 4) (make-overlay 3 4 clone))))
+      (unwind-protect
+          (progn
+            (with-current-buffer clone
+              (narrow-to-region 2 4)
+              (goto-char 3))
+            (set-buffer-multibyte nil)
+            (dolist (ov overlays)
+              (should (= 5 (overlay-start ov)))
+              (should (= 9 (overlay-end ov))))
+            (with-current-buffer clone
+              (should (equal (list (point-min) (point) (point-max)) '(2 5 9)))
+              (should (get-text-property 8 'sample)))
+            (let ((interior (make-overlay 3 6 clone)))
+              (set-buffer-multibyte t)
+              (should (= 3 (overlay-start interior)))
+              (should (= 4 (overlay-end interior))))
+            (dolist (ov overlays)
+              (should (= 3 (overlay-start ov)))
+              (should (= 4 (overlay-end ov))))
+            (with-current-buffer clone
+              (should (equal (list (point-min) (point) (point-max)) '(2 3 4)))
+              (should (get-text-property 3 'sample))
+              (should (equal (buffer-string) "漢𠀀"))))
+        (kill-buffer clone)))))
+
 (ert-deftest core-snapshot-mapped-indirect-conversion ()
   (skip-unless (memq system-type '(darwin gnu/linux)))
   (with-temp-buffer

@@ -2970,6 +2970,48 @@ reported 99,284 KiB RSS. Switching to unibyte mode forced the full
 view and raised RSS to 164,820 KiB. This measures resident memory at
 two points in the same process, excluding the peak during detection.
 
+### Switching between binary and Unicode text
+
+For `set-buffer-multibyte` with flag `t`, the base buffer first aligns
+the split to a scalar boundary. The Rope builder validates UTF-8 and
+constructs the byte and character index in one pass. Eligible private
+mappings transfer to the new root. Smaller buffers use two borrowed
+runs during capture. The new root supplies the document length and
+the position map for point, markers, properties and overlays. An
+invalid suffix leaves both original runs available for byte escaping.
+Flag `to` continues to escape every high byte individually.
+
+Switching to binary mode still needs a writable layout. A complete
+Unicode root guarantees the absence of raw byte escapes, so the editor
+can skip the second scan for escapes. It uses the previous index to
+map properties and each view's overlay endpoints before invalidating
+the revision. Binary mode does not expose a Unicode snapshot.
+
+For Elisp, change the mode on the base buffer. Remove any manual
+remapping of indirect buffer overlays. All views now use byte positions
+in binary mode. On return to Unicode, a marker or overlay boundary
+inside a scalar advances to its end. The mode switch has an undo entry
+when undo is enabled. No Scheme changes are required.
+
+The ARM64 macOS Terminal benchmark toggles a buffer of supplementary
+Han characters five times and places point and the split inside a
+four-byte scalar before each return to Unicode. Times are medians in
+milliseconds against `291c0114253`. The binary figures include creation
+of a writable layout and benefit from macOS copy-on-write behavior on
+repeated transfers. They do not measure the cost of touching every
+writable page.
+
+| MiB | To binary before / after | To Unicode before / after |
+| ---: | ---: | ---: |
+| 1 | 0.717 / 0.017 | 1.102 / 0.286 |
+| 16 | 11.619 / 0.073 | 16.981 / 4.210 |
+| 100 | 64.262 / 0.427 | 103.596 / 26.672 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-mode-switch '(1 16 100))"
+```
+
 ### Taking both sides of a gap
 
 A full capture of at least 1 MiB in the default macOS and Linux editor

@@ -151,6 +151,36 @@
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib (if replace "replace" "insert") (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-mode-switch (mib)
+  "Toggle MIB MiB of UTF-8 with a marker inside a supplementary scalar."
+  (let ((block (make-string (ash 1 18) ?𠀀))
+        (gc-cons-threshold most-positive-fixnum)
+        binary unicode)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert block))
+      (dotimes (_ 5)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (set-buffer-multibyte nil)
+          (push (* 1000 (float-time (time-since start))) binary))
+        (unless (= (buffer-size) (ash mib 20)) (error "Invalid byte count"))
+        (goto-char (+ 2 (ash mib 19)))
+        (insert "x")
+        (delete-char -1)
+        (let ((mark (point-marker)))
+          (garbage-collect)
+          (let ((start (current-time)))
+            (set-buffer-multibyte t)
+            (push (* 1000 (float-time (time-since start))) unicode))
+          (unless (and (= (buffer-size) (ash mib 18))
+                       (= (point) mark (+ 2 (ash mib 17)))
+                       (= (char-before) ?𠀀)
+                       (internal--buffer-view-deferred-p))
+            (error "Invalid Unicode position"))
+          (set-marker mark nil))))
+    (princ (format "%d MiB binary %.3f ms Unicode %.3f ms\n" mib
+                   (nth 2 (sort binary #'<)) (nth 2 (sort unicode #'<))))))
+
 (defun core-benchmark-unibyte-copy (mib)
   "Copy seven characters from a MIB MiB Unicode version into a binary buffer."
   (with-temp-buffer

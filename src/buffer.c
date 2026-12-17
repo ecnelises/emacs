@@ -983,7 +983,7 @@ free_buffer_overlays (struct buffer *b)
     }
 }
 
-/* Adjust the position of overlays in the current buffer according to
+/* Adjust the position of overlays in one view of the current text according to
    MULTIBYTE.
 
    Assume that positions currently correspond to byte positions, if
@@ -991,13 +991,12 @@ free_buffer_overlays (struct buffer *b)
 */
 
 static void
-set_overlays_multibyte (bool multibyte)
+set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte)
 {
-  if (! current_buffer->overlays || Z == Z_BYTE)
+  if (!tree)
     return;
 
   struct itree_node **nodes = NULL;
-  struct itree_tree *tree = current_buffer->overlays;
   const intmax_t size = itree_size (tree);
 
   /* We can't use `itree_node_set_region` at the same time
@@ -1033,11 +1032,30 @@ set_overlays_multibyte (bool multibyte)
         }
       else
         {
-          itree_node_set_region (tree, node, CHAR_TO_BYTE (node->begin),
-                                    CHAR_TO_BYTE (node->end));
+          ptrdiff_t begin = itree_node_begin (tree, node);
+          ptrdiff_t end = itree_node_end (tree, node);
+          itree_node_set_region (tree, node, CHAR_TO_BYTE (begin),
+                                 CHAR_TO_BYTE (end));
         }
     }
   SAFE_FREE ();
+}
+
+/* Indirect views share the position map but own separate overlay
+   trees.  Convert all of them while the base has Unicode coordinates.  */
+static void
+set_overlays_multibyte (bool multibyte)
+{
+  if (Z == Z_BYTE)
+    return;
+  set_view_overlays_multibyte (current_buffer->overlays, multibyte);
+  if (current_buffer->indirections)
+    {
+      Lisp_Object tail, buffer;
+      FOR_EACH_LIVE_BUFFER (tail, buffer)
+        if (XBUFFER (buffer)->base_buffer == current_buffer)
+          set_view_overlays_multibyte (XBUFFER (buffer)->overlays, multibyte);
+    }
 }
 
 /* Reinitialize everything about a buffer except its name and contents
@@ -2729,6 +2747,53 @@ results, see Info node `(elisp)Swapping Text'.  */)
   return Qnil;
 }
 
+#ifdef EMACS_CORE
+/* Adopt validated UTF-8 before converting the byte-based metadata.
+   The split is already at a scalar boundary.  On malformed input the
+   original layout remains available for byte escape conversion.  */
+static bool
+promote_utf8_buffer (void)
+{
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t left = GPT_BYTE - BEG_BYTE, right = Z_BYTE - GPT_BYTE, allocated;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (current_buffer->text->mapped_bytes
+      && !current_buffer->text->inhibit_shrinking
+      && left + right >= BUFFER_VIEW_DEFER_THRESHOLD)
+    s->rope = take_buffer_mapping (left, GAP_SIZE, right, SIZE_MAX, &allocated);
+  else
+#endif
+    {
+      struct emacs_utf8_chunk runs[] = {{BEG_ADDR, left}, {GAP_END_ADDR, right}};
+      s->rope = emacs_rope_from_chunks (runs, 2, left + right, &allocated);
+    }
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (left + right);
+      return false;
+    }
+
+  /* The mapping may now belong to the Rope.  Publish before any
+     address request.  PT may still be inside a UTF-8 scalar.  */
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object root;
+  XSETPSEUDOVECTOR (root, s, PVEC_SNAPSHOT);
+  bset_enable_multibyte_characters (current_buffer, Qt);
+  Z = ZV = BEG + emacs_rope_end (s->rope).character;
+  publish_buffer_root (current_buffer, root);
+  size_t split, point;
+  ptrdiff_t byte = advance_to_char_boundary (PT_BYTE);
+  if (!emacs_rope_character_at_byte (s->rope, left, &split)
+      || !emacs_rope_character_at_byte (s->rope, byte - BEG_BYTE, &point))
+    emacs_abort ();
+  GPT = BEG + split;
+  TEMP_SET_PT_BOTH (BEG + point, byte);
+  return true;
+}
+#endif
+
 DEFUN ("set-buffer-multibyte", Fset_buffer_multibyte, Sset_buffer_multibyte,
        1, 1, 0,
        doc: /* Set the multibyte flag of the current buffer to FLAG.
@@ -2738,8 +2803,10 @@ In these cases, the buffer contents remain unchanged as a sequence of
 bytes but the contents viewed as characters do change.
 If FLAG is `to', this makes the buffer a multibyte buffer by changing
 all eight-bit bytes to eight-bit characters.
-If the multibyte flag was really changed, undo information of the
-current buffer is cleared.  */)
+Changing the flag also updates markers and overlays in indirect
+buffers sharing this text.  A position inside a newly decoded character
+advances to the boundary after that character.
+If undo is enabled, the change is recorded in the current buffer.  */)
   (Lisp_Object flag)
 {
   struct emacs_marker *tail, *markers;
@@ -2760,6 +2827,10 @@ current buffer is cleared.  */)
   if (narrowed)
     error ("Changing multibyteness in a narrowed buffer");
 
+  bool unicode = false;
+#ifdef EMACS_CORE
+  unicode = current_buffer_rope () != NULL;
+#endif
   (void) BEG_ADDR;
   /* Don't record these buffer changes.  We will put a special undo entry
      instead.  */
@@ -2776,6 +2847,13 @@ current buffer is cleared.  */)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
+  if (NILP (flag))
+    {
+      /* Use the current index before changing its version.  */
+      set_intervals_multibyte (false);
+      set_overlays_multibyte (false);
+    }
+
   BUF_COMPUTE_UNCHANGED (current_buffer, BEG, Z);
   /* The same bytes may now name different characters.  Invalidate
      pending edits even when conversion requires no insertions.  */
@@ -2789,11 +2867,6 @@ current buffer is cleared.  */)
       ptrdiff_t pos, stop;
       unsigned char *p;
 
-      /* Do this first, so it can use CHAR_TO_BYTE
-	 to calculate the old correspondences.  */
-      set_intervals_multibyte (false);
-      set_overlays_multibyte (false);
-
       bset_enable_multibyte_characters (current_buffer, Qnil);
 
       Z = Z_BYTE;
@@ -2806,11 +2879,11 @@ current buffer is cleared.  */)
       for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
 	emacs_marker_at (tail)->charpos = emacs_marker_at (tail)->bytepos;
 
-      /* Convert multibyte form of 8-bit characters to unibyte.  */
+      /* A complete Unicode root excludes escaped raw bytes.  */
       pos = BEG;
       stop = GPT;
       p = BEG_ADDR;
-      while (1)
+      while (!unicode)
 	{
 	  if (pos == stop)
 	    {
@@ -2869,6 +2942,11 @@ current buffer is cleared.  */)
 	      move_gap_both (new_gpt, new_gpt);
 	    }
 	}
+
+#ifdef EMACS_CORE
+      if (initialized && EQ (flag, Qt) && promote_utf8_buffer ())
+        goto remap_markers;
+#endif
 
       /* Make the buffer contents valid as multibyte by converting
 	 8-bit characters to multibyte form.  */
@@ -2954,6 +3032,9 @@ current buffer is cleared.  */)
 	TEMP_SET_PT_BOTH (position, byte);
       }
 
+#ifdef EMACS_CORE
+    remap_markers:
+#endif
       tail = markers = BUF_MARKERS (current_buffer);
 
       /* This prevents BYTE_TO_CHAR (that is, buf_bytepos_to_charpos) from
@@ -3013,11 +3094,11 @@ current buffer is cleared.  */)
     }
 
 #ifdef EMACS_CORE
-  /* Binary edits have no Unicode root.  Rebuild only once the marker
-     positions and indirect buffers agree on character boundaries.  */
+  /* Binary edits have no Unicode root.  The fallback converter can
+     attempt capture once all views agree on character boundaries.  */
   if (NILP (flag))
     current_buffer->snapshot_root_ = Qnil;
-  else if (initialized)
+  else if (initialized && !current_buffer_rope ())
     Finternal__buffer_snapshot (Qnil);
 #endif
 
