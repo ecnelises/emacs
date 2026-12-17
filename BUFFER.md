@@ -10,7 +10,7 @@ the C++ buffer use the same leaf, index and edit implementation in
 ## Ownership and coordinates
 
 * A single writer owns a `Buffer`. It publishes a new immutable root and
-  a monotonically increasing revision after each commit, undo or reset.
+  a monotonically increasing revision after each commit, undo, redo or reset.
   The owner must serialize calls to the buffer, including acquisition of
   snapshots. Readers can independently retain a captured `Snapshot`.
 * A snapshot holds a shared `TextStorage` and its revision. Taking a
@@ -25,10 +25,40 @@ the C++ buffer use the same leaf, index and edit implementation in
   the candidate and checks the byte limit before publication. Invalid
   input leaves the current root and undo history intact.
 * Each successful batch occupies one undo slot. Undo restores the exact
-  old root under a fresh revision. A proposal made before the reverted edit
-  stays stale. Reset starts a new document in the same revision sequence
-  and clears history. The default limit is 64 roots. This bounds depth,
+  old root under a fresh revision. Redo restores the successor in the
+  same way. A proposal made before the reverted edit stays stale.
+  A successful divergent commit clears redo. Failed commits leave both
+  directions intact. Reset clears both histories. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
+
+### Branches and replay
+
+`Buffer branch (source.snapshot ())` creates a separate writer at revision
+1 with a fresh root identity sharing the immutable page directory. Create
+transactions from the branch's own snapshot. A transaction for the
+source is stale on the branch even when the revision numbers match.
+Transfer snapshots by value to readers. Only the writer thread may
+touch the corresponding Buffer, View or Marker. Elisp and Scheme
+entry points have not changed. The standalone API does not replace
+the editor's property and hook-aware undo system.
+
+`core.snapshot-readers` runs two concurrent branches against a retained
+version while the writer performs 1,200 seeded edits around a leaf
+boundary. It compares bytes, scalar and UTF-16 indexes with a flat model.
+For sanitizer checks configure separate builds with both C and C++ flags
+`-fsanitize=address,undefined` or `-fsanitize=thread`, then run CTest
+with `-R 'core.(snapshot|buffer|jank)'`.
+
+Build the `buffer_bench` target and run `out/core/buffer_bench 1024`.
+On this Mac, 100 local insertions each followed by undo, redo and undo
+copied a mean 42 text bytes per insertion for both 100 MiB and 1 GiB.
+For 1 GiB, capture averaged 3.17 ns and commit 21.07 µs. Peak RSS was
+2067 MiB including the initial mapped input and the indexed copy.
+This measures the standalone writer after initial loading. The editor's
+raw decoder and compatibility materializations remain separate work.
+For `buffer_bench 1 10000`, restricting weak local marker saves to
+touched intervals reduced mean undo from 74.55 to 42.58 µs. The
+earlier run performed a single undo per edit without the redo check.
 
 ### Marker coordinates
 
@@ -115,8 +145,10 @@ thread. Snapshots never retain live positions.
 
 The editor and standalone writer embed one [native node](src/core/markers.h)
 in each marker. A document owns a weak doubly linked chain. Dropping
-the last C++ handle immediately unlinks its node. Only undo records for
-collapsed positions need a weak reference back to the handle. The old
+the last C++ handle immediately unlinks its node. History holds weak
+references for collapsed positions. Replay also
+saves affected splice endpoints and view anchors because clipping can
+move point. A subsequent manual move or restriction wins over replay. The old
 vector of weak handles and its publication-time cleanup are gone.
 
 In the editor a Lisp marker keeps the view identity. Every indirect view

@@ -82,6 +82,11 @@ if(BUILD_TESTING)
   target_link_libraries(utf16_test PRIVATE emacs_core)
   add_test(NAME core.utf16 COMMAND utf16_test)
 
+  find_package(Threads REQUIRED)
+  add_executable(snapshot_readers_test test/core/snapshot-readers.cpp)
+  target_link_libraries(snapshot_readers_test PRIVATE emacs_core Threads::Threads)
+  add_test(NAME core.snapshot-readers COMMAND snapshot_readers_test)
+
   add_executable(buffer_test test/core/buffer.cpp)
   target_link_libraries(buffer_test PRIVATE emacs_core)
   add_test(NAME core.buffer COMMAND buffer_test)

@@ -58,7 +58,7 @@ int
 main (int argc, char **argv)
 {
   int mib = argc == 2 || argc == 3 ? std::atoi (argv[1]) : 0;
-  if (mib != 1 && mib != 16 && mib != 100 && mib != 500)
+  if (mib != 1 && mib != 16 && mib != 100 && mib != 500 && mib != 1024)
     return 2;
   int count = argc == 3 ? std::atoi (argv[2]) : 0;
   if (count < 0 || count > 100000)
@@ -104,7 +104,7 @@ main (int argc, char **argv)
   size_t stride = original.text ().characters () / (count + 1);
   for (int i = 0; i < count; ++i)
     markers.push_back (b.track (i * stride, EMACS_POSITION_AFTER));
-  double edit = 0, undo = 0;
+  double edit = 0, undo = 0, redo = 0;
   size_t copied = 0;
   for (size_t i = 0; i < 100; ++i)
     {
@@ -125,6 +125,13 @@ main (int argc, char **argv)
       undo += us (start);
       if (b.snapshot ().text ().bytes () != size)
         return 1;
+      start = Clock::now ();
+      if (!b.redo ())
+        return 1;
+      redo += us (start);
+      if (b.snapshot ().text ().span (0).data () != changed.text ().span (0).data ()
+          || !b.undo ())
+        return 1;
     }
   for (int i = 0; i < count; ++i)
     if (markers[i]->position () != i * stride)
@@ -136,8 +143,8 @@ main (int argc, char **argv)
 #ifdef __APPLE__
   rss /= 1024;
 #endif
-  std::printf ("%d MiB markers=%d load_ms=%.2f snapshot_ns=%.2f edit_us=%.2f undo_us=%.3f "
+  std::printf ("%d MiB markers=%d load_ms=%.2f snapshot_ns=%.2f edit_us=%.2f undo_us=%.3f redo_us=%.3f "
                "copied_bytes=%.0f peak_MiB=%.1f\n",
-               mib, count, load / 1000, capture / 100, edit / 100, undo / 100,
+               mib, count, load / 1000, capture / 100, edit / 100, undo / 100, redo / 100,
                copied / 100.0, rss);
 }

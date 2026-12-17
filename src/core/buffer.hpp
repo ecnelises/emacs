@@ -145,7 +145,8 @@ class Buffer
     std::vector<Restore> collapsed;
     std::optional<emacs_transposition> inverse;
   };
-  std::deque<Undo> history;
+  std::deque<Undo> history, future;
+  bool replay (bool backward);
   emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
   Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit);
@@ -157,6 +158,8 @@ class Buffer
 
 public:
   explicit Buffer (std::string_view text = {}, size_t undo_depth = 64);
+  // A fresh writer with independent revision space and shared immutable pages.
+  explicit Buffer (const Snapshot &base, size_t undo_depth = 64);
   ~Buffer () { detach_markers (); }
   Buffer (const Buffer &) = delete;
   Buffer &operator= (const Buffer &) = delete;
@@ -166,5 +169,6 @@ public:
   void reset (std::string_view text);
   Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);
   bool undo ();
+  bool redo ();
 };
 }

@@ -177,6 +177,9 @@ transpositions ()
   check (middle->byte_position () == 7);
   verify (mixed.snapshot (), "前𠀀xyかな한後");
   verify (swapped, "前かな한xy𠀀後");
+  check (mixed.redo () && moving->byte_position () == 14);
+  check (created->byte_position () == 14 && !mixed.redo ());
+  verify (mixed.snapshot (), "前かな한xy𠀀後");
 }
 
 static void
@@ -204,6 +207,10 @@ writing_view ()
   check (writer.positions ().point.bytepos == 4 && writer.positions ().end.bytepos == 11);
   check (sibling.positions ().point.bytepos == 4);
 
+  check (b.redo ());
+  check (writer.positions ().point.bytepos == 7 && writer.positions ().end.bytepos == 14);
+  check (sibling.positions ().point.bytepos == 1);
+  check (b.undo ());
   writer.narrow (2, 2);
   Transaction add (b.snapshot ());
   add.insert (2, "𠀀");
@@ -215,7 +222,7 @@ writing_view ()
   // A document-wide edit has no writing point, even after a view commit.
   Transaction external (b.snapshot ());
   external.insert (2, "字");
-  check (b.commit (external) == Result::committed);
+  check (b.commit (external) == Result::committed && !b.redo ());
   check (writer.positions ().point.bytepos == 4 && writer.positions ().end.bytepos == 7);
 }
 
@@ -290,9 +297,37 @@ views ()
   check (!expired.live ());
 }
 
+static void
+replay_anchors ()
+{
+  Buffer doc ("ab中de𠀀gh", 2);
+  Transaction tx (doc.snapshot ());
+  tx.insert (0, "123");
+  tx.replace (2, 4, "語");
+  tx.insert (6, "甲乙丙");
+  check (doc.commit (tx) == Result::committed);
+  auto late = doc.track (9, EMACS_POSITION_BEFORE);
+  auto moved = doc.view ();
+  moved.move (9);
+  check (doc.undo ());
+  auto restored = doc.track (3, EMACS_POSITION_AFTER);
+  moved.move (1);
+  check (doc.redo ());
+  check (late->position () == 9 && late->byte_position () == 16);
+  check (moved.positions ().point.charpos == 4);
+  check (doc.undo ());
+  check (restored->position () == 3 && restored->byte_position () == 5);
+  check (doc.redo ());
+  check (doc.undo ());
+  Transaction divergence (doc.snapshot ());
+  divergence.erase (1, 2);
+  check (doc.commit (divergence) == Result::committed && !doc.redo ());
+}
+
 int
 main ()
 {
+  replay_anchors ();
   writing_view ();
   views ();
   {
@@ -324,8 +359,10 @@ main ()
   Buffer b ("中😀abc", 2), other ("中😀abc");
   auto first = b.snapshot ();
   check (first.text ().read (1, 2) == "😀");
+  Buffer branch (first);
   Transaction tx (first);
   tx.insert (0, "!");
+  check (branch.commit (tx) == Result::stale);
   tx.replace (1, 2, std::string ("x\0y", 3));
   tx.erase (3, 5);
   check (other.commit (tx) == Result::stale);
@@ -351,7 +388,11 @@ main ()
   catch (const std::invalid_argument &) {}
   verify (b.snapshot (), "中😀abc");
   check (b.snapshot ().revision () == 3 && !b.undo ());
+  check (b.redo () && !b.redo ());
+  check (b.snapshot ().text ().span (0).data () == second.text ().span (0).data ());
+  check (b.undo ());
   b.reset ("");
+  check (!b.redo ());
   verify (b.snapshot (), "");
   for (int i = 0; i < 3; ++i)
     {

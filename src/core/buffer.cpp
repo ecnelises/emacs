@@ -111,6 +111,10 @@ Buffer::Buffer (std::string_view text, size_t depth)
   : head (capture (text), 1), undo_limit (depth)
 {}
 
+Buffer::Buffer (const Snapshot &base, size_t depth)
+  : head (base.text ().slice (0, base.text ().characters ()), 1), undo_limit (depth)
+{}
+
 std::uint64_t
 Buffer::next_version () const
 {
@@ -124,6 +128,7 @@ Buffer::reset (std::string_view text)
 {
   head = Snapshot (capture (text), next_version ());
   history.clear ();
+  future.clear ();
   detach_markers ();
 }
 
@@ -302,6 +307,33 @@ exchange_positions (emacs_marker *markers, const TextStorage &text,
                             *text.byte_offset (t.c), *text.byte_offset (t.d)});
 }
 
+static emacs_transposition
+inverted (emacs_transposition t)
+{
+  auto [a, b, c, d] = t;
+  return {a, a + (d - c), d - (b - a), d};
+}
+
+// Splice endpoints are in original coordinates.  Locate each inserted
+// interval in the result without signed deltas or scanning text.
+static bool
+touches_splice (size_t at, std::span<const emacs_rope_delta> edits, bool backward)
+{
+  size_t consumed = 0, produced = 0;
+  for (auto &e : edits)
+    {
+      size_t begin = backward ? produced + (e.start - consumed) : e.start;
+      size_t end = backward ? begin + e.characters : e.end;
+      if (at < begin)
+        return false;
+      if (at <= end)
+        return true;
+      consumed = e.end;
+      produced = end;
+    }
+  return false;
+}
+
 void
 Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta> changes,
                  std::optional<emacs_transposition> exchange)
@@ -313,10 +345,7 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
     {
       Undo record {head.storage, std::move (changes), {}, {}};
       if (exchange)
-        {
-          auto [a, b, c, d] = *exchange;
-          record.inverse = emacs_transposition {a, a + (d - c), d - (b - a), d};
-        }
+        record.inverse = inverted (*exchange);
       // A pure insertion batch never collapses positions.
       auto first = std::find_if (edits.begin (), edits.end (),
                                  [] (auto &e) { return e.start != e.end; });
@@ -342,6 +371,7 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
               }
           }
       history.push_back (std::move (record));
+      future.clear ();
       if (history.size () > undo_limit)
         history.pop_front ();
     }
@@ -355,18 +385,44 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
   head = next;
 }
 
+bool Buffer::undo () { return replay (true); }
+bool Buffer::redo () { return replay (false); }
+
 bool
-Buffer::undo ()
+Buffer::replay (bool backward)
 {
-  if (history.empty ())
+  auto &from = backward ? history : future;
+  auto &to = backward ? future : history;
+  if (from.empty ())
     return false;
-  auto &record = history.back ();
-  Snapshot previous (record.storage, next_version ());
+  auto &record = from.back ();
+  Snapshot next (record.storage, next_version ());
+
+  // Positions created since publication may collapse during either
+  // direction of replay. Save weak anchors before changing any of them.
+  Undo reverse {head.storage, {}, {}, {}};
+  for (auto *m = markers; m; m = m->next)
+    {
+      auto *marker = static_cast<Marker *> (m);
+      auto pos = *emacs_marker_at (m);
+      // View clipping can also move point outside the replaced range.
+      if (m->anchor != EMACS_LOCAL
+          || (!record.inverse && touches_splice (pos.charpos, record.changes, backward)))
+        reverse.collapsed.push_back ({marker->self, pos, marker->manual_revision});
+    }
+  if (record.inverse)
+    reverse.inverse = inverted (*record.inverse);
+  to.push_back (std::move (reverse));
+  auto &changes = to.back ().changes;
+  changes.swap (record.changes);
   if (markers && record.inverse)
     exchange_positions (markers, head.storage, *record.inverse);
-  else if (markers)
-    for (auto &e : record.changes)
+  else if (markers && backward)
+    for (auto &e : changes)
       relocate (markers, nullptr, e, true);
+  else if (markers)
+    for (auto it = changes.rbegin (); it != changes.rend (); ++it)
+      relocate (markers, nullptr, *it, false);
   // An inverse edit cannot infer where a collapsed position came from.
   for (auto &saved : record.collapsed)
     if (auto m = saved.marker.lock (); m && m->manual_revision == saved.manual_revision)
@@ -376,8 +432,8 @@ Buffer::undo ()
     for (auto *m = markers; m; m = m->next)
       if (m->anchor == EMACS_VIEW_POINT)
         emacs_view_restrict (m->view, m->view->begin, m->view->end);
-  head = previous;
-  history.pop_back ();
+  head = next;
+  from.pop_back ();
   return true;
 }
 }
