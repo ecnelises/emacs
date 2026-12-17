@@ -8589,7 +8589,7 @@ decode_coding_object (struct coding_system *coding,
               attrs = CODING_ID_ATTRS (coding->id);
               need_marker_adjustment = emacs_markers_prepare_conversion
                 (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-              replace_decoded_range (from, to, replacement);
+              replace_converted_range (from, to, replacement);
               goto decoded;
             }
 #endif
@@ -8836,13 +8836,55 @@ encode_coding_object (struct coding_system *coding,
 
   attrs = CODING_ID_ATTRS (coding->id);
 
-  bool same_buffer = false;
-  if (BASE_EQ (src_object, dst_object) && BUFFERP (src_object))
+  bool same_buffer = BUFFERP (src_object) && BASE_EQ (src_object, dst_object);
+#ifdef EMACS_CORE
+  /* Keep the source readable through the last encoder block.  Encoded
+     non-ASCII bytes may require the raw representation, so capture the
+     result before choosing storage for the replacement.  */
+  if (same_buffer && from < to && NILP (CODING_ATTR_PRE_WRITE (attrs))
+      && !coding->insert_before_markers
+      && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
+      && !XBUFFER (src_object)->text->inhibit_shrinking
+      && buffer_text_rope (XBUFFER (src_object)))
     {
-      same_buffer = true;
+      Lisp_Object work = code_conversion_save (1, true);
+      set_buffer_internal (XBUFFER (src_object));
+      saved_pt = PT;
+      saved_pt_byte = PT_BYTE;
+      modiff_count version = CHARS_MODIFF;
+      prepare_to_modify_buffer (from, to, NULL);
+      if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+          || from < BEGV || to > ZV || !current_buffer_rope ())
+        error ("Buffer changed while preparing region encoding");
+      coding->src_pos = from;
+      coding->src_pos_byte = from_byte;
+      coding->dst_object = work;
+      coding->dst_pos = BEG;
+      coding->dst_pos_byte = BEG_BYTE;
+      encode_coding (coding);
+      Finternal__buffer_snapshot (Qnil);
+      if (NILP (Fbuffer_live_p (src_object)))
+        error ("Buffer killed while encoding region");
+      set_buffer_internal (XBUFFER (src_object));
+      if (CHARS_MODIFF != version || from < BEGV || to > ZV
+          || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Buffer changed while encoding region");
+      coding->dst_object = dst_object;
+      coding->dst_pos = from;
+      coding->dst_pos_byte = from_byte;
       need_marker_adjustment = emacs_markers_prepare_conversion
-        (BUF_MARKERS (XBUFFER (src_object)), &XBUFFER (src_object)->view, from, to);
+        (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
+      /* The deletion used to leave point at FROM for the change hook,
+         including when it was at the old right boundary.  */
+      if (PT > from && PT <= to)
+        TEMP_SET_PT_BOTH (from, from_byte);
+      replace_converted_range (from, to, work);
+      goto encoded;
     }
+#endif
+  if (same_buffer)
+    need_marker_adjustment = emacs_markers_prepare_conversion
+      (BUF_MARKERS (XBUFFER (src_object)), &XBUFFER (src_object)->view, from, to);
 
   if (! NILP (CODING_ATTR_PRE_WRITE (attrs)))
     {
@@ -8946,6 +8988,9 @@ encode_coding_object (struct coding_system *coding,
     }
 
   encode_coding (coding);
+#ifdef EMACS_CORE
+ encoded:
+#endif
 
   if (EQ (dst_object, Qt))
     {

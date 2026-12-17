@@ -1837,6 +1837,53 @@
 (ert-deftest core-snapshot-decode-large-source-lifetime ()
   (core-snapshot--decode-source-lifetime (make-string 65537 ?b) 'raw-text))
 
+(ert-deftest core-snapshot-encode-in-place ()
+  (dolist (coding '(utf-8-unix utf-8-dos iso-2022-jp utf-16le raw-text))
+    (dolist (body (list "a\nb" "日本語\n" "漢𠀀" (concat (make-string 65537 ?a) "\n")))
+      (let (reference)
+        (dolist (raw '(t nil))
+          (with-temp-buffer
+            (when raw (core-test-use-gap))
+            (insert "前" body "後")
+            (buffer-enable-undo)
+            (let* ((end (1- (point-max)))
+                   (markers (mapcar (lambda (n) (copy-marker (abs n) (< n 0)))
+                                    (list 2 -2 3 -3 end (- end) (1+ end))))
+                   (old (unless raw (internal--buffer-snapshot)))
+                   changes)
+              (narrow-to-region 2 end)
+              (goto-char 3)
+              (let* ((after-change-functions
+                      (list (lambda (beg limit removed)
+                              (push (list beg limit removed (point)) changes))))
+                     (size (encode-coding-region 2 end coding))
+                     (state (list size last-coding-system-used (point) (point-max)
+                                  (mapcar #'marker-position markers) changes
+                                  (buffer-string))))
+                (if raw
+                    (setq reference state)
+                  (should (equal state reference))
+                  (should (equal (internal--snapshot-copy-text old)
+                                 (concat "前" body "後")))
+                  (when (string-match-p "\\`[[:ascii:]]*\\'" (buffer-string))
+                    (should (internal--buffer-view-deferred-p)))))
+              (widen)
+              (primitive-undo 1 buffer-undo-list)
+              (should (equal (buffer-string) (concat "前" body "後")))
+              (should (equal (mapcar #'marker-position markers)
+                             (list 2 2 3 3 end end (1+ end)))))))))))
+
+(ert-deftest core-snapshot-encode-reentrant ()
+  (with-temp-buffer
+    (insert "a漢b")
+    (let ((before-change-functions
+           (list (lambda (&rest _)
+                   (goto-char 1)
+                   (insert "x")
+                   (garbage-collect)))))
+      (should-error (encode-coding-region 2 3 'utf-8)))
+    (should (equal (buffer-string) "xa漢b"))))
+
 (ert-deftest core-snapshot-decode-in-place-detection ()
   (dolist (coding '(undecided raw-text raw-text-dos utf-16 utf-8-dos))
     (dolist (body (list "a\r\nb\r" "漢𠀀\r\n" "\0A\0B" (concat (make-string 65537 ?x) "\r\n")))

@@ -1879,6 +1879,32 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### In-place region encoding
+
+With a full Unicode source, the encoder reads the selected runs into
+a private conversion buffer before replacing the original range. It
+checks the document version after preparation and conversion. This
+keeps the input intact if encoding fails and avoids a temporary source
+string. Unicode output shares the work buffer's immutable leaves. Byte
+escapes still require writable storage. Pre-write functions, pinned
+layouts and insertion before markers still use the legacy path.
+
+The same 64 KiB ASCII region was encoded with UTF-8 Unix in place
+on macOS ARM64 Terminal. The timer excludes snapshot preparation.
+Each median covers five trials. The old path populated a full layout
+on every trial. The new path stayed deferred.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(1 100 500)) (core-benchmark-region-read m t t))"
+```
+
+| MiB | dc2cc6f8d16 ms | Staged ms |
+| ---: | ---: | ---: |
+| 1 | 0.475 | 0.274 |
+| 100 | 17.322 | 0.283 |
+| 500 | 98.795 | 0.266 |
+
 ### In-place region decoding
 
 For a nonempty selection in a document with a full Unicode root, the

@@ -1583,7 +1583,7 @@ insert_from_buffer_1 (struct buffer *buf,
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
-                 const struct snapshot_span *span, bool decoding)
+                 const struct snapshot_span *span, bool conversion)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
@@ -1591,7 +1591,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 #ifdef EMACS_CORE
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
   bool replacement_fragment = fragment && !span
-    && (decoding || (run_mod_hooks && adjust_match_data));
+    && (conversion || (run_mod_hooks && adjust_match_data));
   if (fragment)
     {
       /* The caller roots NEW across hooks.  A hook can change the
@@ -1802,7 +1802,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* Conversion keeps delete-then-insert marker bias and undo order
      even though readers see a single replacement.  Ordinary replacement
      undoes the deletion first to keep the boundaries separate.  */
-  if (decoding && !NILP (deletion))
+  if (conversion && !NILP (deletion))
     {
       record_delete (from, deletion, true);
       if (inschars)
@@ -1815,7 +1815,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
-  if (decoding)
+  if (conversion)
     adjust_markers_for_delete (from, from_byte, to, to_byte);
   if (!direct)
     {
@@ -1864,7 +1864,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   commit_splice (candidate, direct, from, from_byte, inschars, outgoing_insbytes);
 
   /* Adjust markers for the deletion and the insertion.  */
-  if (decoding)
+  if (conversion)
     {
       if (inschars)
         adjust_markers_for_insert (from, from_byte, from + inschars,
@@ -1922,7 +1922,7 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
 #ifdef EMACS_CORE
 void
-replace_decoded_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
+replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
 {
   replace_range_1 (from, to, input, false, false, false, NULL, true);
 }

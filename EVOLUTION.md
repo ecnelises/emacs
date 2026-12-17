@@ -389,6 +389,16 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### In-place region encoding
+
+`encode-coding-region` on a rooted Unicode selection now stages output
+before changing the source. A before-change hook that edits the source
+can invalidate the selection and signal an error. Move such edits before
+the call and recompute both bounds. Marker bias, undo and the position
+observed by after-change hooks are covered by differential tests.
+No Scheme signature changes are needed. See the
+[encoding benchmark](BUFFER.md#in-place-region-encoding).
+
 ### In-place region decoding
 
 With a full Unicode root, both streaming and contiguous decoders

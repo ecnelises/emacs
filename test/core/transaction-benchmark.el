@@ -381,8 +381,9 @@
         (princ (format "%d MiB read %.3f ms deferred=%S\n"
                        mib ms (internal--buffer-view-deferred-p)))))))
 
-(defun core-benchmark-region-read (mib &optional replace)
-  "Decode 64 KiB across leaves in MIB MiB, in place if REPLACE is set."
+(defun core-benchmark-region-read (mib &optional replace encode)
+  "Convert 64 KiB across leaves in MIB MiB, in place if REPLACE is set.
+Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
         samples deferred)
@@ -396,7 +397,9 @@
         (garbage-collect)
         (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
         (let* ((start (current-time))
-               (result (decode-coding-region 2 65538 'raw-text (not replace))))
+               (result (if encode
+                           (encode-coding-region 2 65538 'utf-8-unix (not replace))
+                         (decode-coding-region 2 65538 'raw-text (not replace)))))
           (push (* 1000 (float-time (time-since start))) samples)
           (unless (if replace (= result 65536)
                     (equal result (make-string 65536 ?a)))
