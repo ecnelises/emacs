@@ -1735,6 +1735,62 @@
               (should (equal (with-current-buffer target (buffer-string)) "abcdef")))
           (kill-buffer target))))))
 
+(ert-deftest core-snapshot-decode-in-place-markers ()
+  (with-temp-buffer
+    (let ((text "前\e$B4A\e(B後"))
+      (insert text)
+      (buffer-enable-undo)
+      (let* ((old (internal--buffer-snapshot))
+             (markers (mapcar (lambda (n) (copy-marker (abs n) (< n 0)))
+                              '(2 -2 4 -4 10 -10 11)))
+             seen)
+        (let ((after-change-functions
+               (list (lambda (beg end removed)
+                       (garbage-collect)
+                       (push (list beg end removed (point)
+                                   (core-snapshot--published "前漢後")) seen)))))
+          (should (= 1 (decode-coding-region 2 10 'iso-2022-jp))))
+        (should (equal seen (list (list 2 3 8 2 (internal--snapshot-root)))))
+        (should (eq (get-text-property 2 'charset) 'japanese-jisx0208))
+        (should (= (point) 4))
+        (should (equal (mapcar #'marker-position markers) '(2 2 2 3 3 3 4)))
+        (should (internal--buffer-view-deferred-p))
+        (should (equal text (internal--snapshot-copy-text old)))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal text (buffer-string)))
+        (should (equal (mapcar #'marker-position markers) '(2 2 4 4 10 10 11)))))))
+
+(ert-deftest core-snapshot-decode-in-place-restricted ()
+  (with-temp-buffer
+    (let* ((left (make-string 32764 ?a))
+           (right (make-string 40000 ?b))
+           (body (concat left "漢\n" right))
+           (base (current-buffer)))
+      (insert (concat "前" left "\e$B4A\e(B\r\n" right "後"))
+      (let ((view (make-indirect-buffer base (generate-new-buffer-name " *decode*"))))
+        (unwind-protect
+            (with-current-buffer view
+              (narrow-to-region 2 (1- (point-max)))
+              (goto-char 100)
+              (should (= (length body)
+                         (decode-coding-region (point-min) (point-max) 'iso-2022-jp-dos)))
+              (should (= (point) 2))
+              (should (equal body (buffer-string))))
+          (kill-buffer view)))
+      (let ((root (core-snapshot--published (concat "前" body "後"))))
+        (should (= 0 (internal--snapshot-copied-bytes root)))
+        (should (internal--buffer-view-deferred-p))))))
+
+(ert-deftest core-snapshot-decode-in-place-no-undo ()
+  (dolist (case '(("\e(B" iso-2022-jp "") ("\x22o" utf-16le-unix "漢")
+                  ("한\r\nが" utf-8-dos "한\nが") ("漢\r𠀀" chinese-big5-dos "漢\r𠀀")))
+    (with-temp-buffer
+      (insert "外" (car case) "後")
+      (should (= (length (nth 2 case))
+                 (decode-coding-region 2 (1- (point-max)) (cadr case))))
+      (core-snapshot--published (concat "外" (nth 2 case) "後"))
+      (should (internal--buffer-view-deferred-p)))))
+
 (ert-deftest core-snapshot-decode-shared ()
   (with-temp-buffer
     (let* ((body (concat "漢" (make-string 40000 ?𠀀) "\nかな한"))

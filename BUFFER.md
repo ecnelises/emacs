@@ -1830,6 +1830,46 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### In-place region decoding
+
+For a nonempty selection in a document with a full Unicode root, the
+editor splices an eligible UTF-8 fragment directly. The run decoders
+above pin the source after the before-change hook, decode into the
+private conversion buffer and freeze its Unicode output. The replacement
+shares the output leaves and grafts the conversion buffer's text
+properties. The original document stays intact during decoding. A
+single edit publishes the result while preserving the deletion and
+insertion order for markers and undo.
+
+Unibyte sources, raw byte escapes, pinned writable layouts and decoders
+that require contiguous input can still use the gap. Output outside
+Unicode can require a writable destination. The conversion buffer still
+needs space proportional to the decoded selection for run decoders.
+
+Pass a second argument to the benchmark above to replace the 128 KiB
+ISO-2022-JP selection in place. The test checks the decoded text, the
+first untouched scalar and the final document length outside the timer.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-run-decode 100 t)'
+```
+
+Each row compares three trials per binary on macOS ARM64 Terminal
+against `3fc5c8177c7`. Times are medians. Process peak RSS includes
+document setup. Undo was disabled.
+
+| MiB | Previous ms | Replacement ms | Previous peak MiB | Replacement peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.682 | 0.688 | 28.7 | 28.1 |
+| 16 | 2.186 | 0.674 | 59.0 | 43.4 |
+| 100 | 7.412 | 0.712 | 228.6 | 129.1 |
+| 500 | 33.049 | 0.705 | 1036.3 | 537.4 |
+
+The 1 MiB median increased by 0.006 ms. All twelve replacement trials
+kept the document layout deferred. The first 500 MiB replacement took
+2.250 ms. These timings cover a fixed selection as the document grows.
+
 ### Short region reads
 
 Some general decoders still expect a stable contiguous source during
@@ -1838,8 +1878,8 @@ pins the current Unicode root before destination hooks. A selection of
 up to 32 KiB can borrow a single leaf. If it crosses a boundary, the
 editor copies just the selected bytes into temporary storage released on
 unwind. This preserves the original input across a source edit and GC.
-In-place general decoding and longer reads by contiguous decoders still
-use the writable layout. The run readers above and the dedicated UTF-8
+Decoders requiring contiguous input still use the writable layout for
+in-place decoding and longer reads. The run readers above and the dedicated UTF-8
 path below have no such size limit.
 
 The benchmark decodes six ASCII bytes as Latin-1 across the first

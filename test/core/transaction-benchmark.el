@@ -337,8 +337,8 @@
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
-(defun core-benchmark-run-decode (mib)
-  "Decode 128 KiB of ISO-2022-JP in a MIB MiB Unicode document."
+(defun core-benchmark-run-decode (mib &optional in-place)
+  "Decode 128 KiB of ISO-2022-JP in a MIB MiB document, optionally IN-PLACE."
   (let* ((left (make-string 32766 ?a))
          (right (make-string (- 131072 32766 8) ?b))
          (selection (concat left "\e$B4A\e(B" right))
@@ -352,9 +352,16 @@
         (dotimes (_ (1- mib)) (insert block))
         (garbage-collect)
         (let* ((start (current-time))
-               (result (decode-coding-region 1 (1+ (length selection)) 'iso-2022-jp t))
+               (result (decode-coding-region 1 (1+ (length selection))
+                                             'iso-2022-jp (unless in-place t)))
                (ms (* 1000 (float-time (time-since start)))))
-          (unless (equal result expected) (error "Invalid JIS text"))
+          (unless (if in-place
+                      (and (= result (length expected))
+                           (equal expected (buffer-substring-no-properties 1 (1+ result)))
+                           (= (char-after (1+ result)) ?𠀀)
+                           (= (buffer-size) (+ result (- (ash mib 18) 32768))))
+                    (equal result expected))
+            (error "Invalid JIS text"))
           (princ (format "%d MiB decode %.3f ms deferred=%S\n"
                          mib ms (internal--buffer-view-deferred-p))))))))
 

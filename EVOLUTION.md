@@ -389,6 +389,18 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### In-place region decoding
+
+With a full Unicode root, eligible UTF-8 conversions and the explicit
+decoders listed below can now publish the decoded selection in one
+replacement. For example, calling `(decode-coding-region 2 10 'iso-2022-jp)`
+on `"前\e$B4A\e(B後"` produces `"前漢後"` and returns 1. The middle
+character retains its Japanese charset property. The after-change hook
+can read the new Unicode root immediately. Markers inside the selection
+still follow their insertion bias and undo restores their positions.
+Elisp and Scheme callers need no changes. See the
+[in-place benchmark](BUFFER.md#in-place-region-decoding).
+
 ### Decoding across Rope leaves
 
 For an explicit Shift JIS, Big5, ISO-2022, charset-based or fixed-endian
@@ -415,8 +427,8 @@ when the selected range fits in 32 KiB of internal bytes. A destination
 hook may replace the source and run GC. Decoding still uses the original
 selection. To include a source edit in the result, make that edit before
 calling the decoder and recompute the bounds. String results also avoid
-moving the source gap. In-place general conversion still uses the
-writable layout. Elisp and Scheme signatures are unchanged.
+moving the source gap. Decoders requiring contiguous input still use the writable
+layout for in-place conversion. Elisp and Scheme signatures are unchanged.
 See [short selection measurements](BUFFER.md#short-region-reads).
 
 ### Decoding UTF-8 regions

@@ -8392,6 +8392,42 @@ decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
                             ? CODING_RESULT_INVALID_SRC : CODING_RESULT_SUCCESS);
   return fragment;
 }
+
+static bool
+decoder_reads_runs (struct coding_system *coding)
+{
+  return coding->decoder == decode_coding_charset
+    || coding->decoder == decode_coding_sjis
+    || coding->decoder == decode_coding_big5
+    || coding->decoder == decode_coding_iso_2022
+    || (coding->decoder == decode_coding_utf_16
+        && CODING_UTF_16_BOM (coding) != utf_detect_bom);
+}
+
+/* Pin the input until the caller unwinds the conversion.  Only the
+   selected output needs writable space.  Retain the work buffer for
+   its charset and composition intervals when grafting the result.  */
+static Lisp_Object
+decode_region_to_workbuf (struct coding_system *coding, ptrdiff_t from,
+                          ptrdiff_t from_byte, Lisp_Object *owner)
+{
+  struct text_reader input = text_reader_for (current_buffer);
+  if (!text_reader_pin (&input, owner))
+    emacs_abort ();
+  coding->src_object = Qnil;
+  coding->source = NULL;
+  coding->src_pos = from;
+  coding->src_pos_byte = from_byte;
+  coding->dst_pos = BEG;
+  coding->dst_pos_byte = BEG_BYTE;
+  coding->dst_multibyte = 1;
+  Lisp_Object work = code_conversion_save (1, true);
+  coding->dst_object = work;
+  decode_coding (coding, &input);
+  set_buffer_internal (XBUFFER (work));
+  Finternal__buffer_snapshot (Qnil);
+  return work;
+}
 #endif
 
 /* Decode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
@@ -8490,6 +8526,41 @@ decode_coding_object (struct coding_system *coding,
               || from < BEGV || to > ZV)
             error ("Buffer changed while preparing region decoding");
           TEMP_SET_PT_BOTH (from, from_byte);
+#ifdef EMACS_CORE
+          /* Build the result before changing the live document.  */
+          if (from < to && current_buffer_rope ()
+              && !coding->insert_before_markers
+              && !current_buffer->text->inhibit_shrinking
+              && (!NILP (fragment)
+                  || (decoder_reads_runs (coding)
+                      && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))))
+            {
+              Lisp_Object replacement = fragment;
+              if (NILP (fragment))
+                {
+                  replacement = decode_region_to_workbuf
+                    (coding, from, from_byte, &source_root);
+                  if (NILP (Fbuffer_live_p (src_object)))
+                    error ("Buffer killed while decoding region");
+                  set_buffer_internal (XBUFFER (src_object));
+                  if (CHARS_MODIFF != version || from < BEGV || to > ZV
+                      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+                    error ("Buffer changed while decoding region");
+                  TEMP_SET_PT_BOTH (from, from_byte);
+                }
+              else
+                code_conversion_save (0, 0);
+              coding->dst_object = dst_object;
+              coding->dst_pos = from;
+              coding->dst_pos_byte = from_byte;
+              coding->dst_multibyte = 1;
+              attrs = CODING_ID_ATTRS (coding->id);
+              need_marker_adjustment = emacs_markers_prepare_conversion
+                (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
+              replace_decoded_range (from, to, replacement);
+              goto decoded;
+            }
+#endif
           if (NILP (fragment) && from != GPT)
             move_gap_both (from, from_byte);
           need_marker_adjustment = emacs_markers_prepare_conversion
@@ -8508,13 +8579,8 @@ decode_coding_object (struct coding_system *coding,
              explicit charset, detection only requests EOL inference,
              which decode_eol performs on the complete output.  */
           input = text_reader_for (current_buffer);
-          bool runs = coding->decoder == decode_coding_charset
-            || coding->decoder == decode_coding_sjis
-            || coding->decoder == decode_coding_big5
-            || coding->decoder == decode_coding_iso_2022
-            || (coding->decoder == decode_coding_utf_16
-                && CODING_UTF_16_BOM (coding) != utf_detect_bom);
-          if (NILP (fragment) && runs && text_reader_pin (&input, &source_root))
+          if (NILP (fragment) && decoder_reads_runs (coding)
+              && text_reader_pin (&input, &source_root))
             {
               reader = &input;
               coding->src_object = Qnil;
@@ -8604,6 +8670,9 @@ decode_coding_object (struct coding_system *coding,
   else
 #endif
     decode_coding (coding, reader);
+#ifdef EMACS_CORE
+ decoded:
+#endif
 
   if (BUFFERP (coding->dst_object))
     {

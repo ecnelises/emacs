@@ -1549,21 +1549,22 @@ insert_from_buffer_1 (struct buffer *buf,
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
-                 const struct snapshot_span *span)
+                 const struct snapshot_span *span, bool decoding)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
 #ifdef EMACS_CORE
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
-  bool match_fragment = fragment && run_mod_hooks && adjust_match_data && !span;
+  bool replacement_fragment = fragment && !span
+    && (decoding || (run_mod_hooks && adjust_match_data));
   if (fragment)
     {
       /* The caller roots NEW across hooks.  A hook can change the
          destination mode or disable undo before we get here.  */
       if (!NILP (XSNAPSHOT (new)->source)
           || NILP (BVAR (current_buffer, enable_multibyte_characters))
-          || (!match_fragment
+          || (!replacement_fragment
               && ((!span && from != to) || run_mod_hooks
                   || EQ (BVAR (current_buffer, undo_list), Qt))))
         error ("Invalid snapshot insertion target");
@@ -1658,8 +1659,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       insbytes = span ? (ptrdiff_t) span->edit->bytes : XSNAPSHOT (new)->bytes;
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Buffer encoding changed during replacement");
-      if (insbytes > BUF_BYTES_MAX - (Z_BYTE - nbytes_del))
-        buffer_overflow ();
     }
   else
 #endif
@@ -1687,6 +1686,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     outgoing_insbytes = insbuf
       ? buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes, NULL, true)
       : count_size_as_multibyte (SDATA (new), insbytes);
+
+  if (outgoing_insbytes > BUF_BYTES_MAX - (Z_BYTE - nbytes_del))
+    buffer_overflow ();
 
   if (! EQ (BVAR (current_buffer, undo_list), Qt))
     {
@@ -1729,7 +1731,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else
 #endif
-  if (insbuf || match_fragment)
+  if (insbuf || replacement_fragment)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();
       const struct emacs_rope *source = insbuf ? buffer_text_rope (insbuf)
@@ -1761,11 +1763,16 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       new_is_multibyte = target_multi;
     }
 
-  /* Record the insertion first, so that when we undo,
-     the deletion will be undone first.  Thus, undo
-     will insert before deleting, and thus will keep
-     the markers before and after this text separate.  */
-  if (!NILP (deletion))
+  /* Conversion keeps delete-then-insert marker bias and undo order
+     even though readers see a single replacement.  Ordinary replacement
+     undoes the deletion first to keep the boundaries separate.  */
+  if (decoding && !NILP (deletion))
+    {
+      record_delete (from, deletion, true);
+      if (inschars)
+        record_insert (from, inschars);
+    }
+  else if (!NILP (deletion))
     {
       record_insert (from + nchars_del, inschars);
       record_delete (from, deletion, false);
@@ -1773,6 +1780,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   bool deferred = begin_replacement (candidate);
+  if (decoding)
+    adjust_markers_for_delete (from, from_byte, to, to_byte);
   GAP_SIZE += nbytes_del;
   Z -= nchars_del;
   Z_BYTE -= nbytes_del;
@@ -1838,7 +1847,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 #endif
 
   /* Adjust markers for the deletion and the insertion.  */
-  adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
+  if (decoding)
+    {
+      if (inschars)
+        adjust_markers_for_insert (from, from_byte, from + inschars,
+                                   from_byte + outgoing_insbytes, false);
+    }
+  else
+    adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
 			      inschars, outgoing_insbytes);
 
   offset_intervals (current_buffer, from, inschars - nchars_del);
@@ -1883,15 +1899,22 @@ void
 replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                bool run_mod_hooks, bool inherit, bool adjust_match_data)
 {
-  replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data, NULL);
+  replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data,
+                   NULL, false);
 }
 
 #ifdef EMACS_CORE
 void
+replace_decoded_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
+{
+  replace_range_1 (from, to, input, false, false, false, NULL, true);
+}
+
+void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)
 {
-  replace_range_1 (from, to, candidate, false, false, false, span);
+  replace_range_1 (from, to, candidate, false, false, false, span, false);
 }
 #endif
 

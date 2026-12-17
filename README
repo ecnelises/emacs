@@ -215,8 +215,12 @@ or a split CRLF.  String results and insertions into another buffer
 leave the source gap in place on this path.  Shift JIS, Big5,
 ISO-2022, charset-based decoders and fixed-endian UTF-16 can also
 read selections of any length from Unicode Rope leaves when returning
-a string or writing to another buffer.  Other general decoders can
-avoid a writable source copy for selections up to 32 KiB.  See
+a string or writing to another buffer.  These decoders and eligible
+UTF-8 conversions can also replace a selection in place in one Rope
+edit.  This keeps the rest of a large Unicode document shared and
+preserves decoded charset properties.  For other general decoders,
+short reads to a string or another buffer can avoid a writable source
+copy for selections up to 32 KiB.  See
 BUFFER.md for measurements and EVOLUTION.md for change hook behavior.
 
 To decode UTF-8 bytes directly into a multibyte buffer, use
