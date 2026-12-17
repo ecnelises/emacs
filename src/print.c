@@ -1802,6 +1802,10 @@ print_vectorlike_unreadable (Lisp_Object obj, Lisp_Object printcharfun,
       }
       return;
 
+    case PVEC_UNDO_FRAGMENT:
+      print_c_string ("#<undo-fragment>", printcharfun);
+      return;
+
     case PVEC_SNAPSHOT:
       print_c_string ("#<snapshot-storage>", printcharfun);
       return;

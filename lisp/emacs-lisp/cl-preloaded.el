@@ -382,6 +382,7 @@ regardless if `funcall' would accept to call them."
 (cl--define-built-in-type process atom)
 (cl--define-built-in-type finalizer atom)
 (cl--define-built-in-type window-configuration atom)
+(cl--define-built-in-type undo-fragment atom)
 (cl--define-built-in-type overlay atom)
 (cl--define-built-in-type number-or-marker atom
   "Abstract supertype of both `number's and `marker's.")

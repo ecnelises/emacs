@@ -3098,6 +3098,7 @@ cleanup_vector (struct Lisp_Vector *vector)
 	xfree (ol->interval);
       }
       break;
+    case PVEC_UNDO_FRAGMENT:
     case PVEC_SNAPSHOT:
 #ifdef EMACS_CORE
       emacs_rope_release (PSEUDOVEC_STRUCT (vector, Lisp_Snapshot)->rope);

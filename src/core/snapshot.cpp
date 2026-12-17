@@ -499,11 +499,12 @@ public:
     std::weak_ptr<const Entry> entry;
     size_t slot, slots, length, chars, units;
     Lines<size_t> lines;
+    bool byte8;
 
     explicit Saved (const Index &index)
       : directory (index.pages), entry (index.changed), slot (index.changed_slot),
         slots (index.slots), length (index.length), chars (index.chars),
-        units (index.units), lines (index.lines)
+        units (index.units), lines (index.lines), byte8 (index.byte8)
     {}
 
     bool matches (const Index &index) const
@@ -527,6 +528,7 @@ public:
       result.chars = chars;
       result.units = units;
       result.lines = lines;
+      result.byte8 = byte8;
       return true;
     }
   };
@@ -3578,11 +3580,24 @@ catch (...)
 emacs_rope *
 emacs_rope_cut (const emacs_rope *source, size_t first, size_t last,
                 emacs_rope **fragment, size_t *allocated)
+{
+  if (emacs_rope_has_byte8 (source))
+    {
+      *fragment = nullptr;
+      *allocated = 0;
+      return nullptr;
+    }
+  return emacs_rope_storage_cut (source, first, last, fragment, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_cut (const emacs_rope *source, size_t first, size_t last,
+                        emacs_rope **fragment, size_t *allocated)
 try
   {
     *fragment = nullptr;
     *allocated = 0;
-    if (!source || source->index.mixed () || first >= last || last > source->index.characters ())
+    if (!source || first >= last || last > source->index.characters ())
       return nullptr;
     const auto &cut = source->cut;
     if (cut && first == cut->at && last - first == cut->removed.chars
@@ -3604,6 +3619,7 @@ try
     auto remaining = std::make_unique<emacs_rope> ();
     remaining->local = true;
     auto part = std::make_unique<emacs_rope> ();
+    remaining->allow_byte8 = part->allow_byte8 = source->index.mixed ();
     size_t removed = last - first;
     size_t kept = source->index.characters () - removed;
     auto reserve = [&] (size_t chars) {
@@ -3665,7 +3681,7 @@ try
         && end == input->index.characters ())
       return share_version (*input, true, allocated);
     const auto &cut = input->cut;
-    if (!base->index.mixed () && cut && first == last && first == cut->at && !start
+    if (cut && first == last && first == cut->at && !start
         && end == input->index.characters () && cut->removed.matches (input->index)
         && cut->after.matches (base->index))
       {

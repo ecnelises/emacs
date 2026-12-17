@@ -173,26 +173,35 @@ undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
 {
 #ifdef EMACS_CORE
   if (to_byte - from_byte >= EMACS_ROPE_BLOCK_BYTES
-      && (span || current_buffer_rope ()))
+      && (span || buffer_storage_rope (current_buffer)))
     {
+      const struct emacs_rope *source
+        = span ? span->original : buffer_storage_rope (current_buffer);
+      bool mixed = emacs_rope_has_byte8 (source);
+      enum pvec_type tag = mixed ? PVEC_UNDO_FRAGMENT : PVEC_SNAPSHOT;
       struct Lisp_Snapshot *part
-        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-      const struct emacs_rope *source = span ? span->original : current_buffer_rope ();
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, tag);
       size_t first = span ? span->edit->start : from - BEG;
       size_t last = span ? span->edit->end : to - BEG;
       size_t allocated;
-      if (candidate && (from != BEG || to != Z))
+      if (candidate && (from != BEG || to != Z)
+          && !(mixed && current_buffer->text->inhibit_shrinking))
         {
-          struct Lisp_Snapshot *next = begin_buffer_edit ();
-          next->rope = emacs_rope_cut (source, first, last, &part->rope, &allocated);
+          struct Lisp_Snapshot *next
+            = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+          next->rope = emacs_rope_storage_cut (source, first, last, &part->rope, &allocated);
           if (next->rope)
             XSETPSEUDOVECTOR (*candidate, next, PVEC_SNAPSHOT);
         }
+      else if (mixed)
+        part->rope = emacs_rope_storage_replace_range (
+          source, 0, emacs_rope_end (source).character, source, first, last, &allocated);
       else
         part->rope = emacs_rope_slice (source, first, last, &allocated);
       if (part->rope)
         {
           Lisp_Object text = detached_snapshot (part, allocated);
+          eassert (part->characters == to - from && part->bytes == to_byte - from_byte);
           if (!buffer_intervals (current_buffer)
               && NILP (Vbuffer_access_fontify_functions))
             return text;
@@ -208,7 +217,7 @@ undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
                   || from < BEGV || to > ZV)
                 error ("Buffer changed while recording undo properties");
             }
-          XSNAPSHOT (text)->undo_runs
+          XTEXT_STORAGE (text)->undo_runs
             = save_undo_intervals (buffer_intervals (current_buffer), from, to);
           return unbind_to (roots, text);
         }
@@ -245,7 +254,7 @@ record_delete (ptrdiff_t beg, Lisp_Object text, bool record_markers)
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return;
 
-  ptrdiff_t length = STRINGP (text) ? SCHARS (text) : XSNAPSHOT (text)->characters;
+  ptrdiff_t length = STRINGP (text) ? SCHARS (text) : XTEXT_STORAGE (text)->characters;
   prepare_record ();
 
   record_point (beg);
@@ -438,10 +447,11 @@ undo_entry_size (Lisp_Object elt)
       if (STRINGP (text))
         size += sizeof (struct Lisp_String) - 1 + SCHARS (text);
 #ifdef EMACS_CORE
-      else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+      else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT)
+               || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
         {
-          Lisp_Object runs = XSNAPSHOT (text)->undo_runs;
-          size += sizeof (struct Lisp_Snapshot) + XSNAPSHOT (text)->bytes;
+          Lisp_Object runs = XTEXT_STORAGE (text)->undo_runs;
+          size += sizeof (struct Lisp_Snapshot) + XTEXT_STORAGE (text)->bytes;
           if (!NILP (runs))
             size += (sizeof (union vectorlike_header)
                      + ASIZE (runs) * sizeof (Lisp_Object));

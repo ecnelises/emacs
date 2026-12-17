@@ -3642,22 +3642,21 @@ then call `undo-more' one or more times to undo them."
     (if (null pending-undo-list)
 	(setq pending-undo-list t))))
 
-(declare-function internal--snapshot-length "editfns.c" (storage))
-(declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
+(declare-function internal--undo-fragment "editfns.c" (text &optional copy))
 (declare-function internal--undo-insert "insdel.c" (text))
 
 (defun undo-text-p (object)
   "Return non-nil if OBJECT is text in a deletion undo entry."
-  (or (stringp object) (eq (type-of object) 'snapshot-storage)))
+  (or (stringp object) (memq (type-of object) '(snapshot-storage undo-fragment))))
 
 (defun undo-text-length (text)
   "Return the number of characters in undo TEXT without copying it."
-  (if (stringp text) (length text) (internal--snapshot-length text)))
+  (if (stringp text) (length text) (internal--undo-fragment text)))
 
 (defun undo-text-string (text)
   "Return undo TEXT with its properties, copying shared text if necessary.
 Treat the returned string as read-only."
-  (if (stringp text) text (internal--snapshot-copy-text text)))
+  (if (stringp text) text (internal--undo-fragment text t)))
 
 (defun primitive-undo (n list)
   "Undo N records from the front of the list LIST.

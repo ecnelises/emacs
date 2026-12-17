@@ -6057,7 +6057,8 @@ An entry (BEG . END) represents an insertion which begins at
 position BEG and ends at position END.
 
 An entry (TEXT . POSITION) represents the deletion of TEXT from
-(abs POSITION).  TEXT can be a string or an immutable snapshot fragment.
+(abs POSITION).  TEXT can be a string, an immutable snapshot
+fragment or an opaque undo fragment containing byte escapes.
 Use `undo-text-p', `undo-text-length' and `undo-text-string' to read it.
 If POSITION is positive, point was at the front
 of the text being deleted; if negative, point was at the end.

@@ -378,6 +378,10 @@ struct emacs_rope *emacs_rope_edit_bounded (
 struct emacs_rope *emacs_rope_cut (const struct emacs_rope *source,
                                   size_t first, size_t last,
                                   struct emacs_rope **fragment, size_t *allocated);
+/* Editor-only cut.  Both outputs can contain escaped bytes.  */
+struct emacs_rope *emacs_rope_storage_cut (const struct emacs_rope *source,
+                                          size_t first, size_t last,
+                                          struct emacs_rope **fragment, size_t *allocated);
 /* Replace [FIRST, LAST) with INPUT's [START, END), in characters.
    Both roots stay immutable and may be identical.  */
 struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,

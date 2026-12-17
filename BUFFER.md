@@ -841,7 +841,7 @@ Elisp tests retain intermediate CJK versions across GC and undo.
 ## Shared editor undo
 
 For deletion, replacement and transposition, `make_undo_text` can retain
-a detached slice of the current Unicode root or the pinned original
+a detached slice of the current multibyte root or the pinned original
 of a batch. A range of at least one Rope block (32 KiB) qualifies
 even with text properties or buffer access fontification. Smaller
 ranges, raw bytes without an indexed region and missing roots keep
@@ -859,7 +859,7 @@ a GC-traced vector of exclusive character ends and property lists.
 No native reader sees Lisp properties. Copy plist spines and retain
 property values by reference, as for buffer substrings. An unstyled
 range needs no vector. A slice can keep a larger allocation alive.
-Both undo limit passes charge the snapshot header, logical UTF-8 size
+Both undo limit passes charge the snapshot header, internal byte count
 and run vector. The sizes of objects referenced by property lists are
 not included.
 
@@ -871,11 +871,50 @@ by binary search and reproduce only the overlapping properties. Each
 copy gets independent lists. Character counts determine point, marker
 and selective undo offsets. See EVOLUTION.md for Elisp migration.
 
+### Escaped bytes in undo history
+
+A mixed source uses a separate GC tag for detached undo text. The
+fragment shares the snapshot ownership layout and traces the same
+property runs. Public snapshot functions and the strict native cut
+reject mixed input. Each result tracks its own byte8 flag, including
+when a weak directory is restored. Removing the last escape makes the
+remaining text eligible for Unicode APIs. Replay can make it private
+again. A pinned mixed layout skips the joint cut. An explicit extraction
+still copies the requested range.
+
+Run the current benchmark file in three fresh macOS Terminal processes
+per executable. Each row reports the median of three five-trial medians
+in milliseconds. The range contains supplementary Han characters and a
+single escaped byte at its midpoint. The first column describes the
+remaining text. GC runs before setup and is suppressed during each pair.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+    "(dolist (n '(1 16 100)) (dolist (k '(nil t)) (core-benchmark-escaped-undo n k)))"
+done
+```
+
+| Remaining | MiB | Cut 84812905601 | Cut shared | Undo 84812905601 | Undo shared |
+|---|---:|---:|---:|---:|---:|
+| Unicode | 1 | 0.015 | 0.002 | 0.415 | 0.001 |
+| Mixed | 1 | 0.015 | 0.001 | 0.280 | 0.001 |
+| Unicode | 16 | 0.231 | 0.002 | 6.415 | 0.001 |
+| Mixed | 16 | 0.215 | 0.002 | 4.216 | 0.001 |
+| Unicode | 100 | 1.749 | 0.005 | 40.653 | 0.002 |
+| Mixed | 100 | 1.848 | 0.005 | 28.471 | 0.003 |
+
+Neither executable reported full writable view materialization. The old
+path allocated a deletion string. The new timings measure immediate
+`primitive-undo` with the original directory still available. They
+exclude GC, redisplay and property reconstruction. After collection,
+replay may need to assemble a new index from retained leaves.
+
 ### Interior deletion and restoration
 
-For a partial deletion with a full Unicode root and at least 32 KiB of
+For a partial deletion with a full multibyte root and at least 32 KiB of
 undo text, `del_range_2` roots the successor slot before calling
-`make_delete_undo_text`. The native `emacs_rope_cut` builds the remaining
+`make_delete_undo_text`. The private `emacs_rope_storage_cut` builds the remaining
 document and the detached fragment together. Both retain scalar-aligned
 leaf spans, even on short edges. The native call returns before any Lisp
 property access. Reentrant text changes still invalidate the deletion.

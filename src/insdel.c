@@ -1188,7 +1188,9 @@ DEFUN ("internal--undo-insert", Finternal__undo_insert,
        doc: /* Insert a detached undo fragment TEXT at point.  */)
   (Lisp_Object text)
 {
-  if (!PSEUDOVECTORP (text, PVEC_SNAPSHOT) || !NILP (XSNAPSHOT (text)->source)
+  if ((!PSEUDOVECTORP (text, PVEC_SNAPSHOT)
+       && !PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
+      || !NILP (XTEXT_STORAGE (text)->source)
       || NILP (BVAR (current_buffer, enable_multibyte_characters)))
     error ("Expected a detached fragment and a multibyte target");
   insert_snapshot_text (text);
@@ -1200,7 +1202,7 @@ DEFUN ("internal--undo-insert", Finternal__undo_insert,
 void
 insert_snapshot_text (Lisp_Object text)
 {
-  struct Lisp_Snapshot *s = XSNAPSHOT (text);
+  struct Lisp_Snapshot *s = XTEXT_STORAGE (text);
   eassert (NILP (s->source));
   if (s->characters)
     insert_from_text (text, 0, 0, s->characters, s->bytes, false, false);
@@ -1239,11 +1241,11 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     buffer_overflow ();
   struct emacs_location start = current_buffer->view.point;
 
-  struct Lisp_Snapshot *next = STRINGP (text) ? begin_storage_edit () : begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_storage_edit ();
 #ifdef EMACS_CORE
   if (!STRINGP (text))
     {
-      const struct emacs_rope *source = XSNAPSHOT (text)->rope;
+      const struct emacs_rope *source = XTEXT_STORAGE (text)->rope;
       Lisp_Object candidate = buffer_range_edit (next, PT, PT, source, BEG, nchars);
       if (NILP (candidate))
         {
@@ -1252,7 +1254,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
             emacs_abort ();
         }
       commit_insertion (candidate, NILP (candidate), nchars, nbytes, false);
-      intervals = restore_undo_intervals (XSNAPSHOT (text)->undo_runs, pos, nchars);
+      intervals = restore_undo_intervals (XTEXT_STORAGE (text)->undo_runs, pos, nchars);
     }
   else
 #endif
@@ -2691,7 +2693,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
          representations have already run any access fontifier.  */
       record_gc_roots (&deletion, 1);
       if (!STRINGP (deletion))
-        result = Finternal__snapshot_copy_text (deletion, Qnil, Qnil);
+        result = Finternal__undo_fragment (deletion, Qt);
       else if (!EQ (BVAR (current_buffer, undo_list), Qt))
         result = Fcopy_sequence (deletion);
       record_gc_roots (&result, 1);

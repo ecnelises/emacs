@@ -721,8 +721,16 @@ undo. Keep the signed position and check the payload separately.
 
 Replace `stringp` on the payload with `undo-text-p`. For string operations
 or serialization, use `(undo-text-string (car entry))` and treat the result
-as read-only. CUA, ERC and rcirc recognize both forms. Ordinary undo,
+as read-only. CUA, ERC and rcirc use these helpers. Ordinary undo,
 substring extraction and Scheme calls need no changes.
+
+Large deletions from a multibyte buffer containing escaped bytes can
+now return an opaque `undo-fragment`, even when the deleted range itself
+is Unicode. The other payloads are strings and `snapshot-storage`.
+Do not pass private undo fragments to Unicode snapshot APIs. Use
+`undo-text-length` for positions and `undo-text-string` for explicit
+copies. Rebuild the editor and dump together after the pseudovector
+type change.
 
 `delete-and-extract-region` still returns a string. Editing that string
 or changing its text properties no longer changes the undo record.

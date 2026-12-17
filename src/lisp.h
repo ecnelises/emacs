@@ -1011,6 +1011,7 @@ enum pvec_type
   PVEC_TS_COMPILED_QUERY,
   PVEC_SQLITE,
   PVEC_SNAPSHOT,
+  PVEC_UNDO_FRAGMENT,
 
   /* These should be last, for internal_equal and sxhash_obj.  */
   PVEC_CLOSURE,
@@ -4149,6 +4150,16 @@ INLINE struct Lisp_Snapshot *
 XSNAPSHOT (Lisp_Object value)
 {
   eassert (PSEUDOVECTORP (value, PVEC_SNAPSHOT));
+  return XUNTAG (value, Lisp_Vectorlike, struct Lisp_Snapshot);
+}
+
+/* Private undo fragments use the same ownership layout but cannot be
+   passed to Unicode snapshot operations.  */
+INLINE struct Lisp_Snapshot *
+XTEXT_STORAGE (Lisp_Object value)
+{
+  eassert (PSEUDOVECTORP (value, PVEC_SNAPSHOT)
+           || PSEUDOVECTORP (value, PVEC_UNDO_FRAGMENT));
   return XUNTAG (value, Lisp_Vectorlike, struct Lisp_Snapshot);
 }
 

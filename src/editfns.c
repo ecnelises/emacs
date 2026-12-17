@@ -2167,7 +2167,10 @@ detached_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   s->characters = end.character;
   consing_until_gc -= (ptrdiff_t) allocated;
   Lisp_Object result;
-  XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
+  /* Keep the tag assigned at allocation.  Mixed undo text must never
+     become a public Unicode snapshot, even for a clean subrange.  */
+  XSETVECTOR (result, s);
+  eassert (XTEXT_STORAGE (result) == s);
   return result;
 }
 
@@ -2557,8 +2560,8 @@ snapshot_string (Lisp_Object storage, size_t start, size_t end,
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
   Lisp_Object text = make_uninit_multibyte_string (characters, end - start);
-  copy_snapshot_range (XSNAPSHOT (storage), SDATA (text), start, end);
-  Lisp_Object runs = XSNAPSHOT (storage)->undo_runs;
+  copy_snapshot_range (XTEXT_STORAGE (storage), SDATA (text), start, end);
+  Lisp_Object runs = XTEXT_STORAGE (storage)->undo_runs;
   if (!NILP (runs) && characters)
     {
       record_gc_roots (&text, 1);
@@ -2567,6 +2570,22 @@ snapshot_string (Lisp_Object storage, size_t start, size_t end,
       set_string_intervals (text, tree);
     }
   return unbind_to (roots, text);
+}
+
+DEFUN ("internal--undo-fragment", Finternal__undo_fragment,
+       Sinternal__undo_fragment, 1, 2, 0,
+       doc: /* Return the character count of immutable undo TEXT.
+If COPY is non-nil, return a fresh string with its original properties.  */)
+  (Lisp_Object text, Lisp_Object copy)
+{
+  if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+    return NILP (copy) ? Finternal__snapshot_length (text)
+                       : Finternal__snapshot_copy_text (text, Qnil, Qnil);
+  if (!PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
+    error ("Expected immutable undo text");
+  const struct Lisp_Snapshot *s = XTEXT_STORAGE (text);
+  return NILP (copy) ? make_fixnum (s->characters)
+                     : snapshot_string (text, 0, s->bytes, 0, s->characters);
 }
 
 DEFUN ("internal--snapshot-line", Finternal__snapshot_line,
@@ -6337,6 +6356,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_restrict);
   defsubr (&Sinternal__page_digest);
   defsubr (&Sinternal__snapshot_load);
+  defsubr (&Sinternal__undo_fragment);
   defsubr (&Sinternal__snapshot_length);
   defsubr (&Sinternal__snapshot_copy_text);
   defsubr (&Sinternal__snapshot_line);

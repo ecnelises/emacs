@@ -119,6 +119,28 @@ rewrite_branches ()
     check (copy (mixed) == text.substr (0, at) + "\xc0\x80\xc0\xbf\xc1\x80\xc1\xbf"
            + text.substr (at));
     check (!emacs_rope_slice (mixed.get (), 1, text.size (), &bytes));
+    check (!emacs_rope_cut (mixed.get (), at, at + 4, &fragment, &bytes));
+    check (!fragment && !bytes);
+    for (size_t skip : {size_t {0}, size_t {1}})
+      {
+        auto remaining = own (emacs_rope_storage_cut (
+          mixed.get (), at + skip, at + 4, &fragment, &bytes));
+        auto undo = own (fragment);
+        check (emacs_rope_has_byte8 (remaining.get ()) == bool (skip));
+        check (emacs_rope_has_byte8 (undo.get ()));
+        check (emacs_rope_shared_pages (remaining.get ()) > 0);
+        check (!emacs_rope_replace_range (remaining.get (), at + skip, at + skip,
+                                          undo.get (), 0, 4 - skip, &bytes));
+        auto replay = own (emacs_rope_storage_replace_range (
+          remaining.get (), at + skip, at + skip, undo.get (), 0, 4 - skip, &bytes));
+        check (emacs_rope_has_byte8 (replay.get ()) && copy (replay) == copy (mixed));
+        auto recut = own (emacs_rope_storage_cut (
+          replay.get (), at + skip, at + 4, &fragment, &bytes));
+        auto again = own (fragment);
+        check (emacs_rope_has_byte8 (recut.get ()) == bool (skip));
+        check (emacs_rope_has_byte8 (again.get ()) && copy (again) == copy (undo));
+        check (copy (recut) == copy (remaining));
+      }
     auto clean = own (emacs_rope_slice (mixed.get (), at + 4, text.size () + 4, &bytes));
     check (!emacs_rope_has_byte8 (clean.get ()) && copy (clean) == text.substr (at));
     emacs_rope_edit_range erase {at, at + 4, nullptr, 0, 0};
