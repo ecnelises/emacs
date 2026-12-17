@@ -715,8 +715,9 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                          (* 1000 (float-time (time-subtract done grown)))
                          (internal--buffer-view-deferred-p))))))))
 
-(defun core-benchmark-deletion-undo (&optional mib styled)
-  "Delete and restore MIB MiB with a full root and optional STYLED text."
+(defun core-benchmark-deletion-undo (&optional mib styled extract)
+  "Delete and restore MIB MiB with a full root and optional STYLED text.
+With EXTRACT, request the deleted text as a mutable string."
   (let* ((mib (or mib 16))
          (chars (* mib (ash 1 18)))
          (undo-outer-limit nil)
@@ -731,7 +732,9 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
         (internal--buffer-snapshot)
         (buffer-enable-undo)
         (let* ((start (current-time))
-               (_delete (delete-region (point-min) (point-max)))
+               (result (if extract
+                           (delete-and-extract-region (point-min) (point-max))
+                         (delete-region (point-min) (point-max))))
                (deleted (current-time))
                (entry (car buffer-undo-list))
                (_restore (primitive-undo 1 buffer-undo-list))
@@ -741,6 +744,9 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                        (= (char-after 1) ?𠀀) (= (char-before) ?𠀀)
                        (eq root (internal--snapshot-restrict root)))
             (error "Undo failed"))
+          (when extract
+            (unless (and (stringp result) (= chars (length result)))
+              (error "Extraction failed")))
           (when styled
             (unless (and (eq (get-text-property 17 'face) 'bold)
                          (equal (get-text-property (1- chars) 'help-echo) "end"))

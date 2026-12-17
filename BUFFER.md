@@ -528,8 +528,13 @@ For deletion, replacement and transposition, `make_undo_text` can retain
 a detached slice of the current Unicode root or the pinned original
 of a batch. A range of at least one Rope block (32 KiB) qualifies
 even with text properties or buffer access fontification. Smaller
-ranges, raw bytes without an indexed region, missing roots and
-operations returning deleted strings keep the string path.
+ranges, raw bytes without an indexed region and missing roots keep
+the string path.
+
+When the caller requests the deleted text, return a mutable copy of
+the fragment or fallback string. Keep both objects rooted through the
+splice and the result through notification. A fontifier runs once.
+With undo disabled, return the original extraction directly.
 
 Freeze the bytes first. A buffer access fontifier may allocate and
 replace the interval tree. Root the fragment and recheck the document,
@@ -574,6 +579,27 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 Dense syntax highlighting may still require many run allocations.
 Normal snapshots, branch transactions and worker threads remain
 text-only. Undo continues to replay individual editor operations.
+
+### Extracting deleted text
+
+Run the same command with `(core-benchmark-deletion-undo m t t)`.
+Medians in milliseconds over three trials on the same machine follow.
+The original editor shared the mutable result with its undo record.
+The new editor still copies the requested bytes into the result, but
+restores the fragment without copying payload bytes into the Rope.
+
+| MiB | 16877446bd4 extract | Isolated extract | 16877446bd4 undo | Shared undo |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.320 | 0.226 | 4.855 | 0.004 |
+| 100 | 1.549 | 6.363 | 29.786 | 0.005 |
+| 500 | 17.361 | 31.747 | 146.155 | 0.008 |
+
+Extraction alone regressed at the two larger sizes in this run.
+The 500 MiB baseline ranged from 8.307 to 38.527 ms and the isolated
+version from 13.912 to 34.218 ms. String allocation and copying remain
+linear. String-backed undo also requires a second copy for isolation.
+Tests that simulate keyboard commands bind command history locally so
+a subsequent test starts a fresh undo chain.
 
 ### Plain deletion baseline
 

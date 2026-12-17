@@ -2195,8 +2195,17 @@ del_range_1 (ptrdiff_t from, ptrdiff_t to, bool prepare, bool ret_string)
   to_byte = CHAR_TO_BYTE (to);
 
   deletion = del_range_2 (from, from_byte, to, to_byte, ret_string);
+#ifdef EMACS_CORE
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (ret_string)
+    record_gc_roots (&deletion, 1);
+#endif
   signal_after_change (from, to - from, 0);
   update_compositions (from, from, CHECK_HEAD);
+#ifdef EMACS_CORE
+  if (ret_string)
+    return unbind_to (roots, deletion);
+#endif
   return deletion;
 }
 
@@ -2350,22 +2359,36 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   modiff_count tick = CHARS_MODIFF;
   struct buffer *target = current_buffer;
-  if (ret_string)
-    deletion = make_buffer_string_both (from, from_byte, to, to_byte, true, NULL);
-  else if (!EQ (BVAR (current_buffer, undo_list), Qt))
+  if (!EQ (BVAR (current_buffer, undo_list), Qt))
     deletion = make_undo_text (from, from_byte, to, to_byte, NULL);
+  else if (ret_string)
+    deletion = make_buffer_string_both (from, from_byte, to, to_byte, true, NULL);
   else
     deletion = Qnil;
   if (target != current_buffer || tick != CHARS_MODIFF || from < BEGV || to > ZV)
     error ("Buffer changed while recording deletion");
 
+  Lisp_Object result = deletion;
+#ifdef EMACS_CORE
+  specpdl_ref roots = SPECPDL_INDEX ();
+  if (ret_string)
+    {
+      /* Return mutable text without exposing the undo payload.  Both
+         representations have already run any access fontifier.  */
+      record_gc_roots (&deletion, 1);
+      if (!STRINGP (deletion))
+        result = Finternal__snapshot_copy_text (deletion, Qnil, Qnil);
+      else if (!EQ (BVAR (current_buffer, undo_list), Qt))
+        result = Fcopy_sequence (deletion);
+      record_gc_roots (&result, 1);
+    }
+#endif
   Lisp_Object candidate = Qnil;
 #ifdef EMACS_CORE
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   candidate = next
     ? build_buffer_edit (next, from, to, NULL, 0, 0)
     : recover_deleted_range (from, from_byte, to, to_byte);
-  specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
@@ -2404,10 +2427,6 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   if (!direct)
     remove_raw_range (from, from_byte, nchars_del, nbytes_del);
   commit_splice (candidate, direct, from, from_byte, 0, 0);
-#ifdef EMACS_CORE
-  if (!NILP (candidate))
-    unbind_to (roots, Qnil);
-#endif
 
   check_markers ();
 
@@ -2418,7 +2437,11 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 			 start_linecol, old_end_linecol, from);
 #endif
 
-  return deletion;
+#ifdef EMACS_CORE
+  if (ret_string || !NILP (candidate))
+    return unbind_to (roots, result);
+#endif
+  return result;
 }
 
 /* Call this if you're about to change the text of current buffer

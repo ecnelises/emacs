@@ -3920,7 +3920,9 @@ This command deletes buffer text without modifying the kill ring.  */)
 
 DEFUN ("delete-and-extract-region", Fdelete_and_extract_region,
        Sdelete_and_extract_region, 2, 2, 0,
-       doc: /* Delete the text between START and END and return it.  */)
+       doc: /* Delete the text between START and END and return it.
+Changing the returned string or its property list does not change the
+undo record.  Property values themselves can still be shared.  */)
   (Lisp_Object start, Lisp_Object end)
 {
   validate_region (&start, &end);

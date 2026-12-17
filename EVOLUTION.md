@@ -613,6 +613,12 @@ or serialization, use `(undo-text-string (car entry))` and treat the result
 as read-only. CUA, ERC and rcirc recognize both forms. Ordinary undo,
 substring extraction and Scheme calls need no changes.
 
+`delete-and-extract-region` still returns a string. Editing that string
+or changing its text properties no longer changes the undo record.
+Property values such as nested lists can still be shared. Copy them
+before destructive updates. Code inspecting `buffer-undo-list` after
+extraction should use the same helpers as for `delete-region`.
+
 Each eligible deletion in a snapshot batch now yields a fragment,
 including in a narrowed Unicode region with raw bytes outside it.
 A single undo group can mix fragments and strings. Large styled or

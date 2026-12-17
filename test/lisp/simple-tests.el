@@ -505,8 +505,14 @@ See bug#35036."
     (run-hooks 'post-command-hook)
     (undo-boundary)))
 
+(defmacro simple-tests--with-undo-buffer (&rest body)
+  "Keep simulated command history local to one undo scenario."
+  (declare (indent 0) (debug t))
+  `(let (last-command this-command pending-undo-list undo-in-region)
+     (with-temp-buffer ,@body)))
+
 (ert-deftest simple-tests--undo ()
-  (with-temp-buffer
+  (simple-tests--with-undo-buffer
     (buffer-enable-undo)
     (dolist (x '("a" "b" "c" "d" "e"))
       (insert x)
@@ -537,7 +543,7 @@ See bug#35036."
 
 (ert-deftest simple-tests--undo-in-region ()
   ;; Test undo/redo in region.
-  (with-temp-buffer
+  (simple-tests--with-undo-buffer
     ;; Enable `transient-mark-mode' so `region-active-p' works as
     ;; expected. `region-active-p' is used to determine whether to
     ;; perform regional undo in `undo'.
@@ -571,7 +577,7 @@ See bug#35036."
     (should (equal (buffer-string) "abcde"))))
 
 (ert-deftest simple-tests--undo-apply () ;bug#74523
-  (with-temp-buffer
+  (simple-tests--with-undo-buffer
     (modula-2-mode) ;; A simple mode with non-LF terminated comments.
     (buffer-enable-undo)
     (insert "foo\n\n")
@@ -622,7 +628,7 @@ See bug#35036."
   lst)
 
 (ert-deftest simple-tests--undo-equiv-table ()
-  (with-temp-buffer
+  (simple-tests--with-undo-buffer
     (buffer-enable-undo)
     (transient-mark-mode)
     (let ((ul-hash-table (make-hash-table :test #'equal)))
@@ -761,18 +767,20 @@ See bug#35036."
     (point)))
 
 (ert-deftest undo-point-in-wrong-place ()
-  (should
-   ;; returns 5 with the bug
-   (= 2
-      (undo-test-kill-c-a-then-undo)))
-  (should
-   (= 6
-      (undo-test-point-after-forward-kill))))
+  (let (last-command this-command pending-undo-list undo-in-region)
+    (should
+     ;; returns 5 with the bug
+     (= 2
+        (undo-test-kill-c-a-then-undo)))
+    (should
+     (= 6
+        (undo-test-point-after-forward-kill)))))
 
 (defmacro simple-test-undo-with-switched-buffer (buffer &rest body)
   (declare (indent 1) (debug t))
   (let ((before-buffer (make-symbol "before-buffer")))
-    `(let ((,before-buffer (current-buffer)))
+    `(let ((,before-buffer (current-buffer))
+           last-command this-command pending-undo-list undo-in-region)
        (unwind-protect
            (progn
              (switch-to-buffer ,buffer)
