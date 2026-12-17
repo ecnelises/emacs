@@ -4328,6 +4328,28 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
     coding_record_utf8_eol (coding, &format);
   return detached_snapshot (part, allocated);
 }
+
+/* Retain only the scalar-aligned mismatch across modification hooks.
+   The caller protects DECODED until this returns.  */
+static Lisp_Object
+slice_file_change (Lisp_Object decoded, ptrdiff_t start, ptrdiff_t bytes)
+{
+  if (!start && bytes == XSNAPSHOT (decoded)->bytes)
+    return decoded;
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  const struct emacs_rope *root = XSNAPSHOT (decoded)->rope;
+  size_t first, after, allocated;
+  if (!emacs_rope_character_at_byte (root, start, &first)
+      || !emacs_rope_character_at_byte (root, start + bytes, &after))
+    emacs_abort ();
+  part->rope = emacs_rope_slice (root, first, after, &allocated);
+  if (!part->rope && allocated == SIZE_MAX)
+    memory_full (bytes);
+  if (!part->rope || emacs_rope_end (part->rope).byte != bytes)
+    emacs_abort ();
+  return detached_snapshot (part, allocated);
+}
 #endif
 
 /* Match up to LIMIT bytes of buffer text against a file block or the
@@ -5059,8 +5081,8 @@ by calling `format-decode', which see.  */)
 	}
     }
 
-  /* Conversions and invalid UTF-8 use the general decoder.  A validated
-     fragment already contains exactly the text to insert.  */
+  /* A validated verbatim fragment already contains the mismatch.
+     For conversions, compare the decoded text before editing.  */
   if (replacing && !replace_handled)
     {
       ptrdiff_t temp;
@@ -5080,11 +5102,6 @@ by calling `format-decode', which see.  */)
         }
 #endif
 
-      conversion_buffer = code_conversion_save (1, multibyte);
-
-      /* First read the whole file, performing code conversion into
-	 CONVERSION_BUFFER.  */
-
       if (beg_offset != curpos)
 	{
 	  if (!NILP (beg) || 0 <= curpos)
@@ -5096,6 +5113,31 @@ by calling `format-decode', which see.  */)
 	    }
 	}
 
+#ifdef EMACS_CORE
+      /* EOL and signature conversion change source offsets.  Decode the
+         entire selection before matching either end.  */
+      if (regular && !direct_utf8 && !disable_ascii_optimization
+          && !NILP (coding_system) && current_buffer_rope ()
+          && coding_can_read_utf8 (&coding))
+        {
+          off_t start = curpos, wanted = end_offset - start;
+          ptrdiff_t length = min (wanted, STRING_BYTES_BOUND);
+          fragment = read_utf8_range (fd, length, &curpos, orig_filename, &coding);
+          if (!NILP (fragment))
+            {
+              if (curpos - start == length && wanted > length)
+                buffer_overflow ();
+              record_gc_roots (&fragment, 1);
+              emacs_fd_close (fd);
+              clear_unwind_protect (fd_index);
+              maybe_quit ();
+              goto compare_decoded;
+            }
+          if (curpos != start)
+            curpos = xlseek (fd, start, SEEK_SET, orig_filename);
+        }
+#endif
+      conversion_buffer = code_conversion_save (1, multibyte);
       inserted = 0;		/* Bytes put into CONVERSION_BUFFER so far.  */
       unprocessed = 0;		/* Bytes not processed in previous loop.  */
 
@@ -5115,11 +5157,26 @@ by calling `format-decode', which see.  */)
 
 	  BUF_TEMP_SET_PT (XBUFFER (conversion_buffer),
 			   BUF_Z (XBUFFER (conversion_buffer)));
-	  decode_coding_c_string (&coding, (unsigned char *) read_buf,
-				  unprocessed + this, conversion_buffer);
-	  unprocessed = coding.carryover_bytes;
-	  if (coding.carryover_bytes > 0)
-	    memcpy (read_buf, coding.carryover, unprocessed);
+          /* Even malformed UTF-8 needs a complete CRLF for detection.
+             Keep a trailing CR with the next block or the EOF flush.  */
+          ptrdiff_t bytes = unprocessed + this;
+          bool hold_cr = false;
+#ifdef EMACS_CORE
+          hold_cr = (regular && read_buf[bytes - 1] == '\r'
+                     && coding_can_read_utf8 (&coding));
+          if (hold_cr && bytes == 1)
+            {
+              unprocessed = 1;
+              continue;
+            }
+#endif
+          decode_coding_c_string (&coding, (unsigned char *) read_buf,
+                                  bytes - hold_cr, conversion_buffer);
+          unprocessed = coding.carryover_bytes;
+          if (unprocessed > 0)
+            memcpy (read_buf, coding.carryover, unprocessed);
+          if (hold_cr)
+            read_buf[unprocessed++] = '\r';
 	}
 
       emacs_fd_close (fd);
@@ -5135,11 +5192,25 @@ by calling `format-decode', which see.  */)
 	  coding.mode &= ~CODING_MODE_LAST_BLOCK;
 	}
 
+#ifdef EMACS_CORE
+    compare_decoded:
+#endif
       coding_system = CODING_ID_NAME (coding.id);
       set_coding_system = true;
       struct text_reader text = text_reader_for (current_buffer);
-      struct text_reader decoded = text_reader_for (XBUFFER (conversion_buffer));
-      inserted = BUF_Z_BYTE (decoded.buffer) - BEG_BYTE;
+      struct text_reader decoded;
+#ifdef EMACS_CORE
+      if (!NILP (fragment))
+        {
+          decoded = (struct text_reader) { .root = XSNAPSHOT (fragment)->rope };
+          inserted = XSNAPSHOT (fragment)->bytes;
+        }
+      else
+#endif
+        {
+          decoded = text_reader_for (XBUFFER (conversion_buffer));
+          inserted = BUF_Z_BYTE (decoded.buffer) - BEG_BYTE;
+        }
       /* Detection may have abandoned a partial raw comparison.  Compare
          the decoded input from the beginning of the accessible text.  */
       same_at_start = BEGV_BYTE;
@@ -5181,6 +5252,9 @@ by calling `format-decode', which see.  */)
       inserted -= (ZV_BYTE - same_at_end) + (same_at_start - BEGV_BYTE);
 
 #ifdef EMACS_CORE
+      if (!NILP (fragment))
+        fragment = slice_file_change (fragment, same_at_start - BEGV_BYTE,
+                                      inserted);
     apply_replacement:
 #endif
       /* If display currently starts at beginning of line,
@@ -5266,7 +5340,7 @@ by calling `format-decode', which see.  */)
   /* A resolved UTF-8 decoder can read straight into Rope leaves.
      Use stat only to choose the path.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
-  if (regular && NILP (replace) && total > 0 && !disable_ascii_optimization
+  if (regular && !replace_handled && total > 0 && !disable_ascii_optimization
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
       && ((Z == BEG && inserted_estimate >= 1024 * 1024)
           || (Z != BEG && current_buffer_rope ())))
@@ -5306,7 +5380,7 @@ by calling `format-decode', which see.  */)
   /* Keep the raw input and decoder growth off a rooted document.
      Streams can grow the private gap across partial reads.  Preserve
      the short input on quit and publish it before resuming the quit.  */
-  if (NILP (visit) && NILP (replace) && total > 0
+  if ((NILP (visit) || !NILP (replace)) && total > 0
       && !NILP (coding_system) && current_buffer_rope ()
       && !current_buffer->text->inhibit_shrinking
       && coding_can_stage_file ())

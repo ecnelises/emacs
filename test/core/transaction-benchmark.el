@@ -645,6 +645,47 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
+(defun core-benchmark-reload-utf8 (mib &optional empty)
+  "Reload MIB MiB with one changed scalar, or an EMPTY restriction."
+  (require 'cf-emacs-refactoring)
+  (let* ((line (concat (make-string 252 ?a) "漢\n"))
+         (block (apply #'concat (make-list 4096 line)))
+         (gc-cons-threshold most-positive-fixnum)
+         (coding-system-for-read 'utf-8-dos)
+         (coding-system-for-write 'utf-8-dos)
+         (file (make-temp-file "reload-utf8"))
+         (jank-profiler-enabled t)
+         (events 0) samples)
+    (unwind-protect
+        (with-temp-buffer
+          (dotimes (_ mib) (insert block))
+          (goto-char (1+ (/ (buffer-size) 2)))
+          (let ((at (point)))
+            (if empty
+                (write-region "漢\n" nil file nil 'silent)
+              (write-region (point-min) (point-max) file nil 'silent))
+            (dotimes (_ 5)
+              (goto-char at)
+              (unless empty (subst-char-in-region at (1+ at) ?a ?b))
+              (internal--buffer-snapshot)
+              (garbage-collect)
+              (save-restriction
+                (when empty (narrow-to-region at at))
+                (jank-profiler-reset)
+                (let* ((start (current-time))
+                       (n (cadr (insert-file-contents file nil nil nil t))))
+                  (push (* 1000 (float-time (time-since start))) samples)
+                  (when (assq 'rope-materialize (jank-profiler-summary))
+                    (cl-incf events))
+                  (unless (if empty (and (= n 2) (equal (buffer-string) "漢\n"))
+                            (and (= n 1) (= (char-after at) ?a)
+                                 (= (buffer-size) (* mib (length block)))))
+                    (error "Invalid reload %s" n))))
+              (when empty (delete-region at (+ at 2))))))
+      (delete-file file))
+    (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
+                   mib (if empty "empty" "reload") (nth 2 (sort samples #'<)) events))))
+
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.

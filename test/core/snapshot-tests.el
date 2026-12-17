@@ -3565,7 +3565,8 @@
 (ert-deftest core-snapshot-file-replace-reentrant ()
   ;; The deletion callback edits a different part of the same document.
   ;; The source offset is frozen, but the destination follows the edit.
-  (dolist (coding '(utf-8-unix utf-16le-with-signature-unix))
+  (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8
+                    utf-8-with-signature-dos utf-16le-with-signature-unix))
     (ert-with-temp-file path
       (let ((coding-system-for-read coding)
             (coding-system-for-write coding))
@@ -3599,9 +3600,10 @@
             (should (internal--buffer-view-deferred-p))))))))
 
 (ert-deftest core-snapshot-file-replace-decoded ()
-  (dolist (coding '(utf-8-unix utf-16le-with-signature-unix))
-    (let* ((head (concat (make-string 50000 ?字) "か\u3099"))
-           (tail (concat "한" (make-string 90000 ?中)))
+  (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8
+                    utf-8-with-signature-dos utf-16le-with-signature-unix))
+    (let* ((head (concat (make-string 50000 ?字) "\nか\u3099"))
+           (tail (concat "\n한" (make-string 90000 ?中)))
            (old (concat "外" head "𠀀" tail "後"))
            (new (concat head "𠀁" tail))
            (coding-system-for-write coding)
@@ -3624,6 +3626,52 @@
               (core-snapshot--published (concat "外" new "後"))
               (should (equal old (internal--snapshot-copy-text root)))))
         (delete-file path)))))
+
+(ert-deftest core-snapshot-file-replace-empty-restriction ()
+  (dolist (coding '(utf-8-unix utf-8-dos utf-16le-unix no-conversion))
+    (ert-with-temp-file path
+      (let ((coding-system-for-read coding)
+            (coding-system-for-write coding)
+            (body (if (eq coding 'no-conversion) "abc" "漢😀\n")))
+        (write-region body nil path nil 'silent)
+        (with-temp-buffer
+          (insert "前後")
+          (buffer-enable-undo)
+          (narrow-to-region 2 2)
+          (let ((jank-profiler-enabled t))
+            (jank-profiler-reset)
+            (should (= (length body)
+                       (cadr (insert-file-contents path nil nil nil t))))
+            (should-not (assq 'rope-materialize (jank-profiler-summary))))
+          (should (internal--buffer-view-deferred-p))
+          (should (equal body (buffer-string)))
+          (widen)
+          (should (equal (buffer-string) (concat "前" body "後")))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal (buffer-string) "前後")))))))
+
+(ert-deftest core-snapshot-file-replace-utf8-range ()
+  ;; Include a split CRLF, a late change in line endings, and a failed
+  ;; validation after the first block.  Rewind to the selected range.
+  (dolist (tail '("b\r\n" "b\n" "b\377" "b\360\237"))
+    (ert-with-temp-file path
+      (let* ((coding-system-for-read 'utf-8)
+             (coding-system-for-write 'no-conversion)
+             (bytes (concat (make-string 32767 ?a) "\r\n"
+                            (make-string 70000 ?c) tail))
+             (end (1+ (length bytes))))
+        (write-region (concat "!" bytes "!") nil path nil 'silent)
+        (let ((expected (with-temp-buffer
+                          (insert-file-contents path nil 1 end)
+                          (cons last-coding-system-used (buffer-string)))))
+          (with-temp-buffer
+            (insert "前a字後")
+            (narrow-to-region 2 4)
+            (insert-file-contents path nil 1 end t)
+            (should (eq last-coding-system-used (car expected)))
+            (should (equal (buffer-string) (cdr expected)))
+            (widen)
+            (should (equal (buffer-string) (concat "前" (cdr expected) "後")))))))))
 
 (ert-deftest core-snapshot-file-growth ()
   (let* ((head (concat (make-string 360000 ?漢) "𠀀"))

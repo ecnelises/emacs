@@ -2252,7 +2252,7 @@ ISO-2022 or fixed-endian UTF-16 decoder stages input in a private
 conversion buffer. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
 Malformed bytes that need the raw representation still use the
-writable layout. Visits and replacements retain their existing paths. Temporary space can grow with the input.
+writable layout. See the reload paths below for REPLACE. Temporary space can grow with the input.
 Elisp and Scheme calls are unchanged.
 
 On ARM64 macOS the Terminal benchmark inserts 64 KiB of UTF-16LE
@@ -2280,8 +2280,8 @@ Rope span support only to read directly from a fragmented source.
 File input already arrives in contiguous scratch space. The work
 buffer must remain distinct from the target, including indirect views.
 A decoded Unicode result uses a Rope splice. Raw byte escapes still
-require a writable layout at publication. Visits and replacements
-keep their separate paths. Elisp and Scheme APIs are unchanged.
+require a writable layout at publication. Ordinary visits keep their separate path.
+The insertion phase of REPLACE can also use this work buffer. Elisp and Scheme APIs are unchanged.
 
 The Terminal benchmark inserts 32 KiB of ASCII at the midpoint of
 each document. The table gives ARM64 macOS medians of five insertions
@@ -2869,6 +2869,40 @@ can count both mappings of shared pages.
 The Linux ARM64 guest measured 35.601 ms median at 100 MiB with the
 new path. The scan remains linear in file size. Staging scales with the
 contiguous changed range, which can be large for edits far apart.
+
+### Reloading UTF-8 with signature or line ending conversion
+
+A selected regular file range can change length during decoding. For
+supported UTF-8 variants, decode into a detached Rope and compare both
+ends in decoded byte coordinates. The reader translates the mismatched
+range to scalar offsets and retains its slice across deletion callbacks.
+An unchanged input needs no edit. The temporary root can occupy space
+proportional to the entire selected input, even for a one-character edit.
+Verbatim UTF-8 keeps the range-only reader above.
+
+On validation failure the general decoder starts again at the original
+file offset. Its UTF-8 path carries a trailing CR across read boundaries
+so even a malformed tail cannot turn a split CRLF into a Mac line ending.
+An empty restriction uses ordinary insertion with either the direct
+reader or the private decoder. Raw byte escapes can still require a
+writable destination. Elisp and Scheme callers need no changes.
+
+Load `test/core/transaction-benchmark.el` in Terminal with `-Q --batch`.
+Run `(core-benchmark-reload-utf8 size)` for one changed ASCII scalar at
+the midpoint of a UTF-8 DOS file, or pass t as the second argument to
+insert "漢" and a newline into an empty restriction at the midpoint.
+Each decoded MiB contains 4096 lines of 252 ASCII letters, one Han
+character and a newline. Times are macOS medians of five calls to
+`insert-file-contents` with REPLACE, compared with dccd46c32cc.
+
+| Operation | Document MiB | Previous ms | New ms | Calls materializing text before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Reload | 1 | 3.373 | 0.477 | 0 / 0 |
+| Reload | 16 | 65.878 | 7.469 | 0 / 0 |
+| Reload | 100 | 357.434 | 49.188 | 0 / 0 |
+| Empty restriction | 1 | 0.032 | 0.037 | 5 / 0 |
+| Empty restriction | 100 | 0.346 | 0.047 | 5 / 0 |
+| Empty restriction | 500 | 1.448 | 0.042 | 5 / 0 |
 
 ### Direct UTF-8 input
 
