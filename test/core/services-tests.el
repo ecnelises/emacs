@@ -367,9 +367,9 @@
     (while cf-emacs-review--process (accept-process-output proc 0.05)))
   (cf-emacs-review-check-status))
 
-(defun cf-test-run-peer-script (script buffers &optional during)
+(defun cf-test-run-peer-script (script buffers &optional during resources)
   (let* (answers
-         (job (cf-emacs-chez-peer script buffers (lambda (r) (push r answers)))))
+         (job (cf-emacs-chez-peer script buffers (lambda (r) (push r answers)) resources)))
     (unwind-protect
         (progn
           (when during (funcall during))
@@ -429,6 +429,66 @@
                                                 nil '(t nil) nil "--script" script)))
         ;; No batch may be sent after rejecting the handshake.
         (should (equal "[0,\"hello\",2]\n" (buffer-string)))))))
+
+(ert-deftest cf-chez-peer-resources ()
+  (require 'cf-emacs-peer)
+  (let* ((script (make-temp-file "chez-resources-" nil ".ss"))
+         (log (generate-new-buffer " *peer-log*"))
+         (job (make-process :name "peer-result" :command '("sh" "-c" "printf ok; exit 7")
+                            :buffer log :connection-type 'pipe :noquery t :sentinel #'ignore)))
+    (unwind-protect
+        (save-window-excursion
+          (with-timeout (5 (ert-fail "Missing job output"))
+            (while (process-live-p job) (accept-process-output job 0.01)))
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    (format "(library-directories (list %S))\n" (file-name-directory cf-test-script))
+                    "(import (cf peer))\n"
+                    "(define (one view op . args)
+                       (vector-ref (peer-round (apply vector view op args)) 0))
+                     (define views (peer-connect))
+                     (define a (vector-ref views 0))
+                     (define b (vector-ref views 1))
+                     (assert (equal? (peer-value (one a 'services)) '#(\"window\" \"process\" \"file\")))
+                     (assert (equal? (peer-value (one b 'services)) '#()))
+                     (assert (equal? (peer-error (one b 'window)) \"invalid\"))
+                     (assert (equal? (peer-error (one b 'file-read 0 1)) \"invalid\"))
+                     (assert (equal? (peer-error (one b 'process-read 0 1)) \"invalid\"))
+                     (assert (= (vector-ref (peer-value (one a 'window)) 1) 1))
+                     (assert (equal? (peer-value (one a 'process)) '#(\"exit\" 7 2)))
+                     (assert (equal? (peer-value (one a 'file)) '#(8193 2)))
+                     (define batch (peer-round (vector a 'file-read 0 8192) (vector b 'read 0 1)))
+                     (assert (= 8192 (string-length (peer-value (vector-ref batch 0)))))
+                     (assert (equal? (peer-error (vector-ref batch 1)) \"invalid\"))
+                     (assert (equal? (peer-error (one a 'file-read 0 8193)) \"invalid\"))
+                     (define text (string-append (peer-value (one a 'process-read 0 2))
+                                                 (peer-value (one a 'file-read 8192 8193))))
+                     (peer-round (vector a 'submit (vector (vector 0 1 text)))
+                                 (vector b 'discard))\n"))
+          (with-temp-buffer
+            (set-window-buffer (selected-window) (current-buffer))
+            (insert "A")
+            (buffer-enable-undo)
+            (let* ((file (cf-emacs-snapshot-branch
+                          (cf-emacs-buffer-snapshot)
+                          (vector (vector 0 1 (concat (make-string 8191 ?x) "\n中")))))
+                   (grant (cf-emacs-peer-resources :window (selected-window) :file file :process job))
+                   (result (cf-test-run-peer-script
+                            script (make-vector 2 (current-buffer))
+                            (lambda () (kill-buffer log)) (vector grant nil)))
+                   (review (aref result 0)))
+              (unwind-protect
+                  (progn
+                    (should (eq :discarded (aref result 1)))
+                    (should (equal "A" (buffer-string)))
+                    (with-current-buffer review (should (= 1 (cf-emacs-review-apply))))
+                    (should (equal "ok中" (buffer-string)))
+                    (undo-only 1)
+                    (should (equal "A" (buffer-string))))
+                (when (buffer-live-p review) (kill-buffer review))))))
+      (when (process-live-p job) (delete-process job))
+      (when (buffer-live-p log) (kill-buffer log))
+      (delete-file script))))
 
 (ert-deftest cf-chez-peer-versioned-rounds ()
   (let ((script (make-temp-file "chez-rounds-" nil ".ss")))

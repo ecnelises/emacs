@@ -463,11 +463,12 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
           ((integerp result) (message "Applied %d edits" result))
           (t (message "%s" (error-message-string result))))))
 
-(defun cf-emacs-chez-peer (script &optional buffers callback)
+(defun cf-emacs-chez-peer (script &optional buffers callback resources)
   "Run trusted local Chez SCRIPT as a peer on BUFFERS.
 BUFFERS is a vector of 1 to 16 live buffers, defaulting to the current
 buffer.  SCRIPT can read their accessible text, including unsaved edits.
-It uses the v2 peer protocol and can propose changes for review.
+RESOURCES grants additional read access per slot as described by
+`cf-emacs-peer-run-many'.  SCRIPT can propose edits for review.
 Return the process.  CALLBACK receives the same result as
 `cf-emacs-peer-run-many'.  Cancel with `delete-process'."
   (interactive "fTrusted Chez peer script: ")
@@ -477,7 +478,7 @@ Return the process.  CALLBACK receives the same result as
       (cf-emacs-peer-run-many
        (list (or (cf-emacs--chez) (user-error "Chez Scheme unavailable"))
              "--script" path)
-       (or buffers (vector (current-buffer))) callback))))
+       (or buffers (vector (current-buffer))) callback resources))))
 
 (defun cf-emacs-chez-edit (script &optional callback)
   "Run trusted local SCRIPT asynchronously on accessible buffer text.

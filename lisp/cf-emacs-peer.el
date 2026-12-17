@@ -11,28 +11,62 @@
 (require 'cf-emacs-refactoring)
 (require 'cf-emacs-review)
 
+(cl-defstruct (cf-emacs-peer-resources (:constructor cf-emacs-peer-resources))
+  "Host grants captured at peer open.
+WINDOW must display the source.  PROCESS grants its status and the entire
+accessible text of its output buffer.  FILE is a detached snapshot as
+returned by `cf-emacs-file-snapshot-async'.  All fields are optional."
+  window process file)
+
 (cl-defstruct (cf-emacs-peer--state (:constructor cf-emacs-peer--state-create))
-  snapshot (revision 0) cursor pieces)
+  snapshot (revision 0) cursor pieces window)
 
 (cl-defstruct (cf-emacs-peer (:constructor cf-emacs-peer--create)
                             (:conc-name cf-emacs-peer--) (:copier nil))
-  name base state processes)
+  name base state processes status output file)
 
-(defun cf-emacs-peer-open (name &optional buffer)
+(defun cf-emacs-peer--window (window)
+  "Capture the visible origin and point relative to the accessible text."
+  (unless (and (window-live-p window) (eq (window-buffer window) (current-buffer)))
+    (user-error "Expected a window displaying the source buffer"))
+  (cl-flet ((relative (pos) (- (min (point-max) (max (point-min) pos)) (point-min))))
+    (vector (relative (window-start window)) (relative (window-point window))
+            (window-body-width window) (window-body-height window)
+            (window-hscroll window))))
+
+(defun cf-emacs-peer-open (name &optional buffer resources)
   "Open a local peer NAME on the accessible text of BUFFER.
 Start at BUFFER's point, relative to its accessible start, at revision 0.
-BUFFER defaults to the current buffer.  The source is never selected."
+BUFFER defaults to the current buffer.  The source is never selected.
+Optional RESOURCES are explicit grants from `cf-emacs-peer-resources'."
   (unless (and (stringp name) (not (string-empty-p name)))
     (user-error "Expected a peer name"))
   (with-current-buffer (or buffer (current-buffer))
-    (let* ((base (cf-emacs-buffer-snapshot))
-           (size (cf-emacs--snapshot-size base)))
-      (cf-emacs-peer--create
-       :name (substring-no-properties name) :base base
-       :state (cf-emacs-peer--state-create
-               :snapshot (cf-emacs-snapshot-branch base [])
-               :cursor (- (point) (point-min))
-               :pieces (when (> size 0) (list (cons 0 size))))))))
+    (let* ((window (and resources (cf-emacs-peer-resources-window resources)))
+           (process (and resources (cf-emacs-peer-resources-process resources)))
+           (file (and resources (cf-emacs-peer-resources-file resources))))
+      (when (and file (not (and (cf-emacs--snapshot-p file)
+                                (null (cf-emacs--snapshot-buffer file)))))
+        (user-error "Expected a detached file snapshot"))
+      (when (and process (not (processp process)))
+        (user-error "Expected a process object"))
+      (let* ((out (and process (process-buffer process)))
+             (output (and (buffer-live-p out)
+                          (cf-emacs-snapshot-branch (cf-emacs-buffer-snapshot out) [])))
+             (status (and process (process-status process)))
+             (view (and window (cf-emacs-peer--window window)))
+             (base (cf-emacs-buffer-snapshot))
+             (size (cf-emacs--snapshot-size base)))
+        (cf-emacs-peer--create
+         :name (substring-no-properties name) :base base :file file :output output
+         :status (and status
+                      (vector (symbol-name status)
+                              (if (memq status '(exit signal)) (process-exit-status process) :null)
+                              (if output (cf-emacs--snapshot-size output) :null)))
+         :state (cf-emacs-peer--state-create
+                 :snapshot (cf-emacs-snapshot-branch base []) :window view
+                 :cursor (- (point) (point-min))
+                 :pieces (when (> size 0) (list (cons 0 size)))))))))
 
 (defun cf-emacs-peer-close (peer)
   "Release PEER's roots and cancel its pending Chez processes.
@@ -40,6 +74,9 @@ Reviews already opened retain their frozen proposals."
   (let ((pending (cf-emacs-peer--processes peer)))
     (setf (cf-emacs-peer--state peer) nil
           (cf-emacs-peer--base peer) nil
+          (cf-emacs-peer--output peer) nil
+          (cf-emacs-peer--status peer) nil
+          (cf-emacs-peer--file peer) nil
           (cf-emacs-peer--processes peer) nil)
     (dolist (proc pending)
       (when (process-live-p proc) (delete-process proc)))))
@@ -64,6 +101,61 @@ Reviews already opened retain their frozen proposals."
 (defun cf-emacs-peer-snapshot (peer)
   "Return the current detached, immutable text of PEER."
   (cf-emacs-peer--state-snapshot (cf-emacs-peer--head peer)))
+
+(defun cf-emacs-peer--read (snapshot start end budget)
+  (unless (and snapshot (natnump start) (natnump end)
+               (<= start end (cf-emacs--snapshot-size snapshot))
+               (<= (- end start) budget))
+    (user-error "Invalid peer read range"))
+  (cf-emacs-snapshot-text snapshot start end))
+
+(defun cf-emacs-peer--query (peer revision request budget)
+  "Run a read-only REQUEST with BUDGET remaining characters."
+  (let* ((state (cf-emacs-peer--expect peer revision))
+         (snapshot (cf-emacs-peer--state-snapshot state))
+         (window (cf-emacs-peer--state-window state))
+         (status (cf-emacs-peer--status peer))
+         (file (cf-emacs-peer--file peer)))
+    (pcase request
+      ('("services")
+       (cl-map 'vector #'copy-sequence
+               (append (when window '("window"))
+                       (when status '("process")) (when file '("file")))))
+      ('("window") (if window (copy-sequence window) (user-error "No window grant")))
+      ('("process")
+       (unless status (user-error "No process grant"))
+       (vector (copy-sequence (aref status 0)) (aref status 1) (aref status 2)))
+      ('("file") (unless file (user-error "No file grant"))
+       (vector (cf-emacs--snapshot-size file) (cf-emacs-snapshot-line-count file)))
+      (`("process-read" ,a ,b) (cf-emacs-peer--read (cf-emacs-peer--output peer) a b budget))
+      (`("file-read" ,a ,b) (cf-emacs-peer--read file a b budget))
+      (`("read" ,a ,b) (cf-emacs-peer--read snapshot a b budget))
+      ((or '("line") `("line" ,_))
+       (let* ((line (cf-emacs-snapshot-line-at snapshot (cf-emacs-peer--state-cursor state)))
+              (range (cf-emacs-snapshot-line-range snapshot line))
+              (a (car range)) (b (cdr range)) (limit (cadr request)))
+         (if (null (cdr request)) (vector a b)
+           (unless (and (integerp limit) (<= 1 limit 8192))
+             (user-error "Invalid peer line read"))
+           (vector a b (cf-emacs-peer--read snapshot a (min b (+ a limit)) budget)))))
+      (`("utf16-position" ,offset)
+       (unless (and (natnump offset) (<= offset (cf-emacs--snapshot-size snapshot)))
+         (user-error "Invalid peer character offset"))
+       (pcase-let ((`(,line . ,column) (cf-emacs-snapshot-utf16-position snapshot offset)))
+         (vector line column)))
+      (`("utf16-at" ,line ,column)
+       (unless (and (natnump line) (natnump column))
+         (user-error "Invalid peer position"))
+       (or (cf-emacs-snapshot-utf16-at snapshot line column)
+           (user-error "Invalid peer UTF-16 boundary")))
+      (_ (user-error "Invalid peer query")))))
+
+(defun cf-emacs-peer-query (peer revision operation &rest arguments)
+  "Read PEER at REVISION using v2 OPERATION and ARGUMENTS.
+OPERATION is a string.  Use \"services\" to list optional grants.
+Read up to 8192 characters from \"read\", \"file-read\" or \"process-read\"
+with zero-based start and exclusive end.  See EVOLUTION.md for shapes."
+  (cf-emacs-peer--query peer revision (cons operation arguments) 8192))
 
 (defun cf-emacs-peer--publish (peer state next)
   ;; A delayed result may have been superseded or the session closed.
@@ -122,15 +214,22 @@ pieces of the previous version."
     (user-error "Stale peer revision"))
   (let* ((snapshot (cf-emacs-peer--state-snapshot state))
          (size (cf-emacs--snapshot-size snapshot))
+         (window (copy-sequence (cf-emacs-peer--state-window state)))
          (cursor (cf-emacs-peer--state-cursor state))
          (revision (cf-emacs-peer--state-revision state)))
     (pcase-dolist (`[,start ,end ,text] batch)
-      (when (>= cursor start)
-        (setq cursor (+ start (length text) (max 0 (- cursor end))))))
+      (cl-flet ((after (pos) (+ start (length text) (max 0 (- pos end)))))
+        (when (>= cursor start) (setq cursor (after cursor)))
+        (when window
+          ;; Left affinity for the visible start, right affinity for point.
+          (when (> (aref window 0) start)
+            (aset window 0 (if (< (aref window 0) end) start (after (aref window 0)))))
+          (when (>= (aref window 1) start)
+            (aset window 1 (after (aref window 1)))))))
     (cf-emacs-peer--publish
      peer state
      (cf-emacs-peer--state-create
-      :revision (1+ revision) :cursor cursor
+      :revision (1+ revision) :cursor cursor :window window
       :snapshot (if batch (cf-emacs--branch-batch snapshot batch) snapshot)
       :pieces (cf-emacs-peer--splice (cf-emacs-peer--state-pieces state) size batch)))))
 

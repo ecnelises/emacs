@@ -20,6 +20,7 @@
   "Launch a read, run DURING before yielding, and check single delivery."
   (let* (answers
          (process (funcall (pcase visit
+                             ('snapshot #'cf-emacs-file-snapshot-async)
                              ('replace #'cf-emacs-replace-from-file-async)
                              ('nil #'cf-emacs-insert-file-async)
                              (_ #'cf-emacs-find-file-async))
@@ -34,6 +35,28 @@
           (should-not (process-live-p process))
           (car answers))
       (when (process-live-p process) (delete-process process)))))
+
+(ert-deftest core-file-async-snapshot ()
+  (dolist (text (list "" (concat (make-string 1048573 ?x) "中😀\n尾")))
+    (core-with-read-file (encode-coding-string text 'utf-8-with-signature-dos)
+      (let ((snap (core-read-result path nil 'snapshot)))
+        (should (cf-emacs--snapshot-p snap))
+        (should-not (cf-emacs--snapshot-buffer snap))
+        (should-not (find-buffer-visiting path))
+        (write-region "new" nil path nil 'silent)
+        (garbage-collect)
+        (should (equal text (cf-emacs-snapshot-text snap)))
+        (should (equal (if (zerop (length text)) "" "尾")
+                       (cf-emacs-snapshot-line-text
+                        snap (1- (cf-emacs-snapshot-line-count snap)))))
+        (should (zerop (buffer-size))))))
+  (core-with-read-file (unibyte-string 255)
+    (should (string-match-p "invalid UTF-8"
+                            (error-message-string (core-read-result path nil 'snapshot)))))
+  (core-with-read-file "content"
+    (should (string-match-p
+             "cancelled" (error-message-string
+                          (core-read-result path #'cf-emacs-cancel-file-read 'snapshot))))))
 
 (ert-deftest core-file-async-insert ()
   (should (cf-emacs-capability-p 'async-file-insert))

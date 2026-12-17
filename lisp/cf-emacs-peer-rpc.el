@@ -21,40 +21,10 @@
 (defun cf-emacs-rpc--operation (channel slot request budget)
   "Run a revision-checked REQUEST on SLOT with a read BUDGET in characters."
   (let* ((peer (aref (cf-emacs-rpc--channel-peers channel) slot))
-         (snapshot (cf-emacs-peer-snapshot peer))
          (rev (cf-emacs-peer-revision peer))
          (value :null))
     (unless (eql rev (aref request 2)) (error "Stale peer revision"))
     (pcase request
-      (`[,_ "read" ,_ ,a ,b]
-       (unless (and (natnump a) (natnump b) (<= a b (cf-emacs--snapshot-size snapshot))
-                    (<= (- b a) budget))
-         (error "Invalid peer read range"))
-       (setq value (cf-emacs-snapshot-text snapshot a b)))
-      ((or `[,_ "line" ,_] `[,_ "line" ,_ ,_])
-       (let* ((line (cf-emacs-snapshot-line-at snapshot (cf-emacs-peer-cursor peer)))
-              (range (cf-emacs-snapshot-line-range snapshot line))
-              (a (car range)) (b (cdr range)))
-         (if (= (length request) 3)
-             (setq value (vector a b))
-           (let ((limit (aref request 3)))
-             (unless (and (cf-emacs-rpc--channel-multi channel)
-                          (integerp limit) (<= 1 limit 8192)
-                          (<= (min limit (- b a)) budget))
-               (error "Invalid peer line read"))
-             (setq value (vector a b (cf-emacs-snapshot-text snapshot a (min b (+ a limit)))))))))
-      (`[,_ "utf16-position" ,_ ,offset]
-       (unless (and (cf-emacs-rpc--channel-multi channel) (natnump offset)
-                    (<= offset (cf-emacs--snapshot-size snapshot)))
-         (error "Invalid peer character offset"))
-       (pcase-let ((`(,line . ,column) (cf-emacs-snapshot-utf16-position snapshot offset)))
-         (setq value (vector line column))))
-      (`[,_ "utf16-at" ,_ ,line ,column]
-       (unless (and (cf-emacs-rpc--channel-multi channel)
-                    (natnump line) (natnump column))
-         (error "Invalid peer position"))
-       (setq value (or (cf-emacs-snapshot-utf16-at snapshot line column)
-                       (error "Invalid peer UTF-16 boundary"))))
       (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
       (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
       (`[,_ "submit" ,_ ,edits]
@@ -66,7 +36,15 @@
       (`[,_ "discard" ,_]
        (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
        (aset (cf-emacs-rpc--channel-sealed channel) slot 'discard))
-      (_ (error "Invalid peer operation")))
+      (_
+       (let ((op (aref request 1)))
+         (unless (and (<= (length request) 5)
+                      (or (cf-emacs-rpc--channel-multi channel)
+                          (equal op "read")
+                          (and (equal op "line") (= (length request) 3))))
+           (error "Invalid peer operation"))
+         (setq value (cf-emacs-peer--query
+                      peer rev (cons op (append (seq-subseq request 3) nil)) budget)))))
     (cf-emacs-rpc--reply peer (aref request 0) value)))
 
 (defun cf-emacs-rpc--batch (channel requests)
@@ -237,25 +215,32 @@ With no CALLBACK display the result without selecting the review."
   (interactive (list (split-string-and-unquote (read-string "Trusted peer program: "))))
   (cf-emacs-rpc--start command (vector (current-buffer)) callback nil))
 
-(defun cf-emacs-peer-run-many (command buffers &optional callback)
+(defun cf-emacs-peer-run-many (command buffers &optional callback resources)
   "Launch trusted local COMMAND with one private branch per entry in BUFFERS.
 BUFFERS is a vector of 1 to 16 live buffers.  Repeating a buffer creates
 alternative branches.  Interactively compare two branches of this buffer.
 The program can read all accessible text in every supplied buffer.
+RESOURCES, if given, is a parallel vector of nil or grants from
+`cf-emacs-peer-resources'.  The child can read all granted data.
 CALLBACK receives a vector of reviews, zeros, :discarded or errors in
 buffer order, or a single error on transport failure.  Without CALLBACK
 display a summary.  Return the process as in `cf-emacs-peer-run'."
   (interactive (list (split-string-and-unquote (read-string "Trusted v2 peer program: "))
                      (vector (current-buffer) (current-buffer))))
-  (cf-emacs-rpc--start command buffers callback t))
+  (cf-emacs-rpc--start command buffers callback t nil resources))
 
-(defun cf-emacs-rpc--start (command buffers callback multi &optional reviewer)
+(defun cf-emacs-rpc--start (command buffers callback multi &optional reviewer resources)
   "Run COMMAND for BUFFERS and send final reviews to CALLBACK.
 MULTI selects v2.  REVIEWER defaults to `cf-emacs-peer-review' and
 takes the same arguments.  Only the host chooses this function."
   (unless (and (vectorp buffers) (<= 1 (length buffers) 16)
                (seq-every-p #'buffer-live-p buffers))
     (user-error "Expected 1 to 16 live buffers"))
+  (unless (or (null resources)
+              (and multi (vectorp resources) (= (length resources) (length buffers))
+                   (seq-every-p (lambda (r) (or (null r) (cf-emacs-peer-resources-p r)))
+                                resources)))
+    (user-error "Expected one resource entry per peer"))
   (unless (cf-emacs-capability-p 'peer-pipe) (user-error "Peer pipes unavailable"))
   (unless (and (consp command) (proper-list-p command) (seq-every-p #'stringp command)
                (not (string-empty-p (car command))))
@@ -267,7 +252,8 @@ takes the same arguments.  Only the host chooses this function."
          (peers (cl-map 'vector
                         (lambda (buffer slot)
                           (cf-emacs-peer-open
-                           (if multi (format "%s #%d" name slot) name) buffer))
+                           (if multi (format "%s #%d" name slot) name) buffer
+                           (and resources (aref resources slot))))
                         buffers (number-sequence 0 (1- (length buffers)))))
          (channel (cf-emacs-rpc--channel-create
                    :peers peers :multi multi :callback callback

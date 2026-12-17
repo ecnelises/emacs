@@ -3607,6 +3607,46 @@ consume no text budget. Older v2 servers reject these operations.
 remaining reply fields. The service has no operations for enumerating
 windows, launching arbitrary editor processes or opening paths.
 
+#### Read-only peer resources
+
+Load `(require 'cf-emacs-peer)`. Pass a `cf-emacs-peer-resources` object
+as the third argument of `cf-emacs-peer-open`, or a parallel vector of
+such objects and nil entries as the fourth argument of
+`cf-emacs-chez-peer` or `cf-emacs-peer-run-many`. Omission grants no
+extra data. Existing scripts and v1 calls need no changes.
+
+```elisp
+(let* ((grants (cf-emacs-peer-resources :window (selected-window)))
+       (peer (cf-emacs-peer-open "example" (window-buffer) grants)))
+  (unwind-protect
+      (cf-emacs-peer-query peer 0 "window")
+    (cf-emacs-peer-close peer)))
+```
+
+In Chez use `(peer-value (one (vector base 'services)))` with the helper
+above. Elisp takes a string operation and the same positional arguments
+as Scheme. The result shapes below use wire notation.
+
+| Operation | Result |
+| --- | --- |
+| `services` | Array of granted names in window, process, file order |
+| `window` | `[start,point,bodyWidth,bodyHeight,hscroll]` in branch offsets, columns and rows |
+| `process` | `[status,exitOrSignal,outputSize]` with null for missing fields |
+| `file` | `[characters,logicalLines]` counting a final empty line |
+| `process-read` or `file-read` | Text from start to exclusive end in zero-based characters |
+
+Supply a window displaying the source via `:window`. Its captured start
+and point are clamped to accessible text. Supply a process object via
+`:process` only when the **entire accessible text** of its output buffer
+can be shared. This can include earlier commands and unrelated text.
+For `:file`, call `(cf-emacs-file-snapshot-async path callback)` and pass
+the returned snapshot from the callback after checking for errors.
+The reader accepts regular local UTF-8 files with visit-style BOM and
+newline detection. Cancel the reader with `cf-emacs-cancel-file-read`.
+
+These grants limit editor requests. A trusted child retains its normal
+OS permissions and can combine results from all slots it owns.
+
 #### Round-trip measurements
 
 The macOS terminal build ran the two-slot example on a short line with

@@ -334,6 +334,20 @@ TARGET captures the destination.  Detect coding for REPLACE and visits."
     (process-put process 'cf-file-read state)
     process))
 
+(defun cf-emacs-file-snapshot-async (file callback)
+  "Read regular local UTF-8 FILE into a detached Unicode snapshot.
+Use the same BOM and newline detection as `cf-emacs-find-file-async'.
+No buffer is visited and no file hooks run.  CALLBACK receives the
+immutable snapshot or an error object.  Return a reader process that
+can be cancelled with `cf-emacs-cancel-file-read'."
+  (unless (functionp callback) (user-error "Expected a completion function"))
+  (cf-emacs--read-file
+   (cf-emacs--local-read-path file)
+   (lambda (storage state)
+     (cf-emacs--snapshot-create :size (cf-emacs--read-characters state)
+                                :storage storage))
+   callback))
+
 (defun cf-emacs-insert-file-async (file &optional callback)
   "Insert local UTF-8 FILE at the current point when reading finishes.
 Keep CR, LF and any leading byte order mark.  Reject non-regular files,

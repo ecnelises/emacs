@@ -3883,6 +3883,20 @@ Incoming strings use a JSON decoder with UTF-8 validation. The child
 receives only the requested text. The host verifies the source again
 before preparing a review. Slots have independent review lifetimes.
 
+Elisp and v2 share `cf-emacs-peer--query`. All reads check the branch
+revision. Reads from source, file, process output and line prefixes share
+8192 characters per round. Each slot captures only its host-supplied
+resources. Window geometry stays fixed. Edits project window start
+with left affinity and point with right affinity. Moving the virtual
+cursor leaves both alone. A process contributes status and an optional
+detached output root. The file reader freezes verified blocks without
+visiting a buffer. Closing a peer drops its references to these captures.
+
+Auxiliary data describes one observation. It can go stale independently
+of the source. Review and commit validate the source only. There is no
+live process stream, automatic disk write or cross-resource transaction.
+See EVOLUTION.md for grants and migration.
+
 From the checkout with Chez on PATH, run
 
 ```sh

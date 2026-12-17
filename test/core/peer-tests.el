@@ -3,6 +3,38 @@
 (require 'ert)
 (require 'cf-emacs-peer)
 
+(ert-deftest cf-peer-window-resources ()
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "前中\n😀abc後")
+      (narrow-to-region 2 8)
+      (let* ((win (selected-window))
+             (grant (cf-emacs-peer-resources :window win)))
+        (should-error (cf-emacs-peer-open "wrong" nil grant))
+        (should-error (cf-emacs-peer-open
+                       "live" nil (cf-emacs-peer-resources :file (cf-emacs-buffer-snapshot))))
+        (set-window-buffer win (current-buffer))
+        (set-window-start win 4 t)
+        (goto-char 5)
+        (let* ((peer (cf-emacs-peer-open "window" nil grant))
+               (view (cf-emacs-peer-query peer 0 "window")))
+          (should (equal (cf-emacs-peer-query peer 0 "services") ["window"]))
+          (should (equal view (vector 2 3 (window-body-width win)
+                                      (window-body-height win) (window-hscroll win))))
+          (aset view 0 99)
+          (set-window-start win 2 t)
+          (goto-char 6)
+          (cf-emacs-peer-move peer 0 0)
+          (should-error (cf-emacs-peer-query peer 0 "window"))
+          (cf-emacs-peer-edit peer 1 [[2 2 "新字"]])
+          (should (equal [2 5] (seq-take (cf-emacs-peer-query peer 2 "window") 2)))
+          (cf-emacs-peer-edit peer 2 [[0 4 "x"]])
+          (should (equal [0 2] (seq-take (cf-emacs-peer-query peer 3 "window") 2)))
+          (should (= 6 (point)))
+          (should (= 2 (window-start win)))
+          (cf-emacs-peer-close peer)
+          (should-error (cf-emacs-peer-query peer 3 "services")))))))
+
 (ert-deftest cf-peer-isolation ()
   (should (cf-emacs-capability-p 'local-peer))
   (with-temp-buffer
