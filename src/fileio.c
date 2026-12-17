@@ -5440,12 +5440,13 @@ by calling `format-decode', which see.  */)
 
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* A Unicode decoder can read straight into Rope leaves.
+  /* Decode into independent Unicode leaves.  The destination may
+     contain escaped bytes since only the splice sees its storage.
      Use stat only as a sizing hint.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
   if (regular && !replace_handled && total > 0 && !disable_ascii_optimization
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
-      && (current_buffer_rope ()
+      && (buffer_storage_rope (current_buffer)
           || (Z == BEG && inserted_estimate >= 1024 * 1024)))
     {
       if (NILP (coding_system) && !NILP (Vcoding_system_for_read))
@@ -5488,7 +5489,7 @@ by calling `format-decode', which see.  */)
      Streams can grow the private gap across partial reads.  Preserve
      the short input on quit and publish it before resuming the quit.  */
   if ((NILP (visit) || !NILP (replace)) && total > 0
-      && !NILP (coding_system) && current_buffer_rope ()
+      && !NILP (coding_system) && buffer_storage_rope (current_buffer)
       && !current_buffer->text->inhibit_shrinking
       && coding_can_stage_file ())
     {
@@ -5760,7 +5761,7 @@ by calling `format-decode', which see.  */)
       if (NILP (Fbuffer_live_p (target)))
         error ("Buffer killed while decoding file");
       set_buffer_internal (XBUFFER (target));
-      if (CHARS_MODIFF != target_version || !current_buffer_rope ())
+      if (CHARS_MODIFF != target_version || !buffer_storage_rope (current_buffer))
         error ("Buffer changed while decoding file");
       coding.dst_pos = PT;
       coding.dst_pos_byte = PT_BYTE;
@@ -5780,7 +5781,7 @@ by calling `format-decode', which see.  */)
 #ifdef EMACS_CORE
   /* Streamed decoders can write many chunks before the text settles.
      Publish once, before readers in the change hooks can observe it.  */
-  if (BEGV == BEG && ZV == Z && !current_buffer_rope ()
+  if (BEGV == BEG && ZV == Z && !buffer_storage_rope (current_buffer)
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
       && (!NILP (visit) || !NILP (BVAR (current_buffer, snapshot_root))))
     Finternal__buffer_snapshot (Qnil);

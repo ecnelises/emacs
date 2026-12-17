@@ -1115,11 +1115,12 @@ Run once per process under /usr/bin/time -l for peak memory."
       (delete-file path))
     (princ (format "%s %s median %.3f ms\n" coding mode (nth 2 (sort samples #'<))))))
 
-(defun core-benchmark-file-decode (mib &optional process detect)
+(defun core-benchmark-file-decode (mib &optional process detect mixed)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.
 With DETECT t, write UTF-8 and let the reader detect the encoding.
-With a coding system as DETECT, insert 32 KiB of ASCII using that codec."
+With a coding system as DETECT, insert 32 KiB of ASCII using that codec.
+With MIXED, retain an escaped byte at the start of the destination."
   (require 'cf-emacs-refactoring)
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
@@ -1130,20 +1131,31 @@ With a coding system as DETECT, insert 32 KiB of ASCII using that codec."
         (jank-profiler-enabled t)
         (materializations 0)
         (file (make-temp-file "file-decode"))
+        ;; The baseline has only the strict Unicode predicate.
+        (probe (cond ((not mixed) #'internal--buffer-view-deferred-p)
+                     ((zerop (cdr (func-arity #'internal--buffer-view-deferred-p)))
+                      (lambda () 'unknown))
+                     (t (lambda () (internal--buffer-view-deferred-p t)))))
         samples deferred)
     (unwind-protect
         (with-temp-buffer
           (unless (eq process 'device)
             (write-region (make-string 32768 character) nil file nil 'silent))
-          (dotimes (_ mib) (insert chunk))
+          (unless mixed (dotimes (_ mib) (insert chunk)))
           (dotimes (_ 5)
+            (when mixed
+              (erase-buffer)
+              (dotimes (_ mib) (insert chunk))
+              (internal--buffer-snapshot)
+              (goto-char 1)
+              (insert (byte-to-string 255)))
             (goto-char (point-max))
             (insert "a")
             (delete-char -1)
             (internal--buffer-snapshot)
             (goto-char (1+ (/ (buffer-size) 2)))
             (garbage-collect)
-            (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
+            (unless (funcall probe) (error "Expected Rope"))
             (jank-profiler-reset)
             (let* ((start (current-time))
                    (pos (point))
@@ -1158,8 +1170,10 @@ With a coding system as DETECT, insert 32 KiB of ASCII using that codec."
               (when (assq 'rope-materialize (jank-profiler-summary))
                 (cl-incf materializations))
               (goto-char pos)
-              (setq deferred (internal--buffer-view-deferred-p))
+              (setq deferred (funcall probe))
               (unless (and (= result 32768)
+                           (or (not mixed)
+                               (= (char-after 1) (unibyte-char-to-multibyte 255)))
                            (= (char-after) (if (eq process 'device) 0 character))
                            (= (char-after (+ (point) result)) ?a))
                 (error "Unexpected output"))

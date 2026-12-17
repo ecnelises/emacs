@@ -1887,12 +1887,15 @@ storage fixture in an empty base buffer.  Return nil.  */)
 }
 
 DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
-       Sinternal__buffer_view_deferred_p, 0, 0, 0,
-       doc: /* Return non-nil if the current Rope has no writable view, even when empty.  */)
-  (void)
+       Sinternal__buffer_view_deferred_p, 0, 1, 0,
+       doc: /* Return non-nil if the Unicode Rope has no writable view, even when empty.
+With MIXED non-nil, also accept private storage containing escaped bytes.  */)
+  (Lisp_Object mixed)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return !current_buffer->text->beg && current_buffer_rope () ? Qt : Qnil;
+  const struct emacs_rope *root = NILP (mixed) ? current_buffer_rope ()
+                                              : buffer_storage_rope (current_buffer);
+  return !current_buffer->text->beg && root ? Qt : Qnil;
 #else
   return Qnil;
 #endif

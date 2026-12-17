@@ -3228,8 +3228,8 @@ ISO-2022 decoder stages input in a private conversion buffer. Earlier
 UTF-16 measurements below describe this staging path before direct
 file decoding. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
-Malformed bytes that need the raw representation still use the
-writable layout. See the reload paths below for REPLACE. Temporary space can grow with the input.
+Malformed bytes can use private mixed leaves. See the reload paths
+below for REPLACE. Temporary space can grow with the input.
 Elisp and Scheme calls are unchanged.
 
 On ARM64 macOS the Terminal benchmark inserts 64 KiB of UTF-16LE
@@ -3248,6 +3248,42 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 100 | 11.716 | 0.312 |
 | 500 | 61.202 | 0.296 |
 | 1024 | 124.658 | 0.313 |
+
+### File insertion into mixed storage
+
+For ordinary insertion the Unicode reader builds independent leaves.
+It never needs to inspect the destination bytes. General decoders can
+also use a private work buffer while the destination retains a byte8
+root. Recheck the destination revision and complete storage before
+publishing the result. Malformed UTF-8 can take this second route and
+retain escapes on both sides of the splice. The work buffer can grow
+with the input. Pinned layouts and decoders requiring direct access can
+still need writable memory. Reload with prefix matching has its own
+eligibility checks.
+
+Run the same benchmark file against each macOS Terminal build. Insert
+at the midpoint of ASCII text with an escaped byte at the start. Rebuild
+the destination before each trial. The table gives milliseconds, taking
+the median of three processes with five repetitions each. The profiler
+recorded a full destination materialization in all 120 baseline calls
+and none after the change. The new private storage probe also confirmed
+that the destination had no writable view before and after insertion.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+    "(dolist (n '(1 100))
+       (dolist (c '(nil t utf-8-unix iso-latin-1-unix))
+         (core-benchmark-file-decode n nil c t)))"
+done
+```
+
+| File input | 1 MiB 277bce64d25 | 1 MiB now | 100 MiB 277bce64d25 | 100 MiB now |
+|---|---:|---:|---:|---:|
+| UTF-16LE, 64 KiB | 0.346 | 0.145 | 8.233 | 0.157 |
+| Detected UTF-8, 96 KiB | 0.261 | 0.218 | 8.263 | 0.254 |
+| UTF-8, 32 KiB ASCII | 0.132 | 0.044 | 8.646 | 0.068 |
+| Latin-1, 32 KiB ASCII | 0.135 | 0.057 | 8.273 | 0.075 |
 
 ### Fixed raw, Emacs Mule and CCL file input
 
@@ -3292,8 +3328,8 @@ The stream test includes literal and DOS-style reads from /dev/zero.
 Regular file insertions can also detect the codec, byte order and EOL
 in the private decoder, including the default undecided case. Explicit
 UTF-8 that cannot use the direct reader takes this route too. The scratch
-space scales with the incoming bytes. Non-Unicode output still needs
-a writable destination layout. Detection for a new, empty buffer
+space scales with the incoming bytes. Escaped output can use
+private mixed leaves. Detection for a new, empty buffer
 continues to expose raw bytes to the auto-coding function.
 
 The decoder returns the selected post-read function. Publication and

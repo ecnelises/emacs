@@ -817,6 +817,10 @@ range or leaf readers. Direct access to `text->beg` can now encounter
 NULL in a live buffer. Do not keep borrowed pointers across an edit.
 The internal probe `internal--buffer-view-deferred-p` reports whether
 a current Unicode root has no writable allocation, even for empty text.
+Pass t to include private mixed storage in this check. This does not
+grant access to that storage through Unicode snapshot APIs.
+[File insertion](BUFFER.md#file-insertion-into-mixed-storage) uses the
+same Elisp and Scheme interfaces as before.
 Use `buffer-size` to check for content. A new runtime buffer on the
 default backend starts with zero gap capacity. See
 [empty runtime buffers](BUFFER.md#empty-runtime-buffers).
