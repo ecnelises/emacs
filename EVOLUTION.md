@@ -585,7 +585,7 @@ callers need no changes. See BUFFER.md for pixel checks and timings.
 `subst-char-in-region` uses a full current Unicode root, including
 through a narrowed indirect buffer. It finds the first match before
 running modification hooks, repeats the search on the resulting text
-and publishes one root before the after-change notification. An absent
+and publishes the result before the after-change notification. An absent
 character leaves the tick and root alone. Packages should compare
 modification ticks for equality and avoid relying on an increment
 per occurrence. The function still requires equal encoded byte widths.
@@ -593,8 +593,12 @@ per occurrence. The function still requires equal encoded byte widths.
 `NOUNDO` now preserves a clean buffer even for multi-character ranges,
 where the modification counter can advance by more than one. Ordinary
 undo keeps one change record per occurrence. When recording can invoke
-a fontification callback, the incremental writer still exposes individual
-changes. Invalid Unicode replacements and unibyte buffers also use the
+a fontification callback, the incremental writer publishes a Unicode
+root per match. A callback may read or retain the intermediate snapshot.
+Keep fontification changes limited to properties. A recursive text edit
+aborts the pending replacement, preserving earlier matches and the
+callback's own edit. Dense callbacks can cost substantially more than
+batched substitution. Invalid Unicode replacements and unibyte buffers use the
 existing fallback. No Elisp signature or Scheme coordinate changes.
 
 ### Elisp deletion records

@@ -527,6 +527,47 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-substitution size))"
 ```
 
+### Substitution with access fontification
+
+When undo recording can invoke Lisp, each match needs a published
+version before the next callback. Search from the byte after the
+previous hit in the latest root. A callback that changes the target
+text invalidates the current replacement before its undo record is
+written. Previous replacements remain visible and undoable. Tree-sitter
+receives each scalar change. On success Lisp receives one after-change
+notification for the affected range.
+
+For single-line ASCII leaves each checkpoint counts the same number of
+bytes, scalars and UTF-16 units and zero line feeds. A retained edge can
+share the corresponding prefix of the original checkpoint table even
+when the edge starts inside the leaf. Other edges rebuild their indexes.
+
+The following macOS ARM64 Terminal medians measure only the edit in
+milliseconds over three trials. With undo and two access callbacks,
+the previous build materialized the full writable view. The new build
+kept it deferred in all nine trials. Search still scans the full range.
+
+| MiB | 0a33c947ead | Incremental Rope |
+| ---: | ---: | ---: |
+| 16 | 29.525 | 0.324 |
+| 100 | 185.687 | 1.972 |
+| 500 | 941.272 | 16.164 |
+
+Dense callbacks remain expensive. In a separate Cocoa batch test
+20,000 adjacent ASCII replacements with a counting callback per match
+took 6.973 ms on 0a33c947ead, 113.677 ms with per-match publication
+and 82.005 ms with shared ASCII checkpoints. These are three-trial
+medians. Each callback can retain its own snapshot, so this path still
+allocates a version per occurrence. The ordinary callback-free path
+continues to batch matches.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(16 100 500)) (core-benchmark-substitution m t))"
+out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-dense-fontified-substitution
+```
+
 ## Shared editor undo
 
 For deletion, replacement and transposition, `make_undo_text` can retain

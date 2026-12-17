@@ -3409,6 +3409,34 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
 #endif
 
 static void
+replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
+{
+  record_change (pos, 1);
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol first = treesit_linecol_maybe (pos, byte,
+                                                   BUF_TS_LINECOL_POINT (current_buffer));
+  struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
+#endif
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  Lisp_Object candidate = next
+    ? build_buffer_edit (next, pos, pos + 1, buf, width, 1) : Qnil;
+  if (!NILP (candidate))
+    write_pinned_range (next->rope, byte, byte + width);
+  else
+#endif
+    memcpy (BYTE_POS_ADDR (byte), buf, width);
+  note_in_place_change (pos);
+#ifdef EMACS_CORE
+  if (!NILP (candidate))
+    publish_buffer_edit (candidate);
+#endif
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
+#endif
+}
+
+static void
 subst_char_in_region_unwind (Lisp_Object arg)
 {
   bset_undo_list (current_buffer, arg);
@@ -3574,6 +3602,38 @@ Both characters must have the same length of multi-byte form.  */)
         BUF_AUTOSAVE_MODIFF (current_buffer) = m;
     }
 #ifdef EMACS_CORE
+  /* A fontifier observes each previous replacement.  Reacquire the
+     published root after every callback and search only the suffix.
+     Each scalar reports its own Tree-sitter change, while Lisp receives
+     the usual single after-change notification.  */
+  if (NILP (noundo) && !NILP (Vbuffer_access_fontify_functions)
+      && current_buffer_rope () && toc <= MAX_UNICODE_CHAR
+      && !char_surrogate_p (toc))
+    {
+      size_t offset = CHAR_TO_BYTE (XFIXNUM (start)) - BEG_BYTE;
+      size_t limit = CHAR_TO_BYTE (XFIXNUM (end)) - BEG_BYTE;
+      while (offset < limit)
+        {
+          const struct emacs_rope *root = current_buffer_rope ();
+          if (!root || XFIXNUM (start) < BEGV || XFIXNUM (end) > ZV)
+            error ("Buffer changed during substitution");
+          size_t hit = emacs_rope_find_scalar (root, offset, limit, fromstr, len);
+          if (hit == limit)
+            break;
+          size_t index;
+          if (!emacs_rope_character_at_byte (root, hit, &index))
+            emacs_abort ();
+          pos = BEG + index;
+          replace_scalar (pos, BEG_BYTE + hit, tostr, len);
+          if (changed < 0)
+            changed = pos;
+          last_changed = pos + 1;
+          offset = hit + len;
+        }
+      if (changed > 0)
+        goto notify_substitution;
+      return unbind_to (count, Qnil);
+    }
   if (multibyte_p && substitute_rope (XFIXNUM (start), XFIXNUM (end),
                                      fromstr, tostr, len, NILP (noundo),
                                      &changed, &last_changed))
@@ -3589,6 +3649,9 @@ Both characters must have the same length of multi-byte form.  */)
 #ifdef HAVE_TREE_SITTER
       treesit_record_change (start_byte, old_end_byte, old_end_byte,
 			     start_linecol, old_end_linecol, old_end_char);
+#endif
+#ifdef EMACS_CORE
+    notify_substitution:
 #endif
       signal_after_change (changed,
 			   last_changed - changed, last_changed - changed);
@@ -3780,33 +3843,7 @@ static void
 translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
 {
   struct buffer *target = current_buffer;
-  modiff_count version = CHARS_MODIFF;
-  record_change (pos, 1);
-  if (target != current_buffer || version != CHARS_MODIFF
-      || pos < BEGV || pos >= ZV)
-    error ("Buffer changed during translation");
-#ifdef HAVE_TREE_SITTER
-  struct ts_linecol first = treesit_linecol_maybe (pos, byte,
-                                                   BUF_TS_LINECOL_POINT (current_buffer));
-  struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
-#endif
-#ifdef EMACS_CORE
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, pos, pos + 1, buf, width, 1) : Qnil;
-  if (!NILP (candidate))
-    write_pinned_range (next->rope, byte, byte + width);
-  else
-#endif
-    memcpy (BYTE_POS_ADDR (byte), buf, width);
-  note_in_place_change (pos);
-#ifdef EMACS_CORE
-  if (!NILP (candidate))
-    publish_buffer_edit (candidate);
-#endif
-#ifdef HAVE_TREE_SITTER
-  treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
-#endif
+  replace_scalar (pos, byte, buf, width);
   signal_after_change (pos, 1, 1);
   if (target == current_buffer && pos >= BEGV && pos < ZV)
     update_compositions (pos, pos + 1, CHECK_BORDER);

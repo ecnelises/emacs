@@ -767,28 +767,57 @@ With EXTRACT, request the deleted text as a mutable string."
                            (* 1000 (float-time (time-subtract edited before)))
                            deferred))))))))
 
-(defun core-benchmark-substitution (mib)
-  "Change the first and last ASCII byte in MIB MiB, then read the root."
+(defun core-benchmark-substitution (mib &optional fontify)
+  "Change the first and last ASCII byte in MIB MiB, then read the root.
+With FONTIFY, enable undo and count buffer access callbacks."
   (let ((gc-cons-threshold most-positive-fixnum)
         (size (* mib 1024 1024)))
     (dotimes (_ 3)
       (garbage-collect)
       (with-temp-buffer
         (insert "a" (make-string (- size 2) ?x) "a")
-        (let* ((old (internal--buffer-snapshot))
+        (when fontify (buffer-enable-undo))
+        (let* ((calls 0)
+               (buffer-access-fontify-functions
+                (when fontify (list (lambda (&rest _) (cl-incf calls)))))
+               (old (internal--buffer-snapshot))
                (start (current-time))
                (_edit (subst-char-in-region 1 (point-max) ?a ?b))
                (edited (current-time))
+               (deferred (internal--buffer-view-deferred-p))
                (root (internal--buffer-snapshot old))
                (finish (current-time)))
           (unless (and (equal "b" (internal--snapshot-copy-text root 0 1))
                        (equal "b" (internal--snapshot-copy-text root (1- size) size))
                        (equal "a" (internal--snapshot-copy-text old 0 1)))
             (error "Substitution failed"))
+          (when fontify
+            (unless (= calls 2) (error "Expected two callbacks"))
+            (princ (format "deferred=%S " deferred)))
           (princ (format "%d MiB edit %.3f ms total %.3f ms copied %d\n"
                          mib (* 1000 (float-time (time-subtract edited start)))
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
+
+(defun core-benchmark-dense-fontified-substitution ()
+  "Measure 20000 adjacent replacements with a callback for each."
+  (dotimes (_ 3)
+    (garbage-collect)
+    (with-temp-buffer
+      (insert (make-string 20000 ?a))
+      (internal--buffer-snapshot)
+      (buffer-enable-undo)
+      (let* ((calls 0)
+             (buffer-access-fontify-functions
+              (list (lambda (&rest _) (cl-incf calls))))
+             (start (current-time)))
+        (subst-char-in-region 1 (point-max) ?a ?b)
+        (let ((ms (* 1000 (float-time (time-since start)))))
+          (unless (and (= calls 20000)
+                       (equal (buffer-substring-no-properties 1 (point-max))
+                              (make-string 20000 ?b)))
+            (error "Dense substitution failed"))
+          (princ (format "%d callbacks %.3f ms\n" calls ms)))))))
 
 (defun core-benchmark-json (mib)
   "Insert a MIB MiB JSON string payload, request a snapshot, then parse it."

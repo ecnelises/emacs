@@ -258,8 +258,13 @@ record_change (ptrdiff_t beg, ptrdiff_t length)
       && NILP (Vbuffer_access_fontify_functions))
     return;
   ptrdiff_t end = beg + length;
+  struct buffer *target = current_buffer;
+  modiff_count version = CHARS_MODIFF;
   Lisp_Object text = make_undo_text (beg, CHAR_TO_BYTE (beg), end,
                                      CHAR_TO_BYTE (end), NULL);
+  if (target != current_buffer || version != CHARS_MODIFF
+      || beg < BEGV || end > ZV)
+    error ("Buffer changed while recording replacement");
   record_delete (beg, text, false);
   record_insert (beg, length);
 }

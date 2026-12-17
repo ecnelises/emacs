@@ -1016,10 +1016,47 @@ vector_boundaries (void)
   return 0;
 }
 
+static int
+ascii_edges (void)
+{
+  size_t n = EMACS_ROPE_BLOCK_BYTES, allocated, pos;
+  unsigned char *text = malloc (n + 3);
+  CHECK (text);
+  for (size_t at = 1023; at <= 2049; ++at)
+    {
+      if (at > 1025 && at < 2047)
+        continue;
+      memset (text, 'x', n);
+      struct emacs_rope *root = emacs_rope_from_utf8 (text, n, &allocated);
+      CHECK (root);
+      const unsigned char replacement[] = {0xf0, 0xa0, 0x80, 0x80};
+      struct emacs_rope_edit_range edit = {at, at + 1, replacement, 4, 1};
+      struct emacs_rope *next = emacs_rope_edit (root, &edit, 1, NULL, &allocated);
+      CHECK (next && matches (root, text, n));
+      emacs_rope_release (root);
+      memcpy (text + at, replacement, 4);
+      memset (text + at + 4, 'x', n - at - 1);
+      CHECK (matches (next, text, n + 3));
+      for (size_t i = 0; i <= n; ++i)
+        {
+          size_t bytes = i + (i > at ? 3 : 0), units = i + (i > at);
+          CHECK (emacs_rope_character_at_byte (next, bytes, &pos) && pos == i);
+          CHECK (emacs_rope_utf16_character (next, units, &pos) && pos == i);
+          CHECK (emacs_rope_utf16_offset (next, i, &pos) && pos == units);
+        }
+      emacs_rope_release (next);
+    }
+  free (text);
+  return 0;
+}
+
 int
 main (void)
 {
   int failure = vector_boundaries ();
+  if (failure)
+    return failure;
+  failure = ascii_edges ();
   if (failure)
     return failure;
   failure = reader_endings ();

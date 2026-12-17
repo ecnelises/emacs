@@ -3422,6 +3422,55 @@
                                    (internal--buffer-snapshot))))
           (should (equal source (internal--snapshot-copy-text old))))))))
 
+(ert-deftest core-snapshot-substitute-fontified ()
+  (dolist (pair '((?a ?\n) (?\n ?x) (?字 ?語) (?𠀀 ?😀) (?a ?a)))
+    (with-temp-buffer
+      (let* ((from (car pair)) (to (cadr pair))
+             (a (string from)) (b (string to))
+             (middle (make-string 40000 ?中))
+             (original (concat a middle a))
+             (expected (concat b middle b))
+             seen changes)
+        (insert "[" original "]")
+        (narrow-to-region 2 (1- (point-max)))
+        (internal--buffer-snapshot)
+        (buffer-enable-undo)
+        (let ((buffer-access-fontify-functions
+               (list (lambda (start end)
+                       (should (internal--buffer-view-deferred-p))
+                       (garbage-collect)
+                       (push (cf-emacs-buffer-snapshot) seen)
+                       (with-silent-modifications
+                         (put-text-property start end 'face 'italic)))))
+              (after-change-functions
+               (list (lambda (&rest args) (push args changes)))))
+          (subst-char-in-region (point-min) (point-max) from to))
+        (should (internal--buffer-view-deferred-p))
+        (should (equal (mapcar #'cf-emacs-snapshot-text (nreverse seen))
+                       (list original (concat b middle a))))
+        (should (equal changes '((2 40004 40002))))
+        (should (equal (buffer-string) expected))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) original))
+        (should (eq (get-text-property 2 'face) 'italic))
+        (should (eq (get-text-property 40003 'face) 'italic))))))
+
+(ert-deftest core-snapshot-substitute-recursive-fontifier ()
+  (with-temp-buffer
+    (insert "a中a")
+    (buffer-enable-undo)
+    (let ((buffer-access-fontify-functions
+           (list (lambda (beg _end)
+                   (when (= beg 3)
+                     (let (buffer-access-fontify-functions)
+                       (goto-char 1)
+                       (insert "新")
+                       (garbage-collect)))))))
+      (should-error (subst-char-in-region 1 4 ?a ?b)))
+    (should (equal (buffer-string) "新b中a"))
+    (primitive-undo 1 buffer-undo-list)
+    (should (equal (buffer-string) "a中a"))))
+
 (ert-deftest core-snapshot-substitute-hooks ()
   (with-temp-buffer
     (insert "a中a")
@@ -3487,12 +3536,13 @@
         (goto-char (point-max))
         (insert "x")
         (check t)
-        ;; A fontifier can observe intermediate changes and still
-        ;; requires incremental writes followed by recapture.
+        ;; A fontifier observes intermediate roots.  A distant edit
+        ;; still extends the last published version without recapture.
         (let ((buffer-access-fontify-functions (list #'ignore)))
           (subst-char-in-region 1 2 ?w ?z))
+        (should (internal--buffer-view-deferred-p))
         (insert "x")
-        (check nil)
+        (check t)
         (narrow-to-region 2 (point-max))
         (insert "!")
         (check nil)

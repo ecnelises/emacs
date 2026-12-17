@@ -2054,6 +2054,20 @@ struct Editor
     return true;
   }
 
+  // A single-line ASCII leaf has an identity checkpoint table.
+  // Any subrange can reuse its first checkpoints, even at a nonzero
+  // byte offset.  No other leaf has this guarantee.
+  bool retain_edge (const Leaf &leaf, size_t start, size_t length)
+  {
+    std::shared_ptr<const unsigned char[]> data {leaf.data, leaf.data.get () + start};
+    if (leaf.characters != leaf.size || leaf.lines.feeds)
+      return result.index_leaf (std::move (data), length);
+    auto n = static_cast<uint16_t> (length);
+    result.append ({std::move (data), leaf.prefixes, length, length,
+                    {0, n, n, n}, length});
+    return true;
+  }
+
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
@@ -2095,7 +2109,7 @@ struct Editor
         size_t bytes = leaf.byte_at (edit.start - (entry.character_end - leaf.characters));
         if (bytes >= stride)
           {
-            if (!result.index_leaf (leaf.data, bytes))
+            if (!retain_edge (leaf, 0, bytes))
               return false;
           }
         else if (!write (leaf.bytes ().first (bytes)))
@@ -2123,8 +2137,7 @@ struct Editor
           }
         else if (skip)
           {
-            if (!flush () || !result.index_leaf ({leaf.data, leaf.data.get () + skip},
-                                                leaf.size - skip))
+            if (!flush () || !retain_edge (leaf, skip, leaf.size - skip))
               return false;
             ++last;
           }
