@@ -116,7 +116,7 @@
   "Dispatch synthetic mixed-script keys and measure first display."
   (condition-case err
       (let ((keys (apply #'concat (make-list 15 "文a𠀀한")))
-            cursor events started (visible 0) (index 0) slow)
+            cursor events started (visible 0) (index 0) slow layouts)
         (delete-other-windows)
         (switch-to-buffer (get-buffer-create "*input*"))
         (setq-local mode-line-format nil)
@@ -136,6 +136,11 @@
           (when (core-cocoa-metal-probe 'visible) (cl-incf visible))
           (let ((batch (jank-profiler-read cursor)))
             (unless (zerop (aref batch 1)) (error "Event ring overrun"))
+            (let ((ns 0))
+              (dolist (e (aref batch 2))
+                (when (eq (aref e 3) 'layout)
+                  (cl-incf ns (aref e 6))))
+              (push (/ ns 1e6) layouts))
             (setq cursor (aref batch 0)
                   events (nconc (nreverse (aref batch 2)) events))))
         (setq events (nreverse events))
@@ -151,6 +156,9 @@
               (cl-incf index)
               (when (and frame (= (aref e 0) (plist-get frame :input)))
                 (setq slow index))))
+          (princ (format "Input first four layout self ms=%S\n"
+                         (seq-take (nreverse layouts) 4))
+                 'external-debugging-output)
           (princ (format "Input visible=%d summary=%S offers=%S skipped=%S slowest-key=%S self=%S metal=%S\n"
                          visible summary (assq 'metal-offer stats)
                          (assq 'metal-skipped stats) slow

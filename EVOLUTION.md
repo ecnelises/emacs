@@ -1621,10 +1621,32 @@ mixed-script synthetic keys at least 50 ms apart in a fresh atlas window.
 It checks the inserted text, incremental reads and deferred storage.
 On ARM64 macOS, 60 inputs matched 60 displays with P50/P95/P99 of
 22.055/26.452/859.237 ms. Key three (U+20000) spent 835.933 ms in
-layout and 16.760 ms from offer to display. Investigate cold font lookup.
+layout and 16.760 ms from offer to display.
 Occlusion may leave every key unmatched. Keys without a redraw, missing
 timestamps, ring eviction and pending frames limit coverage. These
 synthetic runs cannot measure daily use or prove pixel changes.
+
+Sampling that pause pointed to repeated Core Text registry calls in
+`macfont_list`. The existing Cocoa family cache now retains one ordered
+descriptor array per family for unrestricted wildcard scans. Font change
+notifications release both names and descriptors. Explicit families and
+trait queries still go to Core Text. Script coverage, language, spacing
+and synthesis are applied per request. A single bulk font collection
+changed family ordering and Han candidate counts, so it was discarded.
+
+Run `bench-cocoa-input` three times per revision in fresh processes with
+the same fonts and visible window. On ARM64 macOS the median third-key
+layout self time fell from 817.960 ms at `72513b272d9` to 45.309 ms,
+and fourth-key layout fell from 46.179 to 1.024 ms. The median of the
+three 60-display P99 values fell from 841.431 to 74.757 ms. Layout
+samples include keys without display feedback. First lookup still
+exceeds a frame budget and a missing glyph (U+20000 here) stays missing.
+Ordered family, weight, width and slant lists matched the baseline for
+unrestricted, Han, Hangul, kana, emoji, Chinese language, bold and italic
+queries. `core-cocoa-font-catalog` repeats script queries in reverse
+order after a simulated font change. Live font installation and memory
+cost across different font collections remain unmeasured. No Elisp or
+Scheme changes are required.
 
 Coverage includes redisplay/window layout, Cocoa draw and shape calls,
 GC mark/sweep, heap requests through lisp_malloc of at least 64 KiB,

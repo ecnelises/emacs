@@ -822,6 +822,21 @@
           (redisplay t)
           (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))
 
+(ert-deftest core-cocoa-font-catalog ()
+  (skip-unless (fboundp 'core-cocoa-notify-font-change))
+  (let* ((scripts '(han kana hangul emoji))
+         (query (lambda (script)
+                  (mapcar (lambda (font)
+                            (mapcar (lambda (key) (font-get font key))
+                                    '(:family :weight :width :slant)))
+                          (list-fonts (font-spec :script script)))))
+         (first (mapcar query scripts)))
+    (should (car first))
+    (should-not (equal (car first) (car (last first))))
+    (core-cocoa-notify-font-change)
+    (clear-font-cache)
+    (should (equal first (reverse (mapcar query (reverse scripts)))))))
+
 (ert-deftest core-cocoa-default-size ()
   (let ((frame (make-frame '((visibility . nil)))))
     (unwind-protect
@@ -1159,6 +1174,7 @@
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text
+                            core-cocoa-font-catalog
                             core-cocoa-default-size core-cocoa-font-size
                             core-cocoa-cell-advance core-cocoa-mixed-advances
                             core-cocoa-accent-advance core-cocoa-glyph-phases

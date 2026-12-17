@@ -1071,15 +1071,24 @@ Otherwise, the value is CFArray of CFStrings and the elements are
 sorted in the canonical order (CTFontManagerCompareFontFamilyNames on
 Mac OS X 10.6 and later).  */
 
-static CFArrayRef macfont_available_families_cache = NULL;
+static struct
+{
+  CFArrayRef names;
+  /* Only wildcard lookups with no remaining traits qualify.  Keep
+     Core Text's ordering within each family, including named styles.  */
+  CFMutableDictionaryRef descriptors;
+} macfont_available_families_cache;
 
 static void
 macfont_invalidate_available_families_cache (void)
 {
-  if (macfont_available_families_cache)
+  if (macfont_available_families_cache.names)
     {
-      CFRelease (macfont_available_families_cache);
-      macfont_available_families_cache = NULL;
+      CFRelease (macfont_available_families_cache.names);
+      macfont_available_families_cache.names = NULL;
+      if (macfont_available_families_cache.descriptors)
+        CFRelease (macfont_available_families_cache.descriptors);
+      macfont_available_families_cache.descriptors = NULL;
     }
 }
 
@@ -1114,11 +1123,11 @@ macfont_copy_available_families_cache (void)
 {
   macfont_init_font_change_handler ();
 
-  if (macfont_available_families_cache == NULL)
-    macfont_available_families_cache = mac_font_create_available_families ();
+  if (macfont_available_families_cache.names == NULL)
+    macfont_available_families_cache.names = mac_font_create_available_families ();
 
-  return (macfont_available_families_cache
-	  ? CFRetain (macfont_available_families_cache) : NULL);
+  return (macfont_available_families_cache.names
+	  ? CFRetain (macfont_available_families_cache.names) : NULL);
 }
 
 static CFStringRef
@@ -2294,7 +2303,8 @@ macfont_list (struct frame *f, Lisp_Object spec)
   Lisp_Object chars = Qnil;
   int spacing = -1;
   CTFontSymbolicTraits synth_sym_traits = 0;
-  CFArrayRef families;
+  CFArrayRef families = NULL;
+  CFMutableDictionaryRef groups = NULL;
   CFIndex families_count;
   CFCharacterSetRef charset = NULL;
   CFArrayRef languages = NULL;
@@ -2314,6 +2324,7 @@ macfont_list (struct frame *f, Lisp_Object spec)
     goto finish;
 
   languages = CFDictionaryGetValue (attributes, kCTFontLanguagesAttribute);
+  if (languages) CFRetain (languages);
 
   if (FIXNUMP (AREF (spec, FONT_SPACING_INDEX)))
     spacing = XFIXNUM (AREF (spec, FONT_SPACING_INDEX));
@@ -2350,8 +2361,12 @@ macfont_list (struct frame *f, Lisp_Object spec)
 
   /* Create array of families.  */
   if (family_name)
-    families = CFArrayCreate (NULL, (const void **) &family_name,
-                              1, &kCFTypeArrayCallBacks);
+    {
+      families = CFArrayCreate (NULL, (const void **) &family_name,
+                                1, &kCFTypeArrayCallBacks);
+      if (!families)
+        goto err;
+    }
   else
     {
       CFStringRef pref_family;
@@ -2416,14 +2431,26 @@ macfont_list (struct frame *f, Lisp_Object spec)
     }
 
   if (languages)
-    {
-      CFRetain (languages);
-      CFDictionaryRemoveValue (attributes, kCTFontLanguagesAttribute);
-    }
+    CFDictionaryRemoveValue (attributes, kCTFontLanguagesAttribute);
 
   val = Qnil;
   extra = AREF (spec, FONT_EXTRA_INDEX);
   families_count = CFArrayGetCount (families);
+  /* The private string chose the preferred family above.  Coverage,
+     language, spacing and synthetic faces are filtered below.  */
+  if (!family_name)
+    CFDictionaryRemoveValue (attributes, MAC_FONT_CHARACTER_SET_STRING_ATTRIBUTE);
+  if (!family_name && !CFDictionaryGetCount (attributes)
+      && macfont_available_families_cache.names)
+    {
+      if (!macfont_available_families_cache.descriptors)
+        macfont_available_families_cache.descriptors =
+          CFDictionaryCreateMutable (NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+      groups = macfont_available_families_cache.descriptors;
+      if (groups)
+        CFRetain (groups);
+    }
   for (i = 0; i < families_count; i++)
     {
       CFStringRef family_name = CFArrayGetValueAtIndex (families, i);
@@ -2434,32 +2461,40 @@ macfont_list (struct frame *f, Lisp_Object spec)
       Lisp_Object entity;
       int j;
 
-      CFDictionarySetValue (attributes, kCTFontFamilyNameAttribute,
-                            family_name);
-      pat_desc = CTFontDescriptorCreateWithAttributes (attributes);
-      if (! pat_desc)
-        goto err;
-
-      /* CTFontDescriptorCreateMatchingFontDescriptors on Mac OS X
-         10.7 returns NULL if pat_desc represents the LastResort font.
-         So we use CTFontDescriptorCreateMatchingFontDescriptor (no
-         trailing "s") for such a font.  */
-      if (!CFEqual (family_name, CFSTR ("LastResort")))
-        descs = CTFontDescriptorCreateMatchingFontDescriptors (pat_desc, NULL);
+      descs = groups ? CFDictionaryGetValue (groups, family_name) : NULL;
+      if (descs)
+        CFRetain (descs);
       else
         {
-          CTFontDescriptorRef lr_desc =
-            CTFontDescriptorCreateMatchingFontDescriptor (pat_desc, NULL);
-          if (lr_desc)
-            {
-              descs = CFArrayCreate (NULL, (const void **) &lr_desc, 1,
-                                     &kCFTypeArrayCallBacks);
-              CFRelease (lr_desc);
-            }
+          CFDictionarySetValue (attributes, kCTFontFamilyNameAttribute,
+                                family_name);
+          pat_desc = CTFontDescriptorCreateWithAttributes (attributes);
+          if (! pat_desc)
+            goto err;
+
+          /* CTFontDescriptorCreateMatchingFontDescriptors on Mac OS X
+             10.7 returns NULL if pat_desc represents the LastResort font.
+             So we use CTFontDescriptorCreateMatchingFontDescriptor (no
+             trailing "s") for such a font.  */
+          if (!CFEqual (family_name, CFSTR ("LastResort")))
+            descs = CTFontDescriptorCreateMatchingFontDescriptors (pat_desc, NULL);
           else
-            descs = NULL;
+            {
+              CTFontDescriptorRef lr_desc =
+                CTFontDescriptorCreateMatchingFontDescriptor (pat_desc, NULL);
+              if (lr_desc)
+                {
+                  descs = CFArrayCreate (NULL, (const void **) &lr_desc, 1,
+                                         &kCFTypeArrayCallBacks);
+                  CFRelease (lr_desc);
+                }
+              else
+                descs = NULL;
+            }
+          CFRelease (pat_desc);
+          if (groups && descs)
+            CFDictionarySetValue (groups, family_name, descs);
         }
-      CFRelease (pat_desc);
       if (! descs)
         continue;
 
@@ -2488,9 +2523,9 @@ macfont_list (struct frame *f, Lisp_Object spec)
             continue;
 
           num = CFDictionaryGetValue (dict, kCTFontSymbolicTrait);
+          bool valid = num && cfnumber_get_font_symbolic_traits_value (num, &sym_traits);
           CFRelease (dict);
-          if (num == NULL
-              || !cfnumber_get_font_symbolic_traits_value (num, &sym_traits))
+          if (!valid)
             continue;
 
           if (spacing >= 0
@@ -2586,13 +2621,14 @@ macfont_list (struct frame *f, Lisp_Object spec)
       CFRelease (descs);
     }
 
-  CFRelease (families);
   val = Fnreverse (val);
   goto finish;
  err:
   val = Qnil;
 
  finish:
+  if (families) CFRelease (families);
+  if (groups) CFRelease (groups);
   FONT_ADD_LOG ("macfont-list", spec, val);
   if (charset) CFRelease (charset);
   if (languages) CFRelease (languages);

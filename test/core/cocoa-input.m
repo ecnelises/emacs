@@ -476,6 +476,15 @@ set_appearance (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return args[0];
 }
 
+static emacs_value
+notify_font_change (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  CFNotificationCenterPostNotification (CFNotificationCenterGetLocalCenter (),
+                                        kCTFontManagerRegisteredFontsChangedNotification,
+                                        NULL, NULL, true);
+  return env->intern (env, "nil");
+}
+
 int
 emacs_module_init (struct emacs_runtime *runtime)
 {
@@ -488,6 +497,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
                                 "Set the test process appearance.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-notify-font-change");
+  args[1] = env->make_function (env, 0, 0, notify_font_change,
+                                "Simulate a local font catalog change.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-glyph-advance");
   args[1] = env->make_function (env, 3, 3, glyph_advance,
