@@ -1375,10 +1375,52 @@ covered_changes (void)
   return 0;
 }
 
+static int
+bounded_edits (void)
+{
+  static const unsigned char old[] = "𠀀字a", end[] = "é";
+  size_t allocated;
+  bool large;
+  struct emacs_rope *base = emacs_rope_from_utf8 (old, 8, &allocated);
+  CHECK (base);
+  struct emacs_rope_delta deltas[2];
+  struct emacs_rope_edit_range edits[] = {
+    {0, 1, NULL, 0, 0}, {3, 3, end, 2, 1}
+  };
+  /* In descending order, 8 -> 10 -> 6.  A detached writer need
+     only fit the final root.  A live writer must also fit the peak.  */
+  CHECK (!emacs_rope_edit_bounded (base, edits, 2, deltas, 6, 9, &large, &allocated));
+  CHECK (large && !allocated);
+  CHECK (!emacs_rope_edit_bounded (base, edits, 2, deltas, 5, SIZE_MAX, &large,
+                                    &allocated));
+  CHECK (large && !allocated);
+  struct emacs_rope *result = emacs_rope_edit_bounded (
+    base, edits, 2, deltas, 6, 10, &large, &allocated);
+  CHECK (result && !large && matches (result, (const unsigned char *) "字aé", 6));
+  CHECK (deltas[0].last_byte == 4 && deltas[1].first_byte == 8 && deltas[1].offset == 4);
+  emacs_rope_release (result);
+  /* An initially oversized document can shrink into the allowed size.  */
+  result = emacs_rope_edit_bounded (base, edits, 1, NULL, 4, 4, &large, &allocated);
+  CHECK (result && !large && matches (result, old + 4, 4));
+  emacs_rope_release (result);
+  CHECK (!emacs_rope_edit_bounded (base, NULL, 0, NULL, 7, SIZE_MAX, &large,
+                                    &allocated));
+  CHECK (large && !allocated);
+  edits[1].bytes = 1;
+  CHECK (!emacs_rope_edit_bounded (base, edits + 1, 1, NULL, 0, 0, &large, &allocated));
+  CHECK (!large && !allocated);
+  CHECK (matches (base, old, 8));
+  emacs_rope_release (base);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = covered_changes ();
+  int failure = bounded_edits ();
+  if (failure)
+    return failure;
+  failure = covered_changes ();
   if (failure)
     return failure;
   failure = vector_boundaries ();

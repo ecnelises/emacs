@@ -1131,7 +1131,7 @@ Recompile native callers and read `.offset` for the candidate byte
 position. The record also carries original character and byte bounds
 and replacement lengths. It contains no borrowed text. The native
 transaction holds that candidate across GC and applies its spans to the
-gap in descending source order. A hook can change the original list,
+destination in descending source order. A hook can change the original list,
 vectors or strings without changing the candidate. Tick and restriction
 checks guard the hooks. Publication checks the character and byte counts
 and installs the exact root used as the source. The previous post-edit
@@ -2087,9 +2087,18 @@ Lisp files for these functions. The Chez wire format remains unchanged.
 
 `cf-emacs-apply-edits` targets the captured buffer even when another is
 current. It checks the character tick and accessible bounds, validates
-all edits, copies replacement strings without properties and applies the
-batch from the end in one undo group. A second transaction cannot enter
-the same buffer through a modification hook, including via indirect buffers.
+all edits and applies the batch from the end in one undo group.
+Immediate native commits and detached branches consume the ascending
+vector directly and ignore text properties. Queued proposals still
+freeze private copies. Keep the two-argument form of
+`internal--snapshot-prepare-edits` for deferred use. Its optional
+third argument permits borrowing the original vector for synchronous
+native construction only. Public Elisp and Scheme calls are unchanged.
+See [bounded transactions](BUFFER.md#bounded-transaction-construction)
+for byte limits, allocation measurements and remaining differences.
+
+A second transaction cannot enter the same buffer through a modification
+hook, including via indirect buffers.
 A text swap or multibyte mode change advances the character tick even
 when the buffer length is unchanged. Property-only changes leave it alone.
 In-place translations, substitutions, case changes and transpositions

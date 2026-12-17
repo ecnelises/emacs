@@ -1522,6 +1522,7 @@
                           core-snapshot-undo-interior-version
                           core-snapshot-undo-whole-version
                           core-snapshot-undo-batch-origin core-snapshot-undo-batch-hooks
+                          core-snapshot-immediate-vector
                           core-snapshot-commit-before-hooks
                           core-snapshot-commit-rejects-before-writing
                           core-snapshot-buffer-initialization

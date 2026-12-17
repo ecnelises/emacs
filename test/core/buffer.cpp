@@ -29,6 +29,35 @@ verify (Snapshot s, std::string_view bytes)
 }
 
 static void
+bounded_transactions ()
+{
+  Buffer doc ("𠀀字a");
+  auto marker = doc.track (1, EMACS_POSITION_BEFORE);
+  Transaction first (doc.snapshot ());
+  first.insert (3, "!");
+  check (doc.commit (first) == Result::committed && doc.undo ());
+  auto original = doc.snapshot ();
+  Transaction tx (original);
+  tx.erase (0, 1);
+  tx.insert (3, "é");
+  check (doc.commit (tx, 5) == Result::too_large);
+  check (doc.snapshot ().revision () == original.revision ());
+  check (marker->position () == 1 && marker->byte_position () == 4);
+  verify (doc.snapshot (), "𠀀字a");
+  check (doc.redo ());
+  verify (doc.snapshot (), "𠀀字a!");
+  check (doc.undo ());
+  check (doc.commit (tx, 6) == Result::stale);
+  Transaction retry (doc.snapshot ());
+  retry.erase (0, 1);
+  retry.insert (3, "é");
+  check (doc.commit (retry, 6) == Result::committed && !doc.redo ());
+  verify (doc.snapshot (), "字aé");
+  check (marker->position () == 0 && marker->byte_position () == 0);
+  check (doc.undo () && marker->byte_position () == 4);
+}
+
+static void
 cursor_edits ()
 {
   // Split a large leaf inside its UTF-8 payload.  The two unaffected
@@ -327,6 +356,7 @@ replay_anchors ()
 int
 main ()
 {
+  bounded_transactions ();
   replay_anchors ();
   writing_view ();
   views ();

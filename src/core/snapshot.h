@@ -273,6 +273,13 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, struct emacs_rope_delta *output,
                                    size_t *allocated);
+/* Like emacs_rope_edit, checking FINAL_LIMIT on the result and STEP_LIMIT
+   after each right-to-left splice, in bytes.  SIZE_MAX disables a limit.
+   A capacity rejection sets TOO_LARGE and allocates no result.  */
+struct emacs_rope *emacs_rope_edit_bounded (
+  const struct emacs_rope *source, const struct emacs_rope_edit_range *edits,
+  size_t count, struct emacs_rope_delta *output, size_t final_limit,
+  size_t step_limit, bool *too_large, size_t *allocated);
 /* Delete [FIRST, LAST) and return both owned roots.  ALLOCATED includes
    both handles.  On failure FRAGMENT is null.  Reinserting the entire
    fragment at FIRST into the result may share SOURCE's live directory.  */

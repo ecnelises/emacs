@@ -333,6 +333,36 @@
             (when (marker-buffer (aref marks i))
               (error "Marker %d still attached" i))))))))
 
+(defun core-benchmark-edit-vector (count size &optional branch)
+  "Time COUNT replacements of SIZE characters in a branch or live buffer."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (edits (make-vector count nil))
+        (payload (make-string size ?𠀀))
+        times bytes)
+    (dotimes (i count)
+      (aset edits i (vector i (1+ i) payload)))
+    (dotimes (_ 7)
+      (with-temp-buffer
+        (insert (make-string count ?a))
+        (buffer-enable-undo)
+        (let* ((source (cf-emacs-buffer-snapshot))
+               (_gc (garbage-collect))
+               (before (nth 4 (memory-use-counts)))
+               (start (current-time))
+               (result (if branch (cf-emacs-snapshot-branch source edits)
+                         (cf-emacs-apply-edits source edits))))
+          (push (* 1000 (float-time (time-since start))) times)
+          (push (- (nth 4 (memory-use-counts)) before) bytes)
+          (unless (and (= (buffer-size) (if branch count (* count size)))
+                       (equal (cf-emacs-snapshot-text
+                               (if branch result (cf-emacs-buffer-snapshot))
+                               (* (1- count) size) (* count size))
+                              payload))
+            (error "Incorrect replacement")))))
+    (princ (format "%s %dx%d %.3f ms %d Lisp string bytes\n"
+                   (if branch "branch" "commit") count size
+                   (nth 3 (sort times #'<)) (nth 3 (sort bytes #'<))))))
+
 (defun core-benchmark-transactions ()
   "Compare local edits and detached insertions with a warm gap."
   (let* ((n (* 16 1024 1024))

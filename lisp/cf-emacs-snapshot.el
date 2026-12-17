@@ -14,7 +14,7 @@
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
-(declare-function internal--snapshot-prepare-edits "editfns.c" (edits size))
+(declare-function internal--snapshot-prepare-edits "editfns.c" (edits size &optional immediate))
 (declare-function internal--snapshot-branch "editfns.c" (storage batch))
 (declare-function internal--snapshot-commit "editfns.c" (storage batch))
 (declare-function internal--snapshot-replace "editfns.c" (start end text))
@@ -67,7 +67,7 @@ whole accessible text as captured, even after the source changes."
       (internal--snapshot-copy-text storage start end))))
 
 (defun cf-emacs--branch-batch (snapshot batch)
-  "Derive an independent root from SNAPSHOT and a validated descending BATCH."
+  "Derive an independent root from SNAPSHOT and a validated BATCH."
   (pcase-let ((`(,size . ,storage)
                (internal--snapshot-branch (cf-emacs--snapshot-storage snapshot) batch)))
     (cf-emacs--snapshot-create :size size :storage storage)))
@@ -78,7 +78,7 @@ Use the character ranges of `cf-emacs-apply-edits'.  The original source
 may have changed or been killed.  The result supports reading, indexed
 lines and further branches.  It has no source buffer to commit to."
   (cf-emacs--branch-batch
-   snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot))))
+   snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot) t)))
 
 (defun cf-emacs-snapshot-line-count (snapshot)
   "Count logical lines in SNAPSHOT, including an empty final line.
@@ -210,10 +210,11 @@ Offsets count characters from zero, excluding END.  Reject stale
 snapshots and overlapping ranges.  Commit as a single undo step."
   (cf-emacs--apply-batch
    snapshot
-   (funcall (if (fboundp 'internal--snapshot-prepare-edits)
-                #'internal--snapshot-prepare-edits
-              #'cf-emacs--prepare-edits-fallback)
-            edits (cf-emacs--snapshot-size snapshot)))
+   (if (fboundp 'internal--snapshot-prepare-edits)
+       (internal--snapshot-prepare-edits
+        edits (cf-emacs--snapshot-size snapshot)
+        (not (stringp (cf-emacs--snapshot-storage snapshot))))
+     (cf-emacs--prepare-edits-fallback edits (cf-emacs--snapshot-size snapshot))))
   (length edits))
 
 (defun cf-emacs--apply-workspace (proposals)
@@ -260,7 +261,7 @@ buffer before any hook can launch another snapshot transaction."
           (cancel-change-group group))))))
 
 (defun cf-emacs--apply-batch (snapshot batch)
-  "Commit a validated, private descending BATCH to SNAPSHOT."
+  "Commit a validated vector or private descending BATCH to SNAPSHOT."
   (unless (cf-emacs--snapshot-buffer snapshot)
     (error "Cannot commit to a detached snapshot"))
   (unless (buffer-live-p (cf-emacs--snapshot-buffer snapshot))

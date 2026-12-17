@@ -22,8 +22,8 @@ the C++ buffer use the same leaf, index and edit implementation in
 * A `Transaction` owns its replacement strings. Insertions, deletions and
   replacements use ascending, nonoverlapping, zero-based Unicode scalar
   ranges on one starting version. A stale revision or a different root
-  rejects the entire transaction. The builder validates UTF-8, builds
-  the candidate and checks the byte limit before publication. Invalid
+  rejects the entire transaction. The splice builder validates UTF-8
+  and checks the byte limit before constructing the candidate. Invalid
   input leaves the current root and undo history intact.
 * Each successful batch occupies one undo slot. Undo restores the exact
   old root under a fresh revision. Redo restores the successor in the
@@ -31,6 +31,73 @@ the C++ buffer use the same leaf, index and edit implementation in
   A successful divergent commit clears redo. Failed commits leave both
   directions intact. Reset clears both histories. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
+
+### Bounded transaction construction
+
+`emacs_rope_edit_bounded` accepts ascending splice ranges and two byte
+limits. The standalone writer limits the final root. The live editor
+also limits each descending step because hooks can observe those
+intermediate versions. A restricted root without an enclosing document
+index has less room by the bytes outside the restriction. For example,
+removing 𠀀 at the beginning of an eight-byte document and inserting é
+at its end yields six bytes. A right-to-left commit temporarily needs
+ten. A final limit of six permits the standalone commit. A live step
+limit of nine rejects the batch before the first hook.
+
+When the original bytes plus all replacements fit both limits, the
+builder skips extra byte lookups. Otherwise it validates the ranges and
+UTF-8, then subtracts the removed bytes using the original scalar index
+and checks each addition against the remaining capacity. A rejection
+allocates no candidate and leaves marker positions, revision and both
+history directions unchanged. Invalid encoding still reports an invalid
+edit. The separate single-fragment adapter checks the byte span before
+sharing leaves. Transposition keeps its existing size-preserving path.
+
+Immediate Elisp edits and branches validate the caller's ascending
+vector without allocating a second set of strings. The native builder
+rechecks the input and completes the immutable candidate before any
+modification hook. A callback may overwrite the proposal and run GC.
+The candidate and delta array supply all subsequent reads. Reviewed,
+queued and multi-buffer proposals retain the private descending list
+because their source strings can change before the native call.
+
+Run these commands against matching builds of the core and editor,
+including the matching compiled service Lisp for each build. Use the
+same benchmark sources on both revisions.
+
+```sh
+cmake --build out/core --target buffer_bench
+for size in 1 16 100; do out/core/buffer_bench "$size" limit; done
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (branch (quote (nil t)))
+            (core-benchmark-edit-vector 1 4194304 branch)
+            (core-benchmark-edit-vector 1024 32 branch))'
+```
+
+On macOS arm64, the standalone benchmark replaces the middle character
+of 前𠀀後 with a prebuilt ASCII payload and caps the result at the payload
+size. Median of three processes, each averaging five rejected commits,
+in milliseconds for 1, 16 and 100 MiB respectively, fell from
+0.227, 3.759 and 22.730 to 0.154, 2.471 and 15.445. The transaction
+still owns its input and scans it for scalar count and validity.
+
+Terminal medians across three processes per build, each taking the
+median of seven trials with GC before timing. The process order was
+old/new, new/old, old/new. Each row replaces one ASCII character per
+edit with the specified number of copies of 𠀀. String bytes count
+new Lisp string payload via `memory-use-counts`, excluding the existing
+proposal, native Rope allocations and other Lisp objects.
+
+| Operation | Edits × scalars | 20b1ab52a48 ms | Vector ms | Old string bytes | New string bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Commit | 1 × 4194304 | 7.318 | 6.857 | 16777217 | 1 |
+| Branch | 1 × 4194304 | 7.203 | 6.875 | 16777216 | 0 |
+| Commit | 1024 × 32 | 1.806 | 1.755 | 132096 | 1024 |
+| Branch | 1024 × 32 | 0.106 | 0.088 | 131072 | 0 |
+
+The remaining live string bytes are consistent with one small undo
+payload per removed character. This change does not unify the editor's
+hook-aware rollback with the standalone writer's history.
 
 ### Branches and replay
 
@@ -1282,16 +1349,17 @@ On a 64-bit build each record takes 56 bytes, up from 32 for the former
 standalone undo delta. The editor uses the same records until publication.
 Applying edits right to left leaves the prefix before each replacement
 intact. Even if a hook recaptures intermediate text, that prefix is
-available from the pinned original. Large plain deletions retain slices.
-Smaller or styled ranges copy their text from the same version and
-get properties from live intervals. A restricted root uses its own byte
+available from the pinned original. Large deletions retain slices and
+property runs. Smaller ranges copy their text from the same version
+and get properties from live intervals. A restricted root uses its own byte
 origin. Document-wide and restricted commits share the final binding
 of owner, modification tick and history.
 
 Only after building the candidate does the editor run modification hooks.
-It updates the compatibility gap from immutable byte spans in reverse
-source order. The candidate is a GC root throughout this step. The undo
-group handles rollback. The adapter checks hook effects and final lengths,
+It applies immutable spans in reverse source order. A rooted unpinned
+Unicode destination can publish each step without writing a gap.
+The candidate stays rooted across GC. The undo group handles rollback.
+The adapter checks hook effects and final lengths,
 then publishes the same candidate without reading back the gap. This removes
 the post-edit leaf walk, including the old full comparison when splice
 history was unavailable. A regression test independently recaptures the

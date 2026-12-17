@@ -158,15 +158,17 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
     }
   size_t allocated;
   std::vector<emacs_rope_delta> changes (markers || undo_limit ? edits.size () : 0);
+  bool too_large = false;
   auto root = tx.exchange
     ? emacs_rope_transpose (head.storage.root.get (), *tx.exchange, &allocated)
-    : emacs_rope_edit (head.storage.root.get (), edits.data (), edits.size (),
-                       changes.empty () ? nullptr : changes.data (), &allocated);
+    : emacs_rope_edit_bounded (head.storage.root.get (), edits.data (), edits.size (),
+                               changes.empty () ? nullptr : changes.data (),
+                               limit, SIZE_MAX, &too_large, &allocated);
   if (!root)
     {
       if (allocated == SIZE_MAX)
         throw std::bad_alloc ();
-      return Result::invalid;
+      return too_large ? Result::too_large : Result::invalid;
     }
   TextStorage storage (root);
   Snapshot next (storage, next_version ());

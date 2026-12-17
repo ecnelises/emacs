@@ -2312,7 +2312,9 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   ptrdiff_t size = base->characters;
   if (full)
     storage = BVAR (XBUFFER (base->source), snapshot_root);
-  CHECK_LIST (batch);
+  bool immediate = VECTORP (batch);
+  if (!immediate)
+    CHECK_LIST (batch);
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
   record_gc_roots (&batch, 1);
@@ -2329,16 +2331,20 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
      right to left, while the rope builder streams in source order.  */
   Lisp_Object tail = batch;
   const struct emacs_rope *fragment = NULL;
-  for (ptrdiff_t i = count; i > 0; --i, tail = XCDR (tail))
+  for (ptrdiff_t i = count; i > 0; --i)
     {
-      Lisp_Object edit = XCAR (tail);
+      /* Immediate requests use the original ascending vector.  Queued
+         requests own a private descending list, possibly a fragment.  */
+      Lisp_Object edit = immediate ? AREF (batch, i - 1) : XCAR (tail);
+      if (!immediate)
+        tail = XCDR (tail);
       if (!VECTORP (edit) || ASIZE (edit) != 3
           || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1)))
         error ("Invalid edit");
       if (XFIXNAT (AREF (edit, 0)) > size || XFIXNAT (AREF (edit, 1)) > size)
         error ("Edit outside snapshot");
       Lisp_Object text = AREF (edit, 2);
-      if (count == 1 && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+      if (!immediate && count == 1 && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
         {
           if (!NILP (XSNAPSHOT (text)->source))
             error ("Expected detached fragment");
@@ -2358,10 +2364,44 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
     }
   size_t allocated;
   const struct emacs_rope *previous = snapshot_exact_rope (storage);
-  s->rope = fragment
-    ? emacs_rope_replace_range (previous, edits[0].start, edits[0].end,
-                                fragment, 0, edits[0].characters, &allocated)
-    : emacs_rope_edit (previous, edits, count, changes, &allocated);
+  /* A restricted root omits inaccessible bytes still charged to the
+     live document.  Each descending splice must fit before hooks run.  */
+  size_t step_limit = SIZE_MAX;
+  if (!detached)
+    {
+      ptrdiff_t outside = full ? 0 : (Z_BYTE - BEG_BYTE) - base->bytes;
+      if (outside > BUF_BYTES_MAX - BEG_BYTE)
+        buffer_overflow ();
+      step_limit = BUF_BYTES_MAX - BEG_BYTE - outside;
+    }
+  if (fragment)
+    {
+      size_t byte, end_byte;
+      if (edits[0].start > edits[0].end
+          || !emacs_rope_byte_offset (previous, edits[0].start, &byte)
+          || !emacs_rope_byte_offset (previous, edits[0].end, &end_byte))
+        error ("Invalid snapshot edits");
+      size_t kept = emacs_rope_end (previous).byte - (end_byte - byte);
+      size_t limit = min (step_limit, (size_t) STRING_BYTES_BOUND);
+      if (kept > limit || edits[0].bytes > limit - kept)
+        buffer_overflow ();
+      s->rope = emacs_rope_replace_range (previous, edits[0].start, edits[0].end,
+                                          fragment, 0, edits[0].characters, &allocated);
+      if (!detached)
+        changes[0] = (struct emacs_rope_delta) {
+          edits[0].start, edits[0].end, byte, end_byte,
+          edits[0].characters, edits[0].bytes, byte
+        };
+    }
+  else
+    {
+      bool too_large;
+      s->rope = emacs_rope_edit_bounded (previous, edits, count, changes,
+                                         STRING_BYTES_BOUND, step_limit,
+                                         &too_large, &allocated);
+      if (too_large)
+        buffer_overflow ();
+    }
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2372,16 +2412,6 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   if (detached)
     return SAFE_FREE_UNBIND_TO (roots, candidate);
   record_gc_roots (&candidate, 1);
-  if (fragment)
-    {
-      size_t byte, end_byte;
-      if (!emacs_rope_byte_offset (previous, edits[0].start, &byte)
-          || !emacs_rope_byte_offset (previous, edits[0].end, &end_byte))
-        emacs_abort ();
-      changes[0] = (struct emacs_rope_delta) {
-        edits[0].start, edits[0].end, byte, end_byte, edits[0].characters, edits[0].bytes, byte
-      };
-    }
 
   /* Each earlier edit lies in the untouched prefix of the pinned
      original.  Its byte positions remain valid even when a hook
@@ -2414,7 +2444,8 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
 
 DEFUN ("internal--snapshot-commit", Finternal__snapshot_commit,
        Sinternal__snapshot_commit, 2, 2, 0,
-       doc: /* Build and apply descending BATCH from current STORAGE.
+       doc: /* Build and apply BATCH from current STORAGE.
+BATCH is an ascending vector or a private descending list.
 Call inside an atomic change group.  Return the published root.  */)
   (Lisp_Object storage, Lisp_Object batch)
 {
@@ -2423,7 +2454,8 @@ Call inside an atomic change group.  Return the published root.  */)
 
 DEFUN ("internal--snapshot-branch", Finternal__snapshot_branch,
        Sinternal__snapshot_branch, 2, 2, 0,
-       doc: /* Apply descending BATCH to STORAGE without touching any buffer.
+       doc: /* Apply BATCH to STORAGE without touching any buffer.
+BATCH is an ascending vector or a private descending list.
 Return (CHARACTER-COUNT . DETACHED-STORAGE) for the new root.  */)
   (Lisp_Object storage, Lisp_Object batch)
 {
@@ -2655,10 +2687,13 @@ DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
 }
 
 DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,
-       Sinternal__snapshot_prepare_edits, 2, 2, 0,
+       Sinternal__snapshot_prepare_edits, 2, 3, 0,
        doc: /* Validate EDITS against SIZE and freeze a descending edit list.
+With IMMEDIATE non-nil return the original ascending vector, or nil if
+empty.  Only use this for synchronous native commit or branch, which
+revalidate and consume the vector before invoking modification hooks.
 Offsets count Unicode characters from zero.  No buffer is modified.  */)
-  (Lisp_Object edits, Lisp_Object size)
+  (Lisp_Object edits, Lisp_Object size, Lisp_Object immediate)
 {
   CHECK_VECTOR (edits);
   CHECK_FIXNAT (size);
@@ -2688,10 +2723,14 @@ Offsets count Unicode characters from zero.  No buffer is modified.  */)
         case EMACS_EDIT_OK:
           break;
         }
-      /* The first modification hook may mutate caller-owned objects.  */
-      Lisp_Object copy = Fsubstring_no_properties (text, Qnil, Qnil);
-      batch = Fcons (CALLN (Fvector, a, b, copy), batch);
+      if (NILP (immediate))
+        {
+          Lisp_Object copy = Fsubstring_no_properties (text, Qnil, Qnil);
+          batch = Fcons (CALLN (Fvector, a, b, copy), batch);
+        }
     }
+  if (!NILP (immediate))
+    return unbind_to (roots, ASIZE (edits) ? edits : Qnil);
   return unbind_to (roots, Fnreverse (batch));
 }
 #endif

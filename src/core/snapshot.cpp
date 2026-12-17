@@ -2600,34 +2600,87 @@ struct Editor
 emacs_rope *
 emacs_rope_edit (const emacs_rope *source, const emacs_rope_edit_range *edits,
                  size_t count, emacs_rope_delta *output, size_t *allocated)
+{
+  bool too_large;
+  return emacs_rope_edit_bounded (source, edits, count, output, SIZE_MAX, SIZE_MAX,
+                                  &too_large, allocated);
+}
+
+emacs_rope *
+emacs_rope_edit_bounded (const emacs_rope *source, const emacs_rope_edit_range *edits,
+                         size_t count, emacs_rope_delta *output, size_t final_limit,
+                         size_t step_limit, bool *too_large, size_t *allocated)
 try
   {
     *allocated = 0;
+    *too_large = false;
     if (!source || (count && !edits))
       return nullptr;
     if (!count)
-      return share_version (*source, true, allocated);
+      {
+        if (source->index.bytes () > final_limit)
+          {
+            *too_large = true;
+            return nullptr;
+          }
+        return share_version (*source, true, allocated);
+      }
+    size_t bound = std::min (final_limit, step_limit);
+    bool check_bytes = source->index.bytes () > bound;
+    size_t room = check_bytes ? 0 : bound - source->index.bytes ();
     size_t original = source->index.characters ();
     emacs_edit_plan plan {original, original};
     // For one splice, index_leaf validates the inserted UTF-8 and
     // the final scalar total checks its declared length.  In a batch,
     // incorrect lengths could cancel or split a scalar between edits.
-    if (count == 1)
+    for (size_t i = count; i > 0; --i)
       {
-        const auto &e = edits[0];
-        if (plan_edit_bounds (&plan, e.start, e.end, e.characters, SIZE_MAX / 4)
-            != EMACS_EDIT_OK || (e.bytes && !e.text)
-            || e.bytes < e.characters || e.bytes > 4 * e.characters)
+        const auto &e = edits[i - 1];
+        if (e.bytes > room)
+          check_bytes = true;
+        else
+          room -= e.bytes;
+        if (count == 1 && !check_bytes)
+          {
+            if (plan_edit_bounds (&plan, e.start, e.end, e.characters, SIZE_MAX / 4)
+                != EMACS_EDIT_OK || (e.bytes && !e.text)
+                || e.bytes < e.characters || e.bytes > 4 * e.characters)
+              return nullptr;
+          }
+        else if (emacs_plan_edit (&plan, e.start, e.end, e.text, e.bytes,
+                                  e.characters, SIZE_MAX / 4) != EMACS_EDIT_OK)
           return nullptr;
       }
-    else
-      for (size_t i = count; i > 0; --i)
-        {
-          const auto &e = edits[i - 1];
-          if (emacs_plan_edit (&plan, e.start, e.end, e.text, e.bytes,
-                               e.characters, SIZE_MAX / 4) != EMACS_EDIT_OK)
+    // Avoid extra index lookups unless even the upper bound (no
+    // deletions) could exceed a limit.  Marker relocation and hooks
+    // observe descending intermediate sizes in the live editor.
+    if (check_bytes)
+      {
+        size_t size = source->index.bytes ();
+        for (size_t i = count; i > 0; --i)
+          {
+            const auto &e = edits[i - 1];
+            if (e.start != e.end)
+              {
+                size_t a, b;
+                if (!emacs_rope_byte_offset (source, e.start, &a)
+                    || !emacs_rope_byte_offset (source, e.end, &b))
+                  return nullptr;
+                size -= b - a;
+              }
+            if (size > step_limit || e.bytes > step_limit - size)
+              {
+                *too_large = true;
+                return nullptr;
+              }
+            size += e.bytes;
+          }
+        if (size > final_limit)
+          {
+            *too_large = true;
             return nullptr;
-        }
+          }
+      }
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
     size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);

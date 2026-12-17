@@ -20,6 +20,25 @@ us (Clock::time_point start)
 }
 
 static int
+limit_bench (size_t size)
+{
+  Buffer buffer ("前𠀀後");
+  auto base = buffer.snapshot ();
+  Transaction tx (base);
+  tx.replace (1, 2, std::string (size, 'a'));
+  constexpr int trials = 5;
+  auto start = Clock::now ();
+  for (int i = 0; i < trials; ++i)
+    if (buffer.commit (tx, size) != Result::too_large)
+      return 1;
+  double elapsed = us (start);
+  if (buffer.snapshot ().revision () != base.revision () || buffer.undo ())
+    return 1;
+  std::printf ("%zu MiB rejected %.3f ms\n", size >> 20, elapsed / trials / 1000);
+  return 0;
+}
+
+static int
 restore_bench (const void *data, size_t size)
 {
   // Capture a whole-buffer undo fragment and restore it into an empty
@@ -120,6 +139,8 @@ main (int argc, char **argv)
   size_t size = size_t (mib) << 20;
   if (argc == 3 && std::string_view (argv[2]) == "index")
     return index_bench (size);
+  if (argc == 3 && std::string_view (argv[2]) == "limit")
+    return limit_bench (size);
   FILE *file = std::tmpfile ();
   if (!file)
     return 1;
