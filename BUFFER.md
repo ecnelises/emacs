@@ -883,6 +883,35 @@ A small slice can keep a larger allocation alive. Text properties still
 use editor intervals. A rooted destination can defer the writable copy
 without reading back the gap to construct a root.
 
+### Selecting Unicode from an unindexed source
+
+A current destination root also supports `insert-buffer-substring` and
+`replace-region-contents` from a source with no usable Unicode root.
+After hooks run, a single run uses the ordinary text splice. For a
+selection across two runs, the Rope core validates the literals and
+retains the destination prefix and suffix. Bytes outside the requested
+range can be invalid. A selection containing raw byte escapes still
+requires writable storage. ASCII from unibyte sources uses the same
+Unicode path. No Elisp or Scheme migration is needed.
+
+The macOS ARM64 Terminal benchmark inserts 64 KiB of supplementary Han
+characters or replaces one ASCII character with that text. The source
+split is inside the selection. Each cell is the median of five calls.
+Document construction, verification and removal are outside the timer.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (n '(100 500 1024)) (core-benchmark-raw-source n) (core-benchmark-raw-source n t))"
+```
+
+| MiB | Insert at 50c38d2b2ba ms | Insert now ms | Replace at 50c38d2b2ba ms | Replace now ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 5.040 | 0.044 | 2.688 | 0.045 |
+| 500 | 26.099 | 0.047 | 13.278 | 0.048 |
+| 1024 | 62.954 | 0.054 | 25.692 | 0.059 |
+
+### Sharing leaves between indexed buffers
+
 Run the following with a Terminal build. Each process creates a UTF-8
 file, opens it once, then inserts the entire source between two Han
 characters in each of three fresh buffers. Timings include growing the

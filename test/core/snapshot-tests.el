@@ -1283,6 +1283,61 @@
       (dolist (b (list view source target))
         (when (buffer-live-p b) (kill-buffer b))))))
 
+(ert-deftest core-snapshot-copy-from-raw ()
+  (dolist (binary '(nil t))
+    (dolist (replace '(nil t))
+      (dolist (offset '(0 1 32768 40003))
+        (with-temp-buffer
+          (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+          (let* ((source (current-buffer))
+                 (edge (byte-to-string 255))
+                 (body (concat (make-string 32767 ?a)
+                               (if binary "xyz" "𠀀漢ひ") (make-string 7233 ?b)))
+                 (end (+ 2 (length body))))
+            ;; Both neighbors require raw bytes.  Only the selection is Unicode.
+            (insert edge (propertize body 'face 'bold) edge)
+            (goto-char (+ 2 offset))
+            (insert "!")
+            (delete-char -1)
+            (let ((split (gap-position)))
+              (with-temp-buffer
+                (insert (if replace "外前old後外" "外前後外"))
+                (goto-char 3)
+                (narrow-to-region 2 (1- (point-max)))
+                (buffer-enable-undo)
+                (let ((old (internal--snapshot-root))
+                      (jank-profiler-enabled t))
+                  (jank-profiler-reset)
+                  (if replace
+                      (replace-region-contents 3 6 (vector source 2 end) 0)
+                    (insert-buffer-substring source 2 end))
+                  (should-not (assq 'rope-materialize (jank-profiler-summary)))
+                  (should (internal--buffer-view-deferred-p))
+                  (should (equal (buffer-string) (concat "前" body "後")))
+                  (should (eq (get-text-property 3 'face) 'bold))
+                  (should (equal (internal--snapshot-copy-text old)
+                                 (if replace "外前old後外" "外前後外")))
+                  (primitive-undo 1 buffer-undo-list)
+                  (should (equal (buffer-string) (if replace "前old後" "前後")))))
+              (should (= split (gap-position)))
+              (should-not (internal--buffer-snapshot)))))))))
+
+(ert-deftest core-snapshot-copy-from-raw-escapes ()
+  (dolist (binary '(nil t))
+    (with-temp-buffer
+      (when binary (set-buffer-multibyte nil))
+      (insert "x" (byte-to-string 255) "y")
+      (goto-char 2)
+      (insert "!")
+      (delete-char -1)
+      (let ((source (current-buffer)))
+        (with-temp-buffer
+          (insert "前後")
+          (goto-char 2)
+          (insert-buffer-substring source)
+          (should (equal (buffer-string) (concat "前x" (byte-to-string 255) "y後")))
+          (should-not (internal--buffer-snapshot)))))))
+
 (ert-deftest core-snapshot-copy-to-raw-buffer ()
   ;; Force several leaves, including a supplementary scalar at a seam.
   (let* ((part (concat (make-string 32763 ?a) "𠀀漢か\u3099한\0"

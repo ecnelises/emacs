@@ -73,6 +73,41 @@
             (princ (format "%d MiB decode %.3f us deferred=%S\n" mib
                            (* 1e6 elapsed) (internal--buffer-view-deferred-p)))))))))
 
+(defun core-benchmark-raw-source (mib &optional replace)
+  "Copy 64 KiB from two raw runs into a MIB MiB Rope, optionally REPLACE."
+  (let ((chunk (make-string (* 1024 1024) ?a))
+        (body (make-string 16384 ?𠀀))
+        (gc-cons-threshold most-positive-fixnum)
+        samples)
+    (with-temp-buffer
+      (core-test-use-gap)
+      (insert "!" body "?")
+      (goto-char 8194)
+      (insert "x")
+      (delete-char -1)
+      (let ((source (current-buffer)))
+        (with-temp-buffer
+          (dotimes (_ mib) (insert chunk))
+          (dotimes (_ 5)
+            (goto-char (point-max))
+            (insert "a")
+            (delete-char -1)
+            (internal--buffer-snapshot)
+            (goto-char (1+ (/ (buffer-size) 2)))
+            (garbage-collect)
+            (let ((pos (point))
+                  (start (current-time)))
+              (if replace
+                  (replace-region-contents pos (1+ pos) (vector source 2 16386) 0)
+                (insert-buffer-substring source 2 16386))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (unless (equal body (buffer-substring-no-properties pos (+ pos 16384)))
+                (error "Invalid copied range"))
+              (delete-region pos (+ pos 16384))
+              (when replace (goto-char pos) (insert "a")))))))
+    (princ (format "%d MiB %s median %.3f ms\n"
+                   mib (if replace "replace" "insert") (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-unibyte-copy (mib)
   "Copy seven characters from a MIB MiB Unicode version into a binary buffer."
   (with-temp-buffer

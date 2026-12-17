@@ -1529,6 +1529,48 @@ buffer_range_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
   return candidate;
 }
+
+/* A source without a current root can still contain a Unicode range.
+   Borrow only that selection, after allocating NEXT and running all
+   hooks.  Non-ASCII unibyte input requires byte escapes instead.  */
+static Lisp_Object
+live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+                  struct buffer *buf, ptrdiff_t start, ptrdiff_t chars,
+                  ptrdiff_t first, ptrdiff_t last, ptrdiff_t outgoing)
+{
+  if (!next || last - first != outgoing)
+    return Qnil;
+  struct text_reader reader = text_reader_for (buf);
+  if (reader.root)
+    return buffer_range_edit (next, from, to, reader.root, start, chars);
+  if (!chars)
+    return build_buffer_edit (next, from, to, NULL, 0, 0);
+
+  const unsigned char *left = text_reader_at (&reader, first);
+  ptrdiff_t split = reader.end;
+  if (last <= split)
+    return build_buffer_edit (next, from, to, left, outgoing, chars);
+
+  /* Two scalar-aligned runs form the complete unindexed selection.
+     The core validates both literals before returning a successor.  */
+  const unsigned char *right = text_reader_at (&reader, split);
+  eassert (last <= reader.end);
+  const struct emacs_rope_piece pieces[] = {
+    {NULL, 0, from - BEG}, {left, 0, split - first},
+    {right, 0, last - split}, {NULL, to - BEG, Z - BEG}
+  };
+  size_t allocated;
+  next->rope = emacs_rope_compose (current_buffer_rope (), pieces,
+                                   ARRAYELTS (pieces), &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (outgoing);
+      return Qnil;
+    }
+  eassert (emacs_rope_end (next->rope).character == Z - BEG - (to - from) + chars);
+  return detached_snapshot (next, allocated);
+}
 #endif
 
 /* NOTE: If we ever make insert_from_buffer_1 public, make sure to
@@ -1565,8 +1607,8 @@ insert_from_buffer_1 (struct buffer *buf,
 
   struct Lisp_Snapshot *next = begin_buffer_edit ();
 #ifdef EMACS_CORE
-  Lisp_Object candidate = buffer_range_edit (next, PT, PT, buffer_text_rope (buf),
-                                             from, nchars);
+  Lisp_Object candidate = live_buffer_edit (next, PT, PT, buf, from, nchars,
+                                            from_byte, to_byte, outgoing_nbytes);
   if (!NILP (candidate))
     commit_insertion (candidate, false, nchars, incoming_nbytes, false);
   else
@@ -1798,10 +1840,10 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (insbuf || replacement_fragment)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();
-      const struct emacs_rope *source = insbuf ? buffer_text_rope (insbuf)
-                                              : XSNAPSHOT (new)->rope;
-      candidate = buffer_range_edit (next, from, to, source,
-                                     insbuf ? insbeg : BEG, inschars);
+      candidate = insbuf
+        ? live_buffer_edit (next, from, to, insbuf, insbeg, inschars,
+                            insbeg_bytes, insend_bytes, outgoing_insbytes)
+        : buffer_range_edit (next, from, to, XSNAPSHOT (new)->rope, BEG, inschars);
     }
   else if (STRINGP (new) && outgoing_insbytes == insbytes)
     {
