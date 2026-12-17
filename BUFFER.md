@@ -1608,11 +1608,41 @@ match limit. Anchored scans search each candidate run for LF in the
 requested direction, including when narrowing starts inside a leaf.
 
 A buffer search pins the current full root across syntax callbacks.
-The fallback protects the movable allocation only when borrowing
-gap spans. String input uses one fixed span. The fastmap stops at
+For a live fallback the matcher roots the buffer and checks the text
+tick and accessible byte range before borrowing each run. It retains
+only the run bounds. A syntax callback can publish a first full Rope
+and release the layout immediately. On resume the reader uses the
+current snapshot's leaf cache without retaining its root across Lisp.
+String input uses one fixed span. The fastmap stops at
 each run boundary. Backreferences use separate cursors for the
 capture and the candidate. Exact matching compares the common run
 length. Folded matching advances the two scalars independently.
+
+The callback regression starts in a raw buffer. After matching the
+first capture, a syntax lookup publishes a root before the matcher
+consumes a backreference. The test covers looking-at, both search
+directions and GC. The benchmark omits GC during the callback.
+
+Run the current benchmark file with each Terminal binary. Results
+below are median milliseconds over three runs in each of three
+processes per build on macOS arm64, 16 MiB. In the promotion case,
+9daba965a6a retained a writable view in all nine trials. The live
+reader released it in all nine. Forward scans were slightly slower.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/substring-benchmark.el \
+  --eval '(progn (core-benchmark-regexp-reads) (core-benchmark-regexp-reads 16 t) (core-benchmark-regexp-promotion))'
+```
+
+| Input | Operation | 9daba965a6a | Live reader |
+| --- | --- | ---: | ---: |
+| Rope | Forward | 5.246 | 5.269 |
+| Rope | Reverse | 0.647 | 0.647 |
+| Rope | Backreference | 12.891 | 10.803 |
+| Raw | Forward | 5.179 | 5.272 |
+| Raw | Reverse | 0.599 | 0.606 |
+| Raw | Backreference | 17.998 | 17.969 |
+| Raw to Rope | Capture, promote and backreference | 21.716 | 19.310 |
 
 The following benchmark uses 16 MiB of supplementary Han characters
 with a separator between equal halves. It checks the final character,
@@ -3690,8 +3720,16 @@ checks short direct reads followed by malformed input. The older
 Direct splices remove the reservation immediately. For remaining
 large layouts, GC checks the base buffer once for all indirect views.
 With a current full Unicode root, it can drop the allocation entirely. Point, gap position, markers and the
-modification tick stay unchanged. Decoder and regexp users can inhibit
-shrinking while borrowing storage.
+modification tick stay unchanged. Only a decoder with unpublished
+input reserves the layout against shrinking. Its outermost unwind
+record keeps the base buffer alive and releases the reservation on
+return, error, quit or throw. A buffer swap cannot transfer an active
+reservation. The decoder also protects the destination's undo list
+before binding modification hooks. A watcher that exits during binding
+can select a different buffer without leaving undo disabled.
+`core-snapshot-decoder-unwind` checks that interrupted UTF-16 input can
+be retried, indexed and undone. This cleanup does not roll back text
+already inserted by a decoder or edited by a watcher.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
 byte length. The target gap is 10% of the end byte position clamped to

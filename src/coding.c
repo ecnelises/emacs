@@ -7391,6 +7391,15 @@ produce_annotation (struct coding_system *coding, ptrdiff_t pos)
     }
 }
 
+/* The destination can be different from the buffer selected by Lisp
+   when a variable watcher or a decoder exits nonlocally.  */
+static void
+restore_decoder_undo (Lisp_Object saved)
+{
+  if (!NILP (Fbuffer_live_p (XCAR (saved))))
+    bset_undo_list (XBUFFER (XCAR (saved)), XCDR (saved));
+}
+
 /* Decode the data at CODING->src_object into CODING->dst_object.
    CODING->src_object is a buffer, a string, or nil.
    CODING->dst_object is a buffer.
@@ -7422,6 +7431,7 @@ static void
 decode_coding (struct coding_system *coding, struct text_reader *reader)
 {
   Lisp_Object attrs;
+  specpdl_ref restore_undo UNINIT;
   Lisp_Object undo_list;
   Lisp_Object translation_table;
   struct ccl_spec cclspec;
@@ -7455,10 +7465,20 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 	record_first_change ();
 
       undo_list = BVAR (current_buffer, undo_list);
-      bset_undo_list (current_buffer, Qt);
+      if (!EQ (undo_list, Qt))
+        {
+          restore_undo = SPECPDL_INDEX ();
+          record_unwind_protect (restore_decoder_undo,
+                                 Fcons (coding->dst_object, undo_list));
+          bset_undo_list (current_buffer, Qt);
+        }
       /* Avoid running nested *-change-functions via 'produce_annotation'.
          Our callers run *-change-functions over the whole region anyway.  */
+      modiff_count version = CHARS_MODIFF;
       specbind (Qinhibit_modification_hooks, Qt);
+      if (!EQ (coding->dst_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+          || PT != coding->dst_pos || PT_BYTE != coding->dst_pos_byte)
+        error ("Destination changed while binding decoder hooks");
     }
 
   coding->consumed = coding->consumed_char = 0;
@@ -7590,6 +7610,8 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   if (BUFFERP (coding->dst_object))
     {
       bset_undo_list (current_buffer, undo_list);
+      if (!EQ (undo_list, Qt))
+        clear_unwind_protect (restore_undo);
       record_insert (coding->dst_pos, coding->produced_char);
     }
 
@@ -8046,6 +8068,27 @@ code_conversion_save (bool with_work_buf, bool multibyte)
   return workbuf;
 }
 
+/* Only the outermost decoder owns the reservation.  Keep its base
+   alive even if a callback kills the indirect view.  */
+static void
+release_decoder_input (Lisp_Object owner)
+{
+  XBUFFER (owner)->own_text.inhibit_shrinking = false;
+}
+
+static void
+reserve_decoder_input (void)
+{
+  if (!current_buffer->text->inhibit_shrinking)
+    {
+      Lisp_Object owner;
+      XSETBUFFER (owner, current_buffer->base_buffer
+                  ? current_buffer->base_buffer : current_buffer);
+      record_unwind_protect (release_decoder_input, owner);
+      current_buffer->text->inhibit_shrinking = true;
+    }
+}
+
 /* Decode the *last* BYTES of the gap and insert them at point.
    Return the conversion to run after publication in the target buffer.
    Detection can select a callback even for initially undecided input.  */
@@ -8172,9 +8215,8 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   code_conversion_save (0, 0);
 
   coding->mode |= CODING_MODE_LAST_BLOCK;
-  current_buffer->text->inhibit_shrinking = 1;
+  reserve_decoder_input ();
   decode_coding (coding, NULL);
-  current_buffer->text->inhibit_shrinking = 0;
 
   return unbind_to (count, CODING_ATTR_POST_READ (attrs));
 }
@@ -8698,7 +8740,7 @@ decode_coding_object (struct coding_system *coding,
             move_gap_both (from, from_byte);
           need_marker_adjustment = emacs_markers_prepare_conversion
             (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-          current_buffer->text->inhibit_shrinking = true;
+          reserve_decoder_input ();
 	  del_range_2 (from, from_byte, to, to_byte, false);
 	  coding->src_pos = -chars;
 	  coding->src_pos_byte = -bytes;
@@ -8861,9 +8903,6 @@ decode_coding_object (struct coding_system *coding,
 	 As we have moved PT while replacing the original buffer
 	 contents, we must recover it now.  */
       set_buffer_internal (XBUFFER (src_object));
-#ifndef EMACS_CORE
-      current_buffer->text->inhibit_shrinking = 0;
-#endif
       if (saved_pt < from)
 	TEMP_SET_PT_BOTH (saved_pt, saved_pt_byte);
       else if (saved_pt < from + chars)

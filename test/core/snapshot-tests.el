@@ -3093,6 +3093,45 @@
             (widen)
             (should (equal "甲前後乙" (buffer-string)))))))))
 
+(ert-deftest core-snapshot-decoder-unwind ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'utf-16le-unix)
+          (coding-system-for-read 'utf-16le-unix))
+      (write-region "試😀" nil path nil 'silent)
+      (with-temp-buffer
+        (let ((other (current-buffer)))
+          (insert "untouched")
+          (with-temp-buffer
+            (core-test-use-gap)
+            (buffer-enable-undo)
+            (let* ((target (current-buffer))
+                   (watcher
+                    (lambda (_symbol val op _where)
+                      (when (and (eq target (current-buffer))
+                                 (eq op 'let) val (eq buffer-undo-list t))
+                        (should-error (buffer-swap-text other))
+                        (set-buffer other)
+                        (garbage-collect)
+                        (throw 'decoder-stop 'interrupted)))))
+              (unwind-protect
+                  (progn
+                    (add-variable-watcher 'inhibit-modification-hooks watcher)
+                    (should (eq (catch 'decoder-stop (insert-file-contents path))
+                                'interrupted)))
+                (remove-variable-watcher 'inhibit-modification-hooks watcher))
+              (should (eq target (current-buffer)))
+              (should-not (eq t buffer-undo-list))
+              (should (zerop (buffer-size)))
+              ;; This fixture rejects an outstanding decoder reservation.
+              (internal--materialize-buffer-view t)
+              (should (= 2 (cadr (insert-file-contents path))))
+              (should (equal "試😀" (buffer-string)))
+              (internal--buffer-snapshot)
+              (should (internal--buffer-view-deferred-p))
+              (primitive-undo 1 buffer-undo-list)
+              (should (zerop (buffer-size)))))
+          (should (equal "untouched" (buffer-string))))))))
+
 (ert-deftest core-snapshot-object-post-read-target ()
   (unless (coding-system-p 'core-test-post-read)
     (define-coding-system 'core-test-post-read "Test object conversion."
@@ -4677,6 +4716,34 @@
     (should (= 40000 (posix-search-backward "\\s-+")))
     (should (= 0 (posix-string-match "\\(a+\\)" "aaaa")))
     (should (= 4 (match-end 1)))))
+
+(ert-deftest core-snapshot-regexp-syntax-promote ()
+  (dolist (direction '(match forward backward))
+    (with-temp-buffer
+      (core-test-use-gap)
+      (let ((half (make-string 40000 ?𠀀))
+            (case-fold-search nil)
+            (pattern "^始\\([^:]+\\):\\s-\\1終$")
+            promoted)
+        (insert "始" half ": " half "終")
+        (goto-char (if (eq direction 'backward) (point-max) 1))
+        (should-not (internal--buffer-view-deferred-p))
+        (setq-local parse-sexp-lookup-properties t
+                    syntax-propertize--done 30000
+                    syntax-propertize-function
+                    (lambda (_start _end)
+                      (internal--buffer-snapshot)
+                      (garbage-collect)
+                      (setq promoted (internal--buffer-view-deferred-p))))
+        (should (pcase direction
+                  ('match (looking-at pattern))
+                  ('forward (re-search-forward pattern nil t))
+                  ('backward (re-search-backward pattern nil t))))
+        (should promoted)
+        (should (internal--buffer-view-deferred-p))
+        (should (= (match-beginning 0) 1))
+        (should (= (match-end 0) (point-max)))
+        (should (equal half (match-string 1)))))))
 
 (ert-deftest core-snapshot-regexp-syntax-gc ()
   (with-temp-buffer

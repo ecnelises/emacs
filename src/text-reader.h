@@ -71,15 +71,28 @@ text_reader_pin (struct text_reader *r, Lisp_Object *owner)
   return false;
 }
 
-/* A pinned leaf survives allocation.  A fallback span may have moved,
-   so fetch it anew.  Never attach a new unpinned root mid-scan.  */
+/* A pinned leaf survives allocation.  For a live buffer reacquire
+   the current run, including when a callback published its first root.
+   Borrow the owner's cached leaf only until the next callback.  Never
+   attach an unpinned root to the reader.  */
 static inline const unsigned char *
 text_reader_resume (struct text_reader *r, ptrdiff_t byte)
 {
 #ifdef EMACS_CORE
-  if (!r->root)
+  if (r->root)
+    return text_reader_at (r, byte);
+  struct Lisp_Snapshot *s = buffer_text_snapshot (r->buffer);
+  if (s)
+    {
+      if (byte < s->leaf_start || byte >= s->leaf_end)
+        buffer_cache_leaf (s, byte);
+      r->start = s->leaf_start;
+      r->end = s->leaf_end;
+      r->data = s->leaf_data;
+      return r->data + (byte - r->start);
+    }
 #endif
-    r->start = r->end = 0;
+  r->start = r->end = 0;
   return text_reader_at (r, byte);
 }
 

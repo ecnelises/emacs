@@ -52,13 +52,15 @@
                              (* 1000 (float-time (time-subtract end mid)))
                              (* 1000 (float-time (time-subtract done end))))))))))))
 
-(defun core-benchmark-regexp-reads (&optional mib)
-  "Search both ways and match a backreference in MIB MiB of Han text."
+(defun core-benchmark-regexp-reads (&optional mib raw)
+  "Search and match a backreference in MIB MiB of Han text.
+With RAW, start without an index."
   (let ((half (make-string (* (or mib 16) 131072) ?𠀀))
         (case-fold-search nil))
     (with-temp-buffer
+      (when raw (core-test-use-gap))
       (insert "始" half ":" half "終")
-      (internal--buffer-snapshot)
+      (unless raw (internal--buffer-snapshot))
       (dotimes (_ 3)
         (garbage-collect)
         (goto-char 1)
@@ -77,6 +79,29 @@
                          (* 1000 (float-time (time-subtract mid start)))
                          (* 1000 (float-time (time-subtract end mid)))
                          (* 1000 (float-time (time-subtract done end))))))))))
+
+(defun core-benchmark-regexp-promotion (&optional mib)
+  "Promote MIB MiB of raw text to a Rope during syntax lookup."
+  (let ((half (make-string (* (or mib 16) 131072) ?𠀀))
+        (case-fold-search nil))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (core-test-use-gap)
+        (insert "始" half ": " half "終")
+        (goto-char 1)
+        (setq-local parse-sexp-lookup-properties t
+                    syntax-propertize--done (length half)
+                    syntax-propertize-function
+                    (lambda (_start _end) (internal--buffer-snapshot)))
+        (garbage-collect)
+        (let ((start (current-time)))
+          (unless (and (looking-at "^始\\([^:]+\\):\\s-\\1終$")
+                       (= (match-end 0) (point-max))
+                       (internal--snapshot-root))
+            (error "Incomplete match or missing root"))
+          (princ (format "promotion %.3f ms deferred %S\n"
+                         (* 1000 (float-time (time-since start)))
+                         (internal--buffer-view-deferred-p))))))))
 
 (defun core-benchmark-replace-match ()
   "Swap two 8 MiB captures with undo disabled and a retained original."

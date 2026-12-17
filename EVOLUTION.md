@@ -353,6 +353,16 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Storage during syntax lookup and decoding
+
+A syntax property callback can capture a full snapshot and let GC run
+during a regexp search. Keep the text and restriction unchanged.
+`buffer-swap-text` signals an error if either buffer holds unpublished
+decoder input. Defer swaps until the read returns. A watcher on
+`inhibit-modification-hooks` must preserve the decoder's destination,
+text and point. Exiting the binding with `throw` now restores undo
+and releases temporary storage reservations. No Scheme changes.
+
 ### Post-read conversion callbacks
 
 `decode-coding-string` now runs a coding system's `:post-read-conversion`

@@ -171,13 +171,33 @@ struct re_input
 {
   struct text_reader reader;
   ptrdiff_t origin, size;
+  modiff_count version;
 };
+
+/* Syntax callbacks and GC may relocate a raw span or publish the first
+   full root.  Borrow only for this probe.  Keep numeric run bounds for
+   the fastmap and backreferences, never a movable pointer.  */
+static re_char *
+live_input_at (struct re_input *input, ptrdiff_t byte)
+{
+  struct buffer *b = input->reader.buffer;
+  if (!BUFFER_LIVE_P (b) || BUF_CHARS_MODIFF (b) != input->version
+      || BUF_BEGV_BYTE (b) != input->origin
+      || BUF_ZV_BYTE (b) - input->origin != input->size)
+    error ("Buffer changed during regular expression search");
+  re_char *p = text_reader_resume (&input->reader, byte);
+  input->reader.data = NULL;
+  return p;
+}
 
 static inline re_char *
 input_at (struct re_input *input, ptrdiff_t offset)
 {
   eassert (0 <= offset && offset < input->size);
-  return text_reader_at (&input->reader, input->origin + offset);
+  ptrdiff_t byte = input->origin + offset;
+  if (input->reader.buffer)
+    return live_input_at (input, byte);
+  return text_reader_at (&input->reader, byte);
 }
 
 static inline int
@@ -3336,13 +3356,6 @@ re_set_registers (struct re_pattern_buffer *bufp, struct re_registers *regs,
 
 /* Searching routines.  */
 
-static void
-unwind_re_match (void *ptr)
-{
-  struct buffer *b = (struct buffer *) ptr;
-  b->text->inhibit_shrinking = 0;
-}
-
 /* Keep the active root alive across syntax-propertize, even if Lisp
    installs a different snapshot of the same buffer.  String searches
    borrow the caller's single span.  */
@@ -3363,19 +3376,13 @@ re_execute (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
     {
       input.origin = BEGV_BYTE;
       input.reader = text_reader_for (current_buffer);
-      if (!text_reader_pin (&input.reader, &owner))
+      if (text_reader_pin (&input.reader, &owner))
+        input.reader.buffer = NULL;  /* Immutable for this search.  */
+      else
         {
-          /* Only a borrowed gap span can move when syntax callbacks
-             trigger allocation or compaction.  Protect it for the scan.  */
-#ifdef REL_ALLOC
-          r_alloc_inhibit_buffer_relocation (1);
-          record_unwind_protect_int (r_alloc_inhibit_buffer_relocation, 0);
-#endif
-          if (!current_buffer->text->inhibit_shrinking)
-            {
-              record_unwind_protect_ptr (unwind_re_match, current_buffer);
-              current_buffer->text->inhibit_shrinking = 1;
-            }
+          owner = Fcurrent_buffer ();
+          record_gc_roots (&owner, 1);
+          input.version = CHARS_MODIFF;
         }
     }
   ptrdiff_t result;

@@ -2589,6 +2589,12 @@ results, see Info node `(elisp)Swapping Text'.  */)
   if (!BUFFER_LIVE_P (other_buffer))
     error ("Cannot swap a dead buffer's text");
 
+  /* Decoder input occupies invisible bytes owned by this layout.  */
+  if (other_buffer != current_buffer
+      && (current_buffer->text->inhibit_shrinking
+          || other_buffer->text->inhibit_shrinking))
+    error ("Cannot swap buffer text during decoding");
+
   /* Actually, it probably works just fine.
    * if (other_buffer == current_buffer)
    *   error ("Cannot swap a buffer's text with itself"); */
