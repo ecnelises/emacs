@@ -1626,6 +1626,88 @@
               (should (equal "<>" (buffer-string))))))
       (kill-buffer target))))
 
+(ert-deftest core-snapshot-decode-signature ()
+  (dolist (text '("\ufeff" "\ufeff\ufeff𠀀漢\r\n" "か\u3099\ufeff한" "x\r\n" "中\r"))
+    (let ((bytes (encode-coding-string text 'utf-8-unix)))
+      (dolist (coding '(utf-8-with-signature utf-8-with-signature-unix
+                        utf-8-with-signature-dos utf-8-with-signature-mac utf-8))
+        (let* ((expected (decode-coding-string bytes coding))
+               (used last-coding-system-used))
+          (with-temp-buffer
+            (insert "前後")
+            (goto-char 2)
+            (should (= (length expected)
+                       (decode-coding-string bytes coding nil (current-buffer))))
+            (should (eq last-coding-system-used used))
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published (concat "前" expected "後")))
+          (dolist (kind '(unibyte escaped decoded))
+            (with-temp-buffer
+              (when (eq kind 'unibyte) (set-buffer-multibyte nil))
+              (insert "<" (if (eq kind 'decoded) text bytes) ">")
+              (goto-char 3)
+              (insert "x")
+              (delete-char -1)
+              (let ((result (decode-coding-region 2 (1- (point-max)) coding t)))
+                (should (eq last-coding-system-used used))
+                ;; Existing U+FEFF scalars are ordinary editor text.
+                (should (equal result
+                               (if (and (eq kind 'decoded)
+                                        (string-prefix-p "\ufeff" text)
+                                        (not (eq coding 'utf-8)))
+                                   (concat "\ufeff" expected)
+                                 expected))))
+              (when (eq kind 'decoded)
+                (should (internal--buffer-view-deferred-p))))))))))
+
+(ert-deftest core-snapshot-file-signature-fallback ()
+  (let ((coding-system-for-read 'utf-8-with-signature)
+        (coding-system-for-write 'no-conversion))
+    (ert-with-temp-file path
+      (dolist (bytes (list (unibyte-string #xef #xbb)
+                           (unibyte-string #xef #xbb #xbf #xff)
+                           (concat (unibyte-string #xef #xbb #xbf 13 10)
+                                   (make-string 70000 ?a) (unibyte-string #xf0 #xa0))))
+        (write-region (concat "!" bytes) nil path nil 'silent)
+        (let* ((expected (decode-coding-string bytes coding-system-for-read))
+               (used last-coding-system-used))
+          (with-temp-buffer
+            (insert "<>")
+            (goto-char 2)
+            (should (= (length expected) (cadr (insert-file-contents path nil 1))))
+            (should (eq last-coding-system-used used))
+            (should (equal (buffer-string) (concat "<" expected ">")))))))))
+
+(ert-deftest core-snapshot-file-signature ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'utf-8-unix))
+      (dolist (input (list "\ufeff" "\ufeff\ufeff𠀀" "漢\rか\r한"
+                           (concat "\ufeff" (make-string 32764 ?a) "\r\n中𠀀\r\n")
+                           (concat "\ufeff" (make-string 350000 ?漢) "\r\n𠀀")))
+        (write-region (concat "!" input "?") nil path nil 'silent)
+        (dolist (coding '(utf-8-with-signature utf-8-with-signature-unix
+                          utf-8-with-signature-dos utf-8-with-signature-mac
+                          utf-8 utf-8-dos utf-8-mac))
+          (let* ((coding-system-for-read coding)
+                 (bytes (encode-coding-string input 'utf-8-unix))
+                 (expected (decode-coding-string bytes coding))
+                 (used last-coding-system-used))
+            (with-temp-buffer
+              (insert "前後")
+              (goto-char 2)
+              (buffer-enable-undo)
+              (let ((old (internal--snapshot-root)))
+                (should (= (length expected)
+                           (cadr (insert-file-contents path nil 1 (1+ (length bytes))))))
+                (should (eq used last-coding-system-used))
+                (should (= 2 (point)))
+                (should (internal--buffer-view-deferred-p))
+                (core-snapshot--published (concat "前" expected "後"))
+                (should (equal "前後" (internal--snapshot-copy-text old)))
+                (unless (zerop (length expected))
+                  (primitive-undo 1 buffer-undo-list)
+                  (core-snapshot--published "前後"))))))))))
+
 (ert-deftest core-snapshot-decode-string-destination ()
   (dolist (coding '(utf-8 utf-8-unix utf-8-dos utf-8-mac))
     (let* ((input (concat (make-string 32767 ?a) "\r\n𠀀漢か\u3099한\0\r\n"))

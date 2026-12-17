@@ -4285,10 +4285,11 @@ read_utf8_block (void *context, unsigned char *out, size_t capacity)
   return done;
 }
 
-/* Read and validate up to LENGTH bytes into immutable leaves.  */
+/* Read and validate up to LENGTH bytes into immutable leaves.  For a
+   verbatim replacement CODING is null and the range must be exact.  */
 static Lisp_Object
 read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
-                 Lisp_Object filename, bool exact)
+                 Lisp_Object filename, struct coding_system *coding)
 {
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -4299,7 +4300,7 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
   if (input.fd < 0)
     return Qnil;
 #endif
-  input.exact = exact;
+  input.exact = !coding;
   size_t allocated;
   part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
                                        &allocated);
@@ -4313,7 +4314,8 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
       maybe_quit ();
       return Qnil;
     }
-  return detached_snapshot (part, allocated);
+  return coding ? finish_utf8_file (coding, part, allocated)
+    : detached_snapshot (part, allocated);
 }
 #endif
 
@@ -4975,7 +4977,7 @@ by calling `format-decode', which see.  */)
                   if (curpos != first)
                     curpos = xlseek (fd, first, SEEK_SET, orig_filename);
                   fragment = read_utf8_range (fd, last - first, &curpos,
-                                              orig_filename, true);
+                                              orig_filename, NULL);
                 }
             }
 #endif
@@ -5231,32 +5233,35 @@ by calling `format-decode', which see.  */)
 
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* A resolved identity decoder can read straight into Rope leaves.
+  /* A resolved UTF-8 decoder can read straight into Rope leaves.
      Use stat only to choose the path.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
-  if (regular && NILP (replace) && total > 0
+  if (regular && NILP (replace) && total > 0 && !disable_ascii_optimization
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
       && ((Z == BEG && inserted_estimate >= 1024 * 1024)
           || (Z != BEG && current_buffer_rope ())))
     {
-      if (NILP (coding_system) && EQ (Vcoding_system_for_read, Qutf_8_unix))
+      if (NILP (coding_system) && !NILP (Vcoding_system_for_read))
         {
-          coding_system = Qutf_8_unix;
+          coding_system = Vcoding_system_for_read;
           setup_coding_system (coding_system, &coding);
           set_coding_system = true;
         }
-      if (!NILP (coding_system) && coding_reads_utf8_verbatim (&coding))
+      if (!NILP (coding_system) && coding_can_read_utf8 (&coding))
         {
           off_t start = emacs_fd_lseek (fd, 0, SEEK_CUR);
           if (start >= 0)
             {
               off_t pos = start;
               ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE + 1);
-              fragment = read_utf8_range (fd, limit, &pos, orig_filename, false);
+              fragment = read_utf8_range (fd, limit, &pos, orig_filename, &coding);
               if (!NILP (fragment))
                 {
                   record_gc_roots (&fragment, 1);
-                  inserted = XSNAPSHOT (fragment)->bytes;
+                  coding_system = CODING_ID_NAME (coding.id);
+                  /* Check the input limit before switching to the
+                     decoded character count at decoded_input.  */
+                  inserted = pos - start;
                   if (inserted == limit && total > limit)
                     buffer_overflow ();
                   goto input_read;

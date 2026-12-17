@@ -365,6 +365,21 @@ version in an indexed destination. Point, the return value, Elisp call
 signature and Scheme protocol are unchanged.
 See [string decoding measurements](BUFFER.md#decoding-strings-into-live-buffers).
 
+### UTF-8 signatures
+
+Use `utf-8-with-signature` to consume one optional leading EF BB BF
+sequence from external bytes. For example,
+`(decode-coding-string bytes 'utf-8-with-signature nil target)` also
+detects line endings. Use `utf-8-with-signature-unix` to keep the
+original line endings. Plain `utf-8` keeps a leading U+FEFF. A second
+signature remains part of the text. For a selected file range, the
+first byte of that range is the start of input.
+
+An existing Unicode character in a multibyte region is already decoded.
+Even at the start of the selection, U+FEFF stays in that text.
+Elisp and Scheme callers need no offset or API changes. Keep using
+the returned character count to locate the end of the insertion.
+
 ### Decoding UTF-8 regions
 
 The four arguments to `decode-coding-region` are unchanged. Eligible
@@ -738,8 +753,9 @@ See the [temporary buffer timings](BUFFER.md#temporary-buffers).
 
 For eligible `insert-file-contents` calls the reader now builds an
 immutable version before reserving any writable text. A regular file
-must be seekable, use resolved `utf-8-unix` without translation or
-post-read conversion, and either target an empty multibyte buffer
+must be seekable, use resolved `utf-8` or `utf-8-with-signature`
+with automatic or fixed line endings and no translation or post-read
+conversion, and either target an empty multibyte buffer
 with at least 1 MiB of estimated input or a nonempty destination with
 a current full Unicode root.
 Byte ranges can start at nonzero offsets. Invalid UTF-8 causes a rewind

@@ -1729,7 +1729,8 @@ leaves. The insertion shares the surrounding version and does not
 retain a pointer into a mutable Lisp string.
 
 This path handles nonempty valid UTF-8 with Unix, DOS, Mac or automatic
-line endings. Unibyte destinations, multibyte string input, BOM removal,
+line endings. The signature-aware variants skip one external BOM before
+filling the first leaf. Unibyte destinations, multibyte string input,
 translation tables and post-read conversion use the general decoder.
 Validation failure discards the private fragment before fallback.
 A destination without a full root may still need writable storage.
@@ -1789,8 +1790,10 @@ prefix and suffix. An eager destination also receives the output
 in its writable gap. The editor keeps the existing deletion
 and insertion undo records and publishes before the after-change hook.
 A nonempty unindexed destination can still require capture. Unibyte
-destinations, translation tables, post-read hooks and BOM conversion
-continue through the general decoder.
+destinations, translation tables and post-read hooks continue through
+the general decoder. With `utf-8-with-signature`, the reader checks for
+three external bytes, including Emacs byte escapes across the gap.
+A decoded U+FEFF is a single scalar and stays in the region.
 
 The native test covers all four alignments of a supplementary character
 at a leaf boundary, truncated input and producer failure. Editor tests
@@ -1962,8 +1965,8 @@ the peak measurements show no substantial memory improvement.
 ### Direct file input
 
 On the default macOS and Linux builds, a seekable regular file with
-resolved `utf-8-unix` coding and no conversion can use the same leaf
-reader as a reload. An initial read into empty multibyte text qualifies
+resolved `utf-8` or `utf-8-with-signature` coding and no translation
+table or post-read hook can use the same leaf reader as a reload. An initial read into empty multibyte text qualifies
 when the estimated range is at least 1 MiB. A nonempty destination with
 a complete current root can also accept shorter reads. The estimate only selects the path. The
 reader honors END or EOF even if a before-change hook has changed the
@@ -1979,6 +1982,44 @@ excludes the initial read into owned leaves. Automatic detection still
 requires staging. A frozen tail run can defer its writable view as well.
 The editor can release the entire former staging layout once unpinned.
 This cannot reduce the initial peak during decoding.
+
+#### Signature and line ending conversion
+
+File offsets and byte limits refer to the raw input. The reader first
+validates the selected bytes in private leaves. It can slice away a
+leading signature and apply DOS or Mac normalization before publishing
+the result. The same line conversion code runs on indexed regions.
+Automatic line ending detection scans the private version across leaves.
+This is separate from choosing an encoding via an Elisp probe.
+Reload matching still requires a byte-preserving encoding.
+
+The following macOS arm64 Terminal benchmark writes a three-byte BOM
+and one CRLF per MiB of supplementary Han text and ASCII. Each result
+is the median of three calls to `insert-file-contents`, excluding file
+generation, GC before each trial and verification of text and coding.
+
+```sh
+for mib in 1 16 100 500; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el \
+    --eval "(core-benchmark-signature $mib)"
+done
+```
+
+| Payload MiB | At `c190d0af357` ms | Direct ms |
+| ---: | ---: | ---: |
+| 1 | 2.225 | 0.834 |
+| 16 | 39.574 | 16.710 |
+| 100 | 249.119 | 85.918 |
+| 500 | 1274.168 | 436.813 |
+
+All twelve direct reads left the writable view deferred. The 100 MiB
+median in an ARM64 Linux guest was 90.903 ms, with the writable view
+deferred in all three runs. In a separate macOS 16 MiB trial with 64-byte mixed-script rows ending in CRLF, the median
+fell from 72.292 to 26.741 ms. Dense conversion can still hold nearly
+two payloads temporarily because changed leaves are rebuilt while the
+validated input remains live. The timings do not measure peak memory.
+
+#### First edit after a file visit
 
 Run `core-benchmark-buffer-load` with `'middle` to measure the visit
 plus first snapshot and a subsequent one-character insertion, excluding
