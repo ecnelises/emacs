@@ -33,6 +33,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "core/utf16.h"
 #include "snapshot-history.h"
 #endif
+#include "text-reader.h"
 
 static size_t
 count_utf16 (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
@@ -44,11 +45,11 @@ count_utf16 (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   ptrdiff_t stop = buf_charpos_to_bytepos (b, end);
   if (stop - pos == end - start)
     return units;
+  struct text_reader reader = text_reader_for (b);
   while (pos < stop)
     {
-      ptrdiff_t limit = (pos < BUF_GPT_BYTE (b)
-                         ? min (stop, BUF_GPT_BYTE (b)) : stop);
-      const unsigned char *data = BUF_BYTE_ADDRESS (b, pos);
+      const unsigned char *data = text_reader_at (&reader, pos);
+      ptrdiff_t limit = min (stop, reader.end);
 #ifdef EMACS_CORE
       units += emacs_utf16_extra (data, limit - pos);
 #else
@@ -236,15 +237,15 @@ byte_char_debug_check (struct buffer *b, ptrdiff_t charpos, ptrdiff_t bytepos)
   if (NILP (BVAR (b, enable_multibyte_characters)))
     return;
 
-  if (bytepos > BUF_GPT_BYTE (b))
-    nchars
-      = multibyte_chars_in_text (BUF_BEG_ADDR (b),
-				 BUF_GPT_BYTE (b) - BUF_BEG_BYTE (b))
-      + multibyte_chars_in_text (BUF_GAP_END_ADDR (b),
-				 bytepos - BUF_GPT_BYTE (b));
-  else
-    nchars = multibyte_chars_in_text (BUF_BEG_ADDR (b),
-				      bytepos - BUF_BEG_BYTE (b));
+  struct text_reader reader = text_reader_for (b);
+  nchars = 0;
+  for (ptrdiff_t pos = BEG_BYTE; pos < bytepos; )
+    {
+      const unsigned char *data = text_reader_at (&reader, pos);
+      ptrdiff_t limit = min (bytepos, reader.end);
+      nchars += multibyte_chars_in_text (data, limit - pos);
+      pos = limit;
+    }
 
   if (charpos - 1 != nchars)
     emacs_abort ();
@@ -266,7 +267,7 @@ clear_charpos_cache (struct buffer *b)
 /* Converting between character positions and byte positions.  */
 
 /* There are several places in the buffer where we know
-   the correspondence: BEG, BEGV, PT, GPT, ZV and Z,
+   the correspondence: BEG, BEGV, PT, ZV and Z,
    and everywhere there is a marker.  So we find the one of these places
    that is closest to the specified position, and scan from there.  */
 
@@ -376,7 +377,6 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
      we interpolate the result immediately.  */
 
   CONSIDER (BUF_PT (b), BUF_PT_BYTE (b));
-  CONSIDER (BUF_GPT (b), BUF_GPT_BYTE (b));
   CONSIDER (BUF_BEGV (b), BUF_BEGV_BYTE (b));
   CONSIDER (BUF_ZV (b), BUF_ZV_BYTE (b));
 
@@ -405,6 +405,7 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
      Scan, counting characters, from whichever one is closer.  */
 
   eassert (best_below <= charpos && charpos <= best_above);
+  struct text_reader reader = text_reader_for (b);
   if (charpos - best_below < best_above - charpos)
     {
       bool record = charpos - best_below > 5000;
@@ -412,7 +413,8 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
       while (best_below < charpos)
 	{
 	  best_below++;
-	  best_below_byte += buf_next_char_len (b, best_below_byte);
+	  const unsigned char *p = text_reader_at (&reader, best_below_byte);
+          best_below_byte += BYTES_BY_CHAR_HEAD (*p);
 	}
 
       /* If this position is quite far from the nearest known position,
@@ -437,7 +439,8 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
       while (best_above > charpos)
 	{
 	  best_above--;
-	  best_above_byte -= buf_prev_char_len (b, best_above_byte);
+	  const unsigned char *p = text_reader_at (&reader, best_above_byte - 1);
+          best_above_byte -= raw_prev_char_len (p + 1);
 	}
 
       /* If this position is quite far from the nearest known position,
@@ -531,7 +534,6 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
   best_below_byte = BEG_BYTE;
 
   CONSIDER (BUF_PT_BYTE (b), BUF_PT (b));
-  CONSIDER (BUF_GPT_BYTE (b), BUF_GPT (b));
   CONSIDER (BUF_BEGV_BYTE (b), BUF_BEGV (b));
   CONSIDER (BUF_ZV_BYTE (b), BUF_ZV (b));
 
@@ -559,6 +561,7 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
      We have one known above and one known below.
      Scan, counting characters, from whichever one is closer.  */
 
+  struct text_reader reader = text_reader_for (b);
   if (bytepos - best_below_byte < best_above_byte - bytepos)
     {
       bool record = bytepos - best_below_byte > 5000;
@@ -566,7 +569,8 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
       while (best_below_byte < bytepos)
 	{
 	  best_below++;
-	  best_below_byte += buf_next_char_len (b, best_below_byte);
+	  const unsigned char *p = text_reader_at (&reader, best_below_byte);
+          best_below_byte += BYTES_BY_CHAR_HEAD (*p);
 	}
 
       /* If this position is quite far from the nearest known position,
@@ -593,7 +597,8 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
       while (best_above_byte > bytepos)
 	{
 	  best_above--;
-	  best_above_byte -= buf_prev_char_len (b, best_above_byte);
+	  const unsigned char *p = text_reader_at (&reader, best_above_byte - 1);
+          best_above_byte -= raw_prev_char_len (p + 1);
 	}
 
       /* If this position is quite far from the nearest known position,

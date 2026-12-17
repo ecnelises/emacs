@@ -30,6 +30,22 @@ the C++ buffer use the same leaf, index and edit implementation in
   and clears history. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
 
+### Marker coordinates
+
+Marker conversion uses point and restriction boundaries, then the current
+Rope indexes. Raw fallback scanning, UTF-16 counting and debug validation
+borrow scalar-aligned runs through text-reader.h. None uses the physical
+split as a coordinate hint. Raw text still needs the compatibility layout
+inside the reader. Elisp and Scheme offsets are unchanged.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el`.
+On this Mac, seven-run medians for 20,000 mixed-width byte/character
+pairs on the indexed path were 19.89 ms before and 20.16 ms after.
+For 2,000 raw fallback pairs they were 8.66 ms and 4.55 ms. Sample
+counts differ across paths. The indexed result shows no speedup.
+The editor test also checks narrowing, insertion affinity, split
+surrogate rejection and retention of the deferred view.
+
 ## Live views
 
 Each local buffer has one `emacs_view` containing three character and byte
