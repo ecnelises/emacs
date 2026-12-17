@@ -4326,17 +4326,23 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
     format = coding_utf8_input_format (coding);
   if (reload)
     {
-      bool retry;
-      part->rope = emacs_rope_reload (read_utf8_block, &input, length,
-                                      &format, &allocated, current_buffer_rope (),
-                                      BEGV_BYTE - BEG_BYTE, &retry);
-      if (retry)
+      /* A pair can supersede CR, then a bare LF can supersede pairs.
+         Bound retries even if another writer keeps changing the file.  */
+      enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+      for (int attempt = 0; ; ++attempt)
         {
-          /* A later line ending changed the meaning of earlier blocks.
-             Reconsider the complete input before normalizing it.  */
+          part->rope = emacs_rope_reload (read_utf8_block, &input, length,
+                                          &format, &allocated, current_buffer_rope (),
+                                          BEGV_BYTE - BEG_BYTE, &retry);
+          if (retry == EMACS_UTF8_AUTO)
+            break;
           xlseek (fd, *curpos, SEEK_SET, filename);
           input.bytes = 0;
-          reload = false;
+          if (attempt == 2)
+            {
+              reload = false;
+              break;
+            }
         }
     }
   if (!reload)

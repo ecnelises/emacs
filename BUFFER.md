@@ -2915,12 +2915,10 @@ After a mismatch the next block can realign by up to four bytes either
 way. Every candidate requires full byte equality. Changed blocks become
 new leaves. The reader releases its borrow before any Lisp callback.
 
-For automatic line endings the reader uses the evidence so far. If a
-later block revises that decision, it discards the draft and asks C to
-rewind for full detection. A mixed-ending file or a large shift can
-still need space proportional to the input. A concurrent file rewrite
-can affect the retry. All paths still scan the file synchronously.
-Elisp and Scheme APIs are unchanged.
+With automatic line endings the original implementation at e44c8f1c484
+discarded the draft and rewound for full detection whenever a later
+block changed the interpretation of earlier blocks. See the mixed
+line ending results below for the current behavior.
 
 Run each case in a fresh macOS Terminal process with
 `/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(core-benchmark-reload-sharing 500 'utf-8)"`.
@@ -2936,6 +2934,38 @@ The baseline is 5dc761e25c4.
 | utf-8 | 100 | 54.221 | 44.561 | 241.0 | 138.8 |
 | utf-8 | 500 | 288.034 | 222.765 | 1058.5 | 547.3 |
 | utf-8 | 1024 | 549.838 | 450.708 | 2136.4 | 1091.2 |
+
+### Mixed line endings during reload
+
+Automatic UTF-8 detection can encounter CR, then CRLF, then a bare LF.
+The last case preserves every original CR. When the first ambiguous
+ending is still present in the old root at the same position, the
+reader tentatively preserves CR bytes. A nearby edit in that block
+does not affect the probe. Sharing still requires a full byte match.
+The reader checks the actual line endings independently and publishes
+the draft only if the conversion agrees with the final detection.
+
+On disagreement the C++ reader drops the draft and returns the new
+prediction. C seeks back to the selected range and resets its byte
+count. Even a retry must verify the new prediction. After three failed
+attempts the ordinary reader detects endings over the complete input.
+A concurrent rewrite can affect these reads. A wrong prediction,
+a large shift or the final fallback can still require temporary space
+proportional to input size. The scan remains synchronous. Elisp and
+Scheme callers need no changes.
+
+Run the preceding benchmark with
+`(core-benchmark-reload-sharing 500 'utf-8 t)`. Each line contains 251
+ASCII letters, a Han character and CRLF. Only the last line replaces
+CR with an exclamation mark, so the final LF settles detection.
+The table compares e44c8f1c484 with this change on macOS using five
+reloads per process and one process per size and version.
+
+| MiB | Before ms | After ms | Before RSS MiB | After RSS MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 71.485 | 14.125 | 240.3 | 138.4 |
+| 500 | 347.825 | 74.583 | 1054.3 | 545.3 |
+| 1024 | 713.898 | 147.233 | 2128.9 | 1087.9 |
 
 ### Direct UTF-8 input
 

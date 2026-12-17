@@ -146,7 +146,7 @@ reader_sharing (void)
       memcpy (disk + from + shift + 1, text + from, size - from);
       struct emacs_utf8_chunk chunk = {disk, size + shift + 1};
       struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
-      bool retry;
+      enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
       struct emacs_rope *rope = emacs_rope_reload (read_chunk, &chunk,
                                                   chunk.size, &format, &allocated,
                                                   base, 3, &retry);
@@ -160,7 +160,7 @@ reader_sharing (void)
       emacs_rope_release (rope);
     }
   struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
-  bool retry;
+  enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
   struct emacs_utf8_chunk chunk = {text, 2};
   CHECK (!emacs_rope_reload (read_chunk, &chunk, 2, &format, &allocated,
                              base, 0, &retry));
@@ -173,9 +173,64 @@ reader_sharing (void)
   chunk = (struct emacs_utf8_chunk) {text, size};
   CHECK (!emacs_rope_reload (read_chunk, &chunk, size, &format, &allocated,
                              base, 0, &retry));
-  CHECK (retry && !allocated && format.eol == EMACS_UTF8_AUTO);
+  CHECK (retry == EMACS_UTF8_LF && !allocated && format.eol == EMACS_UTF8_AUTO);
   emacs_rope_release (base);
   free (disk);
+  free (text);
+  return 0;
+}
+
+static int
+reader_mixed_endings (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = block * 12;
+  unsigned char *text = malloc (size);
+  CHECK (text);
+  for (int pair = 0; pair <= 1; ++pair)
+    {
+      memset (text, 'a', size);
+      text[100] = '\r';
+      if (pair)
+        text[101] = '\n';
+      text[size - 1] = '\n';
+      size_t allocated, n;
+      struct emacs_rope *base = emacs_rope_from_utf8 (text, size, &allocated);
+      CHECK (base);
+      /* A change in the first block must not hide the preserved CR.
+         Only the last byte validates our prediction.  */
+      text[7] = 'b';
+      struct emacs_utf8_chunk chunk = {text, size};
+      struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
+      enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+      struct emacs_rope *rope = emacs_rope_reload (read_chunk, &chunk, size,
+                                                  &format, &allocated, base,
+                                                  0, &retry);
+      CHECK (rope && !retry && format.eol == EMACS_UTF8_LF);
+      CHECK (matches (rope, text, size) && emacs_rope_copied (rope) == block);
+      CHECK (emacs_rope_span (base, size - 1, &n)
+             == emacs_rope_span (rope, size - 1, &n));
+      emacs_rope_release (rope);
+
+      /* Remove the final LF.  The same evidence now predicts incorrectly.
+         Neither the tentative data nor its coding may escape.  */
+      format.eol = EMACS_UTF8_AUTO;
+      chunk = (struct emacs_utf8_chunk) {text, size - 1};
+      CHECK (!emacs_rope_reload (read_chunk, &chunk, size, &format, &allocated,
+                                 base, 0, &retry));
+      CHECK (retry == (pair ? EMACS_UTF8_CRLF : EMACS_UTF8_CR));
+      CHECK (!allocated && format.eol == EMACS_UTF8_AUTO);
+      chunk = (struct emacs_utf8_chunk) {text, size - 1};
+      rope = emacs_rope_reload (read_chunk, &chunk, size, &format, &allocated,
+                                base, 0, &retry);
+      CHECK (rope && !retry && format.eol == (pair ? EMACS_UTF8_CRLF : EMACS_UTF8_CR));
+      emacs_rope_release (base);
+      if (pair)
+        memmove (text + 100, text + 101, size - 102);
+      else
+        text[100] = '\n';
+      CHECK (matches (rope, text, size - 1 - pair));
+      emacs_rope_release (rope);
+    }
   free (text);
   return 0;
 }
@@ -1146,6 +1201,9 @@ main (void)
   if (failure)
     return failure;
   failure = ascii_edges ();
+  if (failure)
+    return failure;
+  failure = reader_mixed_endings ();
   if (failure)
     return failure;
   failure = reader_sharing ();

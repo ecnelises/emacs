@@ -3673,6 +3673,34 @@
             (widen)
             (should (equal (buffer-string) (concat "前" (cdr expected) "後")))))))))
 
+(ert-deftest core-snapshot-file-replace-utf8-redetect ()
+  ;; Detect CR, then CRLF, then a final bare LF.  Exercise two
+  ;; rewinds from a nonzero file offset, and a stale LF prediction.
+  (let ((body (make-string 50000 ?x))
+        (coding-system-for-write 'utf-8-unix)
+        (coding-system-for-read 'utf-8))
+    (ert-with-temp-file path
+      (dolist (old '("a\n" "a\r"))
+        (dolist (tail '("!" "\n"))
+          (let* ((source (concat "a\r" body "\r\n" body tail))
+                 (original (concat "前" old body "\n" body "後"))
+                 (end (1+ (length source))))
+            (write-region (concat "!" source "!") nil path nil 'silent)
+            (let ((reference (with-temp-buffer
+                               (insert-file-contents path nil 1 end)
+                               (cons last-coding-system-used (buffer-string)))))
+              (with-temp-buffer
+                (insert original)
+                (buffer-enable-undo)
+                (narrow-to-region 2 (1- (point-max)))
+                (insert-file-contents path nil 1 end t)
+                (should (eq last-coding-system-used (car reference)))
+                (should (equal (buffer-string) (cdr reference)))
+                (widen)
+                (should (internal--buffer-view-deferred-p))
+                (primitive-undo 1 buffer-undo-list)
+                (should (equal (buffer-string) original))))))))))
+
 (ert-deftest core-snapshot-file-growth ()
   (let* ((head (concat (make-string 360000 ?漢) "𠀀"))
          (tail (concat "か\u3099" (make-string 390000 ?한)))

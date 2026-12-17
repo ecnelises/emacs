@@ -1069,10 +1069,13 @@ matches_run (const emacs_rope &base, size_t pos, Bytes bytes)
 emacs_rope *
 read_rope (emacs_utf8_reader read, void *context, size_t limit,
            emacs_utf8_format *format, size_t *allocated,
-           const emacs_rope *base, size_t offset, bool *retry)
+           const emacs_rope *base, size_t offset, emacs_utf8_eol *retry)
 try
   {
     *allocated = 0;
+    auto predicted = retry ? std::exchange (*retry, EMACS_UTF8_AUTO) : EMACS_UTF8_AUTO;
+    if (!format || format->eol != EMACS_UTF8_AUTO)
+      predicted = EMACS_UTF8_AUTO;
     if (!read)
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
@@ -1103,7 +1106,8 @@ try
       return true;
     };
     auto publish = [&] (Draft &leaf) {
-      size_t used = normalize_endings (leaf.bytes.get (), leaf.size, seen);
+      auto ending = retry && predicted != EMACS_UTF8_AUTO ? predicted : seen;
+      size_t used = normalize_endings (leaf.bytes.get (), leaf.size, ending);
       if (base)
         {
           Bytes bytes {leaf.bytes.get (), used};
@@ -1212,13 +1216,32 @@ try
         Draft leaf {std::move (data), n, capacity};
         if (mode == EMACS_UTF8_AUTO)
           {
-            auto previous = seen;
-            seen = observe_endings ({leaf.bytes.get (), n}, seen);
-            // Only a seekable reload can publish a provisional ending.
-            // No endings precede the first decision.
-            if (retry && previous != EMACS_UTF8_AUTO && seen != previous)
+            Bytes bytes {leaf.bytes.get (), n};
+            seen = observe_endings (bytes, seen);
+            // A previous mixed file preserves CR bytes.  Probe just
+            // the first ending so an unrelated edit in the same block
+            // cannot hide it.  Sharing still checks entire blocks.
+            if (retry && predicted == EMACS_UTF8_AUTO && seen != EMACS_UTF8_AUTO)
               {
-                *retry = true;
+                predicted = seen;
+                if (!final && base && seen != EMACS_UTF8_LF)
+                  {
+                    bool pair = seen == EMACS_UTF8_CRLF;
+                    auto p = std::find (bytes.begin (), bytes.end (), pair ? '\n' : '\r');
+                    size_t at = p - bytes.begin () - pair;
+                    size_t pos = offset + matched;
+                    if (pos <= base->index.bytes () && at < base->index.bytes () - pos
+                        && matches_run (*base, pos + at, bytes.subspan (at, 1 + pair)))
+                      predicted = EMACS_UTF8_LF;
+                  }
+              }
+            // A bare LF settles detection.  A pair rules out CR but
+            // can still be superseded by a later bare LF.
+            if (retry && seen != predicted
+                && (seen == EMACS_UTF8_LF
+                    || (seen == EMACS_UTF8_CRLF && predicted == EMACS_UTF8_CR)))
+              {
+                *retry = seen;
                 return nullptr;
               }
             if (seen == EMACS_UTF8_LF)
@@ -1234,6 +1257,14 @@ try
           return nullptr;
         if (final)
           break;
+      }
+    // A prediction may have depended on a line ending that never
+    // appeared.  Discard the entire draft before telling C to rewind.
+    if (retry && format && format->eol == EMACS_UTF8_AUTO
+        && seen != EMACS_UTF8_AUTO && seen != predicted)
+      {
+        *retry = seen;
+        return nullptr;
       }
     if (!flush () || !retain ())
       return nullptr;
@@ -1260,9 +1291,8 @@ emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
 emacs_rope *
 emacs_rope_reload (emacs_utf8_reader read, void *context, size_t limit,
                    emacs_utf8_format *format, size_t *allocated,
-                   const emacs_rope *base, size_t offset, bool *retry)
+                   const emacs_rope *base, size_t offset, emacs_utf8_eol *retry)
 {
-  *retry = false;
   return read_rope (read, context, limit, format, allocated, base, offset, retry);
 }
 
