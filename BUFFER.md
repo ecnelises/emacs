@@ -204,9 +204,43 @@ excluding initial capture and GC, with ASCII and CJK in each 256-byte row.
 | 500 | 1.041 | 0.013 |
 | 1024 | 1.431 | 0.013 |
 
-The first capture after an edit or a change of slice still builds a range
-directory and handles partial leaves. Alternating between two distinct
-restrictions misses this cache. Elisp and Scheme need no migration.
+### Broad restrictions across different ranges
+
+On a cache miss, a restriction larger than one block covering at least
+half of a current full Unicode root takes constant time to acquire. Its
+GC-traced parent owns the index. The editor already knows both character
+and byte bounds. Text reads and detached subranges address that index
+directly. Line lookups clip both ends, including an empty last line.
+UTF-16 conversions subtract the prefix in the destination coordinate
+system and reject positions outside the view or within a surrogate pair.
+
+The editor thread calls `snapshot_exact_rope` when a consumer needs a
+standalone zero-based root, including before arming pipe callbacks.
+After successful slicing the view releases its parent. Both forms
+denote the same immutable text. No worker observes the Lisp cache.
+Only the published full root can back a new view, so there are no
+parent chains. Smaller restrictions still pay for a range directory and
+boundary leaves on a miss to avoid retaining a disproportionately large
+document. Elisp and Scheme need no migration.
+
+Run the same benchmark file with the Terminal builds from `23bf40f9237`
+and this change. Each iteration switches the starting character between
+ASCII and CJK, captures the new range and reads its first character.
+The table reports median milliseconds for 1,000 iterations in five
+batches on macOS. The timing includes widening and narrowing.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-alternating-snapshot '(1 16 100 500 1024))"
+```
+
+| MiB | Before | After |
+| ---: | ---: | ---: |
+| 1 | 5.444 | 0.642 |
+| 16 | 6.291 | 0.740 |
+| 100 | 7.459 | 0.800 |
+| 500 | 12.406 | 0.833 |
+| 1024 | 16.489 | 0.867 |
 
 ## Live positions
 

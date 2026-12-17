@@ -1325,4 +1325,26 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
       (princ (format "%d MiB, 100 captures median %.4f ms, reused %s\n"
                      mib (nth 2 (sort times #'<)) (eq first last))))))
 
+(defun core-benchmark-alternating-snapshot (mib)
+  "Alternate two restrictions and read one scalar from each in MIB MiB."
+  (with-temp-buffer
+    (let ((block (apply #'concat (make-list 4096 (concat (make-string 252 ?a) "漢\n")))))
+      (dotimes (_ mib) (insert block)))
+    (internal--buffer-snapshot)
+    (let ((limit (1- (point-max))) (gc-cons-threshold most-positive-fixnum)
+          times)
+      (dotimes (_ 5)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (dotimes (i 1000)
+            (widen)
+            (narrow-to-region (+ 252 (% i 2)) limit)
+            (unless (equal (internal--snapshot-copy-text
+                            (internal--buffer-snapshot) 0 1)
+                           (if (zerop (% i 2)) "a" "漢"))
+              (error "Wrong restriction")))
+          (push (* 1000 (float-time (time-since start))) times)))
+      (princ (format "%d MiB, 1000 switches and reads median %.4f ms\n"
+                     mib (nth 2 (sort times #'<)))))))
+
 ;;; transaction-benchmark.el ends here

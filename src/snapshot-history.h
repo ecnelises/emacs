@@ -4,6 +4,9 @@
 
 #include "core/snapshot.h"
 
+/* Editor thread only.  May allocate a range index for restricted input.  */
+extern const struct emacs_rope *snapshot_exact_rope (Lisp_Object);
+
 static inline const struct emacs_rope *
 buffer_text_rope (struct buffer *b)
 {

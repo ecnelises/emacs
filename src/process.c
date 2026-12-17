@@ -4961,6 +4961,11 @@ queue_snapshot (Lisp_Object process, Lisp_Object text, ptrdiff_t start,
   int flags = fcntl (fd, F_GETFL);
   if (flags < 0 || !(flags & O_NONBLOCK))
     error ("Expected nonblocking process input");
+#ifdef EMACS_CORE
+  /* Resolve before registering the allocation-free write callback.  */
+  if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+    snapshot_exact_rope (text);
+#endif
 #ifdef F_SETNOSIGPIPE
   if (fcntl (fd, F_SETNOSIGPIPE, 1) < 0)
     report_file_error ("Configuring input pipe", Qnil);
@@ -5055,7 +5060,7 @@ Offsets are zero-based, END exclusive.  Close stdin after writing.  */)
     error ("Expected snapshot storage");
   CHECK_FIXNAT (start);
   CHECK_FIXNAT (end);
-  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
+  const struct emacs_rope *rope = snapshot_exact_rope (storage);
   size_t first, limit;
   if (XFIXNAT (start) > XFIXNAT (end)
       || !emacs_rope_byte_offset (rope, XFIXNAT (start), &first)
@@ -6866,6 +6871,7 @@ the filter cancels the request.  Used by the private file reader.  */)
       || !EQ (p->decode_coding_system, Qno_conversion)
       || EQ (p->filter, Qt) || EQ (p->filter, Qinternal_default_process_filter))
     return Qnil;
+  snapshot_exact_rope (storage);
   p->match_before = XFIXNAT (before);
   p->match_remaining = XFIXNAT (remaining);
   pset_snapshot_output (p, storage);

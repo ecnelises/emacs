@@ -1899,6 +1899,46 @@ than the current restriction.  Check it before reading current text.  */)
   return BVAR (owner, snapshot_root);
 }
 
+/* Coordinates of a view in its backing index.  Only a complete root
+   can back a view.  No lookup follows a chain of nested restrictions.  */
+static const struct emacs_rope *
+snapshot_index (const struct Lisp_Snapshot *s, size_t *origin)
+{
+  if (NILP (s->enclosing))
+    {
+      *origin = 0;
+      return s->rope;
+    }
+  *origin = s->begin - BEG;
+  return XSNAPSHOT (s->enclosing)->rope;
+}
+
+/* Resolve once before exporting to a consumer that requires its own
+   zero-based index.  Keep the original view intact on allocation failure.  */
+const struct emacs_rope *
+snapshot_exact_rope (Lisp_Object storage)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  if (!NILP (s->enclosing))
+    {
+      size_t start, allocated;
+      const struct emacs_rope *index = snapshot_index (s, &start);
+      struct emacs_rope *rope
+        = emacs_rope_slice (index, start, start + s->characters, &allocated);
+      if (!rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (s->bytes);
+          emacs_abort ();
+        }
+      consing_until_gc -= (ptrdiff_t) allocated;
+      s->rope = rope;
+      s->byte_origin = 0;
+      s->enclosing = Qnil;
+    }
+  return s->rope;
+}
+
 DEFUN ("internal--snapshot-restrict", Finternal__snapshot_restrict,
        Sinternal__snapshot_restrict, 1, 1, 0,
        doc: /* Capture the accessible range from a current enclosing STORAGE.
@@ -1933,16 +1973,30 @@ edit history intact so a subsequent full capture can replay changes.  */)
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
   struct Lisp_Snapshot *s
-    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t allocated;
-  s->rope = emacs_rope_slice (XSNAPSHOT (storage)->rope, start, end, &allocated);
-  if (!s->rope)
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated = 0;
+  /* Use the existing absolute coordinates for broad views.  Small
+     fragments must not keep an arbitrarily large document alive.  */
+  ptrdiff_t bytes = ZV_BYTE - BEGV_BYTE;
+  if (published && old->begin == BEG && old->bytes == Z_BYTE - BEG_BYTE
+      && bytes > EMACS_ROPE_BLOCK_BYTES && bytes >= old->bytes - bytes)
     {
-      if (allocated == SIZE_MAX)
-        memory_full (ZV_BYTE - BEGV_BYTE);
-      return unbind_to (roots, Qnil);
+      s->enclosing = storage;
+      s->byte_origin = BEGV_BYTE - BEG_BYTE;
     }
-  eassert (emacs_rope_end (s->rope).byte == ZV_BYTE - BEGV_BYTE);
+  else
+    {
+      size_t origin;
+      const struct emacs_rope *index = snapshot_index (old, &origin);
+      s->rope = emacs_rope_slice (index, origin + start, origin + end, &allocated);
+      if (!s->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (bytes);
+          return unbind_to (roots, Qnil);
+        }
+      eassert (emacs_rope_end (s->rope).byte == bytes);
+    }
   Lisp_Object result = bind_snapshot (s, allocated);
   if (published)
     owner->snapshot_restriction_ = result;
@@ -1997,7 +2051,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       struct Lisp_Snapshot *old = XSNAPSHOT (storage);
       if (EQ (old->source, snapshot_owner ()))
         {
-          previous = old->rope;
+          previous = snapshot_exact_rope (storage);
           if (history && history->version == old->version
               && history->origin == BEGV_BYTE && old->begin == BEGV)
             {
@@ -2149,8 +2203,9 @@ when the complete block matches at the suffix position.  */)
     error ("Expected snapshot storage");
   CHECK_FIXNAT (before);
   CHECK_FIXNAT (after);
+  const struct emacs_rope *base = snapshot_exact_rope (storage);
   struct emacs_rope_match match
-    = emacs_rope_match_block (XSNAPSHOT (storage)->rope, XSNAPSHOT (block)->rope,
+    = emacs_rope_match_block (base, snapshot_exact_rope (block),
                               XFIXNAT (before), XFIXNAT (after));
   return CALLN (Fvector, make_fixnum (match.prefix), make_fixnum (match.suffix),
                 make_fixnum (match.origin));
@@ -2173,8 +2228,10 @@ Offsets count characters from zero, excluding END.  */)
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  s->rope = emacs_rope_slice (XSNAPSHOT (storage)->rope, XFIXNAT (start),
-                              XFIXNAT (end), &allocated);
+  size_t origin;
+  const struct emacs_rope *index = snapshot_index (XSNAPSHOT (storage), &origin);
+  s->rope = emacs_rope_slice (index, origin + XFIXNAT (start),
+                              origin + XFIXNAT (end), &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2208,7 +2265,7 @@ The resulting storage is detached from any buffer.  */)
           if (p->bytes > STRING_BYTES_BOUND - bytes)
             buffer_overflow ();
           bytes += p->bytes;
-          parts[i] = p->rope;
+          parts[i] = snapshot_exact_rope (part);
         }
     }
   else
@@ -2300,7 +2357,7 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       };
     }
   size_t allocated;
-  const struct emacs_rope *previous = XSNAPSHOT (storage)->rope;
+  const struct emacs_rope *previous = snapshot_exact_rope (storage);
   s->rope = fragment
     ? emacs_rope_replace_range (previous, edits[0].start, edits[0].end,
                                 fragment, 0, edits[0].characters, &allocated)
@@ -2380,7 +2437,9 @@ static void
 copy_snapshot_range (const struct Lisp_Snapshot *s, unsigned char *dest,
                      size_t start, size_t end)
 {
-  if (!emacs_rope_copy (s->rope, start, end, dest))
+  size_t origin;
+  const struct emacs_rope *index = snapshot_index (s, &origin);
+  if (!emacs_rope_copy (index, start, end, dest))
     emacs_abort ();
 }
 
@@ -2447,12 +2506,38 @@ With non-nil TEXT copy just that line, including any terminating LF.  */)
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  size_t origin, first = 0, last;
+  const struct emacs_rope *index = snapshot_index (s, &origin);
+  bool view = !NILP (s->enclosing);
+  if (view)
+    {
+      if (!emacs_rope_line_at (index, origin, &first)
+          || !emacs_rope_line_at (index, origin + s->characters, &last))
+        emacs_abort ();
+    }
+  else
+    last = emacs_rope_line_feeds (index);
   if (NILP (line))
-    return make_int (emacs_rope_line_feeds (XSNAPSHOT (storage)->rope) + 1);
+    return make_int (last - first + 1);
   CHECK_FIXNAT (line);
   struct emacs_rope_range range;
-  if (!emacs_rope_line_range (XSNAPSHOT (storage)->rope, XFIXNAT (line), &range))
+  if (XFIXNAT (line) > last - first
+      || !emacs_rope_line_range (index, first + XFIXNAT (line), &range))
     args_out_of_range (storage, line);
+  /* Byte coordinates address the backing index.  Lisp only sees
+     character offsets relative to the clipped first and last lines.  */
+  if (view)
+    {
+      if (!XFIXNAT (line))
+        range.start = (struct emacs_rope_position) {s->byte_origin, origin};
+      if (XFIXNAT (line) == last - first)
+        range.end = (struct emacs_rope_position) {
+          s->byte_origin + s->bytes, origin + s->characters
+        };
+      range.start.character -= origin;
+      range.end.character -= origin;
+    }
   if (NILP (text))
     return Fcons (make_fixnum (range.start.character),
                   make_fixnum (range.end.character));
@@ -2468,10 +2553,14 @@ DEFUN ("internal--snapshot-line-at", Finternal__snapshot_line_at,
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
   CHECK_FIXNAT (offset);
-  size_t line;
-  if (!emacs_rope_line_at (XSNAPSHOT (storage)->rope, XFIXNAT (offset), &line))
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  size_t origin, line, first = 0;
+  const struct emacs_rope *index = snapshot_index (s, &origin);
+  if (XFIXNAT (offset) > s->characters
+      || !emacs_rope_line_at (index, origin + XFIXNAT (offset), &line)
+      || (origin && !emacs_rope_line_at (index, origin, &first)))
     args_out_of_range (storage, offset);
-  return make_fixnum (line);
+  return make_fixnum (line - first);
 }
 
 DEFUN ("internal--snapshot-utf16", Finternal__snapshot_utf16,
@@ -2484,12 +2573,17 @@ surrogate pair or a position beyond the end of the snapshot.  */)
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
   CHECK_FIXNAT (offset);
-  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
-  size_t result;
-  bool valid = NILP (reverse)
-    ? emacs_rope_utf16_offset (rope, XFIXNAT (offset), &result)
-    : emacs_rope_utf16_character (rope, XFIXNAT (offset), &result);
-  return valid ? make_int (result) : Qnil;
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  size_t origin, units = 0, result;
+  const struct emacs_rope *rope = snapshot_index (s, &origin);
+  if (origin && !emacs_rope_utf16_offset (rope, origin, &units))
+    emacs_abort ();
+  if (NILP (reverse))
+    return XFIXNAT (offset) <= s->characters
+      && emacs_rope_utf16_offset (rope, origin + XFIXNAT (offset), &result)
+      ? make_int (result - units) : Qnil;
+  return emacs_rope_utf16_character (rope, units + XFIXNAT (offset), &result)
+    && result - origin <= s->characters ? make_int (result - origin) : Qnil;
 }
 
 DEFUN ("internal--snapshot-length", Finternal__snapshot_length,
@@ -2511,13 +2605,17 @@ Optional START and END are zero-based character offsets, END exclusive.  */)
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
   const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
-  size_t first = 0, limit = s->bytes;
+  size_t origin;
+  const struct emacs_rope *index = snapshot_index (s, &origin);
+  size_t first = NILP (s->enclosing) ? 0 : s->byte_origin;
+  size_t limit = first + s->bytes;
   if (NILP (start))
     start = make_fixnum (0);
   else
     {
       CHECK_FIXNAT (start);
-      if (!emacs_rope_byte_offset (s->rope, XFIXNAT (start), &first))
+      if (XFIXNAT (start) > s->characters
+          || !emacs_rope_byte_offset (index, origin + XFIXNAT (start), &first))
         args_out_of_range (storage, start);
     }
   if (NILP (end))
@@ -2525,7 +2623,8 @@ Optional START and END are zero-based character offsets, END exclusive.  */)
   else
     {
       CHECK_FIXNAT (end);
-      if (!emacs_rope_byte_offset (s->rope, XFIXNAT (end), &limit))
+      if (XFIXNAT (end) > s->characters
+          || !emacs_rope_byte_offset (index, origin + XFIXNAT (end), &limit))
         args_out_of_range (storage, end);
     }
   if (first > limit)
@@ -2540,6 +2639,7 @@ DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,
   (Lisp_Object storage)
 {
   return PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+    && XSNAPSHOT (storage)->rope
     && emacs_rope_local (XSNAPSHOT (storage)->rope) ? Qt : Qnil;
 }
 
@@ -2550,7 +2650,8 @@ DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
-  return make_int (emacs_rope_copied (XSNAPSHOT (storage)->rope));
+  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
+  return make_int (rope ? emacs_rope_copied (rope) : 0);
 }
 
 DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,

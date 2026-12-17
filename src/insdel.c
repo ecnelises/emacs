@@ -1367,12 +1367,12 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
   ptrdiff_t bytes = part->bytes, chars = part->characters;
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
+  const struct emacs_rope *input = snapshot_exact_rope (fragment);
   Lisp_Object candidate = Qnil;
   if (Z == BEG || current_buffer_rope ())
     {
       struct Lisp_Snapshot *next
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-      const struct emacs_rope *input = part->rope;
       size_t allocated;
       next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
                                       &input, 1, &allocated);
@@ -1385,7 +1385,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
   if (bytes)
     {
       bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
-      if (!direct && !emacs_rope_materialize (part->rope, 0, bytes, GPT_ADDR))
+      if (!direct && !emacs_rope_materialize (input, 0, bytes, GPT_ADDR))
         emacs_abort ();
       commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
                           before_markers, candidate);
