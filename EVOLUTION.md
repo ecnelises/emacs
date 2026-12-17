@@ -1549,6 +1549,7 @@ paths or arguments enter the new ring.
   (jank-profiler-reset))
 ;; Edit normally, then evaluate these separately.
 (jank-profiler-summary)
+(jank-profiler-input-summary)
 (jank-profiler-frame)
 (jank-profiler-events)
 (jank-profiler-export)                  ; NDJSON string
@@ -1594,8 +1595,7 @@ records `metal-skipped`. A positive host time records `metal-present`.
 The benchmark pairs these terminal events to offers by frame ID.
 Unresolved offers can indicate delayed callbacks, detached layers or
 missing feedback. Existing clients may ignore the new event names.
-GPU and
-display use the command buffer's GPU times and the drawable's positive
+GPU and display use the command buffer's GPU times and the drawable's positive
 `presentedTime`, anchored to the recorder clock when the editor offers
 the surface. Missing host timestamps yield no event. The optional
 `:metal-ms` alist holds the retained measurements for one frame.
@@ -1605,6 +1605,26 @@ main-thread self times for the latest retained presentation or a given
 frame ID. Presentation includes queueing and callback delivery delay.
 It is an upper bound on visible latency. Cocoa update completion alone
 cannot establish when pixels reached the screen.
+
+`M-x cf-emacs-jank-report` shows the first retained display per keyboard
+ID and the five largest completed main-thread phases for the slowest
+such frame. Pass the same event list to `jank-profiler-input-summary` and
+`jank-profiler-frame` with the resulting `:slowest-frame` for details.
+The optional `:display-latency-ms` ends at host display time. Existing
+`:latency-ms` ends at callback delivery. In `cf-jank-first-display`, the
+callback takes 21 ms from input, including a 4 ms timer after the 8 ms
+display. The new phase ranking excludes that timer. No change to
+recording or existing Elisp or Scheme consumers is required.
+
+`cmake --build --preset cocoa --target bench-cocoa-input` dispatches 60
+mixed-script synthetic keys at least 50 ms apart in a fresh atlas window.
+It checks the inserted text, incremental reads and deferred storage.
+On ARM64 macOS, 60 inputs matched 60 displays with P50/P95/P99 of
+22.055/26.452/859.237 ms. Key three (U+20000) spent 835.933 ms in
+layout and 16.760 ms from offer to display. Investigate cold font lookup.
+Occlusion may leave every key unmatched. Keys without a redraw, missing
+timestamps, ring eviction and pending frames limit coverage. These
+synthetic runs cannot measure daily use or prove pixel changes.
 
 Coverage includes redisplay/window layout, Cocoa draw and shape calls,
 GC mark/sweep, heap requests through lisp_malloc of at least 64 KiB,

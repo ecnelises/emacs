@@ -38,6 +38,40 @@
       (should (equal (plist-get (jank-profiler-frame 4 batch) :metal-ms)
                      '((metal-gpu . 0.5) (metal-display . 6.5)))))))
 
+(ert-deftest cf-jank-first-display ()
+  ;; Two callbacks arrive out of order.  The timer ran after the first
+  ;; display but before its callback.  Later frames share that input ID.
+  (let* ((events '([1 0 1 keyboard 2000000 0 0 0]
+                   [2 0 1 command 3000000 5000000 5000000 0]
+                   [4 0 1 timer 12000000 4000000 4000000 0]
+                   [6 0 1 metal-display 11000000 9000000 9000000 5]
+                   [7 0 1 metal-present 11000000 10000000 10000000 5]
+                   [8 0 1 metal-display 9000000 1000000 1000000 3]
+                   [9 0 1 metal-present 9000000 14000000 14000000 3]
+                   [10 0 10 keyboard 24000000 0 0 0]
+                   [12 0 10 metal-skipped 25000000 1000000 1000000 11]
+                   [13 0 13 keyboard 30000000 0 0 0]
+                   [15 0 13 metal-coalesced 31000000 3000000 3000000 14]
+                   [16 0 16 keyboard 40000000 0 0 0]
+                   [18 0 16 metal-present 42000000 1000000 1000000 17]))
+         (summary (jank-profiler-input-summary events))
+         (frame (jank-profiler-frame 3 events)))
+    (should (equal summary
+                   '(:inputs 4 :unmatched 3 :slowest-frame 3
+                     :display-ms (:count 1 :p50 8.0 :p95 8.0 :p99 8.0
+                                  :ge8 1 :ge16 0 :ge33 0 :ge100 0))))
+    (should (= (plist-get frame :display-latency-ms) 8.0))
+    (should (= (plist-get frame :latency-ms) 21.0))
+    (should (equal (plist-get frame :self-ms) '((command . 5.0))))
+    (should-not (plist-get (jank-profiler-frame 17 events) :display-latency-ms))
+    (should-not (plist-get (jank-profiler-input-summary (cdr events)) :display-ms))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'jank-profiler-events) (lambda () events)))
+        (cf-emacs--refresh-jank))
+      (should (search-forward "1 matched, 3 unmatched" nil t))
+      (should (search-forward "frame 3    8.00 ms" nil t))
+      (should (search-forward "command" nil t)))))
+
 (ert-deftest cf-jank-phases ()
   (should (cf-emacs-capability-p 'jank-profiler))
   (let ((jank-profiler-enabled t)

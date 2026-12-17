@@ -592,7 +592,10 @@
               (should (numberp (plist-get frame :submit-ms)))
               (dolist (phase '(metal-queue metal-drawable metal-encode metal-display))
                 (should (assq phase (plist-get frame :metal-ms))))
-              (princ (format "Input to presentation callback %.3f ms\n"
+              (should (numberp (plist-get frame :display-latency-ms)))
+              (should (plist-get (jank-profiler-input-summary) :display-ms))
+              (princ (format "Input to display %.3f ms, callback %.3f ms\n"
+                             (plist-get frame :display-latency-ms)
                              (plist-get frame :latency-ms))
                      'external-debugging-output))))))))
 

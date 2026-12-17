@@ -113,6 +113,18 @@
 (declare-function jank-profiler-events "keyboard.c" ())
 (declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
 
+(defun jank-profiler--distribution (samples)
+  "Consume nonempty SAMPLES in nanoseconds and report milliseconds."
+  (let* ((v (vconcat (sort samples #'<)))
+         (n (length v))
+         (percentile (lambda (p) (/ (aref v (1- (ceiling (* p n) 100))) 1e6)))
+         (above (lambda (ms)
+                  (seq-count (lambda (ns) (>= ns (* ms 1000000))) v))))
+    (list :count n :p50 (funcall percentile 50)
+          :p95 (funcall percentile 95) :p99 (funcall percentile 99)
+          :ge8 (funcall above 8) :ge16 (funcall above 16)
+          :ge33 (funcall above 33) :ge100 (funcall above 100))))
+
 (defun jank-profiler-summary (&optional events)
   "Summarize EVENTS or the current ring by kind, using milliseconds.
 Percentiles use nearest ranks.  Threshold counts are cumulative."
@@ -121,20 +133,46 @@ Percentiles use nearest ranks.  Threshold counts are cumulative."
         result)
     (dolist (event (or events (jank-profiler-events)))
       (push (aref event 5) (gethash (aref event 3) groups)))
-    (maphash
-     (lambda (kind samples)
-       (let* ((v (vconcat (sort samples #'<)))
-              (n (length v))
-              (percentile (lambda (p) (/ (aref v (1- (ceiling (* p n) 100))) 1e6)))
-              (above (lambda (ms)
-                       (seq-count (lambda (ns) (>= ns (* ms 1000000))) v))))
-         (push (list kind :count n :p50 (funcall percentile 50)
-                     :p95 (funcall percentile 95) :p99 (funcall percentile 99)
-                     :ge8 (funcall above 8) :ge16 (funcall above 16)
-                     :ge33 (funcall above 33) :ge100 (funcall above 100))
-               result)))
-     groups)
+    (maphash (lambda (kind samples)
+               (push (cons kind (jank-profiler--distribution samples)) result))
+             groups)
     (sort result (lambda (a b) (string< (car a) (car b))))))
+
+(defun jank-profiler-input-summary (&optional events)
+  "Measure keyboard dispatch to first associated Metal display in EVENTS.
+Use the current ring by default.  Count each retained input at most
+once, by display time even if callbacks arrived out of order.  No
+display is inferred from a callback, a skipped frame or a newer input.
+:unmatched includes keys without a redraw and missing or pending data.
+:slowest-frame can be passed to `jank-profiler-frame' with the same
+history.  Association by input ID does not prove a key changed pixels."
+  (let ((jank-profiler-enabled nil)
+        (keys (make-hash-table :test #'eql))
+        (frames (make-hash-table :test #'eql))
+        samples slowest frame)
+    (dolist (e (or events (jank-profiler-events)))
+      (pcase (aref e 3)
+        ('keyboard (puthash (aref e 0) (aref e 4) keys))
+        ('metal-display
+         (let* ((input (aref e 2))
+                (old (gethash input frames))
+                (end (+ (aref e 4) (aref e 5))))
+           (when (and (> input 0) (> (aref e 7) 0)
+                      (or (not old) (< end (car old))))
+             (puthash input (cons end (aref e 7)) frames))))))
+    (maphash
+     (lambda (input start)
+       (let ((display (gethash input frames)))
+         (when (and display (>= (car display) start))
+           (let ((ns (- (car display) start)))
+             (push ns samples)
+             (when (or (not slowest) (> ns slowest))
+               (setq slowest ns frame (cdr display)))))))
+     keys)
+    (list :inputs (hash-table-count keys)
+          :unmatched (- (hash-table-count keys) (length samples))
+          :slowest-frame frame
+          :display-ms (and samples (jank-profiler--distribution samples)))))
 
 (defun jank-profiler-frame (&optional frame events)
   "Explain FRAME or the most recently presented Metal frame in EVENTS.
@@ -142,7 +180,9 @@ Return nil if the input or presentation has fallen out of the ring.
 The ranked synchronous phases use exclusive time.  Asynchronous Metal
 spans overlap the main thread and are reported separately.
 When available, :metal-ms includes queue, drawable, encoding, GPU and
-offer-to-display measurements.  These intervals may overlap."
+offer-to-display measurements.  These intervals may overlap.
+:latency-ms ends at callback delivery.  When :display-latency-ms is
+available, synchronous phases end no later than the display timestamp."
   (let* ((jank-profiler-enabled nil)
          (history (or events (jank-profiler-events)))
          (present (car (last (seq-filter
@@ -151,7 +191,14 @@ offer-to-display measurements.  These intervals may overlap."
                                      (or (null frame) (= frame (aref e 7)))))
                               history))))
          (input (and present (aref present 2)))
-         (key (and input (seq-find (lambda (e) (= input (aref e 0))) history))))
+         (key (and input (seq-find (lambda (e) (and (eq (aref e 3) 'keyboard)
+                                                    (= input (aref e 0)))) history)))
+         (display (and key (seq-find (lambda (e)
+                                       (and (eq (aref e 3) 'metal-display)
+                                            (= input (aref e 2))
+                                            (= (aref e 7) (aref present 7))))
+                                     history)))
+         (visible (and display (+ (aref display 4) (aref display 5)))))
     (when key
       (let ((end (+ (aref present 4) (aref present 5)))
             phases submit metal)
@@ -165,13 +212,15 @@ offer-to-display measurements.  These intervals may overlap."
             (push (cons (aref e 3) (/ (aref e 5) 1e6)) metal))
            ((and (= (aref e 2) input) (zerop (aref e 7))
                  (not (eq (aref e 3) 'keyboard))
-                 (<= (+ (aref e 4) (aref e 5)) end))
+                 (>= (aref e 4) (aref key 4))
+                 (<= (+ (aref e 4) (aref e 5)) (or visible end)))
             (push (cons (aref e 3) (/ (aref e 6) 1e6)) phases))))
         (append
          (list :frame (aref present 7) :input input
                :latency-ms (/ (- end (aref key 4)) 1e6)
                :submit-ms submit :presentation-ms (/ (aref present 5) 1e6)
                :self-ms (sort phases (lambda (a b) (> (cdr a) (cdr b)))))
+         (when visible (list :display-latency-ms (/ (- visible (aref key 4)) 1e6)))
          (when metal (list :metal-ms (nreverse metal))))))))
 
 (defun jank-profiler-export (&optional file)
@@ -209,8 +258,28 @@ offer-to-display measurements.  These intervals may overlap."
 (defun cf-emacs--refresh-jank (&rest _ignored)
   "Refresh the current latency report."
   (let ((inhibit-read-only t)
+        (jank-profiler-enabled nil)
         (samples (command-jank-samples nil t)))
     (erase-buffer)
+    (when (fboundp 'jank-profiler-events)
+      (let* ((events (jank-profiler-events))
+             (report (jank-profiler-input-summary events))
+             (ms (plist-get report :display-ms)))
+        (when ms
+          (insert (format "Input to Metal display in ms    %d matched, %d unmatched\n"
+                          (plist-get ms :count) (plist-get report :unmatched))
+                  (format "P50 %7.2f    P95 %7.2f    P99 %7.2f\n"
+                          (plist-get ms :p50) (plist-get ms :p95) (plist-get ms :p99))
+                  (format "≥8 ms %d    ≥16 ms %d    ≥33 ms %d    ≥100 ms %d\n"
+                          (plist-get ms :ge8) (plist-get ms :ge16)
+                          (plist-get ms :ge33) (plist-get ms :ge100)))
+          (when-let* ((id (plist-get report :slowest-frame))
+                      (frame (jank-profiler-frame id events)))
+            (insert (format "Slowest first display    frame %d    %.2f ms\n"
+                            id (plist-get frame :display-latency-ms)))
+            (dolist (phase (seq-take (plist-get frame :self-ms) 5))
+              (insert (format "  %-20s %8.3f ms self\n" (car phase) (cdr phase)))))
+          (insert "\n"))))
     (insert "Slow commands in milliseconds, newest first.  g refreshes, q quits.\n"
             "Times include nested input waits and exclude the next redisplay.\n\n")
     (insert (format "%10s %9s %9s %9s %4s  %s\n"
@@ -226,7 +295,7 @@ offer-to-display measurements.  These intervals may overlap."
 (defvar cf-emacs--jank-buffer nil)
 
 (defun cf-emacs-jank-report ()
-  "Show slow commands, hook timings and collection counts."
+  "Show slow commands and available keyboard-to-display measurements."
   (interactive)
   (unless (cf-emacs-capability-p 'command-jank)
     (user-error "No command latency sampler in this editor"))
