@@ -25,6 +25,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <unistd.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "termchar.h"
 /* cm.h must come after dispextern.h on Windows.  */
 #include "dispextern.h"
@@ -4173,12 +4174,15 @@ combine_updates (Lisp_Object roots)
 void
 update_frame (struct frame *f, bool inhibit_scrolling)
 {
+  specpdl_ref depth = SPECPDL_INDEX ();
+  jank_scope (JANK_UPDATE);
   if (FRAME_WINDOW_P (f))
     update_window_frame (f);
   else if (FRAME_INITIAL_P (f))
     update_initial_frame (f);
   else
     update_tty_frame (f);
+  unbind_to (depth, Qnil);
 }
 
 /* Update a TTY frame F that has a menu dropped down over some of its
@@ -7055,7 +7059,10 @@ Value is t if redisplay has been performed, nil if executing a
 keyboard macro.  */)
   (Lisp_Object force)
 {
+  specpdl_ref depth = SPECPDL_INDEX ();
+  jank_scope (JANK_DRAIN);
   swallow_events (true);
+  unbind_to (depth, Qnil);
   if (!NILP (Vexecuting_kbd_macro))
     return Qnil;
 

@@ -991,7 +991,9 @@ ns_update_begin (struct frame *f)
   ns_update_auto_hide_menu_bar ();
 
   ns_updating_frame = f;
+  intmax_t token = jank_begin (JANK_FOCUS);
   [view lockFocus];
+  jank_end (token);
 }
 
 /* --------------------------------------------------------------------------
@@ -2860,7 +2862,9 @@ ns_scroll_run (struct window *w, struct run *run)
     NSPoint dest = NSMakePoint (x, to_y);
     EmacsView *view = FRAME_NS_VIEW (f);
 
+    intmax_t token = jank_begin (JANK_SCROLL);
     [view copyRect:srcRect to:dest];
+    jank_end (token);
 #if defined (NS_IMPL_COCOA) && MAC_OS_X_VERSION_MAX_ALLOWED < 101400
     [view setNeedsDisplayInRect:srcRect];
 #endif
@@ -11905,7 +11909,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
             useMetal = false;
         }
 #endif
+      intmax_t token = jank_begin (JANK_DAMAGE);
       BOOL changed = [self releaseContextForDisplay:YES];
+      jank_end (token);
 #ifdef EMACS_CORE
       if (presenter)
         {

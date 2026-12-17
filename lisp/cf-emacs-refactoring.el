@@ -141,6 +141,37 @@ Percentiles use nearest ranks.  Threshold counts are cumulative."
              groups)
     (sort result (lambda (a b) (string< (car a) (car b))))))
 
+(defun jank-profiler-breakdown (kind &optional events)
+  "Rank completed synchronous KIND calls in EVENTS by total duration.
+EVENTS defaults to the current ring in completion order.  Each outermost
+call has :id, :total-ms, :self-ms grouped by phase, and :missing-ms for
+lost descendants.  Calls still open and detached spans are excluded."
+  (let ((jank-profiler-enabled nil)
+        (owners (make-hash-table :test #'eql))
+        roots)
+    ;; Parents complete last.  Walk backwards to propagate the outer
+    ;; call to its descendants, even across multiple cursor reads.
+    (dolist (e (reverse (or events (jank-profiler-events))))
+      (when (and (zerop (aref e 7))
+                 (not (memq (aref e 3) '(keyboard input-queue jsonrpc-reply
+                                         jsonrpc-error jsonrpc-timeout
+                                         jsonrpc-cancel jsonrpc-disconnect))))
+        (let ((root (gethash (aref e 1) owners)))
+          (when (and (not root) (eq kind (aref e 3)))
+            (setq root (vector (aref e 0) (aref e 5) (aref e 5) nil))
+            (push root roots))
+          (when root
+            (puthash (aref e 0) root owners)
+            (cl-decf (aref root 2) (aref e 6))
+            (cl-incf (alist-get (aref e 3) (aref root 3) 0) (aref e 6))))))
+    (mapcar
+     (lambda (r)
+       (list :id (aref r 0) :total-ms (/ (aref r 1) 1e6)
+             :missing-ms (/ (aref r 2) 1e6)
+             :self-ms (mapcar (lambda (p) (cons (car p) (/ (cdr p) 1e6)))
+                              (sort (aref r 3) (lambda (a b) (> (cdr a) (cdr b)))))))
+     (sort roots (lambda (a b) (> (aref a 1) (aref b 1)))))))
+
 (defun jank-profiler-input-summary (&optional events)
   "Measure keyboard dispatch to first associated Metal display in EVENTS.
 Use the current ring by default.  Count each retained input at most

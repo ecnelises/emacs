@@ -1357,6 +1357,12 @@ jank_symbol (enum jank_kind kind)
     case JANK_EGLOT: return Qeglot;
     case JANK_MAGIT: return Qmagit;
     case JANK_RPC: return Qremote_rpc;
+    case JANK_DRAIN: return Qevent_drain;
+    case JANK_UPDATE: return Qframe_update;
+    case JANK_FOCUS: return Qcocoa_focus;
+    case JANK_SCROLL: return Qcocoa_scroll;
+    case JANK_DAMAGE: return Qcocoa_damage;
+    case JANK_BENCHMARK: return Qbenchmark;
     case JANK_COUNT: break;
     }
   emacs_abort ();
@@ -1487,7 +1493,7 @@ A profiler reset invalidates outstanding tickets.  */)
 DEFUN ("jank-profiler-call", Fjank_profiler_call, Sjank_profiler_call,
        2, MANY, 0,
        doc: /* Measure FUNCTION applied to ARGS under service KIND.
-KIND must be one of jsonrpc-dispatch, lsp, eglot, magit or remote-rpc.
+KIND must be jsonrpc-dispatch, lsp, eglot, magit, remote-rpc or benchmark.
 usage: (jank-profiler-call KIND FUNCTION &rest ARGS)  */)
   (ptrdiff_t nargs, Lisp_Object *args)
 {
@@ -14127,6 +14133,12 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qeglot, "eglot");
   DEFSYM (Qmagit, "magit");
   DEFSYM (Qremote_rpc, "remote-rpc");
+  DEFSYM (Qevent_drain, "event-drain");
+  DEFSYM (Qframe_update, "frame-update");
+  DEFSYM (Qcocoa_focus, "cocoa-focus");
+  DEFSYM (Qcocoa_scroll, "cocoa-scroll");
+  DEFSYM (Qcocoa_damage, "cocoa-damage");
+  DEFSYM (Qbenchmark, "benchmark");
   defsubr (&Sjank_profiler_events);
   defsubr (&Sjank_profiler_read);
   defsubr (&Sjank_profiler_reset);

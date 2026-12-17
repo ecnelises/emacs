@@ -4473,6 +4473,41 @@ all pixels took 706 µs and 731 µs respectively. The scan can cost more
 than it saves on large updates. These timings exclude IOSurface locks,
 Core Graphics, GPU work and display scheduling.
 
+### Accounting for slow scroll requests
+
+Use `(jank-profiler-call 'benchmark #'my-step)` around a synchronous
+workload, then `(jank-profiler-breakdown 'benchmark)` after it finishes.
+The optional second argument accepts a completion-ordered list across
+successive cursor reads. Walking it backwards assigns children to their
+outermost recorded call. Sum exclusive nanoseconds by kind before
+converting to milliseconds. Detached frame and request durations overlap
+the caller and stay separate. An overwritten child leaves a residual in
+`:missing-ms`. This cannot recover an absent root or distinguish unprobed
+work inside a retained span. Check cursor loss separately.
+
+`bench-cocoa-scroll` checks all 120 calls per rate and prints the slowest
+six. The new phases cover the event drain in explicit redisplay, frame
+update, Cocoa focus acquisition, scroll copy and display context release.
+Elisp readers with closed lists of event kinds should accept these five
+kinds and `benchmark`. Event vectors are unchanged. Scheme needs no changes.
+
+In one 597 × 508 occluded run the slowest 120 Hz requests spent 16.730
+of 19.748 ms (Cocoa) and 13.108 of 16.102 ms (atlas) in GC mark. Four
+of the remaining five slow atlas calls spent 1.232–2.134 ms in layout
+and 0.153–0.229 ms in glyph drawing. Cursor reads allocate Lisp objects
+and retain batches until reporting, so the GC results include observer
+pressure. Neither this test nor offscreen GPU verification measures
+visible presentation. Investigate forced window-start layout reuse and
+repeat with live input before attributing a regression to color glyphs.
+
+Run the scroll driver from efdfe575fd7 against both builds (atlas,
+three runs each in AB BA AB order). Median main-thread P95 at 60 Hz
+went from 4.825 to 2.602 ms and at 120 Hz from 2.545 to 2.557 ms.
+The 60 Hz baseline alone ranged from 2.755 to 4.932 ms. This spread
+precludes a sub-percent overhead conclusion. Core, Terminal, Cocoa,
+Terminal ASan, core recorder ASan/UBSan and TSan passed, with optional
+Chez skipped in editor suites. Cocoa verify passed 202 checks.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

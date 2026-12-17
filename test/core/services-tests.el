@@ -19,6 +19,31 @@
   (interactive)
   (sleep-for 0.003))
 
+(ert-deftest cf-jank-breakdown ()
+  (let* ((events '([3 2 0 glyph 10 1000000 1000000 0]
+                   [4 2 0 glyph 1000010 2000000 2000000 0]
+                   [5 0 0 metal-gpu 10 9000000 9000000 8]
+                   [2 1 0 frame-update 5 5000000 2000000 0]
+                   [6 1 0 benchmark 5000010 500000 500000 0]
+                   [1 0 0 benchmark 0 6000000 500000 0]
+                   [7 0 0 benchmark 7000000 1000000 1000000 0]))
+         (original (copy-tree events t))
+         (calls (jank-profiler-breakdown 'benchmark events)))
+    (should (equal events original))
+    (should (equal calls '((:id 1 :total-ms 6.0 :missing-ms 0.0
+                            :self-ms ((glyph . 3.0) (frame-update . 2.0) (benchmark . 1.0)))
+                           (:id 7 :total-ms 1.0 :missing-ms 0.0
+                            :self-ms ((benchmark . 1.0))))))
+    (should (= 1.0 (plist-get (car (jank-profiler-breakdown 'benchmark (cdr events)))
+                              :missing-ms)))
+    (should-not (jank-profiler-breakdown 'metal-gpu events)))
+  (let ((jank-profiler-enabled t))
+    (jank-profiler-reset)
+    (should-error (jank-profiler-call 'benchmark #'jank-profiler-call 'eglot #'error "x"))
+    (let ((call (car (jank-profiler-breakdown 'benchmark))))
+      (should (zerop (plist-get call :missing-ms)))
+      (should (assq 'eglot (plist-get call :self-ms))))))
+
 (ert-deftest cf-jank-frame ()
   (let ((events '([1 0 1 keyboard 0 0 0 0]
                   [3 2 1 layout 0 8000000 8000000 0]

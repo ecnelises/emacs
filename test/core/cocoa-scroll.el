@@ -19,10 +19,30 @@
       (read-event nil nil remaining)
       (setq remaining (- seconds (float-time (time-since start)))))))
 
+(defun core-scroll-step ()
+  (forward-line 1)
+  (set-window-start nil (point))
+  (redisplay t))
+
+(defun core-scroll-breakdown (batches)
+  "Report the slowest five percent of the 120 timed scroll calls."
+  (let* ((jank-profiler-enabled nil)
+         (events (apply #'append (reverse batches)))
+         (calls (jank-profiler-breakdown 'benchmark events)))
+    (unless (and (= 120 (length calls))
+                 (seq-every-p (lambda (c) (zerop (plist-get c :missing-ms))) calls))
+      (error "Incomplete scroll timing history"))
+    (dolist (call (seq-take calls 6))
+      (princ (format "Scroll slow %.3f%s\n" (plist-get call :total-ms)
+                     (mapconcat (lambda (pair)
+                                  (format " %s=%.3f" (car pair) (cdr pair)))
+                                (plist-get call :self-ms) ""))
+             'external-debugging-output))))
+
 (defun core-scroll-sample (hz)
   "Scroll one line per request on a schedule of HZ requests per second."
   (let ((period (/ 1.0 hz))
-        timings display-times phases gaps
+        timings display-times phases gaps batches
         (pending (make-hash-table :test #'eql)) (offered 0)
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
@@ -35,9 +55,7 @@
     (dotimes (i 120)
       (let ((start (current-time)))
         (when (= i 119) (setq elapsed (float-time (time-since started))))
-        (forward-line 1)
-        (set-window-start nil (point))
-        (redisplay t)
+        (jank-profiler-call 'benchmark #'core-scroll-step)
         (push (* 1000.0 (float-time (time-since start))) timings)
         (unless (and (= (point) (window-start))
                      (internal--buffer-view-deferred-p))
@@ -50,6 +68,7 @@
         (when (= (mod i 6) 5)
           (let ((batch (jank-profiler-read cursor)))
             (setq cursor (aref batch 0))
+            (push (aref batch 2) batches)
             (unless (zerop (aref batch 1)) (error "Event ring overrun"))
             (when (core-cocoa-metal-probe 'visible)
               (setq visible (1+ visible)))
@@ -62,7 +81,7 @@
                        (unless (gethash id pending)
                          (error "Missing or duplicate frame outcome %d" id))
                        (remhash id pending)))
-                (when (memq kind '(metal-queue metal-drawable metal-encode metal-submit
+                (when (memq kind '(cocoa-damage metal-queue metal-drawable metal-encode metal-submit
                                    metal-gpu metal-coalesced metal-skipped metal-display metal-present))
                   (push (/ (aref event 5) 1e6) (alist-get kind phases)))
                 (when (eq kind 'metal-display)
@@ -79,6 +98,7 @@
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (hash-table-count pending) materialized)
            'external-debugging-output)
+    (core-scroll-breakdown batches)
     (when before
       (let ((after (core-cocoa-metal-probe)))
         (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d moved=%d requested=%d\n"
