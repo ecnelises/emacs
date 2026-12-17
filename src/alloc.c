@@ -6374,6 +6374,14 @@ mark_stack_pop (void)
     }
   /* Array of values: pop them left to right, which seems to be slightly
      faster than right to left.  */
+  /* Skip runs of immediate values and nil without dispatching each
+     slot.  Qnil is visited directly as a built-in symbol by
+     visit_static_gc_roots.  Leave the final slot to the usual pop.  */
+  while (e->n > 1 && (FIXNUMP (*e->u.values) || NILP (*e->u.values)))
+    {
+      e->u.values++;
+      e->n--;
+    }
   e->n--;
   if (e->n == 0)
     --mark_stk.sp;		/* last value consumed */
@@ -6640,12 +6648,16 @@ process_mark_stack (ptrdiff_t base_sp)
 	    set_symbol_marked (ptr);
 	    /* Attempt to catch bogus objects.  */
 	    eassert (valid_lisp_object_p (ptr->u.s.function));
-	    mark_stack_push_value (ptr->u.s.function);
-	    mark_stack_push_value (ptr->u.s.plist);
+	    /* Both nil and unbound have their own built-in roots.  */
+	    if (!NILP (ptr->u.s.function))
+	      mark_stack_push_value (ptr->u.s.function);
+	    if (!NILP (ptr->u.s.plist))
+	      mark_stack_push_value (ptr->u.s.plist);
 	    switch (ptr->u.s.redirect)
 	      {
 	      case SYMBOL_PLAINVAL:
-		mark_stack_push_value (SYMBOL_VAL (ptr));
+		if (!EQ (SYMBOL_VAL (ptr), Qunbound))
+		  mark_stack_push_value (SYMBOL_VAL (ptr));
 		break;
 	      case SYMBOL_VARALIAS:
 		{
@@ -6695,6 +6707,14 @@ process_mark_stack (ptrdiff_t base_sp)
 	      break;
 	    check_allocated_and_live (live_cons_p, MEM_TYPE_CONS, po);
 	    set_cons_marked (ptr);
+	    /* A scalar car needs no traversal.  Follow its cdr directly.  */
+	    if (FIXNUMP (ptr->u.s.car) && !GC_CDR_COUNT)
+	      {
+		obj = ptr->u.s.u.cdr;
+		if (NILP (obj))
+		  break;
+		goto mark_obj;
+	      }
 	    /* Avoid growing the stack if the cdr is nil.
 	       In any case, make sure the car is expanded first.  */
 	    if (!NILP (ptr->u.s.u.cdr))

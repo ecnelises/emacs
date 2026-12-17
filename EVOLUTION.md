@@ -4957,6 +4957,42 @@ average and their median rose from 488.9 to 666.8 µs. This synthetic
 control excludes all painting between scrolls. It does not measure
 interactive latency.
 
+### Reducing GC mark stack traffic
+
+The collector skips runs of fixnums and nil in array entries while
+preserving the final pop and the order of the remaining references.
+A cons with a fixnum car can follow its cdr directly. Empty function
+and plist slots and unbound plain values need no extra pushes because
+`visit_static_gc_roots` visits nil and unbound as built-in symbols.
+Keep those roots even when changing the symbol table. The sweep,
+weak references and Elisp and Scheme interfaces are unchanged.
+
+Use the same benchmark file with 4cff9186276 and the new build.
+
+```sh
+for trial in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+    --eval '(core-benchmark-gc 100)'
+done
+```
+
+Median of three process percentiles in ms after five warmups. The
+million-slot vector holds 250,000 shared conses pointing back to it,
+interleaved with fixnums and nil. Each process checks all cycles.
+
+| Extra slots | Mark P50 before / after | Mark P95 before / after | Mark P99 before / after | Sweep P50 before / after |
+|---:|---:|---:|---:|---:|
+| 0 | 2.578 / 2.372 | 2.865 / 2.723 | 2.986 / 2.788 | 0.018 / 0.017 |
+| 1,000,000 | 7.834 / 3.947 | 8.473 / 4.700 | 8.649 / 4.783 | 0.635 / 0.641 |
+
+In the three-line atlas runs above, the six slow backward requests
+that included GC spent a median 16.195 ms marking before and 11.514 ms
+after. The latter ranged from 10.862 to 15.911 ms, still beyond a
+120 Hz frame. Main-thread P95 rose from 2.135 to 2.244 ms for forward
+60 Hz and fell from 2.204 to 2.079 ms for backward 120 Hz. Windows
+were occluded and the reader itself allocated during the trials.
+Visible frame latency and everyday pause distributions remain open.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

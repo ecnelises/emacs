@@ -258,9 +258,10 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/lread-tests.el"
     --eval "(ert-run-tests-batch-and-exit '(member lread-marker-stream-lifetime lread-region-callback-roots))")
   add_test(NAME editor.gc COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/alloc-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/fns-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/eval-tests.el"
-    --eval "(ert-run-tests-batch-and-exit '(member fns-tests-sort-gc eval-tests-byte-code-being-evaluated-is-protected-from-gc))")
+    --eval "(ert-run-tests-batch-and-exit '(member alloc-tests-sparse-mark-stack fns-tests-sort-gc eval-tests-byte-code-being-evaluated-is-protected-from-gc))")
   add_test(NAME editor.hexl COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"
     -f ert-run-tests-batch-and-exit)
