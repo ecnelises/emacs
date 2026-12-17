@@ -2229,6 +2229,69 @@ emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
   return data ? data + (offset - start) : nullptr;
 }
 
+// Compare one independently validated file block against the source at
+// equal distances from either end.  The two matches may overlap.  The
+// caller clips them after it knows the full decoded character count.
+static size_t
+matching_bytes (const emacs_rope &base, const emacs_rope &part,
+                size_t distance, bool backward)
+{
+  if (distance >= base.index.bytes ())
+    return 0;
+  size_t n = 0, limit = std::min (base.index.bytes () - distance, part.index.bytes ());
+  while (n < limit)
+    {
+      size_t a = backward ? base.index.bytes () - distance - n - 1 : distance + n;
+      size_t b = backward ? part.index.bytes () - n - 1 : n;
+      size_t lo, hi, start, end;
+      auto x = emacs_rope_leaf (&base, a, &lo, &hi);
+      auto y = emacs_rope_leaf (&part, b, &start, &end);
+      size_t step = std::min (limit - n, backward ? std::min (a - lo, b - start) + 1
+                                                  : std::min (hi - a, end - b));
+      x += a - lo;
+      y += b - start;
+      if (backward)
+        {
+          x -= step - 1;
+          y -= step - 1;
+        }
+      if (std::memcmp (x, y, step))
+        {
+          for (size_t i = 0; i < step; ++i)
+            {
+              size_t pos = backward ? step - i - 1 : i;
+              if (x[pos] != y[pos])
+                return n + i;
+            }
+        }
+      n += step;
+    }
+  return n;
+}
+
+emacs_rope_match
+emacs_rope_match_block (const emacs_rope *base, const emacs_rope *part,
+                        size_t before, size_t after)
+{
+  emacs_rope_match result {};
+  if (!base || !part || !part->index.bytes ())
+    return result;
+  size_t left = matching_bytes (*base, *part, before, false);
+  size_t right = matching_bytes (*base, *part, after, true);
+  size_t cut = part->index.bytes () - right;
+  // Round an incomplete prefix down and an incomplete suffix up.
+  size_t first, byte;
+  if (!emacs_rope_character_at_byte (part, left, &result.prefix)
+      || !emacs_rope_character_at_byte (part, cut, &first)
+      || !emacs_rope_byte_offset (part, first, &byte))
+    std::abort ();
+  result.suffix = part->index.characters () - first - (byte != cut);
+  if (!cut && !emacs_rope_character_at_byte (base, base->index.bytes () - after - right,
+                                            &result.origin))
+    std::abort ();
+  return result;
+}
+
 namespace {
 // One forward pass over the source.  Retain whole leaves between edits,
 // and pack adjacent fragments together so dense edits do not produce

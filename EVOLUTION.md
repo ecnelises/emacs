@@ -2559,7 +2559,7 @@ loading `cf-emacs-refactoring`. To try the Elisp API from the checkout root:
 ```
 
 The call returns a process. Use `M-x cf-emacs-cancel-file-read` from
-any buffer to cancel a pending insertion or visit. The command lists
+any buffer to cancel a pending insertion, replacement or visit. The command lists
 the operation, path and process name when several reads are active.
 Elisp can pass the process to `(cf-emacs-cancel-file-read process)`
 or keep using `delete-process`. Explicit cancellation discards queued
@@ -2676,6 +2676,68 @@ in place of an accepted selection to exercise the reader and window
 policy. Manual confirmation of a file in the system picker remains
 untested. Save dialogs, `ns-read-file-name`, existing key bindings and
 the Chez protocol are unchanged.
+
+### Asynchronous replacement from a file
+
+Use `M-x cf-emacs-replace-from-file-async` to replace the accessible text
+of a writable Unicode buffer with undo enabled. This command makes one
+ordinary edit, retaining the visited name, saved version and output
+coding. A narrowed buffer keeps the surrounding text. Supply an
+existing regular local UTF-8 file. The reader uses the signature and
+line ending rules of asynchronous visits below. Cancel through
+`M-x cf-emacs-cancel-file-read` or the returned process.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'async-file-replace)
+  (cf-emacs-replace-from-file-async
+   "README"
+   (lambda (result)
+     (if (integerp result)
+         (message "Inserted %d characters in the changed range" result)
+       (message "%s" (error-message-string result))))))
+```
+
+Zero inserted characters covers a pure deletion or identical input.
+An identical read leaves the modification tick and undo history alone.
+Existing Elisp and Scheme code requires no migration. The synchronous
+`insert-file-contents` API and standard revert behavior are unchanged.
+
+The worker verifies and decodes the file outside the editor. The
+process filter freezes at most one MiB per fragment on the editor
+thread. C++ compares each fragment against the immutable source at
+the same byte distances from the start and end. This end alignment
+uses the worker's decoded size and handles shifted suffixes. Both
+counts exclude incomplete scalars. The filter drops matching prefix
+blocks and remembers only source coordinates for complete suffix
+matches. A later mismatch can put those runs inside the changed
+range. At EOF the reader clips overlapping matches and shares those
+runs through detached slices. A single snapshot transaction splices
+the changed text and preserves markers outside the change.
+
+Delivery stops on a changed character tick or a killed target. Before
+commit the reader checks the worker's file version against the path,
+the accessible range, visited name and captured revision. The ordinary
+transaction checks the revision again and rolls back on hook failure.
+As with visits, changes after the final file check can race publication.
+Two widely separated edits still replace their entire intervening
+range. Pipe traffic and indexing scale with input size. The final stat,
+fragment assembly, edit hooks and publication run on the editor thread.
+
+Load `test/core/file-async-benchmark.el` in a fresh Terminal process
+with `-Q --batch`. Run `(core-benchmark-file-replace 100 nil)` for
+synchronous REPLACE and `(core-benchmark-file-replace 100 t)` for the
+asynchronous command. Each run changes one ASCII character at the
+midpoint of a UTF-8 DOS file with one Han character per line. These
+macOS results show median wall time over three trials and the largest
+interval between 1 ms timer samples including launch and completion.
+They measure event loop availability during a batch read. Interactive
+key-to-display latency and GPU presentation require separate tests.
+
+| Decoded MiB | Sync total ms | Async total ms | Sync worst interval ms | Async worst interval ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 6.831 | 35.963 | 7.296 | 4.095 |
+| 100 | 38.647 | 209.471 | 38.901 | 4.571 |
 
 ### Asynchronous file visits
 

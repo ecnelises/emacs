@@ -2120,6 +2120,53 @@ whose first scalar cannot fit.  */)
                                           make_fixnum (s->characters), result));
 }
 
+DEFUN ("internal--snapshot-match-block", Finternal__snapshot_match_block,
+       Sinternal__snapshot_match_block, 4, 4, 0,
+       doc: /* Compare STORAGE with BLOCK preceded by BEFORE and followed by AFTER bytes.
+Return [PREFIX SUFFIX ORIGIN] in characters.  ORIGIN is meaningful only
+when the complete block matches at the suffix position.  */)
+  (Lisp_Object storage, Lisp_Object block, Lisp_Object before, Lisp_Object after)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+      || !PSEUDOVECTORP (block, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  CHECK_FIXNAT (before);
+  CHECK_FIXNAT (after);
+  struct emacs_rope_match match
+    = emacs_rope_match_block (XSNAPSHOT (storage)->rope, XSNAPSHOT (block)->rope,
+                              XFIXNAT (before), XFIXNAT (after));
+  return CALLN (Fvector, make_fixnum (match.prefix), make_fixnum (match.suffix),
+                make_fixnum (match.origin));
+}
+
+DEFUN ("internal--snapshot-slice", Finternal__snapshot_slice,
+       Sinternal__snapshot_slice, 3, 3, 0,
+       doc: /* Return a detached fragment sharing STORAGE from START to END.
+Offsets count characters from zero, excluding END.  */)
+  (Lisp_Object storage, Lisp_Object start, Lisp_Object end)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  CHECK_FIXNAT (start);
+  CHECK_FIXNAT (end);
+  if (XFIXNAT (start) > XFIXNAT (end) || XFIXNAT (end) > XSNAPSHOT (storage)->characters)
+    args_out_of_range (start, end);
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&storage, 1);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = emacs_rope_slice (XSNAPSHOT (storage)->rope, XFIXNAT (start),
+                              XFIXNAT (end), &allocated);
+  if (!s->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (XSNAPSHOT (storage)->bytes);
+      error ("Invalid snapshot range");
+    }
+  return unbind_to (roots, detached_snapshot (s, allocated));
+}
+
 DEFUN ("internal--snapshot-fragment", Finternal__snapshot_fragment,
        Sinternal__snapshot_fragment, 1, 1, 0,
        doc: /* Freeze Unicode TEXT or concatenate a vector of frozen fragments.
@@ -2217,15 +2264,15 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       if (XFIXNAT (AREF (edit, 0)) > size || XFIXNAT (AREF (edit, 1)) > size)
         error ("Edit outside snapshot");
       Lisp_Object text = AREF (edit, 2);
-      if (count == 1 && EQ (AREF (edit, 0), AREF (edit, 1))
-          && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+      if (count == 1 && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
         {
           if (!NILP (XSNAPSHOT (text)->source))
-            error ("Expected detached insertion");
+            error ("Expected detached fragment");
           fragment = XSNAPSHOT (text)->rope;
           size_t at = XFIXNAT (AREF (edit, 0)) + shift;
           edits[0] = (struct emacs_rope_edit_range) {
-            at, at, NULL, XSNAPSHOT (text)->bytes, XSNAPSHOT (text)->characters
+            at, XFIXNAT (AREF (edit, 1)) + shift, NULL,
+            XSNAPSHOT (text)->bytes, XSNAPSHOT (text)->characters
           };
           break;
         }
@@ -2238,7 +2285,8 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   size_t allocated;
   const struct emacs_rope *previous = XSNAPSHOT (storage)->rope;
   s->rope = fragment
-    ? emacs_rope_insert (previous, edits[0].start, &fragment, 1, &allocated)
+    ? emacs_rope_replace_range (previous, edits[0].start, edits[0].end,
+                                fragment, 0, edits[0].characters, &allocated)
     : emacs_rope_edit (previous, edits, count, changes, &allocated);
   if (!s->rope)
     {
@@ -2252,11 +2300,12 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   record_gc_roots (&candidate, 1);
   if (fragment)
     {
-      size_t byte;
-      if (!emacs_rope_byte_offset (previous, edits[0].start, &byte))
+      size_t byte, end_byte;
+      if (!emacs_rope_byte_offset (previous, edits[0].start, &byte)
+          || !emacs_rope_byte_offset (previous, edits[0].end, &end_byte))
         emacs_abort ();
       changes[0] = (struct emacs_rope_delta) {
-        edits[0].start, edits[0].end, byte, byte, edits[0].characters, edits[0].bytes, byte
+        edits[0].start, edits[0].end, byte, end_byte, edits[0].characters, edits[0].bytes, byte
       };
     }
 
@@ -6100,6 +6149,8 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_utf16);
   defsubr (&Sinternal__snapshot_utf8_chunks);
   defsubr (&Sinternal__snapshot_fragment);
+  defsubr (&Sinternal__snapshot_slice);
+  defsubr (&Sinternal__snapshot_match_block);
   defsubr (&Sinternal__snapshot_commit);
   defsubr (&Sinternal__snapshot_branch);
   defsubr (&Sinternal__snapshot_copied_bytes);

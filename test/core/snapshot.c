@@ -236,6 +236,54 @@ reader_mixed_endings (void)
 }
 
 static int
+block_matching (void)
+{
+  const size_t n = EMACS_ROPE_BLOCK_BYTES;
+  unsigned char *text = malloc (3 * n);
+  CHECK (text);
+  memset (text, 'a', 3 * n);
+  memcpy (text + n - 2, "𠀀漢", 7);
+  size_t allocated;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, 3 * n, &allocated);
+  CHECK (base);
+  for (size_t before = 0; before <= 7; ++before)
+    {
+      size_t after = n - 11;
+      size_t size = 3 * n - before - after;
+      for (int change = 0; change < 2; ++change)
+        {
+          memcpy (text + n - 2, change ? "𠀁" : "𠀀", 4);
+          struct emacs_rope *part = emacs_rope_from_utf8 (text + before, size, &allocated);
+          CHECK (part);
+          struct emacs_rope_match m = emacs_rope_match_block (base, part, before, after);
+          if (change)
+            {
+              CHECK (m.prefix == n - 2 - before);
+              CHECK (m.suffix == size - (n + 2 - before) - 2);
+            }
+          else
+            CHECK (m.prefix == size - 5 && m.suffix == size - 5 && m.origin == before);
+          m = emacs_rope_match_block (base, part, SIZE_MAX, SIZE_MAX);
+          CHECK (!m.prefix && !m.suffix);
+          emacs_rope_release (part);
+        }
+    }
+  /* A common trailing continuation byte is not a common scalar.  */
+  const unsigned char *a = (const unsigned char *) "漢";
+  const unsigned char *b = (const unsigned char *) "\u7f22";
+  struct emacs_rope *x = emacs_rope_from_utf8 (a, 3, &allocated);
+  struct emacs_rope *y = emacs_rope_from_utf8 (b, 3, &allocated);
+  CHECK (x && y);
+  struct emacs_rope_match m = emacs_rope_match_block (x, y, 0, 0);
+  CHECK (!m.prefix && !m.suffix);
+  emacs_rope_release (x);
+  emacs_rope_release (y);
+  emacs_rope_release (base);
+  free (text);
+  return 0;
+}
+
+static int
 append_versions (void)
 {
   /* A checkpoint may fall exactly at the old end or inside a new scalar.  */
@@ -1201,6 +1249,9 @@ main (void)
   if (failure)
     return failure;
   failure = ascii_edges ();
+  if (failure)
+    return failure;
+  failure = block_matching ();
   if (failure)
     return failure;
   failure = reader_mixed_endings ();

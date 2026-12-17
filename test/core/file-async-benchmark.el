@@ -49,6 +49,51 @@
                          (* 1000 (- gc-elapsed gc-time)))))
           (when (process-live-p process) (delete-process process)))))))
 
+(defun core-benchmark-file-replace (mib async)
+  "Measure a one-character replacement in MIB MiB, using ASYNC or sync.
+Report median elapsed time and largest interval between 1 ms timer calls."
+  (let* ((line (concat (make-string 252 ?a) "漢\n"))
+         (block (apply #'concat (make-list 4096 line)))
+         (path (make-temp-file "cf-replace-"))
+         (coding-system-for-write 'utf-8-dos)
+         (coding-system-for-read 'utf-8-dos)
+         elapsed gaps)
+    (unwind-protect
+        (with-temp-buffer
+          (dotimes (_ mib) (write-region block nil path t 'silent))
+          (insert-file-contents path)
+          (buffer-enable-undo)
+          (let ((at (1+ (/ (buffer-size) 2))))
+            (dotimes (_ 3)
+              (subst-char-in-region at (1+ at) ?a ?b)
+              (garbage-collect)
+              (let* ((start (float-time)) (last start) (longest 0.0)
+                     (sample (lambda ()
+                               (let ((now (float-time)))
+                                 (setq longest (max longest (- now last)) last now))))
+                     (timer (run-at-time 0.001 0.001 sample))
+                     result process)
+                (unwind-protect
+                    (progn
+                      (if async
+                          (progn
+                            (setq process (cf-emacs-replace-from-file-async
+                                           path (lambda (r) (setq result r))))
+                            (while (not result) (accept-process-output process 0.05)))
+                        (setq result (cadr (insert-file-contents path nil nil nil t))))
+                      (funcall sample)
+                      (push (* 1000 (- last start)) elapsed)
+                      (push (* 1000 longest) gaps)
+                      (unless (and (equal result 1) (= (char-after at) ?a)
+                                   (= (buffer-size) (* mib (length block))))
+                        (error "Invalid replacement %S" result)))
+                  (cancel-timer timer)
+                  (when (and process (process-live-p process)) (delete-process process)))))))
+      (delete-file path))
+    (princ (format "%d MiB %s median %.3f ms, worst gap %.3f ms\n"
+                   mib (if async "async" "sync") (nth 1 (sort elapsed #'<))
+                   (apply #'max gaps)))))
+
 (defun core-benchmark-file-backup ()
   "Measure the first save of a small replacement for a 32 MiB file."
   (require 'cf-emacs-save)

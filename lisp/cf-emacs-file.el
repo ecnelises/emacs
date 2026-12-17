@@ -12,6 +12,8 @@
 (declare-function internal--snapshot-fragment "editfns.c" (text))
 (declare-function internal--snapshot-utf8-chunks "editfns.c" (chunks limit))
 
+(declare-function internal--snapshot-match-block "editfns.c" (storage block before after))
+(declare-function internal--snapshot-slice "editfns.c" (storage start end))
 (declare-function internal--snapshot-load "editfns.c" (fragment))
 
 (defconst cf-emacs--file-codings
@@ -21,13 +23,52 @@
 
 (cl-defstruct (cf-emacs--read (:constructor cf-emacs--make-read))
   (header "") visit coding version expected (bytes 0) (characters 0)
-  (pending 0) (deliveries 0) chunks fragments failure)
+  (pending 0) (deliveries 0) chunks fragments failure base (prefix 0) (suffix 0))
 
 (defconst cf-emacs--read-block (* 1024 1024)
   "Maximum UTF-8 bytes per immutable file fragment.")
 
 (defconst cf-emacs--read-max-deliveries 1024
   "Maximum number of pipe strings retained before indexing a fragment.")
+
+(defun cf-emacs--match-read (state storage count before after)
+  "Compare COUNT characters of STORAGE in STATE, with BEFORE and AFTER bytes."
+  (pcase-let* ((base (cf-emacs--read-base state))
+               (start (cf-emacs--read-characters state))
+               (`[,left ,right ,origin]
+                (internal--snapshot-match-block base storage before after)))
+    (when (= start (cf-emacs--read-prefix state))
+      (cl-incf (cf-emacs--read-prefix state) left))
+    (setf (cf-emacs--read-suffix state)
+          (if (= right count) (+ count (cf-emacs--read-suffix state)) right))
+    ;; A later mismatch can make a matching block part of the edit.
+    ;; Remember its original coordinates instead of holding a second copy.
+    (unless (= (+ start count) (cf-emacs--read-prefix state))
+      (push (vector start (+ start count) (if (= right count) origin storage))
+            (cf-emacs--read-fragments state)))))
+
+(defun cf-emacs--replacement-read (state old-size)
+  "Return a single edit for STATE against OLD-SIZE characters, or nil."
+  (let* ((size (cf-emacs--read-characters state))
+         (start (cf-emacs--read-prefix state))
+         (suffix (min (cf-emacs--read-suffix state) (- (min old-size size) start)))
+         (end (- size suffix))
+         (old-end (- old-size suffix))
+         parts)
+    (unless (= start end old-end)
+      (pcase-dolist (`[,first ,last ,part] (cf-emacs--read-fragments state))
+        (when (and (< first end) (> last start))
+          (let ((lo (- (max first start) first))
+                (hi (- (min last end) first)))
+            (push (cond ((integerp part)
+                         (internal--snapshot-slice (cf-emacs--read-base state)
+                                                   (+ part lo) (+ part hi)))
+                        ((and (zerop lo) (= hi (- last first))) part)
+                        (t (internal--snapshot-slice part lo hi)))
+                  parts))))
+      (list (vector start old-end
+                    (if (and parts (null (cdr parts))) (car parts)
+                      (internal--snapshot-fragment (vconcat parts))))))))
 
 (defun cf-emacs--freeze-read (state &optional more)
   "Freeze pending UTF-8 bytes in STATE, retaining a tail if MORE will arrive."
@@ -42,8 +83,12 @@
                     (vconcat chunks)
                     (if more (min (1- pending) cf-emacs--read-block)
                       cf-emacs--read-block))))
+        (if (cf-emacs--read-base state)
+            (let ((before (- (cf-emacs--read-bytes state) pending)))
+              (cf-emacs--match-read state storage count before
+                                    (- (cf-emacs--read-expected state) before bytes)))
+          (push storage (cf-emacs--read-fragments state)))
         (cl-incf (cf-emacs--read-characters state) count)
-        (push storage (cf-emacs--read-fragments state))
         (cl-decf pending bytes)
         ;; Retain whole deliveries where possible.  Only a cut inside a
         ;; delivery needs a new string for the unconsumed tail.
@@ -117,9 +162,10 @@
   (unless (equal (cf-emacs--read-expected state) (cf-emacs--read-bytes state))
     (error "Incomplete file read"))
   (cf-emacs--freeze-read state)
-  (let ((parts (cf-emacs--read-fragments state)))
-    (if (and parts (null (cdr parts))) (car parts)
-      (internal--snapshot-fragment (vconcat (nreverse parts))))))
+  (unless (cf-emacs--read-base state)
+    (let ((parts (cf-emacs--read-fragments state)))
+      (if (and parts (null (cdr parts))) (car parts)
+        (internal--snapshot-fragment (vconcat (nreverse parts)))))))
 
 (defun cf-emacs--local-read-path (file)
   "Expand FILE and reject paths requiring file handlers."
@@ -131,7 +177,8 @@
 
 (defun cf-emacs--discard-read (state)
   "Drop pending text and frozen roots in STATE before calling user code."
-  (setf (cf-emacs--read-chunks state) nil
+  (setf (cf-emacs--read-base state) nil
+        (cf-emacs--read-chunks state) nil
         (cf-emacs--read-fragments state) nil
         (cf-emacs--read-pending state) 0
         (cf-emacs--read-deliveries state) 0))
@@ -151,7 +198,7 @@
               (process-list)))
 
 (defun cf-emacs-cancel-file-read (&optional process)
-  "Cancel a pending asynchronous insertion or visit from any buffer.
+  "Cancel a pending asynchronous insertion, replacement or visit from any buffer.
 Interactively choose among simultaneous reads.  From Lisp specify the
 returned PROCESS when multiple reads are active.  The original callback
 receives a cancellation error."
@@ -161,8 +208,10 @@ receives a cancellation error."
        (let ((choices
               (mapcar (lambda (p)
                         (cons (format "%s  %s  [%s]"
-                                      (if (cf-emacs--read-visit (process-get p 'cf-file-read))
-                                          "Visit" "Insert")
+                                      (let ((state (process-get p 'cf-file-read)))
+                                        (cond ((cf-emacs--read-base state) "Replace")
+                                              ((cf-emacs--read-visit state) "Visit")
+                                              (t "Insert")))
                                       (cadr (process-command p)) (process-name p))
                               p))
                       jobs)))
@@ -187,18 +236,21 @@ receives a cancellation error."
             (unless (and (buffer-live-p buffer)
                          (= (cf-emacs--snapshot-tick target)
                             (buffer-chars-modified-tick buffer)))
-              (error "File insertion target changed"))))
+              (error (if (cf-emacs--read-base state) "File replacement target changed"
+                       "File insertion target changed")))))
         (cf-emacs--receive-read state text))
     ((error quit) (cf-emacs--abort-read process state err))))
 
-(defun cf-emacs--read-file (path finish callback &optional target)
+(defun cf-emacs--read-file (path finish callback &optional target replace)
   "Read PATH, run FINISH with storage and state, and deliver to CALLBACK.
-TARGET is an insertion snapshot.  Without it, detect coding for a visit."
+TARGET captures the destination.  Detect coding for REPLACE and visits."
   (let* ((reader (or (cf-emacs--file-reader) (user-error "File reader unavailable")))
          (default-directory exec-directory)
          ;; Avoid accumulating multiple blocks in a single filter call.
          (read-process-output-max (min read-process-output-max cf-emacs--read-block))
-         (state (cf-emacs--make-read :visit (not target)))
+         (state (cf-emacs--make-read
+                 :visit (or replace (not target))
+                 :base (and replace (cf-emacs--snapshot-storage target))))
          (sentinel
           (lambda (process _event)
             (when (and state (memq (process-status process) '(exit signal)))
@@ -218,7 +270,8 @@ TARGET is an insertion snapshot.  Without it, detect coding for a visit."
          (process
           (make-process
            :name "cf-read-file" :buffer nil
-           :command (if target (list reader path) (list reader path "--visit"))
+           :command (if (cf-emacs--read-visit state)
+                        (list reader path "--visit") (list reader path))
            :connection-type 'pipe :coding 'no-conversion :noquery t
            :filter (lambda (p text)
                      (when state (cf-emacs--filter-read p state target text)))
@@ -266,6 +319,45 @@ CALLBACK receives the character count on success or an error on failure."
             (file-attribute-device-number attributes)
             (floor (car mtime) (cdr mtime)) (mod (car mtime) (cdr mtime))
             (floor (car ctime) (cdr ctime)) (mod (car ctime) (cdr ctime))))))
+
+(defun cf-emacs-replace-from-file-async (file &optional callback)
+  "Replace accessible text from local UTF-8 FILE as one undoable edit.
+Decode the signature and uniform line endings as for an async visit.
+Keep the visited file name, coding and saved version.  Reject changes
+to the destination or file during the read.  Return a process that
+can be cancelled with `cf-emacs-cancel-file-read'.  CALLBACK receives
+the count of inserted characters in the changed range or an error."
+  (interactive "fReplace accessible text from local UTF-8 file: ")
+  (barf-if-buffer-read-only)
+  (when (eq buffer-undo-list t) (user-error "Enable undo first"))
+  (unless (and (fboundp 'internal--snapshot-match-block)
+               (fboundp 'internal--snapshot-slice))
+    (user-error "Native snapshot comparison unavailable"))
+  (let ((path (cf-emacs--local-read-path file))
+        (snapshot (cf-emacs-buffer-snapshot))
+        (visited buffer-file-name))
+    (cf-emacs--read-file
+     path
+     (lambda (_ state)
+       (unless (equal (cf-emacs--read-version state)
+                      (cf-emacs--file-version (file-attributes (file-truename path))))
+         (error "File changed before replacement"))
+       (unless (and (cf-emacs-snapshot-current-p snapshot)
+                    (equal visited (buffer-local-value
+                                    'buffer-file-name (cf-emacs--snapshot-buffer snapshot))))
+         (error "File replacement target changed"))
+       (let* ((inhibit-read-only nil)
+              (size (cf-emacs--snapshot-size snapshot))
+              (batch (cf-emacs--replacement-read state size)))
+         (cf-emacs--apply-batch snapshot batch)
+         (if batch (+ (- (cf-emacs--read-characters state) size)
+                      (- (aref (car batch) 1) (aref (car batch) 0)))
+           0)))
+     (or callback
+         (lambda (result)
+           (if (integerp result) (message "Applied file changes (%d inserted)" result)
+             (message "%s" (error-message-string result)))))
+     snapshot t)))
 
 (defun cf-emacs--visit-read (path fragment version coding)
   "Visit PATH using FRAGMENT and CODING if VERSION still matches the file."

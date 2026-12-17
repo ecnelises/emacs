@@ -223,6 +223,14 @@ bool emacs_rope_copy (const struct emacs_rope *, size_t start, size_t end,
    must be disjoint from the root and must not be shared or file-backed.  */
 bool emacs_rope_materialize (const struct emacs_rope *, size_t start, size_t end,
                              unsigned char *dest);
+/* Match a decoded block with BEFORE and AFTER bytes elsewhere in the
+   stream.  PREFIX and SUFFIX count complete scalars and can overlap.
+   ORIGIN is the source character offset for a full suffix match.  */
+struct emacs_rope_match { size_t prefix, suffix, origin; };
+struct emacs_rope_match emacs_rope_match_block (const struct emacs_rope *base,
+                                                const struct emacs_rope *part,
+                                                size_t before, size_t after);
+
 /* Borrow the whole leaf containing OFFSET, with absolute byte bounds.
    Both ends are scalar boundaries.  Return NULL outside the text.  */
 const unsigned char *emacs_rope_leaf (const struct emacs_rope *, size_t offset,

@@ -19,8 +19,10 @@
 (defun core-read-result (path &optional during visit)
   "Launch a read, run DURING before yielding, and check single delivery."
   (let* (answers
-         (process (funcall (if visit #'cf-emacs-find-file-async
-                             #'cf-emacs-insert-file-async)
+         (process (funcall (pcase visit
+                             ('replace #'cf-emacs-replace-from-file-async)
+                             ('nil #'cf-emacs-insert-file-async)
+                             (_ #'cf-emacs-find-file-async))
                            path (lambda (r) (push r answers)))))
     (unwind-protect
         (progn
@@ -53,6 +55,83 @@
                      (buffer-string)))
       (undo-only 1)
       (should (equal (buffer-string) "<ab>")))))
+
+(ert-deftest core-file-async-replace ()
+  (should (cf-emacs-capability-p 'async-file-replace))
+  (let* ((head (concat (make-string 350000 ?漢) "\n"))
+         (tail (concat "か\u3099" (make-string 300000 ?🦊)))
+         (new (concat head "𠀁\n" tail))
+         (old (concat "前" head "𠀀" tail "後")))
+    (core-with-read-file (encode-coding-string new 'utf-8-with-signature-dos)
+      (insert old)
+      (narrow-to-region 2 (1- (point-max)))
+      (let ((mark (copy-marker (- (point-max) 10)))
+            (root (internal--buffer-snapshot))
+            (coding buffer-file-coding-system))
+        (should (= 2 (core-read-result path (lambda (_) (garbage-collect)) 'replace)))
+        (should (= mark (- (point-max) 10)))
+        (should (eq coding buffer-file-coding-system))
+        (should-not buffer-file-name)
+        (should (internal--buffer-view-deferred-p))
+        (should (equal new (buffer-string)))
+        (let ((tick (buffer-chars-modified-tick)))
+          (should (= 0 (core-read-result path nil 'replace)))
+          (should (= tick (buffer-chars-modified-tick))))
+        (should (equal (internal--snapshot-copy-text root) (substring old 1 -1)))
+        (widen)
+        (undo-only 1)
+        (should (equal old (buffer-string)))))))
+
+(ert-deftest core-file-async-replace-overlap ()
+  (dolist (case '(("" "" 0) ("abc" "" 0) ("" "😀" 1) ("ab" "a" 0)
+                  ("aaaa" "aaaaaa" 2) ("aaaaaa" "aa" 0) ("😀a" "😸a" 1)
+                  ("𠀀前" "𠀁前" 1) ("A中A" "a中a" 3)))
+    (pcase-let ((`(,old ,new ,count) case))
+      (core-with-read-file (encode-coding-string new 'utf-8-unix)
+        (insert old)
+        (should (= count (core-read-result path nil 'replace)))
+        (should (equal new (buffer-string)))
+        (unless (equal new old)
+          (undo-only 1)
+          (should (equal old (buffer-string))))))))
+
+(ert-deftest core-file-async-replace-shared-middle ()
+  ;; A suffix candidate may become an interior run after a later mismatch.
+  (let* ((middle (make-string 800000 ?中))
+         (old (concat "a" middle "b"))
+         (new (concat "x" middle "y")))
+    (core-with-read-file (encode-coding-string new 'utf-8-unix)
+      (insert old)
+      (should (= (length new) (core-read-result path nil 'replace)))
+      (should (equal new (buffer-string)))
+      (undo-only 1)
+      (should (equal old (buffer-string))))))
+
+(ert-deftest core-file-async-replace-failure ()
+  (dolist (action '(cancel narrow change hook stale))
+    (core-with-read-file "new"
+      (insert "old")
+      (let ((before-change-functions
+             (when (eq action 'hook) (list (lambda (&rest _) (error "Hook failed"))))))
+        (should
+         (eq 'error
+             (car (core-read-result
+                   path
+                   (lambda (process)
+                     (pcase action
+                       ('cancel (cf-emacs-cancel-file-read process))
+                       ('narrow (narrow-to-region 1 2))
+                       ('change (insert " edit"))
+                       ('stale
+                        (let ((finish (process-sentinel process)))
+                          (set-process-sentinel
+                           process
+                           (lambda (p event)
+                             (write-region "other" nil path nil 'silent)
+                             (funcall finish p event)))))))
+                   'replace)))))
+      (widen)
+      (should (equal (buffer-string) (if (eq action 'change) "old edit" "old"))))))
 
 (ert-deftest core-file-async-framing ()
   (let ((state (cf-emacs--make-read)))
