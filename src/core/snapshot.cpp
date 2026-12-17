@@ -2619,6 +2619,26 @@ encode_utf8_run (Bytes input, unsigned char *out, size_t room,
 }
 
 size_t
+emacs_rope_encoded_size (const emacs_rope *rope, size_t start, size_t end,
+                         emacs_unicode_output format)
+{
+  if (!rope || start > end || end > rope->index.characters ())
+    return SIZE_MAX;
+  auto offset = format.utf16 ? emacs_rope_utf16_offset : emacs_rope_byte_offset;
+  size_t a, b;
+  if (!offset (rope, start, &a) || !offset (rope, end, &b))
+    return SIZE_MAX;
+  size_t extra = format.eol == EMACS_UTF8_CRLF
+    ? rope->index.line_at (end) - rope->index.line_at (start) : 0;
+  size_t width = format.utf16 ? 2 : 1;
+  size_t prefix = format.signature ? (format.utf16 ? 2 : 3) : 0;
+  size_t limit = (SIZE_MAX - prefix) / width;
+  if (extra > limit || b - a > limit - extra)
+    return SIZE_MAX;
+  return prefix + width * (b - a + extra);
+}
+
+size_t
 emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
                    emacs_unicode_output format, unsigned char *out, size_t room)
 {

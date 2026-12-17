@@ -8487,10 +8487,10 @@ coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_o
 
 /* Callers retain the source root and provide space for a signature
    and at least one scalar.  Finish conversion before interruptible I/O.  */
-size_t
-coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
-                             size_t end, struct emacs_unicode_output *format,
-                             unsigned char *buf, size_t capacity)
+static size_t
+encode_unicode_block (const struct emacs_rope *root, size_t *offset,
+                      size_t end, struct emacs_unicode_output *format,
+                      unsigned char *buf, size_t capacity)
 {
   if (capacity < (format->signature ? 7 : 4))
     return SIZE_MAX;
@@ -8509,14 +8509,72 @@ coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
           prefix = 3;
         }
     }
-  intmax_t token = jank_begin (JANK_ENCODE);
   size_t n = emacs_rope_encode (root, offset, end, *format,
                                 buf + prefix, capacity - prefix);
-  jank_end (token);
   if (n == SIZE_MAX || !n)
     return n;
   format->signature = false;
   return n + prefix;
+}
+
+size_t
+coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
+                             size_t end, struct emacs_unicode_output *format,
+                             unsigned char *buf, size_t capacity)
+{
+  intmax_t token = jank_begin (JANK_ENCODE);
+  size_t n = encode_unicode_block (root, offset, end, format, buf, capacity);
+  jank_end (token);
+  return n;
+}
+
+/* The region command already measures this conversion.  Build only the
+   final unibyte string.  No Lisp call can relocate its bytes while the
+   block encoder runs.  */
+static Lisp_Object
+encode_region_string (struct coding_system *coding, ptrdiff_t from,
+                      ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte)
+{
+  struct text_reader reader = text_reader_for (XBUFFER (coding->src_object));
+  struct emacs_unicode_output format;
+  if (!reader.root || !coding_take_unicode_output (coding, &format))
+    return Qnil;
+
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  text_reader_pin (&reader, &owner);
+  size_t size = emacs_rope_encoded_size (reader.root, from - BEG, to - BEG, format);
+  if (size > STRING_BYTES_BOUND)
+    string_overflow ();
+  Lisp_Object result = make_uninit_string (size);
+  size_t at = from_byte - BEG_BYTE, end = to_byte - BEG_BYTE, written = 0;
+  while (at < end)
+    {
+      /* A stream block needs room for a signature and one maximal
+         scalar.  The exact result can have a shorter final span.  */
+      unsigned char tail[7];
+      size_t left = size - written;
+      unsigned char *out = SDATA (result) + written;
+      bool short_block = left < sizeof tail;
+      size_t n = encode_unicode_block (reader.root, &at, end, &format,
+                                       short_block ? tail : out,
+                                       short_block ? sizeof tail : left);
+      if (!n || n > left)
+        error ("Inconsistent Unicode region size");
+      if (short_block)
+        memcpy (out, tail, n);
+      written += n;
+    }
+  if (written != size)
+    error ("Incomplete Unicode region output");
+  coding->src_pos = from;
+  coding->src_pos_byte = from_byte;
+  coding->consumed = coding->src_bytes;
+  coding->consumed_char = coding->src_chars;
+  coding->produced = coding->produced_char = written;
+  coding->dst_multibyte = false;
+  record_conversion_result (coding, CODING_RESULT_SUCCESS);
+  return unbind_to (depth, result);
 }
 
 struct emacs_utf8_format
@@ -9384,6 +9442,17 @@ encode_coding_object (struct coding_system *coding,
     error ("Buffer killed before encoding");
   bool same_buffer = BUFFERP (src_object) && BASE_EQ (src_object, dst_object);
 #ifdef EMACS_CORE
+  if (BUFFERP (src_object) && EQ (dst_object, Qt) && bytes
+      && !coding->raw_destination && (coding->mode & CODING_MODE_LAST_BLOCK))
+    {
+      Lisp_Object result = encode_region_string (coding, from, from_byte, to, to_byte);
+      if (!NILP (result))
+        {
+          coding->dst_object = result;
+          return;
+        }
+    }
+
   /* Keep the source readable through the last encoder block.  Encoded
      non-ASCII bytes may require the raw representation, so capture the
      result before choosing storage for the replacement.  */

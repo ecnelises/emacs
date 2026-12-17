@@ -3257,6 +3257,57 @@ done
 | UTF-16LE | Default filter | 7.062 | 3.755 |
 | UTF-16LE | Custom filter | 6.077 | 3.761 |
 
+### Encoding a region to a string
+
+For a nonempty Unicode selection, `encode-coding-region` with destination
+`t` can allocate its final unibyte string once. The C++23 size query takes
+two character offsets. It subtracts byte ranks for UTF-8 or UTF-16 ranks
+for UTF-16, adds the LF rank difference for DOS output, and checks the
+unit width and signature against overflow. Leading or trailing characters
+outside the selection contribute nothing.
+
+The editor pins the source across allocation. The same block encoder
+used by writes and process sends fills the result directly. A short
+final span uses seven bytes on the stack to meet the encoder's minimum
+capacity even with a signature. The string is returned only after both
+the input offset and output length match. The region command measures
+the conversion once. Empty ranges, character translations, pre-write
+callbacks, selective display, other codecs and raw storage still use
+the general encoder. A Lisp string necessarily occupies contiguous
+space proportional to the result.
+
+The separate `editor.encoding-ranges` CTest compares 4,000 seeded
+selections against encoding a flat substring. Half the selections are
+at most eight scalars long. Longer ranges can cross several leaves.
+Run it with `ctest --test-dir out/terminal -R editor.encoding-ranges`.
+
+On macOS ARM64 Terminal each fresh process times five conversions of
+the same 16 MiB range, with GC before each conversion. Each MiB contains
+262143 supplementary Han characters, 漢 and one LF. The table compares
+three process medians per codec and binary, using the median of those
+times and the median process peak RSS including setup. The benchmark
+checks byte count, prefix, suffix and deferred source layout. These are
+warm memory timings for a repetitive input with sparse newlines.
+
+```sh
+for coding in utf-8-unix utf-8-with-signature-dos utf-16le-unix utf-16be-with-signature-dos
+do
+  for trial in 1 2 3
+  do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-encoded-string 16 '$coding)" || exit 1
+  done
+done
+```
+
+| Coding | a551a74ba8c ms | Direct ms | Previous peak MiB | Direct peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| utf-8-unix | 26.590 | 0.247 | 140.8 | 60.8 |
+| utf-8-with-signature-dos | 31.775 | 0.470 | 140.9 | 60.8 |
+| utf-16le-unix | 23.794 | 7.219 | 140.8 | 60.8 |
+| utf-16be-with-signature-dos | 23.985 | 7.083 | 140.9 | 60.7 |
+
 ### Encoding into a separate buffer
 
 With no pre-write function, the encoder consumes the source before

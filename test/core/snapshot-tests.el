@@ -2693,6 +2693,46 @@
           (should (= 3 (encode-coding-region 1 4 'utf-8 target)))))
       (should (equal (buffer-string) "abc")))))
 
+(ert-deftest core-snapshot-encode-region-string ()
+  ;; Compare the final unibyte string and coding state with the general
+  ;; encoder.  Keep extra newlines and surrogate pairs outside the range.
+  (dolist (body (list "" "a" "\0" "\n" "ab" "é" "漢" "𠀀" "𠀀\n" "\na\n"
+                      "x\r\n字𠀀\n\0" (concat (make-string 32760 ?x) "\n𠀀\n漢"
+                                              (make-string 18000 ?😀) "\nA")))
+    (dolist (coding '(utf-8 utf-8-auto utf-8-with-signature-dos utf-8-mac
+                      utf-16 utf-16be-mac utf-16le-dos utf-16le-with-signature
+                      utf-16be-with-signature-dos))
+      (ert-info ((format "%s, %d chars" coding (length body)))
+        (let (reference)
+          (dolist (flat '(t nil))
+            (with-temp-buffer
+              (when flat (core-test-use-gap))
+              (insert "𠀀前\n" body "\n後𠀀")
+              (let ((old (unless flat (internal--buffer-snapshot))))
+                (narrow-to-region 4 (- (point-max) 3))
+                (goto-char (point-min))
+                (let* ((last-code-conversion-error nil)
+                       (bytes (encode-coding-region (point-min) (point-max) coding t))
+                       (state (list last-coding-system-used last-code-conversion-error
+                                    (point) bytes)))
+                  (should-not (multibyte-string-p bytes))
+                  (if flat
+                      (setq reference state)
+                    (should (equal state reference))
+                    (should (internal--buffer-view-deferred-p))
+                    (should (eq old (internal--snapshot-root)))))))))))))
+
+(ert-deftest core-snapshot-encode-region-string-options ()
+  (with-temp-buffer
+    (insert "x\n漢")
+    (let ((inhibit-eol-conversion t))
+      (should (equal (encode-coding-region 1 4 'utf-16le-dos t)
+                     (encode-coding-string "x\n漢" 'utf-16le-unix))))
+    (let ((standard-translation-table-for-encode
+           (make-translation-table '((?x . ?y)))))
+      (should (equal (encode-coding-region 1 4 'utf-8-dos t)
+                     (encode-coding-string "y\r\n漢" 'utf-8-unix))))))
+
 (ert-deftest core-snapshot-encode-in-place ()
   (dolist (coding '(utf-8-unix utf-8-dos iso-2022-jp utf-16le raw-text))
     (dolist (body (list "a\nb" "日本語\n" "漢𠀀" (concat (make-string 65537 ?a) "\n")))

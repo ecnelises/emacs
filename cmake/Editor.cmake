@@ -196,6 +196,10 @@ if(BUILD_TESTING)
   add_test(NAME editor.snapshot COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
     -f ert-run-tests-batch-and-exit)
+  add_test(NAME editor.encoding-ranges COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/encoding-range-tests.el"
+    -f ert-run-tests-batch-and-exit)
+  set_tests_properties(editor.encoding-ranges PROPERTIES TIMEOUT 20)
   add_test(NAME editor.process-decoding COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/process-decoding-tests.el"
     -f ert-run-tests-batch-and-exit)

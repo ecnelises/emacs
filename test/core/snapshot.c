@@ -89,6 +89,11 @@ encode_blocks (void)
   struct emacs_unicode_output format = { .eol = EMACS_UTF8_CRLF };
   unsigned char bytes[64];
   size_t at = 0;
+  CHECK (emacs_rope_encoded_size (NULL, 0, 0, format) == SIZE_MAX);
+  CHECK (emacs_rope_encoded_size (r, 4, 3, format) == SIZE_MAX);
+  CHECK (emacs_rope_encoded_size (r, 0, 10, format) == SIZE_MAX);
+  CHECK (emacs_rope_encoded_size (r, 4, 6, format) == 6);
+  CHECK (emacs_rope_encoded_size (r, 6, 8, format) == 3);
   CHECK (emacs_rope_encode (r, &at, end, format, bytes, 3) == SIZE_MAX);
   CHECK (emacs_rope_encode (r, &at, end - 1, format, bytes, 8) == SIZE_MAX);
   CHECK (at == 0);
@@ -114,6 +119,13 @@ encode_blocks (void)
             n += written;
             CHECK (n <= sizeof be);
           }
+        CHECK (emacs_rope_encoded_size (r, 0, 9, format) == n);
+        format.signature = true;
+        size_t prefix = format.utf16 ? 2 : 3;
+        CHECK (emacs_rope_encoded_size (r, 0, 9, format) == prefix + n);
+        CHECK (emacs_rope_encoded_size (r, 9, 9, format) == prefix);
+        CHECK (emacs_rope_encoded_size (r, 4, 5, format) == prefix + 4);
+        format.signature = false;
         if (format.utf16)
           {
             CHECK (n == sizeof be);

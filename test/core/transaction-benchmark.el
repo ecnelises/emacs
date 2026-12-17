@@ -1137,6 +1137,33 @@ With SEPARATE, insert the result from another source buffer."
                    mib (if separate "separate" "in-place")
                    (nth 2 (sort samples #'<)) materialized))))
 
+(defun core-benchmark-encoded-string (mib coding)
+  "Return MIB MiB of Rope text as a unibyte string in CODING."
+  (let* ((block (concat (make-string 262143 ?𠀀) "漢\n"))
+         (signature (length (encode-coding-string "" coding)))
+         (sample (encode-coding-string block coding))
+         (size (+ signature (* mib (- (length sample) signature))))
+         (gc-cons-threshold most-positive-fixnum)
+         samples)
+    (with-temp-buffer
+      (insert "前")
+      (dotimes (_ mib) (insert block))
+      (insert "後")
+      (internal--buffer-snapshot)
+      (dotimes (_ 5)
+        (garbage-collect)
+        (let* ((start (current-time))
+               (result (encode-coding-region 2 (1- (point-max)) coding t)))
+          (push (* 1000 (float-time (time-since start))) samples)
+          (unless (and (= (length result) size)
+                       (not (multibyte-string-p result))
+                       (string-prefix-p (substring sample 0 12) result)
+                       (string-suffix-p (substring sample -12) result)
+                       (internal--buffer-view-deferred-p))
+            (error "Incorrect string conversion for %s" coding)))))
+    (princ (format "%d MiB %s median %.3f ms\n"
+                   mib coding (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-encode-target (mib)
   "Encode 64 KiB into the middle of an independent MIB MiB document."
   (let ((chunk (make-string (* 1024 1024) ?a))

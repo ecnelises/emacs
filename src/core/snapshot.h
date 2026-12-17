@@ -275,6 +275,10 @@ struct emacs_unicode_output
   enum emacs_utf8_eol eol;
   bool utf16, little_endian, signature;
 };
+/* Exact output bytes for the half-open character range, including
+   the signature.  Return SIZE_MAX for invalid bounds or overflow.  */
+size_t emacs_rope_encoded_size (const struct emacs_rope *, size_t start,
+                                size_t end, struct emacs_unicode_output);
 /* Encode complete scalars from [*OFFSET, END), advancing the byte offset.
    The stream owner emits any signature separately.  Return bytes written
    or SIZE_MAX for invalid boundaries or less than four bytes of room.  */

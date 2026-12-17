@@ -423,6 +423,13 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### Encoding a region to a string
+
+`(encode-coding-region start end coding t)` returns the same unibyte
+string. UTF-8 and UTF-16 conversions can now write directly into it
+from a Unicode root. No Elisp or Scheme migration is needed. See the
+[size calculation and measurements](BUFFER.md#encoding-a-region-to-a-string).
+
 ### Encoding into a separate buffer
 
 `encode-coding-region` and `encode-coding-string` now finish reading
