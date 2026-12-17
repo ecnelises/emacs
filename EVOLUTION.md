@@ -643,6 +643,16 @@ marker movement in indirect views, narrowing, GC after source buffer
 death, selective undo, rollback and redo. See BUFFER.md for timing and
 memory measurements.
 
+### Interior undo and redo
+
+Large partial deletions can now share live index directories across
+undo and redo. Matching requires the same position, fragment and
+remaining text version, including any overridden leaf. Branches and
+expired versions use ordinary insertion. Fresh revisions still invalidate
+old proposals. Elisp undo helpers and Scheme offsets are unchanged.
+See [interior deletion and restoration](BUFFER.md#interior-deletion-and-restoration)
+for the benchmark, including the extra cost of first-time mixed cuts.
+
 ### Whole-document restore
 
 A full-range slice, replacement of the entire destination with another

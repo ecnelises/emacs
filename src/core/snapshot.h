@@ -273,6 +273,12 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, struct emacs_rope_delta *output,
                                    size_t *allocated);
+/* Delete [FIRST, LAST) and return both owned roots.  ALLOCATED includes
+   both handles.  On failure FRAGMENT is null.  Reinserting the entire
+   fragment at FIRST into the result may share SOURCE's live directory.  */
+struct emacs_rope *emacs_rope_cut (const struct emacs_rope *source,
+                                  size_t first, size_t last,
+                                  struct emacs_rope **fragment, size_t *allocated);
 /* Replace [FIRST, LAST) with INPUT's [START, END), in characters.
    Both roots stay immutable and may be identical.  */
 struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,

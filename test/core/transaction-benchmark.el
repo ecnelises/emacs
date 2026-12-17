@@ -1013,6 +1013,55 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                          (* 1000 (float-time (time-subtract done grown)))
                          (internal--buffer-view-deferred-p))))))))
 
+(defun core-benchmark-interior-undo (mib repeats &optional move mixed)
+  "Measure REPEATS interior cuts on MIB MiB of UTF-8.
+MOVE varies the range.  Use `fresh' to advance across batches.
+MIXED includes ASCII, LF and non-BMP text."
+  (let* ((undo-outer-limit nil)
+         (gc-cons-threshold most-positive-fixnum)
+         (chars (* mib (if mixed (ash 1 19) (ash 1 18))))
+         (first (- (/ chars 2) 4217))
+         (last (+ first (if mixed 19506 9753)))
+         cuts restores)
+    (with-temp-buffer
+      (if mixed
+          (let* ((row (apply #'concat (make-list 1024 "𠀀aé\n")))
+                 (block (apply #'concat (make-list 128 row))))
+            (dotimes (_ mib) (insert block)))
+        (insert (make-string chars ?𠀀)))
+      (goto-char first)
+      (buffer-enable-undo)
+      (dotimes (batch 5)
+        (garbage-collect)
+        (let ((cut 0.0) (restore 0.0))
+          (dotimes (i repeats)
+            (setq buffer-undo-list nil)
+            (let* ((index (if (eq move 'fresh) (+ (* repeats batch) i) i))
+                   (offset (if move (% (* index 7919) (/ chars 4)) 0))
+                   (first (+ first offset))
+                   (last (+ last offset))
+                   (_point (goto-char first))
+                   (original (internal--snapshot-root))
+                   (start (current-time))
+                   (_cut (delete-region first last))
+                   (middle (current-time))
+                   (_undo (primitive-undo 1 buffer-undo-list))
+                   (end (current-time)))
+              (unless (and (= (buffer-size) chars) (= (point) first)
+                           (equal "𠀀" (internal--snapshot-copy-text original 0 1))
+                           (internal--buffer-view-deferred-p)
+                           (= (char-after first)
+                              (if mixed (aref "𠀀aé\n" (% (1- first) 4)) ?𠀀)))
+                (error "Invalid interior restore"))
+              (cl-incf cut (float-time (time-subtract middle start)))
+              (cl-incf restore (float-time (time-subtract end middle)))))
+          (push (/ (* 1e6 cut) repeats) cuts)
+          (push (/ (* 1e6 restore) repeats) restores)))
+      (princ (format "%d MiB %s %s cut %.2f us restore %.2f us\n" mib
+                     (if mixed "mixed" "uniform")
+                     (cond ((eq move 'fresh) "fresh") (move "vary") (t "repeat"))
+                     (nth 2 (sort cuts #'<)) (nth 2 (sort restores #'<)))))))
+
 (defun core-benchmark-deletion-undo (&optional mib styled extract)
   "Delete and restore MIB MiB with a full root and optional STYLED text.
 With EXTRACT, request the deleted text as a mutable string."

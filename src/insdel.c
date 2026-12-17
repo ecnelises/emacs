@@ -2427,8 +2427,13 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   modiff_count tick = CHARS_MODIFF;
   struct buffer *target = current_buffer;
+  Lisp_Object candidate = Qnil;
+#ifdef EMACS_CORE
+  specpdl_ref roots = SPECPDL_INDEX ();
+  record_gc_roots (&candidate, 1);
+#endif
   if (!EQ (BVAR (current_buffer, undo_list), Qt))
-    deletion = make_undo_text (from, from_byte, to, to_byte, NULL);
+    deletion = make_delete_undo_text (from, from_byte, to, to_byte, &candidate);
   else if (ret_string)
     deletion = make_buffer_string_both (from, from_byte, to, to_byte, true, NULL);
   else
@@ -2438,7 +2443,6 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   Lisp_Object result = deletion;
 #ifdef EMACS_CORE
-  specpdl_ref roots = SPECPDL_INDEX ();
   if (ret_string)
     {
       /* Return mutable text without exposing the undo payload.  Both
@@ -2450,16 +2454,14 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
         result = Fcopy_sequence (deletion);
       record_gc_roots (&result, 1);
     }
-#endif
-  Lisp_Object candidate = Qnil;
-#ifdef EMACS_CORE
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
-  candidate = next
-    ? build_buffer_edit (next, from, to, NULL, 0, 0)
-    : recover_replaced_range (from, from_byte, to, to_byte,
-                              (struct recovery_input) {0});
-  if (!NILP (candidate))
-    record_gc_roots (&candidate, 1);
+  if (NILP (candidate))
+    {
+      struct Lisp_Snapshot *next = begin_buffer_edit ();
+      candidate = next
+        ? build_buffer_edit (next, from, to, NULL, 0, 0)
+        : recover_replaced_range (from, from_byte, to, to_byte,
+                                  (struct recovery_input) {0});
+    }
 #endif
   bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
 
@@ -2491,10 +2493,10 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #endif
 
 #ifdef EMACS_CORE
-  if (ret_string || !NILP (candidate))
-    return unbind_to (roots, result);
-#endif
+  return unbind_to (roots, result);
+#else
   return result;
+#endif
 }
 
 /* Call this if you're about to change the text of current buffer

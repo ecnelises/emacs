@@ -330,12 +330,24 @@ struct Leaf
   size_t units;
   Bytes bytes () const { return {data.get (), size}; }
 
+  // Equality at the UTF-8 width bounds proves uniformity.  With no
+  // surrogate pairs, three bytes is the maximum scalar width.  An
+  // average of two bytes does not distinguish mixed ASCII and CJK.
+  size_t uniform_width () const
+  {
+    if (size == characters)
+      return 1;
+    if (size == 3 * characters && units == characters)
+      return 3;
+    return size == 4 * characters ? 4 : 0;
+  }
+
   // Start near the target for random seeks.  Dense edits can instead
   // supply their most recent scalar and byte positions in this leaf.
   size_t byte_at (size_t target, size_t character = 0, size_t byte = 0) const
   {
-    if (characters == size)
-      return target;
+    if (size_t width = uniform_width ())
+      return target * width;
     if (target - character > stride / 4)
       {
         auto base = prefix (target, &Prefix::character);
@@ -447,6 +459,46 @@ class Index
   }
 
 public:
+  // Retain scalar summaries but no text.  Directory identity alone
+  // cannot distinguish versions with a single overridden entry.
+  struct Saved
+  {
+    std::weak_ptr<const Directory> directory;
+    std::weak_ptr<const Entry> entry;
+    size_t slot, slots, length, chars, units;
+    Lines<size_t> lines;
+
+    explicit Saved (const Index &index)
+      : directory (index.pages), entry (index.changed), slot (index.changed_slot),
+        slots (index.slots), length (index.length), chars (index.chars),
+        units (index.units), lines (index.lines)
+    {}
+
+    bool matches (const Index &index) const
+    {
+      return index.pages && directory.lock () == index.pages
+        && slot == index.changed_slot && entry.lock () == index.changed;
+    }
+
+    bool restore (Index &result) const
+    {
+      auto pages = directory.lock ();
+      auto changed = entry.lock ();
+      if (!pages || (slot != SIZE_MAX && !changed))
+        return false;
+      result.pages = std::move (pages);
+      result.changed = std::move (changed);
+      result.changed_slot = slot;
+      result.shared = result.pages->size ();
+      result.slots = slots;
+      result.length = length;
+      result.chars = chars;
+      result.units = units;
+      result.lines = lines;
+      return true;
+    }
+  };
+
   struct View
   {
     const Leaf &leaf;
@@ -791,7 +843,15 @@ public:
 
 struct emacs_rope
 {
+  // A fragment and its restored version can share one cut record.
+  // Never retain a previous handle or chain records across edits.
+  struct Cut
+  {
+    size_t at;
+    Index::Saved before, after, removed;
+  };
   Index index;
+  std::shared_ptr<const Cut> cut;
   size_t copied = 0, extra_bytes = 0;
   AppendBlock *extension = nullptr; // Owned by the last leaf's data pointer.
   bool local = false;
@@ -802,6 +862,22 @@ struct emacs_rope
   {
     // An append block was charged in full by its first version.
     return sizeof *this + index.finish () + extra_bytes + (extension ? 0 : copied);
+  }
+
+  // Uniform, single-line text has the same checkpoints from every
+  // scalar boundary.  Reuse the prefix of the existing table even
+  // when a cut starts in the middle of a leaf.
+  bool retain_edge (const Leaf &leaf, size_t start, size_t length)
+  {
+    std::shared_ptr<const unsigned char[]> data {leaf.data, leaf.data.get () + start};
+    size_t width = leaf.uniform_width ();
+    if (!width || leaf.lines.feeds)
+      return index_leaf (std::move (data), length);
+    auto n = static_cast<uint16_t> (length);
+    size_t chars = length / width;
+    append ({std::move (data), leaf.prefixes, length, chars,
+             {0, n, n, n}, width == 4 ? 2 * chars : chars});
+    return true;
   }
 
   // Index either newly copied bytes or an immutable subrange of a leaf.
@@ -1672,7 +1748,7 @@ append_range (emacs_rope &result, const emacs_rope &source,
         size_t origin = entry.character_end - leaf.characters;
         size_t a = leaf.byte_at (from - origin);
         size_t b = leaf.byte_at (to - origin);
-        return result.index_leaf ({leaf.data, leaf.data.get () + a}, b - a);
+        return result.retain_edge (leaf, a, b - a);
       };
       auto entry = index[first];
       if (first < last && start > entry.character_end - entry.leaf.characters)
@@ -2387,20 +2463,6 @@ struct Editor
     return true;
   }
 
-  // A single-line ASCII leaf has an identity checkpoint table.
-  // Any subrange can reuse its first checkpoints, even at a nonzero
-  // byte offset.  No other leaf has this guarantee.
-  bool retain_edge (const Leaf &leaf, size_t start, size_t length)
-  {
-    std::shared_ptr<const unsigned char[]> data {leaf.data, leaf.data.get () + start};
-    if (leaf.characters != leaf.size || leaf.lines.feeds)
-      return result.index_leaf (std::move (data), length);
-    auto n = static_cast<uint16_t> (length);
-    result.append ({std::move (data), leaf.prefixes, length, length,
-                    {0, n, n, n}, length});
-    return true;
-  }
-
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
@@ -2442,7 +2504,7 @@ struct Editor
         size_t bytes = leaf.byte_at (edit.start - (entry.character_end - leaf.characters));
         if (bytes >= stride)
           {
-            if (!retain_edge (leaf, 0, bytes))
+            if (!result.retain_edge (leaf, 0, bytes))
               return false;
           }
         else if (!write (leaf.bytes ().first (bytes)))
@@ -2470,7 +2532,7 @@ struct Editor
           }
         else if (skip)
           {
-            if (!flush () || !retain_edge (leaf, skip, leaf.size - skip))
+            if (!flush () || !result.retain_edge (leaf, skip, leaf.size - skip))
               return false;
             ++last;
           }
@@ -2607,6 +2669,68 @@ catch (...)
   }
 
 emacs_rope *
+emacs_rope_cut (const emacs_rope *source, size_t first, size_t last,
+                emacs_rope **fragment, size_t *allocated)
+try
+  {
+    *fragment = nullptr;
+    *allocated = 0;
+    if (!source || first >= last || last > source->index.characters ())
+      return nullptr;
+    const auto &cut = source->cut;
+    if (cut && first == cut->at && last - first == cut->removed.chars
+        && cut->before.matches (source->index))
+      {
+        auto remaining = std::make_unique<emacs_rope> ();
+        auto part = std::make_unique<emacs_rope> ();
+        if (cut->after.restore (remaining->index) && cut->removed.restore (part->index))
+          {
+            remaining->local = true;
+            part->cut = cut;
+            *allocated = sizeof *remaining + sizeof *part;
+            *fragment = part.release ();
+            return remaining.release ();
+          }
+      }
+    // Keep both cut boundaries as leaf boundaries, even for short
+    // edges.  Replaying the fragment can then retain every checkpoint.
+    auto remaining = std::make_unique<emacs_rope> ();
+    remaining->local = true;
+    auto part = std::make_unique<emacs_rope> ();
+    size_t removed = last - first;
+    size_t kept = source->index.characters () - removed;
+    auto reserve = [&] (size_t chars) {
+      return std::min (source->index.size (), chars / (block / 4) + 1);
+    };
+    remaining->index.reserve (reserve (kept));
+    part->index.reserve (reserve (removed));
+    if (!append_range (*remaining, *source, 0, first)
+        || !append_range (*remaining, *source, last, source->index.characters ())
+        || !append_range (*part, *source, first, last))
+      return nullptr;
+    *allocated = remaining->allocation ();
+    size_t bytes = part->allocation ();
+    // For these three retained ranges, extra storage can only be
+    // newly indexed edge checkpoints.  Preserve expensive splits on
+    // undo instead of rescanning the same mixed text on the next cut.
+    if (remaining->index.characters () && !part->extra_bytes && !remaining->extra_bytes)
+      {
+        part->cut = std::make_shared<const emacs_rope::Cut> (
+          first, Index::Saved (source->index), Index::Saved (remaining->index),
+          Index::Saved (part->index));
+        bytes += sizeof (emacs_rope::Cut);
+      }
+    *allocated += bytes;
+    *fragment = part.release ();
+    return remaining.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
 emacs_rope_replace_range (const emacs_rope *base, size_t first, size_t last,
                           const emacs_rope *input, size_t start, size_t end,
                           size_t *allocated)
@@ -2619,6 +2743,20 @@ try
     if (!first && last == base->index.characters () && !start
         && end == input->index.characters ())
       return share_version (*input, true, allocated);
+    const auto &cut = input->cut;
+    if (cut && first == last && first == cut->at && !start
+        && end == input->index.characters () && cut->removed.matches (input->index)
+        && cut->after.matches (base->index))
+      {
+        auto restored = std::make_unique<emacs_rope> ();
+        if (cut->before.restore (restored->index))
+          {
+            restored->cut = cut;
+            restored->local = true;
+            *allocated = sizeof *restored;
+            return restored.release ();
+          }
+      }
     size_t a, b, c, d;
     if (!emacs_rope_byte_offset (base, first, &a)
         || !emacs_rope_byte_offset (base, last, &b)

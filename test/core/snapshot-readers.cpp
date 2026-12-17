@@ -74,11 +74,21 @@ rewrite_branches ()
   check (emacs_rope_shared_pages (saved.get ()) >= 2 && copy (base) == text);
   text[at] = 'b';
   text[at + 1] = 'c';
+  emacs_rope *removed;
+  auto rest = own (emacs_rope_cut (saved.get (), at, at + block, &removed, &allocated));
+  auto part = own (removed);
   std::barrier start (2);
   auto branch = [&] (unsigned char value) {
     start.arrive_and_wait ();
     auto expected = text;
-    auto current = saved;
+    size_t bytes;
+    auto current = own (emacs_rope_replace_range (rest.get (), at, at,
+                                                  part.get (), 0, block, &bytes));
+    check (copy (current) == text);
+    emacs_rope *fragment;
+    auto redo = own (emacs_rope_cut (current.get (), at, at + block, &fragment, &bytes));
+    auto deleted = own (fragment);
+    check (copy (redo) == copy (rest) && copy (deleted) == copy (part));
     for (size_t i = 2; i < 500; ++i)
       {
         if (expected[at + i] == '\n')

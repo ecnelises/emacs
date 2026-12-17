@@ -166,9 +166,9 @@ record_marker_adjustments (ptrdiff_t from, ptrdiff_t to)
    strings are cheaper than a native index and do not pin a large
    backing allocation.  Freeze bytes before running fontification,
    then retain the properties of the original character range.  */
-Lisp_Object
-make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
-                const struct snapshot_span *span)
+static Lisp_Object
+undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+           const struct snapshot_span *span, Lisp_Object *candidate)
 {
 #ifdef EMACS_CORE
   if (to_byte - from_byte >= EMACS_ROPE_BLOCK_BYTES
@@ -180,7 +180,15 @@ make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_
       size_t first = span ? span->edit->start : from - BEG;
       size_t last = span ? span->edit->end : to - BEG;
       size_t allocated;
-      part->rope = emacs_rope_slice (source, first, last, &allocated);
+      if (candidate && (from != BEG || to != Z))
+        {
+          struct Lisp_Snapshot *next = begin_buffer_edit ();
+          next->rope = emacs_rope_cut (source, first, last, &part->rope, &allocated);
+          if (next->rope)
+            XSETPSEUDOVECTOR (*candidate, next, PVEC_SNAPSHOT);
+        }
+      else
+        part->rope = emacs_rope_slice (source, first, last, &allocated);
       if (part->rope)
         {
           Lisp_Object text = detached_snapshot (part, allocated);
@@ -208,6 +216,22 @@ make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_
     }
 #endif
   return make_buffer_string_both (from, from_byte, to, to_byte, true, span);
+}
+
+Lisp_Object
+make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
+                ptrdiff_t to_byte, const struct snapshot_span *span)
+{
+  return undo_text (from, from_byte, to, to_byte, span, NULL);
+}
+
+/* CANDIDATE is a rooted slot supplied by del_range_2.  Build the two
+   versions together before any fontifier can reenter the editor.  */
+Lisp_Object
+make_delete_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
+                       ptrdiff_t to_byte, Lisp_Object *candidate)
+{
+  return undo_text (from, from_byte, to, to_byte, NULL, candidate);
 }
 
 /* Record the deletion of TEXT at BEG.  The signed position and

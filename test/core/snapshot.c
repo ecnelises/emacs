@@ -815,6 +815,97 @@ lines (void)
 }
 
 static int
+cut_versions (void)
+{
+  const unsigned char raw[] = "a漢𠀀\nb", changed[] = "z漢𠀀\nb";
+  size_t bytes, handle, first, after, units;
+  struct emacs_rope *base = emacs_rope_from_utf8 (raw, sizeof raw - 1, &bytes);
+  CHECK (base);
+  struct emacs_rope *source = emacs_rope_substitute (
+    base, 0, 1, raw, changed, 1, &first, &after, &bytes);
+  CHECK (source && emacs_rope_shared_pages (source) == 1);
+  struct emacs_rope *part = base;
+  CHECK (!emacs_rope_cut (source, 2, 6, &part, &bytes) && !part && !bytes);
+  struct emacs_rope *rest = emacs_rope_cut (source, 1, 3, &part, &bytes);
+  CHECK (rest && part && matches (part, raw + 1, 7));
+  CHECK (matches (rest, (const unsigned char *) "z\nb", 3));
+  struct emacs_rope *undo = emacs_rope_replace_range (rest, 1, 1, part, 0, 2,
+                                                      &handle);
+  CHECK (undo && matches (undo, changed, sizeof changed - 1));
+  CHECK (emacs_rope_shared_pages (undo) == 1 && emacs_rope_local (undo));
+  CHECK (emacs_rope_utf16_offset (undo, 3, &units) && units == 4);
+  struct emacs_rope *again;
+  struct emacs_rope *redo = emacs_rope_cut (undo, 1, 3, &again, &bytes);
+  CHECK (redo && again && bytes == 2 * handle);
+  CHECK (matches (again, raw + 1, 7) && matches (redo, (const unsigned char *) "z\nb", 3));
+  emacs_rope_release (redo);
+  emacs_rope_release (again);
+
+  /* A different point, a partial fragment or a replacement of one
+     entry in the same directory must all use ordinary insertion.  */
+  struct emacs_rope *other = emacs_rope_replace_range (rest, 0, 0, part, 0, 2, &bytes);
+  CHECK (other && matches (other, (const unsigned char *) "漢𠀀z\nb", 10));
+  emacs_rope_release (other);
+  other = emacs_rope_replace_range (rest, 1, 1, part, 1, 2, &bytes);
+  CHECK (other && matches (other, (const unsigned char *) "z𠀀\nb", 7));
+  emacs_rope_release (other);
+  struct emacs_rope *branch = emacs_rope_substitute (
+    rest, 0, 1, changed, raw, 1, &first, &after, &bytes);
+  CHECK (branch && emacs_rope_shared_pages (branch) == 1);
+  other = emacs_rope_replace_range (branch, 1, 1, part, 0, 2, &bytes);
+  CHECK (other && matches (other, raw, sizeof raw - 1));
+  emacs_rope_release (other);
+  emacs_rope_release (branch);
+
+  /* BASE still owns the directory, but the override has expired.  */
+  emacs_rope_release (source);
+  emacs_rope_release (undo);
+  other = emacs_rope_replace_range (rest, 1, 1, part, 0, 2, &bytes);
+  CHECK (other && bytes > handle && matches (other, changed, sizeof changed - 1));
+  emacs_rope_release (other);
+  emacs_rope_release (part);
+  emacs_rope_release (rest);
+  emacs_rope_release (base);
+  return 0;
+}
+
+static int
+cut_mixed (void)
+{
+  enum { rows = 16384, n = rows * 8, first = 501, last = first + 22000 };
+  static unsigned char data[n];
+  for (size_t i = 0; i < rows; ++i)
+    memcpy (data + i * 8, "𠀀aé\n", 8);
+  size_t bytes;
+  struct emacs_rope *original = emacs_rope_from_utf8 (data, n, &bytes);
+  CHECK (original);
+  struct emacs_rope *part;
+  struct emacs_rope *rest = emacs_rope_cut (original, first, last, &part, &bytes);
+  CHECK (rest && part && !emacs_rope_copied (rest) && !emacs_rope_copied (part));
+  CHECK (matches (part, data + first / 4 * 8 + 4, (last - first) * 2));
+  struct emacs_rope *split = emacs_rope_replace_range (rest, first, first, part,
+                                                       0, last - first, &bytes);
+  CHECK (split && matches (split, data, n) && !emacs_rope_copied (split));
+  emacs_rope_release (rest);
+  emacs_rope_release (part);
+  emacs_rope_release (original);
+  rest = emacs_rope_cut (split, first, last, &part, &bytes);
+  CHECK (rest && part);
+  struct emacs_rope *restored = emacs_rope_replace_range (
+    rest, first, first, part, 0, last - first, &bytes);
+  CHECK (restored && emacs_rope_shared_pages (restored) && matches (restored, data, n));
+  emacs_rope_release (restored);
+  emacs_rope_release (split);
+  /* With no live original directory the retained pieces suffice.  */
+  restored = emacs_rope_replace_range (rest, first, first, part, 0, last - first, &bytes);
+  CHECK (restored && matches (restored, data, n));
+  emacs_rope_release (restored);
+  emacs_rope_release (part);
+  emacs_rope_release (rest);
+  return 0;
+}
+
+static int
 whole_versions (void)
 {
   /* The short trailing page exercises the usual repacking boundary.
@@ -1333,6 +1424,12 @@ main (void)
   if (failure)
     return failure;
   failure = lines ();
+  if (failure)
+    return failure;
+  failure = cut_mixed ();
+  if (failure)
+    return failure;
+  failure = cut_versions ();
   if (failure)
     return failure;
   failure = whole_versions ();

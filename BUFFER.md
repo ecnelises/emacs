@@ -703,6 +703,79 @@ by binary search and reproduce only the overlapping properties. Each
 copy gets independent lists. Character counts determine point, marker
 and selective undo offsets. See EVOLUTION.md for Elisp migration.
 
+### Interior deletion and restoration
+
+For a partial deletion with a full Unicode root and at least 32 KiB of
+undo text, `del_range_2` roots the successor slot before calling
+`make_delete_undo_text`. The native `emacs_rope_cut` builds the remaining
+document and the detached fragment together. Both retain scalar-aligned
+leaf spans, even on short edges. The native call returns before any Lisp
+property access. Reentrant text changes still invalidate the deletion.
+
+An immutable cut record holds weak references to three index directories
+and their single-entry overrides, plus lengths and line summaries.
+An undo fragment cannot keep the rest of the document alive through this
+record. Replay checks the insertion offset, the full fragment and the
+remaining version after modification hooks. A match can restore the old
+directory in a new handle. Redo can recover both results of the cut
+when they are still live. No handles point to older handles. An expired
+directory or override, another branch, a different insertion point or
+a partial fragment uses the normal range operation. Only the native
+text index is reused. The editor still advances its revision and
+processes markers, restrictions, interval changes and hooks.
+
+A single-line leaf with one byte per scalar, three bytes per scalar
+without supplementary characters, or four bytes per scalar has uniform
+width. Scalar-aligned edges can share the original prefix table.
+An average of two bytes alone does not establish uniformity. When
+mixed-width text or line breaks require new edge checkpoints, undo
+retains the newly split leaves by assembling a directory from both
+results. This avoids rescanning those boundaries on the next cut.
+A series of distinct cuts can leave extra short leaves. The first
+cut still walks index pages and may scan the two boundary leaves.
+
+Run the same benchmark file against the old and new macOS Terminal
+executables. Use a separate process for each of the last two calls.
+
+```sh
+"$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+  '(dolist (n (quote (1 16 100)))
+     (core-benchmark-interior-undo n 100)
+     (core-benchmark-interior-undo n 100 t)
+     (core-benchmark-interior-undo n 100 nil t)
+     (core-benchmark-interior-undo n 100 t t))'
+"$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+  '(core-benchmark-interior-undo 100 100 (quote fresh) t)'
+"$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+  '(core-benchmark-interior-undo 1024 100 t t)'
+```
+
+Each process reports the median of five batches of 100 operations
+with GC between batches and a live pre-deletion snapshot. Times below
+are medians across three processes per build in µs per operation,
+alternating old/new, new/old, old/new. Uniform text repeats 𠀀.
+Mixed text repeats 𠀀aé and LF. The ranges cover about 39,012 bytes.
+Repeat uses one position. Cycle reuses the same 100 positions in
+each batch. Fresh visits 500 different positions.
+
+| MiB | Input | Positions | bfbef535fd6 cut | New cut | Old undo | New undo |
+| ---: | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Mixed | Cycle | 1.56 | 1.41 | 1.41 | 0.54 |
+| 16 | Mixed | Cycle | 1.47 | 1.17 | 1.51 | 0.55 |
+| 100 | Uniform | Repeat | 1.24 | 0.36 | 1.77 | 0.52 |
+| 100 | Uniform | Cycle | 2.05 | 1.84 | 2.29 | 0.46 |
+| 100 | Mixed | Repeat | 1.24 | 0.34 | 1.79 | 0.56 |
+| 100 | Mixed | Cycle | 2.38 | 1.92 | 2.41 | 0.48 |
+| 100 | Mixed | Fresh | 13.86 | 14.28 | 2.43 | 2.44 |
+| 1024 | Mixed | Cycle | 10.22 | 8.18 | 13.29 | 0.62 |
+
+The 100 MiB fresh cuts cost an additional 0.42 µs and undo was nearly
+unchanged. The cycle improvement depends on reuse. These timings exclude
+initial loading, property hooks, explicit GC and interactive redisplay.
+Native tests check restored handle sizes, branch isolation, expired
+directories and overrides, and zero payload copies on mixed edges.
+Concurrent readers undo and redo the same cut before diverging.
+
 ### Deletion with sparse properties
 
 ARM64 macOS Terminal medians in milliseconds over three fresh buffers
@@ -3574,7 +3647,8 @@ They exclude file loading and redisplay.
 1. Consolidate editor transaction publication with the standalone
    writer. Both consume the same splice records. The standalone writer
    restores a prior root directly, while the editor still replays
-   individual undo entries and publishes against its own tick. Preserve
+   individual undo entries and publishes against its own tick. A matching
+   interior deletion can now reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Migrate local reads and writes in groups. Track remaining direct gap
    access in display invalidation, input decoding and input methods.
