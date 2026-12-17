@@ -11537,7 +11537,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       bool atlasMode = mode && !strcmp (mode, "atlas");
       useMetal = verifyMetal || atlasMode || (mode && !strcmp (mode, "1"));
       if (verifyMetal || atlasMode)
-        metalRuns = [[NSMutableArray alloc] init];
+        metalRuns = [[EmacsMetalRecorder alloc] init];
 #endif
       [self setColorSpace:nil];
       [self setDoubleBuffered:db];
@@ -11587,7 +11587,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 
 #ifdef EMACS_CORE
-- (NSMutableArray *)glyphRunsForContext:(CGContextRef)ctx
+- (EmacsMetalRecorder *)glyphRunsForContext:(CGContextRef)ctx
 {
   return ctx == context ? metalRuns : nil;
 }
@@ -11825,7 +11825,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (presenter)
         {
           if (changed)
-            [presenter submit:currentSurface runs:metalRuns];
+            [presenter submit:currentSurface scene:[metalRuns freeze]];
         }
       else
 #endif

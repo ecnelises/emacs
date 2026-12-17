@@ -153,7 +153,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   return YES;
 }
 
-- (BOOL)prepare:(const struct EmacsAtlasGlyph *)glyphs
+- (BOOL)prepare:(const struct emacs_scene_glyph *)glyphs
        count:(NSUInteger)count
         font:(CTFontRef)font
        scale:(CGFloat)scale
@@ -210,7 +210,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       NSUInteger i;
       for (i = 0; i < count; i++)
         {
-          struct EmacsAtlasGlyph g = glyphs[i];
+          struct emacs_scene_glyph g = glyphs[i];
           if (g.phase >= 4)
             return NO;
           NSNumber *key = @(4u * g.glyph + g.phase);
@@ -269,7 +269,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
               vertexCount:4 instanceCount:count];
 }
 
-- (BOOL)draw:(const struct EmacsAtlasGlyph *)glyphs
+- (BOOL)draw:(const struct emacs_scene_glyph *)glyphs
        count:(NSUInteger)count
         font:(CTFontRef)font
        scale:(CGFloat)scale
@@ -287,7 +287,7 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   return YES;
 }
 
-- (BOOL)drawMatching:(const struct EmacsAtlasGlyph *)glyphs
+- (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
               pixels:(const unsigned char *)pixels stride:(size_t)stride
                 size:(MTLSize)size regions:(struct emacs_regions *)regions

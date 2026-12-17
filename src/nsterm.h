@@ -462,7 +462,7 @@ enum ns_return_frame_mode
 
 @class EmacsToolbar;
 @class EmacsLayer;
-@class EmacsMetalPresenter;
+@class EmacsMetalPresenter, EmacsMetalRecorder;
 
 #ifdef NS_IMPL_COCOA
 @interface EmacsView : NSView <NSTextInput, NSTextInputClient, NSWindowDelegate>
@@ -760,7 +760,7 @@ enum ns_return_frame_mode
 #ifdef EMACS_CORE
   EmacsMetalPresenter *presenter;
   bool useMetal, verifyMetal;
-  NSMutableArray *metalRuns;
+  EmacsMetalRecorder *metalRuns;
   uint64_t scanBands;
 #endif
   CGContextRef context;
@@ -773,7 +773,7 @@ enum ns_return_frame_mode
 - (CGContextRef) getTrackedContext;
 #ifdef EMACS_CORE
 - (void)noteWrite:(NSRect)rect;
-- (NSMutableArray *)glyphRunsForContext:(CGContextRef)ctx;
+- (EmacsMetalRecorder *)glyphRunsForContext:(CGContextRef)ctx;
 - (EmacsMetalPresenter *)metalPresenter;
 #endif
 @end

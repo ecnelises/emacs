@@ -3688,10 +3688,18 @@ EMACS_COCOA_METAL=atlas cmake --build --preset cocoa --target check-cocoa-gui
 ```
 
 The mac-ct driver records up to 128 ordinary text runs per update.
-Each contains at most 256 glyph IDs, backing positions, phases, scale
-and a retained font. The presenter snapshots these records with their
-source surface. Coalescing replaces the pair together. The render queue
-visits runs in redisplay order and switches pages as the font changes.
+Each contains at most 256 glyph IDs, backing positions and phases.
+The C++23 recorder in `src/core/glyph-scene.h` packs these into a
+single geometry array with ordered commands carrying offsets, font
+indices, scale and ink. The Objective-C++ bridge in `src/nsframescene.mm`
+seals the arrays by transferring ownership to an immutable frame and
+retains the matching CoreText fonts. Only the producer touches the
+recorder. Failed appends leave the earlier commands intact. The frame
+outlives reads of its geometry and fonts on the serial queue. No Lisp
+objects enter the scene and no Lisp callbacks enter the C++ bridge.
+The presenter snapshots the scene with its source surface. Coalescing
+replaces the pair together. The render queue visits runs in redisplay
+order and switches pages as the font changes.
 It builds coverage masks with the editor's bitmap smoothing because
 alpha-only CoreText contexts can produce different edges.
 
@@ -3713,6 +3721,35 @@ plus one. Adjacent rectangles can touch without leaving a gap. The
 once across shuffled tiles and 300 randomized layouts. Whole-frame
 GPU readback checks the combined result, including scroll copies,
 cursor changes and decorations.
+
+### Glyph scene verification
+
+`core.glyph-scene` holds a frame of 32,768 glyphs on two reader threads
+while the writer seals 100 successors. It also checks rejection of
+invalid phases and scales, clear and reuse. The test passed with
+ASan/UBSan and separately with TSan. Cocoa and Metal verification passed
+190 and 194 cases respectively. GPU readback matched 32 surfaces,
+including a mixed-font run. The window was occluded for that verification
+run. No visible refresh rate can be inferred from it.
+
+```sh
+ctest --preset core -R core.glyph-scene
+cmake --build --preset cocoa --target benchmark-cocoa-scene
+```
+
+The standalone benchmark records and seals 80 lines of 80 glyphs, all
+with the same font. It excludes shaping, rasterization and presentation.
+On ARM64 macOS, median time per frame over five batches of 2,000 frames
+after one warmup batch fell from 17.482 µs at `3ea46128b9a` to 14.210 µs.
+To repeat the baseline, compile the current `test/core/scene-record.m`
+against that revision's headers and link the Cocoa build's
+`CMakeFiles/temacs.dir/src/ns*.o` and `libemacs_core.a` with the
+frameworks listed for `scene_record_bench`.
+
+No Elisp or Scheme changes are required. This scene covers atlas
+candidates only. Other content still depends on Cocoa pixels. A complete
+scene needs ordered fills, decorations, selection and cursor operations,
+layout invalidation and terminal consumers.
 
 ### Reusing text on the editor thread
 

@@ -6,13 +6,8 @@
 
 /* One serial encoder owns the cache.  Coordinates are backing pixels
    measured from the top left.  Color is straight RGBA in target space.  */
-struct EmacsAtlasGlyph
-{
-  CGGlyph glyph;
-  uint16_t phase;
-  int x, baseline;
-};
-_Static_assert (sizeof (struct EmacsAtlasGlyph) == 12, "geometry keys must have no padding");
+#include "core/glyph-scene.h"
+_Static_assert (sizeof (struct emacs_scene_glyph) == 12, "geometry keys must have no padding");
 
 @interface EmacsGlyphAtlas : NSObject
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
@@ -20,7 +15,7 @@ _Static_assert (sizeof (struct EmacsAtlasGlyph) == 12, "geometry keys must have 
 - (void)beginFrame;
 /* Encode one ordered run into a BGRA8Unorm render pass.  On failure
    nothing has been drawn and the caller can use the original run.  */
-- (BOOL)draw:(const struct EmacsAtlasGlyph *)glyphs
+- (BOOL)draw:(const struct emacs_scene_glyph *)glyphs
        count:(NSUInteger)count
         font:(CTFontRef)font
        scale:(CGFloat)scale
@@ -30,7 +25,7 @@ _Static_assert (sizeof (struct EmacsAtlasGlyph) == 12, "geometry keys must have 
 /* Encode a byte-exact opaque rectangle using a per-run color table.
    Pixels must be read-locked BGRA.  Reserve the ink rectangle
    in REGIONS before emitting any geometry.  */
-- (BOOL)drawMatching:(const struct EmacsAtlasGlyph *)glyphs
+- (BOOL)drawMatching:(const struct emacs_scene_glyph *)glyphs
                count:(NSUInteger)count font:(CTFontRef)font scale:(CGFloat)scale
               pixels:(const unsigned char *)pixels stride:(size_t)stride
                 size:(MTLSize)size regions:(struct emacs_regions *)regions

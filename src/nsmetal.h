@@ -4,10 +4,28 @@
 
 #import <CoreText/CoreText.h>
 
+#include "core/glyph-scene.h"
+
+/* Geometry views remain valid for the lifetime of the immutable scene.  */
+@interface EmacsMetalScene : NSObject
+@property (readonly) NSUInteger count;
+@property (readonly) const struct emacs_glyph_command *commands;
+@property (readonly) const struct emacs_scene_glyph *glyphs;
+- (CTFontRef)fontAtIndex:(NSUInteger)index;
+@end
+
+@interface EmacsMetalRecorder : NSObject
+@property (readonly) NSUInteger count;
+- (void)removeAllObjects;
+- (BOOL)append:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
+          font:(CTFontRef)font scale:(CGFloat)scale ink:(uint64_t)ink;
+- (EmacsMetalScene *)freeze;
+@end
+
 @class EmacsMetalPresenter;
 /* Snapshot positions and optionally service a single rectangular clip.
    YES means the bitmap already contains the text.  */
-BOOL emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
+BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presenter,
                          CGContextRef context, uint64_t ink,
                          CTFontRef font, CGFloat scale,
                          CGPoint origin, const CGGlyph *glyphs,
@@ -25,7 +43,7 @@ BOOL emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
    with the latest source read-locked.  Record runs after CGContextFlush.  */
 - (void)repair:(IOSurfaceRef)writer;
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands;
-- (void)submit:(IOSurfaceRef)surface runs:(NSArray *)runs;
+- (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
 - (IOSurfaceRef)latestSurface;
 - (void)detach;

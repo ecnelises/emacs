@@ -51,14 +51,14 @@ exercise (void)
       UniChar c = 'g';
       CGGlyph glyph;
       CHECK (CTFontGetGlyphsForCharacters (font, &c, &glyph, 1));
-      struct EmacsAtlasGlyph run[8];
+      struct emacs_scene_glyph run[8];
       CGContextSaveGState (ctx);
       CGContextScaleCTM (ctx, scale, scale);
       for (int i = 0; i < 8; i++)
         {
           struct emacs_glyph_phase p = emacs_glyph_phase_for ((i % 4 - 2) * 64 / scale, scale);
           int x = 1 + i * 35 + p.pixel, baseline = 34 + row * 48;
-          run[i] = (struct EmacsAtlasGlyph){glyph, p.phase, x, baseline};
+          run[i] = (struct emacs_scene_glyph){glyph, p.phase, x, baseline};
           CGPoint pos = {(x + p.phase * 0.25) / scale, (height - baseline) / scale};
           CTFontDrawGlyphs (font, &glyph, &pos, 1, ctx);
         }
@@ -73,19 +73,19 @@ exercise (void)
           vector_float4 blue = {0, 0, 1, 1};
           CHECK ([atlas draw:run count:8 font:font scale:scale color:blue size:size encoder:encoder]);
           CHECK (atlas.hits == 20);
-          struct EmacsAtlasGlyph fill[256];
+          struct emacs_scene_glyph fill[256];
           for (int i = 0; i < 256; i++)
             {
               UniChar letter = '!' + i / 4;
               CGGlyph other;
               CHECK (CTFontGetGlyphsForCharacters (font, &letter, &other, 1));
-              fill[i] = (struct EmacsAtlasGlyph){other, i % 4, -100, 0};
+              fill[i] = (struct emacs_scene_glyph){other, i % 4, -100, 0};
             }
           CHECK ([atlas draw:fill count:256 font:font scale:scale color:ink size:size encoder:encoder]);
           CHECK (atlas.pages == 4 && atlas.misses == 12 + 252 + 256);
           /* A fifth allocation must fall back, but returning to the
              original font and scale can still hit the first page.  */
-          struct EmacsAtlasGlyph offscreen = {glyph, 0, -100, 0};
+          struct emacs_scene_glyph offscreen = {glyph, 0, -100, 0};
           CHECK (![atlas draw:&offscreen count:1 font:font scale:1
                         color:ink size:size encoder:encoder]);
           CHECK ([atlas draw:&offscreen count:1 font:firstFont scale:1
@@ -122,7 +122,7 @@ exercise (void)
       UniChar c = 'g';
       CGGlyph glyph;
       CHECK (CTFontGetGlyphsForCharacters (font, &c, &glyph, 1));
-      struct EmacsAtlasGlyph run = {glyph, 0, -100, 0};
+      struct emacs_scene_glyph run = {glyph, 0, -100, 0};
       vector_float4 ink = {1, 0, 0, 1};
       CHECK ([atlas draw:&run count:1 font:font scale:1
                    color:ink size:size encoder:encoder]);

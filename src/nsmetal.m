@@ -7,14 +7,6 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
-@interface EmacsMetalRun : NSObject
-@property (strong) id font;
-@property CGFloat scale;
-@property (strong) NSData *glyphs;
-@end
-@implementation EmacsMetalRun
-@end
-
 /* Samples belong to the main thread and one layer color space.  */
 static void
 retain_font (const void *font)
@@ -38,12 +30,13 @@ draw_native (void *opaque)
 }
 
 @interface EmacsMetalPresenter ()
-- (BOOL)paint:(EmacsMetalRun *)run context:(CGContextRef)ctx ink:(uint64_t)ink
+- (BOOL)paint:(const struct emacs_scene_glyph *)glyphs count:(size_t)count
+         font:(CTFontRef)font scale:(CGFloat)scale context:(CGContextRef)ctx ink:(uint64_t)ink
          draw:(struct native_draw *)native;
 @end
 
 BOOL
-emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
+emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presenter,
                     CGContextRef context, uint64_t ink, CTFontRef font, CGFloat scale,
                     CGPoint origin, const CGGlyph *glyphs,
                     const CGPoint *positions, int count,
@@ -51,7 +44,7 @@ emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
 {
   if (count < 1 || count > 256 || runs.count >= EMACS_MAX_REGIONS)
     return NO;
-  struct EmacsAtlasGlyph batch[256];
+  struct emacs_scene_glyph batch[256];
   for (int i = 0; i < count; i++)
     {
       double x = (origin.x + positions[i].x) * scale;
@@ -59,16 +52,13 @@ emacs_metal_record (NSMutableArray *runs, EmacsMetalPresenter *presenter,
       if (!(x >= -64 && x <= 65536 && y >= 0 && y <= 65536)
           || y != floor (y) || x * 4 != floor (x * 4))
         return NO;
-      batch[i] = (struct EmacsAtlasGlyph){glyphs[i], (x - floor (x)) * 4,
+      batch[i] = (struct emacs_scene_glyph){glyphs[i], (x - floor (x)) * 4,
                                           floor (x), y};
     }
-  EmacsMetalRun *run = [EmacsMetalRun new];
-  run.font = (__bridge id)font;
-  run.scale = scale;
-  run.glyphs = [NSData dataWithBytes:batch length:sizeof *batch * count];
-  [runs addObject:run];
+  if (![runs append:batch count:count font:font scale:scale ink:ink])
+    return NO;
   struct native_draw native = {context, draw, opaque};
-  return [presenter paint:run context:context ink:ink draw:&native];
+  return [presenter paint:batch count:count font:font scale:scale context:context ink:ink draw:&native];
 }
 
 static void
@@ -97,7 +87,7 @@ static NSUInteger repairErrors;
   dispatch_queue_t render;
   NSMutableArray *busy;
   id latest;
-  NSArray *latestRuns;
+  EmacsMetalScene *latestScene;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches;
   struct emacs_raster_cache *samples;
@@ -146,15 +136,15 @@ static NSUInteger repairErrors;
 /* The mac-ct context has already flipped its text axis.  Map a single
    integral clip back to top-down backing rows.  Fail open to the font
    driver for unusual transforms and large or very short runs.  */
-- (BOOL)paint:(EmacsMetalRun *)run context:(CGContextRef)ctx ink:(uint64_t)ink
+- (BOOL)paint:(const struct emacs_scene_glyph *)glyphs count:(size_t)count
+         font:(CTFontRef)font scale:(CGFloat)scale context:(CGContextRef)ctx ink:(uint64_t)ink
          draw:(struct native_draw *)native
 {
-  size_t count = run.glyphs.length / sizeof (struct EmacsAtlasGlyph);
   if (!cacheEnabled || failed || count < 8)
     return NO;
   CGAffineTransform t = CGContextGetCTM (ctx);
   size_t height = CGBitmapContextGetHeight (ctx);
-  if (t.a != run.scale || t.d != t.a || t.b || t.c || t.tx || t.ty != height)
+  if (t.a != scale || t.d != t.a || t.b || t.c || t.tx || t.ty != height)
     return NO;
   CGRect clip = CGContextConvertRectToDeviceSpace (ctx, CGContextGetClipBoundingBox (ctx));
   if (CGRectIsEmpty (clip) || !CGRectEqualToRect (clip, CGRectIntegral (clip))
@@ -170,8 +160,8 @@ static NSUInteger repairErrors;
 
   /* Pixel-integral translations preserve the subpixel phase.  A line
      moved by scrolling can therefore reuse the same sample.  */
-  struct EmacsAtlasGlyph relative[256];
-  memcpy (relative, run.glyphs.bytes, run.glyphs.length);
+  struct emacs_scene_glyph relative[256];
+  memcpy (relative, glyphs, count * sizeof *glyphs);
   for (size_t i = 0; i < count; i++)
     {
       relative[i].x -= (int)x;
@@ -188,7 +178,7 @@ static NSUInteger repairErrors;
   if (!samples)
     samples = emacs_raster_create (retain_font, CFRelease);
   struct emacs_raster_run raster = {
-    (__bridge const void *)run.font, run.scale, ink, relative, run.glyphs.length,
+    font, scale, ink, relative, count * sizeof *glyphs,
     base, row, rows, stride
   };
   enum emacs_raster_result result
@@ -226,7 +216,7 @@ static NSUInteger repairErrors;
   parent = nil;
   pending = NO;
   latest = nil;
-  latestRuns = nil;
+  latestScene = nil;
   emacs_raster_destroy (samples);
   samples = NULL;
   [stale removeAllObjects];
@@ -368,7 +358,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
-- (BOOL)encode:(id)source runs:(NSArray *)runs serial:(NSUInteger)serial
+- (BOOL)encode:(id)source scene:(EmacsMetalScene *)scene serial:(NSUInteger)serial
          trace:(struct jank_frame)trace
 {
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
@@ -397,9 +387,9 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   struct emacs_regions regions = {.width = width, .height = height};
   NSUInteger glyphCount = 0, mixed = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
-  if (runs.count && !atlas)
+  if (scene.count && !atlas)
     atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device];
-  if (runs.count && atlas
+  if (scene.count && atlas
       && IOSurfaceLock (surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
     {
       MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -408,22 +398,25 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
       id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
       [atlas beginFrame];
-      id previousFont = nil;
+      CTFontRef previousFont = NULL;
       int previousBaseline = -1;
-      for (EmacsMetalRun *run in runs)
+      const struct emacs_glyph_command *list = scene.commands;
+      const struct emacs_scene_glyph *glyphs = scene.glyphs;
+      NSUInteger length = scene.count;
+      for (NSUInteger i = 0; i < length; ++i)
         {
-          NSUInteger count = run.glyphs.length / sizeof (struct EmacsAtlasGlyph);
-          if ([atlas drawMatching:run.glyphs.bytes count:count
-                             font:(__bridge CTFontRef)run.font scale:run.scale
+          const struct emacs_glyph_command *run = &list[i];
+          const struct emacs_scene_glyph *g = glyphs + run->first;
+          CTFontRef font = [scene fontAtIndex:run->font];
+          if ([atlas drawMatching:g count:run->count font:font scale:run->scale
                            pixels:IOSurfaceGetBaseAddress (surface) stride:stride
                              size:extent regions:&regions encoder:encoder])
             {
-              const struct EmacsAtlasGlyph *g = run.glyphs.bytes;
-              if (previousBaseline == g->baseline && previousFont != run.font)
+              if (previousBaseline == g->baseline && previousFont != font)
                 mixed++;
-              previousFont = run.font;
+              previousFont = font;
               previousBaseline = g->baseline;
-              glyphCount += count;
+              glyphCount += run->count;
             }
         }
       [encoder endEncoding];
@@ -490,7 +483,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
     dispatch_async (dispatch_get_main_queue (), ^{
       if (ok)
         {
-          self->candidates += runs.count;
+          self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
           self->mixedSwitches += mixed;
@@ -513,7 +506,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 - (void)enqueueLatest
 {
   id source = latest;
-  NSArray *runs = latestRuns;
+  EmacsMetalScene *scene = latestScene;
   NSUInteger serial = offered;
   struct jank_frame trace = latestTrace;
   [busy addObject:source];
@@ -522,7 +515,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source runs:runs serial:serial trace:trace])
+        if (![self encode:source scene:scene serial:serial trace:trace])
           dispatch_async (dispatch_get_main_queue (), ^{
             [self finish:source success:NO];
           });
@@ -530,10 +523,10 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   });
 }
 
-- (void)submit:(IOSurfaceRef)surface runs:(NSArray *)runs
+- (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
 {
   latestTrace = jank_capture_frame ();
-  latestRuns = [runs copy];
+  latestScene = scene;
   offered++;
   latest = (__bridge id)surface;
   if (failed)

@@ -3213,7 +3213,7 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
           && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
         {
           EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
-          NSMutableArray *runs = [layer glyphRunsForContext:context];
+          EmacsMetalRecorder *runs = [layer glyphRunsForContext:context];
           if (runs)
             {
               /* Overlap draws can have a two-rectangle clip.  */

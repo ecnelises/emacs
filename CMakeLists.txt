@@ -83,6 +83,10 @@ if(BUILD_TESTING)
   add_test(NAME core.utf16 COMMAND utf16_test)
 
   find_package(Threads REQUIRED)
+  add_executable(glyph_scene_test test/core/glyph-scene.cpp)
+  target_link_libraries(glyph_scene_test PRIVATE emacs_core Threads::Threads)
+  add_test(NAME core.glyph-scene COMMAND glyph_scene_test)
+
   add_executable(snapshot_readers_test test/core/snapshot-readers.cpp)
   target_link_libraries(snapshot_readers_test PRIVATE emacs_core Threads::Threads)
   add_test(NAME core.snapshot-readers COMMAND snapshot_readers_test)
