@@ -3011,6 +3011,48 @@
                 (primitive-undo 1 buffer-undo-list)
                 (should (equal old (buffer-string)))))))))))
 
+(ert-deftest core-snapshot-decode-unicode-slices ()
+  (let ((translation (make-translation-table '((?x . ?y)))))
+    (dolist (base '(undecided japanese-shift-jis chinese-big5 emacs-mule us-ascii
+                    korean-iso-8bit iso-2022-jp iso-latin-1))
+      (dolist (body (list "x\r\n" "x漢𠀀\r\n" "x\e$B4A\e(B" "x\016A\017"
+                          (concat (make-string 32764 ?x) "\r\n\r漢𠀀\n")))
+        (dolist (coding (list base (coding-system-change-eol-conversion base 'dos)))
+          (ert-info ((format "%s, %d chars" coding (length body)))
+            (let ((standard-translation-table-for-decode
+                   (and (equal body "x\r\n") translation))
+                  reference)
+              (dolist (flat '(t nil))
+                (with-temp-buffer
+                  (when flat (core-test-use-gap))
+                  (insert "前" (propertize body 'test-source t) "後")
+                  (narrow-to-region 2 (1- (point-max)))
+                  (buffer-enable-undo)
+                  (let* ((end (copy-marker (point-max) t))
+                         (last-code-conversion-error nil)
+                         (output (decode-coding-region 2 end coding t))
+                         (info (list last-coding-system-used last-code-conversion-error
+                                     (multibyte-string-p output)))
+                         (last-code-conversion-error nil)
+                         (size (decode-coding-region 2 end coding))
+                         (state (list info size last-coding-system-used
+                                      last-code-conversion-error (point)
+                                      (marker-position end))))
+                    (if flat
+                        (setq reference (list state output (buffer-string)))
+                      (should (equal state (car reference)))
+                      (should (equal-including-properties output (nth 1 reference)))
+                      (should (equal-including-properties (buffer-string)
+                                                          (nth 2 reference)))
+                      (primitive-undo 1 buffer-undo-list)
+                      (should (equal (buffer-string) body))
+                      (should (get-text-property 2 'test-source)))))))))))))
+
+(ert-deftest core-snapshot-decode-slice-lifetime ()
+  (dolist (coding '(undecided japanese-shift-jis chinese-big5 emacs-mule
+                    us-ascii korean-iso-8bit iso-2022-jp))
+    (core-snapshot--decode-source-lifetime (make-string 17000 ?𠀀) coding)))
+
 (ert-deftest core-snapshot-decode-in-place-detection ()
   (dolist (coding '(undecided raw-text raw-text-dos utf-16 utf-8-dos))
     (dolist (body (list "a\r\nb\r" "漢𠀀\r\n" "\0A\0B" (concat (make-string 65537 ?x) "\r\n")))

@@ -2625,7 +2625,7 @@ Unicode root before running destination hooks. Each decoder keeps its
 state across leaf and output buffer boundaries. ISO-2022 designations,
 JIS pairs and UTF-16 code units can straddle a leaf. Backtracking uses
 offsets into the same version, including the final flush. Output and annotations
-still use the existing conversion buffer.
+use the existing conversion buffer when a shared slice cannot represent them.
 
 A DOS decoder holds a trailing CR only when more input can follow.
 Reading the next character eagerly used to lose a non-byte scalar
@@ -2654,6 +2654,52 @@ The 1 MiB median increased by 0.059 ms. All twelve new reads kept
 the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
+
+### Sharing decoded Unicode regions
+
+After detection, a final block on a pinned Unicode root can share a
+selection when every scalar passes through unchanged except for EOL
+conversion. This works for raw text, UTF-8, Emacs Mule, ASCII mappings
+in Shift JIS, Big5 and charset decoders, and ISO-2022 in the ASCII
+state without shift or escape controls. ISO-2022 checks just the
+selected byte spans. Undecided uses the resolved decoder. Non-byte
+scalars still report invalid input where the general decoder does.
+
+The slice shares text only. Charset annotations, translations, post-read
+hooks and state changes require the general decoder. In particular,
+ISO-8859-1 can annotate even ASCII. A separate destination hook can
+erase the source and run GC before slicing. The retained version supplies
+both newline evidence and text. Replacement still runs change hooks and
+records undo. A string result must copy its final bytes.
+
+On macOS ARM64, each Terminal process decodes a 16 MiB selection into
+five fresh buffers. Each MiB contains 262143 supplementary Han scalars
+followed by two ASCII letters and CRLF. The table compares the median of
+three process medians against `cd945d1e89d`. Peak RSS includes setup
+and is also the median of three runs. These measurements cover already
+decoded Unicode with sparse newlines, not external encoded files.
+
+```sh
+for coding in undecided japanese-shift-jis chinese-big5 emacs-mule us-ascii korean-iso-8bit iso-2022-jp
+do
+  for trial in 1 2 3
+  do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-raw-region 16 '$coding)" || exit 1
+  done
+done
+```
+
+| Coding | Previous ms | Shared ms | Previous peak MiB | Shared peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| undecided | 92.821 | 1.814 | 76.5 | 44.2 |
+| japanese-shift-jis | 94.336 | 1.070 | 76.4 | 44.1 |
+| chinese-big5 | 92.456 | 1.085 | 76.7 | 44.1 |
+| emacs-mule | 87.356 | 1.092 | 76.6 | 44.1 |
+| us-ascii | 93.837 | 1.139 | 76.6 | 44.1 |
+| korean-iso-8bit | 100.210 | 2.338 | 76.6 | 44.1 |
+| iso-2022-jp | 98.780 | 2.246 | 76.6 | 44.1 |
 
 ### Emacs Mule and CCL region input
 

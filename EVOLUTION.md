@@ -483,6 +483,9 @@ moving the source gap. Emacs Mule and CCL now read across leaves too.
 A movable source without a Unicode root still requires a private copy.
 Remove workarounds that reinsert a character after a lone CR when using
 `emacs-mule-dos`. Elisp and Scheme signatures are unchanged.
+When only line endings change, eligible decoders now reuse Unicode
+leaves after detection. Character translation and charset annotations
+still take the general path. See [eligibility and timings](BUFFER.md#sharing-decoded-unicode-regions).
 See [Mule and CCL measurements](BUFFER.md#emacs-mule-and-ccl-region-input).
 See [selection measurements](BUFFER.md#region-reads).
 
