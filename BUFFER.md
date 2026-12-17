@@ -2078,6 +2078,20 @@ visits per process, using separate processes for each build and size.
 | 100 | 355.892 | 323.845 |
 | 500 | 1785.774 | 1609.685 |
 
+### Replacement callbacks and coordinates
+
+During `insert-file-contents` with REPLACE, a temporary rooted marker
+tracks the destination across deletion callbacks. Its insertion affinity
+is before new text at that boundary. A hook can edit earlier text or
+trigger GC without changing which bytes are selected from the decoded
+source. Byte-based deletions now resolve both endpoints after preparation
+even when a hook changed byte widths without changing character counts.
+The UTF-8 and UTF-16 tests exercise a narrowed buffer and supplementary
+characters while retaining deferred storage. Elisp and Scheme callers
+keep the same arguments. Hooks should leave the replacement boundary
+accessible. Losing the destination signals an error and does not roll
+back prior hook edits or the deletion.
+
 ### Reloading UTF-8 into shared leaves
 
 For a regular file with resolved `utf-8-unix` coding and a current

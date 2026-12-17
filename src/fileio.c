@@ -4390,6 +4390,30 @@ xlseek (emacs_fd fd, off_t pos, int whence, Lisp_Object filename)
   return newpos;
 }
 
+/* A deletion hook may edit elsewhere and move the physical split.
+   Follow the original boundary through those edits, including byte
+   shifts from supplementary characters.  */
+static ptrdiff_t
+delete_file_change (ptrdiff_t *first, ptrdiff_t last)
+{
+  ptrdiff_t pos = BYTE_TO_CHAR (*first);
+  if (*first == last)
+    return pos;
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object anchor = Fcopy_marker (make_fixnum (pos), Qnil);
+  record_gc_roots (&anchor, 1);
+  del_range_byte (*first, last);
+  if (XMARKER (anchor)->buffer != current_buffer)
+    error ("File replacement lost its destination");
+  pos = marker_position (anchor);
+  *first = marker_byte_position (anchor);
+  unchain_marker (XMARKER (anchor));
+  unbind_to (depth, Qnil);
+  if (pos < BEGV || pos > ZV)
+    error ("File replacement outside accessible range");
+  return pos;
+}
+
 /* FIXME: insert-file-contents should be split with the top-level moved to
    Elisp and only the core kept in C.  */
 
@@ -5011,9 +5035,7 @@ by calling `format-decode', which see.  */)
                is modified while we read it, so we bind buffer-file-name
                instead.  */
             specbind (Qbuffer_file_name, Qnil);
-	  del_range_byte (same_at_start, same_at_end);
-	  /* Insert from the file at the proper position.  */
-	  temp = BYTE_TO_CHAR (same_at_start);
+          temp = delete_file_change (&same_at_start, same_at_end);
 	  SET_PT_BOTH (temp, same_at_start);
           unbind_to (this_count, Qnil);
 
@@ -5158,17 +5180,10 @@ by calling `format-decode', which see.  */)
       if (!NILP (visit) && BEG == BEGV && Z == ZV)
         /* See previous specbind for the reason behind this.  */
         specbind (Qbuffer_file_name, Qnil);
-      if (same_at_end != same_at_start)
-	{
-	  del_range_byte (same_at_start, same_at_end);
-	  temp = GPT;
-	  eassert (same_at_start == GPT_BYTE);
-	  same_at_start = GPT_BYTE;
-	}
-      else
-	{
-	  temp = same_at_end_charpos;
-	}
+      /* The conversion buffer has its own immutable source coordinates.
+         Never recompute its offset from the edited destination.  */
+      ptrdiff_t source_first = same_at_start - BEGV_BYTE + BEG_BYTE;
+      temp = delete_file_change (&same_at_start, same_at_end);
       /* Insert from the file at the proper position.  */
       SET_PT_BOTH (temp, same_at_start);
 #ifdef EMACS_CORE
@@ -5188,10 +5203,8 @@ by calling `format-decode', which see.  */)
 #endif
         {
           struct buffer *source = XBUFFER (conversion_buffer);
-          ptrdiff_t first = same_at_start - BEGV_BYTE + BEG_BYTE;
-          ptrdiff_t start = buf_bytepos_to_charpos (source, first);
-          ptrdiff_t limit = buf_bytepos_to_charpos (source, first + inserted);
-          eassert (start == temp - (BEGV - BEG));
+          ptrdiff_t start = buf_bytepos_to_charpos (source, source_first);
+          ptrdiff_t limit = buf_bytepos_to_charpos (source, source_first + inserted);
           insert_from_buffer (source, start, limit - start, false);
         }
       /* Set `inserted' to the number of inserted characters.  */

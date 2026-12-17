@@ -2403,6 +2403,42 @@
               (should (equal expected (buffer-string)))
               (should (equal "a𠀀b" (internal--snapshot-copy-text old))))))))))
 
+(ert-deftest core-snapshot-file-replace-reentrant ()
+  ;; The deletion callback edits a different part of the same document.
+  ;; The source offset is frozen, but the destination follows the edit.
+  (dolist (coding '(utf-8-unix utf-16le-with-signature-unix))
+    (ert-with-temp-file path
+      (let ((coding-system-for-read coding)
+            (coding-system-for-write coding))
+        (write-region "甲前新𠀀後" nil path nil 'silent)
+        (dolist (before '(nil t))
+          (with-temp-buffer
+            (insert "外甲前旧後外")
+            (narrow-to-region 2 (1- (point-max)))
+            (let ((before-change-functions
+                   (when before
+                     (list (lambda (first last)
+                             (when (< first last)
+                               ;; Same scalar count, different byte offsets.
+                               (save-excursion
+                                 (goto-char (point-min))
+                                 (delete-char 1)
+                                 (insert "🦊")
+                                 (garbage-collect)))))))
+                  (after-change-functions
+                   (unless before
+                     (list (lambda (_start _end old)
+                             (when (> old 0)
+                               (save-excursion
+                                 (goto-char (point-min))
+                                 (insert "🦊")
+                                 (garbage-collect))))))))
+              (should (= 2 (cadr (insert-file-contents path nil nil nil t)))))
+            (widen)
+            (should (equal (buffer-string)
+                           (if before "外🦊前新𠀀後外" "外🦊甲前新𠀀後外")))
+            (should (internal--buffer-view-deferred-p))))))))
+
 (ert-deftest core-snapshot-file-replace-decoded ()
   (dolist (coding '(utf-8-unix utf-16le-with-signature-unix))
     (let* ((head (concat (make-string 50000 ?字) "か\u3099"))

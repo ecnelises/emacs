@@ -2107,26 +2107,10 @@ del_range_byte (ptrdiff_t from_byte, ptrdiff_t to_byte)
   from = BYTE_TO_CHAR (from_byte);
   to = BYTE_TO_CHAR (to_byte);
 
-  {
-    ptrdiff_t old_from = from, old_to = Z - to;
-    ptrdiff_t range_length = to - from;
-    prepare_to_modify_buffer (from, to, &from);
-    to = from + range_length;
-
-    if (old_from != from)
-      from_byte = CHAR_TO_BYTE (from);
-    if (to > ZV)
-      {
-	to = ZV;
-	to_byte = ZV_BYTE;
-      }
-    else if (old_to == Z - to)
-      to_byte = CHAR_TO_BYTE (to);
-  }
-
-  del_range_2 (from, from_byte, to, to_byte, 0);
-  signal_after_change (from, to - from, 0);
-  update_compositions (from, from, CHECK_HEAD);
+  /* A callback can replace an earlier character with a different
+     width without moving either character position.  Resolve both
+     byte positions against the version left by the callback.  */
+  del_range_1 (from, to, true, false);
 }
 
 /* Like del_range_1, but positions are specified both as charpos
@@ -2152,20 +2136,8 @@ del_range_both (ptrdiff_t from, ptrdiff_t from_byte,
 
   if (prepare)
     {
-      ptrdiff_t old_from = from, old_to = Z - to;
-      ptrdiff_t range_length = to - from;
-      prepare_to_modify_buffer (from, to, &from);
-      to = from + range_length;
-
-      if (old_from != from)
-	from_byte = CHAR_TO_BYTE (from);
-      if (to > ZV)
-	{
-	  to = ZV;
-	  to_byte = ZV_BYTE;
-	}
-      else if (old_to == Z - to)
-	to_byte = CHAR_TO_BYTE (to);
+      del_range_1 (from, to, true, false);
+      return;
     }
 
   del_range_2 (from, from_byte, to, to_byte, 0);
