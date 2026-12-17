@@ -4098,7 +4098,9 @@ re_match_at (struct re_pattern_buffer *bufp, struct re_input *input,
   if (0 < re_nsub)
     {
       regstart = SAFE_ALLOCA ((re_nsub * 4 + 1) * sizeof *regstart);
-      regend = regstart + num_regs;
+      /* Each array uses only slots 1 through RE_NSUB.  Its unused
+         slot zero overlaps the preceding array’s final element.  */
+      regend = regstart + re_nsub;
       best_regstart = regend + re_nsub;
       best_regend = best_regstart + re_nsub;
 

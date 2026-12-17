@@ -4956,6 +4956,7 @@ init_buffer_once (void)
      means Qnil, we have to initialize them explicitly.  */
   bset_name (&buffer_local_flags, make_fixnum (0));
   bset_last_name (&buffer_local_flags, make_fixnum (0));
+  buffer_local_flags.snapshot_root_ = make_fixnum (0);
   bset_mark (&buffer_local_flags, make_fixnum (0));
   bset_local_var_alist (&buffer_local_flags, make_fixnum (0));
   bset_keymap (&buffer_local_flags, make_fixnum (0));

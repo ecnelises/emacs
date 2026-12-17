@@ -142,7 +142,14 @@ shrink_regexp_cache (void)
     if (!cp->busy)
       {
         cp->buf.allocated = cp->buf.used;
-        cp->buf.buffer = xrealloc (cp->buf.buffer, cp->buf.used);
+        if (cp->buf.used)
+          cp->buf.buffer = xrealloc (cp->buf.buffer, cp->buf.used);
+        else
+          {
+            /* realloc (p, 0) can free P and return NULL under ASan.  */
+            xfree (cp->buf.buffer);
+            cp->buf.buffer = NULL;
+          }
       }
 }
 
