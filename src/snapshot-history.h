@@ -71,6 +71,9 @@ extern void insert_snapshot_text (Lisp_Object);
 extern void replace_decoded_range (ptrdiff_t, ptrdiff_t, Lisp_Object);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
 extern void publish_buffer_edit (Lisp_Object);
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+extern void publish_buffer_splice (Lisp_Object, ptrdiff_t, ptrdiff_t);
+#endif
 extern void publish_buffer_root (struct buffer *, Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.

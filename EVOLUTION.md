@@ -623,14 +623,18 @@ the cost of retaining versions from the cost of filling the editor gap.
 ### Deferred writable text
 
 On malloc-backed builds, the base buffer and its indirect views can
-release the entire writable allocation. A null text pointer now
-represents a logical split backed by the published full Unicode root.
-Even a one-character insertion into an empty indexed buffer can use
-this path. Raw access allocates space for the current text, gap and
-terminator on demand. The first pointer request can therefore fail
-under memory pressure. A splice with no writable allocation caps its
-remaining gap at 2000 bytes before after-change hooks. Elisp code
-must not infer allocation size or deletion length from `gap-size`.
+release the entire writable allocation. Direct Unicode insertions,
+deletions, replacements and decoded fragments publish the new Rope
+without reserving space in a gap. Its indexes determine both buffer
+lengths. A raw address request may still allocate and fill a complete
+view on demand and can fail under memory pressure.
+
+After a direct splice, `gap-size` returns zero and `gap-position` is
+a hint for a future raw view. Elisp callers should use `buffer-size`
+for character counts, `position-bytes` for byte coordinates and change
+hook arguments for edit lengths. Scheme offsets are unchanged. Buffer
+access fontification that modifies text while preparing a deletion
+invalidates the pending deletion. Keep these hooks property-only.
 
 During a descending snapshot batch, intermediate roots share the
 inserted ranges with the frozen result. Change hooks can inspect or

@@ -1195,6 +1195,7 @@
                           core-snapshot-compact-edges
                           core-snapshot-growth-paste
                           core-snapshot-growth-replace
+                          core-snapshot-direct-splice core-snapshot-delete-reentrant-undo
                           core-snapshot-growth-reentrant-undo
                           core-snapshot-middle-edits
                           core-snapshot-file-direct-range

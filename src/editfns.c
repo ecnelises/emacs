@@ -919,7 +919,7 @@ is in effect, in which case it is less.  */)
 }
 
 DEFUN ("gap-position", Fgap_position, Sgap_position, 0, 0, 0,
-       doc: /* Return the position of the gap, in the current buffer.
+       doc: /* Return the physical split or the next raw layout hint in this buffer.
 See also `gap-size'.  */)
   (void)
 {
@@ -929,7 +929,7 @@ See also `gap-size'.  */)
 }
 
 DEFUN ("gap-size", Fgap_size, Sgap_size, 0, 0, 0,
-       doc: /* Return the size of the current buffer's gap.
+       doc: /* Return the reserved gap size, zero after a direct Rope splice.
 See also `gap-position'.  */)
   (void)
 {
@@ -1737,6 +1737,37 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   return result;
 }
 
+static void
+install_full_root (struct buffer *owner, Lisp_Object root,
+                   struct emacs_rope_position end)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  s->characters = end.character;
+  s->bytes = end.byte;
+  XSETBUFFER (s->source, owner);
+  s->version = BUF_CHARS_MODIFF (owner);
+  s->begin = BEG;
+  install_snapshot (root, BEG_BYTE);
+}
+
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+/* The immutable successor owns both document dimensions.  The split
+   hint is used only if a later consumer requests a contiguous view.  */
+void
+publish_buffer_splice (Lisp_Object root, ptrdiff_t hint, ptrdiff_t hint_byte)
+{
+  struct emacs_rope_position end = emacs_rope_end (XSNAPSHOT (root)->rope);
+  eassert (!current_buffer->text->beg);
+  Z = BEG + end.character;
+  Z_BYTE = BEG_BYTE + end.byte;
+  GPT = hint;
+  GPT_BYTE = hint_byte;
+  GAP_SIZE = 0;
+  eassert (hint <= Z && hint_byte <= Z_BYTE);
+  install_full_root (XBUFFER (snapshot_owner ()), root, end);
+}
+#endif
+
 /* Bind a fresh full version without switching buffers.  An unindexed
    incoming layout has no reusable baseline in its new owner.  */
 void
@@ -1754,12 +1785,7 @@ publish_buffer_root (struct buffer *owner, Lisp_Object root)
   struct emacs_rope_position end = emacs_rope_end (s->rope);
   eassert (end.character == BUF_Z (owner) - BEG
            && end.byte == BUF_Z_BYTE (owner) - BEG_BYTE);
-  s->characters = end.character;
-  s->bytes = end.byte;
-  XSETBUFFER (s->source, owner);
-  s->version = BUF_CHARS_MODIFF (owner);
-  s->begin = BEG;
-  install_snapshot (root, BEG_BYTE);
+  install_full_root (owner, root, end);
 }
 
 /* The new buffer need not be current.  Avoid switching views or
@@ -2131,7 +2157,7 @@ static void apply_snapshot_edit (ptrdiff_t, ptrdiff_t, Lisp_Object, ptrdiff_t,
                                  const struct snapshot_span *);
 
 /* Build the complete immutable result before invoking any hook.  The
-   gap writer consumes only spans from that result, never the proposal.  */
+   writer consumes only spans from that result, never the proposal.  */
 static Lisp_Object
 derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
 {

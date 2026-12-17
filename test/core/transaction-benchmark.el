@@ -414,6 +414,32 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                            (internal--buffer-view-deferred-p)
                            (if (and before after) (- after before) "unknown")))))))))
 
+(defun core-benchmark-direct-splice (mib)
+  "Time 200 pairs of distant edits without materializing MIB MiB of text."
+  (require 'cf-emacs-refactoring)
+  (let ((jank-profiler-enabled t)
+        (gc-cons-threshold most-positive-fixnum)
+        (chunk (make-string (* 256 1024) ?𠀀))
+        (count 200) samples)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((n (buffer-size)))
+        (dotimes (_ 7)
+          (garbage-collect)
+          (jank-profiler-reset)
+          (let ((start (current-time)))
+            (dotimes (i count)
+              (goto-char (1+ (% (* i 15485863) n)))
+              (insert "語😀")
+              (delete-char -2))
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (and (internal--buffer-view-deferred-p)
+                       (= (buffer-size) n)
+                       (not (assq 'rope-materialize (jank-profiler-summary))))
+            (error "Unexpected materialization")))))
+    (princ (format "%d MiB 200 mixed inserts/deletes median %.3f ms\n"
+                   mib (nth 3 (sort samples #'<))))))
+
 (defun core-benchmark-deferred-growth (mib)
   "Grow an existing MIB MiB deferred buffer and replace two ranges."
   (let ((gc-cons-threshold most-positive-fixnum)

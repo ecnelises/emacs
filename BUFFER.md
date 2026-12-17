@@ -2,8 +2,9 @@
 
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
-The local editor tracks a logical gap. A full Unicode root can
-be its only current copy of the text. Its Lisp snapshots and
+The local editor publishes full Unicode versions directly when the
+writable layout is unpinned. Only a compatibility hint remains after
+these edits. Its Lisp snapshots and
 the C++ buffer use the same leaf, index and edit implementation in
 [snapshot.cpp](src/core/snapshot.cpp).
 
@@ -2403,21 +2404,39 @@ held. The test checks both versions afterward.
 
 ### Distant edits with a live Rope
 
-On the default malloc backend, `prepare_edit_space` can discard a
-populated layout for any splice into nonempty text backed by a full
-current root. A split inside the removed interval already suffices
-when the gap has enough capacity. Otherwise the editor checks for
-quit, reserves net growth and moves the split to the start of the
-edit. The next raw request recreates the anchors. No extra 16 KiB reserve,
-base pointer shift, page padding or crossed-range restore is needed.
+On the default malloc backend the editor builds a complete immutable
+successor first. `prepare_splice` checks for quit and discards any
+unlocked writable view. `commit_splice` publishes the successor after
+the view and modification tick have been updated. Both global endpoints
+come from the Rope. No gap movement, net growth calculation or temporary
+deletion occurs on this path. Insertion point affinity remains distinct
+for decoded runs. Replacement notifications use the inserted character
+count. A deletion rejects stale coordinates if recording the old text
+invoked a fontification callback that changed it.
 
-The old root still describes the entire text if preparation fails.
-A raw fallback requests the old bytes before changing lengths. During
-publication the new root supplies both surviving sides. A subsequent
-legacy address request can still materialize the entire buffer.
-Pinned layouts, raw decoder growth and buffers lacking a full root
-retain ordinary gap operations. Their allocations still scale with
-text size.
+The old root describes the entire document until publication.
+`gap-size` is zero immediately after a direct edit. `gap-position` is a
+compatibility hint for the next materialization. Pinned layouts, staged
+decoder bytes, raw edits and buffers lacking a full root still require
+writable storage. Their allocations can scale with document size.
+
+Use the following command with the Cocoa and Terminal presets. The
+benchmark builds a Unicode buffer in 1 MiB chunks. It times 200 pairs
+of widely spaced insertions and deletions with undo disabled, rejects
+a full materialization and reports the median of seven samples.
+These are batch measurements on macOS arm64. The change removes the
+reservation requirement. The timings show little difference.
+
+```sh
+out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-direct-splice '(1 100 1024))"
+```
+
+| MiB | Cocoa c7c80660fdb (ms) | Cocoa direct (ms) | Terminal direct (ms) |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.405 | 0.408 | 0.433 |
+| 100 | 2.085 | 2.059 | 2.207 |
+| 1024 | 6.967 | 6.915 | 6.829 |
 
 The earlier trials below inserted U+20000 repeatedly and took the
 first snapshot, leaving a populated view and the gap at EOF. The
@@ -2450,7 +2469,7 @@ checks short direct reads followed by malformed input. The older
 
 ### Reclaiming space after deletion
 
-Deferred splices bound the logical gap immediately. For remaining
+Direct splices remove the reservation immediately. For remaining
 large layouts, GC checks the base buffer once for all indirect views.
 With a current full Unicode root, it can drop the allocation entirely. Point, gap position, markers and the
 modification tick stay unchanged. Decoder and regexp users can inhibit
