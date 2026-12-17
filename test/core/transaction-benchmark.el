@@ -569,6 +569,32 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
+(defun core-benchmark-auto-decode (mib coding)
+  "Detect and decode MIB MiB across leaves using utf-16, undecided or raw-text."
+  (let* ((n (ash mib 20))
+         (utf16 (eq coding 'utf-16))
+         (expected (cond (utf16 (make-string (/ n 2) ?漢))
+                         ((eq coding 'raw-text) (make-string n ?x))
+                         (t (concat (make-string 32766 ?a) "漢"
+                                    (make-string (- n 32774) ?b)))))
+         (bytes (encode-coding-string expected (if utf16 'utf-16be-unix 'iso-2022-jp)))
+         (jank-profiler-enabled t)
+         samples)
+    (with-temp-buffer
+      (insert "!" bytes "?")
+      (unless (and (= (buffer-size) (+ n 2)) (internal--buffer-view-deferred-p))
+        (error "Expected a deferred input of %d bytes" n))
+      (dotimes (_ 5)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (let* ((start (current-time))
+               (result (decode-coding-region 2 (1- (point-max)) coding t)))
+          (push (* 1000 (float-time (time-since start))) samples)
+          (unless (equal result expected) (error "Unexpected %s output" coding))))
+      (princ (format "%d MiB %s median %.3f ms deferred=%S\n"
+                     mib coding (nth 2 (sort samples #'<))
+                     (internal--buffer-view-deferred-p))))))
+
 (defun core-benchmark-run-decode (mib &optional in-place)
   "Decode 128 KiB of ISO-2022-JP in a MIB MiB document, optionally IN-PLACE."
   (let* ((left (make-string 32766 ?a))

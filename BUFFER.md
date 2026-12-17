@@ -2576,6 +2576,55 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### Detecting the region encoding before allocating input
+
+For a pinned Unicode selection, `undecided` and automatic UTF-16 now
+probe byte offsets on the same immutable root that the decoder reads.
+The ASCII scan stops at controls and checks CRLF across leaf boundaries.
+The selected decoder determines whether a contiguous copy is needed.
+Raw text can copy runs straight to the output or convert one character
+at a time for a unibyte destination. The editor holds the root across
+destination hooks and releases it on unwind.
+
+For codecs still requiring contiguous input, including Emacs Mule and
+the general UTF-8 auto decoder, a cross-leaf copy now emits a
+`rope-materialize` span. This event can describe a selection as well
+as a whole buffer view. Elisp consumers of profiler events should use
+the enclosing decode span and check `internal--buffer-view-deferred-p`
+before inferring that a buffer changed storage. No decoding call or
+Scheme protocol changes are needed.
+
+Use the new benchmark file with f9161683de6 and the current binary.
+
+```sh
+for coding in utf-16 undecided raw-text; do
+  for trial in 1 2 3; do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-auto-decode 8 '$coding)"
+  done
+done
+```
+
+The 8 MiB cases use big-endian UTF-16 without a signature, ISO-2022-JP
+with a designation across leaves and raw ASCII. Each process checks
+five string results. The macOS arm64 Terminal numbers are medians of
+three process medians. Peak RSS includes fixture creation and output.
+
+| Coding | Before ms | After ms | Before peak MiB | After peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| utf-16 | 65.474 | 69.470 | 86.9 | 86.8 |
+| undecided | 59.012 | 64.507 | 83.3 | 75.2 |
+| raw-text | 0.671 | 0.545 | unmeasured | 65.8 |
+
+The raw baseline was taken after the detection change and before raw
+run support. All three cases avoid a selection-sized input allocation.
+Only ISO-2022-JP shows a clear peak reduction among the paired memory
+measurements. Both automatic decoders took longer in this run. Keep
+profiling per-byte traversal and the separate output work buffer.
+The differential tests compare the detected coding and text with
+flat storage, including split controls and non-byte Unicode scalars.
+
 ### General decoders with a separate Rope destination
 
 When the UTF-8 builder cannot handle a conversion, a private work

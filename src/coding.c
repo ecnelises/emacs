@@ -5387,7 +5387,7 @@ encode_coding_ccl (struct coding_system *coding)
 
 static void
 decode_coding_raw_text (struct coding_system *coding,
-                        MAYBE_UNUSED struct detection_input *input)
+                        struct detection_input *input)
 {
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
@@ -5397,7 +5397,7 @@ decode_coding_raw_text (struct coding_system *coding,
   coding->consumed = coding->src_bytes;
   if (eol_dos && !(coding->mode & CODING_MODE_LAST_BLOCK)
       && coding->src_bytes > 0	/* empty source text? */
-      && coding->source[coding->src_bytes - 1] == '\r')
+      && *detection_at (input, coding->src_bytes - 1) == '\r')
     {
       coding->consumed_char--;
       coding->consumed--;
@@ -6575,9 +6575,9 @@ adjust_coding_eol_type (struct coding_system *coding, int eol_seen)
    system.  */
 
 static void
-detect_coding (struct coding_system *coding)
+detect_coding (struct coding_system *coding, struct text_reader *reader)
 {
-  const unsigned char *src, *src_end;
+  ptrdiff_t src, src_end;
   unsigned int saved_mode = coding->mode;
   Lisp_Object found = Qnil;
   Lisp_Object eol_type = CODING_ID_EOL_TYPE (coding->id);
@@ -6586,7 +6586,11 @@ detect_coding (struct coding_system *coding)
   coding->produced = coding->produced_char = 0;
   coding_set_source (coding);
 
-  src_end = coding->source + coding->src_bytes;
+  struct detection_input input = {
+    .reader = reader, .start = reader ? coding->src_pos_byte : 0,
+    .data = coding->source, .multibyte = coding->src_multibyte
+  };
+  src_end = coding->src_bytes;
 
   coding->eol_seen = EOL_SEEN_NONE;
   /* If we have not yet decided the text encoding type, detect it
@@ -6594,7 +6598,7 @@ detect_coding (struct coding_system *coding)
   if (EQ (CODING_ATTR_TYPE (CODING_ID_ATTRS (coding->id)), Qundecided))
     {
       int c, i;
-      struct coding_detection_info detect_info = {0};
+      struct coding_detection_info detect_info = { .input = &input };
       bool null_byte_found = 0, eight_bit_found = 0;
       bool inhibit_nbd = inhibit_flag (coding->spec.undecided.inhibit_nbd,
 				       inhibit_null_byte_detection);
@@ -6603,9 +6607,14 @@ detect_coding (struct coding_system *coding)
       bool prefer_utf_8 = coding->spec.undecided.prefer_utf_8;
 
       coding->head_ascii = 0;
-      for (src = coding->source; src < src_end; src++)
+      for (src = 0; src < src_end; src++)
 	{
-	  c = *src;
+	  src = detection_plain_end (&input, src, src_end, eight_bit_found);
+	  if (!eight_bit_found)
+	    coding->head_ascii = src;
+	  if (src == src_end)
+	    break;
+	  c = *detection_at (&input, src);
 	  if (c & 0x80)
 	    {
 	      eight_bit_found = 1;
@@ -6628,7 +6637,7 @@ detect_coding (struct coding_system *coding)
 			     rare that a binary file conforms to
 			     ISO-2022.  */
 			  src = src_end;
-			  coding->head_ascii = src - coding->source;
+			  coding->head_ascii = src;
 			}
 		      detect_info.rejected |= ~CATEGORY_MASK_ISO_ESCAPE;
 		      break;
@@ -6645,7 +6654,8 @@ detect_coding (struct coding_system *coding)
 		{
 		  if (c == '\r')
 		    {
-		      if (src_end - src > 1 && src[1] == '\n')
+		      if (src_end - src > 1
+                          && *detection_at (&input, src + 1) == '\n')
 			{
 			  coding->eol_seen |= EOL_SEEN_CRLF;
 			  src++;
@@ -6779,6 +6789,7 @@ detect_coding (struct coding_system *coding)
     {
       Lisp_Object coding_systems
 	= AREF (CODING_ID_ATTRS (coding->id), coding_attr_utf_bom);
+      eassert (!reader);
       if (check_ascii (coding) == coding->src_bytes)
 	{
 	  if (CONSP (coding_systems))
@@ -6786,7 +6797,7 @@ detect_coding (struct coding_system *coding)
 	}
       else
 	{
-	  struct coding_detection_info detect_info = {0};
+	  struct coding_detection_info detect_info = { .input = &input };
 	  if (CONSP (coding_systems)
 	      && detect_coding_utf_8 (coding, &detect_info))
 	    {
@@ -6805,7 +6816,7 @@ detect_coding (struct coding_system *coding)
       coding->head_ascii = 0;
       if (CONSP (coding_systems))
 	{
-	  struct coding_detection_info detect_info = {0};
+	  struct coding_detection_info detect_info = { .input = &input };
 	  if (detect_coding_utf_16 (coding, &detect_info))
 	    {
 	      if (detect_info.found & CATEGORY_MASK_UTF_16_LE)
@@ -7071,7 +7082,7 @@ get_translation (Lisp_Object trans, int *buf, int *buf_end, ptrdiff_t *nchars)
 
 static int
 produce_chars (struct coding_system *coding, Lisp_Object translation_table,
-	       bool last_block)
+	       bool last_block, struct detection_input *input)
 {
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
@@ -7157,6 +7168,37 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 	    buf += -c;
 	}
       carryover = buf_end - buf;
+    }
+  else if (input && input->reader)
+    {
+      /* Raw text from a pinned Unicode root cannot overlap the output.
+         An all-ASCII selection has identical byte and character counts.
+         Match ONE_MORE_BYTE for non-byte characters in unibyte output.  */
+      ptrdiff_t bytes = (coding->dst_multibyte
+                         ? coding->consumed : coding->consumed_char);
+      if (bytes > dst_end - dst)
+        dst = alloc_destination (coding, bytes - (dst_end - dst), dst);
+      ptrdiff_t pos = 0;
+      if (coding->src_multibyte && !coding->dst_multibyte)
+        while (pos < coding->consumed)
+          {
+            int c = input_next (input, &pos, true);
+            if (c < 0)
+              record_conversion_result (coding, CODING_RESULT_INVALID_SRC);
+            *dst++ = c;
+          }
+      else
+        while (pos < coding->consumed)
+          {
+            const unsigned char *run = detection_at (input, pos);
+            ptrdiff_t end = min (coding->consumed,
+                                 input->reader->end - input->start);
+            memcpy (dst, run, end - pos);
+            dst += end - pos;
+            pos = end;
+          }
+      eassert (dst - coding->destination == bytes);
+      produced_chars = coding->consumed_char;
     }
   else
     {
@@ -7510,7 +7552,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       };
       coding->decoder (coding, &input);
       coding_set_destination (coding);
-      carryover = produce_chars (coding, translation_table, 0);
+      carryover = produce_chars (coding, translation_table, 0, &input);
       /* Raw text consumes the block in one pass.  Conversion to unibyte
          can report invalid input, masking a pending CR at the end.
          Never replay the prefix.  Leave the CR for carryover below.  */
@@ -7531,7 +7573,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     {
       coding_set_destination (coding);
       coding->charbuf_used = carryover;
-      produce_chars (coding, translation_table, 1);
+      produce_chars (coding, translation_table, 1, NULL);
     }
 
   coding->carryover_bytes = 0;
@@ -7586,7 +7628,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 		}
 	      coding->charbuf[coding->charbuf_used++] = c;
 	    }
-	  produce_chars (coding, Qnil, 1);
+	  produce_chars (coding, Qnil, 1, NULL);
 	}
       else
 	{
@@ -8116,7 +8158,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   coding->detected_utf8_bytes = coding->detected_utf8_chars = -1;
   coding->eol_seen = EOL_SEEN_NONE;
   if (CODING_REQUIRE_DETECTION (coding))
-    detect_coding (coding);
+    detect_coding (coding, NULL);
   attrs = CODING_ID_ATTRS (coding->id);
   if (! disable_ascii_optimization
       && ! coding->src_multibyte
@@ -8515,8 +8557,8 @@ decoder_reads_runs (struct coding_system *coding)
     || coding->decoder == decode_coding_sjis
     || coding->decoder == decode_coding_big5
     || coding->decoder == decode_coding_iso_2022
-    || (coding->decoder == decode_coding_utf_16
-        && CODING_UTF_16_BOM (coding) != utf_detect_bom);
+    || coding->decoder == decode_coding_raw_text
+    || coding->decoder == decode_coding_utf_16;
 }
 
 /* Every file decoder can consume contiguous input in a private buffer,
@@ -8528,7 +8570,7 @@ coding_can_stage_file (void)
   return !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
 }
 
-/* INPUT is pinned until conversion unwinds.  Detection and some codecs
+/* INPUT is pinned until conversion unwinds.  Some codecs
    need contiguous bytes.  Copy at most the selection, never its neighbors.  */
 static void
 set_contiguous_decode_source (struct coding_system *coding,
@@ -8543,9 +8585,11 @@ set_contiguous_decode_source (struct coding_system *coding,
     {
       unsigned char *copy = xmalloc (bytes);
       record_unwind_protect_ptr (xfree, copy);
+      intmax_t token = jank_begin (JANK_MATERIALIZE);
       if (!emacs_rope_materialize (input->root, from_byte - BEG_BYTE,
                                    from_byte - BEG_BYTE + bytes, copy))
         emacs_abort ();
+      jank_end (token);
       coding->source = copy;
     }
 }
@@ -8557,6 +8601,7 @@ static struct text_reader *
 prepare_decode_source (struct coding_system *coding, struct text_reader *input,
                        Lisp_Object *owner, ptrdiff_t from, ptrdiff_t from_byte)
 {
+  bool detect = CODING_REQUIRE_DETECTION (coding);
   *input = text_reader_for (current_buffer);
   if (!text_reader_pin (input, owner))
     {
@@ -8568,17 +8613,28 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
       coding->src_object = Qnil;
       coding->src_pos = coding->src_pos_byte = 0;
     }
-  else if (coding->src_bytes && decoder_reads_runs (coding))
+  else
     {
-      /* Explicit charsets resolve any EOL inference on the output.  */
       coding->src_object = Qnil;
       coding->source = NULL;
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
-      return input;
+      /* Resolve the byte order or choose a decoder before deciding
+         whether contiguous storage is necessary.  Only the UTF-8
+         auto detector still calls check_ascii on a flat input.  */
+      if (coding->src_bytes && detect
+          && (coding->decoder == decode_coding_utf_16
+              || EQ (CODING_ATTR_TYPE (CODING_ID_ATTRS (coding->id)), Qundecided)))
+        {
+          detect_coding (coding, input);
+          detect = false;
+        }
+      if (coding->src_bytes && decoder_reads_runs (coding))
+        return input;
+      set_contiguous_decode_source (coding, input, from_byte);
     }
-  else
-    set_contiguous_decode_source (coding, input, from_byte);
+  if (detect)
+    detect_coding (coding, NULL);
   return NULL;
 }
 
@@ -8588,8 +8644,6 @@ static Lisp_Object
 decode_region_to_workbuf (struct coding_system *coding, struct text_reader *reader,
                           bool multi)
 {
-  if (!reader && CODING_REQUIRE_DETECTION (coding))
-    detect_coding (coding);
   coding->dst_pos = BEG;
   coding->dst_pos_byte = BEG_BYTE;
   coding->dst_multibyte = multi;
@@ -8651,10 +8705,10 @@ decode_coding_object (struct coding_system *coding,
   bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
   Lisp_Object fragment = Qnil;
+  bool private_input = false;
   struct text_reader *reader = NULL;
 #ifdef EMACS_CORE
   struct text_reader input;
-  bool private_input = false;
   Lisp_Object source_root = Qnil;
 #endif
 
@@ -8764,8 +8818,8 @@ decode_coding_object (struct coding_system *coding,
 	}
     }
 
-  if (!reader && NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
-    detect_coding (coding);
+  if (!private_input && NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
+    detect_coding (coding, NULL);
   attrs = CODING_ID_ATTRS (coding->id);
 
   if (EQ (dst_object, Qt)

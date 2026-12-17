@@ -2349,6 +2349,47 @@
                        (decode-coding-region (point-min) (point-max) coding t)))
         (should (internal--buffer-view-deferred-p))))))
 
+(ert-deftest core-snapshot-decode-detect-runs ()
+  ;; Split a designation, CRLF, or UTF-16 code unit across leaves.
+  ;; Compare both the result and the detected coding with flat storage.
+  (let ((jank-profiler-enabled t))
+    (dolist (case '((undecided "\e$B4A\e(B") (undecided "\r\n")
+                    (utf-16 "o\"") (raw-text "漢𠀀") (emacs-mule "\r\n")))
+      (let ((body (concat (make-string 32766 ?x) (cadr case)
+                          (make-string 40000 ?y)))
+            reference)
+        (dolist (flat '(t nil))
+          (with-temp-buffer
+            (when flat (core-test-use-gap))
+            (insert (concat "!" body "?"))
+            (narrow-to-region 2 (1- (point-max)))
+            (jank-profiler-reset)
+            (let ((result (list (decode-coding-region (point-min) (point-max)
+                                                      (car case) t)
+                                last-coding-system-used)))
+              (if flat
+                  (setq reference result)
+                (should (equal result reference))
+                (should (internal--buffer-view-deferred-p))
+                ;; The legacy Emacs Mule decoder still requests a copy.
+                (should (eq (and (assq 'rope-materialize (jank-profiler-summary)) t)
+                            (eq (car case) 'emacs-mule)))))))))))
+
+(ert-deftest core-snapshot-decode-raw-unibyte ()
+  (let ((body (concat (make-string 32767 ?x) "漢𠀀\r\n" (make-string 40000 ?y)))
+        reference)
+    (dolist (flat '(t nil))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (let ((target (current-buffer)))
+          (with-temp-buffer
+            (when flat (core-test-use-gap))
+            (insert body)
+            (decode-coding-region 1 (point-max) 'raw-text-dos target)))
+        (if flat
+            (setq reference (buffer-string))
+          (should (equal (buffer-string) reference)))))))
+
 (ert-deftest core-snapshot-decode-runs-source-lifetime ()
   (with-temp-buffer
     (let* ((source (current-buffer))
