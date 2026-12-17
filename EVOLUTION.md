@@ -362,6 +362,13 @@ conversion of already decoded `文\r字` used to lose 字. It now preserves
 all three characters. Use `utf-8-mac` to turn each CR into LF, or
 `utf-8-unix` to retain the original line endings.
 
+The general UTF-8 DOS decoder now holds a final CR only when another
+input block may follow. It used to read one character past CR and
+could lose a second trailing CR or a malformed byte. For example,
+`(decode-coding-string "x\r\r" 'utf-8-dos)` now preserves both CRs.
+Elisp and Scheme clients should remove workarounds that reinsert the
+missing byte. Only CR immediately followed by LF is removed.
+
 A before-change hook in a separate destination can edit the source
 without changing the frozen input.
 In-place conversion still runs change hooks, records undo and relocates

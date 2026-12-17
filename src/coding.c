@@ -1386,7 +1386,6 @@ decode_coding_utf_8 (struct coding_system *coding)
   enum utf_bom_type bom = CODING_UTF_8_BOM (coding);
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
 
   if (bom != utf_without_bom)
     {
@@ -1427,11 +1426,7 @@ decode_coding_utf_8 (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+	break;
 
       /* In the simple case, rapidly handle ordinary characters */
       if (multibytep && ! eol_dos
@@ -1472,18 +1467,22 @@ decode_coding_utf_8 (struct coding_system *coding)
 	    continue;
 	}
 
-      if (byte_after_cr >= 0)
-	c1 = byte_after_cr, byte_after_cr = -1;
-      else
-	ONE_MORE_BYTE (c1);
+      ONE_MORE_BYTE (c1);
       if (c1 < 0)
 	{
 	  c = - c1;
 	}
       else if (UTF_8_1_OCTET_P (c1))
 	{
-	  if (eol_dos && c1 == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
+          /* Leave a possible split CRLF for the next input block.
+             Consuming a lookahead byte here loses its start position
+             when it too is CR or begins an incomplete scalar.  */
+          if (eol_dos && c1 == '\r' && src == src_end
+              && !(coding->mode & CODING_MODE_LAST_BLOCK))
+            {
+              record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
+              goto no_more_source;
+            }
 	  c = c1;
 	}
       else

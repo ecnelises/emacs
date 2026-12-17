@@ -58,6 +58,20 @@
     (decode-coding-region (point-min) (point-max) 'euc-jp-dos)
     (should-not (string-search "\^M" (buffer-string)))))
 
+(ert-deftest coding-utf-8-dos-lookahead ()
+  ;; A byte following a bare CR begins its own scalar, even if invalid.
+  (dolist (tail (list "\r" "\r\r" (unibyte-string 255)
+                      (unibyte-string #xf0 #xa0)
+                      (encode-coding-string "𠀀" 'utf-8-unix)))
+    (let* ((bytes (concat "\r" tail))
+           (expected (decode-coding-string bytes 'utf-8-unix)))
+      (should (equal expected (decode-coding-string bytes 'utf-8-dos)))
+      (with-temp-buffer
+        (should (= (length expected)
+                   (decode-coding-string bytes 'utf-8-dos nil (current-buffer))))
+        (should (equal expected (buffer-string))))))
+  (should (equal "\r\n" (decode-coding-string "\r\r\n" 'utf-8-dos))))
+
 ;; Return the contents (specified by CONTENT-TYPE; ascii, latin, or
 ;; binary) of a test file.
 (defun coding-tests-file-contents (content-type)
