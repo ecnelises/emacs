@@ -17,16 +17,15 @@ struct Recorder
   struct Frame { jank_event event; uint64_t children; };
   Frame stack[max_depth];
   jank_event ring[capacity];
-  uint64_t serial, input, generation;
-  int depth, next, size;
+  uint64_t serial, input, generation, completed;
+  int depth, size;
 };
 constinit Recorder editor {};
 
 void append (jank_event e)
 {
   auto &r = editor;
-  r.ring[r.next] = e;
-  r.next = (r.next + 1) % r.capacity;
+  r.ring[r.completed++ % r.capacity] = e;
   if (r.size < r.capacity)
     ++r.size;
 }
@@ -94,10 +93,14 @@ jank_close_at (uint64_t id, uint64_t end)
 void
 jank_clear ()
 {
-  editor.depth = editor.size = editor.next = 0;
+  editor.depth = editor.size = 0;
   editor.input = 0;
   ++editor.generation;
 }
+
+// Event IDs follow open order.  A completion cursor also covers parents
+// that close after a read, and survives resets so clients can detect loss.
+uint64_t jank_cursor () { return editor.completed; }
 
 int jank_size () { return editor.size; }
 
@@ -107,7 +110,7 @@ jank_get (int index)
   auto &r = editor;
   if (index < 0 || index >= r.size)
     return {};
-  return r.ring[(r.next + r.capacity - r.size + index) % r.capacity];
+  return r.ring[(r.completed - r.size + index) % r.capacity];
 }
 
 uint64_t jank_clock () { return now (); }

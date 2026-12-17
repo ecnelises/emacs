@@ -1357,20 +1357,20 @@ DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
   return Qnil;
 }
 
-DEFUN ("jank-profiler-events", Fjank_profiler_events, Sjank_profiler_events,
-       0, 0, 0,
-       doc: /* Return up to 4096 events in completion order.
-Each vector is [ID PARENT INPUT KIND START TOTAL SELF FRAME].  Zero denotes
-no parent or input.  INPUT identifies the latest dispatched key sequence.
-START uses a monotonic clock.  All time fields are in nanoseconds.  */)
-  (void)
+static Lisp_Object
+jank_events_since (Lisp_Object cursor, bool batch)
 {
   if (!main_thread_p (current_thread))
     error ("Profiler requires the main thread");
   specpdl_ref depth = SPECPDL_INDEX ();
   specbind (intern ("jank-profiler-enabled"), Qnil);
+  uint64_t next = jank_cursor ();
+  uint64_t oldest = next - jank_size ();
+  uint64_t start = NILP (cursor) ? oldest : check_uinteger_max (cursor, next);
+  uint64_t lost = start < oldest ? oldest - start : 0;
+  int first = start + lost - oldest;
   Lisp_Object result = Qnil;
-  for (int i = jank_size (); i > 0; --i)
+  for (int i = jank_size (); i > first; --i)
     {
       struct jank_event e = jank_get (i - 1);
       Lisp_Object item = CALLN (Fvector, make_uint (e.id), make_uint (e.parent),
@@ -1379,7 +1379,32 @@ START uses a monotonic clock.  All time fields are in nanoseconds.  */)
                                 make_uint (e.exclusive), make_uint (e.frame));
       result = Fcons (item, result);
     }
+  if (batch)
+    result = CALLN (Fvector, make_uint (next), make_uint (lost), result);
   return unbind_to (depth, result);
+}
+
+DEFUN ("jank-profiler-events", Fjank_profiler_events, Sjank_profiler_events,
+       0, 0, 0,
+       doc: /* Return up to 4096 events in completion order.
+Each vector is [ID PARENT INPUT KIND START TOTAL SELF FRAME].  Zero denotes
+no parent or input.  INPUT identifies the latest dispatched key sequence.
+START uses a monotonic clock.  All time fields are in nanoseconds.  */)
+  (void)
+{
+  return jank_events_since (Qnil, false);
+}
+
+DEFUN ("jank-profiler-read", Fjank_profiler_read, Sjank_profiler_read,
+       0, 1, 0,
+       doc: /* Return [NEXT LOST EVENTS] for completions since CURSOR.
+Pass NEXT as CURSOR to the next call in this process.  Omit CURSOR to
+read the retained history.  LOST counts events discarded by wrap or
+reset since CURSOR.  EVENTS has the format of `jank-profiler-events'.
+Each reader has an independent cursor.  Reads never consume events.  */)
+  (Lisp_Object cursor)
+{
+  return jank_events_since (cursor, true);
 }
 
 DEFUN ("jank-profiler-call", Fjank_profiler_call, Sjank_profiler_call,
@@ -13979,6 +14004,7 @@ This is effective only in `noninteractive' sessions.  */);
                doc: /* Non-nil records bounded main-thread latency events in memory.  */);
   jank_profiler_enabled = true;
   defsubr (&Sjank_profiler_events);
+  defsubr (&Sjank_profiler_read);
   defsubr (&Sjank_profiler_reset);
   defsubr (&Sjank_profiler_call);
 #endif

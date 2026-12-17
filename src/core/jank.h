@@ -48,6 +48,7 @@ uint64_t jank_post (uint64_t, uint64_t);
 void jank_unwind_command (intmax_t);
 void jank_close (uint64_t);
 void jank_clear (void);
+uint64_t jank_cursor (void);
 int jank_size (void);
 struct jank_event jank_get (int);
 #ifdef __cplusplus

@@ -381,6 +381,30 @@
         (princ (format "%d MiB read %.3f ms deferred=%S\n"
                        mib ms (internal--buffer-view-deferred-p)))))))
 
+(defun core-benchmark-profiler-read ()
+  "Collect 20 new spans 100 times with a full recorder."
+  (let ((jank-profiler-enabled t)
+        (gc-cons-threshold most-positive-fixnum)
+        (incremental (fboundp 'jank-profiler-read))
+        samples)
+    (jank-profiler-reset)
+    (dotimes (_ 4200) (jank-profiler-call 'lsp #'ignore))
+    (dotimes (_ 5)
+      (garbage-collect)
+      (let ((cursor (and incremental (aref (jank-profiler-read) 0)))
+            (start (current-time)))
+        (dotimes (_ 100)
+          (dotimes (_ 20) (jank-profiler-call 'lsp #'ignore))
+          (if incremental
+              (let ((batch (jank-profiler-read cursor)))
+                (unless (and (zerop (aref batch 1)) (>= (length (aref batch 2)) 20))
+                  (error "Missing spans"))
+                (setq cursor (aref batch 0)))
+            (unless (= 4096 (length (jank-profiler-events)))
+              (error "Ring not full"))))
+        (push (* 1000 (float-time (time-since start))) samples)))
+    (princ (format "100 reads median %.3f ms\n" (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-region-read (mib &optional replace encode)
   "Convert 64 KiB across leaves in MIB MiB, in place if REPLACE is set.
 Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."

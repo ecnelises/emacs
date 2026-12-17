@@ -1565,6 +1565,22 @@ Reset invalidates open spans and queued Metal callbacks. The C++ core
 holds numeric values only. Lisp calls close via specpdl on normal and
 nonlocal exits. No C++ frame stays live across Lisp execution.
 
+For continuous in-process monitoring, use `(jank-profiler-read)` to get
+`[NEXT LOST EVENTS]`. Keep NEXT per reader and pass it to the next call
+as `(jank-profiler-read next)`. The cursor counts completions. An event
+ID is assigned at entry, so filtering by ID can miss a parent that
+finishes later. LOST counts unread completions evicted by wrap or reset.
+Start a fresh cursor after restarting Emacs. No background polling or
+disk output is enabled by this interface. Existing Elisp and Scheme
+readers need no changes.
+
+Run `core-benchmark-profiler-read` from
+`test/core/transaction-benchmark.el` with a full ring. For 100 batches
+of 20 service spans, the ARM64 macOS Terminal median over five trials
+went from 7.338 ms with full reads at `b900dec9a3b` to 0.354 ms with
+a cursor. Both include recording and converting the selected spans
+to Lisp values. This measures polling cost separately from idle overhead.
+
 Summary reports nearest-rank P50/P95/P99 in milliseconds and cumulative
 counts at 8, 16, 33 and 100 ms. INPUT is the latest dequeued key or a
 synthetic sequence dispatch. It can include unrelated work, especially
