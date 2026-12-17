@@ -2620,6 +2620,33 @@ least one full materialization. Both builds returned a deferred view.
 | 500 | 0.661 | 0.255 | 5 / 0 |
 | 1024 | 1.027 | 0.282 | 5 / 0 |
 
+### Post-read result ownership
+
+File, region and string conversions restore the destination before
+measuring the callback's changes. The unwind handler repairs the leading
+insertion undo record when its end still matches the converted range.
+This assumes a local conversion. It cannot reconstruct unrelated edits
+made while undo is disabled. Object conversions keep their protected
+Lisp call and file conversions still propagate hook errors.
+
+For native byte output after a hook, allocate based on the work buffer's
+final byte count and copy the complete logical range with
+`buffer_copy_bytes`. This works with an existing allocation, a split
+layout or an immutable root. The native caller still owns the allocation.
+TTY detection and post-read callbacks instead request a Lisp string.
+Queue the remaining decoded characters ahead of existing unread events.
+Only the input sequence has the 16-byte limit on that path. Expanded
+output needs memory proportional to the number of events.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/snapshot-tests.el
+--eval '(ert-run-tests-batch-and-exit "post-read-target")'`. With the
+callback inserting `!` then selecting an empty buffer, e1ec0043704
+returned an empty string for 中😀 and a count of −2 when inserting into
+前後. The same inputs now give !中😀 and 3. ASCII input abc with NOCOPY
+changed from abc to !abc. The test also verifies undo and old snapshots.
+`cmake --build out/terminal --target check-tty-keyboard` exercises 33
+events from one byte, a discarded key and a split UTF-8 sequence.
+
 ### Pipe and device input
 
 For plain insertion into a rooted document the same private decoder

@@ -353,6 +353,16 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Post-read conversion callbacks
+
+`decode-coding-string` now runs a coding system's `:post-read-conversion`
+even on ASCII input with NOCOPY. Remove any manual second pass for
+ASCII. Limit edits to the converted region and return its final character
+count. Switching buffers inside the callback no longer changes which
+text the decoder returns. A callback used for terminal input can receive
+incomplete input with zero decoded characters. Leave those calls empty.
+Elisp signatures and Scheme bindings are unchanged.
+
 ### Decoding a byte string into a buffer
 
 `(decode-coding-string bytes 'utf-8-unix nil target)` now uses the same

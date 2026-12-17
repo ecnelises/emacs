@@ -8046,15 +8046,6 @@ code_conversion_save (bool with_work_buf, bool multibyte)
   return workbuf;
 }
 
-static void
-coding_restore_undo_list (Lisp_Object arg)
-{
-  Lisp_Object undo_list = XCAR (arg);
-  struct buffer *buf = XBUFFER (XCDR (arg));
-
-  bset_undo_list (buf, undo_list);
-}
-
 /* Decode the *last* BYTES of the gap and insert them at point.
    Return the conversion to run after publication in the target buffer.
    Detection can select a callback even for initially undecided input.  */
@@ -8188,11 +8179,11 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   return unbind_to (count, CODING_ATTR_POST_READ (attrs));
 }
 
-/* File conversion hooks edit the insertion with undo disabled.  Repair
+/* Post-read conversion hooks edit the insertion with undo disabled.  Repair
    its undo range even when the hook exits nonlocally.  An adjacent
    earlier insertion may share this record, so retain its start.  */
 static void
-restore_file_decode_undo (Lisp_Object state)
+restore_decode_undo (Lisp_Object state)
 {
   Lisp_Object buffer = AREF (state, 0);
   if (NILP (Fbuffer_live_p (buffer)))
@@ -8212,23 +8203,24 @@ restore_file_decode_undo (Lisp_Object state)
     }
 }
 
-/* Run Lisp with the actual destination current and no staging buffer
-   reserved.  Preserve the previous undo and buffer unwind semantics.  */
-void
-coding_post_read_file (struct coding_system *coding, Lisp_Object function)
+/* Run the hook against the published destination.  Object conversions
+   catch Lisp errors while file conversions propagate them.  */
+static void
+run_post_read (struct coding_system *coding, Lisp_Object function, bool safe)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object target = Fcurrent_buffer ();
   code_conversion_save (0, 0);
   ptrdiff_t prev_Z = Z, prev_Z_BYTE = Z_BYTE;
-  record_unwind_protect (restore_file_decode_undo,
+  record_unwind_protect (restore_decode_undo,
                          CALLN (Fvector, target,
                                 BVAR (current_buffer, undo_list),
                                 make_fixnum (coding->dst_pos + coding->produced_char),
                                 make_fixnum (prev_Z)));
   bset_undo_list (current_buffer, Qt);
   TEMP_SET_PT_BOTH (coding->dst_pos, coding->dst_pos_byte);
-  Lisp_Object val = calln (function, make_fixnum (coding->produced_char));
+  Lisp_Object length = make_fixnum (coding->produced_char);
+  Lisp_Object val = safe ? safe_calln (function, length) : calln (function, length);
   CHECK_FIXNAT (val);
   /* A hook may have selected another buffer.  Restore the target
      before measuring the size delta.  */
@@ -8239,6 +8231,11 @@ coding_post_read_file (struct coding_system *coding, Lisp_Object function)
   coding->produced += Z_BYTE - prev_Z_BYTE;
 }
 
+void
+coding_post_read_file (struct coding_system *coding, Lisp_Object function)
+{
+  run_post_read (coding, function, false);
+}
 
 #ifdef EMACS_CORE
 struct region_decoder
@@ -8839,40 +8836,22 @@ decode_coding_object (struct coding_system *coding,
     }
 
   if (! NILP (CODING_ATTR_POST_READ (attrs)))
-    {
-      ptrdiff_t prev_Z = Z, prev_Z_BYTE = Z_BYTE;
-      Lisp_Object val;
-      Lisp_Object undo_list = BVAR (current_buffer, undo_list);
-      specpdl_ref count1 = SPECPDL_INDEX ();
-
-      record_unwind_protect (coding_restore_undo_list,
-			     Fcons (undo_list, Fcurrent_buffer ()));
-      bset_undo_list (current_buffer, Qt);
-      TEMP_SET_PT_BOTH (coding->dst_pos, coding->dst_pos_byte);
-      val = safe_calln (CODING_ATTR_POST_READ (attrs),
-			make_fixnum (coding->produced_char));
-      CHECK_FIXNAT (val);
-      coding->produced_char += Z - prev_Z;
-      coding->produced += Z_BYTE - prev_Z_BYTE;
-      unbind_to (count1, Qnil);
-    }
+    run_post_read (coding, CODING_ATTR_POST_READ (attrs), true);
 
   if (EQ (dst_object, Qt))
-    {
-      coding->dst_object = Fbuffer_string ();
-    }
+    coding->dst_object = Fbuffer_string ();
   else if (NILP (dst_object) && BUFFERP (coding->dst_object))
     {
-      set_buffer_internal (XBUFFER (coding->dst_object));
+      /* The callback may have split the output or published a Rope.
+         Copy even when the caller already supplied enough space.  */
+      coding->produced = Z_BYTE - BEG_BYTE;
+      coding->produced_char = Z - BEG;
       if (dst_bytes < coding->produced)
-	{
-	  eassert (coding->produced > 0);
-	  destination = xrealloc (destination, coding->produced);
-	  if (BEGV < GPT && GPT < BEGV + coding->produced_char)
-	    move_gap_both (BEGV, BEGV_BYTE);
-	  memcpy (destination, BEGV_ADDR, coding->produced);
-	  coding->destination = destination;
-	}
+        destination = xrealloc (destination, coding->produced);
+      coding->dst_bytes = max (dst_bytes, coding->produced);
+      coding->dst_object = Qnil;
+      buffer_copy_bytes (current_buffer, BEG_BYTE, Z_BYTE, destination);
+      coding->destination = destination;
     }
 
   if (saved_pt >= 0)
@@ -10326,7 +10305,8 @@ code_convert_string (Lisp_Object string, Lisp_Object coding_system,
          act as identity if no EOL conversion is needed.  */
       Lisp_Object attrs = CODING_ID_ATTRS (coding.id);
       if (! NILP (CODING_ATTR_ASCII_COMPAT (attrs))
-          && (!encodep || NILP (CODING_ATTR_PRE_WRITE (attrs)))
+          && (encodep ? NILP (CODING_ATTR_PRE_WRITE (attrs))
+                      : NILP (CODING_ATTR_POST_READ (attrs)))
           && (STRING_MULTIBYTE (string)
               ? (chars == bytes) : string_ascii_p (string))
           && (EQ (CODING_ID_EOL_TYPE (coding.id), Qunix)

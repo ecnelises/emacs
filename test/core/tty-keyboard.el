@@ -8,6 +8,14 @@
     (unless (equal event expected)
       (error "Expected %S, received %S" expected event))))
 
+(defun core-keyboard-expand (n)
+  (when (> n 0)
+    (pcase (char-after)
+      (?x (insert (make-string 32 ?𠀀)))
+      (?z (delete-char 1)))
+    (internal--buffer-snapshot))
+  (buffer-size))
+
 (defun core-keyboard-child ()
   (let ((result
          (condition-case err
@@ -47,6 +55,21 @@
                (tty-kitty-keyboard-mode -1)
                (tty-kitty-keyboard-mode -1)
                (mapc #'core-keyboard-expect "\t\e[105;5u")
+               ;; One decoded byte can produce more events than fit in
+               ;; the keyboard reader's fixed input array.
+               (define-coding-system 'core-keyboard-hook "Expand input."
+                 :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode)
+                 :post-read-conversion 'core-keyboard-expand)
+               (set-keyboard-coding-system-internal 'core-keyboard-hook-unix)
+               (send-string-to-terminal "WAIT-EXPAND")
+               (dotimes (i 33)
+                 (let ((event (read-char nil t 2)))
+                   (unless (eq event (if (= i 32) ?x ?𠀀))
+                     (error "Expanded event %d was %S" i event))))
+               (send-string-to-terminal "WAIT-SPLIT")
+               (let ((event (read-char nil t 2)))
+                 (unless (eq event ?界)
+                   (error "Expected 界 after filtered z, got %S" event)))
                ;; Leave enabled to exercise terminal reset on exit.
                (tty-kitty-keyboard-mode 1)
                "ok")
@@ -69,6 +92,7 @@
           (setenv "EMACS_TTY_OUTPUT" file)
           (setq child (start-process "keyboard" buf exe "-Q" "-nw" "--no-splash"
                                      "-l" core-keyboard-source "-f" "core-keyboard-child"))
+          (set-process-coding-system child nil 'no-conversion)
           (set-process-window-size child 24 80)
           (with-current-buffer buf
             (let ((deadline (+ 20 (float-time))) (pos 1)
@@ -77,7 +101,9 @@
                             "\e[59;6u\e[103;6u\e[30028;9u\e[120;17u\e[20" "0~\t\e[105;5u\e[201" "~\e[122;9u\t\e[105;5u")
                            ("WAIT-RESUME" "\e[98;9u")
                            ("WAIT-QUIT" "\e[103;5u")
-                           ("\e[<u" "\t\e[105;5u"))))
+                           ("\e[<u" "\t\e[105;5u")
+                           ("WAIT-EXPAND" "x")
+                           ("WAIT-SPLIT" "z" "\xe7" "\x95\x8c"))))
               (while (and (process-live-p child) (< (float-time) deadline))
                 (accept-process-output child 0.05)
                 (goto-char pos)

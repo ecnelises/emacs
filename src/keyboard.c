@@ -2789,6 +2789,28 @@ read_event_from_main_queue (struct timespec *end_time,
 
 
 
+#ifndef WINDOWSNT
+static Lisp_Object
+decoded_key (int c, int meta_key)
+{
+  if (meta_key == 3 && c < 0x100 && (c & 0x80))
+    c = (c & ~0x80) | meta_modifier;
+  return make_fixnum (c);
+}
+
+/* Append the existing queue without revisiting its modifiers.  */
+static Lisp_Object
+queue_decoded_keys (Lisp_Object decoded, int meta_key)
+{
+  Lisp_Object keys = CALLN (Fappend, decoded, Vunread_command_events);
+  if (meta_key == 3)
+    for (Lisp_Object p = keys; !EQ (p, Vunread_command_events); p = XCDR (p))
+      XSETCAR (p, decoded_key (XFIXNUM (XCAR (p)), meta_key));
+  Vunread_command_events = XCDR (keys);
+  return XCAR (keys);
+}
+#endif
+
 /* Like `read_event_from_main_queue' but applies keyboard-coding-system
    to tty input.  */
 static Lisp_Object
@@ -2861,6 +2883,27 @@ read_decoded_event_from_main_queue (struct timespec *end_time,
 		  if (meta_key < 2) /* input-meta-mode is t or nil */
 		    for (i = 0; i < n; i++)
 		      src[i] &= ~0x80;
+                  /* A post-read hook can expand one byte into arbitrarily
+                     many events.  Use an owned result even when detection
+                     selects the hook.  */
+                  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+                  if (CODING_REQUIRE_DETECTION (coding)
+                      || !NILP (CODING_ATTR_POST_READ (attrs)))
+                    {
+                      decode_coding_c_string (coding, src, n, Qt);
+                      Lisp_Object decoded = coding->dst_object;
+                      coding->dst_object = Qnil;
+                      coding->destination = NULL;
+                      coding->dst_bytes = 0;
+                      coding->source = NULL;
+                      if (SCHARS (decoded))
+                        return queue_decoded_keys (decoded, meta_key);
+                      if (!coding->carryover_bytes)
+                        n = 0;
+                      if (n < MAX_ENCODED_BYTES)
+                        continue;
+                      error ("Incomplete keyboard input sequence");
+                    }
 		  coding->destination = dest;
 		  coding->dst_bytes = sizeof dest;
 		  decode_coding_c_string (coding, src, n, Qnil);
@@ -2878,15 +2921,7 @@ read_decoded_event_from_main_queue (struct timespec *end_time,
 		      while (n < coding->produced_char)
 			{
 			  int c = string_char_advance (&p);
-			  if (meta_key == 3)
-			    {
-			      int modifier
-				= (c < 0x100 && (c & 0x80)
-				   ? meta_modifier
-				   : 0);
-			      c = (c & ~0x80) | modifier;
-			    }
-			  events[n++] = make_fixnum (c);
+			  events[n++] = decoded_key (c, meta_key);
 			}
 		    }
 		}
