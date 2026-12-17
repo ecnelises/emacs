@@ -483,6 +483,34 @@
         (push (* 1000 (float-time (time-since start))) samples)))
     (princ (format "100 reads median %.3f ms\n" (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-empty-conversion (mib)
+  "Time empty UTF-8 conversions halfway through a MIB MiB document."
+  (require 'cf-emacs-refactoring)
+  (let ((chunk (make-string (ash 1 20) ?a))
+        (gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t))
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((pos (1+ (/ (buffer-size) 2))))
+        (dolist (fn '(encode-coding-region decode-coding-region))
+          (let ((events 0) samples)
+            (dotimes (_ 5)
+              (goto-char (point-max))
+              (insert "x")
+              (delete-char -1)
+              (internal--buffer-snapshot)
+              (garbage-collect)
+              (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
+              (jank-profiler-reset)
+              (let ((start (current-time)))
+                (unless (zerop (funcall fn pos pos 'utf-8-unix))
+                  (error "Unexpected output"))
+                (push (* 1000 (float-time (time-since start))) samples))
+              (when (assq 'rope-materialize (jank-profiler-summary))
+                (cl-incf events)))
+            (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
+                           mib fn (nth 2 (sort samples #'<)) events))))))))
+
 (defun core-benchmark-region-read (mib &optional replace encode)
   "Convert 64 KiB across leaves in MIB MiB, in place if REPLACE is set.
 Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."

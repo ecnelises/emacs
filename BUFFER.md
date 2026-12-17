@@ -2415,9 +2415,9 @@ UTF-7, Chinese HZ, VIQR and ISCII adapters with this editor. The bundled
 adapters have been migrated. Scheme coordinates are unchanged.
 
 The private buffers can grow with the selection and its encoded result.
-Raw output can still require a writable view. Empty in-place ranges,
-conversion of the reusable work buffer, pinned decoder state and
-insertion before markers can still use the legacy conversion path.
+Raw output can still require a writable view. Separate destinations
+with a pinned layout and process insertion before markers can still
+use the legacy conversion path.
 String results and external byte streams retain their separate error
 handling.
 
@@ -2437,6 +2437,38 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 100 500)) (dolist (separate '(nil t)) (garbage-collect) (core-benchmark-pre-write m separate)))"
 ```
 
+### Staging in-place conversions
+
+In the core editor, same-buffer region conversion stages the output
+before changing the document, including empty regions and raw input.
+The reusable work buffer and its indirect views need separate scratch
+when they are the source. A conversion producing no text from an empty
+region still runs change hooks and leaves no empty undo record. A codec
+that emits a byte order mark on empty input still performs an insertion.
+
+For Elisp, use the number returned by `decode-coding-region` or
+`decode-coding-string` with a unibyte buffer destination directly as
+the advance in buffer positions. Each inserted byte counts once.
+Remove any workaround that converted the result from Unicode character
+counts to bytes. After-change bounds and undo use the same units.
+String results and Scheme coordinates are unchanged.
+
+On ARM64 macOS Terminal, empty UTF-8 Unix conversions at the midpoint
+of a snapshotted buffer materialized the document in 30 of 30 trials
+at `0a1c74eb273` and zero after staging. Each entry is the median of
+five trials in milliseconds. These timings measure empty ranges only.
+
+| MiB | Encode before / after | Decode before / after |
+| ---: | ---: | ---: |
+| 1 | 0.014 / 0.003 | 0.010 / 0.003 |
+| 100 | 0.093 / 0.001 | 0.090 / 0.002 |
+| 500 | 0.413 / 0.002 | 0.385 / 0.002 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-empty-conversion '(1 100 500))"
+```
+
 ### In-place region decoding
 
 For a nonempty selection in a document with a full Unicode root, the
@@ -2449,11 +2481,14 @@ single edit publishes the result while preserving the deletion and
 insertion order for markers and undo.
 
 For detection and other contiguous codecs the same replacement uses
-a borrowed leaf or a temporary copy of the selected bytes. A private
-work buffer holds the decoded selection. Unibyte sources, raw byte
-escapes, pinned layouts, conversion of the reused work buffer itself
-and insertion before markers can still use the gap. Output outside
-Unicode can require a writable destination.
+a borrowed leaf or a temporary copy of the selected bytes. A movable input requires a
+copy of the selection and a private work buffer can hold the entire
+decoded result. The decoder can publish a Unicode root immediately if
+the result replaces the whole document or covers the sole recorded
+change since the previous root. Raw bytes outside the selection,
+incomplete history and pinned layouts can prevent this recovery.
+Scratch buffers and output outside Unicode can still need writable
+storage.
 
 The ARM64 macOS Terminal benchmark below decodes 64 KiB of ASCII as
 raw text in place. It obtains a full snapshot before timing each of
@@ -3000,9 +3035,10 @@ held. The test checks both versions afterward.
 ### Distant edits with a live Rope
 
 On the default malloc backend the editor builds a complete immutable
-successor first. `prepare_splice` checks for quit and discards any
-unlocked writable view. `commit_splice` publishes the successor after
-the view and modification tick have been updated. Both global endpoints
+successor first. `prepare_splice` checks for quit. The old writable
+view stays available through undo recording, including raw bytes that
+the previous root cannot reproduce. `commit_splice` discards the
+unlocked view immediately before publishing the successor. Both global endpoints
 come from the Rope. No gap movement, net growth calculation or temporary
 deletion occurs on this path. Insertion point affinity remains distinct
 for decoded runs. Replacement notifications use the inserted character

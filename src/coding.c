@@ -7271,6 +7271,10 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
     }
 
   produced = dst - (coding->destination + coding->produced);
+  /* Every byte is a buffer position in a unibyte destination.  Use
+     the same units for annotations, undo and the after-change range.  */
+  if (BUFFERP (coding->dst_object) && !coding->dst_multibyte)
+    produced_chars = produced;
   if (BUFFERP (coding->dst_object) && produced_chars > 0)
     insert_from_gap (produced_chars, produced, 0,
 		     coding->insert_before_markers);
@@ -7427,11 +7431,13 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 
   USE_SAFE_ALLOCA;
 
+#ifndef EMACS_CORE
   if (BUFFERP (coding->src_object)
       && coding->src_pos > 0
       && coding->src_pos < GPT
       && coding->src_pos + coding->src_chars > GPT)
     move_gap_both (coding->src_pos, coding->src_pos_byte);
+#endif
 
   undo_list = Qt;
   if (BUFFERP (coding->dst_object))
@@ -7992,7 +7998,12 @@ code_conversion_save (bool with_work_buf, bool multibyte)
 
   if (with_work_buf)
     {
-      if (reused_workbuf_in_use)
+      /* A conversion can target the reusable buffer itself, including
+         an indirect view.  Never erase its input to obtain scratch.  */
+      if (reused_workbuf_in_use
+          || (!NILP (Fbuffer_live_p (Vcode_conversion_reused_workbuf))
+              && current_buffer->text
+                 == XBUFFER (Vcode_conversion_reused_workbuf)->text))
 	{
 	  Lisp_Object name
 	    = Fgenerate_new_buffer_name (Vcode_conversion_workbuf_name, Qnil);
@@ -8002,7 +8013,8 @@ code_conversion_save (bool with_work_buf, bool multibyte)
 	{
 	  if (NILP (Fbuffer_live_p (Vcode_conversion_reused_workbuf)))
 	    Vcode_conversion_reused_workbuf
-	      = Fget_buffer_create (Vcode_conversion_workbuf_name, Qt);
+	      = Fget_buffer_create (Fgenerate_new_buffer_name
+                                    (Vcode_conversion_workbuf_name, Qnil), Qt);
 	  workbuf = Vcode_conversion_reused_workbuf;
 	}
     }
@@ -8473,38 +8485,57 @@ set_contiguous_decode_source (struct coding_system *coding,
     }
 }
 
-/* Pin the input until the caller unwinds the conversion.  Only the
-   selected output needs writable space.  Retain the work buffer for
-   its charset and composition intervals when grafting the result.  */
-static Lisp_Object
-decode_region_to_workbuf (struct coding_system *coding, ptrdiff_t from,
-                          ptrdiff_t from_byte, Lisp_Object *owner)
+/* Retain immutable leaves across conversion and destination hooks.
+   A movable source needs a private copy of just the selected bytes.
+   INPUT and OWNER belong to the caller until the conversion unwinds.  */
+static struct text_reader *
+prepare_decode_source (struct coding_system *coding, struct text_reader *input,
+                       Lisp_Object *owner, ptrdiff_t from, ptrdiff_t from_byte)
 {
-  struct text_reader input = text_reader_for (current_buffer);
-  if (!text_reader_pin (&input, owner))
-    emacs_abort ();
-  bool runs = decoder_reads_runs (coding);
-  if (runs)
+  *input = text_reader_for (current_buffer);
+  if (!text_reader_pin (input, owner))
     {
+      ptrdiff_t bytes = coding->src_bytes;
+      unsigned char *copy = xmalloc (max (bytes, 1));
+      record_unwind_protect_ptr (xfree, copy);
+      buffer_copy_bytes (current_buffer, from_byte, from_byte + bytes, copy);
+      coding->source = copy;
+      coding->src_object = Qnil;
+      coding->src_pos = coding->src_pos_byte = 0;
+    }
+  else if (coding->src_bytes && decoder_reads_runs (coding))
+    {
+      /* Explicit charsets resolve any EOL inference on the output.  */
       coding->src_object = Qnil;
       coding->source = NULL;
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
+      return input;
     }
   else
-    {
-      set_contiguous_decode_source (coding, &input, from_byte);
-      if (CODING_REQUIRE_DETECTION (coding))
-        detect_coding (coding);
-    }
+    set_contiguous_decode_source (coding, input, from_byte);
+  return NULL;
+}
+
+/* Retain the work buffer for its charset and composition intervals
+   when grafting the result.  No input lives in the destination gap.  */
+static Lisp_Object
+decode_region_to_workbuf (struct coding_system *coding, struct text_reader *reader,
+                          bool multi)
+{
+  if (!reader && CODING_REQUIRE_DETECTION (coding))
+    detect_coding (coding);
   coding->dst_pos = BEG;
   coding->dst_pos_byte = BEG_BYTE;
-  coding->dst_multibyte = 1;
-  Lisp_Object work = code_conversion_save (1, true);
+  coding->dst_multibyte = multi;
+  Lisp_Object work = code_conversion_save (true, multi);
   coding->dst_object = work;
-  decode_coding (coding, runs ? &input : NULL);
+  decode_coding (coding, reader);
   set_buffer_internal (XBUFFER (work));
-  Finternal__buffer_snapshot (Qnil);
+  if (multi)
+    Finternal__buffer_snapshot (Qnil);
+  coding->destination = NULL;
+  coding->dst_bytes = 0;
   return work;
 }
 #endif
@@ -8558,7 +8589,7 @@ decode_coding_object (struct coding_system *coding,
   struct text_reader *reader = NULL;
 #ifdef EMACS_CORE
   struct text_reader input;
-  bool copied_input = false;
+  bool private_input = false;
   Lisp_Object source_root = Qnil;
 #endif
 
@@ -8607,82 +8638,62 @@ decode_coding_object (struct coding_system *coding,
             error ("Buffer changed while preparing region decoding");
           TEMP_SET_PT_BOTH (from, from_byte);
 #ifdef EMACS_CORE
-          /* Build the result before changing the live document.  */
-          if (from < to && current_buffer_rope ()
-              && !coding->insert_before_markers
-              && !current_buffer->text->inhibit_shrinking
-              && (!NILP (fragment)
-                  || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)))
+          /* Region conversions replace one range.  Only process
+             insertion requests insertion before markers.  */
+          eassert (!coding->insert_before_markers);
+          bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+          Lisp_Object replacement = fragment;
+          if (NILP (fragment))
             {
-              Lisp_Object replacement = fragment;
-              if (NILP (fragment))
-                {
-                  replacement = decode_region_to_workbuf
-                    (coding, from, from_byte, &source_root);
-                  if (NILP (Fbuffer_live_p (src_object)))
-                    error ("Buffer killed while decoding region");
-                  set_buffer_internal (XBUFFER (src_object));
-                  if (CHARS_MODIFF != version || from < BEGV || to > ZV
-                      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
-                    error ("Buffer changed while decoding region");
-                  TEMP_SET_PT_BOTH (from, from_byte);
-                }
-              else
-                code_conversion_save (0, 0);
-              coding->dst_object = dst_object;
-              coding->dst_pos = from;
-              coding->dst_pos_byte = from_byte;
-              coding->dst_multibyte = 1;
-              attrs = CODING_ID_ATTRS (coding->id);
-              need_marker_adjustment = emacs_markers_prepare_conversion
-                (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-              replace_converted_range (from, to, replacement);
-              goto decoded;
+              reader = prepare_decode_source (coding, &input, &source_root,
+                                              from, from_byte);
+              private_input = true;
+              replacement = decode_region_to_workbuf (coding, reader, multi);
+              if (NILP (Fbuffer_live_p (src_object)))
+                error ("Buffer killed while decoding region");
+              set_buffer_internal (XBUFFER (src_object));
+              if (CHARS_MODIFF != version || from < BEGV || to > ZV
+                  || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+                error ("Buffer changed while decoding region");
+              TEMP_SET_PT_BOTH (from, from_byte);
             }
-#endif
-          if (NILP (fragment) && from != GPT)
+          else
+            code_conversion_save (0, 0);
+          coding->dst_object = dst_object;
+          coding->dst_pos = from;
+          coding->dst_pos_byte = from_byte;
+          coding->dst_multibyte = multi;
+          attrs = CODING_ID_ATTRS (coding->id);
+          need_marker_adjustment = emacs_markers_prepare_conversion
+            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
+          replace_converted_range (from, to, replacement);
+          goto decoded;
+#else
+          if (from != GPT)
             move_gap_both (from, from_byte);
           need_marker_adjustment = emacs_markers_prepare_conversion
             (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-          current_buffer->text->inhibit_shrinking = NILP (fragment);
+          current_buffer->text->inhibit_shrinking = true;
 	  del_range_2 (from, from_byte, to, to_byte, false);
 	  coding->src_pos = -chars;
 	  coding->src_pos_byte = -bytes;
+#endif
 	}
       else
 	{
           coding->src_pos = from;
           coding->src_pos_byte = from_byte;
 #ifdef EMACS_CORE
-          /* Pin before destination hooks can edit the source.  For an
-             explicit charset, detection only requests EOL inference,
-             which decode_eol performs on the complete output.  */
-          input = text_reader_for (current_buffer);
-          if (NILP (fragment) && decoder_reads_runs (coding)
-              && text_reader_pin (&input, &source_root))
+          if (NILP (fragment))
             {
-              reader = &input;
-              coding->src_object = Qnil;
-              coding->source = NULL;
+              reader = prepare_decode_source (coding, &input, &source_root,
+                                              from, from_byte);
+              private_input = true;
             }
-          else if (NILP (fragment) && text_reader_pin (&input, &source_root))
-            set_contiguous_decode_source (coding, &input, from_byte);
-          else if (NILP (fragment) && BUFFERP (dst_object))
-            {
-              /* An unrooted source can be rewritten by the destination
-                 hook.  Borrow no addresses across that call.  */
-              unsigned char *copy = xmalloc (max (bytes, 1));
-              record_unwind_protect_ptr (xfree, copy);
-              buffer_copy_bytes (current_buffer, from_byte, to_byte, copy);
-              coding->source = copy;
-              coding->src_object = Qnil;
-              coding->src_pos = coding->src_pos_byte = 0;
-              copied_input = true;
-            }
-          else
+#else
+          if (from != GPT)
+            move_gap_both (from, from_byte);
 #endif
-            if (NILP (fragment) && from != GPT)
-              move_gap_both (from, from_byte);
 	}
     }
 
@@ -8842,7 +8853,9 @@ decode_coding_object (struct coding_system *coding,
 	 As we have moved PT while replacing the original buffer
 	 contents, we must recover it now.  */
       set_buffer_internal (XBUFFER (src_object));
+#ifndef EMACS_CORE
       current_buffer->text->inhibit_shrinking = 0;
+#endif
       if (saved_pt < from)
 	TEMP_SET_PT_BOTH (saved_pt, saved_pt_byte);
       else if (saved_pt < from + chars)
@@ -8862,7 +8875,7 @@ decode_coding_object (struct coding_system *coding,
     }
 
 #ifdef EMACS_CORE
-  if (copied_input || !NILP (source_root))
+  if (private_input)
     {
       coding->source = NULL;
       coding->src_object = src_object;
@@ -9008,14 +9021,14 @@ encode_coding_object (struct coding_system *coding,
   /* Keep the source readable through the last encoder block.  Encoded
      non-ASCII bytes may require the raw representation, so capture the
      result before choosing storage for the replacement.  */
-  if (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
-      && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
-      && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
-      && !XBUFFER (dst_object)->text->inhibit_shrinking
-      && (!same_buffer || (from < to && !coding->insert_before_markers
-                           && (!NILP (CODING_ATTR_PRE_WRITE (attrs))
-                               || buffer_text_rope (XBUFFER (src_object))))))
+  if (same_buffer
+      || (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
+          && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
+          && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
+          && !XBUFFER (dst_object)->text->inhibit_shrinking))
     {
+      eassert (!same_buffer || (!coding->insert_before_markers
+                                && EQ (src_object, Fcurrent_buffer ())));
       bool multi = !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
       Lisp_Object work = code_conversion_save (1, multi);
       modiff_count version = 0;
@@ -9028,8 +9041,7 @@ encode_coding_object (struct coding_system *coding,
           prepare_to_modify_buffer (from, to, NULL);
           if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
               || from < BEGV || to > ZV
-              || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters))
-              || (NILP (CODING_ATTR_PRE_WRITE (attrs)) && !current_buffer_rope ()))
+              || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
             error ("Buffer changed while preparing region encoding");
         }
       if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
@@ -10190,7 +10202,8 @@ If nil, the region between START and END is replaced by the decoded text.
 If buffer, the decoded text is inserted in that buffer after point (point
 does not move).  If that buffer is unibyte, it receives the individual
 bytes of the internal representation of the decoded text.
-In those cases, the length of the decoded text is returned.
+The return value counts inserted buffer positions, so it is a byte
+count for a unibyte destination and a character count otherwise.
 If DESTINATION is t, the decoded text is returned.
 
 This function sets `last-coding-system-used' to the precise coding system
@@ -11169,9 +11182,9 @@ if the decoding operation is trivial.
 
 Optional fourth arg BUFFER non-nil means that the decoded text is
 inserted in that buffer after point (point does not move).  In this
-case, the return value is the length of the decoded text.  If that
-buffer is unibyte, it receives the individual bytes of the internal
-representation of the decoded text.
+case, the return value counts inserted buffer positions.  A unibyte
+buffer receives the individual bytes of the internal representation
+of the decoded text and the return value counts those bytes.
 
 This function sets `last-coding-system-used' to the precise coding system
 used (which may be different from CODING-SYSTEM if CODING-SYSTEM is

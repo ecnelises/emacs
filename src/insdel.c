@@ -885,7 +885,6 @@ prepare_splice (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t from_byte,
   if (!NILP (candidate) && !current_buffer->text->inhibit_shrinking)
     {
       maybe_quit ();
-      discard_buffer_view (current_buffer);
       return true;
     }
 #endif
@@ -928,6 +927,9 @@ commit_splice (Lisp_Object candidate, bool direct,
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (direct)
     {
+      /* An old root cannot reconstruct raw input.  Keep that layout
+         through undo recording, then publish the complete successor.  */
+      discard_buffer_view (current_buffer);
       publish_buffer_splice (candidate, from + chars, from_byte + bytes);
       return;
     }
@@ -1671,6 +1673,11 @@ insert_from_buffer_1 (struct buffer *buf,
                                current_buffer, inherit);
 }
 
+#ifdef EMACS_CORE
+static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
+                                           ptrdiff_t, const struct emacs_rope *);
+#endif
+
 /* Replace the text from character positions FROM to TO with the
    replacement text NEW.  NEW could either be a string, a buffer, or
    a vector [BUFFER BEG END], where BUFFER is the buffer with the replacement
@@ -1876,10 +1883,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (insbuf || replacement_fragment)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();
-      candidate = insbuf
-        ? live_buffer_edit (next, from, to, insbuf, insbeg, inschars,
-                            insbeg_bytes, insend_bytes, outgoing_insbytes)
-        : buffer_range_edit (next, from, to, XSNAPSHOT (new)->rope, BEG, inschars);
+      if (conversion && !next && target_multi
+          && (!insbuf || (insbeg == BEG && inschars == BUF_Z (insbuf) - BEG)))
+        {
+          const struct emacs_rope *output = insbuf
+            ? buffer_text_rope (insbuf) : XSNAPSHOT (new)->rope;
+          if (output || !inschars)
+            candidate = recover_replaced_range (from, from_byte, to, to_byte, output);
+        }
+      else
+        candidate = insbuf
+          ? live_buffer_edit (next, from, to, insbuf, insbeg, inschars,
+                              insbeg_bytes, insend_bytes, outgoing_insbytes)
+          : buffer_range_edit (next, from, to, XSNAPSHOT (new)->rope, BEG, inschars);
     }
   else if (STRINGP (new) && outgoing_insbytes == insbytes)
     {
@@ -2267,12 +2283,13 @@ del_range_both (ptrdiff_t from, ptrdiff_t from_byte,
 }
 
 #ifdef EMACS_CORE
-/* A deletion covering the entire changed run leaves two known Unicode
-   ranges.  Their character lengths map the deletion back into the old
+/* A replacement covering the entire changed run leaves two known Unicode
+   ranges.  Their character lengths map the edit back into the old
    root even if the removed raw bytes were not valid UTF-8.  */
 static Lisp_Object
-recover_deleted_range (ptrdiff_t from, ptrdiff_t from_byte,
-                       ptrdiff_t to, ptrdiff_t to_byte)
+recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
+                        ptrdiff_t to, ptrdiff_t to_byte,
+                        const struct emacs_rope *replacement)
 {
   if (!initialized || NILP (BVAR (current_buffer, enable_multibyte_characters))
       || current_buffer->text->inhibit_shrinking)
@@ -2281,9 +2298,9 @@ recover_deleted_range (ptrdiff_t from, ptrdiff_t from_byte,
   struct buffer *owner = current_buffer->base_buffer
     ? current_buffer->base_buffer : current_buffer;
   Lisp_Object root = BVAR (owner, snapshot_root);
-  bool empty = from == BEG && to == Z;
+  bool whole = from == BEG && to == Z;
   size_t first = from - BEG, last = 0;
-  if (!empty)
+  if (!whole)
     {
       if (!h || !h->version || h->count != 1 || h->exact_through != CHARS_MODIFF
           || h->begin != BEG || h->origin != BEG_BYTE || NILP (root))
@@ -2302,8 +2319,15 @@ recover_deleted_range (ptrdiff_t from, ptrdiff_t from_byte,
   struct Lisp_Snapshot *next
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  if (empty)
-    next->rope = emacs_rope_from_utf8 (NULL, 0, &allocated);
+  if (whole)
+    next->rope = replacement
+      ? emacs_rope_insert (NULL, 0, &replacement, 1, &allocated)
+      : emacs_rope_from_utf8 (NULL, 0, &allocated);
+  else if (replacement)
+    next->rope = emacs_rope_replace_range (XSNAPSHOT (root)->rope, first, last,
+                                           replacement, 0,
+                                           emacs_rope_end (replacement).character,
+                                           &allocated);
   else
     {
       const struct emacs_rope *base = XSNAPSHOT (root)->rope;
@@ -2320,7 +2344,9 @@ recover_deleted_range (ptrdiff_t from, ptrdiff_t from_byte,
         memory_full (0);
       return Qnil;
     }
-  eassert (emacs_rope_end (next->rope).byte == Z_BYTE - BEG_BYTE - (to_byte - from_byte));
+  eassert (emacs_rope_end (next->rope).byte
+           == (Z_BYTE - BEG_BYTE - (to_byte - from_byte)
+               + (replacement ? emacs_rope_end (replacement).byte : 0)));
   return detached_snapshot (next, allocated);
 }
 #endif
@@ -2388,31 +2414,15 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   candidate = next
     ? build_buffer_edit (next, from, to, NULL, 0, 0)
-    : recover_deleted_range (from, from_byte, to, to_byte);
+    : recover_replaced_range (from, from_byte, to, to_byte, NULL);
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
-  /* During recovery the old root cannot reconstruct the current text.
-     Keep its raw bytes until undo recording has succeeded.  */
-  bool direct;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  bool recovering = !next && !NILP (candidate);
-  if (recovering)
-    {
-      maybe_quit ();
-      direct = true;
-    }
-  else
-#endif
-    direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
+  bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
 
   /* Record marker adjustments, and text deletion into undo
      history.  */
   record_delete (from, deletion, true);
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (recovering)
-    discard_buffer_view (current_buffer);
-#endif
 
   adjust_markers_for_delete (from, from_byte, to, to_byte);
 
