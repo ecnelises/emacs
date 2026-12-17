@@ -3935,17 +3935,19 @@ struct translation_run
   Lisp_Object table;
   unsigned char *scratch;
   ptrdiff_t pos, first, after, count;
-  bool unchanged[128];
+  bool resized, allow_resize, unchanged[128];
 };
 
-/* Speculate only on width-preserving scalar translations.  A complex
-   mapping discards the private result before any undo or view changes.  */
+/* Preserve one scalar per input character.  Copy unchanged runs only
+   when a leaf contains a replacement.  Sequence mappings and observable
+   range replacements must use the incremental reader.  */
 static struct emacs_utf8_chunk
 map_translation_run (void *data, struct emacs_utf8_chunk input,
                      const unsigned char *next)
 {
   struct translation_run *run = data;
-  bool dirty = false;
+  const unsigned char *pending = input.data;
+  unsigned char *out = run->scratch;
   for (const unsigned char *p = input.data; p < input.data + input.size;
        ++run->pos)
     {
@@ -3963,22 +3965,34 @@ map_translation_run (void *data, struct emacs_utf8_chunk input,
         {
           unsigned char buf[MAX_MULTIBYTE_LENGTH];
           int replacement = XFIXNUM (val);
-          if (replacement > MAX_UNICODE_CHAR
-              || CHAR_STRING (replacement, buf) != width)
+          if (replacement > MAX_UNICODE_CHAR || char_surrogate_p (replacement))
             return (struct emacs_utf8_chunk) {NULL, 1};
-          if (!dirty)
-            memcpy (run->scratch, input.data, input.size);
-          dirty = true;
-          memcpy (run->scratch + (p - input.data), buf, width);
+          int size = CHAR_STRING (replacement, buf);
+          if (size != width)
+            {
+              if (!run->allow_resize)
+                return (struct emacs_utf8_chunk) {NULL, 1};
+              run->resized = true;
+            }
+          if (pending < p)
+            {
+              memcpy (out, pending, p - pending);
+              out += p - pending;
+            }
+          memcpy (out, buf, size);
+          out += size;
+          pending = p + width;
           if (!run->count++)
             run->first = run->pos;
           run->after = run->pos + 1;
         }
       p += width;
     }
-  if (dirty)
-    input.data = run->scratch;
-  return input;
+  if (pending == input.data)
+    return input;
+  size_t tail = input.data + input.size - pending;
+  memcpy (out, pending, tail);
+  return (struct emacs_utf8_chunk) {run->scratch, out - run->scratch + tail};
 }
 
 static ptrdiff_t
@@ -3991,9 +4005,12 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
     return -1;
   USE_SAFE_ALLOCA;
   ptrdiff_t bytes = CHAR_TO_BYTE (end) - CHAR_TO_BYTE (start);
+  /* replace_range runs additional preparation for changes of width.  */
   struct translation_run run = {
     .table = table, .pos = start,
-    .scratch = SAFE_ALLOCA (min (bytes, EMACS_ROPE_BLOCK_BYTES))
+    .allow_resize = inhibit_modification_hooks
+      || (NILP (Vbefore_change_functions) && NILP (Vfirst_change_hook)),
+    .scratch = SAFE_ALLOCA (4 * min (end - start, EMACS_ROPE_BLOCK_BYTES))
   };
   const struct emacs_rope *source = current_buffer_rope ();
   size_t allocated;
@@ -4019,45 +4036,27 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
   Lisp_Object candidate = detached_snapshot (next, allocated);
   record_gc_roots (&candidate, 1);
   ptrdiff_t from = CHAR_TO_BYTE (run.first), to = CHAR_TO_BYTE (run.after);
-  /* Preserve selective undo without storing a per-character edit log.  */
-  if (!EQ (BVAR (current_buffer, undo_list), Qt))
-    {
-      size_t offset = from - BEG_BYTE, end_byte = to - BEG_BYTE;
-      while (offset < end_byte)
-        {
-          size_t a, b;
-          const unsigned char *old = emacs_rope_span (source, offset, &a);
-          const unsigned char *new_data = emacs_rope_span (next->rope, offset, &b);
-          size_t n = min (end_byte - offset, min (a, b));
-          eassert (n > 0);
-          if (old != new_data)
-            {
-              size_t pos;
-              if (!emacs_rope_character_at_byte (source, offset, &pos))
-                emacs_abort ();
-              for (size_t i = 0; i < n; ++pos)
-                {
-                  int width;
-                  string_char_and_length (old + i, &width);
-                  if (memcmp (old + i, new_data + i, width))
-                    record_scalar_change (BEG + pos, BEG_BYTE + offset + i, width);
-                  i += width;
-                }
-            }
-          offset += n;
-        }
-    }
+  ptrdiff_t inserted = next->bytes - ((Z_BYTE - BEG_BYTE) - (to - from));
+  if (next->bytes > BUF_BYTES_MAX - BEG_BYTE)
+    buffer_overflow ();
 #ifdef HAVE_TREE_SITTER
   struct ts_linecol first = treesit_linecol_maybe (run.first, from,
                                                    BUF_TS_LINECOL_POINT (current_buffer));
   struct ts_linecol last = treesit_linecol_maybe (run.after, to, first);
 #endif
-  write_pinned_range (next->rope, from, to);
-  note_prepared_change (start);
-  publish_buffer_edit (candidate);
+  if (run.resized)
+    replace_mapped_range (run.first, from, run.after, to, NULL,
+                          run.after - run.first, inserted, candidate, PT, true);
+  else
+    {
+      record_translation_changes (candidate, from, to);
+      write_pinned_range (next->rope, from, to);
+      note_prepared_change (start);
+      publish_buffer_edit (candidate);
+    }
   unbind_to (refs, Qnil);
 #ifdef HAVE_TREE_SITTER
-  treesit_record_change (from, to, to, first, last, run.after);
+  treesit_record_change (from, to, from + inserted, first, last, run.after);
 #endif
   ptrdiff_t length = run.after - run.first;
   signal_after_change (run.first, length, length);

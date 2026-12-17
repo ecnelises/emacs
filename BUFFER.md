@@ -470,19 +470,55 @@ done
 
 For a current full Unicode root, `translate-region-internal` uses
 `emacs_rope_map` when intermediate states are unobserved. Each changed
-run uses the same temporary area of at most 32 KiB. The writer records
-individual undo entries by comparing only unshared spans of the two
-versions and publishes once. Only pinned or non-deferable layouts
+run reuses a scratch area bounded by four bytes per input character
+and 128 KiB per operation. Unchanged runs retain their leaves. The
+writer compares unshared spans of the two versions in character order,
+tracking separate source and output byte offsets. Expanding and shrinking
+scalars can cancel in the total size while shifting interior positions.
+Only pinned or non-deferable layouts
 need the changed bytes written back.
 No matches leave the original root current.
 
 Properties, overlays, fontifiers and active or pending after-change
-callbacks can require incremental publication. Sequence mappings and
-changes of encoded width discard the tentative map and restart through
-the scalar reader and range replacement machinery. A callback can change
+callbacks can require incremental publication. Sequence mappings discard
+the tentative map and restart through the scalar reader and range
+replacement machinery. Width changes also take that path when additional
+before-change or first-change hooks may observe each replacement. A callback can change
 a later mapping, so each edit reacquires its reader. Dense replacements
 on this path can still build many successive roots. Unibyte buffers and
 buffers without a Unicode root retain the writable fallback.
+
+For one-to-one Unicode mappings that change UTF-8 width, the case
+conversion and translation paths share `replace_mapped_range`. It
+prepares space before recording translation undo, publishes one root,
+and recomputes byte positions for point and markers. The Tree-sitter
+notification uses the old and new byte limits. Undo retains the original
+per-character order for both scalar overwrites and range replacements.
+
+Median milliseconds over five fresh ARM64 macOS Terminal buffers on
+2eb52f6a99e and the batched version follow. Each pair maps `x中` to
+`😀y`. The timer covers translation and snapshot acquisition. Setup, GC
+and checking both roots are outside the timer. Dense translation with
+undo still allocates individual undo records.
+
+| Characters | Undo | Incremental | Batched |
+| ---: | --- | ---: | ---: |
+| 8,192 | off | 21.826 | 0.059 |
+| 8,192 | on | 22.561 | 0.349 |
+| 32,768 | off | 155.549 | 0.257 |
+
+Use the same benchmark file with both editor builds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-translate-width 4096 nil)
+                 (core-benchmark-translate-width 4096 t)
+                 (core-benchmark-translate-width 16384 nil))'
+```
+
+For the existing equal-width control below, repeating the 16 MiB test
+on these two builds measured 8.889 and 6.797 ms respectively, with
+4,006 copied bytes in each build.
 
 On ARM64 macOS Terminal, the first and last characters were 汉, mapped
 to 漢 with ASCII x filling the interior. Each value is the median time

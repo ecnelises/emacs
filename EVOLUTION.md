@@ -549,10 +549,13 @@ for the encoding paths and measurements.
 ### Character translation
 
 With a current full Unicode root, `translate-region-internal` publishes
-equal-width scalar edits directly from Rope runs. After-change callbacks
-can still change the table between characters and retain each intermediate
-snapshot. As with region casing, keep fontification callbacks limited to
-properties. Editing text while recording an in-place change aborts the
+one-to-one scalar mappings directly from Rope runs, including changes
+in UTF-8 width. Marker and point character positions survive a width
+change. After-change callbacks can still change the table between
+characters and retain each intermediate snapshot. Treat modification
+ticks as version identifiers. A batch can publish many changes together.
+As with region casing, keep fontification callbacks limited to properties.
+Editing text while recording an in-place change aborts the
 outer translation. No Elisp signature or Scheme offset changes are needed.
 
 String tables are indexed by character count. To map character N, supply

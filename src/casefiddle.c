@@ -629,8 +629,8 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
       ptrdiff_t stop = run.last - *added;
       ptrdiff_t from = CHAR_TO_BYTE (run.first), to = CHAR_TO_BYTE (stop);
       ptrdiff_t bytes = next->bytes - ((Z_BYTE - BEG_BYTE) - (to - from));
-      replace_case_range (run.first, from, stop, to, NULL, run.last - run.first,
-                          bytes, candidate, run.point);
+      replace_mapped_range (run.first, from, stop, to, NULL, run.last - run.first,
+                            bytes, candidate, run.point, false);
       if (metadata)
         expand_case_metadata (ctx, &input, *start, begin, *end, *added);
     }
@@ -685,9 +685,9 @@ do_casify_multibyte_region (struct casing_context *ctx,
 	{
 	  /* Replace one character with the other(s), keeping text
 	     properties the same.  */
-          replace_case_range (pos, pos_byte, pos + 1, pos_byte + len,
-                              (const char *) buf.data, buf.len_chars,
-                              buf.len_bytes, Qnil, 0);
+          replace_mapped_range (pos, pos_byte, pos + 1, pos_byte + len,
+                                (const char *) buf.data, buf.len_chars,
+                                buf.len_bytes, Qnil, 0, false);
 	  added += (ptrdiff_t) buf.len_chars - 1;
 	  if (opoint > pos)
 	    opoint += (ptrdiff_t) buf.len_chars - 1;

@@ -2092,15 +2092,17 @@ replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
 }
 #endif
 
-/* Install a width-changing case conversion.  CANDIDATE supplies the
+/* Install a width-changing scalar map.  CANDIDATE supplies the
    complete successor or INS supplies one legacy scalar replacement.
    Keep marker character positions and recompute their byte offsets.
-   The caller owns undo, change hooks and the Tree-sitter notification.  */
+   Record translation undo after space preparation.  The caller owns
+   case conversion undo, change hooks and the Tree-sitter notification.  */
 void
-replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
-                    ptrdiff_t to, ptrdiff_t to_byte,
-                    const char *ins, ptrdiff_t inschars, ptrdiff_t insbytes,
-                    Lisp_Object candidate, ptrdiff_t new_point)
+replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
+                      ptrdiff_t to, ptrdiff_t to_byte,
+                      const char *ins, ptrdiff_t inschars, ptrdiff_t insbytes,
+                      Lisp_Object candidate, ptrdiff_t new_point,
+                      bool translation)
 {
   ptrdiff_t nbytes_del, nchars_del;
 
@@ -2113,6 +2115,11 @@ replace_case_range (ptrdiff_t from, ptrdiff_t from_byte,
     return;
 
   bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, insbytes);
+
+#ifdef EMACS_CORE
+  if (translation)
+    record_translation_changes (candidate, from_byte, to_byte);
+#endif
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   if (!direct)

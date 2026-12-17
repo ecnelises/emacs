@@ -1305,6 +1305,30 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                            (* 1000 (float-time (time-subtract finish start)))
                            (internal--snapshot-copied-bytes root)))))))))
 
+(defun core-benchmark-translate-width (count undo)
+  "Time COUNT pairs of expanding and shrinking scalars, optionally with UNDO."
+  (let* ((table (make-char-table 'translation-table))
+         (input (apply #'concat (make-list count "x中")))
+         (expected (apply #'concat (make-list count "😀y")))
+         (gc-cons-threshold most-positive-fixnum))
+    (aset table ?x ?😀)
+    (aset table ?中 ?y)
+    (dotimes (_ 5)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert input)
+        (when undo (buffer-enable-undo))
+        (let* ((old (internal--buffer-snapshot))
+               (start (current-time))
+               (hits (translate-region-internal 1 (point-max) table))
+               (root (internal--buffer-snapshot old))
+               (ms (* 1000 (float-time (time-since start)))))
+          (unless (and (= hits (* count 2))
+                       (equal expected (internal--snapshot-copy-text root))
+                       (equal input (internal--snapshot-copy-text old)))
+            (error "Incorrect translation"))
+          (princ (format "%d pairs undo=%s %.3f ms\n" count undo ms)))))))
+
 (defun core-benchmark-translate (mib)
   "Time two CJK translations around an unchanged ASCII interior of MIB MiB."
   (let ((size (- (* mib 1024 1024) 6))

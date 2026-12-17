@@ -5196,6 +5196,94 @@
   (seq-find (lambda (entry) (undo-text-p (car-safe entry)))
             (or entries buffer-undo-list)))
 
+(ert-deftest core-snapshot-translate-width ()
+  ;; Force incremental replacement with a harmless observer and compare
+  ;; selective undo entries, both marker biases and another view's point.
+  (let ((table (make-char-table 'translation-table)))
+    (aset table ?x ?😀)
+    (aset table ?😀 ?x)
+    (aset table ?中 ?\n)
+    (aset table ?a ?b)
+    (cl-labels
+        ((run (text observer)
+           (with-temp-buffer
+             (insert text)
+             (let* ((old (internal--buffer-snapshot))
+                    (view (make-indirect-buffer (current-buffer) " *translation-width*"))
+                    (last (1- (point-max)))
+                    (marks (mapcar (lambda (pos) (copy-marker pos (zerop (% pos 2))))
+                                   (list 1 2 3 4 (- last 2) (1- last) last (1+ last))))
+                    result)
+               (unwind-protect
+                   (progn
+                     (with-current-buffer view
+                       (narrow-to-region 3 last)
+                       (goto-char (1- last)))
+                     (buffer-enable-undo)
+                     (goto-char 4)
+                     (save-restriction
+                       (narrow-to-region 2 last)
+                       (let ((after-change-functions (when observer (list #'ignore))))
+                         (push (translate-region-internal 2 last table) result))
+                       (push (list (point-min) (point-max) (point) (position-bytes (point)))
+                             result))
+                     (should (internal--buffer-view-deferred-p))
+                     (push (mapcar #'marker-position marks) result)
+                     (push (mapcar #'position-bytes marks) result)
+                     (push (with-current-buffer view
+                             (list (point-min) (point-max) (point) (position-bytes (point))
+                                   (buffer-string))) result)
+                     (push (buffer-string) result)
+                     (core-snapshot--published (buffer-string))
+                     (should (equal text (internal--snapshot-copy-text old)))
+                     (push (copy-tree buffer-undo-list) result)
+                     (primitive-undo 1 buffer-undo-list)
+                     (should (equal (buffer-string) text))
+                     result)
+                 (kill-buffer view))))))
+      (dolist (text (list "外x😀a後" "外中xxx😀a後" "外😀中😀後"
+                          (concat "外x" (make-string 100000 ?字) "中a😀後")))
+        (should (equal (run text nil) (run text t))))
+      (let ((state (cl-make-random-state 9573))
+            (alphabet "xa😀中か字é\n"))
+        (dotimes (_ 40)
+          (let ((text (apply #'string
+                             (cl-loop repeat (+ 10 (cl-random 64 state))
+                                      collect (aref alphabet (cl-random (length alphabet) state))))))
+            (should (equal (run text nil) (run text t)))))))))
+
+(ert-deftest core-snapshot-translate-width-leaves ()
+  (let ((table (make-char-table 'translation-table)))
+    (aset table ?x ?😀)
+    (aset table ?😀 ?x)
+    (with-temp-buffer
+      (let ((text (concat (make-string 32768 ?x) (make-string 8200 ?😀)))
+            (expected (concat (make-string 32768 ?😀) (make-string 8200 ?x))))
+        (insert text)
+        (buffer-enable-undo)
+        (let ((old (internal--buffer-snapshot)))
+          (should (= (length text) (translate-region-internal 1 (point-max) table)))
+          (should (internal--buffer-view-deferred-p))
+          (core-snapshot--published expected)
+          (should (equal text (internal--snapshot-copy-text old)))
+          (should (= (length buffer-undo-list) (* 2 (length text))))
+          (should (equal (caar buffer-undo-list) "😀")))))))
+
+(ert-deftest core-snapshot-translate-width-before ()
+  (with-temp-buffer
+    (insert "xx")
+    (internal--buffer-snapshot)
+    (let* ((table (make-char-table 'translation-table))
+           (seen nil)
+           (before-change-functions
+            (list (lambda (beg end)
+                    (push (list beg end (buffer-string)) seen)
+                    (when (= end 2) (aset table ?x ?中))))))
+      (aset table ?x ?😀)
+      (should (= 2 (translate-region-internal 1 3 table)))
+      (should (equal (nreverse seen) '((1 3 "xx") (1 2 "xx") (2 3 "😀x"))))
+      (core-snapshot--published "😀中"))))
+
 (ert-deftest core-snapshot-translate-shared ()
   (with-temp-buffer
     (let* ((middle (make-string 80000 ?界))

@@ -25,6 +25,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "keyboard.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+# include "character.h"
 # include "intervals.h"
 #endif
 
@@ -291,6 +292,60 @@ record_scalar_change (ptrdiff_t beg, ptrdiff_t byte, ptrdiff_t width)
   record_insert (beg, 1);
 }
 
+#ifdef EMACS_CORE
+/* Walk the two frozen versions in scalar lockstep.  A width change
+   shifts subsequent byte offsets, even when the total size is unchanged.
+   Keep replace_range's undo order for those edits and skip shared runs.
+   Batch translation excludes fontification and property callbacks.  */
+void
+record_translation_changes (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t to)
+{
+  if (EQ (BVAR (current_buffer, undo_list), Qt))
+    return;
+  const struct emacs_rope *source = current_buffer_rope ();
+  const struct emacs_rope *result = XSNAPSHOT (candidate)->rope;
+  size_t offset = from - BEG_BYTE, output = offset, end = to - BEG_BYTE;
+  while (offset < end)
+    {
+      size_t a, b;
+      const unsigned char *old = emacs_rope_span (source, offset, &a);
+      const unsigned char *mapped = emacs_rope_span (result, output, &b);
+      a = min (a, end - offset);
+      if (!a || !b)
+        emacs_abort ();
+      if (old == mapped)
+        {
+          size_t n = min (a, b);
+          offset += n;
+          output += n;
+          continue;
+        }
+      size_t pos, i = 0, j = 0;
+      if (!emacs_rope_character_at_byte (source, offset, &pos))
+        emacs_abort ();
+      for (; i < a && j < b; ++pos)
+        {
+          int width = BYTES_BY_CHAR_HEAD (old[i]);
+          int size = BYTES_BY_CHAR_HEAD (mapped[j]);
+          if (width != size)
+            {
+              ptrdiff_t byte = BEG_BYTE + offset + i;
+              Lisp_Object text = make_undo_text (BEG + pos, byte, BEG + pos + 1,
+                                                 byte + width, NULL);
+              record_insert (BEG + pos + 1, 1);
+              record_delete (BEG + pos, text, false);
+            }
+          else if (memcmp (old + i, mapped + j, width))
+            record_scalar_change (BEG + pos, BEG_BYTE + offset + i, width);
+          i += width;
+          j += size;
+        }
+      offset += i;
+      output += j;
+    }
+}
+#endif
+
 /* Record that an unmodified buffer is about to be changed.
    Record the file modification date so that when undoing this entry
    we can tell whether it is obsolete because the file was saved again.  */
