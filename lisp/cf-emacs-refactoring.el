@@ -174,6 +174,55 @@ lost descendants.  Calls still open and detached spans are excluded."
                               (sort (aref r 3) (lambda (a b) (> (cdr a) (cdr b)))))))
      (sort roots (lambda (a b) (> (aref a 1) (aref b 1)))))))
 
+(defun jank-profiler-display-summary (&optional events)
+  "Count Metal frame outcomes in EVENTS or the current ring.
+Only retained offers contribute to the outcome counts.  :orphaned
+counts outcomes without an offer and :duplicates counts additional
+outcomes for the same frame.  :unresolved includes pending work.
+Measure offer to display and display to callback only for a retained
+presentation with a usable display timestamp."
+  (let ((jank-profiler-enabled nil)
+        (offers (make-hash-table :test #'eql))
+        (ends (make-hash-table :test #'eql))
+        (displays (make-hash-table :test #'eql))
+        (duplicates 0) (matched 0) counts samples delays)
+    (dolist (event (or events (jank-profiler-events)))
+      (let ((id (aref event 7)) (kind (aref event 3)))
+        (when (> id 0)
+          (pcase kind
+            ('metal-offer (puthash id (aref event 4) offers))
+            ('metal-display (puthash id (+ (aref event 4) (aref event 5)) displays))
+            ((or 'metal-present 'metal-skipped 'metal-coalesced
+                 'metal-failed 'metal-abandoned)
+             (if (gethash id ends)
+                 (setq duplicates (1+ duplicates))
+               (puthash id event ends)))))))
+    (maphash
+     (lambda (id start)
+       (when-let* ((event (gethash id ends))
+                   (kind (aref event 3)))
+         (setq matched (1+ matched))
+         (cl-incf (alist-get kind counts 0))
+         (when-let* (((eq kind 'metal-present))
+                     (display (gethash id displays))
+                     (end (+ (aref event 4) (aref event 5)))
+                     ((<= start display end)))
+           (push (- display start) samples)
+           (push (- end display) delays))))
+     offers)
+    (list :offers (hash-table-count offers)
+          :presented (alist-get 'metal-present counts 0)
+          :skipped (alist-get 'metal-skipped counts 0)
+          :coalesced (alist-get 'metal-coalesced counts 0)
+          :failed (alist-get 'metal-failed counts 0)
+          :abandoned (alist-get 'metal-abandoned counts 0)
+          :unresolved (- (hash-table-count offers) matched)
+          :orphaned (- (hash-table-count ends) matched)
+          :duplicates duplicates
+          :untimed-presented (- (alist-get 'metal-present counts 0) (length samples))
+          :display-ms (and samples (jank-profiler--distribution samples))
+          :callback-delay-ms (and delays (jank-profiler--distribution delays)))))
+
 (defun jank-profiler-input-summary (&optional events)
   "Measure keyboard dispatch to first associated Metal display in EVENTS.
 Use the current ring by default.  Count each retained input at most

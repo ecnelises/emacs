@@ -1713,6 +1713,7 @@ paths or arguments enter the new ring.
 ;; Edit normally, then evaluate these separately.
 (jank-profiler-summary)
 (jank-profiler-input-summary)
+(jank-profiler-display-summary)
 (jank-profiler-frame)
 (jank-profiler-events)
 (jank-profiler-export)                  ; NDJSON string
@@ -1782,9 +1783,26 @@ acquisition, encoding, commit, GPU execution, display and callback
 spans. Each `metal-offer` starts a frame. A replaced pending frame
 records `metal-coalesced`. A presentation handler with zero host time
 records `metal-skipped`. A positive host time records `metal-present`.
-The benchmark pairs these terminal events to offers by frame ID.
-Unresolved offers can indicate delayed callbacks, detached layers or
-missing feedback. Existing clients may ignore the new event names.
+An encoding or command failure records `metal-failed` if the offer is
+still pending. Detach, fallback of other offers, unavailable feedback
+and eviction from the eight-entry per-presenter tracker record
+`metal-abandoned`. This means tracking ended without a known outcome.
+It makes no claim about pixels reaching the screen. The main thread
+consumes each tracked ID once, even when a late drawable callback
+arrives after teardown. Reset invalidates older tickets. GPU completion
+can still be measured independently.
+
+Elisp consumers with an exhaustive list of terminal events should add
+`metal-failed` and `metal-abandoned` or use `jank-profiler-display-summary`.
+The eight event fields and Scheme interface are unchanged. The summary
+joins by frame ID outside the measured path. Retained offers with no
+outcome are unresolved. Outcomes missing their offer (e.g. after ring
+wrap) and duplicate outcomes are counted separately. Only timed
+presentations contribute to offer-to-display and display-to-callback
+percentiles. `check-cocoa-metal` forces a detach and a drawable size
+mismatch. One validation run accounted for 37 offers with 27 coalesced,
+4 skipped, 1 failed and 5 abandoned, with no duplicates or missing pairs.
+
 GPU and display use the command buffer's GPU times and the drawable's positive
 `presentedTime`, anchored to the recorder clock when the editor offers
 the surface. Missing host timestamps yield no event. The optional
@@ -5313,6 +5331,25 @@ after. The latter ranged from 10.862 to 15.911 ms, still beyond a
 60 Hz and fell from 2.204 to 2.079 ms for backward 120 Hz. Windows
 were occluded and the reader itself allocated during the trials.
 Visible frame latency and everyday pause distributions remain open.
+
+### Checking display feedback during scrolling
+
+Run `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`
+and repeat with −3 (ASCII `-3`). The probe samples window state before
+timing and reports visibility during the run. Screen maximum Hz is
+capacity only. An unknown sleep state is −1 and an unavailable maximum
+is zero. No screen ID or window title is recorded.
+
+On this Mac the atlas window was on the active space but occluded,
+with the display asleep and a 120 Hz maximum in all 12 trials. All
+1,083 offers were skipped across 1,440 requests. No offers were lost
+or duplicated and no compatibility views were materialized. Compared
+with cc9bf6abd32, median main-thread P95 in ms across three processes
+at 60 / 120 requests per second changed from 2.024 / 2.029 to
+1.351 / 1.680 forward and from 2.190 / 1.880 to 2.041 / 1.967
+backward. These separate runs cannot isolate recorder cost. Repeat
+on an awake, visible display before evaluating presentation latency
+or enabling Metal by default.
 
 ## Remaining stages
 

@@ -56,13 +56,17 @@
         (storage (and (fboundp 'jank-profiler-read-into)
                       (make-vector (* 8192 8) nil)))
         (count 0) alloc collections timings display-times phases gaps batches events
-        (pending (make-hash-table :test #'eql)) (offered 0)
+        report offered
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
     (when (< lines 0) (forward-line (* -120 lines)))
     (set-window-start nil (point))
     (redisplay t)
     (core-scroll-wait 0.2)
+    (when-let* ((state (core-cocoa-metal-probe 'display-state)))
+      (princ (apply #'format "Scroll window active=%d key=%d space=%d occluded=%d asleep=%d max-hz=%d\n"
+                    state)
+             'external-debugging-output))
     ;; Keep the preceding rate's reporting allocations out of this
     ;; measurement.  Automatic GC stays enabled throughout the trial.
     (garbage-collect)
@@ -105,15 +109,11 @@
                        (cl-loop for i from 0 below (* 8 count) by 8
                                 collect (seq-subseq storage i (+ i 8)))
                      (apply #'append (nreverse batches))))
+      (setq report (jank-profiler-display-summary events)
+            offered (plist-get report :offers))
+      (princ (format "Scroll outcomes=%S\n" report) 'external-debugging-output)
       (dolist (event events)
-        (let ((kind (aref event 3)) (id (aref event 7)))
-          (cond ((eq kind 'metal-offer)
-                 (setq offered (1+ offered))
-                 (puthash id t pending))
-                ((memq kind '(metal-skipped metal-coalesced metal-present))
-                 (unless (gethash id pending)
-                   (error "Missing or duplicate frame outcome %d" id))
-                 (remhash id pending)))
+        (let ((kind (aref event 3)))
           (when (memq kind '(frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll
                              cocoa-damage metal-handoff metal-queue metal-drawable metal-encode metal-submit
                              metal-gpu metal-coalesced metal-skipped metal-display metal-present))
@@ -130,7 +130,7 @@
                    (or (getenv "EMACS_COCOA_METAL") "cocoa") hz lines
                    (/ 119.0 elapsed) visible (frame-pixel-width) (frame-pixel-height)
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
-                   offered (hash-table-count pending) materialized)
+                   offered (plist-get report :unresolved) materialized)
            'external-debugging-output)
     (core-scroll-breakdown events)
     (when before
@@ -151,7 +151,8 @@
       (error "No Metal frames submitted"))
     (unless (= offered (length (alist-get 'metal-handoff phases)))
       (error "Missing or duplicate main-thread handoff"))
-    (unless (zerop (hash-table-count pending)) (error "Unresolved Metal offers"))
+    (dolist (key '(:failed :abandoned :orphaned :duplicates :unresolved))
+      (unless (zerop (plist-get report key)) (error "Bad Metal outcome %S" report)))
     (unless (zerop materialized) (error "Scroll populated a compatibility view"))))
 
 (defun core-cocoa-scroll-and-exit ()

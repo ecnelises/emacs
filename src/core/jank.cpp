@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jank.h"
 #include <chrono>
+#include <iterator>
 
 namespace {
 using namespace std::chrono;
@@ -162,6 +163,62 @@ jank_publish (jank_frame frame, jank_kind kind, uint64_t start, uint64_t end)
   if (frame.id && frame.generation == editor.generation && end >= start)
     append ({++editor.serial, 0, frame.input, start, end - start, end - start,
              frame.id, kind});
+}
+
+// A drawable callback can race renderer failure or teardown.  Only the
+// first terminal outcome on main can consume a tracked offer.  Do not
+// publish a late display timestamp for an already abandoned frame.
+void
+jank_finish_frame (jank_frames *frames, uint64_t id, jank_kind kind,
+                   uint64_t end, uint64_t display)
+{
+  if (!id || (kind != JANK_PRESENT && kind != JANK_SKIPPED && kind != JANK_COALESCED
+              && kind != JANK_METAL_FAILED && kind != JANK_METAL_ABANDONED))
+    return;
+  for (unsigned i = 0; i < frames->count; ++i)
+    if (frames->active[i].id == id)
+      {
+        auto frame = frames->active[i];
+        if (end < frame.start)
+          return;
+        --frames->count;
+        for (; i < frames->count; ++i)
+          frames->active[i] = frames->active[i + 1];
+        if (kind == JANK_PRESENT && display && display >= frame.start && display <= end)
+          jank_publish (frame, JANK_DISPLAY, frame.start, display);
+        jank_publish (frame, kind, frame.start, end);
+        return;
+      }
+}
+
+void
+jank_track_frame (jank_frames *frames, jank_frame frame)
+{
+  if (!frame.id || frame.generation != editor.generation)
+    return;
+  if (frames->count && frames->active[0].generation != frame.generation)
+    frames->count = 0;
+  if (frames->count == std::size (frames->active))
+    {
+      auto oldest = frames->active[0];
+      jank_finish_frame (frames, oldest.id, JANK_METAL_ABANDONED, now (), 0);
+      if (frames->count == std::size (frames->active))
+        return;
+    }
+  frames->active[frames->count++] = frame;
+}
+
+void
+jank_abandon_frames (jank_frames *frames)
+{
+  if (!frames->count)
+    return;
+  auto end = now ();
+  while (frames->count)
+    {
+      auto frame = frames->active[--frames->count];
+      jank_publish (frame, JANK_METAL_ABANDONED, frame.start, end);
+    }
 }
 
 // Hook and command share one unwind entry.  On normal exits both

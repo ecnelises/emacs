@@ -1347,6 +1347,8 @@ jank_symbol (enum jank_kind kind)
     case JANK_COALESCED: return Qmetal_coalesced;
     case JANK_OFFER: return Qmetal_offer;
     case JANK_SKIPPED: return Qmetal_skipped;
+    case JANK_METAL_FAILED: return Qmetal_failed;
+    case JANK_METAL_ABANDONED: return Qmetal_abandoned;
     case JANK_REPLY: return Qjsonrpc_reply;
     case JANK_ERROR: return Qjsonrpc_error;
     case JANK_TIMEOUT: return Qjsonrpc_timeout;
@@ -14145,6 +14147,8 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qmetal_coalesced, "metal-coalesced");
   DEFSYM (Qmetal_offer, "metal-offer");
   DEFSYM (Qmetal_skipped, "metal-skipped");
+  DEFSYM (Qmetal_failed, "metal-failed");
+  DEFSYM (Qmetal_abandoned, "metal-abandoned");
   DEFSYM (Qjsonrpc_reply, "jsonrpc-reply");
   DEFSYM (Qjsonrpc_error, "jsonrpc-error");
   DEFSYM (Qjsonrpc_timeout, "jsonrpc-timeout");

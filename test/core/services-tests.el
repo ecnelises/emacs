@@ -3,6 +3,29 @@
 (require 'ert)
 (require 'cf-emacs-refactoring)
 
+(ert-deftest core-jank-display-outcomes ()
+  (let* ((events (append
+                  (cl-loop for id from 1 to 7 collect
+                           (vector id 0 0 'metal-offer 100 0 0 id))
+                  '([8 0 0 metal-skipped 100 100 100 2]
+                    [9 0 0 metal-present 100 11000000 0 1]
+                    [10 0 0 metal-display 100 8000000 0 1]
+                    [11 0 0 metal-coalesced 100 0 0 3]
+                    [12 0 0 metal-failed 100 0 0 4]
+                    [13 0 0 metal-abandoned 100 0 0 5]
+                    [14 0 0 metal-present 100 0 0 6]
+                    [15 0 0 metal-present 100 0 0 5]
+                    [16 0 0 metal-present 100 0 0 99])))
+         (report (jank-profiler-display-summary events)))
+    (should (= 7 (plist-get report :offers)))
+    (should (= 2 (plist-get report :presented)))
+    (dolist (key '(:skipped :coalesced :failed :abandoned :unresolved
+                   :duplicates :orphaned :untimed-presented))
+      (should (= 1 (plist-get report key))))
+    (should (= 8 (plist-get (plist-get report :display-ms) :p50)))
+    (should (= 3 (plist-get (plist-get report :callback-delay-ms) :p95)))
+    (should-not (plist-get (jank-profiler-display-summary (cdr events)) :display-ms))))
+
 (defconst cf-test-script
   (expand-file-name "../../tools/chez/trim.ss" (file-name-directory load-file-name)))
 

@@ -4,8 +4,48 @@
 
 static void check (bool ok) { if (!ok) std::abort (); }
 
+static void frame_outcomes ()
+{
+  jank_frames frames {};
+  auto offer = [&] {
+    auto frame = jank_frame_start ();
+    jank_track_frame (&frames, frame);
+    return frame;
+  };
+  auto a = offer (), b = offer (), c = offer ();
+  jank_finish_frame (&frames, b.id, JANK_PRESENT, b.start + 10, b.start + 7);
+  check (jank_get (3).kind == JANK_DISPLAY && jank_get (3).duration == 7);
+  check (jank_get (4).kind == JANK_PRESENT && jank_get (4).frame == b.id);
+  jank_finish_frame (&frames, a.id, JANK_METAL_FAILED, a.start + 5, 0);
+  jank_abandon_frames (&frames);
+  jank_finish_frame (&frames, c.id, JANK_PRESENT, c.start + 10, c.start + 8);
+  check (jank_size () == 7 && jank_get (5).kind == JANK_METAL_FAILED);
+  check (jank_get (6).kind == JANK_METAL_ABANDONED && jank_get (6).frame == c.id);
+
+  a = offer ();
+  jank_clear ();
+  b = offer ();
+  jank_finish_frame (&frames, a.id, JANK_SKIPPED, a.start, 0);
+  check (frames.count == 1 && jank_size () == 1);
+  jank_finish_frame (&frames, b.id, JANK_PRESENT, b.start, b.start + 1);
+  c = offer ();
+  jank_finish_frame (&frames, c.id, JANK_PRESENT, c.start, 0);
+  check (!frames.count && jank_size () == 4);
+
+  jank_clear ();
+  a = offer ();
+  for (int i = 0; i < 8; ++i)
+    offer ();
+  check (frames.count == 8 && jank_get (9).frame == a.id
+         && jank_get (9).kind == JANK_METAL_ABANDONED);
+  jank_abandon_frames (&frames);
+  check (!frames.count && jank_size () == 18);
+  jank_clear ();
+}
+
 int main ()
 {
+  frame_outcomes ();
   jank_input ();
   auto key = jank_get (0);
   auto command = jank_open_at (JANK_COMMAND, 100);

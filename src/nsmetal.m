@@ -119,6 +119,7 @@ static NSUInteger repairErrors;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify, cacheEnabled;
   struct jank_frame latestTrace;
+  struct jank_frames traces;
   CFTimeInterval latestHost;
   NSUInteger offered, submitted, completed, coalesced, checked, presented, skipped, acknowledged;
 }
@@ -251,6 +252,7 @@ static NSUInteger repairErrors;
 
 - (void)detach
 {
+  jank_abandon_frames (&traces);
   [self discardRepair];
   [layer removeFromSuperlayer];
   parent = nil;
@@ -527,8 +529,10 @@ surface_layout (IOSurfaceRef surface)
   return changed;
 }
 
-- (void)finish:(id)source success:(BOOL)success
+- (void)finish:(id)source success:(BOOL)success trace:(struct jank_frame)trace
 {
+  if (!success && trace.id)
+    jank_finish_frame (&traces, trace.id, JANK_METAL_FAILED, jank_clock (), 0);
   NSUInteger index = [busy indexOfObjectIdenticalTo:source];
   [scrollReaders removeObjectAtIndex:index];
   [busy removeObjectAtIndex:index];
@@ -538,6 +542,7 @@ surface_layout (IOSurfaceRef surface)
   if (!success)
     {
       failed = YES;
+      jank_abandon_frames (&traces);
       pendingReader = nil;
       pending = NO;
       [layer removeFromSuperlayer];
@@ -728,10 +733,12 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         destinationOffset:0 destinationBytesPerRow:stride
         destinationBytesPerImage:stride * height];
   [blit endEncoding];
+  BOOL feedback = NO;
   if (verify || trace.id)
     {
       if (@available (macOS 10.15.4, *))
         {
+          feedback = YES;
           __weak EmacsMetalPresenter *observer = self;
           [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
             CFTimeInterval presentedAt = frame.presentedTime;
@@ -742,11 +749,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               EmacsMetalPresenter *live = observer;
               if (!live)
                 return;
-              if (display)
-                jank_publish (trace, JANK_DISPLAY, trace.start, display);
               if (trace.id)
-                jank_publish (trace, visible ? JANK_PRESENT : JANK_SKIPPED,
-                              trace.start, end);
+                jank_finish_frame (&live->traces, trace.id,
+                                   visible ? JANK_PRESENT : JANK_SKIPPED, end, display);
               if (!live->verify)
                 return;
               live->acknowledged = MAX (live->acknowledged, serial);
@@ -786,7 +791,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->solid.decorations += fills.decorations;
           self->solid.cursors += fills.cursors;
         }
-      [self finish:source success:ok];
+      if (ok && trace.id && !feedback)
+        jank_finish_frame (&self->traces, trace.id, JANK_METAL_ABANDONED, jank_clock (), 0);
+      [self finish:source success:ok trace:trace];
     });
   }];
   uint64_t start = trace.id ? jank_clock () : 0;
@@ -824,7 +831,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         if (![self encode:source scene:scene serial:serial scroll:move
                       reader:reader trace:trace host:host])
           dispatch_async (dispatch_get_main_queue (), ^{
-            [self finish:source success:NO];
+            [self finish:source success:NO trace:trace];
           });
       }
   });
@@ -834,9 +841,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         scroll:(struct emacs_scroll_plan)move
 {
   if (pending && latestTrace.id)
-    jank_publish (latestTrace, JANK_COALESCED, latestTrace.start, jank_clock ());
+    jank_finish_frame (&traces, latestTrace.id, JANK_COALESCED, jank_clock (), 0);
   latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
+  if (latestTrace.id)
+    jank_track_frame (&traces, latestTrace);
   latestScene = scene;
   latestScroll = move;
   pendingReader = !failed && move.count ? latest : nil;

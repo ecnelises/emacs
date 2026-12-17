@@ -14,7 +14,7 @@ enum jank_kind
   JANK_READ, JANK_WRITE, JANK_ENCODE, JANK_DECODE, JANK_MATERIALIZE,
   JANK_COCOA, JANK_SHAPE, JANK_GLYPH, JANK_SUBMIT, JANK_PRESENT, JANK_ALLOCATE,
   JANK_RENDER_QUEUE, JANK_DRAWABLE, JANK_RENDER_ENCODE, JANK_GPU, JANK_DISPLAY,
-  JANK_COALESCED, JANK_OFFER, JANK_SKIPPED,
+  JANK_COALESCED, JANK_OFFER, JANK_SKIPPED, JANK_METAL_FAILED, JANK_METAL_ABANDONED,
   JANK_REPLY, JANK_ERROR, JANK_TIMEOUT, JANK_CANCEL, JANK_DISCONNECT,
   JANK_DRAIN, JANK_UPDATE, JANK_FOCUS, JANK_SCROLL, JANK_DAMAGE, JANK_REUSE,
   JANK_FRAME_FLUSH, JANK_COCOA_PREPARE, JANK_COCOA_REPAIR,
@@ -50,6 +50,18 @@ struct jank_frame jank_capture_frame (void);
 struct jank_frame jank_frame_start (void);
 uint64_t jank_clock (void);
 void jank_publish (struct jank_frame, enum jank_kind, uint64_t, uint64_t);
+/* One zero-initialized set per presenter, accessed on main only.
+   Include pending work and delayed display feedback after GPU completion.
+   Offer IDs survive asynchronous callbacks, never retain editor objects.  */
+struct jank_frames
+{
+  struct jank_frame active[8];
+  unsigned count;
+};
+void jank_track_frame (struct jank_frames *, struct jank_frame);
+void jank_finish_frame (struct jank_frames *, uint64_t id, enum jank_kind,
+                        uint64_t end, uint64_t display);
+void jank_abandon_frames (struct jank_frames *);
 uint64_t jank_open (enum jank_kind);
 uint64_t jank_open_at (enum jank_kind, uint64_t);
 void jank_close_at (uint64_t, uint64_t);

@@ -320,6 +320,24 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         id<CoreBitmapLayer> layer = (id)[(NSView *)[window delegate] layer];
         if (![(id)layer respondsToSelector:@selector(metalStatus)])
           continue;
+        if (nargs && env->eq (env, args[0], env->intern (env, "display-state")))
+          {
+            NSScreen *screen = [window screen];
+            NSNumber *number = [[screen deviceDescription] objectForKey:@"NSScreenNumber"];
+            NSInteger hz = 0;
+            if (@available (macOS 12.0, *))
+              hz = [screen maximumFramesPerSecond];
+            intmax_t values[] = { [NSApp isActive], [window isKeyWindow],
+                                  [window isOnActiveSpace],
+                                  !([window occlusionState] & NSWindowOcclusionStateVisible),
+                                  number ? (int) CGDisplayIsAsleep ([number unsignedIntValue]) : -1,
+                                  hz };
+            emacs_value result[sizeof values / sizeof *values];
+            for (size_t i = 0; i < sizeof values / sizeof *values; ++i)
+              result[i] = env->make_integer (env, values[i]);
+            return env->funcall (env, env->intern (env, "list"),
+                                 sizeof values / sizeof *values, result);
+          }
         if (nargs && env->eq (env, args[0], env->intern (env, "visible")))
           return env->intern (env, [window occlusionState] & NSWindowOcclusionStateVisible
                               ? "t" : "nil");
