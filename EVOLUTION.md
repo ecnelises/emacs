@@ -1586,8 +1586,15 @@ counts at 8, 16, 33 and 100 ms. INPUT is the latest dequeued key or a
 synthetic sequence dispatch. It can include unrelated work, especially
 during idle time and recursive commands. Metal captures INPUT and FRAME
 by value when offered, including coalesced updates. The render queue
-only reads the clock. The main queue publishes commit and visible
-presentation callback spans separately. `jank-profiler-frame` ranks
+only reads clocks. The main queue publishes queue delay, drawable
+acquisition, encoding, commit, GPU execution, display and callback
+spans. A replaced pending frame records `metal-coalesced`. GPU and
+display use the command buffer's GPU times and the drawable's positive
+`presentedTime`, anchored to the recorder clock when the editor offers
+the surface. Missing host timestamps yield no event. The optional
+`:metal-ms` alist holds the retained measurements for one frame.
+Overlapping phases must not be added together. Existing Elisp and Scheme
+callers can keep using `:presentation-ms` for callback latency. `jank-profiler-frame` ranks
 main-thread self times for the latest retained presentation or a given
 frame ID. Presentation includes queueing and callback delivery delay.
 It is an upper bound on visible latency. Cocoa update completion alone
@@ -3659,6 +3666,39 @@ The text hashes in both suites sample the CPU bitmap before presentation.
 Verification also enables window glyph rendering. The test drains old
 frames, inserts two lines of 12.5 point Menlo and requires new GPU
 glyph draws as well as matching readback.
+
+### Mixed-script scroll measurement
+
+Run `cmake --build --preset cocoa --target bench-cocoa-scroll` in a
+visible desktop session. Two dedicated editors scroll a line at a time
+through Chinese, Japanese, Korean, supplementary Han, emoji and code.
+The benchmark pumps native events against an absolute schedule. It reads
+new profiler completions every six updates and rejects lost history or
+a materialized source. Each tuple gives count and nearest-rank P50,
+P95 and P99 in milliseconds. `visible` counts positive window visibility
+samples out of 20. `achieved` measures requests per second. Display
+intervals use the difference between successive Metal presentation
+timestamps. They include pacing and missed refreshes. Ordinary Cocoa
+has no equivalent presentation telemetry here.
+
+One ARM64 macOS run with a 597 × 508 logical pixel window yielded
+the following P95s over 120 requests per case. All 20 visibility
+samples were positive in each case. No source layout was populated.
+
+| Backend | Requested Hz | Achieved Hz | Main ms | Displayed | Display interval ms | Offer to display ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cocoa | 60 | 60.0 | 4.104 | unknown | unknown | unknown |
+| Cocoa | 120 | 119.9 | 2.668 | unknown | unknown | unknown |
+| Atlas | 60 | 60.0 | 3.765 | 120 | 16.671 | 23.703 |
+| Atlas | 120 | 119.9 | 2.078 | 119 | 8.338 | 48.603 |
+
+At 120 requests per second, one pending update was coalesced. The P95
+queue delay was 8.094 ms and drawable acquisition took 8.631 ms.
+Command encoding took 0.151 ms, commit 0.013 ms and GPU execution
+0.336 ms at P95. The display interval P99 reached 16.667 ms. Investigate
+queue depth before increasing atlas throughput. These synthetic results
+do not establish the refresh targets or a real editing advantage over
+Cocoa. Keep Cocoa as the default.
 
 ### Four-phase Metal glyph atlas
 

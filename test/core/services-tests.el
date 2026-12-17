@@ -30,7 +30,13 @@
                    '(:frame 4 :input 1 :latency-ms 16.0 :submit-ms 0.5
                             :presentation-ms 7.0 :self-ms ((layout . 8.0)
                                                            (redisplay . 1.0)))))
-    (should-not (jank-profiler-frame 4 (cdr events)))))
+    (should-not (jank-profiler-frame 4 (cdr events)))
+    (let ((batch (append events
+                         '([9 0 1 metal-gpu 11500000 500000 500000 4]
+                           [10 0 1 metal-display 9000000 6500000 6500000 4]
+                           [11 0 1 metal-queue 12000000 2000000 2000000 5]))))
+      (should (equal (plist-get (jank-profiler-frame 4 batch) :metal-ms)
+                     '((metal-gpu . 0.5) (metal-display . 6.5)))))))
 
 (ert-deftest cf-jank-phases ()
   (should (cf-emacs-capability-p 'jank-profiler))

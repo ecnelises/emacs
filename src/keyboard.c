@@ -1313,7 +1313,9 @@ static const char *const jank_names[] = {
   "gc-mark", "gc-sweep", "timer", "filter", "sentinel", "wait",
   "file-read", "file-write", "encode", "decode", "rope-materialize",
   "cocoa-update-end", "shape", "glyph", "metal-submit", "metal-present",
-  "allocation", "lsp", "eglot", "magit", "remote-rpc"
+  "allocation", "metal-queue", "metal-drawable", "metal-encode",
+  "metal-gpu", "metal-display", "metal-coalesced",
+  "lsp", "eglot", "magit", "remote-rpc"
 };
 static_assert (ARRAYELTS (jank_names) == JANK_COUNT);
 

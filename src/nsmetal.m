@@ -96,6 +96,7 @@ static NSUInteger repairErrors;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify, cacheEnabled;
   struct jank_frame latestTrace;
+  CFTimeInterval latestHost;
   NSUInteger offered, submitted, completed, coalesced, checked, presented, skipped, acknowledged;
 }
 
@@ -356,11 +357,24 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   return equal;
 }
 
+/* Anchor Metal host timestamps to the recorder clock at offer time.
+   Reject unavailable or unrelated timestamps instead of fabricating a
+   sample.  Both endpoints are converted against the same anchor.  */
+static uint64_t
+trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
+{
+  double ns = (time - host) * 1e9;
+  if (!(time > 0 && ns >= 0 && ns < (double) (UINT64_MAX - trace.start)))
+    return 0;
+  return trace.start + (uint64_t) ns;
+}
+
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
 - (BOOL)encode:(id)source scene:(EmacsMetalScene *)scene serial:(NSUInteger)serial
-         trace:(struct jank_frame)trace
+         trace:(struct jank_frame)trace host:(CFTimeInterval)host
 {
+  uint64_t dequeued = trace.id ? jank_clock () : 0;
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
   size_t width = IOSurfaceGetWidth (surface), height = IOSurfaceGetHeight (surface);
   MTLTextureDescriptor *desc = [MTLTextureDescriptor
@@ -370,7 +384,9 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
                            iosurface:surface plane:0];
   if (!texture)
     return NO;
+  uint64_t requested = trace.id ? jank_clock () : 0;
   id<CAMetalDrawable> drawable = [layer nextDrawable];
+  uint64_t acquired = trace.id ? jank_clock () : 0;
   if (!drawable || drawable.texture.width != width || drawable.texture.height != height
       || width > UINT32_MAX || height > UINT32_MAX)
     return NO;
@@ -457,12 +473,16 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
         {
           __weak EmacsMetalPresenter *observer = self;
           [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
-            BOOL visible = frame.presentedTime > 0;
+            CFTimeInterval presentedAt = frame.presentedTime;
+            BOOL visible = presentedAt > 0;
             uint64_t end = trace.id ? jank_clock () : 0;
+            uint64_t display = trace.id ? trace_time (trace, host, presentedAt) : 0;
             dispatch_async (dispatch_get_main_queue (), ^{
               EmacsMetalPresenter *live = observer;
               if (!live)
                 return;
+              if (display)
+                jank_publish (trace, JANK_DISPLAY, trace.start, display);
               if (trace.id && visible)
                 jank_publish (trace, JANK_PRESENT, trace.start, end);
               if (!live->verify)
@@ -478,11 +498,20 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
     }
   [command presentDrawable:drawable];
   [command addCompletedHandler:^(id<MTLCommandBuffer> result) {
+    uint64_t gpuStart = 0, gpuEnd = 0;
+    if (@available (macOS 10.15, *))
+      if (trace.id)
+        {
+          gpuStart = trace_time (trace, host, result.GPUStartTime);
+          gpuEnd = trace_time (trace, host, result.GPUEndTime);
+        }
     BOOL ok = result.status == MTLCommandBufferStatusCompleted
       && (!readback || matches_source (readback, (__bridge IOSurfaceRef)source));
     dispatch_async (dispatch_get_main_queue (), ^{
       if (ok)
         {
+          if (gpuStart && gpuEnd)
+            jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
@@ -497,6 +526,9 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
     {
       uint64_t end = jank_clock ();
       dispatch_async (dispatch_get_main_queue (), ^{
+        jank_publish (trace, JANK_RENDER_QUEUE, trace.start, dequeued);
+        jank_publish (trace, JANK_DRAWABLE, requested, acquired);
+        jank_publish (trace, JANK_RENDER_ENCODE, acquired, start);
         jank_publish (trace, JANK_SUBMIT, start, end);
       });
     }
@@ -509,13 +541,14 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   EmacsMetalScene *scene = latestScene;
   NSUInteger serial = offered;
   struct jank_frame trace = latestTrace;
+  CFTimeInterval host = latestHost;
   [busy addObject:source];
   pending = NO;
   submitted++;
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source scene:scene serial:serial trace:trace])
+        if (![self encode:source scene:scene serial:serial trace:trace host:host])
           dispatch_async (dispatch_get_main_queue (), ^{
             [self finish:source success:NO];
           });
@@ -525,7 +558,10 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
 {
+  if (pending && latestTrace.id)
+    jank_publish (latestTrace, JANK_COALESCED, latestTrace.start, jank_clock ());
   latestTrace = jank_capture_frame ();
+  latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
   latestScene = scene;
   offered++;
   latest = (__bridge id)surface;

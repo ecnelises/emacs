@@ -566,6 +566,8 @@
               (should (assq 'redisplay phases))
               (should (assq 'glyph phases))
               (should (numberp (plist-get frame :submit-ms)))
+              (dolist (phase '(metal-queue metal-drawable metal-encode metal-display))
+                (should (assq phase (plist-get frame :metal-ms))))
               (princ (format "Input to presentation callback %.3f ms\n"
                              (plist-get frame :latency-ms))
                      'external-debugging-output))))))))

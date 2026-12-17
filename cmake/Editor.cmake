@@ -302,6 +302,15 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
       target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText")
       set(cocoa_probe_args -l "$<TARGET_FILE:cocoa_input_probe>")
+      set(scroll_command
+        "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+        -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-scroll.el"
+        -f core-cocoa-scroll-and-exit)
+      add_custom_target(bench-cocoa-scroll
+        COMMAND "${CMAKE_COMMAND}" -E env --unset=EMACS_COCOA_METAL ${scroll_command}
+        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas ${scroll_command}
+        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+
       set(repaint_command
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
         -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"

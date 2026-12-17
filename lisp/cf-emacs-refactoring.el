@@ -140,7 +140,9 @@ Percentiles use nearest ranks.  Threshold counts are cumulative."
   "Explain FRAME or the most recently presented Metal frame in EVENTS.
 Return nil if the input or presentation has fallen out of the ring.
 The ranked synchronous phases use exclusive time.  Asynchronous Metal
-spans overlap the main thread and are reported separately."
+spans overlap the main thread and are reported separately.
+When available, :metal-ms includes queue, drawable, encoding, GPU and
+offer-to-display measurements.  These intervals may overlap."
   (let* ((jank-profiler-enabled nil)
          (history (or events (jank-profiler-events)))
          (present (car (last (seq-filter
@@ -152,19 +154,25 @@ spans overlap the main thread and are reported separately."
          (key (and input (seq-find (lambda (e) (= input (aref e 0))) history))))
     (when key
       (let ((end (+ (aref present 4) (aref present 5)))
-            phases submit)
+            phases submit metal)
         (dolist (e history)
           (cond
            ((and (eq (aref e 3) 'metal-submit) (= (aref e 7) (aref present 7)))
             (setq submit (/ (aref e 5) 1e6)))
+           ((and (= (aref e 7) (aref present 7))
+                 (memq (aref e 3) '(metal-queue metal-drawable metal-encode
+                                    metal-gpu metal-display)))
+            (push (cons (aref e 3) (/ (aref e 5) 1e6)) metal))
            ((and (= (aref e 2) input) (zerop (aref e 7))
                  (not (eq (aref e 3) 'keyboard))
                  (<= (+ (aref e 4) (aref e 5)) end))
             (push (cons (aref e 3) (/ (aref e 6) 1e6)) phases))))
-        (list :frame (aref present 7) :input input
-              :latency-ms (/ (- end (aref key 4)) 1e6)
-              :submit-ms submit :presentation-ms (/ (aref present 5) 1e6)
-              :self-ms (sort phases (lambda (a b) (> (cdr a) (cdr b)))))))))
+        (append
+         (list :frame (aref present 7) :input input
+               :latency-ms (/ (- end (aref key 4)) 1e6)
+               :submit-ms submit :presentation-ms (/ (aref present 5) 1e6)
+               :self-ms (sort phases (lambda (a b) (> (cdr a) (cdr b)))))
+         (when metal (list :metal-ms (nreverse metal))))))))
 
 (defun jank-profiler-export (&optional file)
   "Return a snapshot as NDJSON.  Write it only when FILE is supplied."

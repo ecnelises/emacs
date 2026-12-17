@@ -297,6 +297,9 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         id<CoreBitmapLayer> layer = (id)[(NSView *)[window delegate] layer];
         if (![(id)layer respondsToSelector:@selector(metalStatus)])
           continue;
+        if (nargs && env->eq (env, args[0], env->intern (env, "visible")))
+          return env->intern (env, [window occlusionState] & NSWindowOcclusionStateVisible
+                              ? "t" : "nil");
         if (nargs && env->eq (env, args[0], env->intern (env, "reset")))
           [layer releaseSurfaces];
         if (nargs && env->eq (env, args[0], env->intern (env, "mismatch")))
