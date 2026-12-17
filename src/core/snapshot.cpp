@@ -868,15 +868,82 @@ struct ChunkCursor
 };
 }
 
+namespace {
+// A bare LF anywhere selects Unix.  Otherwise a pair takes precedence
+// over isolated CRs.  The reader keeps every pair in the same leaf.
+emacs_utf8_eol
+observe_endings (Bytes bytes, emacs_utf8_eol seen)
+{
+  const auto *p = bytes.data ();
+  const auto *end = p + bytes.size ();
+  while (p < end)
+    {
+      const auto *lf = static_cast<const unsigned char *> (std::memchr (p, '\n', end - p));
+      if (!lf)
+        break;
+      if (lf == p || lf[-1] != '\r')
+        return EMACS_UTF8_LF;
+      seen = EMACS_UTF8_CRLF;
+      p = lf + 1;
+    }
+  if (seen == EMACS_UTF8_AUTO && std::memchr (p, '\r', end - p))
+    return EMACS_UTF8_CR;
+  return seen;
+}
+
+// Only the reader owns these bytes.  Once indexed they are immutable.
+size_t
+normalize_endings (unsigned char *data, size_t n, emacs_utf8_eol eol)
+{
+  if (eol != EMACS_UTF8_CR && eol != EMACS_UTF8_CRLF)
+    return n;
+  auto *first = static_cast<unsigned char *> (std::memchr (data, '\r', n));
+  if (!first)
+    return n;
+  if (eol == EMACS_UTF8_CR)
+    {
+      std::replace (first, data + n, '\r', '\n');
+      return n;
+    }
+  size_t used = first - data;
+  for (size_t i = used; i < n; ++i)
+    if (!(data[i] == '\r' && i + 1 < n && data[i + 1] == '\n'))
+      data[used++] = data[i];
+  return used;
+}
+}
+
 emacs_rope *
 emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
-                        size_t *allocated)
+                        emacs_utf8_format *format, size_t *allocated)
 try
   {
     *allocated = 0;
     if (!read)
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
+    struct Draft
+    {
+      std::shared_ptr<unsigned char[]> bytes;
+      size_t size, capacity;
+    };
+    std::vector<Draft> waiting;
+    auto mode = format ? format->eol : EMACS_UTF8_LF;
+    auto seen = mode;
+    bool strip = format && format->strip_bom;
+    auto publish = [&] (Draft &leaf) {
+      size_t used = normalize_endings (leaf.bytes.get (), leaf.size, seen);
+      result->extra_bytes += leaf.capacity - used;
+      result->copied += used;
+      return result->index_leaf (std::move (leaf.bytes), used);
+    };
+    auto flush = [&] {
+      for (auto &leaf : waiting)
+        if (!publish (leaf))
+          return false;
+      waiting.clear ();
+      return true;
+    };
     unsigned char pending[3];
     size_t carry = 0;
     while (limit)
@@ -892,7 +959,14 @@ try
           break;
         bool final = n < capacity || capacity == limit;
         carry = 0;
-        if (!final && data[n - 1] >= 0x80)
+        if (!final && (mode == EMACS_UTF8_AUTO || mode == EMACS_UTF8_CRLF)
+            && data[n - 1] == '\r')
+          {
+            pending[0] = '\r';
+            carry = 1;
+            --n;
+          }
+        else if (!final && data[n - 1] >= 0x80)
           {
             // Retain an incomplete scalar for the next leaf.  index_leaf
             // validates the complete prefix, including overlong forms.
@@ -912,14 +986,41 @@ try
                 n = lead;
               }
           }
-        if (!result->index_leaf (std::move (data), n))
-          return nullptr;
-        result->copied += n;
         limit -= n;
+        if (strip)
+          {
+            strip = false;
+            if (n >= 3 && !std::memcmp (data.get (), "\xef\xbb\xbf", 3))
+              {
+                n -= 3;
+                if (!n)
+                  break;
+                std::memmove (data.get (), data.get () + 3, n);
+              }
+          }
+        Draft leaf {std::move (data), n, capacity};
+        if (mode == EMACS_UTF8_AUTO)
+          {
+            seen = observe_endings ({leaf.bytes.get (), n}, seen);
+            if (seen == EMACS_UTF8_LF)
+              {
+                mode = seen;
+                if (!flush ())
+                  return nullptr;
+              }
+          }
+        if (mode == EMACS_UTF8_AUTO)
+          waiting.push_back (std::move (leaf));
+        else if (!publish (leaf))
+          return nullptr;
         if (final)
           break;
       }
+    if (!flush ())
+      return nullptr;
     *allocated = result->allocation ();
+    if (format)
+      format->eol = seen;
     return result.release ();
   }
 catch (...)

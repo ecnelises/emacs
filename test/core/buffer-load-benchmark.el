@@ -165,17 +165,20 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                 (kill-buffer buf)))))
       (delete-file path))))
 
-(defun core-benchmark-signature (mib)
-  "Load a signed UTF-8 file with MIB MiB of content and sparse CRLF."
+(defun core-benchmark-signature (mib &optional dense)
+  "Load MIB MiB of UTF-8 plus BOM, with one CRLF per MiB or per 64 bytes if DENSE."
   (let* ((path (make-temp-file "buffer-signature-"))
          (coding-system-for-write 'utf-8-unix)
          (coding-system-for-read 'utf-8-with-signature)
-         (line (concat (make-string (1- (ash 1 18)) ?𠀀) "ab\r\n"))
-         (chars (* mib (1- (length line)))))
+         (line (if dense (concat "𠀀漢か\u3099한" (make-string 46 ?a) "\r\n")
+                 (concat (make-string (1- (ash 1 18)) ?𠀀) "ab\r\n")))
+         (rows (if dense (ash 1 14) 1))
+         (block (if dense (apply #'concat (make-list rows line)) line))
+         (chars (* mib rows (1- (length line)))))
     (unwind-protect
         (progn
           (write-region "\ufeff" nil path nil 'silent)
-          (dotimes (_ mib) (write-region line nil path t 'silent))
+          (dotimes (_ mib) (write-region block nil path t 'silent))
           (dotimes (_ 3)
             (garbage-collect)
             (with-temp-buffer
@@ -186,7 +189,7 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                              (eq last-coding-system-used 'utf-8-with-signature-dos)
                              (eq (char-after 1) ?𠀀)
                              (equal (buffer-substring (- (point-max) 3) (point-max))
-                                    "ab\n"))
+                                    (if dense "aa\n" "ab\n")))
                   (error "Incorrect signature or line conversion"))
                 (princ (format "%d MiB load %.3f ms deferred=%S\n"
                                mib (* 1000 elapsed) (internal--buffer-view-deferred-p)))))))

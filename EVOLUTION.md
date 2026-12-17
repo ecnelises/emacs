@@ -380,6 +380,15 @@ Even at the start of the selection, U+FEFF stays in that text.
 Elisp and Scheme callers need no offset or API changes. Keep using
 the returned character count to locate the end of the insertion.
 
+The C++23 reader now removes signatures and normalizes line endings
+in private input leaves before indexing. This avoids building a second
+version of dense CRLF files. A late bare LF still selects Unix for the
+entire input. The same reader handles raw strings and unindexed regions.
+Published regions keep their immutable slice path. Elisp and Chez
+interfaces are unchanged. Native users of `emacs_rope_from_reader`
+pass a format pointer before the allocation output, or `NULL` to
+preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
+
 ### Decoding UTF-8 regions
 
 The four arguments to `decode-coding-region` are unchanged. Eligible

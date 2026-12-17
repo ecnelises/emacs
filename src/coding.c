@@ -8196,7 +8196,6 @@ struct region_decoder
   struct detection_input input;
   ptrdiff_t byte, end;
   bool decoded_text;
-  int eol;
 };
 
 /* Supply external bytes directly to a private leaf.  Multibyte buffers
@@ -8214,7 +8213,7 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
       if (r->input.reader)
         available = min (available, r->input.reader->end - r->input.start - r->byte);
       size_t n = min (capacity - written, available);
-      if (!r->input.multibyte && r->eol != EOL_SEEN_CR && r->eol != EOL_SEEN_CRLF)
+      if (!r->input.multibyte)
         {
           memcpy (dest + written, p, n);
           written += n;
@@ -8225,24 +8224,13 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
       while (written < capacity && p < end)
         {
           int c = *p++;
-          if (c == '\r')
-            {
-              if (r->eol == EOL_SEEN_CR)
-                c = '\n';
-              else if (r->eol == EOL_SEEN_CRLF)
-                {
-                  ptrdiff_t next = r->byte + available - (end - p);
-                  if (next < r->end && *detection_at (&r->input, next) == '\n')
-                    continue;
-                }
-            }
-          else if (r->input.multibyte && CHAR_BYTE8_HEAD_P (c))
+          if (CHAR_BYTE8_HEAD_P (c))
             {
               if (p == end)
                 return SIZE_MAX;
               c = ((c & 1) << 6) | *p++;
             }
-          else if (r->input.multibyte && !ASCII_CHAR_P (c))
+          else if (!ASCII_CHAR_P (c))
             r->decoded_text = true;
           dest[written++] = c;
         }
@@ -8279,34 +8267,46 @@ utf8_signature_size (struct coding_system *coding,
   return 0;
 }
 
-static int
-utf8_input_eol (struct coding_system *coding,
-                const struct detection_input *input, ptrdiff_t bytes)
+struct emacs_utf8_format
+coding_utf8_input_format (struct coding_system *coding)
 {
-  if (inhibit_eol_conversion)
-    return EOL_SEEN_NONE;
   Lisp_Object type = CODING_ID_EOL_TYPE (coding->id);
-  if (VECTORP (type))
-    return detect_eol (input, bytes, coding_category_raw_text, true);
-  return EQ (type, Qdos) ? EOL_SEEN_CRLF
-    : EQ (type, Qmac) ? EOL_SEEN_CR : EOL_SEEN_NONE;
+  return (struct emacs_utf8_format) {
+    .eol = inhibit_eol_conversion ? EMACS_UTF8_LF
+      : VECTORP (type) ? EMACS_UTF8_AUTO
+      : EQ (type, Qdos) ? EMACS_UTF8_CRLF
+      : EQ (type, Qmac) ? EMACS_UTF8_CR : EMACS_UTF8_LF,
+    .strip_bom = CODING_UTF_8_BOM (coding) == utf_with_bom
+  };
 }
 
-/* Transform only a private, validated version.  Each successor retains
-   unchanged leaves and takes ownership before the old handle is freed.  */
+static int
+utf8_eol_type (enum emacs_utf8_eol eol)
+{
+  switch (eol)
+    {
+    case EMACS_UTF8_CRLF: return EOL_SEEN_CRLF;
+    case EMACS_UTF8_CR: return EOL_SEEN_CR;
+    case EMACS_UTF8_LF: return EOL_SEEN_LF;
+    default: return EOL_SEEN_NONE;
+    }
+}
+
+/* Only a successful read can resolve the caller's automatic coding.  */
+void
+coding_record_utf8_eol (struct coding_system *coding,
+                        const struct emacs_utf8_format *format)
+{
+  if (!inhibit_eol_conversion && format->eol != EMACS_UTF8_AUTO)
+    adjust_coding_eol_type (coding, utf8_eol_type (format->eol));
+}
+
+/* A slice of an existing version can share published leaves.  Only the
+   raw input builder may compact bytes in place.  */
 static size_t
-normalize_utf8_rope (struct Lisp_Snapshot *part, bool strip, int eol)
+normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
 {
   size_t allocated = 0;
-  if (strip)
-    {
-      struct emacs_rope *old = part->rope;
-      part->rope = emacs_rope_slice (old, 1, emacs_rope_end (old).character,
-                                     &allocated);
-      emacs_rope_release (old);
-      if (!part->rope)
-        memory_full (0);
-    }
   if (eol == EOL_SEEN_CRLF || eol == EOL_SEEN_CR)
     {
       struct emacs_rope *old = part->rope;
@@ -8326,23 +8326,6 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, bool strip, int eol)
       allocated += extra;
     }
   return allocated;
-}
-
-/* The file reader owns PART exclusively until this function returns.
-   Interpret its bytes as external input even though they are indexed.  */
-Lisp_Object
-finish_utf8_file (struct coding_system *coding, struct Lisp_Snapshot *part,
-                  size_t allocated)
-{
-  struct text_reader reader = { .root = part->rope };
-  struct detection_input input = { .reader = &reader, .start = BEG_BYTE };
-  ptrdiff_t bytes = emacs_rope_end (part->rope).byte;
-  bool strip = utf8_signature_size (coding, &input, bytes) != 0;
-  int eol = utf8_input_eol (coding, &input, bytes);
-  allocated += normalize_utf8_rope (part, strip, eol);
-  if (eol != EOL_SEEN_NONE)
-    adjust_coding_eol_type (coding, eol);
-  return detached_snapshot (part, allocated);
 }
 
 /* Decode a region or an external byte string.  Invalid Unicode and coding
@@ -8371,19 +8354,34 @@ decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
       r.input.start = from_byte;
       r.input.multibyte = coding->src_multibyte;
     }
-  r.byte = utf8_signature_size (coding, &r.input, r.end);
-  r.eol = utf8_input_eol (coding, &r.input, r.end);
+  struct emacs_utf8_format format = coding_utf8_input_format (coding);
   size_t allocated;
   if (reader.root)
     {
+      int eol = format.eol == EMACS_UTF8_AUTO
+        ? detect_eol (&r.input, r.end, coding_category_raw_text, true)
+        : utf8_eol_type (format.eol);
       part->rope = emacs_rope_slice (reader.root, from - BEG, to - BEG, &allocated);
       r.decoded_text = r.input.multibyte;
       if (part->rope)
-        allocated += normalize_utf8_rope (part, false, r.eol);
+        {
+          allocated += normalize_utf8_rope (part, eol);
+          if (!inhibit_eol_conversion && eol != EOL_SEEN_NONE)
+            adjust_coding_eol_type (coding, eol);
+        }
     }
   else
-    part->rope = emacs_rope_from_reader (read_region_utf8, &r, r.end - r.byte,
-                                         &allocated);
+    {
+      if (r.input.multibyte)
+        {
+          r.byte = utf8_signature_size (coding, &r.input, r.end);
+          format.strip_bom = false;
+        }
+      part->rope = emacs_rope_from_reader (read_region_utf8, &r, r.end - r.byte,
+                                           &format, &allocated);
+      if (part->rope)
+        coding_record_utf8_eol (coding, &format);
+    }
   if (!part->rope)
     {
       if (allocated == SIZE_MAX)
@@ -8391,8 +8389,6 @@ decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
       return Qnil;
     }
   Lisp_Object fragment = detached_snapshot (part, allocated);
-  if (r.eol != EOL_SEEN_NONE)
-    adjust_coding_eol_type (coding, r.eol);
   coding->produced_char = part->characters;
   coding->produced = part->bytes;
   coding->consumed = coding->src_bytes;

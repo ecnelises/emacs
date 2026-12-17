@@ -685,10 +685,10 @@ struct coding_system
 /* Extern declarations.  */
 extern Lisp_Object code_conversion_save (bool, bool);
 #ifdef EMACS_CORE
-struct Lisp_Snapshot;
+struct emacs_utf8_format;
 extern bool coding_can_read_utf8 (struct coding_system *);
-extern Lisp_Object finish_utf8_file (struct coding_system *,
-                                     struct Lisp_Snapshot *, size_t);
+extern struct emacs_utf8_format coding_utf8_input_format (struct coding_system *);
+extern void coding_record_utf8_eol (struct coding_system *, const struct emacs_utf8_format *);
 #endif
 extern bool coding_reads_utf8_verbatim (struct coding_system *);
 extern bool coding_writes_utf8_verbatim (struct coding_system *);

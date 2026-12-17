@@ -54,6 +54,66 @@ matches (const struct emacs_rope *rope, const unsigned char *text, size_t length
   return !emacs_rope_span (rope, length, &n) && !n;
 }
 
+struct tracked_input
+{
+  struct emacs_utf8_chunk chunk;
+  uintptr_t first;
+};
+
+static size_t
+read_tracked (void *context, unsigned char *out, size_t capacity)
+{
+  struct tracked_input *input = context;
+  if (!input->first)
+    input->first = (uintptr_t) out;
+  return read_chunk (&input->chunk, out, capacity);
+}
+
+static int
+reader_endings (void)
+{
+  /* Split a pair across the first boundary.  A late bare LF must still
+     preserve every earlier CR, including the one held for lookahead.  */
+  const size_t block = EMACS_ROPE_BLOCK_BYTES;
+  unsigned char *input = malloc (2 * block + 8);
+  CHECK (input);
+  memset (input, 'a', 2 * block);
+  memcpy (input, "\xef\xbb\xbf", 3);
+  memcpy (input + 3, "漢\r\n", 5);
+  memcpy (input + block - 1, "\r\n", 2);
+  memcpy (input + 2 * block, "𠀀\r\r\n", 7);
+  size_t size = 2 * block + 7, allocated, n;
+  for (int late = 0; late <= 1; ++late)
+    {
+      input[size] = '\n';
+      struct tracked_input source = { {input, size + late}, 0 };
+      struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
+      struct emacs_rope *rope = emacs_rope_from_reader (read_tracked, &source,
+                                                       size + 1, &format, &allocated);
+      CHECK (rope && !source.chunk.size && allocated >= size);
+      CHECK ((uintptr_t) emacs_rope_span (rope, 0, &n) == source.first);
+      CHECK (format.eol == (late ? EMACS_UTF8_LF : EMACS_UTF8_CRLF));
+      if (late)
+        CHECK (matches (rope, input + 3, size + 1 - 3));
+      else
+        {
+          CHECK (emacs_rope_end (rope).byte == size - 6);
+          CHECK (emacs_rope_line_feeds (rope) == 3);
+          unsigned char last[6];
+          CHECK (emacs_rope_copy (rope, size - 12, size - 6, last));
+          CHECK (!memcmp (last, "𠀀\r\n", 6));
+        }
+      emacs_rope_release (rope);
+    }
+  struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
+  struct emacs_utf8_chunk chunk = {input, size};
+  input[size - 1] = 0xff;
+  CHECK (!emacs_rope_from_reader (read_chunk, &chunk, size, &format, &allocated));
+  CHECK (!allocated && format.eol == EMACS_UTF8_AUTO);
+  free (input);
+  return 0;
+}
+
 static int
 append_versions (void)
 {
@@ -845,7 +905,10 @@ decode_crlf (void)
 int
 main (void)
 {
-  int failure = append_directory ();
+  int failure = reader_endings ();
+  if (failure)
+    return failure;
+  failure = append_directory ();
   if (failure)
     return failure;
   failure = append_versions ();
@@ -889,9 +952,9 @@ main (void)
   CHECK (matches (raw, text, sizeof text));
   emacs_rope_release (raw);
   CHECK (!emacs_rope_from_utf8 (NULL, 1, &allocated));
-  CHECK (!emacs_rope_from_reader (read_chunk, NULL, 16, &allocated));
+  CHECK (!emacs_rope_from_reader (read_chunk, NULL, 16, NULL, &allocated));
   CHECK (allocated == 0);
-  CHECK (!emacs_rope_from_reader (NULL, NULL, 1, &allocated));
+  CHECK (!emacs_rope_from_reader (NULL, NULL, 1, NULL, &allocated));
   unsigned char *region = malloc (EMACS_ROPE_BLOCK_BYTES + 8);
   CHECK (region);
   for (size_t carry = 0; carry <= 3; ++carry)
@@ -900,12 +963,12 @@ main (void)
       memset (region, 'a', prefix);
       memcpy (region + prefix, "\xf0\xa0\x80\x80\n", 5);
       struct emacs_utf8_chunk chunk = {region, prefix + 5};
-      raw = emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, &allocated);
+      raw = emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, NULL, &allocated);
       CHECK (raw && matches (raw, region, prefix + 5) && !chunk.size);
       CHECK (emacs_rope_copied (raw) == prefix + 5);
       emacs_rope_release (raw);
       chunk = (struct emacs_utf8_chunk) {region, prefix + 3};
-      CHECK (!emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, &allocated));
+      CHECK (!emacs_rope_from_reader (read_chunk, &chunk, 2 * prefix, NULL, &allocated));
       CHECK (allocated == 0);
     }
   free (region);

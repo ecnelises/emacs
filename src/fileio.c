@@ -4302,8 +4302,11 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
 #endif
   input.exact = !coding;
   size_t allocated;
+  struct emacs_utf8_format format;
+  if (coding)
+    format = coding_utf8_input_format (coding);
   part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
-                                       &allocated);
+                                       coding ? &format : NULL, &allocated);
   *curpos += input.bytes;
   if (input.error)
     report_file_errno ("Read error", filename, input.error);
@@ -4314,8 +4317,9 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
       maybe_quit ();
       return Qnil;
     }
-  return coding ? finish_utf8_file (coding, part, allocated)
-    : detached_snapshot (part, allocated);
+  if (coding)
+    coding_record_utf8_eol (coding, &format);
+  return detached_snapshot (part, allocated);
 }
 #endif
 

@@ -1985,13 +1985,12 @@ This cannot reduce the initial peak during decoding.
 
 #### Signature and line ending conversion
 
-File offsets and byte limits refer to the raw input. The reader first
-validates the selected bytes in private leaves. It can slice away a
-leading signature and apply DOS or Mac normalization before publishing
-the result. The same line conversion code runs on indexed regions.
-Automatic line ending detection scans the private version across leaves.
-This is separate from choosing an encoding via an Elisp probe.
-Reload matching still requires a byte-preserving encoding.
+File offsets and byte limits refer to the raw input. The first direct
+implementation validated the selected bytes in private leaves, sliced
+away a leading signature and applied DOS or Mac normalization to the
+indexed version. Automatic line ending detection is separate from
+choosing an encoding via an Elisp probe. Reload matching still requires
+a byte-preserving encoding.
 
 The following macOS arm64 Terminal benchmark writes a three-byte BOM
 and one CRLF per MiB of supplementary Han text and ASCII. Each result
@@ -2014,10 +2013,46 @@ done
 
 All twelve direct reads left the writable view deferred. The 100 MiB
 median in an ARM64 Linux guest was 90.903 ms, with the writable view
-deferred in all three runs. In a separate macOS 16 MiB trial with 64-byte mixed-script rows ending in CRLF, the median
-fell from 72.292 to 26.741 ms. Dense conversion can still hold nearly
-two payloads temporarily because changed leaves are rebuilt while the
-validated input remains live. The timings do not measure peak memory.
+deferred in all three runs. In a separate macOS 16 MiB trial with
+64-byte mixed-script rows ending in CRLF, the median fell from 72.292
+to 26.741 ms. That implementation could temporarily retain two payloads.
+
+#### Private input leaves
+
+The C++23 reader now owns writable blocks until it has chosen the line
+ending convention. It carries a trailing CR or an incomplete scalar to
+the next delivery. Thus CRLF pairs and scalars stay within one block.
+A requested BOM is removed only at the beginning. Fixed formats can
+compact and index each block immediately. Automatic detection keeps
+the block owners until the first standalone LF or EOF. A standalone LF
+preserves all earlier CRs. Otherwise a CRLF pair selects DOS, even in
+the presence of stray CRs, and CR alone selects Mac. With no endings
+the coding system stays unspecified as to line endings.
+
+Each block becomes an immutable leaf after normalization and UTF-8
+validation. Invalid input discards the entire draft without committing
+the detected format. The GC estimate charges the retained block capacity,
+including space left by compaction. Raw file, string and region input
+use this reader. A slice of a published buffer still needs new leaves
+for changed bytes because other readers can hold the original version.
+
+Pass `t` as the second argument of `core-benchmark-signature` above for
+64-byte mixed-script rows. The table compares macOS arm64 Terminal at
+`2df9227820b` and the private input builder. One process per build and
+size generated the file and ran three reads. Time is the median, and
+peak RSS is the whole process high-water mark from `wait4` in MiB.
+
+| MiB | Before ms | After ms | Before peak MiB | After peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1.622 | 1.050 | 29.0 | 28.9 |
+| 16 | 23.113 | 16.727 | 61.5 | 51.3 |
+| 100 | 127.812 | 89.773 | 232.3 | 136.7 |
+| 500 | 666.755 | 449.781 | 1056.2 | 555.4 |
+
+The sparse 500 MiB case took 476.070 and 429.646 ms respectively,
+with peaks of 580.3 and 555.6 MiB. The reader still holds the input
+until it can resolve ambiguous endings. A malformed file without a
+standalone LF may be read to EOF before validation triggers fallback.
 
 #### First edit after a file visit
 

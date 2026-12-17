@@ -416,8 +416,10 @@ snapshot can reuse it.  With utf-8 or utf-8-with-signature, a seekable
 regular file of at least 1 MiB can load directly into Rope leaves in
 an empty multibyte buffer.  A nonempty destination with a full current
 Unicode root can accept even short ranges this way.  Automatic, Unix,
-DOS and Mac line endings are supported.  Translation tables, post-read
-conversion and Elisp probes can still require staging.
+DOS and Mac line endings are supported.  The UTF-8 reader converts
+line endings in its own leaves before publishing them.  Existing
+snapshots stay immutable.  Translation tables, post-read conversion
+and Elisp probes can still require staging.
 
 On the default macOS and Linux builds, a full Unicode Rope can hold
 the only copy of a buffer's text.  Ordinary insertions, deletions and
