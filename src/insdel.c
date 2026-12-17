@@ -21,6 +21,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <config.h>
 
 #include <intprops.h>
+#ifdef __APPLE__
+# include <unistd.h>
+#endif
 
 #include "lisp.h"
 #include "composite.h"
@@ -538,8 +541,18 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
           return;
         }
       maybe_quit ();
-      resize_buffer_view (current_buffer, extra > 0 ? gap_growth (extra) : 0,
-                          from, from_byte);
+      ptrdiff_t growth = extra > 0 ? gap_growth (extra) : 0;
+#ifdef __APPLE__
+      /* Keep both sides page-aligned when restoring a large Rope.  */
+      if (growth && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD)
+        {
+          ptrdiff_t page = getpagesize ();
+          ptrdiff_t pad = (page - (GAP_SIZE + growth) % page) % page;
+          if (pad <= BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE - growth)
+            growth += pad;
+        }
+#endif
+      resize_buffer_view (current_buffer, growth, from, from_byte);
       return;
     }
 #endif
@@ -935,6 +948,27 @@ commit_splice (Lisp_Object candidate, bool direct,
 #endif
 }
 
+#ifdef EMACS_CORE
+/* Preserve the last full root as a baseline when an exact edit has
+   to leave Unicode storage.  Ordinary Rope edits need no journal.  */
+static void
+remember_raw_baseline (void)
+{
+  if (current_buffer->text->snapshot_history
+      || current_buffer->text->inhibit_shrinking)
+    return;
+  struct Lisp_Snapshot *old = buffer_text_snapshot (current_buffer);
+  if (!old)
+    return;
+  struct snapshot_history *h = xzalloc (sizeof *h);
+  h->version = h->exact_through = old->version;
+  h->begin = BEG;
+  h->origin = BEG_BYTE;
+  h->base_bytes = old->bytes;
+  current_buffer->text->snapshot_history = h;
+}
+#endif
+
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
 static void
@@ -945,6 +979,8 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
+  else
+    remember_raw_baseline ();
 #endif
   bool direct = !staged && prepare_splice (candidate, PT, PT_BYTE,
                                            PT, PT_BYTE, nbytes);
@@ -1854,6 +1890,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
+  else
+    remember_raw_baseline ();
 #endif
 
   /* Aliased fallback input must survive deletion and reallocation.  */
@@ -2219,6 +2257,65 @@ del_range_both (ptrdiff_t from, ptrdiff_t from_byte,
   update_compositions (from, from, CHECK_HEAD);
 }
 
+#ifdef EMACS_CORE
+/* A deletion covering the entire changed run leaves two known Unicode
+   ranges.  Their character lengths map the deletion back into the old
+   root even if the removed raw bytes were not valid UTF-8.  */
+static Lisp_Object
+recover_deleted_range (ptrdiff_t from, ptrdiff_t from_byte,
+                       ptrdiff_t to, ptrdiff_t to_byte)
+{
+  if (!initialized || NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || current_buffer->text->inhibit_shrinking)
+    return Qnil;
+  struct snapshot_history *h = current_buffer->text->snapshot_history;
+  struct buffer *owner = current_buffer->base_buffer
+    ? current_buffer->base_buffer : current_buffer;
+  Lisp_Object root = BVAR (owner, snapshot_root);
+  bool empty = from == BEG && to == Z;
+  size_t first = from - BEG, last = 0;
+  if (!empty)
+    {
+      if (!h || !h->version || h->count != 1 || h->exact_through != CHARS_MODIFF
+          || h->begin != BEG || h->origin != BEG_BYTE || NILP (root))
+        return Qnil;
+      struct Lisp_Snapshot *old = XSNAPSHOT (root);
+      const struct emacs_rope_change *change = h->changes;
+      if (old->version != h->version || old->bytes != h->base_bytes
+          || change->start < from_byte - BEG_BYTE
+          || change->start + change->inserted > to_byte - BEG_BYTE
+          || old->bytes - change->removed + change->inserted != Z_BYTE - BEG_BYTE
+          || old->characters < from - BEG + (Z - to))
+        return Qnil;
+      last = old->characters - (Z - to);
+    }
+
+  struct Lisp_Snapshot *next
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  if (empty)
+    next->rope = emacs_rope_from_utf8 (NULL, 0, &allocated);
+  else
+    {
+      const struct emacs_rope *base = XSNAPSHOT (root)->rope;
+      struct emacs_rope_edit_range edit = {first, last, NULL, 0, 0};
+      /* A canceled insertion is a local edit with an empty delta.
+         Share the directory while retaining the edit provenance.  */
+      next->rope = first == last
+        ? emacs_rope_edit (base, NULL, 0, NULL, &allocated)
+        : emacs_rope_edit (base, &edit, 1, NULL, &allocated);
+    }
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (0);
+      return Qnil;
+    }
+  eassert (emacs_rope_end (next->rope).byte == Z_BYTE - BEG_BYTE - (to_byte - from_byte));
+  return detached_snapshot (next, allocated);
+}
+#endif
+
 /* Delete a range of text, specified both as character positions
    and byte positions.  FROM and TO are character positions,
    while FROM_BYTE and TO_BYTE are byte positions.
@@ -2266,16 +2363,33 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 #ifdef EMACS_CORE
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   candidate = next
-    ? build_buffer_edit (next, from, to, NULL, 0, 0) : Qnil;
+    ? build_buffer_edit (next, from, to, NULL, 0, 0)
+    : recover_deleted_range (from, from_byte, to, to_byte);
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
-  bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
+  /* During recovery the old root cannot reconstruct the current text.
+     Keep its raw bytes until undo recording has succeeded.  */
+  bool direct;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  bool recovering = !next && !NILP (candidate);
+  if (recovering)
+    {
+      maybe_quit ();
+      direct = true;
+    }
+  else
+#endif
+    direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
 
   /* Record marker adjustments, and text deletion into undo
      history.  */
   record_delete (from, deletion, true);
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (recovering)
+    discard_buffer_view (current_buffer);
+#endif
 
   adjust_markers_for_delete (from, from_byte, to, to_byte);
 

@@ -3,12 +3,11 @@
 
 (defun core-test-use-gap ()
   "Leave a fresh multibyte buffer without a current Unicode root.
-A raw byte forces the writable layout.  Removing it restores the empty
-text but the published version remains stale until the next capture."
+Use the explicit fixture because deleting a raw insertion restores
+the previous Unicode root."
   (unless (and enable-multibyte-characters (zerop (buffer-size)))
     (error "Expected an empty multibyte buffer"))
-  (insert (byte-to-string 255))
-  (delete-char -1)
+  (internal--materialize-buffer-view t)
   (when (internal--snapshot-restrict (internal--snapshot-root))
     (error "Expected raw layout without a current root")))
 

@@ -73,6 +73,49 @@
             (princ (format "%d MiB decode %.3f us deferred=%S\n" mib
                            (* 1e6 elapsed) (internal--buffer-view-deferred-p)))))))))
 
+(defun core-benchmark-large-insert (mib)
+  "Time a single MIB MiB string insertion into each of five new documents."
+  (let ((text (make-string (* mib (ash 1 18)) ?𠀀))
+        (gc-cons-threshold most-positive-fixnum)
+        samples)
+    (dotimes (_ 5)
+      (garbage-collect)
+      (with-temp-buffer
+        (let ((start (current-time)))
+          (insert text)
+          (push (* 1000 (float-time (time-since start))) samples))
+        (unless (and (internal--buffer-view-deferred-p)
+                     (= (buffer-size) (length text)))
+          (error "Expected a complete Unicode version"))))
+    (princ (format "%d MiB single insert median %.3f ms\n"
+                   mib (nth 2 (sort samples #'<))))))
+
+(defun core-benchmark-raw-recovery (mib)
+  "Remove one escaped byte and capture the restored MIB MiB document."
+  (let ((chunk (make-string (ash 1 18) ?𠀀))
+        (gc-cons-threshold most-positive-fixnum)
+        first samples cycles)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (goto-char (1+ (/ (buffer-size) 2)))
+      (dotimes (trial 6)
+        (garbage-collect)
+        (let ((cycle (current-time)))
+          (insert (byte-to-string 255))
+          (let ((start (current-time)))
+            (delete-char -1)
+            (unless (internal--buffer-snapshot) (error "Expected Unicode"))
+            (let ((elapsed (* 1000 (float-time (time-since start)))))
+              (if (zerop trial)
+                  (setq first elapsed)
+                (push elapsed samples)
+                (push (* 1000 (float-time (time-since cycle))) cycles)))))
+        (unless (and (= (buffer-size) (* mib (length chunk)))
+                     (= ?𠀀 (char-before) (char-after)))
+          (error "Invalid restored version"))))
+    (princ (format "%d MiB recovery first %.3f ms median %.3f ms cycle %.3f ms\n"
+                   mib first (nth 2 (sort samples #'<)) (nth 2 (sort cycles #'<))))))
+
 (defun core-benchmark-raw-source (mib &optional replace)
   "Copy 64 KiB from two raw runs into a MIB MiB Rope, optionally REPLACE."
   (let ((chunk (make-string (* 1024 1024) ?a))

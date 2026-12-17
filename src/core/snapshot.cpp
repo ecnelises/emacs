@@ -764,6 +764,10 @@ struct emacs_rope
   template<typename Source = Gap>
   bool fill (Source gap, size_t pos, size_t end)
   {
+#ifdef __APPLE__
+    Mapping::Owner window;
+    size_t used = 0;
+#endif
     while (pos < end)
       {
         // Balance the final two leaves to avoid a tiny tail.
@@ -790,7 +794,37 @@ struct emacs_rope
         // Keep full leaves at the allocator's 32 KiB size class.  Putting
         // a shared_ptr control block in the same allocation can round
         // each one up to another OS page.
-        std::shared_ptr<unsigned char[]> data (new unsigned char[n]);
+        std::shared_ptr<unsigned char[]> data;
+#ifdef __APPLE__
+        // Group large copies into bounded owners.  Match the document
+        // offset within a VM page so restore_run can share whole pages.
+        if (window && n > window->size - used)
+          window.reset ();
+        if (!window && remaining >= 8 * block)
+          {
+            const size_t mask = vm_page_size - 1;
+            used = index.bytes () & mask;
+            size_t size = std::min (Mapping::window, (remaining + used + mask) & ~mask);
+            auto owner = std::make_shared<Mapping::Window> ();
+            void *base = mmap (nullptr, size, PROT_READ | PROT_WRITE,
+                               MAP_ANON | MAP_PRIVATE, -1, 0);
+            if (base != MAP_FAILED)
+              {
+                owner->base = static_cast<unsigned char *> (base);
+                owner->size = size;
+                extra_bytes += size + sizeof (Mapping::Window);
+                window = std::move (owner);
+              }
+          }
+        if (window)
+          {
+            data = {window, window->base + used};
+            used += n;
+            extra_bytes -= n; // Payload is counted by copied below.
+          }
+        else
+#endif
+          data.reset (new unsigned char[n]);
         gap.transfer (pos, n, [&] (size_t i, auto source, size_t count) {
           std::memcpy (data.get () + i, source, count);
           return true;

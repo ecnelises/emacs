@@ -819,6 +819,24 @@ staging (void)
   CHECK (page_info (input + at, &source) && page_info (view, &frozen));
   CHECK (source.object_id != frozen.object_id || source.offset != frozen.offset);
   CHECK (view[0] == expected[at]);
+  /* Large copied runs can also restore shared pages.  The first write
+     must detach the view without modifying either retained snapshot.  */
+  unsigned char *dest = mmap (NULL, size, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (dest != MAP_FAILED);
+  struct emacs_rope *owned = emacs_rope_capture
+    (NULL, emacs_rope_end (root).character, expected, cross, expected + cross,
+     n - cross, &allocated);
+  CHECK (owned && allocated >= n && emacs_rope_copied (owned) == n);
+  CHECK (emacs_rope_materialize (owned, 0, n, dest));
+  CHECK (!memcmp (expected, dest, n));
+  view = emacs_rope_span (owned, at, &available);
+  CHECK (page_info (dest + at, &source) && page_info (view, &frozen));
+  CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
+  dest[at] ^= 1;
+  CHECK (*view == expected[at] && matches (owned, expected, n));
+  CHECK (!munmap (dest, size));
+  emacs_rope_release (owned);
 #endif
   /* A subsequent move can have a different page offset.  */
   CHECK (emacs_rope_materialize (root, 0, n - 1, input + 1));

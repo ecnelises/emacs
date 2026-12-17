@@ -1858,12 +1858,18 @@ publish_buffer_edit (Lisp_Object candidate)
 }
 
 DEFUN ("internal--materialize-buffer-view", Finternal__materialize_buffer_view,
-       Sinternal__materialize_buffer_view, 0, 0, 0,
+       Sinternal__materialize_buffer_view, 0, 1, 0,
        doc: /* Populate the current buffer's raw view for storage tests.
-This can copy the entire document.  Return nil.  */)
-  (void)
+This can copy the entire document.  With UNINDEX non-nil, start a raw
+storage fixture in an empty base buffer.  Return nil.  */)
+  (Lisp_Object unindex)
 {
+  if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer
+                          || current_buffer->text->inhibit_shrinking))
+    error ("Expected an empty, unpinned base buffer");
   buffer_view_address (current_buffer);
+  if (!NILP (unindex))
+    publish_buffer_root (current_buffer, Qnil);
   return Qnil;
 }
 

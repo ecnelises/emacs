@@ -588,6 +588,58 @@ require this path. Pinned raw readers and staged
 decoder input still have physical storage. After a complete tail run
 is frozen, the editor can give its unpinned pages to the Rope.
 
+#### Returning from raw bytes to Unicode
+
+If a raw insertion or replacement leaves a complete Unicode root
+behind, the shared edit history records the byte range. A deletion
+covering that whole run can reuse the prefix and suffix after checking
+the original revision, the sequence of exact changes and the byte
+totals. A canceled insertion shares the entire old directory under a
+fresh revision. Clearing an unpinned multibyte buffer also restores
+its empty root. Disjoint edits, incomplete history and in-place writes
+can still require a later capture. Raw bytes themselves still require
+a writable view.
+
+On macOS, copied runs of at least 256 KiB can use private windows of
+up to 1 MiB. Leaf owners retain the windows and the allocator accounts
+for unused space. The byte offset within a VM page follows the logical
+document offset. Large writable views also round new gap capacity to a
+page boundary when space permits. This lets both sides use the existing
+copy-on-write restore path. A small slice can keep one or more backing
+windows alive. The core test checks VM object identity and then writes
+to the view and compares the entire immutable source.
+
+Elisp should use logical positions and avoid assumptions about gap
+capacity or a stale version after deleting a byte escape. Storage tests
+can use `(internal--materialize-buffer-view t)` in an empty, unpinned
+base buffer to drop its index. The zero-argument form keeps the root.
+No Scheme changes are needed.
+
+Run the same benchmark file with both Terminal binaries. On ARM64 macOS,
+each trial inserts one escaped byte at the midpoint of a supplementary
+Han document, removes it and takes a snapshot. Recovery covers removal
+and capture. Cycle also includes the raw insertion. Medians cover the
+five trials after the first. Each cell gives milliseconds at
+`50fb8bd9de2` followed by milliseconds with recovery.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-raw-recovery '(100 500 1024))"
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(core-benchmark-large-insert 100)"
+```
+
+| MiB | First recovery | Median recovery | Median cycle |
+| ---: | ---: | ---: | ---: |
+| 100 | 69.904 → 1.626 | 0.123 → 0.036 | 0.406 → 0.124 |
+| 500 | 354.996 → 0.088 | 0.442 → 0.079 | 1.927 → 0.461 |
+| 1024 | 717.562 → 0.122 | 0.718 → 0.114 | 3.579 → 0.954 |
+
+The separate five-trial control for a single 100 MiB string insertion
+into an empty document regressed from 70.035 to 74.163 ms. Window
+allocation and first-touch costs warrant further work. An aligned
+heap allocation failed the page-sharing check and was discarded.
+
 #### Independent buffers sharing one source
 
 Run each size three times in separate Terminal processes per build.
