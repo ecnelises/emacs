@@ -438,6 +438,14 @@ target. Destination hooks still see the original target and can change
 or kill the source without changing the selected input. Elisp and Scheme
 callers need no changes. See [buffer measurements](BUFFER.md#encoding-directly-into-buffers).
 
+UTF-8, UTF-16 and raw text can also write byte escapes into a multibyte
+target, including in place, without an intermediate conversion buffer.
+The source remains pinned through sizing, hooks and publication. A
+seven-bit UTF-16 result keeps Unicode storage. Raw character escapes
+still require a contiguous destination. The return value continues to
+count external bytes. Elisp and Scheme interfaces are unchanged. See
+[escape handling and measurements](BUFFER.md#multibyte-targets-with-byte-escapes).
+
 ### Encoding into a separate buffer
 
 `encode-coding-region` and `encode-coding-string` now fix the version of

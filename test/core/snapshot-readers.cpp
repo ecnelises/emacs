@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "buffer.hpp"
 #include <array>
+#include <algorithm>
 #include <barrier>
 #include <cstdlib>
 #include <random>
@@ -114,6 +115,19 @@ rewrite_branches ()
     check (emacs_rope_encode_exact (joined.get (), at - 3, at + 36, format,
                                      reinterpret_cast<unsigned char *> (flat.data ()),
                                      flat.size ()) && flat == lines);
+    format.utf16 = true;
+    auto wide = own (emacs_rope_encode_ascii_utf16 (joined.get (), at - 3, at + 36,
+                                                    format, &bytes));
+    auto output = copy (wide);
+    check (output.size () == lines.size () * 2);
+    for (size_t i = 0; i < lines.size (); ++i)
+      check (!output[2 * i] && output[2 * i + 1] == lines[i]);
+    format.signature = true;
+    unsigned char escaped[96];
+    check (emacs_rope_encode_byte8 (joined.get (), at - 3, at + 36, format,
+                                    escaped, sizeof escaped) == 4 + output.size ());
+    check (escaped[0] == 193 && escaped[1] == 190 && escaped[2] == 193
+           && escaped[3] == 191 && std::equal (output.begin (), output.end (), escaped + 4));
     auto stats = emacs_rope_line_statistics (joined.get ());
     check (stats.lines == 3 && stats.longest == text.size () - at - 32);
     current = joined;

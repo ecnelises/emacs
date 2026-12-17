@@ -102,6 +102,11 @@ encode_ascii (void)
   const unsigned char mixed[] = "前\nA\nB\n後";
   source = emacs_rope_from_utf8 (mixed, sizeof mixed - 1, &allocated);
   CHECK (source);
+  struct emacs_unicode_output wide = { .utf16 = true, .eol = EMACS_UTF8_CRLF };
+  out = emacs_rope_encode_ascii_utf16 (source, 0, 3, wide, &allocated);
+  CHECK (out && matches (out, (const unsigned char *) "\x52\x4d\0\r\0\n\0A", 8));
+  emacs_rope_release (out);
+  CHECK (!emacs_rope_encode_ascii_utf16 (source, 0, 8, wide, &allocated));
   CHECK (!emacs_rope_encode_ascii (source, 0, 5, EMACS_UTF8_LF, &allocated));
   CHECK (!emacs_rope_encode_ascii (source, 3, 2, EMACS_UTF8_LF, &allocated));
   out = emacs_rope_encode_ascii (source, 2, 5, EMACS_UTF8_CR, &allocated);
@@ -139,6 +144,9 @@ encode_blocks (void)
   at = 3;
   CHECK (emacs_rope_encode (r, &at, end, format, bytes, 8) == SIZE_MAX);
   CHECK (at == 3);
+  CHECK (emacs_rope_encode_byte8 (r, 3, end, format, NULL, 0) == SIZE_MAX);
+  format.utf16 = true;
+  CHECK (!emacs_rope_encode_ascii_utf16 (r, 0, 9, format, &allocated));
   for (size_t room = 4; room <= 32; ++room)
     for (int mode = 0; mode < 5; ++mode)
       {
@@ -170,6 +178,25 @@ encode_blocks (void)
         CHECK (exact[prefix + n - 1] == 0xaa);
         CHECK (emacs_rope_encode_exact (r, 0, end, format, exact, prefix + n));
         CHECK (!memcmp (exact + prefix, bytes, n) && exact[prefix + n] == 0xaa);
+        size_t storage = emacs_rope_encode_byte8 (r, 0, end, format, NULL, 0);
+        unsigned char escaped[128];
+        CHECK (storage > n && storage < sizeof escaped);
+        memset (escaped, 0xaa, sizeof escaped);
+        CHECK (emacs_rope_encode_byte8 (r, 0, end, format, escaped, storage - 1) == SIZE_MAX);
+        CHECK (escaped[storage - 1] == 0xaa);
+        CHECK (emacs_rope_encode_byte8 (r, 0, end, format, escaped, storage) == storage);
+        size_t pos = 0;
+        for (size_t i = 0; i < prefix + n; ++i)
+          {
+            unsigned char c = exact[i];
+            if (c >= 128)
+              {
+                CHECK (escaped[pos++] == (c >= 192 ? 193 : 192));
+                c = 128 + c % 64;
+              }
+            CHECK (escaped[pos++] == c);
+          }
+        CHECK (pos == storage && escaped[pos] == 0xaa);
         CHECK (!emacs_rope_encode_exact (r, 3, 3, format, exact, prefix));
         CHECK (emacs_rope_encode_exact (r, end, end, format, exact, prefix));
         CHECK (!memcmp (exact, !format.utf16 ? "\xef\xbb\xbf"

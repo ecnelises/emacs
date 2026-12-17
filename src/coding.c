@@ -9279,17 +9279,17 @@ prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
   coding->dst_pos_byte = PT_BYTE;
 }
 
-/* A Unicode target can share ASCII output.  A binary target instead
-   receives bytes from the pinned version after its modification hooks.
-   In-place callers own the replacement and perform marker adjustment.  */
+/* Share ASCII output as a snapshot.  Binary and byte-escaped output
+   use a pinned version and a measured plan.  In-place callers root the
+   returned snapshot through undo recording and marker adjustment.  */
 static bool
 encode_pinned_region (struct coding_system *coding, Lisp_Object target,
                       ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
-                      ptrdiff_t to_byte, bool multi, Lisp_Object *replacement)
+                      ptrdiff_t to_byte, bool multi, Lisp_Object *replacement,
+                      struct encoded_region *plan)
 {
   struct text_reader reader = text_reader_for (XBUFFER (coding->src_object));
-  if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK)
-      || (multi && coding->src_multibyte))
+  if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK))
     return false;
   struct emacs_unicode_output format;
   if (coding->encoder == encode_coding_raw_text)
@@ -9299,9 +9299,7 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
         return false;
       format = (struct emacs_unicode_output) { .eol = region_eol_format (coding) };
     }
-  else if ((multi && (coding->encoder != encode_coding_utf_8
-                      || CODING_UTF_8_BOM (coding) != utf_without_bom))
-           || !coding_take_unicode_output (coding, &format))
+  else if (!coding_take_unicode_output (coding, &format))
     return false;
 
   if (!BASE_EQ (target, coding->src_object))
@@ -9312,21 +9310,34 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   size_t size = emacs_rope_encoded_size (reader.root, from - BEG, to - BEG, format);
   if (size > BUF_BYTES_MAX)
     buffer_overflow ();
+  size_t start = from_byte - BEG_BYTE, end = to_byte - BEG_BYTE;
+  size_t bytes = size;
+  if (multi && (coding->src_multibyte || format.signature || format.utf16))
+    {
+      bytes = emacs_rope_encode_byte8 (reader.root, start, end, format, NULL, 0);
+      if (bytes > BUF_BYTES_MAX)
+        buffer_overflow ();
+    }
+  *plan = (struct encoded_region) {start, end, format, size, bytes};
   coding->src_pos = from;
   coding->src_pos_byte = from_byte;
   coding->dst_multibyte = multi;
   coding->consumed = coding->src_bytes;
   coding->consumed_char = coding->src_chars;
-  coding->produced = coding->produced_char = size;
+  coding->produced = bytes;
+  coding->produced_char = size;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  Lisp_Object output = Qnil;
-  if (multi)
+  Lisp_Object output = owner;
+  if (multi && bytes == size)
     {
       struct Lisp_Snapshot *part
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
       size_t allocated;
-      part->rope = emacs_rope_encode_ascii (reader.root, from - BEG, to - BEG,
-                                            format.eol, &allocated);
+      part->rope = format.utf16
+        ? emacs_rope_encode_ascii_utf16 (reader.root, from - BEG, to - BEG,
+                                         format, &allocated)
+        : emacs_rope_encode_ascii (reader.root, from - BEG, to - BEG,
+                                   format.eol, &allocated);
       if (!part->rope)
         memory_full (size);
       output = detached_snapshot (part, allocated);
@@ -9338,11 +9349,10 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   else
     {
       prepare_encoded_output (coding, target);
-      if (multi)
+      if (multi && bytes == size)
         insert_decoded_snapshot (output, coding->insert_before_markers);
       else
-        insert_encoded_region (reader.root, from_byte - BEG_BYTE, to_byte - BEG_BYTE,
-                               format, size, coding->insert_before_markers);
+        insert_encoded_region (owner, plan, coding->insert_before_markers);
     }
   unbind_to (depth, output);
   return true;
@@ -9550,9 +9560,10 @@ encode_coding_object (struct coding_system *coding,
               || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
             error ("Buffer changed while preparing region encoding");
         }
+      struct encoded_region plan = {0};
       if (!BUFFERP (src_object)
           || !encode_pinned_region (coding, dst_object, from, from_byte, to,
-                                    to_byte, multi, &replacement))
+                                    to_byte, multi, &replacement, &plan))
         replacement = stage_encoded_region (coding, src_object, dst_object,
                                              from, from_byte, multi, same_buffer);
       if (!same_buffer)
@@ -9571,7 +9582,10 @@ encode_coding_object (struct coding_system *coding,
          including when it was at the old right boundary.  */
       if (PT > from && PT <= to)
         TEMP_SET_PT_BOTH (from, from_byte);
-      replace_converted_range (from, to, replacement);
+      if (plan.bytes > plan.chars)
+        replace_encoded_region (from, to, replacement, &plan);
+      else
+        replace_converted_range (from, to, replacement);
       goto encoded;
     }
 #endif

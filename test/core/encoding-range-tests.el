@@ -33,6 +33,11 @@
                    (expected (encode-coding-string (substring text a b) codec))
                    (actual (encode-coding-region (1+ a) (1+ b) codec t))
                    (source (current-buffer))
+                   (multi (with-temp-buffer
+                            (let ((target (current-buffer)))
+                              (with-current-buffer source
+                                (encode-coding-region (1+ a) (1+ b) codec target)))
+                            (buffer-string)))
                    (binary (with-temp-buffer
                              (set-buffer-multibyte nil)
                              (let ((target (current-buffer)))
@@ -40,38 +45,60 @@
                                  (encode-coding-region (1+ a) (1+ b) codec target)))
                              (buffer-string))))
               (unless (and (not (multibyte-string-p actual)) (equal actual expected)
-                           (equal binary expected))
+                           (equal binary expected)
+                           (equal multi (string-to-multibyte expected)))
                 (ert-fail (list i codec a b)))))
           (should (internal--buffer-view-deferred-p)))))))
 
-(ert-deftest core-encoding-pinned-binary-target ()
-  (dolist (coding '(utf-8-unix utf-8-with-signature-dos utf-16le-with-signature-dos
-                    utf-16be-mac utf-16 raw-text-dos))
-    (dolist (body (list "x" "\n" "漢𠀀\0\n" (concat (make-string 18000 ?😀) "\r\nx")))
-      (with-temp-buffer
-        (set-buffer-multibyte nil)
-        (insert "[]")
-        (goto-char 2)
-        (buffer-enable-undo)
-        (let ((target (current-buffer))
-              (expected (encode-coding-string body coding))
-              (right (copy-marker 2 t)))
-          (with-temp-buffer
-            (insert "前" body "後")
-            (let ((source (current-buffer)))
-              (with-current-buffer target
-                (setq-local before-change-functions
-                            (list (lambda (&rest _)
-                                    (kill-buffer source)
-                                    (garbage-collect)))))
-              (should (= (length expected)
-                         (encode-coding-region 2 (1- (point-max)) coding target)))))
-          (should (= (point) 2))
-          (should (= right (+ 2 (length expected))))
-          (should (equal (buffer-substring 2 right) expected))
-          (setq-local before-change-functions nil)
-          (primitive-undo 1 buffer-undo-list)
-          (should (equal (buffer-string) "[]")))))))
+(ert-deftest core-encoding-pinned-target ()
+  (dolist (binary '(t nil))
+    (dolist (coding '(utf-8-unix utf-8-with-signature-dos utf-16le-with-signature-dos
+                      utf-16be-mac utf-16 raw-text-dos))
+      (dolist (body (list "x" "\n" "漢𠀀\0\n" (concat (make-string 18000 ?😀) "\r\nx")))
+        (with-temp-buffer
+          (when binary (set-buffer-multibyte nil))
+          (insert "[]")
+          (goto-char 2)
+          (buffer-enable-undo)
+          (let* ((target (current-buffer))
+                 (raw (encode-coding-string body coding))
+                 (expected (if binary raw (string-to-multibyte raw)))
+                 (right (copy-marker 2 t)))
+            (with-temp-buffer
+              (insert "前" body "後")
+              (let ((source (current-buffer)))
+                (with-current-buffer target
+                  (setq-local before-change-functions
+                              (list (lambda (&rest _)
+                                      (kill-buffer source)
+                                      (garbage-collect)))))
+                (should (= (length expected)
+                           (encode-coding-region 2 (1- (point-max)) coding target)))))
+            (should (= (point) 2))
+            (should (= right (+ 2 (length expected))))
+            (should (equal (buffer-substring 2 right) expected))
+            (setq-local before-change-functions nil)
+            (primitive-undo 1 buffer-undo-list)
+            (should (equal (buffer-string) "[]"))
+            (unless binary
+              (should (internal--buffer-view-deferred-p)))))))))
+
+(ert-deftest core-encoding-target-recovery ()
+  ;; Both a direct encoding and a staged conversion can restore the
+  ;; original target's Unicode prefix and suffix on the very next edit.
+  (dolist (coding '(utf-8-unix japanese-shift-jis))
+    (with-temp-buffer
+      (insert "前後")
+      (goto-char 2)
+      (let ((target (current-buffer)))
+        (with-temp-buffer
+          (insert "漢字")
+          (should (= (length (encode-coding-string "漢字" coding))
+                     (encode-coding-region 1 3 coding target)))))
+      (should-not (internal--buffer-view-deferred-p))
+      (should (= 2 (decode-coding-region 2 (1- (point-max)) coding)))
+      (should (internal--buffer-view-deferred-p))
+      (should (equal (buffer-string) "前漢字後")))))
 
 (ert-deftest core-encoding-ascii-replacement ()
   (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac raw-text-unix raw-text-mac
@@ -98,6 +125,28 @@
                 (primitive-undo 1 buffer-undo-list)
                 (should (equal (buffer-string) body))
                 (should (get-text-property 2 'test-source))))))))))
+
+(ert-deftest core-encoding-multibyte-replacement ()
+  (dolist (coding '(utf-8-with-signature-dos utf-16be-dos utf-16le-mac
+                    utf-16be-with-signature-unix raw-text-dos))
+    (dolist (body (list "中\0中\n" "🦊\r\né" (concat (make-string 33001 ?中) "\nx")
+                        (concat (make-string 4095 ?a) "𠀀\n" (make-string 4096 ?é))))
+      (with-temp-buffer
+        (insert "前" (propertize body 'source t) "後")
+        (buffer-enable-undo)
+        (let* ((saved (internal--buffer-snapshot))
+               (expected (string-to-multibyte (encode-coding-string body coding)))
+               (end (copy-marker (1- (point-max)) t)))
+          (should (= (encode-coding-region 2 end coding) (length expected)))
+          (should (= (point) (point-max) (1+ end)))
+          (should (= (position-bytes end) (+ 4 (string-bytes expected))))
+          (should (equal-including-properties (buffer-substring 2 end) expected))
+          (when (= (length expected) (string-bytes expected))
+            (should (internal--buffer-view-deferred-p)))
+          (should (equal (internal--snapshot-copy-text saved) (concat "前" body "後")))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal (buffer-string) (concat "前" body "後")))
+          (should (get-text-property 2 'source)))))))
 
 (ert-deftest core-encoding-translation-after-change-preparation ()
   (let ((standard-translation-table-for-encode nil))

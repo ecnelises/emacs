@@ -1283,7 +1283,7 @@ insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
 
 static void
 commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage storage,
-                    bool before_markers, Lisp_Object candidate)
+                    bool before_markers, Lisp_Object candidate, bool exact)
 {
   struct emacs_location at = storage == DECODED_ROPE
     ? current_buffer->view.point : (struct emacs_location) {GPT, GPT_BYTE};
@@ -1298,7 +1298,7 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage sto
   BUF_COMPUTE_UNCHANGED (current_buffer, ins_charpos, ins_charpos);
   record_insert (ins_charpos, nchars);
   modiff_incr (&MODIFF, nchars);
-  note_text_change (ins_charpos, ins_bytepos, 0, nbytes, false);
+  note_text_change (ins_charpos, ins_bytepos, 0, nbytes, exact);
 
   finish_decoded_run (at, nchars, nbytes, storage, candidate);
 #ifdef EMACS_CORE
@@ -1321,24 +1321,34 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage sto
 }
 
 #ifdef EMACS_CORE
-/* Only a binary destination exposes a contiguous reservation.  The
-   source root is pinned by the caller, including across preparation.
-   Commit after the encoder has filled exactly the reserved range.  */
+/* The rooted input and measured format are immutable.  The writer
+   borrows the reservation without allocating or calling Lisp.  */
+static bool
+write_encoded_region (Lisp_Object owner, const struct encoded_region *plan)
+{
+  const struct emacs_rope *root = XSNAPSHOT (owner)->rope;
+  return plan->bytes == plan->chars
+    ? emacs_rope_encode_exact (root, plan->start, plan->end, plan->format,
+                               GPT_ADDR, plan->bytes)
+    : emacs_rope_encode_byte8 (root, plan->start, plan->end, plan->format,
+                               GPT_ADDR, plan->bytes) == (size_t) plan->bytes;
+}
+
 void
-insert_encoded_region (const struct emacs_rope *source, size_t start, size_t end,
-                       struct emacs_unicode_output format, ptrdiff_t bytes,
+insert_encoded_region (Lisp_Object owner, const struct encoded_region *plan,
                        bool before_markers)
 {
-  eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
-  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+  if (plan->bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
-  prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, bytes);
-  if (!emacs_rope_encode_exact (source, start, end, format, GPT_ADDR, bytes))
+  if (plan->bytes > plan->chars)
+    remember_raw_baseline ();
+  prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, plan->bytes);
+  if (!write_encoded_region (owner, plan))
     {
       anchor_edit_gap ();
-      error ("Inconsistent binary region size");
+      error ("Inconsistent encoded region size");
     }
-  commit_decoded_run (bytes, bytes, DECODED_HEAD, before_markers, Qnil);
+  commit_decoded_run (plan->chars, plan->bytes, DECODED_HEAD, before_markers, Qnil, true);
 }
 
 /* Raw byte escapes and unibyte output cannot be represented by a
@@ -1351,9 +1361,11 @@ insert_encoded_bytes (struct buffer *work, bool before_markers)
   ptrdiff_t chars = BUF_Z (work) - BEG;
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
+  if (bytes > chars)
+    remember_raw_baseline ();
   prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, bytes);
   buffer_copy_bytes (work, BEG_BYTE, BUF_Z_BYTE (work), GPT_ADDR);
-  commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil);
+  commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil, true);
 }
 
 /* Commit the text and any decoded charset or composition intervals.
@@ -1408,7 +1420,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
       if (!direct && !emacs_rope_materialize (input, 0, bytes, GPT_ADDR))
         emacs_abort ();
       commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
-                          before_markers, candidate);
+                          before_markers, candidate, false);
     }
   else if (!NILP (candidate))
     publish_buffer_edit (candidate);
@@ -1468,7 +1480,7 @@ try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
   if (NILP (candidate))
     return -1;
   ptrdiff_t chars = emacs_rope_end (XSNAPSHOT (candidate)->rope).character;
-  commit_decoded_run (chars, bytes, DECODED_TAIL, before_markers, candidate);
+  commit_decoded_run (chars, bytes, DECODED_TAIL, before_markers, candidate, false);
   return chars;
 }
 #endif
@@ -1509,7 +1521,7 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   Lisp_Object candidate = Qnil;
 #endif
   commit_decoded_run (nchars, nbytes, text_at_gap_tail ? DECODED_TAIL : DECODED_HEAD,
-                      before_markers, candidate);
+                      before_markers, candidate, false);
 }
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the
@@ -1730,19 +1742,28 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
    rather than a separate delete and insert.
    That way, undo will also handle markers properly.  */
 
+struct encoded_region;
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
-                 const struct snapshot_span *span, bool conversion)
+                 const struct snapshot_span *span, bool conversion,
+                 const struct encoded_region *encoded)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
 #ifdef EMACS_CORE
-  bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
+  bool fragment = !encoded && PSEUDOVECTORP (new, PVEC_SNAPSHOT);
   bool replacement_fragment = fragment && !span
     && (conversion || (run_mod_hooks && adjust_match_data));
-  if (fragment)
+  if (encoded)
+    {
+      eassert (conversion && !span && encoded->bytes > encoded->chars);
+      insbuf = NULL;
+      insbeg = 0;
+      inschars = encoded->chars;
+    }
+  else if (fragment)
     {
       /* The caller roots NEW across hooks.  A hook can change the
          destination mode or disable undo before we get here.  */
@@ -1837,7 +1858,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t insbytes;
   bool new_is_multibyte;
 #ifdef EMACS_CORE
-  if (fragment)
+  if (encoded)
+    {
+      new_is_multibyte = true;
+      insbytes = encoded->bytes;
+    }
+  else if (fragment)
     {
       new_is_multibyte = true;
       insbytes = span ? (ptrdiff_t) span->edit->bytes : XSNAPSHOT (new)->bytes;
@@ -1932,7 +1958,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else
 #endif
-  if (!span && target_multi && from < to && insbytes == outgoing_insbytes
+  if (!encoded && !span && target_multi && from < to && insbytes == outgoing_insbytes
       && !current_buffer_rope ())
     {
       struct recovery_input input = {new, insbuf, insbeg, inschars,
@@ -2002,7 +2028,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       /* A validated fragment is already in the destination encoding.
          Write all leaves before exposing any of them to the editor.  */
 #ifdef EMACS_CORE
-      if (fragment || !NILP (candidate))
+      if (encoded)
+        {
+          if (!write_encoded_region (new, encoded))
+            emacs_abort ();
+        }
+      else if (fragment || !NILP (candidate))
         {
           Lisp_Object input = fragment ? new : candidate;
           size_t offset = fragment ? (span ? span->edit->offset : 0)
@@ -2094,21 +2125,28 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                bool run_mod_hooks, bool inherit, bool adjust_match_data)
 {
   replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data,
-                   NULL, false);
+                   NULL, false, NULL);
 }
 
 #ifdef EMACS_CORE
 void
 replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
 {
-  replace_range_1 (from, to, input, false, false, false, NULL, true);
+  replace_range_1 (from, to, input, false, false, false, NULL, true, NULL);
+}
+
+void
+replace_encoded_region (ptrdiff_t from, ptrdiff_t to, Lisp_Object owner,
+                        const struct encoded_region *plan)
+{
+  replace_range_1 (from, to, owner, false, false, false, NULL, true, plan);
 }
 
 void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)
 {
-  replace_range_1 (from, to, candidate, false, false, false, span, false);
+  replace_range_1 (from, to, candidate, false, false, false, span, false, NULL);
 }
 #endif
 

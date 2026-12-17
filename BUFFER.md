@@ -3310,7 +3310,7 @@ done
 
 ### Encoding directly into buffers
 
-A final, nonempty region from a Unicode root has two direct destinations.
+A final, nonempty region from a Unicode root supports these direct paths.
 
 * For an ASCII selection encoded as UTF-8 without a signature or as
   raw text, a multibyte target accepts a detached Rope. This includes
@@ -3326,13 +3326,29 @@ A final, nonempty region from a Unicode root has two direct destinations.
   records undo and publishes the new length. The binary target still
   requires contiguous storage.
 
-Both paths fix the source before separate destination hooks. A hook
+* For a multibyte target, encoded bytes above 127 each require one
+  raw character with a two-byte internal representation. A sizing pass
+  over 4 KiB blocks counts those bytes, including any signature. The
+  writer replays the same immutable version and format into the final
+  reservation, with one character per external byte. The plan contains
+  offsets and lengths. A separate rooted snapshot owns the input across
+  destination hooks or in-place undo recording. No encoder callback
+  can run after the original range is removed. If the result contains
+  byte escapes the destination still needs contiguous raw storage and
+  can materialize unrelated text. A UTF-16 result containing only
+  seven-bit bytes, such as big-endian 中 (4E 2D), instead builds indexed
+  leaves directly, preserving even embedded NULs. Both direct and
+  staged insertions of byte escapes into a Unicode target preserve its
+  original root and record an exact splice. Undo or decoding the whole
+  insertion can therefore restore Unicode storage immediately.
+
+All paths fix the source before separate destination hooks. A hook
 can kill the source and run GC. In-place preparation precedes format
 selection, so a hook can enable translation. Pre-write functions,
-character translations for Unicode codecs, byte escapes in multibyte
-output, and other encoders retain the general conversion buffer.
+character translations for Unicode codecs and other encoders retain
+the general conversion buffer.
 `editor.encoding-ranges` compares 4,000 seeded ranges against flat
-substring encoding for both strings and unibyte targets, including
+substring encoding for strings, unibyte and multibyte targets, including
 supplementary scalars, signatures, short tails and CRLF.
 
 The macOS ARM64 Terminal benchmark uses 16 MiB between two unselected
@@ -3370,6 +3386,37 @@ done
 | binary | utf-8-dos | 24.197 | 0.982 | 78.0 | 62.0 |
 | binary | raw-text-mac | 24.748 | 1.032 | 77.9 | 61.9 |
 | binary | utf-16le-with-signature-dos | 21.263 | 7.600 | 77.9 | 62.0 |
+
+#### Multibyte targets with byte escapes
+
+On the same ARM64 macOS Terminal configuration, use the supplementary
+Han input above with a multibyte destination and 8 MiB of selected
+text. Run the updated harness with the b926b5904d4 and new binaries.
+Each row reports the median of three five-trial process medians and
+the median maximum resident set size including setup. Point, end
+markers, undo, source destruction during a destination hook, GC and
+full byte comparisons are checked separately by the editor tests.
+
+```sh
+for kind in escaped-in-place escaped-target; do
+  for coding in utf-8-dos utf-16le-with-signature-dos raw-text-mac; do
+    for trial in 1 2 3; do
+      /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+        -l test/core/transaction-benchmark.el \
+        --eval "(core-benchmark-encoded-buffer 8 '$coding '$kind)" || exit 1
+    done
+  done
+done
+```
+
+| Destination | Coding | Previous ms | Direct ms | Previous peak MiB | Direct peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| in place | utf-8-dos | 188.25 | 5.00 | 71.44 | 55.33 |
+| in place | utf-16le-with-signature-dos | 97.83 | 12.05 | 62.88 | 50.89 |
+| in place | raw-text-mac | 182.57 | 5.10 | 71.41 | 55.34 |
+| separate | utf-8-dos | 189.50 | 4.92 | 71.39 | 55.36 |
+| separate | utf-16le-with-signature-dos | 99.92 | 10.84 | 62.83 | 50.89 |
+| separate | raw-text-mac | 183.78 | 4.76 | 71.30 | 55.38 |
 
 ### Encoding into a separate buffer
 

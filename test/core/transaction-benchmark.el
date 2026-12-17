@@ -1166,13 +1166,16 @@ With SEPARATE, insert the result from another source buffer."
 
 (defun core-benchmark-encoded-buffer (mib coding kind)
   "Encode MIB MiB into a KIND buffer using CODING.
-KIND is one of in-place, unicode and binary."
+KIND is in-place, unicode, binary, escaped-in-place or escaped-target.
+The escaped cases encode non-ASCII text into a multibyte buffer."
   (let* ((binary (eq kind 'binary))
-         (same (eq kind 'in-place))
-         (chunk (if binary (concat (make-string 262143 ?𠀀) "漢\n")
+         (same (memq kind '(in-place escaped-in-place)))
+         (escaped (memq kind '(escaped-in-place escaped-target)))
+         (chunk (if (or binary escaped) (concat (make-string 262143 ?𠀀) "漢\n")
                   (concat (make-string 1048575 ?x) "\n")))
          (prefix (length (encode-coding-string "" coding)))
          (sample (encode-coding-string chunk coding))
+         (sample (if escaped (string-to-multibyte sample) sample))
          (size (+ prefix (* mib (- (length sample) prefix))))
          (gc-cons-threshold most-positive-fixnum)
          samples)
