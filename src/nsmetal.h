@@ -5,6 +5,7 @@
 #import <CoreText/CoreText.h>
 
 #include "core/glyph-scene.h"
+#include "core/damage.h"
 
 /* Geometry views remain valid for the lifetime of the immutable scene.  */
 @interface EmacsMetalScene : NSObject
@@ -42,8 +43,10 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 /* The writer is locked for both calls.  Repair runs before any drawing
    with the latest source read-locked.  Record runs after CGContextFlush.  */
 - (void)repair:(IOSurfaceRef)writer;
-- (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands;
-- (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene;
+- (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
+               scroll:(struct emacs_scroll_blit *)move;
+- (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
+        scroll:(struct emacs_scroll_blit)move;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
 - (IOSurfaceRef)latestSurface;
 - (void)detach;

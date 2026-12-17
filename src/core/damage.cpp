@@ -27,6 +27,60 @@ struct grid
 };
 }
 
+emacs_scroll_blit
+emacs_compose_scroll (emacs_scroll_blit a, emacs_scroll_blit b)
+{
+  // Intersect the first destination with the second source.  Preserve
+  // the original source coordinates even across a direction reversal.
+  const uint64_t first = std::max (a.to, b.from);
+  const uint64_t end = std::min (uint64_t (a.to) + a.height,
+                                 uint64_t (b.from) + b.height);
+  if (a.x == b.x && a.width == b.width && first < end)
+    {
+      const uint64_t from = a.from + (first - a.to);
+      const uint64_t to = b.to + (first - b.from);
+      if (std::max (from, to) + (end - first) <= UINT32_MAX)
+        return {a.x, uint32_t (from), uint32_t (to), a.width,
+                from == to ? 0 : uint32_t (end - first)};
+    }
+  // Independent windows compete for a single optional blit.
+  return uint64_t (a.width) * a.height > uint64_t (b.width) * b.height ? a : b;
+}
+
+emacs_scroll_blit
+emacs_match_scroll (emacs_surface_layout layout, const void *previous,
+                    const void *current, emacs_scroll_blit move)
+{
+  if (!previous || !current || layout.height > UINT32_MAX
+      || !move.width || !move.height
+      || move.from == move.to || move.x >= layout.width
+      || move.width > layout.width - move.x
+      || std::max (move.from, move.to) >= layout.height
+      || move.height > layout.height - std::max (move.from, move.to))
+    return {};
+  auto src = static_cast<const unsigned char *> (previous)
+    + move.from * layout.stride + size_t (move.x) * 4;
+  auto dst = static_cast<const unsigned char *> (current)
+    + move.to * layout.stride + size_t (move.x) * 4;
+  uint32_t begin = 0, best = 0, length = 0;
+  for (uint32_t row = 0; row < move.height; ++row)
+    {
+      const size_t offset = row * layout.stride;
+      if (std::memcmp (src + offset, dst + offset, size_t (move.width) * 4))
+        {
+          begin = row + 1;
+          if (move.height - begin <= length)
+            break;
+        }
+      else if (row - begin + 1 > length)
+        {
+          best = begin;
+          length = row - begin + 1;
+        }
+    }
+  return {move.x, move.from + best, move.to + best, move.width, length};
+}
+
 uint64_t
 emacs_damage_bands (size_t height, size_t top, size_t bottom)
 {

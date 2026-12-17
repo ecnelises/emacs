@@ -15,6 +15,13 @@ struct emacs_surface_layout
   size_t width, height, stride;
 };
 
+/* A vertical translation in backing pixels between distinct surfaces.
+   Zero height means that no part of the proposed copy is reusable.  */
+struct emacs_scroll_blit
+{
+  uint32_t x, from, to, width, height;
+};
+
 /* Bounded grid of at most 64 by 64 tiles in backing coordinates.  */
 struct emacs_damage
 {
@@ -24,6 +31,18 @@ struct emacs_damage
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Fold consecutive moves within one pending writer.  A result is a
+   candidate only and must still be checked against final pixels.  */
+struct emacs_scroll_blit emacs_compose_scroll (struct emacs_scroll_blit,
+                                               struct emacs_scroll_blit);
+
+/* Find the longest consecutive run of exact matches in a proposed
+   scroll after all cursor, selection and text painting has finished.  */
+struct emacs_scroll_blit emacs_match_scroll (struct emacs_surface_layout,
+                                              const void *previous,
+                                              const void *current,
+                                              struct emacs_scroll_blit);
 
 /* Restrict the scan to bands intersecting [top, bottom).  Combine
    clips with OR.  Untracked writers must pass UINT64_MAX.  */

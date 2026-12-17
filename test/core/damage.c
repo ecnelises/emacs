@@ -54,6 +54,66 @@ exercise (size_t width, size_t height)
   return 0;
 }
 
+static int
+scroll (void)
+{
+  const struct emacs_surface_layout layout = {7, 16, 31};
+  unsigned char a[16][31], b[16][31];
+  for (unsigned y = 0; y < 16; ++y)
+    memset (a[y], y, 31);
+  for (unsigned from = 0; from < 8; ++from)
+    for (unsigned to = 0; to < 8; ++to)
+      for (unsigned mask = 0; mask < 256; ++mask)
+        {
+          struct emacs_scroll_blit move = {1, from, to, 5, 8};
+          memset (b, 255, sizeof b);
+          unsigned best = 0, count = 0;
+          for (unsigned i = 0; i < 8; ++i)
+            {
+              memcpy (&b[to+i][4], &a[from+i][4], 20);
+              if (mask & (1u << i))
+                b[to+i][23] ^= 1, count = 0;
+              else if (++count > best)
+                best = count;
+            }
+          struct emacs_scroll_blit r = emacs_match_scroll (layout, a, b, move);
+          CHECK (r.height == (from == to ? 0 : best));
+          if (r.height)
+            {
+              CHECK (r.x == 1 && r.width == 5 && r.from >= from && r.to >= to);
+              CHECK (r.from - from == r.to - to && r.from + r.height <= from + 8);
+              for (unsigned i = 0; i < r.height; ++i)
+                CHECK (!memcmp (&a[r.from+i][4], &b[r.to+i][4], 20));
+            }
+        }
+  // Two moves can reach the same display callback.  Compare the
+  // planned source with an independently scrolled reference image.
+  for (unsigned i = 0; i <= 4; ++i)
+    for (unsigned j = 0; j <= 4; ++j)
+      for (unsigned k = 0; k <= 4; ++k)
+        for (unsigned n = 0; n <= 4; ++n)
+          {
+            struct emacs_scroll_blit first = {0, i, j, 7, 12};
+            struct emacs_scroll_blit second = {0, k, n, 7, 12};
+            struct emacs_scroll_blit pair = emacs_compose_scroll (first, second);
+            memcpy (b, a, sizeof a);
+            memmove (b[j], b[i], 12 * sizeof *b);
+            memmove (b[n], b[k], 12 * sizeof *b);
+            unsigned overlap = 12 - (j > k ? j - k : k - j);
+            CHECK (pair.height == (i + k == j + n ? 0 : overlap));
+            CHECK (emacs_match_scroll (layout, a, b, pair).height == pair.height);
+          }
+  struct emacs_scroll_blit bad = {2, 0, 1, 6, 1};
+  CHECK (!emacs_match_scroll (layout, a, b, bad).height);
+  bad.width = 5;
+  bad.to = UINT32_MAX;
+  CHECK (!emacs_match_scroll (layout, a, b, bad).height);
+  bad.to = 1;
+  bad.height = UINT32_MAX;
+  CHECK (!emacs_match_scroll (layout, a, b, bad).height);
+  return 0;
+}
+
 int
 main (void)
 {
@@ -62,6 +122,6 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return exercise (1, 1) || exercise (17, 9) || exercise (1024, 512)
+  return scroll () || exercise (1, 1) || exercise (17, 9) || exercise (1024, 512)
     || exercise (2047, 1081) || exercise (3840, 2160);
 }

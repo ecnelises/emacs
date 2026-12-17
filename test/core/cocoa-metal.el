@@ -1,0 +1,13 @@
+;;; cocoa-metal.el --- Shared Metal test counters -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'cl-lib)
+
+(cl-defstruct (core-metal (:type list) (:constructor nil))
+  ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
+  submitted completed busy pending coalesced checked failed offered
+  presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
+  replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels visible)
+
+(provide 'cocoa-metal)
+;;; cocoa-metal.el ends here

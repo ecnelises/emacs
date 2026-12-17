@@ -3735,6 +3735,29 @@ the point of submission. Offer-to-display P95 was 40.160 ms there.
 The separate burst test verified at least nine coalesced frames in a
 12-offer burst.
 
+### Verified Metal scroll copies
+
+Each writer records one candidate vertical move in backing pixels. The
+damage core composes consecutive moves by intersecting the first
+destination with the second source. After painting, it compares the
+longest run of matching rows against the previous surface. This excludes
+changed cursor and selection pixels. Pending and submitted frames retain
+their own source surface until replaced or completed. The GPU copies
+the confirmed rectangle before drawing the remaining regions. A missing
+history texture falls back to the current image. Cocoa remains the default.
+No Elisp or Scheme changes are required.
+
+Before this stage the presenter issued zero previous-surface copies.
+Run `check-cocoa-metal` for six bidirectional scrolls with pixel readback
+(6,856,704 pixels copied). In two occluded `bench-cocoa-scroll` runs
+at 120 requests/s with 61 offers each, recording just the last move
+covered 3,464,064 pixels and composing moves covered 59,401,728.
+The latter also covered 122,204,160 pixels over 120 offers at 60 Hz.
+These measurements describe reuse only. No visible presentation was
+observed. CPU scrolling still updates a complete reference image and
+verification adds a row comparison pass. Visible latency and the cost
+of maintaining the reference remain open.
+
 ### Four-phase Metal glyph atlas
 
 Run the offscreen renderer independently on a Mac with Metal support.

@@ -34,6 +34,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
    On Cocoa >= 10.5, functions expect CGFloat *.  Make compatible type.  */
 #ifdef NS_IMPL_COCOA
 #include "core/scroll.h"
+#include "core/damage.h"
 typedef CGFloat EmacsCGFloat;
 #elif GNUSTEP_GUI_MAJOR_VERSION > 0 || GNUSTEP_GUI_MINOR_VERSION >= 22
 typedef CGFloat EmacsCGFloat;
@@ -762,6 +763,7 @@ enum ns_return_frame_mode
   bool useMetal, verifyMetal;
   EmacsMetalRecorder *metalRuns;
   uint64_t scanBands;
+  struct emacs_scroll_blit scrollBlit;
 #endif
   CGContextRef context;
   bool doubleBuffered;
@@ -773,6 +775,7 @@ enum ns_return_frame_mode
 - (CGContextRef) getTrackedContext;
 #ifdef EMACS_CORE
 - (void)noteWrite:(NSRect)rect;
+- (void)noteScroll:(NSRect)source to:(NSPoint)dest;
 - (EmacsMetalRecorder *)glyphRunsForContext:(CGContextRef)ctx;
 - (EmacsMetalPresenter *)metalPresenter;
 #endif

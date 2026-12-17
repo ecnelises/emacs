@@ -86,6 +86,12 @@ static NSUInteger repairErrors;
   id<MTLCommandQueue> commands;
   dispatch_queue_t render;
   NSMutableArray *busy;
+  /* Busy writers and their optional scroll sources are paired by index.
+     A surface can be both an older writer and a newer reader.  */
+  NSMutableArray *scrollReaders;
+  id pendingReader;
+  struct emacs_scroll_blit latestScroll;
+  NSUInteger scrollCopies, scrollPixels;
   id latest;
   EmacsMetalScene *latestScene;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
@@ -115,6 +121,7 @@ static NSUInteger repairErrors;
     return nil;
   parent = owner;
   busy = [NSMutableArray array];
+  scrollReaders = [NSMutableArray array];
   stale = [NSMapTable strongToStrongObjectsMapTable];
   render = dispatch_queue_create ("org.gnu.Emacs.metal", DISPATCH_QUEUE_SERIAL);
   verify = check;
@@ -208,7 +215,9 @@ static NSUInteger repairErrors;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface
 {
   id object = (__bridge id)surface;
-  return latest == object || [busy indexOfObjectIdenticalTo:object] != NSNotFound;
+  return latest == object || pendingReader == object
+    || [busy indexOfObjectIdenticalTo:object] != NSNotFound
+    || [scrollReaders indexOfObjectIdenticalTo:object] != NSNotFound;
 }
 
 - (void)detach
@@ -217,6 +226,7 @@ static NSUInteger repairErrors;
   parent = nil;
   pending = NO;
   latest = nil;
+  pendingReader = nil;
   latestScene = nil;
   emacs_raster_destroy (samples);
   samples = NULL;
@@ -231,7 +241,7 @@ static NSUInteger repairErrors;
            @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors),
            @(candidates), @(drawnRuns), @(drawnGlyphs),
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
-           @(mixedSwitches)];
+           @(mixedSwitches), @(scrollCopies), @(scrollPixels)];
 }
 
 static struct emacs_surface_layout
@@ -275,7 +285,10 @@ surface_layout (IOSurfaceRef surface)
    requests.  Every older surface accumulates the changes, even for
    frames coalesced before they reach the render queue.  */
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
+               scroll:(struct emacs_scroll_blit *)move
 {
+  struct emacs_scroll_blit proposed = *move;
+  *move = (struct emacs_scroll_blit){0};
   IOSurfaceRef previous = self.latestSurface;
   struct emacs_damage changes;
   BOOL changed = YES;
@@ -300,6 +313,10 @@ surface_layout (IOSurfaceRef surface)
                   changed = YES;
                 }
             }
+          if (changed && proposed.height)
+            *move = emacs_match_scroll (surface_layout (writer),
+                                        IOSurfaceGetBaseAddress (previous),
+                                        IOSurfaceGetBaseAddress (writer), proposed);
           IOSurfaceUnlock (previous, kIOSurfaceLockReadOnly, NULL);
           if (changed)
             for (NSMutableData *mask in stale.objectEnumerator)
@@ -317,13 +334,16 @@ surface_layout (IOSurfaceRef surface)
 
 - (void)finish:(id)source success:(BOOL)success
 {
-  [busy removeObjectIdenticalTo:source];
+  NSUInteger index = [busy indexOfObjectIdenticalTo:source];
+  [scrollReaders removeObjectAtIndex:index];
+  [busy removeObjectAtIndex:index];
   CALayer *owner = parent;
   if (!owner || failed)
     return;
   if (!success)
     {
       failed = YES;
+      pendingReader = nil;
       pending = NO;
       [layer removeFromSuperlayer];
       owner.contents = latest;
@@ -372,6 +392,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
 - (BOOL)encode:(id)source scene:(EmacsMetalScene *)scene serial:(NSUInteger)serial
+        scroll:(struct emacs_scroll_blit)move reader:(id)reader
          trace:(struct jank_frame)trace host:(CFTimeInterval)host
 {
   uint64_t dequeued = trace.id ? jank_clock () : 0;
@@ -401,6 +422,15 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
     }
   id<MTLCommandBuffer> command = [commands commandBuffer];
   struct emacs_regions regions = {.width = width, .height = height};
+  id<MTLTexture> history = nil;
+  if (reader && move.height)
+    {
+      history = [commands.device newTextureWithDescriptor:desc
+                          iosurface:(__bridge IOSurfaceRef)reader plane:0];
+      if (history && !emacs_regions_add (&regions, (struct emacs_pixel_rect)
+                                         {move.x, move.to, move.width, move.height}))
+        history = nil;
+    }
   NSUInteger glyphCount = 0, mixed = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   if (scene.count && !atlas)
@@ -443,18 +473,26 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
      malformed plan falls back to the complete reference image.  */
   struct emacs_pixel_rect copies[EMACS_MAX_COPIES];
   size_t count = emacs_regions_copies (&regions, copies);
-  NSUInteger n = regions.count;
+  NSUInteger n = regions.count - (history != nil);
   if (count == SIZE_MAX)
     {
       if (verify)
         return NO;
       copies[0] = (struct emacs_pixel_rect){0, 0, width, height};
       count = 1;
+      history = nil;
       n = glyphCount = mixed = 0;
     }
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
   if (!blit)
     return NO;
+  if (history)
+    [blit copyFromTexture:history sourceSlice:0 sourceLevel:0
+             sourceOrigin:MTLOriginMake (move.x, move.from, 0)
+               sourceSize:MTLSizeMake (move.width, move.height, 1)
+                toTexture:drawable.texture destinationSlice:0 destinationLevel:0
+        destinationOrigin:MTLOriginMake (move.x, move.to, 0)];
+  NSUInteger copied = history ? (NSUInteger)move.width * move.height : 0;
   for (size_t i = 0; i < count; i++)
     {
       struct emacs_pixel_rect r = copies[i];
@@ -513,6 +551,8 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         {
           if (gpuStart && gpuEnd)
             jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
+          self->scrollCopies += copied != 0;
+          self->scrollPixels += copied;
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
@@ -543,13 +583,18 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   NSUInteger serial = offered;
   struct jank_frame trace = latestTrace;
   CFTimeInterval host = latestHost;
+  id reader = pendingReader;
+  struct emacs_scroll_blit move = latestScroll;
   [busy addObject:source];
+  [scrollReaders addObject:reader ?: NSNull.null];
+  pendingReader = nil;
   pending = NO;
   submitted++;
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source scene:scene serial:serial trace:trace host:host])
+        if (![self encode:source scene:scene serial:serial scroll:move
+                      reader:reader trace:trace host:host])
           dispatch_async (dispatch_get_main_queue (), ^{
             [self finish:source success:NO];
           });
@@ -558,12 +603,15 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 }
 
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
+        scroll:(struct emacs_scroll_blit)move
 {
   if (pending && latestTrace.id)
     jank_publish (latestTrace, JANK_COALESCED, latestTrace.start, jank_clock ());
   latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
   latestScene = scene;
+  latestScroll = move;
+  pendingReader = !failed && move.height ? latest : nil;
   offered++;
   latest = (__bridge id)surface;
   if (failed)

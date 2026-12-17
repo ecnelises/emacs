@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-refactoring)
+(require 'cocoa-metal (expand-file-name "cocoa-metal.el" (file-name-directory load-file-name)))
+
 
 (defun core-scroll-percentiles (samples)
   (when samples
@@ -22,11 +24,12 @@
   (let ((period (/ 1.0 hz))
         timings display-times phases gaps
         (pending (make-hash-table :test #'eql)) (offered 0)
-        cursor started elapsed (materialized 0) (visible 0))
+        before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
     (set-window-start nil (point))
     (redisplay t)
     (core-scroll-wait 0.2)
+    (setq before (core-cocoa-metal-probe))
     (jank-profiler-reset)
     (setq cursor (aref (jank-profiler-read) 0) started (current-time))
     (dotimes (i 120)
@@ -76,6 +79,14 @@
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (hash-table-count pending) materialized)
            'external-debugging-output)
+    (when before
+      (let ((after (core-cocoa-metal-probe)))
+        (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d\n"
+                       (- (core-metal-scroll-copies after) (core-metal-scroll-copies before))
+                       (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))
+                       (- (core-metal-copied after) (core-metal-copied before))
+                       (- (core-metal-full after) (core-metal-full before)))
+               'external-debugging-output)))
     (dolist (phase phases)
       (princ (format "Scroll %s %S\n" (car phase) (core-scroll-percentiles (cdr phase)))
              'external-debugging-output))

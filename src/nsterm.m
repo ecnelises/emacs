@@ -9863,6 +9863,9 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 #if defined (NS_IMPL_COCOA) && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
   CGContextRef context = [(EmacsLayer *)[self layer] getTrackedContext];
   ns_note_write (emacsframe, dstRect);
+#ifdef EMACS_CORE
+  [(EmacsLayer *)[self layer] noteScroll:srcRect to:dest];
+#endif
   CGContextFlush (context);
 
   double scale = [[self window] backingScaleFactor];
@@ -11655,6 +11658,23 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 }
 
 #ifdef EMACS_CORE
+/* A copy request is only a hint.  The presenter checks final pixels
+   against the preceding frame after all drawing has finished.  */
+- (void)noteScroll:(NSRect)source to:(NSPoint)dest
+{
+  if (!metalRuns || !presenter || dest.x != source.origin.x)
+    return;
+  CGFloat scale = self.contentsScale;
+  CGFloat x = dest.x * scale, from = source.origin.y * scale, to = dest.y * scale;
+  CGFloat w = source.size.width * scale, h = source.size.height * scale;
+  if (x >= 0 && from >= 0 && to >= 0 && from != to && w > 0 && h > 0
+      && x + w <= UINT32_MAX && MAX (from, to) + h <= UINT32_MAX
+      && floor (x) == x && floor (from) == from && floor (to) == to
+      && floor (w) == w && floor (h) == h)
+    scrollBlit = emacs_compose_scroll (scrollBlit, (struct emacs_scroll_blit)
+                                       {x, from, to, w, h});
+}
+
 - (void)noteWrite:(NSRect)rect
 {
   if (!useMetal || !currentSurface || scanBands == UINT64_MAX)
@@ -11767,6 +11787,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 #ifdef EMACS_CORE
       [metalRuns removeAllObjects];
+      scrollBlit = (struct emacs_scroll_blit){0};
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif
@@ -11795,7 +11816,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
   if (displaying && presenter)
     changed = [presenter recordChanges:currentSurface
-                     bands:scanBands ? scanBands : UINT64_MAX];
+                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollBlit];
 #endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)
@@ -11825,7 +11846,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (presenter)
         {
           if (changed)
-            [presenter submit:currentSurface scene:[metalRuns freeze]];
+            [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollBlit];
         }
       else
 #endif

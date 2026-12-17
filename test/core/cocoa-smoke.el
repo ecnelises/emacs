@@ -380,11 +380,7 @@
             (read-event nil nil 0.05)
             (should (equal (buffer-string) "abc"))))))))
 
-(cl-defstruct (core-metal (:type list) (:constructor nil))
-  ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
-  submitted completed busy pending coalesced checked failed offered
-  presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
-  replayed validated sample-bytes mixed-switches visible)
+(require 'cocoa-metal (expand-file-name "cocoa-metal.el" (file-name-directory load-file-name)))
 
 (defun core-cocoa-repaint-and-exit ()
   "Measure synchronous redisplay in a dedicated Cocoa process."
@@ -442,6 +438,34 @@
                    (and previous (<= (core-metal-offered status)
                                      (core-metal-offered previous)))))))
     status))
+
+(ert-deftest core-cocoa-metal-scroll-blit ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil)
+      (dotimes (i 150)
+        (insert (format "%04d 中文 漢字 日本語 line 日本語 %d\n" i i)))
+      (goto-char 1)
+      (set-window-start nil 1)
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)))
+        (dolist (step '(1 1 1 -1 -1 -1))
+          (forward-line step)
+          (set-window-start nil (point))
+          (redisplay t)
+          (read-event nil nil 0.02))
+        (let* ((after (core-cocoa-drain-atlas before))
+               (copies (- (core-metal-scroll-copies after) (core-metal-scroll-copies before)))
+               (pixels (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))))
+          (princ (format "Metal scroll %d copies, %d pixels\n" copies pixels)
+                 'external-debugging-output)
+          (should (> copies 0))
+          (should (> pixels 0))
+          (should (zerop (core-metal-errors after)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
 (ert-deftest core-cocoa-window-atlas ()
   (save-window-excursion
@@ -1267,7 +1291,7 @@
                           core-cocoa-switch-frame)
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
-                          '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas))
+                          '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas core-cocoa-metal-scroll-blit))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
