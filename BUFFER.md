@@ -3659,26 +3659,17 @@ A final, nonempty region from a Unicode root supports these direct paths.
   records undo and publishes the new length. The binary target still
   requires contiguous storage.
 
-* For a multibyte target, encoded bytes above 127 each require one
-  raw character with a two-byte internal representation. A sizing pass
-  over 4 KiB blocks counts those bytes, including any signature. The
-  writer replays the same immutable version and format into the final
-  reservation, with one character per external byte. The plan contains
-  offsets and lengths. A separate rooted snapshot owns the input across
-  destination hooks or in-place undo recording. No encoder callback
-  can run after the original range is removed. An indexed multibyte
-  target shares its prefix and suffix with a new private mixed root.
-  Each 16 KiB output block expands into at most one 32 KiB leaf.
-  Blocks consisting entirely of high bytes have fixed-width checkpoints
-  and no line feeds. Other blocks use the mixed validator, which tracks
-  escaped leads separately on ARM64. Both measured lengths must match
-  before publication. Pinned writable storage and unindexed targets
-  still use the contiguous writer. A UTF-16 result containing only
-  seven-bit bytes, such as big-endian 中 (4E 2D), instead builds indexed
-  leaves directly, preserving even embedded NULs. Both direct and
-  staged insertions of byte escapes into a Unicode target preserve its
-  original root and record an exact splice. Undo or decoding the whole
-  insertion can therefore restore Unicode storage immediately.
+* Other multibyte results use the same single pass as mixed inputs.
+  Each external byte above 127 becomes one two-byte character. The
+  encoder handles at most 16 KiB of output per block and builds a leaf
+  of at most 32 KiB. All-high blocks have fixed-width checkpoints and
+  no line feeds. Other blocks use the mixed validator. A UTF-16 result
+  containing only seven-bit bytes, such as big-endian 中 (4E 2D),
+  stays Unicode. The leaf index supplies both lengths before any
+  destination hook runs. In-place encoding uses the ordinary conversion
+  splice, sharing untouched text and recording the original for undo.
+  Pinned or unindexed targets copy the finished fragment into their
+  writable layout. No encoder runs while a replacement is open.
 
 All paths fix the source before separate destination hooks. A hook
 can kill the source and run GC. In-place preparation precedes format
@@ -3724,6 +3715,36 @@ done
 | binary | utf-8-dos | 24.197 | 0.982 | 78.0 | 62.0 |
 | binary | raw-text-mac | 24.748 | 1.032 | 77.9 | 61.9 |
 | binary | utf-16le-with-signature-dos | 21.263 | 7.600 | 77.9 | 62.0 |
+
+#### Single-pass multibyte encoding
+
+The previous editor measured escaped output in a separate pass, then
+encoded it again during insertion or replacement. The current editor
+creates one detached fragment and reuses the standard splice. This
+eliminates the special encoded replacement branch in `insdel.c`.
+The entire result must still fit in memory and synchronous conversion
+can exceed a frame interval.
+
+Use the same supplementary Han fixture as the binary test above.
+The table compares macOS ARM64 Terminal in milliseconds. Each column
+uses the median of three fresh processes, each reporting its median
+of five trials. The 16 MiB selection starts and ends between unselected
+Han characters. These results exclude setup and verification.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el --eval \
+    "(dolist (c '(utf-8-unix utf-8-dos utf-16le-with-signature-dos))
+       (dolist (k '(escaped-in-place escaped-target))
+         (core-benchmark-encoded-buffer 16 c k)))"
+done
+```
+
+| Codec | In place 92d6cc79139 | In place now | Separate 92d6cc79139 | Separate now |
+|---|---:|---:|---:|---:|
+| UTF-8 LF | 3.521 | 2.062 | 3.455 | 2.063 |
+| UTF-8 CRLF | 4.025 | 2.277 | 4.218 | 2.250 |
+| UTF-16LE BOM CRLF | 28.522 | 19.718 | 29.403 | 19.340 |
 
 #### Multibyte targets with byte escapes
 

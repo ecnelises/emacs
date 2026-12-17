@@ -465,7 +465,7 @@ callers need no changes. See [buffer measurements](BUFFER.md#encoding-directly-i
 
 UTF-8, UTF-16 and raw text can also write byte escapes into a multibyte
 target, including in place, without an intermediate conversion buffer.
-The source remains pinned through sizing, hooks and publication. A
+The encoder builds the complete fragment before destination hooks. A
 seven-bit UTF-16 result keeps Unicode storage. Indexed multibyte targets
 can keep escaped output in private Rope leaves, sharing untouched text
 even when the destination already contains byte escapes. Binary and
@@ -474,6 +474,15 @@ still use contiguous storage. Whole-selection peak RSS and mixed UTF-16
 throughput remain costs to address. The return value counts external bytes.
 Elisp and Scheme interfaces are unchanged. See
 [escape handling and measurements](BUFFER.md#multibyte-targets-with-byte-escapes).
+
+Native callers of `emacs_rope_encode_byte8`, `emacs_rope_encode_splice`
+or `emacs_rope_encode_ascii_utf16` should switch to
+`emacs_rope_storage_encode_fragment` with **byte** offsets. Use
+`emacs_rope_end` for both lengths and `emacs_rope_storage_replace_range`
+with **character** offsets to splice the result. Keep escaped output
+private and release both handles independently. Elisp and Scheme callers
+continue to use `encode-coding-region`. See the
+[single-pass comparison](BUFFER.md#single-pass-multibyte-encoding).
 
 ### Encoding into a separate buffer
 

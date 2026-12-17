@@ -9303,8 +9303,7 @@ prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
 static bool
 encode_pinned_region (struct coding_system *coding, Lisp_Object target,
                       ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
-                      ptrdiff_t to_byte, bool multi, Lisp_Object *replacement,
-                      struct encoded_region *plan)
+                      ptrdiff_t to_byte, bool multi, Lisp_Object *replacement)
 {
   struct text_reader reader = storage_reader_for (XBUFFER (coding->src_object));
   if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK))
@@ -9321,21 +9320,24 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   size_t start = from_byte - BEG_BYTE, end = to_byte - BEG_BYTE;
   size_t size, bytes;
   Lisp_Object output = owner;
-  bool fragment = multi && emacs_rope_has_byte8 (reader.root);
-  if (fragment)
+  if (multi)
     {
       /* Only the finished leaves cross destination hooks.  Count the
          external bytes and their internal escapes in the same pass.  */
       struct Lisp_Snapshot *part
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
       size_t allocated;
-      part->rope = emacs_rope_storage_encode_fragment (
-        reader.root, start, end, format, coding->default_char, &allocated);
+      if (!coding->src_multibyte && !format.signature && !format.utf16)
+        part->rope = emacs_rope_encode_ascii (reader.root, from - BEG, to - BEG,
+                                             format.eol, &allocated);
+      else
+        part->rope = emacs_rope_storage_encode_fragment (
+          reader.root, start, end, format, coding->default_char, &allocated);
       if (!part->rope)
         {
           if (allocated == SIZE_MAX)
             memory_full (coding->src_bytes);
-          error ("Invalid mixed encoding range");
+          error ("Invalid encoding range");
         }
       output = detached_snapshot (part, allocated);
       record_gc_roots (&output, 1);
@@ -9351,15 +9353,6 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
       if (size > BUF_BYTES_MAX)
         buffer_overflow ();
       bytes = size;
-      if (multi && (coding->src_multibyte || format.signature || format.utf16))
-        {
-          bytes = emacs_rope_encode_byte8 (reader.root, start, end, format, NULL, 0);
-          if (bytes > BUF_BYTES_MAX)
-            buffer_overflow ();
-        }
-      *plan = (struct encoded_region) {
-        start, end, format, size, bytes, coding->default_char
-      };
     }
   coding->src_pos = from;
   coding->src_pos_byte = from_byte;
@@ -9369,31 +9362,16 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   coding->produced = bytes;
   coding->produced_char = size;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  if (!fragment && multi && bytes == size)
-    {
-      struct Lisp_Snapshot *part
-        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-      size_t allocated;
-      part->rope = format.utf16
-        ? emacs_rope_encode_ascii_utf16 (reader.root, from - BEG, to - BEG,
-                                         format, &allocated)
-        : emacs_rope_encode_ascii (reader.root, from - BEG, to - BEG,
-                                   format.eol, &allocated);
-      if (!part->rope)
-        memory_full (size);
-      output = detached_snapshot (part, allocated);
-      eassert (part->bytes == size && part->characters == size);
-      record_gc_roots (&output, 1);
-    }
   if (BASE_EQ (target, coding->src_object))
     *replacement = output;
   else
     {
       prepare_encoded_output (coding, target);
-      if (fragment || (multi && bytes == size))
+      if (multi)
         insert_decoded_snapshot (output, coding->insert_before_markers);
       else
-        insert_encoded_region (owner, plan, coding->insert_before_markers);
+        insert_encoded_unibyte (owner, start, end, format, coding->default_char,
+                                 bytes, coding->insert_before_markers);
     }
   unbind_to (depth, output);
   return true;
@@ -9601,10 +9579,9 @@ encode_coding_object (struct coding_system *coding,
               || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
             error ("Buffer changed while preparing region encoding");
         }
-      struct encoded_region plan = {0};
       if (!BUFFERP (src_object)
           || !encode_pinned_region (coding, dst_object, from, from_byte, to,
-                                    to_byte, multi, &replacement, &plan))
+                                    to_byte, multi, &replacement))
         replacement = stage_encoded_region (coding, src_object, dst_object,
                                              from, from_byte, multi, same_buffer);
       if (!same_buffer)
@@ -9623,10 +9600,7 @@ encode_coding_object (struct coding_system *coding,
          including when it was at the old right boundary.  */
       if (PT > from && PT <= to)
         TEMP_SET_PT_BOTH (from, from_byte);
-      if (plan.bytes > plan.chars)
-        replace_encoded_region (from, to, replacement, &plan);
-      else
-        replace_converted_range (from, to, replacement);
+      replace_converted_range (from, to, replacement);
       goto encoded;
     }
 #endif

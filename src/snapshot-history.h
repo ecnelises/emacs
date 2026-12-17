@@ -81,18 +81,9 @@ extern void write_pinned_range (const struct emacs_rope *, ptrdiff_t, ptrdiff_t)
 extern void insert_snapshot_text (Lisp_Object);
 extern void replace_converted_range (ptrdiff_t, ptrdiff_t, Lisp_Object);
 extern void insert_decoded_output (struct buffer *, Lisp_Object, bool);
-/* Byte offsets refer to a separately rooted snapshot.  The plan owns
-   no editor or leaf pointers.  Each external byte becomes one character.  */
-struct encoded_region
-{
-  size_t start, end;
-  struct emacs_unicode_output format;
-  ptrdiff_t chars, bytes;
-  unsigned replacement;
-};
-extern void insert_encoded_region (Lisp_Object, const struct encoded_region *, bool);
-extern void replace_encoded_region (ptrdiff_t, ptrdiff_t, Lisp_Object,
-                                    const struct encoded_region *);
+extern void insert_encoded_unibyte (Lisp_Object, size_t, size_t,
+                                     struct emacs_unicode_output, unsigned,
+                                     ptrdiff_t, bool);
 extern void insert_encoded_bytes (struct buffer *, bool);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
 extern void publish_buffer_edit (Lisp_Object);

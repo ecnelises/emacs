@@ -2922,49 +2922,6 @@ escape_block (unsigned char *out, Bytes bytes, size_t size)
       }
 }
 
-template<size_t room, typename Sink>
-static size_t
-encode_blocks (const emacs_rope *rope, size_t start, size_t end,
-               emacs_unicode_output format, unsigned replacement, Sink emit)
-{
-  if (start >= end)
-    return SIZE_MAX;
-  size_t total = 0;
-  while (start < end)
-    {
-      unsigned char bytes[room];
-      size_t n = emacs_rope_storage_encode_block (rope, &start, end, &format,
-                                                  replacement, bytes, room);
-      if (!n || n == SIZE_MAX)
-        return SIZE_MAX;
-      size_t high = std::count_if (bytes, bytes + n,
-                                   [] (unsigned char c) { return c >= 0x80; });
-      size_t size = n + high;
-      if (size > SIZE_MAX - total || !emit (Bytes {bytes, n}, size, total))
-        return SIZE_MAX;
-      total += size;
-    }
-  return total;
-}
-
-size_t
-emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
-                         emacs_unicode_output format, unsigned char *out, size_t capacity)
-{
-  if (emacs_rope_has_byte8 (rope))
-    return SIZE_MAX;
-  return encode_blocks<4096> (rope, start, end, format, 0,
-    [=] (Bytes bytes, size_t size, size_t total) {
-      if (out)
-        {
-          if (size > capacity - total)
-            return false;
-          escape_block (out + total, bytes, size);
-        }
-      return true;
-    });
-}
-
 // SIZE includes one extra byte per high input byte.  Callers
 // bound the external run to half a leaf before measuring it.
 static bool
@@ -3004,13 +2961,25 @@ emacs_rope_storage_encode_fragment (const emacs_rope *source, size_t start, size
 try
   {
     *allocated = 0;
+    if (!source || start >= end || end > source->index.bytes ())
+      return nullptr;
     auto result = std::make_unique<emacs_rope> ();
     result->allow_byte8 = result->local = true;
-    auto emit = [&] (Bytes input, size_t size, size_t) {
-      return append_escaped_block (*result, input, size);
-    };
-    if (encode_blocks<block / 2> (source, start, end, format, replacement, emit) == SIZE_MAX)
-      return nullptr;
+    // Each byte can expand to two internal bytes.  Keep the complete
+    // encoded block within one leaf, even for an all-escaped result.
+    unsigned char bytes[block / 2];
+    while (start < end)
+      {
+        size_t n = emacs_rope_storage_encode_block (
+          source, &start, end, &format, replacement, bytes, sizeof bytes);
+        if (!n || n == SIZE_MAX)
+          return nullptr;
+        size_t high = std::count_if (bytes, bytes + n,
+                                     [] (unsigned char c) { return c >= 0x80; });
+        if (n + high > SIZE_MAX - result->index.bytes ()
+            || !append_escaped_block (*result, {bytes, n}, n + high))
+          return nullptr;
+      }
     *allocated = result->allocation ();
     return result.release ();
   }
@@ -3059,79 +3028,6 @@ try
     if (result->index.bytes () - prefix != bytes
         || result->index.characters () - first != chars
         || !append_range (*result, *base, last, base->index.characters ()))
-      return nullptr;
-    *allocated = result->allocation ();
-    return result.release ();
-  }
-catch (...)
-  {
-    *allocated = SIZE_MAX;
-    return nullptr;
-  }
-
-emacs_rope *
-emacs_rope_encode_splice (const emacs_rope *base, size_t first, size_t last,
-                          const emacs_rope *source, size_t start, size_t end,
-                          emacs_unicode_output format, size_t chars, size_t bytes,
-                          size_t *allocated)
-try
-  {
-    *allocated = 0;
-    if (!base || first > last || last > base->index.characters ()
-        || chars >= bytes || bytes >= SIZE_MAX - base->index.bytes ())
-      return nullptr;
-    auto result = std::make_unique<emacs_rope> ();
-    result->allow_byte8 = true;
-    result->local = true;
-    if (!append_range (*result, *base, 0, first))
-      return nullptr;
-    // Every external byte becomes one character and at most two bytes.
-    auto emit = [&] (Bytes input, size_t size, size_t total) {
-      if (size > bytes - total || input.size () > chars)
-        return false;
-      chars -= input.size ();
-      return append_escaped_block (*result, input, size);
-    };
-    if (emacs_rope_has_byte8 (source)
-        || encode_blocks<block / 2> (source, start, end, format, 0, emit) != bytes
-        || chars || !append_range (*result, *base, last, base->index.characters ()))
-      return nullptr;
-    *allocated = result->allocation ();
-    return result.release ();
-  }
-catch (...)
-  {
-    *allocated = SIZE_MAX;
-    return nullptr;
-  }
-
-emacs_rope *
-emacs_rope_encode_ascii_utf16 (const emacs_rope *source, size_t start, size_t end,
-                                emacs_unicode_output format, size_t *allocated)
-try
-  {
-    *allocated = 0;
-    if (!format.utf16 || format.signature)
-      return nullptr;
-    size_t left = emacs_rope_encoded_size (source, start, end, format);
-    size_t first, last;
-    if (left == SIZE_MAX || !emacs_rope_byte_offset (source, start, &first)
-        || !emacs_rope_byte_offset (source, end, &last))
-      return nullptr;
-    auto result = std::make_unique<emacs_rope> ();
-    while (first < last)
-      {
-        size_t room = std::clamp (left, size_t {4}, block);
-        auto data = std::make_shared_for_overwrite<unsigned char[]> (room);
-        size_t n = emacs_rope_encode (source, &first, last, format, data.get (), room);
-        if (!n || n > left || std::any_of (data.get (), data.get () + n,
-                                            [] (unsigned char c) { return c >= 0x80; })
-            || !result->index_leaf (std::move (data), n))
-          return nullptr;
-        left -= n;
-        result->copied += room;
-      }
-    if (left)
       return nullptr;
     *allocated = result->allocation ();
     return result.release ();
