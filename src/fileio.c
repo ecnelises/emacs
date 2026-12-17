@@ -4477,6 +4477,11 @@ by calling `format-decode', which see.  */)
   bool at_tail = false;
 #ifdef EMACS_CORE
   Lisp_Object fragment = Qnil;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  Lisp_Object decode_work = Qnil, target = Qnil;
+  specpdl_ref work_depth = SPECPDL_INDEX ();
+  modiff_count target_version = 0;
+#endif
 #endif
   bool regular;
   int save_errno = 0;
@@ -5291,6 +5296,20 @@ by calling `format-decode', which see.  */)
             }
         }
     }
+
+  /* Keep the raw input and decoder growth off a rooted document.
+     The work buffer is protected by code_conversion_save until commit.  */
+  if (regular && NILP (visit) && NILP (replace) && total > 0
+      && !NILP (coding_system) && current_buffer_rope ()
+      && !current_buffer->text->inhibit_shrinking
+      && coding_can_stage_file (&coding))
+    {
+      target = Fcurrent_buffer ();
+      target_version = CHARS_MODIFF;
+      work_depth = SPECPDL_INDEX ();
+      decode_work = code_conversion_save (true, true);
+      set_buffer_internal (XBUFFER (decode_work));
+    }
 #endif
   /* Leave an extra byte for the anchor when staging decoder input.  */
   ptrdiff_t needed = 0;
@@ -5397,6 +5416,8 @@ by calling `format-decode', which see.  */)
     memmove (GAP_END_ADDR - inserted, GAP_END_ADDR - total, inserted);
 
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (!NILP (decode_work))
+    set_buffer_internal (XBUFFER (target));
  input_read:
 #endif
   /* Reading into the gap or Rope has finished.  If nothing was
@@ -5513,6 +5534,8 @@ by calling `format-decode', which see.  */)
       inserted = XSNAPSHOT (fragment)->characters;
       goto decoded_input;
     }
+  if (!NILP (decode_work))
+    set_buffer_internal (XBUFFER (decode_work));
 #endif
   eassert (PT == GPT);
 
@@ -5535,6 +5558,19 @@ by calling `format-decode', which see.  */)
     }
 
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (!NILP (decode_work))
+    {
+      eassert (inserted == Z - BEG);
+      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
+      if (NILP (Fbuffer_live_p (target)))
+        error ("Buffer killed while decoding file");
+      set_buffer_internal (XBUFFER (target));
+      if (CHARS_MODIFF != target_version || !current_buffer_rope ())
+        error ("Buffer changed while decoding file");
+      insert_decoded_file (XBUFFER (decode_work), output,
+                           coding.insert_before_markers);
+      unbind_to (work_depth, Qnil);
+    }
  decoded_input:
 #endif
 #ifdef EMACS_CORE

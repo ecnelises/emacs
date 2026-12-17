@@ -1879,6 +1879,34 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### Decoding files into existing Rope buffers
+
+Regular file insertion with a resolved charset, Shift JIS, Big5,
+ISO-2022 or fixed-endian UTF-16 decoder stages input in a private
+conversion buffer. After decoding, the editor checks the target
+revision and inserts the snapshot and decoded intervals at point.
+Malformed bytes that need the raw representation still use the
+writable layout. Visits, replacements, streams and post-read callbacks
+retain their existing paths. Temporary space can grow with the input.
+Elisp and Scheme calls are unchanged.
+
+On ARM64 macOS the Terminal benchmark inserts 64 KiB of UTF-16LE
+at the midpoint of an ASCII document. Each median covers five
+insertions, excluding setup and removal. Both versions reported a
+deferred layout after returning, so the regression test also checks
+for materialization events during the call.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-file-decode '(100 500 1024))"
+```
+
+| Document MiB | 804fcda48ea ms | Private decoder ms |
+| ---: | ---: | ---: |
+| 100 | 11.716 | 0.312 |
+| 500 | 61.202 | 0.296 |
+| 1024 | 124.658 | 0.313 |
+
 ### Encoding into a separate buffer
 
 With no pre-write function, the encoder consumes the source before

@@ -8406,6 +8406,16 @@ decoder_reads_runs (struct coding_system *coding)
         && CODING_UTF_16_BOM (coding) != utf_detect_bom);
 }
 
+/* Only resolved codecs without target-buffer callbacks can decode
+   privately.  Never erase a conversion buffer that is itself the target.  */
+bool
+coding_can_stage_file (struct coding_system *coding)
+{
+  return decoder_reads_runs (coding)
+    && NILP (CODING_ATTR_POST_READ (CODING_ID_ATTRS (coding->id)))
+    && !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
+}
+
 /* INPUT is pinned until conversion unwinds.  Detection and some codecs
    need contiguous bytes.  Copy at most the selection, never its neighbors.  */
 static void

@@ -432,6 +432,38 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
+(defun core-benchmark-file-decode (mib)
+  "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document."
+  (let ((chunk (make-string (* 1024 1024) ?a))
+        (gc-cons-threshold most-positive-fixnum)
+        (coding-system-for-read 'utf-16le-unix)
+        (coding-system-for-write 'utf-16le-unix)
+        (file (make-temp-file "file-decode"))
+        samples deferred)
+    (unwind-protect
+        (with-temp-buffer
+          (write-region (make-string 32768 ?漢) nil file nil 'silent)
+          (dotimes (_ mib) (insert chunk))
+          (dotimes (_ 5)
+            (goto-char (point-max))
+            (insert "a")
+            (delete-char -1)
+            (internal--buffer-snapshot)
+            (goto-char (1+ (/ (buffer-size) 2)))
+            (garbage-collect)
+            (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
+            (let* ((start (current-time))
+                   (result (cadr (insert-file-contents file))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (setq deferred (internal--buffer-view-deferred-p))
+              (unless (and (= result 32768) (= (char-after) ?漢)
+                           (= (char-after (+ (point) result)) ?a))
+                (error "Unexpected output"))
+              (delete-region (point) (+ (point) result)))))
+      (delete-file file))
+    (princ (format "%d MiB file median %.3f ms deferred=%S\n"
+                   mib (nth 2 (sort samples #'<)) deferred))))
+
 (defun core-benchmark-encode-target (mib)
   "Encode 64 KiB into the middle of an independent MIB MiB document."
   (let ((chunk (make-string (* 1024 1024) ?a))

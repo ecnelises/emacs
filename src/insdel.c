@@ -1293,6 +1293,23 @@ insert_encoded_bytes (struct buffer *work, bool before_markers)
   commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil);
 }
 
+/* Commit the text and any decoded charset or composition intervals.
+   File input has already prepared the destination and owns the hooks.  */
+void
+insert_decoded_file (struct buffer *work, Lisp_Object output, bool before_markers)
+{
+  ptrdiff_t chars = BUF_Z (work) - BEG;
+  if (!chars)
+    return;
+  if (NILP (output))
+    insert_encoded_bytes (work, before_markers);
+  else
+    insert_decoded_snapshot (output, before_markers);
+  if (buffer_intervals (work))
+    graft_intervals_into_buffer (copy_intervals (buffer_intervals (work), BEG, chars),
+                                 PT, chars, current_buffer, false);
+}
+
 /* Insert an already validated version at point without
    advancing point.  The caller owns preparation and change hooks.
    An empty destination can acquire its first root here, including
