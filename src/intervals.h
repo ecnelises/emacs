@@ -272,6 +272,10 @@ extern INTERVAL balance_intervals (INTERVAL);
 extern void copy_intervals_to_string (Lisp_Object, struct buffer *,
                                              ptrdiff_t, ptrdiff_t);
 extern INTERVAL copy_intervals (INTERVAL, ptrdiff_t, ptrdiff_t);
+#ifdef EMACS_CORE
+extern Lisp_Object save_undo_intervals (INTERVAL, ptrdiff_t, ptrdiff_t);
+extern INTERVAL restore_undo_intervals (Lisp_Object, ptrdiff_t, ptrdiff_t);
+#endif
 extern bool compare_string_intervals (Lisp_Object, Lisp_Object);
 extern Lisp_Object textget (Lisp_Object, Lisp_Object);
 extern Lisp_Object lookup_char_property (Lisp_Object, Lisp_Object, bool);

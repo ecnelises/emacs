@@ -3655,7 +3655,7 @@ then call `undo-more' one or more times to undo them."
   (if (stringp text) (length text) (internal--snapshot-length text)))
 
 (defun undo-text-string (text)
-  "Return undo TEXT as a string, copying a shared fragment if necessary.
+  "Return undo TEXT with its properties, copying shared text if necessary.
 Treat the returned string as read-only."
   (if (stringp text) text (internal--snapshot-copy-text text)))
 

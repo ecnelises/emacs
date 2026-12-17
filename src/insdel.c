@@ -1195,7 +1195,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
             emacs_abort ();
         }
       commit_insertion (candidate, NILP (candidate), nchars, nbytes, false);
-      intervals = NULL;
+      intervals = restore_undo_intervals (XSNAPSHOT (text)->undo_runs, pos, nchars);
     }
   else
 #endif

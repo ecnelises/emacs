@@ -4126,10 +4126,12 @@ elogb (unsigned long long int n)
    generate better code if EMACS_INT is 64 bits.  */
 typedef intmax_t modiff_count;
 
-/* Only the source is traced.  GC releases the immutable native root.  */
+/* Trace through source, the last Lisp slot.  Property runs belong only
+   to detached undo text and never enter the native root.  */
 struct Lisp_Snapshot
 {
   union vectorlike_header header;
+  Lisp_Object undo_runs;
   Lisp_Object source;
   struct emacs_rope *rope;
   modiff_count version;
@@ -4952,6 +4954,7 @@ extern void save_excursion_restore (Lisp_Object, Lisp_Object);
 extern Lisp_Object save_restriction_save (void);
 extern void save_restriction_restore (Lisp_Object);
 extern Lisp_Object make_buffer_string (ptrdiff_t, ptrdiff_t, bool);
+extern void update_buffer_properties (ptrdiff_t, ptrdiff_t);
 extern Lisp_Object make_buffer_string_both (ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                             ptrdiff_t, bool,
                                             const struct snapshot_span *);

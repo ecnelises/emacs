@@ -615,8 +615,13 @@ substring extraction and Scheme calls need no changes.
 
 Each eligible deletion in a snapshot batch now yields a fragment,
 including in a narrowed Unicode region with raw bytes outside it.
-A single undo group can mix fragments and strings. Properties and
-fontification still require the string representation.
+A single undo group can mix fragments and strings. Large styled or
+fontified deletions also use fragments. To inspect a saved property,
+call `(get-text-property offset key (undo-text-string (car entry)))`.
+This creates a string for a shared fragment. Prefer `undo-text-length`
+when only the length is needed. Buffer access fontifiers can set text
+properties. A recursive edit of the target text invalidates the pending
+deletion. Ordinary user snapshots and Scheme coordinates are unchanged.
 
 The 32 KiB threshold counts bytes. For example, 8,192 copies of U+20000
 qualify even though they occupy only 8,192 editor positions. Tests cover

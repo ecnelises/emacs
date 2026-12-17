@@ -715,8 +715,8 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                          (* 1000 (float-time (time-subtract done grown)))
                          (internal--buffer-view-deferred-p))))))))
 
-(defun core-benchmark-deletion-undo (&optional mib)
-  "Delete and restore MIB MiB of plain text with a current full root."
+(defun core-benchmark-deletion-undo (&optional mib styled)
+  "Delete and restore MIB MiB with a full root and optional STYLED text."
   (let* ((mib (or mib 16))
          (chars (* mib (ash 1 18)))
          (undo-outer-limit nil)
@@ -725,6 +725,9 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
       (garbage-collect)
       (with-temp-buffer
         (insert (make-string chars ?𠀀))
+        (when styled
+          (put-text-property 17 37 'face 'bold)
+          (put-text-property (- chars 20) chars 'help-echo "end"))
         (internal--buffer-snapshot)
         (buffer-enable-undo)
         (let* ((start (current-time))
@@ -738,6 +741,10 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
                        (= (char-after 1) ?𠀀) (= (char-before) ?𠀀)
                        (eq root (internal--snapshot-restrict root)))
             (error "Undo failed"))
+          (when styled
+            (unless (and (eq (get-text-property 17 'face) 'bold)
+                         (equal (get-text-property (1- chars) 'help-echo) "end"))
+              (error "Undo lost properties")))
           (goto-char (+ 1 (/ chars 2)))
           (let* ((before (current-time))
                  (_insert (insert "中"))

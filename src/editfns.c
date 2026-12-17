@@ -70,7 +70,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "treesit.h"
 #endif
 
-static void update_buffer_properties (ptrdiff_t, ptrdiff_t);
 static Lisp_Object styled_format (ptrdiff_t, Lisp_Object *, bool);
 
 /* The cached value of Vsystem_name.  This is used only to compare it
@@ -1630,7 +1629,7 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
 /* Call Vbuffer_access_fontify_functions for the range START ... END
    in the current buffer, if necessary.  */
 
-static void
+void
 update_buffer_properties (ptrdiff_t start, ptrdiff_t end)
 {
   /* If this buffer has some access functions,
@@ -2355,12 +2354,21 @@ Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
 }
 
 static Lisp_Object
-snapshot_string (Lisp_Object storage, size_t start, size_t end, size_t characters)
+snapshot_string (Lisp_Object storage, size_t start, size_t end,
+                 size_t first, size_t characters)
 {
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
   Lisp_Object text = make_uninit_multibyte_string (characters, end - start);
   copy_snapshot_range (XSNAPSHOT (storage), SDATA (text), start, end);
+  Lisp_Object runs = XSNAPSHOT (storage)->undo_runs;
+  if (!NILP (runs) && characters)
+    {
+      record_gc_roots (&text, 1);
+      INTERVAL tree = restore_undo_intervals (runs, first, characters);
+      set_interval_object (tree, text);
+      set_string_intervals (text, tree);
+    }
   return unbind_to (roots, text);
 }
 
@@ -2383,7 +2391,7 @@ With non-nil TEXT copy just that line, including any terminating LF.  */)
     return Fcons (make_fixnum (range.start.character),
                   make_fixnum (range.end.character));
   return snapshot_string (storage, range.start.byte, range.end.byte,
-                          range.end.character - range.start.character);
+                          range.start.character, range.end.character - range.start.character);
 }
 
 DEFUN ("internal--snapshot-line-at", Finternal__snapshot_line_at,
@@ -2456,7 +2464,8 @@ Optional START and END are zero-based character offsets, END exclusive.  */)
     }
   if (first > limit)
     args_out_of_range (start, end);
-  return snapshot_string (storage, first, limit, XFIXNAT (end) - XFIXNAT (start));
+  return snapshot_string (storage, first, limit, XFIXNAT (start),
+                          XFIXNAT (end) - XFIXNAT (start));
 }
 
 DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,

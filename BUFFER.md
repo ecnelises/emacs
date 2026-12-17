@@ -236,8 +236,8 @@ root the editor retains the contiguous swap path.
 
 Editor undo restores text and properties through ordinary change
 records. It does not apply the C++ inverse to the Lisp marker chain.
-An exchange with properties can still allocate a string spanning
-the entire exchange. The core tests enumerate all 210 ordered boundary
+Large indexed exchanges retain text leaves and property runs for undo.
+The core tests enumerate all 210 ordered boundary
 tuples in a six-character document and check undo and marker positions.
 
 Run the following for the fixed-marker benchmark.
@@ -391,7 +391,7 @@ holds a writable copy. Raw bytes and missing roots use the scalar writer.
 
 Expansions in buffers with properties or other views can require another
 pass over the pinned source to locate interior boundaries. Temporary
-metadata scales with the number of views. Large plain undo records share
+metadata scales with the number of views. Large indexed undo records share
 the old leaves. When undo is disabled and no fontifier is installed,
 the writer skips extracting the deleted range.
 
@@ -526,19 +526,56 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 For deletion, replacement and transposition, `make_undo_text` can retain
 a detached slice of the current Unicode root or the pinned original
-of a batch. A plain range of at least one Rope block (32 KiB) qualifies
-when no buffer access fontifier is installed. Smaller ranges, properties
-in the range, raw bytes, missing roots and operations returning deleted
-strings keep the string path.
-A slice can keep a larger backing allocation alive. Both passes over
-the undo list charge the snapshot header and logical UTF-8 bytes even
-when the leaves are shared. Normal undo limits still apply.
+of a batch. A range of at least one Rope block (32 KiB) qualifies
+even with text properties or buffer access fontification. Smaller
+ranges, raw bytes without an indexed region, missing roots and
+operations returning deleted strings keep the string path.
 
-Replay splices the fragment into the destination root and populates
-the writable gap view. Without a current root, replay copies the range
-directly into that view. Both paths use normal insertion hooks, marker
-adjustments and Tree-sitter notifications. Character counts determine
-point and selective undo offsets. See EVOLUTION.md for Elisp migration.
+Freeze the bytes first. A buffer access fontifier may allocate and
+replace the interval tree. Root the fragment and recheck the document,
+revision and range before collecting properties. Store clipped runs in
+a GC-traced vector of exclusive character ends and property lists.
+No native reader sees Lisp properties. Copy plist spines and retain
+property values by reference, as for buffer substrings. An unstyled
+range needs no vector. A slice can keep a larger allocation alive.
+Both undo limit passes charge the snapshot header, logical UTF-8 size
+and run vector. The sizes of objects referenced by property lists are
+not included.
+
+Replay splices the fragment into the destination root. The writable
+layout is needed for an unindexed destination or a pinned view.
+Restore the property tree in balanced order before the normal after-change
+notifications. Explicit string copies locate the first and last runs
+by binary search and reproduce only the overlapping properties. Each
+copy gets independent lists. Character counts determine point, marker
+and selective undo offsets. See EVOLUTION.md for Elisp migration.
+
+### Deletion with sparse properties
+
+ARM64 macOS Terminal medians in milliseconds over three fresh buffers
+of U+20000 with two short property ranges. Use the current benchmark
+file with both builds. Setup, initial capture and later verification
+are outside the timed calls. The benchmark disables the outer undo
+limit. At each size the previous editor copied the whole payload back
+into the Rope. The new root reports zero payload bytes copied. This
+counter excludes property metadata, which scales with interval count.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(16 100 500)) (core-benchmark-deletion-undo m t))"
+```
+
+| MiB | 3e4d8e162d6 delete | Shared delete | 3e4d8e162d6 undo | Shared undo |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.200 | 0.004 | 4.402 | 0.002 |
+| 100 | 3.472 | 0.011 | 30.843 | 0.003 |
+| 500 | 25.606 | 0.008 | 147.875 | 0.005 |
+
+Dense syntax highlighting may still require many run allocations.
+Normal snapshots, branch transactions and worker threads remain
+text-only. Undo continues to replay individual editor operations.
+
+### Plain deletion baseline
 
 On macOS ARM64 Terminal, the table compares string records (31.1.176)
 and shared records (31.1.178). Each time is the median in milliseconds

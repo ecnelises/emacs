@@ -2261,6 +2261,89 @@ copy_intervals (INTERVAL tree, ptrdiff_t start, ptrdiff_t length)
   return balance_an_interval (new);
 }
 
+#ifdef EMACS_CORE
+/* Retain clipped runs as [END PLIST ...] in character coordinates
+   relative to the deletion.  No interval node or live buffer is kept.
+   Like copy_properties, copy the plist spine and share the values.  */
+Lisp_Object
+save_undo_intervals (INTERVAL tree, ptrdiff_t start, ptrdiff_t end)
+{
+  if (!tree || start == end)
+    return Qnil;
+
+  ptrdiff_t count = 0;
+  bool styled = false;
+  for (INTERVAL i = find_interval (tree, start); ; i = next_interval (i))
+    {
+      ++count;
+      styled |= !NILP (i->plist);
+      if (INTERVAL_LAST_POS (i) >= end)
+        break;
+    }
+  if (!styled)
+    return Qnil;
+
+  Lisp_Object runs = make_nil_vector (2 * count);
+  INTERVAL i = find_interval (tree, start);
+  for (ptrdiff_t j = 0; j < count; ++j)
+    {
+      ASET (runs, 2 * j, make_fixnum (min (INTERVAL_LAST_POS (i), end) - start));
+      ASET (runs, 2 * j + 1, Fcopy_sequence (i->plist));
+      if (j + 1 < count)
+        i = next_interval (i);
+    }
+  return runs;
+}
+
+/* Locate the run containing POS, or the end of the table.  */
+static ptrdiff_t
+undo_run_at (Lisp_Object runs, ptrdiff_t pos)
+{
+  ptrdiff_t lo = 0, hi = ASIZE (runs) / 2;
+  while (lo < hi)
+    {
+      ptrdiff_t mid = lo + (hi - lo) / 2;
+      if (XFIXNUM (AREF (runs, 2 * mid)) <= pos)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+  return lo;
+}
+
+/* Construct a balanced tree directly.  Each use gets independent
+   property lists, even for a partial string copy of an undo entry.  */
+static INTERVAL
+undo_run_tree (Lisp_Object runs, ptrdiff_t lo, ptrdiff_t hi,
+               ptrdiff_t from, ptrdiff_t to, ptrdiff_t origin, INTERVAL parent)
+{
+  if (lo == hi)
+    return NULL;
+  ptrdiff_t mid = lo + (hi - lo) / 2;
+  ptrdiff_t start = mid == lo ? from : XFIXNUM (AREF (runs, 2 * mid - 2));
+  ptrdiff_t end = mid + 1 == hi ? to : XFIXNUM (AREF (runs, 2 * mid));
+  INTERVAL node = make_interval ();
+  set_interval_parent (node, parent);
+  node->position = start - origin;
+  node->total_length = to - from;
+  set_interval_plist (node, Fcopy_sequence (AREF (runs, 2 * mid + 1)));
+  set_interval_left (node, undo_run_tree (runs, lo, mid, from, start, origin, node));
+  set_interval_right (node, undo_run_tree (runs, mid + 1, hi, end, to, origin, node));
+  return node;
+}
+
+INTERVAL
+restore_undo_intervals (Lisp_Object runs, ptrdiff_t start, ptrdiff_t length)
+{
+  if (NILP (runs) || !length)
+    return NULL;
+  ptrdiff_t end = start + length;
+  ptrdiff_t lo = undo_run_at (runs, start), hi = undo_run_at (runs, end - 1) + 1;
+  eassert (hi <= ASIZE (runs) / 2);
+  return undo_run_tree (runs, lo, hi, start, end, start, NULL);
+}
+#endif
+
 /* Give STRING the properties of BUFFER from POSITION to LENGTH.  */
 
 void

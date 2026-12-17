@@ -25,6 +25,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "keyboard.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+# include "intervals.h"
 #endif
 
 /* The first time a command records something for undo.
@@ -163,19 +164,15 @@ record_marker_adjustments (ptrdiff_t from, ptrdiff_t to)
 
 /* A detached slice keeps only the selected leaves alive.  Small
    strings are cheaper than a native index and do not pin a large
-   backing allocation.  Preserve property and fontification semantics
-   whenever the plain-text representation would lose information.  */
+   backing allocation.  Freeze bytes before running fontification,
+   then retain the properties of the original character range.  */
 Lisp_Object
 make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
                 const struct snapshot_span *span)
 {
 #ifdef EMACS_CORE
   if (to_byte - from_byte >= EMACS_ROPE_BLOCK_BYTES
-      && (span || current_buffer_rope ()) && NILP (Vbuffer_access_fontify_functions)
-      && (!buffer_intervals (current_buffer)
-          || (NILP (Ftext_properties_at (make_fixnum (from), Qnil))
-              && EQ (Fnext_property_change (make_fixnum (from), Qnil,
-                                            make_fixnum (to)), make_fixnum (to)))))
+      && (span || current_buffer_rope ()))
     {
       struct Lisp_Snapshot *part
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -185,7 +182,27 @@ make_undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_
       size_t allocated;
       part->rope = emacs_rope_slice (source, first, last, &allocated);
       if (part->rope)
-        return detached_snapshot (part, allocated);
+        {
+          Lisp_Object text = detached_snapshot (part, allocated);
+          if (!buffer_intervals (current_buffer)
+              && NILP (Vbuffer_access_fontify_functions))
+            return text;
+          specpdl_ref roots = SPECPDL_INDEX ();
+          record_gc_roots (&text, 1);
+          Lisp_Object target = Fcurrent_buffer ();
+          if (!NILP (Vbuffer_access_fontify_functions))
+            {
+              record_gc_roots (&target, 1);
+              modiff_count tick = CHARS_MODIFF;
+              update_buffer_properties (from, to);
+              if (!EQ (target, Fcurrent_buffer ()) || tick != CHARS_MODIFF
+                  || from < BEGV || to > ZV)
+                error ("Buffer changed while recording undo properties");
+            }
+          XSNAPSHOT (text)->undo_runs
+            = save_undo_intervals (buffer_intervals (current_buffer), from, to);
+          return unbind_to (roots, text);
+        }
       if (allocated == SIZE_MAX)
         memory_full (to_byte - from_byte);
     }
@@ -340,7 +357,13 @@ undo_entry_size (Lisp_Object elt)
         size += sizeof (struct Lisp_String) - 1 + SCHARS (text);
 #ifdef EMACS_CORE
       else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
-        size += sizeof (struct Lisp_Snapshot) + XSNAPSHOT (text)->bytes;
+        {
+          Lisp_Object runs = XSNAPSHOT (text)->undo_runs;
+          size += sizeof (struct Lisp_Snapshot) + XSNAPSHOT (text)->bytes;
+          if (!NILP (runs))
+            size += (sizeof (union vectorlike_header)
+                     + ASIZE (runs) * sizeof (Lisp_Object));
+        }
 #endif
     }
   return size;
