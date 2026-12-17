@@ -430,9 +430,17 @@ string. UTF-8 and UTF-16 conversions can now write directly into it
 from a Unicode root. No Elisp or Scheme migration is needed. See the
 [size calculation and measurements](BUFFER.md#encoding-a-region-to-a-string).
 
+### Encoding directly into buffers
+
+`encode-coding-region` can share unchanged ASCII in a multibyte target
+or write UTF-8, UTF-16 and raw bytes directly into a separate unibyte
+target. Destination hooks still see the original target and can change
+or kill the source without changing the selected input. Elisp and Scheme
+callers need no changes. See [buffer measurements](BUFFER.md#encoding-directly-into-buffers).
+
 ### Encoding into a separate buffer
 
-`encode-coding-region` and `encode-coding-string` now finish reading
+`encode-coding-region` and `encode-coding-string` now fix the version of
 ordinary input before calling the destination's before-change functions.
 To include a source edit in the output, make it before calling the encoder.
 A destination hook that changes the target's multibyte mode now signals

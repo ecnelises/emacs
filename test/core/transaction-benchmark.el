@@ -1164,6 +1164,46 @@ With SEPARATE, insert the result from another source buffer."
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib coding (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-encoded-buffer (mib coding kind)
+  "Encode MIB MiB into a KIND buffer using CODING.
+KIND is one of in-place, unicode and binary."
+  (let* ((binary (eq kind 'binary))
+         (same (eq kind 'in-place))
+         (chunk (if binary (concat (make-string 262143 ?𠀀) "漢\n")
+                  (concat (make-string 1048575 ?x) "\n")))
+         (prefix (length (encode-coding-string "" coding)))
+         (sample (encode-coding-string chunk coding))
+         (size (+ prefix (* mib (- (length sample) prefix))))
+         (gc-cons-threshold most-positive-fixnum)
+         samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (insert "前")
+        (dotimes (_ mib) (insert chunk))
+        (insert "後")
+        (internal--buffer-snapshot)
+        (let ((target (if same (current-buffer) (generate-new-buffer " *output*"))))
+          (unwind-protect
+              (progn
+                (unless same
+                  (with-current-buffer target
+                    (when binary (set-buffer-multibyte nil))
+                    (insert "[]")
+                    (goto-char 2)))
+                (garbage-collect)
+                (let* ((start (current-time))
+                       (n (encode-coding-region 2 (1- (point-max)) coding target)))
+                  (push (* 1000 (float-time (time-since start))) samples)
+                  (with-current-buffer target
+                    (unless (and (= size n) (= (+ 2 n) (buffer-size))
+                                 (equal (substring sample 0 12) (buffer-substring 2 14))
+                                 (equal (substring sample -12)
+                                        (buffer-substring (- n 10) (+ n 2))))
+                      (error "Incorrect output for %s %s" coding kind)))))
+            (unless same (kill-buffer target))))))
+    (princ (format "%d MiB %s/%s median %.3f ms\n"
+                   mib kind coding (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-encode-target (mib)
   "Encode 64 KiB into the middle of an independent MIB MiB document."
   (let ((chunk (make-string (* 1024 1024) ?a))

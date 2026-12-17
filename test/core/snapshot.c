@@ -74,6 +74,45 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+encode_ascii (void)
+{
+  size_t block = EMACS_ROPE_BLOCK_BYTES, allocated, n;
+  unsigned char *text = malloc (4 * block);
+  CHECK (text);
+  memset (text, 'x', 3 * block);
+  memset (text + block, '\n', block);
+  struct emacs_rope *source = emacs_rope_from_utf8 (text, 3 * block, &allocated);
+  CHECK (source);
+  struct emacs_rope *out = emacs_rope_encode_ascii (source, 1, 3 * block - 1,
+                                                    EMACS_UTF8_CRLF, &allocated);
+  CHECK (out && emacs_rope_copied (out) == 2 * block);
+  CHECK (emacs_rope_span (out, 0, &n) == emacs_rope_span (source, 1, &n));
+  CHECK (emacs_rope_span (out, 3 * block - 1, &n)
+         == emacs_rope_span (source, 2 * block, &n));
+  CHECK (matches (source, text, 3 * block));
+  emacs_rope_release (source);
+  for (size_t i = 0; i < block; ++i)
+    memcpy (text + block + 2 * i, "\r\n", 2);
+  memset (text + 3 * block, 'x', block);
+  CHECK (matches (out, text + 1, 4 * block - 2));
+  CHECK (emacs_rope_line_feeds (out) == block);
+  emacs_rope_release (out);
+  free (text);
+
+  const unsigned char mixed[] = "前\nA\nB\n後";
+  source = emacs_rope_from_utf8 (mixed, sizeof mixed - 1, &allocated);
+  CHECK (source);
+  CHECK (!emacs_rope_encode_ascii (source, 0, 5, EMACS_UTF8_LF, &allocated));
+  CHECK (!emacs_rope_encode_ascii (source, 3, 2, EMACS_UTF8_LF, &allocated));
+  out = emacs_rope_encode_ascii (source, 2, 5, EMACS_UTF8_CR, &allocated);
+  CHECK (out && matches (out, (const unsigned char *) "A\rB", 3));
+  CHECK (!emacs_rope_line_feeds (out));
+  emacs_rope_release (out);
+  emacs_rope_release (source);
+  return 0;
+}
+
+static int
 encode_blocks (void)
 {
   const unsigned char text[] = "a\0é中𠀀\n\n\r😀";
@@ -125,6 +164,16 @@ encode_blocks (void)
         CHECK (emacs_rope_encoded_size (r, 0, 9, format) == prefix + n);
         CHECK (emacs_rope_encoded_size (r, 9, 9, format) == prefix);
         CHECK (emacs_rope_encoded_size (r, 4, 5, format) == prefix + 4);
+        unsigned char exact[64];
+        memset (exact, 0xaa, sizeof exact);
+        CHECK (!emacs_rope_encode_exact (r, 0, end, format, exact, prefix + n - 1));
+        CHECK (exact[prefix + n - 1] == 0xaa);
+        CHECK (emacs_rope_encode_exact (r, 0, end, format, exact, prefix + n));
+        CHECK (!memcmp (exact + prefix, bytes, n) && exact[prefix + n] == 0xaa);
+        CHECK (!emacs_rope_encode_exact (r, 3, 3, format, exact, prefix));
+        CHECK (emacs_rope_encode_exact (r, end, end, format, exact, prefix));
+        CHECK (!memcmp (exact, !format.utf16 ? "\xef\xbb\xbf"
+                        : format.little_endian ? "\xff\xfe" : "\xfe\xff", prefix));
         format.signature = false;
         if (format.utf16)
           {
@@ -1725,6 +1774,9 @@ main (void)
   if (failure)
     return failure;
   failure = append_versions ();
+  if (failure)
+    return failure;
+  failure = encode_ascii ();
   if (failure)
     return failure;
   failure = decode_crlf ();

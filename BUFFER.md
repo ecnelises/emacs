@@ -3308,11 +3308,74 @@ done
 | utf-16le-unix | 23.794 | 7.219 | 140.8 | 60.8 |
 | utf-16be-with-signature-dos | 23.985 | 7.083 | 140.9 | 60.7 |
 
+### Encoding directly into buffers
+
+A final, nonempty region from a Unicode root has two direct destinations.
+
+* For an ASCII selection encoded as UTF-8 without a signature or as
+  raw text, a multibyte target accepts a detached Rope. This includes
+  in-place replacement. LF output shares the slice. CR and CRLF output
+  skip leaves with no LF and index new bytes only in changed leaves.
+  An all-LF leaf can expand to two leaves. Unrelated non-ASCII text or
+  newlines in the source edge leaves do not participate.
+* For a separate unibyte target the editor pins the source, computes the
+  encoded size, runs destination hooks and reserves the final byte span.
+  UTF-8, UTF-16 and raw text write directly into that span. The exact
+  writer is shared with Lisp string results. No Lisp callback runs while
+  it borrows the destination. Only the final commit updates markers,
+  records undo and publishes the new length. The binary target still
+  requires contiguous storage.
+
+Both paths fix the source before separate destination hooks. A hook
+can kill the source and run GC. In-place preparation precedes format
+selection, so a hook can enable translation. Pre-write functions,
+character translations for Unicode codecs, byte escapes in multibyte
+output, and other encoders retain the general conversion buffer.
+`editor.encoding-ranges` compares 4,000 seeded ranges against flat
+substring encoding for both strings and unibyte targets, including
+supplementary scalars, signatures, short tails and CRLF.
+
+The macOS ARM64 Terminal benchmark uses 16 MiB between two unselected
+Han characters. In-place and separate Unicode tests use ASCII with
+one LF per MiB. Binary tests use 262143 supplementary Han characters,
+漢 and LF per MiB. Each trial starts with a new source and checks output
+size and both ends. Times exclude setup and validation. The table gives
+the median of three process medians of five trials, and median peak RSS
+including setup. The very short Unix timings measure structural sharing
+of unchanged ASCII. Dense newlines and non-ASCII multibyte output do
+different work.
+
+```sh
+for kind in in-place unicode binary; do
+  for coding in utf-8-unix utf-8-dos raw-text-mac utf-16le-with-signature-dos; do
+    if test "$kind" != binary && test "$coding" = utf-16le-with-signature-dos; then continue; fi
+    for trial in 1 2 3; do
+      /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+        -l test/core/transaction-benchmark.el \
+        --eval "(core-benchmark-encoded-buffer 16 '$coding '$kind)" || exit 1
+    done
+  done
+done
+```
+
+| Destination | Coding | 0c89ce25f4c ms | Direct ms | Previous peak MiB | Direct peak MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| in-place | utf-8-unix | 236.366 | 0.005 | 94.0 | 60.6 |
+| in-place | utf-8-dos | 235.078 | 0.168 | 94.1 | 61.8 |
+| in-place | raw-text-mac | 226.419 | 0.055 | 95.0 | 61.8 |
+| unicode | utf-8-unix | 238.349 | 0.005 | 94.1 | 60.6 |
+| unicode | utf-8-dos | 239.161 | 0.167 | 94.1 | 61.8 |
+| unicode | raw-text-mac | 232.592 | 0.050 | 94.0 | 61.8 |
+| binary | utf-8-unix | 25.422 | 0.818 | 77.9 | 61.9 |
+| binary | utf-8-dos | 24.197 | 0.982 | 78.0 | 62.0 |
+| binary | raw-text-mac | 24.748 | 1.032 | 77.9 | 61.9 |
+| binary | utf-16le-with-signature-dos | 21.263 | 7.600 | 77.9 | 62.0 |
+
 ### Encoding into a separate buffer
 
-With no pre-write function, the encoder consumes the source before
-the target's before-change hook. The private conversion buffer stays
-reserved during that hook. A nested conversion gets a separate buffer.
+For conversions requiring staging without a pre-write function,
+the encoder consumes the source before the target's before-change hook.
+The private conversion buffer stays reserved during that hook. A nested conversion gets a separate buffer.
 The output root survives GC and source edits. Unibyte or non-Unicode
 output uses a checked copy from the work buffer. The insertion leaves
 point at the original boundary and honors marker bias. Pinned storage
@@ -3338,8 +3401,8 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 ### In-place region encoding
 
-With a full Unicode source, the encoder reads the selected runs into
-a private conversion buffer before replacing the original range. It
+When direct encoding is unavailable, the encoder reads the selected
+Unicode runs into a private buffer before replacing the original range. It
 checks the document version after preparation and conversion. This
 keeps the input intact if encoding fails and avoids a temporary source
 string. Unicode output shares the work buffer's immutable leaves. Byte

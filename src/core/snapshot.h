@@ -285,6 +285,23 @@ size_t emacs_rope_encoded_size (const struct emacs_rope *, size_t start,
 size_t emacs_rope_encode (const struct emacs_rope *, size_t *offset, size_t end,
                           struct emacs_unicode_output, unsigned char *out, size_t room);
 
+/* Like emacs_rope_encode, but emit and consume FORMAT's signature on
+   the first nonempty block.  Allow seven bytes when it is pending.  */
+size_t emacs_rope_encode_block (const struct emacs_rope *, size_t *offset, size_t end,
+                                struct emacs_unicode_output *format,
+                                unsigned char *out, size_t room);
+/* Write the complete byte range, including an optional signature.  The
+   caller provides exactly the capacity reported by emacs_rope_encoded_size.
+   Discard the output on failure.  */
+bool emacs_rope_encode_exact (const struct emacs_rope *, size_t start, size_t end,
+                              struct emacs_unicode_output, unsigned char *out,
+                              size_t capacity);
+/* ASCII output can be inserted as Unicode.  Retain unchanged leaves
+   of the character range and translate only its line endings.  */
+struct emacs_rope *emacs_rope_encode_ascii (const struct emacs_rope *, size_t start,
+                                            size_t end, enum emacs_utf8_eol,
+                                            size_t *allocated);
+
 /* Character ranges refer to the original root, in ascending order.
    Replacement data is borrowed only during emacs_rope_edit.  */
 struct emacs_rope_edit_range

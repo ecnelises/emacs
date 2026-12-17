@@ -100,6 +100,20 @@ rewrite_branches ()
     check (copy (redo) == copy (rest) && copy (deleted) == copy (part));
     auto clipped = own (emacs_rope_slice (joined.get (), at - 3, at + 36, &bytes));
     check (copy (clipped) == text.substr (at - 3, 39));
+    // Read both versions of the leaf at the join while a sibling
+    // branch can start editing.  Verify shared and flat encodings.
+    auto dos = own (emacs_rope_encode_ascii (joined.get (), at - 3, at + 36,
+                                              EMACS_UTF8_CRLF, &bytes));
+    auto lines = text.substr (at - 3, 39);
+    lines.insert (34, "\r");
+    lines.insert (11, "\r");
+    check (copy (dos) == lines);
+    emacs_unicode_output format {EMACS_UTF8_CRLF, false, false, false};
+    std::string flat (emacs_rope_encoded_size (joined.get (), at - 3, at + 36,
+                                                format), ' ');
+    check (emacs_rope_encode_exact (joined.get (), at - 3, at + 36, format,
+                                     reinterpret_cast<unsigned char *> (flat.data ()),
+                                     flat.size ()) && flat == lines);
     auto stats = emacs_rope_line_statistics (joined.get ());
     check (stats.lines == 3 && stats.longest == text.size () - at - 32);
     current = joined;

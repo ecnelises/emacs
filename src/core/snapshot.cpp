@@ -2666,6 +2666,133 @@ emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
   return n;
 }
 
+static void
+write_signature (unsigned char *out, emacs_unicode_output format)
+{
+  if (format.utf16)
+    {
+      out[format.little_endian] = 0xfe;
+      out[!format.little_endian] = 0xff;
+    }
+  else
+    std::memcpy (out, "\xef\xbb\xbf", 3);
+}
+
+size_t
+emacs_rope_encode_block (const emacs_rope *rope, size_t *offset, size_t end,
+                         emacs_unicode_output *format, unsigned char *out, size_t room)
+{
+  if (!format || !out || room < (format->signature ? 7u : 4u))
+    return SIZE_MAX;
+  size_t prefix = format->signature ? (format->utf16 ? 2 : 3) : 0;
+  size_t n = emacs_rope_encode (rope, offset, end, *format, out + prefix, room - prefix);
+  if (!n || n == SIZE_MAX)
+    return n;
+  if (prefix)
+    write_signature (out, *format);
+  format->signature = false;
+  return n + prefix;
+}
+
+bool
+emacs_rope_encode_exact (const emacs_rope *rope, size_t start, size_t end,
+                         emacs_unicode_output format, unsigned char *out, size_t size)
+{
+  if (!rope || !out || start > end || end > rope->index.bytes ())
+    return false;
+  if (start == end)
+    {
+      size_t available;
+      auto p = emacs_rope_span (rope, start, &available);
+      if ((p && (*p & 0xc0) == 0x80)
+          || size != (format.signature ? (format.utf16 ? 2u : 3u) : 0u))
+        return false;
+      if (format.signature)
+        write_signature (out, format);
+      return true;
+    }
+  size_t written = 0;
+  while (start < end)
+    {
+      // A short result may have less room than a maximal scalar and BOM.
+      unsigned char tail[7];
+      size_t left = size - written;
+      bool small = left < sizeof tail;
+      size_t n = emacs_rope_encode_block (rope, &start, end, &format,
+                                          small ? tail : out + written,
+                                          small ? sizeof tail : left);
+      if (!n || n > left)
+        return false;
+      if (small)
+        std::memcpy (out + written, tail, n);
+      written += n;
+    }
+  return written == size && !format.signature;
+}
+
+emacs_rope *
+emacs_rope_encode_ascii (const emacs_rope *source, size_t start, size_t end,
+                         emacs_utf8_eol eol, size_t *allocated)
+try
+  {
+    size_t a, b;
+    *allocated = 0;
+    if (start > end || !emacs_rope_byte_offset (source, start, &a)
+        || !emacs_rope_byte_offset (source, end, &b) || b - a != end - start)
+      return nullptr;
+    if (eol == EMACS_UTF8_LF || eol == EMACS_UTF8_AUTO
+        || source->index.line_at (start) == source->index.line_at (end))
+      return emacs_rope_slice (source, start, end, allocated);
+
+    const auto &index = source->index;
+    auto result = std::make_unique<emacs_rope> ();
+    size_t retained = start;
+    for (size_t slot = index.locate (start, true); start < end; ++slot)
+      {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t stop = std::min (entry.character_end, end);
+        if (leaf.lines.feeds)
+          {
+            size_t first = leaf.byte_at (start - (entry.character_end - leaf.characters));
+            Bytes input {leaf.data.get () + first, stop - start};
+            size_t feeds = input.size () == leaf.size ? leaf.lines.feeds
+              : std::count (input.begin (), input.end (), '\n');
+            if (feeds)
+              {
+                if (!append_range (*result, *source, retained, start))
+                  return nullptr;
+                size_t n = input.size () + (eol == EMACS_UTF8_CRLF ? feeds : 0);
+                auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
+                size_t at = 0;
+                for (unsigned char c : input)
+                  {
+                    if (c == '\n' && eol == EMACS_UTF8_CRLF)
+                      data[at++] = '\r';
+                    data[at++] = c == '\n' && eol == EMACS_UTF8_CR ? '\r' : c;
+                  }
+                // A full leaf of LFs can expand to two full ASCII leaves.
+                size_t cut = n > block ? n / 2 : n;
+                if (!result->index_leaf (data, cut)
+                    || (cut < n && !result->index_leaf ({data, data.get () + cut}, n - cut)))
+                  return nullptr;
+                result->copied += n;
+                retained = stop;
+              }
+          }
+        start = stop;
+      }
+    if (!append_range (*result, *source, retained, end))
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 // A match against a published Unicode run proves both validity and
 // character count without allocating a second index.  A pipe read may
 // split a scalar at either end.  Leave those reads to the stream decoder.

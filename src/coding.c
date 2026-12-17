@@ -8487,43 +8487,13 @@ coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_o
 
 /* Callers retain the source root and provide space for a signature
    and at least one scalar.  Finish conversion before interruptible I/O.  */
-static size_t
-encode_unicode_block (const struct emacs_rope *root, size_t *offset,
-                      size_t end, struct emacs_unicode_output *format,
-                      unsigned char *buf, size_t capacity)
-{
-  if (capacity < (format->signature ? 7 : 4))
-    return SIZE_MAX;
-  size_t prefix = 0;
-  if (format->signature)
-    {
-      if (format->utf16)
-        {
-          buf[format->little_endian] = 0xfe;
-          buf[!format->little_endian] = 0xff;
-          prefix = 2;
-        }
-      else
-        {
-          memcpy (buf, "\xef\xbb\xbf", 3);
-          prefix = 3;
-        }
-    }
-  size_t n = emacs_rope_encode (root, offset, end, *format,
-                                buf + prefix, capacity - prefix);
-  if (n == SIZE_MAX || !n)
-    return n;
-  format->signature = false;
-  return n + prefix;
-}
-
 size_t
 coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
                              size_t end, struct emacs_unicode_output *format,
                              unsigned char *buf, size_t capacity)
 {
   intmax_t token = jank_begin (JANK_ENCODE);
-  size_t n = encode_unicode_block (root, offset, end, format, buf, capacity);
+  size_t n = emacs_rope_encode_block (root, offset, end, format, buf, capacity);
   jank_end (token);
   return n;
 }
@@ -8547,31 +8517,14 @@ encode_region_string (struct coding_system *coding, ptrdiff_t from,
   if (size > STRING_BYTES_BOUND)
     string_overflow ();
   Lisp_Object result = make_uninit_string (size);
-  size_t at = from_byte - BEG_BYTE, end = to_byte - BEG_BYTE, written = 0;
-  while (at < end)
-    {
-      /* A stream block needs room for a signature and one maximal
-         scalar.  The exact result can have a shorter final span.  */
-      unsigned char tail[7];
-      size_t left = size - written;
-      unsigned char *out = SDATA (result) + written;
-      bool short_block = left < sizeof tail;
-      size_t n = encode_unicode_block (reader.root, &at, end, &format,
-                                       short_block ? tail : out,
-                                       short_block ? sizeof tail : left);
-      if (!n || n > left)
-        error ("Inconsistent Unicode region size");
-      if (short_block)
-        memcpy (out, tail, n);
-      written += n;
-    }
-  if (written != size)
-    error ("Incomplete Unicode region output");
+  if (!emacs_rope_encode_exact (reader.root, from_byte - BEG_BYTE,
+                                to_byte - BEG_BYTE, format, SDATA (result), size))
+    error ("Inconsistent Unicode region size");
   coding->src_pos = from;
   coding->src_pos_byte = from_byte;
   coding->consumed = coding->src_bytes;
   coding->consumed_char = coding->src_chars;
-  coding->produced = coding->produced_char = written;
+  coding->produced = coding->produced_char = size;
   coding->dst_multibyte = false;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
   return unbind_to (depth, result);
@@ -9313,6 +9266,88 @@ decode_coding_object (struct coding_system *coding,
 
 
 #ifdef EMACS_CORE
+static void
+prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
+{
+  set_buffer_internal (XBUFFER (target));
+  prepare_to_modify_buffer (PT, PT, NULL);
+  if (!EQ (Fcurrent_buffer (), target)
+      || coding->dst_multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Destination changed while preparing encoding");
+  coding->dst_object = target;
+  coding->dst_pos = PT;
+  coding->dst_pos_byte = PT_BYTE;
+}
+
+/* A Unicode target can share ASCII output.  A binary target instead
+   receives bytes from the pinned version after its modification hooks.
+   In-place callers own the replacement and perform marker adjustment.  */
+static bool
+encode_pinned_region (struct coding_system *coding, Lisp_Object target,
+                      ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to,
+                      ptrdiff_t to_byte, bool multi, Lisp_Object *replacement)
+{
+  struct text_reader reader = text_reader_for (XBUFFER (coding->src_object));
+  if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK)
+      || (multi && coding->src_multibyte))
+    return false;
+  struct emacs_unicode_output format;
+  if (coding->encoder == encode_coding_raw_text)
+    {
+      if ((coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
+          || !NILP (CODING_ATTR_PRE_WRITE (CODING_ID_ATTRS (coding->id))))
+        return false;
+      format = (struct emacs_unicode_output) { .eol = region_eol_format (coding) };
+    }
+  else if ((multi && (coding->encoder != encode_coding_utf_8
+                      || CODING_UTF_8_BOM (coding) != utf_without_bom))
+           || !coding_take_unicode_output (coding, &format))
+    return false;
+
+  if (!BASE_EQ (target, coding->src_object))
+    code_conversion_save (false, false);
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object owner;
+  text_reader_pin (&reader, &owner);
+  size_t size = emacs_rope_encoded_size (reader.root, from - BEG, to - BEG, format);
+  if (size > BUF_BYTES_MAX)
+    buffer_overflow ();
+  coding->src_pos = from;
+  coding->src_pos_byte = from_byte;
+  coding->dst_multibyte = multi;
+  coding->consumed = coding->src_bytes;
+  coding->consumed_char = coding->src_chars;
+  coding->produced = coding->produced_char = size;
+  record_conversion_result (coding, CODING_RESULT_SUCCESS);
+  Lisp_Object output = Qnil;
+  if (multi)
+    {
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      size_t allocated;
+      part->rope = emacs_rope_encode_ascii (reader.root, from - BEG, to - BEG,
+                                            format.eol, &allocated);
+      if (!part->rope)
+        memory_full (size);
+      output = detached_snapshot (part, allocated);
+      eassert (part->bytes == size && part->characters == size);
+      record_gc_roots (&output, 1);
+    }
+  if (BASE_EQ (target, coding->src_object))
+    *replacement = output;
+  else
+    {
+      prepare_encoded_output (coding, target);
+      if (multi)
+        insert_decoded_snapshot (output, coding->insert_before_markers);
+      else
+        insert_encoded_region (reader.root, from_byte - BEG_BYTE, to_byte - BEG_BYTE,
+                               format, size, coding->insert_before_markers);
+    }
+  unbind_to (depth, output);
+  return true;
+}
+
 /* Finish reading before a destination hook can edit or release the source.
    A nested conversion gets its own work buffer.  */
 static void
@@ -9322,14 +9357,7 @@ insert_encoded_output (struct coding_system *coding, Lisp_Object target,
   specpdl_ref depth = SPECPDL_INDEX ();
   record_gc_roots (&output, 1);
   modiff_count version = BUF_CHARS_MODIFF (XBUFFER (work));
-  set_buffer_internal (XBUFFER (target));
-  prepare_to_modify_buffer (PT, PT, NULL);
-  if (!EQ (Fcurrent_buffer (), target)
-      || coding->dst_multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    error ("Destination changed while preparing encoding");
-  coding->dst_object = target;
-  coding->dst_pos = PT;
-  coding->dst_pos_byte = PT_BYTE;
+  prepare_encoded_output (coding, target);
   if (coding->produced)
     {
       if (!NILP (output))
@@ -9380,6 +9408,48 @@ use_pre_write_input (struct coding_system *coding)
   coding->src_pos_byte = BEG_BYTE;
   coding->src_multibyte = Z < Z_BYTE;
 }
+
+#ifdef EMACS_CORE
+static Lisp_Object
+stage_encoded_region (struct coding_system *coding, Lisp_Object src_object,
+                      Lisp_Object dst_object, ptrdiff_t from, ptrdiff_t from_byte,
+                      bool multi, bool same_buffer)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  Lisp_Object work = code_conversion_save (1, multi);
+  if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
+    {
+      /* The output buffer is reserved, so the callback receives a
+         separate disposable input.  Do not publish a partial result
+         on error or adopt a buffer selected by the callback.  */
+      copy_pre_write_input (coding, src_object, from, from_byte);
+      calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
+      if (NILP (Fbuffer_live_p (dst_object))
+          || NILP (Fbuffer_live_p (work))
+          || BUF_Z (XBUFFER (work)) != BEG
+          || multi != !NILP (BVAR (XBUFFER (work), enable_multibyte_characters)))
+        error ("Encoding buffers changed during pre-write conversion");
+      use_pre_write_input (coding);
+    }
+  else
+    {
+      coding->src_pos = from;
+      coding->src_pos_byte = from_byte;
+    }
+  coding->dst_object = work;
+  coding->dst_pos = BEG;
+  coding->dst_pos_byte = BEG_BYTE;
+  encode_coding (coding);
+  Lisp_Object output = Finternal__buffer_snapshot (Qnil);
+  coding->destination = NULL;
+  coding->dst_bytes = 0;
+  if (NILP (Fbuffer_live_p (dst_object)))
+    error ("Buffer killed while encoding region");
+  if (!same_buffer)
+    insert_encoded_output (coding, dst_object, work, output);
+  return work;
+}
+#endif
 
 /* Encode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
@@ -9442,6 +9512,7 @@ encode_coding_object (struct coding_system *coding,
     error ("Buffer killed before encoding");
   bool same_buffer = BUFFERP (src_object) && BASE_EQ (src_object, dst_object);
 #ifdef EMACS_CORE
+  Lisp_Object replacement = Qnil;
   if (BUFFERP (src_object) && EQ (dst_object, Qt) && bytes
       && !coding->raw_destination && (coding->mode & CODING_MODE_LAST_BLOCK))
     {
@@ -9465,10 +9536,10 @@ encode_coding_object (struct coding_system *coding,
       eassert (!same_buffer || (!coding->insert_before_markers
                                 && EQ (src_object, Fcurrent_buffer ())));
       bool multi = !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
-      Lisp_Object work = code_conversion_save (1, multi);
       modiff_count version = 0;
       if (same_buffer)
         {
+          record_unwind_current_buffer ();
           set_buffer_internal (XBUFFER (src_object));
           saved_pt = PT;
           saved_pt_byte = PT_BYTE;
@@ -9479,39 +9550,14 @@ encode_coding_object (struct coding_system *coding,
               || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
             error ("Buffer changed while preparing region encoding");
         }
-      if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
-        {
-          /* The output buffer is reserved, so the callback receives a
-             separate disposable input.  Do not publish a partial result
-             on error or adopt a buffer selected by the callback.  */
-          copy_pre_write_input (coding, src_object, from, from_byte);
-          calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
-          if (NILP (Fbuffer_live_p (dst_object))
-              || NILP (Fbuffer_live_p (work))
-              || BUF_Z (XBUFFER (work)) != BEG
-              || multi != !NILP (BVAR (XBUFFER (work), enable_multibyte_characters)))
-            error ("Encoding buffers changed during pre-write conversion");
-          use_pre_write_input (coding);
-        }
-      else
-        {
-          coding->src_pos = from;
-          coding->src_pos_byte = from_byte;
-        }
-      coding->dst_object = work;
-      coding->dst_pos = BEG;
-      coding->dst_pos_byte = BEG_BYTE;
-      encode_coding (coding);
-      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
-      coding->destination = NULL;
-      coding->dst_bytes = 0;
-      if (NILP (Fbuffer_live_p (dst_object)))
-        error ("Buffer killed while encoding region");
+      if (!BUFFERP (src_object)
+          || !encode_pinned_region (coding, dst_object, from, from_byte, to,
+                                    to_byte, multi, &replacement))
+        replacement = stage_encoded_region (coding, src_object, dst_object,
+                                             from, from_byte, multi, same_buffer);
       if (!same_buffer)
-        {
-          insert_encoded_output (coding, dst_object, work, output);
-          goto encoded;
-        }
+        goto encoded;
+      record_gc_roots (&replacement, 1);
       set_buffer_internal (XBUFFER (src_object));
       if (CHARS_MODIFF != version || from < BEGV || to > ZV
           || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
@@ -9525,7 +9571,7 @@ encode_coding_object (struct coding_system *coding,
          including when it was at the old right boundary.  */
       if (PT > from && PT <= to)
         TEMP_SET_PT_BOTH (from, from_byte);
-      replace_converted_range (from, to, work);
+      replace_converted_range (from, to, replacement);
       goto encoded;
     }
 #endif

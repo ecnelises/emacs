@@ -1321,6 +1321,26 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage sto
 }
 
 #ifdef EMACS_CORE
+/* Only a binary destination exposes a contiguous reservation.  The
+   source root is pinned by the caller, including across preparation.
+   Commit after the encoder has filled exactly the reserved range.  */
+void
+insert_encoded_region (const struct emacs_rope *source, size_t start, size_t end,
+                       struct emacs_unicode_output format, ptrdiff_t bytes,
+                       bool before_markers)
+{
+  eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, bytes);
+  if (!emacs_rope_encode_exact (source, start, end, format, GPT_ADDR, bytes))
+    {
+      anchor_edit_gap ();
+      error ("Inconsistent binary region size");
+    }
+  commit_decoded_run (bytes, bytes, DECODED_HEAD, before_markers, Qnil);
+}
+
 /* Raw byte escapes and unibyte output cannot be represented by a
    Unicode snapshot.  The private encoder buffer has the same encoding
    as the destination.  Its logical range survives layout changes.  */
