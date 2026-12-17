@@ -1604,8 +1604,8 @@ nonlocal exits. No C++ frame stays live across Lisp execution.
 For continuous in-process monitoring, use `(jank-profiler-read)` to get
 `[NEXT LOST EVENTS]`. Keep NEXT per reader and pass it to the next call
 as `(jank-profiler-read next)`. The cursor counts completions. An event
-ID is assigned at entry, so filtering by ID can miss a parent that
-finishes later. LOST counts unread completions evicted by wrap or reset.
+ID for a synchronous span is assigned at entry, so filtering by ID
+can miss a parent that finishes later. LOST counts unread completions evicted by wrap or reset.
 Start a fresh cursor after restarting Emacs. No background polling or
 disk output is enabled by this interface. Existing Elisp and Scheme
 readers need no changes.
@@ -1691,8 +1691,44 @@ Loading cf-emacs-refactoring instruments synchronous Eglot/JSON-RPC
 requests, Magit refresh and peer request dispatch when available.
 Wrap other service boundaries with
 `(jank-profiler-call 'remote-rpc FUNCTION ARG...)`. The service name
-must be lsp, eglot, magit or remote-rpc. Asynchronous replies, small
-allocations and every blocking syscall are not individually attributed.
+can be lsp, eglot, magit, remote-rpc or jsonrpc-dispatch. Small
+allocations and individual blocking syscalls still have partial coverage.
+
+#### Asynchronous JSON-RPC
+
+The CMake editor builds jsonrpc.el alongside Eglot. A request sent by
+`jsonrpc-async-request` carries a numeric ticket with the initiating input,
+monotonic start and recorder generation. Timing starts immediately before
+send, after deferral. An unsent request has no ticket. Synchronous
+`jsonrpc-request` calls retain their existing wait instrumentation.
+
+Look up `jsonrpc-reply`, `jsonrpc-error`, `jsonrpc-timeout`,
+`jsonrpc-cancel` and `jsonrpc-disconnect` in `jank-profiler-summary`.
+TOTAL includes transport and the delay until local response dispatch or
+cleanup. It ends before user continuations run. SELF, PARENT and FRAME
+are zero. Each ticket completes once, even after late replies. Reset
+discards outstanding measurements. No connection ID, method, error text
+or payload is retained by the recorder. The connection's own event log
+has separate settings.
+
+`jsonrpc-dispatch` measures synchronous receive processing, including
+immediate callbacks, on the current input. Async elapsed times are
+excluded from frame self-time rankings. A delayed continuation run by a
+later timer is still attributed to that timer. The recorder does not
+separate network delay from server work. Other RPC transports need
+their own integration.
+
+Public Elisp calls and Scheme adapters need no changes. Code destructuring
+private `jsonrpc--continuations` entries should accept a sixth, internal
+ticket field or use `nth` for the original fields. Do not retain tickets.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el`
+to measure local overhead. For 21 alternating pairs of 10,000 requests
+on ARM64 macOS Terminal, medians were 4.434 µs disabled and 4.537 µs
+enabled. Median paired overhead was 2.61%, above the 1% goal for this
+workload. This uses an immediate in-memory reply and excludes transport,
+serialization and GC. The command benchmark below measured −0.353%
+in the same build, within noise. Neither establishes daily overhead.
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
 on an idle machine. On this Mac, 20 alternating pairs of 20,000 commands

@@ -211,7 +211,9 @@ available, synchronous phases end no later than the display timestamp."
                                     metal-gpu metal-display)))
             (push (cons (aref e 3) (/ (aref e 5) 1e6)) metal))
            ((and (= (aref e 2) input) (zerop (aref e 7))
-                 (not (eq (aref e 3) 'keyboard))
+                 (not (memq (aref e 3) '(keyboard jsonrpc-reply jsonrpc-error
+                                          jsonrpc-timeout jsonrpc-cancel
+                                          jsonrpc-disconnect)))
                  (>= (aref e 4) (aref key 4))
                  (<= (+ (aref e 4) (aref e 5)) (or visible end)))
             (push (cons (aref e 3) (/ (aref e 6) 1e6)) phases))))

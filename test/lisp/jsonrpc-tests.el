@@ -104,6 +104,30 @@ INITARGS are passed to `make-instance' for `jsonrpc--test-client'."
       ("jsonrpc-resources/server-emacsrpc.py" conn)
     (should (= 3 (jsonrpc-request conn '+ [1 2])))))
 
+(ert-deftest jsonrpc-jank-async-process ()
+  "Match replies and connection loss without timing synchronous calls twice."
+  (skip-unless (fboundp 'internal--jank-request-start))
+  (skip-when (eq system-type 'windows-nt))
+  (jsonrpc--with-python-fixture
+      ("jsonrpc-resources/server-emacsrpc.py" conn)
+    (let ((jank-profiler-enabled t) result failure)
+      (jank-profiler-reset)
+      (should (= 3 (jsonrpc-request conn '+ [1 2])))
+      (jsonrpc-async-request conn '+ [3 4] :success-fn (lambda (v) (setq result v)))
+      (while (not result) (accept-process-output nil 0.01))
+      (should (= result 7))
+      (jsonrpc-async-request conn 'sit-for [3] :timeout nil
+                             :error-fn (lambda (v) (setq failure v)))
+      (delete-process (jsonrpc--process conn))
+      (while (not failure) (accept-process-output nil 0.01))
+      (should (= -1 (plist-get failure :code)))
+      (let ((kinds (mapcar (lambda (e) (aref e 3)) (jank-profiler-events))))
+        (should (= 1 (cl-count 'jsonrpc-reply kinds)))
+        (should (= 1 (cl-count 'jsonrpc-disconnect kinds)))
+        (should (>= (cl-count 'jsonrpc-dispatch kinds) 2)))
+      (kill-buffer (jsonrpc--events-buffer conn))
+      (setq conn nil))))
+
 (ert-deftest times-out ()
   "Request for 3-sec sit-for with 1-sec timeout times out."
   (skip-when (eq system-type 'windows-nt))

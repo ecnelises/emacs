@@ -14,7 +14,9 @@ enum jank_kind
   JANK_READ, JANK_WRITE, JANK_ENCODE, JANK_DECODE, JANK_MATERIALIZE,
   JANK_COCOA, JANK_SHAPE, JANK_GLYPH, JANK_SUBMIT, JANK_PRESENT, JANK_ALLOCATE,
   JANK_RENDER_QUEUE, JANK_DRAWABLE, JANK_RENDER_ENCODE, JANK_GPU, JANK_DISPLAY,
-  JANK_COALESCED, JANK_OFFER, JANK_SKIPPED, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
+  JANK_COALESCED, JANK_OFFER, JANK_SKIPPED,
+  JANK_REPLY, JANK_ERROR, JANK_TIMEOUT, JANK_CANCEL, JANK_DISCONNECT,
+  JANK_DISPATCH, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
   JANK_RPC, JANK_COUNT
 };
 struct jank_event
@@ -34,6 +36,10 @@ extern void jank_scope (enum jank_kind);
 #define jank_end(token) ((void) (token))
 #endif
 #endif
+/* Detached elapsed time never participates in the synchronous stack.  */
+struct jank_request { uint64_t input, start, generation; };
+struct jank_request jank_request_start (void);
+void jank_request_end (struct jank_request, enum jank_kind);
 /* Capture on main, carry by value through the renderer.  Only the
    clock is accessible to workers.  Publish back on main.  */
 struct jank_frame { uint64_t id, input, start, generation; };

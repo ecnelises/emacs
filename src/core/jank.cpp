@@ -115,6 +115,24 @@ jank_get (int index)
 
 uint64_t jank_clock () { return now (); }
 
+jank_request
+jank_request_start ()
+{
+  return {editor.input, now (), editor.generation};
+}
+
+void
+jank_request_end (jank_request request, jank_kind kind)
+{
+  if (request.generation != editor.generation || request.input > editor.serial
+      || kind < JANK_REPLY || kind > JANK_DISCONNECT)
+    return;
+  auto end = now ();
+  if (request.start <= end)
+    append ({++editor.serial, 0, request.input, request.start,
+             end - request.start, 0, 0, kind});
+}
+
 jank_frame
 jank_frame_start ()
 {

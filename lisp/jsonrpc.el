@@ -44,6 +44,11 @@
 (require 'warnings)
 (require 'pcase)
 
+(defvar jank-profiler-enabled)
+(declare-function internal--jank-request-start "keyboard.c" ())
+(declare-function internal--jank-request-end "keyboard.c" (ticket outcome))
+(declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
+
 
 ;;; Public API
 ;;;
@@ -249,8 +254,17 @@ JSONRPC message."
         (setf (jsonrpc--events-buffer connection)
               (current-buffer))))))
 
+(defun jsonrpc--finish-request (continuation outcome)
+  "Complete the numeric latency ticket on CONTINUATION once."
+  (when-let* ((cell (nthcdr 5 continuation))
+              (ticket (car cell)))
+    (setcar cell nil)
+    (internal--jank-request-end ticket outcome)))
+
 (defun jsonrpc-forget-pending-continuations (connection)
   "Stop waiting for responses from the current JSONRPC CONNECTION."
+  (dolist (cont (jsonrpc--continuations connection))
+    (jsonrpc--finish-request cont 'jsonrpc-cancel))
   (setf (jsonrpc--continuations connection) nil))
 
 (defvar jsonrpc-inhibit-debug-on-error nil
@@ -265,6 +279,11 @@ circumvent that.")
   "Process FOREIGN-MESSAGE just received from CONN.
 This function will destructure MESSAGE and call the appropriate
 dispatcher in CONN."
+  (if (bound-and-true-p jank-profiler-enabled)
+      (jank-profiler-call 'jsonrpc-dispatch #'jsonrpc--receive conn foreign-message)
+    (jsonrpc--receive conn foreign-message)))
+
+(defun jsonrpc--receive (conn foreign-message)
   (cl-destructuring-bind (&rest whole &key method id error params result _jsonrpc)
       (jsonrpc-convert-from-endpoint conn foreign-message)
     (unwind-protect
@@ -275,14 +294,16 @@ dispatcher in CONN."
                                 :message whole
                                 :foreign-message foreign-message))
                (response-p (and (null method) id))
-               (cont (and response-p (jsonrpc--remove conn id))))
+               (cont (and response-p
+                          (jsonrpc--remove conn id nil
+                                           (if error 'jsonrpc-error 'jsonrpc-reply)))))
           (cl-remf foreign-message :jsonrpc-json)
           ;; Do this pre-processing of the response so we can always
           ;; log richer information _before_ any non-local calls
           ;; further ahead. Putting the `jsonrpc--event' as
           ;; an unwind-form would make us log after the fact.
           (when cont
-            (pcase-let ((`(,_ ,method ,_ ,_ ,_) cont))
+            (let ((method (nth 1 cont)))
               (if (keywordp method)
                   (setq method (substring (symbol-name method) 1)))
               ;; TODO: also set the depth
@@ -766,9 +787,9 @@ Move point to end of buffer.")
         (let ((inhibit-read-only t))
           (insert "\n----------b---y---e---b---y---e----------\n")))
       ;; Cancel outstanding timers
-      (mapc (jsonrpc-lambda (_id _method _success-fn _error-fn timer)
-              (when timer (cancel-timer timer)))
-            (jsonrpc--continuations connection))
+      (dolist (cont (jsonrpc--continuations connection))
+        (jsonrpc--finish-request cont 'jsonrpc-disconnect)
+        (when-let* ((timer (nth 4 cont))) (cancel-timer timer)))
       (maphash (lambda (_ triplet)
                  (pcase-let ((`(,_ ,timer ,_) triplet))
                    (when timer (cancel-timer timer))))
@@ -776,7 +797,7 @@ Move point to end of buffer.")
       (process-put proc 'jsonrpc-sentinel-cleanup-started t)
       (unwind-protect
           ;; Call all outstanding error handlers
-          (mapc (jsonrpc-lambda (_id _method _success-fn error-fn _timer)
+          (mapc (jsonrpc-lambda (_id _method _success-fn error-fn _timer &optional _ticket)
                   (funcall error-fn '(:code -1 :message "Server died")))
                 (jsonrpc--continuations connection))
         (jsonrpc--message "Server exited with status %s" (process-exit-status proc))
@@ -896,24 +917,25 @@ Move point to end of buffer.")
                                     (list conn msg))
                 (timer-activate timer))))))))
 
-(defun jsonrpc--remove (conn id &optional deferred-spec)
+(defun jsonrpc--remove (conn id &optional deferred-spec outcome)
   "Cancel CONN's continuations for ID, including its timer, if it exists.
 Also cancel \"deferred actions\" if DEFERRED-SPEC.
-Return the full continuation (ID SUCCESS-FN ERROR-FN TIMER)"
+Record OUTCOME for an asynchronous request, defaulting to cancellation.
+Return the continuation (ID METHOD SUCCESS-FN ERROR-FN TIMER TICKET)."
   (with-slots ((conts -continuations) (defs -deferred-actions)) conn
     (if deferred-spec (remhash deferred-spec defs))
     (when-let* ((ass (assq id conts)))
-      (cl-destructuring-bind (_ _ _ _ timer) ass
-        (when timer (cancel-timer timer)))
+      (jsonrpc--finish-request ass (or outcome 'jsonrpc-cancel))
+      (when-let* ((timer (nth 4 ass))) (cancel-timer timer))
       (setf conts (delete ass conts))
       ass)))
 
-(defun jsonrpc--schedule (conn id method success-fn error-fn timer)
-  (push (list id method success-fn error-fn timer)
+(defun jsonrpc--schedule (conn id method success-fn error-fn timer &optional ticket)
+  (push (list id method success-fn error-fn timer ticket)
         (jsonrpc--continuations conn)))
 
 (defun jsonrpc--continue (conn id &optional cont result error)
-  (pcase-let* ((`(,cont-id ,_method ,success-fn ,error-fn ,_timer)
+  (pcase-let* ((`(,cont-id ,_method ,success-fn ,error-fn . ,_)
                 cont)
                (head (pop (jsonrpc--scontrol conn)))
                (anxious (cdr head)))
@@ -975,7 +997,8 @@ TIMEOUT is nil)."
                          (run-with-timer
                           timeout nil
                           (lambda ()
-                            (jsonrpc--remove connection id (list deferred buf))
+                            (jsonrpc--remove connection id (list deferred buf)
+                                             'jsonrpc-timeout)
                             (jsonrpc--event
                              connection 'internal
                              :log-text (format "timed-out request '%s'" method)
@@ -1004,32 +1027,35 @@ TIMEOUT is nil)."
         (cl-return-from jsonrpc--async-request-1 (list id timer))))
     ;; Really send it thru the wire
     ;;
-    (apply #'jsonrpc-connection-send connection
-           :id id
-           :method method
-           (unless (eq params :jsonrpc-omit) `(:params ,params)))
-    ;; Setup some control structures
-    ;;
-    (when sync-request
-      (push `((:local ,id)) (jsonrpc--scontrol connection)))
+    (let ((ticket (and (not sync-request)
+                       (bound-and-true-p jank-profiler-enabled)
+                       (internal--jank-request-start))))
+      (apply #'jsonrpc-connection-send connection
+             :id id
+             :method method
+             (unless (eq params :jsonrpc-omit) `(:params ,params)))
+      ;; Setup some control structures
+      ;;
+      (when sync-request
+        (push `((:local ,id)) (jsonrpc--scontrol connection)))
 
-    (jsonrpc--schedule
-     connection id method
-     (or success-fn
-         (lambda (&rest _ignored)
-           (jsonrpc--event
-            connection 'internal
-            :log-text (format "success ignored")
-            :id id)))
-     (or error-fn
-         (jsonrpc-lambda (&key code message &allow-other-keys)
-           (jsonrpc--event
-            connection 'internal
-            :log-text (format "error %s ignored: %s ignored"
-                              code message)
-            :id id)))
-     (funcall maybe-timer))
-    (list id timer)))
+      (jsonrpc--schedule
+       connection id method
+       (or success-fn
+           (lambda (&rest _ignored)
+             (jsonrpc--event
+              connection 'internal
+              :log-text (format "success ignored")
+              :id id)))
+       (or error-fn
+           (jsonrpc-lambda (&key code message &allow-other-keys)
+             (jsonrpc--event
+              connection 'internal
+              :log-text (format "error %s ignored: %s ignored"
+                                code message)
+              :id id)))
+       (funcall maybe-timer) ticket)
+      (list id timer))))
 
 (defun jsonrpc--message (format &rest args)
   "Message out with FORMAT with ARGS."

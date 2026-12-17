@@ -1315,7 +1315,8 @@ static const char *const jank_names[] = {
   "cocoa-update-end", "shape", "glyph", "metal-submit", "metal-present",
   "allocation", "metal-queue", "metal-drawable", "metal-encode",
   "metal-gpu", "metal-display", "metal-coalesced", "metal-offer", "metal-skipped",
-  "lsp", "eglot", "magit", "remote-rpc"
+  "jsonrpc-reply", "jsonrpc-error", "jsonrpc-timeout", "jsonrpc-cancel",
+  "jsonrpc-disconnect", "jsonrpc-dispatch", "lsp", "eglot", "magit", "remote-rpc"
 };
 static_assert (ARRAYELTS (jank_names) == JANK_COUNT);
 
@@ -1409,14 +1410,50 @@ Each reader has an independent cursor.  Reads never consume events.  */)
   return jank_events_since (cursor, true);
 }
 
+DEFUN ("internal--jank-request-start", Finternal__jank_request_start,
+       Sinternal__jank_request_start, 0, 0, 0,
+       doc: /* Return a numeric ticket for an asynchronous JSON-RPC request.
+Return nil when profiling is off or outside the main thread.  */)
+  (void)
+{
+  if (!jank_profiler_enabled || !main_thread_p (current_thread))
+    return Qnil;
+  struct jank_request r = jank_request_start ();
+  return CALLN (Fvector, make_uint (r.input), make_uint (r.start),
+                make_uint (r.generation));
+}
+
+DEFUN ("internal--jank-request-end", Finternal__jank_request_end,
+       Sinternal__jank_request_end, 2, 2, 0,
+       doc: /* Record elapsed time for TICKET with JSON-RPC OUTCOME.
+A profiler reset invalidates outstanding tickets.  */)
+  (Lisp_Object ticket, Lisp_Object outcome)
+{
+  if (!jank_profiler_enabled || !main_thread_p (current_thread) || NILP (ticket))
+    return Qnil;
+  CHECK_VECTOR (ticket);
+  if (ASIZE (ticket) != 3)
+    error ("Invalid request ticket");
+  struct jank_request r = {check_uinteger_max (AREF (ticket, 0), UINT64_MAX),
+                           check_uinteger_max (AREF (ticket, 1), UINT64_MAX),
+                           check_uinteger_max (AREF (ticket, 2), UINT64_MAX)};
+  for (int k = JANK_REPLY; k <= JANK_DISCONNECT; ++k)
+    if (EQ (outcome, intern (jank_names[k])))
+      {
+        jank_request_end (r, k);
+        return Qnil;
+      }
+  error ("Unknown request outcome");
+}
+
 DEFUN ("jank-profiler-call", Fjank_profiler_call, Sjank_profiler_call,
        2, MANY, 0,
        doc: /* Measure FUNCTION applied to ARGS under service KIND.
-KIND must be one of lsp, eglot, magit or remote-rpc.
+KIND must be one of jsonrpc-dispatch, lsp, eglot, magit or remote-rpc.
 usage: (jank-profiler-call KIND FUNCTION &rest ARGS)  */)
   (ptrdiff_t nargs, Lisp_Object *args)
 {
-  for (int k = JANK_LSP; k < JANK_COUNT; ++k)
+  for (int k = JANK_DISPATCH; k < JANK_COUNT; ++k)
     if (EQ (args[0], intern (jank_names[k])))
       {
         specpdl_ref depth = SPECPDL_INDEX ();
@@ -14009,6 +14046,8 @@ This is effective only in `noninteractive' sessions.  */);
   defsubr (&Sjank_profiler_read);
   defsubr (&Sjank_profiler_reset);
   defsubr (&Sjank_profiler_call);
+  defsubr (&Sinternal__jank_request_start);
+  defsubr (&Sinternal__jank_request_end);
 #endif
   DEFVAR_INT ("command-jank-threshold", command_jank_threshold,
               doc: /* Minimum elapsed milliseconds for `command-jank-samples'.

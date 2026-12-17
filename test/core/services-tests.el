@@ -23,6 +23,7 @@
   (let ((events '([1 0 1 keyboard 0 0 0 0]
                   [3 2 1 layout 0 8000000 8000000 0]
                   [2 0 1 redisplay 0 9000000 1000000 0]
+                  [5 0 1 jsonrpc-reply 1000000 9000000 0 0]
                   [6 0 5 command 10000000 3000000 3000000 0]
                   [7 0 1 metal-submit 11000000 500000 500000 4]
                   [8 0 1 metal-present 9000000 7000000 7000000 4])))
@@ -112,6 +113,63 @@
     (let ((jank-profiler-enabled nil))
       (jank-profiler-call 'lsp #'ignore))
     (should-not (jank-profiler-events))))
+
+(ert-deftest cf-jank-jsonrpc ()
+  (require 'jsonrpc)
+  (let ((conn (make-instance 'jsonrpc-connection :name "cf-jank-async"
+                             :events-buffer-config '(:size 0)))
+        (jank-profiler-enabled t)
+        results)
+    (unwind-protect
+        (cl-letf (((symbol-function 'jsonrpc-connection-send) #'ignore))
+          (cl-labels
+              ((send ()
+                 (car (jsonrpc-async-request
+                       conn :private-method '(:secret "private-text")
+                       :success-fn (lambda (value) (push value results))
+                       :error-fn (lambda (value) (push value results))
+                       :timeout nil)))
+               (outcomes ()
+                 (seq-filter (lambda (e) (memq (aref e 3)
+                                               '(jsonrpc-reply jsonrpc-error
+                                                 jsonrpc-timeout jsonrpc-cancel
+                                                 jsonrpc-disconnect)))
+                             (jank-profiler-events))))
+            (jank-profiler-reset)
+            (let* ((first (send)) (second (send)) (third (send)))
+              (jsonrpc-connection-receive conn (list :id second :result "private-result"))
+              (jsonrpc-connection-receive conn (list :id first :error '(:code 3)))
+              (jsonrpc-forget-pending-continuations conn)
+              (jsonrpc-connection-receive conn (list :id third :result 0)))
+            (should (equal results '((:code 3) "private-result")))
+            (let ((events (outcomes)))
+              (should (equal (mapcar (lambda (e) (aref e 3)) events)
+                             '(jsonrpc-reply jsonrpc-error jsonrpc-cancel)))
+              (should (>= (aref (car events) 4) (aref (cadr events) 4)))
+              (dolist (event events)
+                (should (zerop (aref event 6)))
+                (should (zerop (aref event 1)))))
+            (should (assq 'jsonrpc-dispatch (jank-profiler-summary)))
+            (should-not (string-match-p "private-" (jank-profiler-export)))
+            (let ((old (send)))
+              (jank-profiler-reset)
+              (jsonrpc-connection-receive conn (list :id old :result t)))
+            (let ((disabled (let ((jank-profiler-enabled nil)) (send))))
+              (jsonrpc-connection-receive conn (list :id disabled :result t)))
+            (should-not (outcomes))
+            (let ((id (send)))
+              (jsonrpc--finish-request (assq id (jsonrpc--continuations conn))
+                                       'jsonrpc-disconnect)
+              (jsonrpc-forget-pending-continuations conn))
+            (let (expired)
+              (jsonrpc-async-request conn :test nil :timeout 0.01
+                                     :timeout-fn (lambda () (setq expired t)))
+              (with-timeout (2 (ert-fail "Timeout callback did not run"))
+                (while (not expired) (accept-process-output nil 0.01))))
+            (should (equal (mapcar (lambda (e) (aref e 3)) (outcomes))
+                           '(jsonrpc-disconnect jsonrpc-timeout)))))
+      (when (buffer-live-p (jsonrpc--events-buffer conn))
+        (kill-buffer (jsonrpc--events-buffer conn))))))
 
 (ert-deftest cf-jank-completion-cursor ()
   (let ((jank-profiler-enabled t)

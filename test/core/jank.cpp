@@ -32,6 +32,19 @@ int main ()
   jank_unwind_command (command);
   check (jank_size () == 2 && jank_get (0).parent == command);
   jank_clear ();
+  jank_input ();
+  auto request = jank_request_start ();
+  jank_input ();
+  auto filter = jank_open (JANK_FILTER);
+  jank_request_end (request, JANK_REPLY);
+  jank_close (filter);
+  check (jank_size () == 4 && jank_get (2).kind == JANK_REPLY);
+  check (jank_get (2).input == jank_get (0).id && !jank_get (2).exclusive);
+  check (!jank_get (2).parent && !jank_get (2).frame);
+  check (jank_get (3).exclusive == jank_get (3).duration);
+  jank_clear ();
+  jank_request_end (request, JANK_TIMEOUT);
+  check (!jank_size ());
   uint64_t ids[128];
   for (auto &id : ids)
     check ((id = jank_open (JANK_WAIT)) != 0);
