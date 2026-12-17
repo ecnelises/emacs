@@ -107,6 +107,77 @@
       (undo-only 1)
       (should (equal old (buffer-string))))))
 
+(ert-deftest core-file-async-replace-matched-output ()
+  ;; The mismatch shifts the suffix by three bytes.  Preserve the
+  ;; partial delivery before it, and coalesce matching suffix spans.
+  (let* ((head (make-string 180000 ?a))
+         (tail (make-string 220000 ?z))
+         (new (concat head "𠀀" tail))
+         (old (concat head "x" tail))
+         (read-process-output-max 8192)
+         (receive (symbol-function 'cf-emacs--receive-match))
+         (hits 0) (shared 0))
+    (core-with-read-file (encode-coding-string new 'utf-8-unix)
+      (insert old)
+      (cl-letf (((symbol-function 'cf-emacs--receive-match)
+                 (lambda (state match)
+                   (cl-incf hits)
+                   (funcall receive state match)
+                   (setq shared (max shared (length (cf-emacs--read-fragments state)))))))
+        (should (= 1 (core-read-result path nil 'replace))))
+      (should (> hits 2))
+      (should (<= shared 3))
+      (should (equal new (buffer-string)))
+      (undo-only 1)
+      (should (equal old (buffer-string))))))
+
+(ert-deftest core-file-async-replace-wrapped-filter ()
+  (core-with-read-file (make-string 300000 ?a)
+    (insert (make-string 300000 ?a))
+    (let ((seen 0) other)
+      (should
+       (= 0 (core-read-result
+             path
+             (lambda (process)
+               (let ((original (process-filter process)))
+                 (set-process-filter
+                  process (lambda (p data)
+                            (cl-incf seen)
+                            (unless (stringp data) (setq other t))
+                            (funcall original p data)))))
+             'replace)))
+      (should (> seen 1))
+      (should-not other))))
+
+(ert-deftest core-file-async-replace-output-lifetime ()
+  ;; A pending comparison keeps its snapshot alive.  A filter switch
+  ;; must drop it before delivering any bytes to a new consumer.
+  (dolist (switch '(nil t))
+    (core-with-read-file (make-string 131072 ?a)
+      (let* ((read-process-output-max 8192)
+             deliveries
+             (receive (lambda (_ data) (push data deliveries)))
+             (proc (make-process :name "cf-match-test" :buffer nil
+                                 :command (list "cat" path) :coding 'no-conversion
+                                 :connection-type 'pipe :filter receive :noquery t
+                                 :sentinel #'ignore)))
+        (unwind-protect
+            (progn
+              (should (internal--process-match-next-output
+                       proc (internal--snapshot-fragment (make-string 131072 ?a)) 0 131072))
+              (when switch (set-process-filter proc (lambda (p data) (funcall receive p data))))
+              (garbage-collect)
+              (with-timeout (5 (ert-fail "Pipe timeout"))
+                (while (process-live-p proc) (accept-process-output proc 0.05)))
+              (setq deliveries (nreverse deliveries))
+              (should (> (length deliveries) 1))
+              (if switch
+                  (should (stringp (car deliveries)))
+                (pcase-let ((`[,bytes ,chars ,origin ,prefix ,suffix] (car deliveries)))
+                  (should (and (= bytes chars) (zerop origin) prefix suffix))))
+              (should (seq-every-p #'stringp (cdr deliveries))))
+          (when (process-live-p proc) (delete-process proc)))))))
+
 (ert-deftest core-file-async-replace-failure ()
   (dolist (action '(cancel narrow change hook stale))
     (core-with-read-file "new"

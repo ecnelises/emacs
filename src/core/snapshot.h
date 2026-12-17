@@ -223,6 +223,12 @@ bool emacs_rope_copy (const struct emacs_rope *, size_t start, size_t end,
    must be disjoint from the root and must not be shared or file-backed.  */
 bool emacs_rope_materialize (const struct emacs_rope *, size_t start, size_t end,
                              unsigned char *dest);
+/* Match a complete scalar-aligned byte range and return its character
+   offset and length.  No storage is allocated or retained.  */
+bool emacs_rope_match_bytes (const struct emacs_rope *base, size_t offset,
+                             const unsigned char *data, size_t bytes,
+                             size_t *origin, size_t *characters);
+
 /* Match a decoded block with BEFORE and AFTER bytes elsewhere in the
    stream.  PREFIX and SUFFIX count complete scalars and can overlap.
    ORIGIN is the source character offset for a full suffix match.  */

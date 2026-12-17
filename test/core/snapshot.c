@@ -246,6 +246,16 @@ block_matching (void)
   size_t allocated;
   struct emacs_rope *base = emacs_rope_from_utf8 (text, 3 * n, &allocated);
   CHECK (base);
+  /* An exact pipe read can span leaves but cannot split a scalar.  */
+  size_t origin, chars;
+  CHECK (emacs_rope_match_bytes (base, n - 3, text + n - 3, 9, &origin, &chars));
+  CHECK (origin == n - 3 && chars == 4);
+  CHECK (!emacs_rope_match_bytes (base, n - 3, text + n - 3, 4, &origin, &chars));
+  CHECK (!emacs_rope_match_bytes (base, n, text + n, 8, &origin, &chars));
+  CHECK (!emacs_rope_match_bytes (base, SIZE_MAX, text, 1, &origin, &chars));
+  CHECK (!emacs_rope_match_bytes (base, 1, text, SIZE_MAX, &origin, &chars));
+  CHECK (!emacs_rope_match_bytes (base, 0, text, 0, &origin, &chars));
+  CHECK (!emacs_rope_match_bytes (base, n - 2, text, 7, &origin, &chars));
   for (size_t before = 0; before <= 7; ++before)
     {
       size_t after = n - 11;

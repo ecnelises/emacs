@@ -2796,6 +2796,55 @@ key-to-display latency and GPU presentation require separate tests.
 | 16 | 6.831 | 35.963 | 7.296 | 4.095 |
 | 100 | 38.647 | 209.471 | 38.901 | 4.571 |
 
+#### Comparing pipe output before allocating strings
+
+After the version header the private replacement filter can ask the
+process to compare its next binary delivery with the immutable base
+snapshot. The process owns a traced Lisp reference and two byte counts.
+Changing filters, closing the process or consuming a read clears that
+request. The C++ matcher borrows bytes only during comparison. It checks
+every byte across leaf boundaries at both possible offsets, aligned
+with the beginning and end of the decoded stream.
+
+When an entire delivery of at least 4096 bytes matches on Unicode scalar
+boundaries, the private filter receives the length, scalar count, source
+offset and matching sides. It can advance the prefix or extend a shared
+suffix without allocating a payload string or indexing a duplicate
+fragment. A change between matching sides still needs an exact partial
+comparison. Any earlier pending bytes must decode completely before the
+matched run. Adjacent references to the same source range are coalesced.
+Short reads, split scalars and changed data follow the ordinary string
+and fragment path. A wrapper installed with `set-process-filter` keeps
+receiving strings. No public Elisp or Scheme interface changes.
+
+The following comparison uses the same executable for both runs. Load
+`test/core/file-async-benchmark.el` with `-Q`, using batch mode for
+Terminal and a fresh window for Cocoa. Each benchmark performs three
+replacements in a 100 MiB document. Collection counts and GC time are
+medians inside the timed region, excluding the explicit collection
+before each trial. No GC settings are changed.
+
+```elisp
+(let ((standard-output 'external-debugging-output))
+  (cl-letf (((symbol-function 'internal--process-match-next-output) #'ignore))
+    (core-benchmark-file-replace 100 t))
+  (core-benchmark-file-replace 100 t))
+```
+
+| Editor | Delivery | Median ms | Worst timer interval ms | Collections | GC ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Terminal | Strings | 191.269 | 4.399 | 33 | 92.775 |
+| Terminal | Matched runs | 81.298 | 1.394 | 0 | 0.000 |
+| Cocoa | Strings | 960.617 | 5.575 | 200 | 829.630 |
+| Cocoa | Matched runs | 98.423 | 1.388 | 0 | 0.000 |
+
+The separate `bench-cocoa-replace` workload measured 104.728 ms median
+asynchronous wall time and 0.710 ms median key queue time, compared
+with 980.338 ms and 0.814 ms at 0da2cd8cccd. All 24 presentations were
+skipped in the occluded session. The full file still crosses the pipe.
+Results depend on delivery boundaries and how much text matches.
+Heavy edits and fragmented reads can still generate significant GC work.
+
 ### Asynchronous file visits
 
 Run `M-x cf-emacs-find-file-async` to open an existing local UTF-8 file.

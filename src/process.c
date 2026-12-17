@@ -381,9 +381,20 @@ pset_encoding_buf (struct Lisp_Process *p, Lisp_Object val)
 {
   p->encoding_buf = val;
 }
+#ifdef EMACS_CORE
+static void
+pset_snapshot_output (struct Lisp_Process *p, Lisp_Object val)
+{
+  p->snapshot_output = val;
+}
+#endif
+
 static void
 pset_filter (struct Lisp_Process *p, Lisp_Object val)
 {
+#ifdef EMACS_CORE
+  pset_snapshot_output (p, Qnil);
+#endif
   p->filter = NILP (val) ? Qinternal_default_process_filter : val;
 }
 static void
@@ -5086,6 +5097,9 @@ deactivate_process (Lisp_Object proc)
       p->read_output_skip = 0;
     }
 
+#ifdef EMACS_CORE
+  pset_snapshot_output (p, Qnil);
+#endif
   /* Stop callbacks before the OS can reuse the descriptor.  */
   if (snapshot_pending (p))
     {
@@ -6832,6 +6846,57 @@ read_and_insert_process_output (struct Lisp_Process *p, char *buf,
 				    before, before_byte, opoint, opoint_byte);
 }
 
+#ifdef EMACS_CORE
+DEFUN ("internal--process-match-next-output", Finternal__process_match_next_output,
+       Sinternal__process_match_next_output, 4, 4, 0,
+       doc: /* Compare the next binary pipe delivery from PROCESS to STORAGE.
+BEFORE counts decoded bytes already received, REMAINING includes the
+next delivery.  A matching block on scalar boundaries is delivered as
+[BYTES CHARACTERS ORIGIN PREFIX SUFFIX] instead of a string.  Changing
+the filter cancels the request.  Used by the private file reader.  */)
+  (Lisp_Object process, Lisp_Object storage, Lisp_Object before, Lisp_Object remaining)
+{
+  CHECK_PROCESS (process);
+  CHECK_FIXNAT (before);
+  CHECK_FIXNAT (remaining);
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    error ("Expected snapshot storage");
+  struct Lisp_Process *p = XPROCESS (process);
+  if (p->pid <= 0 || p->infd < 0 || p->pty_in || !EQ (p->childp, Qt)
+      || !EQ (p->decode_coding_system, Qno_conversion)
+      || EQ (p->filter, Qt) || EQ (p->filter, Qinternal_default_process_filter))
+    return Qnil;
+  p->match_before = XFIXNAT (before);
+  p->match_remaining = XFIXNAT (remaining);
+  pset_snapshot_output (p, storage);
+  return Qt;
+}
+
+/* Consume the request before dispatch, including on a short read.  Do
+   not borrow a Lisp object or the process read buffer across a callback.  */
+static Lisp_Object
+match_process_output (struct Lisp_Process *p, const unsigned char *data,
+                      ptrdiff_t bytes, struct coding_system *coding)
+{
+  Lisp_Object storage = p->snapshot_output;
+  pset_snapshot_output (p, Qnil);
+  if (bytes < 4096 || bytes > p->match_remaining
+      || !EQ (CODING_ID_NAME (coding->id), Qno_conversion))
+    return Qnil;
+  const struct Lisp_Snapshot *base = XSNAPSHOT (storage);
+  ptrdiff_t left = p->match_before, right = base->bytes - p->match_remaining;
+  size_t origin, count;
+  bool prefix = emacs_rope_match_bytes (base->rope, left, data, bytes, &origin, &count);
+  bool suffix = right == left ? prefix
+    : (right >= 0 && emacs_rope_match_bytes (base->rope, right, data, bytes,
+                                             &origin, &count));
+  if (!prefix && !suffix)
+    return Qnil;
+  return CALLN (Fvector, make_fixnum (bytes), make_fixnum (count),
+                make_fixnum (origin), prefix ? Qt : Qnil, suffix ? Qt : Qnil);
+}
+#endif
+
 static void
 read_and_dispose_of_process_output (struct Lisp_Process *p, char *chars,
 				    ssize_t nbytes,
@@ -6878,12 +6943,25 @@ read_and_dispose_of_process_output (struct Lisp_Process *p, char *chars,
     read_and_insert_process_output (p, chars, nbytes, coding);
   else
     {
-      decode_coding_c_string (coding, (unsigned char *) chars, nbytes, Qt);
-      text = coding->dst_object;
-
-      read_process_output_set_last_coding_system (p, coding);
-
-      if (SBYTES (text) > 0)
+      text = Qnil;
+#ifdef EMACS_CORE
+      if (!NILP (p->snapshot_output))
+        {
+          text = match_process_output (p, (unsigned char *) chars, nbytes, coding);
+          if (!NILP (text))
+            {
+              record_gc_roots (&text, 1);
+              Vlast_coding_system_used = Qno_conversion;
+            }
+        }
+#endif
+      if (NILP (text))
+        {
+          decode_coding_c_string (coding, (unsigned char *) chars, nbytes, Qt);
+          text = coding->dst_object;
+          read_process_output_set_last_coding_system (p, coding);
+        }
+      if (VECTORP (text) || SBYTES (text) > 0)
 	/* FIXME: It's wrong to wrap or not based on debug-on-error, and
 	   sometimes it's simply wrong to wrap (e.g. when called from
 	   accept-process-output).  */
@@ -9397,6 +9475,9 @@ sentinel or a process filter function has an error.  */);
   defsubr (&Sset_process_datagram_address);
 #endif
   defsubr (&Saccept_process_output);
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__process_match_next_output);
+#endif
   defsubr (&Sprocess_send_region);
 #ifdef HAVE_SNAPSHOT_PIPE
   defsubr (&Sinternal__process_send_snapshot);

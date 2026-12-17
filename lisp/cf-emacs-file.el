@@ -12,6 +12,8 @@
 (declare-function internal--snapshot-fragment "editfns.c" (text))
 (declare-function internal--snapshot-utf8-chunks "editfns.c" (chunks limit))
 
+(declare-function internal--process-match-next-output "process.c"
+                  (process storage before remaining))
 (declare-function internal--snapshot-match-block "editfns.c" (storage block before after))
 (declare-function internal--snapshot-slice "editfns.c" (storage start end))
 (declare-function internal--snapshot-load "editfns.c" (fragment))
@@ -31,6 +33,14 @@
 (defconst cf-emacs--read-max-deliveries 1024
   "Maximum number of pipe strings retained before indexing a fragment.")
 
+(defun cf-emacs--remember-run (state start count origin)
+  "Keep COUNT matched characters at START from ORIGIN in STATE."
+  (let ((last (car (cf-emacs--read-fragments state))))
+    (if (and last (integerp (aref last 2)) (= start (aref last 1))
+             (= origin (+ (aref last 2) (- start (aref last 0)))))
+        (aset last 1 (+ start count))
+      (push (vector start (+ start count) origin) (cf-emacs--read-fragments state)))))
+
 (defun cf-emacs--match-read (state storage count before after)
   "Compare COUNT characters of STORAGE in STATE, with BEFORE and AFTER bytes."
   (pcase-let* ((base (cf-emacs--read-base state))
@@ -44,8 +54,9 @@
     ;; A later mismatch can make a matching block part of the edit.
     ;; Remember its original coordinates instead of holding a second copy.
     (unless (= (+ start count) (cf-emacs--read-prefix state))
-      (push (vector start (+ start count) (if (= right count) origin storage))
-            (cf-emacs--read-fragments state)))))
+      (if (= right count)
+          (cf-emacs--remember-run state start count origin)
+        (push (vector start (+ start count) storage) (cf-emacs--read-fragments state))))))
 
 (defun cf-emacs--replacement-read (state old-size)
   "Return a single edit for STATE against OLD-SIZE characters, or nil."
@@ -99,6 +110,35 @@
         (setf (cf-emacs--read-deliveries state) (length chunks))))
     (setf (cf-emacs--read-chunks state) (nreverse chunks)
           (cf-emacs--read-pending state) pending)))
+
+(defun cf-emacs--receive-match (state match)
+  "Consume a verified scalar-aligned MATCH from the private process filter."
+  ;; The match starts on a complete scalar.  Pending earlier bytes must
+  ;; therefore end on a complete scalar too, or this stream is invalid.
+  (when (> (cf-emacs--read-pending state) 0)
+    (cf-emacs--freeze-read state))
+  (pcase-let* ((`[,bytes ,count ,origin ,prefix ,suffix] match)
+               (before (cf-emacs--read-bytes state))
+               (after (- (cf-emacs--read-expected state) before bytes))
+               (start (cf-emacs--read-characters state))
+               (in-prefix (= start (cf-emacs--read-prefix state))))
+    (when (< after 0) (error "Excess file data"))
+    (cond
+     ((and in-prefix prefix)
+      ;; An overlapping suffix is clipped to the end of the prefix.
+      (cl-incf (cf-emacs--read-prefix state) count))
+     ((and (not in-prefix) suffix)
+      (cl-incf (cf-emacs--read-suffix state) count)
+      (cf-emacs--remember-run state start count origin))
+     (t
+      ;; At the transition we also need a partial match on the other
+      ;; side.  Slice shared leaves and use the ordinary block comparison.
+      (cf-emacs--match-read
+       state (internal--snapshot-slice (cf-emacs--read-base state)
+                                       origin (+ origin count))
+       count before after)))
+    (cl-incf (cf-emacs--read-characters state) count)
+    (cl-incf (cf-emacs--read-bytes state) bytes)))
 
 (defun cf-emacs--receive-read (state text)
   "Parse the file header and stage raw UTF-8 bytes from TEXT."
@@ -225,8 +265,8 @@ receives a cancellation error."
     (cf-emacs--abort-read process (process-get process 'cf-file-read)
                           '(error "File read cancelled"))))
 
-(defun cf-emacs--filter-read (process state target text)
-  "Stage TEXT from PROCESS in STATE while TARGET remains usable."
+(defun cf-emacs--filter-read (process state target text filter)
+  "Stage TEXT received by FILTER from PROCESS while TARGET remains usable."
   (condition-case err
       (progn
         ;; A temporary restriction can be restored.  A dead buffer or
@@ -238,7 +278,19 @@ receives a cancellation error."
                             (buffer-chars-modified-tick buffer)))
               (error (if (cf-emacs--read-base state) "File replacement target changed"
                        "File insertion target changed")))))
-        (cf-emacs--receive-read state text))
+        (if (vectorp text)
+            (cf-emacs--receive-match state text)
+          (cf-emacs--receive-read state text))
+        ;; A wrapper installed by a caller must still receive strings.
+        (when (and (cf-emacs--read-base state)
+                   (cf-emacs--read-expected state)
+                   (eq (process-filter process) filter)
+                   (fboundp 'internal--process-match-next-output))
+          (let* ((before (cf-emacs--read-bytes state))
+                 (remaining (- (cf-emacs--read-expected state) before)))
+            (when (>= remaining 4096)
+              (internal--process-match-next-output
+               process (cf-emacs--read-base state) before remaining)))))
     ((error quit) (cf-emacs--abort-read process state err))))
 
 (defun cf-emacs--read-file (path finish callback &optional target replace)
@@ -267,14 +319,17 @@ TARGET captures the destination.  Detect coding for REPLACE and visits."
                                               read-state)
                                    ((error quit) err)))
                            (cf-emacs--discard-read read-state)))))))
+         (filter (letrec ((receive
+                            (lambda (p text)
+                              (when state (cf-emacs--filter-read p state target text receive)))))
+                   receive))
          (process
           (make-process
            :name "cf-read-file" :buffer nil
            :command (if (cf-emacs--read-visit state)
                         (list reader path "--visit") (list reader path))
            :connection-type 'pipe :coding 'no-conversion :noquery t
-           :filter (lambda (p text)
-                     (when state (cf-emacs--filter-read p state target text)))
+           :filter filter
            :sentinel sentinel)))
     (process-put process 'cf-file-read state)
     process))

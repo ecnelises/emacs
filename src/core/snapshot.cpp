@@ -2229,6 +2229,25 @@ emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
   return data ? data + (offset - start) : nullptr;
 }
 
+// A match against a published Unicode run proves both validity and
+// character count without allocating a second index.  A pipe read may
+// split a scalar at either end.  Leave those reads to the stream decoder.
+bool
+emacs_rope_match_bytes (const emacs_rope *base, size_t offset,
+                        const unsigned char *data, size_t n,
+                        size_t *origin, size_t *characters)
+{
+  if (!base || !data || !n || !origin || !characters
+      || !matches_run (*base, offset, {data, n}))
+    return false;
+  size_t end;
+  if (!emacs_rope_character_at_byte (base, offset, origin)
+      || !emacs_rope_character_at_byte (base, offset + n, &end))
+    return false;
+  *characters = end - *origin;
+  return true;
+}
+
 // Compare one independently validated file block against the source at
 // equal distances from either end.  The two matches may overlap.  The
 // caller clips them after it knows the full decoded character count.

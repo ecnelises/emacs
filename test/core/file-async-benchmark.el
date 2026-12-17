@@ -51,13 +51,13 @@
 
 (defun core-benchmark-file-replace (mib async)
   "Measure a one-character replacement in MIB MiB, using ASYNC or sync.
-Report median elapsed time and largest interval between 1 ms timer calls."
+Report median elapsed and GC times and largest interval between 1 ms timer calls."
   (let* ((line (concat (make-string 252 ?a) "漢\n"))
          (block (apply #'concat (make-list 4096 line)))
          (path (make-temp-file "cf-replace-"))
          (coding-system-for-write 'utf-8-dos)
          (coding-system-for-read 'utf-8-dos)
-         elapsed gaps)
+         elapsed gaps collections pauses)
     (unwind-protect
         (with-temp-buffer
           (dotimes (_ mib) (write-region block nil path t 'silent))
@@ -67,7 +67,8 @@ Report median elapsed time and largest interval between 1 ms timer calls."
             (dotimes (_ 3)
               (subst-char-in-region at (1+ at) ?a ?b)
               (garbage-collect)
-              (let* ((start (float-time)) (last start) (longest 0.0)
+              (let* ((gcs gcs-done) (gc-time gc-elapsed)
+                     (start (float-time)) (last start) (longest 0.0)
                      (sample (lambda ()
                                (let ((now (float-time)))
                                  (setq longest (max longest (- now last)) last now))))
@@ -84,15 +85,18 @@ Report median elapsed time and largest interval between 1 ms timer calls."
                       (funcall sample)
                       (push (* 1000 (- last start)) elapsed)
                       (push (* 1000 longest) gaps)
+                      (push (- gcs-done gcs) collections)
+                      (push (* 1000 (- gc-elapsed gc-time)) pauses)
                       (unless (and (equal result 1) (= (char-after at) ?a)
                                    (= (buffer-size) (* mib (length block))))
                         (error "Invalid replacement %S" result)))
                   (cancel-timer timer)
                   (when (and process (process-live-p process)) (delete-process process)))))))
       (delete-file path))
-    (princ (format "%d MiB %s median %.3f ms, worst gap %.3f ms\n"
+    (princ (format "%d MiB %s median %.3f ms, worst gap %.3f ms, GC %d / %.3f ms\n"
                    mib (if async "async" "sync") (nth 1 (sort elapsed #'<))
-                   (apply #'max gaps)))))
+                   (apply #'max gaps) (nth 1 (sort collections #'<))
+                   (nth 1 (sort pauses #'<))))))
 
 (defun core-benchmark-file-backup ()
   "Measure the first save of a small replacement for a 32 MiB file."

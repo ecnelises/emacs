@@ -119,6 +119,10 @@ struct Lisp_Process
     Lisp_Object gnutls_boot_parameters;
 #endif
 
+#ifdef EMACS_CORE
+    /* One-shot comparison for the private binary file reader.  */
+    Lisp_Object snapshot_output;
+#endif
     /* Queued literal input, t once sent, failed if interrupted.  */
     Lisp_Object snapshot_input;
 
@@ -141,6 +145,9 @@ struct Lisp_Process
     uintmax_t nbytes_read;
     /* Descriptor by which we write to this process.  */
     int outfd;
+#ifdef EMACS_CORE
+    ptrdiff_t match_before, match_remaining;
+#endif
     /* Next byte and exclusive end of the queued snapshot range.  */
     ptrdiff_t snapshot_offset, snapshot_end;
     /* Keep the pipe reserved for another nonblocking protocol frame.  */
