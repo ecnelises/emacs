@@ -132,6 +132,62 @@
                 (should (equal original (buffer-string)))
                 (should-not (internal--buffer-snapshot))))))))))
 
+(ert-deftest core-mixed-reload ()
+  (require 'cf-emacs-refactoring)
+  (ert-with-temp-file path
+    (let* ((before (concat (make-string 32767 ?a) "𠀀\n"))
+           (after (concat "漢\n" (make-string 65536 ?b)))
+           (original (concat before (byte-to-string 255) after))
+           (decoded (concat before "中" after))
+           (jank-profiler-enabled t))
+      (dolist (coding '(utf-8-unix utf-8-dos utf-16le-dos utf-16be-with-signature-unix))
+        (let ((coding-system-for-write coding)
+              (coding-system-for-read coding))
+          (write-region decoded nil path nil 'silent)
+          (dolist (keep '(nil t))
+            (with-temp-buffer
+              (let ((head (if keep (byte-to-string 254) "首")))
+                (insert head original "尾")
+                (narrow-to-region 2 (1- (point-max)))
+                (buffer-enable-undo)
+                (let* ((at (+ 2 (length before)))
+                       (left (copy-marker (1- at)))
+                       (right (copy-marker (+ at 3)))
+                       changes
+                       (after-change-functions
+                        (list (lambda (a b n) (push (list a b n) changes)))))
+                  (jank-profiler-reset)
+                  (should (= 1 (cadr (insert-file-contents path nil nil nil t))))
+                  (should-not (assq 'rope-materialize (jank-profiler-summary)))
+                  (should (internal--buffer-view-deferred-p t))
+                  (should (eq (not keep) (internal--buffer-view-deferred-p)))
+                  (should (equal changes (list (list at (1+ at) 0) (list at at 1))))
+                  (should (= left (1- at)))
+                  (should (= right (+ at 3)))
+                  (should (equal decoded (buffer-string)))
+                  (setq changes nil)
+                  (should (zerop (cadr (insert-file-contents path nil nil nil t))))
+                  (should-not changes)
+                  (primitive-undo 1 buffer-undo-list)
+                  (widen)
+                  (should (equal (buffer-string) (concat head original "尾")))
+                  (should-not (internal--buffer-snapshot)))))))))))
+
+(ert-deftest core-mixed-reload-escape-lookalike ()
+  ;; C1 BF encodes one byte8 escape internally but two invalid bytes on disk.
+  (ert-with-temp-file path
+    (let* ((coding-system-for-write 'no-conversion)
+           (coding-system-for-read 'utf-8-unix)
+           (prefix (make-string 65536 ?a))
+           (bytes (unibyte-string #xc1 #xbf))
+           (raw (concat prefix bytes prefix)))
+      (write-region raw nil path nil 'silent)
+      (with-temp-buffer
+        (insert prefix (byte-to-string 255) prefix)
+        (should (= 2 (cadr (insert-file-contents path nil nil nil t))))
+        (should (equal (buffer-string) (decode-coding-string raw 'utf-8-unix)))
+        (should-not (internal--buffer-snapshot))))))
+
 (ert-deftest core-encoding-random-ranges ()
   ;; Keep the seed local and independent of the editor's random state.
   (let* ((seed 51271)

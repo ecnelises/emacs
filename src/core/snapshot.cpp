@@ -1381,7 +1381,10 @@ try
       size_t first, last;
       if (!emacs_rope_character_at_byte (base, offset, &first)
           || !emacs_rope_character_at_byte (base, offset + matched, &last)
-          || !append_range (*result, *base, first, last))
+          || !append_range (*result, *base, first, last)
+          // A mixed base can match malformed input byte for byte.
+          // Retained full leaves bypass the strict edge scanner.
+          || result->index.mixed ())
         return false;
       offset += matched;
       matched = 0;

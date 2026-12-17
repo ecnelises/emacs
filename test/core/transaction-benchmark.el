@@ -1008,20 +1008,22 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
 
 (defun core-benchmark-reload-sharing (mib coding &optional mixed)
   "Time a one-byte reload of MIB decoded MiB with CODING.
-With MIXED, preserve CRLF and end with a bare LF.
+With MIXED t, preserve CRLF and end with a bare LF.
+With MIXED `escaped', repair one raw byte using CODING.
 Run once per process under /usr/bin/time -l for peak memory."
-  (let* ((line (if mixed (concat (make-string 251 ?a) "漢\r\n")
+  (let* ((escaped (eq mixed 'escaped))
+         (line (if (eq mixed t) (concat (make-string 251 ?a) "漢\r\n")
                  (concat (make-string 252 ?a) "漢\n")))
          (block (apply #'concat (make-list 4096 line)))
          (file (make-temp-file "reload-sharing"))
-         (coding-system-for-write (if mixed 'utf-8-unix 'utf-8-dos))
+         (coding-system-for-write (cond (escaped coding) (mixed 'utf-8-unix) (t 'utf-8-dos)))
          (coding-system-for-read coding)
          samples)
     (unwind-protect
         (with-temp-buffer
           ;; Keep the writer's own high-water mark small.
           (dotimes (i mib)
-            (write-region (if (and mixed (= i (1- mib)))
+            (write-region (if (and (eq mixed t) (= i (1- mib)))
                               (concat (substring block 0 -2) "!\n")
                             block)
                           nil file t 'silent))
@@ -1029,12 +1031,21 @@ Run once per process under /usr/bin/time -l for peak memory."
             (insert-file-contents file))
           (let ((at (1+ (/ (buffer-size) 2))))
             (dotimes (_ 5)
-              (subst-char-in-region at (1+ at) ?a ?b)
+              (if escaped
+                  (progn
+                    (goto-char at)
+                    (delete-char 1)
+                    (insert (byte-to-string 255))
+                    (unless (and (internal--buffer-view-deferred-p t)
+                                 (not (internal--buffer-snapshot)))
+                      (error "Expected mixed storage")))
+                (subst-char-in-region at (1+ at) ?a ?b))
               (garbage-collect)
               (let* ((start (current-time))
                      (n (cadr (insert-file-contents file nil nil nil t))))
                 (push (* 1000 (float-time (time-since start))) samples)
-                (unless (and (= n 1) (= (char-after at) ?a)
+                (unless (and (or (not escaped) (internal--buffer-view-deferred-p))
+                             (= n 1) (= (char-after at) ?a)
                              (= (buffer-size) (* mib (length block)))
                              (eq last-coding-system-used coding-system-for-write))
                   (error "Invalid reload %s" n))))))

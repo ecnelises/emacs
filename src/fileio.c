@@ -4403,11 +4403,11 @@ read_unicode_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
       if (utf16)
         part->rope = emacs_rope_reload_utf16 (
           read_unicode_block, &input, length, little, &format, &allocated,
-          current_buffer_rope (), BEGV_BYTE - BEG_BYTE, &retry);
+          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE, &retry);
       else
         part->rope = emacs_rope_reload (
           read_unicode_block, &input, length, &format, &allocated,
-          current_buffer_rope (), BEGV_BYTE - BEG_BYTE, &retry);
+          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE, &retry);
       if (retry == EMACS_UTF8_AUTO)
         break;
       xlseek (fd, *curpos, SEEK_SET, filename);
@@ -4973,7 +4973,7 @@ by calling `format-decode', which see.  */)
                  ordinary decoder to preserve the incomplete bytes.  */
               if (direct_utf8)
                 {
-                  struct text_reader text = text_reader_for (current_buffer);
+                  struct text_reader text = storage_reader_for (current_buffer);
                   if (file_change_boundary (&text, same_at_start, -1)
                       != same_at_start)
                     {
@@ -5013,7 +5013,7 @@ by calling `format-decode', which see.  */)
 	      break;
 	    }
 
-          struct text_reader text = text_reader_for (current_buffer);
+          struct text_reader text = storage_reader_for (current_buffer);
           ptrdiff_t limit = min (nread, same_at_end - same_at_start);
           ptrdiff_t bufpos = match_file_bytes (&text, same_at_start, NULL,
                                                read_buf, 0, limit, false);
@@ -5068,7 +5068,7 @@ by calling `format-decode', which see.  */)
          limiting either range, just as in the decoded comparison.  */
       if (!giveup_match_end)
         {
-          struct text_reader text = text_reader_for (current_buffer);
+          struct text_reader text = storage_reader_for (current_buffer);
           same_at_start = file_change_boundary (&text, same_at_start, -1);
         }
 
@@ -5099,7 +5099,7 @@ by calling `format-decode', which see.  */)
 
 	  /* Scan this bufferful from the end, comparing with
 	     the Emacs buffer.  */
-          struct text_reader text = text_reader_for (current_buffer);
+          struct text_reader text = storage_reader_for (current_buffer);
           ptrdiff_t matched = match_file_bytes (&text, same_at_end, NULL,
                                                 read_buf, nread, nread, true);
           same_at_end -= matched;
@@ -5121,7 +5121,7 @@ by calling `format-decode', which see.  */)
 
       if (!giveup_match_end)
         {
-          struct text_reader text = text_reader_for (current_buffer);
+          struct text_reader text = storage_reader_for (current_buffer);
           same_at_end = file_change_boundary (&text, same_at_end, 1);
           same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
 #ifdef EMACS_CORE
@@ -5210,9 +5210,11 @@ by calling `format-decode', which see.  */)
 
 #ifdef EMACS_CORE
       /* EOL and signature conversion change source offsets.  Decode the
-         entire selection before matching either end.  */
+         entire selection before matching either end.  Mixed roots
+         also need this validation for verbatim UTF-8, since matching
+         internal escape bytes are not valid file scalars.  */
       if (regular && !direct_utf8 && !disable_ascii_optimization
-          && !NILP (coding_system) && current_buffer_rope ()
+          && !NILP (coding_system) && buffer_storage_rope (current_buffer)
           && (coding_can_read_utf8 (&coding) || coding_can_read_utf16 (&coding)))
         {
           off_t start = curpos, wanted = end_offset - start;
@@ -5293,7 +5295,7 @@ by calling `format-decode', which see.  */)
 #endif
       coding_system = CODING_ID_NAME (coding.id);
       set_coding_system = true;
-      struct text_reader text = text_reader_for (current_buffer);
+      struct text_reader text = storage_reader_for (current_buffer);
       struct text_reader decoded;
 #ifdef EMACS_CORE
       if (!NILP (fragment))
@@ -5304,7 +5306,7 @@ by calling `format-decode', which see.  */)
       else
 #endif
         {
-          decoded = text_reader_for (XBUFFER (conversion_buffer));
+          decoded = storage_reader_for (XBUFFER (conversion_buffer));
           inserted = BUF_Z_BYTE (decoded.buffer) - BEG_BYTE;
         }
       /* Detection may have abandoned a partial raw comparison.  Compare

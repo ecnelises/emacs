@@ -4279,7 +4279,7 @@ character and a newline. Times are macOS medians of five calls to
 
 ### Sharing decoded runs during reload
 
-The synchronous C++ reader borrows the published Unicode root starting
+The synchronous C++ reader borrows the current storage root starting
 at the restriction's byte offset. It normalizes each 32 KiB block in
 private scratch space and compares it across old leaf boundaries. A
 match must start and end at scalar boundaries. Adjacent matches become
@@ -4307,6 +4307,42 @@ The baseline is 5dc761e25c4.
 | utf-8 | 100 | 54.221 | 44.561 | 241.0 | 138.8 |
 | utf-8 | 500 | 288.034 | 222.765 | 1058.5 | 547.3 |
 | utf-8 | 1024 | 549.838 | 450.708 | 2136.4 | 1091.2 |
+
+### Reloading over escaped bytes
+
+A mixed document can supply matching runs to the UTF-8 and UTF-16
+readers. Matching bytes alone cannot establish validity. For example,
+C1 BF represents a single internal byte escape but is invalid UTF-8 on
+disk. The strict reader validates clipped edges and checks the escape
+summary of retained leaves, including whole shared pages. A failure
+discards the draft and the ordinary decoder starts at the original
+file offset. The range-only verbatim shortcut still requires a strict
+Unicode root. Both ends of the decoded comparison use storage readers
+so even an escape outside the accessible range needs no writable view.
+
+The following macOS Terminal benchmark repairs one escape halfway
+through 100 MiB of decoded text. Each cell is the median of three fresh
+processes. Times cover the median of five reloads per process. Maximum
+RSS includes setup. Use the current benchmark file with each executable.
+
+```sh
+for trial in 1 2 3; do
+  for codec in utf-8-unix utf-8-dos utf-16le-dos; do
+    /usr/bin/time -l "$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-reload-sharing 100 '$codec 'escaped)"
+  done
+done
+```
+
+| Codec | db67786ede0 ms | Shared ms | Before RSS MiB | Shared RSS MiB |
+|---|---:|---:|---:|---:|
+| UTF-8 LF | 406.298 | 12.203 | 340.3 | 139.1 |
+| UTF-8 CRLF | 504.914 | 42.150 | 340.6 | 139.5 |
+| UTF-16LE CRLF | 696.963 | 172.939 | 347.3 | 155.3 |
+
+Reload still reads the file synchronously. Widespread mismatches and
+large shifts can require new leaves throughout the decoded version.
+Malformed files may require a full temporary conversion buffer.
 
 ### Mixed line endings during reload
 

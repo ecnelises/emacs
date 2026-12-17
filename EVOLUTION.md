@@ -30,6 +30,11 @@ that current text is Unicode. Rebuild the editor and portable dump
 together after the buffer layout change. See
 [private storage and measurements](BUFFER.md#private-storage-for-escaped-bytes).
 
+Regular file replacement with `insert-file-contents` can now share
+unchanged Unicode runs even when the buffer contains escaped bytes.
+The REPLACE argument, hook order and Scheme interface are unchanged.
+See [reload measurements](BUFFER.md#reloading-over-escaped-bytes).
+
 ### Live indirect views
 
 `make-indirect-buffer` now copies the current coordinates of the base

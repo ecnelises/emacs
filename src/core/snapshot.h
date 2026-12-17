@@ -73,8 +73,10 @@ struct emacs_rope *emacs_rope_from_sized_reader (
   emacs_utf8_reader read, void *context, size_t limit, size_t estimate,
   struct emacs_utf8_format *format, size_t *allocated);
 /* As above, borrowing BASE during the call to share equal decoded runs
-   starting at byte OFFSET.  Initialize RETRY to AUTO.  On a wrong EOL
-   prediction this returns NULL and sets RETRY to a new prediction.
+   starting at byte OFFSET.  BASE may contain escaped bytes, but
+   the result is always strict Unicode.  Initialize RETRY to AUTO.
+   On a wrong EOL prediction this returns NULL and sets RETRY
+   to a new prediction.
    Rewind before retrying.  Bound retries for concurrently changing
    files.  Success and all other errors reset RETRY to AUTO.  */
 struct emacs_rope *emacs_rope_reload (emacs_utf8_reader read, void *context,

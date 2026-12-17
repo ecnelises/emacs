@@ -152,6 +152,30 @@ mixed_storage (void)
   CHECK (emacs_rope_encoded_size (mixed, 0, size, (struct emacs_unicode_output) {0})
          == SIZE_MAX);
   size_t at = 17 * EMACS_ROPE_BLOCK_BYTES + 1;
+  /* Internal escapes can exactly match malformed input.  Neither a
+     retained full leaf nor a clipped edge may certify those bytes.  */
+  unsigned char *disk = malloc (size + 2);
+  CHECK (disk && emacs_rope_copy (mixed, 0, size + 2, disk));
+  struct emacs_utf8_format format = {EMACS_UTF8_LF, false};
+  enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+  struct emacs_utf8_chunk chunk = {disk, size + 2};
+  CHECK (!emacs_rope_reload (read_chunk, &chunk, chunk.size, &format, &n,
+                             mixed, 0, &retry));
+  CHECK (!n && !retry);
+  chunk = (struct emacs_utf8_chunk) {disk + at, 2};
+  CHECK (!emacs_rope_reload (read_chunk, &chunk, chunk.size, &format, &n,
+                             mixed, at, &retry));
+  CHECK (!n && !retry);
+  memcpy (disk + at, "é", 2);
+  chunk = (struct emacs_utf8_chunk) {disk, size + 2};
+  struct emacs_rope *reloaded = emacs_rope_reload (
+    read_chunk, &chunk, chunk.size, &format, &n, mixed, 0, &retry);
+  CHECK (reloaded && !emacs_rope_has_byte8 (reloaded));
+  CHECK (matches (reloaded, disk, size + 2));
+  CHECK (emacs_rope_copied (reloaded) == EMACS_ROPE_BLOCK_BYTES);
+  CHECK (emacs_rope_shared_pages (reloaded) > 0);
+  emacs_rope_release (reloaded);
+  free (disk);
   struct emacs_rope_edit_range del = {at, at + 1, NULL, 0, 0};
   struct emacs_rope *clean = emacs_rope_storage_edit (mixed, &del, false, &n);
   CHECK (clean && !emacs_rope_has_byte8 (clean));
