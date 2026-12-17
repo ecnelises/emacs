@@ -153,6 +153,13 @@ rewrite_branches ()
                                     escaped, sizeof escaped) == 4 + output.size ());
     check (escaped[0] == 193 && escaped[1] == 190 && escaped[2] == 193
            && escaped[3] == 191 && std::equal (output.begin (), output.end (), escaped + 4));
+    auto encoded = own (emacs_rope_encode_splice (
+      mixed.get (), at + 1, at + 3, joined.get (), at - 3, at + 36,
+      format, output.size () + 2, output.size () + 4, &bytes));
+    check (emacs_rope_has_byte8 (encoded.get ()) && emacs_rope_shared_pages (encoded.get ()));
+    auto stored = copy (mixed);
+    stored.replace (at + 2, 4, reinterpret_cast<const char *> (escaped), output.size () + 4);
+    check (copy (encoded) == stored && copy (joined) == text);
     auto stats = emacs_rope_line_statistics (joined.get ());
     check (stats.lines == 3 && stats.longest == text.size () - at - 32);
     current = joined;

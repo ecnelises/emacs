@@ -455,9 +455,13 @@ callers need no changes. See [buffer measurements](BUFFER.md#encoding-directly-i
 UTF-8, UTF-16 and raw text can also write byte escapes into a multibyte
 target, including in place, without an intermediate conversion buffer.
 The source remains pinned through sizing, hooks and publication. A
-seven-bit UTF-16 result keeps Unicode storage. Raw character escapes
-still require a contiguous destination. The return value continues to
-count external bytes. Elisp and Scheme interfaces are unchanged. See
+seven-bit UTF-16 result keeps Unicode storage. Indexed multibyte targets
+can keep escaped output in private Rope leaves, sharing untouched text
+even when the destination already contains byte escapes. Binary and
+unindexed targets, pinned writable views and staged legacy conversions
+still use contiguous storage. Whole-selection peak RSS and mixed UTF-16
+throughput remain costs to address. The return value counts external bytes.
+Elisp and Scheme interfaces are unchanged. See
 [escape handling and measurements](BUFFER.md#multibyte-targets-with-byte-escapes).
 
 ### Encoding into a separate buffer

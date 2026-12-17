@@ -83,6 +83,35 @@
             (unless binary
               (should (internal--buffer-view-deferred-p)))))))))
 
+(ert-deftest core-encoding-escaped-splice ()
+  (require 'cf-emacs-refactoring)
+  (let ((body (apply #'concat (make-list 6500 "中𠀀\0\n")))
+        (edge (make-string 20000 ?𠀀)))
+    (dolist (coding '(utf-8-dos utf-16le-with-signature-dos raw-text-mac))
+      (let ((expected (string-to-multibyte (encode-coding-string body coding))))
+        (dolist (kind '(same separate mixed))
+          (with-temp-buffer
+            (insert edge)
+            (when (eq kind 'mixed) (insert (byte-to-string 255)))
+            (let ((at (point)) (target (current-buffer)))
+              (when (eq kind 'same) (insert body))
+              (insert edge)
+              (goto-char at)
+              (jank-profiler-reset)
+              (if (eq kind 'same)
+                  (encode-coding-region at (+ at (length body)) coding)
+                (with-temp-buffer
+                  (insert body)
+                  (encode-coding-region 1 (point-max) coding target)))
+              (should (equal expected (buffer-substring at (+ at (length expected)))))
+              (should-not (assq 'rope-materialize (jank-profiler-summary)))
+              (delete-region at (+ at (length expected)))
+              (when (eq kind 'mixed)
+                (should (= (char-before at) (unibyte-char-to-multibyte 255)))
+                (delete-region (1- at) at))
+              (should (internal--buffer-view-deferred-p))
+              (should (equal (buffer-string) (concat edge edge))))))))))
+
 (ert-deftest core-encoding-target-recovery ()
   ;; Both a direct encoding and a staged conversion can restore the
   ;; original target's Unicode prefix and suffix on the very next edit.

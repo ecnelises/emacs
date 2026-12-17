@@ -1389,21 +1389,61 @@ write_encoded_region (Lisp_Object owner, const struct encoded_region *plan)
                                GPT_ADDR, plan->bytes) == (size_t) plan->bytes;
 }
 
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+static Lisp_Object
+encoded_candidate (Lisp_Object owner, const struct encoded_region *plan,
+                   ptrdiff_t from, ptrdiff_t to)
+{
+  if (plan->bytes == plan->chars || current_buffer->text->inhibit_shrinking
+      || !initialized)
+    return Qnil;
+  struct Lisp_Snapshot *next = begin_storage_edit ();
+  if (!next)
+    return Qnil;
+  size_t allocated;
+  next->rope = emacs_rope_encode_splice (
+    buffer_storage_rope (current_buffer), from - BEG, to - BEG,
+    XSNAPSHOT (owner)->rope, plan->start, plan->end, plan->format,
+    plan->chars, plan->bytes, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (plan->bytes);
+      error ("Inconsistent encoded region size");
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, next, PVEC_SNAPSHOT);
+  remember_raw_baseline ();
+  return result;
+}
+#endif
+
 void
 insert_encoded_region (Lisp_Object owner, const struct encoded_region *plan,
                        bool before_markers)
 {
   if (plan->bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
+  Lisp_Object candidate = Qnil;
+  specpdl_ref roots = SPECPDL_INDEX ();
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  candidate = encoded_candidate (owner, plan, PT, PT);
+  if (!NILP (candidate))
+    record_gc_roots (&candidate, 1);
+  else
+#endif
   if (plan->bytes > plan->chars)
     remember_raw_baseline ();
-  prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, plan->bytes);
-  if (!write_encoded_region (owner, plan))
+  bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, plan->bytes);
+  if (!direct && !write_encoded_region (owner, plan))
     {
       anchor_edit_gap ();
       error ("Inconsistent encoded region size");
     }
-  commit_decoded_run (plan->chars, plan->bytes, DECODED_HEAD, before_markers, Qnil, true);
+  commit_decoded_run (plan->chars, plan->bytes, direct ? DECODED_ROPE : DECODED_HEAD,
+                      before_markers, candidate, true);
+  unbind_to (roots, Qnil);
 }
 
 /* Raw byte escapes and unibyte output cannot be represented by a
@@ -1978,7 +2018,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
-  if (span && !current_buffer->text->inhibit_shrinking && current_buffer_rope ())
+  if (encoded)
+    candidate = encoded_candidate (new, encoded, from, to);
+  else if (span && !current_buffer->text->inhibit_shrinking && current_buffer_rope ())
     {
       if (span->completes_full_text)
         candidate = new;

@@ -109,6 +109,28 @@ mixed_storage (void)
   CHECK (emacs_rope_end (clean).byte == size);
   CHECK (emacs_rope_shared_pages (clean) > 0);
   CHECK (emacs_rope_has_byte8 (mixed));
+
+  size = EMACS_ROPE_BLOCK_BYTES + 2;
+  input = malloc (size);
+  CHECK (input);
+  for (size_t i = 0; i < size; i += 2)
+    memcpy (input + i, "é", 2);
+  struct emacs_rope *source = emacs_rope_from_utf8 (input, size, &n);
+  free (input);
+  CHECK (source);
+  struct emacs_rope *dense = emacs_rope_encode_splice (
+    base, 0, 1, source, 0, size, (struct emacs_unicode_output) {0}, size, size * 2, &n);
+  CHECK (dense && emacs_rope_has_byte8 (dense));
+  CHECK (emacs_rope_line_statistics (dense).longest == 2 * size);
+  for (size_t i = 0; i < size; i += 127)
+    {
+      size_t pos, character;
+      CHECK (emacs_rope_byte_offset (dense, i, &pos) && pos == 2 * i);
+      CHECK (emacs_rope_character_at_byte (dense, pos, &character) && character == i);
+      CHECK (emacs_rope_character_at_byte (dense, pos + 1, &character) && character == i);
+    }
+  emacs_rope_release (dense);
+  emacs_rope_release (source);
   emacs_rope_release (base);
   emacs_rope_release (mixed);
   emacs_rope_release (clean);
@@ -239,6 +261,21 @@ encode_blocks (void)
             CHECK (escaped[pos++] == c);
           }
         CHECK (pos == storage && escaped[pos] == 0xaa);
+        struct emacs_rope *mixed = emacs_rope_encode_splice (
+          r, 0, 9, r, 0, end, format, prefix + n, storage, &allocated);
+        unsigned char actual[128];
+        CHECK (mixed && emacs_rope_has_byte8 (mixed));
+        CHECK (emacs_rope_copy (mixed, 0, storage, actual));
+        CHECK (!memcmp (escaped, actual, storage));
+        CHECK (!emacs_rope_encode_splice (mixed, 1, 0, r, 0, end, format,
+                                         prefix + n, storage, &allocated));
+        CHECK (!emacs_rope_encode_splice (r, 0, 9, r, 0, end, format,
+                                         prefix + n - 1, storage, &allocated));
+        CHECK (!emacs_rope_encode_splice (r, 0, 9, r, 0, end, format,
+                                         prefix + n, storage - 1, &allocated));
+        CHECK (!emacs_rope_encode_splice (r, 0, 9, mixed, 0, storage, format,
+                                         prefix + n, storage, &allocated));
+        emacs_rope_release (mixed);
         CHECK (!emacs_rope_encode_exact (r, 3, 3, format, exact, prefix));
         CHECK (emacs_rope_encode_exact (r, end, end, format, exact, prefix));
         CHECK (!memcmp (exact, !format.utf16 ? "\xef\xbb\xbf"

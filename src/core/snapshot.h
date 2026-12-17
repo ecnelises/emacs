@@ -302,6 +302,13 @@ bool emacs_rope_encode_exact (const struct emacs_rope *, size_t start, size_t en
 size_t emacs_rope_encode_byte8 (const struct emacs_rope *, size_t start, size_t end,
                                struct emacs_unicode_output, unsigned char *out,
                                size_t capacity);
+/* Replace BASE characters [FIRST,LAST) with escaped output from SOURCE
+   bytes [START,END).  Check both measured lengths before publication.
+   The returned mixed root is private editor storage.  */
+struct emacs_rope *emacs_rope_encode_splice (
+  const struct emacs_rope *base, size_t first, size_t last,
+  const struct emacs_rope *source, size_t start, size_t end,
+  struct emacs_unicode_output, size_t chars, size_t bytes, size_t *allocated);
 /* UTF-16 without a signature can also produce only 7-bit bytes.
    Encode a character range as a Rope of those bytes, or reject it.  */
 struct emacs_rope *emacs_rope_encode_ascii_utf16 (const struct emacs_rope *,

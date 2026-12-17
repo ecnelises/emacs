@@ -3393,9 +3393,14 @@ A final, nonempty region from a Unicode root supports these direct paths.
   reservation, with one character per external byte. The plan contains
   offsets and lengths. A separate rooted snapshot owns the input across
   destination hooks or in-place undo recording. No encoder callback
-  can run after the original range is removed. If the result contains
-  byte escapes the destination still needs contiguous raw storage and
-  can materialize unrelated text. A UTF-16 result containing only
+  can run after the original range is removed. An indexed multibyte
+  target shares its prefix and suffix with a new private mixed root.
+  Each 16 KiB output block expands into at most one 32 KiB leaf.
+  Blocks consisting entirely of high bytes have fixed-width checkpoints
+  and no line feeds. Other blocks use the mixed validator, which tracks
+  escaped leads separately on ARM64. Both measured lengths must match
+  before publication. Pinned writable storage and unindexed targets
+  still use the contiguous writer. A UTF-16 result containing only
   seven-bit bytes, such as big-endian 中 (4E 2D), instead builds indexed
   leaves directly, preserving even embedded NULs. Both direct and
   staged insertions of byte escapes into a Unicode target preserve its
@@ -3477,6 +3482,50 @@ done
 | separate | utf-8-dos | 189.50 | 4.92 | 71.39 | 55.36 |
 | separate | utf-16le-with-signature-dos | 99.92 | 10.84 | 62.83 | 50.89 |
 | separate | raw-text-mac | 183.78 | 4.76 | 71.30 | 55.38 |
+
+#### Escaped selections in indexed buffers
+
+Compare fc043b67f5f and this revision with the same updated harness
+on ARM64 macOS Terminal. Each process inserts supplementary Han text,
+then encodes a 4 KiB selection of Han, supplementary Han and LF at
+the midpoint five times. A separate destination includes creation and
+population of the small source in the timed interval. Result length,
+contents and neighbors are checked outside it. The harness deletes
+the output before the next trial. Each cell gives the median of three
+process medians in milliseconds, before → after. All 180 previous
+timed intervals recorded Rope materialization. None did after the change.
+
+```sh
+for mib in 100 500 1024; do
+  for trial in 1 2 3; do
+    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+      --eval "(dolist (c '(utf-8-dos utf-16le-with-signature-dos))
+                (dolist (same '(nil t))
+                  (core-benchmark-encoded-selection $mib c same)))" || exit 1
+  done
+done
+```
+
+| MiB | UTF-8 separate | UTF-8 in place | UTF-16 separate | UTF-16 in place |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 0.109 → 0.020 | 2.447 → 0.016 | 0.098 → 0.014 | 2.429 → 0.010 |
+| 500 | 0.371 → 0.024 | 12.626 → 0.022 | 0.377 → 0.022 | 11.779 → 0.014 |
+| 1024 | 0.686 → 0.031 | 25.720 → 0.029 | 0.695 → 0.028 | 24.438 → 0.021 |
+
+Repeat the 8 MiB command above on the same pair to measure the cost
+of indexing the output itself. Peak RSS includes setup and collection
+between trials. It increased in every case. Dense UTF-8 and raw text
+benefit from uniform escapes. UTF-16 contains both ASCII and escaped
+bytes in this workload and takes longer to index.
+
+| Destination | Coding | Before → after ms | Peak MiB before → after |
+| --- | --- | ---: | ---: |
+| in place | utf-8-dos | 4.95 → 1.82 | 55.38 → 70.48 |
+| in place | utf-16le-with-signature-dos | 11.99 → 12.34 | 50.83 → 60.94 |
+| in place | raw-text-mac | 5.43 → 1.89 | 55.31 → 70.48 |
+| separate | utf-8-dos | 4.64 → 1.89 | 55.34 → 70.53 |
+| separate | utf-16le-with-signature-dos | 11.26 → 13.36 | 50.73 → 60.98 |
+| separate | raw-text-mac | 4.74 → 1.85 | 55.31 → 70.47 |
 
 ### Encoding into a separate buffer
 

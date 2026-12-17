@@ -66,12 +66,13 @@ struct LeafScan
 // A lead requires continuation bytes one, two or three lanes ahead.
 // Keep the previous vector to check sequences crossing a vector boundary.
 // Zero padding at the end also rejects incomplete final scalars.
+template<bool allow_byte8>
 bool
 consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
                  LeafScan *scan)
 {
   const auto zero = vdupq_n_u8 (0);
-  auto previous = zero, errors = zero;
+  auto previous = zero, errors = zero, escapes = zero;
   size_t chars = bytes.size (), pairs = 0;
   auto check = [&] (uint8x16_t v, const unsigned char *at) {
     // The previous block may end in an unfinished UTF-8 sequence.
@@ -85,12 +86,16 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
                         | vcgeq_u8 (p3, vdupq_n_u8 (0xf0));
         auto continuation = vceqq_u8 (vshrq_n_u8 (v, 6), vdupq_n_u8 (2));
         errors |= expected ^ continuation;
-        // Exclude C0/C1, F5..FF, overlong encodings, surrogate code points
+        // Track C0/C1 separately.  Exclude F5..FF, overlong encodings, surrogate code points
         // and values above U+10FFFF.
         auto below_a0 = vcltq_u8 (v, vdupq_n_u8 (0xa0));
         auto below_90 = vcltq_u8 (v, vdupq_n_u8 (0x90));
-        errors |= vceqq_u8 (vshrq_n_u8 (v, 1), vdupq_n_u8 (0x60))
-                  | vcgtq_u8 (v, vdupq_n_u8 (0xf4))
+        auto raw = vceqq_u8 (vshrq_n_u8 (v, 1), vdupq_n_u8 (0x60));
+        if constexpr (allow_byte8)
+          escapes |= raw;
+        else
+          errors |= raw;
+        errors |= vcgtq_u8 (v, vdupq_n_u8 (0xf4))
                   | (vceqq_u8 (p1, vdupq_n_u8 (0xe0)) & below_a0)
                   | (vceqq_u8 (p1, vdupq_n_u8 (0xed)) & ~below_a0)
                   | (vceqq_u8 (p1, vdupq_n_u8 (0xf0)) & below_90)
@@ -132,7 +137,11 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
     return false;
   remaining -= chars;
   if (scan)
-    scan->pairs += pairs;
+    {
+      scan->pairs += pairs;
+      if constexpr (allow_byte8)
+        scan->byte8 |= vmaxvq_u8 (escapes) != 0;
+    }
   return true;
 }
 #endif
@@ -144,8 +153,9 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
          bool allow_byte8 = false)
 {
 #if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
-  if (!allow_byte8 && bytes.size () >= 64)
-    return consume_vectors (bytes, remaining, scan);
+  if (bytes.size () >= 64)
+    return allow_byte8 ? consume_vectors<true> (bytes, remaining, scan)
+                       : consume_vectors<false> (bytes, remaining, scan);
 #endif
   while (!bytes.empty ())
     {
@@ -2751,46 +2761,132 @@ emacs_rope_encode_exact (const emacs_rope *rope, size_t start, size_t end,
   return written == size && !format.signature;
 }
 
-size_t
-emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
-                         emacs_unicode_output format, unsigned char *out, size_t capacity)
+static void
+escape_block (unsigned char *out, Bytes bytes, size_t size)
+{
+  if (size == bytes.size ())
+    {
+      std::memcpy (out, bytes.data (), size);
+      return;
+    }
+  // Same two-byte escape as BYTE8_STRING in character.h.
+  if (size == 2 * bytes.size ())
+    {
+      for (size_t i = 0; i < bytes.size (); ++i)
+        {
+          out[2 * i] = 0xc0 | ((bytes[i] >> 6) & 1);
+          out[2 * i + 1] = 0x80 | (bytes[i] & 0x3f);
+        }
+      return;
+    }
+  for (auto c : bytes)
+    if (c < 0x80)
+      *out++ = c;
+    else
+      {
+        *out++ = 0xc0 | ((c >> 6) & 1);
+        *out++ = 0x80 | (c & 0x3f);
+      }
+}
+
+template<size_t room, typename Sink>
+static size_t
+encode_blocks (const emacs_rope *rope, size_t start, size_t end,
+               emacs_unicode_output format, Sink emit)
 {
   if (start >= end)
     return SIZE_MAX;
   size_t total = 0;
   while (start < end)
     {
-      unsigned char bytes[4096];
-      size_t n = emacs_rope_encode_block (rope, &start, end, &format, bytes, sizeof bytes);
+      unsigned char bytes[room];
+      size_t n = emacs_rope_encode_block (rope, &start, end, &format, bytes, room);
       if (!n || n == SIZE_MAX)
         return SIZE_MAX;
       size_t high = std::count_if (bytes, bytes + n,
                                    [] (unsigned char c) { return c >= 0x80; });
       size_t size = n + high;
-      if (size > (out ? capacity : SIZE_MAX) - total)
+      if (size > SIZE_MAX - total || !emit (Bytes {bytes, n}, size, total))
         return SIZE_MAX;
-      if (out && !high)
-        std::memcpy (out + total, bytes, n);
-      else if (out)
-        {
-          // Same two-byte escape as BYTE8_STRING in character.h.
-          auto p = out + total;
-          for (size_t i = 0; i < n; ++i)
-            {
-              auto c = bytes[i];
-              if (c < 0x80)
-                *p++ = c;
-              else
-                {
-                  *p++ = 0xc0 | ((c >> 6) & 1);
-                  *p++ = 0x80 | (c & 0x3f);
-                }
-            }
-        }
       total += size;
     }
   return total;
 }
+
+size_t
+emacs_rope_encode_byte8 (const emacs_rope *rope, size_t start, size_t end,
+                         emacs_unicode_output format, unsigned char *out, size_t capacity)
+{
+  return encode_blocks<4096> (rope, start, end, format,
+    [=] (Bytes bytes, size_t size, size_t total) {
+      if (out)
+        {
+          if (size > capacity - total)
+            return false;
+          escape_block (out + total, bytes, size);
+        }
+      return true;
+    });
+}
+
+emacs_rope *
+emacs_rope_encode_splice (const emacs_rope *base, size_t first, size_t last,
+                          const emacs_rope *source, size_t start, size_t end,
+                          emacs_unicode_output format, size_t chars, size_t bytes,
+                          size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || first > last || last > base->index.characters ()
+        || chars >= bytes || bytes >= SIZE_MAX - base->index.bytes ())
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = true;
+    result->local = true;
+    if (!append_range (*result, *base, 0, first))
+      return nullptr;
+    // Every external byte becomes one character and at most two bytes.
+    auto emit = [&] (Bytes input, size_t size, size_t total) {
+      if (size > bytes - total || input.size () > chars)
+        return false;
+      chars -= input.size ();
+      auto data = std::make_shared_for_overwrite<unsigned char[]> (size);
+      escape_block (data.get (), input, size);
+      result->copied += size;
+      if (size != 2 * input.size ())
+        return result->index_leaf (std::move (data), size);
+
+      // All bytes were escaped, so every character occupies two bytes
+      // and no newline is possible.  No second scan is needed.
+      static_assert (stride % 2 == 0);
+      size_t count = (size - 1) / stride;
+      std::shared_ptr<Prefix[]> prefixes;
+      if (count)
+        {
+          prefixes.reset (new Prefix[count]);
+          result->extra_bytes += count * sizeof (Prefix);
+          for (size_t i = 0; i < count; ++i)
+            {
+              uint16_t at = (i + 1) * stride, pos = at / 2;
+              prefixes[i] = {at, pos, 0, pos};
+            }
+        }
+      auto n = static_cast<uint16_t> (size);
+      result->append ({std::move (data), std::move (prefixes), size, input.size (),
+                       {0, n, n, n}, uint32_t (input.size ()), true});
+      return true;
+    };
+    if (encode_blocks<block / 2> (source, start, end, format, emit) != bytes
+        || chars || !append_range (*result, *base, last, base->index.characters ()))
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_encode_ascii_utf16 (const emacs_rope *source, size_t start, size_t end,

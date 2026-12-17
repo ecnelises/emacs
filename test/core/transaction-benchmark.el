@@ -1192,6 +1192,41 @@ With SEPARATE, insert the result from another source buffer."
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib coding (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-encoded-selection (mib coding same)
+  "Encode 4 KiB into MIB MiB of Unicode using CODING, in place if SAME."
+  (require 'cf-emacs-refactoring)
+  (let* ((chunk (make-string (ash 1 18) ?𠀀))
+         (body (apply #'concat (make-list 512 "中𠀀\n")))
+         (expected (string-to-multibyte (encode-coding-string body coding)))
+         (gc-cons-threshold most-positive-fixnum)
+         (copies 0) samples)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((target (current-buffer)) (at (1+ (/ (buffer-size) 2))))
+        (dotimes (_ 5)
+          (goto-char at)
+          (when same (insert body))
+          (garbage-collect)
+          (jank-profiler-reset)
+          (let* ((start (current-time))
+                 (n (if same
+                        (encode-coding-region at (+ at (length body)) coding)
+                      (with-temp-buffer
+                        (insert body)
+                        (encode-coding-region (point-min) (point-max) coding target)))))
+            (push (* 1000 (float-time (time-since start))) samples)
+            (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+            (unless (and (= n (length expected))
+                         (equal expected (buffer-substring at (+ at n)))
+                         (= ?𠀀 (char-after (+ at n)) (char-before at)))
+              (error "Incorrect encoded selection"))
+            (delete-region at (+ at n))
+            (unless (= (buffer-size) (* mib (length chunk)))
+              (error "Unexpected restored size"))))))
+    (princ (format "%d MiB %s/%s %.3f ms materialized=%d/5\n"
+                   mib (if same 'in-place 'target) coding
+                   (nth 2 (sort samples #'<)) copies))))
+
 (defun core-benchmark-encoded-buffer (mib coding kind)
   "Encode MIB MiB into a KIND buffer using CODING.
 KIND is in-place, unicode, binary, escaped-in-place or escaped-target.
