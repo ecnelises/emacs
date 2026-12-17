@@ -293,7 +293,10 @@
 
 (ert-deftest core-save-async-coding-roundtrip ()
   (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8-with-signature-unix
-                    utf-8-with-signature-dos utf-8-with-signature-mac))
+                    utf-8-with-signature-dos utf-8-with-signature-mac
+                    utf-16le-with-signature-unix utf-16le-with-signature-dos
+                    utf-16le-with-signature-mac utf-16be-with-signature-unix
+                    utf-16be-with-signature-dos utf-16be-with-signature-mac))
     (core-with-save-file
       (kill-buffer buffer)
       (let* ((text (if (eq coding 'utf-8-unix)
@@ -322,11 +325,17 @@
           (should (equal updated (buffer-string))))))))
 
 (ert-deftest core-save-async-coding ()
-  (dolist (coding '(utf-8-unix utf-8-dos utf-8-mac utf-8-with-signature-unix
-                    utf-8-with-signature-dos utf-8-with-signature-mac))
+  (dolist (coding '(utf-16le-unix utf-16le-dos utf-16le-mac
+                    utf-16be-unix utf-16be-dos utf-16be-mac
+                    utf-8-unix utf-8-dos utf-8-mac utf-8-with-signature-unix
+                    utf-8-with-signature-dos utf-8-with-signature-mac
+                    utf-16le-with-signature-unix utf-16le-with-signature-dos
+                    utf-16le-with-signature-mac utf-16be-with-signature-unix
+                    utf-16be-with-signature-dos utf-16be-with-signature-mac))
     (core-with-async-backup
       (erase-buffer)
-      (insert "\ufeff中😀\0\r\n" (make-string 65536 ?\n) "tail\n")
+      (insert "\ufeff中😀\0\r\n" (make-string 65536 ?\n)
+              (make-string 32769 ?漢) "😀tail\n")
       (setq buffer-file-coding-system coding)
       (should (eq t (core-save-result)))
       (should (eq buffer-file-coding-system coding))
@@ -399,6 +408,27 @@
                            (call-process-region
                             "abc" nil (cf-emacs--file-writer) nil t nil
                             path (car stage) version (concat "--bytes=" size))))
+                (should (zerop (buffer-size))))
+            (cf-emacs--clear-save buffer (list stage)))))
+      (should (equal (core-saved-bytes path) "old\n")))))
+
+(ert-deftest core-save-async-utf16-invalid-input ()
+  (core-with-save-file
+    (let ((version (cf-emacs--version-header
+                    (cf-emacs--file-version (file-attributes path))))
+          (coding-system-for-write 'no-conversion))
+      (pcase-dolist (`(,flags ,bytes ,status)
+                     `(("11" "x" 1) ("23" "x" 1) ("24" "x" 1) ("08" "x" 1)
+                       ("13" ,(unibyte-string #xed #xa0 #x80) 6)
+                       ("20" ,(unibyte-string #xf0 #xa0 #x80) 6)))
+        (let ((stage (cf-emacs--save-stage path)))
+          (unwind-protect
+              (with-temp-buffer
+                (should (= status
+                           (call-process-region
+                            bytes nil (cf-emacs--file-writer) nil t nil
+                            path (car stage) version (format "--bytes=%d" (length bytes))
+                            (concat "--coding=" flags))))
                 (should (zerop (buffer-size))))
             (cf-emacs--clear-save buffer (list stage)))))
       (should (equal (core-saved-bytes path) "old\n")))))

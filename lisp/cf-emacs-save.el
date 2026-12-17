@@ -1,4 +1,4 @@
-;;; cf-emacs-save.el --- Stage local UTF-8 saves -*- lexical-binding: t; -*-
+;;; cf-emacs-save.el --- Stage local Unicode saves -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
@@ -30,7 +30,7 @@
          (file-regular-p writer) (file-executable-p writer) writer)))
 
 (defun cf-emacs--save-coding ()
-  "Return the staging flags for the buffer's UTF-8 output coding."
+  "Return the staging flags for the buffer's Unicode output coding."
   (let ((coding (pcase buffer-file-coding-system
                   ('undecided-unix 'utf-8-unix)
                   ('undecided-dos 'utf-8-dos)
@@ -229,7 +229,7 @@ Leave preparation edits in place and notify the save callback."
     (delete-process process)))
 
 (defun cf-emacs-save-buffer-async (&optional callback)
-  "Save the complete modified buffer to its existing local UTF-8 file.
+  "Save the complete modified buffer to its existing local Unicode file.
 Encode line endings and a signature according to `buffer-file-coding-system'.
 Return a process.  Cancel with `cf-emacs-cancel-file-save'.  CALLBACK receives t
 on success or an error object.  Setup errors signal synchronously.

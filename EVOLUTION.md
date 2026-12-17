@@ -2987,7 +2987,8 @@ Heavy edits and fragmented reads can still generate significant GC work.
 
 ### Asynchronous file visits
 
-Run `M-x cf-emacs-find-file-async` to open an existing local UTF-8 file.
+Run `M-x cf-emacs-find-file-async` to open an existing local UTF-8 file
+or a UTF-16 file with a byte order mark.
 The command selects the result only if the original window is still
 selected and shows the same buffer. Elisp callers can handle completion
 without selecting a window:
@@ -3009,15 +3010,15 @@ immediately and the function returns the buffer. If another visit wins
 the race during a successful read, the callback receives that buffer
 with its edits intact. Neither path reloads a visiting buffer.
 
-For a new visit, the editor copies the immutable leaves directly into
-an empty gap buffer and shares them with its first snapshot. The load
+For a new visit, the editor loads the detached Rope into an empty
+buffer and shares its leaves with the first snapshot. The load
 leaves no undo record. Before running file hooks it compares the size,
 inode, device and nanosecond modification and status-change times with
 the worker's header. This also checks for replacement after worker exit.
 A failed check discards the unpublished buffer. Changes after that check
 remain subject to ordinary visited-file modification checks.
 
-New visits recognize one leading UTF-8 signature and use LF in the
+UTF-8 visits recognize one leading signature and use LF in the
 buffer for uniform CRLF or CR files. A second U+FEFF remains text.
 Mixed endings stay literal under Unix coding, including a final lone CR.
 Files without line endings default to Unix coding. The worker checks
@@ -3052,11 +3053,36 @@ buffer publication and mode hooks still run on the editor thread.
 Rebuild the editor and reader together for the new header format.
 The callback signature and the Scheme protocol are unchanged.
 
+### UTF-16 visits, snapshots and replacements
+
+The reader recognizes an initial FF FE or FE FF on visits, detached
+snapshot reads and replacements. It skips exactly one signature. A
+second U+FEFF is text. An odd byte count or unpaired surrogate fails
+the read before publication. Literal `cf-emacs-insert-file-async` keeps
+its UTF-8 contract. Use ordinary file reading with an explicit coding
+system for BOM-less UTF-16. No heuristic distinguishes it from UTF-8.
+
+The worker decodes the same open descriptor twice using the streaming
+decoder in `src/core/unicode-stream.hpp`. The first pass computes the
+exact UTF-8 payload length and counts CR, LF and pairs across blocks.
+Only uniform CR or CRLF becomes LF. The replay delivers bounded blocks
+through the existing UTF-8 snapshot channel. Reads can therefore take an
+extra scan before the first text arrives. Both passes run outside the
+editor. The worker checks the decoded size, EOF, file identity and version.
+The header still records the original disk length for conflict checks.
+The decoded byte count can exceed the disk size for Han text. The editor
+bounds it by three bytes per UTF-16 unit after the signature.
+
+Rebuild both helpers, the editor and service Lisp together. Existing
+Elisp callbacks and Scheme snapshot coordinates are unchanged. Elisp
+code that assumes every successful async visit uses UTF-8 should inspect
+`buffer-file-coding-system` for the actual encoding and byte order.
+
 ### Asynchronous local saves
 
 After rebuilding the editor and its helpers, load `cf-emacs-refactoring`
 and run `M-x cf-emacs-save-buffer-async` in a modified buffer visiting
-an existing local UTF-8 file. The command saves the entire buffer even
+an existing local Unicode file. The command saves the entire buffer even
 when narrowed. The normal `C-x C-s` binding is unchanged.
 
 ```elisp
@@ -3133,9 +3159,10 @@ editor exit can leave a private `.cf-save-*` directory beside either file.
 
 Use `save-buffer` for new files, links, remote paths, indirect buffers,
 custom writers, annotations or format conversion. This command supports
-owned, writable, singly linked regular files. It accepts `utf-8` and
-`utf-8-with-signature` with explicit `-unix`, `-dos` or `-mac` suffixes.
-The corresponding `undecided` variants are written as UTF-8 without a BOM.
+owned, writable, singly linked regular files. It accepts `utf-8`,
+`utf-16le` and `utf-16be`, each with an optional `-with-signature` and
+an explicit `-unix`, `-dos` or `-mac` suffix.
+The `undecided` variants are written as UTF-8 without a BOM.
 A conflicting `save-buffer-coding-system` override requires ordinary
 saving. Changing the effective encoding during a save aborts publication.
 
@@ -3144,6 +3171,16 @@ signature once, even for empty buffers, and converts LF to the selected
 ending. Backup bytes stay unchanged. The rope caches LF totals per leaf,
 page and root. The editor can verify the encoded size, including every
 extra CR in DOS output, without scanning the full snapshot again.
+
+The low two coding bits select LF, CRLF or CR. Bit 2 enables the
+signature. Bits 3 and 4 select little- and big-endian UTF-16 exclusively.
+Both clear means UTF-8. The UTF-16 writer validates pipe blocks before
+passing complete scalars to the same encoder used for synchronous saves.
+It holds at most four trailing bytes between reads. Before rename the
+editor derives the disk length from the Rope's UTF-16 offset at the end
+of the snapshot, adding a unit for the signature and one per LF for DOS,
+then accounting for two bytes per unit. The backup retains its original
+encoding even when the buffer changes coding before the save starts.
 
 Special permission bits are rejected. macOS uses copyfile metadata
 copying. Linux refuses extended attributes. On Linux 6.12 tmpfs an

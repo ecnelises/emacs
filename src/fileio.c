@@ -2842,13 +2842,13 @@ DEFUN ("internal--commit-staged-file", Finternal__commit_staged_file,
 SEALED and EXPECTED identify the staged and visited files respectively.
 Optional BACKUP is [STAGED-BACKUP DESTINATION SEALED-VERSION OLD-VERSION].
 A nil OLD-VERSION requires creating a new backup without overwriting.
-CODING specifies the UTF-8 line ending and signature flags.
+CODING specifies Unicode encoding, line ending and signature flags.
 Signal an error on conflict.  Record the staged file's own modtime.  */)
   (Lisp_Object staged, Lisp_Object snapshot, Lisp_Object sealed,
    Lisp_Object expected, Lisp_Object backup, Lisp_Object coding)
 {
-  int flags = NILP (coding) ? 0 : check_integer_range (coding, 0, 6);
-  if ((flags & EMACS_FILE_EOL_MASK) == EMACS_FILE_EOL_MASK)
+  int flags = NILP (coding) ? 0 : check_integer_range (coding, 0, EMACS_FILE_MAX_CODING);
+  if (!emacs_file_coding_valid (flags))
     error ("Invalid save coding");
   CHECK_STRING (staged);
   CHECK_STRING (sealed);
@@ -2889,11 +2889,25 @@ Signal an error on conflict.  Record the staged file's own modtime.  */)
       || XSNAPSHOT (snapshot)->bytes != Z_BYTE - BEG_BYTE
       || !EQ (BVAR (current_buffer, filename), name))
     error ("Buffer changed before save");
+  const struct emacs_rope *root = XSNAPSHOT (snapshot)->rope;
   uintmax_t disk_bytes = XSNAPSHOT (snapshot)->bytes;
-  if (flags & EMACS_FILE_BOM)
-    disk_bytes += 3;
+  bool utf16 = flags & EMACS_FILE_UTF16_MASK;
+  if (utf16)
+    {
+      size_t units;
+      if (!emacs_rope_utf16_offset (root, XSNAPSHOT (snapshot)->characters, &units)
+          || ckd_mul (&disk_bytes, units, 2))
+        error ("Invalid UTF-16 save size");
+    }
+  if ((flags & EMACS_FILE_BOM) && ckd_add (&disk_bytes, disk_bytes, utf16 ? 2 : 3))
+    buffer_overflow ();
   if ((flags & EMACS_FILE_EOL_MASK) == EMACS_FILE_CRLF)
-    disk_bytes += emacs_rope_line_feeds (XSNAPSHOT (snapshot)->rope);
+    {
+      uintmax_t extra;
+      if (ckd_mul (&extra, emacs_rope_line_feeds (root), utf16 ? 2 : 1)
+          || ckd_add (&disk_bytes, disk_bytes, extra))
+        buffer_overflow ();
+    }
   struct stat pending, old;
   if (!save_file_version_p (source, sealed, &pending)
       || pending.st_size < 0 || (uintmax_t) pending.st_size != disk_bytes)

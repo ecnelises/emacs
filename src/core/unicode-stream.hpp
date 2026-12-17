@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "snapshot.h"
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <span>
+
+namespace emacs_unicode {
+// Input may end inside a scalar.  Withhold the final non-ASCII
+// sequence until the next delivery, then validate it with its suffix.
+inline size_t
+validated_prefix (const unsigned char *data, size_t end, bool more)
+{
+  size_t complete = end;
+  if (more && end && data[end - 1] >= 0x80)
+    {
+      do
+        {
+          --complete;
+          if (end - complete > 4)
+            return SIZE_MAX;
+        }
+      while (complete && (data[complete] & 0xc0) == 0x80);
+    }
+  return emacs_utf8_valid (data, complete) ? complete : SIZE_MAX;
+}
+
+// The input and output boundaries are independent.  Refill between
+// code units, even within a pair.  A leaf can end within one UTF-8
+// scalar, so retain its remaining bytes for the next delivery.
+struct Utf16Input
+{
+  emacs_utf8_reader read;
+  void *context;
+  size_t remaining;
+  bool little, exact;
+  unsigned char input[4096];
+  size_t pos = 0, size = 0;
+  unsigned char pending[4];
+  unsigned carry = 0;
+
+  static constexpr int eof = -2;
+
+  int unit ()
+  {
+    if (pos == size)
+      {
+        size_t want = std::min (remaining, sizeof input);
+        size = want ? read (context, input, want) : 0;
+        if (size > want || size % 2 || (exact && size != want))
+          return -1;
+        remaining = size == want ? remaining - size : 0;
+        pos = 0;
+        if (!size)
+          return eof; // Valid between scalars, never inside a pair.
+      }
+    int a = input[pos++], b = input[pos++];
+    return little ? a | (b << 8) : (a << 8) | b;
+  }
+
+  static size_t deliver (void *p, unsigned char *out, size_t capacity)
+  {
+    return static_cast<Utf16Input *> (p)->fill (out, capacity);
+  }
+
+  size_t fill (unsigned char *out, size_t capacity)
+  {
+    size_t written = 0;
+    if (carry)
+      {
+        size_t n = std::min<size_t> (capacity, carry);
+        std::memcpy (out, pending, n);
+        carry -= n;
+        if (carry)
+          std::memmove (pending, pending + n, carry);
+        written = n;
+      }
+    while (written < capacity && (pos < size || remaining))
+      {
+        int c = unit ();
+        if (c == eof)
+          break;
+        if (c < 0 || (c >= 0xdc00 && c <= 0xdfff))
+          return SIZE_MAX;
+        if (c >= 0xd800 && c <= 0xdbff)
+          {
+            int low = unit ();
+            if (low < 0xdc00 || low > 0xdfff)
+              return SIZE_MAX;
+            c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+          }
+        if (c < 0x80)
+          {
+            out[written++] = c;
+            continue;
+          }
+        unsigned width = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        size_t room = capacity - written;
+        auto dest = room >= width ? out + written : pending;
+        for (unsigned i = width - 1; i; --i)
+          {
+            dest[i] = 0x80 | (c & 0x3f);
+            c >>= 6;
+          }
+        dest[0] = (width == 2 ? 0xc0 : width == 3 ? 0xe0 : 0xf0) | c;
+        if (room < width)
+          {
+            std::memcpy (out + written, pending, room);
+            carry = width - room;
+            std::memmove (pending, pending + room, carry);
+            return capacity;
+          }
+        written += width;
+      }
+    return written;
+  }
+};
+
+// The caller guarantees shortest-form UTF-8 and scalar-aligned
+// input.  Reserve four bytes for either a surrogate pair or UTF-16 CRLF.
+template<bool little>
+size_t
+encode_utf16_run (std::span<const unsigned char> input, unsigned char *out, size_t room,
+                  emacs_utf8_eol eol, size_t &used)
+{
+  used = 0;
+  if (room < 4)
+    return 0;
+  auto p = out;
+  auto unit = [&] (unsigned value) {
+    p[little] = value >> 8;
+    p[!little] = value;
+    p += 2;
+  };
+  while (used < input.size () && size_t (p - out) <= room - 4)
+    {
+      unsigned c = input[used++];
+      if (c >= 0xc0)
+        {
+          unsigned extra = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+          c &= 0x3f >> extra;
+          while (extra--)
+            c = (c << 6) | (input[used++] & 0x3f);
+        }
+      else if (c == '\n')
+        {
+          if (eol == EMACS_UTF8_CRLF)
+            unit ('\r');
+          else if (eol == EMACS_UTF8_CR)
+            c = '\r';
+        }
+      if (c >= 0x10000)
+        {
+          c -= 0x10000;
+          unit (0xd800 + (c >> 10));
+          c = 0xdc00 + (c & 0x3ff);
+        }
+      unit (c);
+    }
+  return p - out;
+}
+}

@@ -2,6 +2,7 @@
 // Stage the snapshot and optional backup beside their destinations.
 // Only the editor can publish either file.
 #include "file-stage.h"
+#include "unicode-stream.hpp"
 #include <charconv>
 #ifdef __linux__
 # include <sys/inotify.h>
@@ -66,9 +67,55 @@ seal (int output, const struct stat &original, bool backup, const char *director
   return len && send_all (STDOUT_FILENO, header, len) ? ok : write_error;
 }
 
+// A pipe may split a scalar anywhere.  Only pass validated spans to
+// the same encoder used for pinned Rope leaves by synchronous saves.
 Status
-stage (int source, int output, const struct stat &original, bool backup, int coding,
-       const char *directory, size_t expected)
+write_utf16 (int output, int coding, size_t expected)
+{
+  using emacs_unicode::encode_utf16_run;
+  bool little = coding & EMACS_FILE_UTF16LE;
+  if ((coding & EMACS_FILE_BOM)
+      && !send_all (output, little ? "\xff\xfe" : "\xfe\xff", 2))
+    return write_error;
+  int ending = coding & EMACS_FILE_EOL_MASK;
+  auto eol = ending == EMACS_FILE_CRLF ? EMACS_UTF8_CRLF
+    : ending == EMACS_FILE_CR ? EMACS_UTF8_CR : EMACS_UTF8_LF;
+  auto encode = little ? encode_utf16_run<true> : encode_utf16_run<false>;
+  unsigned char input[65536], bytes[65536];
+  size_t held = 0;
+  for (;;)
+    {
+      ssize_t n = read (STDIN_FILENO, input + held, sizeof input - held);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n < 0)
+        return write_error;
+      if (!n)
+        return expected || held ? incomplete_input : ok;
+      if (size_t (n) > expected)
+        return incomplete_input;
+      expected -= n;
+      size_t end = held + n;
+      size_t complete = emacs_unicode::validated_prefix (input, end, expected != 0);
+      if (complete == SIZE_MAX)
+        return incomplete_input;
+      for (size_t pos = 0; pos < complete; )
+        {
+          size_t used;
+          size_t count = encode ({input + pos, complete - pos}, bytes,
+                                 sizeof bytes, eol, used);
+          if (!count || !send_all (output, reinterpret_cast<char *> (bytes), count))
+            return write_error;
+          pos += used;
+        }
+      held = end - complete;
+      std::memmove (input, input + complete, held);
+    }
+}
+
+Status
+write_bytes (int source, int output, const struct stat &original, bool backup,
+             int coding, size_t expected)
 {
   if (!backup && (coding & EMACS_FILE_BOM)
       && !send_all (output, "\xef\xbb\xbf", 3))
@@ -124,6 +171,18 @@ stage (int source, int output, const struct stat &original, bool backup, int cod
       else if (!send_all (output, data, n))
         return write_error;
     }
+  return ok;
+}
+
+Status
+stage (int source, int output, const struct stat &original, bool backup, int coding,
+       const char *directory, size_t expected)
+{
+  Status status = !backup && (coding & EMACS_FILE_UTF16_MASK)
+    ? write_utf16 (output, coding, expected)
+    : write_bytes (source, output, original, backup, coding, expected);
+  if (status != ok)
+    return status;
   if (!emacs_stage::preserve_metadata (source, output, original, backup))
     return metadata_error;
   return seal (output, original, backup, directory);
@@ -164,9 +223,11 @@ main (int argc, char **argv)
   if (argc >= 5 && std::strncmp (argv[argc - 1], "--coding=", 9) == 0)
     {
       const char *value = argv[--argc] + 9;
-      if (!value[0] || value[1] || !std::strchr ("012456", value[0]))
+      const char *end = value + std::strlen (value);
+      auto parsed = std::from_chars (value, end, coding);
+      if (parsed.ec != std::errc {} || parsed.ptr != end || value[0] == '-'
+          || (value[0] == '0' && value[1]) || !emacs_file_coding_valid (coding))
         return usage;
-      coding = value[0] - '0';
     }
   if (argc < 5 || std::strncmp (argv[argc - 1], "--bytes=", 8))
     return usage;

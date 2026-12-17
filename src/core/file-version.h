@@ -29,7 +29,16 @@ enum { EMACS_FILE_VERSION_SIZE = 192 };
 
 /* Shared with cf-emacs--file-codings.  */
 enum { EMACS_FILE_LF = 0, EMACS_FILE_CRLF = 1, EMACS_FILE_CR = 2,
-       EMACS_FILE_EOL_MASK = 3, EMACS_FILE_BOM = 4 };
+       EMACS_FILE_EOL_MASK = 3, EMACS_FILE_BOM = 4,
+       EMACS_FILE_UTF16LE = 8, EMACS_FILE_UTF16BE = 16,
+       EMACS_FILE_UTF16_MASK = 24, EMACS_FILE_MAX_CODING = 22 };
+
+static inline int
+emacs_file_coding_valid (unsigned flags)
+{
+  return flags <= EMACS_FILE_MAX_CODING
+    && (flags & EMACS_FILE_EOL_MASK) != EMACS_FILE_EOL_MASK;
+}
 
 static inline int
 emacs_file_version (char *header, const struct stat *st)

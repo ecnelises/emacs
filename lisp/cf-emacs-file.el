@@ -2,7 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Read one regular UTF-8 file using the CMake helper.  Only the editor
+;; Read one regular Unicode file using the CMake helper.  Only the editor
 ;; may apply its output, after verifying both the process and the target.
 
 ;;; Code:
@@ -20,8 +20,12 @@
 
 (defconst cf-emacs--file-codings
   [utf-8-unix utf-8-dos utf-8-mac nil
-   utf-8-with-signature-unix utf-8-with-signature-dos utf-8-with-signature-mac]
-  "UTF-8 modes indexed by the flags in core/file-version.h.")
+   utf-8-with-signature-unix utf-8-with-signature-dos utf-8-with-signature-mac nil
+   utf-16le-unix utf-16le-dos utf-16le-mac nil
+   utf-16le-with-signature-unix utf-16le-with-signature-dos utf-16le-with-signature-mac nil
+   utf-16be-unix utf-16be-dos utf-16be-mac nil
+   utf-16be-with-signature-unix utf-16be-with-signature-dos utf-16be-with-signature-mac]
+  "Unicode modes indexed by the flags in core/file-version.h.")
 
 (cl-defstruct (cf-emacs--read (:constructor cf-emacs--make-read))
   (header "") visit coding version expected (bytes 0) (characters 0)
@@ -159,9 +163,14 @@
             (let* ((values (mapcar #'string-to-number fields))
                    (flags (or (nth 7 values) 0))
                    (size (or (nth 8 values) (car values))))
-              (unless (and (<= 0 size (car values))
-                           (<= 0 flags) (< flags (length cf-emacs--file-codings))
-                           (aref cf-emacs--file-codings flags))
+              (unless (and (<= 0 flags) (< flags (length cf-emacs--file-codings))
+                           (aref cf-emacs--file-codings flags)
+                           (if (< flags 8)
+                               (<= 0 size (car values))
+                             ;; Up to three UTF-8 bytes per UTF-16 code unit.
+                             (and (/= 0 (logand flags 4))
+                                  (>= (car values) 2) (zerop (% (car values) 2))
+                                  (<= 0 size (* 3 (1- (/ (car values) 2)))))))
                 (error "Invalid file coding or size"))
               (setf (cf-emacs--read-version state) (seq-take values 7)
                     (cf-emacs--read-expected state) size
@@ -198,6 +207,7 @@
     (3 (error "Expected a regular file"))
     (4 (error "File changed while reading"))
     (5 (error "File contains invalid UTF-8"))
+    (7 (error "File contains invalid UTF-16"))
     (_ (error "File reader failed")))
   (unless (equal (cf-emacs--read-expected state) (cf-emacs--read-bytes state))
     (error "Incomplete file read"))
@@ -335,7 +345,7 @@ TARGET captures the destination.  Detect coding for REPLACE and visits."
     process))
 
 (defun cf-emacs-file-snapshot-async (file callback)
-  "Read regular local UTF-8 FILE into a detached Unicode snapshot.
+  "Read local UTF-8 or BOM-marked UTF-16 FILE into a detached Unicode snapshot.
 Use the same BOM and newline detection as `cf-emacs-find-file-async'.
 No buffer is visited and no file hooks run.  CALLBACK receives the
 immutable snapshot or an error object.  Return a reader process that
@@ -390,13 +400,13 @@ CALLBACK receives the character count on success or an error on failure."
             (floor (car ctime) (cdr ctime)) (mod (car ctime) (cdr ctime))))))
 
 (defun cf-emacs-replace-from-file-async (file &optional callback)
-  "Replace accessible text from local UTF-8 FILE as one undoable edit.
+  "Replace accessible text from UTF-8 or BOM-marked UTF-16 FILE in one undo step.
 Decode the signature and uniform line endings as for an async visit.
 Keep the visited file name, coding and saved version.  Reject changes
 to the destination or file during the read.  Return a process that
 can be cancelled with `cf-emacs-cancel-file-read'.  CALLBACK receives
 the count of inserted characters in the changed range or an error."
-  (interactive "fReplace accessible text from local UTF-8 file: ")
+  (interactive "fReplace accessible text from local Unicode file: ")
   (barf-if-buffer-read-only)
   (when (eq buffer-undo-list t) (user-error "Enable undo first"))
   (unless (and (fboundp 'internal--snapshot-match-block)
@@ -479,13 +489,13 @@ the count of inserted characters in the changed range or an error."
             (t (message "Ready: %s" (buffer-name result)))))))
 
 (defun cf-emacs-find-file-async (file &optional callback)
-  "Visit an existing local UTF-8 FILE, detecting BOM and line endings.
+  "Visit a local UTF-8 or BOM-marked UTF-16 FILE, detecting line endings.
 Use LF internally for uniform CRLF or CR.  Preserve mixed line endings.
 Return a process, cancellable with `cf-emacs-cancel-file-read'.
 CALLBACK receives a visiting buffer or an error.  If FILE is already visited,
 deliver and return that buffer immediately without reloading it.
 Interactive use selects the result if the original window is unchanged."
-  (interactive "FVisit local UTF-8 file asynchronously: ")
+  (interactive "FVisit local Unicode file asynchronously: ")
   (let* ((path (cf-emacs--local-read-path file))
          (window (and (called-interactively-p 'interactive) (selected-window)))
          (deliver (or callback (cf-emacs--visit-reporter window)))
@@ -535,7 +545,7 @@ to dismiss it before a selection is made."
   t)
 
 (defun cf-emacs-open-file-panel ()
-  "Choose and visit a local UTF-8 file asynchronously on Cocoa."
+  "Choose and visit a local Unicode file asynchronously on Cocoa."
   (interactive)
   (unless (cf-emacs--file-reader) (user-error "File reader unavailable"))
   (let ((deliver (cf-emacs--visit-reporter (selected-window))))

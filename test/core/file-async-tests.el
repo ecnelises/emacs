@@ -58,6 +58,44 @@
              "cancelled" (error-message-string
                           (core-read-result path #'cf-emacs-cancel-file-read 'snapshot))))))
 
+(ert-deftest core-file-async-utf16-blocks ()
+  ;; Split a pair at a 4 KiB input refill and CRLF at a 64 KiB
+  ;; decoded block.  The long Han run expands past the disk size.
+  (let* ((head (concat (make-string 2047 ?a) "𠀀" (make-string 63484 ?b)))
+         (tail (concat (make-string 360000 ?漢) "😀\n"))
+         (text (concat head "\n" tail)))
+    (dolist (coding '(utf-16be-with-signature-dos utf-16le-with-signature-dos))
+      (core-with-read-file (encode-coding-string text coding)
+        (let ((snap (core-read-result path nil 'snapshot)))
+          (should (cf-emacs--snapshot-p snap))
+          (should (equal text (cf-emacs-snapshot-text snap))))
+        (insert "[" head "x" tail "]")
+        (narrow-to-region 2 (1- (point-max)))
+        (let ((root (internal--buffer-snapshot)))
+          (should (= 1 (core-read-result path nil 'replace)))
+          (should (equal text (buffer-string)))
+          (should (internal--buffer-view-deferred-p))
+          (undo-only 1)
+          (should (equal (internal--snapshot-copy-text root) (buffer-string))))))))
+
+(ert-deftest core-file-async-invalid-utf16 ()
+  (dolist (bytes (list (unibyte-string #xff #xfe 1)
+                       (unibyte-string #xfe #xff #xdc 0)
+                       (unibyte-string #xff #xfe 0 #xd8 65 0)
+                       (concat (encode-coding-string (make-string 65536 ?a)
+                                                     'utf-16be-with-signature)
+                               (unibyte-string #xd8 0))))
+    (core-with-read-file bytes
+      (insert "unchanged")
+      (dolist (visit '(replace snapshot t))
+        (let ((err (core-read-result path nil visit)))
+          (should (string-match-p "invalid UTF-16" (error-message-string err)))
+          (should-not (find-buffer-visiting path))
+          (should (equal (buffer-string) "unchanged"))))
+      ;; Literal insertion still takes only UTF-8 and preserves signatures.
+      (should (string-match-p "invalid UTF-8"
+                              (error-message-string (core-read-result path)))))))
+
 (ert-deftest core-file-async-insert ()
   (should (cf-emacs-capability-p 'async-file-insert))
   (let ((text (concat "\ufeff" (make-string 65532 ?a) "😀中\0\r\n\r\ne\u0301")))
@@ -524,6 +562,10 @@
   (pcase-dolist (`(,coding ,text)
                  '((utf-8-unix "")
                    (utf-8-with-signature-unix "")
+                   (utf-16le-with-signature-unix "")
+                   (utf-16be-with-signature-unix "\ufeff中😀\0a\r\nb\nc\r")
+                   (utf-16le-with-signature-dos "漢字\n😀\n")
+                   (utf-16be-with-signature-mac "一\n二\n")
                    (utf-8-with-signature-dos "中😀\0\nline\n")
                    (utf-8-with-signature-mac "a\nb\n")
                    (utf-8-mac "a\n")

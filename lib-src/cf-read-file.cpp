@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // One local file per process.  A successful exit commits the byte stream.
 // Never invoke Lisp or inherit pointers to a buffer in this worker.
-#include "snapshot.h"
+#include "unicode-stream.hpp"
+#include <limits>
 #include "file-version.h"
 
 #include <algorithm>
@@ -13,7 +14,7 @@
 #include <unistd.h>
 
 namespace {
-enum Status { ok, usage, inaccessible, not_regular, changed, invalid_utf8, io_error };
+enum Status { ok, usage, inaccessible, not_regular, changed, invalid_utf8, io_error, invalid_utf16 };
 
 bool
 send_bytes (const unsigned char *data, size_t size)
@@ -33,6 +34,99 @@ send_bytes (const unsigned char *data, size_t size)
 
 constexpr size_t block_size = 65536;
 
+// Only normalize endings after the probe has verified uniform input.
+Status
+deliver (unsigned char *bytes, size_t n, int coding, off_t &decoded)
+{
+  int eol = coding & EMACS_FILE_EOL_MASK;
+  if (eol == EMACS_FILE_CRLF)
+    n = std::remove (bytes, bytes + n, '\r') - bytes;
+  else if (eol == EMACS_FILE_CR)
+    std::replace (bytes, bytes + n, '\r', '\n');
+  if (n > uintmax_t (decoded))
+    return changed;
+  if (!send_bytes (bytes, n))
+    return io_error;
+  decoded -= n;
+  return ok;
+}
+
+// The visit header commits to a decoded UTF-8 byte count before any
+// text is delivered.  Probe and replay the same descriptor, retaining
+// one output block.  No decoded copy of the whole file is needed.
+struct Utf16File
+{
+  int fd;
+  Status status = ok;
+
+  static size_t refill (void *context, unsigned char *out, size_t size)
+  {
+    auto &file = *static_cast<Utf16File *> (context);
+    size_t pos = 0;
+    while (pos < size)
+      {
+        ssize_t n = read (file.fd, out + pos, size - pos);
+        if (n < 0 && errno == EINTR)
+          continue;
+        if (n <= 0)
+          {
+            file.status = n ? io_error : changed;
+            return SIZE_MAX;
+          }
+        pos += n;
+      }
+    return size;
+  }
+
+  Status pass (off_t size, int &coding, off_t &decoded, bool probe)
+  {
+    if (size % 2 || uintmax_t (size - 2) > SIZE_MAX)
+      return invalid_utf16;
+    if (lseek (fd, 2, SEEK_SET) != 2)
+      return io_error;
+    emacs_unicode::Utf16Input input {refill, this, size_t (size - 2),
+      bool (coding & EMACS_FILE_UTF16LE), true, {}, 0, 0, {}};
+    unsigned char bytes[block_size];
+    bool previous_cr = false;
+    uintmax_t count = 0, cr = 0, lf = 0, pairs = 0;
+    for (;;)
+      {
+        size_t n = input.fill (bytes, sizeof bytes);
+        if (n == SIZE_MAX)
+          return status == ok ? invalid_utf16 : status;
+        if (!n)
+          break;
+        if (probe)
+          {
+            count += n;
+            for (size_t i = 0; i < n; ++i)
+              {
+                lf += bytes[i] == '\n';
+                pairs += previous_cr && bytes[i] == '\n';
+                previous_cr = bytes[i] == '\r';
+                cr += previous_cr;
+              }
+          }
+        else if (Status result = deliver (bytes, n, coding, decoded); result != ok)
+          return result;
+      }
+    if (probe)
+      {
+        if (pairs && cr == pairs && lf == pairs)
+          {
+            coding |= EMACS_FILE_CRLF;
+            count -= pairs;
+          }
+        else if (cr && !lf)
+          coding |= EMACS_FILE_CR;
+        if (count > uintmax_t (std::numeric_limits<off_t>::max ()))
+          return io_error;
+        decoded = count;
+      }
+    return ok;
+  }
+};
+
 // Keep the first read for streaming.  Further probes use pread so the
 // sequential file offset stays just past the cached bytes.
 Status
@@ -50,6 +144,12 @@ detect (int fd, off_t size, unsigned char *first, size_t &cached,
       if (n <= 0)
         return n ? io_error : changed;
       cached += n;
+    }
+  if (cached >= 2 && ((first[0] == 0xff && first[1] == 0xfe)
+                      || (first[0] == 0xfe && first[1] == 0xff)))
+    {
+      coding = EMACS_FILE_BOM | (first[0] == 0xff ? EMACS_FILE_UTF16LE : EMACS_FILE_UTF16BE);
+      return Utf16File {fd}.pass (size, coding, decoded, true);
     }
   off_t pos = cached;
   if (cached >= sizeof bom && !std::memcmp (first, bom, sizeof bom))
@@ -134,7 +234,9 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
       Status status = detect (fd, remaining, buf, cached, coding, decoded);
       if (status != ok)
         return status;
-      if (coding & EMACS_FILE_BOM)
+      if (coding & EMACS_FILE_UTF16_MASK)
+        remaining = 0;
+      else if (coding & EMACS_FILE_BOM)
         remaining -= 3;
       int extra = std::snprintf (header + len - 1, 32, " %d %lld\n",
                                   coding, static_cast<long long> (decoded));
@@ -144,6 +246,12 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
     }
   if (!send_bytes (reinterpret_cast<unsigned char *> (header), len))
     return io_error;
+  if (coding & EMACS_FILE_UTF16_MASK)
+    {
+      Status status = Utf16File {fd}.pass (before.st_size, coding, decoded, false);
+      if (status != ok)
+        return status;
+    }
   size_t held = 0;
   while (remaining > 0)
     {
@@ -159,30 +267,12 @@ stream (int fd, const char *path, const struct stat &before, bool visit)
       if (!n)
         return changed;
       remaining -= n;
-      size_t end = held + n, complete = end;
-      // Defer the final non-ASCII scalar when it could straddle reads.
-      if (remaining && buf[end - 1] >= 0x80)
-        {
-          do
-            {
-              --complete;
-              if (end - complete > 4)
-                return invalid_utf8;
-            }
-          while (complete && (buf[complete] & 0xc0) == 0x80);
-        }
-      if (!emacs_utf8_valid (buf, complete))
+      size_t end = held + n;
+      size_t complete = emacs_unicode::validated_prefix (buf, end, remaining != 0);
+      if (complete == SIZE_MAX)
         return invalid_utf8;
-      size_t count = complete;
-      if ((coding & EMACS_FILE_EOL_MASK) == EMACS_FILE_CRLF)
-        count = std::remove (buf, buf + complete, '\r') - buf;
-      else if ((coding & EMACS_FILE_EOL_MASK) == EMACS_FILE_CR)
-        std::replace (buf, buf + complete, '\r', '\n');
-      if (count > static_cast<size_t> (decoded))
-        return changed;
-      if (!send_bytes (buf, count))
-        return io_error;
-      decoded -= count;
+      if (Status result = deliver (buf, complete, coding, decoded); result != ok)
+        return result;
       held = end - complete;
       std::memmove (buf, buf + complete, held);
     }
