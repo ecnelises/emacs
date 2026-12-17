@@ -8438,6 +8438,39 @@ coding_can_read_utf8 (struct coding_system *coding)
           && NILP (get_translation_table (attrs, false, NULL)));
 }
 
+/* A whole file or selection can bypass the general decoder only if
+   no per-character translation or post-read conversion is required.  */
+bool
+coding_can_read_utf16 (struct coding_system *coding)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  return (coding->decoder == decode_coding_utf_16
+          && !CODING_UTF_16_SURROGATE (coding)
+          && !CODING_FOR_UNIBYTE (coding)
+          && NILP (CODING_ATTR_POST_READ (attrs))
+          && NILP (get_translation_table (attrs, false, NULL)));
+}
+
+/* Probe only the initial pair, using a private coding state.  Replay
+   those same bytes to the reader even when the file changes on disk.
+   A malformed tail will discard this choice along with the draft.  */
+bool
+coding_resolve_utf16_file (struct coding_system *coding,
+                           const unsigned char *prefix, ptrdiff_t bytes)
+{
+  coding->src_object = Qnil;
+  coding->source = prefix;
+  coding->src_multibyte = false;
+  coding->src_chars = coding->src_bytes = bytes;
+  detect_coding (coding, NULL);
+  coding->source = NULL;
+  if (!coding_can_read_utf16 (coding))
+    return false;
+  if (CODING_UTF_16_BOM (coding) == utf_detect_bom)
+    CODING_UTF_16_BOM (coding) = utf_without_bom;
+  return true;
+}
+
 /* Inspect external bytes, including raw byte escapes in a multibyte
    region.  A decoded U+FEFF is a character, not three external bytes.  */
 static ptrdiff_t
@@ -8468,7 +8501,9 @@ coding_utf8_input_format (struct coding_system *coding)
 {
   return (struct emacs_utf8_format) {
     .eol = region_eol_format (coding),
-    .strip_bom = CODING_UTF_8_BOM (coding) == utf_with_bom
+    .strip_bom = (coding->decoder == decode_coding_utf_16
+                  ? CODING_UTF_16_BOM (coding) : CODING_UTF_8_BOM (coding))
+                 == utf_with_bom
   };
 }
 
@@ -8542,13 +8577,9 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     && EQ (CODING_ATTR_TYPE (attrs), Qraw_text)
     && NILP (CODING_ATTR_POST_READ (attrs))
     && NILP (get_translation_table (attrs, false, NULL));
-  bool utf16 = coding->decoder == decode_coding_utf_16
-    && (coding->mode & CODING_MODE_LAST_BLOCK)
-    && CODING_UTF_16_BOM (coding) != utf_detect_bom
-    && !CODING_UTF_16_SURROGATE (coding)
-    && !CODING_FOR_UNIBYTE (coding)
-    && NILP (CODING_ATTR_POST_READ (attrs))
-    && NILP (get_translation_table (attrs, false, NULL));
+  bool utf16 = (coding->mode & CODING_MODE_LAST_BLOCK)
+    && coding_can_read_utf16 (coding)
+    && CODING_UTF_16_BOM (coding) != utf_detect_bom;
   if (!raw && !utf16 && !coding_can_read_utf8 (coding))
     return Qnil;
 
@@ -8570,10 +8601,7 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
   size_t allocated;
   if (utf16)
     {
-      struct emacs_utf8_format format = {
-        .eol = region_eol_format (coding),
-        .strip_bom = CODING_UTF_16_BOM (coding) == utf_with_bom
-      };
+      struct emacs_utf8_format format = coding_utf8_input_format (coding);
       part->rope = emacs_rope_from_utf16_reader (
         read_region_utf16, &r, coding->src_chars,
         CODING_UTF_16_ENDIAN (coding) == utf_16_little_endian,

@@ -4123,6 +4123,103 @@
               (should (equal (buffer-string) (encode-coding-string old 'utf-8-unix))))))
       (delete-file path))))
 
+(ert-deftest core-snapshot-utf16-file-input ()
+  (ert-with-temp-file file
+    (let ((coding-system-for-write 'no-conversion))
+      (dolist (pair '((utf-16le-unix utf-16le-unix)
+                      (utf-16be-dos utf-16be)
+                      (utf-16be-with-signature-mac utf-16)
+                      (utf-16le-with-signature-dos utf-16)
+                      (utf-16be-unix utf-16)))
+        (let* ((coding-system-for-read (cadr pair))
+               (text (concat (make-string 2047 ?a) "𠀀\n漢\0한\n"
+                             (make-string 17000 ?😀)))
+               (bytes (encode-coding-string text (car pair)))
+               (end (+ 3 (length bytes)))
+               reference)
+          (write-region (concat "pre" bytes "extra") nil file nil 'silent)
+          (dolist (disable-ascii-optimization '(t nil))
+            (with-temp-buffer
+              (insert "前後")
+              (goto-char 2)
+              (buffer-enable-undo)
+              (let* ((right (copy-marker 2 t))
+                     (count (cadr (insert-file-contents file nil 3 end)))
+                     (state (list count last-coding-system-used (point)
+                                  (marker-position right) (buffer-string))))
+                (if disable-ascii-optimization
+                    (setq reference state)
+                  (should (equal state reference))
+                  (should (equal (buffer-string) (concat "前" text "後")))
+                  (should (internal--buffer-view-deferred-p))
+                  (primitive-undo 1 buffer-undo-list)
+                  (should (equal "前後" (buffer-string))))))))))))
+
+(ert-deftest core-snapshot-utf16-file-reload ()
+  ;; An early CR followed by a much later LF forces a retry.  Re-read
+  ;; the signature from the beginning of the selected file range.
+  (ert-with-temp-file file
+    (let* ((coding-system-for-write 'utf-16le-with-signature-unix)
+           (coding-system-for-read 'utf-16)
+           (head (concat "\r" (make-string 60000 ?字)))
+           (tail (concat (make-string 40000 ?a) "\n"))
+           (body (concat head "😀" tail)))
+      (write-region body nil file nil 'silent)
+      (with-temp-buffer
+        (insert "前" head "𠀀" tail "後")
+        (let ((root (internal--buffer-snapshot))
+              (right (copy-marker (- (point-max) 10))))
+          (narrow-to-region 2 (1- (point-max)))
+          (should (= 1 (cadr (insert-file-contents file nil nil nil t))))
+          (should (eq last-coding-system-used 'utf-16le-with-signature-unix))
+          (should (= right (- (point-max) 9)))
+          (should (equal (buffer-string) body))
+          (should (= 0 (cadr (insert-file-contents file nil nil nil t))))
+          (widen)
+          (core-snapshot--published (concat "前" body "後"))
+          (should (equal (internal--snapshot-copy-text root)
+                         (concat "前" head "𠀀" tail "後"))))))))
+
+(ert-deftest core-snapshot-utf16-file-size-change ()
+  ;; Change size and signature between stat and the first read.
+  (ert-with-temp-file file
+    (let ((coding-system-for-read 'utf-16)
+          (small "漢𠀀\n") (large (make-string 40000 ?字)))
+      (dolist (body (list small large))
+        (let ((coding-system-for-write 'utf-16be-with-signature-unix))
+          (write-region (if (eq body small) large small) nil file nil 'silent))
+        (with-temp-buffer
+          (insert "[]")
+          (goto-char 2)
+          (add-hook 'before-change-functions
+                    (lambda (&rest _)
+                      (let ((coding-system-for-write 'utf-16le-with-signature-dos))
+                        (write-region body nil file nil 'silent)))
+                    nil t)
+          (should (= (length body) (cadr (insert-file-contents file))))
+          (should (equal (buffer-string) (concat "[" body "]")))
+          (should (internal--buffer-view-deferred-p)))))))
+
+(ert-deftest core-snapshot-utf16-file-fallback ()
+  (ert-with-temp-file file
+    (let ((coding-system-for-read 'utf-16)
+          (coding-system-for-write 'no-conversion)
+          (head (encode-coding-string (make-string 40000 ?a)
+                                      'utf-16le-with-signature-unix)))
+      (dolist (tail (list (unibyte-string 1) (unibyte-string 0 #xdc)
+                          (unibyte-string 0 #xd8 65 0)))
+        (write-region (concat head tail) nil file nil 'silent)
+        (let (reference)
+          (dolist (disable-ascii-optimization '(t nil))
+            (with-temp-buffer
+              (insert "[]")
+              (goto-char 2)
+              (let* ((count (cadr (insert-file-contents file)))
+                     (state (list count last-coding-system-used (buffer-string))))
+                (if disable-ascii-optimization
+                    (setq reference state)
+                  (should (equal reference state)))))))))))
+
 (ert-deftest core-snapshot-utf8-file-input ()
   ;; Disable the direct reader for the reference decode.
   (let ((file (make-temp-file "rope-utf8-"))

@@ -1555,24 +1555,34 @@ struct Utf16Input
   emacs_utf8_reader read;
   void *context;
   size_t remaining;
-  bool little;
+  bool little, exact;
   unsigned char input[4096];
   size_t pos = 0, size = 0;
   unsigned char pending[4];
   unsigned carry = 0;
 
+  static constexpr int eof = -2;
+
   int unit ()
   {
     if (pos == size)
       {
-        size = std::min (remaining, sizeof input);
-        if (!size || read (context, input, size) != size)
+        size_t want = std::min (remaining, sizeof input);
+        size = want ? read (context, input, want) : 0;
+        if (size > want || size % 2 || (exact && size != want))
           return -1;
-        remaining -= size;
+        remaining = size == want ? remaining - size : 0;
         pos = 0;
+        if (!size)
+          return eof; // Valid between scalars, never inside a pair.
       }
     int a = input[pos++], b = input[pos++];
     return little ? a | (b << 8) : (a << 8) | b;
+  }
+
+  static size_t deliver (void *p, unsigned char *out, size_t capacity)
+  {
+    return static_cast<Utf16Input *> (p)->fill (out, capacity);
   }
 
   size_t fill (unsigned char *out, size_t capacity)
@@ -1590,6 +1600,8 @@ struct Utf16Input
     while (written < capacity && (pos < size || remaining))
       {
         int c = unit ();
+        if (c == eof)
+          break;
         if (c < 0 || (c >= 0xdc00 && c <= 0xdfff))
           return SIZE_MAX;
         if (c >= 0xd800 && c <= 0xdbff)
@@ -1635,11 +1647,35 @@ emacs_rope_from_utf16_reader (emacs_utf8_reader read, void *context, size_t byte
   *allocated = 0;
   if (!read || bytes % 2 || bytes / 2 > SIZE_MAX / 3)
     return nullptr;
-  Utf16Input input {read, context, bytes, little_endian, {}, 0, 0, {}};
-  auto fill = [] (void *p, unsigned char *out, size_t n) {
-    return static_cast<Utf16Input *> (p)->fill (out, n);
-  };
-  return emacs_rope_from_reader (fill, &input, bytes / 2 * 3, format, allocated);
+  Utf16Input input {read, context, bytes, little_endian, true, {}, 0, 0, {}};
+  return emacs_rope_from_reader (Utf16Input::deliver, &input, bytes / 2 * 3,
+                                 format, allocated);
+}
+
+emacs_rope *
+emacs_rope_from_utf16_stream (emacs_utf8_reader read, void *context, size_t limit,
+                              size_t estimate, bool little_endian,
+                              emacs_utf8_format *format, size_t *allocated)
+{
+  *allocated = 0;
+  if (!read)
+    return nullptr;
+  Utf16Input input {read, context, limit, little_endian, false, {}, 0, 0, {}};
+  // Bound input in unit ().  The output can expand beyond the input
+  // limit, including when the last scalar straddles a leaf boundary.
+  return emacs_rope_from_sized_reader (Utf16Input::deliver, &input, SIZE_MAX,
+                                       estimate, format, allocated);
+}
+
+emacs_rope *
+emacs_rope_reload_utf16 (emacs_utf8_reader read, void *context, size_t limit,
+                         bool little_endian, emacs_utf8_format *format,
+                         size_t *allocated, const emacs_rope *base,
+                         size_t offset, emacs_utf8_eol *retry)
+{
+  Utf16Input input {read, context, limit, little_endian, false, {}, 0, 0, {}};
+  return read_rope (read ? Utf16Input::deliver : nullptr, &input, SIZE_MAX,
+                    format, allocated, base, offset, retry);
 }
 
 emacs_rope *

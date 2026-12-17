@@ -61,6 +61,12 @@ struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
 struct emacs_rope *emacs_rope_from_utf16_reader (
   emacs_utf8_reader read, void *context, size_t bytes, bool little_endian,
   struct emacs_utf8_format *format, size_t *allocated);
+/* As above for a file range.  Stop at EOF or LIMIT bytes, whichever
+   comes first.  ESTIMATE affects allocation only.  A short delivery
+   indicates EOF, which must fall on a complete scalar boundary.  */
+struct emacs_rope *emacs_rope_from_utf16_stream (
+  emacs_utf8_reader read, void *context, size_t limit, size_t estimate,
+  bool little_endian, struct emacs_utf8_format *format, size_t *allocated);
 /* ESTIMATE guides leaf allocation only.  Read up to LIMIT or EOF even
    if the input has changed since its size was measured.  */
 struct emacs_rope *emacs_rope_from_sized_reader (
@@ -75,6 +81,12 @@ struct emacs_rope *emacs_rope_reload (emacs_utf8_reader read, void *context,
                                      size_t limit, struct emacs_utf8_format *format,
                                      size_t *allocated, const struct emacs_rope *base,
                                      size_t offset, enum emacs_utf8_eol *retry);
+/* The same reload contract with a UTF-16 input byte limit.  BASE
+   and OFFSET refer to the decoded UTF-8 text.  */
+struct emacs_rope *emacs_rope_reload_utf16 (
+  emacs_utf8_reader read, void *context, size_t limit, bool little_endian,
+  struct emacs_utf8_format *format, size_t *allocated, const struct emacs_rope *base,
+  size_t offset, enum emacs_utf8_eol *retry);
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);

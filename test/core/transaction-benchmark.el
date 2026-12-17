@@ -917,6 +917,41 @@ Run once per process under /usr/bin/time -l for peak memory."
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib coding (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-utf16-file (mib replace)
+  "Insert MIB MiB of UTF-16LE or REPLACE one interior scalar."
+  (let* ((n (ash mib 19))
+         (body (make-string n ?漢))
+         (coding-system-for-write 'utf-16le-unix)
+         (coding-system-for-read 'utf-16le-unix)
+         (file (make-temp-file "utf16-input-" nil nil body))
+         samples)
+    (unwind-protect
+        (progn
+          (unless (= (* 2 n) (file-attribute-size (file-attributes file)))
+            (error "Wrong UTF-16 fixture size"))
+          (dotimes (_ 5)
+            (with-temp-buffer
+              (if replace
+                  (progn
+                    (insert body)
+                    (goto-char (1+ (/ n 2)))
+                    (delete-char 1)
+                    (insert "字"))
+                (insert "[]")
+                (goto-char 2))
+              (internal--buffer-snapshot)
+              (garbage-collect)
+              (let* ((start (current-time))
+                     (size (cadr (insert-file-contents file nil nil nil replace))))
+                (push (* 1000 (float-time (time-since start))) samples)
+                (unless (and (= size (if replace 1 n))
+                             (equal body (if replace (buffer-string)
+                                           (buffer-substring 2 (+ n 2)))))
+                  (error "Invalid file result")))))
+          (princ (format "%d MiB replace=%S median %.3f ms\n"
+                         mib replace (nth 2 (sort samples #'<)))))
+      (delete-file file))))
+
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.

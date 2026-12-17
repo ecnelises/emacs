@@ -4281,20 +4281,28 @@ xlseek (emacs_fd fd, off_t pos, int whence, Lisp_Object filename)
 }
 
 #ifdef EMACS_CORE
-struct utf8_file_input
+struct unicode_file_input
 {
   int fd, error;
   ptrdiff_t bytes;
   bool exact;
+  unsigned char prefix[2];
+  size_t prefetched;
 };
 
 /* Never unwind through the C++ reader.  Only a reload matching an
    existing suffix requires the full range to remain available.  */
 static size_t
-read_utf8_block (void *context, unsigned char *out, size_t capacity)
+read_unicode_block (void *context, unsigned char *out, size_t capacity)
 {
-  struct utf8_file_input *input = context;
-  size_t done = 0;
+  struct unicode_file_input *input = context;
+  size_t done = input->prefetched;
+  if (done)
+    {
+      eassert (done <= capacity);
+      memcpy (out, input->prefix, done);
+      input->prefetched = 0;
+    }
   while (done < capacity)
     {
       if (QUITP)
@@ -4317,49 +4325,81 @@ read_utf8_block (void *context, unsigned char *out, size_t capacity)
 /* Read and validate up to LENGTH bytes into immutable leaves.  For a
    verbatim replacement CODING is null and the range must be exact.  */
 static Lisp_Object
-read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
-                 Lisp_Object filename, struct coding_system *coding,
-                 bool reload, size_t estimate)
+read_unicode_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
+                    Lisp_Object filename, struct coding_system *coding,
+                    bool reload, size_t estimate)
 {
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
 #ifdef WINDOWSNT
-  struct utf8_file_input input = { .fd = fd };
+  struct unicode_file_input input = { .fd = fd };
 #else
-  struct utf8_file_input input = { .fd = emacs_fd_to_int (fd) };
+  struct unicode_file_input input = { .fd = emacs_fd_to_int (fd) };
   if (input.fd < 0)
     return Qnil;
 #endif
   input.exact = !coding;
   size_t allocated;
   struct emacs_utf8_format format;
-  if (coding)
-    format = coding_utf8_input_format (coding);
-  if (reload)
+  bool utf16 = coding && coding_can_read_utf16 (coding);
+  struct coding_system trial;
+  enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+  for (int attempt = 0; ; ++attempt)
     {
-      /* A pair can supersede CR, then a bare LF can supersede pairs.
-         Bound retries even if another writer keeps changing the file.  */
-      enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
-      for (int attempt = 0; ; ++attempt)
+      /* A retry may observe a different signature as well as new EOLs.
+         Start from the original coding each time.  */
+      if (utf16)
         {
-          part->rope = emacs_rope_reload (read_utf8_block, &input, length,
-                                          &format, &allocated, current_buffer_rope (),
-                                          BEGV_BYTE - BEG_BYTE, &retry);
-          if (retry == EMACS_UTF8_AUTO)
-            break;
-          xlseek (fd, *curpos, SEEK_SET, filename);
-          input.bytes = 0;
-          if (attempt == 2)
+          trial = *coding;
+          if (trial.spec.utf_16.bom == utf_detect_bom)
             {
-              reload = false;
-              break;
+              size_t n = read_unicode_block (&input, input.prefix,
+                                             min (sizeof input.prefix, length));
+              if (n != sizeof input.prefix
+                  || !coding_resolve_utf16_file (&trial, input.prefix, n))
+                {
+                  *curpos += input.bytes;
+                  if (input.error)
+                    report_file_errno ("Read error", filename, input.error);
+                  maybe_quit ();
+                  return Qnil;
+                }
+              input.prefetched = n;
             }
+          format = coding_utf8_input_format (&trial);
         }
+      else if (coding)
+        format = coding_utf8_input_format (coding);
+
+      /* A pair can supersede CR, then a bare LF can supersede pairs.
+         Stop predicting after three attempts on a changing file.  */
+      bool little = utf16 && trial.spec.utf_16.endian == utf_16_little_endian;
+      if (!reload || attempt == 3)
+        {
+          if (utf16)
+            part->rope = emacs_rope_from_utf16_stream (
+              read_unicode_block, &input, length, estimate, little, &format,
+              &allocated);
+          else
+            part->rope = emacs_rope_from_sized_reader (
+              read_unicode_block, &input, length, estimate, coding ? &format : NULL,
+              &allocated);
+          break;
+        }
+      if (utf16)
+        part->rope = emacs_rope_reload_utf16 (
+          read_unicode_block, &input, length, little, &format, &allocated,
+          current_buffer_rope (), BEGV_BYTE - BEG_BYTE, &retry);
+      else
+        part->rope = emacs_rope_reload (
+          read_unicode_block, &input, length, &format, &allocated,
+          current_buffer_rope (), BEGV_BYTE - BEG_BYTE, &retry);
+      if (retry == EMACS_UTF8_AUTO)
+        break;
+      xlseek (fd, *curpos, SEEK_SET, filename);
+      input.bytes = 0;
+      input.prefetched = 0;
     }
-  if (!reload)
-    part->rope = emacs_rope_from_sized_reader (
-      read_utf8_block, &input, length, estimate, coding ? &format : NULL,
-      &allocated);
   *curpos += input.bytes;
   if (input.error)
     report_file_errno ("Read error", filename, input.error);
@@ -4370,6 +4410,8 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
       maybe_quit ();
       return Qnil;
     }
+  if (utf16)
+    *coding = trial;
   if (coding)
     coding_record_utf8_eol (coding, &format);
   return detached_snapshot (part, allocated);
@@ -5077,9 +5119,9 @@ by calling `format-decode', which see.  */)
                 {
                   if (curpos != first)
                     curpos = xlseek (fd, first, SEEK_SET, orig_filename);
-                  fragment = read_utf8_range (fd, last - first, &curpos,
-                                              orig_filename, NULL, false,
-                                              last - first);
+                  fragment = read_unicode_range (fd, last - first, &curpos,
+                                                 orig_filename, NULL, false,
+                                                 last - first);
                 }
             }
 #endif
@@ -5157,12 +5199,12 @@ by calling `format-decode', which see.  */)
          entire selection before matching either end.  */
       if (regular && !direct_utf8 && !disable_ascii_optimization
           && !NILP (coding_system) && current_buffer_rope ()
-          && coding_can_read_utf8 (&coding))
+          && (coding_can_read_utf8 (&coding) || coding_can_read_utf16 (&coding)))
         {
           off_t start = curpos, wanted = end_offset - start;
           ptrdiff_t length = min (wanted, STRING_BYTES_BOUND);
-          fragment = read_utf8_range (fd, length, &curpos, orig_filename,
-                                      &coding, true, length);
+          fragment = read_unicode_range (fd, length, &curpos, orig_filename,
+                                         &coding, true, length);
           if (!NILP (fragment))
             {
               if (curpos - start == length && wanted > length)
@@ -5384,7 +5426,7 @@ by calling `format-decode', which see.  */)
 
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* A resolved UTF-8 decoder can read straight into Rope leaves.
+  /* A Unicode decoder can read straight into Rope leaves.
      Use stat only as a sizing hint.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
   if (regular && !replace_handled && total > 0 && !disable_ascii_optimization
@@ -5399,7 +5441,8 @@ by calling `format-decode', which see.  */)
           setup_coding_system (coding_system, &coding);
           set_coding_system = true;
         }
-      if (!NILP (coding_system) && coding_can_read_utf8 (&coding))
+      if (!NILP (coding_system)
+          && (coding_can_read_utf8 (&coding) || coding_can_read_utf16 (&coding)))
         {
           off_t start = emacs_fd_lseek (fd, 0, SEEK_CUR);
           if (start >= 0)
@@ -5407,8 +5450,8 @@ by calling `format-decode', which see.  */)
               off_t pos = start;
               ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE + 1);
               size_t estimate = min (limit, max (0, inserted_estimate));
-              fragment = read_utf8_range (fd, limit, &pos, orig_filename,
-                                          &coding, false, estimate);
+              fragment = read_unicode_range (fd, limit, &pos, orig_filename,
+                                             &coding, false, estimate);
               if (!NILP (fragment))
                 {
                   record_gc_roots (&fragment, 1);

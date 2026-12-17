@@ -688,6 +688,9 @@ extern Lisp_Object code_conversion_save (bool, bool);
 struct emacs_utf8_format;
 extern bool coding_can_stage_file (void);
 extern bool coding_can_read_utf8 (struct coding_system *);
+extern bool coding_can_read_utf16 (struct coding_system *);
+extern bool coding_resolve_utf16_file (struct coding_system *,
+                                       const unsigned char *, ptrdiff_t);
 extern struct emacs_utf8_format coding_utf8_input_format (struct coding_system *);
 extern void coding_record_utf8_eol (struct coding_system *, const struct emacs_utf8_format *);
 #endif

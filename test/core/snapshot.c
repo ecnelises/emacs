@@ -133,6 +133,78 @@ reader_utf16 (void)
   return 0;
 }
 
+/* Return the same error sentinel as a pending quit in the file reader.  */
+static size_t
+read_until_cancel (void *context, unsigned char *out, size_t capacity)
+{
+  struct emacs_utf8_chunk *chunk = context;
+  return chunk->size ? read_chunk (chunk, out, capacity) : SIZE_MAX;
+}
+
+static int
+reader_utf16_stream (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 6 * block;
+  unsigned char *disk = calloc (size, 2);
+  unsigned char *text = malloc (size);
+  CHECK (disk && text);
+  for (size_t i = 0; i < size; ++i)
+    text[i] = disk[2 * i] = 'a' + i % 24;
+  size_t allocated;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, size, &allocated);
+  CHECK (base);
+
+  /* Estimates cannot truncate growing files or require a full final
+     block.  A range ending inside a unit must reject the whole draft.  */
+  for (size_t n = size - 2; n <= size; ++n)
+    {
+      struct emacs_utf8_chunk chunk = {disk, 2 * size};
+      struct emacs_rope *r = emacs_rope_from_utf16_stream (
+        read_chunk, &chunk, 2 * n, 1, true, NULL, &allocated);
+      CHECK (r && chunk.size == 2 * (size - n) && matches (r, text, n));
+      emacs_rope_release (r);
+      chunk = (struct emacs_utf8_chunk) {disk, 2 * n};
+      r = emacs_rope_from_utf16_stream (
+        read_chunk, &chunk, SIZE_MAX, 3 * size, true, NULL, &allocated);
+      CHECK (r && !chunk.size && matches (r, text, n));
+      emacs_rope_release (r);
+      chunk = (struct emacs_utf8_chunk) {disk, 2 * size};
+      CHECK (!emacs_rope_from_utf16_stream (
+        read_chunk, &chunk, 2 * n - 1, 0, true, NULL, &allocated));
+      CHECK (!allocated);
+    }
+  CHECK (!emacs_rope_from_utf16_stream (
+    read_chunk, NULL, SIZE_MAX, 0, true, NULL, &allocated));
+  CHECK (!allocated);
+
+  struct emacs_utf8_chunk interrupted = {disk, 4 * block};
+  CHECK (!emacs_rope_from_utf16_stream (
+    read_until_cancel, &interrupted, SIZE_MAX, size, true, NULL, &allocated));
+  CHECK (!interrupted.size && !allocated);
+
+  /* The CR in the first block predicts Mac endings.  A later bare
+     LF forces a rewind.  The second pass can retain the middle runs.  */
+  text[0] = disk[0] = '\r';
+  text[size - 1] = disk[2 * size - 2] = '\n';
+  struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
+  enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+  struct emacs_utf8_chunk chunk = {disk, 2 * size};
+  CHECK (!emacs_rope_reload_utf16 (read_chunk, &chunk, SIZE_MAX, true,
+                                  &format, &allocated, base, 0, &retry));
+  CHECK (!allocated && retry == EMACS_UTF8_LF && format.eol == EMACS_UTF8_AUTO);
+  chunk = (struct emacs_utf8_chunk) {disk, 2 * size};
+  struct emacs_rope *r = emacs_rope_reload_utf16 (
+    read_chunk, &chunk, SIZE_MAX, true, &format, &allocated, base, 0, &retry);
+  CHECK (r && !retry && format.eol == EMACS_UTF8_LF);
+  CHECK (emacs_rope_copied (r) == 2 * block);
+  emacs_rope_release (base);
+  CHECK (matches (r, text, size));
+  emacs_rope_release (r);
+  free (disk);
+  free (text);
+  return 0;
+}
+
 static int
 reader_estimate (void)
 {
@@ -1566,6 +1638,9 @@ main (void)
   if (failure)
     return failure;
   failure = reader_utf16 ();
+  if (failure)
+    return failure;
+  failure = reader_utf16_stream ();
   if (failure)
     return failure;
   failure = reader_estimate ();

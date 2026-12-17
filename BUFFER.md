@@ -2762,11 +2762,69 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 500 | 66.331 | 0.232 | 59.139 | 0.225 |
 | 1024 | 133.015 | 0.254 | 126.469 | 0.247 |
 
+### Direct UTF-16 file insertion and reload
+
+Regular files with a selected UTF-16 coding can use the direct Unicode
+reader on the same destinations as UTF-8. This includes a buffer with
+a current Unicode root and large initial reads into an empty multibyte
+buffer. The byte range starts at the requested file offset. Automatic
+byte order probes the first pair in private coding state and replays
+the same bytes into the reader. A failed attempt rewinds to the range
+start with the original coding. Odd input, malformed pairs, translation
+tables and post-read conversions keep the general decoder available.
+
+`emacs_rope_from_utf16_stream` accepts EOF before the byte limit when
+the last scalar is complete. File size guides allocation only. In
+contrast, the selection reader still requires its exact byte count.
+The C file callback reports errors and pending quits without unwinding
+through C++. An interrupted direct read discards the draft. A manual
+SIGINT check during insertion of a 128 MiB UTF-16LE regular file
+preserved point, the original snapshot and the deferred view.
+
+`emacs_rope_reload_utf16` matches decoded UTF-8 runs against the old
+root at the start of the accessible range. Equal runs reuse old index
+pages. Only mismatching text goes through the replacement hooks. If a
+later line ending invalidates an earlier prediction, the next pass
+rechecks the signature. After three failed predictions the reader
+stages decoded leaves without matching. Large changes may still retain
+a full set of new leaves. The reader must transcode the whole range
+even if only one character changes. No Elisp or Scheme changes are
+required. Devices, pipes and general coding detection retain their
+existing paths.
+
+Run the same benchmark file on 803c0cbb78e and this build.
+
+```sh
+for replace in nil t; do
+  for trial in 1 2 3; do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-utf16-file 8 $replace)"
+  done
+done
+```
+
+The macOS arm64 Terminal benchmark reads an 8 MiB UTF-16LE file of
+repeated Han characters. It inserts between two brackets or corrects
+one scalar at the midpoint. Each process checks five complete results.
+Times are medians of three process medians. Peak RSS includes fixture
+creation and output verification.
+
+| Operation | Before ms | After ms | Before peak MiB | After peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Insert | 33.619 | 12.451 | 89.9 | 77.8 |
+| Reload | 51.592 | 10.136 | 103.4 | 90.2 |
+
+The intermediate reload without run sharing took 12.313 ms and peaked
+at 102.5 MiB. The portable test checks the copied byte count separately
+and verifies that the retained middle survives release of the old root.
+
 ### Decoding files into existing Rope buffers
 
-Regular file insertion with a resolved charset, Shift JIS, Big5,
-ISO-2022 or fixed-endian UTF-16 decoder stages input in a private
-conversion buffer. After decoding, the editor checks the target
+Regular file insertion with a resolved charset, Shift JIS, Big5 or
+ISO-2022 decoder stages input in a private conversion buffer. Earlier
+UTF-16 measurements below describe this staging path before direct
+file decoding. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
 Malformed bytes that need the raw representation still use the
 writable layout. See the reload paths below for REPLACE. Temporary space can grow with the input.
