@@ -212,11 +212,12 @@ utf-8-unix, utf-8-dos and utf-8-mac.  DOS conversion drops only
 the CR in a CRLF pair.  A lone CR and the character after it survive.
 Raw UTF-8 input can build a Rope directly across a split character
 or a split CRLF.  String results and insertions into another buffer
-leave the source gap in place on this path.  Other decoders, including
-Shift JIS and Big5, can read up to 32 KiB from a Unicode Rope without
-materializing the document when returning a string or writing to a
-different buffer.  See BUFFER.md for conversion costs and EVOLUTION.md
-for change hook behavior.
+leave the source gap in place on this path.  Shift JIS, Big5,
+ISO-2022, charset-based decoders and fixed-endian UTF-16 can also
+read selections of any length from Unicode Rope leaves when returning
+a string or writing to another buffer.  Other general decoders can
+avoid a writable source copy for selections up to 32 KiB.  See
+BUFFER.md for measurements and EVOLUTION.md for change hook behavior.
 
 To decode UTF-8 bytes directly into a multibyte buffer, use
 (decode-coding-string bytes 'utf-8-unix nil buffer).  This returns the

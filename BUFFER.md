@@ -1790,16 +1790,57 @@ not throughput for large incoming strings.
 | 100 | 5637 | 4 |
 | 500 | 28901 | 12 |
 
+### Decoding across Rope leaves
+
+The Shift JIS, Big5, ISO-2022, charset and fixed-endian UTF-16 decoders
+share the detector's byte offsets and scalar-aligned input reader.
+For a string result or a separate destination, the editor pins the
+Unicode root before running destination hooks. Each decoder keeps its
+state across leaf and output buffer boundaries. ISO-2022 designations,
+JIS pairs and UTF-16 code units can straddle a leaf. Backtracking uses
+offsets into the same version. Only a truncated final sequence needs
+contiguous scratch space for the final flush. Output and annotations
+still use the existing conversion buffer.
+
+A DOS decoder holds a trailing CR only when more input can follow.
+Reading the next character eagerly used to lose a non-byte scalar
+following CR. The undecided coding probe also bounds its lookahead
+at the end of the selection.
+
+The following benchmark decodes 128 KiB at the start of each document.
+The first leaf ends within an ISO-2022-JP designation for 漢. Each trial
+uses a fresh document and verifies the entire result. Run each size in
+a separate process. These macOS ARM64 Terminal medians compare three
+reads per binary with `d11bc11382f`. Peak RSS includes document setup.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-run-decode 100)'
+```
+
+| MiB | Previous ms | Pinned ms | Previous peak MiB | Pinned peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.572 | 0.631 | 28.8 | 27.9 |
+| 16 | 1.693 | 0.627 | 59.2 | 43.3 |
+| 100 | 7.669 | 0.673 | 229.1 | 129.0 |
+| 500 | 33.553 | 0.677 | 1036.2 | 537.6 |
+
+The 1 MiB median increased by 0.059 ms. All twelve new reads kept
+the source layout deferred. The first 500 MiB read took 2.358 ms.
+The selection size stays fixed as the document grows. The ARM64 Linux
+VM took 0.921 ms at the median for the same 100 MiB case.
+
 ### Short region reads
 
-General decoders expect a stable contiguous source during detection and
-conversion. For a string result or a separate destination, the editor
+Some general decoders still expect a stable contiguous source during
+detection and conversion. For a string result or a separate destination, the editor
 pins the current Unicode root before destination hooks. A selection of
 up to 32 KiB can borrow a single leaf. If it crosses a boundary, the
 editor copies just the selected bytes into temporary storage released on
 unwind. This preserves the original input across a source edit and GC.
-In-place decoding and longer general reads still use the writable
-layout. The dedicated UTF-8 path below has no such size limit.
+In-place general decoding and longer reads by contiguous decoders still
+use the writable layout. The run readers above and the dedicated UTF-8
+path below have no such size limit.
 
 The benchmark decodes six ASCII bytes as Latin-1 across the first
 32 KiB boundary. Run each size in a fresh Terminal process. On ARM64

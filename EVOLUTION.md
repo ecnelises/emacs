@@ -389,6 +389,24 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### Decoding across Rope leaves
+
+For an explicit Shift JIS, Big5, ISO-2022, charset-based or fixed-endian
+UTF-16 decoder, `decode-coding-region` now pins a complete Unicode source
+for a string result or a different destination at any selection size.
+Destination hooks see the same behavior as for short reads below.
+The selection size is measured in internal bytes. A Unicode root can
+contain a seven-bit ISO-2022 escape sequence. Raw non-Unicode input
+and unibyte buffers still need the compatibility path.
+
+DOS conversion in these decoders now preserves characters following
+a lone CR. For example, decoding `"a\r漢\r\n"` with `shift_jis-dos`
+returns `"a\r漢\n"`. Remove any workaround that reinserts the missing
+character. Elisp and Scheme signatures are unchanged. Rebuild native
+clients of `coding.h`. The internal decoder callback takes a second
+argument of type `struct detection_input *` for its current input.
+See [multi-leaf decoding](BUFFER.md#decoding-across-rope-leaves).
+
 ### Short region reads
 
 With a full Unicode root, `decode-coding-region` now fixes the source

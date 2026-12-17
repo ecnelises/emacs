@@ -1635,6 +1635,67 @@
     (insert-file-contents-literally file)
     (buffer-string)))
 
+(ert-deftest core-snapshot-decode-runs ()
+  ;; A lone CR before a non-byte scalar must not swallow it.  Put
+  ;; a CRLF on either side of a leaf boundary and across it.
+  (dolist (coding '(latin-1-dos shift_jis-dos chinese-big5-dos
+                    korean-iso-8bit-dos iso-2022-jp-dos))
+    (dolist (n '(32766 32767 32768))
+      (with-temp-buffer
+        (let ((left (make-string n ?x))
+              (right (make-string 40000 ?y)))
+          (insert (concat left "\r\n\r漢が한\r\n𠀀\r\r" right "\r\r"))
+          (let ((split (gap-position)))
+            (should (equal (concat left "\n\r漢が한\n𠀀\r\r" right "\r\r")
+                           (decode-coding-region 1 (point-max) coding t)))
+            (should (= split (gap-position)))
+            (should (internal--buffer-view-deferred-p))))))))
+
+(ert-deftest core-snapshot-decode-runs-iso-2022 ()
+  ;; Split both the designation and the two-byte JIS character.
+  (dotimes (n 7)
+    (with-temp-buffer
+      (let ((left (make-string (- 32767 n) ?x))
+            (right (make-string 40000 ?y)))
+        (insert (concat left "\e$B4A\e(B" right))
+        (should (equal (concat left "漢" right)
+                       (decode-coding-region 1 (point-max) 'iso-2022-jp t)))
+        (should (internal--buffer-view-deferred-p))))))
+
+(ert-deftest core-snapshot-decode-runs-utf16 ()
+  ;; Both bytes of U+6F22 are ASCII.  Offset the selection by one
+  ;; byte to split a code unit at 32 KiB.  Preserve an odd tail.
+  (dolist (coding '(utf-16le-dos utf-16be-dos))
+    (with-temp-buffer
+      (let* ((body (concat (make-string 16384 ?漢) "\n" (make-string 20000 ?漢)))
+             (encoded (encode-coding-string body coding)))
+        (insert (concat "!" encoded "x?"))
+        (narrow-to-region 2 (1- (point-max)))
+        (should (equal (concat body "x")
+                       (decode-coding-region (point-min) (point-max) coding t)))
+        (should (internal--buffer-view-deferred-p))))))
+
+(ert-deftest core-snapshot-decode-runs-source-lifetime ()
+  (with-temp-buffer
+    (let* ((source (current-buffer))
+           (target (generate-new-buffer " *decode-runs*"))
+           (body (concat (make-string 32766 ?a) "漢𠀀" (make-string 40000 ?b))))
+      (unwind-protect
+          (progn
+            (insert (concat "!" body "?"))
+            (with-current-buffer target
+              (setq-local before-change-functions
+                          (list (lambda (&rest _)
+                                  (with-current-buffer source
+                                    (erase-buffer)
+                                    (insert "new")
+                                    (garbage-collect))))))
+            (should (= (length body)
+                       (decode-coding-region 2 (1- (point-max)) 'shift_jis target)))
+            (should (equal (buffer-string) "new"))
+            (should (equal body (with-current-buffer target (buffer-string)))))
+        (kill-buffer target)))))
+
 (ert-deftest core-snapshot-decode-short ()
   (dolist (coding '(undecided raw-text latin-1 shift_jis chinese-big5 korean-iso-8bit))
     (when (coding-system-p coding)

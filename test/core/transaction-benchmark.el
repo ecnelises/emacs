@@ -337,6 +337,27 @@
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
+(defun core-benchmark-run-decode (mib)
+  "Decode 128 KiB of ISO-2022-JP in a MIB MiB Unicode document."
+  (let* ((left (make-string 32766 ?a))
+         (right (make-string (- 131072 32766 8) ?b))
+         (selection (concat left "\e$B4A\e(B" right))
+         (expected (concat left "漢" right))
+         (block (make-string 262144 ?𠀀)))
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert selection)
+        (insert (make-string (- 262144 32768) ?𠀀))
+        (dotimes (_ (1- mib)) (insert block))
+        (garbage-collect)
+        (let* ((start (current-time))
+               (result (decode-coding-region 1 (1+ (length selection)) 'iso-2022-jp t))
+               (ms (* 1000 (float-time (time-since start)))))
+          (unless (equal result expected) (error "Invalid JIS text"))
+          (princ (format "%d MiB decode %.3f ms deferred=%S\n"
+                         mib ms (internal--buffer-view-deferred-p))))))))
+
 (defun core-benchmark-short-decode (mib)
   "Time a six-byte Latin-1 read across a leaf boundary in MIB MiB."
   (dotimes (_ 3)

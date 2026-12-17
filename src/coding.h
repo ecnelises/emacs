@@ -499,7 +499,7 @@ struct coding_system
   int default_char;
 
   bool (*detector) (struct coding_system *, struct coding_detection_info *);
-  void (*decoder) (struct coding_system *);
+  void (*decoder) (struct coding_system *, struct detection_input *);
   bool (*encoder) (struct coding_system *);
 };
 

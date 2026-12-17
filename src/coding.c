@@ -187,9 +187,10 @@ detect_coding_XXX (struct coding_system *coding,
 /*** GENERAL NOTES on `decode_coding_XXX ()' functions ***
 
   These functions decode a byte sequence specified as a source by
-  CODING.  The resulting multibyte text goes to a place pointed to by
-  CODING->charbuf, the length of which should not exceed
-  CODING->charbuf_size;
+  CODING.  Decoders using DECODE_BYTE can also traverse a pinned Rope
+  through INPUT.  ONE_MORE_BYTE requires contiguous storage.  Store
+  the resulting text in CODING->charbuf, up to CODING->charbuf_size
+  entries.
 
   These functions set the information of original and decoded texts in
   CODING->consumed, CODING->consumed_char, and CODING->charbuf_used.
@@ -200,7 +201,7 @@ detect_coding_XXX (struct coding_system *coding,
 
 #if 0
 static void
-decode_coding_XXXX (struct coding_system *coding)
+decode_coding_XXXX (struct coding_system *coding, struct detection_input *input)
 {
   const unsigned char *src = coding->source + coding->consumed;
   const unsigned char *src_end = coding->source + coding->src_bytes;
@@ -656,9 +657,9 @@ growable_destination (struct coding_system *coding)
   } while (0)
 
 
-/* Detector state uses offsets so lookahead and ISO-2022 backtracking
-   can cross leaves.  A buffer run ends on a character boundary, while
-   raw input can split an external encoding at any byte.  */
+/* Detectors and decoders use offsets so lookahead and ISO-2022
+   backtracking can cross leaves.  A buffer run ends on a character
+   boundary.  Raw input can split an external encoding at any byte.  */
 struct detection_input
 {
   const unsigned char *data;
@@ -719,9 +720,10 @@ detection_plain_end (const struct detection_input *input, ptrdiff_t pos,
   return pos;
 }
 
-/* Return a byte, or a negative sentinel for non-byte multibyte text.  */
+/* Decode a byte escape or return the negated Unicode character.
+   Detectors need only a negative sentinel.  */
 static inline int
-detection_next (const struct detection_input *input, ptrdiff_t *offset)
+input_next (const struct detection_input *input, ptrdiff_t *offset, bool decode)
 {
   const unsigned char *p = detection_at (input, *offset);
   int c = *p;
@@ -736,10 +738,22 @@ detection_next (const struct detection_input *input, ptrdiff_t *offset)
       return ((c & 1) << 6) | p[1];
     }
   *offset += BYTES_BY_CHAR_HEAD (c);
-  return -1;
+  return decode ? -STRING_CHAR (p) : -1;
 }
 
-#define DETECT_BYTE(c)                                                  \
+static inline int
+detection_next (const struct detection_input *input, ptrdiff_t *offset)
+{
+  return input_next (input, offset, false);
+}
+
+#define DETECT_BYTE(c) READ_INPUT_BYTE (c, &input, false)
+#define DECODE_BYTE(c)                                                  \
+  do {                                                                  \
+    READ_INPUT_BYTE (c, input, true);                                   \
+    consumed_chars++;                                                   \
+  } while (0)
+#define READ_INPUT_BYTE(c, source, decode)                              \
   do {                                                                  \
     if (src == src_end)                                                 \
       {                                                                 \
@@ -747,7 +761,7 @@ detection_next (const struct detection_input *input, ptrdiff_t *offset)
           record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC); \
         goto no_more_source;                                            \
       }                                                                 \
-    (c) = detection_next (&input, &src);                                \
+    (c) = input_next (source, &src, decode);                            \
     if ((c) < 0)                                                        \
       record_conversion_result (coding, CODING_RESULT_INVALID_SRC);      \
   } while (0)
@@ -1374,7 +1388,8 @@ detect_coding_utf_8 (struct coding_system *coding,
 
 
 static void
-decode_coding_utf_8 (struct coding_system *coding)
+decode_coding_utf_8 (struct coding_system *coding,
+                     MAYBE_UNUSED struct detection_input *input)
 {
   const unsigned char *src = coding->source + coding->consumed;
   const unsigned char *src_end = coding->source + coding->src_bytes;
@@ -1711,32 +1726,41 @@ detect_coding_utf_16 (struct coding_system *coding,
   return 1;
 }
 
-static void
-decode_coding_utf_16 (struct coding_system *coding)
+/* Do not consume the next character just to test for LF.  It may
+   be a multibyte scalar, or the start of the next decoder run.  */
+static inline bool
+hold_final_cr (struct coding_system *coding, int c, ptrdiff_t available,
+               int width)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  if (c != '\r' || available >= width || (coding->mode & CODING_MODE_LAST_BLOCK))
+    return false;
+  record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
+  return true;
+}
+
+static void
+decode_coding_utf_16 (struct coding_system *coding,
+                      struct detection_input *input)
+{
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
-  /* We may produces at most 3 chars in one loop.  */
+  /* We may produce at most 3 chars in one loop.  */
   int *charbuf_end = coding->charbuf + coding->charbuf_size - 2;
   ptrdiff_t consumed_chars = 0, consumed_chars_base = 0;
-  bool multibytep = coding->src_multibyte;
   enum utf_bom_type bom = CODING_UTF_16_BOM (coding);
   enum utf_16_endian_type endian = CODING_UTF_16_ENDIAN (coding);
   int surrogate = CODING_UTF_16_SURROGATE (coding);
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr1 = -1, byte_after_cr2 = -1;
 
   if (bom == utf_with_bom)
     {
       int c, c1, c2;
 
       src_base = src;
-      ONE_MORE_BYTE (c1);
-      ONE_MORE_BYTE (c2);
-      c = (c1 << 8) | c2;
+      DECODE_BYTE (c1);
+      DECODE_BYTE (c2);
+      c = c1 < 0 || c2 < 0 ? -1 : (c1 << 8) | c2;
 
       if (endian == utf_16_big_endian
 	  ? c != 0xFEFF : c != 0xFFFE)
@@ -1744,6 +1768,7 @@ decode_coding_utf_16 (struct coding_system *coding)
 	  /* The first two bytes are not BOM.  Treat them as bytes
 	     for a normal character.  */
 	  src = src_base;
+          consumed_chars = 0;
 	}
       CODING_UTF_16_BOM (coding) = utf_without_bom;
     }
@@ -1762,25 +1787,15 @@ decode_coding_utf_16 (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr1 >= 0)
-	    src_base -= 2;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr1 >= 0)
-	c1 = byte_after_cr1, byte_after_cr1 = -1;
-      else
-	ONE_MORE_BYTE (c1);
+      DECODE_BYTE (c1);
       if (c1 < 0)
 	{
 	  *charbuf++ = -c1;
 	  continue;
 	}
-      if (byte_after_cr2 >= 0)
-	c2 = byte_after_cr2, byte_after_cr2 = -1;
-      else
-	ONE_MORE_BYTE (c2);
+      DECODE_BYTE (c2);
       if (c2 < 0)
 	{
 	  *charbuf++ = ASCII_CHAR_P (c1) ? c1 : BYTE8_TO_CHAR (c1);
@@ -1818,19 +1833,16 @@ decode_coding_utf_16 (struct coding_system *coding)
 	    CODING_UTF_16_SURROGATE (coding) = surrogate = c;
 	  else
 	    {
-	      if (eol_dos && c == '\r')
-		{
-		  ONE_MORE_BYTE (byte_after_cr1);
-		  ONE_MORE_BYTE (byte_after_cr2);
-		}
-	      *charbuf++ = c;
+	      if (eol_dos && hold_final_cr (coding, c, src_end - src, 2))
+                goto no_more_source;
+              *charbuf++ = c;
 	    }
 	}
     }
 
  no_more_source:
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -2434,7 +2446,8 @@ emacs_mule_finish_composition (int *charbuf,
 
 
 static void
-decode_coding_emacs_mule (struct coding_system *coding)
+decode_coding_emacs_mule (struct coding_system *coding,
+                          MAYBE_UNUSED struct detection_input *input)
 {
   const unsigned char *src = coding->source + coding->consumed;
   const unsigned char *src_end = coding->source + coding->src_bytes;
@@ -3392,6 +3405,22 @@ detect_coding_iso_2022 (struct coding_system *coding,
 	[ ESC '0' ]
 */
 
+/* Charset loading may relocate borrowed Lisp storage.  Offsets stay
+   valid and a pinned Rope needs no pointer adjustment.  */
+static inline int
+decode_input_char (struct coding_system *coding, struct detection_input *input,
+                   struct charset *charset, unsigned code)
+{
+  charset_map_loaded = 0;
+  int c = DECODE_CHAR (charset, code);
+  if (charset_map_loaded && !input->reader)
+    {
+      coding_set_source (coding);
+      input->data = coding->source;
+    }
+  return c;
+}
+
 /* Decode a composition rule C1 and maybe one more byte from the
    source, and set RULE to the encoded composition rule.  If the rule
    is invalid, goto invalid_code.  */
@@ -3413,7 +3442,7 @@ detect_coding_iso_2022 (struct coding_system *coding,
       {									\
 	int b;								\
 									\
-	ONE_MORE_BYTE (b);						\
+	DECODE_BYTE (b);						\
 	if (! COMPOSITION_ENCODE_RULE_VALID (rule - 81, b - 32))	\
 	  goto invalid_code;						\
 	rule = COMPOSITION_ENCODE_RULE (rule - 81, b - 32);		\
@@ -3581,18 +3610,16 @@ finish_composition (int *charbuf, struct composition_status *cmp_status)
 /* See the above "GENERAL NOTES on `decode_coding_XXX ()' functions".  */
 
 static void
-decode_coding_iso_2022 (struct coding_system *coding)
+decode_coding_iso_2022 (struct coding_system *coding,
+                        struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   /* We may produce two annotations (charset and composition) in one
      loop and one more charset annotation at the end.  */
   int *charbuf_end
     = coding->charbuf + coding->charbuf_size - (MAX_ANNOTATION_LENGTH * 3);
   ptrdiff_t consumed_chars = 0, consumed_chars_base;
-  bool multibytep = coding->src_multibyte;
   /* Charsets invoked to graphic plane 0 and 1 respectively.  */
   int charset_id_0 = CODING_ISO_INVOKED_CHARSET (coding, 0);
   int charset_id_1 = CODING_ISO_INVOKED_CHARSET (coding, 1);
@@ -3606,7 +3633,6 @@ decode_coding_iso_2022 (struct coding_system *coding)
   int last_id = charset_ascii;
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
   int i;
 
   setup_iso_safe_charsets (attrs);
@@ -3629,16 +3655,9 @@ decode_coding_iso_2022 (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr >= 0)
-	c1 = byte_after_cr, byte_after_cr = -1;
-      else
-	ONE_MORE_BYTE (c1);
+      DECODE_BYTE (c1);
       if (c1 < 0)
 	goto invalid_code;
 
@@ -3662,7 +3681,8 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		}
 	      *charbuf++ = ISO_CODE_ESC;
 	      char_offset++;
-	      if (src[0] == '%' && src[1] == '@')
+	      if (*detection_at (input, src) == '%'
+                  && *detection_at (input, src + 1) == '@')
 		{
 		  src += 2;
 		  consumed_chars += 2;
@@ -3725,8 +3745,8 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	  break;
 
 	case ISO_control_0:
-	  if (eol_dos && c1 == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
+	  if (eol_dos && hold_final_cr (coding, c1, src_end - src, 1))
+            goto no_more_source;
 	  MAYBE_FINISH_COMPOSITION ();
 	  charset = CHARSET_FROM_ID (charset_ascii);
 	  break;
@@ -3773,7 +3793,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	  goto label_escape_sequence;
 
 	case ISO_escape:
-	  ONE_MORE_BYTE (c1);
+	  DECODE_BYTE (c1);
 	label_escape_sequence:
 	  /* Escape sequences handled here are invocation,
 	     designation, direction specification, and character
@@ -3781,13 +3801,13 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	  switch (c1)
 	    {
 	    case '&':		/* revision of following character set */
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      if (!(c1 >= '@' && c1 <= '~'))
 		goto invalid_code;
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      if (c1 != ISO_CODE_ESC)
 		goto invalid_code;
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      goto label_escape_sequence;
 
 	    case '$':		/* designation of 2-byte character set */
@@ -3796,7 +3816,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	      {
 		int reg, chars96;
 
-		ONE_MORE_BYTE (c1);
+		DECODE_BYTE (c1);
 		if (c1 >= '@' && c1 <= 'B')
 		  {	/* designation of JISX0208.1978, GB2312.1980,
 			   or JISX0208.1980 */
@@ -3805,12 +3825,12 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		else if (c1 >= 0x28 && c1 <= 0x2B)
 		  { /* designation of DIMENSION2_CHARS94 character set */
 		    reg = c1 - 0x28, chars96 = 0;
-		    ONE_MORE_BYTE (c1);
+		    DECODE_BYTE (c1);
 		  }
 		else if (c1 >= 0x2C && c1 <= 0x2F)
 		  { /* designation of DIMENSION2_CHARS96 character set */
 		    reg = c1 - 0x2C, chars96 = 1;
-		    ONE_MORE_BYTE (c1);
+		    DECODE_BYTE (c1);
 		  }
 		else
 		  goto invalid_code;
@@ -3850,7 +3870,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		charset = CHARSET_FROM_ID (charset_ascii);
 	      else
 		charset = CHARSET_FROM_ID (charset_id_2);
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      if (c1 < 0x20 || (c1 >= 0x80 && c1 < 0xA0)
 		  || (! (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)
 		      && ((CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_LEVEL_4)
@@ -3867,7 +3887,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		charset = CHARSET_FROM_ID (charset_ascii);
 	      else
 		charset = CHARSET_FROM_ID (charset_id_3);
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      if (c1 < 0x20 || (c1 >= 0x80 && c1 < 0xA0)
 		  || (! (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)
 		      && ((CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_LEVEL_4)
@@ -3899,7 +3919,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	      /* For the moment, nested direction is not supported.
 		 So, `coding->mode & CODING_MODE_DIRECTION' zero means
 		 left-to-right, and nonzero means right-to-left.  */
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      switch (c1)
 		{
 		case ']':	/* end of the current direction */
@@ -3908,7 +3928,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 
 		case '0':	/* end of the current direction */
 		case '1':	/* start of left-to-right direction */
-		  ONE_MORE_BYTE (c1);
+		  DECODE_BYTE (c1);
 		  if (c1 == ']')
 		    coding->mode &= ~CODING_MODE_DIRECTION;
 		  else
@@ -3916,7 +3936,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		  break;
 
 		case '2':	/* start of right-to-left direction */
-		  ONE_MORE_BYTE (c1);
+		  DECODE_BYTE (c1);
 		  if (c1 == ']')
 		    coding->mode |= CODING_MODE_DIRECTION;
 		  else
@@ -3929,7 +3949,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	      continue;
 
 	    case '%':
-	      ONE_MORE_BYTE (c1);
+	      DECODE_BYTE (c1);
 	      if (c1 == '/')
 		{
 		  /* CTEXT extended segment:
@@ -3939,13 +3959,13 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		  int dim, M, L;
 		  int size;
 
-		  ONE_MORE_BYTE (dim);
+		  DECODE_BYTE (dim);
 		  if (dim < '0' || dim > '4')
 		    goto invalid_code;
-		  ONE_MORE_BYTE (M);
+		  DECODE_BYTE (M);
 		  if (M < 128)
 		    goto invalid_code;
-		  ONE_MORE_BYTE (L);
+		  DECODE_BYTE (L);
 		  if (L < 128)
 		    goto invalid_code;
 		  size = ((M - 128) * 128) + (L - 128);
@@ -3986,12 +4006,12 @@ decode_coding_iso_2022 (struct coding_system *coding)
 		if (c1 >= 0x28 && c1 <= 0x2B)
 		  { /* designation of DIMENSION1_CHARS94 character set */
 		    reg = c1 - 0x28, chars96 = 0;
-		    ONE_MORE_BYTE (c1);
+		    DECODE_BYTE (c1);
 		  }
 		else if (c1 >= 0x2C && c1 <= 0x2F)
 		  { /* designation of DIMENSION1_CHARS96 character set */
 		    reg = c1 - 0x2C, chars96 = 1;
-		    ONE_MORE_BYTE (c1);
+		    DECODE_BYTE (c1);
 		  }
 		else
 		  goto invalid_code;
@@ -4027,7 +4047,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
          position codes C2, C3 if necessary.  */
       if (CHARSET_DIMENSION (charset) > 1)
 	{
-	  ONE_MORE_BYTE (c2);
+	  DECODE_BYTE (c2);
 	  if (c2 < 0x20 || (c2 >= 0x80 && c2 < 0xA0)
 	      || ((c1 & 0x80) != (c2 & 0x80)))
 	    /* C2 is not in a valid range.  */
@@ -4036,7 +4056,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	    c1 = (c1 << 8) | c2;
 	  else
 	    {
-	      ONE_MORE_BYTE (c3);
+	      DECODE_BYTE (c3);
 	      if (c3 < 0x20 || (c3 >= 0x80 && c3 < 0xA0)
 		  || ((c1 & 0x80) != (c3 & 0x80)))
 		/* C3 is not in a valid range.  */
@@ -4045,16 +4065,14 @@ decode_coding_iso_2022 (struct coding_system *coding)
 	    }
 	}
       c1 &= 0x7F7F7F;
-      CODING_DECODE_CHAR (coding, src, src_base, src_end, charset, c1, c);
+      c = decode_input_char (coding, input, charset, c1);
       if (c < 0)
 	{
 	  MAYBE_FINISH_COMPOSITION ();
 	  for (; src_base < src; src_base++, char_offset++)
 	    {
-	      if (ASCII_CHAR_P (*src_base))
-		*charbuf++ = *src_base;
-	      else
-		*charbuf++ = BYTE8_TO_CHAR (*src_base);
+	      int byte = *detection_at (input, src_base);
+              *charbuf++ = ASCII_CHAR_P (byte) ? byte : BYTE8_TO_CHAR (byte);
 	    }
 	}
       else if (cmp_status->state == COMPOSING_NO)
@@ -4080,7 +4098,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
       MAYBE_FINISH_COMPOSITION ();
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = c < 0 ? -c : ASCII_CHAR_P (c) ? c : BYTE8_TO_CHAR (c);
       char_offset++;
       /* Reset the invocation and designation status to the safest
@@ -4112,7 +4130,7 @@ decode_coding_iso_2022 (struct coding_system *coding)
   else if (last_id != charset_ascii)
     ADD_CHARSET_DATA (charbuf, char_offset - last_offset, last_id);
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -4805,18 +4823,16 @@ detect_coding_big5 (struct coding_system *coding,
 /* See the above "GENERAL NOTES on `decode_coding_XXX ()' functions".  */
 
 static void
-decode_coding_sjis (struct coding_system *coding)
+decode_coding_sjis (struct coding_system *coding,
+                    struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   /* We may produce one charset annotation in one loop and one more at
      the end.  */
   int *charbuf_end
     = coding->charbuf + coding->charbuf_size - (MAX_ANNOTATION_LENGTH * 2);
   ptrdiff_t consumed_chars = 0, consumed_chars_base;
-  bool multibytep = coding->src_multibyte;
   struct charset *charset_roman, *charset_kanji, *charset_kana;
   struct charset *charset_kanji2;
   Lisp_Object attrs, charset_list, val;
@@ -4825,7 +4841,6 @@ decode_coding_sjis (struct coding_system *coding)
   int last_id = charset_ascii;
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
 
   CODING_GET_INFO (coding, attrs, charset_list);
 
@@ -4844,24 +4859,15 @@ decode_coding_sjis (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr >= 0)
-	c = byte_after_cr, byte_after_cr = -1;
-      else
-	ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
+      if (eol_dos && hold_final_cr (coding, c, src_end - src, 1))
+        goto no_more_source;
       if (c < 0)
 	goto invalid_code;
       if (c < 0x80)
-	{
-	  if (eol_dos && c == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
-	  charset = charset_roman;
-	}
+        charset = charset_roman;
       else if (c == 0x80 || c == 0xA0)
 	goto invalid_code;
       else if (c >= 0xA1 && c <= 0xDF)
@@ -4873,7 +4879,7 @@ decode_coding_sjis (struct coding_system *coding)
       else if (c <= 0xEF)
 	{
 	  /* SJIS -> JISX0208 */
-	  ONE_MORE_BYTE (c1);
+	  DECODE_BYTE (c1);
 	  if (c1 < 0x40 || c1 == 0x7F || c1 > 0xFC)
 	    goto invalid_code;
 	  c = (c << 8) | c1;
@@ -4883,7 +4889,7 @@ decode_coding_sjis (struct coding_system *coding)
       else if (c <= 0xFC && charset_kanji2)
 	{
 	  /* SJIS -> JISX0213-2 */
-	  ONE_MORE_BYTE (c1);
+	  DECODE_BYTE (c1);
 	  if (c1 < 0x40 || c1 == 0x7F || c1 > 0xFC)
 	    goto invalid_code;
 	  c = (c << 8) | c1;
@@ -4900,7 +4906,7 @@ decode_coding_sjis (struct coding_system *coding)
 	  last_id = charset->id;
 	  last_offset = char_offset;
 	}
-      CODING_DECODE_CHAR (coding, src, src_base, src_end, charset, c, c);
+      c = decode_input_char (coding, input, charset, c);
       *charbuf++ = c;
       char_offset++;
       continue;
@@ -4908,7 +4914,7 @@ decode_coding_sjis (struct coding_system *coding)
     invalid_code:
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = c < 0 ? -c : BYTE8_TO_CHAR (c);
       char_offset++;
     }
@@ -4917,23 +4923,21 @@ decode_coding_sjis (struct coding_system *coding)
   if (last_id != charset_ascii)
     ADD_CHARSET_DATA (charbuf, char_offset - last_offset, last_id);
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
 static void
-decode_coding_big5 (struct coding_system *coding)
+decode_coding_big5 (struct coding_system *coding,
+                    struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   /* We may produce one charset annotation in one loop and one more at
      the end.  */
   int *charbuf_end
     = coding->charbuf + coding->charbuf_size - (MAX_ANNOTATION_LENGTH * 2);
   ptrdiff_t consumed_chars = 0, consumed_chars_base;
-  bool multibytep = coding->src_multibyte;
   struct charset *charset_roman, *charset_big5;
   Lisp_Object attrs, charset_list, val;
   ptrdiff_t char_offset = coding->produced_char;
@@ -4941,7 +4945,6 @@ decode_coding_big5 (struct coding_system *coding)
   int last_id = charset_ascii;
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
 
   CODING_GET_INFO (coding, attrs, charset_list);
   val = charset_list;
@@ -4957,31 +4960,21 @@ decode_coding_big5 (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr >= 0)
-	c = byte_after_cr, byte_after_cr = -1;
-      else
-	ONE_MORE_BYTE (c);
-
+      DECODE_BYTE (c);
+      if (eol_dos && hold_final_cr (coding, c, src_end - src, 1))
+        goto no_more_source;
       if (c < 0)
 	goto invalid_code;
       if (c < 0x80)
-	{
-	  if (eol_dos && c == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
-	  charset = charset_roman;
-	}
+        charset = charset_roman;
       else
 	{
 	  /* BIG5 -> Big5 */
 	  if (c < 0xA1 || c > 0xFE)
 	    goto invalid_code;
-	  ONE_MORE_BYTE (c1);
+	  DECODE_BYTE (c1);
 	  if (c1 < 0x40 || (c1 > 0x7E && c1 < 0xA1) || c1 > 0xFE)
 	    goto invalid_code;
 	  c = c << 8 | c1;
@@ -4995,7 +4988,7 @@ decode_coding_big5 (struct coding_system *coding)
 	  last_id = charset->id;
 	  last_offset = char_offset;
 	}
-      CODING_DECODE_CHAR (coding, src, src_base, src_end, charset, c, c);
+      c = decode_input_char (coding, input, charset, c);
       *charbuf++ = c;
       char_offset++;
       continue;
@@ -5003,7 +4996,7 @@ decode_coding_big5 (struct coding_system *coding)
     invalid_code:
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = c < 0 ? -c : BYTE8_TO_CHAR (c);
       char_offset++;
     }
@@ -5012,7 +5005,7 @@ decode_coding_big5 (struct coding_system *coding)
   if (last_id != charset_ascii)
     ADD_CHARSET_DATA (charbuf, char_offset - last_offset, last_id);
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -5235,7 +5228,8 @@ detect_coding_ccl (struct coding_system *coding,
 }
 
 static void
-decode_coding_ccl (struct coding_system *coding)
+decode_coding_ccl (struct coding_system *coding,
+                   MAYBE_UNUSED struct detection_input *input)
 {
   const unsigned char *src = coding->source + coding->consumed;
   const unsigned char *src_end = coding->source + coding->src_bytes;
@@ -5391,7 +5385,8 @@ encode_coding_ccl (struct coding_system *coding)
 /* See the above "GENERAL NOTES on `decode_coding_XXX ()' functions".  */
 
 static void
-decode_coding_raw_text (struct coding_system *coding)
+decode_coding_raw_text (struct coding_system *coding,
+                        MAYBE_UNUSED struct detection_input *input)
 {
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
@@ -5591,18 +5586,16 @@ detect_coding_charset (struct coding_system *coding,
 }
 
 static void
-decode_coding_charset (struct coding_system *coding)
+decode_coding_charset (struct coding_system *coding,
+                       struct detection_input *input)
 {
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  const unsigned char *src_base;
+  ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
   /* We may produce one charset annotation in one loop and one more at
      the end.  */
   int *charbuf_end
     = coding->charbuf + coding->charbuf_size - (MAX_ANNOTATION_LENGTH * 2);
   ptrdiff_t consumed_chars = 0, consumed_chars_base;
-  bool multibytep = coding->src_multibyte;
   Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
   Lisp_Object valids;
   ptrdiff_t char_offset = coding->produced_char;
@@ -5610,7 +5603,6 @@ decode_coding_charset (struct coding_system *coding)
   int last_id = charset_ascii;
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
-  int byte_after_cr = -1;
 
   valids = AREF (attrs, coding_attr_charset_valids);
 
@@ -5627,23 +5619,11 @@ decode_coding_charset (struct coding_system *coding)
       consumed_chars_base = consumed_chars;
 
       if (charbuf >= charbuf_end)
-	{
-	  if (byte_after_cr >= 0)
-	    src_base--;
-	  break;
-	}
+        break;
 
-      if (byte_after_cr >= 0)
-	{
-	  c = byte_after_cr;
-	  byte_after_cr = -1;
-	}
-      else
-	{
-	  ONE_MORE_BYTE (c);
-	  if (eol_dos && c == '\r')
-	    ONE_MORE_BYTE (byte_after_cr);
-	}
+      DECODE_BYTE (c);
+      if (eol_dos && hold_final_cr (coding, c, src_end - src, 1))
+        goto no_more_source;
       if (c < 0)
 	goto invalid_code;
       code = c;
@@ -5657,12 +5637,11 @@ decode_coding_charset (struct coding_system *coding)
 	  dim = CHARSET_DIMENSION (charset);
 	  while (len < dim)
 	    {
-	      ONE_MORE_BYTE (c);
+	      DECODE_BYTE (c);
 	      code = (code << 8) | c;
 	      len++;
 	    }
-	  CODING_DECODE_CHAR (coding, src, src_base, src_end,
-			      charset, code, c);
+	  c = decode_input_char (coding, input, charset, code);
 	}
       else
 	{
@@ -5675,12 +5654,11 @@ decode_coding_charset (struct coding_system *coding)
 	      dim = CHARSET_DIMENSION (charset);
 	      while (len < dim)
 		{
-		  ONE_MORE_BYTE (c);
+		  DECODE_BYTE (c);
 		  code = (code << 8) | c;
 		  len++;
 		}
-	      CODING_DECODE_CHAR (coding, src, src_base,
-				  src_end, charset, code, c);
+	      c = decode_input_char (coding, input, charset, code);
 	      if (c >= 0)
 		break;
 	      val = XCDR (val);
@@ -5704,7 +5682,7 @@ decode_coding_charset (struct coding_system *coding)
     invalid_code:
       src = src_base;
       consumed_chars = consumed_chars_base;
-      ONE_MORE_BYTE (c);
+      DECODE_BYTE (c);
       *charbuf++ = c < 0 ? -c : ASCII_CHAR_P (c) ? c : BYTE8_TO_CHAR (c);
       char_offset++;
     }
@@ -5713,7 +5691,7 @@ decode_coding_charset (struct coding_system *coding)
   if (last_id != charset_ascii)
     ADD_CHARSET_DATA (charbuf, char_offset - last_offset, last_id);
   coding->consumed_char += consumed_chars_base;
-  coding->consumed = src_base - coding->source;
+  coding->consumed = src_base;
   coding->charbuf_used = charbuf - coding->charbuf;
 }
 
@@ -6666,7 +6644,7 @@ detect_coding (struct coding_system *coding)
 		{
 		  if (c == '\r')
 		    {
-		      if (src < src_end && src[1] == '\n')
+		      if (src_end - src > 1 && src[1] == '\n')
 			{
 			  coding->eol_seen |= EOL_SEEN_CRLF;
 			  src++;
@@ -7436,7 +7414,7 @@ produce_annotation (struct coding_system *coding, ptrdiff_t pos)
 */
 
 static void
-decode_coding (struct coding_system *coding)
+decode_coding (struct coding_system *coding, struct text_reader *reader)
 {
   Lisp_Object attrs;
   Lisp_Object undo_list;
@@ -7499,7 +7477,11 @@ decode_coding (struct coding_system *coding)
       coding_set_source (coding);
       coding->annotated = 0;
       coding->charbuf_used = carryover;
-      (*(coding->decoder)) (coding);
+      struct detection_input input = {
+        .reader = reader, .start = reader ? coding->src_pos_byte : 0,
+        .data = coding->source, .multibyte = coding->src_multibyte
+      };
+      coding->decoder (coding, &input);
       coding_set_destination (coding);
       carryover = produce_chars (coding, translation_table, 0);
       if (coding->annotated)
@@ -7528,7 +7510,20 @@ decode_coding (struct coding_system *coding)
 
       coding_set_source (coding);
       coding_set_destination (coding);
-      src = coding->source + coding->consumed;
+      /* A truncated final code unit may straddle leaves.  Only this
+         unfinished sequence needs contiguous storage for the flush.  */
+#ifdef EMACS_CORE
+      if (reader)
+        {
+          unsigned char *tail = SAFE_ALLOCA (nbytes);
+          size_t end = coding->src_pos_byte - BEG_BYTE + coding->src_bytes;
+          if (!emacs_rope_materialize (reader->root, end - nbytes, end, tail))
+            emacs_abort ();
+          src = tail;
+        }
+      else
+#endif
+        src = coding->source + coding->consumed;
 
       if (coding->mode & CODING_MODE_LAST_BLOCK)
 	{
@@ -8166,7 +8161,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 
   coding->mode |= CODING_MODE_LAST_BLOCK;
   current_buffer->text->inhibit_shrinking = 1;
-  decode_coding (coding);
+  decode_coding (coding, NULL);
   current_buffer->text->inhibit_shrinking = 0;
 
   if (! NILP (CODING_ATTR_POST_READ (attrs)))
@@ -8445,7 +8440,9 @@ decode_coding_object (struct coding_system *coding,
   bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
   Lisp_Object fragment = Qnil;
+  struct text_reader *reader = NULL;
 #ifdef EMACS_CORE
+  struct text_reader input;
   Lisp_Object source_root = Qnil;
 #endif
 
@@ -8507,12 +8504,24 @@ decode_coding_object (struct coding_system *coding,
           coding->src_pos = from;
           coding->src_pos_byte = from_byte;
 #ifdef EMACS_CORE
-          /* General decoders expect one stable span during detection
-             and conversion.  Pin the original version before destination
-             hooks can edit the source.  Bound scratch space to one leaf.  */
-          struct text_reader input = text_reader_for (current_buffer);
-          if (NILP (fragment) && bytes <= EMACS_ROPE_BLOCK_BYTES
-              && text_reader_pin (&input, &source_root))
+          /* Pin before destination hooks can edit the source.  For an
+             explicit charset, detection only requests EOL inference,
+             which decode_eol performs on the complete output.  */
+          input = text_reader_for (current_buffer);
+          bool runs = coding->decoder == decode_coding_charset
+            || coding->decoder == decode_coding_sjis
+            || coding->decoder == decode_coding_big5
+            || coding->decoder == decode_coding_iso_2022
+            || (coding->decoder == decode_coding_utf_16
+                && CODING_UTF_16_BOM (coding) != utf_detect_bom);
+          if (NILP (fragment) && runs && text_reader_pin (&input, &source_root))
+            {
+              reader = &input;
+              coding->src_object = Qnil;
+              coding->source = NULL;
+            }
+          else if (NILP (fragment) && bytes <= EMACS_ROPE_BLOCK_BYTES
+                   && text_reader_pin (&input, &source_root))
             {
               coding->src_object = Qnil;
               coding->src_pos = coding->src_pos_byte = 0;
@@ -8535,7 +8544,7 @@ decode_coding_object (struct coding_system *coding,
 	}
     }
 
-  if (NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
+  if (!reader && NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
     detect_coding (coding);
   attrs = CODING_ID_ATTRS (coding->id);
 
@@ -8594,7 +8603,7 @@ decode_coding_object (struct coding_system *coding,
     }
   else
 #endif
-    decode_coding (coding);
+    decode_coding (coding, reader);
 
   if (BUFFERP (coding->dst_object))
     {
