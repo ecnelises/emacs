@@ -381,8 +381,8 @@
         (princ (format "%d MiB read %.3f ms deferred=%S\n"
                        mib ms (internal--buffer-view-deferred-p)))))))
 
-(defun core-benchmark-region-read (mib)
-  "Decode a 64 KiB sample crossing Rope leaves in a MIB MiB buffer."
+(defun core-benchmark-region-read (mib &optional replace)
+  "Decode 64 KiB across leaves in MIB MiB, in place if REPLACE is set."
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
         samples deferred)
@@ -392,12 +392,15 @@
         (goto-char (point-max))
         (insert "a")
         (delete-char -1)
+        (when replace (internal--buffer-snapshot))
         (garbage-collect)
         (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
         (let* ((start (current-time))
-               (result (decode-coding-region 2 65538 'raw-text t)))
+               (result (decode-coding-region 2 65538 'raw-text (not replace))))
           (push (* 1000 (float-time (time-since start))) samples)
-          (unless (equal result (make-string 65536 ?a)) (error "Wrong sample size"))
+          (unless (if replace (= result 65536)
+                    (equal result (make-string 65536 ?a)))
+            (error "Wrong sample size"))
           (setq deferred (internal--buffer-view-deferred-p)))))
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))

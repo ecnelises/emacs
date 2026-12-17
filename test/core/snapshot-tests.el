@@ -1837,6 +1837,26 @@
 (ert-deftest core-snapshot-decode-large-source-lifetime ()
   (core-snapshot--decode-source-lifetime (make-string 65537 ?b) 'raw-text))
 
+(ert-deftest core-snapshot-decode-in-place-detection ()
+  (dolist (coding '(undecided raw-text raw-text-dos utf-16 utf-8-dos))
+    (dolist (body (list "a\r\nb\r" "漢𠀀\r\n" "\0A\0B" (concat (make-string 65537 ?x) "\r\n")))
+      (let (reference)
+        (dolist (raw '(t nil))
+          (with-temp-buffer
+            (when raw (core-test-use-gap))
+            (insert "前" body "後")
+            (let ((mark (copy-marker (1- (point-max)) t)))
+              (narrow-to-region 2 (1- (point-max)))
+              (goto-char (point-max))
+              (let* ((size (decode-coding-region (point-min) (point-max) coding))
+                     (state (list size last-coding-system-used (point) (point-max)
+                                  (marker-position mark) (buffer-string))))
+                (if raw
+                    (setq reference state)
+                  (should (equal state reference))
+                  (when (eq coding 'raw-text)
+                    (should (internal--buffer-view-deferred-p))))))))))))
+
 (ert-deftest core-snapshot-decode-in-place-markers ()
   (with-temp-buffer
     (let ((text "前\e$B4A\e(B後"))

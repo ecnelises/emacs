@@ -391,8 +391,8 @@ preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
 ### In-place region decoding
 
-With a full Unicode root, eligible UTF-8 conversions and the explicit
-decoders listed below can now publish the decoded selection in one
+With a full Unicode root, both streaming and contiguous decoders
+can now publish the decoded selection in one
 replacement. For example, calling `(decode-coding-region 2 10 'iso-2022-jp)`
 on `"前\e$B4A\e(B後"` produces `"前漢後"` and returns 1. The middle
 character retains its Japanese charset property. The after-change hook
@@ -419,17 +419,17 @@ clients of `coding.h`. The internal decoder callback takes a second
 argument of type `struct detection_input *` for its current input.
 See [multi-leaf decoding](BUFFER.md#decoding-across-rope-leaves).
 
-### Short region reads
+### Region reads
 
 With a full Unicode root, `decode-coding-region` now fixes the source
 version before preparing a separate destination for general decoders
-when the selected range fits in 32 KiB of internal bytes. A destination
+regardless of selection size. A destination
 hook may replace the source and run GC. Decoding still uses the original
 selection. To include a source edit in the result, make that edit before
 calling the decoder and recompute the bounds. String results also avoid
-moving the source gap. Decoders requiring contiguous input still use the writable
-layout for in-place conversion. Elisp and Scheme signatures are unchanged.
-See [short selection measurements](BUFFER.md#short-region-reads).
+moving the source gap. Contiguous decoders may copy the selection
+into temporary storage. Elisp and Scheme signatures are unchanged.
+See [selection measurements](BUFFER.md#region-reads).
 
 ### Decoding UTF-8 regions
 

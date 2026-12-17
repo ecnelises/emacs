@@ -1890,12 +1890,30 @@ properties. The original document stays intact during decoding. A
 single edit publishes the result while preserving the deletion and
 insertion order for markers and undo.
 
-Unibyte sources, raw byte escapes, pinned writable layouts and decoders
-that require contiguous input can still use the gap. Output outside
-Unicode can require a writable destination. The conversion buffer still
-needs space proportional to the decoded selection for run decoders.
+For detection and other contiguous codecs the same replacement uses
+a borrowed leaf or a temporary copy of the selected bytes. A private
+work buffer holds the decoded selection. Unibyte sources, raw byte
+escapes, pinned layouts, conversion of the reused work buffer itself
+and insertion before markers can still use the gap. Output outside
+Unicode can require a writable destination.
 
-Pass a second argument to the benchmark above to replace the 128 KiB
+The ARM64 macOS Terminal benchmark below decodes 64 KiB of ASCII as
+raw text in place. It obtains a full snapshot before timing each of
+five trials. The old implementation lost its root and materialized the
+source. The new implementation kept the source layout deferred.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(1 100 500)) (core-benchmark-region-read m t))"
+```
+
+| MiB | b96574a9dde median ms | Work buffer median ms |
+| ---: | ---: | ---: |
+| 1 | 0.200 | 0.053 |
+| 100 | 15.398 | 0.057 |
+| 500 | 77.245 | 0.060 |
+
+Pass a second argument to the ISO-2022 benchmark to replace the 128 KiB
 ISO-2022-JP selection in place. The test checks the decoded text, the
 first untouched scalar and the final document length outside the timer.
 
@@ -1929,8 +1947,7 @@ editor copies just the selected bytes into temporary storage released on
 unwind. This preserves the original input across a source edit and GC.
 This also applies to selections larger than a leaf. Peak scratch
 space for contiguous codecs scales with selected bytes, which can still
-equal the whole file. In-place conversion for those codecs continues to
-use the writable layout. Tests that need to force a raw view use
+equal the whole file. In-place conversion uses the same selection reader. Tests that need to force a raw view use
 `internal--materialize-buffer-view` explicitly. Lisp callers of
 `decode-coding-region` need no changes.
 

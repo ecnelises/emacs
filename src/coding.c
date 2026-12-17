@@ -8405,6 +8405,28 @@ decoder_reads_runs (struct coding_system *coding)
         && CODING_UTF_16_BOM (coding) != utf_detect_bom);
 }
 
+/* INPUT is pinned until conversion unwinds.  Detection and some codecs
+   need contiguous bytes.  Copy at most the selection, never its neighbors.  */
+static void
+set_contiguous_decode_source (struct coding_system *coding,
+                              struct text_reader *input, ptrdiff_t from_byte)
+{
+  ptrdiff_t bytes = coding->src_bytes;
+  coding->src_object = Qnil;
+  coding->src_pos = coding->src_pos_byte = 0;
+  coding->source = bytes ? text_reader_at (input, from_byte)
+                         : (const unsigned char *) "";
+  if (bytes && from_byte + bytes > input->end)
+    {
+      unsigned char *copy = xmalloc (bytes);
+      record_unwind_protect_ptr (xfree, copy);
+      if (!emacs_rope_materialize (input->root, from_byte - BEG_BYTE,
+                                   from_byte - BEG_BYTE + bytes, copy))
+        emacs_abort ();
+      coding->source = copy;
+    }
+}
+
 /* Pin the input until the caller unwinds the conversion.  Only the
    selected output needs writable space.  Retain the work buffer for
    its charset and composition intervals when grafting the result.  */
@@ -8415,16 +8437,26 @@ decode_region_to_workbuf (struct coding_system *coding, ptrdiff_t from,
   struct text_reader input = text_reader_for (current_buffer);
   if (!text_reader_pin (&input, owner))
     emacs_abort ();
-  coding->src_object = Qnil;
-  coding->source = NULL;
-  coding->src_pos = from;
-  coding->src_pos_byte = from_byte;
+  bool runs = decoder_reads_runs (coding);
+  if (runs)
+    {
+      coding->src_object = Qnil;
+      coding->source = NULL;
+      coding->src_pos = from;
+      coding->src_pos_byte = from_byte;
+    }
+  else
+    {
+      set_contiguous_decode_source (coding, &input, from_byte);
+      if (CODING_REQUIRE_DETECTION (coding))
+        detect_coding (coding);
+    }
   coding->dst_pos = BEG;
   coding->dst_pos_byte = BEG_BYTE;
   coding->dst_multibyte = 1;
   Lisp_Object work = code_conversion_save (1, true);
   coding->dst_object = work;
-  decode_coding (coding, &input);
+  decode_coding (coding, runs ? &input : NULL);
   set_buffer_internal (XBUFFER (work));
   Finternal__buffer_snapshot (Qnil);
   return work;
@@ -8533,8 +8565,7 @@ decode_coding_object (struct coding_system *coding,
               && !coding->insert_before_markers
               && !current_buffer->text->inhibit_shrinking
               && (!NILP (fragment)
-                  || (decoder_reads_runs (coding)
-                      && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))))
+                  || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)))
             {
               Lisp_Object replacement = fragment;
               if (NILP (fragment))
@@ -8587,25 +8618,8 @@ decode_coding_object (struct coding_system *coding,
               coding->src_object = Qnil;
               coding->source = NULL;
             }
-          /* Detection and non-streaming codecs need contiguous bytes.
-             Limit the temporary copy to the selected range, even when
-             it spans many leaves.  Keep the source stable across hooks.  */
           else if (NILP (fragment) && text_reader_pin (&input, &source_root))
-            {
-              coding->src_object = Qnil;
-              coding->src_pos = coding->src_pos_byte = 0;
-              coding->source = bytes ? text_reader_at (&input, from_byte)
-                                     : (const unsigned char *) "";
-              if (bytes && to_byte > input.end)
-                {
-                  unsigned char *copy = xmalloc (bytes);
-                  record_unwind_protect_ptr (xfree, copy);
-                  if (!emacs_rope_materialize (input.root, from_byte - BEG_BYTE,
-                                               to_byte - BEG_BYTE, copy))
-                    emacs_abort ();
-                  coding->source = copy;
-                }
-            }
+            set_contiguous_decode_source (coding, &input, from_byte);
           else
 #endif
             if (NILP (fragment) && from != GPT)
