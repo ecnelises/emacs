@@ -1,0 +1,56 @@
+/* Main editor thread latency recorder.  SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef EMACS_CORE_JANK_H
+#define EMACS_CORE_JANK_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* No strings or references supplied by callers may enter the ring.  */
+enum jank_kind
+{
+  JANK_KEY, JANK_COMMAND, JANK_PRE, JANK_POST, JANK_REDISPLAY, JANK_LAYOUT,
+  JANK_MARK, JANK_SWEEP, JANK_TIMER, JANK_FILTER, JANK_SENTINEL, JANK_WAIT,
+  JANK_READ, JANK_WRITE, JANK_ENCODE, JANK_DECODE, JANK_MATERIALIZE,
+  JANK_COCOA, JANK_SHAPE, JANK_GLYPH, JANK_SUBMIT, JANK_PRESENT, JANK_ALLOCATE, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
+  JANK_RPC, JANK_COUNT
+};
+struct jank_event
+{
+  uint64_t id, parent, input, start, duration, exclusive, frame;
+  enum jank_kind kind;
+};
+
+#ifdef EMACS_CORE
+extern intmax_t jank_begin (enum jank_kind);
+extern void jank_end (intmax_t);
+extern void jank_scope (enum jank_kind);
+#else
+#ifndef __cplusplus
+#define jank_scope(kind) ((void) 0)
+#define jank_begin(kind) 0
+#define jank_end(token) ((void) (token))
+#endif
+#endif
+/* Capture on main, carry by value through the renderer.  Only the
+   clock is accessible to workers.  Publish back on main.  */
+struct jank_frame { uint64_t id, input, start, generation; };
+struct jank_frame jank_capture_frame (void);
+struct jank_frame jank_frame_start (void);
+uint64_t jank_clock (void);
+void jank_publish (struct jank_frame, enum jank_kind, uint64_t, uint64_t);
+uint64_t jank_open (enum jank_kind);
+uint64_t jank_open_at (enum jank_kind, uint64_t);
+void jank_close_at (uint64_t, uint64_t);
+uint64_t jank_last_input (void);
+void jank_input (void);
+uint64_t jank_post (uint64_t, uint64_t);
+void jank_unwind_command (intmax_t);
+void jank_close (uint64_t);
+void jank_clear (void);
+int jank_size (void);
+struct jank_event jank_get (int);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -43,6 +43,7 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include <ftoastr.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "blockinput.h"
 #include "sysselect.h"
 #include "nsterm.h"
@@ -1126,6 +1127,7 @@ ns_update_end (struct frame *f)
 {
   EmacsView *view = FRAME_NS_VIEW (f);
 
+  intmax_t token = jank_begin (JANK_COCOA);
   NSTRACE_WHEN (NSTRACE_GROUP_UPDATES, "ns_update_end");
 
 /*   if (f == MOUSE_HL_INFO (f)->mouse_face_mouse_frame) */
@@ -1142,6 +1144,7 @@ ns_update_end (struct frame *f)
   ns_UAZoomChangeFocus (view, false);
 #endif
 
+  jank_end (token);
   unblock_input ();
   ns_updating_frame = NULL;
 }
@@ -4846,6 +4849,7 @@ ns_draw_glyph_string (struct glyph_string *s)
   NSRect r[2];
   int n;
 
+  intmax_t token = jank_begin (JANK_GLYPH);
   NSTRACE ("ns_draw_glyph_string (hl = %u)", s->hl);
 
   if (s->next && s->right_overhang && !s->for_overlaps)
@@ -5059,6 +5063,7 @@ ns_draw_glyph_string (struct glyph_string *s)
       ns_unfocus (s->f);
     }
   s->num_clips = 0;
+  jank_end (token);
 }
 
 

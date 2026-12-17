@@ -45,6 +45,7 @@
                            (fboundp 'internal--snapshot-copy-text)))
     ('buffer-utf16 (and (fboundp 'buffer-utf16-offset)
                         (fboundp 'buffer-utf16-position)))
+    ('jank-profiler (fboundp 'jank-profiler-events))
     ('command-jank (fboundp 'command-jank-samples))
     ('cocoa-appearance (and (eq window-system 'ns)
                             (fboundp 'ns-effective-appearance)
@@ -107,6 +108,93 @@
                       (fboundp 'internal--process-send-snapshot-range)))
     ('chez-snapshot (and (cf-emacs--chez) t))
     (_ nil)))
+
+(defvar jank-profiler-enabled)
+(declare-function jank-profiler-events "keyboard.c" ())
+(declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
+
+(defun jank-profiler-summary (&optional events)
+  "Summarize EVENTS or the current ring by kind, using milliseconds.
+Percentiles use nearest ranks.  Threshold counts are cumulative."
+  (let ((jank-profiler-enabled nil)
+        (groups (make-hash-table))
+        result)
+    (dolist (event (or events (jank-profiler-events)))
+      (push (aref event 5) (gethash (aref event 3) groups)))
+    (maphash
+     (lambda (kind samples)
+       (let* ((v (vconcat (sort samples #'<)))
+              (n (length v))
+              (percentile (lambda (p) (/ (aref v (1- (ceiling (* p n) 100))) 1e6)))
+              (above (lambda (ms)
+                       (seq-count (lambda (ns) (>= ns (* ms 1000000))) v))))
+         (push (list kind :count n :p50 (funcall percentile 50)
+                     :p95 (funcall percentile 95) :p99 (funcall percentile 99)
+                     :ge8 (funcall above 8) :ge16 (funcall above 16)
+                     :ge33 (funcall above 33) :ge100 (funcall above 100))
+               result)))
+     groups)
+    (sort result (lambda (a b) (string< (car a) (car b))))))
+
+(defun jank-profiler-frame (&optional frame events)
+  "Explain FRAME or the most recently presented Metal frame in EVENTS.
+Return nil if the input or presentation has fallen out of the ring.
+The ranked synchronous phases use exclusive time.  Asynchronous Metal
+spans overlap the main thread and are reported separately."
+  (let* ((jank-profiler-enabled nil)
+         (history (or events (jank-profiler-events)))
+         (present (car (last (seq-filter
+                              (lambda (e)
+                                (and (eq (aref e 3) 'metal-present)
+                                     (or (null frame) (= frame (aref e 7)))))
+                              history))))
+         (input (and present (aref present 2)))
+         (key (and input (seq-find (lambda (e) (= input (aref e 0))) history))))
+    (when key
+      (let ((end (+ (aref present 4) (aref present 5)))
+            phases submit)
+        (dolist (e history)
+          (cond
+           ((and (eq (aref e 3) 'metal-submit) (= (aref e 7) (aref present 7)))
+            (setq submit (/ (aref e 5) 1e6)))
+           ((and (= (aref e 2) input) (zerop (aref e 7))
+                 (not (eq (aref e 3) 'keyboard))
+                 (<= (+ (aref e 4) (aref e 5)) end))
+            (push (cons (aref e 3) (/ (aref e 6) 1e6)) phases))))
+        (list :frame (aref present 7) :input input
+              :latency-ms (/ (- end (aref key 4)) 1e6)
+              :submit-ms submit :presentation-ms (/ (aref present 5) 1e6)
+              :self-ms (sort phases (lambda (a b) (> (cdr a) (cdr b)))))))))
+
+(defun jank-profiler-export (&optional file)
+  "Return a snapshot as NDJSON.  Write it only when FILE is supplied."
+  (interactive "FExport latency events to file: ")
+  (let ((jank-profiler-enabled nil)
+        (coding-system-for-write 'utf-8-unix))
+    (with-temp-buffer
+      (dolist (e (jank-profiler-events))
+        (insert (json-serialize
+                 (list :id (aref e 0) :parent (aref e 1) :input (aref e 2)
+                       :kind (symbol-name (aref e 3)) :start_ns (aref e 4)
+                       :total_ns (aref e 5) :self_ns (aref e 6) :frame (aref e 7))) "\n"))
+      (when file (write-region (point-min) (point-max) file nil 'silent))
+      (buffer-string))))
+
+(defun cf-emacs--profile-service (kind function &rest args)
+  (if jank-profiler-enabled
+      (apply #'jank-profiler-call kind function args)
+    (apply function args)))
+
+(when (fboundp 'jank-profiler-call)
+  (dolist (entry '((eglot eglot--request eglot)
+                   (eglot jsonrpc-request lsp)
+                   (magit magit-refresh magit)
+                   (cf-emacs-peer-rpc cf-emacs-rpc--request remote-rpc)))
+    (pcase-let ((`(,feature ,fn ,kind) entry))
+      (with-eval-after-load feature
+        (when (and (fboundp fn) (not (advice-member-p 'cf-emacs-jank fn)))
+          (advice-add fn :around (apply-partially #'cf-emacs--profile-service kind)
+                      '((name . cf-emacs-jank))))))))
 
 (declare-function command-jank-samples "keyboard.c" (&optional clear details))
 

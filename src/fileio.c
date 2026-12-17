@@ -47,6 +47,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <c-ctype.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "composite.h"
 #include "character.h"
 #include "buffer.h"
@@ -4533,6 +4534,7 @@ by calling `format-decode', which see.  */)
 
   filename = ENCODE_FILE (filename);
 
+  jank_scope (JANK_READ);
   fd = emacs_fd_open (SSDATA (filename), O_RDONLY, 0);
   if (!emacs_fd_valid_p (fd))
     {
@@ -5984,6 +5986,7 @@ write_region (Lisp_Object start, Lisp_Object end, Lisp_Object filename,
       return val;
     }
 
+  jank_scope (JANK_WRITE);
   record_unwind_protect (save_restriction_restore, save_restriction_save ());
   labeled_restrictions_remove_in_current_buffer ();
 

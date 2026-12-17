@@ -5,7 +5,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-tree build, e.g. cmake -S . -B out")
 endif()
 
-add_library(emacs_core STATIC src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
+add_library(emacs_core STATIC src/core/jank.cpp src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/buffer.cpp src/core/scene.cpp
                               src/core/damage.cpp src/core/raster.cpp src/core/markers.cpp
                               src/core/regions.cpp src/core/ttykey.cpp)
@@ -43,6 +43,10 @@ if(BUILD_TESTING)
   add_executable(blake3_test test/core/blake3.cpp)
   target_link_libraries(blake3_test PRIVATE emacs_core)
   add_test(NAME core.blake3 COMMAND blake3_test)
+
+  add_executable(jank_test test/core/jank.cpp)
+  target_link_libraries(jank_test PRIVATE emacs_core)
+  add_test(NAME core.jank COMMAND jank_test)
 
   add_executable(handles_test test/core/handles.cpp)
   target_link_libraries(handles_test PRIVATE emacs_core)

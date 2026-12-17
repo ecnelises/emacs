@@ -35,6 +35,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #endif
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "intervals.h"
 #include "process.h"
 #include "systime.h"
@@ -4772,10 +4773,12 @@ materialize_buffer_view (struct buffer *b)
   if (bytes)
     {
       const struct emacs_rope *rope = XSNAPSHOT (root)->rope;
+      intmax_t token = jank_begin (JANK_MATERIALIZE);
       if ((split && !emacs_rope_materialize (rope, 0, split, beg))
           || (split < bytes
               && !emacs_rope_materialize (rope, split, bytes, beg + split + gap)))
         emacs_abort ();
+      jank_end (token);
     }
   if (gap)
     beg[split] = 0;

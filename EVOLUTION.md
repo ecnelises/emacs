@@ -1512,6 +1512,67 @@ all phases, which can overlap those timings. For programmatic access,
 `(command-jank-samples nil t)` returns vectors of the form
 `[command total pre body post gcs]` without clearing the history.
 
+### Continuous latency events (CMake editor)
+
+The legacy slow-command report needs no migration. The independent
+`jank-profiler-enabled` switch defaults to t. Disable it with
+`(setq jank-profiler-enabled nil)`. It does not change the 64-command
+report. No automatic export, command names, key values, buffer data,
+paths or arguments enter the new ring.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'jank-profiler)
+  (jank-profiler-reset))
+;; Edit normally, then evaluate these separately.
+(jank-profiler-summary)
+(jank-profiler-frame)
+(jank-profiler-events)
+(jank-profiler-export)                  ; NDJSON string
+;; (jank-profiler-export "/tmp/my-trace.ndjson") ; explicit write
+```
+
+The main thread owns 4096 completed events and 128 open spans. New
+completions replace the oldest. Above the nesting limit time stays
+with the innermost tracked ancestor. Each vector contains
+`[ID PARENT INPUT KIND START TOTAL SELF FRAME]`. Times use monotonic
+nanoseconds. SELF excludes direct children even if they have rolled
+out of the ring. Missing links can also indicate an unfinished parent.
+Reset invalidates open spans and queued Metal callbacks. The C++ core
+holds numeric values only. Lisp calls close via specpdl on normal and
+nonlocal exits. No C++ frame stays live across Lisp execution.
+
+Summary reports nearest-rank P50/P95/P99 in milliseconds and cumulative
+counts at 8, 16, 33 and 100 ms. INPUT is the latest dequeued key or a
+synthetic sequence dispatch. It can include unrelated work, especially
+during idle time and recursive commands. Metal captures INPUT and FRAME
+by value when offered, including coalesced updates. The render queue
+only reads the clock. The main queue publishes commit and visible
+presentation callback spans separately. `jank-profiler-frame` ranks
+main-thread self times for the latest retained presentation or a given
+frame ID. Presentation includes queueing and callback delivery delay.
+It is an upper bound on visible latency. Cocoa update completion alone
+cannot establish when pixels reached the screen.
+
+Coverage includes redisplay/window layout, Cocoa draw and shape calls,
+GC mark/sweep, heap requests through lisp_malloc of at least 64 KiB,
+timers, filter delivery, sentinels, accept-process-output, local file
+insert/write, region codecs and full deferred view materialization.
+Loading cf-emacs-refactoring instruments synchronous Eglot/JSON-RPC
+requests, Magit refresh and peer request dispatch when available.
+Wrap other service boundaries with
+`(jank-profiler-call 'remote-rpc FUNCTION ARG...)`. The service name
+must be lsp, eglot, magit or remote-rpc. Asynchronous replies, small
+allocations and every blocking syscall are not individually attributed.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
+on an idle machine. On this Mac, 20 alternating pairs of 20,000 commands
+showed 1.89% median paired overhead with separate clocks, then 0.34%
+after sharing command timestamps and an unwind slot. A subsequent run
+measured -0.18% (noise). This compares enabled and disabled in each
+build. Daily sessions, GUI frame percentiles and the overall 1% target
+remain unverified. Keep Cocoa as default pending representative data.
+
 ### Shared snapshot API
 
 After loading `cf-emacs-refactoring`, the capability `buffer-snapshot`
@@ -3722,7 +3783,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 1. Maintain the CMake and C++23 core, precise root slots, HandleScope and
    Clang audit. Migrate remaining host probes, headers and Lisp generation
    and verify each platform before retiring its old build.
-2. Add capability discovery and continuous jank measurements. Prioritize
+2. Collect representative latency distributions with the profiler. Prioritize
    Cocoa IME and UTF-16 ranges, appearance, zoom, toolbar, kqueue and coding
    correctness. Follow with asynchronous file dialogs, read-only accessibility
    and trackpad gesture and momentum accumulation.

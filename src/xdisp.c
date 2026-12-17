@@ -471,6 +471,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <math.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "atimer.h"
 #include "composite.h"
 #include "keyboard.h"
@@ -17432,6 +17433,7 @@ redisplay_internal (void)
   /* Record a function that clears redisplaying_p
      when we leave this function.  */
   specpdl_ref count = SPECPDL_INDEX ();
+  jank_scope (JANK_REDISPLAY);
   record_unwind_protect_void (unwind_redisplay);
   redisplaying_p = true;
   block_buffer_flips ();
@@ -20511,6 +20513,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
   if (!just_this_one_p && needs_no_redisplay (w))
     return;
 
+  jank_scope (JANK_LAYOUT);
   /* Make sure that both W's markers are valid.  */
   eassert (XMARKER (w->start)->buffer == buffer);
   eassert (XMARKER (w->pointm)->buffer == buffer);

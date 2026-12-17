@@ -25,6 +25,7 @@ Author: Adrian Robert (arobert@cogsci.ucsd.edu)
 #include <config.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "dispextern.h"
 #include "composite.h"
 #include "blockinput.h"
@@ -1512,7 +1513,9 @@ nsfont_shape (Lisp_Object lgstring, Lisp_Object direction)
   else if (EQ (direction, QR2L))
     dir = DIR_R2L;
   glyph_layouts = alloca (sizeof (struct ns_glyph_layout) * glyph_len);
+  intmax_t token = jank_begin (JANK_SHAPE);
   used = ns_font_shape (nsfont, string, glyph_layouts, glyph_len, dir);
+  jank_end (token);
 
   for (i = 0; i < used; i++)
     {

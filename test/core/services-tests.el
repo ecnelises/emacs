@@ -19,6 +19,67 @@
   (interactive)
   (sleep-for 0.003))
 
+(ert-deftest cf-jank-frame ()
+  (let ((events '([1 0 1 keyboard 0 0 0 0]
+                  [3 2 1 layout 0 8000000 8000000 0]
+                  [2 0 1 redisplay 0 9000000 1000000 0]
+                  [6 0 5 command 10000000 3000000 3000000 0]
+                  [7 0 1 metal-submit 11000000 500000 500000 4]
+                  [8 0 1 metal-present 9000000 7000000 7000000 4])))
+    (should (equal (jank-profiler-frame nil events)
+                   '(:frame 4 :input 1 :latency-ms 16.0 :submit-ms 0.5
+                            :presentation-ms 7.0 :self-ms ((layout . 8.0)
+                                                           (redisplay . 1.0)))))
+    (should-not (jank-profiler-frame 4 (cdr events)))))
+
+(ert-deftest cf-jank-phases ()
+  (should (cf-emacs-capability-p 'jank-profiler))
+  (let ((jank-profiler-enabled t)
+        (command-jank-threshold 0)
+        (overriding-terminal-local-map (make-sparse-keymap)))
+    (define-key overriding-terminal-local-map "x" #'cf-test-slow)
+    (jank-profiler-reset)
+    (execute-kbd-macro "x")
+    (let* ((events (jank-profiler-events))
+           (find (lambda (kind) (seq-find (lambda (e) (eq (aref e 3) kind)) events)))
+           (command (funcall find 'command))
+           (key (funcall find 'keyboard)))
+      (should (= (aref key 0) (aref command 2)))
+      (should (>= (aref command 5) 3000000))
+      (dolist (phase '(pre-command post-command))
+        (should (= (aref command 0) (aref (funcall find phase) 1)))))))
+
+(ert-deftest cf-jank-service-unwind ()
+  (let ((jank-profiler-enabled t)
+        (gc-cons-threshold most-positive-fixnum))
+    (jank-profiler-reset)
+    (should-error (jank-profiler-call 'eglot #'jank-profiler-call
+                                      'lsp #'error "sensitive-data"))
+    (should-error (jank-profiler-call 'sensitive-data #'ignore))
+    (jank-profiler-call 'remote-rpc #'identity "sensitive-data")
+    (let* ((events (jank-profiler-events))
+           (child (car events)) (parent (cadr events))
+           (json (jank-profiler-export)))
+      (should (equal (mapcar (lambda (e) (aref e 3)) events) '(lsp eglot remote-rpc)))
+      (should (= (aref child 1) (aref parent 0)))
+      (should (= (aref parent 6) (- (aref parent 5) (aref child 5))))
+      (should (zerop (aref (nth 2 events) 1)))
+      (should-not (string-match-p "sensitive-data" json))
+      (should (equal (mapcar (lambda (s) (gethash "kind" (json-parse-string s)))
+                             (split-string json "\n" t))
+                     '("lsp" "eglot" "remote-rpc"))))
+    (jank-profiler-call 'magit #'jank-profiler-reset)
+    (let ((jank-profiler-enabled nil))
+      (jank-profiler-call 'lsp #'ignore))
+    (should-not (jank-profiler-events))))
+
+(ert-deftest cf-jank-buckets ()
+  (let ((samples (mapcar (lambda (ms) (vector 0 0 0 'command 0 (* ms 1000000)))
+                         '(7 8 16 33 100))))
+    (should (equal (jank-profiler-summary samples)
+                   '((command :count 5 :p50 16.0 :p95 100.0 :p99 100.0
+                              :ge8 4 :ge16 3 :ge33 2 :ge100 1))))))
+
 (ert-deftest cf-command-jank ()
   (should (cf-emacs-capability-p 'command-jank))
   (should-not (cf-emacs-capability-p 'unknown))

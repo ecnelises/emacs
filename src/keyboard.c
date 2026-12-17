@@ -23,6 +23,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <sys/stat.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "coding.h"
 #include "termchar.h"
 #include "termopts.h"
@@ -1306,13 +1307,106 @@ some_mouse_moved (void)
 }
 
 
+#ifdef EMACS_CORE
+static const char *const jank_names[] = {
+  "keyboard", "command", "pre-command", "post-command", "redisplay", "layout",
+  "gc-mark", "gc-sweep", "timer", "filter", "sentinel", "wait",
+  "file-read", "file-write", "encode", "decode", "rope-materialize",
+  "cocoa-update-end", "shape", "glyph", "metal-submit", "metal-present",
+  "allocation", "lsp", "eglot", "magit", "remote-rpc"
+};
+static_assert (ARRAYELTS (jank_names) == JANK_COUNT);
+
+intmax_t
+jank_begin (enum jank_kind kind)
+{
+  return jank_profiler_enabled && main_thread_p (current_thread)
+    ? jank_open (kind) : 0;
+}
+
+struct jank_frame
+jank_capture_frame (void)
+{
+  return jank_profiler_enabled && main_thread_p (current_thread)
+    ? jank_frame_start () : (struct jank_frame) {0};
+}
+
+void
+jank_end (intmax_t token)
+{
+  if (token)
+    jank_close (token);
+}
+
+/* Use the Lisp unwind stack on every path that can signal or quit.  */
+void
+jank_scope (enum jank_kind kind)
+{
+  intmax_t token = jank_begin (kind);
+  if (token)
+    record_unwind_protect_intmax (jank_end, token);
+}
+
+DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
+       0, 0, "", doc: /* Discard recorded and in-flight latency events.  */)
+  (void)
+{
+  if (!main_thread_p (current_thread))
+    error ("Profiler requires the main thread");
+  jank_clear ();
+  return Qnil;
+}
+
+DEFUN ("jank-profiler-events", Fjank_profiler_events, Sjank_profiler_events,
+       0, 0, 0,
+       doc: /* Return up to 4096 events in completion order.
+Each vector is [ID PARENT INPUT KIND START TOTAL SELF FRAME].  Zero denotes
+no parent or input.  INPUT identifies the latest dispatched key sequence.
+START uses a monotonic clock.  All time fields are in nanoseconds.  */)
+  (void)
+{
+  if (!main_thread_p (current_thread))
+    error ("Profiler requires the main thread");
+  specpdl_ref depth = SPECPDL_INDEX ();
+  specbind (intern ("jank-profiler-enabled"), Qnil);
+  Lisp_Object result = Qnil;
+  for (int i = jank_size (); i > 0; --i)
+    {
+      struct jank_event e = jank_get (i - 1);
+      Lisp_Object item = CALLN (Fvector, make_uint (e.id), make_uint (e.parent),
+                                make_uint (e.input), intern (jank_names[e.kind]),
+                                make_uint (e.start), make_uint (e.duration),
+                                make_uint (e.exclusive), make_uint (e.frame));
+      result = Fcons (item, result);
+    }
+  return unbind_to (depth, result);
+}
+
+DEFUN ("jank-profiler-call", Fjank_profiler_call, Sjank_profiler_call,
+       2, MANY, 0,
+       doc: /* Measure FUNCTION applied to ARGS under service KIND.
+KIND must be one of lsp, eglot, magit or remote-rpc.
+usage: (jank-profiler-call KIND FUNCTION &rest ARGS)  */)
+  (ptrdiff_t nargs, Lisp_Object *args)
+{
+  for (int k = JANK_LSP; k < JANK_COUNT; ++k)
+    if (EQ (args[0], intern (jank_names[k])))
+      {
+        specpdl_ref depth = SPECPDL_INDEX ();
+        jank_scope (k);
+        return unbind_to (depth, Ffuncall (nargs - 1, args + 1));
+      }
+  error ("Unknown profiler service");
+}
+#endif
+
 /* Keep the command loop allocation-free on the sampling path.  Only
    retain command symbols, never key sequences, closures or buffer text.  */
 enum { JANK_CAPACITY = 64 };
 static Lisp_Object jank_commands;
 struct command_timing
 {
-  struct timespec start, after_pre, before_post;
+  uint64_t start, after_pre, before_post;
   EMACS_INT collections;
 };
 
@@ -1325,26 +1419,31 @@ struct jank_sample
 static struct jank_sample jank_samples[JANK_CAPACITY];
 static int jank_next, jank_count;
 
-static double
-command_elapsed_ms (struct timespec start, struct timespec end)
+static uint64_t
+command_clock (void)
 {
-  return 1000 * timespectod (timespec_sub (end, start));
+#ifdef EMACS_CORE
+  return jank_clock ();
+#else
+  struct timespec t = monotonic_coarse_timespec ();
+  return (uint64_t) t.tv_sec * 1000000000 + t.tv_nsec;
+#endif
 }
 
 static void
-record_command_latency (const struct command_timing *t, Lisp_Object command)
+record_command_latency (const struct command_timing *t, Lisp_Object command,
+                        uint64_t end)
 {
-  struct timespec end = monotonic_coarse_timespec ();
-  double ms = command_elapsed_ms (t->start, end);
+  double ms = (end - t->start) / 1e6;
   if (command_jank_threshold <= 0 || ms < command_jank_threshold)
     return;
 
   ASET (jank_commands, jank_next, SYMBOLP (command) ? command : Qnil);
   jank_samples[jank_next] = (struct jank_sample) {
     ms,
-    command_elapsed_ms (t->start, t->after_pre),
-    command_elapsed_ms (t->after_pre, t->before_post),
-    command_elapsed_ms (t->before_post, end),
+    (t->after_pre - t->start) / 1e6,
+    (t->before_post - t->after_pre) / 1e6,
+    (end - t->before_post) / 1e6,
     /* Lisp can reset or rebind gcs-done during a command.  */
     (0 <= t->collections && t->collections <= gcs_done
      ? gcs_done - t->collections : 0)
@@ -1506,8 +1605,18 @@ command_loop_1 (void)
       /* Read next key sequence; i gets its length.  */
       raw_keybuf_count = 0;
       Lisp_Object keybuf[READ_KEY_ELTS];
+#ifdef EMACS_CORE
+      uint64_t previous_input = jank_last_input ();
+#endif
       int i = read_key_sequence (keybuf, Qnil, false, true, true, false,
 				 false);
+
+#ifdef EMACS_CORE
+      /* A macro or synthetic command can bypass the native queue.  */
+      if (i > 0 && jank_profiler_enabled && main_thread_p (current_thread)
+          && previous_input == jank_last_input ())
+        jank_input ();
+#endif
 
       /* A filter may have run while we were reading the input.  */
       if (! FRAME_LIVE_P (XFRAME (selected_frame)))
@@ -1594,18 +1703,32 @@ command_loop_1 (void)
       bool measure_command = command_jank_threshold > 0;
       struct command_timing timing = { 0 };
       specpdl_ref command_depth = SPECPDL_INDEX ();
+#ifdef EMACS_CORE
+      bool trace = jank_profiler_enabled && main_thread_p (current_thread);
+#else
+      bool trace = false;
+#endif
       if (measure_command)
         {
           record_gc_roots (&cmd, 1);
           timing.collections = gcs_done;
-          timing.start = monotonic_coarse_timespec ();
         }
-
+      if (measure_command || trace)
+        timing.start = command_clock ();
+#ifdef EMACS_CORE
+      uint64_t command_id = trace ? jank_open_at (JANK_COMMAND, timing.start) : 0;
+      if (command_id)
+        record_unwind_protect_intmax (jank_unwind_command, command_id);
+      uint64_t pre_id = trace ? jank_open_at (JANK_PRE, timing.start) : 0;
+#endif
       safe_run_hooks_maybe_narrowed (Qpre_command_hook,
 				     XWINDOW (selected_window));
-
-      if (measure_command)
-        timing.after_pre = monotonic_coarse_timespec ();
+      if (measure_command || trace)
+        timing.after_pre = command_clock ();
+#ifdef EMACS_CORE
+      if (pre_id)
+        jank_close_at (pre_id, timing.after_pre);
+#endif
 
       if (NILP (Vthis_command))
 	/* nil means key is undefined.  */
@@ -1658,16 +1781,23 @@ command_loop_1 (void)
       last_point_position = last_pt;
       kset_last_prefix_arg (current_kboard, Vcurrent_prefix_arg);
 
-      if (measure_command)
-        timing.before_post = monotonic_coarse_timespec ();
+      if (measure_command || trace)
+        timing.before_post = command_clock ();
+#ifdef EMACS_CORE
+      uint64_t post_id = command_id ? jank_post (command_id, timing.before_post) : 0;
+#endif
       safe_run_hooks_maybe_narrowed (Qpost_command_hook,
 				     XWINDOW (selected_window));
-
+      uint64_t end = measure_command || trace ? command_clock () : 0;
+#ifdef EMACS_CORE
+      if (post_id)
+        jank_close_at (post_id, end);
+      if (command_id)
+        jank_close_at (command_id, end);
+#endif
       if (measure_command)
-        {
-          record_command_latency (&timing, cmd);
-          unbind_to (command_depth, Qnil);
-        }
+        record_command_latency (&timing, cmd, end);
+      unbind_to (command_depth, Qnil);
 
       /* If displaying a message, resize the echo area window to fit
 	 that message's size exactly.  Do this only if the echo area
@@ -4589,6 +4719,13 @@ kbd_buffer_get_event (KBOARD **kbp,
 			   make_fixnum (XFIXNUM (XCAR (event->ie.arg)) + 1));
 		}
 
+#ifdef EMACS_CORE
+              if (jank_profiler_enabled && main_thread_p (current_thread)
+                  && (event->kind == ASCII_KEYSTROKE_EVENT
+                      || event->kind == MULTIBYTE_CHAR_KEYSTROKE_EVENT
+                      || event->kind == NON_ASCII_KEYSTROKE_EVENT))
+                jank_input ();
+#endif
 	      obj = make_lispy_event (&event->ie);
 
 #ifdef HAVE_EXT_MENU_BAR
@@ -4977,6 +5114,7 @@ timer_check_2 (Lisp_Object timers, Lisp_Object idle_timers)
 
 	      specbind (Qinhibit_quit, Qt);
 
+	      jank_scope (JANK_TIMER);
 	      calln (Qtimer_event_handler, chosen_timer);
 	      Vdeactivate_mark = old_deactivate_mark;
 	      timers_run++;
@@ -13836,6 +13974,14 @@ This is effective only in `noninteractive' sessions.  */);
   staticpro (&recent_keys);
   jank_commands = make_nil_vector (JANK_CAPACITY);
   staticpro (&jank_commands);
+#ifdef EMACS_CORE
+  DEFVAR_BOOL ("jank-profiler-enabled", jank_profiler_enabled,
+               doc: /* Non-nil records bounded main-thread latency events in memory.  */);
+  jank_profiler_enabled = true;
+  defsubr (&Sjank_profiler_events);
+  defsubr (&Sjank_profiler_reset);
+  defsubr (&Sjank_profiler_call);
+#endif
   DEFVAR_INT ("command-jank-threshold", command_jank_threshold,
               doc: /* Minimum elapsed milliseconds for `command-jank-samples'.
 A nonpositive value disables sampling.  */);

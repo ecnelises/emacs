@@ -34,6 +34,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #endif
 
 #include "lisp.h"
+#include "core/jank.h"
 #ifdef EMACS_CORE
 # include "core/snapshot.h"
 #endif
@@ -884,7 +885,9 @@ lisp_malloc (size_t nbytes, bool clearit, enum mem_type type)
   allocated_mem_type = type;
 #endif
 
+  intmax_t token = nbytes >= 65536 ? jank_begin (JANK_ALLOCATE) : 0;
   val = clearit ? calloc (1, nbytes) : malloc (nbytes);
+  jank_end (token);
 
 #if ! USE_LSB_TAG
   /* If the memory just allocated cannot be addressed thru a Lisp
@@ -5856,6 +5859,7 @@ garbage_collect (void)
   shrink_regexp_cache ();
 
   gc_in_progress = 1;
+  intmax_t mark_token = jank_begin (JANK_MARK);
 
   /* Mark all the special slots that serve as the roots of accessibility.  */
 
@@ -5933,7 +5937,10 @@ garbage_collect (void)
 
   eassert (mark_stack_empty_p ());
 
+  jank_end (mark_token);
+  intmax_t sweep_token = jank_begin (JANK_SWEEP);
   gc_sweep ();
+  jank_end (sweep_token);
 
   unmark_main_thread ();
 

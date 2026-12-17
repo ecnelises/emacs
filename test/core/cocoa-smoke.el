@@ -545,6 +545,31 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-jank-frame ()
+  (require 'cf-emacs-refactoring)
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)))
+        (jank-profiler-reset)
+        (execute-kbd-macro "x")
+        (insert "中文 👩‍💻")
+        (redisplay t)
+        (let ((after (core-cocoa-drain-atlas before)))
+          (when (= (core-metal-visible after) 1)
+            (with-timeout (4 (ert-fail "Missing input to Metal presentation"))
+              (while (not (jank-profiler-frame)) (read-event nil nil 0.02)))
+            (let* ((frame (jank-profiler-frame))
+                   (phases (plist-get frame :self-ms)))
+              (should (assq 'command phases))
+              (should (assq 'redisplay phases))
+              (should (assq 'glyph phases))
+              (should (numberp (plist-get frame :submit-ms)))
+              (princ (format "Input to presentation callback %.3f ms\n"
+                             (plist-get frame :latency-ms))
+                     'external-debugging-output))))))))
+
 (ert-deftest core-cocoa-metal ()
   (unwind-protect
       (let ((burst (core-cocoa-metal-probe t))
@@ -1233,7 +1258,7 @@
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
-                          '(core-cocoa-metal))))
+                          '(core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)
             (let* ((test (ert-get-test name))

@@ -2,6 +2,7 @@
 #import "nsmetal.h"
 #import "nsglyphatlas.h"
 #include "core/damage.h"
+#include "core/jank.h"
 #include "core/raster.h"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -104,6 +105,7 @@ static NSUInteger repairErrors;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
   BOOL pending, failed, verify, cacheEnabled;
+  struct jank_frame latestTrace;
   NSUInteger offered, submitted, completed, coalesced, checked, presented, skipped, acknowledged;
 }
 
@@ -367,6 +369,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
 - (BOOL)encode:(id)source runs:(NSArray *)runs serial:(NSUInteger)serial
+         trace:(struct jank_frame)trace
 {
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
   size_t width = IOSurfaceGetWidth (surface), height = IOSurfaceGetHeight (surface);
@@ -455,16 +458,21 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
         destinationOffset:0 destinationBytesPerRow:stride
         destinationBytesPerImage:stride * height];
   [blit endEncoding];
-  if (verify)
+  if (verify || trace.id)
     {
       if (@available (macOS 10.15.4, *))
         {
           __weak EmacsMetalPresenter *observer = self;
           [drawable addPresentedHandler:^(id<MTLDrawable> frame) {
             BOOL visible = frame.presentedTime > 0;
+            uint64_t end = trace.id ? jank_clock () : 0;
             dispatch_async (dispatch_get_main_queue (), ^{
               EmacsMetalPresenter *live = observer;
               if (!live)
+                return;
+              if (trace.id && visible)
+                jank_publish (trace, JANK_PRESENT, trace.start, end);
+              if (!live->verify)
                 return;
               live->acknowledged = MAX (live->acknowledged, serial);
               if (!visible)
@@ -490,7 +498,15 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
       [self finish:source success:ok];
     });
   }];
+  uint64_t start = trace.id ? jank_clock () : 0;
   [command commit];
+  if (trace.id)
+    {
+      uint64_t end = jank_clock ();
+      dispatch_async (dispatch_get_main_queue (), ^{
+        jank_publish (trace, JANK_SUBMIT, start, end);
+      });
+    }
   return YES;
 }
 
@@ -499,13 +515,14 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
   id source = latest;
   NSArray *runs = latestRuns;
   NSUInteger serial = offered;
+  struct jank_frame trace = latestTrace;
   [busy addObject:source];
   pending = NO;
   submitted++;
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source runs:runs serial:serial])
+        if (![self encode:source runs:runs serial:serial trace:trace])
           dispatch_async (dispatch_get_main_queue (), ^{
             [self finish:source success:NO];
           });
@@ -515,6 +532,7 @@ matches_source (id<MTLBuffer> pixels, IOSurfaceRef surface)
 
 - (void)submit:(IOSurfaceRef)surface runs:(NSArray *)runs
 {
+  latestTrace = jank_capture_frame ();
   latestRuns = [runs copy];
   offered++;
   latest = (__bridge id)surface;

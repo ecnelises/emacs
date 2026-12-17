@@ -290,6 +290,7 @@ encode_coding_XXX (struct coding_system *coding)
 #endif /* HAVE_WCHAR_H */
 
 #include "lisp.h"
+#include "core/jank.h"
 #include "character.h"
 #include "buffer.h"
 #include "charset.h"
@@ -9953,7 +9954,9 @@ used (which may be different from CODING-SYSTEM if CODING-SYSTEM is
 not fully specified.)  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object coding_system, Lisp_Object destination)
 {
-  return code_convert_region (start, end, coding_system, destination, 0, 0);
+  specpdl_ref depth = SPECPDL_INDEX ();
+  jank_scope (JANK_DECODE);
+  return unbind_to (depth, code_convert_region (start, end, coding_system, destination, 0, 0));
 }
 
 DEFUN ("encode-coding-region", Fencode_coding_region, Sencode_coding_region,
@@ -9984,7 +9987,9 @@ used (which may be different from CODING-SYSTEM if CODING-SYSTEM is
 not fully specified.)  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object coding_system, Lisp_Object destination)
 {
-  return code_convert_region (start, end, coding_system, destination, 1, 0);
+  specpdl_ref depth = SPECPDL_INDEX ();
+  jank_scope (JANK_ENCODE);
+  return unbind_to (depth, code_convert_region (start, end, coding_system, destination, 1, 0));
 }
 
 /* Whether STRING only contains chars in the 0..127 range.  */

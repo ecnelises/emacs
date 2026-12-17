@@ -31,6 +31,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <fcntl.h>
 
 #include "lisp.h"
+#include "core/jank.h"
 #ifdef EMACS_CORE
 # include "core/snapshot.h"
 #endif
@@ -5218,7 +5219,9 @@ to be read by Emacs, not to return as soon as any output is read.  */)
   else if (! NILP (process))
     nsecs = 0;
 
-  return
+  specpdl_ref wait_depth = SPECPDL_INDEX ();
+  jank_scope (JANK_WAIT);
+  Lisp_Object result =
     ((wait_reading_process_output (secs, nsecs, 0, 0,
 				   Qnil,
 				   !NILP (process) ? XPROCESS (process) : NULL,
@@ -5226,6 +5229,7 @@ to be read by Emacs, not to return as soon as any output is read.  */)
 				    : !FIXNUMP (just_this_one) ? 1 : -1))
       <= 0)
      ? Qnil : Qt);
+  return unbind_to (wait_depth, result);
 }
 
 /* Accept a connection for server process SERVER on CHANNEL.  */
@@ -6867,6 +6871,8 @@ read_and_dispose_of_process_output (struct Lisp_Process *p, char *chars,
      save the match data in a special nonrecursive fashion.  */
   running_asynch_code = 1;
 
+  specpdl_ref filter_depth = SPECPDL_INDEX ();
+  jank_scope (JANK_FILTER);
   if (fast_read_process_output
       && EQ (p->filter, Qinternal_default_process_filter))
     read_and_insert_process_output (p, chars, nbytes, coding);
@@ -6888,6 +6894,7 @@ read_and_dispose_of_process_output (struct Lisp_Process *p, char *chars,
 
     }
 
+  unbind_to (filter_depth, Qnil);
   /* If we saved the match data nonrecursively, restore it now.  */
   restore_search_regs ();
   running_asynch_code = outer_running_asynch_code;
@@ -8188,6 +8195,7 @@ exec_sentinel (Lisp_Object proc, Lisp_Object reason)
      save the match data in a special nonrecursive fashion.  */
   running_asynch_code = 1;
 
+  jank_scope (JANK_SENTINEL);
   internal_condition_case_1 (read_process_output_call,
 			     list3 (sentinel, proc, reason),
 			     !NILP (Vdebug_on_error) ? Qnil : Qerror,
