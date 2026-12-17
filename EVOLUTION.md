@@ -4119,6 +4119,49 @@ checks final image equality. Median microseconds on the same Mac over
 | 1920 | 125.9 | 5.5 | 113.0 | 106.7 |
 | 3840 | 402.9 | 30.2 | 483.2 | 440.1 |
 
+### Several scroll steps per CPU frame
+
+At higher input rates AppKit can combine several one-line scrolls into
+one presentation. A verified two-line displacement cannot establish
+that neighboring lines agree. When the same move repeats without a
+usable frame translation, the C++ core compares adjacent strips as tall
+as one step. Each of up to 128 strips has a 64-bit mask of differing
+columns. Processing starts at the outgoing edge, so copying one strip
+never overwrites a later source. Both sides of a compared pair move
+one step together. Their mask can therefore describe the preceding
+pair on the next step.
+
+The editor tracks writes since the last step separately from all writes
+in the frame. This mask survives writer changes because a repaired writer
+starts with exactly the latest image. Drawing in either strip forces a
+fresh comparison. The incoming edge and partial strips are rechecked.
+Raw contexts invalidate every band through the end of the writer.
+Changing geometry, direction or layer generation discards the cached
+comparisons. The cache holds no surface addresses. GPU copies still
+require an independent final comparison with the preceding frame.
+
+Run `check-cocoa-metal` for bidirectional batches of four redisplays,
+CPU reference checks and GPU readback. The portable `core.damage` test
+compares 320 steps against complete row copies, including intervening
+writes, direction changes, padding and partial edge strips. Elisp and
+Scheme need no migration.
+
+For the Atlas part of `bench-cocoa-scroll`, run the same command with
+the two Cocoa builds (A = `f13bd1e95e5`, B = this change) in order
+A B B A A B. Each process makes 120 requests at each rate. The table
+reports per-column medians over three processes on macOS with 597 × 508
+logical pixels and 508,723,200 requested CPU scroll bytes per case.
+
+| Requests/s | Offers | Bytes A | Bytes B | Main P95 A ms | Main P95 B ms |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 60 | 120 | 61243392 | 61243392 | 2.810 | 3.085 |
+| 120 | 61 | 493766656 | 49854464 | 4.268 | 2.466 |
+
+The 60 Hz case used the existing frame history and showed a higher
+main-thread P95. The repeated-step path still has a cold comparison
+cost, and dense content can require copying every column. All visibility
+samples were zero. The experiment does not measure display intervals.
+
 ### Four-phase Metal glyph atlas
 
 Run the offscreen renderer independently on a Mac with Metal support.

@@ -112,6 +112,51 @@ scroll_writer (unsigned width)
 }
 
 static int
+repeated_scroll (void)
+{
+  enum { width = 1024, height = 263, stride = 4 * width + 5 };
+  struct emacs_surface_layout layout = {width, height, stride};
+  struct emacs_scroll_steps cache = {0};
+  size_t bytes = height * stride;
+  unsigned char *work = calloc (1, bytes), *ref = calloc (1, bytes);
+  CHECK (work && ref);
+  for (unsigned i = 0; i < 320; ++i)
+    {
+      unsigned step = 3 + (i / 16 * 17) % 36;
+      unsigned x = i / 32 % 4;
+      unsigned n = height - step - 2;
+      struct emacs_scroll_blit move = {x, 1, 1 + step, width - 2 * x, n};
+      if ((i / 8) % 2)
+        move.from = 1 + step, move.to = 1;
+      uint64_t writes = 0;
+      for (unsigned j = 0; j < 4; ++j)
+        {
+          unsigned y = (i * 59 + j * 61) % height;
+          size_t pos = y * stride + (i * 101 + j * 31) % (width * 4);
+          work[pos] = ref[pos] ^= 255;
+          writes |= emacs_damage_bands (height, y, y + 1);
+        }
+      if (!(i % 23))
+        writes = UINT64_MAX;
+      for (unsigned j = 0; j < n; ++j)
+        {
+          unsigned row = move.to > move.from ? n - 1 - j : j;
+          memcpy (ref + (move.to + row) * stride + x * 4,
+                  ref + (move.from + row) * stride + x * 4, move.width * 4);
+        }
+      size_t written = emacs_scroll_repeated (layout, work, move, writes, &cache);
+      CHECK (written < n * move.width * 4 && cache.valid == n / step - 1);
+      CHECK (!memcmp (work, ref, bytes));
+    }
+  struct emacs_scroll_blit tiny = {0, 0, 1, width, height - 1};
+  CHECK (emacs_scroll_repeated (layout, work, tiny, 0, &cache) == SIZE_MAX);
+  CHECK (!cache.valid && !memcmp (work, ref, bytes));
+  free (work);
+  free (ref);
+  return 0;
+}
+
+static int
 split_scroll (void)
 {
   struct emacs_scroll_plan plan = {0};
@@ -211,7 +256,7 @@ main (void)
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
   return scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
-    || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
+    || repeated_scroll () || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
     || exercise (1024, 512)
     || exercise (2047, 1081) || exercise (3840, 2160);
 }

@@ -36,6 +36,16 @@ struct emacs_damage
   uint64_t rows[64];
 };
 
+/* Adjacent strips of one scroll step, ordered from the outgoing edge.
+   Zero initialize for each surface generation.  No pixel ownership.  */
+enum { EMACS_SCROLL_STRIPS = 128 };
+struct emacs_scroll_steps
+{
+  struct emacs_scroll_blit move;
+  unsigned valid;
+  uint64_t dirty[EMACS_SCROLL_STRIPS];
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -54,6 +64,13 @@ size_t emacs_scroll_surface (struct emacs_surface_layout, void *pixels,
                              struct emacs_scroll_blit move,
                              struct emacs_scroll_blit verified,
                              const struct emacs_damage *changes, uint64_t writes);
+
+/* WRITES covers drawing since the preceding step, across frame boundaries.
+   Set valid to zero after any untracked scroll.  SIZE_MAX leaves pixels
+   unchanged and requests a normal copy.  */
+size_t emacs_scroll_repeated (struct emacs_surface_layout, void *pixels,
+                              struct emacs_scroll_blit move, uint64_t writes,
+                              struct emacs_scroll_steps *);
 
 /* Find the longest consecutive run of exact matches in a proposed
    scroll after all cursor, selection and text painting has finished.  */

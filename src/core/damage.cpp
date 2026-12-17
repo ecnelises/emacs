@@ -25,6 +25,29 @@ struct grid
       all (columns == 64 ? UINT64_MAX : (uint64_t (1) << columns) - 1)
   {}
 };
+
+// One differing pixel marks the entire column of this strip.  Rows
+// are always relative to the supplied base, including partial clips.
+uint64_t
+strip_changes (const unsigned char *src, const unsigned char *dst, size_t stride,
+               size_t width, size_t height, size_t tile_bytes, uint64_t all)
+{
+  uint64_t dirty = 0;
+  for (size_t y = 0; y < height && dirty != all; ++y)
+    {
+      const size_t offset = y * stride;
+      if (!std::memcmp (src + offset, dst + offset, width))
+        continue;
+      for (uint64_t todo = all & ~dirty; todo; todo &= todo - 1)
+        {
+          const size_t x = std::countr_zero (todo) * tile_bytes;
+          if (std::memcmp (src + offset + x, dst + offset + x,
+                           std::min (tile_bytes, width - x)))
+            dirty |= todo & -todo;
+        }
+    }
+  return dirty;
+}
 }
 
 emacs_scroll_blit
@@ -136,6 +159,58 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
   return written;
 }
 
+size_t
+emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
+                       uint64_t writes, emacs_scroll_steps *cache)
+{
+  const auto old = cache->move;
+  const unsigned valid = cache->valid;
+  cache->valid = 0;
+  if (!pixels || !valid_scroll (layout, move))
+    return SIZE_MAX;
+  const bool down = move.to > move.from;
+  const size_t step = down ? move.to - move.from : move.from - move.to;
+  const size_t count = (move.height - 1) / step + 1;
+  if (count < 2 || count > EMACS_SCROLL_STRIPS)
+    return SIZE_MAX;
+  const bool same = old.x == move.x && old.width == move.width
+    && old.from == move.from && old.to == move.to && old.height == move.height;
+  const grid g (layout);
+  auto base = static_cast<unsigned char *> (pixels) + size_t (move.x) * 4;
+  const size_t width = size_t (move.width) * 4;
+  const uint64_t all = UINT64_MAX >> (63 - (width - 1) / g.tile_bytes);
+  size_t written = 0;
+  for (size_t i = 0; i < count; ++i)
+    {
+      const size_t height = std::min (step, move.height - i * step);
+      const size_t row = down ? move.height - i * step - height : i * step;
+      const size_t top = std::min (move.from, move.to) + row;
+      auto src = base + (move.from + row) * layout.stride;
+      auto dst = base + (move.to + row) * layout.stride;
+      const bool reuse = same && i < valid
+        && !(writes & emacs_damage_bands (layout.height, top, top + step + height));
+      uint64_t dirty = reuse ? cache->dirty[i]
+        : strip_changes (src, dst, layout.stride, width, height, g.tile_bytes, all);
+      // Both sides of pair i move into pair i-1.  The incoming edge
+      // and a partial pair have no complete successor proof.
+      if (i && height == step)
+        cache->dirty[cache->valid++] = dirty;
+      while (dirty)
+        {
+          unsigned first = std::countr_zero (dirty);
+          unsigned end = first + std::countr_one (dirty >> first);
+          dirty = end == 64 ? 0 : dirty & (UINT64_MAX << end);
+          size_t x = first * g.tile_bytes;
+          size_t n = std::min (width, end * g.tile_bytes) - x;
+          for (size_t y = 0; y < height; ++y)
+            std::memcpy (dst + y * layout.stride + x, src + y * layout.stride + x, n);
+          written += n * height;
+        }
+    }
+  cache->move = move;
+  return written;
+}
+
 emacs_scroll_blit
 emacs_match_scroll (emacs_surface_layout layout, const void *previous,
                     const void *current, emacs_scroll_blit move)
@@ -190,22 +265,13 @@ emacs_surface_diff (emacs_surface_layout layout, const void *previous,
       const unsigned band = std::countr_zero (bands);
       auto &mask = out->rows[band];
       const size_t first = band * g.tile_height;
-      const size_t end = std::min (layout.height, first + g.tile_height);
-      for (size_t y = first; y < end && mask != g.all; ++y)
-        {
-          const size_t start = y * layout.stride;
-          if (!std::memcmp (old + start, now + start, g.row_bytes))
-            continue;
-          changed = true;
-          // A single difference suffices to invalidate the whole tile.
-          for (uint64_t todo = g.all & ~mask; todo; todo &= todo - 1)
-            {
-              const size_t x = std::countr_zero (todo) * g.tile_bytes;
-              if (std::memcmp (old + start + x, now + start + x,
-                               std::min (g.tile_bytes, g.row_bytes - x)))
-                mask |= todo & -todo;
-            }
-        }
+      if (first >= layout.height)
+        continue;
+      const size_t offset = first * layout.stride;
+      mask = strip_changes (old + offset, now + offset, layout.stride, g.row_bytes,
+                            std::min (g.tile_height, layout.height - first),
+                            g.tile_bytes, g.all);
+      changed |= mask != 0;
     }
   return changed;
 }

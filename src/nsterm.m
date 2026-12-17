@@ -9906,10 +9906,9 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
   CGContextRef context = [(EmacsLayer *)[self layer] getTrackedContext];
   CGContextFlush (context);
 #ifdef EMACS_CORE
-  BOOL moved = [(EmacsLayer *)[self layer] scrollSurface:srcRect to:dest];
-  ns_note_write (emacsframe, dstRect);
-  if (moved)
+  if ([(EmacsLayer *)[self layer] scrollSurface:srcRect to:dest])
     return;
+  ns_note_write (emacsframe, dstRect);
 #endif
 
   double scale = [[self window] backingScaleFactor];
@@ -11696,7 +11695,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   CGContextRef result = [self getTrackedContext];
 #ifdef EMACS_CORE
   /* A raw context can be written anywhere.  */
-  scanBands = UINT64_MAX;
+  rawWriter = YES;
+  scanBands = stepWrites = UINT64_MAX;
 #endif
   return result;
 }
@@ -11718,15 +11718,25 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       && floor (w) == w && floor (h) == h)
     {
       struct emacs_scroll_blit move = {x, from, to, w, h};
+      BOOL another = scrollPlan.count != 0;
       emacs_record_scroll (&scrollPlan, move);
-      return [presenter scroll:currentSurface move:move writes:scanBands];
+      if ([presenter scroll:currentSurface move:move writes:scanBands
+                 stepWrites:stepWrites another:another])
+        {
+          /* This translation is already reflected in the step cache.
+             The frame comparison still needs the destination bands.  */
+          scanBands |= emacs_damage_bands (IOSurfaceGetHeight (currentSurface), to, to + h);
+          stepWrites = rawWriter ? UINT64_MAX : 0;
+          return YES;
+        }
     }
   return NO;
 }
 
 - (void)noteWrite:(NSRect)rect
 {
-  if (!useMetal || !currentSurface || scanBands == UINT64_MAX)
+  if (!useMetal || !currentSurface
+      || (scanBands == UINT64_MAX && stepWrites == UINT64_MAX))
     return;
   size_t height = IOSurfaceGetHeight (currentSurface);
   CGFloat scale = [self contentsScale];
@@ -11734,7 +11744,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   CGFloat top = floor (NSMinY (rect) * scale);
   CGFloat bottom = ceil (NSMaxY (rect) * scale);
   if (top < height && bottom > 0)
-    scanBands |= emacs_damage_bands (height, MAX (0, top), MIN (height, bottom));
+    {
+      uint64_t bands = emacs_damage_bands (height, MAX (0, top), MIN (height, bottom));
+      scanBands |= bands;
+      stepWrites |= bands;
+    }
 }
 #endif
 
@@ -11837,6 +11851,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
       [metalRuns removeAllObjects];
       scrollPlan = (struct emacs_scroll_plan){0};
+      rawWriter = NO;
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif

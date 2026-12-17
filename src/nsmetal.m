@@ -102,6 +102,7 @@ static NSUInteger repairErrors;
   id pendingReader;
   struct emacs_scroll_plan latestScroll;
   struct emacs_damage latestChanges;
+  struct emacs_scroll_steps steps;
   NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested;
   struct emacs_fill_stats solid;
   id latest;
@@ -299,7 +300,7 @@ surface_layout (IOSurfaceRef surface)
    move and the damage mask describe that same image even if the GPU
    skipped it.  Only verification builds a separate reference copy.  */
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
-        writes:(uint64_t)bands
+        writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another
 {
   struct emacs_surface_layout layout = surface_layout (writer);
   if ((size_t)move.x + move.width > layout.width
@@ -309,19 +310,33 @@ surface_layout (IOSurfaceRef surface)
   size_t width = (size_t)move.width * 4;
   scrollRequested += width * move.height;
   NSMutableData *expected = nil;
-  if (verify && latestScroll.count)
+  const struct emacs_scroll_blit last = steps.move;
+  BOOL repeat = last.x == move.x && last.width == move.width
+    && last.from == move.from && last.to == move.to && last.height == move.height;
+  if (verify && (latestScroll.count || repeat))
     {
       expected = [NSMutableData dataWithLength:width * move.height];
       for (size_t i = 0; i < move.height; ++i)
         memcpy ((char *)expected.mutableBytes + i * width,
                 data + (move.from + i) * layout.stride + move.x * 4UL, width);
     }
-  for (unsigned i = 0; i < latestScroll.count; ++i)
+  size_t written = SIZE_MAX;
+  /* The verified GPU translation may span multiple editor scrolls.
+     Reuse single-step comparisons when the frame history cannot
+     describe the current move, including inside an open writer.  */
+  if (!another || !repeat)
+    for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
+      written = emacs_scroll_surface (layout, data, move, latestScroll.moves[i],
+                                      &latestChanges, bands);
+  if (written == SIZE_MAX && repeat)
+    written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps);
+  else
     {
-      size_t written = emacs_scroll_surface (layout, data, move, latestScroll.moves[i],
-                                             &latestChanges, bands);
-      if (written == SIZE_MAX)
-        continue;
+      steps.move = move;
+      steps.valid = 0;
+    }
+  if (written != SIZE_MAX)
+    {
       scrollWritten += written;
       if (expected)
         for (size_t y = 0; y < move.height; ++y)

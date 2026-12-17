@@ -763,9 +763,9 @@ enum ns_return_frame_mode
   IOSurfaceRef currentSurface;
 #ifdef EMACS_CORE
   EmacsMetalPresenter *presenter;
-  bool useMetal, verifyMetal;
+  bool useMetal, verifyMetal, rawWriter;
   EmacsMetalRecorder *metalRuns;
-  uint64_t scanBands;
+  uint64_t scanBands, stepWrites;
   struct emacs_scroll_plan scrollPlan;
 #endif
   CGContextRef context;

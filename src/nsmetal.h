@@ -49,7 +49,7 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
    with the latest source read-locked.  Record runs after CGContextFlush.  */
 - (void)repair:(IOSurfaceRef)writer;
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
-        writes:(uint64_t)bands;
+        writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another;
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
                scroll:(struct emacs_scroll_plan *)move;
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene

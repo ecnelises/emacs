@@ -474,6 +474,37 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-metal-scroll-batches ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil)
+      (dotimes (i 180)
+        (insert (format "%04d 中😀文   repeated line of text\n" i)))
+      (goto-char 1)
+      (set-window-start nil 1)
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)))
+        ;; Let several redisplays share a writer before draining AppKit.
+        (dolist (direction '(1 1 1 -1 -1 -1))
+          (dotimes (_ 4)
+            (forward-line direction)
+            (set-window-start nil (point))
+            (redisplay t))
+          (core-cocoa-drain-atlas))
+        (let* ((after (core-cocoa-drain-atlas before))
+               (written (- (core-metal-scroll-written after)
+                           (core-metal-scroll-written before)))
+               (requested (- (core-metal-scroll-requested after)
+                             (core-metal-scroll-requested before))))
+          (princ (format "Metal batched scroll %d of %d bytes\n" written requested)
+                 'external-debugging-output)
+          (should (< 0 written (/ requested 2)))
+          (should (zerop (core-metal-errors after)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after)))))))))
+
 (ert-deftest core-cocoa-metal-split-scroll ()
   (save-window-excursion
     (delete-other-windows)
@@ -1452,7 +1483,8 @@
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
-                            core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll))
+                            core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
+                            core-cocoa-metal-scroll-batches))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
