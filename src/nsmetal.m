@@ -286,8 +286,9 @@ surface_layout (IOSurfaceRef surface)
 }
 
 /* A new writer always gets a complete copy.  Transfer the read lock
-   only after a verified scroll matching the last single step.  A
-   composed move of several steps rarely describes the next scroll.
+   for a verified single step or cached upward steps.  Deferring
+   repair for a batch moving pixels down increased main-thread P95
+   in both grouped and interleaved scroll measurements.
    Never carry a base address across drawing calls.  */
 - (BOOL)repair:(IOSurfaceRef)writer defer:(BOOL)defer
 {
@@ -314,8 +315,11 @@ surface_layout (IOSurfaceRef surface)
     for (unsigned i = 0; i < latestScroll.count; ++i)
       {
         struct emacs_scroll_blit move = latestScroll.moves[i];
+        int64_t delta = (int64_t)move.to - move.from;
+        int64_t step = (int64_t)steps.move.to - steps.move.from;
         if (move.x == steps.move.x && move.width == steps.move.width
-            && (int64_t)move.to - move.from == (int64_t)steps.move.to - steps.move.from)
+            && (delta == step || (steps.valid && step < 0 && delta % step == 0
+                                  && delta / step > 1)))
           {
             repairReader = latest;
             return YES;
@@ -403,18 +407,24 @@ surface_layout (IOSurfaceRef surface)
   /* The verified GPU translation may span multiple editor scrolls.
      Reuse single-step comparisons when the frame history cannot
      describe the current move, including inside an open writer.  */
+  intmax_t token = previous ? jank_begin (JANK_COCOA_REPAIR_SCROLL) : 0;
+  size_t repaired = 0;
   if (!another || !repeat)
     for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
-      {
-        intmax_t token = previous ? jank_begin (JANK_COCOA_REPAIR_SCROLL) : 0;
-        size_t repaired = 0;
-        written = emacs_repair_and_scroll (layout, data, move, latestScroll.moves[i],
-                                           &latestChanges, bands, trace, previous,
-                                           previous ? &remaining : NULL, &repaired);
-        if (token)
-          jank_end (token);
-        copiedBytes += repaired;
-      }
+      written = emacs_repair_and_scroll (layout, data, move, latestScroll.moves[i],
+                                         &latestChanges, bands, trace, previous,
+                                         previous ? &remaining : NULL, &repaired);
+  if (previous && written == SIZE_MAX && repeat && steps.valid && move.to < move.from)
+    written = emacs_repair_and_repeat (layout, data, move, stepWrites, &steps,
+                                       bands, trace, previous, &remaining, &repaired);
+  else if (written != SIZE_MAX || !repeat)
+    {
+      steps.move = move;
+      steps.valid = 0;
+    }
+  if (token)
+    jank_end (token);
+  copiedBytes += repaired;
   if (previous)
     {
       if (written == SIZE_MAX)
@@ -424,11 +434,6 @@ surface_layout (IOSurfaceRef surface)
     }
   if (written == SIZE_MAX && repeat)
     written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps, bands, trace);
-  else
-    {
-      steps.move = move;
-      steps.valid = 0;
-    }
   if (written != SIZE_MAX)
     {
       scrollWritten += written;

@@ -256,49 +256,111 @@ emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_b
                        uint64_t writes, emacs_scroll_steps *cache, uint64_t frame_writes,
                        emacs_scroll_trace *trace)
 {
+  return emacs_repair_and_repeat (layout, pixels, move, writes, cache,
+                                  frame_writes, trace, nullptr, nullptr, nullptr);
+}
+
+size_t
+emacs_repair_and_repeat (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
+                         uint64_t writes, emacs_scroll_steps *cache, uint64_t frame_writes,
+                         emacs_scroll_trace *trace, const void *latest,
+                         const emacs_damage *stale, size_t *repaired)
+{
   const auto old = cache->move;
   const unsigned valid = cache->valid;
   cache->valid = 0;
+  auto fail = [&] () -> size_t {
+    if (trace)
+      trace->move.height = 0;
+    return SIZE_MAX;
+  };
   if (!pixels || !valid_scroll (layout, move))
-    {
-      if (trace)
-        trace->move.height = 0;
-      return SIZE_MAX;
-    }
+    return fail ();
   const bool down = move.to > move.from;
   const size_t step = down ? move.to - move.from : move.from - move.to;
   const size_t count = (move.height - 1) / step + 1;
   if (count < 2 || count > EMACS_SCROLL_STRIPS)
-    {
-      if (trace)
-        trace->move.height = 0;
-      return SIZE_MAX;
-    }
+    return fail ();
   const bool same = old.x == move.x && old.width == move.width
     && old.from == move.from && old.to == move.to && old.height == move.height;
   const grid g (layout);
+  const size_t left = size_t (move.x) * 4, width = size_t (move.width) * 4;
+  auto base = static_cast<unsigned char *> (pixels) + left;
+  const uint64_t all = UINT64_MAX >> (63 - (width - 1) / g.tile_bytes);
+  struct strip
+  {
+    size_t row, height;
+    bool reuse;
+  };
+  auto at = [&] (size_t i) {
+    size_t height = std::min (step, move.height - i * step);
+    size_t row = down ? move.height - i * step - height : i * step;
+    size_t top = std::min (move.from, move.to) + row;
+    bool reuse = same && i < valid
+      && !(writes & emacs_damage_bands (layout.height, top, top + step + height));
+    return strip {row, height, reuse};
+  };
+
+  uint64_t skipped = 0;
+  if (stale)
+    {
+      if (!latest || latest == pixels || !repaired)
+        return fail ();
+      // Only cached pairs guarantee stores before we inspect the writer.
+      // Intersect their coverage over every strip touching a surface band.
+      emacs_damage omit = *stale;
+      uint64_t compare = 0;
+      for (size_t i = 0; i < count; ++i)
+        {
+          auto [row, height, reuse] = at (i);
+          size_t dst = move.to + row;
+          if (!reuse)
+            {
+              // A fresh comparison needs both sides fully repaired.
+              size_t top = std::min (move.from, move.to) + row;
+              compare |= emacs_damage_bands (layout.height, top, top + step + height);
+              continue;
+            }
+          uint64_t mask = cache->dirty[i] << (left / g.tile_bytes);
+          // Unaligned surface tiles need stores from both adjacent
+          // strip columns.  Never skip an uncovered right margin.
+          if (left % g.tile_bytes)
+            mask &= mask << 1;
+          size_t right = left + width;
+          if (right < g.row_bytes && right % g.tile_bytes)
+            mask &= ~(uint64_t (1) << (right / g.tile_bytes));
+          for (size_t b = dst / g.tile_height; b <= (dst + height - 1) / g.tile_height; ++b)
+            omit.rows[b] &= mask;
+        }
+      emacs_damage remaining = *stale;
+      for (size_t b = 0, y = 0; y < layout.height; ++b, y += g.tile_height)
+        {
+          if (!remaining.rows[b])
+            continue;
+          if ((frame_writes >> b) & 1)
+            return fail ();
+          if (!omit.rows[b] || ((compare >> b) & 1) || y < move.to
+              || std::min (layout.height, y + g.tile_height) > size_t (move.to) + move.height)
+            continue;
+          remaining.rows[b] &= ~omit.rows[b];
+          skipped |= uint64_t (1) << b;
+        }
+      *repaired = emacs_surface_repair (layout, latest, pixels, &remaining);
+    }
   if (trace)
     extend_trace (*trace, move, frame_writes, writes, layout.height, g);
-  auto base = static_cast<unsigned char *> (pixels) + size_t (move.x) * 4;
-  const size_t width = size_t (move.width) * 4;
-  const uint64_t all = UINT64_MAX >> (63 - (width - 1) / g.tile_bytes);
   size_t written = 0;
   for (size_t i = 0; i < count; ++i)
     {
-      const size_t height = std::min (step, move.height - i * step);
-      const size_t row = down ? move.height - i * step - height : i * step;
-      const size_t top = std::min (move.from, move.to) + row;
+      auto [row, height, reuse] = at (i);
       auto src = base + (move.from + row) * layout.stride;
       auto dst = base + (move.to + row) * layout.stride;
-      const bool reuse = same && i < valid
-        && !(writes & emacs_damage_bands (layout.height, top, top + step + height));
       uint64_t dirty = reuse ? cache->dirty[i]
         : strip_changes (src, dst, layout.stride, width, height, g.tile_bytes, all);
       if (trace && dirty)
         {
           // Strip columns start at move.x, unlike surface tile columns.
           // An unaligned strip tile can touch two surface columns.
-          const size_t left = size_t (move.x) * 4;
           uint64_t mask = dirty << (left / g.tile_bytes);
           if (left % g.tile_bytes)
             mask |= mask << 1;
@@ -318,8 +380,24 @@ emacs_scroll_repeated (emacs_surface_layout layout, void *pixels, emacs_scroll_b
           dirty = end == 64 ? 0 : dirty & (UINT64_MAX << end);
           size_t x = first * g.tile_bytes;
           size_t n = std::min (width, end * g.tile_bytes) - x;
-          for (size_t y = 0; y < height; ++y)
-            std::memcpy (dst + y * layout.stride + x, src + y * layout.stride + x, n);
+          // An unrepaired destination may also be a source.  Each
+          // skipped band is untouched by drawing in this writer.
+          size_t y = 0;
+          while (y < height)
+            {
+              const unsigned char *input = src;
+              size_t stop = height;
+              if (skipped)
+                {
+                  size_t origin = move.from + row, band = (origin + y) / g.tile_height;
+                  stop = std::min (height, (band + 1) * g.tile_height - origin);
+                  if ((skipped >> band) & 1)
+                    input = static_cast<const unsigned char *> (latest)
+                      + left + origin * layout.stride;
+                }
+              for (; y < stop; ++y)
+                std::memcpy (dst + y * layout.stride + x, input + y * layout.stride + x, n);
+            }
           written += n * height;
         }
     }

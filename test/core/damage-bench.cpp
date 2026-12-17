@@ -169,6 +169,69 @@ repair_scroll (unsigned width, bool dense, bool fused)
   return latest;
 }
 
+// AppKit can group two identical editor steps in one frame.  Alternate
+// two writers and replenish the exposed strip after each step.
+static std::vector<unsigned char>
+paired (unsigned width, bool dense, bool fused)
+{
+  using namespace std::chrono;
+  constexpr unsigned step = 32;
+  unsigned height = width * 9 / 16;
+  emacs_surface_layout layout {width, height, width * 4};
+  emacs_scroll_blit move {0, step, 0, width, height - step};
+  std::vector<unsigned char> latest (layout.stride * height);
+  auto paint = [&] (unsigned char *line, unsigned row) {
+    for (size_t x = 0; x < layout.stride; ++x)
+      line[x] = (dense || x < 64) ? row : (row % step) ^ x;
+  };
+  for (unsigned y = 0; y < height; ++y)
+    paint (latest.data () + y * layout.stride, y);
+  auto writer = latest;
+  emacs_damage stale {};
+  emacs_scroll_steps cache {};
+  const uint64_t writes = emacs_damage_bands (height, height - step, height);
+  std::vector<double> samples;
+  size_t total = 0;
+  for (unsigned i = 0; i < 110; ++i)
+    {
+      emacs_scroll_trace trace {};
+      size_t repaired, copied;
+      auto start = steady_clock::now ();
+      if (fused)
+        copied = emacs_repair_and_repeat (layout, writer.data (), move, writes,
+                                          &cache, 0, &trace, latest.data (), &stale, &repaired);
+      else
+        {
+          repaired = emacs_surface_repair (layout, latest.data (), writer.data (), &stale);
+          copied = emacs_scroll_repeated (layout, writer.data (), move, writes, &cache,
+                                           0, &trace);
+        }
+      duration<double, std::micro> elapsed = steady_clock::now () - start;
+      if (copied == SIZE_MAX)
+        std::abort ();
+      if (i >= 10)
+        {
+          samples.push_back (elapsed.count ());
+          total += repaired + copied;
+        }
+      for (unsigned j = 0; j < 2; ++j)
+        {
+          if (j)
+            emacs_scroll_repeated (layout, writer.data (), move, writes, &cache,
+                                   UINT64_MAX, &trace);
+          for (unsigned y = height - step; y < height; ++y)
+            paint (writer.data () + y * layout.stride, y + (2 * i + j + 1) * step);
+        }
+      emacs_surface_diff (layout, latest.data (), writer.data (), UINT64_MAX, &stale);
+      latest.swap (writer);
+    }
+  std::sort (samples.begin (), samples.end ());
+  std::printf ("%u paired %s %s p50 %.1f us p95 %.1f us %zu bytes\n", width,
+               dense ? "dense" : "sparse", fused ? "fused" : "separate",
+               samples[49], samples[94], total / 100);
+  return latest;
+}
+
 int
 main ()
 {
@@ -178,6 +241,8 @@ main ()
         const size_t height = width * 9 / 16;
         auto baseline = measure (width, height, full, false);
         if (baseline != measure (width, height, full, true))
+          return 1;
+        if (paired (width, full, false) != paired (width, full, true))
           return 1;
         auto moved = scroll (width, full, false);
         if (moved != scroll (width, full, true))

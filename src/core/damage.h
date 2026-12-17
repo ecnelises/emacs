@@ -99,6 +99,15 @@ size_t emacs_scroll_repeated (struct emacs_surface_layout, void *pixels,
                               struct emacs_scroll_steps *, uint64_t frame_writes,
                               struct emacs_scroll_trace *trace);
 
+/* First repeated step on a partially repaired writer.  STALE must
+   exclude FRAME_WRITES.  LATEST is a separate, immutable surface.
+   SIZE_MAX leaves pixels and *REPAIRED unchanged.  */
+size_t emacs_repair_and_repeat (struct emacs_surface_layout, void *writer,
+                                struct emacs_scroll_blit, uint64_t writes,
+                                struct emacs_scroll_steps *, uint64_t frame_writes,
+                                struct emacs_scroll_trace *, const void *latest,
+                                const struct emacs_damage *stale, size_t *repaired);
+
 /* Find the longest consecutive run of exact matches in a proposed
    scroll after all cursor, selection and text painting has finished.  */
 struct emacs_scroll_blit emacs_match_scroll (struct emacs_surface_layout,

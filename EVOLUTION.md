@@ -5084,6 +5084,99 @@ scheduling. All offers resolved without Rope materialization. The
 API validation the GUI tests passed 198 Cocoa, 207 atlas and 209
 verification cases. Verification checked 93 offscreen surfaces.
 
+### Repair during repeated scroll steps
+
+When AppKit combines several steps into one presentation, the last
+verified frame translation can be a multiple of the next step. The
+atlas presenter can defer repair for this case when the step cache
+has usable comparisons. The first matching step uses the retained,
+read-locked surface until the move finishes. No pixel pointer survives
+the call. The profiler charges the frame and step attempts together
+as one `cocoa-repair-scroll` event.
+
+Before copying, the C++ core intersects known stores across every strip
+touching a stale band. An unaligned surface tile needs both adjacent
+strip columns to be written. Edge margins, bands outside the destination
+and both operands of any new comparison are repaired first. If an
+omitted band is also a source, the copy reads it from the previous
+image. A pending repair overlapping prior drawing rejects the operation
+before any store. The fallback restores the writer and makes ordinary
+comparisons. Later steps continue with the updated cache.
+
+The `core.damage` test compares complete images, row padding, damage
+and verified moves against independent row copies in both directions.
+It includes partial strips, changing geometry, stale writers and paint
+between steps. A dense fixture checks exact byte counts with aligned
+and inset edges and rejection without a partial repair.
+
+Run the `damage_bench` command above three times. The `paired` cases
+alternate two writers with two 32-row steps per frame and replenish
+the exposed rows after each step. Each timing covers repair and the
+first move, excluding the second move, painting and final comparison.
+The benchmark checks final image equality. These are medians of three
+runs on ARM64 macOS with 100 timed frames after ten warmups. Both
+paths use the same strip cache. Byte counts include repair and scroll
+stores per first step.
+
+| Width and content | Bytes separate / combined | P50 µs separate / combined | P95 µs separate / combined |
+|---|---:|---:|---:|
+| 1920 sparse | 272384 / 146176 | 19.4 / 15.8 | 19.9 / 16.5 |
+| 1920 dense | 16343040 / 8770560 | 201.6 / 111.5 | 219.1 / 119.5 |
+| 3840 sparse | 1097728 / 575488 | 65.3 / 49.9 | 71.3 / 54.8 |
+| 3840 dense | 65863680 / 34529280 | 809.4 / 437.5 | 824.8 / 447.8 |
+
+For the Cocoa measurements, run the three-line scroll command under
+[forced scrolling](#forced-scrolling-in-both-directions) with both
+directions, 120 requests per rate and the atlas backend. A is
+`2e459410a9e` and B includes this change. First run three processes
+per direction on A, then three on B. Repeat using the same executables
+and their matching dumps in separate app copies in order A B B A B A.
+Each row shows median repair bytes over a run and median main-thread
+P95 in ms. The count of presentations can vary with AppKit batching.
+
+| Lines | Hz | Grouped bytes A / B | Grouped P95 A / B | Interleaved bytes A / B | Interleaved P95 A / B |
+|---:|---:|---:|---:|---:|---:|
+| +3 | 60 | 27723776 / 27359232 | 2.106 / 2.080 | 27817984 / 27359232 | 2.441 / 2.233 |
+| +3 | 120 | 35244032 / 30359552 | 2.008 / 2.252 | 35244032 / 30300160 | 1.958 / 1.961 |
+| -3 | 60 | 24735744 / 24735744 | 3.262 / 2.081 | 24735744 / 24735744 | 2.123 / 2.107 |
+| -3 | 120 | 34639872 / 29618176 | 1.908 / 3.652 | 34639872 / 29618176 | 2.047 / 3.370 |
+
+The table measures the initial bidirectional policy. The reverse
+120 Hz case reduced traffic but regressed on both runs. The P95
+exclusive time of `frame-flush` rose from 0.126 to 1.505 ms grouped
+and from 0.145 to 1.451 ms interleaved. Long flushes also occurred in
+some baseline trials. Their scheduling is sensitive to AppKit delivery.
+The interleaved macOS runs logged a sandbox extension warning for
+temporary app copies. All scroll commands completed.
+
+The atlas presenter therefore defers repair for composed
+steps only when content moves up. A downward batch uses the original
+immediate repair. The portable algorithm still checks both directions.
+Verified single-step moves retain the earlier policy in both directions.
+
+A final set of three runs per direction compares the grouped baseline
+with the upward-only change, using the same fixture.
+
+| Lines | Hz | Repair bytes before / after | Main P95 ms before / after | Offers before / after |
+|---:|---:|---:|---:|---:|
+| +3 | 60 | 27723776 / 27359232 | 2.106 / 2.024 | 120 / 120 |
+| +3 | 120 | 35244032 / 30300160 | 2.008 / 2.029 | 61 / 61 |
+| -3 | 60 | 24735744 / 24735744 | 3.262 / 2.190 | 120 / 120 |
+| -3 | 120 | 34639872 / 34299904 | 1.908 / 1.880 | 61 / 61 |
+
+The +3 case saved 14.0% of repair bytes at 120 requests per second.
+Its main-thread P95 rose 0.021 ms. There is no demonstrated end-to-end
+speedup. The 597 × 508 windows were occluded throughout. All offers
+resolved without Rope materialization, but no visible presentation
+intervals were available. Cocoa remains the default renderer.
+
+Metal API validation passed 210 verification and 208 atlas tests.
+Verification checked 91 offscreen frames. The default Cocoa run passed
+199 tests. The portable damage suite passed under ASan with UBSan and
+separately under TSan. The ASan editor snapshot suite reached its
+20-second timeout alongside GUI tests and passed alone in 19.36 s.
+No Elisp or Scheme changes are required.
+
 ### Attributing synchronous flush and writer costs
 
 Explicit redisplay drains events before layout and calls `flush_frame`

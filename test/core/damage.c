@@ -227,6 +227,55 @@ unchanged_scroll (void)
 }
 
 static int
+dense_repeated_repair (void)
+{
+  enum { width = 1024, height = 512, step = 8, stride = width * 4 + 13 };
+  struct emacs_surface_layout layout = {width, height, stride};
+  unsigned char *latest = malloc (height * stride), *writer = malloc (height * stride);
+  CHECK (latest && writer);
+  for (unsigned y = 0; y < height; ++y)
+    memset (latest + y * stride, y, stride);
+  struct emacs_damage stale;
+  memset (&stale, 0xff, sizeof stale);
+  for (unsigned inset = 0; inset <= 1; ++inset)
+    for (unsigned down = 0; down <= 1; ++down)
+      {
+        unsigned from = down ? 0 : step, to = step - from;
+        struct emacs_scroll_blit move = {inset, from, to, width - 2 * inset, height - step};
+        struct emacs_scroll_steps cache = {.move = move, .valid = 62};
+        memset (cache.dirty, 0xff, sizeof cache.dirty);
+        struct emacs_scroll_trace trace = {0};
+        memset (writer, 0x5c, height * stride);
+        size_t repaired = SIZE_MAX;
+        struct emacs_scroll_steps invalid = cache;
+        trace.move = move;
+        CHECK (emacs_repair_and_repeat (layout, writer, move, 1, &invalid, 1, &trace,
+                                        latest, &stale, &repaired) == SIZE_MAX);
+        CHECK (repaired == SIZE_MAX && !invalid.valid && !trace.move.height);
+        for (size_t i = 0; i < height * stride; ++i)
+          CHECK (writer[i] == 0x5c);
+        size_t copied = emacs_repair_and_repeat (layout, writer, move, 0, &cache, 0,
+                                                 &trace, latest, &stale, &repaired);
+        CHECK (copied == move.height * move.width * 4);
+        // The incoming pair needs comparison.  An inset also protects
+        // the outside column on each side of the 62 cached strips.
+        CHECK (repaired == 2 * step * width * 4 + inset * 62 * step * 2 * 64);
+        for (unsigned y = 0; y < height; ++y)
+          {
+            unsigned src = y >= to && y < to + move.height ? y - to + from : y;
+            for (unsigned x = 0; x < stride; ++x)
+              {
+                unsigned row = x < inset * 4 || x >= (width - inset) * 4 ? y : src;
+                CHECK (writer[y * stride + x] == (x < width * 4 ? row % 256 : 0x5c));
+              }
+          }
+      }
+  free (writer);
+  free (latest);
+  return 0;
+}
+
+static int
 repeated_scroll (unsigned width, unsigned height, unsigned trials)
 {
   const size_t stride = 4 * width + 5;
@@ -274,8 +323,30 @@ repeated_scroll (unsigned width, unsigned height, unsigned trials)
         }
       frame |= writes;
       emacs_record_scroll (&plan, move);
-      size_t written = emacs_scroll_repeated (layout, work, move, writes, &cache,
-                                               frame, &trace);
+      size_t written;
+      if (i % 5 == 0)
+        {
+          // The cached writer has arbitrary stale pixels outside bands
+          // already repaired for this frame's cursor and text writes.
+          struct emacs_damage stale = {0};
+          for (unsigned y = 0; y < height; ++y)
+            if (!(frame & emacs_damage_bands (height, y, y + 1)))
+              {
+                unsigned char *line = work + y * stride;
+                if (i % 3)
+                  memset (line, 0xcd, width * 4);
+                else
+                  line[(i * 71 + y * 13) % (width * 4)] ^= 123;
+              }
+          emacs_surface_diff (layout, prior, work, ~frame, &stale);
+          size_t repaired = SIZE_MAX;
+          written = emacs_repair_and_repeat (layout, work, move, writes, &cache,
+                                             frame, &trace, prior, &stale, &repaired);
+          CHECK (repaired <= height * width * 4);
+        }
+      else
+        written = emacs_scroll_repeated (layout, work, move, writes, &cache,
+                                         frame, &trace);
       CHECK (trace.move.height);
       frame |= emacs_damage_bands (height, move.to, move.to + n);
       struct emacs_scroll_plan result = plan;
@@ -408,7 +479,7 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return dense_repair_scroll () || unchanged_scroll ()
+  return dense_repair_scroll () || dense_repeated_repair () || unchanged_scroll ()
     || scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
     || repeated_scroll (1024, 263, 320) || repeated_scroll (1194, 1016, 80)
     || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
