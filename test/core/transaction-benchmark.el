@@ -464,6 +464,42 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB file median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
+(defun core-benchmark-decode-target (mib &optional region)
+  "Decode a 64 KiB string or REGION into a MIB MiB document."
+  (let* ((chunk (make-string (* 1024 1024) ?a))
+         (gc-cons-threshold most-positive-fixnum)
+         (bytes (encode-coding-string (make-string 32768 ?漢) 'utf-16le-unix))
+         samples deferred)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((target (current-buffer)))
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert bytes)
+          (dotimes (_ 5)
+            (with-current-buffer target
+              (goto-char (point-max))
+              (insert "a")
+              (delete-char -1)
+              (internal--buffer-snapshot)
+              (goto-char (1+ (/ (buffer-size) 2)))
+              (unless (internal--buffer-view-deferred-p) (error "Expected Rope")))
+            (garbage-collect)
+            (let* ((start (current-time))
+                   (n (if region
+                          (decode-coding-region 1 (point-max) 'utf-16le-unix target)
+                        (decode-coding-string bytes 'utf-16le-unix nil target))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (with-current-buffer target
+                (setq deferred (internal--buffer-view-deferred-p))
+                (unless (and (= n 32768) (= (char-after) ?漢)
+                             (= (char-after (+ (point) n)) ?a))
+                  (error "Unexpected output"))
+                (delete-region (point) (+ (point) n))))))))
+    (princ (format "%d MiB %s median %.3f ms deferred=%S\n"
+                   mib (if region "region" "string")
+                   (nth 2 (sort samples #'<)) deferred))))
+
 (defun core-benchmark-encode-target (mib)
   "Encode 64 KiB into the middle of an independent MIB MiB document."
   (let ((chunk (make-string (* 1024 1024) ?a))

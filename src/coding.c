@@ -8523,6 +8523,7 @@ decode_coding_object (struct coding_system *coding,
   struct text_reader *reader = NULL;
 #ifdef EMACS_CORE
   struct text_reader input;
+  bool copied_input = false;
   Lisp_Object source_root = Qnil;
 #endif
 
@@ -8631,6 +8632,18 @@ decode_coding_object (struct coding_system *coding,
             }
           else if (NILP (fragment) && text_reader_pin (&input, &source_root))
             set_contiguous_decode_source (coding, &input, from_byte);
+          else if (NILP (fragment) && BUFFERP (dst_object))
+            {
+              /* An unrooted source can be rewritten by the destination
+                 hook.  Borrow no addresses across that call.  */
+              unsigned char *copy = xmalloc (max (bytes, 1));
+              record_unwind_protect_ptr (xfree, copy);
+              buffer_copy_bytes (current_buffer, from_byte, to_byte, copy);
+              coding->source = copy;
+              coding->src_object = Qnil;
+              coding->src_pos = coding->src_pos_byte = 0;
+              copied_input = true;
+            }
           else
 #endif
             if (NILP (fragment) && from != GPT)
@@ -8655,10 +8668,17 @@ decode_coding_object (struct coding_system *coding,
     {
       if (!BASE_EQ (src_object, dst_object))
 	{
-	  struct buffer *current = current_buffer;
-	  set_buffer_internal (XBUFFER (dst_object));
-	  prepare_to_modify_buffer (PT, PT, NULL);
-	  set_buffer_internal (current);
+          specpdl_ref before = SPECPDL_INDEX ();
+          Lisp_Object current = Fcurrent_buffer ();
+          ptrdiff_t size = STRINGP (src_object) ? SBYTES (src_object) : 0;
+          record_unwind_current_buffer ();
+          set_buffer_internal (XBUFFER (dst_object));
+          prepare_to_modify_buffer (PT, PT, NULL);
+          if (NILP (Fbuffer_live_p (dst_object)) || NILP (Fbuffer_live_p (current)))
+            error ("Buffer killed while preparing decoding");
+          if (STRINGP (src_object) && size != SBYTES (src_object))
+            error ("String byte length changed while preparing decoding");
+          unbind_to (before, Qnil);
 	}
       code_conversion_save (0, 0);
       coding->dst_object = dst_object;
@@ -8694,6 +8714,36 @@ decode_coding_object (struct coding_system *coding,
       if (!coding->dst_multibyte)
         error ("Destination encoding changed while preparing region decoding");
       insert_decoded_snapshot (fragment, coding->insert_before_markers);
+    }
+  else if (BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
+           && (STRINGP (src_object) || BUFFERP (src_object))
+           && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
+           && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
+           && !XBUFFER (dst_object)->text->inhibit_shrinking
+           && buffer_text_rope (XBUFFER (dst_object)))
+    {
+      /* Destination hooks have finished.  Decode only the selected
+         input and publish its text and annotations together.  */
+      specpdl_ref depth = SPECPDL_INDEX ();
+      modiff_count version = BUF_CHARS_MODIFF (XBUFFER (dst_object));
+      Lisp_Object work = code_conversion_save (true, true);
+      coding->dst_object = work;
+      coding->dst_pos = BEG;
+      coding->dst_pos_byte = BEG_BYTE;
+      decode_coding (coding, reader);
+      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
+      if (NILP (Fbuffer_live_p (dst_object)))
+        error ("Buffer killed while decoding");
+      set_buffer_internal (XBUFFER (dst_object));
+      if (version != CHARS_MODIFF || !current_buffer_rope ())
+        error ("Destination changed while decoding");
+      coding->dst_object = dst_object;
+      coding->dst_pos = PT;
+      coding->dst_pos_byte = PT_BYTE;
+      coding->destination = NULL;
+      coding->dst_bytes = 0;
+      insert_decoded_output (XBUFFER (work), output, coding->insert_before_markers);
+      unbind_to (depth, Qnil);
     }
   else
 #endif
@@ -8776,7 +8826,7 @@ decode_coding_object (struct coding_system *coding,
     }
 
 #ifdef EMACS_CORE
-  if (!NILP (source_root))
+  if (copied_input || !NILP (source_root))
     {
       coding->source = NULL;
       coding->src_object = src_object;

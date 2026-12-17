@@ -5567,7 +5567,7 @@ by calling `format-decode', which see.  */)
       set_buffer_internal (XBUFFER (target));
       if (CHARS_MODIFF != target_version || !current_buffer_rope ())
         error ("Buffer changed while decoding file");
-      insert_decoded_file (XBUFFER (decode_work), output,
+      insert_decoded_output (XBUFFER (decode_work), output,
                            coding.insert_before_markers);
       unbind_to (work_depth, Qnil);
     }

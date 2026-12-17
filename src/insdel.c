@@ -1294,9 +1294,9 @@ insert_encoded_bytes (struct buffer *work, bool before_markers)
 }
 
 /* Commit the text and any decoded charset or composition intervals.
-   File input has already prepared the destination and owns the hooks.  */
+   The caller has prepared the destination and owns the hooks.  */
 void
-insert_decoded_file (struct buffer *work, Lisp_Object output, bool before_markers)
+insert_decoded_output (struct buffer *work, Lisp_Object output, bool before_markers)
 {
   ptrdiff_t chars = BUF_Z (work) - BEG;
   if (!chars)

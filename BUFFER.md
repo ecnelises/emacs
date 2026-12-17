@@ -1879,6 +1879,39 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### General decoders with a separate Rope destination
+
+When the UTF-8 builder cannot handle a conversion, a private work
+buffer now collects decoded text and annotations for a rooted Unicode
+destination. The editor publishes the result before the after-change
+hook. Raw byte escapes can still require a writable destination.
+The work buffer can grow with the decoded selection.
+
+For Elisp, edit source buffers **before** calling
+`decode-coding-region`. A separate destination's before-change hook
+now sees an already captured source range even for unibyte input.
+Rope readers retain a version. Unrooted sources copy the selection.
+A hook can still mutate a string in place, but changing its byte
+length signals an error. Construct a resized string before calling
+`decode-coding-string`. Leaving a hook by throwing restores the
+calling buffer if it is alive. Scheme coordinates are unchanged.
+
+The Terminal benchmark decodes 64 KiB of UTF-16LE from a string or
+a unibyte region at the midpoint of an ASCII document. These ARM64
+macOS medians cover five calls per case. All new destinations stayed
+deferred. All destinations at `b266cae5a28` acquired a writable layout.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (n '(100 500 1024)) (core-benchmark-decode-target n) (core-benchmark-decode-target n t))"
+```
+
+| MiB | String before ms | String after ms | Region before ms | Region after ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 12.659 | 0.240 | 12.393 | 0.240 |
+| 500 | 66.331 | 0.232 | 59.139 | 0.225 |
+| 1024 | 133.015 | 0.254 | 126.469 | 0.247 |
+
 ### Decoding files into existing Rope buffers
 
 Regular file insertion with a resolved charset, Shift JIS, Big5,

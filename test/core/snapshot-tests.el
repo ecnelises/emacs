@@ -2284,6 +2284,67 @@
             (primitive-undo 1 buffer-undo-list))
           (core-snapshot--published "前後"))))))
 
+(ert-deftest core-snapshot-decode-staged-target ()
+  (dolist (coding '(utf-16le-unix utf-16be-dos japanese-shift-jis iso-2022-jp))
+    (dolist (region '(nil t))
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (buffer-enable-undo)
+        (let* ((target (current-buffer))
+               (old (internal--buffer-snapshot))
+               (left (copy-marker 2))
+               (right (copy-marker 2 t))
+               (text (concat (make-string 32768 ?x) "漢字\n"))
+               (bytes (encode-coding-string text coding))
+               (expected (decode-coding-string bytes coding))
+               after)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert "!" bytes "?")
+            (goto-char 20)
+            (insert "x")
+            (delete-char -1)
+            (let ((source (current-buffer)))
+              (with-current-buffer target
+                (setq-local before-change-functions
+                            (list (lambda (&rest _)
+                                    (with-current-buffer source (erase-buffer))
+                                    (decode-coding-string "abc" 'iso-latin-1)
+                                    (garbage-collect))))
+                (setq-local after-change-functions
+                            (list (lambda (a b n)
+                                    (push (list a b n (internal--buffer-view-deferred-p))
+                                          after)))))
+              (should (= (length expected)
+                         (if region
+                             (decode-coding-region 2 (1- (point-max)) coding target)
+                           (decode-coding-string bytes coding nil target))))
+              (should (zerop (buffer-size)))))
+          (should (= left 2 (point)))
+          (should (= right (+ 2 (length expected))))
+          (should (equal after (list (list 2 (marker-position right) 0 t))))
+          (should (equal-including-properties expected (buffer-substring 2 right)))
+          (should (equal "前後" (internal--snapshot-copy-text old)))
+          (let ((before-change-functions nil) (after-change-functions nil))
+            (primitive-undo 1 buffer-undo-list))
+          (core-snapshot--published "前後"))))))
+
+(ert-deftest core-snapshot-decode-hook-unwind ()
+  (with-temp-buffer
+    (insert "前後")
+    (goto-char 2)
+    (let ((target (current-buffer)))
+      (setq-local before-change-functions (list (lambda (&rest _) (throw 'cancel t))))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert "abc")
+        (let ((source (current-buffer)))
+          (should (catch 'cancel (decode-coding-region 1 4 'latin-1 target) nil))
+          (should (eq (current-buffer) source))
+          (should (equal "abc" (buffer-string)))))
+      (should (equal "前後" (buffer-string))))))
+
 (ert-deftest core-snapshot-decode-string-hook ()
   (let ((bytes (encode-coding-string "A𠀀" 'utf-8-unix)))
     (with-temp-buffer
