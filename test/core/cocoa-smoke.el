@@ -452,6 +452,13 @@
       (redisplay t)
       (let ((jank-profiler-enabled t))
         (dolist (case '(forward forward edit hook numbers))
+          ;; Exercise a chain of recycled rows without intervening
+          ;; full redraws before comparing the complete text strip.
+          (when (eq case 'forward)
+            (dotimes (_ 15)
+              (forward-line 1)
+              (set-window-start nil (point))
+              (redisplay t)))
           (forward-line 1)
           (let ((target (point))
                 (window-scroll-functions (and (eq case 'hook) (list #'ignore))))
@@ -461,15 +468,18 @@
               (save-excursion (forward-line 1) (insert "changed ")))
             (jank-profiler-reset)
             (redisplay t)
-            ;; Reuse copies pixels during layout.  Full layout leaves
-            ;; any copy to the later frame update.
+            ;; Layout can reuse glyphs but must leave pixel copies
+            ;; to the frame update.
+            (should-not (seq-some (lambda (span)
+                                    (assq 'cocoa-scroll (plist-get span :self-ms)))
+                                  (jank-profiler-breakdown 'layout)))
             (should (eq (eq case 'forward)
                         (and (seq-some (lambda (span)
-                                         (assq 'cocoa-scroll (plist-get span :self-ms)))
+                                         (assq 'layout-reuse (plist-get span :self-ms)))
                                        (jank-profiler-breakdown 'layout))
                              t)))
             (should (= target (window-start) (point)))
-            (let ((pixels (secure-hash 'sha256 (core-cocoa-text-pixels)))
+            (let ((pixels (secure-hash 'sha256 (core-cocoa-text-pixels t)))
                   (thumb (core-cocoa-scroll-thumb))
                   (end (window-end))
                   (xy (posn-x-y (posn-at-point))))
@@ -480,7 +490,7 @@
               (should (equal thumb (core-cocoa-scroll-thumb)))
               (should (= end (window-end)))
               (should (equal xy (posn-x-y (posn-at-point))))
-              (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))))
+              (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels t)))))))))))
 
 (ert-deftest core-cocoa-metal-scroll-blit ()
   (save-window-excursion

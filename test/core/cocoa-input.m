@@ -392,8 +392,8 @@ scroll_thumb (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return env->intern (env, "nil");
 }
 
-// Sample only the upper text area in the isolated test window.  Copy
-// complete visible rows without IOSurface padding or the mode line.
+// Sample an unpadded strip in the isolated test window.  Scroll tests
+// request all rows so the comparison includes the newly exposed tail.
 static emacs_value
 text_pixels (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
@@ -411,6 +411,8 @@ text_pixels (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         size_t scale = [window backingScaleFactor];
         size_t width = 340 * scale, height = 86 * scale;
         size_t rows = CGBitmapContextGetHeight (context);
+        if (nargs && env->is_not_nil (env, args[0]))
+          height = rows;
         if (CGBitmapContextGetWidth (context) < width || rows < height)
           continue;
         size_t stride = CGBitmapContextGetBytesPerRow (context);
@@ -586,8 +588,8 @@ emacs_module_init (struct emacs_runtime *runtime)
                                 "Read the vertical thumb position and size.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-text-pixels");
-  args[1] = env->make_function (env, 0, 0, text_pixels,
-                                "Copy the test view's upper text pixels.", NULL);
+  args[1] = env->make_function (env, 0, 1, text_pixels,
+                                "Copy upper text pixels, or a full-height strip if requested.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-sheet-probe");
   args[1] = env->make_function (env, 0, 1, sheet_probe,

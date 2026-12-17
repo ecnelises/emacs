@@ -1361,6 +1361,7 @@ jank_symbol (enum jank_kind kind)
     case JANK_UPDATE: return Qframe_update;
     case JANK_FOCUS: return Qcocoa_focus;
     case JANK_SCROLL: return Qcocoa_scroll;
+    case JANK_REUSE: return Qlayout_reuse;
     case JANK_DAMAGE: return Qcocoa_damage;
     case JANK_BENCHMARK: return Qbenchmark;
     case JANK_COUNT: break;
@@ -14137,6 +14138,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qframe_update, "frame-update");
   DEFSYM (Qcocoa_focus, "cocoa-focus");
   DEFSYM (Qcocoa_scroll, "cocoa-scroll");
+  DEFSYM (Qlayout_reuse, "layout-reuse");
   DEFSYM (Qcocoa_damage, "cocoa-damage");
   DEFSYM (Qbenchmark, "benchmark");
   defsubr (&Sjank_profiler_events);

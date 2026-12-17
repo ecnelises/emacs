@@ -4517,8 +4517,9 @@ fields via `invalidate_window_end`. Only the forced-start path consumes
 the bit, after checking buffer and overlay ticks, composition, narrowing
 and window geometry. With point at the physical start of the old second
 row, locate the cursor before the normal matrix rotation. This lets
-the existing GUI scroll hook copy retained rows during layout and
-limits fresh layout to the exposed tail. Changes to text, active
+the initial implementation in e11e5967ec8 scroll during layout. The
+following stage defers that pixel copy to frame update. Both limit
+fresh layout to the exposed tail. Changes to text, active
 regions, line numbering, scroll hooks, margins and unsupported row
 layouts keep the full path. TTY behavior is unchanged.
 
@@ -4552,6 +4553,39 @@ scrolling, and measure visible frame intervals before selecting a
 default Metal path. The Cocoa test compares the upper text sample,
 cursor coordinates, window bounds and scrollbar thumb with full
 redraw and checks the phase of the actual scroll copy.
+
+### Keeping scroll copies in frame update
+
+For a forced one-row advance, validate the retained rows and glyph
+area capacities before copying any data. Copy metadata and the used
+glyphs in each area into the desired matrix, preserving its storage
+and shifting row coordinates. Clipped rows, stipples, mouse faces
+and partially visible sources fall back to full layout. The copy
+runs on the editor thread without callbacks. The existing frame
+update chooses the scroll run, including whether to scroll at all.
+The current matrix is untouched during this layout. The normal
+cursor-driven scroll path still uses its existing direct update.
+Readers with a fixed event vocabulary should accept `layout-reuse`
+for the copy. Elisp and Scheme editing APIs are unchanged.
+
+Repeat the atlas comparison above with e11e5967ec8 as A and this
+change as B. All recorded offers resolved without Rope materialization.
+The copy itself took 0.016 and 0.014 ms at P95 for 60 and 120 Hz.
+
+| Hz | Phase | P50 before / after | P95 before / after | P99 before / after |
+|---|---|---|---|---|
+| 60 | Glyph self | 0.445 / 0.172 | 0.689 / 0.306 | 0.830 / 0.400 |
+| 60 | Main thread | 1.447 / 1.270 | 2.315 / 1.975 | 13.286 / 14.443 |
+| 120 | Glyph self | 0.347 / 0.119 | 0.494 / 0.181 | 0.608 / 0.261 |
+| 120 | Main thread | 1.122 / 0.825 | 1.950 / 1.739 | 12.895 / 11.265 |
+
+Glyph time dropped at both rates. The 60 Hz P99 increased and
+individual trials varied. The 120 Hz main-thread P99 still exceeds
+a frame interval. The windows were occluded. Repeat with visible
+frames and separate the GC cost of the event reader from normal
+editing. The Cocoa regression checks two chains of 16 advances against
+full redraws across a 340-point strip including the bottom row. It
+also checks that no scroll copy runs inside layout for these steps.
 
 ## Remaining stages
 

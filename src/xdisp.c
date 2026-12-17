@@ -1174,7 +1174,7 @@ static bool set_cursor_from_row (struct window *, struct glyph_row *,
 				 int, int);
 static bool cursor_row_fully_visible_p (struct window *, bool, bool, bool);
 static bool update_menu_bar (struct frame *, bool, bool, struct window *);
-static bool try_window_reusing_current_matrix (struct window *);
+static bool try_window_reusing_current_matrix (struct window *, bool);
 static int try_window_id (struct window *);
 static void maybe_produce_line_number (struct it *);
 static bool should_produce_line_number (struct it *);
@@ -20839,7 +20839,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       /* A forced start normally needs a full desired matrix to move
          point back into view.  For one forward step with point at
          the new line start, locate the cursor in the old second row
-         before rotating.  Never use the old end for window queries.  */
+         before copying.  Never use the old end for window queries.  */
       if (reuse_start && CHARPOS (startp) == PT && PT > BEGV
           && FETCH_BYTE (PT_BYTE - 1) == '\n'
           && w->current_matrix->buffer == current_buffer
@@ -20861,14 +20861,13 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
               && MATRIX_ROW_END_CHARPOS (row) > PT
               && MATRIX_ROW_BOTTOM_Y (row) < window_text_bottom_y (w)
               && set_cursor_from_row (w, row, w->current_matrix, 0, 0, 0, 0)
-              && try_window_reusing_current_matrix (w))
+              && try_window_reusing_current_matrix (w, true))
             {
               if (f->fonts_changed)
                 {
                   w->force_start = true;
                   goto need_larger_matrices;
                 }
-              used_current_matrix_p = true;
               reuse_tail = true;
               goto done;
             }
@@ -21161,7 +21160,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
 	  || !NILP (Vwindow_scroll_functions)
 	  || MINI_WINDOW_P (w)
 	  || !(used_current_matrix_p
-	       = try_window_reusing_current_matrix (w)))
+	       = try_window_reusing_current_matrix (w, false)))
 	{
 	  IF_DEBUG (debug_method_add (w, "1"));
 	  clear_glyph_matrix (w->desired_matrix);
@@ -21378,7 +21377,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       || !just_this_one_p
       || MINI_WINDOW_P (w)
       || !(used_current_matrix_p
-	   = try_window_reusing_current_matrix (w)))
+	   = try_window_reusing_current_matrix (w, false)))
     use_desired_matrix = (try_window (window, startp, 0) == 1);
 
   bidi_unshelve_cache (itdata, false);
@@ -21874,13 +21873,62 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
     Window redisplay reusing current matrix when buffer has not changed
  ************************************************************************/
 
+/* Copy the retained GUI rows into independently allocated desired
+   rows.  Leave the live matrix and pixels alone until update_window.
+   There is no allocation or Lisp callback in the copy loop.  */
+static bool
+stage_forward_rows (struct window *w, int count)
+{
+#ifndef HAVE_WINDOW_SYSTEM
+  return false;
+#else
+  struct glyph_row *src = w->current_matrix->rows + 1;
+  struct glyph_row *dst = w->desired_matrix->rows;
+  if (count <= 0 || count >= w->desired_matrix->nrows
+      || count >= w->current_matrix->nrows)
+    return false;
+
+  for (int i = 0; i < count; ++i)
+    {
+      if (!src[i].enabled_p || src[i].mode_line_p || src[i].clip
+          || src[i].mouse_face_p || src[i].stipple_p
+          || src[i].visible_height != src[i].height)
+        return false;
+      for (int a = 0; a < LAST_AREA; ++a)
+        if (src[i].used[a] < 0
+            || src[i].used[a] > src[i].glyphs[a + 1] - src[i].glyphs[a]
+            || src[i].used[a] > dst[i].glyphs[a + 1] - dst[i].glyphs[a])
+          return false;
+    }
+
+  intmax_t token = jank_begin (JANK_REUSE);
+  for (int i = 0; i < count; ++i)
+    {
+      /* Preserve the destination's area pointers.  */
+      enum { offset = offsetof (struct glyph_row, used) };
+      memcpy ((char *) &dst[i] + offset, (char *) &src[i] + offset,
+              sizeof *dst - offset);
+      for (int a = 0; a < LAST_AREA; ++a)
+        if (src[i].used[a])
+          memcpy (dst[i].glyphs[a], src[i].glyphs[a],
+                  src[i].used[a] * sizeof (struct glyph));
+      dst[i].y -= src->y;
+      if (dst[i].fringe_bitmap_periodic_p)
+        dst[i].redraw_fringe_bitmaps_p = true;
+    }
+  jank_end (token);
+  return true;
+#endif
+}
+
 /* Try redisplay of window W showing an unchanged buffer with a
    different window start than the last time it was displayed by
    reusing its current matrix.  Value is true if successful.
-   W->start is the new window start.  */
+   W->start is the new window start.  STAGE is for a forced forward
+   step with point in the first retained row.  */
 
 static bool
-try_window_reusing_current_matrix (struct window *w)
+try_window_reusing_current_matrix (struct window *w, bool stage)
 {
   struct frame *f = XFRAME (w->frame);
 
@@ -21963,6 +22011,9 @@ try_window_reusing_current_matrix (struct window *w)
 
   if (CHARPOS (new_start) <= CHARPOS (start))
     {
+      if (stage)
+        return false;
+
       /* Don't use this method if the display starts with an ellipsis
 	 displayed for invisible text.  It's not easy to handle that case
 	 below, and it's certainly not worth the effort since this is
@@ -22192,6 +22243,10 @@ try_window_reusing_current_matrix (struct window *w)
       /* Display lines beginning with first_row_to_display in the
          desired matrix.  Set last_text_row to the last row displayed
          that displays text.  */
+      if (stage && (start_vpos != 0 || nrows_scrolled != 1
+                    || pt_row != first_reusable_row
+                    || !stage_forward_rows (w, it.vpos)))
+        return false;
       it.glyph_row = MATRIX_ROW (w->desired_matrix, it.vpos);
       if (pt_row == NULL)
 	w->cursor.vpos = -1;
@@ -22217,6 +22272,16 @@ try_window_reusing_current_matrix (struct window *w)
 	  clear_glyph_matrix (w->desired_matrix);
 	  return false;
 	}
+
+      if (stage)
+        {
+          if (last_text_row)
+            adjust_window_ends (w, last_text_row, false);
+          else
+            w->window_end_vpos -= nrows_scrolled;
+          invalidate_window_end (w);
+          return true;
+        }
 
       /* Scroll the display.  */
       run.current_y = first_reusable_row->y;

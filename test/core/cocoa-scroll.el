@@ -32,7 +32,7 @@
     (unless (and (= 120 (length calls))
                  (seq-every-p (lambda (c) (zerop (plist-get c :missing-ms))) calls))
       (error "Incomplete scroll timing history"))
-    (dolist (kind '(layout glyph cocoa-scroll))
+    (dolist (kind '(layout layout-reuse glyph cocoa-scroll))
       (let ((times (mapcar (lambda (call)
                              (alist-get kind (plist-get call :self-ms) 0.0))
                            calls)))
