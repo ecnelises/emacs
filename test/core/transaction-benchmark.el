@@ -408,6 +408,34 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
+(defun core-benchmark-encode-target (mib)
+  "Encode 64 KiB into the middle of an independent MIB MiB document."
+  (let ((chunk (make-string (* 1024 1024) ?a))
+        (gc-cons-threshold most-positive-fixnum)
+        samples deferred)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (goto-char (1+ (/ (buffer-size) 2)))
+      (let ((target (current-buffer)))
+        (with-temp-buffer
+          (insert (make-string 65536 ?b))
+          (dotimes (_ 5)
+            (with-current-buffer target
+              (internal--buffer-snapshot)
+              (unless (internal--buffer-view-deferred-p) (error "Expected Rope")))
+            (garbage-collect)
+            (let* ((start (current-time))
+                   (result (encode-coding-region 1 (point-max) 'utf-8-unix target)))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (with-current-buffer target
+                (setq deferred (internal--buffer-view-deferred-p))
+                (unless (and (= result 65536) (= (char-after) ?b)
+                             (= (char-after (+ (point) result)) ?a))
+                  (error "Unexpected output"))
+                (delete-region (point) (+ (point) result))))))))
+    (princ (format "%d MiB target median %.3f ms deferred=%S\n"
+                   mib (nth 2 (sort samples #'<)) deferred))))
+
 (defun core-benchmark-rooted-splice (mib &optional transpose)
   "Time a midpoint insertion into MIB MiB after a raw read.
 With TRANSPOSE, swap two four-byte scalars at opposite ends instead."

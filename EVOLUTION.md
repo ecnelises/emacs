@@ -389,6 +389,15 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### Encoding into a separate buffer
+
+`encode-coding-region` and `encode-coding-string` now finish reading
+ordinary input before calling the destination's before-change functions.
+To include a source edit in the output, make it before calling the encoder.
+A destination hook that changes the target's multibyte mode now signals
+an error. Select the destination mode before conversion. Elisp and Scheme
+signatures are unchanged. See the [target benchmark](BUFFER.md#encoding-into-a-separate-buffer).
+
 ### In-place region encoding
 
 `encode-coding-region` on a rooted Unicode selection now stages output

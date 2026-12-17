@@ -1837,6 +1837,68 @@
 (ert-deftest core-snapshot-decode-large-source-lifetime ()
   (core-snapshot--decode-source-lifetime (make-string 65537 ?b) 'raw-text))
 
+(ert-deftest core-snapshot-encode-destination ()
+  (dolist (multi '(nil t))
+    (dolist (body (list "漢𠀀\n" (concat (make-string 65537 ?b) "\n")))
+      (dolist (source-kind '(string buffer))
+        (with-temp-buffer
+          (let ((target (current-buffer))
+                (input (copy-sequence body))
+                (expected (encode-coding-string body 'utf-8-dos))
+                (original (if multi "前後" "[]"))
+                (nested (generate-new-buffer " *nested-encode*"))
+                changes)
+            (unwind-protect
+                (progn
+                  (unless multi (set-buffer-multibyte nil))
+                  (insert original)
+                  (goto-char 2)
+                  (buffer-enable-undo)
+                  (let ((left (copy-marker 2)) (right (copy-marker 2 t)))
+                    (with-temp-buffer
+                      (insert input)
+                      (let ((source (current-buffer)))
+                        (with-current-buffer target
+                          (setq-local before-change-functions
+                                      (list (lambda (&rest _)
+                                              (with-current-buffer source
+                                                (erase-buffer)
+                                                (insert "new"))
+                                              (aset input (1- (length input)) ?x)
+                                              (encode-coding-string "ok" 'utf-8 nil nested)
+                                              (garbage-collect))))
+                          (setq-local after-change-functions
+                                      (list (lambda (&rest args) (push args changes)))))
+                        (should (= (length expected)
+                                   (if (eq source-kind 'string)
+                                       (encode-coding-string input 'utf-8-dos nil target)
+                                     (encode-coding-region 1 (point-max) 'utf-8-dos target))))
+                        (should (equal (buffer-string) "new"))))
+                    (should (equal (with-current-buffer nested (buffer-string)) "ok"))
+                    (should (= (point) 2 (marker-position left)))
+                    (should (= (marker-position right) (+ 2 (length expected))))
+                    (should (equal changes (list (list 2 (marker-position right) 0))))
+                    (when (and multi (> (length body) 65536))
+                      (should (internal--buffer-view-deferred-p)))
+                    (should (equal (buffer-substring left right)
+                                   (if multi (string-to-multibyte expected) expected)))
+                    (setq-local before-change-functions nil after-change-functions nil)
+                    (primitive-undo 1 buffer-undo-list)
+                    (should (equal (buffer-string) original))))
+              (kill-buffer nested))))))))
+
+(ert-deftest core-snapshot-encode-killed-source ()
+  (with-temp-buffer
+    (let ((target (current-buffer)))
+      (with-temp-buffer
+        (insert "abc")
+        (let ((source (current-buffer)))
+          (with-current-buffer target
+            (setq-local before-change-functions
+                        (list (lambda (&rest _) (kill-buffer source) (garbage-collect)))))
+          (should (= 3 (encode-coding-region 1 4 'utf-8 target)))))
+      (should (equal (buffer-string) "abc")))))
+
 (ert-deftest core-snapshot-encode-in-place ()
   (dolist (coding '(utf-8-unix utf-8-dos iso-2022-jp utf-16le raw-text))
     (dolist (body (list "a\nb" "日本語\n" "漢𠀀" (concat (make-string 65537 ?a) "\n")))

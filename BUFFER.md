@@ -1879,6 +1879,34 @@ the source layout deferred. The first 500 MiB read took 2.358 ms.
 The selection size stays fixed as the document grows. The ARM64 Linux
 VM took 0.921 ms at the median for the same 100 MiB case.
 
+### Encoding into a separate buffer
+
+With no pre-write function, the encoder consumes the source before
+the target's before-change hook. The private conversion buffer stays
+reserved during that hook. A nested conversion gets a separate buffer.
+The output root survives GC and source edits. Unibyte or non-Unicode
+output uses a checked copy from the work buffer. The insertion leaves
+point at the original boundary and honors marker bias. Pinned storage
+and conversions involving the internal reusable buffer retain the old
+path. The extra output buffer costs space proportional to the encoded
+selection, including when the target is unibyte.
+
+On ARM64 macOS Terminal, insert 64 KiB of UTF-8 Unix ASCII at the
+midpoint of a separate document. Each median covers five trials.
+The former implementation populated the full target layout. The new
+one kept it deferred.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-encode-target '(1 100 500))"
+```
+
+| MiB | b6d2bc8295a ms | Staged ms |
+| ---: | ---: | ---: |
+| 1 | 0.511 | 0.264 |
+| 100 | 6.872 | 0.274 |
+| 500 | 42.512 | 0.253 |
+
 ### In-place region encoding
 
 With a full Unicode source, the encoder reads the selected runs into

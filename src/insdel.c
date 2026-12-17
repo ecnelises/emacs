@@ -1278,7 +1278,22 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage sto
 }
 
 #ifdef EMACS_CORE
-/* Insert an already validated detached version at point without
+/* Raw byte escapes and unibyte output cannot be represented by a
+   Unicode snapshot.  The private encoder buffer has the same encoding
+   as the destination.  Its logical range survives layout changes.  */
+void
+insert_encoded_bytes (struct buffer *work, bool before_markers)
+{
+  ptrdiff_t bytes = BUF_Z_BYTE (work) - BEG_BYTE;
+  ptrdiff_t chars = BUF_Z (work) - BEG;
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  prepare_splice (Qnil, PT, PT_BYTE, PT, PT_BYTE, bytes);
+  buffer_copy_bytes (work, BEG_BYTE, BUF_Z_BYTE (work), GPT_ADDR);
+  commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil);
+}
+
+/* Insert an already validated version at point without
    advancing point.  The caller owns preparation and change hooks.
    An empty destination can acquire its first root here, including
    after deletion of a region containing raw byte escapes.  */
@@ -1288,8 +1303,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
   specpdl_ref refs = SPECPDL_INDEX ();
   record_gc_roots (&fragment, 1);
   struct Lisp_Snapshot *part = XSNAPSHOT (fragment);
-  eassert (NILP (part->source)
-           && !NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  eassert (!NILP (BVAR (current_buffer, enable_multibyte_characters)));
   ptrdiff_t bytes = part->bytes, chars = part->characters;
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();

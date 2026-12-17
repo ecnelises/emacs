@@ -1196,6 +1196,8 @@
                           core-snapshot-growth-paste
                           core-snapshot-growth-replace
                           core-snapshot-direct-splice core-snapshot-delete-reentrant-undo
+                          core-snapshot-encode-in-place core-snapshot-encode-reentrant
+                          core-snapshot-encode-destination core-snapshot-encode-killed-source
                           core-snapshot-growth-reentrant-undo
                           core-snapshot-middle-edits
                           core-snapshot-file-direct-range

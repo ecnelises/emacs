@@ -7981,7 +7981,8 @@ code_conversion_restore (Lisp_Object arg)
       else
 	Fkill_buffer (workbuf);
     }
-  set_buffer_internal (XBUFFER (current));
+  if (!NILP (Fbuffer_live_p (current)))
+    set_buffer_internal (XBUFFER (current));
 }
 
 Lisp_Object
@@ -8778,6 +8779,40 @@ decode_coding_object (struct coding_system *coding,
 }
 
 
+#ifdef EMACS_CORE
+/* Finish reading before a destination hook can edit or release the source.
+   A nested conversion gets its own work buffer.  */
+static void
+insert_encoded_output (struct coding_system *coding, Lisp_Object target,
+                       Lisp_Object work, Lisp_Object output)
+{
+  specpdl_ref depth = SPECPDL_INDEX ();
+  record_gc_roots (&output, 1);
+  modiff_count version = BUF_CHARS_MODIFF (XBUFFER (work));
+  set_buffer_internal (XBUFFER (target));
+  prepare_to_modify_buffer (PT, PT, NULL);
+  if (!EQ (Fcurrent_buffer (), target)
+      || coding->dst_multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Destination changed while preparing encoding");
+  coding->dst_object = target;
+  coding->dst_pos = PT;
+  coding->dst_pos_byte = PT_BYTE;
+  if (coding->produced)
+    {
+      if (!NILP (output))
+        insert_decoded_snapshot (output, coding->insert_before_markers);
+      else
+        {
+          if (NILP (Fbuffer_live_p (work))
+              || BUF_CHARS_MODIFF (XBUFFER (work)) != version)
+            error ("Encoded output changed during destination hook");
+          insert_encoded_bytes (XBUFFER (work), coding->insert_before_markers);
+        }
+    }
+  unbind_to (depth, Qnil);
+}
+#endif
+
 /* Encode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
 
@@ -8836,35 +8871,51 @@ encode_coding_object (struct coding_system *coding,
 
   attrs = CODING_ID_ATTRS (coding->id);
 
+  if (BUFFERP (dst_object) && NILP (Fbuffer_live_p (dst_object)))
+    error ("Buffer killed before encoding");
   bool same_buffer = BUFFERP (src_object) && BASE_EQ (src_object, dst_object);
 #ifdef EMACS_CORE
   /* Keep the source readable through the last encoder block.  Encoded
      non-ASCII bytes may require the raw representation, so capture the
      result before choosing storage for the replacement.  */
-  if (same_buffer && from < to && NILP (CODING_ATTR_PRE_WRITE (attrs))
-      && !coding->insert_before_markers
+  if (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
+      && NILP (CODING_ATTR_PRE_WRITE (attrs))
       && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
-      && !XBUFFER (src_object)->text->inhibit_shrinking
-      && buffer_text_rope (XBUFFER (src_object)))
+      && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
+      && !XBUFFER (dst_object)->text->inhibit_shrinking
+      && (!same_buffer || (from < to && !coding->insert_before_markers
+                           && buffer_text_rope (XBUFFER (src_object)))))
     {
-      Lisp_Object work = code_conversion_save (1, true);
-      set_buffer_internal (XBUFFER (src_object));
-      saved_pt = PT;
-      saved_pt_byte = PT_BYTE;
-      modiff_count version = CHARS_MODIFF;
-      prepare_to_modify_buffer (from, to, NULL);
-      if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
-          || from < BEGV || to > ZV || !current_buffer_rope ())
-        error ("Buffer changed while preparing region encoding");
+      bool multi = !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
+      Lisp_Object work = code_conversion_save (1, multi);
+      modiff_count version = 0;
+      if (same_buffer)
+        {
+          set_buffer_internal (XBUFFER (src_object));
+          saved_pt = PT;
+          saved_pt_byte = PT_BYTE;
+          version = CHARS_MODIFF;
+          prepare_to_modify_buffer (from, to, NULL);
+          if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+              || from < BEGV || to > ZV || !current_buffer_rope ())
+            error ("Buffer changed while preparing region encoding");
+        }
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
       coding->dst_object = work;
       coding->dst_pos = BEG;
       coding->dst_pos_byte = BEG_BYTE;
       encode_coding (coding);
-      Finternal__buffer_snapshot (Qnil);
-      if (NILP (Fbuffer_live_p (src_object)))
+      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
+      coding->destination = NULL;
+      coding->dst_bytes = 0;
+      if (NILP (Fbuffer_live_p (dst_object)))
         error ("Buffer killed while encoding region");
+      if (!same_buffer)
+        {
+          insert_encoded_output (coding, dst_object, work, output);
+          goto encoded;
+        }
       set_buffer_internal (XBUFFER (src_object));
       if (CHARS_MODIFF != version || from < BEGV || to > ZV
           || NILP (BVAR (current_buffer, enable_multibyte_characters)))
