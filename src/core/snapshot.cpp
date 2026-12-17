@@ -1410,6 +1410,36 @@ map_runs (std::vector<Run> &runs, size_t original, size_t total,
 }
 }
 
+bool
+emacs_rope_changes_within (const emacs_rope *base,
+                           const emacs_rope_change *changes, size_t count,
+                           emacs_rope_position prefix, emacs_rope_position suffix,
+                           size_t bytes)
+{
+  if (!base || !changes || !count)
+    return false;
+  auto original = emacs_rope_end (base);
+  size_t left, right;
+  if (suffix.character > original.character
+      || prefix.character > original.character - suffix.character
+      || !emacs_rope_byte_offset (base, prefix.character, &left)
+      || !emacs_rope_byte_offset (base, original.character - suffix.character, &right)
+      || left != prefix.byte || original.byte - right != suffix.byte)
+    return false;
+
+  // The suffix moves after each splice.  Test the input range before
+  // updating its boundary, even when the net length change is zero.
+  for (const auto &edit : std::span {changes, count})
+    {
+      if (edit.start < left || edit.start > right
+          || edit.removed > right - edit.start
+          || edit.inserted > SIZE_MAX - suffix.byte - (right - edit.removed))
+        return false;
+      right = right - edit.removed + edit.inserted;
+    }
+  return right + suffix.byte == bytes;
+}
+
 emacs_rope *
 emacs_rope_splice (const emacs_rope *previous, size_t characters,
                         const unsigned char *left, size_t left_size,

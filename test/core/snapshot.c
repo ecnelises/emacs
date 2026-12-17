@@ -1050,10 +1050,37 @@ ascii_edges (void)
   return 0;
 }
 
+static int
+covered_changes (void)
+{
+  const unsigned char text[] = "前abc𠀀";
+  size_t allocated;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, sizeof text - 1, &allocated);
+  CHECK (base);
+  struct emacs_rope_position prefix = {3, 1}, suffix = {4, 1};
+  struct emacs_rope_change edits[] = {{3, 0, 2}, {8, 0, 2}, {4, 4, 1}};
+  CHECK (emacs_rope_changes_within (base, edits, 3, prefix, suffix, 11));
+  CHECK (!emacs_rope_changes_within (base, edits, 3, prefix, suffix, 10));
+  CHECK (!emacs_rope_changes_within (base, NULL, 3, prefix, suffix, 11));
+  CHECK (!emacs_rope_changes_within (base, edits, 0, prefix, suffix, 10));
+  CHECK (!emacs_rope_changes_within (base, edits, 3, suffix, prefix, 11));
+  edits[2] = (struct emacs_rope_change) {2, 1, 1};
+  CHECK (!emacs_rope_changes_within (base, edits, 3, prefix, suffix, 14));
+  edits[2] = (struct emacs_rope_change) {10, 1, 1};
+  CHECK (!emacs_rope_changes_within (base, edits, 3, prefix, suffix, 14));
+  edits[2] = (struct emacs_rope_change) {10, 0, SIZE_MAX};
+  CHECK (!emacs_rope_changes_within (base, edits, 3, prefix, suffix, 13));
+  emacs_rope_release (base);
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = vector_boundaries ();
+  int failure = covered_changes ();
+  if (failure)
+    return failure;
+  failure = vector_boundaries ();
   if (failure)
     return failure;
   failure = ascii_edges ();

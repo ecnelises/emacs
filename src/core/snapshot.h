@@ -140,6 +140,13 @@ struct emacs_rope_range
 {
   struct emacs_rope_position start, end;
 };
+/* For an exact chronological history, check that every splice stayed
+   between unchanged PREFIX and SUFFIX lengths of the original root.
+   The final document contains BYTES bytes and may include raw text.  */
+bool emacs_rope_changes_within (const struct emacs_rope *,
+                                const struct emacs_rope_change *, size_t count,
+                                struct emacs_rope_position prefix,
+                                struct emacs_rope_position suffix, size_t bytes);
 /* Borrow the scalar at POSITION and its containing [BEGIN, END) leaf.
    Return NULL at EOF.  The caller must keep the root alive.  */
 const unsigned char *emacs_rope_scalar (const struct emacs_rope *, size_t position,

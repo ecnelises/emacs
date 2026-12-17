@@ -136,6 +136,31 @@
     (princ (format "%d MiB recovery first %.3f ms median %.3f ms cycle %.3f ms\n"
                    mib first (nth 2 (sort samples #'<)) (nth 2 (sort cycles #'<))))))
 
+(defun core-benchmark-repair-region (mib)
+  "Replace two raw bytes and capture the restored MIB MiB document."
+  (let ((chunk (make-string (ash 1 18) ?𠀀))
+        (gc-cons-threshold most-positive-fixnum)
+        (at (1+ (ash mib 17)))
+        (published 0) samples)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (dotimes (_ 5)
+        (goto-char at)
+        (insert (byte-to-string 255))
+        (forward-char)
+        (insert (byte-to-string 254))
+        (garbage-collect)
+        (let ((start (current-time)))
+          (replace-region-contents at (+ at 3) "𠀀" 0)
+          (when (internal--buffer-view-deferred-p) (cl-incf published))
+          (unless (internal--buffer-snapshot) (error "Expected Unicode"))
+          (push (* 1000 (float-time (time-since start))) samples))
+        (unless (and (= (buffer-size) (ash mib 18))
+                     (equal "𠀀𠀀𠀀" (buffer-substring (1- at) (+ at 2))))
+          (error "Invalid repair"))))
+    (princ (format "%d MiB repair median %.3f ms published=%d/5\n"
+                   mib (nth 2 (sort samples #'<)) published))))
+
 (defun core-benchmark-raw-source (mib &optional replace)
   "Copy 64 KiB from two raw runs into a MIB MiB Rope, optionally REPLACE."
   (let ((chunk (make-string (* 1024 1024) ?a))

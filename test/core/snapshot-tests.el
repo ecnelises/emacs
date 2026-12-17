@@ -1100,6 +1100,121 @@
                       (should (zerop (internal--snapshot-copied-bytes new)))))))
             (kill-buffer view)))))))
 
+(ert-deftest core-snapshot-raw-repair-multiple ()
+  (dolist (kind '(delete string slice split alias))
+    (with-temp-buffer
+      (insert "前a漢後")
+      (let* ((old (internal--buffer-snapshot))
+             (base (current-buffer))
+             (view (make-indirect-buffer base " *repair-view*" t))
+             (source (generate-new-buffer " *repair-input*"))
+             (expected (pcase kind ('delete "前後") ('alias "前前後") (_ "前😀字後"))))
+        (unwind-protect
+            (progn
+              (with-current-buffer source
+                (when (eq kind 'split) (core-test-use-gap))
+                (insert "[😀字]")
+                (goto-char 3)
+                (insert "x")
+                (delete-char -1))
+              (with-current-buffer view
+                (narrow-to-region 2 4)
+                (goto-char 2)
+                (insert (byte-to-string 255))
+                (goto-char (point-max))
+                (insert (byte-to-string 254))
+                (should-not (internal--buffer-snapshot))
+                (let ((after-change-functions
+                       (list (lambda (&rest _)
+                               (should (internal--buffer-view-deferred-p))
+                               (should (equal expected
+                                              (internal--snapshot-copy-text
+                                               (internal--snapshot-root))))))))
+                  (if (eq kind 'delete)
+                      (delete-region (point-min) (point-max))
+                    (replace-region-contents
+                     (point-min) (point-max)
+                     (pcase kind
+                       ('string "😀字")
+                       ('alias (vector base 1 2))
+                       (_ (vector source 2 4)))
+                     0))))
+              (garbage-collect)
+              (should (equal "前a漢後" (internal--snapshot-copy-text old)))
+              (should (equal (buffer-string) expected))
+              (core-snapshot--published expected))
+          (kill-buffer source)
+          (kill-buffer view))))))
+
+(ert-deftest core-snapshot-raw-repair-undo ()
+  (with-temp-buffer
+    (insert "前a漢後")
+    (goto-char 2)
+    (insert (byte-to-string 255))
+    (goto-char 5)
+    (insert (byte-to-string 254))
+    (let ((original (buffer-string))
+          (end (copy-marker 6 t)))
+      (buffer-enable-undo)
+      (replace-region-contents 2 6 (propertize "😀" 'repair t) 0)
+      (should (= end 3))
+      (should (get-text-property 2 'repair))
+      (core-snapshot--published "前😀後")
+      (primitive-undo 1 buffer-undo-list)
+      (should (equal original (buffer-string)))
+      (should-not (internal--buffer-snapshot)))))
+
+(ert-deftest core-snapshot-raw-repair-bounds ()
+  (with-temp-buffer
+    (insert "前abc後")
+    (goto-char 2)
+    (insert (byte-to-string 255))
+    ;; Equal byte lengths do not imply an unchanged suffix.
+    (replace-region-contents 5 6 "X" 0)
+    (replace-region-contents 2 3 "字" 0)
+    (should-not (internal--buffer-view-deferred-p))
+    (should (equal (buffer-string) "前字abX後"))
+    (internal--buffer-snapshot)
+    (core-snapshot--published "前字abX後"))
+  (with-temp-buffer
+    (core-test-use-gap)
+    (insert (byte-to-string 254))
+    (replace-region-contents 1 2 (byte-to-string 255) 0)
+    (should-not (internal--buffer-snapshot))
+    (replace-region-contents 1 2 "漢😀" 0)
+    (should (internal--buffer-view-deferred-p))
+    (core-snapshot--published "漢😀")))
+
+(ert-deftest core-snapshot-raw-repair-random ()
+  ;; Every other history leaves the outer two characters untouched.
+  ;; Check published versions against a string model without requesting
+  ;; a capture, which would reset the journal being tested.
+  (let* ((state (cl-make-random-state 8493))
+         (raw (byte-to-string 255))
+         (choices (vector raw "漢" "x" "😀" "" (concat raw "Z"))))
+    (dotimes (i 1000)
+      (with-temp-buffer
+        (let ((text "外前a😀b\n漢c後外")
+              (margin (if (zerop (% i 2)) 2 0)))
+          (insert text)
+          (goto-char 4)
+          (insert raw)
+          (setq text (concat (substring text 0 3) raw (substring text 3)))
+          (dotimes (_ 12)
+            (let* ((end (- (length text) margin))
+                   (a (+ margin (cl-random (1+ (- end margin)) state)))
+                   (b (+ a (cl-random (1+ (- end a)) state)))
+                   (new (aref choices (cl-random (length choices) state))))
+              (replace-region-contents (1+ a) (1+ b) new 0)
+              (setq text (concat (substring text 0 a) new (substring text b)))
+              (should (equal text (buffer-string)))
+              (when (internal--buffer-view-deferred-p)
+                (core-snapshot--published text))))
+          (when (= margin 2)
+            (replace-region-contents 3 (- (point-max) 2) "𠀀漢" 0)
+            (should (internal--buffer-view-deferred-p))
+            (core-snapshot--published "外前𠀀漢後外")))))))
+
 (ert-deftest core-snapshot-raw-recovery-invalidation ()
   (with-temp-buffer
     (insert "abc")

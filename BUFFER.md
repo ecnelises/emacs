@@ -809,15 +809,48 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 #### Returning from raw bytes to Unicode
 
-If a raw insertion or replacement leaves a complete Unicode root
-behind, the shared edit history records the byte range. A deletion
-covering that whole run can reuse the prefix and suffix after checking
-the original revision, the sequence of exact changes and the byte
-totals. A canceled insertion shares the entire old directory under a
-fresh revision. Clearing an unpinned multibyte buffer also restores
-its empty root. Disjoint edits, incomplete history and in-place writes
-can still require a later capture. Raw bytes themselves still require
-a writable view.
+After an insertion or replacement introduces raw bytes, the previous
+Unicode root can still supply unchanged text. For a partial repair,
+`emacs_rope_changes_within` verifies the byte and scalar lengths of
+both surviving ranges against that root. It then checks each recorded
+splice against the moving right boundary, including equal-length
+replacements. The editor requires a matching original revision, an
+exact journal through the current tick and the correct final byte
+count. This takes two index lookups and a pass over at most 64 entries.
+
+Deletion, region replacement and in-place decoding can now restore
+Unicode text immediately when their range covers all these edits.
+A string is validated during the edit. A buffer slice can share
+immutable leaves or supply two unindexed runs, even when its source
+aliases the destination. A full replacement needs no journal.
+Publication happens after undo recording and before after-change
+hooks. A canceled insertion can reuse the old directory under a fresh
+revision. Clearing an unpinned multibyte buffer restores its empty root.
+
+A partial repair with a change outside the selection, incomplete
+history, an in-place rewrite or a pinned layout can still require a
+later capture. Invalid output retains writable storage. No Elisp or
+Scheme API changes are required. Elisp after-change hooks should
+expect a current snapshot immediately after a successful repair.
+
+On ARM64 macOS Terminal the benchmark inserts two raw bytes around a
+supplementary Han character, then times replacing all three characters
+and acquiring a snapshot. The initial raw insertions are outside the
+timer. Medians cover five trials per size against `dee4db62972`. A
+current Rope existed before the snapshot call in zero of 20 trials
+before the change and all 20 after it.
+
+| MiB | Before ms | After ms |
+| ---: | ---: | ---: |
+| 1 | 0.032 | 0.008 |
+| 16 | 0.086 | 0.018 |
+| 100 | 0.353 | 0.030 |
+| 500 | 1.471 | 0.100 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-repair-region '(1 16 100 500))"
+```
 
 On macOS, copied runs of at least 256 KiB can use private windows of
 up to 1 MiB. Leaf owners retain the windows and the allocator accounts
@@ -2521,7 +2554,7 @@ For detection and other contiguous codecs the same replacement uses
 a borrowed leaf or a temporary copy of the selected bytes. A movable input requires a
 copy of the selection and a private work buffer can hold the entire
 decoded result. The decoder can publish a Unicode root immediately if
-the result replaces the whole document or covers the sole recorded
+the result replaces the whole document or covers every exact
 change since the previous root. Raw bytes outside the selection,
 incomplete history and pinned layouts can prevent this recovery.
 Scratch buffers and output outside Unicode can still need writable

@@ -1679,8 +1679,17 @@ insert_from_buffer_1 (struct buffer *buf,
 }
 
 #ifdef EMACS_CORE
+/* Source coordinates resolved after modification hooks.  A zero
+   initializer describes deletion.  Used only during the splice.  */
+struct recovery_input
+{
+  Lisp_Object text;
+  struct buffer *buffer;
+  ptrdiff_t start, chars, byte, bytes;
+};
+
 static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
-                                           ptrdiff_t, const struct emacs_rope *);
+                                           ptrdiff_t, struct recovery_input);
 #endif
 
 /* Replace the text from character positions FROM to TO with the
@@ -1885,22 +1894,20 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else
 #endif
-  if (insbuf || replacement_fragment)
+  if (!span && target_multi && from < to && insbytes == outgoing_insbytes
+      && !current_buffer_rope ())
+    {
+      struct recovery_input input = {new, insbuf, insbeg, inschars,
+                                     insbeg_bytes, insbytes};
+      candidate = recover_replaced_range (from, from_byte, to, to_byte, input);
+    }
+  else if (insbuf || replacement_fragment)
     {
       struct Lisp_Snapshot *next = begin_buffer_edit ();
-      if (conversion && !next && target_multi
-          && (!insbuf || (insbeg == BEG && inschars == BUF_Z (insbuf) - BEG)))
-        {
-          const struct emacs_rope *output = insbuf
-            ? buffer_text_rope (insbuf) : XSNAPSHOT (new)->rope;
-          if (output || !inschars)
-            candidate = recover_replaced_range (from, from_byte, to, to_byte, output);
-        }
-      else
-        candidate = insbuf
-          ? live_buffer_edit (next, from, to, insbuf, insbeg, inschars,
-                              insbeg_bytes, insend_bytes, outgoing_insbytes)
-          : buffer_range_edit (next, from, to, XSNAPSHOT (new)->rope, BEG, inschars);
+      candidate = insbuf
+        ? live_buffer_edit (next, from, to, insbuf, insbeg, inschars,
+                            insbeg_bytes, insend_bytes, outgoing_insbytes)
+        : buffer_range_edit (next, from, to, XSNAPSHOT (new)->rope, BEG, inschars);
     }
   else if (STRINGP (new) && outgoing_insbytes == insbytes)
     {
@@ -2288,18 +2295,17 @@ del_range_both (ptrdiff_t from, ptrdiff_t from_byte,
 }
 
 #ifdef EMACS_CORE
-/* A replacement covering the entire changed run leaves two known Unicode
-   ranges.  Their character lengths map the edit back into the old
-   root even if the removed raw bytes were not valid UTF-8.  */
+/* Keep the original prefix and suffix only when the exact journal
+   proves that neither was touched.  The interior can contain arbitrary
+   raw bytes.  A complete replacement needs no historical root.  */
 static Lisp_Object
 recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
                         ptrdiff_t to, ptrdiff_t to_byte,
-                        const struct emacs_rope *replacement)
+                        struct recovery_input input)
 {
   if (!initialized || NILP (BVAR (current_buffer, enable_multibyte_characters))
       || current_buffer->text->inhibit_shrinking)
     return Qnil;
-  struct snapshot_history *h = current_buffer->text->snapshot_history;
   struct buffer *owner = current_buffer->base_buffer
     ? current_buffer->base_buffer : current_buffer;
   Lisp_Object root = BVAR (owner, snapshot_root);
@@ -2307,51 +2313,82 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
   size_t first = from - BEG, last = 0;
   if (!whole)
     {
-      if (!h || !h->version || h->count != 1 || h->exact_through != CHARS_MODIFF
+      struct snapshot_history *h = current_buffer->text->snapshot_history;
+      if (!h || !h->version || h->exact_through != CHARS_MODIFF
           || h->begin != BEG || h->origin != BEG_BYTE || NILP (root))
         return Qnil;
       struct Lisp_Snapshot *old = XSNAPSHOT (root);
-      const struct emacs_rope_change *change = h->changes;
+      struct emacs_rope_position prefix = {from_byte - BEG_BYTE, first};
+      struct emacs_rope_position suffix = {Z_BYTE - to_byte, Z - to};
       if (old->version != h->version || old->bytes != h->base_bytes
-          || change->start < from_byte - BEG_BYTE
-          || change->start + change->inserted > to_byte - BEG_BYTE
-          || old->bytes - change->removed + change->inserted != Z_BYTE - BEG_BYTE
-          || old->characters < from - BEG + (Z - to))
+          || !emacs_rope_changes_within (old->rope, h->changes, h->count,
+                                         prefix, suffix, Z_BYTE - BEG_BYTE))
         return Qnil;
-      last = old->characters - (Z - to);
+      last = old->characters - suffix.character;
     }
 
   struct Lisp_Snapshot *next
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t allocated;
-  if (whole)
-    next->rope = replacement
-      ? emacs_rope_insert (NULL, 0, &replacement, 1, &allocated)
-      : emacs_rope_from_utf8 (NULL, 0, &allocated);
-  else if (replacement)
-    next->rope = emacs_rope_replace_range (XSNAPSHOT (root)->rope, first, last,
-                                           replacement, 0,
-                                           emacs_rope_end (replacement).character,
+  const struct emacs_rope *base = whole ? NULL : XSNAPSHOT (root)->rope;
+  const struct emacs_rope *source = NULL;
+  size_t start = 0, allocated;
+  if (input.buffer)
+    {
+      source = buffer_text_rope (input.buffer);
+      start = input.start - BEG;
+    }
+  else if (input.chars && PSEUDOVECTORP (input.text, PVEC_SNAPSHOT))
+    source = XSNAPSHOT (input.text)->rope;
+
+  if (source)
+    next->rope = whole
+      ? emacs_rope_slice (source, start, start + input.chars, &allocated)
+      : emacs_rope_replace_range (base, first, last, source, start,
+                                  start + input.chars, &allocated);
+  else if (input.buffer && input.chars)
+    {
+      /* An unindexed source can alias the destination.  Consume both
+         physical runs before the old layout is released.  */
+      struct text_reader reader = text_reader_for (input.buffer);
+      const unsigned char *left = text_reader_at (&reader, input.byte);
+      ptrdiff_t n = min (reader.end - input.byte, input.bytes);
+      const unsigned char *right = n == input.bytes ? NULL
+        : text_reader_at (&reader, input.byte + n);
+      if (whole)
+        next->rope = emacs_rope_capture (NULL, input.chars, left, n, right,
+                                         input.bytes - n, &allocated);
+      else
+        {
+          struct emacs_rope_piece pieces[] = {
+            {NULL, 0, first}, {left, 0, n}, {right, 0, input.bytes - n},
+            {NULL, last, XSNAPSHOT (root)->characters}
+          };
+          next->rope = emacs_rope_compose (base, pieces, ARRAYELTS (pieces),
                                            &allocated);
+        }
+    }
   else
     {
-      const struct emacs_rope *base = XSNAPSHOT (root)->rope;
-      struct emacs_rope_edit_range edit = {first, last, NULL, 0, 0};
-      /* A canceled insertion is a local edit with an empty delta.
-         Share the directory while retaining the edit provenance.  */
-      next->rope = first == last
-        ? emacs_rope_edit (base, NULL, 0, NULL, &allocated)
-        : emacs_rope_edit (base, &edit, 1, NULL, &allocated);
+      const unsigned char *data = input.chars ? SDATA (input.text) : NULL;
+      struct emacs_rope_edit_range edit = {first, last, data, input.bytes, input.chars};
+      if (whole)
+        next->rope = emacs_rope_capture (NULL, input.chars, data, input.bytes,
+                                         NULL, 0, &allocated);
+      else if (first == last && !input.chars)
+        next->rope = emacs_rope_edit (base, NULL, 0, NULL, &allocated);
+      else
+        next->rope = emacs_rope_edit (base, &edit, 1, NULL, &allocated);
     }
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
-        memory_full (0);
+        memory_full (input.bytes);
       return Qnil;
     }
   eassert (emacs_rope_end (next->rope).byte
-           == (Z_BYTE - BEG_BYTE - (to_byte - from_byte)
-               + (replacement ? emacs_rope_end (replacement).byte : 0)));
+           == Z_BYTE - BEG_BYTE - (to_byte - from_byte) + input.bytes);
+  eassert (emacs_rope_end (next->rope).character
+           == Z - BEG - (to - from) + input.chars);
   return detached_snapshot (next, allocated);
 }
 #endif
@@ -2419,7 +2456,8 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   candidate = next
     ? build_buffer_edit (next, from, to, NULL, 0, 0)
-    : recover_replaced_range (from, from_byte, to, to_byte, NULL);
+    : recover_replaced_range (from, from_byte, to, to_byte,
+                              (struct recovery_input) {0});
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
 #endif
