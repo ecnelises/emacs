@@ -43,6 +43,18 @@
                           (<= (min limit (- b a)) budget))
                (error "Invalid peer line read"))
              (setq value (vector a b (cf-emacs-snapshot-text snapshot a (min b (+ a limit)))))))))
+      (`[,_ "utf16-position" ,_ ,offset]
+       (unless (and (cf-emacs-rpc--channel-multi channel) (natnump offset)
+                    (<= offset (cf-emacs--snapshot-size snapshot)))
+         (error "Invalid peer character offset"))
+       (pcase-let ((`(,line . ,column) (cf-emacs-snapshot-utf16-position snapshot offset)))
+         (setq value (vector line column))))
+      (`[,_ "utf16-at" ,_ ,line ,column]
+       (unless (and (cf-emacs-rpc--channel-multi channel)
+                    (natnump line) (natnump column))
+         (error "Invalid peer position"))
+       (setq value (or (cf-emacs-snapshot-utf16-at snapshot line column)
+                       (error "Invalid peer UTF-16 boundary"))))
       (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
       (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
       (`[,_ "submit" ,_ ,edits]

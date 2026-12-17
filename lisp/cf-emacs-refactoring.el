@@ -105,6 +105,8 @@
                        (cf-emacs-capability-p 'snapshot-branch)
                        (fboundp 'internal--snapshot-load)
                        (locate-library "cf-emacs-review") t))
+    ('chez-peer (and (cf-emacs-capability-p 'chez-snapshot)
+                     (cf-emacs-capability-p 'peer-multiplex)))
     ('chez-lines (and (cf-emacs-capability-p 'chez-snapshot)
                       (cf-emacs-capability-p 'snapshot-lines)
                       (cf-emacs-capability-p 'async-snapshot-input)
@@ -460,6 +462,22 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
           ((and review (eq result 0)) (message "No edits proposed"))
           ((integerp result) (message "Applied %d edits" result))
           (t (message "%s" (error-message-string result))))))
+
+(defun cf-emacs-chez-peer (script &optional buffers callback)
+  "Run trusted local Chez SCRIPT as a peer on BUFFERS.
+BUFFERS is a vector of 1 to 16 live buffers, defaulting to the current
+buffer.  SCRIPT can read their accessible text, including unsaved edits.
+It uses the v2 peer protocol and can propose changes for review.
+Return the process.  CALLBACK receives the same result as
+`cf-emacs-peer-run-many'.  Cancel with `delete-process'."
+  (interactive "fTrusted Chez peer script: ")
+  (let ((path (expand-file-name script)))
+    (when (file-remote-p path) (user-error "Select a local script"))
+    (let ((default-directory (file-name-directory path)))
+      (cf-emacs-peer-run-many
+       (list (or (cf-emacs--chez) (user-error "Chez Scheme unavailable"))
+             "--script" path)
+       (or buffers (vector (current-buffer))) callback))))
 
 (defun cf-emacs-chez-edit (script &optional callback)
   "Run trusted local SCRIPT asynchronously on accessible buffer text.

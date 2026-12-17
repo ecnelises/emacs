@@ -72,6 +72,27 @@ ask(6,'batch',[[0,'submit',2]])"
                 (should (equal "newabc" (with-current-buffer first (buffer-string)))))
             (mapc (lambda (r) (when (buffer-live-p r) (kill-buffer r))) results)))))))
 
+(ert-deftest cf-rpc-utf16-branch-coordinates ()
+  (with-temp-buffer
+    (insert "外😀中\r\nZ外")
+    (narrow-to-region 2 (1- (point-max)))
+    (let ((source (current-buffer)))
+      (should
+       (equal [:discarded :discarded]
+              (cf-rpc-test-call
+               "ask(0,'hello',2)
+def batch(i,*ops): return [row[4] for row in ask(i,'batch',ops)[1]]
+assert batch(1,[0,'utf16-position',0,1],[1,'utf16-at',0,0,2])==[[0,2],1]
+assert batch(2,[0,'utf16-at',0,0,1],[1,'utf16-at',0,0,5])==[['error','invalid']]*2
+assert batch(3,[0,'utf16-position',0,5],[1,'utf16-at',0,0,4])==[[1,1],3]
+assert batch(4,[0,'edit',0,[[0,1,'a']]])==[None]
+assert batch(5,[0,'utf16-position',1,1],[1,'utf16-position',0,1])==[[0,1],[0,2]]
+assert batch(6,[0,'utf16-at',0,0,1],[1,'utf16-position',0,6])==[['error','stale'],['error','invalid']]
+batch(7,[0,'discard',1],[1,'discard',0])"
+               nil (vector source source))))
+      (should (equal "😀中\r\nZ" (buffer-string)))
+      (should (internal--buffer-view-deferred-p)))))
+
 (ert-deftest cf-rpc-multi-limits ()
   (with-temp-buffer
     (insert (make-string 8192 0))

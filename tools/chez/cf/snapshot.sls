@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf snapshot)
   (export read-snapshot fold-snapshot-chunks fold-snapshot-lines
-          call-with-edit-writer write-edits)
+          call-with-edit-writer write-edits write-json-string)
   (import (chezscheme))
 
   ;; Prime the transcoder with a single ASCII byte so even the first

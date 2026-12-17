@@ -3545,6 +3545,68 @@ If a combined submission exceeds the frame limit, it sends trims
 separately before normalization. Each replacement must still fit a
 single frame. Existing v1, Elisp and Scheme clients need no changes.
 
+#### Chez peer client
+
+Use `M-x cf-emacs-chez-peer` with a trusted local script such as
+`tools/chez/trim-cursor.ss`. It asks for logical line bounds and reads
+backwards from the end in pages of at most 8192 characters. It proposes
+trimming spaces and tabs before the line ending. The branch is private
+until you accept its review. To grant access to more buffers, pass them
+explicitly. The executable is selected by `cf-emacs-chez-program` or PATH.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'chez-peer)
+  (cf-emacs-chez-peer (expand-file-name "tools/chez/trim-cursor.ss")
+                      (vector (current-buffer) (get-buffer "notes"))))
+```
+
+Use a live buffer for each slot. With a third argument, the callback
+receives the same result as `cf-emacs-peer-run-many`. Cancel with
+`delete-process`. A script runs with the user's local permissions and
+can read unsaved accessible text. Review each submitted slot separately.
+Existing snapshot scripts using `(cf snapshot)` still use
+`cf-emacs-chez-edit` or `cf-emacs-chez-review` unchanged.
+
+The library `tools/chez/cf/peer.sls` uses only the v2 pipe. Put the
+script beside `trim-cursor.ss` or add `tools/chez` to Chez's library
+directories. Call `peer-connect` once. It returns a vector of immutable
+views. Each argument of `peer-round` is a vector containing a view,
+an operation symbol and its arguments. Results are views in request
+order. Use the returned view after a move or edit. Reusing the old
+view sends its original revision. Check `peer-error` before using
+`peer-value`. A stale or invalid operation can coexist with successful
+operations on other slots.
+
+This one-slot example reads the virtual cursor's position and submits
+an insertion for review. Reserve stdout for protocol traffic.
+
+```scheme
+(import (chezscheme))
+(library-directories (cons (path-parent (car (command-line))) (library-directories)))
+(import (cf peer))
+(define (one request)
+  (let ((view (vector-ref (peer-round request) 0)))
+    (when (peer-error view) (error 'peer (peer-error view)))
+    view))
+(define base (vector-ref (peer-connect) 0))
+(define at (peer-cursor base))
+(define position (one (vector base 'utf16-position at)))
+(write (peer-value position) (current-error-port))
+(one (vector position 'submit (vector (vector at at "中"))))
+```
+
+The v2 operations `utf16-position` and `utf16-at` use the same Rope
+index as Elisp. The first takes a character offset and returns
+`[line,column]`. The second takes a line and UTF-16 column and returns a
+character offset. All coordinates start at zero in the current branch.
+LF ends the line and CR counts as one unit. A split surrogate pair or
+out-of-range coordinate yields the slot error `invalid`. These queries
+consume no text budget. Older v2 servers reject these operations.
+`peer-slot`, `peer-revision`, `peer-cursor` and `peer-size` expose the
+remaining reply fields. The service has no operations for enumerating
+windows, launching arbitrary editor processes or opening paths.
+
 #### Round-trip measurements
 
 The macOS terminal build ran the two-slot example on a short line with

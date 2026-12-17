@@ -1508,4 +1508,46 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
       (princ (format "%d MiB, 1000 switches and reads median %.4f ms\n"
                      mib (nth 2 (sort times #'<)))))))
 
+(defun core-benchmark-chez-peer (mib)
+  "Compare line and peer review on one long line of MIB MiB of Han.
+Run from the repository root with Chez available."
+  (require 'cf-emacs-refactoring)
+  (require 'cf-emacs-review)
+  (let ((block (make-string (ash 1 18) ?𠀀))
+        (whole (expand-file-name "tools/chez/trim.ss"))
+        (tail (expand-file-name "tools/chez/trim-cursor.ss")))
+    (with-temp-buffer
+      (dotimes (_ mib) (insert block))
+      (insert "末  \n")
+      (goto-char 1)
+      (buffer-enable-undo)
+      (internal--buffer-snapshot)
+      (dotimes (_ 5)
+        (dolist (mode '(line peer))
+          (garbage-collect)
+          (let* (answer
+                 (done (lambda (result) (setq answer result)))
+                 (start (current-time))
+                 (job (if (eq mode 'line)
+                          (cf-emacs-chez-review whole t done)
+                        (cf-emacs-chez-peer tail nil done)))
+                 review)
+            (unwind-protect
+                (progn
+                  (with-timeout (60 (error "Chez timed out"))
+                    (while (not answer) (accept-process-output nil 0.001)))
+                  (let ((ms (* 1000 (float-time (time-since start))))
+                        (end (- (buffer-size) 2)))
+                    (setq review (if (vectorp answer) (aref answer 0) answer))
+                    (unless (and (buffer-live-p review)
+                                 (internal--buffer-view-deferred-p)
+                                 (with-current-buffer review
+                                   (let ((snap (cf-emacs-review-snapshot)))
+                                     (and (= end (cf-emacs--snapshot-size snap))
+                                          (equal "末\n" (cf-emacs-snapshot-text snap (- end 2) end))))))
+                      (error "Unexpected review %S" answer))
+                    (princ (format "%d MiB %s %.3f ms\n" mib mode ms))))
+              (when (process-live-p job) (delete-process job))
+              (when (buffer-live-p review) (kill-buffer review)))))))))
+
 ;;; transaction-benchmark.el ends here

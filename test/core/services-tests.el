@@ -367,6 +367,114 @@
     (while cf-emacs-review--process (accept-process-output proc 0.05)))
   (cf-emacs-review-check-status))
 
+(defun cf-test-run-peer-script (script buffers &optional during)
+  (let* (answers
+         (job (cf-emacs-chez-peer script buffers (lambda (r) (push r answers)))))
+    (unwind-protect
+        (progn
+          (when during (funcall during))
+          (with-timeout (5 (ert-fail "Chez peer timed out"))
+            (while (not answers) (accept-process-output nil 0.01)))
+          (should (= 1 (length answers)))
+          (should-not (process-live-p job))
+          (should (vectorp (car answers)))
+          (car answers))
+      (when (process-live-p job) (delete-process job)))))
+
+(ert-deftest cf-chez-peer-cursor-lines ()
+  (should (cf-emacs-capability-p 'chez-peer))
+  (let ((script (expand-file-name "trim-cursor.ss" (file-name-directory cf-test-script))))
+    (with-temp-buffer
+      (insert "前" "😀" (make-string 17000 ?\s) "\t\r\n残  \n後")
+      (narrow-to-region 2 (1- (point-max)))
+      (goto-char 2)
+      (buffer-enable-undo)
+      (let ((first (current-buffer)) (original (buffer-string)))
+        (with-temp-buffer
+          (insert "abc\n")
+          (let ((replies (cf-test-run-peer-script script (vector first (current-buffer)))))
+            (unwind-protect
+                (progn
+                  (should (equal 0 (aref replies 1)))
+                  (should (equal "abc\n" (buffer-string)))
+                  (should (equal original (with-current-buffer first (buffer-string))))
+                  (with-current-buffer (aref replies 0)
+                    (should (equal "😀\r\n残  \n"
+                                   (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))
+                    (should (= 1 (cf-emacs-review-apply)))))
+              (when (buffer-live-p (aref replies 0)) (kill-buffer (aref replies 0))))))
+        (should (equal "😀\r\n残  \n" (buffer-string)))
+        (undo-only 1)
+        (should (equal original (buffer-string)))
+        (widen)
+        (should (equal (concat "前" original "後") (buffer-string)))
+        (should (internal--buffer-view-deferred-p))))
+    (with-temp-buffer
+      (insert "漢  ")
+      (buffer-enable-undo)
+      (let ((reply (cf-test-run-peer-script script nil (lambda () (insert "新")))))
+        (should (equal reply [(error "Stale buffer snapshot")]))
+        (should (equal "漢  新" (buffer-string)))))))
+
+(ert-deftest cf-chez-peer-reply-framing ()
+  (let ((script (expand-file-name "trim-cursor.ss" (file-name-directory cf-test-script)))
+        (coding-system-for-write 'no-conversion)
+        (coding-system-for-read 'no-conversion))
+    (dolist (bytes (list "[1,[]]\n" "[0,[]]" (concat (make-string 65536 ?x) "\n")
+                         "[0,[[0,0,0,0,\"\\ud800\"]]]\n"
+                         (concat "[0,[[0,0,0,0,\"" (unibyte-string 255) "\"]]]\n")))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (should-not (zerop (call-process-region bytes nil (cf-emacs--chez)
+                                                nil '(t nil) nil "--script" script)))
+        ;; No batch may be sent after rejecting the handshake.
+        (should (equal "[0,\"hello\",2]\n" (buffer-string)))))))
+
+(ert-deftest cf-chez-peer-versioned-rounds ()
+  (let ((script (make-temp-file "chez-rounds-" nil ".ss")))
+    (unwind-protect
+        (progn
+          (with-temp-file script
+            (insert "(import (chezscheme))\n"
+                    (format "(library-directories (list %S))\n" (file-name-directory cf-test-script))
+                    "(import (cf peer))\n"
+                    "(define (one view op . args)
+                       (vector-ref (peer-round (apply vector view op args)) 0))
+                     (define views (peer-connect))
+                     (define orig (vector-ref views 0))
+                     (define moved (one orig 'move 1))
+                     (assert (= (peer-cursor moved) (peer-revision moved) 1))
+                     (assert (equal? (peer-error (one orig 'edit '#(#(0 1 \"bad\")))) \"stale\"))
+                     (assert (equal? (peer-error (one moved 'read 0 999)) \"invalid\"))
+                     (assert (equal? (peer-value (one moved 'utf16-position 2)) '#(0 3)))
+                     (assert (= (peer-value (one moved 'utf16-at 0 3)) 2))
+                     (assert (equal? (peer-error (one moved 'utf16-at 0 2)) \"invalid\"))
+                     (assert (= (peer-value (one moved 'utf16-at 1 0)) 4))
+                     (define text (peer-value (one moved 'read 0 (peer-size moved))))
+                     (assert (equal? text (string #\\xFEFF #\\x20000 #\\tab #\\newline
+                                                  #\\x0 #\\x22 #\\x5c #\\x1f)))
+                     (define edited (one moved 'edit (vector (vector 0 1 text))))
+                     (assert (= (peer-revision edited) 2))
+                     (assert (equal? (peer-value (one edited 'utf16-position 8)) '#(1 4)))
+                     (assert (= (peer-value (one edited 'utf16-at 1 6)) 9))
+                     (define replies (peer-round (vector (vector-ref views 1) 'discard)
+                                                 (vector edited 'submit)))
+                     (assert (= (peer-slot (vector-ref replies 0)) 1))
+                     (assert (not (peer-error (vector-ref replies 1))))\n"))
+          (with-temp-buffer
+            (insert "\ufeff𠀀\t\n\0\"\\\x1f")
+            (let* ((text (buffer-string))
+                   (replies (cf-test-run-peer-script script (make-vector 2 (current-buffer)))))
+              (unwind-protect
+                  (progn
+                    (should (eq :discarded (aref replies 1)))
+                    (should (equal text (buffer-string)))
+                    (with-current-buffer (aref replies 0)
+                      (should (equal (concat text (substring text 1))
+                                     (cf-emacs-snapshot-text (cf-emacs-review-snapshot))))))
+                (when (buffer-live-p (aref replies 0)) (kill-buffer (aref replies 0)))))))
+      (delete-file script))))
+
 (ert-deftest cf-chez-peer-concurrency ()
   (skip-unless (cf-emacs-capability-p 'chez-lines))
   (require 'cf-emacs-peer)

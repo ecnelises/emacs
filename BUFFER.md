@@ -3872,6 +3872,42 @@ insertion into a preallocated gap took 0.259 and 0.257 ms. These
 measurements include undo recording and show little timing difference.
 They exclude file loading and redisplay.
 
+## Chez reads from private branches
+
+The v2 pipe uses the same detached snapshot, character offsets and
+revision checks as local Elisp peers. The editor handles UTF-16 queries
+against the requested version. A move or edit makes earlier views stale.
+The Scheme client keeps the sequence counter in the connection closure,
+checks reply order and limits both directions to 65536 bytes per frame.
+Incoming strings use a JSON decoder with UTF-8 validation. The child
+receives only the requested text. The host verifies the source again
+before preparing a review. Slots have independent review lifetimes.
+
+From the checkout with Chez on PATH, run
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-chez-peer '(0 16 100))"
+```
+
+Each trial trims two spaces on a single line of supplementary Han text
+ending in 末 and LF. The zero case has only 末, two spaces and LF. The
+benchmark checks the preview suffix, length and deferred source. Median
+milliseconds of five alternating trials on macOS arm64 Terminal with
+Chez 10.4.1 include process startup, transfer and review creation.
+
+| Han prefix MiB | Whole line via trim.ss | Tail via trim-cursor.ss |
+| ---: | ---: | ---: |
+| 0 | 26.953 | 31.484 |
+| 16 | 59.299 | 29.962 |
+| 100 | 243.869 | 32.805 |
+
+Short lines pay extra for protocol setup and round trips. These long
+lines need one suffix read. A line consisting entirely of spaces still
+requires reading the full line across many rounds. The scripts differ
+on embedded CR. The peer follows LF line boundaries, while the streaming
+whitespace checker also treats a standalone CR as a break.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
