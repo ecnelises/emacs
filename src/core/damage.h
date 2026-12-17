@@ -78,6 +78,18 @@ size_t emacs_scroll_surface (struct emacs_surface_layout, void *pixels,
                              const struct emacs_damage *changes, uint64_t writes,
                              struct emacs_scroll_trace *trace);
 
+/* As above, with a partially repaired writer.  STALE contains only
+   tiles in bands untouched by drawing.  LATEST is a distinct, immutable
+   source for those bands.  On success the writer is complete and
+   *REPAIRED counts the stores outside the scroll copy.  On failure
+   neither image nor *REPAIRED changes.  */
+size_t emacs_repair_and_scroll (struct emacs_surface_layout, void *writer,
+                                struct emacs_scroll_blit move,
+                                struct emacs_scroll_blit verified,
+                                const struct emacs_damage *changes, uint64_t writes,
+                                struct emacs_scroll_trace *trace, const void *latest,
+                                const struct emacs_damage *stale, size_t *repaired);
+
 /* WRITES covers drawing since the preceding step, across frame boundaries.
    Set valid to zero after any untracked scroll.  SIZE_MAX leaves pixels
    unchanged and requests a normal copy.  FRAME_WRITES covers all

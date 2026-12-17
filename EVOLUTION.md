@@ -4994,6 +4994,76 @@ average and their median rose from 488.9 to 666.8 µs. This synthetic
 control excludes all painting between scrolls. It does not measure
 interactive latency.
 
+### Combining writer repair with the first scroll
+
+A cached Metal writer can miss exactly the pixels about to be replaced
+by a scroll. In atlas and verification modes the presenter can take
+ownership of the latest surface's read lock after a verified move
+matching the most recent single step. No pixel pointer is retained.
+Before painting a clip the layer restores all stale tiles in each
+intersecting band. Raw context access, an unsupported copy and the end
+of drawing require completing all remaining repairs. Failed context
+creation and generation teardown drop the lock without publishing.
+
+For a compatible first scroll, the C++ core omits a tile repair only
+if the scroll will overwrite the entire tile on every row. A destination
+band overlaps at most two source bands. The intersection of the two
+store masks inside the verified range gives the columns that can skip
+repair. Outside that range the scroll writes all columns. Partial edge
+tiles keep their margins. A stale source band reads from the locked
+previous frame. A band touched earlier in this frame reads from the
+writer in overlap-safe order. Later scrolls use the complete writer.
+
+Verification builds a separate image from the latest pixels and
+previously drawn bands, applies an ordinary row move, then compares
+the whole writer. The portable test compares the resulting pixels,
+padding, final damage and GPU plans for sparse and dense content in
+both directions. It also checks refusal when pending repairs overlap
+earlier drawing. No Elisp or Scheme migration is needed.
+
+Build and run the portable control three times on ARM64 macOS.
+
+```sh
+cmake --build out/core --target damage_bench
+for run in 1 2 3; do out/core/damage_bench; done
+```
+
+The `repair-scroll` cases alternate two writers and reverse a 32-pixel
+move on each iteration. Both paths use the same verified copy and damage
+history. The separate path repairs the writer first. Each percentile
+below is the median across three runs of 100 timed steps after 10
+warmups. Times cover repair and movement, excluding final comparison
+and any painting. Bytes count both repair and scroll stores per step.
+
+| Size and content | Bytes separate / combined | P50 µs separate / combined | P95 µs separate / combined |
+|---|---:|---:|---:|
+| 1920 × 1080 sparse | 264128 / 133568 | 8.5 / 5.5 | 8.6 / 5.6 |
+| 1920 × 1080 dense | 15847680 / 8014080 | 217.3 / 129.6 | 331.5 / 223.5 |
+| 3840 × 2160 sparse | 1090816 / 551168 | 39.6 / 21.2 | 41.0 / 22.2 |
+| 3840 × 2160 dense | 65448960 / 33070080 | 823.6 / 411.7 | 1155.5 / 808.7 |
+
+The three-line Cocoa scroll command above ran once per direction on
+e346552bb58 and this build. Each row covers 120 requests. Repair bytes
+are totals over that run and exclude scroll stores. At 120 Hz AppKit
+combined requests into roughly 60 offers. Composed translations often
+could not reuse the single-step repair path.
+
+| Lines | Hz | Repair bytes before / after | Main P95 ms before / after |
+|---:|---:|---:|---:|
+| +3 | 60 | 54222848 / 27824128 | 2.254 / 3.610 |
+| +3 | 120 | 35602432 / 35467264 | 3.279 / 3.737 |
+| −3 | 60 | 54007808 / 29452288 | 1.947 / 3.520 |
+| −3 | 120 | 34816000 / 33988608 | 1.951 / 1.805 |
+
+Main-thread P95 rose in three cases despite the lower byte counts.
+These single runs cannot establish an interactive speedup. Dense
+scrolls still write most of the destination once. Holding a read lock
+until the first move or completion of pending repairs can also affect
+scheduling. All offers resolved without Rope materialization. The
+597 × 508 windows were occluded. Cocoa remains the default. With Metal
+API validation the GUI tests passed 198 Cocoa, 207 atlas and 209
+verification cases. Verification checked 93 offscreen surfaces.
+
 ### Reducing GC mark stack traffic
 
 The collector skips runs of fixnums and nil in array entries while

@@ -113,6 +113,16 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
                       emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes,
                       emacs_scroll_trace *trace)
 {
+  return emacs_repair_and_scroll (layout, pixels, move, verified, changes,
+                                  writes, trace, nullptr, nullptr, nullptr);
+}
+
+size_t
+emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
+                         emacs_scroll_blit verified, const emacs_damage *changes,
+                         uint64_t writes, emacs_scroll_trace *trace, const void *latest,
+                         const emacs_damage *stale, size_t *repaired)
+{
   if (trace)
     trace->move.height = 0;
   if (!pixels || !changes || writes == UINT64_MAX
@@ -134,6 +144,46 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
   const size_t left = size_t (move.x) * 4, right = left + size_t (move.width) * 4;
   const uint64_t columns = (UINT64_MAX << (left / g.tile_bytes))
     & (UINT64_MAX >> (63 - (right - 1) / g.tile_bytes));
+  auto stores = [&] (size_t dst, size_t a, size_t b) {
+    if (dst >= first && dst < end && !((writes >> a | writes >> b) & 1))
+      return columns & changes->rows[reverse ? b : a];
+    return columns;
+  };
+  if (stale)
+    {
+      if (!latest || latest == pixels || !repaired)
+        return SIZE_MAX;
+      // Omit a repair only when every pixel of that stale tile will
+      // be overwritten.  Partial edge tiles must keep their margins.
+      auto remaining = *stale;
+      uint64_t whole = columns;
+      if (left % g.tile_bytes)
+        whole &= whole - 1;
+      if (right != g.row_bytes && right % g.tile_bytes)
+        whole &= ~(uint64_t (1) << ((right - 1) / g.tile_bytes));
+      const size_t bottom = size_t (move.to) + move.height;
+      for (size_t y = 0, b = 0; y < layout.height; y += g.tile_height, ++b)
+        {
+          if (!remaining.rows[b])
+            continue;
+          if ((writes >> b) & 1)
+            return SIZE_MAX;
+          const size_t stop = std::min (y + g.tile_height, layout.height);
+          if (y < move.to || stop > bottom)
+            continue;
+          // A translated band intersects at most two source bands.
+          // Rows outside the proof always copy every column.
+          const size_t lo = std::max (y, first), hi = std::min (stop, end);
+          uint64_t skip = whole;
+          if (lo < hi)
+            {
+              skip &= stores (lo, (lo - move.to + move.from) / g.tile_height, b);
+              skip &= stores (hi - 1, (hi - 1 - move.to + move.from) / g.tile_height, b);
+            }
+          remaining.rows[b] &= ~skip;
+        }
+      *repaired = emacs_surface_repair (layout, latest, pixels, &remaining);
+    }
   size_t written = 0;
   if (trace)
     *trace = {move, writes, 0, {}};
@@ -146,9 +196,11 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
       size_t row = move.to > move.from ? move.height - 1 - i : i;
       size_t src = move.from + row, dst = move.to + row;
       size_t a = src / g.tile_height, b = dst / g.tile_height;
-      uint64_t dirty = columns;
-      if (dst >= first && dst < end && !((writes >> a | writes >> b) & 1))
-        dirty &= changes->rows[reverse ? b : a];
+      uint64_t dirty = stores (dst, a, b);
+      // An omitted tile can still be a source for a different row.
+      // Only untouched bands may read from the preceding image.
+      const auto input = stale && stale->rows[a]
+        ? static_cast<const unsigned char *> (latest) : base;
       if (trace)
         trace->copied.rows[b] |= dirty;
       while (dirty)
@@ -159,7 +211,7 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
           size_t x = std::max (left, start * g.tile_bytes);
           size_t n = std::min (right, stop * g.tile_bytes) - x;
           std::memcpy (base + dst * layout.stride + x,
-                       base + src * layout.stride + x, n);
+                       input + src * layout.stride + x, n);
           written += n;
         }
     }

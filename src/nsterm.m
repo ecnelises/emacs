@@ -9912,6 +9912,8 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 #ifdef EMACS_CORE
   if ([(EmacsLayer *)[self layer] scrollSurface:srcRect to:dest])
     return;
+  /* A fallback copy also reads outside the destination clip.  */
+  [(EmacsLayer *)[self layer] finishRepair];
   ns_note_write (emacsframe, dstRect);
 #endif
 
@@ -11699,6 +11701,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   CGContextRef result = [self getTrackedContext];
 #ifdef EMACS_CORE
   /* A raw context can be written anywhere.  */
+  [presenter repairBands:UINT64_MAX writer:currentSurface];
   rawWriter = YES;
   scanBands = stepWrites = UINT64_MAX;
 #endif
@@ -11737,6 +11740,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   return NO;
 }
 
+- (void)finishRepair
+{
+  [presenter repairBands:UINT64_MAX writer:currentSurface];
+}
+
 - (void)noteWrite:(NSRect)rect
 {
   if (!useMetal || !currentSurface
@@ -11750,6 +11758,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   if (top < height && bottom > 0)
     {
       uint64_t bands = emacs_damage_bands (height, MAX (0, top), MIN (height, bottom));
+      if (bands & ~scanBands)
+        [presenter repairBands:bands writer:currentSurface];
       scanBands |= bands;
       stepWrites |= bands;
     }
@@ -11845,6 +11855,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
       if (!context)
         {
+#ifdef EMACS_CORE
+          [presenter discardRepair];
+#endif
           NSLog (@"Failed to create context for frame %@", [self delegate]);
           IOSurfaceUnlock (currentSurface, 0, nil);
           CFRelease (currentSurface);
@@ -11884,9 +11897,12 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   BOOL changed = YES;
 #ifdef EMACS_CORE
   if (displaying && presenter)
-    changed = [presenter recordChanges:currentSurface
-                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan
-                     trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
+    {
+      [self finishRepair];
+      changed = [presenter recordChanges:currentSurface
+                       bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan
+                       trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
+    }
 #endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)
@@ -11968,7 +11984,10 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 #ifdef EMACS_CORE
   if (presenter)
-    [presenter repair:destination];
+    {
+      if ([presenter repair:destination defer:metalRuns != nil])
+        return YES;
+    }
   else
 #endif
     memcpy (destinationData, sourceData, numBytes);

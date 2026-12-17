@@ -99,7 +99,9 @@ static NSUInteger repairErrors;
   /* Busy writers and their optional scroll sources are paired by index.
      A surface can be both an older writer and a newer reader.  */
   NSMutableArray *scrollReaders;
-  id pendingReader;
+  id pendingReader, repairReader;
+  struct emacs_damage remaining;
+  uint64_t pendingBands;
   struct emacs_scroll_plan latestScroll;
   struct emacs_damage latestChanges;
   struct emacs_scroll_steps steps;
@@ -218,8 +220,19 @@ static NSUInteger repairErrors;
   return result != EMACS_RASTER_BYPASS;
 }
 
+- (void)discardRepair
+{
+  if (repairReader)
+    {
+      IOSurfaceUnlock ((__bridge IOSurfaceRef)repairReader, kIOSurfaceLockReadOnly, NULL);
+      repairReader = nil;
+    }
+  pendingBands = 0;
+}
+
 - (void)dealloc
 {
+  [self discardRepair];
   emacs_raster_destroy (samples);
 }
 
@@ -238,6 +251,7 @@ static NSUInteger repairErrors;
 
 - (void)detach
 {
+  [self discardRepair];
   [layer removeFromSuperlayer];
   parent = nil;
   pending = NO;
@@ -271,37 +285,80 @@ surface_layout (IOSurfaceRef surface)
   };
 }
 
-/* A mask lives only while the corresponding surface is in the cache.
-   The first use of any new writer always copies the entire image.  */
-- (void)repair:(IOSurfaceRef)writer
+/* A new writer always gets a complete copy.  Transfer the read lock
+   only after a verified scroll matching the last single step.  A
+   composed move of several steps rarely describes the next scroll.
+   Never carry a base address across drawing calls.  */
+- (BOOL)repair:(IOSurfaceRef)writer defer:(BOOL)defer
 {
   id key = (__bridge id)writer;
   NSMutableData *mask = [stale objectForKey:key];
   struct emacs_surface_layout layout = surface_layout (writer);
-  const char *src = IOSurfaceGetBaseAddress (self.latestSurface);
-  char *dst = IOSurfaceGetBaseAddress (writer);
-  size_t bytes = emacs_surface_repair (layout, src, dst, mask.bytes);
-  if (mask)
+  if (!mask)
     {
-      [stale removeObjectForKey:key];
-      reused++;
-      copiedBytes += bytes;
-      fullBytes += layout.width * layout.height * 4;
-      if (verify)
-        for (size_t y = 0; y < layout.height; ++y)
-          if (memcmp (src + y * layout.stride, dst + y * layout.stride,
-                      layout.width * 4))
-            {
-              repairErrors++;
-              emacs_surface_repair (layout, src, dst, NULL);
-              break;
-            }
+      emacs_surface_repair (layout, IOSurfaceGetBaseAddress (self.latestSurface),
+                            IOSurfaceGetBaseAddress (writer), NULL);
+      return NO;
     }
+  [stale removeObjectForKey:key];
+  reused++;
+  fullBytes += layout.width * layout.height * 4;
+  memcpy (&remaining, mask.bytes, sizeof remaining);
+  pendingBands = 0;
+  for (unsigned i = 0; i < 64; ++i)
+    if (remaining.rows[i])
+      pendingBands |= UINT64_C (1) << i;
+  if (verify)
+    pendingBands = emacs_damage_bands (layout.height, 0, layout.height);
+  if (defer && pendingBands && !failed)
+    for (unsigned i = 0; i < latestScroll.count; ++i)
+      {
+        struct emacs_scroll_blit move = latestScroll.moves[i];
+        if (move.x == steps.move.x && move.width == steps.move.width
+            && (int64_t)move.to - move.from == (int64_t)steps.move.to - steps.move.from)
+          {
+            repairReader = latest;
+            return YES;
+          }
+      }
+  [self repairBands:UINT64_MAX writer:writer];
+  return NO;
 }
 
-/* The writer has been repaired to the latest CPU image.  A verified
-   move and the damage mask describe that same image even if the GPU
-   skipped it.  Only verification builds a separate reference copy.  */
+/* A clip is announced before drawing.  Repair the whole intersecting
+   band once, so subsequent calls never overwrite newly drawn pixels.  */
+- (void)repairBands:(uint64_t)bands writer:(IOSurfaceRef)writer
+{
+  bands &= pendingBands;
+  if (!bands)
+    return;
+  struct emacs_damage subset = {0};
+  pendingBands &= ~bands;
+  for (uint64_t todo = bands; todo; todo &= todo - 1)
+    {
+      unsigned band = __builtin_ctzll (todo);
+      subset.rows[band] = remaining.rows[band];
+      remaining.rows[band] = 0;
+    }
+  struct emacs_surface_layout layout = surface_layout (writer);
+  const char *src = IOSurfaceGetBaseAddress (self.latestSurface);
+  char *dst = IOSurfaceGetBaseAddress (writer);
+  copiedBytes += emacs_surface_repair (layout, src, dst, &subset);
+  if (verify)
+    for (size_t y = 0; y < layout.height; ++y)
+      if ((bands & emacs_damage_bands (layout.height, y, y + 1))
+          && memcmp (src + y * layout.stride, dst + y * layout.stride, layout.width * 4))
+        {
+          repairErrors++;
+          memcpy (dst + y * layout.stride, src + y * layout.stride, layout.width * 4);
+        }
+  if (!pendingBands)
+    [self discardRepair];
+}
+
+/* For the first tracked scroll, stale source bands can be read
+   directly from the locked preceding image.  Verification constructs
+   an independently repaired writer before making the ordinary move.  */
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
         writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another
          trace:(struct emacs_scroll_trace *)trace
@@ -317,10 +374,23 @@ surface_layout (IOSurfaceRef surface)
   size_t width = (size_t)move.width * 4;
   scrollRequested += width * move.height;
   NSMutableData *expected = nil;
+  const void *previous = repairReader
+    ? IOSurfaceGetBaseAddress ((__bridge IOSurfaceRef)repairReader) : NULL;
+  NSMutableData *reference = nil;
+  if (previous && verify)
+    {
+      reference = [NSMutableData dataWithBytes:data length:layout.stride * layout.height];
+      /* Include even clean tiles in the independent reference.
+         Only bands already drawn can differ from the latest image.  */
+      for (size_t y = 0; y < layout.height; ++y)
+        if (!(bands & emacs_damage_bands (layout.height, y, y + 1)))
+          memcpy ((char *)reference.mutableBytes + y * layout.stride,
+                  (const char *)previous + y * layout.stride, layout.width * 4);
+    }
   const struct emacs_scroll_blit last = steps.move;
   BOOL repeat = last.x == move.x && last.width == move.width
     && last.from == move.from && last.to == move.to && last.height == move.height;
-  if (verify && (latestScroll.count || repeat))
+  if (verify && !reference && (latestScroll.count || repeat))
     {
       expected = [NSMutableData dataWithLength:width * move.height];
       for (size_t i = 0; i < move.height; ++i)
@@ -333,8 +403,20 @@ surface_layout (IOSurfaceRef surface)
      describe the current move, including inside an open writer.  */
   if (!another || !repeat)
     for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
-      written = emacs_scroll_surface (layout, data, move, latestScroll.moves[i],
-                                      &latestChanges, bands, trace);
+      {
+        size_t repaired = 0;
+        written = emacs_repair_and_scroll (layout, data, move, latestScroll.moves[i],
+                                           &latestChanges, bands, trace, previous,
+                                           previous ? &remaining : NULL, &repaired);
+        copiedBytes += repaired;
+      }
+  if (previous)
+    {
+      if (written == SIZE_MAX)
+        [self repairBands:UINT64_MAX writer:writer];
+      else
+        [self discardRepair];
+    }
   if (written == SIZE_MAX && repeat)
     written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps, bands, trace);
   else
@@ -345,7 +427,23 @@ surface_layout (IOSurfaceRef surface)
   if (written != SIZE_MAX)
     {
       scrollWritten += written;
-      if (expected)
+      if (reference)
+        {
+          char *start = (char *)reference.mutableBytes + move.x * 4UL;
+          for (size_t i = 0; i < move.height; ++i)
+            {
+              size_t y = move.to > move.from ? move.height - 1 - i : i;
+              memcpy (start + (move.to + y) * layout.stride,
+                      start + (move.from + y) * layout.stride, width);
+            }
+          if (memcmp (data, reference.bytes, reference.length))
+            {
+              repairErrors++;
+              trace->move.height = 0;
+              memcpy (data, reference.bytes, reference.length);
+            }
+        }
+      else if (expected)
         for (size_t y = 0; y < move.height; ++y)
           {
             unsigned char *dst = data + (move.to + y) * layout.stride + move.x * 4UL;

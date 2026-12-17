@@ -71,7 +71,7 @@ scroll_writer (unsigned width)
       struct emacs_scroll_blit last = {x, from, to, count, height - step};
       for (unsigned y = 0; y < height; ++y)
         {
-          memset (old + y * stride, y % step, stride);
+          memset (old + y * stride, trial % 3 ? y % step : y, stride);
           old[y * stride + 4 * ((trial * 79 + y * 5) % width)] = y;
         }
       memcpy (now, old, bytes);
@@ -108,6 +108,34 @@ scroll_writer (unsigned width)
           CHECK (trace.move.height == move.height);
           CHECK (!memcmp (ref, work, bytes));
 
+          // Simulate an older writer with unrelated stale bands.  The
+          // cursor band was repaired before the cursor was drawn.
+          struct emacs_damage stale;
+          memcpy (work, now, bytes);
+          for (unsigned y = 0; y < height; ++y)
+            if (!(writes & emacs_damage_bands (height, y, y + 1)))
+              {
+                if (trial & 2)
+                  memset (work + y * stride, 0xa7, width * 4);
+                else
+                  work[y * stride + (trial * 83 + y * 5) % (width * 4)] ^= 97;
+              }
+          emacs_surface_diff (layout, now, work, UINT64_MAX, &stale);
+          size_t repaired = SIZE_MAX;
+          CHECK (emacs_repair_and_scroll (layout, work, move, match, &changes,
+                                          writes, &trace, old, &stale, &repaired)
+                 <= 4 * count * move.height);
+          CHECK (repaired < 4 * width * height);
+          CHECK (!memcmp (work, ref, bytes));
+          // A pending repair overlapping drawing must fail atomically.
+          struct emacs_damage invalid;
+          memset (&invalid, 0xff, sizeof invalid);
+          size_t unchanged = SIZE_MAX;
+          CHECK (emacs_repair_and_scroll (layout, work, move, match, &changes,
+                                          writes, NULL, old, &invalid, &unchanged)
+                 == SIZE_MAX);
+          CHECK (unchanged == SIZE_MAX && !memcmp (work, ref, bytes));
+
           // Include an unrelated proposal.  It cannot inherit the
           // tracked translation even when both moves span the same rows.
           struct emacs_scroll_blit other = move;
@@ -134,6 +162,41 @@ scroll_writer (unsigned width)
   free (now);
   free (ref);
   free (work);
+  return 0;
+}
+
+static int
+dense_repair_scroll (void)
+{
+  enum { width = 1024, height = 512, step = 8, stride = width * 4 + 13 };
+  struct emacs_surface_layout layout = {width, height, stride};
+  struct emacs_damage stale;
+  memset (&stale, 0xff, sizeof stale);
+  unsigned char *latest = malloc (height * stride), *writer = malloc (height * stride);
+  CHECK (latest && writer);
+  for (unsigned y = 0; y < height; ++y)
+    memset (latest + y * stride, y, stride);
+  for (unsigned down = 0; down <= 1; ++down)
+    {
+      unsigned from = down ? 0 : step, to = step - from;
+      struct emacs_scroll_blit move = {0, from, to, width, height - step};
+      struct emacs_scroll_trace trace;
+      memset (writer, 0x5c, height * stride);
+      size_t repaired = 0;
+      size_t copied = emacs_repair_and_scroll (layout, writer, move, move, &stale,
+                                                0, &trace, latest, &stale, &repaired);
+      CHECK (copied == (height - step) * width * 4);
+      CHECK (repaired == step * width * 4);
+      for (unsigned y = 0; y < height; ++y)
+        {
+          unsigned src = y >= to && y < to + move.height ? y - to + from : y;
+          CHECK (!memcmp (writer + y * stride, latest + src * stride, width * 4));
+          for (unsigned x = width * 4; x < stride; ++x)
+            CHECK (writer[y * stride + x] == 0x5c);
+        }
+    }
+  free (latest);
+  free (writer);
   return 0;
 }
 
@@ -345,7 +408,8 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return unchanged_scroll () || scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
+  return dense_repair_scroll () || unchanged_scroll ()
+    || scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
     || repeated_scroll (1024, 263, 320) || repeated_scroll (1194, 1016, 80)
     || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
     || exercise (1024, 512)

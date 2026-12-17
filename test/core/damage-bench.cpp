@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -108,6 +109,66 @@ scroll (unsigned width, bool dense, bool compare)
   return pixels;
 }
 
+// Alternate two writers.  The idle one is missing exactly the last
+// frame's changes.  Include both repair and scroll in the timed section.
+static std::vector<unsigned char>
+repair_scroll (unsigned width, bool dense, bool fused)
+{
+  using namespace std::chrono;
+  unsigned height = width * 9 / 16;
+  const emacs_surface_layout layout {width, height, width * 4};
+  std::vector<unsigned char> latest (layout.stride * height);
+  for (unsigned y = 0; y < height; ++y)
+    for (unsigned x = 0; x < layout.stride; ++x)
+      latest[y * layout.stride + x] = (dense || x < 64) ? y : (y % 32) ^ x;
+  auto writer = latest;
+  std::vector<double> samples;
+  size_t total = 0;
+  emacs_damage stale {};
+  emacs_scroll_blit verified {};
+  for (unsigned i = 0; i < 110; ++i)
+    {
+      unsigned from = i % 2 ? 32 : 0, to = 32 - from;
+      emacs_scroll_blit move {0, from, to, width, height - 32};
+      emacs_scroll_trace trace {};
+      size_t repaired = 0, copied;
+      const auto start = steady_clock::now ();
+      if (!i)
+        {
+          copied = layout.stride * move.height;
+          std::memmove (writer.data () + to * layout.stride,
+                        writer.data () + from * layout.stride, copied);
+        }
+      else if (fused)
+        copied = emacs_repair_and_scroll (layout, writer.data (), move, verified,
+                                          &stale, 0, &trace, latest.data (), &stale, &repaired);
+      else
+        {
+          repaired = emacs_surface_repair (layout, latest.data (), writer.data (), &stale);
+          copied = emacs_scroll_surface (layout, writer.data (), move, verified,
+                                         &stale, 0, &trace);
+        }
+      duration<double, std::micro> elapsed = steady_clock::now () - start;
+      emacs_scroll_plan plan {1, {move}};
+      emacs_surface_finish (layout, latest.data (), writer.data (), UINT64_MAX,
+                            i ? &trace : nullptr, 0, &stale, &plan);
+      if (copied == SIZE_MAX || plan.count != 1)
+        std::abort ();
+      verified = plan.moves[0];
+      latest.swap (writer);
+      if (i >= 10)
+        {
+          samples.push_back (elapsed.count ());
+          total += repaired + copied;
+        }
+    }
+  std::sort (samples.begin (), samples.end ());
+  std::printf ("%u repair-scroll %s %s p50 %.1f us p95 %.1f us %zu bytes\n", width,
+               dense ? "dense" : "sparse", fused ? "fused" : "separate",
+               samples[49], samples[94], total / 100);
+  return latest;
+}
+
 int
 main ()
 {
@@ -120,6 +181,9 @@ main ()
           return 1;
         auto moved = scroll (width, full, false);
         if (moved != scroll (width, full, true))
+          return 1;
+        if (moved != repair_scroll (width, full, false)
+            || moved != repair_scroll (width, full, true))
           return 1;
       }
 }

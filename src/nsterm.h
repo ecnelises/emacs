@@ -778,6 +778,7 @@ enum ns_return_frame_mode
 - (CGContextRef) getContext;
 - (CGContextRef) getTrackedContext;
 #ifdef EMACS_CORE
+- (void)finishRepair;
 - (void)noteWrite:(NSRect)rect;
 - (BOOL)scrollSurface:(NSRect)source to:(NSPoint)dest;
 - (EmacsMetalRecorder *)glyphRunsForContext:(CGContextRef)ctx;
