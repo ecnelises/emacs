@@ -19,8 +19,8 @@
       (read-event nil nil remaining)
       (setq remaining (- seconds (float-time (time-since start)))))))
 
-(defun core-scroll-step ()
-  (forward-line 1)
+(defun core-scroll-step (lines)
+  (unless (zerop (forward-line lines)) (error "Incomplete scroll step"))
   (set-window-start nil (point))
   (redisplay t))
 
@@ -44,8 +44,8 @@
                                 (plist-get call :self-ms) ""))
              'external-debugging-output))))
 
-(defun core-scroll-sample (hz)
-  "Scroll one line per request on a schedule of HZ requests per second."
+(defun core-scroll-sample (hz lines)
+  "Scroll LINES physical lines per request on a schedule of HZ requests per second."
   (let ((period (/ 1.0 hz))
         ;; Two ringfuls suffice for this fixture.  A full buffer signals
         ;; before overwriting any part of the history.
@@ -55,6 +55,7 @@
         (pending (make-hash-table :test #'eql)) (offered 0)
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
+    (when (< lines 0) (forward-line (* -120 lines)))
     (set-window-start nil (point))
     (redisplay t)
     (core-scroll-wait 0.2)
@@ -68,7 +69,7 @@
     (dotimes (i 120)
       (let ((start (current-time)))
         (when (= i 119) (setq elapsed (float-time (time-since started))))
-        (jank-profiler-call 'benchmark #'core-scroll-step)
+        (jank-profiler-call 'benchmark #'core-scroll-step lines)
         (push (* 1000.0 (float-time (time-since start))) timings)
         (unless (and (= (point) (window-start))
                      (internal--buffer-view-deferred-p))
@@ -120,8 +121,8 @@
     (while (cdr display-times)
       (push (/ (- (cadr display-times) (car display-times)) 1e6) gaps)
       (pop display-times))
-    (princ (format "Scroll backend=%s hz=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S offered=%d unresolved=%d materializations=%d\n"
-                   (or (getenv "EMACS_COCOA_METAL") "cocoa") hz
+    (princ (format "Scroll backend=%s hz=%d lines=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S offered=%d unresolved=%d materializations=%d\n"
+                   (or (getenv "EMACS_COCOA_METAL") "cocoa") hz lines
                    (/ 119.0 elapsed) visible (frame-pixel-width) (frame-pixel-height)
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (hash-table-count pending) materialized)
@@ -151,12 +152,15 @@
         (delete-other-windows)
         (switch-to-buffer (get-buffer-create "*scroll*"))
         (setq-local truncate-lines t mode-line-format nil)
-        (dotimes (i 320)
-          (insert (format "%04d  (defun 处理文本-%d (输入)   ; 日本語 한글 𠀀 👩‍💻\n" i i)))
-        (internal--buffer-snapshot)
-        (select-frame-set-input-focus (selected-frame))
-        (core-scroll-wait 0.5)
-        (mapc #'core-scroll-sample '(60 120))
+        (let ((lines (string-to-number (or (getenv "EMACS_BENCH_SCROLL_LINES") "1"))))
+          (unless (and (integerp lines) (<= 1 (abs lines) 32))
+            (error "Expected a nonzero step of up to 32 lines"))
+          (dotimes (i (max 320 (+ 160 (* 120 (abs lines)))))
+            (insert (format "%04d  (defun 处理文本-%d (输入)   ; 日本語 한글 𠀀 👩‍💻\n" i i)))
+          (internal--buffer-snapshot)
+          (select-frame-set-input-focus (selected-frame))
+          (core-scroll-wait 0.5)
+          (dolist (hz '(60 120)) (core-scroll-sample hz lines)))
         (kill-emacs 0))
     (error
      (princ (format "Scroll failed %S\n" err) 'external-debugging-output)

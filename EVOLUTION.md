@@ -4829,6 +4829,68 @@ editing. The Cocoa regression checks two chains of 16 advances against
 full redraws across a 340-point strip including the bottom row. It
 also checks that no scroll copy runs inside layout for these steps.
 
+### Forced scrolling in both directions
+
+The selected GUI window can reuse rows across a multi-line forced
+start with point at the new physical line boundary. Forward movement
+looks up the first reusable row and lays out the newly exposed tail.
+Backward movement uses Rope line numbers to reject distant jumps,
+lays out the prefix, and checks that both iterator offsets match the
+old start before copying anything. The copy uses actual row heights
+and clips the destination at the bottom pixel. The new prefix must
+locate the cursor. A changed buffer, nested redisplay during prefix
+layout or missing coverage forces a retry with full layout.
+
+This extends the one-row path above. The same exclusions for active
+regions, line numbers, scroll hooks and margins apply. The live matrix
+and pixels remain untouched by the copy. Frame update still decides
+whether to issue a scroll blit. There are no Elisp or Scheme API changes.
+The private scroll benchmark accepts a signed step from 1 to 32 lines
+in either direction. The default remains one line forward.
+
+Use this revision's driver and probe with both d739cedf1d2 and the
+new build. Repeat the following three times for each build.
+
+```sh
+for step in 3 -3; do
+  EMACS_BENCH_SCROLL_LINES=$step EMACS_COCOA_METAL=atlas \
+    "$PWD/out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" \
+    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
+done
+```
+
+Each rate uses 120 timed requests. The table reports the median of
+the three per-process percentiles in milliseconds on ARM64 macOS.
+
+| Lines | Hz | Layout self P95 before / after | Main P50 before / after | Main P95 before / after | Main P99 before / after |
+|---:|---:|---:|---:|---:|---:|
+| +3 | 60 | 2.475 / 0.507 | 2.453 / 3.204 | 3.724 / 4.182 | 4.197 / 4.592 |
+| +3 | 120 | 1.418 / 0.421 | 1.844 / 1.122 | 3.905 / 1.727 | 4.444 / 1.925 |
+| −3 | 60 | 2.501 / 0.477 | 2.763 / 1.404 | 4.049 / 2.170 | 4.203 / 2.618 |
+| −3 | 120 | 1.329 / 0.407 | 1.890 / 1.256 | 2.599 / 4.249 | 3.606 / 4.868 |
+
+Layout P95 fell in all four cases. Total request P95 rose for forward
+60 Hz and backward 120 Hz. The forward 60 Hz runs ranged from 2.128 to
+4.340 ms after the change, with damage processing inside some timed
+requests and outside others. One backward request spent 18.494 ms of
+21.848 ms marking objects. Measure frame scheduling and GC separately
+before drawing conclusions about overall scrolling speed.
+
+The 597 × 508 windows were occluded. All offers resolved and the
+profiler recorded no Rope materializations. This measures main-thread
+work and cannot establish visible presentation intervals or justify
+a switch to Metal by default.
+
+The GUI tests passed 198 cases with Cocoa, 207 with atlas and 209
+with verification. Metal API validation was enabled. The renderer
+verified 90 offscreen surfaces. The forced scroll regression compares
+a full-height 340-point strip, cursor position, window end and scrollbar
+thumb with a full redraw after chains of 16 steps in both directions
+using mixed scripts, emoji and varying font sizes. It checks that
+pixel copies stay outside layout and that text edits, scroll hooks
+and line numbers prevent reuse.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

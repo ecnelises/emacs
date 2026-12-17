@@ -20848,12 +20848,11 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       if (!window_start_acceptable_p (window, CHARPOS (startp)))
 	goto ignore_start;
 
-      /* A forced start normally needs a full desired matrix to move
-         point back into view.  For one forward step with point at
-         the new line start, locate the cursor in the old second row
-         before copying.  Never use the old end for window queries.  */
-      if (reuse_start && CHARPOS (startp) == PT && PT > BEGV
-          && FETCH_BYTE (PT_BYTE - 1) == '\n'
+      /* A forced physical start with point at its beginning can reuse
+         full rows in either direction.  Resolve the cursor in the
+         first retained row or in the freshly laid out prefix.  */
+      if (reuse_start && CHARPOS (startp) == PT
+          && (PT == BEGV || FETCH_BYTE (PT_BYTE - 1) == '\n')
           && w->current_matrix->buffer == current_buffer
           && w->current_matrix->begv == BEGV && w->current_matrix->zv == ZV
           && !window_outdated (w) && !windows_or_buffers_changed
@@ -20862,27 +20861,17 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
           && !FRAME_GARBAGED_P (f) && !current_buffer->clip_changed
           && !window_wants_header_line (w) && !window_wants_tab_line (w)
           && w->current_matrix->nrows > 2
-          && !w->current_matrix->rows[0].mode_line_p)
+          && w->current_matrix->rows[0].enabled_p
+          && !w->current_matrix->rows[0].mode_line_p
+          && try_window_reusing_current_matrix (w, true))
         {
-          struct glyph_row *row = MATRIX_FIRST_TEXT_ROW (w->current_matrix) + 1;
-          if (row->enabled_p && row->displays_text_p && !row->continued_p
-              && !MATRIX_ROW_CONTINUATION_LINE_P (row) && !row->reversed_p
-              && !row->mode_line_p && w->current_matrix->rows[0].enabled_p
-              && MATRIX_ROW_START_CHARPOS (row - 1) < PT
-              && MATRIX_ROW_START_CHARPOS (row) == PT
-              && MATRIX_ROW_END_CHARPOS (row) > PT
-              && MATRIX_ROW_BOTTOM_Y (row) < window_text_bottom_y (w)
-              && set_cursor_from_row (w, row, w->current_matrix, 0, 0, 0, 0)
-              && try_window_reusing_current_matrix (w, true))
+          if (f->fonts_changed)
             {
-              if (f->fonts_changed)
-                {
-                  w->force_start = true;
-                  goto need_larger_matrices;
-                }
-              reuse_tail = true;
-              goto done;
+              w->force_start = true;
+              goto need_larger_matrices;
             }
+          reuse_tail = true;
+          goto done;
         }
 
       /* Redisplay, then check if cursor has been set during the
@@ -21889,22 +21878,26 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
    rows.  Leave the live matrix and pixels alone until update_window.
    There is no allocation or Lisp callback in the copy loop.  */
 static bool
-stage_forward_rows (struct window *w, int count)
+stage_scroll_rows (struct window *w, int from, int to, int count, int y, int bottom)
 {
 #ifndef HAVE_WINDOW_SYSTEM
   return false;
 #else
-  struct glyph_row *src = w->current_matrix->rows + 1;
-  struct glyph_row *dst = w->desired_matrix->rows;
-  if (count <= 0 || count >= w->desired_matrix->nrows
-      || count >= w->current_matrix->nrows)
+  if (count <= 0 || from < 0 || to < 0
+      || from > w->current_matrix->nrows - count
+      || to > w->desired_matrix->nrows - count)
     return false;
+  struct glyph_row *src = w->current_matrix->rows + from;
+  struct glyph_row *dst = w->desired_matrix->rows + to;
+  int dy = y - src->y;
 
   for (int i = 0; i < count; ++i)
     {
       if (!src[i].enabled_p || src[i].mode_line_p || src[i].clip
           || src[i].mouse_face_p || src[i].stipple_p
-          || src[i].visible_height != src[i].height)
+          || src[i].height <= 0 || src[i].visible_height != src[i].height
+          || src[i].y + dy >= bottom
+          || (i && src[i].y != MATRIX_ROW_BOTTOM_Y (&src[i - 1])))
         return false;
       for (int a = 0; a < LAST_AREA; ++a)
         if (src[i].used[a] < 0
@@ -21924,7 +21917,8 @@ stage_forward_rows (struct window *w, int count)
         if (src[i].used[a])
           memcpy (dst[i].glyphs[a], src[i].glyphs[a],
                   src[i].used[a] * sizeof (struct glyph));
-      dst[i].y -= src->y;
+      dst[i].y += dy;
+      dst[i].visible_height = min (dst[i].height, bottom - dst[i].y);
       if (dst[i].fringe_bitmap_periodic_p)
         dst[i].redraw_fringe_bitmaps_p = true;
     }
@@ -21933,11 +21927,74 @@ stage_forward_rows (struct window *w, int count)
 #endif
 }
 
+/* Reject long backwards jumps before laying out the exposed prefix.
+   Restrict reuse to physical line boundaries in the same Unicode root.
+   The actual iterator must still align with the old first row.  */
+static bool
+backward_rows_overlap (struct window *w, struct glyph_row *first)
+{
+#ifdef EMACS_CORE
+  const struct emacs_rope *root = current_buffer_rope ();
+  size_t old_line, new_line;
+  return root && first->displays_text_p && !first->continued_p
+    && !MATRIX_ROW_CONTINUATION_LINE_P (first) && !first->reversed_p
+    && first->start.dpvec_index < 0 && first->start.overlay_string_index < 0
+    && first->start.pos.charpos == MATRIX_ROW_START_CHARPOS (first)
+    && MATRIX_ROW_START_CHARPOS (first) > PT
+    && FETCH_BYTE (MATRIX_ROW_START_BYTEPOS (first) - 1) == '\n'
+    && emacs_rope_line_at (root, MATRIX_ROW_START_CHARPOS (first) - BEG, &old_line)
+    && emacs_rope_line_at (root, PT - BEG, &new_line)
+    && w->window_end_vpos > 0 && old_line > new_line
+    && old_line - new_line < (size_t) w->window_end_vpos;
+#else
+  return false;
+#endif
+}
+
+/* The new prefix is complete.  Retain old rows down to the bottom
+   pixel, clipping the destination only.  Never copy the old partial
+   row or let a nested redisplay change the source of the copy.  */
+static bool
+stage_backward_rows (struct window *w, struct it *it, unsigned int pass)
+{
+  if (redisplay_counter != pass || window_outdated (w)
+      || w->current_matrix->buffer != current_buffer
+      || w->current_matrix->begv != BEGV || w->current_matrix->zv != ZV
+      || it->current.overlay_string_index >= 0 || it->current.dpvec_index >= 0
+      || current_buffer->clip_changed || windows_or_buffers_changed
+      || w->cursor.vpos != 0 || it->vpos <= 0 || it->current_y <= 0
+      || it->current_y >= it->last_visible_y || it->f->fonts_changed)
+    return false;
+  struct glyph_row *src = w->current_matrix->rows;
+  if (IT_CHARPOS (*it) != MATRIX_ROW_START_CHARPOS (src)
+      || IT_BYTEPOS (*it) != MATRIX_ROW_START_BYTEPOS (src))
+    return false;
+  struct glyph_row *limit = MATRIX_BOTTOM_TEXT_ROW (w->current_matrix, w);
+  int remaining = it->last_visible_y - it->current_y;
+  int count = 0;
+  for (struct glyph_row *row = src; row < limit; ++row)
+    {
+      if (!row->enabled_p || !row->displays_text_p || row->mode_line_p)
+        return false;
+      ++count;
+      if (MATRIX_ROW_BOTTOM_Y (row) - src->y >= remaining)
+        break;
+    }
+  if (!count || MATRIX_ROW_BOTTOM_Y (&src[count - 1]) - src->y < remaining
+      || it->vpos + count > MATRIX_BOTTOM_TEXT_ROW (w->desired_matrix, w)
+                            - w->desired_matrix->rows
+      || !stage_scroll_rows (w, 0, it->vpos, count, it->current_y, it->last_visible_y))
+    return false;
+  adjust_window_ends (w, MATRIX_ROW (w->desired_matrix, it->vpos + count - 1), false);
+  invalidate_window_end (w);
+  return true;
+}
+
 /* Try redisplay of window W showing an unchanged buffer with a
    different window start than the last time it was displayed by
    reusing its current matrix.  Value is true if successful.
-   W->start is the new window start.  STAGE is for a forced forward
-   step with point in the first retained row.  */
+   W->start is the new window start.  STAGE is for a forced start
+   with point on the first line.  Leave pixel moves to frame update.  */
 
 static bool
 try_window_reusing_current_matrix (struct window *w, bool stage)
@@ -22023,7 +22080,8 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
 
   if (CHARPOS (new_start) <= CHARPOS (start))
     {
-      if (stage)
+      unsigned int pass = redisplay_counter;
+      if (stage && (start_vpos || !backward_rows_overlap (w, start_row)))
         return false;
 
       /* Don't use this method if the display starts with an ellipsis
@@ -22051,6 +22109,8 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
 	     work to start copying with the following row.  */
 	  while (IT_CHARPOS (it) > CHARPOS (start))
 	    {
+              if (stage)
+                return false;
 	      /* Advance to the next row as the "start".  */
 	      start_row++;
 	      start = start_row->minpos;
@@ -22079,8 +22139,12 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
 	  it.glyph_row->reversed_p = false;
 	  if (display_line (&it, -1))
 	    last_text_row = it.glyph_row - 1;
-
+          if (stage && pass != redisplay_counter)
+            return false;
 	}
+
+      if (stage)
+        return stage_backward_rows (w, &it, pass);
 
       /* A value of current_y < last_visible_y means that we stopped
 	 at the previous window start, which in turn means that we
@@ -22208,19 +22272,31 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
 
       /* Find the row starting at new_start, if there is one.  Don't
 	 reuse a partially visible line at the end.  */
+      bottom_row = MATRIX_BOTTOM_TEXT_ROW (w->current_matrix, w);
       first_reusable_row = start_row;
-      while (first_reusable_row->enabled_p
+      while (first_reusable_row < bottom_row && first_reusable_row->enabled_p
 	     && MATRIX_ROW_BOTTOM_Y (first_reusable_row) < yb
 	     && (MATRIX_ROW_START_CHARPOS (first_reusable_row)
 		 < CHARPOS (new_start)))
 	++first_reusable_row;
 
       /* Give up if there is no row to reuse.  */
-      if (MATRIX_ROW_BOTTOM_Y (first_reusable_row) >= yb
+      if (first_reusable_row == bottom_row
+          || MATRIX_ROW_BOTTOM_Y (first_reusable_row) >= yb
 	  || !first_reusable_row->enabled_p
 	  || (MATRIX_ROW_START_CHARPOS (first_reusable_row)
 	      != CHARPOS (new_start)))
 	return false;
+
+      if (stage && (start_vpos || first_reusable_row == start_row
+                    || !first_reusable_row->displays_text_p
+                    || first_reusable_row->continued_p || first_reusable_row->reversed_p
+                    || MATRIX_ROW_CONTINUATION_LINE_P (first_reusable_row)
+                    || MATRIX_ROW_START_CHARPOS (first_reusable_row - 1) >= PT
+                    || MATRIX_ROW_END_CHARPOS (first_reusable_row) <= PT
+                    || !set_cursor_from_row (w, first_reusable_row,
+                                             w->current_matrix, 0, 0, 0, 0)))
+        return false;
 
       /* We can reuse fully visible rows beginning with
          first_reusable_row to the end of the window.  Set
@@ -22228,7 +22304,8 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
          Set pt_row to the row containing point, if there is any.  */
       pt_row = NULL;
       for (first_row_to_display = first_reusable_row;
-	   MATRIX_ROW_BOTTOM_Y (first_row_to_display) < yb;
+	   first_row_to_display < bottom_row && first_row_to_display->enabled_p
+           && MATRIX_ROW_BOTTOM_Y (first_row_to_display) < yb;
 	   ++first_row_to_display)
 	{
 	  if (PT >= MATRIX_ROW_START_CHARPOS (first_row_to_display)
@@ -22239,7 +22316,8 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
 	    pt_row = first_row_to_display;
 	}
 
-      if (first_row_to_display->y >= yb)
+      if (first_row_to_display == bottom_row || !first_row_to_display->enabled_p
+          || first_row_to_display->y >= yb)
 	return false;
 
       /* Start displaying at the start of first_row_to_display.  */
@@ -22255,9 +22333,8 @@ try_window_reusing_current_matrix (struct window *w, bool stage)
       /* Display lines beginning with first_row_to_display in the
          desired matrix.  Set last_text_row to the last row displayed
          that displays text.  */
-      if (stage && (start_vpos != 0 || nrows_scrolled != 1
-                    || pt_row != first_reusable_row
-                    || !stage_forward_rows (w, it.vpos)))
+      if (stage && (pt_row != first_reusable_row
+                    || !stage_scroll_rows (w, nrows_scrolled, 0, it.vpos, 0, yb)))
         return false;
       it.glyph_row = MATRIX_ROW (w->desired_matrix, it.vpos);
       if (pt_row == NULL)
