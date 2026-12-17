@@ -211,6 +211,9 @@ enum { GAP_BYTES_DFL = 2000 };
 extern void discard_buffer_view (struct buffer *);
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define HAVE_DEFERRED_BUFFER_VIEW 1
+# if defined __APPLE__ || defined __linux__
+#  define HAVE_MAPPED_BUFFER_VIEW 1
+# endif
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
 
@@ -250,7 +253,7 @@ struct buffer_text
        into a buffer's text to functions that malloc.  */
     /* NULL in a live deferred view.  Only its full root holds text.  */
     unsigned char *beg;
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+#ifdef HAVE_MAPPED_BUFFER_VIEW
     /* Page-rounded allocation size, zero for malloc and dumped text.  */
     size_t mapped_bytes;
 #endif

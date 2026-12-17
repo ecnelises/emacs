@@ -57,11 +57,15 @@ struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);
-/* Freeze private anonymous editor memory, stable for this call only.
-   Never pass file mappings or shared memory.  Subsequent writes to the
-   original allocation cannot change the returned version.  */
-struct emacs_rope *emacs_rope_from_staging (const unsigned char *data,
-                                           size_t bytes, size_t *allocated);
+#if defined __APPLE__ || defined __linux__
+/* Transfer an exclusive private anonymous mapping on success only.
+   BASE and SIZE must be page aligned.  OFFSET and BYTES delimit the
+   decoded input.  SIZE_MAX skips the expected character count check.
+   On failure the caller still owns the complete, unmodified mapping.  */
+struct emacs_rope *emacs_rope_take_mapping (unsigned char *base, size_t size,
+                                           size_t offset, size_t bytes,
+                                           size_t characters, size_t *allocated);
+#endif
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
                                       const unsigned char *left, size_t left_size,

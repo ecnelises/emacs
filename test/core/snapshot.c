@@ -4,6 +4,10 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+#if defined __APPLE__ || defined __linux__
+# include <sys/mman.h>
+# include <unistd.h>
+#endif
 #ifdef __APPLE__
 # include <mach/mach.h>
 # include <mach/mach_vm.h>
@@ -729,34 +733,43 @@ static int
 staging (void)
 {
   size_t n = 5 * 1024 * 1024 + 17, allocated;
-  unsigned char *area = malloc (n + 3), *expected = malloc (n);
-  CHECK (area && expected);
-  unsigned char *input = area + 3;
+  unsigned char *copy = malloc (n + 3), *expected = malloc (n);
+  CHECK (copy && expected);
+  unsigned char *input = copy + 3;
   for (size_t i = 0; i < n; ++i)
     expected[i] = 'a' + i % 26;
-  /* Scalars straddle leaf and mapping boundaries.  */
   for (size_t i = 32767; i + 4 <= n; i += 32768)
     memcpy (expected + i, "\xf0\x9f\x98\x80", 4);
-  memcpy (input, expected, n);
-  input[n - 1] = 0xff;
-  CHECK (!emacs_rope_from_staging (input, n, &allocated) && !allocated);
-  input[n - 1] = expected[n - 1];
-  struct emacs_rope *root = emacs_rope_from_staging (input, n, &allocated);
-  CHECK (root && allocated >= n);
-#ifdef __APPLE__
-  CHECK (emacs_rope_copied (root) <= 2 * EMACS_ROPE_BLOCK_BYTES);
-  size_t at = 2 * 1024 * 1024, available;
-  const unsigned char *view = emacs_rope_span (root, at, &available);
-  vm_page_info_basic_data_t source, frozen;
-  CHECK (view && view != input + at && available);
-  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
-  CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
-  input[at] = '!';
-  CHECK (view[0] == expected[at]);
-  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
-  CHECK (source.object_id != frozen.object_id || source.offset != frozen.offset);
+#if defined __APPLE__ || defined __linux__
+  size_t page = getpagesize (), size = (n + 3 + page - 1) / page * page;
+  unsigned char *area = mmap (NULL, size, PROT_READ | PROT_WRITE,
+                              MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (area != MAP_FAILED);
+  /* The first window ends inside this four-byte character.  */
+  size_t cross = 1024 * 1024 - 5;
+  memcpy (expected + cross, "\xf0\xa0\x80\x80", 4);
+  memcpy (area + 3, expected, n);
+  area[n + 2] = 0xff;
+  CHECK (!emacs_rope_take_mapping (area, size, 3, n, SIZE_MAX, &allocated)
+         && !allocated);
+  area[n + 2] = expected[n - 1];
+  CHECK (!emacs_rope_take_mapping (area, size, 3, n, n, &allocated) && !allocated);
+  CHECK (!emacs_rope_take_mapping (area, size, size, n, SIZE_MAX, &allocated));
+  CHECK (!memcmp (area + 3, expected, n));
+  struct emacs_rope *root = emacs_rope_take_mapping (area, size, 3, n,
+                                                    SIZE_MAX, &allocated);
+  CHECK (root && allocated >= size && !emacs_rope_copied (root));
+  size_t available;
+  for (size_t i = 0; i < n; i += available)
+    CHECK (emacs_rope_span (root, i, &available) == area + 3 + i && available);
+  /* A leaf crossing a mapping boundary must retain both windows.  */
+  size_t pos;
+  CHECK (emacs_rope_character_at_byte (root, cross, &pos));
+  struct emacs_rope *seam = emacs_rope_slice (root, pos, pos + 1, &allocated);
+  CHECK (seam);
 #else
-  CHECK (emacs_rope_copied (root) == n);
+  struct emacs_rope *root = emacs_rope_from_utf8 (expected, n, &allocated);
+  CHECK (root);
 #endif
   memset (input, 'x', n);
   CHECK (matches (root, expected, n));
@@ -771,15 +784,21 @@ staging (void)
   CHECK (input[36] == 'x' && input[n - 9] == 'x');
   CHECK (!memcmp (input + 37, expected + 37, n - 46));
 #ifdef __APPLE__
+  vm_page_info_basic_data_t source, frozen;
+  size_t at = 5 * 512 * 1024;
+  const unsigned char *view = emacs_rope_span (root, at, &available);
   CHECK (page_info (input + at, &source) && page_info (view, &frozen));
-  CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
+  if ((uintptr_t) copy % page == 0)
+    CHECK (source.object_id == frozen.object_id && source.offset == frozen.offset);
   input[at] = '!';
+  CHECK (page_info (input + at, &source) && page_info (view, &frozen));
+  CHECK (source.object_id != frozen.object_id || source.offset != frozen.offset);
   CHECK (view[0] == expected[at]);
 #endif
   /* A subsequent move can have a different page offset.  */
   CHECK (emacs_rope_materialize (root, 0, n - 1, input + 1));
   CHECK (!memcmp (input + 1, expected, n - 1));
-  free (area);
+  free (copy);
   struct emacs_rope *part = emacs_rope_slice (root, 500000, 3500000, &allocated);
   size_t first, last;
   CHECK (part && emacs_rope_byte_offset (root, 500000, &first)
@@ -787,6 +806,10 @@ staging (void)
   emacs_rope_release (root);
   CHECK (matches (part, expected + first, last - first));
   emacs_rope_release (part);
+#if defined __APPLE__ || defined __linux__
+  CHECK (matches (seam, expected + cross, 4));
+  emacs_rope_release (seam);
+#endif
   free (expected);
   return 0;
 }

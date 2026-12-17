@@ -1489,6 +1489,36 @@
           (insert-file-contents path)
           (should (= (char-before (point-max)) ?漢)))))))
 
+(ert-deftest core-snapshot-staged-probe-edit ()
+  (let* ((text (concat (make-string 2200000 ?a) "𠀀漢😀"))
+         (coding-system-for-write 'utf-8-unix)
+         (path (make-temp-file "probe-edit-" nil ".txt" text)))
+    (unwind-protect
+        (dolist (pos '(2 1100001 2200000))
+          (with-temp-buffer
+            (let* ((extra (make-string (if (= pos 1100001) 50000 1) ?x))
+                   (expected (concat (substring text 0 (1- pos)) extra
+                                     (substring text (1- pos))))
+                   (coding-system-for-read nil)
+                   (set-auto-coding-function
+                    (lambda (&rest _)
+                      (should-not enable-multibyte-characters)
+                      (goto-char pos)
+                      (insert extra)
+                      (garbage-collect)
+                      'utf-8-unix)))
+              (insert-file-contents path)
+              (let ((loaded (internal--snapshot-root)))
+                (should (internal--buffer-view-deferred-p))
+                (when (memq system-type '(darwin gnu/linux))
+                  (should (zerop (internal--snapshot-copied-bytes loaded))))
+                (core-snapshot--published expected)
+                (insert "前")
+                (set-buffer-multibyte nil)
+                (garbage-collect)
+                (should (equal expected (internal--snapshot-copy-text loaded)))))))
+      (delete-file path))))
+
 (ert-deftest core-snapshot-staged-file-lifetime ()
   (let* ((text (concat (make-string 1100000 ?a) "中😀\n"
                        (make-string 1100000 ?b) "末"))
@@ -1506,8 +1536,8 @@
                   (setq loaded (internal--snapshot-root))
                   (should (internal--buffer-view-deferred-p))
                   (should (eq loaded (internal--snapshot-restrict loaded)))
-                  (when (eq system-type 'darwin)
-                    (should (<= (internal--snapshot-copied-bytes loaded) 65536)))
+                  (when (memq system-type '(darwin gnu/linux))
+                    (should (zerop (internal--snapshot-copied-bytes loaded))))
                   (goto-char 1100002)
                   (undo-boundary)
                   (insert "前")

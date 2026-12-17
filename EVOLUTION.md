@@ -774,10 +774,17 @@ are required. See [direct file input](BUFFER.md#direct-file-input).
 
 Automatic coding probes can inspect and edit their temporary unibyte
 view. The decoder therefore keeps staging those bytes and accounts for
-early EOF and changes made by probes. After freezing a large complete
-run in an initially empty rooted buffer, the editor can leave the view
-deferred. When the decoder no longer holds the staging layout, the
-editor can release it in full on both macOS and Linux.
+early EOF and changes made by probes. On the default macOS and
+Linux builds, a complete Unicode run of at least 1 MiB in an empty
+multibyte buffer can transfer its unpinned private mapping to the Rope.
+This also works when the probe invalidates the previous empty root.
+Snapshots retain their bytes across edits, undo, growth and buffer death.
+
+Native users of `emacs_rope_from_staging` should use `emacs_rope_from_utf8`
+to keep ownership, or `emacs_rope_take_mapping` to transfer an exclusive
+anonymous mapping on success. Rebuild the editor and dump together
+because the Linux buffer layout changed. Elisp and Scheme need no changes.
+See [decoder ownership and benchmarks](BUFFER.md#decoder-mapping-ownership).
 
 Ordinary synchronous saves now read from the same version as redisplay.
 For UTF-8 with Unix line endings, a current full root can supply the
@@ -795,11 +802,6 @@ offsets, so a supplementary Han character counts as one position.
 The Elisp return values and indexing conventions are unchanged.
 `check-coding-systems-region` and `unencodable-char-position` report
 one-based positions in buffers and zero-based indices in strings.
-
-On macOS the initial contiguous decoded run can share private pages
-with the editor through copy-on-write. Holding a snapshot across edits,
-undo, buffer growth and buffer death keeps its original bytes. This
-also covers detected UTF-8 when decoding produces one complete run.
 
 On the default macOS and Linux builds, edits to nonempty text with a
 full current root now invalidate the writable layout even for a single

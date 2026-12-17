@@ -2827,7 +2827,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       else
         eassert (buffer->own_text.beg == NULL);
 
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+#ifdef HAVE_MAPPED_BUFFER_VIEW
       out->own_text.mapped_bytes = 0;
 #endif
       DUMP_FIELD_COPY (out, buffer, own_text.gpt);

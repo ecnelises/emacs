@@ -29,6 +29,8 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef __APPLE__
 # include <mach/mach.h>
 # include <mach/mach_vm.h>
+#endif
+#if defined __APPLE__ || defined __linux__
 # include <sys/mman.h>
 #endif
 
@@ -4635,13 +4637,13 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
     }
 
   b->text->beg = p;
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+#ifdef HAVE_MAPPED_BUFFER_VIEW
   b->text->mapped_bytes = 0;
 #endif
   unblock_input ();
 }
 
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+#ifdef HAVE_MAPPED_BUFFER_VIEW
 /* Large raw layouts use private anonymous pages.  Keep a smaller
    layout mapped until its next discard so shrinking cannot fail.  */
 static unsigned char *
@@ -4658,6 +4660,17 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
     }
   else
     {
+# if defined __linux__ && defined MREMAP_MAYMOVE
+      if (old)
+        {
+          void *resized = mremap (base, old, size, MREMAP_MAYMOVE);
+          if (resized != MAP_FAILED)
+            {
+              text->mapped_bytes = size;
+              return resized;
+            }
+        }
+# endif
       unsigned char *dest = mmap (NULL, size, PROT_READ | PROT_WRITE,
                                   MAP_PRIVATE | MAP_ANON, -1, 0);
       if (dest == MAP_FAILED)
@@ -4665,10 +4678,13 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
       if (old)
         {
           /* Only raw growth needs the old layout, including staged input.  */
-          size_t whole = used & -page;
+          size_t whole = 0;
+# ifdef __APPLE__
+          whole = used & -page;
           if (whole && mach_vm_copy (mach_task_self (), (uintptr_t) base, whole,
                                      (uintptr_t) dest) != KERN_SUCCESS)
             whole = 0;
+# endif
           memcpy (dest + whole, base + whole, used - whole);
           if (munmap (base, old) != 0)
             emacs_abort ();
@@ -4742,7 +4758,7 @@ materialize_buffer_view (struct buffer *b)
     emacs_abort ();
   ptrdiff_t size = bytes + gap + 1;
   unsigned char *beg;
-# ifdef __APPLE__
+# ifdef HAVE_MAPPED_BUFFER_VIEW
   if (size >= BUFFER_VIEW_DEFER_THRESHOLD)
     beg = resize_mapped_view (b->text, NULL, 0, size);
   else
@@ -4791,14 +4807,14 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 #elif defined REL_ALLOC
   p = r_re_alloc ((void **) &b->text->beg, new_nbytes);
 #else
-# if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+# ifdef HAVE_MAPPED_BUFFER_VIEW
   if (b->text->mapped_bytes || new_nbytes >= BUFFER_VIEW_DEFER_THRESHOLD)
     p = resize_mapped_view (b->text, b->text->beg, keep, new_nbytes);
   else
 # endif
     p = xrealloc (b->text->beg, new_nbytes);
 #endif
-#if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+#ifdef HAVE_MAPPED_BUFFER_VIEW
   if (!b->text->mapped_bytes)
 #endif
     __lsan_ignore_object (p);
@@ -4831,7 +4847,7 @@ release_buffer_layout (struct buffer *b)
 #elif defined REL_ALLOC
       r_alloc_free ((void **) &b->text->beg);
 #else
-# if defined HAVE_DEFERRED_BUFFER_VIEW && defined __APPLE__
+# ifdef HAVE_MAPPED_BUFFER_VIEW
       if (b->text->mapped_bytes)
         {
           if (munmap (b->text->beg, b->text->mapped_bytes) != 0)

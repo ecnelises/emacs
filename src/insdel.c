@@ -1327,10 +1327,42 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
 /* The initial run is still private to the editor.  Freeze it before
    exposing it to the legacy readers and writers.  */
 static Lisp_Object
-freeze_gap_input (struct Lisp_Snapshot *next, ptrdiff_t bytes)
+freeze_gap_input (ptrdiff_t bytes, size_t characters)
 {
+  /* A coding probe can edit the temporary unibyte input, invalidating
+     the empty root.  This complete run needs no previous version.  */
+  eassert (Z == BEG);
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return Qnil;
+  struct Lisp_Snapshot *next
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  next->rope = emacs_rope_from_staging (GAP_END_ADDR - bytes, bytes, &allocated);
+  const unsigned char *data = GAP_END_ADDR - bytes;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  struct buffer_text *text = current_buffer->text;
+  if (bytes >= BUFFER_VIEW_DEFER_THRESHOLD && text->mapped_bytes
+      && !text->inhibit_shrinking)
+    {
+      eassert (Z == BEG && GPT == BEG);
+      next->rope = emacs_rope_take_mapping (text->beg, text->mapped_bytes,
+                                            data - text->beg, bytes, characters,
+                                            &allocated);
+      if (next->rope)
+        {
+          /* No address from this layout may be used after the handoff.
+             Keep the logical gap until finish_gap_insert publishes.  */
+          text->beg = NULL;
+          text->mapped_bytes = 0;
+        }
+    }
+  else
+#endif
+    {
+      next->rope = emacs_rope_from_utf8 (data, bytes, &allocated);
+      if (next->rope && characters != SIZE_MAX
+          && emacs_rope_end (next->rope).character != characters)
+        return Qnil;
+    }
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
@@ -1349,13 +1381,10 @@ try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
 {
   if (Z != BEG)
     return -1;
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
-  if (!next)
-    return -1;
-  Lisp_Object candidate = freeze_gap_input (next, bytes);
+  Lisp_Object candidate = freeze_gap_input (bytes, SIZE_MAX);
   if (NILP (candidate))
     return -1;
-  ptrdiff_t chars = emacs_rope_end (next->rope).character;
+  ptrdiff_t chars = emacs_rope_end (XSNAPSHOT (candidate)->rope).character;
   commit_gap_insert (chars, bytes, true, before_markers, candidate, false);
   return chars;
 }
@@ -1383,17 +1412,16 @@ insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
   /* decode_coding_gap leaves a complete decoded run at the tail.
      Head writes can be intermediate decoder chunks.  Do not index
      those chunks individually.  */
-  struct Lisp_Snapshot *next = text_at_gap_tail ? begin_buffer_edit () : NULL;
   Lisp_Object candidate = Qnil;
-  if (next && Z == BEG)
+  if (text_at_gap_tail && Z == BEG)
+    candidate = freeze_gap_input (nbytes, nchars);
+  else if (text_at_gap_tail)
     {
-      candidate = freeze_gap_input (next, nbytes);
-      if (!NILP (candidate) && emacs_rope_end (next->rope).character != nchars)
-        candidate = Qnil;
+      struct Lisp_Snapshot *next = begin_buffer_edit ();
+      if (next)
+        candidate = build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes,
+                                       nbytes, nchars);
     }
-  else if (next)
-    candidate = build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes,
-                                   nbytes, nchars);
 #else
   Lisp_Object candidate = Qnil;
 #endif

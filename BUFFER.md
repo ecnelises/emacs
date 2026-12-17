@@ -538,7 +538,7 @@ needs only the gap and terminator. A raw request can now fail during
 allocation. Changing multibyteness, dumping and partial capture can
 require this path. Pinned raw readers and staged
 decoder input still have physical storage. After a complete tail run
-is frozen, its unpinned staging allocation can be freed in full.
+is frozen, the editor can give its unpinned pages to the Rope.
 
 #### Independent buffers sharing one source
 
@@ -1980,8 +1980,8 @@ path. The shared root preserves point, moves insertion-type markers
 and is visible to after-change hooks. The new root's copy counter
 excludes the initial read into owned leaves. Automatic detection still
 requires staging. A frozen tail run can defer its writable view as well.
-The editor can release the entire former staging layout once unpinned.
-This cannot reduce the initial peak during decoding.
+Transferring those pages avoids a second allocation during indexing.
+The original decoding workspace still contributes to peak memory.
 
 #### Signature and line ending conversion
 
@@ -2095,24 +2095,45 @@ reported 99,284 KiB RSS. Switching to unibyte mode forced the full
 view and raised RSS to 164,820 KiB. This measures resident memory at
 two points in the same process, excluding the peak during detection.
 
-### Copy-on-write staging on macOS
+### Decoder mapping ownership
 
-For an initial contiguous Unicode run of at least 1 MiB at the tail
-of the gap, the editor gives `emacs_rope_from_staging` private anonymous
-memory that is stable during capture. On macOS, interior leaves use
-read-only Mach copy-on-write mappings of complete pages, each mapping
-covering at most 1 MiB. Adjacent windows may overlap by a page to
-accommodate unaligned scalar boundaries. A leaf keeps its mapping
-alive through a shared pointer. Neither the original address nor the
-file descriptor is needed after publication. The core test checks the
-VM object and offset before a write and verifies separation afterward.
+On default macOS and Linux builds, a complete Unicode run of at least
+1 MiB at the gap tail in an empty multibyte buffer can become the
+first Rope even when a coding probe has modified the temporary bytes.
+The decoder must have exclusive access to an unpinned private anonymous
+mapping. External file mappings and shared memory never qualify.
 
-The indexer reads the original resident pages and leaves the read-only
-view untouched until a reader needs it. Visiting every mapped address
-during indexing caused both mappings to count towards RSS. GC still
-budgets the full logical payload. Boundary leaves, remap failures and
-other platforms use owned byte arrays. Only private staging allocations
-qualify. External file mappings can change independently and are excluded.
+`emacs_rope_take_mapping` validates UTF-8, checks the character count
+when supplied and finishes the index before accepting ownership.
+Failure leaves every byte with the caller for ordinary decoding.
+On success the editor drops its writable pointer. Only the logical
+gap survives publication. Leaves reference the original addresses,
+with one shared owner per disjoint 1 MiB window. A leaf spanning a
+seam holds both owners. Unused windows are unmapped immediately and
+each remaining window is released with its last reference. GC charges
+the retained windows and index. Small or pinned runs use owned copies.
+
+On ARM64 macOS Terminal, `(core-benchmark-buffer-load MIB t)` gave
+these medians for automatic detection plus first snapshot across three
+visits per process. The previous macOS implementation already shared
+interior pages through Mach copy-on-write. Ordinary visits changed
+little. The Linux path previously copied the whole decoded run.
+
+| MiB | Previous ms | Transfer ms | Previous peak MiB | Transfer peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2.735 | 2.731 | 25.8 | 25.8 |
+| 16 | 40.523 | 40.395 | 41.0 | 41.0 |
+| 100 | 246.881 | 248.217 | 126.2 | 126.2 |
+| 500 | 1267.085 | 1266.179 | 531.6 | 531.7 |
+
+A separate 100 MiB input repeated a 64-byte row of 𠀀漢😀, 52 ASCII
+a characters and LF. The coding probe inserted one ASCII byte at the
+midpoint and returned `utf-8-unix`. Over three visits with GC before
+each, median load plus snapshot fell from 276.117 to 39.876 ms and
+process peak RSS from 225.9 to 125.4 MiB. The root copy counter fell
+from 104857601 bytes to zero. It excludes movement within the decoder.
+
+#### Earlier macOS page sharing measurements
 
 The direct UTF-8 benchmark above gave these macOS results on a separate
 run before and after enabling page sharing. Each row reports median
