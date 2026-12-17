@@ -1342,8 +1342,19 @@ surrogate pair or extending past the accessible end returns nil. Line
 numbers start at zero. Each logical line includes its terminating LF,
 and a trailing LF creates an empty final line. An index at the accessible
 end identifies the last line. Display wrapping does not create new lines.
-Line lookup scans from the narrowed start across the buffer gap without
-copying the document. Repeated lookups far into a large file can be costly.
+Line lookup uses the editor's byte-based LF index through
+`scan_buffer_lines`. The fallback reads bounded spans from the requested
+buffer. AppKit no longer needs to know the gap position or convert
+byte bounds to character positions before each scan.
+
+Run `cmake --build --preset cocoa --target check-cocoa-gui` with the
+same probe against each editor. On ARM64 macOS the median of five
+batches of 4,096 AX line-to-range and index-to-line pairs dropped from
+14.791 ms at `c1f0a2573d0` to 11.237 ms. The narrowed fixture contains
+32,768 lines of `文𠀀` followed by LF. Each pair checks the full line
+and an index inside a surrogate pair while another buffer is current.
+The test also checks the last empty line and deferred storage. The
+short selection test covers both the indexed and raw fallback paths.
 
 The Cocoa test module checks the protocol and named attributes in the
 AppKit event loop. External VoiceOver navigation, notifications and

@@ -64,9 +64,6 @@ GNUstep port and post-20 update by Adrian Robert (arobert@cogsci.ucsd.edu)
 #include "window.h"
 #include "keyboard.h"
 #include "buffer.h"
-#ifdef EMACS_CORE
-# include "snapshot-history.h"
-#endif
 #include "font.h"
 #include "pdumper.h"
 
@@ -8087,53 +8084,18 @@ ns_buffer_text (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   return length ? nil : ns_buffer_text (b, start, end);
 }
 
-/* Advance POS in bytes through at most COUNT logical line endings.
-   LF is a single byte even in multibyte buffers.  Never cross the gap
-   in one search or switch the current buffer during an AppKit call.  */
-static ptrdiff_t
-ns_ax_lines (struct buffer *b, ptrdiff_t *pos, ptrdiff_t limit, ptrdiff_t count)
-{
-  ptrdiff_t lines = 0;
-#ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
-  size_t start, end;
-  struct emacs_rope_position result;
-  if (root && count > 0
-      && emacs_rope_character_at_byte (root, *pos - BEG_BYTE, &start)
-      && emacs_rope_character_at_byte (root, limit - BEG_BYTE, &end)
-      && emacs_rope_find_newline (root, start, end, count, &lines, &result))
-    {
-      *pos = BEG_BYTE + result.byte;
-      return lines;
-    }
-#endif
-  while (*pos < limit && lines < count)
-    {
-      ptrdiff_t stop = *pos < BUF_GPT_BYTE (b)
-        ? min (limit, BUF_GPT_BYTE (b)) : limit;
-      const unsigned char *p = BUF_BYTE_ADDRESS (b, *pos);
-      const unsigned char *lf = memchr (p, '\n', stop - *pos);
-      if (lf)
-        {
-          *pos += lf - p + 1;
-          ++lines;
-        }
-      else
-        *pos = stop;
-    }
-  return lines;
-}
-
+/* Use the editor's byte-coordinate LF index and bounded raw reader.
+   AX queries can arrive while another buffer is current.  */
 - (NSRange)accessibilityRangeForLine:(NSInteger)line
 {
   struct buffer *b = [self accessibleBufferFrom:NULL to:NULL];
   if (!b || line < 0)
     return NSMakeRange (NSNotFound, 0);
   ptrdiff_t pos = BUF_BEGV_BYTE (b);
-  if (ns_ax_lines (b, &pos, BUF_ZV_BYTE (b), line) != line)
+  if (line && scan_buffer_lines (b, pos, BUF_ZV_BYTE (b), line, &pos, false) != line)
     return NSMakeRange (NSNotFound, 0);
   ptrdiff_t start = buf_bytepos_to_charpos (b, pos);
-  ns_ax_lines (b, &pos, BUF_ZV_BYTE (b), 1);
+  scan_buffer_lines (b, pos, BUF_ZV_BYTE (b), 1, &pos, false);
   ptrdiff_t end = buf_bytepos_to_charpos (b, pos);
   return NSMakeRange (buf_utf16_length (b, BUF_BEGV (b), start),
                       buf_utf16_length (b, start, end));
@@ -8148,8 +8110,9 @@ ns_ax_lines (struct buffer *b, ptrdiff_t *pos, ptrdiff_t limit, ptrdiff_t count)
   ptrdiff_t at = buf_utf16_advance (b, BUF_BEGV (b), BUF_ZV (b), &skip);
   if (skip && at == BUF_ZV (b))
     return NSNotFound;
-  ptrdiff_t pos = BUF_BEGV_BYTE (b);
-  return ns_ax_lines (b, &pos, buf_charpos_to_bytepos (b, at), PTRDIFF_MAX);
+  ptrdiff_t end;
+  return scan_buffer_lines (b, BUF_BEGV_BYTE (b), buf_charpos_to_bytepos (b, at),
+                            PTRDIFF_MAX, &end, false);
 }
 
 - (NSInteger)accessibilityInsertionPointLineNumber
@@ -8159,8 +8122,9 @@ ns_ax_lines (struct buffer *b, ptrdiff_t *pos, ptrdiff_t limit, ptrdiff_t count)
     return NSNotFound;
   ptrdiff_t point = window_point (XWINDOW (FRAME_SELECTED_WINDOW (emacsframe)));
   point = clip_to_bounds (BUF_BEGV (b), point, BUF_ZV (b));
-  ptrdiff_t pos = BUF_BEGV_BYTE (b);
-  return ns_ax_lines (b, &pos, buf_charpos_to_bytepos (b, point), PTRDIFF_MAX);
+  ptrdiff_t end;
+  return scan_buffer_lines (b, BUF_BEGV_BYTE (b), buf_charpos_to_bytepos (b, point),
+                            PTRDIFF_MAX, &end, false);
 }
 
 /* Older clients ask for named attributes.  NSView does not forward all

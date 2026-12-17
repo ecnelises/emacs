@@ -183,7 +183,7 @@ send_scroll (NSView *view)
     }
 }
 
-enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private, wheel };
+enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private, ax_lines, wheel };
 
 static const char *
 check_replacement (id<NSTextInputClient> view, enum input_action action)
@@ -194,6 +194,29 @@ check_replacement (id<NSTextInputClient> view, enum input_action action)
     case wheel:
       send_scroll ((NSView *)view);
       break;
+    case ax_lines:
+      {
+        NSView *area = (NSView *)view;
+        for (int trial = 0; trial < 5; ++trial)
+          {
+            CFAbsoluteTime start = CFAbsoluteTimeGetCurrent ();
+            for (int i = 0; i < 4096; ++i)
+              {
+                NSInteger line = (i * 7919) % 32768;
+                NSRange span = [area accessibilityRangeForLine:line];
+                if (!NSEqualRanges (span, NSMakeRange (line * 4, 4))
+                    || [area accessibilityLineForIndex:line * 4 + 2] != line)
+                  return "large document line mapping";
+              }
+            fprintf (stderr, "AX line pairs 4096 %.3f ms\n",
+                     1000 * (CFAbsoluteTimeGetCurrent () - start));
+          }
+        if (!NSEqualRanges ([area accessibilityRangeForLine:32768],
+                            NSMakeRange (131072, 0))
+            || [area accessibilityRangeForLine:32769].location != NSNotFound)
+          return "trailing empty line";
+        return "ok";
+      }
     case ax:
     case ax_private:
       return check_accessibility ((NSView *)view, action == ax_private);
@@ -241,7 +264,7 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     {
       enum input_action action = composition;
       const char *names[] = { "composition", "preview", "commit", "direct",
-                              "invalid", "partial", "cancel", "ax", "ax-private", "wheel" };
+                              "invalid", "partial", "cancel", "ax", "ax-private", "ax-lines", "wheel" };
       for (int i = 0; i <= wheel; ++i)
         if (env->eq (env, args[0], env->intern (env, names[i])))
           action = i;

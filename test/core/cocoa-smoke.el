@@ -1026,32 +1026,51 @@
                        ('suppressed '((wheel-down 0 (0.0 . -1.0))
                                       (touch-end nil nil)))))))))
 
-(ert-deftest core-cocoa-ax-text ()
+(ert-deftest core-cocoa-ax-lines ()
   (save-window-excursion
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
-      (insert "X😀\n中e\u0301\nY")
+      (insert "前\n" (apply #'concat (make-list 32768 "文𠀀\n")) "後")
       (internal--buffer-snapshot)
-      (goto-char 4)
-      (insert ".")
-      (delete-char -1)
-      (narrow-to-region 2 8)
-      (goto-char 5)
-      (set-mark 2)
-      (setq mark-active t)
+      (narrow-to-region 3 (1- (point-max)))
+      (goto-char 40000)
       (redisplay t)
-      (let ((tick (buffer-chars-modified-tick)))
-        (with-temp-buffer
-          (insert "Wrong buffer")
-          (core-cocoa-run-input 'ax))
-        (setq-local text-conversion-style 'password)
-        (core-cocoa-run-input 'ax-private)
-        (setq-local text-conversion-style nil)
-        (setq-local inhibit--record-char t)
-        (core-cocoa-run-input 'ax-private)
-        (should (= tick (buffer-chars-modified-tick)))
-        (should (= (point) 5))
-        (should (= (mark) 2))))))
+      (let ((jank-profiler-enabled t))
+        (jank-profiler-reset)
+        (with-temp-buffer (core-cocoa-run-input 'ax-lines))
+        (should (internal--buffer-view-deferred-p))
+        (should-not (assq 'rope-materialize (jank-profiler-summary)))))))
+
+(ert-deftest core-cocoa-ax-text ()
+  (dolist (raw '(nil t))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (when raw (core-test-use-gap))
+        (insert "X😀\n中e\u0301\nY")
+        (unless raw (internal--buffer-snapshot))
+        (goto-char 4)
+        (insert ".")
+        (delete-char -1)
+        (when raw
+          (should-not (internal--snapshot-restrict (internal--snapshot-root))))
+        (narrow-to-region 2 8)
+        (goto-char 5)
+        (set-mark 2)
+        (setq mark-active t)
+        (redisplay t)
+        (let ((tick (buffer-chars-modified-tick)))
+          (with-temp-buffer
+            (insert "Wrong buffer")
+            (core-cocoa-run-input 'ax))
+          (setq-local text-conversion-style 'password)
+          (core-cocoa-run-input 'ax-private)
+          (setq-local text-conversion-style nil)
+          (setq-local inhibit--record-char t)
+          (core-cocoa-run-input 'ax-private)
+          (should (= tick (buffer-chars-modified-tick)))
+          (should (= (point) 5))
+          (should (= (mark) 2)))))))
 
 (ert-deftest core-cocoa-composition ()
   (save-window-excursion
@@ -1173,7 +1192,7 @@
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
-                            core-cocoa-replacements core-cocoa-ax-text
+                            core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog
                             core-cocoa-default-size core-cocoa-font-size
                             core-cocoa-cell-advance core-cocoa-mixed-advances
