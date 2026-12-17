@@ -189,6 +189,52 @@
     (princ (format "%d MiB repair median %.3f ms published=%d/5\n"
                    mib (nth 2 (sort samples #'<)) published))))
 
+(defun core-benchmark-mixed-output (mib)
+  "Write 4 KiB from MIB MiB of mixed storage, or the entire 8 MiB sample."
+  (require 'cf-emacs-refactoring)
+  (let* ((whole (= mib 8))
+         (chunk (make-string (ash 1 18) ?𠀀))
+         (body (apply #'concat (make-list 512
+                                         (concat "中" (byte-to-string 255) "字\n"))))
+         (path (make-temp-file "mixed-output-"))
+         (gc-cons-threshold most-positive-fixnum))
+    (unwind-protect
+        (with-temp-buffer
+          (unless whole (dotimes (_ mib) (insert chunk)))
+          (let ((base (current-buffer)) (at (1+ (/ (buffer-size) 2))))
+            (dolist (coding '(utf-8-unix utf-16le-with-signature-dos raw-text-dos))
+              (let* ((coding-system-for-write coding)
+                     (write-region-inhibit-fsync t)
+                     (sample (encode-coding-string body coding))
+                     (prefix (length (encode-coding-string "" coding)))
+                     (copies 0) samples)
+                (dotimes (_ 5)
+                  (with-temp-buffer
+                    (if whole
+                        (dotimes (_ 2048) (insert body))
+                      (insert-buffer-substring base)
+                      (goto-char at)
+                      (insert body))
+                    (let ((end (point)))
+                      (garbage-collect)
+                      (jank-profiler-reset)
+                      (let ((start (current-time)))
+                        (write-region at end path nil 'silent)
+                        (push (* 1000 (float-time (time-since start))) samples))
+                      (when (assq 'rope-materialize (jank-profiler-summary))
+                        (cl-incf copies))
+                      (unless (= (file-attribute-size (file-attributes path))
+                                 (+ prefix (* (if whole 2048 1) (- (length sample) prefix))))
+                        (error "Wrong file size for %s" coding))
+                      (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert-file-contents-literally path nil 0 (length sample))
+                        (unless (equal (buffer-string) sample)
+                          (error "Incorrect output for %s" coding))))))
+                (princ (format "%d MiB %s %.3f ms materialized=%d/5\n"
+                               mib coding (nth 2 (sort samples #'<)) copies))))))
+      (delete-file path))))
+
 (defun core-benchmark-mixed-copy (mib)
   "Copy a small range from mixed or binary storage into MIB MiB of text."
   (require 'cf-emacs-refactoring)
@@ -1728,17 +1774,20 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
-(defun core-benchmark-process-region (mib &optional coding)
-  "Send MIB MiB of mixed text to wc three times with output CODING."
+(defun core-benchmark-process-region (mib &optional coding escaped)
+  "Send MIB MiB of text to wc three times with output CODING.
+With ESCAPED, send one fresh sample containing raw bytes per process."
   (let* ((coding (or coding 'utf-8-unix))
-         (block (concat (make-string 349525 ?漢) "\n"))
+         (block (if escaped
+                    (concat (make-string 349524 ?漢) (unibyte-string 128 255 0 10))
+                  (concat (make-string 349525 ?漢) "\n")))
          (prefix (length (encode-coding-string "" coding)))
          (expected (+ prefix (* mib (- (length (encode-coding-string block coding))
                                        prefix)))))
     (with-temp-buffer
       (dotimes (_ mib) (insert block))
-      (internal--buffer-snapshot)
-      (dotimes (_ 3)
+      (unless escaped (internal--buffer-snapshot))
+      (dotimes (_ (if escaped 1 3))
         (goto-char (1+ (/ (buffer-size) 2)))
         (insert "x")
         (delete-char -1)

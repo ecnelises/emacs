@@ -74,6 +74,55 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+mixed_stream (void)
+{
+  size_t allocated;
+  struct emacs_rope *base = emacs_rope_from_utf8 ((const unsigned char *) "A𠀀\n", 6,
+                                                  &allocated);
+  CHECK (base);
+  unsigned char raw[] = {128, 255};
+  struct emacs_rope_edit_range edit = {1, 1, raw, 2, 2};
+  struct emacs_rope *root = emacs_rope_storage_edit (base, &edit, true, &allocated);
+  CHECK (root && emacs_rope_has_byte8 (root));
+  emacs_rope_release (base);
+  const unsigned char utf8[] = {0xef, 0xbb, 0xbf, 'A', 128, 255, 0xf0, 0xa0, 0x80, 0x80, 13, 10};
+  const unsigned char utf16[] = {0xfe, 0xff, 0, 'A', 0xd8, 0x3d, 0xde, 0,
+                                 0xd8, 0x3d, 0xde, 0, 0xd8, 0x40, 0xdc, 0, 0, 13, 0, 10};
+  for (int wide = 0; wide <= 1; ++wide)
+    for (size_t room = 7; room <= 24; ++room)
+      {
+        struct emacs_unicode_output format = {
+          .eol = EMACS_UTF8_CRLF, .utf16 = wide, .signature = true
+        };
+        size_t at = 0, n = 0;
+        unsigned char out[48];
+        memset (out, 0xaa, sizeof out);
+        CHECK (emacs_rope_encode_block (root, &at, 10, &format, out, room) == SIZE_MAX);
+        CHECK (emacs_rope_storage_encode_block (root, &at, 2, &format, 0x1f600, out, room)
+               == SIZE_MAX);
+        CHECK (emacs_rope_storage_encode_block (root, &at, 10, &format, 0x1f600, out, 6)
+               == SIZE_MAX);
+        if (wide)
+          CHECK (emacs_rope_storage_encode_block (root, &at, 10, &format, 0xd800, out, room)
+                 == SIZE_MAX);
+        CHECK (!at && format.signature && out[0] == 0xaa);
+        while (at < 10)
+          {
+            size_t prev = at;
+            size_t written = emacs_rope_storage_encode_block (
+              root, &at, 10, &format, 0x1f600, out + n, room);
+            CHECK (written && written <= room && at > prev && !format.signature);
+            n += written;
+            CHECK (n <= sizeof utf16 && out[n] == 0xaa);
+          }
+        CHECK (n == (wide ? sizeof utf16 : sizeof utf8));
+        CHECK (!memcmp (out, wide ? utf16 : utf8, n));
+      }
+  emacs_rope_release (root);
+  return 0;
+}
+
+static int
 mixed_storage (void)
 {
   size_t n;
@@ -1894,6 +1943,9 @@ main (void)
   if (failure)
     return failure;
   failure = append_versions ();
+  if (failure)
+    return failure;
+  failure = mixed_stream ();
   if (failure)
     return failure;
   failure = mixed_storage ();

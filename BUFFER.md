@@ -468,7 +468,8 @@ done
 
 ### Streaming encoded selections under backpressure
 
-For UTF-16 and UTF-8 with signature or newline conversion,
+For UTF-16, UTF-8 with signature or newline conversion and
+[private mixed input](#streaming-mixed-storage-to-files-and-processes),
 `process-send-region` uses the bounded encoder shared with synchronous
 file output. Each queued send owns a snapshot, the next source byte
 offset and end, the selected encoding and a reusable unibyte string of
@@ -1145,9 +1146,9 @@ Unicode snapshot shares a validated slice. Its cache belongs to this
 revision. A restriction containing any escape yields nil. The full
 private root never enters the snapshot API.
 
-`text_reader_for` remains strict for Unicode encoders and external
-formats. Decoders and coding detectors use `storage_reader_for` to
-interpret byte escapes. A writable address request expands the
+`text_reader_for` remains strict for consumers requiring Unicode.
+Character encoders, decoders and coding detectors can use
+`storage_reader_for` to interpret byte escapes. A writable address request expands the
 private version and drops its handle. Pinned conversions, unindexed
 sources and some buffer-to-buffer operations can still take that path. `internal--buffer-view-deferred-p` continues
 to test for a current Unicode root without a writable view. Its nil
@@ -2514,6 +2515,81 @@ setup. Median times in milliseconds were as follows.
 First snapshot acquisition now reuses the loaded root. Total time was
 similar across these trials. Readers that never take a snapshot still
 pay the indexing cost during the visit.
+
+### Streaming mixed storage to files and processes
+
+For synchronous output the caller pins a storage version, including a
+private one. The storage encoder checks scalar boundaries before the
+first write. Each leaf selects its own encoder. Ordinary leaves keep
+their Unicode path. On escaped leaves UTF-8 and raw text restore each
+external byte. UTF-16 emits the coding system's default character for
+each escape, including a surrogate pair when the replacement is a
+supplementary scalar. A replacement LF bypasses newline conversion.
+These rules match string encoding. The UTF-8 output can contain
+invalid UTF-8 bytes. A private input never becomes a Unicode snapshot.
+
+Each file interval or queued stream write uses at most 128 KiB plus
+three bytes of encoding scratch. The queue also keeps the replacement
+character alongside byte order and newline policy, so later changes to
+the process coding do not affect refills. DOS newlines and signatures
+are emitted once. Direct raw spans are safe only when the selected
+bytes need no conversion. Annotations still use the string encoder.
+General conversion reads escaped characters directly from pinned or
+live leaves and can still allocate an output string. Datagram payloads
+remain contiguous. This does not extend the asynchronous snapshot API
+to private storage. Pre-write functions can allocate a work buffer.
+
+Compare b01ab1d45e2 and this revision with the same updated harness
+on ARM64 macOS Terminal. For the first three rows each fresh buffer
+shares a supplementary Han document and adds a 4 KiB sample at its
+midpoint. Only the sample is written. Each repeated record contains
+two Han characters, a raw FF between them and a final LF. The last row
+writes the entire repeated sample. Sizes refer to Unix UTF-8 output
+before newline expansion. Timings include open, write and close with
+fsync inhibited. Each cell gives the median of three process medians
+of five writes in milliseconds, before → after. Every trial checks
+file length and the first complete sample after timing. All 180 original
+calls recorded materialization. None of the new calls did.
+
+```sh
+for mib in 100 500 1024 8; do
+  for trial in 1 2 3; do
+    out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-mixed-output $mib)" || exit 1
+  done
+done
+```
+
+| Document | UTF-8 Unix | UTF-16LE with BOM, DOS | Raw text DOS |
+| --- | ---: | ---: | ---: |
+| 100 MiB | 2.569 → 0.159 | 2.533 → 0.160 | 2.528 → 0.156 |
+| 500 MiB | 12.790 → 0.195 | 13.585 → 0.177 | 13.024 → 0.157 |
+| 1024 MiB | 25.127 → 0.162 | 25.198 → 0.159 | 25.105 → 0.150 |
+| 8 MiB whole | 20.103 → 5.883 | 24.846 → 5.312 | 23.195 → 5.628 |
+
+For process input alternate the same two Terminal binaries, using a
+fresh process for each send. The timer covers `process-send-region`.
+Each 1 MiB record contains 349524 Han characters followed by the bytes
+80, FF, NUL and LF. The child checks the encoded byte count via
+`wc -c`. The queue tests separately compare all bytes under backpressure.
+These pipe times include scheduling and depend on the reader.
+
+```sh
+for coding in utf-8-unix utf-16le-with-signature-dos raw-text-dos; do
+  for trial in 1 2 3 4 5; do
+    for editor in "$before" "$after"; do
+      "$editor" -Q --batch -l test/core/transaction-benchmark.el \
+        --eval "(core-benchmark-process-region 16 '$coding t)" || exit 1
+    done
+  done
+done
+```
+
+| 16 MiB pipe send | Previous median ms | New median ms |
+| --- | ---: | ---: |
+| utf-8-unix | 41.639 | 6.687 |
+| utf-16le-with-signature-dos | 38.952 | 8.787 |
+| raw-text-dos | 45.296 | 7.480 |
 
 ### Synchronous file output
 

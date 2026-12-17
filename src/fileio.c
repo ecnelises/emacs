@@ -6680,7 +6680,7 @@ write_text_runs (int desc, ptrdiff_t byte, ptrdiff_t end)
 {
   specpdl_ref refs = SPECPDL_INDEX ();
   Lisp_Object owner;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   bool pinned = text_reader_pin (&reader, &owner);
   while (byte < end)
     {
@@ -6703,12 +6703,12 @@ write_text_runs (int desc, ptrdiff_t byte, ptrdiff_t end)
 /* Encode one pinned interval.  Only C owns the scratch allocation and
    handles interruptible writes.  The C++ encoder cannot call Lisp.  */
 static bool
-write_unicode_runs (int desc, size_t offset, size_t end,
-                    struct emacs_unicode_output format)
+write_storage_runs (int desc, size_t offset, size_t end,
+                    struct emacs_unicode_output format, unsigned replacement)
 {
   specpdl_ref refs = SPECPDL_INDEX ();
   Lisp_Object owner;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   if (!text_reader_pin (&reader, &owner))
     emacs_abort ();
   /* Four bytes per LF in UTF-16 DOS, plus a possible signature.  */
@@ -6717,8 +6717,8 @@ write_unicode_runs (int desc, size_t offset, size_t end,
   bool ok = true;
   while (offset < end)
     {
-      size_t n = coding_encode_unicode_block (reader.root, &offset, end,
-                                              &format, buf, capacity);
+      size_t n = coding_encode_storage_block (reader.root, &offset, end,
+                                              &format, replacement, buf, capacity);
       if (!n || n == SIZE_MAX)
         {
           errno = EINVAL;
@@ -6765,14 +6765,15 @@ e_write (int desc, Lisp_Object string, ptrdiff_t start, ptrdiff_t end,
       coding->src_multibyte = end - start < end_byte - start_byte;
       bool direct = !CODING_REQUIRE_ENCODING (coding);
 #ifdef EMACS_CORE
-      if (!direct && !from_string && current_buffer_rope ())
+      if (!direct && !from_string && buffer_storage_rope (current_buffer))
         {
           struct emacs_unicode_output format;
-          if (coding_take_unicode_output (coding, &format))
+          if (coding_take_storage_output (coding, &format))
             {
-              if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF)
-                return write_unicode_runs (desc, start_byte - BEG_BYTE,
-                                           end_byte - BEG_BYTE, format);
+              if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF
+                  || !current_buffer_rope ())
+                return write_storage_runs (desc, start_byte - BEG_BYTE,
+                                           end_byte - BEG_BYTE, format, coding->default_char);
               direct = true;
             }
         }

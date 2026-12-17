@@ -83,12 +83,14 @@
 (ert-deftest core-process-encoded-queue ()
   ;; The timer fires while the first write is blocked.  Replacing the
   ;; source and changing the coding must not alter the queued suffix.
-  (dolist (coding '(utf-8-with-signature-dos utf-16be-with-signature-dos
-                    utf-16le-mac))
+  (dolist (mode '(utf-8-with-signature-dos utf-16be-with-signature-dos
+                  utf-16le-mac (utf-8-unix) (utf-16le-mac) (raw-text-dos)))
     (with-temp-buffer
       (let* ((source (current-buffer))
-             (text (concat (make-string 65535 ?\n) "𠀀\0\uFEFF"
-                           (make-string 160000 ?漢) "𠀀\n"))
+             (coding (if (consp mode) (car mode) mode))
+             (raw (when (consp mode) (string-to-multibyte (unibyte-string 128 255))))
+             (text (concat raw (make-string 65535 ?\n) "𠀀\0\uFEFF"
+                           (make-string 160000 ?漢) "𠀀\n" raw))
              (tail (concat "あ한\n" (make-string 70000 ?😀)))
              (switch (eq coding 'utf-16le-mac))
              (jank-profiler-enabled t)
@@ -100,7 +102,7 @@
         (unwind-protect
             (progn
               (insert "[" text "]")
-              (internal--buffer-snapshot)
+              (unless raw (internal--buffer-snapshot))
               (narrow-to-region 2 (1- (point-max)))
               (setq timer
                     (run-at-time

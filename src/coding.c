@@ -7829,7 +7829,7 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
   ptrdiff_t base = 0;
   if (BUFFERP (coding->src_object) && coding->src_pos >= BEG)
     {
-      input.reader = text_reader_for (XBUFFER (coding->src_object));
+      input.reader = storage_reader_for (XBUFFER (coding->src_object));
       base = coding->src_pos_byte;
     }
   else
@@ -8453,7 +8453,7 @@ region_eol_format (struct coding_system *coding)
 
 /* Share signature state with the general string encoder when annotations
    alternate with Rope intervals.  Only claim a nonempty interval.  */
-bool
+static bool
 coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_output *out)
 {
   Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
@@ -8478,15 +8478,36 @@ coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_o
   return true;
 }
 
+/* Files and process streams can consume private mixed versions.
+   Raw text uses the same external byte mapping as UTF-8 without BOM.  */
+bool
+coding_take_storage_output (struct coding_system *coding, struct emacs_unicode_output *out)
+{
+  if (coding->encoder == encode_coding_raw_text)
+    {
+      if ((coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
+          || !NILP (CODING_ATTR_PRE_WRITE (CODING_ID_ATTRS (coding->id))))
+        return false;
+      *out = (struct emacs_unicode_output) { .eol = region_eol_format (coding) };
+      return true;
+    }
+  int c = coding->default_char;
+  if (coding->encoder == encode_coding_utf_16
+      && (c < 0 || c > MAX_UNICODE_CHAR || (c >= 0xd800 && c <= 0xdfff)))
+    return false;
+  return coding_take_unicode_output (coding, out);
+}
+
 /* Callers retain the source root and provide space for a signature
    and at least one scalar.  Finish conversion before interruptible I/O.  */
 size_t
-coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
+coding_encode_storage_block (const struct emacs_rope *root, size_t *offset,
                              size_t end, struct emacs_unicode_output *format,
-                             unsigned char *buf, size_t capacity)
+                             unsigned replacement, unsigned char *buf, size_t capacity)
 {
   intmax_t token = jank_begin (JANK_ENCODE);
-  size_t n = emacs_rope_encode_block (root, offset, end, format, buf, capacity);
+  size_t n = emacs_rope_storage_encode_block (root, offset, end, format, replacement,
+                                               buf, capacity);
   jank_end (token);
   return n;
 }
@@ -9287,14 +9308,7 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   if (!reader.root || !coding->src_bytes || !(coding->mode & CODING_MODE_LAST_BLOCK))
     return false;
   struct emacs_unicode_output format;
-  if (coding->encoder == encode_coding_raw_text)
-    {
-      if ((coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
-          || !NILP (CODING_ATTR_PRE_WRITE (CODING_ID_ATTRS (coding->id))))
-        return false;
-      format = (struct emacs_unicode_output) { .eol = region_eol_format (coding) };
-    }
-  else if (!coding_take_unicode_output (coding, &format))
+  if (!coding_take_storage_output (coding, &format))
     return false;
 
   if (!BASE_EQ (target, coding->src_object))

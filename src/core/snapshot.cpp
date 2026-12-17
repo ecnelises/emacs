@@ -2617,6 +2617,7 @@ emacs_rope_span (const emacs_rope *rope, size_t offset, size_t *available)
 
 namespace {
 using emacs_unicode::encode_utf16_run;
+using emacs_unicode::encode_utf16_storage;
 
 size_t
 encode_utf8_run (Bytes input, unsigned char *out, size_t room,
@@ -2647,6 +2648,42 @@ encode_utf8_run (Bytes input, unsigned char *out, size_t room,
     }
   return n;
 }
+
+// Each stored escape becomes one external byte.  Only an actual LF in
+// the input can expand.  Keep complete UTF-8 scalars in each block.
+size_t
+encode_mixed_utf8 (Bytes input, unsigned char *out, size_t room,
+                   emacs_utf8_eol eol, size_t &used)
+{
+  size_t n = 0;
+  used = 0;
+  while (used < input.size () && room - n >= 4)
+    {
+      unsigned char c = input[used++];
+      if ((c & 0xfe) == 0xc0)
+        out[n++] = ((c & 1) << 6) | input[used++];
+      else if (c == '\n' && (eol == EMACS_UTF8_CRLF || eol == EMACS_UTF8_CR))
+        {
+          out[n++] = '\r';
+          if (eol == EMACS_UTF8_CRLF)
+            out[n++] = '\n';
+        }
+      else
+        {
+          out[n++] = c;
+          if (c >= 0xc2)
+            {
+              out[n++] = input[used++];
+              if (c >= 0xe0)
+                out[n++] = input[used++];
+              if (c >= 0xf0)
+                out[n++] = input[used++];
+            }
+        }
+    }
+  return n;
+}
+
 }
 
 size_t
@@ -2669,11 +2706,12 @@ emacs_rope_encoded_size (const emacs_rope *rope, size_t start, size_t end,
   return prefix + width * (b - a + extra);
 }
 
-size_t
-emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
-                   emacs_unicode_output format, unsigned char *out, size_t room)
+static size_t
+encode_content (const emacs_rope *rope, size_t *offset, size_t end,
+                emacs_unicode_output format, unsigned replacement,
+                unsigned char *out, size_t room)
 {
-  if (!rope || rope->index.mixed () || !offset || !out || *offset > end
+  if (!rope || !offset || !out || *offset > end
       || end > rope->index.bytes () || room < 4)
     return SIZE_MAX;
   auto boundary = [&] (size_t at) {
@@ -2683,18 +2721,39 @@ emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
   };
   if (!boundary (*offset) || !boundary (end))
     return SIZE_MAX;
-  auto encode = !format.utf16 ? encode_utf8_run
-    : format.little_endian ? encode_utf16_run<true> : encode_utf16_run<false>;
   size_t n = 0;
   while (*offset < end && room - n >= 4)
     {
-      size_t available, used;
-      auto data = emacs_rope_span (rope, *offset, &available);
-      Bytes input {data, std::min (available, end - *offset)};
-      n += encode (input, out + n, room - n, format.eol, used);
+      auto entry = rope->index[rope->index.locate (*offset)];
+      const auto &leaf = entry.leaf;
+      Bytes input = leaf.bytes ().subspan (*offset - (entry.end - leaf.size),
+                                           std::min (entry.end, end) - *offset);
+      size_t used;
+      if (leaf.byte8 && format.utf16)
+        {
+          auto encode = format.little_endian ? encode_utf16_storage<true, true>
+                                             : encode_utf16_storage<false, true>;
+          n += encode (input, out + n, room - n, format.eol, used, replacement);
+        }
+      else
+        {
+          auto encode = format.utf16
+            ? (format.little_endian ? encode_utf16_run<true> : encode_utf16_run<false>)
+            : (leaf.byte8 ? encode_mixed_utf8 : encode_utf8_run);
+          n += encode (input, out + n, room - n, format.eol, used);
+        }
       *offset += used;
     }
   return n;
+}
+
+size_t
+emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
+                   emacs_unicode_output format, unsigned char *out, size_t room)
+{
+  if (emacs_rope_has_byte8 (rope))
+    return SIZE_MAX;
+  return encode_content (rope, offset, end, format, 0, out, room);
 }
 
 static void
@@ -2713,10 +2772,23 @@ size_t
 emacs_rope_encode_block (const emacs_rope *rope, size_t *offset, size_t end,
                          emacs_unicode_output *format, unsigned char *out, size_t room)
 {
-  if (!format || !out || room < (format->signature ? 7u : 4u))
+  if (emacs_rope_has_byte8 (rope))
+    return SIZE_MAX;
+  return emacs_rope_storage_encode_block (rope, offset, end, format, 0, out, room);
+}
+
+size_t
+emacs_rope_storage_encode_block (const emacs_rope *rope, size_t *offset, size_t end,
+                                 emacs_unicode_output *format, unsigned replacement,
+                                 unsigned char *out, size_t room)
+{
+  if (!format || !out || room < (format->signature ? 7u : 4u)
+      || (format->utf16 && (replacement > 0x10ffff
+                            || (replacement >= 0xd800 && replacement <= 0xdfff))))
     return SIZE_MAX;
   size_t prefix = format->signature ? (format->utf16 ? 2 : 3) : 0;
-  size_t n = emacs_rope_encode (rope, offset, end, *format, out + prefix, room - prefix);
+  size_t n = encode_content (rope, offset, end, *format, replacement,
+                             out + prefix, room - prefix);
   if (!n || n == SIZE_MAX)
     return n;
   if (prefix)

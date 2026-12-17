@@ -580,6 +580,22 @@ encoding should compare `coding-system-base` values. Use
 `coding-system-eol-type` to distinguish line endings. No Scheme API
 changes are required. See [the measurements](BUFFER.md#encoding-detection).
 
+### Writing mixed text
+
+`write-region` and stream `process-send-region` can encode a version
+containing byte escapes without materializing the buffer. UTF-8 and
+raw text preserve escaped bytes, so the output may contain invalid
+UTF-8. UTF-16 uses the coding system's default character. Queued writes
+keep the chosen replacement and original text through recursive sends.
+Datagrams and conversions with Lisp hooks still need separate storage.
+The general character encoder can also read mixed leaves directly.
+
+Elisp and Scheme interfaces are unchanged. Internal C clients using
+`coding.h` should switch the streaming pair to
+`coding_take_storage_output` and `coding_encode_storage_block`, passing
+the captured default character before the destination argument.
+See [file and pipe results](BUFFER.md#streaming-mixed-storage-to-files-and-processes).
+
 ### Sending a region to a process
 
 Existing Elisp callers can keep using `process-send-region`. On a stream

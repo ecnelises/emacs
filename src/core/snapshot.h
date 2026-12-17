@@ -290,6 +290,12 @@ size_t emacs_rope_encode (const struct emacs_rope *, size_t *offset, size_t end,
 size_t emacs_rope_encode_block (const struct emacs_rope *, size_t *offset, size_t end,
                                 struct emacs_unicode_output *format,
                                 unsigned char *out, size_t room);
+/* Private storage variant.  Emit escaped bytes verbatim in UTF-8 or
+   replace each with REPLACEMENT (a Unicode scalar) in UTF-16.  */
+size_t emacs_rope_storage_encode_block (
+  const struct emacs_rope *, size_t *offset, size_t end,
+  struct emacs_unicode_output *format, unsigned replacement,
+  unsigned char *out, size_t room);
 /* Write the complete byte range, including an optional signature.  The
    caller provides exactly the capacity reported by emacs_rope_encoded_size.
    Discard the output on failure.  */

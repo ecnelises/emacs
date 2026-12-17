@@ -7094,7 +7094,8 @@ write_queue_pop (struct Lisp_Process *p, Lisp_Object *obj,
    Capture the format once because filters can change the process coding.  */
 enum send_slot
   {
-    SEND_ROOT, SEND_BLOCK, SEND_NEXT, SEND_END, SEND_EOL, SEND_UTF16, SEND_LITTLE
+    SEND_ROOT, SEND_BLOCK, SEND_NEXT, SEND_END, SEND_EOL, SEND_UTF16, SEND_LITTLE,
+    SEND_REPLACEMENT
   };
 
 static ptrdiff_t
@@ -7111,8 +7112,9 @@ refill_process_block (Lisp_Object state, bool signature)
     .signature = signature
   };
   Lisp_Object block = AREF (state, SEND_BLOCK);
-  size_t n = coding_encode_unicode_block (XSNAPSHOT (AREF (state, SEND_ROOT))->rope,
-                                          &next, end, &format, SDATA (block),
+  size_t n = coding_encode_storage_block (XSNAPSHOT (AREF (state, SEND_ROOT))->rope,
+                                          &next, end, &format,
+                                          XFIXNAT (AREF (state, SEND_REPLACEMENT)), SDATA (block),
                                           SBYTES (block));
   if (!n || n == SIZE_MAX)
     error ("Invalid process input range");
@@ -7220,22 +7222,24 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
       ptrdiff_t first = CHAR_TO_BYTE (from), last = CHAR_TO_BYTE (to);
       offset = 0;
 #ifdef EMACS_CORE
-      struct Lisp_Snapshot *root = buffer_text_snapshot (source);
+      struct Lisp_Snapshot *root = buffer_storage_snapshot (source);
       struct emacs_unicode_output format;
       if (root && first < last
 #ifdef DATAGRAM_SOCKETS
           && !DATAGRAM_CHAN_P (p->outfd)
 #endif
-          && coding_take_unicode_output (coding, &format))
+          && coding_take_storage_output (coding, &format))
         {
           XSETPSEUDOVECTOR (object, root, PVEC_SNAPSHOT);
-          if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF)
+          if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF
+              || emacs_rope_has_byte8 (root->rope))
             {
               ptrdiff_t capacity = 4 * min (last - first, EMACS_ROPE_BLOCK_BYTES) + 3;
               object = CALLN (Fvector, object, make_uninit_string (capacity),
                               make_fixnum (first - BEG_BYTE),
                               make_fixnum (last - BEG_BYTE), make_fixnum (format.eol),
-                              format.utf16 ? Qt : Qnil, format.little_endian ? Qt : Qnil);
+                              format.utf16 ? Qt : Qnil, format.little_endian ? Qt : Qnil,
+                              make_fixnum (format.utf16 ? coding->default_char : 0));
               len = refill_process_block (object, format.signature);
             }
           else
@@ -7261,7 +7265,7 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
              wait.  The queue copies its unsent suffix before callbacks.
              A split range needs one stable string even for datagrams.  */
           len = last - first;
-          struct text_reader reader = text_reader_for (source);
+          struct text_reader reader = storage_reader_for (source);
           if (len)
             buf = (const char *) text_reader_at (&reader, first);
           if (len && last <= reader.end)

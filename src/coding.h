@@ -688,10 +688,10 @@ extern Lisp_Object code_conversion_save (bool, bool);
 struct emacs_utf8_format;
 struct emacs_unicode_output;
 struct emacs_rope;
-extern size_t coding_encode_unicode_block (const struct emacs_rope *, size_t *, size_t,
+extern size_t coding_encode_storage_block (const struct emacs_rope *, size_t *, size_t,
                                            struct emacs_unicode_output *,
-                                           unsigned char *, size_t);
-extern bool coding_take_unicode_output (struct coding_system *, struct emacs_unicode_output *);
+                                           unsigned, unsigned char *, size_t);
+extern bool coding_take_storage_output (struct coding_system *, struct emacs_unicode_output *);
 extern bool coding_can_stage_file (void);
 extern bool coding_can_read_utf8 (struct coding_system *);
 extern bool coding_can_read_utf16 (struct coding_system *);

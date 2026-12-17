@@ -118,12 +118,13 @@ struct Utf16Input
   }
 };
 
-// The caller guarantees shortest-form UTF-8 and scalar-aligned
-// input.  Reserve four bytes for either a surrogate pair or UTF-16 CRLF.
-template<bool little>
+// Scalar-aligned, validated input.  Private storage can additionally
+// contain C0/C1 byte escapes.  A replacement is a literal scalar, so
+// even a replacement LF must bypass newline conversion.
+template<bool little, bool mixed>
 size_t
-encode_utf16_run (std::span<const unsigned char> input, unsigned char *out, size_t room,
-                  emacs_utf8_eol eol, size_t &used)
+encode_utf16_storage (std::span<const unsigned char> input, unsigned char *out, size_t room,
+                  emacs_utf8_eol eol, size_t &used, unsigned replacement)
 {
   used = 0;
   if (room < 4)
@@ -137,7 +138,12 @@ encode_utf16_run (std::span<const unsigned char> input, unsigned char *out, size
   while (used < input.size () && size_t (p - out) <= room - 4)
     {
       unsigned c = input[used++];
-      if (c >= 0xc0)
+      if (mixed && (c & 0xfe) == 0xc0)
+        {
+          ++used;
+          c = replacement;
+        }
+      else if (c >= 0xc0)
         {
           unsigned extra = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
           c &= 0x3f >> extra;
@@ -160,5 +166,13 @@ encode_utf16_run (std::span<const unsigned char> input, unsigned char *out, size
       unit (c);
     }
   return p - out;
+}
+
+template<bool little>
+size_t
+encode_utf16_run (std::span<const unsigned char> input, unsigned char *out, size_t room,
+                  emacs_utf8_eol eol, size_t &used)
+{
+  return encode_utf16_storage<little, false> (input, out, room, eol, used, 0);
 }
 }

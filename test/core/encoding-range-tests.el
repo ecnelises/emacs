@@ -5,6 +5,7 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 (require 'ert)
+(require 'ert-x)
 
 (ert-deftest core-encoding-random-ranges ()
   ;; Keep the seed local and independent of the editor's random state.
@@ -111,6 +112,35 @@
                 (delete-region (1- at) at))
               (should (internal--buffer-view-deferred-p))
               (should (equal (buffer-string) (concat edge edge))))))))))
+
+(ert-deftest core-mixed-output-streams ()
+  (require 'cf-emacs-refactoring)
+  (ert-with-temp-file path
+    (let* ((raw (string-to-multibyte (apply #'unibyte-string (number-sequence 128 255))))
+           (body (concat (make-string 32766 ?a) raw "𠀀\n\0\r"
+                         (make-string 50000 ?中) raw (make-string 70000 ?\n)))
+           (cut 32773))
+      (with-temp-buffer
+        (insert "前" body "後")
+        (narrow-to-region 2 (1- (point-max)))
+        (dolist (coding '(utf-8-unix utf-8-with-signature-dos utf-16be-with-signature-mac
+                          utf-16le-dos raw-text-dos no-conversion japanese-shift-jis))
+          (let* ((coding-system-for-write coding)
+                 (write-region-annotate-functions
+                  (list (lambda (beg end)
+                          (list (cons (+ beg cut) "注\n") (cons end "尾")))))
+                 (expected (encode-coding-string
+                            (concat (substring body 0 cut) "注\n" (substring body cut) "尾")
+                            coding))
+                 (plain (encode-coding-string body coding)))
+            (jank-profiler-reset)
+            (write-region (point-min) (point-max) path nil 'silent)
+            (should (equal plain (encode-coding-region (point-min) (point-max) coding t)))
+            (should-not (assq 'rope-materialize (jank-profiler-summary)))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (insert-file-contents-literally path)
+              (should (equal expected (buffer-string))))))))))
 
 (ert-deftest core-mixed-copy-ranges ()
   (require 'cf-emacs-refactoring)
