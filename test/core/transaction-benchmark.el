@@ -799,25 +799,28 @@ With FONTIFY, enable undo and count buffer access callbacks."
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
-(defun core-benchmark-dense-fontified-substitution ()
-  "Measure 20000 adjacent replacements with a callback for each."
+(defun core-benchmark-dense-fontified-substitution (&optional from to)
+  "Measure 20000 adjacent replacements with a callback for each.
+FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
+  (setq from (or from ?a) to (or to ?b))
   (dotimes (_ 3)
     (garbage-collect)
     (with-temp-buffer
-      (insert (make-string 20000 ?a))
+      (insert (make-string 20000 from))
       (internal--buffer-snapshot)
       (buffer-enable-undo)
       (let* ((calls 0)
              (buffer-access-fontify-functions
               (list (lambda (&rest _) (cl-incf calls))))
              (start (current-time)))
-        (subst-char-in-region 1 (point-max) ?a ?b)
+        (subst-char-in-region 1 (point-max) from to)
         (let ((ms (* 1000 (float-time (time-since start)))))
           (unless (and (= calls 20000)
                        (equal (buffer-substring-no-properties 1 (point-max))
-                              (make-string 20000 ?b)))
+                              (make-string 20000 to)))
             (error "Dense substitution failed"))
-          (princ (format "%d callbacks %.3f ms\n" calls ms)))))))
+          (princ (format "U+%04X -> U+%04X %d callbacks %.3f ms\n"
+                         from to calls ms)))))))
 
 (defun core-benchmark-json (mib)
   "Insert a MIB MiB JSON string payload, request a snapshot, then parse it."

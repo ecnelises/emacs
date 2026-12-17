@@ -417,13 +417,14 @@ class Index
   Directory draft;
   std::shared_ptr<const Directory> pages;
   std::shared_ptr<Page> tail;
-  // A growing append block changes only the last entry.  All page starts
-  // and slot numbers remain valid, even across many successive versions.
-  std::shared_ptr<const Entry> extended;
+  // EOF growth or a width-preserving rewrite can share the directory.
+  // Keep at most one changed entry per version, never a chain of deltas.
+  size_t changed_slot = SIZE_MAX;
+  std::shared_ptr<const Entry> changed;
 
   const Entry &entry_at (const Ref &ref, size_t i) const
   {
-    return extended && ref.first + i == slots - 1 ? *extended : (*ref.page)[i];
+    return ref.first + i == changed_slot ? *changed : (*ref.page)[i];
   }
 
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
@@ -477,7 +478,8 @@ public:
   void share (const Index &source)
   {
     pages = source.pages;
-    extended = source.extended;
+    changed_slot = source.changed_slot;
+    changed = source.changed;
     shared = pages ? pages->size () : 0;
     slots = source.slots;
     length = source.length;
@@ -495,8 +497,29 @@ public:
     units += leaf.units - previous.units;
     lines.append (suffix);
     const auto &ref = pages->back ();
-    extended = std::make_shared<const Entry> (
+    changed_slot = slots - 1;
+    changed = std::make_shared<const Entry> (
       Entry {std::move (leaf), length - ref.byte, chars - ref.character});
+    owned += sizeof (Entry);
+  }
+
+  // The replacement has identical coordinates and line summaries.
+  // Moving to another slot first folds the old override into a page.
+  void rewrite (const Index &source, size_t slot, Leaf leaf)
+  {
+    if (source.changed && slot != source.changed_slot)
+      {
+        retain (source, 0, slot);
+        append (leaf);
+        retain (source, slot + 1, source.size ());
+        return;
+      }
+    share (source);
+    const auto &ref = page_for (slot);
+    const auto &old = source.entry_at (ref, slot - ref.first);
+    changed_slot = slot;
+    changed = std::make_shared<const Entry> (
+      Entry {std::move (leaf), old.end, old.character_end});
     owned += sizeof (Entry);
   }
 
@@ -745,7 +768,7 @@ public:
         size_t n = std::min (last - first, page.size () - start);
         // Repack small pages to bound fragmentation across many versions.
         if (n == page.size () && n >= width / 4
-            && !(source.extended && first + n == source.slots))
+            && !(first <= source.changed_slot && source.changed_slot < first + n))
           {
             seal ();
             draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
@@ -1572,6 +1595,39 @@ emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
   return end;
 }
 
+// Consecutive observable edits target one scalar at a time.  Split a
+// bounded window once, then replace just its payload while line breaks
+// and all coordinate summaries agree.  The window ends on a scalar.
+static bool
+rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
+                const Leaf &leaf, size_t hit, Bytes replacement)
+{
+  constexpr size_t window = stride / 4;
+  size_t begin = leaf.size <= window ? 0 : hit;
+  size_t stop = std::min (leaf.size, begin + window);
+  while (stop < leaf.size && (leaf.data[stop] & 0xc0) == 0x80)
+    --stop;
+  auto data = std::make_shared_for_overwrite<unsigned char[]> (stop - begin);
+  std::memcpy (data.get (), leaf.data.get () + begin, stop - begin);
+  std::memcpy (data.get () + (hit - begin), replacement.data (), replacement.size ());
+  result.copied = stop - begin;
+  if (!begin && stop == leaf.size)
+    {
+      Leaf changed = leaf;
+      changed.data = std::move (data);
+      result.index.rewrite (source, slot, std::move (changed));
+      return true;
+    }
+  result.index.retain (source, 0, slot);
+  if ((begin && !result.index_leaf (leaf.data, begin))
+      || !result.index_leaf (std::move (data), stop - begin)
+      || (stop < leaf.size
+          && !result.index_leaf ({leaf.data, leaf.data.get () + stop}, leaf.size - stop)))
+    return false;
+  result.index.retain (source, slot + 1, source.size ());
+  return true;
+}
+
 emacs_rope *
 emacs_rope_substitute (const emacs_rope *source, size_t start, size_t end,
                        const unsigned char *from, const unsigned char *to,
@@ -1601,6 +1657,16 @@ try
         size_t hit = next (std::max (start, base) - base);
         if (hit == limit)
           continue;
+        if (end - start == width && (*from == '\n') == (*to == '\n'))
+          {
+            if (!rewrite_scalar (*result, index, slot, leaf, hit, {to, width}))
+              return nullptr;
+            result->local = true;
+            *first = start;
+            *after = end;
+            *allocated = result->allocation ();
+            return result.release ();
+          }
         if (retained < slot)
           result->index.retain (index, retained, slot);
         retained = slot + 1;

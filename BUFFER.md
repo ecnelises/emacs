@@ -568,6 +568,41 @@ out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-dense-fontified-substitution
 ```
 
+### Consecutive observable replacements
+
+For adjacent hits with unchanged LF membership, isolate a run of at
+most 256 bytes ending at a scalar boundary. Later changes within it
+copy just that leaf and reuse the page directory. Equal UTF-8 widths
+preserve character and UTF-16 boundaries. Each version holds at most
+one changed entry, as for EOF growth. Moving to another entry repacks
+the affected page. A range copy must consult the changed entry even
+when the range spans an entire page. No chain of older versions is
+needed to resolve a lookup. Undo consumes known scanner byte bounds.
+
+Cocoa batch on ARM64 macOS, median milliseconds per 20,000 replacements
+over three fresh buffers with undo and a counting callback per hit.
+Use the updated benchmark file with both executables.
+
+| Replacement | 780b125ad0c | Shared directory |
+| --- | ---: | ---: |
+| a to b | 79.094 | 31.431 |
+| 字 to 語 | 165.981 | 32.189 |
+| 𠀀 to 😀 | 164.324 | 32.535 |
+| a to LF | 76.654 | 79.826 |
+
+```sh
+out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (pair '((?a ?b) (?字 ?語) (?𠀀 ?😀) (?a ?\n))) (core-benchmark-dense-fontified-substitution (car pair) (cadr pair)))"
+```
+
+LF changes still rebuild line summaries and regressed slightly in this
+run. Dense ASCII remains slower than the historical writable layout.
+Long runs can leave many short leaves. The separate sparse 500 MiB
+Terminal test still kept the writable view deferred (16.078 ms median).
+The reader test forks two writers from the same overridden page and
+checks retained bytes after switching slots and extending the tail.
+Elisp tests retain intermediate CJK versions across GC and undo.
+
 ## Shared editor undo
 
 For deletion, replacement and transposition, `make_undo_text` can retain

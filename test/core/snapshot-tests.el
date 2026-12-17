@@ -3455,6 +3455,33 @@
         (should (eq (get-text-property 2 'face) 'italic))
         (should (eq (get-text-property 40003 'face) 'italic))))))
 
+(ert-deftest core-snapshot-substitute-dense-versions ()
+  (dolist (pair '((?字 ?語) (?𠀀 ?😀) (?a ?\n)))
+    (with-temp-buffer
+      (let* ((from (car pair)) (to (cadr pair))
+             (n 800) (original (make-string n from)) saved)
+        (insert "前" original "後")
+        (internal--buffer-snapshot)
+        (buffer-enable-undo)
+        (let ((buffer-access-fontify-functions
+               (list (lambda (beg _end)
+                       (when (memq (- beg 2) '(0 1 2 64 65 85 86 256 257 799))
+                         (garbage-collect)
+                         (push (cons (- beg 2) (cf-emacs-buffer-snapshot)) saved))))))
+          (subst-char-in-region 2 (+ n 2) from to))
+        (should (= (length saved) 10))
+        (should (internal--buffer-view-deferred-p))
+        (should (equal (buffer-string) (concat "前" (make-string n to) "後")))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) (concat "前" original "後")))
+        (garbage-collect)
+        (dolist (entry saved)
+          (let ((k (car entry)) (snap (cdr entry)))
+            (should (equal (cf-emacs-snapshot-text snap)
+                           (concat "前" (make-string k to) (substring original k) "後")))
+            (should (= (cf-emacs-snapshot-utf16-offset snap (1+ k))
+                       (1+ (* k (if (> from #xffff) 2 1)))))))))))
+
 (ert-deftest core-snapshot-substitute-recursive-fontifier ()
   (with-temp-buffer
     (insert "a中a")

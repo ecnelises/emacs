@@ -598,8 +598,11 @@ root per match. A callback may read or retain the intermediate snapshot.
 Keep fontification changes limited to properties. A recursive text edit
 aborts the pending replacement, preserving earlier matches and the
 callback's own edit. Dense callbacks can cost substantially more than
-batched substitution. Invalid Unicode replacements and unibyte buffers use the
-existing fallback. No Elisp signature or Scheme coordinate changes.
+batched substitution. Adjacent replacements with unchanged line breaks
+now share the directory across versions. Each retained snapshot still
+reads the text visible to its own callback. Invalid Unicode replacements
+and unibyte buffers use the existing fallback. No Elisp signature or
+Scheme coordinate changes.
 
 ### Elisp deletion records
 

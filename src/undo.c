@@ -245,28 +245,26 @@ record_delete (ptrdiff_t beg, Lisp_Object text, bool record_markers)
      Fcons (Fcons (text, sbeg), BVAR (current_buffer, undo_list)));
 }
 
-/* Record that a replacement is about to take place,
-   for LENGTH characters at location BEG.
-   The replacement must not change the number of characters.  */
+/* Record one equal-width replacement.  The scalar scanner already
+   knows both coordinates, including for raw non-Unicode text.  */
 
 void
-record_change (ptrdiff_t beg, ptrdiff_t length)
+record_scalar_change (ptrdiff_t beg, ptrdiff_t byte, ptrdiff_t width)
 {
   /* Do not flatten a discarded undo range.  Fontification may still
      have observable effects even when the buffer has undo disabled.  */
   if (EQ (BVAR (current_buffer, undo_list), Qt)
       && NILP (Vbuffer_access_fontify_functions))
     return;
-  ptrdiff_t end = beg + length;
+  ptrdiff_t end = beg + 1;
   struct buffer *target = current_buffer;
   modiff_count version = CHARS_MODIFF;
-  Lisp_Object text = make_undo_text (beg, CHAR_TO_BYTE (beg), end,
-                                     CHAR_TO_BYTE (end), NULL);
+  Lisp_Object text = make_undo_text (beg, byte, end, byte + width, NULL);
   if (target != current_buffer || version != CHARS_MODIFF
       || beg < BEGV || end > ZV)
     error ("Buffer changed while recording replacement");
   record_delete (beg, text, false);
-  record_insert (beg, length);
+  record_insert (beg, 1);
 }
 
 /* Record that an unmodified buffer is about to be changed.

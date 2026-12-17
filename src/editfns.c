@@ -3396,7 +3396,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
           {
             if (!emacs_rope_character_at_byte (source, hit, &pos))
               emacs_abort ();
-            record_change (BEG + pos, 1);
+            record_scalar_change (BEG + pos, BEG_BYTE + hit, width);
           }
 
       write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);
@@ -3409,9 +3409,10 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
 #endif
 
 static void
-replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
+replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
+                const unsigned char *from)
 {
-  record_change (pos, 1);
+  record_scalar_change (pos, byte, width);
 #ifdef HAVE_TREE_SITTER
   struct ts_linecol first = treesit_linecol_maybe (pos, byte,
                                                    BUF_TS_LINECOL_POINT (current_buffer));
@@ -3419,8 +3420,21 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
 #endif
 #ifdef EMACS_CORE
   struct Lisp_Snapshot *next = begin_buffer_edit ();
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, pos, pos + 1, buf, width, 1) : Qnil;
+  Lisp_Object candidate = Qnil;
+  if (next && from)
+    {
+      size_t first, end, allocated;
+      next->rope = emacs_rope_substitute (current_buffer_rope (), byte - BEG_BYTE,
+                                          byte - BEG_BYTE + width, from, buf, width,
+                                          &first, &end, &allocated);
+      if (!next->rope && allocated == SIZE_MAX)
+        memory_full (width);
+      if (!next->rope || first == end)
+        emacs_abort ();
+      candidate = detached_snapshot (next, allocated);
+    }
+  else if (next)
+    candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1);
   if (!NILP (candidate))
     write_pinned_range (next->rope, byte, byte + width);
   else
@@ -3570,7 +3584,7 @@ Both characters must have the same length of multi-byte form.  */)
 
 	  if (NILP (noundo))
 	    {
-	      record_change (pos, 1);
+	      record_scalar_change (pos, pos_byte, len);
 	      p = BYTE_POS_ADDR (pos_byte);
 	    }
 	  for (i = 0; i < len; i++) *p++ = tostr[i];
@@ -3620,11 +3634,19 @@ Both characters must have the same length of multi-byte form.  */)
           size_t hit = emacs_rope_find_scalar (root, offset, limit, fromstr, len);
           if (hit == limit)
             break;
-          size_t index;
-          if (!emacs_rope_character_at_byte (root, hit, &index))
-            emacs_abort ();
-          pos = BEG + index;
-          replace_scalar (pos, BEG_BYTE + hit, tostr, len);
+          bool adjacent = last_changed && hit == offset;
+          if (adjacent)
+            pos = last_changed;
+          else
+            {
+              size_t index;
+              if (!emacs_rope_character_at_byte (root, hit, &index))
+                emacs_abort ();
+              pos = BEG + index;
+            }
+          bool reuse = adjacent && fromc != '\n' && toc != '\n';
+          replace_scalar (pos, BEG_BYTE + hit, tostr, len,
+                          reuse ? fromstr : NULL);
           if (changed < 0)
             changed = pos;
           last_changed = pos + 1;
@@ -3813,7 +3835,7 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
                   int width;
                   string_char_and_length (old + i, &width);
                   if (memcmp (old + i, new_data + i, width))
-                    record_change (BEG + pos, 1);
+                    record_scalar_change (BEG + pos, BEG_BYTE + offset + i, width);
                   i += width;
                 }
             }
@@ -3843,7 +3865,7 @@ static void
 translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
 {
   struct buffer *target = current_buffer;
-  replace_scalar (pos, byte, buf, width);
+  replace_scalar (pos, byte, buf, width, NULL);
   signal_after_change (pos, 1, 1);
   if (target == current_buffer && pos >= BEGV && pos < ZV)
     update_compositions (pos, pos + 1, CHECK_BORDER);

@@ -5288,7 +5288,7 @@ extern Lisp_Object make_undo_text (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                    const struct snapshot_span *);
 extern void record_delete (ptrdiff_t, Lisp_Object, bool);
 extern void record_first_change (void);
-extern void record_change (ptrdiff_t, ptrdiff_t);
+extern void record_scalar_change (ptrdiff_t, ptrdiff_t, ptrdiff_t);
 extern void record_property_change (ptrdiff_t, ptrdiff_t,
 				    Lisp_Object, Lisp_Object,
                                     Lisp_Object);

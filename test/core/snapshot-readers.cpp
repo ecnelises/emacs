@@ -35,8 +35,79 @@ compare (const Snapshot &snapshot, const std::string &expected)
   check (text.characters () == chars && text.utf16_offset (chars) == units);
 }
 
+// Publish a short rewritten leaf inside a full page.  Concurrent
+// branches must preserve the override even when sharing whole pages,
+// switching slots, or extending the final leaf.
+static void
+rewrite_branches ()
+{
+  using Root = std::shared_ptr<const emacs_rope>;
+  auto own = [] (emacs_rope *p) {
+    check (p != nullptr);
+    return Root (p, emacs_rope_release);
+  };
+  constexpr size_t block = EMACS_ROPE_BLOCK_BYTES;
+  std::string text (36 * block + 100, 'a');
+  constexpr size_t at = 3 * block + 7;
+  text[at + 8] = '\n';
+  text[at + 31] = '\n';
+  size_t allocated;
+  auto base = own (emacs_rope_from_utf8 (
+    reinterpret_cast<const unsigned char *> (text.data ()), text.size (), &allocated));
+  auto change = [&] (const Root &root, size_t pos, unsigned char value) {
+    size_t first, after, bytes;
+    const unsigned char from = 'a';
+    auto result = own (emacs_rope_substitute (root.get (), pos, pos + 1,
+                                               &from, &value, 1, &first,
+                                               &after, &bytes));
+    check (first == pos && after == pos + 1);
+    return result;
+  };
+  auto copy = [] (const Root &root) {
+    std::string result (emacs_rope_end (root.get ()).byte, ' ');
+    check (emacs_rope_copy (root.get (), 0, result.size (),
+                            reinterpret_cast<unsigned char *> (result.data ())));
+    return result;
+  };
+  auto split = change (base, at, 'b');
+  auto saved = change (split, at + 1, 'c');
+  check (emacs_rope_shared_pages (saved.get ()) >= 2 && copy (base) == text);
+  text[at] = 'b';
+  text[at + 1] = 'c';
+  std::barrier start (2);
+  auto branch = [&] (unsigned char value) {
+    start.arrive_and_wait ();
+    auto expected = text;
+    auto current = saved;
+    for (size_t i = 2; i < 500; ++i)
+      {
+        if (expected[at + i] == '\n')
+          continue;
+        current = change (current, at + i, value);
+        expected[at + i] = value;
+      }
+    for (int i = 0; i < 2; ++i)
+      {
+        size_t n = expected.size (), bytes;
+        emacs_rope_edit_range edit {n, n, &value, 1, 1};
+        current = own (emacs_rope_edit (current.get (), &edit, 1, nullptr, &bytes));
+        expected += value;
+      }
+    current = change (current, expected.size () - 3, 'z');
+    expected[expected.size () - 3] = 'z';
+    current = change (current, at + 501, 'q');
+    expected[at + 501] = 'q';
+    emacs_rope_range line;
+    check (emacs_rope_line_range (current.get (), 1, &line)
+           && line.start.byte == at + 9 && line.end.byte == at + 32);
+    check (copy (current) == expected && copy (saved) == text);
+  };
+  std::jthread first (branch, 'd'), second (branch, 'e');
+}
+
 int main ()
 {
+  rewrite_branches ();
   std::string original (32767, 'a');
   original += "𠀀中\n";
   original.append (32768, 'z');
