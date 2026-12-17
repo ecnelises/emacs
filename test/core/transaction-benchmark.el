@@ -510,13 +510,17 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB region median %.3f ms deferred=%S\n"
                    mib (nth 2 (sort samples #'<)) deferred))))
 
-(defun core-benchmark-file-decode (mib &optional process)
+(defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
-With PROCESS, read through the cat subprocess."
+With PROCESS, read through the cat subprocess.
+With DETECT, write UTF-8 and let the reader detect the encoding."
+  (require 'cf-emacs-refactoring)
   (let ((chunk (make-string (* 1024 1024) ?a))
         (gc-cons-threshold most-positive-fixnum)
-        (coding-system-for-read 'utf-16le-unix)
-        (coding-system-for-write 'utf-16le-unix)
+        (coding-system-for-read (unless detect 'utf-16le-unix))
+        (coding-system-for-write (if detect 'utf-8-unix 'utf-16le-unix))
+        (jank-profiler-enabled t)
+        (materializations 0)
         (file (make-temp-file "file-decode"))
         samples deferred)
     (unwind-protect
@@ -531,6 +535,7 @@ With PROCESS, read through the cat subprocess."
             (goto-char (1+ (/ (buffer-size) 2)))
             (garbage-collect)
             (unless (internal--buffer-view-deferred-p) (error "Expected Rope"))
+            (jank-profiler-reset)
             (let* ((start (current-time))
                    (pos (point))
                    (result (if process
@@ -540,6 +545,8 @@ With PROCESS, read through the cat subprocess."
                                  (- (point) pos))
                              (cadr (insert-file-contents file)))))
               (push (* 1000 (float-time (time-since start))) samples)
+              (when (assq 'rope-materialize (jank-profiler-summary))
+                (cl-incf materializations))
               (goto-char pos)
               (setq deferred (internal--buffer-view-deferred-p))
               (unless (and (= result 32768) (= (char-after) ?漢)
@@ -547,8 +554,9 @@ With PROCESS, read through the cat subprocess."
                 (error "Unexpected output"))
               (delete-region (point) (+ (point) result)))))
       (delete-file file))
-    (princ (format "%d MiB %s median %.3f ms deferred=%S\n"
-                   mib (if process "process" "file") (nth 2 (sort samples #'<)) deferred))))
+    (princ (format "%d MiB %s median %.3f ms deferred=%S materialized=%d/5\n"
+                   mib (cond (process "process") (detect "auto") (t "file"))
+                   (nth 2 (sort samples #'<)) deferred materializations))))
 
 (defun core-benchmark-decode-target (mib &optional region)
   "Decode a 64 KiB string or REGION into a MIB MiB document."

@@ -5538,6 +5538,7 @@ by calling `format-decode', which see.  */)
     set_buffer_internal (XBUFFER (decode_work));
 #endif
   eassert (PT == GPT);
+  Lisp_Object post_read = Qnil;
 
   coding.dst_multibyte
     = !NILP (BVAR (current_buffer, enable_multibyte_characters));
@@ -5546,7 +5547,7 @@ by calling `format-decode', which see.  */)
     {
       if (!at_tail && inserted)
         memmove (GAP_END_ADDR - inserted, GPT_ADDR, inserted);
-      decode_coding_gap (&coding, inserted);
+      post_read = decode_coding_gap (&coding, inserted);
       inserted = coding.produced_char;
       coding_system = CODING_ID_NAME (coding.id);
     }
@@ -5561,16 +5562,27 @@ by calling `format-decode', which see.  */)
   if (!NILP (decode_work))
     {
       eassert (inserted == Z - BEG);
+      if (!NILP (post_read))
+        record_gc_roots (&post_read, 1);
       Lisp_Object output = Finternal__buffer_snapshot (Qnil);
       if (NILP (Fbuffer_live_p (target)))
         error ("Buffer killed while decoding file");
       set_buffer_internal (XBUFFER (target));
       if (CHARS_MODIFF != target_version || !current_buffer_rope ())
         error ("Buffer changed while decoding file");
+      coding.dst_pos = PT;
+      coding.dst_pos_byte = PT_BYTE;
       insert_decoded_output (XBUFFER (decode_work), output,
-                           coding.insert_before_markers);
-      unbind_to (work_depth, Qnil);
+                             coding.insert_before_markers);
+      post_read = unbind_to (work_depth, post_read);
     }
+#endif
+  if (!NILP (post_read))
+    {
+      coding_post_read_file (&coding, post_read);
+      inserted = coding.produced_char;
+    }
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
  decoded_input:
 #endif
 #ifdef EMACS_CORE

@@ -2038,8 +2038,8 @@ ISO-2022 or fixed-endian UTF-16 decoder stages input in a private
 conversion buffer. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
 Malformed bytes that need the raw representation still use the
-writable layout. Visits, replacements, streams and post-read callbacks
-retain their existing paths. Temporary space can grow with the input.
+writable layout. Visits, replacements and streams retain their existing
+paths. Temporary space can grow with the input.
 Elisp and Scheme calls are unchanged.
 
 On ARM64 macOS the Terminal benchmark inserts 64 KiB of UTF-16LE
@@ -2058,6 +2058,41 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 100 | 11.716 | 0.312 |
 | 500 | 61.202 | 0.296 |
 | 1024 | 124.658 | 0.313 |
+
+### Automatic file detection in a live Rope
+
+Regular file insertions can also detect the codec, byte order and EOL
+in the private decoder, including the default undecided case. Explicit
+UTF-8 that cannot use the direct reader takes this route too. The scratch
+space scales with the incoming bytes. Non-Unicode output still needs
+a writable destination layout. Detection for a new, empty buffer
+continues to expose raw bytes to the auto-coding function.
+
+The decoder returns the selected post-read function. Publication and
+release of the work buffer precede that callback. It sees the insertion
+in the destination at the original point, with undo disabled during
+conversion. Unwinding adjusts the insertion's undo range even if the
+hook throws. A hook that switches buffers no longer makes the file
+reader count characters in the wrong buffer. Elisp and Scheme callers
+need no changes. Converters should limit edits to the inserted region.
+A nonlocal exit leaves any edits already made in place.
+
+Use the new benchmark with the Terminal binary from either revision.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(100 500 1024)) (core-benchmark-file-decode m nil t))"
+```
+
+ARM64 macOS, 96 KiB of UTF-8 at the midpoint of each ASCII document.
+Each median covers five calls. The event count records trials with at
+least one full materialization. Both builds returned a deferred view.
+
+| Document MiB | fb3835c5952 ms | Private detection ms | Materialized trials before / after |
+| ---: | ---: | ---: | ---: |
+| 100 | 0.354 | 0.264 | 5 / 0 |
+| 500 | 0.661 | 0.255 | 5 / 0 |
+| 1024 | 1.027 | 0.282 | 5 / 0 |
 
 ### Process output into a live Rope
 

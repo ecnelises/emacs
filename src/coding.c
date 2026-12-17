@@ -8038,8 +8038,10 @@ coding_restore_undo_list (Lisp_Object arg)
   bset_undo_list (buf, undo_list);
 }
 
-/* Decode the *last* BYTES of the gap and insert them at point.  */
-void
+/* Decode the *last* BYTES of the gap and insert them at point.
+   Return the conversion to run after publication in the target buffer.
+   Detection can select a callback even for initially undecided input.  */
+Lisp_Object
 decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 {
   specpdl_ref count = SPECPDL_INDEX ();
@@ -8084,7 +8086,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
             {
               coding->produced = bytes;
               coding->produced_char = n;
-              return;
+              return Qnil;
             }
         }
 #endif
@@ -8156,7 +8158,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 	  coding->produced = bytes;
 	  coding->produced_char = chars;
 	  insert_from_gap (chars, bytes, 1, coding->insert_before_markers);
-	  return;
+	  return Qnil;
 	}
     }
   code_conversion_save (0, 0);
@@ -8166,24 +8168,58 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   decode_coding (coding, NULL);
   current_buffer->text->inhibit_shrinking = 0;
 
-  if (! NILP (CODING_ATTR_POST_READ (attrs)))
+  return unbind_to (count, CODING_ATTR_POST_READ (attrs));
+}
+
+/* File conversion hooks edit the insertion with undo disabled.  Repair
+   its undo range even when the hook exits nonlocally.  An adjacent
+   earlier insertion may share this record, so retain its start.  */
+static void
+restore_file_decode_undo (Lisp_Object state)
+{
+  Lisp_Object buffer = AREF (state, 0);
+  if (NILP (Fbuffer_live_p (buffer)))
+    return;
+  struct buffer *b = XBUFFER (buffer);
+  Lisp_Object undo = AREF (state, 1);
+  bset_undo_list (b, undo);
+  if (CONSP (undo))
     {
-      ptrdiff_t prev_Z = Z, prev_Z_BYTE = Z_BYTE;
-      Lisp_Object val;
-      Lisp_Object undo_list = BVAR (current_buffer, undo_list);
-
-      record_unwind_protect (coding_restore_undo_list,
-			     Fcons (undo_list, Fcurrent_buffer ()));
-      bset_undo_list (current_buffer, Qt);
-      TEMP_SET_PT_BOTH (coding->dst_pos, coding->dst_pos_byte);
-      val = calln (CODING_ATTR_POST_READ (attrs),
-		   make_fixnum (coding->produced_char));
-      CHECK_FIXNAT (val);
-      coding->produced_char += Z - prev_Z;
-      coding->produced += Z_BYTE - prev_Z_BYTE;
+      Lisp_Object range = XCAR (undo);
+      ptrdiff_t end = XFIXNUM (AREF (state, 2));
+      ptrdiff_t adjusted = end + (BUF_Z (b) - XFIXNUM (AREF (state, 3)));
+      if (CONSP (range) && FIXNUMP (XCAR (range))
+          && FIXNUMP (XCDR (range)) && XFIXNUM (XCDR (range)) == end
+          && XFIXNUM (XCAR (range)) <= adjusted && adjusted <= BUF_Z (b))
+        XSETCDR (range, make_fixnum (adjusted));
     }
+}
 
-  unbind_to (count, Qnil);
+/* Run Lisp with the actual destination current and no staging buffer
+   reserved.  Preserve the previous undo and buffer unwind semantics.  */
+void
+coding_post_read_file (struct coding_system *coding, Lisp_Object function)
+{
+  specpdl_ref count = SPECPDL_INDEX ();
+  Lisp_Object target = Fcurrent_buffer ();
+  code_conversion_save (0, 0);
+  ptrdiff_t prev_Z = Z, prev_Z_BYTE = Z_BYTE;
+  record_unwind_protect (restore_file_decode_undo,
+                         CALLN (Fvector, target,
+                                BVAR (current_buffer, undo_list),
+                                make_fixnum (coding->dst_pos + coding->produced_char),
+                                make_fixnum (prev_Z)));
+  bset_undo_list (current_buffer, Qt);
+  TEMP_SET_PT_BOTH (coding->dst_pos, coding->dst_pos_byte);
+  Lisp_Object val = calln (function, make_fixnum (coding->produced_char));
+  CHECK_FIXNAT (val);
+  /* A hook may have selected another buffer.  Restore the target
+     before measuring the size delta.  */
+  target = unbind_to (count, target);
+  if (!EQ (target, Fcurrent_buffer ()))
+    error ("Buffer killed during post-read conversion");
+  coding->produced_char += Z - prev_Z;
+  coding->produced += Z_BYTE - prev_Z_BYTE;
 }
 
 
@@ -8406,13 +8442,13 @@ decoder_reads_runs (struct coding_system *coding)
         && CODING_UTF_16_BOM (coding) != utf_detect_bom);
 }
 
-/* Only resolved codecs without target-buffer callbacks can decode
-   privately.  Never erase a conversion buffer that is itself the target.  */
+/* Detection and decoding use private bytes.  File callbacks run only
+   after publishing the result.  Never erase the target as scratch.  */
 bool
 coding_can_stage_file (struct coding_system *coding)
 {
-  return decoder_reads_runs (coding)
-    && NILP (CODING_ATTR_POST_READ (CODING_ID_ATTRS (coding->id)))
+  return (decoder_reads_runs (coding) || CODING_REQUIRE_DETECTION (coding)
+          || coding->decoder == decode_coding_utf_8)
     && !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
 }
 
