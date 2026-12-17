@@ -2776,7 +2776,7 @@ dump_obarray (struct dump_context *ctx, Lisp_Object object)
 static dump_off
 dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
 {
-#if CHECK_STRUCTS && (!defined HASH_buffer_7FE3485D15 || !defined HASH_emacs_view_6699A7091E || !defined HASH_emacs_location_0A3BBDFD42)
+#if CHECK_STRUCTS && (!defined HASH_buffer_E9396C6524 || !defined HASH_emacs_view_6699A7091E || !defined HASH_emacs_location_0A3BBDFD42)
 # error "buffer changed. See CHECK_STRUCTS comment in config.h."
 #endif
   struct buffer munged_buffer = *in_buffer;
@@ -2789,7 +2789,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
     eassert (buffer->window_count == -1);
   buffer->local_minor_modes_ = Qnil;
   buffer->last_name_ = Qnil;
-  buffer->snapshot_root_ = buffer->snapshot_restriction_ = Qnil;
+  buffer->snapshot_root_ = buffer->snapshot_restriction_ = buffer->snapshot_mixed_ = Qnil;
   buffer->last_selected_window_ = Qnil;
   buffer->display_count_ = make_fixnum (0);
   buffer->clip_changed = 0;

@@ -311,7 +311,7 @@ count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos)
 	   && BEG <= endpos && endpos <= Z);
 
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = current_buffer_rope ();
+  const struct emacs_rope *root = buffer_storage_rope (current_buffer);
   if (root)
     {
       size_t offset;
@@ -976,6 +976,49 @@ remember_raw_baseline (void)
 }
 #endif
 
+/* Allocate the GC owner before borrowing Lisp string data.  */
+static struct Lisp_Snapshot *
+begin_storage_edit (void)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  return buffer_storage_rope (current_buffer)
+    ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
+    : NULL;
+#else
+  return begin_buffer_edit ();
+#endif
+}
+
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+/* Keep the private representation behind the storage boundary.  Leave
+   non-Unicode Emacs characters other than byte escapes to raw writers.
+   NEXT may be reused after a failed strict UTF-8 validation.  */
+static Lisp_Object
+storage_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+              const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
+              bool unibyte)
+{
+  if (!next || current_buffer->text->inhibit_shrinking || !initialized)
+    return Qnil;
+  struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
+  size_t allocated;
+  next->rope = emacs_rope_storage_edit (buffer_storage_rope (current_buffer),
+                                        &edit, unibyte, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return Qnil;
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object result;
+  XSETPSEUDOVECTOR (result, next, PVEC_SNAPSHOT);
+  if (emacs_rope_has_byte8 (next->rope))
+    remember_raw_baseline ();
+  return result;
+}
+#endif
+
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
 static void
@@ -1039,6 +1082,10 @@ finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
 #else
   Lisp_Object candidate = Qnil;
 #endif
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (NILP (candidate) && data)
+    candidate = storage_edit (next, PT, PT, data, nbytes, nchars, false);
+#endif
   if (NILP (candidate) && data)
     {
       prepare_insert_space (nbytes);
@@ -1081,7 +1128,7 @@ insert_1_both (const char *string,
     buffer_overflow ();
 
   struct emacs_location start = current_buffer->view.point;
-  finish_insertion (begin_buffer_edit (), (const unsigned char *) string,
+  finish_insertion (begin_storage_edit (), (const unsigned char *) string,
                     nchars, nbytes, before_markers);
 
   if (!inherit && buffer_intervals (current_buffer))
@@ -1189,7 +1236,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     buffer_overflow ();
   struct emacs_location start = current_buffer->view.point;
 
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = STRINGP (text) ? begin_storage_edit () : begin_buffer_edit ();
 #ifdef EMACS_CORE
   if (!STRINGP (text))
     {
@@ -1207,6 +1254,14 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
   else
 #endif
     {
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+      Lisp_Object mixed = Qnil;
+      if (outgoing_nbytes > nbytes)
+        mixed = storage_edit (next, PT, PT, SDATA (text) + pos_byte, nbytes, nchars, true);
+      if (!NILP (mixed))
+        commit_insertion (mixed, false, nchars, outgoing_nbytes, before_markers);
+      else
+#endif
       if (outgoing_nbytes != nbytes)
         {
           prepare_insert_space (outgoing_nbytes);
@@ -1979,6 +2034,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       if (next)
         candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars);
     }
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (NILP (candidate) && STRINGP (new) && target_multi)
+    {
+      struct Lisp_Snapshot *next = begin_storage_edit ();
+      candidate = storage_edit (next, from, to, SDATA (new), insbytes, inschars,
+                                outgoing_insbytes > insbytes);
+    }
+#endif
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
@@ -2544,6 +2607,10 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
         ? build_buffer_edit (next, from, to, NULL, 0, 0)
         : recover_replaced_range (from, from_byte, to, to_byte,
                                   (struct recovery_input) {0});
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+      if (NILP (candidate))
+        candidate = storage_edit (begin_storage_edit (), from, to, NULL, 0, 0, false);
+#endif
     }
 #endif
   bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);

@@ -1674,7 +1674,7 @@ struct skip_cursor
 static void
 begin_skip_run (struct skip_cursor *cursor, bool forward, ptrdiff_t limit)
 {
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   ptrdiff_t byte = cursor->byte;
   if (forward)
     {

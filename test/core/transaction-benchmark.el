@@ -110,6 +110,34 @@
     (princ (format "%d MiB single insert median %.3f ms\n"
                    mib (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-escaped-edit (mib)
+  "Insert, read and delete an escaped byte inside MIB MiB of Unicode."
+  (require 'cf-emacs-refactoring)
+  (let ((chunk (make-string (ash 1 18) ?𠀀))
+        (raw (byte-to-string 255))
+        (gc-cons-threshold most-positive-fixnum)
+        (copies 0) samples)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (goto-char (1+ (/ (buffer-size) 2)))
+      (dotimes (_ 5)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (let ((start (current-time)))
+          (insert raw)
+          (unless (and (= (char-before) (aref (string-to-multibyte raw) 0))
+                       (= (char-after) ?𠀀))
+            (error "Unexpected escaped text"))
+          (delete-char -1)
+          (push (* 1000 (float-time (time-since start))) samples))
+        (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+        (unless (and (internal--buffer-view-deferred-p)
+                     (= (buffer-size) (* mib (length chunk)))
+                     (= ?𠀀 (char-before) (char-after)))
+          (error "Unexpected restored text"))))
+    (princ (format "%d MiB escaped cycle %.3f ms materialized=%d/5\n"
+                   mib (nth 2 (sort samples #'<)) copies))))
+
 (defun core-benchmark-raw-recovery (mib)
   "Remove one escaped byte and capture the restored MIB MiB document."
   (let ((chunk (make-string (ash 1 18) ?𠀀))

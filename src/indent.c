@@ -360,7 +360,7 @@ current_column (void)
   /* Scan backwards from point to the previous newline,
      counting width.  Tab characters are the only complicated case.  */
 
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   /* A display table may override LF, so only use the indexed line
      boundary when the default representation is in effect.  */
   ptrdiff_t lower = dp ? BEGV_BYTE : line_byte;
@@ -560,7 +560,7 @@ check_display_width (Lisp_Object window,
 	      && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
 	    {
 	      int b, wd;
-	      struct text_reader reader = text_reader_for (current_buffer);
+	      struct text_reader reader = storage_reader_for (current_buffer);
               const unsigned char *p = text_reader_at (&reader, pos_byte);
 
 	      MULTIBYTE_BYTES_WIDTH (p, buffer_display_table (), b, wd);
@@ -595,7 +595,7 @@ scan_for_column (ptrdiff_t scan, ptrdiff_t scan_byte,
 
   specpdl_ref roots = SPECPDL_INDEX ();
   Lisp_Object owner;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   bool pinned = text_reader_pin (&reader, &owner);
 
   /* Start the scan at the beginning of this line with column number 0.  */
@@ -909,7 +909,7 @@ position_indentation (ptrdiff_t pos_byte)
           continue;
         }
       ptrdiff_t limit = CHAR_TO_BYTE (min (boundary, ZV));
-      struct text_reader reader = text_reader_for (current_buffer);
+      struct text_reader reader = storage_reader_for (current_buffer);
       while (pos_byte < limit)
         {
           const unsigned char *p = text_reader_at (&reader, pos_byte);
@@ -943,14 +943,14 @@ column_byte_is (ptrdiff_t byte, unsigned char c)
 {
   if (byte < BEG_BYTE || byte >= Z_BYTE)
     return false;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   return *text_reader_at (&reader, byte) == c;
 }
 
 static void
 previous_position (ptrdiff_t *pos, ptrdiff_t *byte)
 {
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   text_reader_previous (&reader, byte);
   --*pos;
 }
@@ -1171,7 +1171,7 @@ compute_motion (ptrdiff_t from, ptrdiff_t frombyte, EMACS_INT fromvpos,
 
   specpdl_ref roots = SPECPDL_INDEX ();
   Lisp_Object owner;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   bool pinned = text_reader_pin (&reader, &owner);
 
   /* WINDOW supplies geometry even when displaying another buffer.

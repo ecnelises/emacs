@@ -26,6 +26,18 @@ text_reader_for (struct buffer *b)
   };
 }
 
+/* For consumers of internal Emacs characters only.  Encoders and
+   Unicode services must keep using the strict text_reader_for.  */
+static inline struct text_reader
+storage_reader_for (struct buffer *b)
+{
+#ifdef EMACS_CORE
+  return (struct text_reader) { .buffer = b, .root = buffer_storage_rope (b) };
+#else
+  return text_reader_for (b);
+#endif
+}
+
 static inline const unsigned char *
 text_reader_at (struct text_reader *r, ptrdiff_t byte)
 {
@@ -63,7 +75,10 @@ text_reader_pin (struct text_reader *r, Lisp_Object *owner)
   if (r->root)
     {
       struct buffer *b = r->buffer;
-      *owner = BVAR (b->base_buffer ? b->base_buffer : b, snapshot_root);
+      struct buffer *base = b->base_buffer ? b->base_buffer : b;
+      *owner = emacs_rope_has_byte8 (r->root)
+        ? BVAR (base, snapshot_mixed) : BVAR (base, snapshot_root);
+      eassert (!NILP (*owner) && XSNAPSHOT (*owner)->rope == r->root);
       record_gc_roots (owner, 1);
       return true;
     }

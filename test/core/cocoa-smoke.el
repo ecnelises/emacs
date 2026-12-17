@@ -811,6 +811,32 @@
           (should (equal original (secure-hash 'sha256 (core-cocoa-text-pixels))))
           (should (zerop (core-metal-errors (core-cocoa-metal-probe)))))))))
 
+(ert-deftest core-cocoa-mixed-storage ()
+  (require 'cf-emacs-refactoring)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil truncate-lines t)
+      (dotimes (_ 80) (insert "中😀 text\n"))
+      (goto-char 2)
+      (jank-profiler-reset)
+      (insert (unibyte-string 128 255))
+      (goto-char (point-min))
+      (set-window-start nil 1)
+      (redisplay t)
+      (let ((pixels (secure-hash 'sha256 (core-cocoa-text-pixels t))))
+        (forward-line 3)
+        (set-window-start nil (point))
+        (redisplay t)
+        (should-not (assq 'rope-materialize (jank-profiler-summary)))
+        (internal--materialize-buffer-view)
+        (goto-char (point-min))
+        (set-window-start nil 1)
+        (redraw-frame)
+        (redisplay t)
+        (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels t))))))))
+
 (ert-deftest core-cocoa-color-atlas ()
   (save-window-excursion
     (delete-other-windows)
@@ -1628,6 +1654,7 @@
                           core-snapshot-utf8-file-input
                           core-snapshot-file-probe
                           core-snapshot-decoded-file
+                          core-cocoa-mixed-storage core-snapshot-mixed-storage
                           core-snapshot-live-ordinary-edits
                           core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion

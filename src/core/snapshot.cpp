@@ -48,6 +48,7 @@ struct LeafScan
   const unsigned char *base;
   Lines<uint16_t> lines {};
   size_t start = 0, pairs = 0;
+  bool byte8 = false;
 
   void newlines (const unsigned char *lf, size_t count)
   {
@@ -139,10 +140,11 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
 // Emacs raw bytes, surrogate code points and characters above Unicode
 // must never reach a UTF-8 consumer at the original character offsets.
 bool
-consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan = nullptr)
+consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan = nullptr,
+         bool allow_byte8 = false)
 {
 #if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
-  if (bytes.size () >= 64)
+  if (!allow_byte8 && bytes.size () >= 64)
     return consume_vectors (bytes, remaining, scan);
 #endif
   while (!bytes.empty ())
@@ -178,8 +180,10 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
           continue;
         }
       bytes = bytes.subspan (1);
-      if (lead < 0xc2 || lead > 0xf4)
+      if (lead < (allow_byte8 ? 0xc0 : 0xc2) || lead > 0xf4)
         return false;
+      if (allow_byte8 && lead < 0xc2 && scan)
+        scan->byte8 = true;
       if (scan && lead >= 0xf0)
         ++scan->pairs;
       size_t count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
@@ -328,7 +332,8 @@ struct Leaf
   std::shared_ptr<const Prefix[]> prefixes;
   size_t size, characters;
   Lines<uint16_t> lines;
-  size_t units;
+  uint32_t units;
+  bool byte8 = false;
   Bytes bytes () const { return {data.get (), size}; }
 
   // Equality at the UTF-8 width bounds proves uniformity.  With no
@@ -422,7 +427,9 @@ class Index
     std::shared_ptr<const Page> page;
     size_t first, byte, character, line_start;
     Lines<uint32_t> lines;
-    size_t units, page_units;
+    size_t units;
+    uint32_t page_units;
+    bool byte8 = false;
   };
   // Only a builder owns a mutable directory.  Publication moves its
   // allocation into immutable storage shared by whole-document views.
@@ -455,6 +462,7 @@ class Index
 
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
   Lines<size_t> lines;
+  bool byte8 = false;
 
   void seal ()
   {
@@ -519,6 +527,7 @@ public:
     size_t end, character_end;
   };
 
+  bool mixed () const { return byte8; }
   bool joined () const { return bool (seam); }
 
   template<typename Clip>
@@ -612,6 +621,7 @@ public:
     length = source.length;
     chars = source.chars;
     units = source.units;
+    byte8 = source.byte8;
     lines = source.lines;
   }
 
@@ -622,6 +632,7 @@ public:
     length += leaf.size - previous.size;
     chars += leaf.characters - previous.characters;
     units += leaf.units - previous.units;
+    byte8 |= leaf.byte8;
     lines.append (suffix);
     const auto &ref = pages->back ();
     changed_slot = slots - 1;
@@ -873,6 +884,8 @@ public:
     chars += leaf.characters;
     units += leaf.units;
     draft.back ().page_units += leaf.units;
+    draft.back ().byte8 |= leaf.byte8;
+    byte8 |= leaf.byte8;
     lines.append (leaf.lines);
     draft.back ().lines.append (leaf.lines);
     ++slots;
@@ -951,7 +964,8 @@ public:
     auto page = [&] (const Ref &ref) {
       seal ();
       draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
-                        units, ref.page_units});
+                        units, ref.page_units, ref.byte8});
+      byte8 |= ref.byte8;
       units += ref.page_units;
       lines.append (ref.lines);
       ++shared;
@@ -1023,6 +1037,8 @@ struct emacs_rope
   Index index;
   std::shared_ptr<const Cut> cut;
   size_t copied = 0, extra_bytes = 0;
+  // Only the private storage builder admits C0/C1 byte escapes.
+  bool allow_byte8 = false;
   AppendBlock *extension = nullptr; // Owned by the last leaf's data pointer.
   bool local = false;
 
@@ -1046,7 +1062,7 @@ struct emacs_rope
     auto n = static_cast<uint16_t> (length);
     size_t chars = length / width;
     Leaf part {std::move (data), leaf.prefixes, length, chars,
-               {0, n, n, n}, width == 4 ? 2 * chars : chars};
+               {0, n, n, n}, uint32_t (width == 4 ? 2 * chars : chars)};
     if (out)
       *out = std::move (part);
     else
@@ -1074,6 +1090,7 @@ struct emacs_rope
         unused -= previous->characters;
         scan.start = begin;
         scan.pairs = previous->units - previous->characters;
+        scan.byte8 = previous->byte8;
         checkpoints = (begin - 1) / stride;
         if (count)
           prefixes = {owner, extension->prefixes};
@@ -1090,7 +1107,7 @@ struct emacs_rope
           --stop;
         // A newly exposed checkpoint may equal the old end exactly.
         if ((!previous && stop == begin)
-            || !consume ({data + begin, stop - begin}, unused, &scan))
+            || !consume ({data + begin, stop - begin}, unused, &scan, allow_byte8))
           return false;
         if (i < count)
           prefixes[i] = {uint16_t (stop), uint16_t (n - unused),
@@ -1109,7 +1126,7 @@ struct emacs_rope
         total.append (lines);
       }
     Leaf leaf {std::move (owner), std::move (prefixes), n, n - unused, total,
-               n - unused + scan.pairs};
+               uint32_t (n - unused + scan.pairs), scan.byte8};
     if (out)
       *out = std::move (leaf);
     else if (base)
@@ -1737,7 +1754,8 @@ emacs_rope_recapture (const emacs_rope *previous, size_t characters,
 try
   {
     *allocated = 0;
-    if ((change_count && !changes) || (left_size && !left) || (right_size && !right)
+    if (emacs_rope_has_byte8 (previous) || (change_count && !changes)
+        || (left_size && !left) || (right_size && !right)
         || right_size > SIZE_MAX - left_size
         || (right_size && (right[0] & 0xc0) == 0x80))
       return nullptr;
@@ -1899,7 +1917,7 @@ emacs_rope_splice (const emacs_rope *previous, size_t characters,
 try
   {
     *allocated = 0;
-    if (!previous || !changes || !count || (left_size && !left)
+    if (!previous || previous->index.mixed () || !changes || !count || (left_size && !left)
         || (right_size && !right) || right_size > SIZE_MAX - left_size
         || (right_size && (right[0] & 0xc0) == 0x80))
       return nullptr;
@@ -1995,7 +2013,8 @@ emacs_rope_batch_step (const emacs_rope *original, size_t prefix,
 try
   {
     *allocated = 0;
-    if (!original || !result || prefix > original->index.bytes ()
+    if (!original || !result || original->index.mixed () || result->index.mixed ()
+        || prefix > original->index.bytes ()
         || suffix > result->index.bytes ()
         || result->index.bytes () - suffix > SIZE_MAX - prefix)
       return nullptr;
@@ -2039,7 +2058,8 @@ emacs_rope_map (const emacs_rope *source, size_t start, size_t end,
 try
   {
     *allocated = 0;
-    if (!source || !map || start > end || end > source->index.characters ())
+    if (!source || source->index.mixed () || !map || start > end
+        || end > source->index.characters ())
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
@@ -2160,7 +2180,7 @@ try
   {
     *allocated = 0;
     size_t a = 1, b = 1;
-    if (!source || start > end || end > source->index.bytes () || !width
+    if (!source || source->index.mixed () || start > end || end > source->index.bytes () || !width
         || !from || !to || !consume ({from, width}, a) || !consume ({to, width}, b))
       return nullptr;
     const auto &index = source->index;
@@ -2249,7 +2269,7 @@ emacs_rope_decode_crlf (const emacs_rope *source, size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!source)
+    if (!source || source->index.mixed ())
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
@@ -2339,7 +2359,7 @@ try
       return nullptr;
     if (count == 1 && !pieces[0].literal && !pieces[0].start
         && pieces[0].end == source->index.characters ())
-      return share_version (*source, false, allocated);
+      return source->index.mixed () ? nullptr : share_version (*source, false, allocated);
     auto result = std::make_unique<emacs_rope> ();
     for (size_t i = 0; i < count; ++i)
       {
@@ -2353,7 +2373,8 @@ try
               return nullptr;
           }
         else if (end > source->index.characters ()
-                 || !append_range (*result, *source, start, end))
+                 || !append_range (*result, *source, start, end)
+                 || result->index.mixed ())
           return nullptr;
       }
     *allocated = result->allocation ();
@@ -2622,7 +2643,7 @@ size_t
 emacs_rope_encoded_size (const emacs_rope *rope, size_t start, size_t end,
                          emacs_unicode_output format)
 {
-  if (!rope || start > end || end > rope->index.characters ())
+  if (!rope || rope->index.mixed () || start > end || end > rope->index.characters ())
     return SIZE_MAX;
   auto offset = format.utf16 ? emacs_rope_utf16_offset : emacs_rope_byte_offset;
   size_t a, b;
@@ -2642,8 +2663,8 @@ size_t
 emacs_rope_encode (const emacs_rope *rope, size_t *offset, size_t end,
                    emacs_unicode_output format, unsigned char *out, size_t room)
 {
-  if (!rope || !offset || !out || *offset > end || end > rope->index.bytes ()
-      || room < 4)
+  if (!rope || rope->index.mixed () || !offset || !out || *offset > end
+      || end > rope->index.bytes () || room < 4)
     return SIZE_MAX;
   auto boundary = [&] (size_t at) {
     size_t available;
@@ -2982,6 +3003,22 @@ struct Editor
     return pending.size () < block || flush ();
   }
 
+  bool write_unibyte (Bytes input)
+  {
+    for (auto c : input)
+      {
+        if (c >= 0x80)
+          {
+            pending.push_back (0xc0 | ((c >> 6) & 1));
+            c = 0x80 | (c & 0x3f);
+          }
+        pending.push_back (c);
+        if (pending.size () >= block && !flush ())
+          return false;
+      }
+    return true;
+  }
+
   // Repeated small EOF writes can extend the last allocation without
   // copying the old prefix.  Delay reserving space for one-off strings.
   bool claim_tail (const Leaf &leaf, size_t bytes,
@@ -3017,10 +3054,10 @@ struct Editor
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
   bool single (const emacs_rope_edit_range &edit, emacs_rope_delta *output,
-               size_t reserve)
+               size_t reserve, bool unibyte = false)
   {
     const auto &index = source.index;
-    if (edit.start == index.characters () && index.size ()
+    if (!unibyte && edit.start == index.characters () && index.size ()
         && edit.bytes && edit.bytes <= stride)
       {
         const auto &leaf = index[index.size () - 1].leaf;
@@ -3065,7 +3102,8 @@ struct Editor
         size_t at = result.index.bytes () + pending.size ();
         *output = {edit.start, edit.end, at, index.bytes (), edit.characters, edit.bytes, at};
       }
-    if (!write ({edit.text, edit.bytes}))
+    Bytes input {edit.text, edit.bytes};
+    if (!(unibyte ? write_unibyte (input) : write (input)))
       return false;
     if (last < index.size ())
       {
@@ -3147,6 +3185,47 @@ struct Editor
 };
 }
 
+bool
+emacs_rope_has_byte8 (const emacs_rope *rope)
+{
+  return rope && rope->index.mixed ();
+}
+
+emacs_rope *
+emacs_rope_storage_edit (const emacs_rope *source, const emacs_rope_edit_range *edit,
+                         bool unibyte, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || !edit || (edit->bytes && !edit->text)
+        || (unibyte && edit->bytes != edit->characters))
+      return nullptr;
+    size_t original = source->index.characters ();
+    emacs_edit_plan plan {original, original};
+    if (plan_edit_bounds (&plan, edit->start, edit->end, edit->characters, SIZE_MAX / 4)
+        != EMACS_EDIT_OK || edit->bytes < edit->characters
+        || edit->bytes > 4 * edit->characters)
+      return nullptr;
+
+    // Shared pages carry their own escape flags.  Only clipped edges
+    // and inserted bytes need reindexing, even on a large deletion.
+    auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = true;
+    result->local = true;
+    Editor editor {*source, *result, 0, 0, 0, {}};
+    size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);
+    if (!editor.single (*edit, nullptr, reserve, unibyte)
+        || result->index.characters () != plan.characters)
+      return nullptr;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_edit (const emacs_rope *source, const emacs_rope_edit_range *edits,
                  size_t count, emacs_rope_delta *output, size_t *allocated)
@@ -3164,7 +3243,7 @@ try
   {
     *allocated = 0;
     *too_large = false;
-    if (!source || (count && !edits))
+    if (!source || source->index.mixed () || (count && !edits))
       return nullptr;
     if (!count)
       {
@@ -3278,7 +3357,7 @@ try
   {
     *fragment = nullptr;
     *allocated = 0;
-    if (!source || first >= last || last > source->index.characters ())
+    if (!source || source->index.mixed () || first >= last || last > source->index.characters ())
       return nullptr;
     const auto &cut = source->cut;
     if (cut && first == cut->at && last - first == cut->removed.chars
@@ -3340,7 +3419,8 @@ emacs_rope_replace_range (const emacs_rope *base, size_t first, size_t last,
 try
   {
     *allocated = 0;
-    if (!base || !input || first > last || last > base->index.characters ()
+    if (!base || !input || base->index.mixed () || input->index.mixed ()
+        || first > last || last > base->index.characters ()
         || start > end || end > input->index.characters ())
       return nullptr;
     if (!first && last == base->index.characters () && !start
@@ -3392,12 +3472,12 @@ try
     if (!source)
       source = &empty;
     size_t original = source->index.characters ();
-    if (offset > original || (count && !parts))
+    if (source->index.mixed () || offset > original || (count && !parts))
       return nullptr;
     size_t bytes = source->index.bytes ();
     for (size_t i = 0; i < count; ++i)
       {
-        if (!parts[i] || parts[i]->index.bytes () > SIZE_MAX - bytes)
+        if (!parts[i] || parts[i]->index.mixed () || parts[i]->index.bytes () > SIZE_MAX - bytes)
           return nullptr;
         bytes += parts[i]->index.bytes ();
       }

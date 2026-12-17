@@ -336,6 +336,15 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
                                    const struct emacs_rope_edit_range *edits,
                                    size_t count, struct emacs_rope_delta *output,
                                    size_t *allocated);
+/* Editor-only storage.  In addition to Unicode, accept Emacs two-byte
+   escapes for individual raw bytes.  Never expose a mixed root as a
+   Unicode snapshot.  Use it only for storage edits, byte copies, scalar
+   access and position lookups.  For UNIBYTE input, escape each high
+   byte while building leaves.  EDIT then counts external bytes.  */
+bool emacs_rope_has_byte8 (const struct emacs_rope *);
+struct emacs_rope *emacs_rope_storage_edit (const struct emacs_rope *,
+                                           const struct emacs_rope_edit_range *,
+                                           bool unibyte, size_t *allocated);
 /* A descending transaction after applying one more delta.  Join
    ORIGINAL[0,PREFIX) with RESULT[SUFFIX,EOF) at scalar-aligned byte
    offsets.  The returned version can outlive both input handles.  */

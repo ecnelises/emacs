@@ -74,6 +74,48 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+mixed_storage (void)
+{
+  size_t n;
+  struct emacs_rope *base = emacs_rope_from_utf8 ((const unsigned char *) "a", 1, &n);
+  CHECK (base);
+  const unsigned char malformed[][4] = {
+    {0xc0, 'a'}, {0xc1, 0}, {0xed, 0xa0, 0x80}, {0xf4, 0x90, 0x80, 0x80}
+  };
+  for (int i = 0; i < 4; ++i)
+    {
+      struct emacs_rope_edit_range e = {0, 0, malformed[i], i < 2 ? 2 : i + 1, 1};
+      CHECK (!emacs_rope_storage_edit (base, &e, false, &n));
+      CHECK (!emacs_rope_storage_edit (base, &e, true, &n));
+    }
+  size_t size = 40 * EMACS_ROPE_BLOCK_BYTES;
+  unsigned char *input = malloc (size);
+  CHECK (input);
+  memset (input, 'z', size);
+  input[17 * EMACS_ROPE_BLOCK_BYTES] = 255;
+  struct emacs_rope_edit_range edit = {1, 1, input, size, size};
+  struct emacs_rope *mixed = emacs_rope_storage_edit (base, &edit, true, &n);
+  free (input);
+  CHECK (mixed && emacs_rope_has_byte8 (mixed));
+  CHECK (!emacs_rope_slice (mixed, 1, size, &n));
+  CHECK (!emacs_rope_slice (mixed, 0, size + 1, &n));
+  CHECK (!emacs_rope_edit (mixed, &edit, 0, NULL, &n));
+  CHECK (emacs_rope_encoded_size (mixed, 0, size, (struct emacs_unicode_output) {0})
+         == SIZE_MAX);
+  size_t at = 17 * EMACS_ROPE_BLOCK_BYTES + 1;
+  struct emacs_rope_edit_range del = {at, at + 1, NULL, 0, 0};
+  struct emacs_rope *clean = emacs_rope_storage_edit (mixed, &del, false, &n);
+  CHECK (clean && !emacs_rope_has_byte8 (clean));
+  CHECK (emacs_rope_end (clean).byte == size);
+  CHECK (emacs_rope_shared_pages (clean) > 0);
+  CHECK (emacs_rope_has_byte8 (mixed));
+  emacs_rope_release (base);
+  emacs_rope_release (mixed);
+  emacs_rope_release (clean);
+  return 0;
+}
+
+static int
 encode_ascii (void)
 {
   size_t block = EMACS_ROPE_BLOCK_BYTES, allocated, n;
@@ -1801,6 +1843,9 @@ main (void)
   if (failure)
     return failure;
   failure = append_versions ();
+  if (failure)
+    return failure;
+  failure = mixed_storage ();
   if (failure)
     return failure;
   failure = encode_ascii ();

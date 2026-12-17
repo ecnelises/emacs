@@ -1,15 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "buffer.hpp"
-#include <array>
 #include <algorithm>
+#include <array>
 #include <barrier>
+#include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <source_location>
 #include <thread>
 
 using namespace emacs::text;
 
-static void check (bool ok) { if (!ok) std::abort (); }
+static void check (bool ok, std::source_location at = std::source_location::current ())
+{
+  if (!ok)
+    {
+      std::fprintf (stderr, "check failed at %s:%u\n", at.file_name (), at.line ());
+      std::abort ();
+    }
+}
 
 static void
 compare (const Snapshot &snapshot, const std::string &expected)
@@ -48,7 +57,7 @@ rewrite_branches ()
     return Root (p, emacs_rope_release);
   };
   constexpr size_t block = EMACS_ROPE_BLOCK_BYTES;
-  std::string text (36 * block + 100, 'a');
+  std::string text (68 * block + 100, 'a');
   constexpr size_t at = 3 * block + 7;
   text[at + 8] = '\n';
   text[at + 31] = '\n';
@@ -99,6 +108,22 @@ rewrite_branches ()
     auto redo = own (emacs_rope_cut (current.get (), at, at + block, &fragment, &bytes));
     auto deleted = own (fragment);
     check (copy (redo) == copy (rest) && copy (deleted) == copy (part));
+    // A private editor branch can include byte8 escapes.  A strict
+    // slice can share its unaffected pages without admitting escapes.
+    unsigned char raw[] = {128, 191, 192, 255};
+    emacs_rope_edit_range insert {at, at, raw, 4, 4};
+    auto mixed = own (emacs_rope_storage_edit (joined.get (), &insert, true, &bytes));
+    check (emacs_rope_has_byte8 (mixed.get ()));
+    check (!emacs_rope_has_byte8 (joined.get ()));
+    check (emacs_rope_shared_pages (mixed.get ()) > 0);
+    check (copy (mixed) == text.substr (0, at) + "\xc0\x80\xc0\xbf\xc1\x80\xc1\xbf"
+           + text.substr (at));
+    check (!emacs_rope_slice (mixed.get (), 1, text.size (), &bytes));
+    auto clean = own (emacs_rope_slice (mixed.get (), at + 4, text.size () + 4, &bytes));
+    check (!emacs_rope_has_byte8 (clean.get ()) && copy (clean) == text.substr (at));
+    emacs_rope_edit_range erase {at, at + 4, nullptr, 0, 0};
+    auto fixed = own (emacs_rope_storage_edit (mixed.get (), &erase, false, &bytes));
+    check (!emacs_rope_has_byte8 (fixed.get ()) && copy (fixed) == text);
     auto clipped = own (emacs_rope_slice (joined.get (), at - 3, at + 36, &bytes));
     check (copy (clipped) == text.substr (at - 3, 39));
     // Read both versions of the leaf at the join while a sibling

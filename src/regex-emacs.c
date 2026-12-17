@@ -3375,7 +3375,7 @@ re_execute (struct re_pattern_buffer *bufp, const char *string, ptrdiff_t size,
   else
     {
       input.origin = BEGV_BYTE;
-      input.reader = text_reader_for (current_buffer);
+      input.reader = storage_reader_for (current_buffer);
       if (text_reader_pin (&input.reader, &owner))
         input.reader.buffer = NULL;  /* Immutable for this search.  */
       else

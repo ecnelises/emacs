@@ -14,6 +14,14 @@ buffer_text_rope (struct buffer *b)
   return s ? s->rope : NULL;
 }
 
+/* Also accepts Emacs byte escapes.  Never pass to UTF-8 consumers.  */
+static inline const struct emacs_rope *
+buffer_storage_rope (struct buffer *b)
+{
+  struct Lisp_Snapshot *s = buffer_storage_snapshot (b);
+  return s ? s->rope : NULL;
+}
+
 static inline const struct emacs_rope *
 current_buffer_rope (void)
 {

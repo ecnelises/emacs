@@ -616,7 +616,7 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
                    bool allow_quit)
 {
   bool forward = *remaining > 0;
-  struct text_reader reader = text_reader_for (buf);
+  struct text_reader reader = storage_reader_for (buf);
   while (from != limit)
     {
       ptrdiff_t first, last, next, found;
@@ -660,7 +660,7 @@ scan_line_segment (ptrdiff_t from, ptrdiff_t limit, ptrdiff_t *remaining,
       if (allow_quit && (found || from != limit))
         maybe_quit ();
       if (cache || allow_quit)
-        reader = text_reader_for (buf);
+        reader = storage_reader_for (buf);
     }
   return from;
 }
@@ -678,7 +678,7 @@ scan_buffer_lines (struct buffer *buf, ptrdiff_t start_byte, ptrdiff_t limit_byt
   if (!count || (forward ? start_byte >= limit_byte : start_byte <= limit_byte))
     return 0;
 
-  struct text_reader reader = text_reader_for (buf);
+  struct text_reader reader = storage_reader_for (buf);
 #ifdef EMACS_CORE
   /* Selective display also counts CR, which the LF index excludes.  */
   if (reader.root && !selective)
@@ -767,7 +767,7 @@ find_newline_internal (ptrdiff_t start, ptrdiff_t start_byte, ptrdiff_t end,
 #ifdef EMACS_CORE
   /* A complete published root indexes every LF, including across
      restrictions.  Do not borrow it across a quit check.  */
-  const struct emacs_rope *rope = current_buffer_rope ();
+  const struct emacs_rope *rope = buffer_storage_rope (current_buffer);
   struct emacs_rope_position pos;
   ptrdiff_t found;
   if (rope && emacs_rope_find_newline (rope, start - BEG, end - BEG,
@@ -1431,7 +1431,7 @@ simple_search (EMACS_INT n, unsigned char *pat,
 {
   bool multibyte = ! NILP (BVAR (current_buffer, enable_multibyte_characters));
   int direction = n > 0 ? 1 : -1;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   unsigned short checks = 0;
 
   /* Folding can change the UTF-8 width.  Bound candidates in characters
@@ -1668,7 +1668,7 @@ boyer_moore (EMACS_INT n, unsigned char *base_pat,
      logical even when a stride skips multiple leaves.  Only the skip
      loop needs a contiguous run, and it never forms a pointer outside
      that run.  */
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   pos_byte += dirlen - (direction > 0);
   ptrdiff_t last = lim_byte - (direction > 0);
   ptrdiff_t found = 0;
@@ -2004,7 +2004,7 @@ expand_buffer_match (Lisp_Object text, ptrdiff_t sub)
         bytes += n;
       }
   unsigned char *out = SAFE_ALLOCA (bytes + 1);
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   ptrdiff_t written = 0;
   for (ptrdiff_t i = 0; i < count; ++i)
     {
@@ -2133,7 +2133,7 @@ since only regular expressions have distinguished subexpressions.  */)
       some_nonuppercase_initial = 0;
       some_uppercase = 0;
 
-      struct text_reader reader = text_reader_for (current_buffer);
+      struct text_reader reader = storage_reader_for (current_buffer);
       bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
       while (pos < last)
 	{

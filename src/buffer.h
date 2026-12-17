@@ -342,6 +342,9 @@ struct buffer
   /* One restricted view of that root, shared across indirect buffers.
      Replacing the root drops both references together.  */
   Lisp_Object snapshot_restriction_;
+  /* Private full version containing raw byte escapes.  Never return it
+     from a Unicode snapshot API.  The base buffer traces this owner.  */
+  Lisp_Object snapshot_mixed_;
 
   /* The name of the file visited in this buffer, or nil.  */
   Lisp_Object filename_;
@@ -1408,6 +1411,19 @@ buffer_text_snapshot (struct buffer *b)
     ? s : NULL;
 }
 
+/* Storage readers understand the internal byte8 representation.  */
+INLINE struct Lisp_Snapshot *
+buffer_storage_snapshot (struct buffer *b)
+{
+  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+  Lisp_Object mixed = BVAR (owner, snapshot_mixed);
+  if (NILP (mixed))
+    return buffer_text_snapshot (b);
+  struct Lisp_Snapshot *s = XSNAPSHOT (mixed);
+  return s->version == BUF_CHARS_MODIFF (b) && s->characters == BUF_Z (b) - BEG
+    && s->bytes == BUF_Z_BYTE (b) - BEG_BYTE ? s : NULL;
+}
+
 extern void buffer_cache_leaf (struct Lisp_Snapshot *, ptrdiff_t);
 #endif
 
@@ -1424,7 +1440,7 @@ buffer_read_at (struct buffer *buf, ptrdiff_t byte)
   if (byte < BEG_BYTE || byte >= BUF_Z_BYTE (buf))
     return (const unsigned char *) "";
 #ifdef EMACS_CORE
-  struct Lisp_Snapshot *s = buffer_text_snapshot (buf);
+  struct Lisp_Snapshot *s = buffer_storage_snapshot (buf);
   if (s)
     {
       if (byte < s->leaf_start || byte >= s->leaf_end)

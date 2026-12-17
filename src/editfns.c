@@ -1712,6 +1712,7 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   if (!complete)
     (void) BUF_BEG_ADDR (owner);
   owner->snapshot_restriction_ = Qnil;
+  owner->snapshot_mixed_ = Qnil;
   owner->snapshot_root_ = result;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Once the complete root is visible, readers can reconstruct a raw
@@ -1764,7 +1765,19 @@ publish_buffer_splice (Lisp_Object root, ptrdiff_t hint, ptrdiff_t hint_byte)
   GPT_BYTE = hint_byte;
   GAP_SIZE = 0;
   eassert (hint <= Z && hint_byte <= Z_BYTE);
-  install_full_root (XBUFFER (snapshot_owner ()), root, end);
+  struct buffer *owner = XBUFFER (snapshot_owner ());
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  if (emacs_rope_has_byte8 (s->rope))
+    {
+      s->characters = end.character;
+      s->bytes = end.byte;
+      s->version = CHARS_MODIFF;
+      s->begin = BEG;
+      owner->snapshot_mixed_ = root;
+      owner->snapshot_restriction_ = Qnil;
+      return;
+    }
+  install_full_root (owner, root, end);
 }
 #endif
 
@@ -1776,7 +1789,7 @@ publish_buffer_root (struct buffer *owner, Lisp_Object root)
   eassert (!owner->base_buffer);
   if (NILP (root))
     {
-      owner->snapshot_root_ = owner->snapshot_restriction_ = Qnil;
+      owner->snapshot_root_ = owner->snapshot_restriction_ = owner->snapshot_mixed_ = Qnil;
       if (owner->text->snapshot_history)
         owner->text->snapshot_history->version = 0;
       return;
@@ -2024,6 +2037,33 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
 {
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
+
+  /* A restriction can exclude every raw byte.  Validate the two
+     clipped edges and the escape flags of shared pages.  Never
+     replace the full private version with the accessible subset.  */
+  struct buffer *owner = XBUFFER (snapshot_owner ());
+  if (!NILP (BVAR (owner, snapshot_mixed)))
+    {
+      const struct emacs_rope *root = buffer_storage_rope (current_buffer);
+      if (!root || (BEGV == BEG && ZV == Z))
+        return Qnil;
+      Lisp_Object cached = BVAR (owner, snapshot_restriction);
+      if (!NILP (cached) && XSNAPSHOT (cached)->version == CHARS_MODIFF
+          && XSNAPSHOT (cached)->begin == BEGV
+          && XSNAPSHOT (cached)->characters == ZV - BEGV)
+        return cached;
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      size_t allocated;
+      part->rope = emacs_rope_slice (root, BEGV - BEG, ZV - BEG, &allocated);
+      if (!part->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (ZV_BYTE - BEGV_BYTE);
+          return Qnil;
+        }
+      return owner->snapshot_restriction_ = bind_snapshot (part, allocated);
+    }
 
   /* A restricted read must not replace the shared full root.  Keep
      an explicit matching view, then prefer the published version over

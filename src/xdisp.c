@@ -4405,7 +4405,7 @@ compute_stop_pos (struct it *it)
 	  if (endpos > ZV)
 	    endpos = ZV;
 	  ptrdiff_t bpos = CHAR_TO_BYTE (pos);
-          struct text_reader reader = text_reader_for (current_buffer);
+          struct text_reader reader = storage_reader_for (current_buffer);
 	  while (pos < endpos)
 	    {
 	      int ch = text_reader_next (&reader, &pos, &bpos);
@@ -11752,7 +11752,7 @@ window_text_pixel_size (Lisp_Object window, Lisp_Object from, Lisp_Object to,
     {
       start = BEGV;
       bpos = BEGV_BYTE;
-      struct text_reader reader = text_reader_for (current_buffer);
+      struct text_reader reader = storage_reader_for (current_buffer);
       while (bpos < ZV_BYTE)
 	{
 	  c = *text_reader_at (&reader, bpos);
@@ -11789,7 +11789,7 @@ window_text_pixel_size (Lisp_Object window, Lisp_Object from, Lisp_Object to,
     {
       end = ZV;
       bpos = ZV_BYTE;
-      struct text_reader reader = text_reader_for (current_buffer);
+      struct text_reader reader = storage_reader_for (current_buffer);
       while (bpos > BEGV_BYTE)
 	{
 	  ptrdiff_t before = bpos;
@@ -12526,7 +12526,7 @@ static intmax_t
 message_log_check_duplicate (ptrdiff_t prev_bol_byte, ptrdiff_t this_bol_byte)
 {
   ptrdiff_t len = Z_BYTE - 1 - this_bol_byte;
-  struct text_reader prev = text_reader_for (current_buffer), current = prev;
+  struct text_reader prev = storage_reader_for (current_buffer), current = prev;
   int dots = 0;
   bool progress = false;
   for (ptrdiff_t i = 0; i < len; ++i)
@@ -21931,13 +21931,13 @@ stage_scroll_rows (struct window *w, int from, int to, int count, int y, int bot
 }
 
 /* Reject long backwards jumps before laying out the exposed prefix.
-   Restrict reuse to physical line boundaries in the same Unicode root.
+   Restrict reuse to physical line boundaries in the same storage root.
    The actual iterator must still align with the old first row.  */
 static bool
 backward_rows_overlap (struct window *w, struct glyph_row *first)
 {
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = current_buffer_rope ();
+  const struct emacs_rope *root = buffer_storage_rope (current_buffer);
   size_t old_line, new_line;
   return root && first->displays_text_p && !first->continued_p
     && !MATRIX_ROW_CONTINUATION_LINE_P (first) && !first->reversed_p
@@ -25103,7 +25103,7 @@ static bool
 trailing_whitespace_p (ptrdiff_t charpos)
 {
   ptrdiff_t bytepos = CHAR_TO_BYTE (charpos);
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   int c = 0;
 
   while (bytepos < ZV_BYTE

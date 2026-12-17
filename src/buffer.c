@@ -760,7 +760,8 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
       /* Don't touch the `name' which should be unique for every buffer.  */
       if (offset == PER_BUFFER_VAR_OFFSET (name)
           || offset == PER_BUFFER_VAR_OFFSET (snapshot_root)
-          || offset == PER_BUFFER_VAR_OFFSET (snapshot_restriction))
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_restriction)
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_mixed))
 	continue;
 
       obj = per_buffer_value (from, offset);
@@ -2168,7 +2169,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   bset_last_name (b, BVAR (b, name));
   bset_name (b, Qnil);
-  b->snapshot_root_ = b->snapshot_restriction_ = Qnil;
+  b->snapshot_root_ = b->snapshot_restriction_ = b->snapshot_mixed_ = Qnil;
 
   block_input ();
   if (b->base_buffer)
@@ -3118,7 +3119,8 @@ If undo is enabled, the change is recorded in the current buffer.  */)
   /* Binary edits have no Unicode root.  The fallback converter can
      attempt capture once all views agree on character boundaries.  */
   if (NILP (flag))
-    current_buffer->snapshot_root_ = current_buffer->snapshot_restriction_ = Qnil;
+    current_buffer->snapshot_root_ = current_buffer->snapshot_restriction_
+      = current_buffer->snapshot_mixed_ = Qnil;
   else if (initialized && Z == BEG)
     initialize_empty_snapshot (current_buffer);
   else if (initialized && !current_buffer_rope ())
@@ -4817,7 +4819,7 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
   if (first == last)
     return;
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
+  const struct emacs_rope *root = buffer_storage_rope (b);
   if (root)
     {
       if (!emacs_rope_copy (root, first - BEG_BYTE, last - BEG_BYTE, dest))
@@ -4856,7 +4858,9 @@ materialize_buffer_view (struct buffer *b)
 {
   block_input ();
   struct buffer *owner = b->base_buffer ? b->base_buffer : b;
-  Lisp_Object root = BVAR (owner, snapshot_root);
+  Lisp_Object root = BVAR (owner, snapshot_mixed);
+  if (NILP (root))
+    root = BVAR (owner, snapshot_root);
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
   ptrdiff_t split = BUF_GPT_BYTE (b) - BEG_BYTE;
   ptrdiff_t gap = BUF_GAP_SIZE (b);
@@ -4890,6 +4894,9 @@ materialize_buffer_view (struct buffer *b)
     beg[split] = 0;
   beg[bytes + gap] = 0;
   b->text->beg = beg;
+  /* Raw writers can now change these bytes directly.  Retain the
+     strict Unicode baseline for journal-based recovery.  */
+  owner->snapshot_mixed_ = Qnil;
   unblock_input ();
 }
 #endif
@@ -5064,6 +5071,7 @@ init_buffer_once (void)
   bset_last_name (&buffer_local_flags, make_fixnum (0));
   buffer_local_flags.snapshot_root_ = make_fixnum (0);
   buffer_local_flags.snapshot_restriction_ = make_fixnum (0);
+  buffer_local_flags.snapshot_mixed_ = make_fixnum (0);
   bset_mark (&buffer_local_flags, make_fixnum (0));
   bset_local_var_alist (&buffer_local_flags, make_fixnum (0));
   bset_keymap (&buffer_local_flags, make_fixnum (0));

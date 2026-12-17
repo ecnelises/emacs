@@ -16,6 +16,20 @@ identities and garbage collection. Keep GUI, TUI, Elisp and external Chez workin
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
+### Editing escaped bytes without expanding the document
+
+Inserting `(byte-to-string 255)` into a rooted multibyte buffer now
+shares unchanged Rope pages. Search, composition, display and marker
+queries can use that same private version. The public snapshot API
+still returns nil for text containing byte escapes and can capture a
+Unicode-only restriction. A later edit removing the last escape can
+publish a full Unicode version immediately. Elisp and Scheme callers
+need no signature changes. Use logical positions and test the returned
+snapshot directly. Neither gap size nor the last published root proves
+that current text is Unicode. Rebuild the editor and portable dump
+together after the buffer layout change. See
+[private storage and measurements](BUFFER.md#private-storage-for-escaped-bytes).
+
 ### Live indirect views
 
 `make-indirect-buffer` now copies the current coordinates of the base

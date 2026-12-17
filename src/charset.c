@@ -1514,7 +1514,7 @@ find_charsets_in_text (Lisp_Object string, ptrdiff_t from, ptrdiff_t to,
     }
   if (buffer && byte < end)
     {
-      reader = text_reader_for (current_buffer);
+      reader = storage_reader_for (current_buffer);
       pinned = text_reader_pin (&reader, &owner);
     }
 

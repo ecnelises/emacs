@@ -1114,9 +1114,69 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (action '(empty edit binary)) (core-benchmark-new-buffers 10000 action))"
 ```
 
+#### Private storage for escaped bytes
+
+A buffer with a complete Unicode version can accept inserted characters
+and strings containing Emacs byte escapes without expanding the writable
+view. String replacements and deletions can also build this private
+version. Unibyte input expands directly into bounded leaf batches.
+The C++23 storage builder permits C0 and C1 followed by a continuation
+byte only for the internal representation of bytes 128–255. Strict
+UTF-8 capture and transaction validation still reject those sequences.
+Surrogates and extended Emacs characters remain unsupported by the
+storage builder.
+
+The base buffer traces a separate `snapshot_mixed` while keeping its
+last published Unicode root as a recovery baseline. Both indirect and
+base views check character tick and lengths. The writer allocates the
+GC owner before consuming string data. Leaf, page and directory flags
+record whether any byte escapes survive a splice. Reusing an entire
+page needs only its summary. Clipping a boundary rechecks that part
+of the leaf. A final deletion or replacement can therefore publish
+a Unicode root even after unrelated edits invalidated the old journal.
+An exact inverse insertion can still recover the baseline directly.
+
+`storage_reader_for` supplies Emacs character runs to search, regexp,
+syntax, composition, indentation and redisplay. Regexp and indentation
+can pin the private owner during callbacks. Character, byte, UTF-16
+and line queries use the same directory. Each escaped byte counts as
+one character, two storage bytes and one UTF-16 unit. A restricted
+Unicode snapshot shares a validated slice. Its cache belongs to this
+revision. A restriction containing any escape yields nil. The full
+private root never enters the snapshot API.
+
+`text_reader_for` remains strict for codecs and external formats. A
+request for writable addresses expands the private version and drops
+its handle. Pinned conversions, byte escapes produced by region
+encoding, unindexed sources and some buffer-to-buffer operations
+can still take that path. `internal--buffer-view-deferred-p` continues
+to test for a current Unicode root without a writable view. Its nil
+result does not imply that a raw address is already available.
+
+On macOS ARM64 Terminal, insert byte 255 at the midpoint of a buffer
+of U+20000, check both neighbors and delete the byte. Record the
+median of three process medians of five cycles. The timer excludes
+document creation and GC. The previous version used copy-on-write
+pages where possible. A materialization event counts construction of
+the writable view, independent of how many pages become private.
+Use the same benchmark file with both binaries.
+
+```sh
+for trial in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(mapc #'core-benchmark-escaped-edit '(100 500 1024))"
+done
+```
+
+| MiB | 0c1566eed37 ms | Private Rope ms | Views before / after |
+| ---: | ---: | ---: | ---: |
+| 100 | 0.130 | 0.003 | 15 / 0 |
+| 500 | 0.451 | 0.007 | 15 / 0 |
+| 1024 | 0.869 | 0.012 | 15 / 0 |
+
 #### Returning from raw bytes to Unicode
 
-After an insertion or replacement introduces raw bytes, the previous
+When an edit still needs writable raw storage, the previous
 Unicode root can still supply unchanged text. For a partial repair,
 `emacs_rope_changes_within` verifies the byte and scalar lengths of
 both surviving ranges against that root. It then checks each recorded
@@ -1142,7 +1202,7 @@ expect a current snapshot immediately after a successful repair.
 
 On ARM64 macOS Terminal the benchmark inserts two raw bytes around a
 supplementary Han character, then times replacing all three characters
-and acquiring a snapshot. The initial raw insertions are outside the
+and acquiring a snapshot. These historical results predate private mixed storage. The initial raw insertions are outside the
 timer. Medians cover five trials per size against `dee4db62972`. A
 current Rope existed before the snapshot call in zero of 20 trials
 before the change and all 20 after it.

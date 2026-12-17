@@ -45,7 +45,7 @@ count_utf16 (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
   ptrdiff_t stop = buf_charpos_to_bytepos (b, end);
   if (stop - pos == end - start)
     return units;
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   while (pos < stop)
     {
       const unsigned char *data = text_reader_at (&reader, pos);
@@ -93,7 +93,7 @@ buf_utf16_length (struct buffer *b, ptrdiff_t start, ptrdiff_t end)
     return end - start;
 
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
+  const struct emacs_rope *root = buffer_storage_rope (b);
   size_t first, last;
   if (root && emacs_rope_utf16_offset (root, start - BEG, &first)
       && emacs_rope_utf16_offset (root, end - BEG, &last))
@@ -123,7 +123,7 @@ buf_utf16_advance (struct buffer *b, ptrdiff_t start, ptrdiff_t end,
     }
 
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
+  const struct emacs_rope *root = buffer_storage_rope (b);
   size_t first, last;
   if (root && emacs_rope_utf16_offset (root, start - BEG, &first)
       && emacs_rope_utf16_offset (root, end - BEG, &last))
@@ -237,7 +237,7 @@ byte_char_debug_check (struct buffer *b, ptrdiff_t charpos, ptrdiff_t bytepos)
   if (NILP (BVAR (b, enable_multibyte_characters)))
     return;
 
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   nchars = 0;
   for (ptrdiff_t pos = BEG_BYTE; pos < bytepos; )
     {
@@ -381,7 +381,7 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
   CONSIDER (BUF_ZV (b), BUF_ZV_BYTE (b));
 
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
+  const struct emacs_rope *root = buffer_storage_rope (b);
   size_t offset;
   if (root && emacs_rope_byte_offset (root, charpos - BEG, &offset))
     return BEG_BYTE + offset;
@@ -405,7 +405,7 @@ buf_charpos_to_bytepos (struct buffer *b, ptrdiff_t charpos)
      Scan, counting characters, from whichever one is closer.  */
 
   eassert (best_below <= charpos && charpos <= best_above);
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   if (charpos - best_below < best_above - charpos)
     {
       bool record = charpos - best_below > 5000;
@@ -538,7 +538,7 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
   CONSIDER (BUF_ZV_BYTE (b), BUF_ZV (b));
 
 #ifdef EMACS_CORE
-  const struct emacs_rope *root = buffer_text_rope (b);
+  const struct emacs_rope *root = buffer_storage_rope (b);
   size_t offset;
   if (root && emacs_rope_character_at_byte (root, bytepos - BEG_BYTE, &offset))
     return BEG + offset;
@@ -561,7 +561,7 @@ buf_bytepos_to_charpos (struct buffer *b, ptrdiff_t bytepos)
      We have one known above and one known below.
      Scan, counting characters, from whichever one is closer.  */
 
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   if (bytepos - best_below_byte < best_above_byte - bytepos)
     {
       bool record = bytepos - best_below_byte > 5000;

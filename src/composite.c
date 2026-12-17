@@ -236,7 +236,7 @@ get_composition_id (ptrdiff_t charpos, ptrdiff_t bytepos, ptrdiff_t nchars,
 	  }
       else
         {
-          struct text_reader reader = text_reader_for (current_buffer);
+          struct text_reader reader = storage_reader_for (current_buffer);
           for (ptrdiff_t i = 0; i < nchars; i++)
             {
               ch = text_reader_next (&reader, &charpos, &bytepos);
@@ -859,7 +859,7 @@ fill_gstring_header (ptrdiff_t from, ptrdiff_t from_byte,
 			? AREF (gstring_work_headers, len - 1)
 			: make_uninit_vector (len + 1));
 
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   ASET (header, 0, font_object);
   for (ptrdiff_t i = 0; i < len; i++)
     {
@@ -1134,7 +1134,7 @@ composition_compute_stop_pos (struct composition_it *cmp_it, ptrdiff_t charpos,
   /* For the case that they set it to something weird, like nil.  */
   if (!CHAR_TABLE_P (Vcomposition_function_table))
     Vcomposition_function_table = Fmake_char_table (Qnil, Qnil);
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   if (charpos < endpos)
     {
       /* Forward search.  */
@@ -1262,7 +1262,7 @@ composition_compute_stop_pos (struct composition_it *cmp_it, ptrdiff_t charpos,
 	  if (charpos - 1 == endpos)
 	    break;
           /* A regexp syntax callback can replace the root.  */
-          reader = text_reader_for (current_buffer);
+          reader = storage_reader_for (current_buffer);
           c = STRING_CHAR (composition_previous (&reader, string,
                                                   &charpos, &bytepos));
         }
@@ -1426,7 +1426,7 @@ composition_reseat_it (struct composition_it *cmp_it, ptrdiff_t charpos,
     return 0;
   if (charpos < endpos)
     {
-      struct text_reader reader = text_reader_for (current_buffer);
+      struct text_reader reader = storage_reader_for (current_buffer);
       const unsigned char *p = composition_at (&reader, string, bytepos);
       bytepos += BYTES_BY_CHAR_HEAD (*p);
       ++charpos;
@@ -1652,7 +1652,7 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
       head = max (backlim, 0), tail = SCHARS (string);
       cur.pos_byte = string_char_to_byte (string, cur.pos);
     }
-  reader = text_reader_for (current_buffer);
+  reader = storage_reader_for (current_buffer);
   if (limit < 0)
     /* Finding a composition covering the character after POS is the
        same as setting LIMIT to POS.  */
@@ -1757,7 +1757,7 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
                                           &check.pos_byte);
 		  *gstring = autocmp_chars (elt, check.pos, check.pos_byte,
 					    tail, w, NULL, string, Qnil, c);
-		  reader = text_reader_for (current_buffer);
+		  reader = storage_reader_for (current_buffer);
                   if (!NILP (*gstring))
                     {
 		      /* We found a candidate of a target composition.  */
