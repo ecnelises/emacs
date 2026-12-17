@@ -373,6 +373,25 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return env->intern (env, "nil");
 }
 
+// The isolated scroll test uses one window and one vertical scroller.
+static emacs_value
+scroll_thumb (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  for (NSWindow *window in [NSApp windows])
+    if ([window isVisible]
+        && [[window delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
+      for (NSView *view in [[window contentView] subviews])
+        if ([view isKindOfClass:[NSScroller class]]
+            && NSHeight ([view frame]) > NSWidth ([view frame]))
+          {
+            NSScroller *bar = (NSScroller *) view;
+            emacs_value pair[] = {env->make_float (env, [bar doubleValue]),
+                                  env->make_float (env, [bar knobProportion])};
+            return env->funcall (env, env->intern (env, "cons"), 2, pair);
+          }
+  return env->intern (env, "nil");
+}
+
 // Sample only the upper text area in the isolated test window.  Copy
 // complete visible rows without IOSurface padding or the mode line.
 static emacs_value
@@ -561,6 +580,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-metal-probe");
   args[1] = env->make_function (env, 0, 1, metal_probe,
                                 "Read Metal counters or submit a burst.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-scroll-thumb");
+  args[1] = env->make_function (env, 0, 0, scroll_thumb,
+                                "Read the vertical thumb position and size.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-text-pixels");
   args[1] = env->make_function (env, 0, 0, text_pixels,

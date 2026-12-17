@@ -17312,7 +17312,7 @@ reconsider_clip_changes (struct window *w)
      point has been moved into or out of a composition.  In that case,
      set b->clip_changed to force updating the screen.  If
      b->clip_changed has already been set, skip this check.  */
-  if (!b->clip_changed && w->window_end_valid)
+  if (!b->clip_changed && (w->window_end_valid || w->start_only_change))
     {
       ptrdiff_t pt = (w == XWINDOW (selected_window)
 		      ? PT : marker_position (w->pointm));
@@ -17763,7 +17763,7 @@ redisplay_internal (void)
 	      else if (w->window_end_vpos == this_line_vpos
 		       && this_line_vpos > 0)
 		w->window_end_vpos = this_line_vpos - 1;
-	      w->window_end_valid = false;
+	      invalidate_window_end (w);
 
 	      /* Update hint: No need to try to scroll in update_window.  */
 	      w->desired_matrix->no_scrolling_p = true;
@@ -18319,6 +18319,7 @@ mark_window_display_accurate_1 (struct window *w, bool accurate_p)
   ptrdiff_t prev_point, prev_mark;
 #endif /* HAVE_TEXT_CONVERSION */
 
+  w->start_only_change = false;
   w->last_modified = accurate_p ? BUF_MODIFF (b) : 0;
   w->last_overlay_modified = accurate_p ? BUF_OVERLAY_MODIFF (b) : 0;
   w->last_had_star = BUF_MODIFF (b) > BUF_SAVE_MODIFF (b);
@@ -20271,8 +20272,8 @@ try_cursor_movement (Lisp_Object window, struct text_pos startp,
 }
 
 
-void
-set_vertical_scroll_bar (struct window *w)
+static void
+set_vertical_scroll_bar_from_layout (struct window *w, bool reuse_tail)
 {
   ptrdiff_t start, end, whole;
 
@@ -20306,7 +20307,34 @@ set_vertical_scroll_bar (struct window *w)
 	     buffer, see the beginning of redisplay_window.  */
 	  set_buffer_internal_1 (XBUFFER (w->contents));
 	  SET_TEXT_POS_FROM_MARKER (start_pos, w->start);
+	  /* The thumb tracks the iterator at the bottom pixel, which
+	     can differ from the end of the last glyph row.  Resume at
+	     a plain physical line just laid out in the desired matrix.  */
+	  int y = 0;
+	  int vpos = w->window_end_vpos;
+	  if (reuse_tail && vpos > 0 && vpos < w->desired_matrix->nrows
+	      && !window_outdated (w) && !buf->clip_changed
+              && w->current_matrix->buffer == buf
+              && w->current_matrix->begv == BEGV && w->current_matrix->zv == ZV)
+	    {
+	      struct glyph_row *row = MATRIX_ROW (w->desired_matrix, vpos);
+	      if (row->enabled_p && row->displays_text_p && !row->mode_line_p
+		  && !row->reversed_p && !MATRIX_ROW_CONTINUATION_LINE_P (row)
+		  && row->start.overlay_string_index < 0
+		  && row->start.dpvec_index < 0
+		  && row->start.pos.charpos == MATRIX_ROW_START_CHARPOS (row)
+		  && MATRIX_ROW_START_CHARPOS (row) > CHARPOS (start_pos)
+		  && MATRIX_ROW_START_CHARPOS (row) < ZV
+		  && row->y > 0 && row->y < window_box_height (w)
+		  && FETCH_BYTE (MATRIX_ROW_START_BYTEPOS (row) - 1) == '\n')
+		{
+		  start_pos = row->minpos;
+		  y = row->y;
+		}
+	    }
 	  start_display (&it, w, start_pos);
+	  if (y)
+	    it.current_y = y;
 	  move_it_to (&it, -1, it.last_visible_x, window_box_height (w), -1,
 		      MOVE_TO_X | MOVE_TO_Y);
 	  end -= (BUF_Z (buf) - IT_CHARPOS (it)) - w->window_end_pos;
@@ -20327,6 +20355,12 @@ set_vertical_scroll_bar (struct window *w)
       (w, end - start, whole, start);
 }
 
+
+void
+set_vertical_scroll_bar (struct window *w)
+{
+  set_vertical_scroll_bar_from_layout (w, false);
+}
 
 void
 set_horizontal_scroll_bar (struct window *w)
@@ -20492,6 +20526,8 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
   /* Record it now because it's overwritten.  */
   bool current_matrix_up_to_date_p = false;
   bool used_current_matrix_p = false;
+  bool reuse_tail = false;
+  unsigned int layout_pass = redisplay_counter;
   bool temp_scroll_step = false;
   specpdl_ref count = SPECPDL_INDEX ();
   int rc;
@@ -20589,13 +20625,15 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
      variables.  */
   set_buffer_internal_1 (XBUFFER (w->contents));
 
-  current_matrix_up_to_date_p
-    = (w->window_end_valid
+  bool rows_current
+    = ((w->window_end_valid || w->start_only_change)
        && !current_buffer->clip_changed
        && !current_buffer->prevent_redisplay_optimizations_p
        && !window_outdated (w)
        && !composition_break_at_point
        && !hscrolling_current_line_p (w));
+
+  current_matrix_up_to_date_p = rows_current && w->window_end_valid;
 
   bool valid_range = window_change_range_valid_p (w);
   beg_unchanged = valid_range ? BEG_UNCHANGED : 0;
@@ -20615,7 +20653,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       if (XMARKER (w->start)->buffer == current_buffer)
 	compute_window_start_on_continuation_line (w);
 
-      w->window_end_valid = false;
+      invalidate_window_end (w);
       /* If so, we also can't rely on current matrix
 	 and should not fool try_cursor_movement below.  */
       current_matrix_up_to_date_p = false;
@@ -20758,6 +20796,10 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
       /* We set this later on if we have to adjust point.  */
       int new_vpos = -1;
 
+      bool reuse_start = (rows_current && w->start_only_change
+                          && NILP (Vwindow_scroll_functions) && !w->vscroll
+                          && !MINI_WINDOW_P (w) && !margin
+                          && EQ (window, selected_window));
       w->force_start = false;
 
       /* The vscroll should be preserved in this case, since
@@ -20767,7 +20809,7 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
 	w->vscroll = 0;
 
       w->preserve_vscroll_p = false;
-      w->window_end_valid = false;
+      invalidate_window_end (w);
 
       /* Redisplay the mode line.  Select the buffer properly for that.
 	 Also, run the hook window-scroll-functions
@@ -20793,6 +20835,44 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
 	 the buffer wants it always visible.  */
       if (!window_start_acceptable_p (window, CHARPOS (startp)))
 	goto ignore_start;
+
+      /* A forced start normally needs a full desired matrix to move
+         point back into view.  For one forward step with point at
+         the new line start, locate the cursor in the old second row
+         before rotating.  Never use the old end for window queries.  */
+      if (reuse_start && CHARPOS (startp) == PT && PT > BEGV
+          && FETCH_BYTE (PT_BYTE - 1) == '\n'
+          && w->current_matrix->buffer == current_buffer
+          && w->current_matrix->begv == BEGV && w->current_matrix->zv == ZV
+          && !window_outdated (w) && !windows_or_buffers_changed
+          && !w->hscroll && !w->vscroll && !f->fonts_changed
+          && w->last_mark < 0 && NILP (BVAR (current_buffer, mark_active))
+          && !FRAME_GARBAGED_P (f) && !current_buffer->clip_changed
+          && !window_wants_header_line (w) && !window_wants_tab_line (w)
+          && w->current_matrix->nrows > 2
+          && !w->current_matrix->rows[0].mode_line_p)
+        {
+          struct glyph_row *row = MATRIX_FIRST_TEXT_ROW (w->current_matrix) + 1;
+          if (row->enabled_p && row->displays_text_p && !row->continued_p
+              && !MATRIX_ROW_CONTINUATION_LINE_P (row) && !row->reversed_p
+              && !row->mode_line_p && w->current_matrix->rows[0].enabled_p
+              && MATRIX_ROW_START_CHARPOS (row - 1) < PT
+              && MATRIX_ROW_START_CHARPOS (row) == PT
+              && MATRIX_ROW_END_CHARPOS (row) > PT
+              && MATRIX_ROW_BOTTOM_Y (row) < window_text_bottom_y (w)
+              && set_cursor_from_row (w, row, w->current_matrix, 0, 0, 0, 0)
+              && try_window_reusing_current_matrix (w))
+            {
+              if (f->fonts_changed)
+                {
+                  w->force_start = true;
+                  goto need_larger_matrices;
+                }
+              used_current_matrix_p = true;
+              reuse_tail = true;
+              goto done;
+            }
+        }
 
       /* Redisplay, then check if cursor has been set during the
 	 redisplay.  Give up if new fonts were loaded.  */
@@ -21625,7 +21705,8 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
     {
       if (WINDOW_HAS_VERTICAL_SCROLL_BAR (w))
 	/* Set the thumb's position and size.  */
-	set_vertical_scroll_bar (w);
+	set_vertical_scroll_bar_from_layout
+          (w, reuse_tail && !f->fonts_changed && layout_pass == redisplay_counter);
 
       if (WINDOW_HAS_HORIZONTAL_SCROLL_BAR (w))
 	/* Set the thumb's position and size.  */
@@ -21783,7 +21864,7 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
     }
 
   /* But that is not valid info until redisplay finishes.  */
-  w->window_end_valid = false;
+  invalidate_window_end (w);
   return 1;
 }
 
@@ -22044,7 +22125,7 @@ try_window_reusing_current_matrix (struct window *w)
 	  w->window_end_pos = Z - ZV;
 	  w->window_end_vpos = 0;
 	}
-      w->window_end_valid = false;
+      invalidate_window_end (w);
 
       /* Update hint: don't try scrolling again in update_window.  */
       w->desired_matrix->no_scrolling_p = true;
@@ -22235,7 +22316,7 @@ try_window_reusing_current_matrix (struct window *w)
       else
 	w->window_end_vpos -= nrows_scrolled;
 
-      w->window_end_valid = false;
+      invalidate_window_end (w);
       w->desired_matrix->no_scrolling_p = true;
 
 #ifdef GLYPH_DEBUG
@@ -23371,7 +23452,7 @@ try_window_id (struct window *w)
 	     debug_end_vpos = w->window_end_vpos));
 
   /* Record that display has not been completed.  */
-  w->window_end_valid = false;
+  invalidate_window_end (w);
   w->desired_matrix->no_scrolling_p = true;
   return 3;
 

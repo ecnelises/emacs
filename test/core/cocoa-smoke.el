@@ -439,6 +439,49 @@
                                      (core-metal-offered previous)))))))
     status))
 
+(ert-deftest core-cocoa-forced-row-reuse ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil scroll-margin 0)
+      (dotimes (i 140)
+        (insert (format "%04d 中文 日本語 한글 𠀀 👩‍💻 %d\n" i i)))
+      (goto-char 1)
+      (set-window-start nil 1)
+      (redisplay t)
+      (let ((jank-profiler-enabled t))
+        (dolist (case '(forward forward edit hook numbers))
+          (forward-line 1)
+          (let ((target (point))
+                (window-scroll-functions (and (eq case 'hook) (list #'ignore))))
+            (when (eq case 'numbers) (setq-local display-line-numbers t))
+            (set-window-start nil target)
+            (when (eq case 'edit)
+              (save-excursion (forward-line 1) (insert "changed ")))
+            (jank-profiler-reset)
+            (redisplay t)
+            ;; Reuse copies pixels during layout.  Full layout leaves
+            ;; any copy to the later frame update.
+            (should (eq (eq case 'forward)
+                        (and (seq-some (lambda (span)
+                                         (assq 'cocoa-scroll (plist-get span :self-ms)))
+                                       (jank-profiler-breakdown 'layout))
+                             t)))
+            (should (= target (window-start) (point)))
+            (let ((pixels (secure-hash 'sha256 (core-cocoa-text-pixels)))
+                  (thumb (core-cocoa-scroll-thumb))
+                  (end (window-end))
+                  (xy (posn-x-y (posn-at-point))))
+              (redraw-frame)
+              (redisplay t)
+              (should (= target (window-start) (point)))
+              (should (consp thumb))
+              (should (equal thumb (core-cocoa-scroll-thumb)))
+              (should (= end (window-end)))
+              (should (equal xy (posn-x-y (posn-at-point))))
+              (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))))
+
 (ert-deftest core-cocoa-metal-scroll-blit ()
   (save-window-excursion
     (delete-other-windows)
@@ -1510,6 +1553,7 @@
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
+                            core-cocoa-forced-row-reuse
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")

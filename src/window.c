@@ -287,7 +287,7 @@ adjust_window_count (struct window *w, int arg)
       b->window_count += arg;
       eassert (b->window_count >= 0);
       /* These should be recalculated by redisplay code.  */
-      w->window_end_valid = false;
+      invalidate_window_end (w);
       w->base_line_pos = 0;
     }
 }
@@ -1966,10 +1966,12 @@ set by `set-window-vscroll' and by scrolling functions.  */)
   w->start_at_line_beg = false;
   if (NILP (noforce))
     w->force_start = true;
-  wset_update_mode_line (w);
-  /* Bug#15957.  */
+  /* Bug#15957.  The old end is immediately invalid for callers,
+     even when redisplay can scroll the previous rows.  */
+  w->start_only_change = (NILP (noforce) && w->window_end_valid
+                          && !w->redisplay && FRAME_WINDOW_P (WINDOW_XFRAME (w)));
   w->window_end_valid = false;
-  wset_redisplay (w);
+  wset_update_mode_line (w);
 
   return pos;
 }
@@ -2585,7 +2587,7 @@ replace_window (Lisp_Object old, Lisp_Object new, bool setflag)
       n->pseudo_window_p = false;
       n->window_end_vpos = 0;
       n->window_end_pos = 0;
-      n->window_end_valid = false;
+      invalidate_window_end (n);
     }
 
   tem = o->next;
@@ -3694,7 +3696,7 @@ window-start value is reasonable when this function is called.  */)
 	  pos = *vmotion (startpos, startbyte, -top, w);
 
 	  set_marker_both (w->start, w->contents, pos.bufpos, pos.bytepos);
-	  w->window_end_valid = false;
+	  invalidate_window_end (w);
 	  w->start_at_line_beg = (pos.bytepos == BEGV_BYTE
 				    || FETCH_BYTE (pos.bytepos - 1) == '\n');
 	  /* We need to do this, so that the window-scroll-functions
@@ -4890,7 +4892,7 @@ window_resize_apply (struct window *w, bool horflag)
     }
   else
     /* Bug#15957.  */
-    w->window_end_valid = false;
+    invalidate_window_end (w);
 
   if (!WINDOW_PSEUDO_P (w))
     FRAME_WINDOW_CHANGE (WINDOW_XFRAME (w)) = true;
@@ -5602,7 +5604,7 @@ set correctly.  See the code of `split-window' for how this is done.  */)
       wset_next (o, new);
     }
 
-  n->window_end_valid = false;
+  invalidate_window_end (n);
   n->last_cursor_vpos = 0;
 
   if (!dead)
@@ -6172,7 +6174,7 @@ window_scroll (Lisp_Object window, EMACS_INT n, bool whole, bool noerror)
   unbind_to (count, Qnil);
 
   /* Bug#15957.  */
-  XWINDOW (window)->window_end_valid = false;
+  invalidate_window_end (XWINDOW (window));
 }
 
 /* Compute scroll margin for WINDOW.
@@ -7421,7 +7423,7 @@ and redisplay normally--don't erase and redraw the frame.  */)
      w->preserve_vscroll_p is enabled.  (bug#70386) */
   w->vscroll = 0;
   w->preserve_vscroll_p = false;
-  w->window_end_valid = false;
+  invalidate_window_end (w);
   w->optional_new_start = true;
 
   w->start_at_line_beg = (bytepos == BEGV_BYTE
@@ -8412,7 +8414,7 @@ apply_window_adjustment (struct window *w)
 {
   eassert (w);
   clear_glyph_matrix (w->current_matrix);
-  w->window_end_valid = false;
+  invalidate_window_end (w);
   wset_redisplay (w);
   adjust_frame_glyphs (XFRAME (WINDOW_FRAME (w)));
 }

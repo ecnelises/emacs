@@ -454,6 +454,10 @@ struct window
        the frame image that window_end_pos did not get onto the frame.  */
     bool_bf window_end_valid : 1;
 
+    /* set-window-start invalidated the end, but the old matrix was
+       complete.  Any other invalidation cancels this hint.  */
+    bool_bf start_only_change : 1;
+
     /* True if it needs to be redisplayed.  */
     bool_bf redisplay : 1;
 
@@ -473,6 +477,12 @@ struct window
        Should be nonnegative, and only valid if window_end_valid is true.  */
     ptrdiff_t window_end_bytepos;
   } GCALIGNED_STRUCT;
+
+INLINE void
+invalidate_window_end (struct window *w)
+{
+  w->window_end_valid = w->start_only_change = false;
+}
 
 INLINE bool
 WINDOWP (Lisp_Object a)

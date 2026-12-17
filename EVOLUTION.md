@@ -4508,6 +4508,51 @@ precludes a sub-percent overhead conclusion. Core, Terminal, Cocoa,
 Terminal ASan, core recorder ASan/UBSan and TSan passed, with optional
 Chez skipped in editor suites. Cocoa verify passed 202 checks.
 
+### One-line forced window starts
+
+A forced `set-window-start` still invalidates `window-end` immediately.
+A separate window bit remembers whether the previous GUI matrix was
+complete and had no pending redisplay. Other invalidations clear both
+fields via `invalidate_window_end`. Only the forced-start path consumes
+the bit, after checking buffer and overlay ticks, composition, narrowing
+and window geometry. With point at the physical start of the old second
+row, locate the cursor before the normal matrix rotation. This lets
+the existing GUI scroll hook copy retained rows during layout and
+limits fresh layout to the exposed tail. Changes to text, active
+regions, line numbering, scroll hooks, margins and unsupported row
+layouts keep the full path. TTY behavior is unchanged.
+
+The vertical thumb still needs the iterator position at the bottom
+pixel. In 92 sampled mixed-script scrolls this was one character
+before the final row end. Resume from a freshly laid out physical line
+in the desired matrix, keeping the original pixel target. All 92
+positions matched the original scan. Other callers still start at
+the top. No Elisp or Scheme migration is required.
+
+Run `bench-cocoa-scroll` with the same test driver on both builds.
+For the comparison below, use the atlas command from that target
+in AB BA AB BA order against 77c1b74644f and this change, with 120
+requests per rate per process. Values are medians of four per-run
+percentiles in ms in a 597 × 508 window.
+
+| Hz | Phase | P50 before / after | P95 before / after | P99 before / after |
+|---|---|---|---|---|
+| 60 | Layout self | 1.325 / 0.294 | 1.928 / 0.462 | 2.418 / 0.588 |
+| 60 | Glyph self | 0.138 / 0.424 | 0.224 / 0.699 | 0.288 / 0.855 |
+| 60 | Main thread | 2.225 / 1.845 | 3.898 / 3.987 | 8.681 / 13.766 |
+| 120 | Layout self | 1.038 / 0.197 | 1.400 / 0.342 | 1.591 / 0.446 |
+| 120 | Glyph self | 0.103 / 0.337 | 0.158 / 0.442 | 0.180 / 0.549 |
+| 120 | Main thread | 1.611 / 1.035 | 3.601 / 1.892 | 14.055 / 9.633 |
+
+No unresolved offers or Rope materializations occurred. The window
+was occluded throughout. Layout improved at both rates, while glyph
+drawing cost rose and the 60 Hz main-thread tail worsened. Compare
+copying unchanged glyph rows into the desired matrix with direct
+scrolling, and measure visible frame intervals before selecting a
+default Metal path. The Cocoa test compares the upper text sample,
+cursor coordinates, window bounds and scrollbar thumb with full
+redraw and checks the phase of the actual scroll copy.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

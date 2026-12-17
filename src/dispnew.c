@@ -594,7 +594,7 @@ adjust_glyph_matrix (struct window *w, struct glyph_matrix *matrix, int x, int y
 	      /* Window end is invalid, if inside of the rows that
 		 are invalidated below.  */
 	      if (w->window_end_vpos >= i)
-		w->window_end_valid = 0;
+		invalidate_window_end (w);
 
 	      while (i < matrix->nrows)
 		matrix->rows[i++].enabled_p = false;
@@ -868,7 +868,7 @@ clear_window_matrices (struct window *w, bool desired_p)
 	  else
 	    {
 	      clear_glyph_matrix (w->current_matrix);
-	      w->window_end_valid = 0;
+	      invalidate_window_end (w);
 	    }
 	}
 
