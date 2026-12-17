@@ -73,6 +73,38 @@
       (should (search-forward "frame 3    8.00 ms" nil t))
       (should (search-forward "command" nil t)))))
 
+(ert-deftest cf-jank-native-queue ()
+  ;; The second key takes longer after dispatch.  The first key had
+  ;; more time waiting before dispatch.  The third has no display.
+  (let* ((events '([1 0 1 keyboard 51000000 0 0 0]
+                   [2 0 1 input-queue 1000000 50000000 0 0]
+                   [3 0 1 command 51000000 1000000 1000000 0]
+                   [5 0 1 metal-display 52000000 2000000 2000000 4]
+                   [6 0 1 metal-present 52000000 4000000 4000000 4]
+                   [7 0 7 keyboard 61000000 0 0 0]
+                   [8 0 7 input-queue 60000000 1000000 0 0]
+                   [10 0 7 metal-display 62000000 5000000 5000000 9]
+                   [11 0 7 metal-present 62000000 6000000 6000000 9]
+                   [12 0 12 keyboard 82000000 0 0 0]
+                   [13 0 12 input-queue 80000000 2000000 0 0]))
+         (summary (jank-profiler-input-summary events))
+         (frame (jank-profiler-frame 4 events)))
+    (should (= (plist-get summary :slowest-frame) 9))
+    (should (= (plist-get summary :slowest-native-frame) 4))
+    (should (= (plist-get (plist-get summary :queue-ms) :count) 3))
+    (should (= (plist-get (plist-get summary :native-display-ms) :count) 2))
+    (should (= (plist-get (plist-get summary :native-display-ms) :p95) 53.0))
+    (should (= (plist-get frame :display-latency-ms) 3.0))
+    (should (= (plist-get frame :native-display-ms) 53.0))
+    (should (= (plist-get frame :queue-ms) 50.0))
+    (should (equal (plist-get frame :self-ms) '((command . 1.0))))
+    (should (= (plist-get (plist-get (jank-profiler-input-summary (cdr events))
+                                     :queue-ms) :count) 2))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'jank-profiler-events) (lambda () events)))
+        (cf-emacs--refresh-jank))
+      (should (search-forward "50.00 ms queued + 3.00 ms after dispatch" nil t)))))
+
 (ert-deftest cf-jank-phases ()
   (should (cf-emacs-capability-p 'jank-profiler))
   (let ((jank-profiler-enabled t)

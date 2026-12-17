@@ -174,4 +174,144 @@
      (princ (format "Input failed %S\n" err) 'external-debugging-output)
      (kill-emacs 1))))
 
+(defun core-cocoa-replace-sample (target path async)
+  "Post a native key before each replacement in the hidden TARGET."
+  (let ((coding-system-for-read 'utf-8-dos)
+        (visible 0) events cursor elapsed)
+    (jank-profiler-reset)
+    (setq cursor (aref (jank-profiler-read) 0))
+    (cl-labels ((collect ()
+                  (let ((batch (jank-profiler-read cursor)))
+                    (unless (zerop (aref batch 1)) (error "Event ring overrun"))
+                    (setq cursor (aref batch 0))
+                    (dolist (e (aref batch 2))
+                      (when (memq (aref e 3) '(keyboard input-queue metal-display
+                                               metal-present metal-offer metal-submit
+                                               metal-skipped rope-materialize))
+                        (push e events))))))
+      (dotimes (_ 12)
+        (with-current-buffer target
+          (let ((at (1+ (/ (buffer-size) 2))))
+            (subst-char-in-region at (1+ at) ?a ?b)))
+        (garbage-collect)
+        (collect)
+        (let (process answer event (start (float-time)))
+          (unwind-protect
+              (progn
+                (unless (core-cocoa-post-key) (error "No test window"))
+                (with-current-buffer target
+                  (if async
+                      (setq process (cf-emacs-replace-from-file-async
+                                     path (lambda (value) (setq answer value))))
+                    (setq answer (cadr (insert-file-contents path nil nil nil t)))))
+                (setq event (read-event nil nil 2))
+                (unless (eq event ?a) (error "Missing local key event"))
+                (let ((last-command-event event)) (self-insert-command 1))
+                (redisplay t)
+                (collect)
+                (with-timeout (10 (error "Replacement timed out"))
+                  (while (not answer)
+                    (accept-process-output process 0.005)
+                    (collect)))
+                (push (* 1000 (- (float-time) start)) elapsed)
+                (unless (and (equal answer 1)
+                             (with-current-buffer target
+                               (and (internal--buffer-view-deferred-p)
+                                    (= ?a (char-after (1+ (/ (buffer-size) 2)))))))
+                  (error "Unexpected replacement result %S" answer))
+                (core-scroll-wait 0.10)
+                (when (core-cocoa-metal-probe 'visible) (cl-incf visible))
+                (collect))
+            (when (and process (process-live-p process)) (delete-process process))))))
+    (setq events (nreverse events))
+    (let* ((summary (jank-profiler-input-summary events))
+           (stats (jank-profiler-summary events)))
+      (princ (format "Native replace=%s visible=%d summary=%S elapsed=%S offers=%S skipped=%S\n"
+                     (if async "async" "sync") visible summary
+                     (core-scroll-percentiles elapsed)
+                     (assq 'metal-offer stats) (assq 'metal-skipped stats))
+             'external-debugging-output)
+      (unless (and (= 12 (plist-get summary :inputs))
+                   (= 12 (plist-get (plist-get summary :queue-ms) :count))
+                   (assq 'metal-submit stats) (not (assq 'rope-materialize stats))
+                   (or (not (assq 'metal-display stats))
+                       (plist-get summary :native-display-ms)))
+        (error "Incomplete native input trace")))))
+
+(defun core-cocoa-replace-and-exit ()
+  "Measure native input while replacing one scalar in 100 MiB of text."
+  (condition-case err
+      (let ((path (make-temp-file "cf-cocoa-replace-"))
+            (target (generate-new-buffer " *replacement*"))
+            (coding-system-for-write 'utf-8-dos)
+            (coding-system-for-read 'utf-8-dos)
+            (block (apply #'concat (make-list 4096 (concat (make-string 252 ?a) "漢\n")))))
+        (unwind-protect
+            (progn
+              (delete-other-windows)
+              (switch-to-buffer (get-buffer-create "*native input*"))
+              (setq-local mode-line-format nil)
+              (insert "入力 ")
+              (dotimes (_ 100) (write-region block nil path t 'silent))
+              (with-current-buffer target
+                (insert-file-contents path)
+                (buffer-enable-undo))
+              (select-frame-set-input-focus (selected-frame))
+              (redisplay t)
+              (core-scroll-wait 0.5)
+              (core-cocoa-replace-sample target path nil)
+              (core-cocoa-replace-sample target path t)
+              (unless (equal (buffer-string) (concat "入力 " (make-string 24 ?a)))
+                (error "Unexpected native input text")))
+          (kill-buffer target)
+          (delete-file path))
+        (kill-emacs 0))
+    (error
+     (princ (format "Native replacement failed %S\n" err) 'external-debugging-output)
+     (kill-emacs 1))))
+
+(defun core-cocoa-key-cost (enabled)
+  "Time 200 AppKit event deliveries with recording ENABLED."
+  (let ((jank-profiler-enabled enabled)
+        (gc-cons-threshold most-positive-fixnum))
+    (garbage-collect)
+    (jank-profiler-reset)
+    (let ((start (float-time)))
+      (dotimes (_ 200)
+        (unless (core-cocoa-post-key) (error "No test window"))
+        (unless (eq (read-event nil nil 1) ?a) (error "Missing test key")))
+      (let ((elapsed (- (float-time) start)))
+        (when enabled
+          (unless (= 200 (plist-get (cdr (assq 'input-queue (jank-profiler-summary)))
+                                    :count))
+            (error "Incomplete native queue samples")))
+        elapsed))))
+
+(defun core-cocoa-key-cost-and-exit ()
+  "Alternate recorder states in an isolated Cocoa event loop."
+  (condition-case err
+      (progn
+        (select-frame-set-input-focus (selected-frame))
+        (redisplay t)
+        (core-scroll-wait 0.5)
+        (core-cocoa-key-cost t)
+        (core-cocoa-key-cost nil)
+        (let (off on ratios)
+          (dotimes (i 20)
+            (if (zerop (% i 2))
+                (progn (push (core-cocoa-key-cost nil) off)
+                       (push (core-cocoa-key-cost t) on))
+              (push (core-cocoa-key-cost t) on)
+              (push (core-cocoa-key-cost nil) off))
+            (push (* 100 (1- (/ (car on) (car off)))) ratios))
+          (princ (format "Native dispatch 200 keys off-ms=%S on-ms=%S paired-percent=%S\n"
+                         (core-scroll-percentiles (mapcar (lambda (x) (* 1000 x)) off))
+                         (core-scroll-percentiles (mapcar (lambda (x) (* 1000 x)) on))
+                         (core-scroll-percentiles ratios))
+                 'external-debugging-output))
+        (kill-emacs 0))
+    (error
+     (princ (format "Native key cost failed %S\n" err) 'external-debugging-output)
+     (kill-emacs 1))))
+
 ;;; cocoa-scroll.el ends here

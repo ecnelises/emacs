@@ -1698,6 +1698,63 @@ Wrap other service boundaries with
 can be lsp, eglot, magit, remote-rpc or jsonrpc-dispatch. Small
 allocations and individual blocking syscalls still have partial coverage.
 
+#### Native keyboard queue time
+
+Cocoa measures the age of a key-down event using AppKit uptime and
+translates that age to the profiler clock. The input queue carries a
+numeric timestamp by value. Direct keys and synchronous text input
+callbacks inherit it. Nested calls restore the previous view-local
+timestamp. Several characters from one commit can share an origin.
+A later independent IME callback, a macro and a terminal key have no
+Cocoa origin. Events with missing, future or pre-reset times contribute
+only their normal dispatch records. No text or key code enters the trace.
+
+The detached `input-queue` interval ends at the `keyboard` record and
+shares its input ID. It overlaps earlier work and has zero exclusive
+time. `jank-profiler-input-summary` and `jank-profiler-frame` retain
+their original dispatch-based measurements. Optional `:queue-ms` and
+`:native-display-ms` fields give distributions in the summary and
+individual durations for a frame. The summary includes queue times
+even when there is no presentation. Only positive display feedback
+can contribute to native display time. `:slowest-native-frame` can
+differ from `:slowest-frame`. The report shows both rankings. Existing
+Elisp and Scheme callers can ignore these additions. Readers that
+enumerate event names should accept `input-queue`.
+
+Run these CMake targets in an isolated graphical session.
+
+```sh
+cmake --build --preset cocoa --target bench-cocoa-key-cost
+cmake --build --preset cocoa --target bench-cocoa-replace
+```
+
+The first test posts 200 synthetic events per sample to the test
+application and reads them through the native event loop. Each process
+warms up both states and alternates their order over 20 pairs. Three
+ARM64 macOS runs had paired P50 changes of -0.39%, +0.37% and -0.35%.
+P95 changes ranged from +4.16% to +11.64%. These noisy event delivery
+measurements exclude editing and cannot establish whole-session cost.
+
+The second test posts a local key immediately before replacing one
+character in a hidden 100 MiB DOS UTF-8 document. It consumes the
+key in another buffer, runs self-insertion, requests redisplay and
+checks the resulting text in both buffers. Each mode runs twelve
+trials. Wall time includes polling the worker and draining profiler
+events up to completion. The asynchronous operation took longer overall
+while returning control to the event loop earlier.
+
+| Mode | Queue P50 ms | Queue P95 ms | Wall P50 ms | Matched displays |
+| --- | ---: | ---: | ---: | ---: |
+| Synchronous | 44.557 | 56.082 | 44.893 | 0/12 |
+| Asynchronous | 0.814 | 0.915 | 980.338 | 0/12 |
+
+The window was occluded. All 24 Metal offers had skipped outcomes.
+A second attempt with the window ordered forward was also occluded.
+The queue comparison covers the delay to dispatch only. A visible
+session is still required for native key-to-display percentiles.
+The benchmark samples launch time. It does not capture every possible
+stall during delivery or apply the full command loop to the test key.
+
 #### Asynchronous JSON-RPC
 
 The CMake editor builds jsonrpc.el alongside Eglot. A request sent by

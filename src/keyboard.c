@@ -1316,6 +1316,7 @@ jank_symbol (enum jank_kind kind)
   switch (kind)
     {
     case JANK_KEY: return Qkeyboard;
+    case JANK_INPUT_QUEUE: return Qinput_queue;
     case JANK_COMMAND: return Qcommand;
     case JANK_PRE: return Qpre_command;
     case JANK_POST: return Qpost_command;
@@ -4825,7 +4826,11 @@ kbd_buffer_get_event (KBOARD **kbp,
                   && (event->kind == ASCII_KEYSTROKE_EVENT
                       || event->kind == MULTIBYTE_CHAR_KEYSTROKE_EVENT
                       || event->kind == NON_ASCII_KEYSTROKE_EVENT))
+#ifdef NS_IMPL_COCOA
+                jank_input_from (event->ie.key_origin);
+#else
                 jank_input ();
+#endif
 #endif
 	      obj = make_lispy_event (&event->ie);
 
@@ -14107,6 +14112,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qmetal_drawable, "metal-drawable");
   DEFSYM (Qmetal_encode, "metal-encode");
   DEFSYM (Qmetal_gpu, "metal-gpu");
+  DEFSYM (Qinput_queue, "input-queue");
   DEFSYM (Qmetal_display, "metal-display");
   DEFSYM (Qmetal_coalesced, "metal-coalesced");
   DEFSYM (Qmetal_offer, "metal-offer");

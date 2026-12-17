@@ -393,6 +393,10 @@ struct input_event
      For a HELP_EVENT, this is the position within the object (stored
      in ARG below) where the help was found.  */
   Time timestamp;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  /* Native key source time in profiler nanoseconds, or zero.  */
+  uint64_t key_origin;
+#endif
 
   /* This field is copied into a vector while the event is in
      the queue, so that garbage collections won't kill it.  */

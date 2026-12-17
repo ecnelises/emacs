@@ -311,12 +311,14 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
         COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas ${scroll_command}
         DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
 
-      add_custom_target(bench-cocoa-input
-        COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas
-          "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
-          -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-scroll.el"
-          -f core-cocoa-input-and-exit
-        DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+      foreach(workload IN ITEMS input replace key-cost)
+        add_custom_target(bench-cocoa-${workload}
+          COMMAND "${CMAKE_COMMAND}" -E env EMACS_COCOA_METAL=atlas
+            "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+            -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-scroll.el"
+            -f core-cocoa-${workload}-and-exit
+          DEPENDS emacs cocoa_input_probe USES_TERMINAL VERBATIM)
+      endforeach()
 
       set(repaint_command
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"

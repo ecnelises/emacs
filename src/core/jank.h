@@ -9,7 +9,7 @@ extern "C" {
 /* No strings or references supplied by callers may enter the ring.  */
 enum jank_kind
 {
-  JANK_KEY, JANK_COMMAND, JANK_PRE, JANK_POST, JANK_REDISPLAY, JANK_LAYOUT,
+  JANK_KEY, JANK_INPUT_QUEUE, JANK_COMMAND, JANK_PRE, JANK_POST, JANK_REDISPLAY, JANK_LAYOUT,
   JANK_MARK, JANK_SWEEP, JANK_TIMER, JANK_FILTER, JANK_SENTINEL, JANK_WAIT,
   JANK_READ, JANK_WRITE, JANK_ENCODE, JANK_DECODE, JANK_MATERIALIZE,
   JANK_COCOA, JANK_SHAPE, JANK_GLYPH, JANK_SUBMIT, JANK_PRESENT, JANK_ALLOCATE,
@@ -52,6 +52,8 @@ uint64_t jank_open_at (enum jank_kind, uint64_t);
 void jank_close_at (uint64_t, uint64_t);
 uint64_t jank_last_input (void);
 void jank_input (void);
+/* ORIGIN is in recorder nanoseconds.  Zero means no native timestamp.  */
+void jank_input_from (uint64_t origin);
 uint64_t jank_post (uint64_t, uint64_t);
 void jank_unwind_command (intmax_t);
 void jank_close (uint64_t);

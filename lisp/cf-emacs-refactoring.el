@@ -147,15 +147,20 @@ Use the current ring by default.  Count each retained input at most
 once, by display time even if callbacks arrived out of order.  No
 display is inferred from a callback, a skipped frame or a newer input.
 :unmatched includes keys without a redraw and missing or pending data.
+For timestamped Cocoa keys, :queue-ms measures event creation through
+dispatch.  :native-display-ms includes that time for matched displays.
+:slowest-native-frame ranks those frames by total latency.
 :slowest-frame can be passed to `jank-profiler-frame' with the same
 history.  Association by input ID does not prove a key changed pixels."
   (let ((jank-profiler-enabled nil)
         (keys (make-hash-table :test #'eql))
         (frames (make-hash-table :test #'eql))
-        samples slowest frame)
+        (origins (make-hash-table :test #'eql))
+        samples slowest frame delays native native-slowest native-frame)
     (dolist (e (or events (jank-profiler-events)))
       (pcase (aref e 3)
         ('keyboard (puthash (aref e 0) (aref e 4) keys))
+        ('input-queue (puthash (aref e 2) (aref e 4) origins))
         ('metal-display
          (let* ((input (aref e 2))
                 (old (gethash input frames))
@@ -165,17 +170,29 @@ history.  Association by input ID does not prove a key changed pixels."
              (puthash input (cons end (aref e 7)) frames))))))
     (maphash
      (lambda (input start)
-       (let ((display (gethash input frames)))
+       (let ((display (gethash input frames))
+             (origin (gethash input origins)))
+         (when (and origin (<= origin start))
+           (push (- start origin) delays))
          (when (and display (>= (car display) start))
+           (when (and origin (<= origin start))
+             (let ((total (- (car display) origin)))
+               (push total native)
+               (when (or (not native-slowest) (> total native-slowest))
+                 (setq native-slowest total native-frame (cdr display)))))
            (let ((ns (- (car display) start)))
              (push ns samples)
              (when (or (not slowest) (> ns slowest))
                (setq slowest ns frame (cdr display)))))))
      keys)
-    (list :inputs (hash-table-count keys)
-          :unmatched (- (hash-table-count keys) (length samples))
-          :slowest-frame frame
-          :display-ms (and samples (jank-profiler--distribution samples)))))
+    (append
+     (list :inputs (hash-table-count keys)
+           :unmatched (- (hash-table-count keys) (length samples))
+           :slowest-frame frame
+           :display-ms (and samples (jank-profiler--distribution samples)))
+     (when delays (list :queue-ms (jank-profiler--distribution delays)))
+     (when native (list :native-display-ms (jank-profiler--distribution native)
+                        :slowest-native-frame native-frame)))))
 
 (defun jank-profiler-frame (&optional frame events)
   "Explain FRAME or the most recently presented Metal frame in EVENTS.
@@ -185,7 +202,9 @@ spans overlap the main thread and are reported separately.
 When available, :metal-ms includes queue, drawable, encoding, GPU and
 offer-to-display measurements.  These intervals may overlap.
 :latency-ms ends at callback delivery.  When :display-latency-ms is
-available, synchronous phases end no later than the display timestamp."
+available, synchronous phases end no later than the display timestamp.
+For timestamped Cocoa keys :queue-ms includes time before dispatch and
+:native-display-ms measures from the native event to display."
   (let* ((jank-profiler-enabled nil)
          (history (or events (jank-profiler-events)))
          (present (car (last (seq-filter
@@ -204,9 +223,12 @@ available, synchronous phases end no later than the display timestamp."
          (visible (and display (+ (aref display 4) (aref display 5)))))
     (when key
       (let ((end (+ (aref present 4) (aref present 5)))
-            phases submit metal)
+            phases submit metal queue)
         (dolist (e history)
           (cond
+           ((and (eq (aref e 3) 'input-queue) (= (aref e 2) input)
+                 (<= (aref e 4) (aref key 4)))
+            (setq queue (- (aref key 4) (aref e 4))))
            ((and (eq (aref e 3) 'metal-submit) (= (aref e 7) (aref present 7)))
             (setq submit (/ (aref e 5) 1e6)))
            ((and (= (aref e 7) (aref present 7))
@@ -226,6 +248,9 @@ available, synchronous phases end no later than the display timestamp."
                :submit-ms submit :presentation-ms (/ (aref present 5) 1e6)
                :self-ms (sort phases (lambda (a b) (> (cdr a) (cdr b)))))
          (when visible (list :display-latency-ms (/ (- visible (aref key 4)) 1e6)))
+         (when queue (list :queue-ms (/ queue 1e6)))
+         (when (and visible queue)
+           (list :native-display-ms (/ (+ queue (- visible (aref key 4))) 1e6)))
          (when metal (list :metal-ms (nreverse metal))))))))
 
 (defun jank-profiler-export (&optional file)
@@ -270,6 +295,17 @@ available, synchronous phases end no later than the display timestamp."
       (let* ((events (jank-profiler-events))
              (report (jank-profiler-input-summary events))
              (ms (plist-get report :display-ms)))
+        (dolist (row '((:queue-ms . "Native key to dispatch")
+                       (:native-display-ms . "Native key to Metal display")))
+          (when-let* ((dist (plist-get report (car row))))
+            (insert (format "%s in ms    %d samples    P50 %.2f    P95 %.2f    P99 %.2f\n"
+                            (cdr row) (plist-get dist :count)
+                            (plist-get dist :p50) (plist-get dist :p95) (plist-get dist :p99)))))
+        (when-let* ((id (plist-get report :slowest-native-frame))
+                    (frame (jank-profiler-frame id events)))
+          (insert (format "Slowest native frame %d    %.2f ms queued + %.2f ms after dispatch\n"
+                          id (plist-get frame :queue-ms)
+                          (plist-get frame :display-latency-ms))))
         (when ms
           (insert (format "Input to Metal display in ms    %d matched, %d unmatched\n"
                           (plist-get ms :count) (plist-get report :unmatched))

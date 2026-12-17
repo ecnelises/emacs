@@ -482,6 +482,9 @@ enum ns_return_frame_mode
   NSRange workingSelection;
   Lisp_Object workingTarget;
   BOOL processingCompose;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  uint64_t interpretingKeyOrigin;
+#endif
   int fs_state, fs_before_fs, next_maximized;
   int maximized_width, maximized_height;
   EmacsWindow *nonfs_window;

@@ -7365,6 +7365,23 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
 /* Keyboard handling.  */
 #define NS_KEYLOG 0
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+/* Translate AppKit uptime to the recorder's monotonic clock at receipt.
+   No event object or text crosses the editor queue.  */
+static uint64_t
+ns_key_origin (NSEvent *event)
+{
+  if (!jank_profiler_enabled || !main_thread_p (current_thread))
+    return 0;
+  double source = [event timestamp];
+  double elapsed = [[NSProcessInfo processInfo] systemUptime] - source;
+  uint64_t current = jank_clock ();
+  if (!(source > 0 && elapsed >= 0 && elapsed * 1e9 < current))
+    return 0;
+  return current - (uint64_t) (elapsed * 1e9);
+}
+#endif
+
 - (void)keyDown: (NSEvent *)theEvent
 {
   Mouse_HLInfo *hlinfo = MOUSE_HL_INFO (emacsframe);
@@ -7514,6 +7531,9 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
             }
 
           emacs_event->code = code;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+          emacs_event->key_origin = ns_key_origin (theEvent);
+#endif
           EV_TRAILER (theEvent);
           processingCompose = NO;
           return;
@@ -7547,8 +7567,22 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
   processingCompose = YES;
   /* FIXME: Use [NSArray arrayWithObject:theEvent]?  */
   [nsEvArray addObject: theEvent];
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+  uint64_t previous = interpretingKeyOrigin;
+  interpretingKeyOrigin = ns_key_origin (theEvent);
+  @try
+    {
+      [self interpretKeyEvents: nsEvArray];
+    }
+  @finally
+    {
+      interpretingKeyOrigin = previous;
+      [nsEvArray removeObject: theEvent];
+    }
+#else
   [self interpretKeyEvents: nsEvArray];
   [nsEvArray removeObject: theEvent];
+#endif
 }
 
 /***********************************************************************
@@ -7631,6 +7665,9 @@ ns_create_font_panel_buttons (id target, SEL select, SEL cancel_action)
       emacs_event->kind
 	= code > 0xFF ? MULTIBYTE_CHAR_KEYSTROKE_EVENT : ASCII_KEYSTROKE_EVENT;
       emacs_event->code = code;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+      emacs_event->key_origin = interpretingKeyOrigin;
+#endif
       EV_TRAILER ((id)nil);
     }
 }
@@ -7846,6 +7883,9 @@ ns_in_echo_area (void)
         return;
       emacs_event->kind = NON_ASCII_KEYSTROKE_EVENT;
       emacs_event->code = 0xFF08;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA
+      emacs_event->key_origin = interpretingKeyOrigin;
+#endif
       EV_TRAILER ((id)nil);
     }
 }

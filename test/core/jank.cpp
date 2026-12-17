@@ -55,6 +55,25 @@ int main ()
   jank_clear ();
   jank_request_end (background, JANK_CANCEL);
   check (!jank_size ());
+  auto before_reset = jank_clock ();
+  while (jank_clock () == before_reset) {}
+  jank_clear ();
+  jank_input_from (before_reset);
+  jank_input_from (UINT64_MAX);
+  check (jank_size () == 2);
+  auto origin = jank_clock ();
+  auto waiting = jank_open (JANK_WAIT);
+  jank_input_from (origin);
+  jank_close (waiting);
+  auto dispatch = jank_get (2);
+  auto queue = jank_get (3);
+  check (dispatch.kind == JANK_KEY && dispatch.parent == waiting);
+  check (queue.kind == JANK_INPUT_QUEUE && queue.input == dispatch.id);
+  check (!queue.parent && !queue.exclusive && !queue.frame);
+  check (queue.start == origin && queue.start + queue.duration == dispatch.start);
+  check (jank_get (4).duration == jank_get (4).exclusive);
+  check (jank_last_input () == dispatch.id);
+  jank_clear ();
   uint64_t ids[128];
   for (auto &id : ids)
     check ((id = jank_open (JANK_WAIT)) != 0);

@@ -17,7 +17,7 @@ struct Recorder
   struct Frame { jank_event event; uint64_t children; };
   Frame stack[max_depth];
   jank_event ring[capacity];
-  uint64_t serial, input, generation, completed;
+  uint64_t serial, input, generation, completed, reset_time;
   int depth, size;
 };
 constinit Recorder editor {};
@@ -51,10 +51,21 @@ jank_post (uint64_t command, uint64_t start)
 void
 jank_input ()
 {
+  jank_input_from (0);
+}
+
+void
+jank_input_from (uint64_t origin)
+{
   auto &r = editor;
+  auto dispatch = now ();
   r.input = ++r.serial;
   append ({r.input, r.depth ? r.stack[r.depth - 1].event.id : 0,
-           r.input, now (), 0, 0, 0, JANK_KEY});
+           r.input, dispatch, 0, 0, 0, JANK_KEY});
+  // Native queueing overlaps earlier commands and never changes self time.
+  if (origin && origin >= r.reset_time && origin <= dispatch)
+    append ({++r.serial, 0, r.input, origin, dispatch - origin, 0, 0,
+             JANK_INPUT_QUEUE});
 }
 
 uint64_t
@@ -95,6 +106,7 @@ jank_clear ()
 {
   editor.depth = editor.size = 0;
   editor.input = 0;
+  editor.reset_time = now ();
   // Reserve a serial for the reset itself.  It is also the lower bound
   // for outstanding input IDs and represents "no input" in tickets.
   editor.generation = ++editor.serial;

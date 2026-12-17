@@ -508,6 +508,31 @@ notify_font_change (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *da
   return env->intern (env, "nil");
 }
 
+/* Post only into this isolated application.  Timestamp before any
+   synchronous work so the test measures time waiting for AppKit too.  */
+static emacs_value
+post_key (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  NSWindow *window = nil;
+  for (NSWindow *candidate in [NSApp windows])
+    if ([candidate isVisible]
+        && [[candidate delegate] isKindOfClass:NSClassFromString (@"EmacsView")])
+      {
+        window = candidate;
+        break;
+      }
+  if (!window)
+    return env->intern (env, "nil");
+  NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                  location:NSZeroPoint modifierFlags:0
+                                 timestamp:[[NSProcessInfo processInfo] systemUptime]
+                              windowNumber:[window windowNumber] context:nil
+                                characters:@"a" charactersIgnoringModifiers:@"a"
+                                 isARepeat:NO keyCode:0];
+  [NSApp postEvent:key atStart:NO];
+  return env->intern (env, "t");
+}
+
 int
 emacs_module_init (struct emacs_runtime *runtime)
 {
@@ -516,6 +541,10 @@ emacs_module_init (struct emacs_runtime *runtime)
     env->intern (env, "core-cocoa-input-probe"),
     env->make_function (env, 0, 1, probe, "Start or poll the composition test.", NULL)
   };
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-post-key");
+  args[1] = env->make_function (env, 0, 0, post_key,
+                                "Queue a local key event in the isolated test window.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-set-appearance");
   args[1] = env->make_function (env, 1, 1, set_appearance,
