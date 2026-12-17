@@ -15736,10 +15736,14 @@ update_tool_bar (struct frame *f, bool save_match_data)
 	  selected_frame = frame;
 	  selected_window = FRAME_SELECTED_WINDOW (f);
 
-	  /* Build desired tool-bar items from keymaps.  */
-          new_tool_bar
-	    = tool_bar_items (Fcopy_sequence (f->tool_bar_items),
-			      &new_n_tool_bar);
+	  /* Take the scratch vector before evaluating any item.  A
+             recursive redisplay must acquire its own work space.  */
+          Lisp_Object scratch = f->tool_bar_scratch;
+          f->tool_bar_scratch = Qnil;
+          if (NILP (scratch) && VECTORP (f->tool_bar_items))
+            scratch = make_nil_vector (ASIZE (f->tool_bar_items));
+          new_tool_bar = tool_bar_items (scratch, &new_n_tool_bar);
+          record_gc_roots (&new_tool_bar, 1);
 
 	  /* Redisplay the tool-bar if we changed it.  */
 	  if (new_n_tool_bar != f->n_tool_bar_items
@@ -15753,6 +15757,14 @@ update_tool_bar (struct frame *f, bool save_match_data)
               f->n_tool_bar_items = new_n_tool_bar;
               w->update_mode_line = true;
               unblock_input ();
+            }
+          else
+            {
+              /* Only unpublished vectors are safe to reuse.  Release
+                 temporary references before keeping the capacity.  */
+              memclear (xvector_contents (new_tool_bar),
+                        ASIZE (new_tool_bar) * word_size);
+              f->tool_bar_scratch = new_tool_bar;
             }
 
 	  unbind_to (count, Qnil);

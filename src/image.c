@@ -2251,40 +2251,27 @@ search_image_cache (struct frame *f, Lisp_Object spec, EMACS_UINT hash,
 }
 
 
-/* Filter out image elements that don't affect display, but will
-   disrupt finding the image in the cache.  This should perhaps be
-   user-configurable, but for now it's hard-coded (but new elements
-   can be added at will).  */
-static Lisp_Object
-filter_image_spec (Lisp_Object spec)
+/* Fold display properties directly into the cache hash.  Animation
+   bookkeeping can change in place while an image is cached.  Ignore
+   those pairs both for lookup and for explicit eviction.  The cache
+   still compares complete specs when resolving hash collisions.  */
+static EMACS_UINT
+image_spec_hash (Lisp_Object spec)
 {
-  Lisp_Object out = Qnil;
-
-  /* Skip past the `image' element.  */
-  if (CONSP (spec))
-    spec = XCDR (spec);
-
-  while (CONSP (spec))
+  EMACS_UINT hash = 0;
+  Lisp_Object props = Fcdr_safe (spec);
+  while (CONSP (props) && CONSP (XCDR (props)))
     {
-      Lisp_Object key = XCAR (spec);
-      spec = XCDR (spec);
-      if (CONSP (spec))
-	{
-	  Lisp_Object value = XCAR (spec);
-	  spec = XCDR (spec);
-
-	  /* Some animation-related data doesn't affect display, but
-	     breaks the image cache.  Filter those out.  */
-	  if (!(EQ (key, QCanimate_buffer)
-		|| EQ (key, QCanimate_tardiness)
-		|| EQ (key, QCanimate_position)))
-	    {
-	      out = Fcons (value, out);
-	      out = Fcons (key, out);
-	    }
-	}
+      Lisp_Object key = XCAR (props);
+      Lisp_Object value = XCAR (XCDR (props));
+      props = XCDR (XCDR (props));
+      if (EQ (key, QCanimate_buffer) || EQ (key, QCanimate_tardiness)
+          || EQ (key, QCanimate_position))
+        continue;
+      hash = sxhash_combine (hash, sxhash (key));
+      hash = sxhash_combine (hash, sxhash (value));
     }
-  return out;
+  return hash;
 }
 
 /* Search frame F for an image with spec SPEC, and free it.  */
@@ -2293,7 +2280,7 @@ static void
 uncache_image (struct frame *f, Lisp_Object spec)
 {
   struct image *img;
-  EMACS_UINT hash = sxhash (filter_image_spec (spec));
+  EMACS_UINT hash = image_spec_hash (spec);
 
   /* Because the background colors are based on the current face, we
      can have multiple copies of an image with the same spec. We want
@@ -3542,7 +3529,7 @@ lookup_image (struct frame *f, Lisp_Object spec, int face_id)
   eassert (valid_image_p (spec));
 
   /* Look up SPEC in the hash table of the image cache.  */
-  hash = sxhash (filter_image_spec (spec));
+  hash = image_spec_hash (spec);
   img = search_image_cache (f, spec, hash, foreground, background,
 			    font_size, font_family, false);
   if (img && img->load_failed_p)

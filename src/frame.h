@@ -279,6 +279,10 @@ struct frame
   /* Desired and current tab-bar items.  */
   Lisp_Object tab_bar_items;
 
+  /* Unpublished, empty work vector for the next toolbar rebuild.
+     Native toolkits can retain the published vector independently.  */
+  Lisp_Object tool_bar_scratch;
+
   /* Desired and current tool-bar items.  */
   Lisp_Object tool_bar_items;
   /* tool_bar_items should be the last Lisp_Object member.  */

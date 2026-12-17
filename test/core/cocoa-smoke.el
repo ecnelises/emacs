@@ -62,6 +62,69 @@
       (set-frame-parameter frame 'fullscreen nil)
       (set-frame-parameter frame 'tool-bar-lines lines))))
 
+(defconst core-cocoa-gif-file
+  (expand-file-name "../data/image/black.gif" (file-name-directory load-file-name)))
+
+(ert-deftest core-cocoa-image-cache ()
+  (let* ((image (list 'image :type 'gif :file core-cocoa-gif-file :margin 2))
+         (initial (image-cache-size))
+         (size (image-size image t))
+         (loaded (image-cache-size)))
+    (unwind-protect
+        (progn
+          (should (> loaded initial))
+          (should (equal size (image-size (copy-tree image) t)))
+          (should (= loaded (image-cache-size)))
+          ;; Timer updates can add or replace these keys in any position.
+          (setcdr image (append (list :animate-position 1 :animate-buffer (current-buffer))
+                                (cdr image) (list :animate-tardiness 0.1)))
+          (should (equal size (image-size image t)))
+          (should (= loaded (image-cache-size)))
+          ;; Include the returned size pair and interpreter overhead,
+          ;; but reject reconstruction of even one pair of properties.
+          (let ((gc-cons-threshold most-positive-fixnum) samples allocated)
+            (dotimes (_ 7)
+              (let ((before (car (memory-use-counts))) (start (current-time)))
+                (dotimes (_ 2000) (image-size image t))
+                (push (* 1000 (float-time (time-since start))) samples)
+                (setq allocated (- (car (memory-use-counts)) before))))
+            (princ (format "Cached image 2000 reads %.3f ms %d conses\n"
+                           (nth 3 (sort samples #'<)) allocated)
+                   'external-debugging-output)
+            (should (< allocated 8000)))
+          (setf (plist-get (cdr image) :animate-position) 42)
+          (image-flush (copy-tree image))
+          (should (= initial (image-cache-size)))
+          (should (equal size (image-size image t)))
+          (should (= loaded (image-cache-size))))
+      (image-flush image))))
+
+(ert-deftest core-cocoa-toolbar-rebuild ()
+  (let* ((frame (selected-frame))
+         (lines (frame-parameter frame 'tool-bar-lines))
+         (frame-inhibit-implied-resize t)
+         visible count)
+    (unwind-protect
+        (save-window-excursion
+          (set-frame-parameter frame 'tool-bar-lines 1)
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (use-local-map (make-sparse-keymap))
+            (define-key (current-local-map) [tool-bar cf-sample]
+                        `(menu-item "Sample" ignore
+                                    :image (image :type gif :file ,core-cocoa-gif-file)
+                                    :visible (funcall ',(lambda () visible))
+                                    :enable (progn (garbage-collect) t)))
+            (dolist (state '(nil t t nil nil t nil))
+              (setq visible state)
+              (force-mode-line-update)
+              (redisplay t)
+              (let ((items (core-cocoa-zoom-probe 'toolbar)))
+                (unless count (setq count items))
+                (should (> count 0))
+                (should (= items (+ count (if visible 1 0))))))))
+      (set-frame-parameter frame 'tool-bar-lines lines))))
+
 (ert-deftest core-cocoa-toolbar-local ()
   (let* ((first (selected-frame))
          (lines (frame-parameter first 'tool-bar-lines))
@@ -1421,7 +1484,7 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-toolbar core-cocoa-zoom
+                          '(core-cocoa-toolbar core-cocoa-toolbar-rebuild core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog
@@ -1549,6 +1612,7 @@
                           core-snapshot-detect-raw-multibyte
                           core-snapshot-process-region core-snapshot-process-reentrant
                           core-snapshot-pipe core-snapshot-pipe-range core-snapshot-pipe-cancel
+                          core-cocoa-image-cache
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings

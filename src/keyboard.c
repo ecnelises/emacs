@@ -10029,28 +10029,19 @@ append_tab_bar_item (void)
 			       Tool-bars
  ***********************************************************************/
 
-/* A vector holding tool bar items while they are parsed in function
-   tool_bar_items. Each item occupies TOOL_BAR_ITEM_NSCLOTS elements
-   in the vector.  */
+/* Toolbar property forms may evaluate Lisp and cause nested display.
+   Each synchronous keymap walk owns its output and one rooted item.  */
+struct tool_bar_builder
+{
+  Lisp_Object items;
+  Lisp_Object props[TOOL_BAR_ITEM_NSLOTS];
+  int used;
+};
 
-static Lisp_Object tool_bar_items_vector;
-
-/* A vector holding the result of parse_tool_bar_item.  Layout is like
-   the one for a single item in tool_bar_items_vector.  */
-
-static Lisp_Object tool_bar_item_properties;
-
-/* Next free index in tool_bar_items_vector.  */
-
-static int ntool_bar_items;
-
-/* Function prototypes.  */
-
-static void init_tool_bar_items (Lisp_Object);
 static void process_tool_bar_item (Lisp_Object, Lisp_Object, Lisp_Object,
 				   void *);
-static bool parse_tool_bar_item (Lisp_Object, Lisp_Object);
-static void append_tool_bar_item (void);
+static bool parse_tool_bar_item (Lisp_Object, Lisp_Object, Lisp_Object *);
+static void append_tool_bar_item (struct tool_bar_builder *);
 
 
 /* Return a vector of tool bar items for keymaps currently in effect.
@@ -10063,23 +10054,16 @@ tool_bar_items (Lisp_Object reuse, int *nitems)
   Lisp_Object *maps;
   Lisp_Object mapsbuf[3];
   ptrdiff_t nmaps, i;
-  Lisp_Object oquit;
   Lisp_Object *tmaps;
+  specpdl_ref depth = SPECPDL_INDEX ();
   USE_SAFE_ALLOCA;
-
+  struct tool_bar_builder builder = { .items = reuse };
+  record_gc_roots (&builder.items, 1);
+  record_gc_roots (builder.props, TOOL_BAR_ITEM_NSLOTS);
+  specbind (Qinhibit_quit, Qt);
   *nitems = 0;
-
-  /* In order to build the menus, we need to call the keymap
-     accessors.  They all call maybe_quit.  But this function is called
-     during redisplay, during which a quit is fatal.  So inhibit
-     quitting while building the menus.  We do this instead of
-     specbind because (1) errors will clear it anyway and (2) this
-     avoids risk of specpdl overflow.  */
-  oquit = Vinhibit_quit;
-  Vinhibit_quit = Qt;
-
-  /* Initialize tool_bar_items_vector and protect it from GC.  */
-  init_tool_bar_items (reuse);
+  if (!VECTORP (builder.items))
+    builder.items = make_nil_vector (64);
 
   /* Build list of keymaps in maps.  Set nmaps to the number of maps
      to process.  */
@@ -10122,6 +10106,10 @@ tool_bar_items (Lisp_Object reuse, int *nitems)
   /* Add global keymap at the end.  */
   maps[nmaps++] = current_global_map;
 
+  /* A property form may replace a later map and run GC before the
+     walk reaches it.  Unroot the snapshot before SAFE_NALLOCA frees it.  */
+  record_gc_roots (maps, nmaps);
+
   /* Process maps in reverse order and look up in each map the prefix
      key `tool-bar'.  */
   for (i = nmaps - 1; i >= 0; --i)
@@ -10131,13 +10119,14 @@ tool_bar_items (Lisp_Object reuse, int *nitems)
 
 	keymap = get_keymap (access_keymap (maps[i], Qtool_bar, 1, 0, 1), 0, 1);
 	if (CONSP (keymap))
-	  map_keymap (keymap, process_tool_bar_item, Qnil, NULL, 1);
+	  map_keymap (keymap, process_tool_bar_item, Qnil, &builder, 1);
       }
 
-  Vinhibit_quit = oquit;
-  *nitems = ntool_bar_items / TOOL_BAR_ITEM_NSLOTS;
-  SAFE_FREE ();
-  return tool_bar_items_vector;
+  *nitems = builder.used / TOOL_BAR_ITEM_NSLOTS;
+  /* Discard any entries removed by an overriding keymap.  */
+  memclear (xvector_contents (builder.items) + builder.used,
+            (ASIZE (builder.items) - builder.used) * word_size);
+  return SAFE_FREE_UNBIND_TO (depth, builder.items);
 }
 
 
@@ -10146,44 +10135,39 @@ tool_bar_items (Lisp_Object reuse, int *nitems)
 static void
 process_tool_bar_item (Lisp_Object key, Lisp_Object def, Lisp_Object data, void *args)
 {
+  struct tool_bar_builder *builder = args;
   int i;
 
   if (EQ (def, Qundefined))
     {
       /* If a map has an explicit `undefined' as definition,
 	 discard any previously made item.  */
-      for (i = 0; i < ntool_bar_items; i += TOOL_BAR_ITEM_NSLOTS)
+      for (i = 0; i < builder->used; i += TOOL_BAR_ITEM_NSLOTS)
 	{
-	  Lisp_Object *v = XVECTOR (tool_bar_items_vector)->contents + i;
+	  Lisp_Object *v = XVECTOR (builder->items)->contents + i;
 
 	  if (EQ (key, v[TOOL_BAR_ITEM_KEY]))
 	    {
-	      if (ntool_bar_items > i + TOOL_BAR_ITEM_NSLOTS)
+	      if (builder->used > i + TOOL_BAR_ITEM_NSLOTS)
 		memmove (v, v + TOOL_BAR_ITEM_NSLOTS,
-			 ((ntool_bar_items - i - TOOL_BAR_ITEM_NSLOTS)
+			 ((builder->used - i - TOOL_BAR_ITEM_NSLOTS)
 			  * word_size));
-	      ntool_bar_items -= TOOL_BAR_ITEM_NSLOTS;
+	      builder->used -= TOOL_BAR_ITEM_NSLOTS;
 	      break;
 	    }
 	}
     }
-  else if (parse_tool_bar_item (key, def))
-    /* Append a new tool bar item to tool_bar_items_vector.  Accept
+  else if (parse_tool_bar_item (key, def, builder->props))
+    /* Append a new tool bar item to builder->items.  Accept
        more than one definition for the same key.  */
-    append_tool_bar_item ();
+    append_tool_bar_item (builder);
 }
 
-/* Access slot with index IDX of vector tool_bar_item_properties.  */
-#define PROP(IDX) AREF (tool_bar_item_properties, IDX)
-static void
-set_prop (ptrdiff_t idx, Lisp_Object val)
-{
-  ASET (tool_bar_item_properties, idx, val);
-}
-
+#define PROP(IDX) props[IDX]
+#define set_prop(idx, val) (props[idx] = (val))
 
 /* Parse a tool bar item specification ITEM for key KEY and return the
-   result in tool_bar_item_properties.  Value is false if ITEM is
+   result in PROPS.  Value is false if ITEM is
    invalid.
 
    ITEM is a list `(menu-item CAPTION BINDING PROPS...)'.
@@ -10235,7 +10219,7 @@ set_prop (ptrdiff_t idx, Lisp_Object val)
    tool bar items on a new line.  */
 
 static bool
-parse_tool_bar_item (Lisp_Object key, Lisp_Object item)
+parse_tool_bar_item (Lisp_Object key, Lisp_Object item, Lisp_Object *props)
 {
   Lisp_Object filter = Qnil;
   Lisp_Object caption;
@@ -10264,15 +10248,8 @@ parse_tool_bar_item (Lisp_Object key, Lisp_Object item)
 	   || (item = XCDR (item), !CONSP (item)))
     return 0;
 
-  /* Create tool_bar_item_properties vector if necessary.  Reset it to
-     defaults.  */
-  if (VECTORP (tool_bar_item_properties))
-    {
-      for (i = 0; i < TOOL_BAR_ITEM_NSLOTS; ++i)
-	set_prop (i, Qnil);
-    }
-  else
-    tool_bar_item_properties = make_nil_vector (TOOL_BAR_ITEM_NSLOTS);
+  for (i = 0; i < TOOL_BAR_ITEM_NSLOTS; ++i)
+    set_prop (i, Qnil);
 
   /* Set defaults.  */
   set_prop (TOOL_BAR_ITEM_KEY, key);
@@ -10497,45 +10474,19 @@ parse_tool_bar_item (Lisp_Object key, Lisp_Object item)
   return 1;
 
 #undef PROP
+#undef set_prop
 }
 
-
-/* Initialize tool_bar_items_vector.  REUSE, if non-nil, is a vector
-   that can be reused.  */
-
 static void
-init_tool_bar_items (Lisp_Object reuse)
+append_tool_bar_item (struct tool_bar_builder *builder)
 {
-  if (VECTORP (reuse))
-    tool_bar_items_vector = reuse;
-  else
-    tool_bar_items_vector = make_nil_vector (64);
-  ntool_bar_items = 0;
-}
-
-
-/* Append parsed tool bar item properties from
-   tool_bar_item_properties */
-
-static void
-append_tool_bar_item (void)
-{
-  ptrdiff_t incr
-    = (ntool_bar_items
-       - (ASIZE (tool_bar_items_vector) - TOOL_BAR_ITEM_NSLOTS));
-
-  /* Enlarge tool_bar_items_vector if necessary.  */
+  ptrdiff_t incr = (builder->used + TOOL_BAR_ITEM_NSLOTS
+                    - ASIZE (builder->items));
   if (incr > 0)
-    tool_bar_items_vector = larger_vector (tool_bar_items_vector, incr, -1);
-
-  /* Append entries from tool_bar_item_properties to the end of
-     tool_bar_items_vector.  */
-  vcopy (tool_bar_items_vector, ntool_bar_items,
-	 xvector_contents (tool_bar_item_properties), TOOL_BAR_ITEM_NSLOTS);
-  ntool_bar_items += TOOL_BAR_ITEM_NSLOTS;
+    builder->items = larger_vector (builder->items, incr, -1);
+  vcopy (builder->items, builder->used, builder->props, TOOL_BAR_ITEM_NSLOTS);
+  builder->used += TOOL_BAR_ITEM_NSLOTS;
 }
-
-
 
 
 
@@ -13906,11 +13857,6 @@ This is effective only in `noninteractive' sessions.  */);
   tab_bar_item_properties = Qnil;
   staticpro (&tab_bar_items_vector);
   tab_bar_items_vector = Qnil;
-
-  staticpro (&tool_bar_item_properties);
-  tool_bar_item_properties = Qnil;
-  staticpro (&tool_bar_items_vector);
-  tool_bar_items_vector = Qnil;
 
   DEFSYM (Qtimer_event_handler, "timer-event-handler");
 

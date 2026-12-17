@@ -1305,6 +1305,56 @@ that option to t to inhibit all implicit resizes. The text area then
 absorbs the toolbar's height. The default still allows ordinary windows
 to grow to accommodate the toolbar.
 
+### Toolbar allocation during scroll
+
+Updating the window start also requests a mode-line update. The
+toolbar can contain dynamic keymap properties and keyboard shortcuts,
+so it must still be evaluated. Sampling allocations in C during
+mixed-script scrolling identified temporary lists in image lookup
+and a copy of the published toolbar vector on each rebuild.
+
+Image lookup and eviction now combine the property hashes in order,
+skipping the same three mutable animation properties. A bucket hit
+still requires an equal specification and the original scale and
+face checks. The Cocoa image test edits animation properties in place,
+flushes via an equal copy and reloads. For 2000 warm image-size
+queries (median of seven, same script on b98c18a69e9 and the hash
+change), conses fell from 18024 to 6024 including the loop and size
+pairs, and time from 0.875 to 0.641 ms.
+
+Each synchronous toolbar build owns its item slots, count and output.
+The unwind stack roots the pending item, output and list of active
+maps across Lisp evaluation. A frame lends its cleared work vector to
+one build at a time. A changed result is published under blocked input.
+Only an unpublished result can be cleared and returned as scratch space.
+This avoids modifying a vector still in use by a native toolkit.
+Rebuild the editor and dump together for the new frame layout.
+Elisp menu properties and Scheme APIs are unchanged. The Cocoa test
+alternates visible and hidden items and forces GC while evaluating
+the enable property.
+
+Using the flat-reader atlas scroll driver, run b98c18a69e9 and this
+build in AB BA AB BA order. With the default toolbar visible in the
+frame configuration, medians over four 120-step trials were as follows.
+Memory counters include the driver. The trial starts after an explicit
+collection and counts automatic collections only.
+
+| Hz | Conses | Vector slots | Collections | Main P50 / P95 / P99 (ms) |
+|---|---|---|---|---|
+| 60 before | 55836 | 72476 | 2 | 1.116 / 1.619 / 12.335 |
+| 60 after | 46306.5 | 46648 | 1 | 1.060 / 1.454 / 2.183 |
+| 120 before | 55688.5 | 72292 | 2 | 0.871 / 1.386 / 8.744 |
+| 120 after | 46158.5 | 46464 | 1 | 0.967 / 1.409 / 2.424 |
+
+The vector slot decrease corresponds closely to removing one
+216-element copy per update. P99 improved at both rates in this run.
+At 120 Hz the median and P95 rose slightly. GC timing can shift between
+an explicit redisplay and event handling. Windows were occluded, so
+visible frame pacing and interactive key-to-display latency remain
+unverified. No frame offers were outstanding and no compatibility
+views were materialized. Key binding lookup and help text assembly
+still allocate on rebuild.
+
 ## Cocoa window zoom
 
 The zoom button cycles from a normal frame to full height, maximized
