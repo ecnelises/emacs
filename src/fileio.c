@@ -4086,7 +4086,18 @@ decide_coding_unwind (Lisp_Object unwind_data)
   Lisp_Object undo_list = XCAR (tmp);
   Lisp_Object buffer = XCDR (tmp);
 
+  if (NILP (Fbuffer_live_p (buffer)))
+    return;
   set_buffer_internal (XBUFFER (buffer));
+
+  /* A probe may have narrowed the sample or explicitly promoted it
+     to Unicode.  Recover any deferred bytes before resetting the size.  */
+  BEGV = BEG;
+  BEGV_BYTE = BEG_BYTE;
+  ZV = Z;
+  ZV_BYTE = Z_BYTE;
+  if (Z != BEG)
+    buffer_view_address (current_buffer);
 
   /* We're about to "delete" the text by moving it back into the gap.
      So move markers that set-auto-coding might have created to BEG,
@@ -4466,6 +4477,34 @@ delete_file_change (ptrdiff_t *first, ptrdiff_t last)
   return pos;
 }
 
+/* A coding callback can recursively read another file.  Each sample
+   belongs to exactly one invocation, including on a throw or quit.  */
+static void
+release_coding_sample (Lisp_Object sample)
+{
+  if (!NILP (Fbuffer_live_p (sample)))
+    Fkill_buffer (sample);
+}
+
+static Lisp_Object
+probe_file_coding (Lisp_Object filename, const char *bytes, ptrdiff_t size)
+{
+  AUTO_STRING (name, " *file-coding-sample*");
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object sample = Fget_buffer_create (Fgenerate_new_buffer_name (name, Qnil),
+                                           Qt);
+  record_unwind_protect (release_coding_sample, sample);
+  record_unwind_current_buffer ();
+  bset_directory (XBUFFER (sample), BVAR (current_buffer, directory));
+  set_buffer_internal (XBUFFER (sample));
+  bset_enable_multibyte_characters (current_buffer, Qnil);
+  insert_1_both (bytes, size, size, 0, 0, 0);
+  TEMP_SET_PT_BOTH (BEG, BEG_BYTE);
+  Lisp_Object result = calln (Vset_auto_coding_function, filename,
+                              make_fixnum (size));
+  return unbind_to (depth, result);
+}
+
 /* FIXME: insert-file-contents should be split with the top-level moved to
    Elisp and only the core kept in C.  */
 
@@ -4743,6 +4782,11 @@ by calling `format-decode', which see.  */)
 	coding_system = Vcoding_system_for_read;
       else
 	{
+          Lisp_Object destination = Fcurrent_buffer ();
+          modiff_count version = CHARS_MODIFF;
+          bool multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+          specpdl_ref detection = SPECPDL_INDEX ();
+          record_unwind_current_buffer ();
 	  /* Don't try looking inside a file for a coding system
 	     specification if it is not a regular file.  */
 	  if (regular && !NILP (Vset_auto_coding_function))
@@ -4767,72 +4811,35 @@ by calling `format-decode', which see.  */)
 		nread = trial ? emacs_full_read (fd, read_buf, trial) : 0;
 	      curpos += nread;
 
-	      if (nread == 4 * 1024 && curpos < end_offset)
-		{
-		  curpos = emacs_fd_lseek (fd, - 3 * 1024, SEEK_END);
-		  if (curpos < 0)
-		    curpos = beg_offset + nread;
-		  else
-		    {
-		      off_t tailbeg = (curpos <= beg_offset + nread
-				       ? beg_offset + nread
-				       : min (curpos, end_offset - 3 * 1024));
-		      if (tailbeg != curpos)
-			curpos = xlseek (fd, tailbeg, SEEK_SET, orig_filename);
-		    }
+              if (nread == 4 * 1024 && curpos < end_offset)
+                {
+                  /* The tail may overlap bytes already read.  Start as
+                     early as the end of the 1 KiB header so a 4097-byte
+                     file still supplies all 3072 bytes of its trailer.
+                     A failed SEEK_END leaves the first sample intact.  */
+                  off_t tail = emacs_fd_lseek (fd, -3072, SEEK_END);
+                  if (tail >= 0)
+                    {
+                      off_t start = clip_to_bounds (beg_offset + 1024, tail,
+                                                   end_offset - 3072);
+                      curpos = tail == start ? tail
+                        : xlseek (fd, start, SEEK_SET, orig_filename);
+                      ptrdiff_t n = emacs_full_read (fd, read_buf + 1024, 3072);
+                      if (n < 0)
+                        report_file_error ("Read error", orig_filename);
+                      curpos += n;
+                      nread = 1024 + n;
+                    }
+                }
 
-		  /* When appending the last 3 KiB, read extra bytes
-		     without trusting SEEK_END, as the file may be growing.
-		     Although this may yield more than 4 KiB of data total,
-		     and the trailing data may not be from file end if
-		     the file is growing, it is good enough.  */
-		  ptrdiff_t trial = min (end_offset - curpos,
-					 sizeof read_buf - 1024);
-		  nread = emacs_full_read (fd, read_buf + 1024, trial);
-		  if (0 <= nread)
-		    {
-		      curpos += nread;
-		      nread += 1024;
-		    }
-		}
-
-	      if (nread < 0)
-		report_file_error ("Read error", orig_filename);
-	      else if (nread > 0)
-		{
-		  AUTO_STRING (name, " *code-converting-work*");
-		  struct buffer *prev = current_buffer;
-		  Lisp_Object workbuf;
-		  struct buffer *buf;
-
-		  record_unwind_current_buffer ();
-
-		  workbuf = Fget_buffer_create (name, Qt);
-		  buf = XBUFFER (workbuf);
-
-		  delete_all_overlays (buf);
-		  bset_directory (buf, BVAR (current_buffer, directory));
-		  bset_read_only (buf, Qnil);
-		  bset_filename (buf, Qnil);
-		  bset_undo_list (buf, Qt);
-		  eassert (buf->overlays == NULL);
-
-		  set_buffer_internal (buf);
-		  Ferase_buffer ();
-		  bset_enable_multibyte_characters (buf, Qnil);
-
-		  insert_1_both ((char *) read_buf, nread, nread, 0, 0, 0);
-		  TEMP_SET_PT_BOTH (BEG, BEG_BYTE);
-		  coding_system = calln (Vset_auto_coding_function,
-					 filename, make_fixnum (nread));
-		  set_buffer_internal (prev);
-
-		  /* Discard the unwind protect for recovering the
-                     current buffer.  */
-		  specpdl_ptr--;
-		}
+              if (nread < 0)
+                report_file_error ("Read error", orig_filename);
+              if (nread > 0)
+                coding_system = probe_file_coding (filename, read_buf, nread);
 	    }
 
+          if (!EQ (destination, Fcurrent_buffer ()))
+            error ("Buffer killed during file coding detection");
 	  if (NILP (coding_system))
 	    {
 	      /* If we have not yet decided a coding system, check
@@ -4843,6 +4850,13 @@ by calling `format-decode', which see.  */)
 	      if (CONSP (coding_system))
 		coding_system = XCAR (coding_system);
 	    }
+          coding_system = unbind_to (detection, coding_system);
+          /* File replacement uses the original accessible byte offsets.
+             Reject stale coordinates before comparing or deleting text.  */
+          if (!EQ (destination, Fcurrent_buffer ()) || CHARS_MODIFF != version
+              || BEGV_BYTE != same_at_start || ZV_BYTE != same_at_end
+              || multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+            error ("Destination changed during file coding detection");
 	}
 
       if (NILP (coding_system))
@@ -5351,7 +5365,14 @@ by calling `format-decode', which see.  */)
 	  && !NILP (BVAR (current_buffer, filename))
 	  && SAVE_MODIFF >= MODIFF)
 	we_locked_file = true;
+      Lisp_Object destination = Fcurrent_buffer ();
       prepare_to_modify_buffer (PT, PT, NULL);
+      if (!EQ (destination, Fcurrent_buffer ()))
+        error ("Destination changed before file insertion");
+      /* The undecided path exposes all staged bytes as the entire
+         unibyte buffer.  Never include a hook's own insertion in it.  */
+      if (NILP (coding_system) && NILP (Vcoding_system_for_read) && Z != BEG)
+        error ("Destination no longer empty before file coding detection");
     }
 
   /* If REPLACE is Qunbound, buffer contents are being replaced with
@@ -5569,10 +5590,10 @@ by calling `format-decode', which see.  */)
 	     program safely before decoding the inserted text.  */
           Lisp_Object multibyte
             = BVAR (current_buffer, enable_multibyte_characters);
+          Lisp_Object destination = Fcurrent_buffer ();
           Lisp_Object unwind_data
             = Fcons (multibyte,
-                     Fcons (BVAR (current_buffer, undo_list),
-			    Fcurrent_buffer ()));
+                     Fcons (BVAR (current_buffer, undo_list), destination));
 	  specpdl_ref count1 = SPECPDL_INDEX ();
 
 	  bset_enable_multibyte_characters (current_buffer, Qnil);
@@ -5586,6 +5607,9 @@ by calling `format-decode', which see.  */)
 	    {
 	      coding_system = calln (Vset_auto_coding_function,
 				     filename, make_fixnum (inserted));
+              if (NILP (Fbuffer_live_p (destination)))
+                error ("Buffer killed during file coding detection");
+              set_buffer_internal (XBUFFER (destination));
 	    }
 
 	  if (NILP (coding_system))
@@ -5600,6 +5624,8 @@ by calling `format-decode', which see.  */)
 	    }
           /* Move the text back to the gap.  */
 	  unbind_to (count1, Qnil);
+          if (!EQ (destination, Fcurrent_buffer ()))
+            error ("Buffer killed during file coding detection");
           inserted = XFIXNUM (XCAR (unwind_data));
           at_tail = !NILP (XCDR (unwind_data));
         }

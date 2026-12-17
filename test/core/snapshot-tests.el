@@ -4031,6 +4031,163 @@
       (kill-buffer buf)
       (delete-file file))))
 
+(ert-deftest core-snapshot-file-probe-tail ()
+  (ert-with-temp-file file
+    (let ((coding-system-for-read nil)
+          (coding-system-for-write 'no-conversion)
+          (tail "\nLocal Variables:\ncoding: iso-latin-1-unix\nEnd:\n"))
+      (dolist (n '(4095 4096 4097 5000 7167 7168 7169 8192))
+        (dolist (bounded '(nil t))
+          (let* ((bytes (concat (unibyte-string 195 169)
+                                (make-string (- n 2 (length tail)) ?a) tail))
+                 (sample (if (<= n 4096) bytes
+                           (concat (substring bytes 0 1024)
+                                   (substring bytes -3072))))
+                 (begin (and bounded 6))
+                 (end (and bounded (+ n 6)))
+                 seen)
+            (write-region (if bounded (concat "prefix" bytes "unused") bytes)
+                          nil file nil 'silent)
+            (with-temp-buffer
+              (insert "前後")
+              (goto-char 2)
+              (let ((set-auto-coding-function
+                     (lambda (path size)
+                       (setq seen (current-buffer))
+                       (should-not enable-multibyte-characters)
+                       (should (= size (length sample)))
+                       (should (equal (buffer-string) sample))
+                       (set-auto-coding path size))))
+                (should (= n (cadr (insert-file-contents file nil begin end))))
+                (should (bufferp seen))
+                (should-not (buffer-live-p seen))
+                (should (equal "前Ã©" (buffer-substring 1 4)))
+                (should (equal "後" (buffer-substring (1- (point-max)) (point-max))))
+                (should (internal--buffer-view-deferred-p))))))))))
+
+(ert-deftest core-snapshot-file-probe-nested ()
+  (ert-with-temp-file outer
+    (ert-with-temp-file inner
+      (let ((coding-system-for-write 'utf-8-unix)
+            (coding-system-for-read nil))
+        (write-region "outer" nil outer nil 'silent)
+        (write-region "inner" nil inner nil 'silent)
+        (dolist (abort '(nil t))
+          (with-temp-buffer
+            (insert "甲乙")
+            (goto-char 2)
+            (let* ((target (current-buffer))
+                   (old (internal--buffer-snapshot))
+                   first second
+                   (set-auto-coding-function
+                    (lambda (_path _size)
+                      (if first
+                          (progn
+                            (setq second (current-buffer))
+                            (should-not (eq first second))
+                            (should (equal "inner" (buffer-string)))
+                            (garbage-collect))
+                        (setq first (current-buffer))
+                        (with-temp-buffer
+                          (insert "中")
+                          (insert-file-contents inner)
+                          (should (equal "中inner" (buffer-string))))
+                        (should (eq first (current-buffer)))
+                        (should (equal "outer" (buffer-string)))
+                        (when abort (throw 'probe-stop 'stopped)))
+                      'utf-8-unix)))
+              (if abort
+                  (should (eq 'stopped (catch 'probe-stop (insert-file-contents outer))))
+                (should (= 5 (cadr (insert-file-contents outer)))))
+              (should (eq target (current-buffer)))
+              (should (and first second))
+              (should-not (buffer-live-p first))
+              (should-not (buffer-live-p second))
+              (should (equal "甲乙" (internal--snapshot-copy-text old)))
+              (should (equal (if abort "甲乙" "甲outer乙") (buffer-string)))
+              (should (internal--buffer-view-deferred-p)))))))))
+
+(ert-deftest core-snapshot-file-probe-destination ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'utf-8-unix)
+          (coding-system-for-read nil))
+      (write-region "前😀後" nil path nil 'silent)
+      (with-temp-buffer
+        (add-hook 'before-change-functions (lambda (&rest _) (insert "保留")) nil t)
+        (should-error (insert-file-contents path))
+        (should (equal (buffer-string) "保留"))
+        (should (internal--buffer-view-deferred-p)))
+      (with-temp-buffer
+        (let* ((target (current-buffer))
+               (set-auto-coding-function
+                (lambda (&rest _)
+                  (with-current-buffer target (insert "新"))
+                  'utf-8-unix)))
+          (insert "原")
+          (should-error (insert-file-contents path))
+          (should (eq target (current-buffer)))
+          (should (equal "原新" (buffer-string)))
+          (should (internal--buffer-view-deferred-p))))
+      (with-temp-buffer
+        (let ((other (current-buffer)))
+          (with-temp-buffer
+            (let* ((target (current-buffer))
+                   (set-auto-coding-function
+                    (lambda (&rest _)
+                      (set-buffer-multibyte t)
+                      (internal--buffer-snapshot)
+                      (narrow-to-region 2 3)
+                      (set-buffer other)
+                      (garbage-collect)
+                      'utf-8-unix)))
+              (should (= 3 (cadr (insert-file-contents path))))
+              (should (eq target (current-buffer)))
+              (should (= 1 (point-min) (point)))
+              (should (equal "前😀後" (buffer-string)))
+              (should (internal--buffer-view-deferred-p))))))
+      (dolist (initial '("" "原"))
+        (with-temp-buffer
+          (insert initial)
+          (let* ((target (current-buffer))
+                 (set-auto-coding-function
+                  (lambda (&rest _)
+                    (kill-buffer target)
+                    (garbage-collect)
+                    'utf-8-unix)))
+            (should-error (insert-file-contents path))
+            (should-not (buffer-live-p target))))))))
+
+(ert-deftest core-snapshot-file-probe-replace ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'utf-8-unix)
+          (coding-system-for-read nil))
+      (write-region "新" nil path nil 'silent)
+      (dolist (change '(switch narrow edit))
+        (with-temp-buffer
+          (let ((other (current-buffer)))
+            (insert "untouched")
+            (with-temp-buffer
+              (insert "甲原乙")
+              (let ((target (current-buffer))
+                    (set-auto-coding-function nil)
+                    (file-coding-system-alist '(("." . core-probe-test-choose))))
+                (cl-letf (((symbol-function 'core-probe-test-choose)
+                           (lambda (_args)
+                             (pcase change
+                               ('switch (set-buffer other))
+                               ('narrow (narrow-to-region 2 3))
+                               ('edit (insert "字")))
+                             'utf-8-unix)))
+                  (if (eq change 'switch)
+                      (insert-file-contents path nil nil nil t)
+                    (should-error (insert-file-contents path nil nil nil t))))
+                (should (eq target (current-buffer)))
+                (widen)
+                (should (equal (buffer-string)
+                               (pcase change
+                                 ('switch "新") ('narrow "甲原乙") ('edit "甲原乙字"))))))
+            (should (equal (buffer-string) "untouched"))))))))
+
 (ert-deftest core-snapshot-file-probe ()
   (let ((file (make-temp-file "rope-probe-" nil nil "abcdef"))
         (coding-system-for-read nil)

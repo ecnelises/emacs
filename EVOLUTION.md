@@ -353,6 +353,20 @@ tracking no longer changes `selective-display` or restrictions, or
 iterates through every intervening line. No Elisp or Scheme signature
 changes are required. See BUFFER.md for the benchmark and limits.
 
+### Automatic file coding callbacks
+
+When inserting into existing text, `set-auto-coding-function` receives
+a private unibyte sample. Use the current buffer during the callback.
+Copy any bytes needed later. The temporary buffer is killed on return
+or unwind. Recursive reads no longer replace the outer sample.
+
+Keep the destination text, encoding and restriction unchanged during
+detection, including in `file-coding-system-alist` functions. Move edits
+to after the read. If a before-change hook inserts text into an empty
+destination, bind `coding-system-for-read` explicitly or defer the edit.
+An empty destination still exposes editable input to its coding callback.
+Scheme entry points are unchanged.
+
 ### Storage during syntax lookup and decoding
 
 A syntax property callback can capture a full snapshot and let GC run

@@ -2650,6 +2650,36 @@ least one full materialization. Both builds returned a deferred view.
 | 500 | 0.661 | 0.255 | 5 / 0 |
 | 1024 | 1.027 | 0.282 | 5 / 0 |
 
+### Bounded file coding samples
+
+For nonempty destinations, a regular file's coding callback receives
+at most 4096 bytes in a temporary unibyte buffer dedicated to that
+invocation. The first 1024 bytes and last 3072 bytes refer to the
+requested file interval. A short file supplies its entire contents.
+If seeking from EOF fails, retain the leading sample. Concurrent file
+growth or truncation can still change what is read after detection.
+
+Previously the second read skipped any overlap with the initial 4096
+bytes. For whole files of 4096 and 4097 bytes this left only 1024
+and 1025 bytes respectively. Both now yield 4096 bytes, including
+a trailing local coding declaration. Each nested lookup has separate
+storage. Unwinding restores the destination and releases the sample.
+Before using saved replacement offsets, the reader checks the original
+text revision, accessible byte range and multibyte flag.
+
+Empty destinations still provide the complete editable unibyte input
+to Lisp. A probe can narrow it, explicitly promote it or switch buffers.
+Unwinding recovers the full byte sequence, including any edits. If a
+before-change hook filled the empty destination before automatic
+detection, preserve its edits and abort the read. A killed destination
+cannot receive decoded output. Run the `core-snapshot-file-probe`
+tests for these cases, partial reads, recursion and nonlocal exits.
+
+Using the automatic detection command above on macOS arm64, the median
+of three process medians (five insertions each) changed from 0.241 to
+0.237 ms at 100 MiB and 0.240 to 0.244 ms at 500 MiB compared with
+42fe6c95698. Neither build materialized a document in these trials.
+
 ### Post-read result ownership
 
 File, region and string conversions restore the destination before
