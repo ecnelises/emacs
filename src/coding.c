@@ -8909,6 +8909,41 @@ insert_encoded_output (struct coding_system *coding, Lisp_Object target,
 }
 #endif
 
+/* Copy only the selected input.  The unwind stack owns this buffer
+   through the last encoder block, including recursive conversions.  */
+static void
+copy_pre_write_input (struct coding_system *coding, Lisp_Object source,
+                      ptrdiff_t from, ptrdiff_t from_byte)
+{
+  ptrdiff_t chars = coding->src_chars, bytes = coding->src_bytes;
+  /* A Unicode buffer can have an all-ASCII selection.  Its converter
+     must still be able to insert Unicode characters into the copy.  */
+  bool multi = coding->src_multibyte
+    || (BUFFERP (source) && !NILP (BVAR (XBUFFER (source), enable_multibyte_characters)))
+    || (STRINGP (source) && (STRING_MULTIBYTE (source) || string_ascii_p (source)));
+  coding->src_object = code_conversion_save (true, multi);
+  set_buffer_internal (XBUFFER (coding->src_object));
+  if (STRINGP (source))
+    insert_from_string (source, from, from_byte, chars, bytes, 0);
+  else if (BUFFERP (source))
+    insert_from_buffer (XBUFFER (source), from, chars, 0);
+  else
+    insert_1_both ((char *) coding->source + from, chars, bytes, 0, 0, 0);
+}
+
+static void
+use_pre_write_input (struct coding_system *coding)
+{
+  /* A callback does not transfer ownership of another buffer to us.  */
+  if (!EQ (Fcurrent_buffer (), coding->src_object))
+    error ("Pre-write conversion changed the current buffer");
+  coding->src_chars = Z - BEG;
+  coding->src_bytes = Z_BYTE - BEG_BYTE;
+  coding->src_pos = BEG;
+  coding->src_pos_byte = BEG_BYTE;
+  coding->src_multibyte = Z < Z_BYTE;
+}
+
 /* Encode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
 
@@ -8955,7 +8990,6 @@ encode_coding_object (struct coding_system *coding,
   Lisp_Object attrs;
   ptrdiff_t saved_pt = -1, saved_pt_byte UNINIT;
   bool need_marker_adjustment = 0;
-  bool kill_src_buffer = 0;
   Lisp_Object old_deactivate_mark;
 
   old_deactivate_mark = Vdeactivate_mark;
@@ -8975,12 +9009,12 @@ encode_coding_object (struct coding_system *coding,
      non-ASCII bytes may require the raw representation, so capture the
      result before choosing storage for the replacement.  */
   if (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
-      && NILP (CODING_ATTR_PRE_WRITE (attrs))
       && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
       && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
       && !XBUFFER (dst_object)->text->inhibit_shrinking
       && (!same_buffer || (from < to && !coding->insert_before_markers
-                           && buffer_text_rope (XBUFFER (src_object)))))
+                           && (!NILP (CODING_ATTR_PRE_WRITE (attrs))
+                               || buffer_text_rope (XBUFFER (src_object))))))
     {
       bool multi = !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
       Lisp_Object work = code_conversion_save (1, multi);
@@ -8993,11 +9027,30 @@ encode_coding_object (struct coding_system *coding,
           version = CHARS_MODIFF;
           prepare_to_modify_buffer (from, to, NULL);
           if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
-              || from < BEGV || to > ZV || !current_buffer_rope ())
+              || from < BEGV || to > ZV
+              || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters))
+              || (NILP (CODING_ATTR_PRE_WRITE (attrs)) && !current_buffer_rope ()))
             error ("Buffer changed while preparing region encoding");
         }
-      coding->src_pos = from;
-      coding->src_pos_byte = from_byte;
+      if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
+        {
+          /* The output buffer is reserved, so the callback receives a
+             separate disposable input.  Do not publish a partial result
+             on error or adopt a buffer selected by the callback.  */
+          copy_pre_write_input (coding, src_object, from, from_byte);
+          calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
+          if (NILP (Fbuffer_live_p (dst_object))
+              || NILP (Fbuffer_live_p (work))
+              || BUF_Z (XBUFFER (work)) != BEG
+              || multi != !NILP (BVAR (XBUFFER (work), enable_multibyte_characters)))
+            error ("Encoding buffers changed during pre-write conversion");
+          use_pre_write_input (coding);
+        }
+      else
+        {
+          coding->src_pos = from;
+          coding->src_pos_byte = from_byte;
+        }
       coding->dst_object = work;
       coding->dst_pos = BEG;
       coding->dst_pos_byte = BEG_BYTE;
@@ -9014,7 +9067,7 @@ encode_coding_object (struct coding_system *coding,
         }
       set_buffer_internal (XBUFFER (src_object));
       if (CHARS_MODIFF != version || from < BEGV || to > ZV
-          || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+          || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Buffer changed while encoding region");
       coding->dst_object = dst_object;
       coding->dst_pos = from;
@@ -9035,14 +9088,7 @@ encode_coding_object (struct coding_system *coding,
 
   if (! NILP (CODING_ATTR_PRE_WRITE (attrs)))
     {
-      coding->src_object = code_conversion_save (1, coding->src_multibyte);
-      set_buffer_internal (XBUFFER (coding->src_object));
-      if (STRINGP (src_object))
-	insert_from_string (src_object, from, from_byte, chars, bytes, 0);
-      else if (BUFFERP (src_object))
-	insert_from_buffer (XBUFFER (src_object), from, chars, 0);
-      else
-	insert_1_both ((char *) coding->source + from, chars, bytes, 0, 0, 0);
+      copy_pre_write_input (coding, src_object, from, from_byte);
 
       if (same_buffer)
 	{
@@ -9054,14 +9100,7 @@ encode_coding_object (struct coding_system *coding,
 
       safe_calln (CODING_ATTR_PRE_WRITE (attrs),
 		  make_fixnum (BEG), make_fixnum (Z));
-      if (XBUFFER (coding->src_object) != current_buffer)
-	kill_src_buffer = 1;
-      coding->src_object = Fcurrent_buffer ();
-      coding->src_chars = Z - BEG;
-      coding->src_bytes = Z_BYTE - BEG_BYTE;
-      coding->src_pos = BEG;
-      coding->src_pos_byte = BEG_BYTE;
-      coding->src_multibyte = Z < Z_BYTE;
+      use_pre_write_input (coding);
     }
   else if (STRINGP (src_object))
     {
@@ -9191,9 +9230,6 @@ encode_coding_object (struct coding_system *coding,
            NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? coding->produced : coding->produced_char, coding->produced);
     }
-
-  if (kill_src_buffer)
-    Fkill_buffer (coding->src_object);
 
   Vdeactivate_mark = old_deactivate_mark;
   unbind_to (count, Qnil);
@@ -10248,6 +10284,7 @@ code_convert_string (Lisp_Object string, Lisp_Object coding_system,
          act as identity if no EOL conversion is needed.  */
       Lisp_Object attrs = CODING_ID_ATTRS (coding.id);
       if (! NILP (CODING_ATTR_ASCII_COMPAT (attrs))
+          && (!encodep || NILP (CODING_ATTR_PRE_WRITE (attrs)))
           && (STRING_MULTIBYTE (string)
               ? (chars == bytes) : string_ascii_p (string))
           && (EQ (CODING_ID_EOL_TYPE (coding.id), Qunix)

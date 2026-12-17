@@ -194,14 +194,14 @@ Return the length of resulting text."
 
 ;;;###autoload
 (defun pre-write-encode-hz (from to)
-  (let ((buf (current-buffer)))
+  (when (stringp from)
     (set-buffer (generate-new-buffer " *temp*"))
-    (if (stringp from)
-	(insert from)
-      (insert-buffer-substring buf from to))
+    (insert from)
+    (setq from (point-min) to (point-max)))
+  (save-match-data
     (let (last-coding-system-used)
-      (encode-hz-region 1 (point-max)))
-    nil))
+      (encode-hz-region from to)))
+  nil)
 ;;
 (provide 'china-util)
 

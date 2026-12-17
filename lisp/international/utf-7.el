@@ -75,8 +75,16 @@ IMAP non-nil means use the IMAP version."
 (defun utf-7-encode (from to imap)
   "Encode bytes between FROM and TO to UTF-7.
 ESC and SKIP-CHARS are adjusted for the normal and IMAP versions."
-  (let* ((old-buf (current-buffer))
-	 (esc (if imap ?& ?+))
+  (when (stringp from)
+    (set-buffer (generate-new-buffer " *temp*"))
+    (insert from)
+    (setq from (point-min) to (point-max)))
+  (save-restriction
+    (narrow-to-region from to)
+    (utf-7--encode-accessible imap)))
+
+(defun utf-7--encode-accessible (imap)
+  (let* ((esc (if imap ?& ?+))
 	 ;; These are characters which can be encoded asis.
 	 (skip-chars (if imap
 			 "\t\n\r\x20-\x25\x27-\x7e" ; rfc2060
@@ -84,10 +92,6 @@ ESC and SKIP-CHARS are adjusted for the normal and IMAP versions."
 		       ;; Perhaps it shouldn't (like iconv).
 		       "\t\n\r -*,-[]-}"))
 	 (not-skip-chars (format "^%s%c" skip-chars esc)))
-    (set-buffer (generate-new-buffer " *temp*"))
-    (if (stringp from)
-	(insert from)
-      (insert-buffer-substring old-buf from to))
     (goto-char (point-min))
     (while (not (eobp))
       (skip-chars-forward skip-chars)

@@ -917,13 +917,13 @@ Return new end position."
 
 ;;;###autoload
 (defun in-is13194-pre-write-conversion (from to)
-  (let ((buf (current-buffer)))
+  (when (stringp from)
     (set-buffer (generate-new-buffer " *temp*"))
-    (if (stringp from)
-	(insert from)
-      (insert-buffer-substring buf from to))
-    (indian-ucs-to-iscii-region (point-min) (point-max))
-    nil))
+    (insert from)
+    (setq from (point-min) to (point-max)))
+  (save-match-data
+    (indian-ucs-to-iscii-region from to))
+  nil)
 
 
 

@@ -601,6 +601,56 @@ With a coding system as DETECT, insert 32 KiB of ASCII using that codec."
                    mib (if region "region" "string")
                    (nth 2 (sort samples #'<)) deferred))))
 
+(defun core-benchmark--convert-first (beg _end)
+  (goto-char beg)
+  (delete-char 1)
+  (insert "b"))
+
+(defun core-benchmark-pre-write (mib &optional separate)
+  "Run a pre-write conversion on 64 KiB at the midpoint of MIB MiB.
+With SEPARATE, insert the result from another source buffer."
+  (require 'cf-emacs-refactoring)
+  (unless (coding-system-p 'core-benchmark-pre-write)
+    (define-coding-system 'core-benchmark-pre-write "Benchmark ASCII conversion."
+      :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode)
+      :pre-write-conversion 'core-benchmark--convert-first))
+  (let ((chunk (make-string (* 1024 1024) ?a))
+        (gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t)
+        (materialized 0) samples)
+    (with-temp-buffer
+      (dotimes (_ mib) (insert chunk))
+      (let ((target (current-buffer))
+            (pos (1+ (/ (buffer-size) 2))))
+        (with-temp-buffer
+          (insert (make-string 65536 ?a))
+          (dotimes (_ 5)
+            (with-current-buffer target
+              (goto-char pos)
+              (internal--buffer-snapshot)
+              (unless (internal--buffer-view-deferred-p) (error "Expected Rope")))
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let* ((start (current-time))
+                   (result (if separate
+                               (encode-coding-region 1 (point-max)
+                                                     'core-benchmark-pre-write-unix target)
+                             (with-current-buffer target
+                               (encode-coding-region pos (+ pos 65536)
+                                                     'core-benchmark-pre-write-unix)))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (when (assq 'rope-materialize (jank-profiler-summary))
+                (cl-incf materialized))
+              (with-current-buffer target
+                (unless (and (= result 65536) (= (char-after pos) ?b)
+                             (= (char-after (1+ pos)) ?a))
+                  (error "Unexpected pre-write output"))
+                (delete-region pos (+ pos (if separate result 1)))
+                (unless separate (insert "a"))))))))
+    (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
+                   mib (if separate "separate" "in-place")
+                   (nth 2 (sort samples #'<)) materialized))))
+
 (defun core-benchmark-encode-target (mib)
   "Encode 64 KiB into the middle of an independent MIB MiB document."
   (let ((chunk (make-string (* 1024 1024) ?a))

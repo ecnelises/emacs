@@ -798,8 +798,10 @@ coding-system, to avoid infinite recursion.
 VALUE must be a function to call after all functions in
 `write-region-annotate-functions' and `buffer-file-format' are
 called, and before the text is encoded by the coding system
-itself.  This function should convert the whole text in the
-current buffer, and leave the match data unchanged.  For backward
+itself.  Convert the whole text in the supplied temporary buffer
+and leave that buffer current.  Use `with-current-buffer' for any
+auxiliary buffers.  Returning with another buffer current signals an
+error.  Leave the match data unchanged.  For backward
 compatibility, this function is passed two arguments which can be
 ignored.  Note that this function should avoid writing to files
 or sending text to subprocesses -- anything that could invoke

@@ -2370,8 +2370,8 @@ a private conversion buffer before replacing the original range. It
 checks the document version after preparation and conversion. This
 keeps the input intact if encoding fails and avoids a temporary source
 string. Unicode output shares the work buffer's immutable leaves. Byte
-escapes still require writable storage. Pre-write functions, pinned
-layouts and insertion before markers still use the legacy path.
+escapes still require writable storage. Pinned layouts and insertion
+before markers can still use the legacy path.
 
 The same 64 KiB ASCII region was encoded with UTF-8 Unix in place
 on macOS ARM64 Terminal. The timer excludes snapshot preparation.
@@ -2388,6 +2388,54 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 1 | 0.475 | 0.274 |
 | 100 | 17.322 | 0.283 |
 | 500 | 98.795 | 0.266 |
+
+### Pre-write conversion and callback migration
+
+For ordinary nonempty in-place encodings and separate buffer targets,
+the editor reserves an output buffer and gives the pre-write function a
+different temporary buffer containing just the selected text. Both
+lifetimes are protected by the Lisp unwind stack. A Unicode source
+buffer keeps its character mode even when the range contains only
+ASCII. The encoder consumes the converted text and checks the in-place
+target's revision and bounds before publishing one replacement. Errors
+or throws in the staged callback leave the original selection intact.
+Explicit edits performed by the callback itself are retained and a
+conflicting in-place commit fails. A separate target's before-change
+hook runs after encoding.
+
+**Elisp migration.** A `:pre-write-conversion` function must edit the
+supplied temporary buffer and leave it current. Use `with-current-buffer`
+when consulting other buffers. Returning with another buffer current
+now signals an error. The encoder no longer takes ownership of or kills
+that buffer. A staged in-place change sends a single after-change
+notification for the replacement. Remove code that expects the input
+to have been deleted before the callback. Even ASCII string encoding
+now runs a configured pre-write function. Recompile local copies of the
+UTF-7, Chinese HZ, VIQR and ISCII adapters with this editor. The bundled
+adapters have been migrated. Scheme coordinates are unchanged.
+
+The private buffers can grow with the selection and its encoded result.
+Raw output can still require a writable view. Empty in-place ranges,
+conversion of the reusable work buffer, pinned decoder state and
+insertion before markers can still use the legacy conversion path.
+String results and external byte streams retain their separate error
+handling.
+
+On ARM64 macOS Terminal a callback changed the first character of a
+64 KiB ASCII selection. Each entry is a median of five trials in
+milliseconds. The profiler recorded a materialization in all 30 trials
+at `20fb2e305cb` and none after staging.
+
+| MiB | In-place before / after | Separate target before / after |
+| ---: | ---: | ---: |
+| 1 | 0.383 / 0.302 | 0.443 / 0.273 |
+| 100 | 6.869 / 0.282 | 6.949 / 0.285 |
+| 500 | 38.963 / 0.279 | 33.548 / 0.264 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(1 100 500)) (dolist (separate '(nil t)) (garbage-collect) (core-benchmark-pre-write m separate)))"
+```
 
 ### In-place region decoding
 
