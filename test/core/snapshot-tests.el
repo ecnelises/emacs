@@ -1022,7 +1022,7 @@
                   (list (lambda (&rest _)
                           (core-snapshot--published expected)))))
             (should (internal--buffer-view-deferred-p))
-            (unless seed (decode-coding-region 4 5 'raw-text t))
+            (when (eq seed 'large) (decode-coding-region 4 8197 'raw-text t))
             (transpose-regions 2 3 (- (1+ end) (length right)) (1+ end) fixed)
             (should (internal--buffer-view-deferred-p))
             (should (= (gap-position) 4))
@@ -1634,6 +1634,45 @@
     (set-buffer-multibyte nil)
     (insert-file-contents-literally file)
     (buffer-string)))
+
+(ert-deftest core-snapshot-decode-short ()
+  (dolist (coding '(undecided raw-text latin-1 shift_jis chinese-big5 korean-iso-8bit))
+    (when (coding-system-p coding)
+      (dolist (body (list "" "abc\r\n" "が漢한𠀀" (make-string 32768 ?a)))
+        (let ((expected (with-temp-buffer
+                          (core-test-use-gap)
+                          (insert body)
+                          (decode-coding-region 1 (point-max) coding t))))
+          (dolist (offset '(3 32766))
+            (with-temp-buffer
+              (insert (concat (make-string offset ?x) body (make-string 70000 ?y)))
+              (let ((split (gap-position)))
+                (narrow-to-region (1+ offset) (+ 1 offset (length body)))
+                (should (equal expected (decode-coding-region
+                                         (point-min) (point-max) coding t)))
+                (should (= split (gap-position)))
+                (should (internal--buffer-view-deferred-p))))))))))
+
+(ert-deftest core-snapshot-decode-short-source-lifetime ()
+  (dolist (offset '(3 32766))
+    (with-temp-buffer
+      (let ((source (current-buffer))
+            (target (generate-new-buffer " *short-decode*")))
+        (unwind-protect
+            (progn
+              (insert (concat (make-string offset ?x) "abcdef" (make-string 70000 ?y)))
+              (with-current-buffer target
+                (setq-local before-change-functions
+                            (list (lambda (&rest _)
+                                    (with-current-buffer source
+                                      (erase-buffer)
+                                      (insert "new")
+                                      (garbage-collect))))))
+              (should (= 6 (decode-coding-region (1+ offset) (+ offset 7)
+                                                  'latin-1 target)))
+              (should (equal (buffer-string) "new"))
+              (should (equal (with-current-buffer target (buffer-string)) "abcdef")))
+          (kill-buffer target))))))
 
 (ert-deftest core-snapshot-decode-shared ()
   (with-temp-buffer
@@ -3639,16 +3678,18 @@
 (ert-deftest core-snapshot-republish-after-raw-read ()
   (dolist (kind '(case subst table transpose))
     (with-temp-buffer
-      (let* ((text "前a漢が한𠀀b後")
-             (expected (pcase kind
+      (let* ((tail (make-string 33000 ?x))
+             (text (concat "前a漢が한𠀀b後" tail))
+             (prefix (pcase kind
                          ('case "前A漢が한𠀀B後")
                          ('subst "前a字が한𠀀b後")
                          ('table "前a漢が한𠀁b後")
-                         ('transpose "前b漢が한𠀀a後"))))
+                         ('transpose "前b漢が한𠀀a後")))
+             (expected (concat prefix tail)))
         (insert text)
         (let ((old (internal--buffer-snapshot)))
           ;; The general decoder can request a contiguous source again.
-          (decode-coding-region 5 6 'raw-text t)
+          (decode-coding-region 5 (point-max) 'raw-text t)
           (buffer-enable-undo)
           (let ((after-change-functions
                  (list (lambda (&rest _)

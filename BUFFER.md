@@ -580,7 +580,8 @@ An empty buffer can still have decoder input staged inside the gap.
 A pinned reader needs its existing bytes updated until it finishes.
 
 The following macOS ARM64 Terminal trials swap two four-byte Han
-characters at opposite ends after forcing a raw read. Run each size
+characters at opposite ends after forcing a raw read. The current
+fixture reads just over 32 KiB to stay on the contiguous fallback. Run each size
 in a separate process. The timer includes the synchronous release.
 RSS deltas compare samples immediately before and after the swap.
 They exclude the peak during the earlier raw read. Each column gives
@@ -1788,6 +1789,39 @@ not throughput for large incoming strings.
 | 16 | 870 | 3 |
 | 100 | 5637 | 4 |
 | 500 | 28901 | 12 |
+
+### Short region reads
+
+General decoders expect a stable contiguous source during detection and
+conversion. For a string result or a separate destination, the editor
+pins the current Unicode root before destination hooks. A selection of
+up to 32 KiB can borrow a single leaf. If it crosses a boundary, the
+editor copies just the selected bytes into temporary storage released on
+unwind. This preserves the original input across a source edit and GC.
+In-place decoding and longer general reads still use the writable
+layout. The dedicated UTF-8 path below has no such size limit.
+
+The benchmark decodes six ASCII bytes as Latin-1 across the first
+32 KiB boundary. Run each size in a fresh Terminal process. On ARM64
+macOS the table compares `27b1263aa4e` with the new reader. Time is
+the median of three first reads in fresh buffers. Peak RSS includes
+the input strings and setup. The old source acquired a full writable
+layout on every trial. The new source stayed deferred.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-short-decode 100)'
+```
+
+| MiB | Previous ms | Pinned ms | Previous peak MiB | Pinned peak MiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.186 | 0.003 | 27.3 | 26.5 |
+| 16 | 1.032 | 0.004 | 72.7 | 56.8 |
+| 100 | 6.582 | 0.009 | 326.1 | 226.2 |
+| 500 | 39.630 | 0.016 | 1532.9 | 1033.0 |
+
+The first new 500 MiB trial took 1.497 ms. In an ARM64 Linux VM the
+100 MiB median was 0.017 ms. These timings cover only a small selection.
 
 ### UTF-8 region decoding
 

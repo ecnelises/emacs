@@ -389,6 +389,18 @@ interfaces are unchanged. Native users of `emacs_rope_from_reader`
 pass a format pointer before the allocation output, or `NULL` to
 preserve input bytes. See [memory measurements](BUFFER.md#private-input-leaves).
 
+### Short region reads
+
+With a full Unicode root, `decode-coding-region` now fixes the source
+version before preparing a separate destination for general decoders
+when the selected range fits in 32 KiB of internal bytes. A destination
+hook may replace the source and run GC. Decoding still uses the original
+selection. To include a source edit in the result, make that edit before
+calling the decoder and recompute the bounds. String results also avoid
+moving the source gap. In-place general conversion still uses the
+writable layout. Elisp and Scheme signatures are unchanged.
+See [short selection measurements](BUFFER.md#short-region-reads).
+
 ### Decoding UTF-8 regions
 
 The four arguments to `decode-coding-region` are unchanged. Eligible

@@ -8445,6 +8445,9 @@ decode_coding_object (struct coding_system *coding,
   bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
   Lisp_Object fragment = Qnil;
+#ifdef EMACS_CORE
+  Lisp_Object source_root = Qnil;
+#endif
 
   old_deactivate_mark = Vdeactivate_mark;
 
@@ -8501,10 +8504,34 @@ decode_coding_object (struct coding_system *coding,
 	}
       else
 	{
-          if (NILP (fragment) && from != GPT)
-            move_gap_both (from, from_byte);
-	  coding->src_pos = from;
-	  coding->src_pos_byte = from_byte;
+          coding->src_pos = from;
+          coding->src_pos_byte = from_byte;
+#ifdef EMACS_CORE
+          /* General decoders expect one stable span during detection
+             and conversion.  Pin the original version before destination
+             hooks can edit the source.  Bound scratch space to one leaf.  */
+          struct text_reader input = text_reader_for (current_buffer);
+          if (NILP (fragment) && bytes <= EMACS_ROPE_BLOCK_BYTES
+              && text_reader_pin (&input, &source_root))
+            {
+              coding->src_object = Qnil;
+              coding->src_pos = coding->src_pos_byte = 0;
+              coding->source = bytes ? text_reader_at (&input, from_byte)
+                                     : (const unsigned char *) "";
+              if (bytes && to_byte > input.end)
+                {
+                  unsigned char *copy = xmalloc (bytes);
+                  record_unwind_protect_ptr (xfree, copy);
+                  if (!emacs_rope_materialize (input.root, from_byte - BEG_BYTE,
+                                               to_byte - BEG_BYTE, copy))
+                    emacs_abort ();
+                  coding->source = copy;
+                }
+            }
+          else
+#endif
+            if (NILP (fragment) && from != GPT)
+              move_gap_both (from, from_byte);
 	}
     }
 
@@ -8642,6 +8669,15 @@ decode_coding_object (struct coding_system *coding,
            ? coding->produced : coding->produced_char, coding->produced);
     }
 
+#ifdef EMACS_CORE
+  if (!NILP (source_root))
+    {
+      coding->source = NULL;
+      coding->src_object = src_object;
+      coding->src_pos = from;
+      coding->src_pos_byte = from_byte;
+    }
+#endif
   Vdeactivate_mark = old_deactivate_mark;
   unbind_to (count, coding->dst_object);
 }

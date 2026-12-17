@@ -337,6 +337,22 @@
               (terpri)))
         (mapc #'kill-buffer targets)))))
 
+(defun core-benchmark-short-decode (mib)
+  "Time a six-byte Latin-1 read across a leaf boundary in MIB MiB."
+  (dotimes (_ 3)
+    (garbage-collect)
+    (with-temp-buffer
+      ;; One 64 KiB insertion puts the split after "ab".
+      (insert (concat (make-string 32766 ?x) "abcdef" (make-string 32764 ?y)))
+      (insert (make-string (- (ash mib 18) 16384) ?𠀀))
+      (garbage-collect)
+      (let* ((start (current-time))
+             (result (decode-coding-region 32767 32773 'latin-1 t))
+             (ms (* 1000 (float-time (time-since start)))))
+        (unless (equal result "abcdef") (error "Invalid decode"))
+        (princ (format "%d MiB read %.3f ms deferred=%S\n"
+                       mib ms (internal--buffer-view-deferred-p)))))))
+
 (defun core-benchmark-rooted-splice (mib &optional transpose)
   "Time a midpoint insertion into MIB MiB after a raw read.
 With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
@@ -348,7 +364,7 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
       (goto-char (1+ (/ (buffer-size) 2)))
       (let ((old (internal--buffer-snapshot)))
         ;; The first full capture may already have released the layout.
-        (decode-coding-region 1 2 'raw-text t)
+        (decode-coding-region 1 8194 'raw-text t)
         (when (internal--buffer-view-deferred-p)
           (error "Expected a populated view"))
         (let* ((before (alist-get 'rss (process-attributes (emacs-pid))))
