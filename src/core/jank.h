@@ -37,7 +37,7 @@ extern void jank_scope (enum jank_kind);
 #endif
 #endif
 /* Detached elapsed time never participates in the synchronous stack.  */
-struct jank_request { uint64_t input, start, generation; };
+struct jank_request { uint64_t origin, start; };
 struct jank_request jank_request_start (void);
 void jank_request_end (struct jank_request, enum jank_kind);
 /* Capture on main, carry by value through the renderer.  Only the

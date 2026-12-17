@@ -1308,17 +1308,58 @@ some_mouse_moved (void)
 
 
 #ifdef EMACS_CORE
-static const char *const jank_names[] = {
-  "keyboard", "command", "pre-command", "post-command", "redisplay", "layout",
-  "gc-mark", "gc-sweep", "timer", "filter", "sentinel", "wait",
-  "file-read", "file-write", "encode", "decode", "rope-materialize",
-  "cocoa-update-end", "shape", "glyph", "metal-submit", "metal-present",
-  "allocation", "metal-queue", "metal-drawable", "metal-encode",
-  "metal-gpu", "metal-display", "metal-coalesced", "metal-offer", "metal-skipped",
-  "jsonrpc-reply", "jsonrpc-error", "jsonrpc-timeout", "jsonrpc-cancel",
-  "jsonrpc-disconnect", "jsonrpc-dispatch", "lsp", "eglot", "magit", "remote-rpc"
-};
-static_assert (ARRAYELTS (jank_names) == JANK_COUNT);
+/* Event names have fixed identities even under a temporary obarray.
+   Service calls also use these symbols on the recording path.  */
+static Lisp_Object
+jank_symbol (enum jank_kind kind)
+{
+  switch (kind)
+    {
+    case JANK_KEY: return Qkeyboard;
+    case JANK_COMMAND: return Qcommand;
+    case JANK_PRE: return Qpre_command;
+    case JANK_POST: return Qpost_command;
+    case JANK_REDISPLAY: return Qredisplay;
+    case JANK_LAYOUT: return Qlayout;
+    case JANK_MARK: return Qgc_mark;
+    case JANK_SWEEP: return Qgc_sweep;
+    case JANK_TIMER: return Qtimer;
+    case JANK_FILTER: return Qfilter;
+    case JANK_SENTINEL: return Qsentinel;
+    case JANK_WAIT: return Qwait;
+    case JANK_READ: return Qfile_read;
+    case JANK_WRITE: return Qfile_write;
+    case JANK_ENCODE: return Qencode;
+    case JANK_DECODE: return Qdecode;
+    case JANK_MATERIALIZE: return Qrope_materialize;
+    case JANK_COCOA: return Qcocoa_update_end;
+    case JANK_SHAPE: return Qshape;
+    case JANK_GLYPH: return Qglyph;
+    case JANK_SUBMIT: return Qmetal_submit;
+    case JANK_PRESENT: return Qmetal_present;
+    case JANK_ALLOCATE: return Qallocation;
+    case JANK_RENDER_QUEUE: return Qmetal_queue;
+    case JANK_DRAWABLE: return Qmetal_drawable;
+    case JANK_RENDER_ENCODE: return Qmetal_encode;
+    case JANK_GPU: return Qmetal_gpu;
+    case JANK_DISPLAY: return Qmetal_display;
+    case JANK_COALESCED: return Qmetal_coalesced;
+    case JANK_OFFER: return Qmetal_offer;
+    case JANK_SKIPPED: return Qmetal_skipped;
+    case JANK_REPLY: return Qjsonrpc_reply;
+    case JANK_ERROR: return Qjsonrpc_error;
+    case JANK_TIMEOUT: return Qjsonrpc_timeout;
+    case JANK_CANCEL: return Qjsonrpc_cancel;
+    case JANK_DISCONNECT: return Qjsonrpc_disconnect;
+    case JANK_DISPATCH: return Qjsonrpc_dispatch;
+    case JANK_LSP: return Qlsp;
+    case JANK_EGLOT: return Qeglot;
+    case JANK_MAGIT: return Qmagit;
+    case JANK_RPC: return Qremote_rpc;
+    case JANK_COUNT: break;
+    }
+  emacs_abort ();
+}
 
 intmax_t
 jank_begin (enum jank_kind kind)
@@ -1366,7 +1407,7 @@ jank_events_since (Lisp_Object cursor, bool batch)
   if (!main_thread_p (current_thread))
     error ("Profiler requires the main thread");
   specpdl_ref depth = SPECPDL_INDEX ();
-  specbind (intern ("jank-profiler-enabled"), Qnil);
+  specbind (Qjank_profiler_enabled, Qnil);
   uint64_t next = jank_cursor ();
   uint64_t oldest = next - jank_size ();
   uint64_t start = NILP (cursor) ? oldest : check_uinteger_max (cursor, next);
@@ -1377,7 +1418,7 @@ jank_events_since (Lisp_Object cursor, bool batch)
     {
       struct jank_event e = jank_get (i - 1);
       Lisp_Object item = CALLN (Fvector, make_uint (e.id), make_uint (e.parent),
-                                make_uint (e.input), intern (jank_names[e.kind]),
+                                make_uint (e.input), jank_symbol (e.kind),
                                 make_uint (e.start), make_uint (e.duration),
                                 make_uint (e.exclusive), make_uint (e.frame));
       result = Fcons (item, result);
@@ -1419,8 +1460,7 @@ Return nil when profiling is off or outside the main thread.  */)
   if (!jank_profiler_enabled || !main_thread_p (current_thread))
     return Qnil;
   struct jank_request r = jank_request_start ();
-  return CALLN (Fvector, make_uint (r.input), make_uint (r.start),
-                make_uint (r.generation));
+  return Fcons (make_uint (r.origin), make_uint (r.start));
 }
 
 DEFUN ("internal--jank-request-end", Finternal__jank_request_end,
@@ -1431,14 +1471,11 @@ A profiler reset invalidates outstanding tickets.  */)
 {
   if (!jank_profiler_enabled || !main_thread_p (current_thread) || NILP (ticket))
     return Qnil;
-  CHECK_VECTOR (ticket);
-  if (ASIZE (ticket) != 3)
-    error ("Invalid request ticket");
-  struct jank_request r = {check_uinteger_max (AREF (ticket, 0), UINT64_MAX),
-                           check_uinteger_max (AREF (ticket, 1), UINT64_MAX),
-                           check_uinteger_max (AREF (ticket, 2), UINT64_MAX)};
+  CHECK_CONS (ticket);
+  struct jank_request r = {check_uinteger_max (XCAR (ticket), UINT64_MAX),
+                           check_uinteger_max (XCDR (ticket), UINT64_MAX)};
   for (int k = JANK_REPLY; k <= JANK_DISCONNECT; ++k)
-    if (EQ (outcome, intern (jank_names[k])))
+    if (EQ (outcome, jank_symbol (k)))
       {
         jank_request_end (r, k);
         return Qnil;
@@ -1454,7 +1491,7 @@ usage: (jank-profiler-call KIND FUNCTION &rest ARGS)  */)
   (ptrdiff_t nargs, Lisp_Object *args)
 {
   for (int k = JANK_DISPATCH; k < JANK_COUNT; ++k)
-    if (EQ (args[0], intern (jank_names[k])))
+    if (EQ (args[0], jank_symbol (k)))
       {
         specpdl_ref depth = SPECPDL_INDEX ();
         jank_scope (k);
@@ -14042,6 +14079,48 @@ This is effective only in `noninteractive' sessions.  */);
   DEFVAR_BOOL ("jank-profiler-enabled", jank_profiler_enabled,
                doc: /* Non-nil records bounded main-thread latency events in memory.  */);
   jank_profiler_enabled = true;
+  DEFSYM (Qjank_profiler_enabled, "jank-profiler-enabled");
+  DEFSYM (Qkeyboard, "keyboard");
+  DEFSYM (Qcommand, "command");
+  DEFSYM (Qpre_command, "pre-command");
+  DEFSYM (Qpost_command, "post-command");
+  DEFSYM (Qredisplay, "redisplay");
+  DEFSYM (Qlayout, "layout");
+  DEFSYM (Qgc_mark, "gc-mark");
+  DEFSYM (Qgc_sweep, "gc-sweep");
+  DEFSYM (Qtimer, "timer");
+  DEFSYM (Qfilter, "filter");
+  DEFSYM (Qsentinel, "sentinel");
+  DEFSYM (Qwait, "wait");
+  DEFSYM (Qfile_read, "file-read");
+  DEFSYM (Qfile_write, "file-write");
+  DEFSYM (Qencode, "encode");
+  DEFSYM (Qdecode, "decode");
+  DEFSYM (Qrope_materialize, "rope-materialize");
+  DEFSYM (Qcocoa_update_end, "cocoa-update-end");
+  DEFSYM (Qshape, "shape");
+  DEFSYM (Qglyph, "glyph");
+  DEFSYM (Qmetal_submit, "metal-submit");
+  DEFSYM (Qmetal_present, "metal-present");
+  DEFSYM (Qallocation, "allocation");
+  DEFSYM (Qmetal_queue, "metal-queue");
+  DEFSYM (Qmetal_drawable, "metal-drawable");
+  DEFSYM (Qmetal_encode, "metal-encode");
+  DEFSYM (Qmetal_gpu, "metal-gpu");
+  DEFSYM (Qmetal_display, "metal-display");
+  DEFSYM (Qmetal_coalesced, "metal-coalesced");
+  DEFSYM (Qmetal_offer, "metal-offer");
+  DEFSYM (Qmetal_skipped, "metal-skipped");
+  DEFSYM (Qjsonrpc_reply, "jsonrpc-reply");
+  DEFSYM (Qjsonrpc_error, "jsonrpc-error");
+  DEFSYM (Qjsonrpc_timeout, "jsonrpc-timeout");
+  DEFSYM (Qjsonrpc_cancel, "jsonrpc-cancel");
+  DEFSYM (Qjsonrpc_disconnect, "jsonrpc-disconnect");
+  DEFSYM (Qjsonrpc_dispatch, "jsonrpc-dispatch");
+  DEFSYM (Qlsp, "lsp");
+  DEFSYM (Qeglot, "eglot");
+  DEFSYM (Qmagit, "magit");
+  DEFSYM (Qremote_rpc, "remote-rpc");
   defsubr (&Sjank_profiler_events);
   defsubr (&Sjank_profiler_read);
   defsubr (&Sjank_profiler_reset);

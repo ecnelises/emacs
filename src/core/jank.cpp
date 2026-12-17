@@ -95,7 +95,9 @@ jank_clear ()
 {
   editor.depth = editor.size = 0;
   editor.input = 0;
-  ++editor.generation;
+  // Reserve a serial for the reset itself.  It is also the lower bound
+  // for outstanding input IDs and represents "no input" in tickets.
+  editor.generation = ++editor.serial;
 }
 
 // Event IDs follow open order.  A completion cursor also covers parents
@@ -118,19 +120,20 @@ uint64_t jank_clock () { return now (); }
 jank_request
 jank_request_start ()
 {
-  return {editor.input, now (), editor.generation};
+  return {editor.input ? editor.input : editor.generation, now ()};
 }
 
 void
 jank_request_end (jank_request request, jank_kind kind)
 {
-  if (request.generation != editor.generation || request.input > editor.serial
+  if (request.origin < editor.generation || request.origin > editor.serial
       || kind < JANK_REPLY || kind > JANK_DISCONNECT)
     return;
   auto end = now ();
   if (request.start <= end)
-    append ({++editor.serial, 0, request.input, request.start,
-             end - request.start, 0, 0, kind});
+    append ({++editor.serial, 0,
+             request.origin == editor.generation ? 0 : request.origin,
+             request.start, end - request.start, 0, 0, kind});
 }
 
 jank_frame

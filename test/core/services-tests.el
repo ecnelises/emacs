@@ -114,6 +114,22 @@
       (jank-profiler-call 'lsp #'ignore))
     (should-not (jank-profiler-events))))
 
+(ert-deftest cf-jank-private-obarray ()
+  (let ((jank-profiler-enabled t)
+        (gc-cons-threshold most-positive-fixnum)
+        (private (obarray-make)))
+    (jank-profiler-reset)
+    (let ((obarray private))
+      (jank-profiler-call 'remote-rpc #'ignore)
+      (internal--jank-request-end (internal--jank-request-start) 'jsonrpc-reply)
+      (garbage-collect)
+      (let ((kinds (mapcar (lambda (e) (aref e 3)) (jank-profiler-events))))
+        (should (memq 'remote-rpc kinds))
+        (should (memq 'jsonrpc-reply kinds))
+        (should (memq 'gc-mark kinds))))
+    (dolist (name '("remote-rpc" "jsonrpc-reply" "gc-mark" "jank-profiler-enabled"))
+      (should-not (intern-soft name private)))))
+
 (ert-deftest cf-jank-jsonrpc ()
   (require 'jsonrpc)
   (let ((conn (make-instance 'jsonrpc-connection :name "cf-jank-async"

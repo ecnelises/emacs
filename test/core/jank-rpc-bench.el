@@ -28,3 +28,16 @@
   (princ (format "21 paired runs in microseconds/request off %.3f on %.3f overhead %.2f%%\n"
                  (nth 10 (sort off #'<)) (nth 10 (sort on #'<))
                  (* 100 (1- (nth 10 (sort ratios #'<)))))))
+
+;; Count allocation independently from elapsed time.  Compile the loop
+;; so that evaluating the benchmark forms doesn't dominate cons counts.
+(let ((measure
+       (byte-compile
+        (lambda ()
+          (let ((gc-cons-threshold most-positive-fixnum)
+                (before (memory-use-counts)))
+            (dotimes (_ 100000) (internal--jank-request-start))
+            (cl-mapcar #'- (memory-use-counts) before))))))
+  (let ((counts (funcall measure)))
+    (princ (format "100k tickets, conses %d vector cells %d\n"
+                   (car counts) (nth 2 counts)))))

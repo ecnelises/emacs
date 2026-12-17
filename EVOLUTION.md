@@ -1697,8 +1697,11 @@ allocations and individual blocking syscalls still have partial coverage.
 #### Asynchronous JSON-RPC
 
 The CMake editor builds jsonrpc.el alongside Eglot. A request sent by
-`jsonrpc-async-request` carries a numeric ticket with the initiating input,
-monotonic start and recorder generation. Timing starts immediately before
+`jsonrpc-async-request` carries a pair of numbers, the input origin and
+monotonic start. A reset reserves a serial as a lower bound for valid
+origins. Until the first key, tickets use that serial and completed
+events report input zero. The recorder drops earlier origins even after
+multiple resets. Timing starts immediately before
 send, after deferral. An unsent request has no ticket. Synchronous
 `jsonrpc-request` calls retain their existing wait instrumentation.
 
@@ -1720,7 +1723,10 @@ their own integration.
 
 Public Elisp calls and Scheme adapters need no changes. Code destructuring
 private `jsonrpc--continuations` entries should accept a sixth, internal
-ticket field or use `nth` for the original fields. Do not retain tickets.
+ticket field or use `nth` for the original fields. Treat the ticket as
+opaque. Event kinds and the profiler switch now use built-in symbols,
+so binding a private `obarray` neither breaks service dispatch nor
+interns event names in that table. Use quoted symbols for service kinds.
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el`
 to measure local overhead. For 21 alternating pairs of 10,000 requests
@@ -1729,6 +1735,15 @@ enabled. Median paired overhead was 2.61%, above the 1% goal for this
 workload. This uses an immediate in-memory reply and excludes transport,
 serialization and GC. The command benchmark below measured −0.353%
 in the same build, within noise. Neither establishes daily overhead.
+
+Repeating the same benchmark in three fresh Terminal processes per build
+gave median paired overhead of 2.18% at `222b0cbcf94` and 2.04% with
+the compact ticket. The ranges overlap (1.72–2.29% and 1.22–2.23%).
+There is no clear timing win. The allocation probe in the current script
+uses `memory-use-counts` around 100,000 ticket starts. In Cocoa batch
+the old implementation allocated 300,000 vector cells and seven conses.
+The new representation uses one cons per ticket and no vector cells.
+The probe includes the counters' own list allocation.
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
 on an idle machine. On this Mac, 20 alternating pairs of 20,000 commands

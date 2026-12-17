@@ -45,6 +45,16 @@ int main ()
   jank_clear ();
   jank_request_end (request, JANK_TIMEOUT);
   check (!jank_size ());
+  // Requests sent before any input keep zero as their public input,
+  // including when a key arrives while they are still in flight.
+  auto background = jank_request_start ();
+  jank_input ();
+  jank_request_end (background, JANK_REPLY);
+  check (jank_size () == 2 && !jank_get (1).input);
+  jank_clear ();
+  jank_clear ();
+  jank_request_end (background, JANK_CANCEL);
+  check (!jank_size ());
   uint64_t ids[128];
   for (auto &id : ids)
     check ((id = jank_open (JANK_WAIT)) != 0);
