@@ -2167,7 +2167,9 @@ call_mod_hooks (Lisp_Object list, Lisp_Object start, Lisp_Object end)
 {
   while (!NILP (list))
     {
+      struct change_callback callback = begin_change_callback ();
       calln (Fcar (list), start, end);
+      finish_change_callback (callback);
       list = Fcdr (list);
     }
 }

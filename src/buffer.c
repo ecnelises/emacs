@@ -4348,10 +4348,12 @@ call_overlay_mod_hooks (Lisp_Object list, Lisp_Object overlay, bool after,
 {
   while (CONSP (list))
     {
+      struct change_callback callback = begin_change_callback ();
       if (NILP (arg3))
 	calln (XCAR (list), overlay, after ? Qt : Qnil, arg1, arg2);
       else
 	calln (XCAR (list), overlay, after ? Qt : Qnil, arg1, arg2, arg3);
+      finish_change_callback (callback);
       list = XCDR (list);
     }
 }

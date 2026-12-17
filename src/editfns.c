@@ -3657,15 +3657,14 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
 }
 
 static void
-subst_char_in_region_unwind (Lisp_Object arg)
+subst_char_in_region_unwind (Lisp_Object saved)
 {
-  bset_undo_list (current_buffer, arg);
-}
-
-static void
-subst_char_in_region_unwind_1 (Lisp_Object arg)
-{
-  bset_filename (current_buffer, arg);
+  struct buffer *target = XBUFFER (XCAR (saved));
+  if (BUFFER_LIVE_P (target))
+    {
+      bset_undo_list (target, XCAR (XCDR (saved)));
+      bset_filename (target, XCDR (XCDR (saved)));
+    }
 }
 
 DEFUN ("subst-char-in-region", Fsubst_char_in_region,
@@ -3735,12 +3734,12 @@ Both characters must have the same length of multi-byte form.  */)
      Also inhibit locking the file.  */
   if (!changed && !NILP (noundo))
     {
-      record_unwind_protect (subst_char_in_region_unwind,
-			     BVAR (current_buffer, undo_list));
+      /* Never restore this buffer's state into a callback's buffer.  */
+      Lisp_Object saved = Fcons (Fcurrent_buffer (),
+                                 Fcons (BVAR (current_buffer, undo_list),
+                                        BVAR (current_buffer, filename)));
+      record_unwind_protect (subst_char_in_region_unwind, saved);
       bset_undo_list (current_buffer, Qt);
-      /* Don't do file-locking.  */
-      record_unwind_protect (subst_char_in_region_unwind_1,
-			     BVAR (current_buffer, filename));
       bset_filename (current_buffer, Qnil);
     }
 

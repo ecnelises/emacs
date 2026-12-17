@@ -2736,24 +2736,20 @@ invalidate_buffer_caches (struct buffer *buf, ptrdiff_t start, ptrdiff_t end)
 #define FETCH_END				\
   (! NILP (end_marker) ? Fmarker_position (end_marker) : end)
 
-/* Set a variable to nil if an error occurred.
-   Don't change the variable if there was no error.
-   VAL is a cons-cell (VARIABLE . NO-ERROR-FLAG).
-   VARIABLE is the variable to maybe set to nil.
-   NO-ERROR-FLAG is nil if there was an error,
-   anything else meaning no error (so this function does nothing).  */
-struct rvoe_arg
+/* The buffer restoration runs first.  If the hook killed its target,
+   leave the surviving buffer's hook bindings alone.  */
+static void
+reset_before_change_on_error (Lisp_Object target)
 {
-  Lisp_Object *location;
-  bool errorp;
-};
+  if (EQ (target, Fcurrent_buffer ()))
+    Vbefore_change_functions = Qnil;
+}
 
 static void
-reset_var_on_error (void *ptr)
+reset_after_change_on_error (Lisp_Object target)
 {
-  struct rvoe_arg *p = ptr;
-  if (p->errorp)
-    *p->location = Qnil;
+  if (EQ (target, Fcurrent_buffer ()))
+    Vafter_change_functions = Qnil;
 }
 
 /* Signal a change to the buffer immediately before it happens.
@@ -2770,7 +2766,6 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
   Lisp_Object start_marker, end_marker;
   Lisp_Object preserve_marker;
   specpdl_ref count = SPECPDL_INDEX ();
-  struct rvoe_arg rvoe_arg;
 
   start = make_fixnum (start_int);
   end = make_fixnum (end_int);
@@ -2787,27 +2782,28 @@ signal_before_change (ptrdiff_t start_int, ptrdiff_t end_int,
     {
       PRESERVE_VALUE;
       PRESERVE_START_END;
+      struct change_callback callback = begin_change_callback ();
       run_hook (Qfirst_change_hook);
+      finish_change_callback (callback);
     }
 
   /* Now run the before-change-functions if any.  */
   if (!NILP (Vbefore_change_functions))
     {
-      rvoe_arg.location = &Vbefore_change_functions;
-      rvoe_arg.errorp = 1;
-
       PRESERVE_VALUE;
       PRESERVE_START_END;
 
       /* Mark before-change-functions to be reset to nil in case of error.  */
-      record_unwind_protect_ptr (reset_var_on_error, &rvoe_arg);
+      specpdl_ref reset = SPECPDL_INDEX ();
+      record_unwind_protect (reset_before_change_on_error, Fcurrent_buffer ());
 
       /* Actually run the hook functions.  */
+      struct change_callback callback = begin_change_callback ();
       CALLN (Frun_hook_with_args, Qbefore_change_functions,
 	     FETCH_START, FETCH_END);
+      finish_change_callback (callback);
 
-      /* There was no error: unarm the reset_on_error.  */
-      rvoe_arg.errorp = 0;
+      clear_unwind_protect (reset);
     }
 
   if (buffer_has_overlays ())
@@ -2848,7 +2844,6 @@ void
 signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
 {
   specpdl_ref count = SPECPDL_INDEX ();
-  struct rvoe_arg rvoe_arg;
   Lisp_Object tmp, save_insert_behind_hooks, save_insert_in_from_hooks;
 
   if (inhibit_modification_hooks)
@@ -2898,19 +2893,18 @@ signal_after_change (ptrdiff_t charpos, ptrdiff_t lendel, ptrdiff_t lenins)
 
   if (!NILP (Vafter_change_functions))
     {
-      rvoe_arg.location = &Vafter_change_functions;
-      rvoe_arg.errorp = 1;
-
       /* Mark after-change-functions to be reset to nil in case of error.  */
-      record_unwind_protect_ptr (reset_var_on_error, &rvoe_arg);
+      specpdl_ref reset = SPECPDL_INDEX ();
+      record_unwind_protect (reset_after_change_on_error, Fcurrent_buffer ());
 
       /* Actually run the hook functions.  */
+      struct change_callback callback = begin_change_callback ();
       CALLN (Frun_hook_with_args, Qafter_change_functions,
 	     make_fixnum (charpos), make_fixnum (charpos + lenins),
 	     make_fixnum (lendel));
+      finish_change_callback (callback);
 
-      /* There was no error: unarm the reset_on_error.  */
-      rvoe_arg.errorp = 0;
+      clear_unwind_protect (reset);
     }
 
   interval_insert_behind_hooks = save_insert_behind_hooks;

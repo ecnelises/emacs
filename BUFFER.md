@@ -625,6 +625,29 @@ out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
   -l test/core/cocoa-smoke.el -f core-cocoa-logical-redisplay-and-exit
 ```
 
+## Modification hooks and buffer identity
+
+The specpdl holds the live edit target across each first-change,
+before-change and after-change dispatch and each individual overlay or
+text-property callback. Normal return and nonlocal exits restore the
+current buffer. If the target dies, a normal return signals an error
+before the editor reuses its coordinates. The hook error handler
+clears a failing hook list only in the original buffer. Substitution
+with NOUNDO also saves the owner alongside its file name and undo list.
+Its cleanup skips a dead owner.
+
+On 9468d1e3927 a before-change function that selected a second buffer
+could redirect the substitution there. Either a before or after hook
+could leave the source with no file name and undo disabled, assigning
+its saved metadata to the other buffer. The hook target tests exercise
+both return and throw with collection, plus deletion of the target.
+
+Elisp hooks should use `with-current-buffer` around work on another
+buffer. A bare `set-buffer` can still affect later functions in the
+same Lisp hook list, but cannot redirect the subsequent core edit.
+The guard does not undo changes already made before an after-hook
+fails. Scheme callers need no API changes.
+
 ## Equal-width character substitution
 
 `emacs_rope_find_scalar` searches UTF-8 leaves for a single scalar.

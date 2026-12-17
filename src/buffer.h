@@ -1300,6 +1300,31 @@ record_unwind_current_buffer (void)
   record_unwind_protect (set_buffer_if_live, Fcurrent_buffer ());
 }
 
+/* A modification hook can switch buffers or exit nonlocally.  Keep
+   the editing buffer rooted on the specpdl and restore it before
+   dispatching the next group of hooks or using edit coordinates.  */
+struct change_callback
+{
+  specpdl_ref depth;
+  Lisp_Object target;
+};
+
+INLINE struct change_callback
+begin_change_callback (void)
+{
+  struct change_callback callback = { SPECPDL_INDEX (), Fcurrent_buffer () };
+  record_unwind_protect (set_buffer_if_live, callback.target);
+  return callback;
+}
+
+INLINE void
+finish_change_callback (struct change_callback callback)
+{
+  unbind_to (callback.depth, Qnil);
+  if (!EQ (callback.target, Fcurrent_buffer ()))
+    error ("Change hook killed the editing buffer");
+}
+
 /* Get overlays at POSN into array OVERLAYS with NOVERLAYS elements.
    If NEXTP is non-NULL, return next overlay there.
    See overlay_at arg CHANGE_REQ for meaning of CHRQ arg.
