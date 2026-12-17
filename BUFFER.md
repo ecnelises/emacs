@@ -2876,8 +2876,8 @@ A selected regular file range can change length during decoding. For
 supported UTF-8 variants, decode into a detached Rope and compare both
 ends in decoded byte coordinates. The reader translates the mismatched
 range to scalar offsets and retains its slice across deletion callbacks.
-An unchanged input needs no edit. The temporary root can occupy space
-proportional to the entire selected input, even for a one-character edit.
+An unchanged input needs no edit. At 5dc761e25c4 the temporary root still
+stored the entire selected input, even for a one-character edit.
 Verbatim UTF-8 keeps the range-only reader above.
 
 On validation failure the general decoder starts again at the original
@@ -2903,6 +2903,39 @@ character and a newline. Times are macOS medians of five calls to
 | Empty restriction | 1 | 0.032 | 0.037 | 5 / 0 |
 | Empty restriction | 100 | 0.346 | 0.047 | 5 / 0 |
 | Empty restriction | 500 | 1.448 | 0.042 | 5 / 0 |
+
+### Sharing decoded runs during reload
+
+The synchronous C++ reader borrows the published Unicode root starting
+at the restriction's byte offset. It normalizes each 32 KiB block in
+private scratch space and compares it across old leaf boundaries. A
+match must start and end at scalar boundaries. Adjacent matches become
+one retained range so the new root can reuse complete index pages.
+After a mismatch the next block can realign by up to four bytes either
+way. Every candidate requires full byte equality. Changed blocks become
+new leaves. The reader releases its borrow before any Lisp callback.
+
+For automatic line endings the reader uses the evidence so far. If a
+later block revises that decision, it discards the draft and asks C to
+rewind for full detection. A mixed-ending file or a large shift can
+still need space proportional to the input. A concurrent file rewrite
+can affect the retry. All paths still scan the file synchronously.
+Elisp and Scheme APIs are unchanged.
+
+Run each case in a fresh macOS Terminal process with
+`/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(core-benchmark-reload-sharing 500 'utf-8)"`.
+The fixture writes one MiB at a time, loads with explicit DOS coding,
+then changes one ASCII byte before each of five reloads. Median time
+covers just the reload. Peak RSS includes the fixture and all trials.
+The baseline is 5dc761e25c4.
+
+| Read coding | MiB | Before ms | After ms | Before RSS MiB | After RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| utf-8-dos | 100 | 54.959 | 42.029 | 240.8 | 138.8 |
+| utf-8-dos | 500 | 266.231 | 203.446 | 1057.6 | 547.3 |
+| utf-8 | 100 | 54.221 | 44.561 | 241.0 | 138.8 |
+| utf-8 | 500 | 288.034 | 222.765 | 1058.5 | 547.3 |
+| utf-8 | 1024 | 549.838 | 450.708 | 2136.4 | 1091.2 |
 
 ### Direct UTF-8 input
 

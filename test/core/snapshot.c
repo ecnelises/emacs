@@ -119,6 +119,68 @@ reader_endings (void)
 }
 
 static int
+reader_sharing (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = block * 20;
+  size_t allocated, n;
+  unsigned char *text = malloc (size + 8), *disk = malloc (size + 16);
+  CHECK (text && disk);
+  for (size_t i = 0; i < size; ++i)
+    text[i] = 'a' + i % 23;
+  memcpy (text, "前", 3);
+  text[block - 1] = '\n';
+  size_t at = size / 2;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, size, &allocated);
+  CHECK (base);
+  for (int shift = -4; shift <= 4; ++shift)
+    {
+      /* Read a narrowed region with BOM and CRLF.  Add or remove
+         up to four bytes in the middle of otherwise equal runs.  */
+      memcpy (disk, "\xef\xbb\xbf", 3);
+      memcpy (disk + 3, text + 3, at - 3);
+      disk[block - 1] = '\r';
+      memcpy (disk + block, text + block - 1, at - block + 1);
+      if (shift > 0)
+        memset (disk + at + 1, '!', shift);
+      size_t from = at + (shift < 0 ? -shift : 0);
+      memcpy (disk + from + shift + 1, text + from, size - from);
+      struct emacs_utf8_chunk chunk = {disk, size + shift + 1};
+      struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
+      bool retry;
+      struct emacs_rope *rope = emacs_rope_reload (read_chunk, &chunk,
+                                                  chunk.size, &format, &allocated,
+                                                  base, 3, &retry);
+      CHECK (rope && !retry && format.eol == EMACS_UTF8_CRLF);
+      CHECK (emacs_rope_copied (rope) <= (shift ? block : 0));
+      CHECK (allocated < 2 * block);
+      CHECK (emacs_rope_span (base, size - 1, &n)
+             == emacs_rope_span (rope, size + shift - 4, &n));
+      memmove (disk + block - 1, disk + block, size + shift + 1 - block);
+      CHECK (matches (rope, disk + 3, size + shift - 3));
+      emacs_rope_release (rope);
+    }
+  struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
+  bool retry;
+  struct emacs_utf8_chunk chunk = {text, 2};
+  CHECK (!emacs_rope_reload (read_chunk, &chunk, 2, &format, &allocated,
+                             base, 0, &retry));
+  CHECK (!retry && !allocated);
+  text[1] = 'x';
+  text[2] = 'x';
+  text[0] = '\r';
+  text[block - 1] = 'x';
+  text[block + 1] = '\n';
+  chunk = (struct emacs_utf8_chunk) {text, size};
+  CHECK (!emacs_rope_reload (read_chunk, &chunk, size, &format, &allocated,
+                             base, 0, &retry));
+  CHECK (retry && !allocated && format.eol == EMACS_UTF8_AUTO);
+  emacs_rope_release (base);
+  free (disk);
+  free (text);
+  return 0;
+}
+
+static int
 append_versions (void)
 {
   /* A checkpoint may fall exactly at the old end or inside a new scalar.  */
@@ -1084,6 +1146,9 @@ main (void)
   if (failure)
     return failure;
   failure = ascii_edges ();
+  if (failure)
+    return failure;
+  failure = reader_sharing ();
   if (failure)
     return failure;
   failure = reader_endings ();

@@ -686,6 +686,36 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
     (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
                    mib (if empty "empty" "reload") (nth 2 (sort samples #'<)) events))))
 
+(defun core-benchmark-reload-sharing (mib coding)
+  "Time a one-byte reload of MIB decoded MiB with CODING.
+Run once per process under /usr/bin/time -l for peak memory."
+  (let* ((line (concat (make-string 252 ?a) "漢\n"))
+         (block (apply #'concat (make-list 4096 line)))
+         (file (make-temp-file "reload-sharing"))
+         (coding-system-for-write 'utf-8-dos)
+         (coding-system-for-read coding)
+         samples)
+    (unwind-protect
+        (with-temp-buffer
+          ;; Keep the writer's own high-water mark small.
+          (dotimes (_ mib) (write-region block nil file t 'silent))
+          (let ((coding-system-for-read 'utf-8-dos))
+            (insert-file-contents file))
+          (let ((at (1+ (/ (buffer-size) 2))))
+            (dotimes (_ 5)
+              (subst-char-in-region at (1+ at) ?a ?b)
+              (garbage-collect)
+              (let* ((start (current-time))
+                     (n (cadr (insert-file-contents file nil nil nil t))))
+                (push (* 1000 (float-time (time-since start))) samples)
+                (unless (and (= n 1) (= (char-after at) ?a)
+                             (= (buffer-size) (* mib (length block)))
+                             (eq last-coding-system-used 'utf-8-dos))
+                  (error "Invalid reload %s" n))))))
+      (delete-file file))
+    (princ (format "%d MiB %s median %.3f ms\n"
+                   mib coding (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.

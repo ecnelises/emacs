@@ -54,6 +54,13 @@ struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
                                           void *context, size_t limit,
                                           struct emacs_utf8_format *format,
                                           size_t *allocated);
+/* As above, borrowing BASE during the call to share equal decoded runs
+   starting at byte OFFSET.  A late change in automatic EOL detection
+   returns NULL and sets RETRY.  Rewind and use the ordinary reader.  */
+struct emacs_rope *emacs_rope_reload (emacs_utf8_reader read, void *context,
+                                     size_t limit, struct emacs_utf8_format *format,
+                                     size_t *allocated, const struct emacs_rope *base,
+                                     size_t offset, bool *retry);
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);

@@ -1041,9 +1041,35 @@ normalize_endings (unsigned char *data, size_t n, emacs_utf8_eol eol)
 }
 }
 
+static bool append_range (emacs_rope &, const emacs_rope &, size_t, size_t);
+
+namespace {
+// Compare in decoded byte coordinates.  A partial scalar must never
+// acquire validity merely by matching a prefix of a published leaf.
+bool
+matches_run (const emacs_rope &base, size_t pos, Bytes bytes)
+{
+  if (pos > base.index.bytes () || bytes.size () > base.index.bytes () - pos)
+    return false;
+  while (!bytes.empty ())
+    {
+      size_t available;
+      auto p = emacs_rope_span (&base, pos, &available);
+      size_t n = std::min (available, bytes.size ());
+      if (!n || (*p & 0xc0) == 0x80 || std::memcmp (p, bytes.data (), n))
+        return false;
+      if (n < available && (p[n] & 0xc0) == 0x80)
+        return false;
+      pos += n;
+      bytes = bytes.subspan (n);
+    }
+  return true;
+}
+
 emacs_rope *
-emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
-                        emacs_utf8_format *format, size_t *allocated)
+read_rope (emacs_utf8_reader read, void *context, size_t limit,
+           emacs_utf8_format *format, size_t *allocated,
+           const emacs_rope *base, size_t offset, bool *retry)
 try
   {
     *allocated = 0;
@@ -1059,8 +1085,63 @@ try
     auto mode = format ? format->eol : EMACS_UTF8_LF;
     auto seen = mode;
     bool strip = format && format->strip_bom;
+    // Coalesce consecutive matches before retaining index pages.  A
+    // changed block transfers its allocation to the new version.
+    size_t matched = 0;
+    bool shifted = false;
+    std::shared_ptr<unsigned char[]> scratch;
+    auto retain = [&] {
+      if (!matched)
+        return true;
+      size_t first, last;
+      if (!emacs_rope_character_at_byte (base, offset, &first)
+          || !emacs_rope_character_at_byte (base, offset + matched, &last)
+          || !append_range (*result, *base, first, last))
+        return false;
+      offset += matched;
+      matched = 0;
+      return true;
+    };
     auto publish = [&] (Draft &leaf) {
       size_t used = normalize_endings (leaf.bytes.get (), leaf.size, seen);
+      if (base)
+        {
+          Bytes bytes {leaf.bytes.get (), used};
+          bool equal = matches_run (*base, offset + matched, bytes);
+          // One changed scalar can shift the rest by up to four bytes.
+          // Probe only after a mismatch.  Every candidate must match
+          // the complete block, including both scalar boundaries.
+          if (!equal && shifted)
+            for (size_t d = 1; d <= 4; ++d)
+              {
+                if (offset >= d && matches_run (*base, offset - d, bytes))
+                  {
+                    offset -= d;
+                    equal = true;
+                    break;
+                  }
+                if (d <= base->index.bytes () - offset
+                    && matches_run (*base, offset + d, bytes))
+                  {
+                    offset += d;
+                    equal = true;
+                    break;
+                  }
+              }
+          shifted = !equal;
+          if (equal)
+            {
+              matched += used;
+              scratch = std::move (leaf.bytes);
+              return true;
+            }
+          if (!retain ())
+            return false;
+          if (offset > base->index.bytes () || used > base->index.bytes () - offset)
+            base = nullptr;
+          else
+            offset += used;
+        }
       result->extra_bytes += leaf.capacity - used;
       result->copied += used;
       return result->index_leaf (std::move (leaf.bytes), used);
@@ -1077,7 +1158,9 @@ try
     while (limit)
       {
         size_t capacity = std::min (limit, block);
-        std::shared_ptr<unsigned char[]> data (new unsigned char[capacity]);
+        auto data = std::move (scratch);
+        if (!data)
+          data.reset (new unsigned char[capacity]);
         std::memcpy (data.get (), pending, carry);
         size_t n = read (context, data.get () + carry, capacity - carry);
         if (n > capacity - carry)
@@ -1129,7 +1212,15 @@ try
         Draft leaf {std::move (data), n, capacity};
         if (mode == EMACS_UTF8_AUTO)
           {
+            auto previous = seen;
             seen = observe_endings ({leaf.bytes.get (), n}, seen);
+            // Only a seekable reload can publish a provisional ending.
+            // No endings precede the first decision.
+            if (retry && previous != EMACS_UTF8_AUTO && seen != previous)
+              {
+                *retry = true;
+                return nullptr;
+              }
             if (seen == EMACS_UTF8_LF)
               {
                 mode = seen;
@@ -1137,14 +1228,14 @@ try
                   return nullptr;
               }
           }
-        if (mode == EMACS_UTF8_AUTO)
+        if (mode == EMACS_UTF8_AUTO && !retry)
           waiting.push_back (std::move (leaf));
         else if (!publish (leaf))
           return nullptr;
         if (final)
           break;
       }
-    if (!flush ())
+    if (!flush () || !retain ())
       return nullptr;
     *allocated = result->allocation ();
     if (format)
@@ -1156,6 +1247,24 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+}
+
+emacs_rope *
+emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
+                        emacs_utf8_format *format, size_t *allocated)
+{
+  return read_rope (read, context, limit, format, allocated, nullptr, 0, nullptr);
+}
+
+emacs_rope *
+emacs_rope_reload (emacs_utf8_reader read, void *context, size_t limit,
+                   emacs_utf8_format *format, size_t *allocated,
+                   const emacs_rope *base, size_t offset, bool *retry)
+{
+  *retry = false;
+  return read_rope (read, context, limit, format, allocated, base, offset, retry);
+}
 
 emacs_rope *
 emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated)

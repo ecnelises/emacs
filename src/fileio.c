@@ -4258,6 +4258,17 @@ restore_window_points (Lisp_Object window_markers, ptrdiff_t inserted,
       }
 }
 
+/* In FD, position to POS relative to WHENCE.  Return the resulting
+   position if successful, otherwise signal an error with FILENAME.  */
+static off_t
+xlseek (emacs_fd fd, off_t pos, int whence, Lisp_Object filename)
+{
+  off_t newpos = emacs_fd_lseek (fd, pos, whence);
+  if (newpos < 0)
+    report_file_error ("Setting file position", filename);
+  return newpos;
+}
+
 #ifdef EMACS_CORE
 struct utf8_file_input
 {
@@ -4296,7 +4307,8 @@ read_utf8_block (void *context, unsigned char *out, size_t capacity)
    verbatim replacement CODING is null and the range must be exact.  */
 static Lisp_Object
 read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
-                 Lisp_Object filename, struct coding_system *coding)
+                 Lisp_Object filename, struct coding_system *coding,
+                 bool reload)
 {
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -4312,8 +4324,24 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
   struct emacs_utf8_format format;
   if (coding)
     format = coding_utf8_input_format (coding);
-  part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
-                                       coding ? &format : NULL, &allocated);
+  if (reload)
+    {
+      bool retry;
+      part->rope = emacs_rope_reload (read_utf8_block, &input, length,
+                                      &format, &allocated, current_buffer_rope (),
+                                      BEGV_BYTE - BEG_BYTE, &retry);
+      if (retry)
+        {
+          /* A later line ending changed the meaning of earlier blocks.
+             Reconsider the complete input before normalizing it.  */
+          xlseek (fd, *curpos, SEEK_SET, filename);
+          input.bytes = 0;
+          reload = false;
+        }
+    }
+  if (!reload)
+    part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
+                                         coding ? &format : NULL, &allocated);
   *curpos += input.bytes;
   if (input.error)
     report_file_errno ("Read error", filename, input.error);
@@ -4405,17 +4433,6 @@ file_change_boundary (struct text_reader *text, ptrdiff_t byte, int direction)
            && !CHAR_HEAD_P (*text_reader_at (text, byte)))
       byte += direction;
   return byte;
-}
-
-/* In FD, position to POS relative to WHENCE.  Return the resulting
-   position if successful, otherwise signal an error with FILENAME.  */
-static off_t
-xlseek (emacs_fd fd, off_t pos, int whence, Lisp_Object filename)
-{
-  off_t newpos = emacs_fd_lseek (fd, pos, whence);
-  if (newpos < 0)
-    report_file_error ("Setting file position", filename);
-  return newpos;
 }
 
 /* A deletion hook may edit elsewhere and move the physical split.
@@ -5040,7 +5057,7 @@ by calling `format-decode', which see.  */)
                   if (curpos != first)
                     curpos = xlseek (fd, first, SEEK_SET, orig_filename);
                   fragment = read_utf8_range (fd, last - first, &curpos,
-                                              orig_filename, NULL);
+                                              orig_filename, NULL, false);
                 }
             }
 #endif
@@ -5122,7 +5139,8 @@ by calling `format-decode', which see.  */)
         {
           off_t start = curpos, wanted = end_offset - start;
           ptrdiff_t length = min (wanted, STRING_BYTES_BOUND);
-          fragment = read_utf8_range (fd, length, &curpos, orig_filename, &coding);
+          fragment = read_utf8_range (fd, length, &curpos, orig_filename,
+                                      &coding, true);
           if (!NILP (fragment))
             {
               if (curpos - start == length && wanted > length)
@@ -5358,7 +5376,8 @@ by calling `format-decode', which see.  */)
             {
               off_t pos = start;
               ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE + 1);
-              fragment = read_utf8_range (fd, limit, &pos, orig_filename, &coding);
+              fragment = read_utf8_range (fd, limit, &pos, orig_filename,
+                                          &coding, false);
               if (!NILP (fragment))
                 {
                   record_gc_roots (&fragment, 1);
