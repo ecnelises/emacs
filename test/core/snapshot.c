@@ -74,6 +74,66 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+reader_utf16 (void)
+{
+  size_t allocated;
+  /* Split a surrogate pair at the 4096-byte input refill and at
+     each possible interior byte of a four-byte output scalar.  */
+  for (int little = 0; little <= 1; ++little)
+    for (size_t split = 0; split <= 3; ++split)
+      {
+        size_t n = split ? EMACS_ROPE_BLOCK_BYTES - split : 2047;
+        unsigned char *raw = malloc (2 * n + 8);
+        unsigned char *expected = malloc (n + 5);
+        CHECK (raw && expected);
+        memset (expected, 'x', n);
+        memcpy (expected + n, "𠀀\n", 5);
+        unsigned tail[] = {0xd840, 0xdc00, '\r', '\n'};
+        for (size_t i = 0; i < n + 4; ++i)
+          {
+            unsigned unit = i < n ? 'x' : tail[i - n];
+            raw[2 * i + little] = unit >> 8;
+            raw[2 * i + !little] = unit & 255;
+          }
+        struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
+        struct emacs_utf8_chunk chunk = {raw, 2 * n + 8};
+        struct emacs_rope *r = emacs_rope_from_utf16_reader (
+          read_chunk, &chunk, chunk.size, little, &format, &allocated);
+        CHECK (r && !chunk.size && matches (r, expected, n + 5));
+        CHECK (format.eol == EMACS_UTF8_CRLF);
+        emacs_rope_release (r);
+
+        /* Reject a dangling high surrogate, an odd end and a short
+           delivery, even after complete leaves have been produced.  */
+        for (int cut = 0; cut < 3; ++cut)
+          {
+            chunk = (struct emacs_utf8_chunk) {raw, 2 * n + 2};
+            format.eol = EMACS_UTF8_AUTO;
+            CHECK (!emacs_rope_from_utf16_reader (
+              read_chunk, &chunk, chunk.size + cut, little, &format, &allocated));
+            CHECK (allocated == 0 && format.eol == EMACS_UTF8_AUTO);
+          }
+        free (expected);
+        free (raw);
+      }
+  const unsigned char bom[] = {0xfe, 0xff, 0xfe, 0xff, 0, 0, 0, 0x80};
+  struct emacs_utf8_chunk chunk = {bom, sizeof bom};
+  struct emacs_utf8_format format = {EMACS_UTF8_LF, true};
+  struct emacs_rope *r = emacs_rope_from_utf16_reader (
+    read_chunk, &chunk, sizeof bom, false, &format, &allocated);
+  CHECK (r && matches (r, (const unsigned char *) "\xef\xbb\xbf\0\xc2\x80", 6));
+  emacs_rope_release (r);
+  const unsigned char invalid[] = {0xd8, 0, 0, 'x', 0xdc, 0};
+  for (size_t offset = 0; offset <= 4; offset += 4)
+    {
+      chunk = (struct emacs_utf8_chunk) {invalid + offset, sizeof invalid - offset};
+      CHECK (!emacs_rope_from_utf16_reader (
+        read_chunk, &chunk, chunk.size, false, NULL, &allocated));
+    }
+  return 0;
+}
+
+static int
 reader_estimate (void)
 {
   static const unsigned char raw[] = "\xef\xbb\xbf" "ab𠀀\r\n漢\r\n";
@@ -1503,6 +1563,9 @@ main (void)
   if (failure)
     return failure;
   failure = reader_sharing ();
+  if (failure)
+    return failure;
+  failure = reader_utf16 ();
   if (failure)
     return failure;
   failure = reader_estimate ();

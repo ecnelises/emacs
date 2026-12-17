@@ -2336,6 +2336,53 @@
                        (decode-coding-region 1 (point-max) 'iso-2022-jp t)))
         (should (internal--buffer-view-deferred-p))))))
 
+(ert-deftest core-snapshot-utf16-output ()
+  ;; String-to-string conversion is the general decoder reference.
+  (dolist (coding '(utf-16 utf-16le utf-16be utf-16le-with-signature
+                    utf-16be-with-signature utf-16le-dos utf-16be-mac))
+    (dolist (text (list "\ufeff漢\0한😀𠀀\n" "a\r\nb\rc\r\n" "a\r\nb\n" ""
+                        (concat (make-string 32767 ?a) "\n𠀀" (make-string 17000 ?漢))))
+      (let* ((bytes (encode-coding-string text coding))
+             (expected (decode-coding-string bytes coding))
+             (used last-coding-system-used))
+        (dolist (kind '(string escaped unibyte))
+          (with-temp-buffer
+            (insert "前後")
+            (goto-char 2)
+            (buffer-enable-undo)
+            (let ((target (current-buffer))
+                  (right (copy-marker 2 t)) seen)
+              (setq-local after-change-functions
+                          (list (lambda (&rest args) (push args seen))))
+              (let ((size
+                     (if (eq kind 'string)
+                         (decode-coding-string bytes coding nil target)
+                       (with-temp-buffer
+                         (when (eq kind 'unibyte) (set-buffer-multibyte nil))
+                         (insert "!" bytes "?")
+                         (narrow-to-region 2 (1- (point-max)))
+                         (decode-coding-region (point-min) (point-max) coding target)))))
+                (should (eq last-coding-system-used used))
+                (should (= size (length expected)))
+                (should (= right (+ 2 size)))
+                (should (equal (buffer-string) (concat "前" expected "後")))
+                (when (> size 0)
+                  (should (equal seen (list (list 2 (+ 2 size) 0))))
+                  (primitive-undo 1 buffer-undo-list)
+                  (should (equal (buffer-string) "前後")))))))))))
+
+(ert-deftest core-snapshot-utf16-output-fallback ()
+  (dolist (tail (list (unibyte-string 0) (unibyte-string #xd8 0)
+                      (unibyte-string #xd8 0 0 65) (unibyte-string #xdc 0)))
+    (let* ((bytes (concat (encode-coding-string (make-string 33000 ?a) 'utf-16be-unix)
+                          tail))
+           (expected (decode-coding-string bytes 'utf-16be-unix)))
+      (with-temp-buffer
+        (insert "[]")
+        (goto-char 2)
+        (decode-coding-string bytes 'utf-16be-unix nil (current-buffer))
+        (should (equal (buffer-string) (concat "[" expected "]")))))))
+
 (ert-deftest core-snapshot-decode-runs-utf16 ()
   ;; Both bytes of U+6F22 are ASCII.  Offset the selection by one
   ;; byte to split a code unit at 32 KiB.  Preserve an odd tail.

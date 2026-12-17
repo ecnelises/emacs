@@ -6856,17 +6856,19 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
       Lisp_Object coding_systems
 	= AREF (CODING_ID_ATTRS (coding->id), coding_attr_utf_bom);
       coding->head_ascii = 0;
-      if (CONSP (coding_systems))
-	{
-	  struct coding_detection_info detect_info = { .input = &input };
-	  if (detect_coding_utf_16 (coding, &detect_info))
-	    {
-	      if (detect_info.found & CATEGORY_MASK_UTF_16_LE)
-		found = XCAR (coding_systems);
-	      else if (detect_info.found & CATEGORY_MASK_UTF_16_BE)
-		found = XCDR (coding_systems);
-	    }
-	}
+      /* This coding only needs the signature.  The dispersion scan
+         in detect_coding_utf_16 is for undecided binary input.  */
+      ptrdiff_t pos = 0;
+      int first, second;
+      if (CONSP (coding_systems)
+          && !((coding->mode & CODING_MODE_LAST_BLOCK) && (coding->src_chars & 1))
+          && detection_pair (&input, &pos, src_end, &first, &second))
+        {
+          if (first == 0xff && second == 0xfe)
+            found = XCAR (coding_systems);
+          else if (first == 0xfe && second == 0xff)
+            found = XCDR (coding_systems);
+        }
     }
 
   if (! NILP (found))
@@ -8412,6 +8414,17 @@ read_region_utf8 (void *context, unsigned char *dest, size_t capacity)
   return written;
 }
 
+/* For UTF-16 each source character must represent one external byte.
+   A previously decoded scalar requires the general decoder's recovery
+   rules.  Reject the draft before any destination edits.  */
+static size_t
+read_region_utf16 (void *context, unsigned char *dest, size_t capacity)
+{
+  struct region_decoder *r = context;
+  size_t n = read_region_utf8 (r, dest, capacity);
+  return r->decoded_text ? SIZE_MAX : n;
+}
+
 /* Only resolved UTF-8 input with no user conversions may bypass the
    general decoder.  File replacement still needs byte identity.  */
 bool
@@ -8509,7 +8522,7 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
 
 /* Decode a region or an external byte string.  Invalid Unicode and coding
    hooks use the general decoder.  Defer changing the coding ID until
-   the entire region has passed UTF-8 validation.  */
+   the entire region has passed validation.  */
 static Lisp_Object
 decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
                          ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
@@ -8529,7 +8542,14 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     && EQ (CODING_ATTR_TYPE (attrs), Qraw_text)
     && NILP (CODING_ATTR_POST_READ (attrs))
     && NILP (get_translation_table (attrs, false, NULL));
-  if (!raw && !coding_can_read_utf8 (coding))
+  bool utf16 = coding->decoder == decode_coding_utf_16
+    && (coding->mode & CODING_MODE_LAST_BLOCK)
+    && CODING_UTF_16_BOM (coding) != utf_detect_bom
+    && !CODING_UTF_16_SURROGATE (coding)
+    && !CODING_FOR_UNIBYTE (coding)
+    && NILP (CODING_ATTR_POST_READ (attrs))
+    && NILP (get_translation_table (attrs, false, NULL));
+  if (!raw && !utf16 && !coding_can_read_utf8 (coding))
     return Qnil;
 
   struct Lisp_Snapshot *part
@@ -8548,7 +8568,23 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
   if (raw && !reader.root)
     return Qnil;
   size_t allocated;
-  if (reader.root)
+  if (utf16)
+    {
+      struct emacs_utf8_format format = {
+        .eol = region_eol_format (coding),
+        .strip_bom = CODING_UTF_16_BOM (coding) == utf_with_bom
+      };
+      part->rope = emacs_rope_from_utf16_reader (
+        read_region_utf16, &r, coding->src_chars,
+        CODING_UTF_16_ENDIAN (coding) == utf_16_little_endian,
+        &format, &allocated);
+      if (part->rope)
+        {
+          CODING_UTF_16_BOM (coding) = utf_without_bom;
+          coding_record_utf8_eol (coding, &format);
+        }
+    }
+  else if (reader.root)
     {
       enum emacs_utf8_eol format = region_eol_format (coding);
       int eol = format == EMACS_UTF8_AUTO
@@ -8774,15 +8810,23 @@ decode_coding_object (struct coding_system *coding,
     {
       set_buffer_internal (XBUFFER (src_object));
 #ifdef EMACS_CORE
-      /* Resolve automatic UTF-8 before testing for a shareable slice.
+      /* Resolve the signature before choosing a slice or private leaves.
          The probe runs synchronously, before any destination hooks.  */
-      if (bytes && coding->decoder == decode_coding_utf_8
-          && CODING_UTF_8_BOM (coding) == utf_detect_bom
-          && current_buffer_rope ())
+      if (bytes && ((coding->decoder == decode_coding_utf_8
+                     && CODING_UTF_8_BOM (coding) == utf_detect_bom
+                     && current_buffer_rope ())
+                    || (coding->decoder == decode_coding_utf_16
+                        && CODING_UTF_16_BOM (coding) == utf_detect_bom
+                        && (coding->mode & CODING_MODE_LAST_BLOCK))))
         {
           struct text_reader probe = text_reader_for (current_buffer);
           coding->src_pos_byte = from_byte;
           detect_coding (coding, &probe);
+          /* With no signature the general decoder uses the configured
+             default byte order and keeps the first code unit.  */
+          if (coding->decoder == decode_coding_utf_16
+              && CODING_UTF_16_BOM (coding) == utf_detect_bom)
+            CODING_UTF_16_BOM (coding) = utf_without_bom;
         }
       fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
                                           dst_object);

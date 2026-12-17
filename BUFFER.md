@@ -2670,9 +2670,68 @@ shared slice and string result path. Translation, binary destinations
 and EOL conversion have separate correctness tests. The general
 decoder still stages output in a writable buffer.
 
+### Direct UTF-16 output
+
+For complete UTF-16 regions and unibyte strings destined for a Unicode
+buffer, `emacs_rope_from_utf16_reader` transcodes into private leaves.
+Region conversions returning a string also use this path and copy the
+completed result into a Lisp string. Byte order selection for `utf-16`
+only needs the leading pair and the existing odd-length check. General
+`undecided` detection still inspects byte distributions.
+
+The C++ reader borrows a synchronous, non-throwing byte producer for
+one call. The C adapter reads from the selected runs without calling
+Lisp. It unescapes editor byte characters and rejects already decoded
+non-ASCII scalars. The reader can refill its 4096-byte input between
+surrogates and carry the rest of a UTF-8 scalar between leaf deliveries.
+The maximum output before normalization is three bytes per code unit.
+Private UTF-8 leaves handle signature and newline conversion before
+publication. An invalid pair or short read discards the whole draft.
+The editor retries with the general decoder using the original input.
+
+Elisp and Scheme calls are unchanged. In-place replacement uses the
+same snapshot publication, marker and undo paths as UTF-8. Translation
+tables, post-read conversions, binary destinations and streaming
+process blocks still use the general decoder. File insertion has a
+separate staging path below. The new path still needs memory for the
+decoded leaves and can repeat most of the work on a late error.
+
+Run the benchmark file from this change with 1fbf816bc08 and this build.
+
+```sh
+for trial in 1 2 3; do
+  for region in nil t; do
+    /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+      -l test/core/transaction-benchmark.el \
+      --eval "(core-benchmark-utf16-output 8 $region)"
+  done
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-auto-decode 8 'utf-16)"
+done
+```
+
+The first two cases insert 8 MiB of UTF-16LE into a Unicode buffer.
+The third decodes a big-endian region without a signature to a string.
+Each process checks all five results. These macOS arm64 Terminal
+figures are medians of three process medians. Peak RSS includes input
+preparation and verification.
+
+| Source → destination | Before ms | After ms | Before peak MiB | After peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| String → buffer | 55.300 | 10.870 | 90.9 | 77.7 |
+| Region → buffer | 52.063 | 11.411 | 99.1 | 85.9 |
+| Automatic region → string | 68.173 | 11.474 | 86.8 | 86.0 |
+
+The automatic baseline was recorded after adding fixed-endian decoding,
+while automatic regions still used the original path. Enabling the new
+reader with the full byte distribution scan took 30.272 ms for this case.
+The final signature probe avoids that scan. Returning a string retains
+the output copy, with little difference in peak memory on this fixture.
+
 ### General decoders with a separate Rope destination
 
-When the UTF-8 builder cannot handle a conversion, a private work
+When the Unicode builder cannot handle a conversion, a private work
 buffer now collects decoded text and annotations for a rooted Unicode
 destination. The editor publishes the result before the after-change
 hook. Raw byte escapes can still require a writable destination.

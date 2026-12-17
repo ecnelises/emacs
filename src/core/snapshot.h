@@ -54,6 +54,13 @@ struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
                                           void *context, size_t limit,
                                           struct emacs_utf8_format *format,
                                           size_t *allocated);
+/* Read exactly BYTES of UTF-16 under the same synchronous callback
+   contract.  Reject short reads and malformed pairs without publishing
+   a prefix.  FORMAT applies to the decoded scalars, including a leading
+   U+FEFF when strip_bom is set.  */
+struct emacs_rope *emacs_rope_from_utf16_reader (
+  emacs_utf8_reader read, void *context, size_t bytes, bool little_endian,
+  struct emacs_utf8_format *format, size_t *allocated);
 /* ESTIMATE guides leaf allocation only.  Read up to LIMIT or EOF even
    if the input has changed since its size was measured.  */
 struct emacs_rope *emacs_rope_from_sized_reader (

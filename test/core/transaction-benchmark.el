@@ -596,6 +596,36 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
                      mib mixed (nth 2 (sort samples #'<)) copies
                      (internal--buffer-view-deferred-p))))))
 
+(defun core-benchmark-utf16-output (mib region)
+  "Decode MIB MiB of UTF-16 from a string or REGION to a Unicode buffer."
+  (let* ((body (make-string (ash mib 19) ?漢))
+         (bytes (encode-coding-string body 'utf-16le-unix))
+         (target (generate-new-buffer " *utf16-target*"))
+         samples)
+    (unwind-protect
+        (with-temp-buffer
+          (when region (insert (concat "!" bytes "?")))
+          (dotimes (_ 5)
+            (with-current-buffer target
+              (erase-buffer)
+              (insert "前後")
+              (goto-char 2))
+            (garbage-collect)
+            (let* ((start (current-time))
+                   (size (if region
+                             (decode-coding-region 2 (1- (point-max)) 'utf-16le-unix target)
+                           (decode-coding-string bytes 'utf-16le-unix nil target))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (with-current-buffer target
+                (unless (and (= size (length body)) (= (point) 2)
+                             (= (char-after (1+ (1+ size))) ?後)
+                             (internal--buffer-view-deferred-p)
+                             (equal body (buffer-substring-no-properties 2 (+ 2 size))))
+                  (error "Invalid UTF-16 output")))))
+          (princ (format "%d MiB region=%S median %.3f ms\n"
+                         mib region (nth 2 (sort samples #'<)))))
+      (kill-buffer target))))
+
 (defun core-benchmark-auto-decode (mib coding)
   "Detect and decode MIB MiB across leaves using utf-16, undecided or raw-text."
   (let* ((n (ash mib 20))

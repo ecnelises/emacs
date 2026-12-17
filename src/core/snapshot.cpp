@@ -1546,6 +1546,102 @@ emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
   return read_rope (read, context, limit, format, allocated, nullptr, 0, nullptr);
 }
 
+namespace {
+// The input and output boundaries are independent.  Refill between
+// code units, even within a pair.  A leaf can end within one UTF-8
+// scalar, so retain its remaining bytes for the next delivery.
+struct Utf16Input
+{
+  emacs_utf8_reader read;
+  void *context;
+  size_t remaining;
+  bool little;
+  unsigned char input[4096];
+  size_t pos = 0, size = 0;
+  unsigned char pending[4];
+  unsigned carry = 0;
+
+  int unit ()
+  {
+    if (pos == size)
+      {
+        size = std::min (remaining, sizeof input);
+        if (!size || read (context, input, size) != size)
+          return -1;
+        remaining -= size;
+        pos = 0;
+      }
+    int a = input[pos++], b = input[pos++];
+    return little ? a | (b << 8) : (a << 8) | b;
+  }
+
+  size_t fill (unsigned char *out, size_t capacity)
+  {
+    size_t written = 0;
+    if (carry)
+      {
+        size_t n = std::min<size_t> (capacity, carry);
+        std::memcpy (out, pending, n);
+        carry -= n;
+        if (carry)
+          std::memmove (pending, pending + n, carry);
+        written = n;
+      }
+    while (written < capacity && (pos < size || remaining))
+      {
+        int c = unit ();
+        if (c < 0 || (c >= 0xdc00 && c <= 0xdfff))
+          return SIZE_MAX;
+        if (c >= 0xd800 && c <= 0xdbff)
+          {
+            int low = unit ();
+            if (low < 0xdc00 || low > 0xdfff)
+              return SIZE_MAX;
+            c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00);
+          }
+        if (c < 0x80)
+          {
+            out[written++] = c;
+            continue;
+          }
+        unsigned width = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+        size_t room = capacity - written;
+        auto dest = room >= width ? out + written : pending;
+        for (unsigned i = width - 1; i; --i)
+          {
+            dest[i] = 0x80 | (c & 0x3f);
+            c >>= 6;
+          }
+        dest[0] = (width == 2 ? 0xc0 : width == 3 ? 0xe0 : 0xf0) | c;
+        if (room < width)
+          {
+            std::memcpy (out + written, pending, room);
+            carry = width - room;
+            std::memmove (pending, pending + room, carry);
+            return capacity;
+          }
+        written += width;
+      }
+    return written;
+  }
+};
+}
+
+emacs_rope *
+emacs_rope_from_utf16_reader (emacs_utf8_reader read, void *context, size_t bytes,
+                              bool little_endian, emacs_utf8_format *format,
+                              size_t *allocated)
+{
+  *allocated = 0;
+  if (!read || bytes % 2 || bytes / 2 > SIZE_MAX / 3)
+    return nullptr;
+  Utf16Input input {read, context, bytes, little_endian, {}, 0, 0, {}};
+  auto fill = [] (void *p, unsigned char *out, size_t n) {
+    return static_cast<Utf16Input *> (p)->fill (out, n);
+  };
+  return emacs_rope_from_reader (fill, &input, bytes / 2 * 3, format, allocated);
+}
+
 emacs_rope *
 emacs_rope_from_sized_reader (emacs_utf8_reader read, void *context, size_t limit,
                               size_t estimate, emacs_utf8_format *format,
