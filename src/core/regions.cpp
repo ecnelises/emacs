@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <tuple>
+#include <cstring>
 
 namespace {
 bool
@@ -39,6 +40,28 @@ emacs_regions_add (emacs_regions *plan, emacs_pixel_rect r)
     }
   plan->drawn[plan->count++] = r;
   return true;
+}
+
+bool
+emacs_regions_add_solid (emacs_regions *plan, emacs_pixel_rect r,
+                         uint32_t bgra, const unsigned char *pixels, size_t stride)
+{
+  if (!pixels || (bgra >> 24) != 255 || !fits (*plan, r)
+      || stride / 4 < plan->width || stride > SIZE_MAX / plan->height
+      || plan->count >= EMACS_MAX_REGIONS)
+    return false;
+  for (size_t y = r.y; y < r.y + r.height; ++y)
+    {
+      const auto *row = pixels + y * stride + size_t (r.x) * 4;
+      for (size_t x = 0; x < r.width; ++x)
+        {
+          uint32_t pixel;
+          std::memcpy (&pixel, row + x * 4, 4);
+          if (pixel != bgra)
+            return false;
+        }
+    }
+  return emacs_regions_add (plan, r);
 }
 
 size_t

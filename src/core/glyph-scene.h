@@ -3,6 +3,21 @@
 #define EMACS_CORE_GLYPH_SCENE_H
 
 #include <stdint.h>
+#include "regions.h"
+
+/* Opaque target-space BGRA in top-down backing pixels.  A fill is
+   eligible for independent replay only if final pixels still match.  */
+enum emacs_fill_kind
+{
+  EMACS_FILL_BACKGROUND, EMACS_FILL_DECORATION, EMACS_FILL_CURSOR
+};
+
+struct emacs_scene_fill
+{
+  struct emacs_pixel_rect rect;
+  uint32_t bgra;
+  enum emacs_fill_kind kind;
+};
 
 /* Backing pixels from the top left.  Phase selects a quarter pixel.
    Commands refer to a frame-local resource table by integer index.  */
@@ -33,8 +48,10 @@ class glyph_scene final
   friend class glyph_recorder;
   std::vector<emacs_glyph_command> commands_;
   std::vector<emacs_scene_glyph> glyphs_;
+  std::vector<emacs_scene_fill> fills_;
 
 public:
+  std::span<const emacs_scene_fill> fills () const noexcept { return fills_; }
   std::span<const emacs_glyph_command> commands () const noexcept { return commands_; }
   std::span<const emacs_scene_glyph> glyphs () const noexcept { return glyphs_; }
 };
@@ -46,6 +63,27 @@ class glyph_recorder final
 
 public:
   size_t size () const noexcept { return frame_ ? frame_->commands_.size () : 0; }
+
+  size_t fill_count () const noexcept { return frame_ ? frame_->fills_.size () : 0; }
+
+  bool fill (emacs_scene_fill command) noexcept
+  {
+    auto r = command.rect;
+    if (!r.width || !r.height || r.width > UINT16_MAX || r.height > UINT16_MAX
+        || r.x > INT32_MAX - r.width || r.y > INT32_MAX - r.height
+        || (command.bgra >> 24) != 255 || fill_count () >= EMACS_MAX_REGIONS)
+      return false;
+    try
+      {
+        prepare ();
+        frame_->fills_.push_back (command);
+        return true;
+      }
+    catch (...)
+      {
+        return false;
+      }
+  }
 
   /* A rejected run leaves the visible prefix intact.  The renderer can
      still use reference pixels for that run.  */
@@ -61,12 +99,7 @@ public:
         return false;
     try
       {
-        if (!frame_)
-          {
-            frame_ = std::make_unique<glyph_scene> ();
-            frame_->commands_.reserve (previous_runs_);
-            frame_->glyphs_.reserve (previous_glyphs_);
-          }
+        prepare ();
         auto &commands = frame_->commands_;
         auto &glyphs = frame_->glyphs_;
         if (commands.size () == commands.capacity ())
@@ -96,8 +129,20 @@ public:
   {
     if (frame_)
       {
+        frame_->fills_.clear ();
         frame_->commands_.clear ();
         frame_->glyphs_.clear ();
+      }
+  }
+
+private:
+  void prepare ()
+  {
+    if (!frame_)
+      {
+        frame_ = std::make_unique<glyph_scene> ();
+        frame_->commands_.reserve (previous_runs_);
+        frame_->glyphs_.reserve (previous_glyphs_);
       }
   }
 };

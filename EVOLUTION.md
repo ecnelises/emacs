@@ -3983,15 +3983,54 @@ The standalone benchmark records and seals 80 lines of 80 glyphs, all
 with the same font. It excludes shaping, rasterization and presentation.
 On ARM64 macOS, median time per frame over five batches of 2,000 frames
 after one warmup batch fell from 17.482 µs at `3ea46128b9a` to 14.210 µs.
-To repeat the baseline, compile the current `test/core/scene-record.m`
+To repeat the baseline, compile `test/core/scene-record.m` from `f334f05f05a`
 against that revision's headers and link the Cocoa build's
 `CMakeFiles/temacs.dir/src/ns*.o` and `libemacs_core.a` with the
 frameworks listed for `scene_record_bench`.
 
-No Elisp or Scheme changes are required. This scene covers atlas
-candidates only. Other content still depends on Cocoa pixels. A complete
-scene needs ordered fills, decorations, selection and cursor operations,
-layout invalidation and terminal consumers.
+### Opaque fills in the Metal scene
+
+In atlas and verification modes the editor thread records up to 128
+opaque rectangles per frame alongside glyph runs. It converts the color
+to target BGRA and seals the backing-pixel bounds and role in the C++23
+scene. No NSColor or graphics context crosses the queue boundary.
+Candidates include cleared areas, stretch backgrounds, bar cursors,
+solid underlines, overlines and strike-throughs.
+
+The renderer checks up to 262,144 pixels per frame, with at most 65,536
+per candidate. Every pixel must agree with the final Cocoa raster.
+Scroll and glyph regions take priority. The renderer reserves disjoint
+fills and submits them in one instanced draw, even without a font page.
+The reference surface supplies the remaining pixels, including clipped,
+overpainted or translucent content. Cocoa remains the default. Ordered
+composition, selection over text, eliminating redundant CPU work,
+incremental layout and a shared terminal consumer remain open.
+
+```sh
+cmake --build --preset cocoa --target check-cocoa-gui
+EMACS_COCOA_METAL=atlas cmake --build --preset cocoa --target check-cocoa-gui
+MTL_DEBUG_LAYER=1 cmake --build --preset cocoa --target check-cocoa-metal
+cmake --build --preset cocoa --target benchmark-cocoa-scene
+```
+
+On ARM64 macOS the suites passed 192, 196 and 198 cases. An isolated
+fill-only pass compared both edges against expected BGRA bytes and
+rejected a one-pixel mismatch. The editor fixture previously had no
+GPU fill path. It now drew 10 backgrounds, three decorations and one
+cursor in both Metal modes. Verification matched 44 surfaces with a
+visible window and one skipped presentation. A single 30.212 ms
+input-to-display sample cannot establish scrolling P95. Region and
+concurrent scene tests passed ASan/UBSan and TSan separately.
+
+The recording benchmark alternates the same 6,400 glyphs with zero or
+80 additional sRGB decoration commands. After a warmup pair, medians
+over five batches of 2,000 frames were 13.788 and 18.759 µs per frame.
+This measures additional producer cost only. Pixel validation, GPU
+execution and presentation are excluded.
+
+No application Elisp or Scheme changes are required. The private test
+probe adds three counters before visibility. Use the named accessors
+in `test/core/cocoa-metal.el` for that list.
 
 ### Reusing text on the editor thread
 

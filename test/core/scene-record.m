@@ -21,13 +21,17 @@ main (void)
           glyphs[i] = 42 + i;
           positions[i] = CGPointMake (i * 7.25, 0);
         }
-#if __has_include("core/glyph-scene.h")
       EmacsMetalRecorder *runs = [EmacsMetalRecorder new];
-#else
-      NSMutableArray *runs = [NSMutableArray array];
-#endif
-      for (int trial = 0; trial < 6; ++trial)
+      CGColorSpaceRef space = CGColorSpaceCreateWithName (kCGColorSpaceSRGB);
+      CGContextRef ctx = CGBitmapContextCreate (NULL, 1200, 2560, 8, 0, space,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      const CGFloat rgb[] = {0.1, 0.2, 0.3, 1};
+      CGColorRef color = CGColorCreate (space, rgb);
+      if (!ctx || !color)
+        return 1;
+      for (int trial = 0; trial < 12; ++trial)
         {
+          int fills = trial % 2 ? 80 : 0;
           double start = CACurrentMediaTime ();
           for (int frame = 0; frame < 2000; ++frame)
             @autoreleasepool
@@ -37,16 +41,19 @@ main (void)
                   emacs_metal_record (runs, nil, NULL, 1, font, 2,
                                       CGPointMake (0, row * 16), glyphs,
                                       positions, 80, NULL, NULL);
-#if __has_include("core/glyph-scene.h")
+                for (int row = 0; row < fills; ++row)
+                  [runs fill:CGRectMake (0, row * 16, 580, 1) color:color
+                        kind:EMACS_FILL_DECORATION scale:2 context:ctx];
                 EmacsMetalScene *scene = [runs freeze];
-#else
-                NSArray *scene = [runs copy];
-#endif
-                if (scene.count != 80)
+                if (scene.fillCount != fills || scene.count != 80)
                   return 1;
               }
-          printf ("%.3f us/frame\n", (CACurrentMediaTime () - start) * 500);
+          printf ("%d fills %.3f us/frame\n", fills,
+                  (CACurrentMediaTime () - start) * 500);
         }
+      CGColorRelease (color);
+      CGContextRelease (ctx);
+      CGColorSpaceRelease (space);
       CFRelease (font);
     }
   return 0;

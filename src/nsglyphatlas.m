@@ -22,6 +22,8 @@ static NSString *const shader =
   " float2 uv = float2(i & 1, i >> 1) * float2(q[j].extent);"
   " float2 p = (float2(q[j].origin) + uv) / size;"
   " return {float4(p.x*2-1, 1-p.y*2, 0, 1), uv, q[j].offset}; }\n"
+  "fragment float4 solid_fragment(V v [[stage_in]]) {"
+  " return float4(as_type<uchar4>(v.base).bgra) / 255.0f; }\n"
   "fragment float4 glyph_fragment(V v [[stage_in]],"
   " device const uchar *page [[buffer(0)]], constant float4 &ink [[buffer(1)]],"
   " constant uint &side [[buffer(2)]], constant uchar4 *palette [[buffer(3)]]) {"
@@ -50,7 +52,7 @@ static NSString *const shader =
 
 @implementation EmacsGlyphAtlas
 {
-  id<MTLRenderPipelineState> pipeline;
+  id<MTLRenderPipelineState> pipeline, solidPipeline;
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
   NSUInteger allocations;
@@ -89,6 +91,9 @@ static NSString *const shader =
       NSLog (@"Glyph pipeline failed: %@", error);
       return nil;
     }
+  desc.fragmentFunction = [library newFunctionWithName:@"solid_fragment"];
+  target.blendingEnabled = NO;
+  solidPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   pool = [NSMutableArray arrayWithCapacity:pageLimit];
   return self;
 }
@@ -374,5 +379,48 @@ rasterize_bitmap (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   [self encode:&background count:1 color:indexed size:size encoder:encoder];
   [self encode:q count:count color:indexed size:size encoder:encoder];
   return YES;
+}
+
+/* Glyphs and scroll copies already own their final rectangles.  Batch
+   the remaining disjoint solid draws without binding a font page.  */
+- (struct emacs_fill_stats)drawFills:(const struct emacs_scene_fill *)fills
+     count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
+      size:(MTLSize)size regions:(struct emacs_regions *)regions
+   encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  struct emacs_fill_stats stats = {0};
+  if (!solidPipeline || !encoder)
+    return stats;
+  struct quad batch[EMACS_MAX_REGIONS];
+  NSUInteger n = 0;
+  size_t budget = 256 * 1024;
+  for (NSUInteger i = 0; i < count && regions->count < EMACS_MAX_REGIONS; ++i)
+    {
+      struct emacs_pixel_rect r = fills[i].rect;
+      size_t area = (size_t)r.width * r.height;
+      if (area > budget)
+        continue;
+      budget -= area;
+      if (!emacs_regions_add_solid (regions, r, fills[i].bgra, pixels, stride))
+        continue;
+      batch[n++] = (struct quad){r.x, r.y, fills[i].bgra, r.width, r.height};
+      switch (fills[i].kind)
+        {
+        case EMACS_FILL_BACKGROUND: ++stats.backgrounds; break;
+        case EMACS_FILL_DECORATION: ++stats.decorations; break;
+        case EMACS_FILL_CURSOR: ++stats.cursors; break;
+        }
+    }
+  if (n)
+    {
+      vector_float2 extent = {size.width, size.height};
+      [encoder setRenderPipelineState:solidPipeline];
+      [encoder setScissorRect:(MTLScissorRect){0, 0, size.width, size.height}];
+      [encoder setVertexBytes:batch length:sizeof *batch * n atIndex:0];
+      [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
+                  vertexCount:4 instanceCount:n];
+    }
+  return stats;
 }
 @end

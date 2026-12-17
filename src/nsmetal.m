@@ -92,6 +92,7 @@ static NSUInteger repairErrors;
   id pendingReader;
   struct emacs_scroll_blit latestScroll;
   NSUInteger scrollCopies, scrollPixels;
+  struct emacs_fill_stats solid;
   id latest;
   EmacsMetalScene *latestScene;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
@@ -241,7 +242,8 @@ static NSUInteger repairErrors;
            @(copiedBytes), @(fullBytes), @(unchanged), @(repairErrors),
            @(candidates), @(drawnRuns), @(drawnGlyphs),
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
-           @(mixedSwitches), @(scrollCopies), @(scrollPixels)];
+           @(mixedSwitches), @(scrollCopies), @(scrollPixels),
+           @(solid.backgrounds), @(solid.decorations), @(solid.cursors)];
 }
 
 static struct emacs_surface_layout
@@ -433,9 +435,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
     }
   NSUInteger glyphCount = 0, mixed = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
-  if (scene.count && !atlas)
+  struct emacs_fill_stats fills = {0};
+  BOOL hasScene = scene.count || scene.fillCount;
+  if (hasScene && !atlas)
     atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device];
-  if (scene.count && atlas
+  if (hasScene && atlas
       && IOSurfaceLock (surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
     {
       MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -443,6 +447,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
       id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+      if (!encoder)
+        {
+          IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
+          return NO;
+        }
       [atlas beginFrame];
       CTFontRef previousFont = NULL;
       int previousBaseline = -1;
@@ -465,6 +474,10 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               glyphCount += run->count;
             }
         }
+      if (scene.fillCount)
+        fills = [atlas drawFills:scene.fills count:scene.fillCount
+                          pixels:IOSurfaceGetBaseAddress (surface) stride:stride
+                            size:extent regions:&regions encoder:encoder];
       [encoder endEncoding];
       IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
     }
@@ -473,7 +486,8 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
      malformed plan falls back to the complete reference image.  */
   struct emacs_pixel_rect copies[EMACS_MAX_COPIES];
   size_t count = emacs_regions_copies (&regions, copies);
-  NSUInteger n = regions.count - (history != nil);
+  NSUInteger n = regions.count - (history != nil)
+    - fills.backgrounds - fills.decorations - fills.cursors;
   if (count == SIZE_MAX)
     {
       if (verify)
@@ -482,6 +496,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       count = 1;
       history = nil;
       n = glyphCount = mixed = 0;
+      fills = (struct emacs_fill_stats){0};
     }
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
   if (!blit)
@@ -557,6 +572,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
           self->mixedSwitches += mixed;
+          self->solid.backgrounds += fills.backgrounds;
+          self->solid.decorations += fills.decorations;
+          self->solid.cursors += fills.cursors;
         }
       [self finish:source success:ok];
     });

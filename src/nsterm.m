@@ -1156,6 +1156,22 @@ ns_note_write (struct frame *f, NSRect rect)
 #endif
 }
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+static void
+ns_record_solid (struct frame *f, NSRect rect, NSColor *color,
+                 enum emacs_fill_kind kind)
+{
+  EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
+  CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+  EmacsMetalRecorder *recorder = [layer glyphRunsForContext:ctx];
+  if (recorder && color)
+    [recorder fill:rect color:color.CGColor kind:kind
+             scale:layer.contentsScale context:ctx];
+}
+#else
+# define ns_record_solid(...) ((void) 0)
+#endif
+
 static void
 ns_focus (struct frame *f, NSRect *r, int n)
 /* --------------------------------------------------------------------------
@@ -2781,9 +2797,10 @@ ns_clear_frame_area (struct frame *f, int x, int y, int width, int height)
 
   r = NSIntersectionRect (r, [view frame]);
   ns_focus (f, &r, 1);
-  [[NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)] set];
-
+  NSColor *background = [NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)];
+  [background set];
   NSRectFill (r);
+  ns_record_solid (f, r, background, EMACS_FILL_BACKGROUND);
 
   ns_unfocus (f);
   return;
@@ -3383,6 +3400,7 @@ ns_draw_window_cursor (struct window *w, struct glyph_row *glyph_row,
     case HBAR_CURSOR:
     case BAR_CURSOR:
       NSRectFill (r);
+      ns_record_solid (f, r, FRAME_CURSOR_COLOR (f), EMACS_FILL_CURSOR);
       [ctx restoreGraphicsState];
       break;
     }
@@ -3583,7 +3601,7 @@ ns_draw_dash (struct glyph_string *s, int width, int segment,
 
 static void
 ns_fill_underline (struct glyph_string *s, enum face_underline_type style,
-		   int position, int thickness)
+		   int position, int thickness, NSColor *color)
 {
   int segment;
   NSRect rect;
@@ -3599,6 +3617,7 @@ ns_fill_underline (struct glyph_string *s, enum face_underline_type style,
     case FACE_UNDERLINE_DOUBLE_LINE:
       rect = NSMakeRect (s->x, s->ybase + position, s->width, thickness);
       NSRectFill (rect);
+      ns_record_solid (s->f, rect, color, EMACS_FILL_DECORATION);
       break;
 
     case FACE_UNDERLINE_DOTS:
@@ -3626,10 +3645,8 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
   if (s->for_overlaps)
     return;
 
-  if (s->hl == DRAW_CURSOR)
-    [FRAME_BACKGROUND_COLOR (s->f) set];
-  else
-    [defaultCol set];
+  NSColor *color = s->hl == DRAW_CURSOR ? FRAME_BACKGROUND_COLOR (s->f) : defaultCol;
+  [color set];
 
   /* Do underline.  */
   if (face->underline)
@@ -3637,7 +3654,10 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
       if (s->face->underline == FACE_UNDERLINE_WAVE)
         {
           if (!face->underline_defaulted_p)
-            [[NSColor colorWithUnsignedLong:face->underline_color] set];
+            {
+              color = [NSColor colorWithUnsignedLong:face->underline_color];
+              [color set];
+            }
 
           ns_draw_underwave (s, width, x);
         }
@@ -3715,10 +3735,13 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
           s->underline_position = position;
 
           if (!face->underline_defaulted_p)
-            [[NSColor colorWithUnsignedLong:face->underline_color] set];
+            {
+              color = [NSColor colorWithUnsignedLong:face->underline_color];
+              [color set];
+            }
 
 	  ns_fill_underline (s, s->face->underline, position,
-			     thickness);
+			     thickness, color);
 
 	  /* Place a second underline above the first if this was
 	     requested in the face specification.  */
@@ -3728,7 +3751,7 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
 	      /* Compute the position of the second underline.  */
 	      position = position - thickness - 1;
 	      ns_fill_underline (s, s->face->underline, position,
-				 thickness);
+				 thickness, color);
 	    }
         }
     }
@@ -3740,9 +3763,13 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
       r = NSMakeRect (x, s->y, width, 1);
 
       if (!face->overline_color_defaulted_p)
-        [[NSColor colorWithUnsignedLong:face->overline_color] set];
+        {
+          color = [NSColor colorWithUnsignedLong:face->overline_color];
+          [color set];
+        }
 
       NSRectFill (r);
+      ns_record_solid (s->f, r, color, EMACS_FILL_DECORATION);
     }
 
   /* Do strike-through.  We follow other terms for thickness and
@@ -3765,9 +3792,13 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
       r = NSMakeRect (x, glyph_y + dy, width, 1);
 
       if (!face->strike_through_color_defaulted_p)
-        [[NSColor colorWithUnsignedLong:face->strike_through_color] set];
+        {
+          color = [NSColor colorWithUnsignedLong:face->strike_through_color];
+          [color set];
+        }
 
       NSRectFill (r);
+      ns_record_solid (s->f, r, color, EMACS_FILL_DECORATION);
     }
 }
 
@@ -4453,8 +4484,9 @@ ns_draw_stretch_glyph_string (struct glyph_string *s, bool defer_decoration)
 	  struct ns_display_info *dpyinfo;
 
 	  dpyinfo = FRAME_DISPLAY_INFO (s->f);
+          NSColor *solid = nil;
 	  if (s->hl == DRAW_CURSOR)
-	    [FRAME_CURSOR_COLOR (s->f) set];
+            solid = FRAME_CURSOR_COLOR (s->f);
 	  else if (s->stippled_p)
 	    {
 #ifdef NS_IMPL_COCOA
@@ -4489,9 +4521,15 @@ ns_draw_stretch_glyph_string (struct glyph_string *s, bool defer_decoration)
 #endif /* NS_IMPL_COCOA */
 	    }
 	  else
-	    [[NSColor colorWithUnsignedLong: s->face->background] set];
+            solid = [NSColor colorWithUnsignedLong:s->face->background];
 
-	  NSRectFill (NSMakeRect (x, s->y, background_width, s->height));
+          NSRect area = NSMakeRect (x, s->y, background_width, s->height);
+          [solid set];
+          NSRectFill (area);
+          if (solid)
+            ns_record_solid (s->f, area, solid,
+                             s->hl == DRAW_CURSOR ? EMACS_FILL_CURSOR
+                             : EMACS_FILL_BACKGROUND);
 	}
     }
 

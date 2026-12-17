@@ -7,7 +7,8 @@
   ;; Order matches EmacsMetalPresenter.status.  The probe appends visibility.
   submitted completed busy pending coalesced checked failed offered
   presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
-  replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels visible)
+  replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels
+  backgrounds decorations cursors visible)
 
 (provide 'cocoa-metal)
 ;;; cocoa-metal.el ends here

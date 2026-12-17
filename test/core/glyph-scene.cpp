@@ -13,6 +13,15 @@ verify (const emacs::glyph_scene &frame, unsigned serial)
 {
   if (frame.commands ().size () != 128 || frame.glyphs ().size () != 128 * 256)
     return false;
+  if (frame.fills ().size () != EMACS_MAX_REGIONS)
+    return false;
+  for (unsigned k = 0; k < EMACS_MAX_REGIONS; ++k)
+    {
+      auto &fill = frame.fills ()[k];
+      if (fill.rect.x != k || fill.rect.y != serial
+          || fill.bgra != (0xff000000u | serial) || fill.kind != EMACS_FILL_DECORATION)
+        return false;
+    }
   unsigned i = 0;
   for (const auto &cmd : frame.commands ())
     {
@@ -37,6 +46,14 @@ main ()
 {
   emacs::glyph_recorder recorder;
   CHECK (!recorder.freeze ());
+  CHECK (!recorder.fill ({{0, 0, 0, 1}, 0xffffffff, EMACS_FILL_BACKGROUND}));
+  CHECK (!recorder.fill ({{UINT32_MAX, 0, 1, 1}, 0xffffffff, EMACS_FILL_CURSOR}));
+  CHECK (!recorder.fill ({{0, 0, 1, 1}, 0x7fffffff, EMACS_FILL_CURSOR}));
+  CHECK (!recorder.fill ({{0, 0, 65536, 1}, 0xffffffff, EMACS_FILL_CURSOR}));
+  CHECK (recorder.fill ({{0, 0, 2, 20}, 0xff123456, EMACS_FILL_CURSOR}));
+  auto cursor = recorder.freeze ();
+  CHECK (cursor && cursor->commands ().empty () && cursor->fills ().size () == 1);
+  CHECK (recorder.fill ({{0, 0, 8, 20}, 0xff123456, EMACS_FILL_BACKGROUND}));
   std::array<emacs_scene_glyph, 256> input {};
   CHECK (!recorder.append (1, 2, 0, {}));
   CHECK (!recorder.append (1, std::numeric_limits<double>::infinity (), 0, input));
@@ -46,9 +63,14 @@ main ()
   CHECK (!recorder.append (1, 2, 0, input));
   CHECK (recorder.size () == 1);
   recorder.clear ();
-  CHECK (!recorder.size ());
+  CHECK (!recorder.size () && !recorder.fill_count ());
 
   auto build = [&] (unsigned serial) {
+    for (unsigned k = 0; k < EMACS_MAX_REGIONS; ++k)
+      if (!recorder.fill ({{k, serial, 1, 1}, 0xff000000u | serial, EMACS_FILL_DECORATION}))
+        return false;
+    if (recorder.fill ({{1, 1, 2, 20}, 0xff123456, EMACS_FILL_CURSOR}))
+      return false;
     for (unsigned i = 0; i < 128; ++i)
       {
         for (int j = 0; j < 256; ++j)

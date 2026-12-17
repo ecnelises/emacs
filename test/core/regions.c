@@ -37,6 +37,20 @@ next_value (void)
 int
 main (void)
 {
+  struct emacs_regions solid = {.width = 4, .height = 3};
+  const struct emacs_pixel_rect bar = {1, 1, 2, 2};
+  uint32_t data[3][6] = {{0}, {0, 0xff123456, 0xff123456}, {0, 0xff123456, 0}};
+  const unsigned char *bytes = (const unsigned char *)data;
+  CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, sizeof data[0]));
+  data[2][2] = 0xff123456;
+  CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, 12));
+  CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, SIZE_MAX));
+  CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, NULL, 24));
+  CHECK (!solid.count);
+  CHECK (emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, sizeof data[0]));
+  CHECK (!emacs_regions_add_solid (&solid, bar, 0xff123456, bytes, sizeof data[0]));
+  CHECK (solid.count == 1 && !check_cover (&solid));
+
   struct emacs_regions plan = {.width = 64, .height = 64};
   CHECK (!check_cover (&plan));
   CHECK (!emacs_regions_add (&plan, (struct emacs_pixel_rect){1, 1, UINT32_MAX, 1}));

@@ -34,6 +34,44 @@ exercise (void)
   MTLScissorRect clip = {6, 0, width - 12, height};
   [encoder setScissorRect:clip];
   MTLSize size = MTLSizeMake (width, height, 1);
+  /* A fill-only frame must reset the preceding scissor and render both
+     edges without creating a font page.  The third fill has one bad pixel.  */
+  struct emacs_scene_fill solids[] = {
+    {{0, 0, 3, 11}, 0xff123456, EMACS_FILL_CURSOR},
+    {{width - 13, height - 1, 13, 1}, 0xff9876ab, EMACS_FILL_DECORATION},
+    {{8, 4, 2, 1}, 0xff010203, EMACS_FILL_BACKGROUND}
+  };
+  uint32_t expected[height][width] = {0};
+  for (int y = 0; y < 11; ++y)
+    for (int x = 0; x < 3; ++x)
+      expected[y][x] = solids[0].bgra;
+  for (int x = width - 13; x < width; ++x)
+    expected[height - 1][x] = solids[1].bgra;
+  expected[4][8] = solids[2].bgra;
+  struct emacs_regions regions = {.width = width, .height = height};
+  struct emacs_fill_stats stats = [atlas drawFills:solids count:3
+    pixels:(const unsigned char *)expected stride:sizeof expected[0]
+    size:size regions:&regions encoder:encoder];
+  CHECK (stats.cursors == 1 && stats.decorations == 1 && !stats.backgrounds);
+  CHECK (regions.count == 2 && !atlas.pages);
+  [encoder endEncoding];
+  id<MTLBuffer> result = [device newBufferWithLength:sizeof expected
+                                            options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> copy = [command blitCommandEncoder];
+  [copy copyFromTexture:target sourceSlice:0 sourceLevel:0
+           sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:size
+               toBuffer:result destinationOffset:0 destinationBytesPerRow:width * 4
+  destinationBytesPerImage:sizeof expected];
+  [copy endEncoding];
+  [command commit];
+  [command waitUntilCompleted];
+  CHECK (command.status == MTLCommandBufferStatusCompleted);
+  expected[4][8] = 0;
+  CHECK (!memcmp (expected, result.contents, sizeof expected));
+  command = [queue commandBuffer];
+  encoder = [command renderCommandEncoderWithDescriptor:pass];
+  CHECK (encoder);
+  [encoder setScissorRect:clip];
   CGContextRef ctx = CGBitmapContextCreate (reference, width, height, 8, width,
                                             NULL, (CGBitmapInfo)kCGImageAlphaOnly);
   CHECK (ctx);

@@ -9,6 +9,8 @@
 #include "core/glyph-scene.h"
 _Static_assert (sizeof (struct emacs_scene_glyph) == 12, "geometry keys must have no padding");
 
+struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
+
 @interface EmacsGlyphAtlas : NSObject
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 /* Reset the page allocation budget once per command buffer.  */
@@ -30,6 +32,10 @@ _Static_assert (sizeof (struct emacs_scene_glyph) == 12, "geometry keys must hav
               pixels:(const unsigned char *)pixels stride:(size_t)stride
                 size:(MTLSize)size regions:(struct emacs_regions *)regions
              encoder:(id<MTLRenderCommandEncoder>)encoder;
+- (struct emacs_fill_stats)drawFills:(const struct emacs_scene_fill *)fills
+     count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
+      size:(MTLSize)size regions:(struct emacs_regions *)regions
+   encoder:(id<MTLRenderCommandEncoder>)encoder;
 @property (readonly) NSUInteger hits;
 @property (readonly) NSUInteger misses;
 @property (readonly) NSUInteger pages;

@@ -11,6 +11,8 @@
 @interface EmacsMetalScene : NSObject
 @property (readonly) NSUInteger count;
 @property (readonly) const struct emacs_glyph_command *commands;
+@property (readonly) NSUInteger fillCount;
+@property (readonly) const struct emacs_scene_fill *fills;
 @property (readonly) const struct emacs_scene_glyph *glyphs;
 - (CTFontRef)fontAtIndex:(NSUInteger)index;
 @end
@@ -18,6 +20,8 @@
 @interface EmacsMetalRecorder : NSObject
 @property (readonly) NSUInteger count;
 - (void)removeAllObjects;
+- (void)fill:(CGRect)rect color:(CGColorRef)color kind:(enum emacs_fill_kind)kind
+       scale:(CGFloat)scale context:(CGContextRef)ctx;
 - (BOOL)append:(const struct emacs_scene_glyph *)glyphs count:(NSUInteger)count
           font:(CTFontRef)font scale:(CGFloat)scale ink:(uint64_t)ink;
 - (EmacsMetalScene *)freeze;

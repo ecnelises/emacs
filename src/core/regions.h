@@ -29,6 +29,12 @@ extern "C" {
    leave the plan unchanged and their unclaimed pixels will be copied.  */
 bool emacs_regions_add (struct emacs_regions *, struct emacs_pixel_rect);
 
+/* Reserve a solid draw only if every final BGRA pixel agrees.  PIXELS
+   holds HEIGHT rows of STRIDE bytes and is borrowed for this call.  */
+bool emacs_regions_add_solid (struct emacs_regions *, struct emacs_pixel_rect,
+                              uint32_t bgra, const unsigned char *pixels,
+                              size_t stride);
+
 /* Write the exact complement in at most EMACS_MAX_COPIES rectangles.
    Returns SIZE_MAX for an invalid plan.  */
 size_t emacs_regions_copies (const struct emacs_regions *,

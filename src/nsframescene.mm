@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #import "nsmetal.h"
-#include "core/regions.h"
+#include <algorithm>
 
 /* ARC owns the native font table alongside the sealed geometry.  Only
    the recorder is mutable.  No editor callbacks enter this bridge.  */
@@ -23,6 +23,8 @@
 - (NSUInteger)count { return _frame ? _frame->commands ().size () : 0; }
 - (const struct emacs_glyph_command *)commands { return _frame ? _frame->commands ().data () : nullptr; }
 - (const struct emacs_scene_glyph *)glyphs { return _frame ? _frame->glyphs ().data () : nullptr; }
+- (NSUInteger)fillCount { return _frame ? _frame->fills ().size () : 0; }
+- (const struct emacs_scene_fill *)fills { return _frame ? _frame->fills ().data () : nullptr; }
 - (CTFontRef)fontAtIndex:(NSUInteger)index { return (__bridge CTFontRef)_fonts[index]; }
 @end
 
@@ -62,9 +64,46 @@
   return YES;
 }
 
+- (void)fill:(CGRect)rect color:(CGColorRef)color kind:(enum emacs_fill_kind)kind
+       scale:(CGFloat)scale context:(CGContextRef)ctx
+{
+  if (!ctx || !color || _recorder.fill_count () >= EMACS_MAX_REGIONS
+      || CGColorGetAlpha (color) != 1 || CGColorGetPattern (color))
+    return;
+  CGFloat x = rect.origin.x * scale, y = rect.origin.y * scale;
+  CGFloat w = rect.size.width * scale, h = rect.size.height * scale;
+  if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && w * h <= 65536
+        && x + w <= CGBitmapContextGetWidth (ctx)
+        && y + h <= CGBitmapContextGetHeight (ctx))
+      || floor (x) != x || floor (y) != y || floor (w) != w || floor (h) != h)
+    return;
+  CGColorRef target = CGColorCreateCopyByMatchingToColorSpace (
+    CGBitmapContextGetColorSpace (ctx), kCGRenderingIntentDefault, color, nullptr);
+  if (!target)
+    return;
+  if (CGColorGetNumberOfComponents (target) == 4)
+    {
+      const CGFloat *rgb = CGColorGetComponents (target);
+      if (!std::isfinite (rgb[0]) || !std::isfinite (rgb[1])
+          || !std::isfinite (rgb[2]))
+        {
+          CGColorRelease (target);
+          return;
+        }
+      auto channel = [] (CGFloat c) -> uint32_t {
+        return std::lround (std::clamp (c, 0.0, 1.0) * 255);
+      };
+      uint32_t bgra = 0xff000000u | (channel (rgb[0]) << 16)
+        | (channel (rgb[1]) << 8) | channel (rgb[2]);
+      _recorder.fill ({{uint32_t (x), uint32_t (y), uint32_t (w), uint32_t (h)},
+                       bgra, kind});
+    }
+  CGColorRelease (target);
+}
+
 - (EmacsMetalScene *)freeze
 {
-  if (!_recorder.size ())
+  if (!_recorder.size () && !_recorder.fill_count ())
     return nil;
   EmacsMetalScene *scene = [[EmacsMetalScene alloc] initWithRecorder:_recorder fonts:_fonts];
   [_fonts removeAllObjects];
