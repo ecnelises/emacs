@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+# include <arm_neon.h>
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -56,11 +60,90 @@ struct LeafScan
   }
 };
 
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+// A lead requires continuation bytes one, two or three lanes ahead.
+// Keep the previous vector to check sequences crossing a vector boundary.
+// Zero padding at the end also rejects incomplete final scalars.
+bool
+consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
+                 LeafScan *scan)
+{
+  const auto zero = vdupq_n_u8 (0);
+  auto previous = zero, errors = zero;
+  size_t chars = bytes.size (), pairs = 0;
+  auto check = [&] (uint8x16_t v, const unsigned char *at) {
+    // The previous block may end in an unfinished UTF-8 sequence.
+    if (vmaxvq_u8 (previous | v) >= 0x80)
+      {
+        auto p1 = vextq_u8 (previous, v, 15);
+        auto p2 = vextq_u8 (previous, v, 14);
+        auto p3 = vextq_u8 (previous, v, 13);
+        auto expected = vcgeq_u8 (p1, vdupq_n_u8 (0xc0))
+                        | vcgeq_u8 (p2, vdupq_n_u8 (0xe0))
+                        | vcgeq_u8 (p3, vdupq_n_u8 (0xf0));
+        auto continuation = vceqq_u8 (vshrq_n_u8 (v, 6), vdupq_n_u8 (2));
+        errors |= expected ^ continuation;
+        // Exclude C0/C1, F5..FF, overlong encodings, surrogate code points
+        // and values above U+10FFFF.
+        auto below_a0 = vcltq_u8 (v, vdupq_n_u8 (0xa0));
+        auto below_90 = vcltq_u8 (v, vdupq_n_u8 (0x90));
+        errors |= vceqq_u8 (vshrq_n_u8 (v, 1), vdupq_n_u8 (0x60))
+                  | vcgtq_u8 (v, vdupq_n_u8 (0xf4))
+                  | (vceqq_u8 (p1, vdupq_n_u8 (0xe0)) & below_a0)
+                  | (vceqq_u8 (p1, vdupq_n_u8 (0xed)) & ~below_a0)
+                  | (vceqq_u8 (p1, vdupq_n_u8 (0xf0)) & below_90)
+                  | (vceqq_u8 (p1, vdupq_n_u8 (0xf4)) & ~below_90);
+        chars -= vaddvq_u8 (vshrq_n_u8 (continuation, 7));
+        if (scan)
+          pairs += vaddvq_u8 (vshrq_n_u8 (vcgeq_u8 (v, vdupq_n_u8 (0xf0)), 7));
+      }
+    previous = v;
+    if (scan)
+      {
+        // One nibble per byte.  Collapse each consecutive run of LFs.
+        auto feeds = vceqq_u8 (v, vdupq_n_u8 ('\n'));
+        uint64_t mask = vget_lane_u64 (vreinterpret_u64_u8 (
+          vshrn_n_u16 (vreinterpretq_u16_u8 (feeds), 4)), 0);
+        while (mask)
+          {
+            unsigned first = std::countr_zero (mask);
+            unsigned count = std::countr_one (mask >> first);
+            scan->newlines (at + first / 4, count / 4);
+            mask &= mask + (uint64_t (1) << first);
+          }
+      }
+  };
+  while (bytes.size () >= 16)
+    {
+      check (vld1q_u8 (bytes.data ()), bytes.data ());
+      bytes = bytes.subspan (16);
+      // Bound work on malformed streams without reducing every vector.
+      if ((bytes.size () & 1023) < 16 && vmaxvq_u8 (errors))
+        return false;
+    }
+  unsigned char tail[16] {};
+  std::memcpy (tail, bytes.data (), bytes.size ());
+  check (vld1q_u8 (tail), bytes.data ());
+  if (bytes.size () > 13)
+    check (zero, bytes.data ());
+  if (vmaxvq_u8 (errors) || chars > remaining)
+    return false;
+  remaining -= chars;
+  if (scan)
+    scan->pairs += pairs;
+  return true;
+}
+#endif
+
 // Emacs raw bytes, surrogate code points and characters above Unicode
 // must never reach a UTF-8 consumer at the original character offsets.
 bool
 consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan = nullptr)
 {
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+  if (bytes.size () >= 64)
+    return consume_vectors (bytes, remaining, scan);
+#endif
   while (!bytes.empty ())
     {
       if (!remaining)

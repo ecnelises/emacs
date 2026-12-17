@@ -968,10 +968,61 @@ decode_crlf (void)
   return 0;
 }
 
+/* Short validation always uses the scalar decoder.  Compare with a
+   longer run that splits the same sequence between lanes 15 and 0.  */
+static int
+vector_boundaries (void)
+{
+  unsigned char text[128];
+  memset (text, 'x', sizeof text);
+  unsigned char *seq = text + 63;
+  for (unsigned lead = 0; lead < 256; ++lead)
+    for (unsigned second = 0; second < 256; ++second)
+      {
+        seq[0] = lead;
+        seq[1] = second;
+        seq[2] = lead >= 0xe0 ? 0x80 : 'x';
+        seq[3] = lead >= 0xf0 ? 0x80 : 'x';
+        CHECK (emacs_utf8_valid (text, sizeof text) == emacs_utf8_valid (seq, 4));
+      }
+
+  const unsigned char samples[][4] = {
+    {0xc2, 0x80}, {0xe0, 0xa0, 0x80}, {0xed, 0x9f, 0xbf},
+    {0xf0, 0x90, 0x80, 0x80}, {0xf4, 0x8f, 0xbf, 0xbf}
+  };
+  for (size_t i = 0; i < sizeof samples / sizeof *samples; ++i)
+    for (size_t start = 60; start < 96; ++start)
+      {
+        size_t width = i == 0 ? 2 : i < 3 ? 3 : 4;
+        memset (text, '\n', sizeof text);
+        memcpy (text + start, samples[i], width);
+        for (size_t k = 1; k < width; ++k)
+          CHECK (!emacs_utf8_valid (text, start + k));
+        size_t n = start + width, allocated, units;
+        struct emacs_rope *r = emacs_rope_capture (NULL, start + 1, text, n,
+                                                   NULL, 0, &allocated);
+        CHECK (r && matches (r, text, n));
+        CHECK (emacs_rope_utf16_offset (r, start + 1, &units)
+               && units == start + 1 + (width == 4));
+        emacs_rope_release (r);
+        CHECK (!emacs_rope_capture (NULL, start, text, n, NULL, 0, &allocated));
+        for (size_t k = 1; k < width; ++k)
+          {
+            text[start + k] = 'x';
+            CHECK (!emacs_utf8_valid (text, sizeof text));
+            text[start + k] = samples[i][k];
+          }
+      }
+  return 0;
+}
+
 int
 main (void)
 {
-  int failure = reader_endings ();
+  int failure = vector_boundaries ();
+  if (failure)
+    return failure;
+  failure = reader_endings ();
   if (failure)
     return failure;
   failure = append_directory ();

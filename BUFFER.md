@@ -61,6 +61,44 @@ For `buffer_bench 1 10000`, restricting weak local marker saves to
 touched intervals reduced mean undo from 74.55 to 42.58 µs. The
 earlier run performed a single undo per edit without the redo check.
 
+### UTF-8 validation and indexing on ARM64
+
+Little-endian AArch64 builds with NEON check 16 bytes at a time for
+runs of at least 64 bytes. The preceding vector supplies the three
+possible lead positions for each continuation. Second-byte constraints
+reject overlong sequences, surrogates and values above U+10FFFF. A
+zero-padded tail detects incomplete scalars without reading beyond the
+slice. The same pass counts scalars, supplementary characters and LF
+runs for the leaf checkpoints. Smaller inputs and other architectures
+use the scalar decoder. Elisp and Scheme APIs are unchanged.
+
+Use the current benchmark source with both builds. The core benchmark
+times validation, construction including validation, and a separate
+read into preallocated memory. Each column gives five-trial medians in
+milliseconds on macOS ARM64 at `e89e300d6c3` and with the vector path.
+Each input has as many complete rows as fit in 100 MiB.
+
+```sh
+cmake --build out/core --target buffer_bench
+out/core/buffer_bench 100 index
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(progn (core-benchmark-large-insert 100) (core-benchmark-raw-recovery 1024))"
+```
+
+| Text | Validate | Capture | Read |
+| --- | ---: | ---: | ---: |
+| ASCII | 12.191 → 4.121 | 24.643 → 14.393 | 3.149 → 2.876 |
+| Mixed code | 81.039 → 18.404 | 93.711 → 30.697 | 2.520 → 2.850 |
+| Han and kana | 88.601 → 18.513 | 94.821 → 30.276 | 3.459 → 3.006 |
+| Supplementary Han | 67.622 → 18.334 | 75.693 → 29.681 | 3.055 → 2.743 |
+
+The editor's single 100 MiB insertion fell from 73.498 to 30.285 ms.
+The 1 GiB raw insertion and recovery cycle remained below 1 ms at the
+median (0.976 and 0.852 ms). Readback uses unchanged code. These runs
+do not measure interactive typing or performance on x86. The snapshot
+test compares all 65,536 lead and second-byte pairs across a vector
+boundary with short scalar validation, plus truncated tails and LF runs.
+
 ### Marker coordinates
 
 Marker conversion uses point and restriction boundaries, then the current

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Run once per size so peak RSS belongs to exactly one workload.
 #include "buffer.hpp"
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +56,58 @@ restore_bench (const void *data, size_t size)
   return 0;
 }
 
+// Keep input generation and verification outside the timed sections.
+static int
+index_bench (size_t size)
+{
+  for (auto [name, row] : {
+         std::pair {"ascii", "function call(arg) { return arg; }\n"},
+         {"code", "let 名 = \"日本語한글😀\";\n"},
+         {"han", "中文段落です。"},
+         {"supplementary", "𠀀"}})
+    {
+      std::string_view line (row);
+      std::string text;
+      text.reserve (size);
+      while (text.size () + line.size () <= size)
+        text += line;
+      size_t chars = 0;
+      for (unsigned char c : line)
+        chars += (c & 0xc0) != 0x80;
+      chars *= text.size () / line.size ();
+      auto data = reinterpret_cast<const unsigned char *> (text.data ());
+      std::vector<unsigned char> copy (text.size ());
+      std::array<double, 5> validate, capture, read;
+      for (size_t i = 0; i < validate.size (); ++i)
+        {
+          auto start = Clock::now ();
+          if (!emacs_utf8_valid (data, text.size ()))
+            return 1;
+          validate[i] = us (start);
+          size_t allocated;
+          start = Clock::now ();
+          auto root = emacs_rope_capture (nullptr, chars, data, text.size (),
+                                          nullptr, 0, &allocated);
+          capture[i] = us (start);
+          if (!root)
+            return 1;
+          start = Clock::now ();
+          bool ok = emacs_rope_copy (root, 0, text.size (), copy.data ());
+          read[i] = us (start);
+          emacs_rope_release (root);
+          if (!ok || !std::equal (copy.begin (), copy.end (), data))
+            return 1;
+        }
+      auto median = [] (auto times) {
+        std::ranges::sort (times);
+        return times[2] / 1000;
+      };
+      std::printf ("%s %zu bytes validate %.3f capture %.3f read %.3f ms\n",
+                   name, text.size (), median (validate), median (capture), median (read));
+    }
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -64,6 +118,8 @@ main (int argc, char **argv)
   if (count < 0 || count > 100000)
     return 2;
   size_t size = size_t (mib) << 20;
+  if (argc == 3 && std::string_view (argv[2]) == "index")
+    return index_bench (size);
   FILE *file = std::tmpfile ();
   if (!file)
     return 1;
