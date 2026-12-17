@@ -6645,8 +6645,6 @@ read_process_output (Lisp_Object proc, int channel)
       nbytes += buffered && nbytes <= 0;
     }
 
-  p->decoding_carryover = 0;
-
   if (nbytes <= 0)
     {
       if (nbytes < 0 || coding->mode & CODING_MODE_LAST_BLOCK)
@@ -6663,7 +6661,9 @@ read_process_output (Lisp_Object proc, int channel)
   /* Ignore carryover, it's been added by a previous iteration already.  */
   p->nbytes_read += nbytes;
 
-  /* Now set NBYTES how many bytes we must decode.  */
+  /* An unsuccessful nonblocking read must leave the partial character
+     available for the next delivery.  Consume it only with data or EOF.  */
+  p->decoding_carryover = 0;
   nbytes += carryover;
 
   odeactivate = Vdeactivate_mark;

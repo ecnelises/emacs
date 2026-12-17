@@ -952,6 +952,44 @@ Run once per process under /usr/bin/time -l for peak memory."
                          mib replace (nth 2 (sort samples #'<)))))
       (delete-file file))))
 
+(defun core-benchmark-process-unicode (coding mode)
+  "Time five cat deliveries with CODING and MODE sync, async or filter."
+  (let* ((coding-system-for-write coding)
+         (coding-system-for-read coding)
+         (fast-read-process-output t)
+         (block (concat (make-string 1023 ?漢) "𠀀\n"))
+         (body (apply #'concat (make-list 1024 block)))
+         (path (make-temp-file "process-unicode-" nil nil body))
+         (jank-profiler-enabled t)
+         samples)
+    (unwind-protect
+        (dotimes (_ 5)
+          (with-temp-buffer
+            (insert "[]")
+            (goto-char 2)
+            (internal--buffer-snapshot)
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let ((start (current-time)) chunks)
+              (if (eq mode 'sync)
+                  (unless (zerop (call-process "cat" path t)) (error "cat failed"))
+                (let ((proc (make-process
+                             :name "unicode" :command (list "cat" path)
+                             :buffer (current-buffer) :connection-type 'pipe
+                             :coding (cons coding 'no-conversion) :sentinel #'ignore
+                             :filter (when (eq mode 'filter)
+                                       (lambda (_proc s) (push s chunks))))))
+                  (set-marker (process-mark proc) 2)
+                  (while (process-live-p proc) (accept-process-output proc 0.05 nil t))
+                  (unless (zerop (process-exit-status proc)) (error "cat failed"))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (unless (and (internal--buffer-view-deferred-p)
+                           (equal body (if chunks (apply #'concat (nreverse chunks))
+                                         (buffer-substring 2 (1- (point-max))))))
+                (error "Incorrect %s delivery for %s" mode coding)))))
+      (delete-file path))
+    (princ (format "%s %s median %.3f ms\n" coding mode (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-file-decode (mib &optional process detect)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.
 With PROCESS, read through the cat subprocess, or /dev/zero for `device'.

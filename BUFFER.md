@@ -2691,8 +2691,8 @@ The editor retries with the general decoder using the original input.
 
 Elisp and Scheme calls are unchanged. In-place replacement uses the
 same snapshot publication, marker and undo paths as UTF-8. Translation
-tables, post-read conversions, binary destinations and streaming
-process blocks still use the general decoder. File insertion has a
+tables, post-read conversions and binary destinations still use the
+general decoder. Streaming process reads and file insertion each have a
 separate staging path below. The new path still needs memory for the
 decoded leaves and can repeat most of the work on a late error.
 
@@ -3013,8 +3013,8 @@ materialized the destination before this change, none afterward.
 ### Process output into a live Rope
 
 `call-process` and the fast default asynchronous process filter pass
-caller-owned blocks to the same private decoder. Only the output of
-each read is staged. Decoder carryover remains with the process across
+caller-owned blocks to the same decoder. Only the output of each
+read needs private storage. Decoder carryover remains with the process across
 reads, including splits inside a UTF-8 scalar or UTF-16 surrogate pair.
 The asynchronous filter advances ordinary markers at the insertion
 point. Synchronous output leaves them in place. Custom filters still
@@ -3036,6 +3036,50 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 100 | 14.256 | 1.474 |
 | 500 | 67.331 | 1.439 |
 | 1024 | 127.891 | 1.316 |
+
+### Streaming Unicode process output
+
+For resolved UTF-8 and UTF-16, the reader validates the complete prefix
+of each block into private Rope leaves. The default filter splices those
+leaves into the destination. A Lisp filter receives an independent string
+copied from the new leaves. The process owns up to three pending bytes
+for a partial scalar or CRLF, including an odd byte after a high surrogate.
+A nonblocking read without data leaves these bytes intact. At EOF the
+reader attempts the entire remaining block. Malformed input, translation
+tables and post-read hooks still use the general decoder. A raw byte
+escape can force the destination out of Unicode storage.
+
+Detection waits for a split UTF-8 signature and preserves the caller's
+marker bias. A later U+FEFF stays in the text. No Elisp or Scheme API
+changes are needed. Profiler events now include a nested `decode` span
+for external blocks inside `filter`. The span includes insertion for the
+fast default filter and string creation for custom filters.
+
+Run the following with the same benchmark file on 0fd0c0b6d1d and this
+revision. Each number is the median of three fresh ARM64 macOS Terminal
+runs, each reporting the median of five deliveries. Each delivery includes
+launching `cat` and reading 1024 lines of 1023 Han characters, one
+supplementary scalar and LF. Custom filters collect strings. Verification
+and concatenation occur outside the timer. These timings include pipe
+scheduling and exclude the cost of downstream Lisp processing.
+
+```sh
+for trial in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(dolist (coding '(utf-8-unix utf-16le-unix))
+              (dolist (mode '(sync async filter))
+                (core-benchmark-process-unicode coding mode)))"
+done
+```
+
+| Encoding | Delivery | Staged ms | Direct ms |
+| --- | --- | ---: | ---: |
+| UTF-8 | Synchronous | 6.461 | 2.097 |
+| UTF-8 | Default filter | 6.128 | 2.058 |
+| UTF-8 | Custom filter | 5.402 | 2.034 |
+| UTF-16LE | Synchronous | 7.148 | 4.008 |
+| UTF-16LE | Default filter | 7.062 | 3.755 |
+| UTF-16LE | Custom filter | 6.077 | 3.761 |
 
 ### Encoding into a separate buffer
 

@@ -1253,7 +1253,7 @@ detect_coding_utf_8 (struct coding_system *coding,
   src += nchars;
 
   if (src == 0	/* BOM should be at the head.  */
-      && src + 3 < src_end	/* BOM is 3-byte long.  */
+      && src + 3 <= src_end	/* BOM is 3-byte long.  */
       && *detection_at (&input, 0) == UTF_8_BOM_1
       && *detection_at (&input, 1) == UTF_8_BOM_2
       && *detection_at (&input, 2) == UTF_8_BOM_3)
@@ -6825,6 +6825,12 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
     {
       Lisp_Object coding_systems
 	= AREF (CODING_ID_ATTRS (coding->id), coding_attr_utf_bom);
+      /* A split signature is inconclusive.  Keep detection enabled
+         while the UTF-8 decoder carries the prefix to the next read.  */
+      if (NILP (coding->src_object) && !(coding->mode & CODING_MODE_LAST_BLOCK)
+          && src_end > 0 && src_end < 3 && input.data[0] == UTF_8_BOM_1
+          && (src_end == 1 || input.data[1] == UTF_8_BOM_2))
+        return;
       /* A pinned Unicode range has one byte per character exactly
          when it is ASCII.  Otherwise probe its signature at offset 0.
          Newlines are resolved on the selected output.  */
@@ -6878,7 +6884,10 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
 			   : EQ (eol_type, Qmac) ? EOL_SEEN_CR
 			   : EOL_SEEN_LF);
 
+      /* Marker bias belongs to the caller, independent of the encoding.  */
+      bool before_markers = coding->insert_before_markers;
       setup_coding_system (found, coding);
+      coding->insert_before_markers = before_markers;
       if (specified_eol != EOL_SEEN_NONE)
 	adjust_coding_eol_type (coding, specified_eol);
     }
@@ -8555,6 +8564,41 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
   return allocated;
 }
 
+/* Find the complete prefix of a nonfinal external block.  Only the
+   trailing scalar can be incomplete.  The Rope builder validates the
+   prefix, and malformed input still goes to the general decoder.  */
+static ptrdiff_t
+unicode_block_prefix (struct coding_system *coding, bool utf16)
+{
+  const unsigned char *data = coding->source;
+  ptrdiff_t n = coding->src_bytes;
+  if (!n || (coding->mode & CODING_MODE_LAST_BLOCK))
+    return n;
+  enum emacs_utf8_eol eol = region_eol_format (coding);
+  bool hold_cr = eol == EMACS_UTF8_CRLF || eol == EMACS_UTF8_AUTO;
+  if (utf16)
+    {
+      n -= n % 2;
+      if (!n)
+        return 0;
+      bool little = CODING_UTF_16_ENDIAN (coding) == utf_16_little_endian;
+      int unit = (data[n - 2 + little] << 8) | data[n - 1 - little];
+      if (UTF_16_HIGH_SURROGATE_P (unit) || (hold_cr && unit == '\r'))
+        n -= 2;
+      return n;
+    }
+  if (hold_cr && data[n - 1] == '\r')
+    return n - 1;
+  ptrdiff_t start = n - 1;
+  while (start && n - start < 4 && UTF_8_EXTRA_OCTET_P (data[start]))
+    --start;
+  int lead = data[start];
+  int width = lead >= 0xc2 && lead <= 0xdf ? 2
+    : lead >= 0xe0 && lead <= 0xef ? 3
+    : lead >= 0xf0 && lead <= 0xf4 ? 4 : 1;
+  return n - start < width ? start : n;
+}
+
 /* Decode a region or an external byte string.  Invalid Unicode and coding
    hooks use the general decoder.  Defer changing the coding ID until
    the entire region has passed validation.  */
@@ -8577,7 +8621,8 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     && EQ (CODING_ATTR_TYPE (attrs), Qraw_text)
     && NILP (CODING_ATTR_POST_READ (attrs))
     && NILP (get_translation_table (attrs, false, NULL));
-  bool utf16 = (coding->mode & CODING_MODE_LAST_BLOCK)
+  bool stream = NILP (coding->src_object);
+  bool utf16 = (stream || (coding->mode & CODING_MODE_LAST_BLOCK))
     && coding_can_read_utf16 (coding)
     && CODING_UTF_16_BOM (coding) != utf_detect_bom;
   if (!raw && !utf16 && !coding_can_read_utf8 (coding))
@@ -8587,7 +8632,13 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   struct text_reader reader = {0};
   struct region_decoder r = { .end = to_byte - from_byte };
-  if (STRINGP (coding->src_object))
+  if (stream)
+    {
+      eassert (!from_byte && !coding->src_multibyte);
+      r.input.data = coding->source;
+      r.end = unicode_block_prefix (coding, utf16);
+    }
+  else if (STRINGP (coding->src_object))
     r.input.data = SDATA (coding->src_object) + from_byte;
   else
     {
@@ -8603,12 +8654,13 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     {
       struct emacs_utf8_format format = coding_utf8_input_format (coding);
       part->rope = emacs_rope_from_utf16_reader (
-        read_region_utf16, &r, coding->src_chars,
+        read_region_utf16, &r, stream ? r.end : coding->src_chars,
         CODING_UTF_16_ENDIAN (coding) == utf_16_little_endian,
         &format, &allocated);
       if (part->rope)
         {
-          CODING_UTF_16_BOM (coding) = utf_without_bom;
+          if (r.end)
+            CODING_UTF_16_BOM (coding) = utf_without_bom;
           coding_record_utf8_eol (coding, &format);
         }
     }
@@ -8651,6 +8703,22 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
   coding->produced = part->bytes;
   coding->consumed = coding->src_bytes;
   coding->consumed_char = coding->src_chars;
+  if (stream)
+    {
+      /* Commit the prefix and decoder state together, after validation.
+         A split signature has no complete prefix and must be retried.  */
+      if (!utf16 && r.end)
+        CODING_UTF_8_BOM (coding) = utf_without_bom;
+      ptrdiff_t tail = coding->src_bytes - r.end;
+      eassert (0 <= tail && tail <= 3);
+      coding->carryover_bytes = tail;
+      coding->consumed_char = r.end;
+      if (tail)
+        memcpy (coding->carryover, coding->source + r.end, tail);
+      record_conversion_result (coding, tail ? CODING_RESULT_INSUFFICIENT_SRC
+                                             : CODING_RESULT_SUCCESS);
+      return fragment;
+    }
   record_conversion_result (coding, r.decoded_text
                             ? CODING_RESULT_INVALID_SRC : CODING_RESULT_SUCCESS);
   return fragment;
@@ -8810,6 +8878,8 @@ decode_coding_object (struct coding_system *coding,
   Lisp_Object old_deactivate_mark;
   Lisp_Object fragment = Qnil;
   bool private_input = false;
+  if (NILP (src_object))
+    jank_scope (JANK_DECODE);
   struct text_reader *reader = NULL;
 #ifdef EMACS_CORE
   struct text_reader input;
@@ -8944,6 +9014,21 @@ decode_coding_object (struct coding_system *coding,
     detect_coding (coding, NULL);
   attrs = CODING_ID_ATTRS (coding->id);
 
+#ifdef EMACS_CORE
+  if (NILP (src_object) && EQ (dst_object, Qt) && !CODING_FOR_UNIBYTE (coding))
+    {
+      fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
+                                          dst_object);
+      if (!NILP (fragment))
+        {
+          coding->dst_multibyte = true;
+          coding->dst_object = Finternal__snapshot_copy_text (fragment, Qnil, Qnil);
+          Vdeactivate_mark = old_deactivate_mark;
+          unbind_to (count, coding->dst_object);
+          return;
+        }
+    }
+#endif
   if (EQ (dst_object, Qt)
       || (! NILP (CODING_ATTR_POST_READ (attrs))
 	  && NILP (dst_object)))
@@ -8987,11 +9072,17 @@ decode_coding_object (struct coding_system *coding,
     }
 
 #ifdef EMACS_CORE
+  bool stage_output = BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
+    && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
+    && (NILP (src_object) || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
+    && !XBUFFER (dst_object)->text->inhibit_shrinking
+    && buffer_text_rope (XBUFFER (dst_object));
   /* Borrow string bytes only after destination hooks.  A hook can
      mutate the string or trigger GC.  The builder copies the selected
      bytes into private leaves before any further Lisp call.  */
-  if (STRINGP (src_object) && BUFFERP (dst_object)
-      && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
+  if ((STRINGP (src_object) && BUFFERP (dst_object)
+       && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
+      || (NILP (src_object) && stage_output))
     {
       fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
                                           dst_object);
@@ -9005,12 +9096,7 @@ decode_coding_object (struct coding_system *coding,
         error ("Destination encoding changed while preparing region decoding");
       insert_decoded_snapshot (fragment, coding->insert_before_markers);
     }
-  else if (BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
-           && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
-           && (NILP (src_object)
-               || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
-           && !XBUFFER (dst_object)->text->inhibit_shrinking
-           && buffer_text_rope (XBUFFER (dst_object)))
+  else if (stage_output)
     {
       /* Destination hooks have finished.  A nil source denotes a
          caller-owned block (including process output).  Keep decoder
