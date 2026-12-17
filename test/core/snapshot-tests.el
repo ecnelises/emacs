@@ -18,7 +18,8 @@
     ;; so the test does not retain the superseded root itself.
     (should (= 1 (hash-table-count weak)))
     (with-current-buffer view
-      (narrow-to-region 1 3))
+      (narrow-to-region 1 3)
+      (puthash 'slice (internal--buffer-snapshot) weak))
     ;; A live clone must not retain a superseded base root.
     (insert "!")
     (cf-emacs-buffer-snapshot)
@@ -39,6 +40,37 @@
       (when (buffer-live-p base) (kill-buffer base)))
     (should-not (internal--snapshot-root base))
     (should-not (internal--snapshot-root view))))
+
+(ert-deftest core-snapshot-restricted-storage ()
+  (with-temp-buffer
+    (insert "a前😀後😀z")
+    (let* ((base (current-buffer))
+           (root (internal--buffer-snapshot))
+           (view (make-indirect-buffer base " *restricted-view*" t)))
+      (with-current-buffer view
+        (narrow-to-region 2 4)
+        (let ((first (internal--buffer-snapshot)))
+          (garbage-collect)
+          (should (eq first (internal--snapshot-restrict root)))
+          (with-current-buffer base
+            (should (eq root (internal--buffer-snapshot)))
+            (save-restriction
+              (narrow-to-region 2 4)
+              (should (eq first (internal--buffer-snapshot)))
+              ;; Same revision, character count and byte count.
+              (widen)
+              (narrow-to-region 4 6)
+              (should (equal "後😀" (internal--snapshot-copy-text
+                                      (internal--buffer-snapshot) 0 2)))))
+          (should (equal "前😀" (internal--snapshot-copy-text
+                                  (internal--buffer-snapshot) 0 2)))
+          (goto-char 2)
+          (delete-char 1)
+          (insert "中")
+          (should-not (internal--snapshot-restrict root))
+          (should (equal "中😀" (internal--snapshot-copy-text
+                                  (internal--buffer-snapshot) 0 2)))
+          (should (equal "前😀" (internal--snapshot-copy-text first 0 2))))))))
 
 (ert-deftest core-snapshot-live-substrings ()
   (with-temp-buffer

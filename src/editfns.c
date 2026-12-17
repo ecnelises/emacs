@@ -1711,6 +1711,7 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
   if (!complete)
     (void) BUF_BEG_ADDR (owner);
+  owner->snapshot_restriction_ = Qnil;
   owner->snapshot_root_ = result;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Once the complete root is visible, readers can reconstruct a raw
@@ -1775,7 +1776,7 @@ publish_buffer_root (struct buffer *owner, Lisp_Object root)
   eassert (!owner->base_buffer);
   if (NILP (root))
     {
-      owner->snapshot_root_ = Qnil;
+      owner->snapshot_root_ = owner->snapshot_restriction_ = Qnil;
       if (owner->text->snapshot_history)
         owner->text->snapshot_history->version = 0;
       return;
@@ -1915,6 +1916,19 @@ edit history intact so a subsequent full capture can replay changes.  */)
   if (BEGV == old->begin && ZV - BEGV == old->characters)
     return old->bytes == ZV_BYTE - BEGV_BYTE ? storage : Qnil;
 
+  /* Only memoize slices of the published root.  A caller can supply
+     another slice as STORAGE, which must not form a retention chain.  */
+  struct buffer *owner = XBUFFER (old->source);
+  bool published = EQ (storage, BVAR (owner, snapshot_root));
+  Lisp_Object cached = BVAR (owner, snapshot_restriction);
+  if (published && !NILP (cached))
+    {
+      const struct Lisp_Snapshot *view = XSNAPSHOT (cached);
+      if (view->version == CHARS_MODIFF && view->begin == BEGV
+          && view->characters == ZV - BEGV && view->bytes == ZV_BYTE - BEGV_BYTE)
+        return cached;
+    }
+
   size_t start = BEGV - old->begin, end = ZV - old->begin;
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&storage, 1);
@@ -1929,7 +1943,10 @@ edit history intact so a subsequent full capture can replay changes.  */)
       return unbind_to (roots, Qnil);
     }
   eassert (emacs_rope_end (s->rope).byte == ZV_BYTE - BEGV_BYTE);
-  return unbind_to (roots, bind_snapshot (s, allocated));
+  Lisp_Object result = bind_snapshot (s, allocated);
+  if (published)
+    owner->snapshot_restriction_ = result;
+  return unbind_to (roots, result);
 }
 
 /* Indirect buffers can publish different restrictions at the same tick.

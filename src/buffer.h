@@ -339,6 +339,9 @@ struct buffer
 
   /* Last published immutable text, traced with its base buffer.  */
   Lisp_Object snapshot_root_;
+  /* One restricted view of that root, shared across indirect buffers.
+     Replacing the root drops both references together.  */
+  Lisp_Object snapshot_restriction_;
 
   /* The name of the file visited in this buffer, or nil.  */
   Lisp_Object filename_;

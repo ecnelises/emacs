@@ -1305,4 +1305,24 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                          mib (* 1000 (float-time (time-subtract edited start)))
                          (* 1000 (float-time (time-subtract done start))))))))))
 
+(defun core-benchmark-narrow-snapshot (mib)
+  "Time repeated captures inside the first and last leaves of MIB MiB."
+  (with-temp-buffer
+    (let ((block (apply #'concat (make-list 4096 (concat (make-string 252 ?a) "漢\n")))))
+      (dotimes (_ mib) (insert block)))
+    (internal--buffer-snapshot)
+    (narrow-to-region 2 (1- (point-max)))
+    (let ((first (internal--buffer-snapshot))
+          (gc-cons-threshold most-positive-fixnum)
+          times last)
+      (dotimes (_ 5)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (dotimes (_ 100) (setq last (internal--buffer-snapshot)))
+          (push (* 1000 (float-time (time-since start))) times)))
+      (unless (and last (equal "a" (internal--snapshot-copy-text last 0 1)))
+        (error "Wrong restricted snapshot"))
+      (princ (format "%d MiB, 100 captures median %.4f ms, reused %s\n"
+                     mib (nth 2 (sort times #'<)) (eq first last))))))
+
 ;;; transaction-benchmark.el ends here

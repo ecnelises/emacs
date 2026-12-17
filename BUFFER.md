@@ -175,6 +175,39 @@ loops in `(core-benchmark-view-switch 100000)` from
 `test/core/transaction-benchmark.el`. The benchmark excludes setup,
 redisplay and verification.
 
+### Repeated restricted snapshots
+
+The base buffer traces one slice of its published root. Indirect buffers
+share this slot. After checking the enclosing root and revision, the
+editor matches the first character, character count and byte count.
+An unchanged restriction takes constant time to capture again. Publishing
+or clearing the root drops the slice. Cloning and dumping omit the slot.
+Explicit caller slices never acquire child caches. Full captures still
+return the published root and preserve its edit history.
+
+Run the following from the checkout with a Terminal build. For a baseline,
+run the same benchmark file with the editor from `6c15cb9b28a`.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-narrow-snapshot '(1 16 100 500 1024))"
+```
+
+Median milliseconds for 100 native captures over five batches on macOS,
+excluding initial capture and GC, with ASCII and CJK in each 256-byte row.
+
+| MiB | Before | After |
+| ---: | ---: | ---: |
+| 1 | 0.481 | 0.017 |
+| 16 | 0.521 | 0.015 |
+| 100 | 0.643 | 0.013 |
+| 500 | 1.041 | 0.013 |
+| 1024 | 1.431 | 0.013 |
+
+The first capture after an edit or a change of slice still builds a range
+directory and handles partial leaves. Alternating between two distinct
+restrictions misses this cache. Elisp and Scheme need no migration.
+
 ## Live positions
 
 `Buffer::track` returns a live handle. `position()` and `byte_position()`

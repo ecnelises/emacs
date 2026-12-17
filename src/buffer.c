@@ -759,7 +759,8 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
 
       /* Don't touch the `name' which should be unique for every buffer.  */
       if (offset == PER_BUFFER_VAR_OFFSET (name)
-          || offset == PER_BUFFER_VAR_OFFSET (snapshot_root))
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_root)
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_restriction))
 	continue;
 
       obj = per_buffer_value (from, offset);
@@ -2167,7 +2168,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
 
   bset_last_name (b, BVAR (b, name));
   bset_name (b, Qnil);
-  b->snapshot_root_ = Qnil;
+  b->snapshot_root_ = b->snapshot_restriction_ = Qnil;
 
   block_input ();
   if (b->base_buffer)
@@ -3111,7 +3112,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
   /* Binary edits have no Unicode root.  The fallback converter can
      attempt capture once all views agree on character boundaries.  */
   if (NILP (flag))
-    current_buffer->snapshot_root_ = Qnil;
+    current_buffer->snapshot_root_ = current_buffer->snapshot_restriction_ = Qnil;
   else if (initialized && Z == BEG)
     initialize_empty_snapshot (current_buffer);
   else if (initialized && !current_buffer_rope ())
@@ -5054,6 +5055,7 @@ init_buffer_once (void)
   bset_name (&buffer_local_flags, make_fixnum (0));
   bset_last_name (&buffer_local_flags, make_fixnum (0));
   buffer_local_flags.snapshot_root_ = make_fixnum (0);
+  buffer_local_flags.snapshot_restriction_ = make_fixnum (0);
   bset_mark (&buffer_local_flags, make_fixnum (0));
   bset_local_var_alist (&buffer_local_flags, make_fixnum (0));
   bset_keymap (&buffer_local_flags, make_fixnum (0));
