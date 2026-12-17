@@ -2119,6 +2119,32 @@
       (kill-buffer buf)
       (delete-file file))))
 
+(ert-deftest core-snapshot-file-direct-small ()
+  (ert-with-temp-file path
+    (dolist (coding '(utf-8-unix utf-8 utf-8-with-signature-dos))
+      (let ((coding-system-for-read coding)
+            (coding-system-for-write coding)
+            (text "漢𠀀\0\nか\u3099한\n"))
+        (write-region text nil path nil 'silent)
+        (dolist (visit '(nil t))
+          (with-temp-buffer
+            (let ((end (copy-marker 1 t)))
+              (should (= (length text) (cadr (insert-file-contents path visit))))
+              (should (= (point) 1))
+              (should (= end (point-max)))
+              (should (zerop (gap-size)))
+              (should (internal--buffer-view-deferred-p))
+              (let ((root (core-snapshot--published text)))
+                (erase-buffer)
+                ;; Avoid a modified-file prompt in interactive Cocoa tests.
+                (set-buffer-modified-p nil)
+                (garbage-collect)
+                (should (equal text (internal--snapshot-copy-text root)))))))))
+    (with-temp-buffer
+      (let ((coding-system-for-read 'core-missing-coding))
+        (should-error (insert-file-contents path) :type 'coding-system-error)
+        (should (zerop (buffer-size)))))))
+
 (ert-deftest core-snapshot-file-direct-range ()
   (let* ((coding-system-for-read 'utf-8-unix)
          (coding-system-for-write 'utf-8-unix)
@@ -2164,17 +2190,17 @@
 
 (ert-deftest core-snapshot-file-direct-eof ()
   (let ((coding-system-for-read 'utf-8-unix)
-        (coding-system-for-write 'utf-8-unix)
-        (seed (make-string (ash 1 20) ?x)))
-    (ert-with-temp-file path
-      (dolist (actual (list "" "新𠀀" (concat seed "한字")))
-        (write-region seed nil path nil 'silent)
-        (with-temp-buffer
-          (let ((before-change-functions
-                 (list (lambda (&rest _)
-                         (write-region actual nil path nil 'silent)))))
-            (should (= (length actual) (cadr (insert-file-contents path))))
-            (should (equal actual (buffer-string)))))))))
+        (coding-system-for-write 'utf-8-unix))
+    (dolist (seed (list "1234567" (make-string (ash 1 20) ?x)))
+      (ert-with-temp-file path
+        (dolist (actual (list "" "新𠀀" (concat seed "한字")))
+          (write-region seed nil path nil 'silent)
+          (with-temp-buffer
+            (let ((before-change-functions
+                   (list (lambda (&rest _)
+                           (write-region actual nil path nil 'silent)))))
+              (should (= (length actual) (cadr (insert-file-contents path))))
+              (should (equal actual (buffer-string))))))))))
 
 (ert-deftest core-snapshot-file-direct-fallback ()
   (let ((coding-system-for-read 'utf-8-unix)

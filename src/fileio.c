@@ -4308,7 +4308,7 @@ read_utf8_block (void *context, unsigned char *out, size_t capacity)
 static Lisp_Object
 read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
                  Lisp_Object filename, struct coding_system *coding,
-                 bool reload)
+                 bool reload, size_t estimate)
 {
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -4346,8 +4346,9 @@ read_utf8_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
         }
     }
   if (!reload)
-    part->rope = emacs_rope_from_reader (read_utf8_block, &input, length,
-                                         coding ? &format : NULL, &allocated);
+    part->rope = emacs_rope_from_sized_reader (
+      read_utf8_block, &input, length, estimate, coding ? &format : NULL,
+      &allocated);
   *curpos += input.bytes;
   if (input.error)
     report_file_errno ("Read error", filename, input.error);
@@ -5063,7 +5064,8 @@ by calling `format-decode', which see.  */)
                   if (curpos != first)
                     curpos = xlseek (fd, first, SEEK_SET, orig_filename);
                   fragment = read_utf8_range (fd, last - first, &curpos,
-                                              orig_filename, NULL, false);
+                                              orig_filename, NULL, false,
+                                              last - first);
                 }
             }
 #endif
@@ -5146,7 +5148,7 @@ by calling `format-decode', which see.  */)
           off_t start = curpos, wanted = end_offset - start;
           ptrdiff_t length = min (wanted, STRING_BYTES_BOUND);
           fragment = read_utf8_range (fd, length, &curpos, orig_filename,
-                                      &coding, true);
+                                      &coding, true, length);
           if (!NILP (fragment))
             {
               if (curpos - start == length && wanted > length)
@@ -5362,16 +5364,17 @@ by calling `format-decode', which see.  */)
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* A resolved UTF-8 decoder can read straight into Rope leaves.
-     Use stat only to choose the path.  A regular file may grow or
+     Use stat only as a sizing hint.  A regular file may grow or
      shrink between stat and the read, including in a change hook.  */
   if (regular && !replace_handled && total > 0 && !disable_ascii_optimization
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
-      && ((Z == BEG && inserted_estimate >= 1024 * 1024)
-          || (Z != BEG && current_buffer_rope ())))
+      && (current_buffer_rope ()
+          || (Z == BEG && inserted_estimate >= 1024 * 1024)))
     {
       if (NILP (coding_system) && !NILP (Vcoding_system_for_read))
         {
           coding_system = Vcoding_system_for_read;
+          CHECK_CODING_SYSTEM (coding_system);
           setup_coding_system (coding_system, &coding);
           set_coding_system = true;
         }
@@ -5382,8 +5385,9 @@ by calling `format-decode', which see.  */)
             {
               off_t pos = start;
               ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE + 1);
+              size_t estimate = min (limit, max (0, inserted_estimate));
               fragment = read_utf8_range (fd, limit, &pos, orig_filename,
-                                          &coding, false);
+                                          &coding, false, estimate);
               if (!NILP (fragment))
                 {
                   record_gc_roots (&fragment, 1);

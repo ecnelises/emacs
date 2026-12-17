@@ -1069,7 +1069,8 @@ matches_run (const emacs_rope &base, size_t pos, Bytes bytes)
 emacs_rope *
 read_rope (emacs_utf8_reader read, void *context, size_t limit,
            emacs_utf8_format *format, size_t *allocated,
-           const emacs_rope *base, size_t offset, emacs_utf8_eol *retry)
+           const emacs_rope *base, size_t offset, emacs_utf8_eol *retry,
+           size_t estimate = SIZE_MAX)
 try
   {
     *allocated = 0;
@@ -1161,7 +1162,11 @@ try
     size_t carry = 0;
     while (limit)
       {
+        // Allow one byte of lookahead for growth.  Leave room for a
+        // signature and at least one complete scalar before any carry.
         size_t capacity = std::min (limit, block);
+        if (estimate < block)
+          capacity = std::min (capacity, std::max<size_t> (8, estimate + 1));
         auto data = std::move (scratch);
         if (!data)
           data.reset (new unsigned char[capacity]);
@@ -1202,6 +1207,8 @@ try
               }
           }
         limit -= n;
+        if (estimate != SIZE_MAX)
+          estimate = n < estimate ? estimate - n : SIZE_MAX;
         if (strip)
           {
             strip = false;
@@ -1286,6 +1293,15 @@ emacs_rope_from_reader (emacs_utf8_reader read, void *context, size_t limit,
                         emacs_utf8_format *format, size_t *allocated)
 {
   return read_rope (read, context, limit, format, allocated, nullptr, 0, nullptr);
+}
+
+emacs_rope *
+emacs_rope_from_sized_reader (emacs_utf8_reader read, void *context, size_t limit,
+                              size_t estimate, emacs_utf8_format *format,
+                              size_t *allocated)
+{
+  return read_rope (read, context, limit, format, allocated, nullptr, 0, nullptr,
+                    estimate);
 }
 
 emacs_rope *

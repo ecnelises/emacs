@@ -262,4 +262,33 @@ Use `compact' to delete the middle three quarters and measure GC and undo."
                 (princ (format "%d MiB %.3f ms\n" mib ms))))))
       (delete-file path))))
 
+(defun core-benchmark-small-file (bytes repeats)
+  "Report median microseconds per fresh UTF-8 read over five REPEATS batches."
+  (let* ((coding-system-for-write 'utf-8-unix)
+         (coding-system-for-read 'utf-8-unix)
+         (gc-cons-threshold most-positive-fixnum)
+         (text (with-temp-buffer
+                 (insert "汉𠀀\n")
+                 (while (< (buffer-size) (* 3 (/ bytes 8)))
+                   (insert-buffer-substring (current-buffer)))
+                 (concat (buffer-substring 1 (1+ (* 3 (/ bytes 8))))
+                         (make-string (% bytes 8) ?a))))
+         (path (make-temp-file "rope-small" nil nil text))
+         samples gap)
+    (unwind-protect
+        (progn
+          (dotimes (_ 5)
+            (garbage-collect)
+            (let ((start (current-time)))
+              (dotimes (_ repeats)
+                (with-temp-buffer
+                  (unless (and (= (length text) (cadr (insert-file-contents path)))
+                               (internal--buffer-view-deferred-p))
+                    (error "Unexpected file load"))
+                  (setq gap (gap-size))))
+              (push (/ (* 1e6 (float-time (time-since start))) repeats) samples)))
+          (princ (format "%d bytes %.2f us gap=%d\n"
+                         bytes (nth 2 (sort samples #'<)) gap)))
+      (delete-file path))))
+
 ;;; buffer-load-benchmark.el ends here

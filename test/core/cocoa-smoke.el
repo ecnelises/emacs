@@ -1564,6 +1564,7 @@
                           core-snapshot-encode-destination core-snapshot-encode-killed-source
                           core-snapshot-growth-reentrant-undo
                           core-snapshot-middle-edits
+                          core-snapshot-file-direct-small
                           core-snapshot-file-direct-range
                           core-snapshot-file-direct-eof
                           core-snapshot-file-direct-fallback

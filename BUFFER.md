@@ -3075,10 +3075,11 @@ the peak measurements show no substantial memory improvement.
 
 On the default macOS and Linux builds, a seekable regular file with
 resolved `utf-8` or `utf-8-with-signature` coding and no translation
-table or post-read hook can use the same leaf reader as a reload. An initial read into empty multibyte text qualifies
-when the estimated range is at least 1 MiB. A nonempty destination with
-a complete current root can also accept shorter reads. The estimate only selects the path. The
-reader honors END or EOF even if a before-change hook has changed the
+table or post-read hook can use the same leaf reader as a reload.
+A complete current root qualifies even on the first short read into
+an empty buffer. Without a root, an empty multibyte destination still
+requires an estimate of at least 1 MiB. The reader honors END or EOF
+even if a before-change hook has changed the
 file size. Reloads with a precomputed suffix still require an exact read.
 An incomplete or invalid scalar causes a seek back to the start of the
 requested range before the ordinary decoder runs. No partial version is
@@ -3091,6 +3092,45 @@ excludes the initial read into owned leaves. Automatic detection still
 requires staging. A frozen tail run can defer its writable view as well.
 Transferring those pages avoids a second allocation during indexing.
 The original decoding workspace still contributes to peak memory.
+
+#### Small initial reads
+
+`emacs_rope_from_sized_reader` sizes the last expected allocation from
+the remaining raw byte estimate plus one byte to detect growth. Allow
+at least eight bytes for a signature, a complete scalar and lookahead
+unless the requested range ends sooner. Pending bytes count against
+the next block. After exhausting the estimate the reader uses ordinary
+32 KiB blocks. Unexpected truncation can still leave spare capacity.
+Reloads with shared scratch storage retain their fixed block schedule.
+
+Run the following with the macOS Terminal binaries before and after
+this change. Each process reports the median of five batches including
+fresh buffer creation and teardown. The file repeats `汉𠀀` and LF,
+padding the last incomplete row with ASCII. File generation and explicit
+GC run outside the timer.
+
+```sh
+"$EMACS" -Q --batch -l test/core/buffer-load-benchmark.el --eval \
+  '(dolist (n (quote (8 4096 32768 131072 1048575)))
+     (core-benchmark-small-file n (max 10 (min 500 (/ 4194304 n)))))'
+```
+
+Medians of three processes per build in microseconds per read, in
+before/after, after/before, before/after order on warm local storage.
+
+| Input bytes | Previous | Direct | Previous gap bytes | Direct gap bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 18.40 | 19.60 | 12 | 0 |
+| 4096 | 19.25 | 20.90 | 2000 | 0 |
+| 32768 | 27.38 | 28.80 | 2000 | 0 |
+| 131072 | 54.91 | 55.06 | 2000 | 0 |
+| 1048575 | 388.00 | 297.90 | 2000 | 0 |
+
+The previous path already deferred the view after insertion. Gap size
+records logical layout and does not measure RSS. The direct path avoids
+initial writable staging but adds about 1–2 µs on the smallest samples.
+The native reader test also compares retained allocation against the
+unsized reader and checks growth across CRLF and scalar boundaries.
 
 #### Signature and line ending conversion
 

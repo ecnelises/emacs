@@ -864,9 +864,11 @@ For eligible `insert-file-contents` calls the reader now builds an
 immutable version before reserving any writable text. A regular file
 must be seekable, use resolved `utf-8` or `utf-8-with-signature`
 with automatic or fixed line endings and no translation or post-read
-conversion, and either target an empty multibyte buffer
-with at least 1 MiB of estimated input or a nonempty destination with
-a current full Unicode root.
+conversion. A current full Unicode root qualifies at any size, including
+the initial empty root. An empty multibyte buffer without a root still
+qualifies at an estimated 1 MiB or more. The C reader accepts a size
+hint to avoid retaining a whole block for a few bytes. Elisp inspecting
+the old gap after file input should use `buffer-size` for text length.
 Byte ranges can start at nonzero offsets. Invalid UTF-8 causes a rewind
 to the original offset and normal decoding. REPLACE retains its
 separate prefix and suffix matching. No Elisp or Chez API changes

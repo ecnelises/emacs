@@ -54,6 +54,11 @@ struct emacs_rope *emacs_rope_from_reader (emacs_utf8_reader read,
                                           void *context, size_t limit,
                                           struct emacs_utf8_format *format,
                                           size_t *allocated);
+/* ESTIMATE guides leaf allocation only.  Read up to LIMIT or EOF even
+   if the input has changed since its size was measured.  */
+struct emacs_rope *emacs_rope_from_sized_reader (
+  emacs_utf8_reader read, void *context, size_t limit, size_t estimate,
+  struct emacs_utf8_format *format, size_t *allocated);
 /* As above, borrowing BASE during the call to share equal decoded runs
    starting at byte OFFSET.  Initialize RETRY to AUTO.  On a wrong EOL
    prediction this returns NULL and sets RETRY to a new prediction.

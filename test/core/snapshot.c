@@ -74,6 +74,41 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+reader_estimate (void)
+{
+  static const unsigned char raw[] = "\xef\xbb\xbf" "ab𠀀\r\n漢\r\n";
+  static const unsigned char decoded[] = "ab𠀀\n漢\n";
+  const size_t n = sizeof raw - 1;
+  size_t full, allocated;
+  struct emacs_utf8_chunk chunk = {raw, n};
+  struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
+  struct emacs_rope *r = emacs_rope_from_reader (read_chunk, &chunk, SIZE_MAX,
+                                                 &format, &full);
+  CHECK (r && matches (r, decoded, sizeof decoded - 1));
+  emacs_rope_release (r);
+  /* Include boundaries within the four-byte scalar and CRLF, a stale
+     overestimate, and an exact END that truncates a scalar.  */
+  for (size_t estimate = 0; estimate <= n + 1; ++estimate)
+    {
+      chunk = (struct emacs_utf8_chunk) {raw, n};
+      format.eol = EMACS_UTF8_AUTO;
+      r = emacs_rope_from_sized_reader (read_chunk, &chunk, SIZE_MAX,
+                                        estimate, &format, &allocated);
+      CHECK (r && !chunk.size && format.eol == EMACS_UTF8_CRLF);
+      CHECK (matches (r, decoded, sizeof decoded - 1));
+      if (estimate == n)
+        CHECK (allocated + EMACS_ROPE_BLOCK_BYTES / 2 < full);
+      emacs_rope_release (r);
+
+      chunk = (struct emacs_utf8_chunk) {raw, n};
+      CHECK (!emacs_rope_from_sized_reader (read_chunk, &chunk, 8, estimate,
+                                            NULL, &allocated));
+      CHECK (chunk.size == n - 8);
+    }
+  return 0;
+}
+
+static int
 reader_endings (void)
 {
   /* Split a pair across the first boundary.  A late bare LF must still
@@ -1268,6 +1303,9 @@ main (void)
   if (failure)
     return failure;
   failure = reader_sharing ();
+  if (failure)
+    return failure;
+  failure = reader_estimate ();
   if (failure)
     return failure;
   failure = reader_endings ();
