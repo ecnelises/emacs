@@ -225,7 +225,12 @@ does not collapse positions.
 
 In the editor, preparation runs before building the candidate, and
 undo recording can still read the original root. The writer pins the
-candidate across fontification. The new root supplies the byte offset
+candidate across fontification. For equal-length disjoint ranges the
+writer roots both undo payloads and validates the target after each
+capture. Both callbacks and any interruptible raw gap motion finish
+before marking the buffer modified and adding the first change record.
+A failed callback can leave its own edits but adds no exchange records.
+The new root supplies the byte offset
 of the existing gap character position. Only the logical split needs
 updating on an unpinned default layout. Pinned layouts need both ranges
 updated, including the middle when character or byte lengths differ.

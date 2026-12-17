@@ -5710,8 +5710,8 @@ ring.  */)
   prepare_to_modify_buffer (start1, end2, NULL);
   if (current_buffer != XBUFFER (buf) || start1 < BEGV || end2 > ZV)
     error ("Transposition target changed during preparation");
-#ifdef EMACS_CORE
   specpdl_ref refs = SPECPDL_INDEX ();
+#ifdef EMACS_CORE
   Lisp_Object candidate = Qnil;
   struct Lisp_Snapshot *next = begin_buffer_edit ();
   if (next)
@@ -5775,21 +5775,31 @@ ring.  */)
     }
 #endif
 
-  mark_text_modified (start1, end2);
+  /* A fontifier for either range can quit or edit the target.  Keep
+     both payloads private until all callbacks and gap motion succeed.  */
   modiff_count version = CHARS_MODIFF;
-
-  /* Record the original text while the original root is current.
-     Fontification may allocate or replace the interval tree.  */
-  if (len1 == len2 && end1 != start2)
+  bool split = len1 == len2 && end1 != start2;
+  const struct { ptrdiff_t start, start_byte, end, end_byte; } ranges[] =
     {
-      record_change (start1, len1);
-      record_change (start2, len2);
+      { start1, start1_byte, split ? end1 : end2, split ? end1_byte : end2_byte },
+      { start2, start2_byte, end2, end2_byte }
+    };
+  Lisp_Object saved[2] = { Qnil, Qnil };
+  int count = split ? 2 : 1;
+  if (!EQ (BVAR (current_buffer, undo_list), Qt)
+      || !NILP (Vbuffer_access_fontify_functions))
+    {
+      record_gc_roots (&buf, 1);
+      record_gc_roots (saved, count);
+      for (int i = 0; i < count; ++i)
+        {
+          saved[i] = make_undo_text (ranges[i].start, ranges[i].start_byte,
+                                     ranges[i].end, ranges[i].end_byte, NULL);
+          if (current_buffer != XBUFFER (buf) || version != CHARS_MODIFF
+              || start1 < BEGV || end2 > ZV)
+            error ("Transposition target changed during undo recording");
+        }
     }
-  else
-    record_change (start1, end2 - start1);
-  if (current_buffer != XBUFFER (buf) || version != CHARS_MODIFF
-      || start1 < BEGV || end2 > ZV)
-    error ("Transposition target changed during undo recording");
 
   /* Moving the compatibility gap can quit.  Do it before clearing
      properties, after any fontification that might move it again.  */
@@ -5802,6 +5812,14 @@ ring.  */)
           move_gap_both (start1, start1_byte);
         else
           move_gap_both (end2, end2_byte);
+      }
+
+  mark_text_modified (start1, end2);
+  if (!EQ (BVAR (current_buffer, undo_list), Qt))
+    for (int i = 0; i < count; ++i)
+      {
+        record_delete (ranges[i].start, saved[i], false);
+        record_insert (ranges[i].start, ranges[i].end - ranges[i].start);
       }
 
   cur_intv = buffer_intervals (current_buffer);
@@ -5896,8 +5914,8 @@ ring.  */)
 #ifdef EMACS_CORE
   if (next)
     publish_buffer_edit (candidate);
-  unbind_to (refs, Qnil);
 #endif
+  unbind_to (refs, Qnil);
 
   if (NILP (leave_markers))
     {

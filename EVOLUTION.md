@@ -711,6 +711,12 @@ uses Elisp change records. Eligible records share the intervening
 text with the old root. With undo disabled and no fontification callback, the editor
 skips the unused undo string.
 
+Access fontifiers run before the exchange marks the buffer modified.
+A fontifier that needs to inspect the original text can still do so.
+Limit changes to properties. A recursive text edit cancels the exchange
+and retains its own undo history. A failure in the second range leaves
+no undo record for the first range.
+
 The editor now computes the gap's byte offset in the new root without
 requesting the old byte array. On the default backend the same publication
 rule applies to exchanges, translations, substitutions, case conversions
