@@ -2583,6 +2583,42 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 The first new 500 MiB trial took 1.497 ms. In an ARM64 Linux VM the
 100 MiB median was 0.017 ms. These timings cover only a small selection.
 
+### Raw text between Unicode buffers
+
+For a complete region with a Unicode root and a multibyte buffer
+destination, raw text decoding can share a detached Rope slice. This
+includes `no-conversion`. DOS and Mac decoding reuse the UTF-8 Rope
+newline operations. Automatic newline detection looks only inside the
+slice. A bare LF can still change the decision after several CRLFs.
+The fragment survives destination hooks that edit the source. An
+in-place preparation hook that changes the buffer's multibyte mode
+invalidates the prepared conversion.
+
+String results, unibyte destinations, unrooted input, unresolved
+character encodings and custom conversions still use the general
+decoder. That path can require a contiguous copy of the selection.
+Raw text consumes a block once even if conversion to unibyte reports
+an invalid source character. A trailing CR waits for another byte
+only on nonfinal DOS blocks. At EOF it is ordinary data. Elisp callers
+can pass the final CR directly to `decode-coding-region` without
+splitting off the suffix. No Scheme API changes are required.
+
+On ARM64 macOS Terminal the input contains one CRLF per MiB of
+supplementary Han and ASCII. The entire selection is decoded into a
+separate multibyte buffer. Medians of five trials are in milliseconds,
+before at `ca641edd07e` and after sharing the slice.
+
+| MiB | Unix before / after | DOS before / after | Automatic before / after |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.340 / 0.005 | 0.743 / 0.031 | 0.697 / 0.075 |
+| 16 | 5.105 / 0.004 | 13.968 / 0.433 | 14.906 / 1.131 |
+| 100 | 33.417 / 0.008 | 64.231 / 2.659 | 87.563 / 6.972 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (m '(1 16 100)) (dolist (c '(raw-text-unix raw-text-dos raw-text)) (core-benchmark-raw-region m c)))"
+```
+
 ### UTF-8 region decoding
 
 For `utf-8-unix` the editor can take a detached slice of the current

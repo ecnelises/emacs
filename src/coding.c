@@ -5395,7 +5395,7 @@ decode_coding_raw_text (struct coding_system *coding,
   coding->chars_at_source = 1;
   coding->consumed_char = coding->src_chars;
   coding->consumed = coding->src_bytes;
-  if (eol_dos
+  if (eol_dos && !(coding->mode & CODING_MODE_LAST_BLOCK)
       && coding->src_bytes > 0	/* empty source text? */
       && coding->source[coding->src_bytes - 1] == '\r')
     {
@@ -7491,6 +7491,11 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       coding->decoder (coding, &input);
       coding_set_destination (coding);
       carryover = produce_chars (coding, translation_table, 0);
+      /* Raw text consumes the block in one pass.  Conversion to unibyte
+         can report invalid input, masking a pending CR at the end.
+         Never replay the prefix.  Leave the CR for carryover below.  */
+      if (coding->chars_at_source)
+        break;
       if (coding->annotated)
 	produce_annotation (coding, pos);
       for (i = 0; i < carryover; i++)
@@ -8312,15 +8317,21 @@ utf8_signature_size (struct coding_system *coding,
   return 0;
 }
 
+static enum emacs_utf8_eol
+region_eol_format (struct coding_system *coding)
+{
+  Lisp_Object type = CODING_ID_EOL_TYPE (coding->id);
+  return inhibit_eol_conversion ? EMACS_UTF8_LF
+    : VECTORP (type) ? EMACS_UTF8_AUTO
+    : EQ (type, Qdos) ? EMACS_UTF8_CRLF
+    : EQ (type, Qmac) ? EMACS_UTF8_CR : EMACS_UTF8_LF;
+}
+
 struct emacs_utf8_format
 coding_utf8_input_format (struct coding_system *coding)
 {
-  Lisp_Object type = CODING_ID_EOL_TYPE (coding->id);
   return (struct emacs_utf8_format) {
-    .eol = inhibit_eol_conversion ? EMACS_UTF8_LF
-      : VECTORP (type) ? EMACS_UTF8_AUTO
-      : EQ (type, Qdos) ? EMACS_UTF8_CRLF
-      : EQ (type, Qmac) ? EMACS_UTF8_CR : EMACS_UTF8_LF,
+    .eol = region_eol_format (coding),
     .strip_bom = CODING_UTF_8_BOM (coding) == utf_with_bom
   };
 }
@@ -8377,13 +8388,25 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
    hooks use the general decoder.  Defer changing the coding ID until
    the entire region has passed UTF-8 validation.  */
 static Lisp_Object
-decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
-                      ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
-                      Lisp_Object dst)
+decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
+                         ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
+                         Lisp_Object dst)
 {
-  if (from == to || !coding_can_read_utf8 (coding)
-      || !(EQ (dst, Qt) || (BUFFERP (dst)
-                            && !NILP (BVAR (XBUFFER (dst), enable_multibyte_characters)))))
+  bool multi = BUFFERP (dst)
+    && !NILP (BVAR (XBUFFER (dst), enable_multibyte_characters));
+  if (from == to || (!multi && !EQ (dst, Qt)))
+    return Qnil;
+
+  /* Raw text preserves internal bytes between multibyte buffers.
+     String results can be unibyte.  Undecided also uses the raw
+     decoder until detection and must not take this shortcut.  */
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  bool raw = multi && BUFFERP (coding->src_object)
+    && (coding->mode & CODING_MODE_LAST_BLOCK)
+    && EQ (CODING_ATTR_TYPE (attrs), Qraw_text)
+    && NILP (CODING_ATTR_POST_READ (attrs))
+    && NILP (get_translation_table (attrs, false, NULL));
+  if (!raw && !coding_can_read_utf8 (coding))
     return Qnil;
 
   struct Lisp_Snapshot *part
@@ -8399,15 +8422,17 @@ decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
       r.input.start = from_byte;
       r.input.multibyte = coding->src_multibyte;
     }
-  struct emacs_utf8_format format = coding_utf8_input_format (coding);
+  if (raw && !reader.root)
+    return Qnil;
   size_t allocated;
   if (reader.root)
     {
-      int eol = format.eol == EMACS_UTF8_AUTO
+      enum emacs_utf8_eol format = region_eol_format (coding);
+      int eol = format == EMACS_UTF8_AUTO
         ? detect_eol (&r.input, r.end, coding_category_raw_text, true)
-        : utf8_eol_type (format.eol);
+        : utf8_eol_type (format);
       part->rope = emacs_rope_slice (reader.root, from - BEG, to - BEG, &allocated);
-      r.decoded_text = r.input.multibyte;
+      r.decoded_text = !raw && r.input.multibyte;
       if (part->rope)
         {
           allocated += normalize_utf8_rope (part, eol);
@@ -8417,6 +8442,7 @@ decode_utf8_fragment (struct coding_system *coding, ptrdiff_t from,
     }
   else
     {
+      struct emacs_utf8_format format = coding_utf8_input_format (coding);
       if (r.input.multibyte)
         {
           r.byte = utf8_signature_size (coding, &r.input, r.end);
@@ -8615,7 +8641,8 @@ decode_coding_object (struct coding_system *coding,
     {
       set_buffer_internal (XBUFFER (src_object));
 #ifdef EMACS_CORE
-      fragment = decode_utf8_fragment (coding, from, from_byte, to, to_byte, dst_object);
+      fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
+                                          dst_object);
       if (!NILP (fragment))
         {
           record_gc_roots (&fragment, 1);
@@ -8632,8 +8659,10 @@ decode_coding_object (struct coding_system *coding,
 	  saved_pt = PT, saved_pt_byte = PT_BYTE;
 	  TEMP_SET_PT_BOTH (from, from_byte);
           modiff_count version = CHARS_MODIFF;
+          bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
           prepare_to_modify_buffer (from, to, NULL);
           if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+              || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters))
               || from < BEGV || to > ZV)
             error ("Buffer changed while preparing region decoding");
           TEMP_SET_PT_BOTH (from, from_byte);
@@ -8641,7 +8670,6 @@ decode_coding_object (struct coding_system *coding,
           /* Region conversions replace one range.  Only process
              insertion requests insertion before markers.  */
           eassert (!coding->insert_before_markers);
-          bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
           Lisp_Object replacement = fragment;
           if (NILP (fragment))
             {
@@ -8750,7 +8778,8 @@ decode_coding_object (struct coding_system *coding,
   if (STRINGP (src_object) && BUFFERP (dst_object)
       && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
     {
-      fragment = decode_utf8_fragment (coding, from, from_byte, to, to_byte, dst_object);
+      fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
+                                          dst_object);
       if (!NILP (fragment))
         record_gc_roots (&fragment, 1);
     }

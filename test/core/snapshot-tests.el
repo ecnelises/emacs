@@ -2333,6 +2333,50 @@
             (primitive-undo 1 buffer-undo-list)
             (should (equal (buffer-string) original))))))))
 
+(ert-deftest core-snapshot-raw-final-cr ()
+  ;; Converting a Unicode character to a raw byte reports invalid input.
+  ;; A final CR must not cause the decoder to replay the whole prefix.
+  (with-temp-buffer
+    (insert "漢\r\nx\r")
+    (let ((prefix (decode-coding-region 1 (1- (point-max)) 'raw-text-dos t))
+          (text (decode-coding-region 1 (point-max) 'raw-text-dos t)))
+      (should-not (multibyte-string-p text))
+      (should (equal text (concat prefix "\r")))
+      (should (= (length text) 4))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (let ((target (current-buffer)))
+          (with-temp-buffer
+            (insert "漢\r\nx\r")
+            (should (= 4 (decode-coding-region 1 (point-max) 'raw-text-dos target)))))
+        (should (equal text (buffer-string)))))))
+
+(ert-deftest core-snapshot-raw-slice ()
+  ;; Split CRLF at a leaf boundary.  The final CR is followed by an LF
+  ;; outside the accessible range and must be treated independently.
+  (let ((prefix (concat "𠀀" (make-string 32762 ?a))))
+    (dolist (codec '(raw-text raw-text-unix raw-text-mac raw-text-dos no-conversion))
+      (dolist (tail '("\r\n漢\r" "\r\n漢\n\r" "\r漢\r"))
+        (let (reference)
+          (dolist (gap '(t nil))
+            (with-temp-buffer
+              (when gap (core-test-use-gap))
+              (insert (concat "[" prefix tail "\n]"))
+              (narrow-to-region 2 (- (point-max) 2))
+              (goto-char 3)
+              (buffer-enable-undo)
+              (let* ((old (buffer-string))
+                     (end (copy-marker (point-max) t))
+                     (size (decode-coding-region (point-min) end codec))
+                     (state (list (buffer-string) size last-coding-system-used
+                                  (marker-position end) (point))))
+                (if gap
+                    (setq reference state)
+                  (should (equal state reference))
+                  (should (internal--buffer-view-deferred-p)))
+                (primitive-undo 1 buffer-undo-list)
+                (should (equal old (buffer-string)))))))))))
+
 (ert-deftest core-snapshot-decode-in-place-detection ()
   (dolist (coding '(undecided raw-text raw-text-dos utf-16 utf-8-dos))
     (dolist (body (list "a\r\nb\r" "漢𠀀\r\n" "\0A\0B" (concat (make-string 65537 ?x) "\r\n")))
@@ -5706,16 +5750,17 @@
         (delete-process proc)))))
 
 (ert-deftest core-snapshot-process-decoded ()
-  (dolist (coding '(utf-8-unix utf-16le-unix))
+  (dolist (coding '(utf-8-unix utf-16le-unix raw-text-dos))
     (with-temp-buffer
       (insert "前後")
       (goto-char 2)
       (let* ((fast-read-process-output t)
              (old (internal--buffer-snapshot))
              (marker (copy-marker 2))
-             (text (concat "a𠀀中" (make-string 40000 ?漢) "\n"))
+             (text (if (eq coding 'raw-text-dos) "a\nb\r"
+                     (concat "a𠀀中" (make-string 40000 ?漢) "\n")))
              (bytes (encode-coding-string text coding))
-             (split (if (eq coding 'utf-8-unix) 3 4))
+             (split (pcase coding ('raw-text-dos 2) ('utf-8-unix 3) (_ 4)))
              (proc (make-process :name "snapshot-decode" :command '("cat")
                                  :buffer (current-buffer)
                                  :coding (cons coding 'no-conversion)
@@ -5724,7 +5769,7 @@
             (progn
               (set-marker (process-mark proc) 2)
               (process-send-string proc (substring bytes 0 split))
-              ;; Wait for the ASCII prefix before completing the scalar.
+              ;; Wait for the prefix before completing the scalar or CRLF.
               (let ((deadline (+ (float-time) 5)))
                 (while (and (= 2 (buffer-size)) (< (float-time) deadline))
                   (accept-process-output proc 0.05 nil t)))

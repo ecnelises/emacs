@@ -511,6 +511,38 @@
             (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
                            mib fn (nth 2 (sort samples #'<)) events))))))))
 
+(defun core-benchmark-raw-region (mib codec)
+  "Decode MIB MiB of Unicode with one CRLF per MiB using CODEC."
+  (let* ((block (concat (make-string 262143 ?𠀀) "ab\r\n"))
+         (converted (not (eq codec 'raw-text-unix)))
+         (expected (* mib (- (length block) (if converted 1 0))))
+         (gc-cons-threshold most-positive-fixnum)
+         samples)
+    (with-temp-buffer
+      (insert "前")
+      (dotimes (_ mib) (insert block))
+      (insert "後")
+      (internal--buffer-snapshot)
+      (let ((source (current-buffer)))
+        (dotimes (_ 5)
+          (with-temp-buffer
+            (insert "[]")
+            (goto-char 2)
+            (let ((target (current-buffer)))
+              (garbage-collect)
+              (with-current-buffer source
+                (let* ((start (current-time))
+                       (size (decode-coding-region 2 (1- (point-max)) codec target)))
+                  (push (* 1000 (float-time (time-since start))) samples)
+                  (unless (= size expected) (error "Invalid size %s" size))))
+              (unless (and (= (buffer-size) (+ expected 2))
+                           (= (char-after 2) ?𠀀)
+                           (= (char-before (1- (point-max))) ?\n)
+                           (= (char-before (- (point-max) 2)) (if converted ?b ?\r)))
+                (error "Invalid output")))))))
+    (princ (format "%d MiB %s median %.3f ms\n"
+                   mib codec (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-region-read (mib &optional replace encode)
   "Convert 64 KiB across leaves in MIB MiB, in place if REPLACE is set.
 Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
