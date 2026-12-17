@@ -7040,8 +7040,8 @@ Otherwise it discards the output.  */)
 
    (owner . (offset . length))
 
-   OWNER is a string or immutable snapshot.  Keep the entire unsent
-   range together even when the next write covers just one leaf.  */
+   OWNER is a string, immutable snapshot or private encoder vector.
+   Keep the entire unsent range together even for a single leaf write.  */
 
 static void
 write_queue_push (struct Lisp_Process *p, Lisp_Object obj, const char *buf,
@@ -7086,6 +7086,40 @@ write_queue_pop (struct Lisp_Process *p, Lisp_Object *obj,
 
   return 1;
 }
+
+#ifdef EMACS_CORE
+/* An encoded queue entry owns one reusable output block.  Its source
+   offset advances only on refill.  The queue's offset and length count
+   unsent output bytes, including a partially written scalar or BOM.
+   Capture the format once because filters can change the process coding.  */
+enum send_slot
+  {
+    SEND_ROOT, SEND_BLOCK, SEND_NEXT, SEND_END, SEND_EOL, SEND_UTF16, SEND_LITTLE
+  };
+
+static ptrdiff_t
+refill_process_block (Lisp_Object state, bool signature)
+{
+  size_t next = XFIXNAT (AREF (state, SEND_NEXT));
+  size_t end = XFIXNAT (AREF (state, SEND_END));
+  if (next == end)
+    return 0;
+  struct emacs_unicode_output format = {
+    .eol = XFIXNAT (AREF (state, SEND_EOL)),
+    .utf16 = !NILP (AREF (state, SEND_UTF16)),
+    .little_endian = !NILP (AREF (state, SEND_LITTLE)),
+    .signature = signature
+  };
+  Lisp_Object block = AREF (state, SEND_BLOCK);
+  size_t n = coding_encode_unicode_block (XSNAPSHOT (AREF (state, SEND_ROOT))->rope,
+                                          &next, end, &format, SDATA (block),
+                                          SBYTES (block));
+  if (!n || n == SIZE_MAX)
+    error ("Invalid process input range");
+  ASET (state, SEND_NEXT, make_fixnum (next));
+  return n;
+}
+#endif
 
 /* Send some data to process PROC.
    For a buffer, OFFSET and LEN specify a character range.  Otherwise
@@ -7187,15 +7221,28 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
       offset = 0;
 #ifdef EMACS_CORE
       struct Lisp_Snapshot *root = buffer_text_snapshot (source);
-      if (root && coding_writes_utf8_verbatim (coding)
+      struct emacs_unicode_output format;
+      if (root && first < last
 #ifdef DATAGRAM_SOCKETS
           && !DATAGRAM_CHAN_P (p->outfd)
 #endif
-          )
+          && coding_take_unicode_output (coding, &format))
         {
           XSETPSEUDOVECTOR (object, root, PVEC_SNAPSHOT);
-          offset = first - BEG_BYTE;
-          len = last - first;
+          if (format.utf16 || format.signature || format.eol != EMACS_UTF8_LF)
+            {
+              ptrdiff_t capacity = 4 * min (last - first, EMACS_ROPE_BLOCK_BYTES) + 3;
+              object = CALLN (Fvector, object, make_uninit_string (capacity),
+                              make_fixnum (first - BEG_BYTE),
+                              make_fixnum (last - BEG_BYTE), make_fixnum (format.eol),
+                              format.utf16 ? Qt : Qnil, format.little_endian ? Qt : Qnil);
+              len = refill_process_block (object, format.signature);
+            }
+          else
+            {
+              offset = first - BEG_BYTE;
+              len = last - first;
+            }
         }
       else
 #endif
@@ -7237,6 +7284,9 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
         object = make_unibyte_string (buf, len);
     }
 
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object cur_object = object;
+  record_gc_roots (&cur_object, 1);
   /* If there is already data in the write_queue, put the new data
      in the back of queue.  Otherwise, ignore it.  */
   if (!NILP (p->write_queue))
@@ -7246,7 +7296,6 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
     {
       ptrdiff_t cur_len = -1;
       ptrdiff_t cur_offset;
-      Lisp_Object cur_object;
 
       /* If write_queue is empty, ignore it.  */
       if (!write_queue_pop (p, &cur_object, &cur_offset, &cur_len))
@@ -7263,7 +7312,9 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
           ptrdiff_t batch = cur_len;
           const char *cur_buf;
 #ifdef EMACS_CORE
-          if (PSEUDOVECTORP (cur_object, PVEC_SNAPSHOT))
+          if (VECTORP (cur_object))
+            cur_buf = SSDATA (AREF (cur_object, SEND_BLOCK)) + cur_offset;
+          else if (PSEUDOVECTORP (cur_object, PVEC_SNAPSHOT))
             {
               size_t available;
               const struct emacs_rope *rope = XSNAPSHOT (cur_object)->rope;
@@ -7382,9 +7433,17 @@ send_process (Lisp_Object proc, const char *buf, ptrdiff_t len,
 	    }
 	  cur_offset += written;
 	  cur_len -= written;
+#ifdef EMACS_CORE
+          if (!cur_len && VECTORP (cur_object))
+            {
+              cur_offset = 0;
+              cur_len = refill_process_block (cur_object, false);
+            }
+#endif
 	}
     }
   while (!NILP (p->write_queue));
+  unbind_to (roots, Qnil);
 }
 
 DEFUN ("process-send-region", Fprocess_send_region, Sprocess_send_region,

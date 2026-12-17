@@ -6714,41 +6714,23 @@ write_unicode_runs (int desc, size_t offset, size_t end,
   /* Four bytes per LF in UTF-16 DOS, plus a possible signature.  */
   size_t capacity = 4 * min (end - offset, EMACS_ROPE_BLOCK_BYTES) + 3;
   unsigned char *buf = record_xmalloc (capacity);
-  size_t prefix = 0;
-  if (format.signature)
-    {
-      if (format.utf16)
-        {
-          buf[format.little_endian] = 0xfe;
-          buf[!format.little_endian] = 0xff;
-          prefix = 2;
-        }
-      else
-        {
-          memcpy (buf, "\xef\xbb\xbf", 3);
-          prefix = 3;
-        }
-    }
   bool ok = true;
   while (offset < end)
     {
-      intmax_t token = jank_begin (JANK_ENCODE);
-      size_t n = emacs_rope_encode (reader.root, &offset, end, format,
-                                    buf + prefix, capacity - prefix);
-      jank_end (token);
+      size_t n = coding_encode_unicode_block (reader.root, &offset, end,
+                                              &format, buf, capacity);
       if (!n || n == SIZE_MAX)
         {
           errno = EINVAL;
           ok = false;
           break;
         }
-      ptrdiff_t size = n + prefix;
+      ptrdiff_t size = n;
       if (emacs_write_quit (desc, buf, size) != size)
         {
           ok = false;
           break;
         }
-      prefix = 0;
     }
   int saved_errno = errno;
   unbind_to (refs, Qnil);

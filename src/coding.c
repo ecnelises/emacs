@@ -7054,20 +7054,6 @@ coding_reads_utf8_verbatim (struct coding_system *coding)
           && NILP (get_translation_table (attrs, false, NULL)));
 }
 
-/* A validated Unicode Rope already has the requested byte encoding.
-   Check translations here, using the same rules as encode_coding.  */
-bool
-coding_writes_utf8_verbatim (struct coding_system *coding)
-{
-  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
-  return (coding->encoder == encode_coding_utf_8
-          && CODING_UTF_8_BOM (coding) == utf_without_bom
-          && EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
-          && !(coding->mode & CODING_MODE_SELECTIVE_DISPLAY)
-          && NILP (CODING_ATTR_PRE_WRITE (attrs))
-          && NILP (get_translation_table (attrs, true, NULL)));
-}
-
 #define LOOKUP_TRANSLATION_TABLE(table, c, trans)		\
   do {								\
     trans = Qnil;						\
@@ -8530,6 +8516,40 @@ coding_take_unicode_output (struct coding_system *coding, struct emacs_unicode_o
   else
     CODING_UTF_8_BOM (coding) = utf_without_bom;
   return true;
+}
+
+/* Callers retain the source root and provide space for a signature
+   and at least one scalar.  Finish conversion before interruptible I/O.  */
+size_t
+coding_encode_unicode_block (const struct emacs_rope *root, size_t *offset,
+                             size_t end, struct emacs_unicode_output *format,
+                             unsigned char *buf, size_t capacity)
+{
+  if (capacity < (format->signature ? 7 : 4))
+    return SIZE_MAX;
+  size_t prefix = 0;
+  if (format->signature)
+    {
+      if (format->utf16)
+        {
+          buf[format->little_endian] = 0xfe;
+          buf[!format->little_endian] = 0xff;
+          prefix = 2;
+        }
+      else
+        {
+          memcpy (buf, "\xef\xbb\xbf", 3);
+          prefix = 3;
+        }
+    }
+  intmax_t token = jank_begin (JANK_ENCODE);
+  size_t n = emacs_rope_encode (root, offset, end, *format,
+                                buf + prefix, capacity - prefix);
+  jank_end (token);
+  if (n == SIZE_MAX || !n)
+    return n;
+  format->signature = false;
+  return n + prefix;
 }
 
 struct emacs_utf8_format

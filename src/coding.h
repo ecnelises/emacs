@@ -687,6 +687,10 @@ extern Lisp_Object code_conversion_save (bool, bool);
 #ifdef EMACS_CORE
 struct emacs_utf8_format;
 struct emacs_unicode_output;
+struct emacs_rope;
+extern size_t coding_encode_unicode_block (const struct emacs_rope *, size_t *, size_t,
+                                           struct emacs_unicode_output *,
+                                           unsigned char *, size_t);
 extern bool coding_take_unicode_output (struct coding_system *, struct emacs_unicode_output *);
 extern bool coding_can_stage_file (void);
 extern bool coding_can_read_utf8 (struct coding_system *);
@@ -697,7 +701,6 @@ extern struct emacs_utf8_format coding_utf8_input_format (struct coding_system *
 extern void coding_record_utf8_eol (struct coding_system *, const struct emacs_utf8_format *);
 #endif
 extern bool coding_reads_utf8_verbatim (struct coding_system *);
-extern bool coding_writes_utf8_verbatim (struct coding_system *);
 extern bool encode_coding_utf_8 (struct coding_system *);
 extern void setup_coding_system (Lisp_Object, struct coding_system *);
 extern Lisp_Object coding_charset_list (struct coding_system *);

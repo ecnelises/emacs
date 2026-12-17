@@ -1514,9 +1514,13 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
-(defun core-benchmark-process-region (mib)
-  "Send MIB MiB of mixed UTF-8 to wc three times, with an interior gap."
-  (let ((block (concat (make-string 349525 ?漢) "\n")))
+(defun core-benchmark-process-region (mib &optional coding)
+  "Send MIB MiB of mixed text to wc three times with output CODING."
+  (let* ((coding (or coding 'utf-8-unix))
+         (block (concat (make-string 349525 ?漢) "\n"))
+         (prefix (length (encode-coding-string "" coding)))
+         (expected (+ prefix (* mib (- (length (encode-coding-string block coding))
+                                       prefix)))))
     (with-temp-buffer
       (dotimes (_ mib) (insert block))
       (internal--buffer-snapshot)
@@ -1527,7 +1531,7 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
         (garbage-collect)
         (let* ((output (generate-new-buffer " *byte count*"))
                (proc (make-process :name "count" :command '("wc" "-c")
-                                   :coding 'utf-8-unix :connection-type 'pipe
+                                   :coding (cons 'utf-8-unix coding) :connection-type 'pipe
                                    :buffer output :sentinel #'ignore :noquery t))
                (gap (gap-position))
                (start (current-time)))
@@ -1538,7 +1542,7 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                   (process-send-eof proc)
                   (while (process-live-p proc) (accept-process-output proc 0.1))
                   (unless (and (zerop (process-exit-status proc))
-                               (= (* mib 1048576)
+                               (= expected
                                   (with-current-buffer output
                                     (string-to-number (string-trim (buffer-string))))))
                     (error "Incomplete transfer"))

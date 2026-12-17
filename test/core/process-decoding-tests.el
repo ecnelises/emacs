@@ -1,4 +1,4 @@
-;;; process-decoding-tests.el --- Streaming process output -*- lexical-binding: t; -*-
+;;; process-decoding-tests.el --- Streaming process I/O -*- lexical-binding: t; -*-
 
 (require 'ert)
 (require 'seq)
@@ -79,3 +79,60 @@
         (core-process-check-blocks coding custom
                                    (mapcar #'unibyte-string (string-to-list bytes))
                                    "a𠀀")))))
+
+(ert-deftest core-process-encoded-queue ()
+  ;; The timer fires while the first write is blocked.  Replacing the
+  ;; source and changing the coding must not alter the queued suffix.
+  (dolist (coding '(utf-8-with-signature-dos utf-16be-with-signature-dos
+                    utf-16le-mac))
+    (with-temp-buffer
+      (let* ((source (current-buffer))
+             (text (concat (make-string 65535 ?\n) "𠀀\0\uFEFF"
+                           (make-string 160000 ?漢) "𠀀\n"))
+             (tail (concat "あ한\n" (make-string 70000 ?😀)))
+             (switch (eq coding 'utf-16le-mac))
+             (jank-profiler-enabled t)
+             chunks timer ran
+             (proc (make-process :name "encode" :command '("sh" "-c" "sleep 0.1; cat")
+                                 :connection-type 'pipe :noquery t :sentinel #'ignore
+                                 :coding (cons 'no-conversion coding)
+                                 :filter (lambda (_ s) (push s chunks)))))
+        (unwind-protect
+            (progn
+              (insert "[" text "]")
+              (internal--buffer-snapshot)
+              (narrow-to-region 2 (1- (point-max)))
+              (setq timer
+                    (run-at-time
+                     0 nil
+                     (lambda ()
+                       (with-current-buffer source
+                         (erase-buffer)
+                         (insert tail)
+                         (garbage-collect)
+                         (when switch
+                           (set-process-coding-system proc 'no-conversion 'utf-8-dos))
+                         (process-send-region proc 1 (point-max))
+                         (unless switch
+                           (set-process-coding-system proc 'no-conversion 'utf-8-dos))
+                         (process-send-string proc "終\n")
+                         (setq ran t)))))
+              (jank-profiler-reset)
+              (process-send-region proc (point-min) (point-max))
+              (should ran)
+              (should (internal--buffer-view-deferred-p))
+              (let ((events (jank-profiler-events)))
+                (should (> (seq-count (lambda (e) (eq (aref e 3) 'encode)) events) 2))
+                (should-not (seq-some (lambda (e) (eq (aref e 3) 'rope-materialize))
+                                      events)))
+              (process-send-eof proc)
+              (with-timeout (5 (ert-fail "Encoded send timed out"))
+                (while (process-live-p proc) (accept-process-output proc 0.05)))
+              (should (equal (apply #'concat (nreverse chunks))
+                             (concat (encode-coding-string
+                                      (if switch text (concat text tail)) coding)
+                                     (encode-coding-string
+                                      (if switch (concat tail "終\n") "終\n")
+                                      'utf-8-dos)))))
+          (when timer (cancel-timer timer))
+          (delete-process proc))))))

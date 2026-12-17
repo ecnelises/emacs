@@ -425,8 +425,8 @@ length of the entire remaining selection. A partial write advances the
 offset even when it ends inside a scalar. On backpressure the queue
 retains the old version across filters, GC and recursive sends.
 
-Datagrams retain a contiguous payload. Encodings requiring a BOM, EOL
-conversion, translation or a pre-write function still use the encoder
+Datagrams retain a contiguous payload. Translation tables, pre-write
+functions and other character encodings still use the general encoder
 and can allocate an output string. A split raw unibyte selection uses
 a string too. None of these paths needs to move the source gap to
 prepare a contiguous input pointer.
@@ -465,6 +465,47 @@ for size in 1 16 100 500; do
     --eval "(core-benchmark-process-region $size)"
 done
 ```
+
+### Streaming encoded selections under backpressure
+
+For UTF-16 and UTF-8 with signature or newline conversion,
+`process-send-region` uses the bounded encoder shared with synchronous
+file output. Each queued send owns a snapshot, the next source byte
+offset and end, the selected encoding and a reusable unibyte string of
+at most 128 KiB plus three bytes. The queue tracks the unsent bytes in
+that string independently of the source offset. A short write can stop
+inside a signature, CRLF or surrogate pair. Only a fully drained block
+allows another conversion. The profiler records each refill as `encode`.
+
+A recursive send drains older entries first. During a wait the process
+queue retains the encoder state. During a write an explicit GC root
+retains the popped entry. The writer reacquires the output address
+after each wait. A timer can edit the source, trigger GC or change the
+process coding without changing pending bytes. The source version can
+still keep all its original leaves alive until delivery completes.
+The call is synchronous and a slow reader can still delay return.
+No Elisp or Scheme changes are required.
+
+Use the updated benchmark on bb52cc3ce67 and this revision. The table
+uses three sends per ARM64 macOS Terminal process, with the same source
+rows and byte count check described above. Each process sends 16 MiB
+of UTF-8 source text per trial. RSS includes setup, all three trials and
+GC. The Unix row is the existing verbatim path. Timings vary with pipe
+scheduling and exclude the final wait for the child.
+
+```sh
+for c in utf-8-unix utf-8-dos utf-16le-with-signature-dos; do
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-process-region 16 '$c)"
+done
+```
+
+| Encoding | Before median ms | After median ms | Before peak MiB | After peak MiB |
+| --- | ---: | ---: | ---: | ---: |
+| UTF-8 Unix | 4.101 | 3.563 | 44.84 | 44.77 |
+| UTF-8 DOS | 40.970 | 5.165 | 108.91 | 44.97 |
+| UTF-16LE DOS with signature | 31.668 | 6.921 | 71.27 | 44.55 |
 
 ## Character translation
 
