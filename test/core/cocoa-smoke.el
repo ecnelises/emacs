@@ -467,6 +467,38 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-metal-split-scroll ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil cursor-type nil)
+      (dotimes (i 180)
+        (insert (format "%04d 中文 split 日本語 %d\n" i i)))
+      (let ((left (selected-window)) (right (split-window-right)))
+        (cl-labels ((show (offset)
+                      (dolist (window (list left right))
+                        (goto-char 1)
+                        (forward-line (if (eq window left) offset (- 90 offset)))
+                        (set-window-start window (point))
+                        (set-window-point window (point)))
+                      (goto-char (window-start left))
+                      (redisplay t)))
+          (show 0)
+          (let ((before (core-cocoa-drain-atlas)))
+            (dotimes (i 6)
+              (show (1+ i))
+              (core-cocoa-drain-atlas))
+            (let* ((after (core-cocoa-drain-atlas before))
+                   (copies (- (core-metal-scroll-copies after) (core-metal-scroll-copies before)))
+                   (pixels (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))))
+              (princ (format "Metal split scroll %d copies, %d pixels\n" copies pixels)
+                     'external-debugging-output)
+              (should (> copies 6))
+              (should (zerop (core-metal-errors after)))
+              (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+                (should (= (core-metal-checked after) (core-metal-completed after)))))))))))
+
 (ert-deftest core-cocoa-metal-region ()
   (save-window-excursion
     (delete-other-windows)
@@ -1413,7 +1445,7 @@
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
-                            core-cocoa-metal-scroll-blit))
+                            core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))

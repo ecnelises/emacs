@@ -43,8 +43,36 @@ emacs_compose_scroll (emacs_scroll_blit a, emacs_scroll_blit b)
         return {a.x, uint32_t (from), uint32_t (to), a.width,
                 from == to ? 0 : uint32_t (end - first)};
     }
-  // Independent windows compete for a single optional blit.
   return uint64_t (a.width) * a.height > uint64_t (b.width) * b.height ? a : b;
+}
+
+void
+emacs_record_scroll (emacs_scroll_plan *plan, emacs_scroll_blit move)
+{
+  if (!move.width || !move.height || move.from == move.to)
+    return;
+  auto area = [] (emacs_scroll_blit m) { return uint64_t (m.width) * m.height; };
+  unsigned smallest = 0;
+  for (unsigned i = 0; i < plan->count; ++i)
+    {
+      const auto old = plan->moves[i];
+      // Stacked windows can have identical horizontal bounds.  Compose
+      // only when the second source reads the first destination.
+      if (old.x == move.x && old.width == move.width
+          && old.to < uint64_t (move.from) + move.height
+          && move.from < uint64_t (old.to) + old.height)
+        {
+          auto combined = emacs_compose_scroll (old, move);
+          plan->moves[i] = combined.height ? combined : plan->moves[--plan->count];
+          return;
+        }
+      if (area (old) < area (plan->moves[smallest]))
+        smallest = i;
+    }
+  if (plan->count < EMACS_MAX_SCROLLS)
+    plan->moves[plan->count++] = move;
+  else if (area (move) > area (plan->moves[smallest]))
+    plan->moves[smallest] = move;
 }
 
 emacs_scroll_blit

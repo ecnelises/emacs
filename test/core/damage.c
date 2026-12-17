@@ -55,6 +55,37 @@ exercise (size_t width, size_t height)
 }
 
 static int
+split_scroll (void)
+{
+  struct emacs_scroll_plan plan = {0};
+  struct emacs_scroll_blit left = {0, 2, 0, 40, 18};
+  struct emacs_scroll_blit right = {40, 0, 2, 40, 18};
+  struct emacs_scroll_blit lower = {0, 22, 20, 40, 18};
+  emacs_record_scroll (&plan, left);
+  emacs_record_scroll (&plan, right);
+  emacs_record_scroll (&plan, lower);
+  emacs_record_scroll (&plan, left);
+  CHECK (plan.count == 3);
+  CHECK (plan.moves[0].from == 4 && plan.moves[0].to == 0
+         && plan.moves[0].height == 16);
+  CHECK (plan.moves[1].x == 40 && plan.moves[1].to == 2);
+  CHECK (plan.moves[2].to == 20);
+  emacs_record_scroll (&plan, (struct emacs_scroll_blit){40, 2, 0, 40, 18});
+  CHECK (plan.count == 2 && plan.moves[1].to == 20);
+  emacs_record_scroll (&plan, (struct emacs_scroll_blit){0});
+  CHECK (plan.count == 2);
+
+  plan.count = 0;
+  for (unsigned x = 0; x < EMACS_MAX_SCROLLS; ++x)
+    emacs_record_scroll (&plan, (struct emacs_scroll_blit){x, 1, 0, 1, x + 2});
+  emacs_record_scroll (&plan, (struct emacs_scroll_blit){99, 0, 1, 1, 1});
+  CHECK (plan.count == EMACS_MAX_SCROLLS && plan.moves[0].x == 0);
+  emacs_record_scroll (&plan, (struct emacs_scroll_blit){99, 0, 1, 8, 20});
+  CHECK (plan.count == EMACS_MAX_SCROLLS && plan.moves[0].x == 99);
+  return 0;
+}
+
+static int
 scroll (void)
 {
   const struct emacs_surface_layout layout = {7, 16, 31};
@@ -122,6 +153,7 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return scroll () || exercise (1, 1) || exercise (17, 9) || exercise (1024, 512)
+  return split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)
+    || exercise (1024, 512)
     || exercise (2047, 1081) || exercise (3840, 2160);
 }

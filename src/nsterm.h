@@ -766,7 +766,7 @@ enum ns_return_frame_mode
   bool useMetal, verifyMetal;
   EmacsMetalRecorder *metalRuns;
   uint64_t scanBands;
-  struct emacs_scroll_blit scrollBlit;
+  struct emacs_scroll_plan scrollPlan;
 #endif
   CGContextRef context;
   bool doubleBuffered;

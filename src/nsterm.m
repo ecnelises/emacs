@@ -11713,8 +11713,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       && x + w <= UINT32_MAX && MAX (from, to) + h <= UINT32_MAX
       && floor (x) == x && floor (from) == from && floor (to) == to
       && floor (w) == w && floor (h) == h)
-    scrollBlit = emacs_compose_scroll (scrollBlit, (struct emacs_scroll_blit)
-                                       {x, from, to, w, h});
+    emacs_record_scroll (&scrollPlan, (struct emacs_scroll_blit) {x, from, to, w, h});
 }
 
 - (void)noteWrite:(NSRect)rect
@@ -11829,7 +11828,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 #ifdef EMACS_CORE
       [metalRuns removeAllObjects];
-      scrollBlit = (struct emacs_scroll_blit){0};
+      scrollPlan = (struct emacs_scroll_plan){0};
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif
@@ -11858,7 +11857,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
   if (displaying && presenter)
     changed = [presenter recordChanges:currentSurface
-                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollBlit];
+                     bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan];
 #endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)
@@ -11888,7 +11887,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (presenter)
         {
           if (changed)
-            [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollBlit];
+            [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollPlan];
         }
       else
 #endif

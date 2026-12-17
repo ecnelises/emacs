@@ -4037,13 +4037,17 @@ The separate burst test verified at least nine coalesced frames in a
 
 ### Verified Metal scroll copies
 
-Each writer records one candidate vertical move in backing pixels. The
+Each writer records up to eight vertical moves in backing pixels. The
 damage core composes consecutive moves by intersecting the first
-destination with the second source. After painting, it compares the
-longest run of matching rows against the previous surface. This excludes
+destination with the second source in the same horizontal interval.
+Independent moves can coexist, including those in stacked windows.
+At capacity a larger move replaces the smallest. After painting the
+editor finds the longest run of matching rows in each move against
+the same previous surface. This excludes
 changed cursor and selection pixels. Pending and submitted frames retain
-their own source surface until replaced or completed. The GPU copies
-the confirmed rectangle before drawing the remaining regions. A missing
+their own source surface until replaced or completed. The renderer
+reserves disjoint destinations before encoding glyphs and fills, then
+blits those rectangles and the unclaimed reference pixels. A missing
 history texture falls back to the current image. Cocoa remains the default.
 No Elisp or Scheme changes are required.
 
@@ -4057,6 +4061,17 @@ These measurements describe reuse only. No visible presentation was
 observed. CPU scrolling still updates a complete reference image and
 verification adds a row comparison pass. Visible latency and the cost
 of maintaining the reference remain open.
+
+The split-window test in `cmake --build --preset cocoa --target check-cocoa-metal`
+scrolls two panes in opposite directions for six updates, draining the
+renderer between steps. With the same workload on `be7a8891fa9` and this
+change, the previous surface supplied 3,465,216 pixels in six copies
+and 6,868,992 pixels in twelve copies respectively. The single-window
+case stayed at six copies and 6,856,704 pixels. GPU readback matched the
+CPU reference. The window was occluded in both runs. The probe counts
+successful rectangles, so multiple copies can belong to one frame.
+The CPU still moves reference pixels and checks each candidate. Reducing
+those costs and measuring visible presentation remain open.
 
 ### Four-phase Metal glyph atlas
 

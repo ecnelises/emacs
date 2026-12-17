@@ -22,6 +22,14 @@ struct emacs_scroll_blit
   uint32_t x, from, to, width, height;
 };
 
+/* One bounded set per writer, all reading the same previous surface.  */
+enum { EMACS_MAX_SCROLLS = 8 };
+struct emacs_scroll_plan
+{
+  unsigned count;
+  struct emacs_scroll_blit moves[EMACS_MAX_SCROLLS];
+};
+
 /* Bounded grid of at most 64 by 64 tiles in backing coordinates.  */
 struct emacs_damage
 {
@@ -36,6 +44,7 @@ extern "C" {
    candidate only and must still be checked against final pixels.  */
 struct emacs_scroll_blit emacs_compose_scroll (struct emacs_scroll_blit,
                                                struct emacs_scroll_blit);
+void emacs_record_scroll (struct emacs_scroll_plan *, struct emacs_scroll_blit);
 
 /* Find the longest consecutive run of exact matches in a proposed
    scroll after all cursor, selection and text painting has finished.  */
