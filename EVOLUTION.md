@@ -5173,12 +5173,48 @@ solid underlines, overlines and strike-throughs.
 
 The renderer checks up to 262,144 pixels per frame, with at most 65,536
 per candidate. Every pixel must agree with the final Cocoa raster.
-Scroll and glyph regions take priority. The renderer reserves disjoint
-fills and submits them in one instanced draw, even without a font page.
-The reference surface supplies the remaining pixels, including clipped,
-overpainted or translucent content. Cocoa remains the default. Ordered
-composition, eliminating redundant CPU work,
-incremental layout and a shared terminal consumer remain open.
+Verified scroll regions reserve their destinations first. The C++23
+recorder stores the number of preceding fills in each glyph command.
+The Metal queue replays consecutive fills in one instanced draw before
+the corresponding glyphs and drains trailing fills even on a frame
+without text. Failed additions leave the recorded prefix unchanged.
+The validation budget spans all batches in a frame. Each accepted
+rectangle owns its pixels exclusively. The reference surface supplies
+the rest, including clipped, overpainted or translucent content.
+
+Each recorder retains one immutable color and destination color space
+to reuse a matching BGRA conversion. The frozen scene holds only the
+converted value and geometry for each fill. The Cocoa CTest case
+`editor.scene-record` changes the target space and source color and
+checks the fill boundaries. The native atlas test also exhausts one
+budget across eight separate batches and checks the next frame.
+
+With the commands below, macOS arm64 runs at `44ac12a7a7f` and with
+ordered replay measured these recording times. Run the two executables
+in AB BA BA order. For each process discard the first cycle, take the
+median of five batches of 2000 frames and then the median across
+processes. The repeated fills use one color. This excludes encoding
+and presentation.
+
+| Scene | Before µs/frame | Ordered µs/frame |
+| --- | ---: | ---: |
+| 80 text runs | 13.686 | 13.457 |
+| With 80 fills | 18.695 | 14.171 |
+| With 80 backdrops | 14.002 | 13.598 |
+
+Cocoa, atlas and verification passed 202, 212 and 214 tests. Metal
+API validation was enabled. Verification matched 254 frame readbacks.
+All 254 presentations were skipped. A separate run of
+`EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`
+also reported zero visible frames on both builds. Atlas main-thread
+P95 changed from 2.525 to 2.810 ms at a requested 60 Hz and from
+3.290 to 2.316 ms at 120 Hz. Encoder P95 increased from 0.419 to
+0.530 ms and 0.356 to 0.428 ms respectively. Interleaving may require
+additional draws. Each rate had 120 offers and no unresolved frames.
+These single runs cannot establish a visible speedup. Cocoa remains
+the default. Independent rendering of overlapping layers, eliminating
+redundant CPU work, incremental layout and a shared terminal consumer
+remain open. Elisp and Scheme interfaces are unchanged.
 
 ```sh
 cmake --build --preset cocoa --target check-cocoa-gui

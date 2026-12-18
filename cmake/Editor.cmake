@@ -301,13 +301,14 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
       "-Dsource_dir=${CMAKE_CURRENT_SOURCE_DIR}"
       -P "${CMAKE_CURRENT_LIST_DIR}/CocoaBundle.cmake" VERBATIM)
   if(BUILD_TESTING)
-    add_executable(scene_record_bench EXCLUDE_FROM_ALL test/core/scene-record.m
+    add_executable(scene_record_bench test/core/scene-record.m
       src/nsmetal.m src/nsframescene.mm src/nsglyphatlas.m)
     set_target_properties(scene_record_bench PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)
     target_include_directories(scene_record_bench PRIVATE src)
     target_compile_options(scene_record_bench PRIVATE -fobjc-arc)
     target_link_libraries(scene_record_bench PRIVATE emacs_core "-framework Cocoa"
       "-framework Metal" "-framework IOSurface" "-framework QuartzCore" "-framework CoreText")
+    add_test(NAME editor.scene-record COMMAND scene_record_bench --check)
     add_custom_target(benchmark-cocoa-scene
       COMMAND "$<TARGET_FILE:scene_record_bench>"
       DEPENDS scene_record_bench USES_TERMINAL VERBATIM)

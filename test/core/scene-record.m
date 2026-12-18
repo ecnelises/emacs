@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #import "nsmetal.h"
 #include <stdio.h>
+#include <string.h>
 #include "core/jank.h"
 
 /* The standalone benchmark never submits a surface.  */
@@ -9,7 +10,7 @@ struct jank_frame jank_capture_frame (void) { return (struct jank_frame){0}; }
 /* Time the main-thread handoff, excluding rasterization and presentation.
    A nil presenter records candidates without touching a bitmap.  */
 int
-main (void)
+main (int argc, char **argv)
 {
   @autoreleasepool
     {
@@ -29,7 +30,32 @@ main (void)
       CGColorRef color = CGColorCreate (space, rgb);
       if (!ctx || !color)
         return 1;
-      for (int trial = 0; trial < 18; ++trial)
+      /* An intervening invalid fill must not advance the run boundary.
+         Reuse the same color across a target change, then change color.  */
+      CGColorSpaceRef linear = CGColorSpaceCreateWithName (kCGColorSpaceLinearSRGB);
+      CGContextRef other = CGBitmapContextCreate (NULL, 64, 64, 8, 0, linear,
+                                                    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+      if (!other)
+        return 1;
+      CGRect cell = CGRectMake (0, 0, 8, 12);
+      [runs fill:cell color:color kind:EMACS_FILL_BACKGROUND scale:1 context:ctx];
+      [runs fill:CGRectZero color:color kind:EMACS_FILL_CURSOR scale:1 context:ctx];
+      emacs_metal_record (runs, nil, NULL, 1, font, 1, CGPointZero, glyphs,
+                          positions, 1, CGRectZero, NULL, NULL);
+      [runs fill:cell color:color kind:EMACS_FILL_DECORATION scale:1 context:other];
+      [runs fill:cell color:color kind:EMACS_FILL_CURSOR scale:1 context:other];
+      [runs fill:cell color:CGColorGetConstantColor (kCGColorWhite)
+             kind:EMACS_FILL_CURSOR scale:1 context:other];
+      EmacsMetalScene *sample = [runs freeze];
+      if (sample.count != 1 || sample.fillCount != 4 || sample.commands[0].fills_before != 1
+          || sample.fills[0].bgra == sample.fills[1].bgra
+          || sample.fills[1].bgra != sample.fills[2].bgra
+          || sample.fills[3].bgra != 0xffffffff)
+        return 1;
+      CGContextRelease (other);
+      CGColorSpaceRelease (linear);
+      int trials = argc == 2 && !strcmp (argv[1], "--check") ? 0 : 18;
+      for (int trial = 0; trial < trials; ++trial)
         {
           int fills = trial % 3 == 1 ? 80 : 0;
           int backdrops = trial % 3 == 2 ? 80 : 0;

@@ -767,15 +767,34 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       int previousBaseline = -1;
       const struct emacs_glyph_command *list = scene.commands;
       const struct emacs_scene_glyph *glyphs = scene.glyphs;
-      NSUInteger length = scene.count;
-      for (NSUInteger i = 0; i < length; ++i)
+      const struct emacs_scene_fill *solids = scene.fills;
+      const unsigned char *pixels = IOSurfaceGetBaseAddress (surface);
+      NSUInteger length = scene.count, firstFill = 0;
+      /* Preserve the writer's order without splitting consecutive fills
+         into separate draws.  Every accepted rectangle still has to
+         match the final image and own its pixels exclusively.  */
+      for (NSUInteger i = 0; ; ++i)
         {
+          NSUInteger stop = i < length ? list[i].fills_before : scene.fillCount;
+          if (stop > firstFill)
+            {
+              struct emacs_fill_stats batch =
+                [atlas drawFills:solids + firstFill count:stop - firstFill
+                          pixels:pixels stride:stride size:extent
+                         regions:&regions encoder:encoder];
+              fills.backgrounds += batch.backgrounds;
+              fills.decorations += batch.decorations;
+              fills.cursors += batch.cursors;
+              firstFill = stop;
+            }
+          if (i == length || regions.count == EMACS_MAX_REGIONS)
+            break;
           const struct emacs_glyph_command *run = &list[i];
           const struct emacs_scene_glyph *g = glyphs + run->first;
           CTFontRef font = [scene fontAtIndex:run->font];
           if ([atlas drawMatching:g count:run->count font:font scale:run->scale
                          backdrop:run->backdrop
-                           pixels:IOSurfaceGetBaseAddress (surface) stride:stride
+                           pixels:pixels stride:stride
                              size:extent regions:&regions encoder:encoder])
             {
               if (previousBaseline == g->baseline && previousFont != font)
@@ -788,10 +807,6 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         }
       colors = atlas.colorGlyphs;
       margins = atlas.backdropPixels;
-      if (scene.fillCount)
-        fills = [atlas drawFills:scene.fills count:scene.fillCount
-                          pixels:IOSurfaceGetBaseAddress (surface) stride:stride
-                            size:extent regions:&regions encoder:encoder];
       [encoder endEncoding];
       IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
     }

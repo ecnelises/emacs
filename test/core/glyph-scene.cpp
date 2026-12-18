@@ -26,7 +26,7 @@ verify (const emacs::glyph_scene &frame, unsigned serial)
   for (const auto &cmd : frame.commands ())
     {
       if (cmd.font != i % 3 || cmd.first != i * 256 || cmd.count != 256
-          || cmd.ink != serial || cmd.scale != 1.5
+          || cmd.fills_before != i + 1 || cmd.ink != serial || cmd.scale != 1.5
           || cmd.backdrop.x != i || cmd.backdrop.y != serial
           || cmd.backdrop.width != 256 || cmd.backdrop.height != 20)
         return false;
@@ -67,20 +67,31 @@ main ()
   recorder.clear ();
   CHECK (!recorder.size () && !recorder.fill_count ());
 
+  input.back ().phase = 0;
+  CHECK (recorder.append (1, 2, 0, input));
+  CHECK (recorder.fill ({{0, 0, 8, 20}, 0xff123456, EMACS_FILL_BACKGROUND}));
+  CHECK (!recorder.append (2, 0, 0, input));
+  CHECK (recorder.fill ({{0, 18, 8, 1}, 0xff002244, EMACS_FILL_DECORATION}));
+  CHECK (recorder.append (2, 2, 0, input));
+  CHECK (recorder.append (3, 2, 0, input));
+  CHECK (recorder.fill ({{1, 1, 1, 20}, 0xff123456, EMACS_FILL_CURSOR}));
+  auto mixed = recorder.freeze ();
+  CHECK (mixed && mixed->commands ().size () == 3 && mixed->fills ().size () == 3);
+  CHECK (!mixed->commands ()[0].fills_before && mixed->commands ()[1].fills_before == 2
+         && mixed->commands ()[2].fills_before == 2);
+  CHECK (mixed->fills ().back ().kind == EMACS_FILL_CURSOR);
+
   auto build = [&] (unsigned serial) {
-    for (unsigned k = 0; k < EMACS_MAX_REGIONS; ++k)
-      if (!recorder.fill ({{k, serial, 1, 1}, 0xff000000u | serial, EMACS_FILL_DECORATION}))
-        return false;
-    if (recorder.fill ({{1, 1, 2, 20}, 0xff123456, EMACS_FILL_CURSOR}))
-      return false;
-    for (unsigned i = 0; i < 128; ++i)
+    for (unsigned i = 0; i < EMACS_MAX_REGIONS; ++i)
       {
+        if (!recorder.fill ({{i, serial, 1, 1}, 0xff000000u | serial, EMACS_FILL_DECORATION}))
+          return false;
         for (int j = 0; j < 256; ++j)
           input[j] = {uint16_t (j), uint16_t (j % 4), j - 3, int (i + serial)};
         if (!recorder.append (i % 3, 1.5, serial, input, {i, serial, 256, 20}))
           return false;
       }
-    return true;
+    return !recorder.fill ({{1, 1, 2, 20}, 0xff123456, EMACS_FILL_CURSOR});
   };
   CHECK (build (1));
   auto first = recorder.freeze ();

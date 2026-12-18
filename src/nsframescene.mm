@@ -32,6 +32,10 @@
 {
   emacs::glyph_recorder _recorder;
   NSMutableArray *_fonts;
+  // Retain both immutable keys so a recycled address cannot hit.
+  // Only the converted bytes enter the render queue.
+  id _lastColor, _lastSpace;
+  uint32_t _lastBGRA;
 }
 
 - (instancetype)init
@@ -78,8 +82,15 @@
         && y + h <= CGBitmapContextGetHeight (ctx))
       || floor (x) != x || floor (y) != y || floor (w) != w || floor (h) != h)
     return;
+  CGColorSpaceRef space = CGBitmapContextGetColorSpace (ctx);
+  emacs_pixel_rect bounds {uint32_t (x), uint32_t (y), uint32_t (w), uint32_t (h)};
+  if (_lastColor == (__bridge id)color && _lastSpace == (__bridge id)space)
+    {
+      _recorder.fill ({bounds, _lastBGRA, kind});
+      return;
+    }
   CGColorRef target = CGColorCreateCopyByMatchingToColorSpace (
-    CGBitmapContextGetColorSpace (ctx), kCGRenderingIntentDefault, color, nullptr);
+    space, kCGRenderingIntentDefault, color, nullptr);
   if (!target)
     return;
   if (CGColorGetNumberOfComponents (target) == 4)
@@ -96,8 +107,10 @@
       };
       uint32_t bgra = 0xff000000u | (channel (rgb[0]) << 16)
         | (channel (rgb[1]) << 8) | channel (rgb[2]);
-      _recorder.fill ({{uint32_t (x), uint32_t (y), uint32_t (w), uint32_t (h)},
-                       bgra, kind});
+      _lastColor = (__bridge id)color;
+      _lastSpace = (__bridge id)space;
+      _lastBGRA = bgra;
+      _recorder.fill ({bounds, bgra, kind});
     }
   CGColorRelease (target);
 }

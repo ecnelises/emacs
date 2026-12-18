@@ -61,7 +61,7 @@ static NSString *const shader =
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
   NSUInteger allocations;
-  size_t marginBudget;
+  size_t marginBudget, fillBudget;
   NSMutableData *scratch;
 }
 
@@ -69,7 +69,7 @@ static NSString *const shader =
 {
   allocations = 0;
   _backdropPixels = _colorGlyphs = 0;
-  marginBudget = 256 * 1024;
+  marginBudget = fillBudget = 256 * 1024;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space
@@ -525,8 +525,8 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   return YES;
 }
 
-/* Glyphs and scroll copies already own their final rectangles.  Batch
-   the remaining disjoint solid draws without binding a font page.  */
+/* Consecutive solid commands share one draw.  The pixel budget spans
+   all batches in a frame, including those separated by glyphs.  */
 - (struct emacs_fill_stats)drawFills:(const struct emacs_scene_fill *)fills
      count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
       size:(MTLSize)size regions:(struct emacs_regions *)regions
@@ -537,14 +537,13 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
     return stats;
   struct quad batch[EMACS_MAX_REGIONS];
   NSUInteger n = 0;
-  size_t budget = 256 * 1024;
   for (NSUInteger i = 0; i < count && regions->count < EMACS_MAX_REGIONS; ++i)
     {
       struct emacs_pixel_rect r = fills[i].rect;
       size_t area = (size_t)r.width * r.height;
-      if (area > budget)
+      if (area > fillBudget)
         continue;
-      budget -= area;
+      fillBudget -= area;
       if (!emacs_regions_add_solid (regions, r, fills[i].bgra, pixels, stride))
         continue;
       batch[n++] = (struct quad){r.x, r.y, fills[i].bgra, r.width, r.height};

@@ -170,6 +170,18 @@ exercise (void)
     expected[height - 1][x] = solids[1].bgra;
   expected[4][8] = solids[2].bgra;
   struct emacs_regions regions = {.width = width, .height = height};
+  /* Unmatched backgrounds also cost validation work.  Separate batches
+     must not restart the frame budget.  The cursor fits on the next frame.  */
+  struct emacs_scene_fill mismatch =
+    {{0, 0, 256, 128}, 0xffffffff, EMACS_FILL_BACKGROUND};
+  for (int i = 0; i < 8; ++i)
+    [atlas drawFills:&mismatch count:1 pixels:(const unsigned char *)expected
+               stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  struct emacs_fill_stats exhausted = [atlas drawFills:solids count:1
+    pixels:(const unsigned char *)expected stride:sizeof expected[0]
+    size:size regions:&regions encoder:encoder];
+  CHECK (!exhausted.cursors && !regions.count);
+  [atlas beginFrame];
   struct emacs_fill_stats stats = [atlas drawFills:solids count:3
     pixels:(const unsigned char *)expected stride:sizeof expected[0]
     size:size regions:&regions encoder:encoder];

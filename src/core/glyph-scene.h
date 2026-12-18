@@ -30,6 +30,9 @@ struct emacs_scene_glyph
 struct emacs_glyph_command
 {
   uint32_t font, first, count;
+  /* Replay fills up to this exclusive index before the run.  Remaining
+     fills follow the last run, including in a frame with no glyphs.  */
+  uint32_t fills_before;
   double scale;
   uint64_t ink;
   struct emacs_pixel_rect backdrop;
@@ -60,7 +63,7 @@ public:
 class glyph_recorder final
 {
   std::unique_ptr<glyph_scene> frame_;
-  size_t previous_runs_ = 0, previous_glyphs_ = 0;
+  size_t previous_runs_ = 0, previous_glyphs_ = 0, previous_fills_ = 0;
 
 public:
   size_t size () const noexcept { return frame_ ? frame_->commands_.size () : 0; }
@@ -109,7 +112,7 @@ public:
         const auto first = static_cast<uint32_t> (glyphs.size ());
         glyphs.insert (glyphs.end (), input.begin (), input.end ());
         commands.push_back ({font, first, static_cast<uint32_t> (input.size ()),
-                             scale, ink, backdrop});
+                             static_cast<uint32_t> (fill_count ()), scale, ink, backdrop});
         return true;
       }
     catch (...)
@@ -124,6 +127,7 @@ public:
       {
         previous_runs_ = frame_->commands_.size ();
         previous_glyphs_ = frame_->glyphs_.size ();
+        previous_fills_ = fill_count ();
       }
     return std::move (frame_);
   }
@@ -146,6 +150,7 @@ private:
         frame_ = std::make_unique<glyph_scene> ();
         frame_->commands_.reserve (previous_runs_);
         frame_->glyphs_.reserve (previous_glyphs_);
+        frame_->fills_.reserve (previous_fills_);
       }
   }
 };
