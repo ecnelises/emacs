@@ -7324,8 +7324,8 @@ the timed section.
 
 ## Mixed text to binary
 
-After sizing the output, the C++ writer exports a mixed root in one
-pass. It copies strict leaves directly and emits each escaped octet
+The C++ writer exports a mixed root into a binary Rope. It shares
+unchanged runs of strict UTF-8 leaves and emits each escaped octet
 once. It records zero-based output offsets every 256 characters for
 point, markers, overlays and properties. If undo is enabled, one bit
 per output byte identifies escaped octets, even when adjacent escapes
@@ -7344,8 +7344,41 @@ within each row.
 | Off | 2.211, 2.774 | 1.273, 1.342 |
 | On | 2.955, 2.783 | 1.387, 1.388 |
 
-The explicit conversion still allocates the full binary destination.
-Sizing still scans mixed leaves. Ordinary edits do not use this export.
+The combined export in this earlier comparison used a contiguous
+binary destination. The measurements below cover its replacement.
+
+### Sharing strict leaves during a mixed switch
+
+The private C API `emacs_rope_storage_export_binary` now returns an
+owned root and reports allocation through its final argument. Release
+the root with `emacs_rope_release` or transfer it to a snapshot. The
+editor publishes it with the same splice operation used by binary edits.
+The position map refers to the old root until markers have moved.
+The new root keeps its own references to shared pages. Dropping the
+source before reading back the output is covered by `core.snapshot`.
+
+Run the current benchmark driver on Terminal builds at `a75bf026ea7`
+and this revision. The order on macOS arm64 was ABBAAB. Each cell is
+the median of three process medians in milliseconds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-sparse-switch 64)' \
+  --eval '(core-benchmark-mixed-switch 131072 t)'
+```
+
+| Input | Contiguous | Rope |
+| --- | ---: | ---: |
+| 64 MiB ASCII with one escaped FF, seven switches | 0.936 | 0.028 |
+| 131,072 mixed records with markers and undo, five switches | 0.714 | 0.778 |
+
+All 21 sparse conversions kept the binary text in Rope storage, up
+from zero. Dense input regressed by about 9%. Every mixed leaf still
+needs conversion. Counting escapes again for exact allocation and
+building a new directory add work. The position table and optional
+undo mask still scale with input size. A future index could retain
+escape counts to avoid repeated sizing. The editor tests check the
+binary root after conversion and redo across 200 randomized inputs.
 
 ## Shared transaction payloads
 

@@ -4232,20 +4232,26 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size,
   return true;
 }
 
-bool
-emacs_rope_storage_export_binary (const emacs_rope *rope, unsigned char *out,
+emacs_rope *
+emacs_rope_storage_export_binary (const emacs_rope *rope,
                                   size_t size, size_t *prefix, size_t capacity,
-                                  unsigned char *raw, size_t raw_size)
+                                  unsigned char *raw, size_t raw_size,
+                                  size_t *allocated)
+try
 {
-  if (!rope || !out || size > rope->index.bytes ()
+  *allocated = 0;
+  if (!rope || rope->binary_only || size > rope->index.bytes ()
       || (prefix && capacity <= rope->index.characters () / EMACS_BINARY_STRIDE)
       || raw_size != (raw ? size / 8 + (size % 8 != 0) : 0))
-    return false;
+    return nullptr;
   if (raw)
     std::memset (raw, 0, raw_size);
   if (prefix)
     prefix[0] = 0;
-  size_t written = 0;
+  auto result = std::make_unique<emacs_rope> ();
+  result->local = true;
+  result->binary_only = rope->index.mixed ();
+  size_t written = 0, retained = 0;
   for (size_t slot = 0; slot < rope->index.size (); ++slot)
     {
       auto entry = rope->index[slot];
@@ -4255,47 +4261,69 @@ emacs_rope_storage_export_binary (const emacs_rope *rope, unsigned char *out,
       if (!leaf.byte8)
         {
           if (leaf.size > size - written)
-            return false;
+            return nullptr;
           if (prefix)
             for (size_t i = first / EMACS_BINARY_STRIDE + 1;
                  i <= entry.character_end / EMACS_BINARY_STRIDE; ++i)
               prefix[i] = written + leaf.byte_at (i * EMACS_BINARY_STRIDE - first);
-          std::memcpy (out + written, p, leaf.size);
           written += leaf.size;
           continue;
         }
-      // Leaves end on scalar boundaries.  C0/C1 encode one raw octet.
+      if (retained < slot)
+        result->index.retain (rope->index, retained, slot);
+      retained = slot + 1;
+      // A C0/C1 lead is always an escape.  Count first to allocate
+      // just the retained bytes, even for leaves made entirely of escapes.
+      size_t n = leaf.size - std::count_if (p, p + leaf.size, [] (unsigned char c) {
+        return (c & 0xfe) == 0xc0;
+      });
+      if (n > size - written)
+        return nullptr;
+      auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
+      auto *out = data.get ();
+      auto offset = [&] { return written + size_t (out - data.get ()); };
       for (size_t pos = first; pos < entry.character_end; )
         {
           unsigned char c = *p++;
           if ((c & 0xfe) == 0xc0)
             {
-              if (written == size)
-                return false;
               if (raw)
-                raw[written / 8] |= 1u << (written % 8);
-              out[written++] = ((c & 1) << 6) | *p++;
+                {
+                  size_t byte = offset ();
+                  raw[byte / 8] |= 1u << (byte % 8);
+                }
+              *out++ = ((c & 1) << 6) | *p++;
             }
           else
             {
-              size_t width = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
-              if (width > size - written)
-                return false;
-              out[written++] = c;
-              if (width > 1)
-                out[written++] = *p++;
-              if (width > 2)
-                out[written++] = *p++;
-              if (width > 3)
-                out[written++] = *p++;
+              *out++ = c;
+              if (c >= 0x80)
+                *out++ = *p++;
+              if (c >= 0xe0)
+                *out++ = *p++;
+              if (c >= 0xf0)
+                *out++ = *p++;
             }
           ++pos;
           if (prefix && pos % EMACS_BINARY_STRIDE == 0)
-            prefix[pos / EMACS_BINARY_STRIDE] = written;
+            prefix[pos / EMACS_BINARY_STRIDE] = offset ();
         }
+      written += n;
+      append_binary_leaf (*result, std::move (data), n);
+      result->copied += n;
     }
-  return written == size;
+  if (written != size)
+    return nullptr;
+  if (retained < rope->index.size ())
+    result->index.retain (rope->index, retained, rope->index.size ());
+  *allocated = result->allocation ();
+  return result.release ();
 }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 size_t
 emacs_decode_position (const emacs_decode_rank *ranks, size_t offset)

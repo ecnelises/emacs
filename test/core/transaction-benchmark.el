@@ -707,6 +707,28 @@
             (error "Wrong unindexed switch")))))
     (princ (format "%d records median %.3f ms\n" count (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-sparse-switch (mib)
+  "Switch MIB MiB of ASCII with one embedded raw byte to binary."
+  (let* ((half (* mib 524288))
+         (side (make-string half ?x))
+         (gc-cons-threshold most-positive-fixnum)
+         samples deferred)
+    (dotimes (_ 7)
+      (with-temp-buffer
+        (insert side (string (unibyte-char-to-multibyte 255)) side)
+        (unless (internal--buffer-view-deferred-p t) (error "Missing source root"))
+        (garbage-collect)
+        (let ((start (current-time)))
+          (set-buffer-multibyte nil)
+          (push (* 1000 (float-time (time-since start))) samples))
+        (when (internal--buffer-view-deferred-p t) (push t deferred))
+        (unless (and (= (buffer-size) (1+ (* 2 half)))
+                     (= (char-after (1+ half)) 255)
+                     (= (char-before (point-max)) ?x))
+          (error "Wrong binary projection"))))
+    (princ (format "%d MiB median %.3f ms, %d/7 deferred\n"
+                   mib (nth 3 (sort samples #'<)) (length deferred)))))
+
 (defun core-benchmark-mixed-switch (count &optional undo)
   "Time binary conversion of COUNT mixed records with live markers.
 With UNDO, include undo recording and verify the inverse after timing."

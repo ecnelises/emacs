@@ -3156,7 +3156,7 @@ switched_byte_position (const struct emacs_rope *root, ptrdiff_t pos)
 /* Mixed transitions change character positions.  Convert properties
    and overlays on the side where the Unicode root is installed.  */
 static void
-switch_byte_storage (Lisp_Object escaped, unsigned char *binary,
+switch_byte_storage (Lisp_Object escaped, Lisp_Object binary,
                      const struct binary_position_map *map)
 {
   const struct emacs_rope *root = NILP (escaped) ? NULL : XSNAPSHOT (escaped)->rope;
@@ -3165,16 +3165,7 @@ switch_byte_storage (Lisp_Object escaped, unsigned char *binary,
     point = root ? buffer_decoded_position (map, point)
                  : buffer_binary_position (map, point);
   bset_enable_multibyte_characters (current_buffer, root ? Qt : Qnil);
-  if (root)
-    publish_buffer_splice (escaped);
-  else
-    {
-      ptrdiff_t end = map ? buffer_binary_position (map, Z) : Z;
-      discard_buffer_view (current_buffer);
-      current_buffer->text->raw.beg = binary;
-      GPT_BYTE = Z_BYTE = Z = end;
-      GAP_SIZE = 0;
-    }
+  publish_buffer_splice (root ? escaped : binary);
   ZV = Z;
   ZV_BYTE = Z_BYTE;
   for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
@@ -3258,7 +3249,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   USE_SAFE_ALLOCA;
   struct binary_position_map positions = {0};
   Lisp_Object escaped = Qnil;
-  unsigned char *binary = NULL;
+  Lisp_Object binary = Qnil;
   Lisp_Object indexed = Qnil;
   if (Z != BEG)
     {
@@ -3294,14 +3285,21 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
                   capacity = (Z - BEG) / EMACS_BINARY_STRIDE + 1;
                   SAFE_NALLOCA (map->prefix, 1, capacity);
                 }
-              binary = xmalloc (n + 1);
+              struct Lisp_Snapshot *s
+                = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
               unsigned char *bits = BOOL_VECTOR_P (inverse)
                 ? bool_vector_uchar_data (inverse) : NULL;
-              if (!emacs_rope_storage_export_binary (
-                    root, binary, n, positions.prefix, capacity,
-                    bits, bits ? (n + 7) / 8 : 0))
-                emacs_abort ();
-              binary[n] = 0;
+              size_t allocated;
+              s->rope = emacs_rope_storage_export_binary (
+                root, n, positions.prefix, capacity, bits,
+                bits ? (n + 7) / 8 : 0, &allocated);
+              if (!s->rope)
+                {
+                  if (allocated == SIZE_MAX)
+                    memory_full (n);
+                  emacs_abort ();
+                }
+              binary = detached_snapshot (s, allocated);
               byte_switch = true;
             }
         }

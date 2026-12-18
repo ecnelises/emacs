@@ -2359,25 +2359,27 @@ binary_export (void)
     left, right, forced, mask, ranks, bytes / 64 + 1, &allocated);
   CHECK (root && emacs_rope_end (root).character == chars);
   memset (raw, 255, mask);
-  CHECK (emacs_rope_storage_export_binary (root, output, bytes, prefix, slots,
-                                          raw, mask));
-  CHECK (!memcmp (input, output, bytes) && !memcmp (raw, forced, mask));
+  struct emacs_rope *binary = emacs_rope_storage_export_binary (
+    root, bytes, prefix, slots, raw, mask, &allocated);
+  CHECK (binary && emacs_rope_copied (binary) < bytes);
+  CHECK (!memcmp (raw, forced, mask));
   for (size_t i = 0; i < slots; ++i)
     {
       size_t pos = i * EMACS_BINARY_STRIDE;
       CHECK (prefix[i] == pos + (pos >= 256 ? 3 : 0) + (pos > chars / 2 ? 2 : 0));
     }
-  CHECK (!emacs_rope_storage_export_binary (root, output, bytes, prefix, slots - 1,
-                                           NULL, 0));
-  CHECK (!emacs_rope_storage_export_binary (root, output, bytes, NULL, 0,
-                                           raw, mask - 1));
-  output[bytes - 1] = 42;
-  CHECK (!emacs_rope_storage_export_binary (root, output, bytes - 1, NULL, 0,
-                                           NULL, 0));
-  CHECK (output[bytes - 1] == 42);
-  CHECK (!emacs_rope_storage_export_binary (root, output, bytes + 1, NULL, 0,
-                                           NULL, 0));
+  CHECK (!emacs_rope_storage_export_binary (root, bytes, prefix, slots - 1,
+                                           NULL, 0, &allocated));
+  CHECK (!emacs_rope_storage_export_binary (root, bytes, NULL, 0,
+                                           raw, mask - 1, &allocated));
+  CHECK (!emacs_rope_storage_export_binary (root, bytes - 1, NULL, 0,
+                                           NULL, 0, &allocated));
+  CHECK (!emacs_rope_storage_export_binary (root, bytes + 1, NULL, 0,
+                                           NULL, 0, &allocated));
   emacs_rope_release (root);
+  CHECK (emacs_rope_copy (binary, 0, bytes, output));
+  CHECK (!memcmp (input, output, bytes));
+  emacs_rope_release (binary);
   return 0;
 }
 
@@ -2963,7 +2965,10 @@ binary_edits (void)
     root, NULL, 0, ranks, length / 64 + 1, &allocated);
   CHECK (decoded && emacs_rope_has_byte8 (decoded));
   emacs_rope_release (root);
-  CHECK (emacs_rope_storage_export_binary (decoded, actual, length, NULL, 0, NULL, 0));
+  struct emacs_rope *exported = emacs_rope_storage_export_binary (
+    decoded, length, NULL, 0, NULL, 0, &allocated);
+  CHECK (exported && emacs_rope_copy (exported, 0, length, actual));
+  emacs_rope_release (exported);
   CHECK (!memcmp (actual, bytes, length));
   CHECK (emacs_rope_copy (seed, 0, n, actual));
   for (size_t i = 0; i < n; ++i)
