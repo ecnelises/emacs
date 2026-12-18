@@ -577,13 +577,10 @@ enum ns_return_frame_mode
      EmacsView *emacsView;
      NSMutableDictionary *identifierToItem;
      NSMutableArray *activeIdentifiers;
-     NSArray *prevIdentifiers;
-     unsigned long enablement, prevEnablement;
    }
 - (instancetype) initForView: (EmacsView *)view withIdentifier: (NSString *)identifier;
 - (void) clearActive;
-- (void) clearAll;
-- (BOOL) changed;
+- (void) finishUpdate;
 - (void) addDisplayItemWithImage: (NSImage *)img
                       symbolName: (NSString *)symbol
                              idx: (int)idx

@@ -1115,10 +1115,8 @@ update_frame_tool_bar_1 (struct frame *f, EmacsToolbar *toolbar)
 
   block_input ();
 
-#ifdef NS_IMPL_COCOA
   [toolbar clearActive];
-#else
-  [toolbar clearAll];
+#ifdef NS_IMPL_GNUSTEP
   /* It takes at least 3 such adjustments to fix an issue where the
      tool bar is 2x too tall when a frame's tool bar is first shown.
      This is ugly, but I have no other solution for this problem.  */
@@ -1211,30 +1209,7 @@ update_frame_tool_bar_1 (struct frame *f, EmacsToolbar *toolbar)
 #undef TOOLPROP
     }
 
-#ifdef NS_IMPL_COCOA
-  if ([toolbar changed])
-    {
-      /* Inform app that toolbar has changed.  */
-      NSDictionary *dict = [toolbar configurationDictionary];
-      NSMutableDictionary *newDict = [dict mutableCopy];
-      NSEnumerator *keys = [[dict allKeys] objectEnumerator];
-      id key;
-      while ((key = [keys nextObject]) != nil)
-        {
-          NSObject *val = [dict objectForKey: key];
-          if ([val isKindOfClass: [NSArray class]])
-            {
-              [newDict setObject:
-                         [toolbar toolbarDefaultItemIdentifiers: toolbar]
-                          forKey: key];
-              break;
-            }
-        }
-      [toolbar setConfigurationFromDictionary: newDict];
-      [newDict release];
-    }
-#endif
-
+  [toolbar finishUpdate];
   [toolbar setVisible:YES];
   unblock_input ();
 }
@@ -1276,8 +1251,6 @@ update_frame_tool_bar (struct frame *f)
   [self setDelegate: self];
   identifierToItem = [[NSMutableDictionary alloc] initWithCapacity: 10];
   activeIdentifiers = [[NSMutableArray alloc] initWithCapacity: 8];
-  prevIdentifiers = nil;
-  prevEnablement = enablement = 0L;
   return self;
 }
 
@@ -1285,7 +1258,6 @@ update_frame_tool_bar (struct frame *f)
 {
   NSTRACE ("[EmacsToolbar dealloc]");
 
-  [prevIdentifiers release];
   [activeIdentifiers release];
   [identifierToItem release];
   [super dealloc];
@@ -1295,28 +1267,40 @@ update_frame_tool_bar (struct frame *f)
 {
   NSTRACE ("[EmacsToolbar clearActive]");
 
-  [prevIdentifiers release];
-  prevIdentifiers = [activeIdentifiers copy];
   [activeIdentifiers removeAllObjects];
-  prevEnablement = enablement;
-  enablement = 0L;
-}
-
-- (void) clearAll
-{
-  NSTRACE ("[EmacsToolbar clearAll]");
-
-  [self clearActive];
+#ifdef NS_IMPL_GNUSTEP
   while ([[self items] count] > 0)
     [self removeItemAtIndex: 0];
+#endif
 }
 
-- (BOOL) changed
+/* Reconcile the native list using public toolbar operations.  A slot
+   retains its item when only the command or presentation changes.  */
+- (void)finishUpdate
 {
-  NSTRACE ("[EmacsToolbar changed]");
-
-  return [activeIdentifiers isEqualToArray: prevIdentifiers] &&
-    enablement == prevEnablement ? NO : YES;
+#ifdef NS_IMPL_COCOA
+  NSUInteger count = [activeIdentifiers count];
+  while ([[self items] count] > count)
+    [self removeItemAtIndex:[[self items] count] - 1];
+  for (NSUInteger i = 0; i < count; ++i)
+    {
+      NSString *identifier = [activeIdentifiers objectAtIndex:i];
+      NSArray *items = [self items];
+      if (i < [items count])
+        {
+          if ([[[items objectAtIndex:i] itemIdentifier] isEqualToString:identifier])
+            continue;
+          [self removeItemAtIndex:i];
+        }
+      [self insertItemWithItemIdentifier:identifier atIndex:i];
+    }
+#endif
+  /* Discard retired slots and their images after AppKit has detached
+     them.  Dynamic labels and icon changes must not grow this cache.  */
+  if ([identifierToItem count] > [activeIdentifiers count])
+    for (NSString *identifier in [identifierToItem allKeys])
+      if (![activeIdentifiers containsObject:identifier])
+        [identifierToItem removeObjectForKey:identifier];
 }
 
 - (void) addDisplayItemWithImage: (NSImage *)img
@@ -1329,36 +1313,33 @@ update_frame_tool_bar (struct frame *f)
 {
   NSTRACE ("[EmacsToolbar addDisplayItemWithImage: ...]");
 
-  /* 1) come up w/identifier */
-  /* AppKit can return a different image object on each symbol lookup.  */
-  NSString *identifier = symbol
-    ? [NSString stringWithFormat:@"sf:%@:%@", symbol, label]
-    : [NSString stringWithFormat:@"%lu%@", (unsigned long)[img hash], label];
+  /* Multiple commands can share an image and label.  IDX identifies
+     the visible slot, TAG indexes the frame vector including separators.  */
+  NSString *identifier = [NSString stringWithFormat:@"%@:%d",
+                                   symbol ? @"sf" : @"image", idx];
   [activeIdentifiers addObject: identifier];
 
-  /* 2) create / reuse item */
   NSToolbarItem *item = [identifierToItem objectForKey: identifier];
   if (item == nil)
     {
       item = [[[NSToolbarItem alloc] initWithItemIdentifier: identifier]
                autorelease];
-      [item setImage: img];
-      [item setLabel: label];
-      [item setToolTip: help];
       [item setTarget: emacsView];
       [item setAction: @selector (toolbarClicked:)];
       [identifierToItem setObject: item forKey: identifier];
     }
 
+  if ([item image] != img)
+    [item setImage:img];
+  if (![[item label] isEqualToString:label])
+    [item setLabel:label];
+  if (![[item toolTip] isEqualToString:help])
+    [item setToolTip:help];
+  [item setTag:tag];
+  [item setEnabled:enabled];
 #ifdef NS_IMPL_GNUSTEP
-  [self insertItemWithItemIdentifier: identifier atIndex: idx];
+  [self insertItemWithItemIdentifier:identifier atIndex:idx];
 #endif
-
-  [item setTag: tag];
-  [item setEnabled: enabled];
-
-  /* 3) update state */
-  enablement = (enablement << 1) | (enabled == YES);
 }
 
 /* This overrides super's implementation, which automatically sets
@@ -1396,7 +1377,6 @@ update_frame_tool_bar (struct frame *f)
 
   /* return entire set...  */
   return activeIdentifiers;
-  //return [identifierToItem allKeys];
 }
 
 - (void)setVisible:(BOOL)shown

@@ -699,6 +699,42 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
       {
         if (nargs && env->eq (env, args[0], env->intern (env, "scale")))
           return env->make_float (env, [window backingScaleFactor]);
+        if (nargs && env->eq (env, args[0], env->intern (env, "toolbar-activate")))
+          {
+            for (NSToolbarItem *item in [[window toolbar] items])
+              if ([[item label] isEqualToString:@"Twin"] && [item isEnabled])
+                {
+                  dispatch_async (dispatch_get_main_queue (), ^{
+                    [NSApp sendAction:[item action] to:[item target] from:item];
+                  });
+                  return env->intern (env, "t");
+                }
+            return env->intern (env, "nil");
+          }
+        if (nargs && env->eq (env, args[0], env->intern (env, "toolbar-twins")))
+          {
+            /* Keep native items alive across calls into Lisp.  */
+            NSArray *items = [[[window toolbar] items] copy];
+            emacs_value result = env->intern (env, "nil");
+            for (NSToolbarItem *item in items)
+              if ([[item label] isEqualToString:@"Twin"])
+                {
+                  NSString *help = [item toolTip] ?: @"";
+                  emacs_value fields[] = {
+                    env->make_integer (env, [item tag]),
+                    env->intern (env, [item isEnabled] ? "t" : "nil"),
+                    env->make_string (env, [help UTF8String],
+                                      [help lengthOfBytesUsingEncoding:NSUTF8StringEncoding])
+                  };
+                  emacs_value pair[] = {
+                    env->funcall (env, env->intern (env, "list"), 3, fields),
+                    result
+                  };
+                  result = env->funcall (env, env->intern (env, "cons"), 2, pair);
+                }
+            [items release];
+            return result;
+          }
         if (nargs && env->eq (env, args[0], env->intern (env, "toolbar-symbols")))
           {
 #if MAC_OS_X_VERSION_MAX_ALLOWED >= 110000

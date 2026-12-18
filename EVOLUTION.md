@@ -2061,8 +2061,7 @@ can explicitly enable the toolbar with `toolBar: on`.
 
 A tool bar menu item can supply a literal `:ns-symbol` name. On macOS
 11 and later AppKit looks it up with the label or caption as the
-accessibility description. The native item uses a stable symbol and
-label identifier across rebuilds. Keep the ordinary image for missing
+accessibility description. Keep the ordinary image for missing
 symbols, older systems and other backends. Existing third-party icons
 remain unchanged unless the item opts in.
 
@@ -2080,6 +2079,24 @@ fallback images and per-frame toggles. Other desktop backends and Android
 still need native visual checks. No Scheme interface has changed.
 
 ## Cocoa toolbar
+
+The native identifier combines the visible slot with the image source
+(system symbol or ordinary image). Two commands may share a label and
+icon. The command tag separately indexes the frame's published vector,
+which can also contain separators and entries without a usable image.
+Each rebuild refreshes the tag, enabled state, image, label and tooltip.
+AppKit inserts and removes items through the public toolbar methods.
+The presenter releases retired items after reconciliation. The click
+handler ignores detached, disabled and out-of-range items.
+
+On `5033125732c` the Cocoa GUI suite aborted during the new duplicate
+button case. Run `cmake --build out/cocoa --target check-cocoa-gui` to
+exercise two identical buttons through SF Symbols and file images.
+The test switches the enabled command, changes help and dispatches
+the native action. It checks both the toolbar prefix and the command
+key received by Elisp. This covers action routing without physical
+mouse input. Manual checks of overflow menus and GNUstep remain.
+No Elisp or Scheme migration is required for duplicate items.
 
 `(ns-toggle-toolbar frame)` now toggles only that frame, even when
 `tool-bar-mode` is disabled. Omit the argument for the selected frame.

@@ -9946,13 +9946,17 @@ static void cancel_ns_deferred_UAZoomChangeFocus_timer ()
 - (instancetype)toolbarClicked: (id)item
 {
   NSEvent *theEvent;
-  int idx = [item tag] * TOOL_BAR_ITEM_NSLOTS;
+  NSInteger tag = [item tag];
 
   NSTRACE ("[EmacsView toolbarClicked:]");
 
-  if (!emacs_event)
+  /* An action can arrive after its toolbar was rebuilt or hidden.  */
+  if (!emacs_event || ![item isEnabled]
+      || tag < 0 || tag >= emacsframe->n_tool_bar_items
+      || ![[[[self window] toolbar] items] containsObject:item])
     return self;
 
+  ptrdiff_t idx = tag * TOOL_BAR_ITEM_NSLOTS;
   theEvent = [[self window] currentEvent];
   emacs_event->kind = TOOL_BAR_EVENT;
   /* XSETINT (emacs_event->code, 0); */

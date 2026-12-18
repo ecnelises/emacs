@@ -129,6 +129,42 @@
       (redisplay t))
     (should-not (core-cocoa-zoom-probe 'toolbar))))
 
+(ert-deftest core-cocoa-toolbar-twins ()
+  (let ((frame-inhibit-implied-resize t)
+        (lines (frame-parameter nil 'tool-bar-lines)))
+    (unwind-protect
+        (save-window-excursion
+          (set-frame-parameter nil 'tool-bar-lines 1)
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (use-local-map (make-sparse-keymap))
+            (dolist (symbol '("star" nil "star"))
+              (dolist (active '(cf-first cf-second))
+                (let ((help (if (eq active 'cf-first) "Second" "Updated")))
+                  (dolist (key '(cf-first cf-second))
+                    (let ((first (eq key 'cf-first)))
+                      (define-key (current-local-map) (vector 'tool-bar key)
+                                  `(menu-item "Twin" ,(if first 'forward-char 'backward-char)
+                                              :label "Twin"
+                                              :image (image :type gif :file ,core-cocoa-gif-file)
+                                              :ns-symbol ,symbol
+                                              :enable ,(eq key active)
+                                              :help ,(if first "First" help)))))
+                  (force-mode-line-update)
+                  (redisplay t)
+                  (let* ((items (core-cocoa-zoom-probe 'toolbar-twins))
+                         (tips (mapcar #'cdr items))
+                         (first (eq active 'cf-first)))
+                    (should (= 2 (length items)))
+                    (should-not (= (caar items) (caadr items)))
+                    ;; Tooltips can include an appended key binding.
+                    (should (string-prefix-p "First" (cadr (assq first tips))))
+                    (should (string-prefix-p help (cadr (assq (not first) tips)))))
+                  (should (core-cocoa-zoom-probe 'toolbar-activate))
+                  (should (eq (read-event nil nil 2) 'tool-bar))
+                  (should (eq (car-safe (read-event nil nil 2)) active)))))))
+      (set-frame-parameter nil 'tool-bar-lines lines))))
+
 (ert-deftest core-cocoa-toolbar-rebuild ()
   (let* ((frame (selected-frame))
          (lines (frame-parameter frame 'tool-bar-lines))
@@ -1919,7 +1955,7 @@
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
                           '(core-cocoa-toolbar-symbols core-cocoa-toolbar
-                            core-cocoa-toolbar-rebuild core-cocoa-zoom
+                            core-cocoa-toolbar-rebuild core-cocoa-toolbar-twins core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog core-cocoa-supplementary-cascade
