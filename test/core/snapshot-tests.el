@@ -8905,3 +8905,33 @@
           (should-not (buffer-modified-p))
           (widen)
           (should (equal (buffer-string) "<abcd>")))))))
+
+(ert-deftest snapshot-whole-insertion-undo-redo ()
+  (let ((source (generate-new-buffer " *undo-source*")))
+    (unwind-protect
+        (with-temp-buffer
+          (with-current-buffer source
+            (insert (propertize (make-string 16384 ?𠀀) 'face 'bold)))
+          (insert "<漢尾>")
+          (narrow-to-region 2 4)
+          (goto-char 3)
+          (let* ((base (internal--buffer-snapshot))
+                 (marker (copy-marker 3 t))
+                 changes
+                 (after-change-functions
+                  (list (lambda (a b n) (push (list a b n) changes)))))
+            (buffer-enable-undo)
+            (insert-buffer-substring source)
+            (let ((undo buffer-undo-list))
+              (setq buffer-undo-list nil)
+              (primitive-undo 1 undo))
+            (should (= marker 3))
+            (should (equal (buffer-string) "漢尾"))
+            (should (equal (internal--snapshot-copy-text base 0 2) "漢尾"))
+            (primitive-undo 1 buffer-undo-list)
+            (should (= marker 16387))
+            (should (eq (get-text-property 3 'face) 'bold))
+            (should (eq (char-before marker) ?𠀀))
+            (should (equal changes '((3 16387 0) (3 3 16384) (3 16387 0))))
+            (should (buffer-narrowed-p))))
+      (kill-buffer source))))

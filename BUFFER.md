@@ -1206,6 +1206,21 @@ a partial fragment uses the normal range operation. Only the native
 text index is reused. The editor still advances its revision and
 processes markers, restrictions, interval changes and hooks.
 
+Whole Rope insertions of at least 32 KiB into nonempty buffers now
+record the inverse cut at publication. The first undo can recover both
+live indexes, including a single overridden entry. This costs one fixed
+weak record per eligible insertion, even with undo disabled. Smaller
+edits and partial inputs keep the ordinary path. No Lisp or Scheme
+change is required.
+
+Run the Terminal executable with `-Q --batch -l test/core/transaction-benchmark.el
+--eval '(core-benchmark-insert-undo 10)'`. In three alternating processes
+per build, median first undo of a shared 1 GiB insertion took 9/8/8 µs
+at `8413fcc8ba0` and 1/1/1 µs with the inverse record (seven trials per
+process). This measures only undo, with both inputs retained. The source
+uses repeated shared text, so the result says nothing about disk I/O or
+resident memory for a 1 GiB file.
+
 A single-line leaf with one byte per scalar, three bytes per scalar
 without supplementary characters, or four bytes per scalar has uniform
 width. Scalar-aligned edges can share the original prefix table.

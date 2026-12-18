@@ -1556,6 +1556,40 @@ cut_versions (void)
   emacs_rope_release (other);
   emacs_rope_release (branch);
 
+  /* A fresh insertion can undo directly into both retained indexes,
+     including the single-entry override in SOURCE.  */
+  unsigned char payload[EMACS_ROPE_BLOCK_BYTES];
+  memset (payload, 'x', sizeof payload);
+  struct emacs_rope *input = emacs_rope_from_utf8 (payload, sizeof payload, &bytes);
+  CHECK (input);
+  const struct emacs_rope *parts[] = {input};
+  for (int batch = 0; batch < 2; ++batch)
+    {
+      other = batch ? emacs_rope_insert (source, 2, parts, 1, &bytes)
+        : emacs_rope_replace_range (source, 2, 2, input, 0, sizeof payload, &bytes);
+      CHECK (other);
+      redo = emacs_rope_cut (other, 2, 2 + sizeof payload, &again, &bytes);
+      CHECK (redo && again && bytes == 2 * handle);
+      CHECK (matches (redo, changed, sizeof changed - 1));
+      CHECK (matches (again, payload, sizeof payload));
+      struct emacs_rope *replay = emacs_rope_replace_range (
+        redo, 2, 2, again, 0, sizeof payload, &bytes);
+      CHECK (replay && bytes == handle);
+      emacs_rope_release (replay);
+      emacs_rope_release (again);
+      emacs_rope_release (redo);
+      emacs_rope_release (other);
+    }
+  other = emacs_rope_replace_range (source, 2, 2, input, 0, sizeof payload, &bytes);
+  emacs_rope_release (input);
+  redo = emacs_rope_cut (other, 2, 2 + sizeof payload, &again, &bytes);
+  CHECK (redo && again && bytes > 2 * handle);
+  CHECK (matches (redo, changed, sizeof changed - 1));
+  CHECK (matches (again, payload, sizeof payload));
+  emacs_rope_release (again);
+  emacs_rope_release (redo);
+  emacs_rope_release (other);
+
   /* BASE still owns the directory, but the override has expired.  */
   emacs_rope_release (source);
   emacs_rope_release (undo);

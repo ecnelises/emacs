@@ -1119,6 +1119,18 @@ struct emacs_rope
   };
   Index index;
   std::shared_ptr<const Cut> cut;
+
+  // Save only whole, undo-sized insertions.  The editor records smaller
+  // deletions as strings and never requests a paired cut for them.
+  size_t remember_insertion (size_t at, const Index &base, const Index &part)
+  {
+    if (!base.characters () || part.bytes () < block)
+      return 0;
+    cut = std::make_shared<const Cut> (at, Index::Saved (index),
+                                       Index::Saved (base), Index::Saved (part));
+    return sizeof (Cut);
+  }
+
   size_t copied = 0, extra_bytes = 0;
   // Only the private storage builder admits C0/C1 byte escapes.
   bool allow_byte8 = false;
@@ -4162,6 +4174,8 @@ try
         || !append_range (*root, *base, last, base->index.characters ()))
       return nullptr;
     *allocated = root->allocation ();
+    if (first == last && !start && end == input->index.characters ())
+      *allocated += root->remember_insertion (first, base->index, input->index);
     return root.release ();
   }
 catch (...)
@@ -4202,6 +4216,8 @@ try
         || root->index.bytes () != bytes)
       return nullptr;
     *allocated = root->allocation ();
+    if (count == 1)
+      *allocated += root->remember_insertion (offset, source->index, parts[0]->index);
     return root.release ();
   }
 catch (...)

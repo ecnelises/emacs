@@ -2804,4 +2804,31 @@ Run from the repository root with Chez available."
       (delete-file file))
     (princ (format "%d KiB probe median %.3f ms\n" kib (nth 3 (sort samples #'<))))))
 
+(defun core-benchmark-insert-undo (doublings)
+  "Time first undo of whole-buffer insertions with both roots live."
+  (let ((source (generate-new-buffer " *undo-source*"))
+        (gc-cons-threshold most-positive-fixnum)
+        samples)
+    (unwind-protect
+        (progn
+          (with-current-buffer source
+            (insert (make-string (ash 1 18) ?𠀀))
+            (dotimes (_ doublings) (insert-buffer-substring (current-buffer))))
+          (dotimes (_ 7)
+            (with-temp-buffer
+              (insert "漢\n尾")
+              (goto-char 2)
+              (let ((base (internal--buffer-snapshot)))
+                (buffer-enable-undo)
+                (insert-buffer-substring source)
+                (let ((start (current-time)))
+                  (primitive-undo 1 buffer-undo-list)
+                  (push (* 1000 (float-time (time-since start))) samples))
+                (unless (and (equal (buffer-string) "漢\n尾")
+                             (equal (internal--snapshot-copy-text base 0 3) "漢\n尾"))
+                  (error "Incorrect insertion undo")))))
+          (princ (format "%d MiB first undo %.4f ms\n"
+                         (ash 1 doublings) (nth 3 (sort samples #'<)))))
+      (kill-buffer source))))
+
 ;;; transaction-benchmark.el ends here
