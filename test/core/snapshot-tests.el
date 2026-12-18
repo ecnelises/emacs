@@ -3486,6 +3486,90 @@
           (should (equal (buffer-string) (concat "前x" (byte-to-string 255) "y後")))
           (should-not (internal--buffer-snapshot)))))))
 
+(ert-deftest core-snapshot-binary-projection ()
+  (dolist (kind '(ascii unicode mixed raw binary))
+    (let* ((prefix (make-string 32767 ?a))
+           (tail (make-string 40000 ?b))
+           (middle (pcase kind
+                     ('ascii "abcdef")
+                     ('unicode "𠀀漢か\0😀")
+                     ('mixed (concat "𠀀漢" (unibyte-string 255 128) "😀"))
+                     ('raw (string #x200001 #x110002 #xd803 ?漢))
+                     ('binary (unibyte-string 255 128 0 193))))
+           (body (propertize (concat prefix middle tail) 'face 'bold))
+           (expected (concat "<" prefix
+                             (apply #'unibyte-string
+                                    (mapcar (lambda (c) (logand c 255)) middle))
+                             tail ">")))
+      (with-temp-buffer
+        (pcase kind
+          ('binary (core-test-use-binary-gap))
+          ('raw (core-test-use-gap)))
+        (insert "[" body "]")
+        (goto-char 32770)
+        (insert "!")
+        (delete-char -1)
+        (let ((source (current-buffer)) (end (1- (point-max))))
+          (dolist (op '(copy string replace-buffer replace-string))
+            (ert-info ((format "%s / %s" kind op))
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (let* ((replace (memq op '(replace-buffer replace-string)))
+                       (original (if replace "[<old>]" "[<>]")))
+                  (insert original)
+                  (narrow-to-region 2 (1- (point-max)))
+                  (goto-char 3)
+                  (buffer-enable-undo)
+                  (let ((edge (copy-marker (1- (point-max)) t)))
+                    (pcase op
+                      ('copy (insert-buffer-substring source 2 end))
+                      ('string (insert body))
+                      ('replace-buffer (replace-region-contents 3 6 (vector source 2 end) 0))
+                      ('replace-string (replace-region-contents 3 6 body 0)))
+                    (should (internal--buffer-view-deferred-p t))
+                    (should (= edge (1- (point-max))))
+                    (should (equal expected (buffer-string)))
+                    (should (eq (get-text-property 3 'face) 'bold))
+                    (widen)
+                    (primitive-undo 1 buffer-undo-list)
+                    (should (equal original (buffer-string)))
+                    (should (internal--buffer-view-deferred-p t))))))))))))
+
+(ert-deftest core-snapshot-binary-projection-random ()
+  ;; Compare selected ranges with the old raw writer, including byte8
+  ;; escapes in the same run as non-BMP characters.
+  (let* ((rng (cl-make-random-state 84291))
+         (alphabet (vector 0 10 65 127 ?é ?漢 ?𠀀 ?😀
+                           (unibyte-char-to-multibyte 128)
+                           (unibyte-char-to-multibyte 255)))
+         (chars (cl-loop repeat 40000
+                         collect (aref alphabet (cl-random (length alphabet) rng))))
+         (text (apply #'string chars))
+         (octets (apply #'unibyte-string (mapcar (lambda (c) (logand c 255)) chars))))
+    (with-temp-buffer
+      (insert text)
+      (let ((source (current-buffer)))
+        (dotimes (_ 64)
+          (let* ((start (1+ (cl-random 39000 rng)))
+                 (end (+ start 1 (cl-random (- 40000 start) rng)))
+                 (pos (1+ (cl-random 9 rng)))
+                 (copy (zerop (cl-random 2 rng)))
+                 reference)
+            (dolist (raw '(t nil))
+              (with-temp-buffer
+                (if raw (core-test-use-binary-gap) (set-buffer-multibyte nil))
+                (insert "abcdefgh")
+                (goto-char pos)
+                (if copy (insert-buffer-substring source start end)
+                  (insert (substring text (1- start) (1- end))))
+                (if raw
+                    (progn
+                      (setq reference (buffer-string))
+                      (should (equal (buffer-substring pos (point))
+                                     (substring octets (1- start) (1- end)))))
+                  (should (internal--buffer-view-deferred-p t))
+                  (should (equal (buffer-string) reference)))))))))))
+
 (ert-deftest core-snapshot-copy-to-raw-buffer ()
   ;; Force several leaves, including a supplementary scalar at a seam.
   (let* ((part (concat (make-string 32763 ?a) "𠀀漢か\u3099한\0"

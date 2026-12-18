@@ -7831,3 +7831,62 @@ The fresh case is still slower than the historical 4.183 ms measurement
 for 20,000 writes into a raw layout. Each byte still creates a C++
 version. The 200,000-byte read timings include collections and do not
 show a consistent improvement. Interior fragmentation remains open.
+
+## Copying characters into binary Rope buffers
+
+`insert-buffer-substring`, string insertion and region replacement now
+preserve a binary destination's prefix and suffix by reference. A strict
+Unicode selection with one byte per character is ASCII and can share
+its byte range. For all other multibyte input the editor writes the low
+eight bits of each character into new leaves, following the existing
+`copy_text` rule. This includes Emacs byte escapes and characters above
+the Unicode range. Raw buffer sources use the same bounded reader over
+the two runs. Explicit raw destinations still use the writable layout.
+
+The C++ builder calls a synchronous reader with up to 32 KiB of space
+per leaf. A short read, an error or extra input after the expected
+byte count rejects the whole candidate. No borrowed pointer survives
+the call. Readers may neither invoke Lisp nor unwind through the builder.
+The same interface streams linked decoder and inflate blocks directly,
+removing the temporary array of block descriptors. A byte boundary can
+split a UTF-8 scalar, which may require reindexing on later promotion.
+
+Compare the current driver on the Terminal builds at `c791f911fa1` and
+this revision, alternating three times on macOS arm64.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-binary-projection 64)' \
+  --eval '(core-benchmark-binary-replace 64)'
+```
+
+Each cell is the median of three process medians in milliseconds. Each
+process uses seven fresh 64 MiB destinations per case. The first four
+rows insert 262,144 characters at the midpoint, with one extra escaped
+FF in the mixed case. Setup and verification are outside the timer.
+Those four rows gave 84 full materializations before and zero after.
+The two small replacement controls recorded zero in both builds.
+
+| Input | Before | After |
+| --- | ---: | ---: |
+| ASCII buffer | 4.123 | 0.005 |
+| Supplementary Han buffer | 4.217 | 0.275 |
+| Han with escaped FF | 4.130 | 0.277 |
+| Supplementary Han string | 4.056 | 0.263 |
+| In-place UTF-16LE encoding | 0.009 | 0.006 |
+| In-place zlib inflate | 0.012 | 0.010 |
+
+Run the following check on the new build. Self-insertion shares a
+1 MiB payload. Each size gets 21 distant three-character insertions and
+undo, with profiling and byte checks. Only insertion is timed. One run
+gave P50/P95 of 1/2, 2/4 and 2/5 microseconds respectively. These short
+measurements are near timer resolution and exclude file loading.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-projection-scale '(0 7 10))"
+```
+
+Editor tests compare 64 seeded selections with both a raw destination
+and independently masked character values. Separate tests cover
+narrowing, undo, properties, markers, raw splits and output leaf seams.

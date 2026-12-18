@@ -2867,11 +2867,14 @@ binary_output (void)
   CHECK (emacs_rope_copy (bom, 0, n + 5, actual) && !memcmp (actual, data, n + 5));
   emacs_rope_release (bom);
   data[1] = 255;
-  struct emacs_utf8_chunk chunks[] = { {data + 1, 1}, {NULL, 0}, {data + 2, n + 2} };
-  CHECK (!emacs_rope_binary_chunks (plain, 1, n + 1, chunks, 3, n + 2, &allocated));
-  CHECK (!emacs_rope_binary_chunks (plain, 1, n + 1, chunks, 3, n + 4, &allocated));
-  struct emacs_rope *out = emacs_rope_binary_chunks (
-    plain, 1, n + 1, chunks, 3, n + 3, &allocated);
+  struct emacs_utf8_chunk input = { data + 1, n + 3 }, chunk = input;
+  CHECK (!emacs_rope_binary_read (plain, 1, n + 1, read_chunk, &chunk, n + 2, &allocated));
+  chunk = input;
+  CHECK (!emacs_rope_binary_read (plain, 1, n + 1, read_chunk, &chunk, n + 4, &allocated));
+  CHECK (!emacs_rope_binary_read (plain, 1, n + 1, read_chunk, NULL, n, &allocated));
+  chunk = input;
+  struct emacs_rope *out = emacs_rope_binary_read (
+    plain, 1, n + 1, read_chunk, &chunk, n + 3, &allocated);
   emacs_rope_release (plain);
   CHECK (out && emacs_rope_copied (out) == n + 3);
   memcpy (actual, data, n + 5);

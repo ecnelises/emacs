@@ -200,6 +200,24 @@ buffer_overflow (void)
   error ("Maximum buffer size exceeded");
 }
 
+/* A unibyte destination receives each character's low byte, including
+   Emacs byte escapes.  Stop at a character boundary when OUT fills.  */
+static ptrdiff_t
+copy_low_bytes (const unsigned char *data, ptrdiff_t length,
+                unsigned char *out, ptrdiff_t capacity, ptrdiff_t *consumed)
+{
+  ptrdiff_t pos = 0, written = 0;
+  while (pos < length && written < capacity)
+    {
+      int width;
+      out[written++] = string_char_and_length (data + pos, &width) & 0xff;
+      pos += width;
+    }
+  if (consumed)
+    *consumed = pos;
+  return written;
+}
+
 /* Copy NBYTES bytes of text from FROM_ADDR to TO_ADDR.
    FROM_MULTIBYTE says whether the incoming text is multibyte.
    TO_MULTIBYTE says whether to store the text as multibyte.
@@ -217,22 +235,7 @@ copy_text (const unsigned char *from_addr, unsigned char *to_addr,
       return nbytes;
     }
   else if (from_multibyte)
-    {
-      ptrdiff_t nchars = 0;
-      ptrdiff_t bytes_left = nbytes;
-
-      while (bytes_left > 0)
-	{
-	  int thislen, c = string_char_and_length (from_addr, &thislen);
-	  if (! ASCII_CHAR_P (c))
-	    c &= 0xFF;
-	  *to_addr++ = c;
-	  from_addr += thislen;
-	  bytes_left -= thislen;
-	  nchars++;
-	}
-      return nchars;
-    }
+    return copy_low_bytes (from_addr, nbytes, to_addr, nbytes, NULL);
   else
     {
       unsigned char *initial_to_addr = to_addr;
@@ -472,6 +475,88 @@ binary_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   return detached_snapshot (next, allocated);
 }
 
+/* Stack-owned sources for a synchronous Rope builder.  No allocation,
+   Lisp callback or nonlocal exit is permitted in a reader.  */
+struct block_reader
+{
+  const struct decoded_block *block;
+  ptrdiff_t offset;
+};
+
+static size_t
+read_binary_blocks (void *context, unsigned char *out, size_t capacity)
+{
+  struct block_reader *in = context;
+  size_t written = 0;
+  while (in->block && written < capacity)
+    {
+      size_t n = min (capacity - written, (size_t) (in->block->used - in->offset));
+      if (n)
+        memcpy (out + written, in->block->bytes + in->offset, n);
+      written += n;
+      in->offset += n;
+      if (in->offset == in->block->used)
+        {
+          in->block = in->block->next;
+          in->offset = 0;
+        }
+    }
+  return written;
+}
+
+struct binary_input
+{
+  struct text_reader reader;
+  const unsigned char *string;
+  ptrdiff_t pos, limit;
+  bool multibyte;
+};
+
+static size_t
+read_binary_text (void *context, unsigned char *out, size_t capacity)
+{
+  struct binary_input *in = context;
+  size_t written = 0;
+  while (written < capacity && in->pos < in->limit)
+    {
+      const unsigned char *p = in->string ? in->string + in->pos
+        : text_reader_at (&in->reader, in->pos);
+      ptrdiff_t end = in->string ? in->limit : min (in->limit, in->reader.end);
+      if (!in->multibyte)
+        {
+          size_t n = min (capacity - written, (size_t) (end - in->pos));
+          memcpy (out + written, p, n);
+          written += n;
+          in->pos += n;
+        }
+      else
+        {
+          ptrdiff_t consumed;
+          written += copy_low_bytes (p, end - in->pos, out + written,
+                                     capacity - written, &consumed);
+          in->pos += consumed;
+        }
+    }
+  return written;
+}
+
+static Lisp_Object
+binary_stream_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+                    emacs_utf8_reader read, void *context, ptrdiff_t bytes)
+{
+  size_t allocated;
+  next->rope = emacs_rope_binary_read (buffer_binary_rope (current_buffer),
+                                       from - BEG, to - BEG, read, context,
+                                       bytes, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      error ("Inconsistent binary output length");
+    }
+  return detached_snapshot (next, allocated);
+}
+
 Lisp_Object
 build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
                    const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
@@ -480,7 +565,12 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   if (!next)
     return Qnil;
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    return bytes == chars ? binary_edit (next, from, to, data, bytes, NULL, 0) : Qnil;
+    {
+      if (bytes == chars)
+        return binary_edit (next, from, to, data, bytes, NULL, 0);
+      struct binary_input input = { .string = data, .limit = bytes, .multibyte = true };
+      return binary_stream_edit (next, from, to, read_binary_text, &input, chars);
+    }
   struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
   size_t allocated;
   if (Z == BEG && !unibyte)
@@ -1082,8 +1172,17 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     {
       const struct emacs_rope *part = buffer_binary_rope (buf);
-      return part ? binary_edit (next, from, to, NULL, outgoing, part,
-                                 first - BEG_BYTE) : Qnil;
+      struct binary_input input = { .reader = storage_reader_for (buf),
+                                    .pos = first, .limit = last,
+                                    .multibyte = last - first != outgoing };
+      /* One byte per character proves that a scalar-aligned selection
+         is ASCII.  A mixed directory cannot be shared as a byte index.  */
+      if (!part && !input.multibyte && input.reader.root
+          && !emacs_rope_has_byte8 (input.reader.root))
+        part = input.reader.root;
+      if (part)
+        return binary_edit (next, from, to, NULL, outgoing, part, first - BEG_BYTE);
+      return binary_stream_edit (next, from, to, read_binary_text, &input, outgoing);
     }
   struct text_reader reader = storage_reader_for (buf);
   if (reader.root)
@@ -1218,35 +1317,6 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
 
 enum replacement_kind { ORDINARY_REPLACEMENT, CONVERSION, REPLACEMENT_REPLAY };
 
-static Lisp_Object
-binary_block_edit (ptrdiff_t from, ptrdiff_t to, const struct decoded_block *blocks,
-                   ptrdiff_t count, ptrdiff_t bytes)
-{
-  struct Lisp_Snapshot *next = begin_splice_edit ();
-  if (!next)
-    return Qnil;
-  if (count == 1)
-    return binary_edit (next, from, to, blocks->bytes, bytes, NULL, 0);
-
-  /* Borrow producer blocks until the new version owns their contents.  */
-  struct emacs_utf8_chunk *chunks = xnmalloc (count, sizeof *chunks);
-  ptrdiff_t i = 0;
-  for (const struct decoded_block *b = blocks; b; b = b->next)
-    chunks[i++] = (struct emacs_utf8_chunk) { b->bytes, b->used };
-  size_t allocated;
-  next->rope = emacs_rope_binary_chunks (buffer_binary_rope (current_buffer),
-                                         from - BEG, to - BEG, chunks, count,
-                                         bytes, &allocated);
-  xfree (chunks);
-  if (!next->rope)
-    {
-      if (allocated == SIZE_MAX)
-        memory_full (bytes);
-      error ("Invalid binary output blocks");
-    }
-  return detached_snapshot (next, allocated);
-}
-
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
@@ -1257,7 +1327,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
-  ptrdiff_t nblocks = 0;
   bool conversion = kind == CONVERSION;
   bool replay = kind == REPLACEMENT_REPLAY;
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT)
@@ -1290,7 +1359,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
           if (b->used < 0 || b->used > BUF_BYTES_MAX - inschars)
             buffer_overflow ();
           inschars += b->used;
-          ++nblocks;
         }
     }
   else if (STRINGP (new))
@@ -1436,7 +1504,11 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   Lisp_Object candidate = Qnil;
   /* Keep a private destination when unrelated escapes remain.  */
   if (blocks && buffer_binary_rope (current_buffer))
-    candidate = binary_block_edit (from, to, blocks, nblocks, inschars);
+    {
+      struct block_reader input = { blocks, 0 };
+      candidate = binary_stream_edit (begin_splice_edit (), from, to,
+                                      read_binary_blocks, &input, inschars);
+    }
   else if (replay && fragment)
     candidate = buffer_range_edit (begin_storage_edit (), from, to,
                                    XTEXT_STORAGE (new)->rope, BEG, inschars);

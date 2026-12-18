@@ -2901,28 +2901,31 @@ append_binary_bytes (emacs_rope &result, const unsigned char *data, size_t size)
 }
 
 emacs_rope *
-emacs_rope_binary_chunks (const emacs_rope *base, size_t first, size_t last,
-                          const emacs_utf8_chunk *chunks, size_t count,
-                          size_t bytes, size_t *allocated)
+emacs_rope_binary_read (const emacs_rope *base, size_t first, size_t last,
+                        emacs_utf8_reader read, void *context, size_t bytes,
+                        size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!base || base->index.mixed () || first > last || last > base->index.bytes ()
-        || bytes > SIZE_MAX - (base->index.bytes () - (last - first))
-        || (count && !chunks))
+    if (!base || !read || base->index.mixed () || first > last
+        || last > base->index.bytes ()
+        || bytes > SIZE_MAX - (base->index.bytes () - (last - first)))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
     share_binary (*result, *base, 0, first);
-    for (size_t i = 0; i < count; ++i)
+    while (bytes)
       {
-        auto [data, n] = chunks[i];
-        if (n > bytes || (n && !data))
+        size_t n = std::min (block, bytes);
+        auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
+        if (read (context, data.get (), n) != n)
           return nullptr;
-        append_binary_bytes (*result, data, n);
+        append_binary_leaf (*result, std::move (data), n);
+        result->copied += n;
         bytes -= n;
       }
-    if (bytes)
+    unsigned char extra;
+    if (read (context, &extra, 1))
       return nullptr;
     share_binary (*result, *base, last, base->index.bytes ());
     *allocated = result->allocation ();

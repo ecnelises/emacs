@@ -795,6 +795,76 @@ With UNDO, include undo recording and verify the inverse after timing."
     (princ (format "%d MiB binary %.3f ms Unicode %.3f ms\n" mib
                    (nth 2 (sort binary #'<)) (nth 2 (sort unicode #'<))))))
 
+(defun core-benchmark-binary-projection (mib)
+  "Insert a selection or string into the middle of MIB MiB of binary text."
+  (require 'cf-emacs-refactoring)
+  (let ((block (fillarray (make-string 1048576 0) 255))
+        (at (1+ (ash mib 19))) (jank-profiler-enabled t))
+    (dolist (kind '(ascii unicode mixed string))
+      (let* ((ascii (eq kind 'ascii))
+             (tail (if (eq kind 'mixed) (unibyte-string 255) ""))
+             (part (concat (make-string 262144 (if ascii ?a ?𠀀)) tail))
+             (expect (concat (make-string 262144 (if ascii ?a 0)) tail))
+             (end (+ 2 (length part))) (copies 0) samples)
+        (with-temp-buffer
+          (insert "[" part "]")
+          (let ((source (current-buffer)))
+            (dotimes (_ 7)
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (dotimes (_ mib) (insert block))
+                (goto-char at)
+                (garbage-collect)
+                (jank-profiler-reset)
+                (let ((start (current-time)))
+                  (if (eq kind 'string) (insert part)
+                    (insert-buffer-substring source 2 end))
+                  (push (* 1000 (float-time (time-since start))) samples))
+                (when (assq 'rope-materialize (jank-profiler-summary))
+                  (cl-incf copies))
+                (unless (and (= (point) (+ at (length expect)))
+                             (= (char-before at) (char-after) 255)
+                             (equal (buffer-substring at (point)) expect))
+                  (error "Incorrect projection for %s" kind))))))
+        (princ (format "%d MiB %s %.4f ms materialized %d/7\n"
+                       mib kind (nth 3 (sort samples #'<)) copies))))))
+
+(defun core-benchmark-projection-scale (doublings)
+  "Project a short selection at distant positions in a shared binary Rope."
+  (require 'cf-emacs-refactoring)
+  (with-temp-buffer
+    (insert "x漢𠀀" (unibyte-string 255) "y")
+    (let ((source (current-buffer))
+          (expected (unibyte-string 34 0 255))
+          (size (ash 1048576 doublings))
+          (jank-profiler-enabled t) times)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert (fillarray (make-string 1048576 0) 193))
+        (dotimes (_ doublings) (insert-buffer-substring (current-buffer)))
+        (buffer-enable-undo)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (dotimes (i 21)
+          (let ((at (+ 2 (* (1+ (% (* i 11) 21)) (/ size 22)))))
+            (goto-char at)
+            (let ((start (current-time)))
+              (insert-buffer-substring source 2 5)
+              (push (* 1000000 (float-time (time-since start))) times))
+            (unless (and (equal expected (buffer-substring at (+ at 3)))
+                         (= (char-before at) (char-after (+ at 3)) 193))
+              (error "Incorrect insertion at %d" at))
+            (primitive-undo 1 buffer-undo-list)
+            (setq buffer-undo-list nil)
+            (unless (and (= (buffer-size) size) (= 193 (char-after at))
+                         (internal--buffer-view-deferred-p t))
+              (error "Incorrect undo at %d" at))))
+        (when (assq 'rope-materialize (jank-profiler-summary))
+          (error "Unexpected materialization"))
+        (setq times (sort times #'<))
+        (princ (format "%d MiB projection P50 %.1f P95 %.1f us\n"
+                       (ash 1 doublings) (nth 10 times) (nth 19 times)))))))
+
 (defun core-benchmark-unibyte-copy (mib)
   "Copy seven characters from a MIB MiB Unicode version into a binary buffer."
   (with-temp-buffer

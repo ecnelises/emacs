@@ -1792,7 +1792,10 @@ read the selected source leaves directly. A unibyte destination still
 receives only the low eight bits of each character, including zero for
 `𠀀`. For lossless UTF-8, insert the result of
 `(encode-coding-string text 'utf-8-unix)` into the unibyte buffer.
-See [cross-buffer conversion measurements](BUFFER.md#copying-into-a-buffer-without-a-root).
+Binary Rope targets now share eligible ASCII selections and convert
+other input directly into leaves. Elisp and Scheme callers keep the
+same byte semantics. See the [raw destination](BUFFER.md#copying-into-a-buffer-without-a-root)
+and [binary Rope measurements](BUFFER.md#copying-characters-into-binary-rope-buffers).
 
 `replace-buffer-contents` and `replace-region-contents` can now compare
 live Unicode and escaped-byte versions directly. They skip equal
