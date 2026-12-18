@@ -737,7 +737,8 @@ clone_per_buffer_values (struct buffer *from, struct buffer *to)
       if (offset == PER_BUFFER_VAR_OFFSET (name)
           || offset == PER_BUFFER_VAR_OFFSET (snapshot_root)
           || offset == PER_BUFFER_VAR_OFFSET (snapshot_restriction)
-          || offset == PER_BUFFER_VAR_OFFSET (snapshot_mixed))
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_mixed)
+          || offset == PER_BUFFER_VAR_OFFSET (snapshot_binary))
 	continue;
 
       obj = per_buffer_value (from, offset);
@@ -2170,6 +2171,7 @@ cleaning up all windows currently displaying the buffer to be killed. */)
     buffer_before_last_command_or_undo = NULL;
   bset_name (b, Qnil);
   b->snapshot_root_ = b->snapshot_restriction_ = b->snapshot_mixed_ = Qnil;
+  b->snapshot_binary_ = Qnil;
 
   block_input ();
   if (b->base_buffer)
@@ -2518,7 +2520,9 @@ swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
 static Lisp_Object
 snapshot_for_swap (struct buffer *from)
 {
-  if (!buffer_storage_snapshot (from))
+  const struct emacs_rope *root = NILP (from->snapshot_binary_)
+    ? buffer_storage_rope (from) : XSNAPSHOT (from->snapshot_binary_)->rope;
+  if (!root)
     {
       /* A stale or partial root cannot travel with the layout.  */
       if (BUF_Z (from) != BEG)
@@ -2527,8 +2531,22 @@ snapshot_for_swap (struct buffer *from)
     }
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  retain_snapshot_root (s, buffer_storage_rope (from), false);
+  retain_snapshot_root (s, root, false);
   return detached_snapshot (s, 0);
+}
+
+static void
+publish_swapped_root (struct buffer *owner, Lisp_Object root)
+{
+  if (NILP (BVAR (owner, enable_multibyte_characters)))
+    {
+      /* Drop the old journal.  The detached byte owner must not retain
+         the source buffer or expose Unicode positions to the receiver.  */
+      publish_buffer_root (owner, Qnil);
+      owner->snapshot_binary_ = root;
+    }
+  else
+    publish_buffer_root (owner, root);
 }
 
 DEFUN ("buffer-swap-text", Fbuffer_swap_text, Sbuffer_swap_text,
@@ -2635,9 +2653,9 @@ results, see Info node `(elisp)Swapping Text'.  */)
   MODIFF = CHARS_MODIFF = version;
   BUF_MODIFF (other_buffer) = BUF_CHARS_MODIFF (other_buffer) = version;
   /* Window marker repair below can already read the incoming text.  */
-  publish_buffer_root (current_buffer, incoming[0]);
+  publish_swapped_root (current_buffer, incoming[0]);
   if (other_buffer != current_buffer)
-    publish_buffer_root (other_buffer, incoming[1]);
+    publish_swapped_root (other_buffer, incoming[1]);
   unbind_to (refs, Qnil);
   modiff_incr (&current_buffer->text->overlay_modiff, 1);
   modiff_incr (&other_buffer->text->overlay_modiff, 1);
@@ -2853,6 +2871,7 @@ void
 publish_buffer_root (struct buffer *owner, Lisp_Object root)
 {
   eassert (!owner->base_buffer);
+  owner->snapshot_binary_ = Qnil;
   /* Unlike a splice, a swap cannot keep the old owner's Unicode
      baseline for recovery.  Its journal describes different text.  */
   if (NILP (root) || emacs_rope_has_byte8 (XSNAPSHOT (root)->rope))
@@ -2952,9 +2971,12 @@ storage fixture in an empty base buffer.  Return nil.  */)
 DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
        Sinternal__buffer_view_deferred_p, 0, 1, 0,
        doc: /* Return non-nil if the Unicode Rope has no writable view, even when empty.
-With MIXED non-nil, also accept private storage containing escaped bytes.  */)
+With MIXED non-nil, also accept escaped bytes and binary views.  */)
   (Lisp_Object mixed)
 {
+  struct buffer *base = current_buffer->base_buffer;
+  if (!NILP (mixed) && !NILP (BVAR (base ? base : current_buffer, snapshot_binary)))
+    return Qt;
   const struct emacs_rope *root = NILP (mixed) ? current_buffer_rope ()
                                               : buffer_storage_rope (current_buffer);
   return !current_buffer->text->raw.beg && root ? Qt : Qnil;
@@ -3250,7 +3272,20 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
             }
         }
     }
-  if (!byte_switch && Z != BEG)
+  /* A read-only byte interpretation of strict UTF-8 needs no new
+     storage.  On return, bind a new version so the old snapshot stays
+     stale for transactions, even if the bytes never changed.  */
+  bool borrow = NILP (flag) && unicode && Z != BEG
+    && !current_buffer->text->raw.beg;
+  Lisp_Object strict = Qnil;
+  if (EQ (flag, Qt) && NILP (raw) && !NILP (current_buffer->snapshot_binary_))
+    {
+      struct Lisp_Snapshot *s
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      retain_snapshot_root (s, XSNAPSHOT (current_buffer->snapshot_binary_)->rope, false);
+      strict = detached_snapshot (s, 0);
+    }
+  if (!byte_switch && !borrow && NILP (strict) && Z != BEG)
     materialize_buffer_view (current_buffer);
   /* If the cached position is for this buffer, clear it out.  */
   clear_charpos_cache (current_buffer);
@@ -3258,8 +3293,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
-  Lisp_Object strict = Qnil;
-  if (EQ (flag, Qt) && Z != BEG)
+  if (EQ (flag, Qt) && Z != BEG && NILP (strict))
     {
       /* Only a retained physical layout needs an aligned split.
          Both copying decoders accept scalars spanning the two runs.  */
@@ -3334,7 +3368,8 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
     }
   else if (NILP (flag))
     {
-      /* The binary layout already contains exactly the output bytes.  */
+      if (borrow)
+        current_buffer->snapshot_binary_ = current_buffer->snapshot_root_;
       bset_enable_multibyte_characters (current_buffer, Qnil);
 
       Z = Z_BYTE;
@@ -3347,6 +3382,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
     }
   else
     {
+      current_buffer->snapshot_binary_ = Qnil;
       promote_utf8_buffer (strict);
       set_intervals_multibyte (true, NULL, Z_BYTE);
       set_overlays_multibyte (true, NULL);
@@ -4699,6 +4735,18 @@ buffer_unindexed_run (struct buffer *b, ptrdiff_t byte,
                       ptrdiff_t *first, ptrdiff_t *last)
 {
   const unsigned char *base = b->text->raw.beg;
+  if (!base)
+    {
+      struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+      struct Lisp_Snapshot *s = XSNAPSHOT (owner->snapshot_binary_);
+      if (byte < s->leaf_start || byte >= s->leaf_end)
+        buffer_cache_leaf (s, byte);
+      if (first)
+        *first = s->leaf_start;
+      if (last)
+        *last = s->leaf_end;
+      return s->leaf_data + (byte - s->leaf_start);
+    }
   eassert (base && byte >= BEG_BYTE && byte < BUF_Z_BYTE (b));
   bool left = byte < BUF_GPT_BYTE (b);
   if (first)
@@ -4739,6 +4787,11 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
   if (first == last)
     return;
   const struct emacs_rope *root = buffer_storage_rope (b);
+  if (!root && !b->text->raw.beg)
+    {
+      struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+      root = XSNAPSHOT (owner->snapshot_binary_)->rope;
+    }
   if (root)
     {
       if (!emacs_rope_copy (root, first - BEG_BYTE, last - BEG_BYTE, dest))
@@ -4774,7 +4827,9 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap)
   eassert (!b->text->raw.beg && BUFFER_LIVE_P (b) && gap >= 0);
   block_input ();
   struct buffer *owner = b->base_buffer ? b->base_buffer : b;
-  Lisp_Object root = BVAR (owner, snapshot_mixed);
+  Lisp_Object root = BVAR (owner, snapshot_binary);
+  if (NILP (root))
+    root = BVAR (owner, snapshot_mixed);
   if (NILP (root))
     root = BVAR (owner, snapshot_root);
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
@@ -4814,6 +4869,7 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap)
   /* Raw writers can now change these bytes directly.  Retain the
      strict Unicode baseline for journal-based recovery.  */
   owner->snapshot_mixed_ = Qnil;
+  owner->snapshot_binary_ = Qnil;
   unblock_input ();
 }
 
@@ -5269,6 +5325,7 @@ init_buffer_once (void)
   buffer_local_flags.snapshot_root_ = make_fixnum (0);
   buffer_local_flags.snapshot_restriction_ = make_fixnum (0);
   buffer_local_flags.snapshot_mixed_ = make_fixnum (0);
+  buffer_local_flags.snapshot_binary_ = make_fixnum (0);
   bset_mark (&buffer_local_flags, make_fixnum (0));
   bset_local_var_alist (&buffer_local_flags, make_fixnum (0));
   bset_keymap (&buffer_local_flags, make_fixnum (0));

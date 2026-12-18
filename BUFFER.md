@@ -7435,7 +7435,7 @@ editor. No production process API changed.
    Extend the single-parser session to distributed edits across buffers
    and measure retained memory after closing them.
 2. Investigate the initial construction cost on varied file contents.
-   Measure peak memory during explicit conversion to binary.
+   Extend the binary conversion memory probe to fragmented input and Linux.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,
@@ -7543,3 +7543,52 @@ speedup for general editing. The unindexed fixture still uses the
 marker-based scan. Core snapshot readers, buffer and snapshot tests
 also ran with ThreadSanitizer and separately with AddressSanitizer
 plus UndefinedBehaviorSanitizer.
+
+## Inspecting Unicode storage as bytes
+
+When a full strict Unicode root has no raw layout, `set-buffer-multibyte`
+with nil retains that root on the base buffer as a byte source. Readers
+borrow a leaf or copy a range by byte offset. One byte now counts as
+one character, so the old scalar index remains private. Indirect views
+share the byte source. Swapping text transfers a detached reference
+without keeping the original buffer alive. A dump stores the bytes.
+
+Switching back with t before writing retains the same Rope under a
+fresh snapshot. Transactions from before the switch remain stale.
+The first raw writer creates a full writable layout, placing spare
+space at the edit when possible. Escaping every byte with `to`, restoring
+mixed encodings and editing arbitrary binary data can still require
+full conversion. Elisp and Scheme callers need no changes.
+
+Use the same benchmark file with Terminal editors from `737239fc411`
+and this revision. Run each memory probe in a fresh process.
+
+```sh
+editor=out/terminal/editor/src/emacs
+driver=test/core/transaction-benchmark.el
+"$editor" -Q --batch -l "$driver" \
+  --eval "(mapc #'core-benchmark-binary-inspection '(1 16 128))"
+for write in nil t; do
+  /usr/bin/time -l "$editor" -Q --batch -l "$driver" \
+    --eval "(core-benchmark-binary-memory $write)"
+done
+```
+
+On macOS arm64 the median of seven switches to bytes, four-byte reads
+across a midpoint and switches back changed as follows. Each old trial
+recorded a materialization. No new trial did. New timings are near the
+clock resolution. The probe excludes initial construction and display.
+
+| Size | Old ms | New ms |
+| --- | ---: | ---: |
+| 1 MiB | 0.305 | 0.001 |
+| 16 MiB | 7.262 | 0.001 |
+| 128 MiB | 38.798 | 0.001 |
+
+The memory probe doubles a shared one MiB seed nine times and retains
+the original version. In two alternating runs per build, read-only peak
+RSS was 27.7–27.9 MiB for both. With a one-byte midpoint insertion it
+was 291.75 MiB before and 27.75–27.79 MiB after. The old writer moved
+the suffix from an end split. The new writer restores both sides into
+their final locations. Aligned runs can use Mach page copies. RSS here
+does not predict costs for fragmented input or other operating systems.

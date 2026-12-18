@@ -1178,6 +1178,50 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                 (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
                                mib edit undo chars (marker-position m)))))))))))
 
+(defun core-benchmark-binary-memory (&optional write)
+  "Inspect a shared 512 MiB document and optionally WRITE one byte."
+  (with-temp-buffer
+    (insert (make-string 262144 ?𠀀))
+    (dotimes (_ 9) (insert-buffer-substring (current-buffer)))
+    (let ((old (internal--buffer-snapshot)))
+      (garbage-collect)
+      (set-buffer-multibyte nil)
+      (goto-char 268435457)
+      (unless (= (char-after) 240) (error "Wrong byte"))
+      (when write
+        (insert "x")
+        (unless (and (= (buffer-size) 536870913) (= (char-before) ?x))
+          (error "Wrong binary insertion")))
+      (unless (equal (internal--snapshot-copy-text old 0 1) "𠀀")
+        (error "Original snapshot changed")))))
+
+(defun core-benchmark-binary-inspection (mib)
+  "Read bytes near the middle of a MIB MiB Unicode document and switch back."
+  (require 'cf-emacs-refactoring)
+  (with-temp-buffer
+    (insert (make-string (* mib 262144) ?𠀀))
+    (let ((jank-profiler-enabled t)
+          (version (internal--buffer-snapshot))
+          samples (copies 0))
+      (garbage-collect)
+      (dotimes (_ 7)
+        (jank-profiler-reset)
+        (let ((start (current-time)))
+          (set-buffer-multibyte nil)
+          (goto-char (/ (buffer-size) 2))
+          (unless (equal (buffer-substring (point) (+ (point) 4))
+                         (unibyte-string 128 240 160 128))
+            (error "Incorrect byte slice"))
+          (set-buffer-multibyte t)
+          (push (* 1000 (float-time (time-since start))) samples))
+        (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+        (unless (and (= (buffer-size) (* mib 262144))
+                     (equal (internal--snapshot-copy-text version 0 1) "𠀀")
+                     (internal--buffer-view-deferred-p))
+          (error "Incorrect restored text")))
+      (princ (format "%d MiB inspection median %.4f ms materialized %d/7\n"
+                     mib (nth 3 (sort samples #'<)) copies)))))
+
 (defun core-benchmark-indexed-local-splices (doublings &optional sites)
   "Cycle over SITES edit positions on a shared 2^DOUBLINGS MiB document.
 Default to one position near the midpoint."
