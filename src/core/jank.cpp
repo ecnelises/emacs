@@ -37,6 +37,8 @@ struct Distribution
     if (d >= 8000000)
       {
         ++row.ge8;
+        row.ge8330us += d >= 8330000;
+        row.ge16670us += d >= 16670000;
         row.ge16 += d >= 16000000;
         row.ge33 += d >= 33000000;
         row.ge100 += d >= 100000000;
@@ -228,7 +230,7 @@ jank_request_end (jank_request request, jank_kind kind)
 jank_frame
 jank_frame_start ()
 {
-  jank_frame frame {++editor.serial, editor.input, now (), editor.generation};
+  jank_frame frame {++editor.serial, editor.input, now (), editor.generation, 0};
   append ({frame.id, 0, frame.input, frame.start, 0, 0, frame.id, JANK_OFFER});
   return frame;
 }
@@ -261,7 +263,12 @@ jank_finish_frame (jank_frames *frames, uint64_t id, jank_kind kind,
         for (; i < frames->count; ++i)
           frames->active[i] = frames->active[i + 1];
         if (kind == JANK_PRESENT && display && display >= frame.start && display <= end)
-          jank_publish (frame, JANK_DISPLAY, frame.start, display);
+          {
+            jank_publish (frame, JANK_DISPLAY, frame.start, display);
+            if (frame.draw_start)
+              jank_publish (frame, JANK_DRAW_DISPLAY, frame.draw_start, display);
+            jank_publish (frame, JANK_CALLBACK_DELAY, display, end);
+          }
         jank_publish (frame, kind, frame.start, end);
         return;
       }
@@ -281,6 +288,11 @@ jank_track_frame (jank_frames *frames, jank_frame frame)
       if (frames->count == std::size (frames->active))
         return;
     }
+  // A layer can stay open across reset or while recording is disabled.
+  if (frame.draw_start > editor.reset_time && frame.draw_start <= frame.start)
+    jank_publish (frame, JANK_DRAW_OFFER, frame.draw_start, frame.start);
+  else
+    frame.draw_start = 0;
   frames->active[frames->count++] = frame;
 }
 

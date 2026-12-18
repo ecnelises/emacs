@@ -413,6 +413,8 @@
       (should (= (plist-get row :main-self-ms) (/ (aref (cadr initial) 6) 1e6)))
       (should (= (plist-get row :peak-ms) (/ (aref (cadr initial) 5) 1e6)))
       (should (= (plist-get row :peak-id) (aref (cadr initial) 0)))
+      (should (= (plist-get row :ge8330us) (if (>= (aref (cadr initial) 5) 8330000) 1 0)))
+      (should (= (plist-get row :ge16670us) (if (>= (aref (cadr initial) 5) 16670000) 1 0)))
       (should (equal initial (jank-profiler-events)))
       (dotimes (_ 5000) (jank-profiler-call 'benchmark #'ignore))
       (let* ((before (jank-profiler-read))
@@ -433,6 +435,23 @@
       (should (equal (jank-profiler-session)
                      '(:completed 0 :retained 0 :evicted 0 :depth-drops 0 :by-kind nil)))
       (should (= (plist-get row :count) 1)))))
+
+(ert-deftest cf-jank-metal-session-report ()
+  (let ((session (list :completed 10000 :evicted 5904 :depth-drops 0
+                       :by-kind '((metal-offer :count 24 :main-self-ms 0)
+                                 (metal-skipped :count 4 :main-self-ms 0)))))
+    (with-temp-buffer
+      (cf-emacs--insert-jank-session session)
+      (goto-char (point-min))
+      (should (search-forward "No timed draw-to-display samples." nil t)))
+    (push '(metal-draw-display :count 20 :main-self-ms 0 :p95-upper 8.388
+                               :ge8330us 1 :ge16670us 0)
+          (plist-get session :by-kind))
+    (with-temp-buffer
+      (cf-emacs--insert-jank-session session)
+      (goto-char (point-min))
+      (should (search-forward "24 offers    4 skipped" nil t))
+      (should (re-search-forward "metal-draw-display +20 +8[.]388 +1 +0" nil t)))))
 
 (ert-deftest cf-jank-session-report ()
   (with-temp-buffer

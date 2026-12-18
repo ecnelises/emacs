@@ -19,6 +19,7 @@ enum jank_kind
   JANK_DRAIN, JANK_UPDATE, JANK_FOCUS, JANK_SCROLL, JANK_DAMAGE, JANK_REUSE,
   JANK_FRAME_FLUSH, JANK_COCOA_PREPARE, JANK_COCOA_REPAIR,
   JANK_COCOA_REPAIR_SCROLL, JANK_METAL_HANDOFF,
+  JANK_DRAW_OFFER, JANK_DRAW_DISPLAY, JANK_CALLBACK_DELAY,
   JANK_DISPATCH, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
   JANK_RPC, JANK_BENCHMARK, JANK_COUNT
 };
@@ -45,7 +46,7 @@ struct jank_request jank_request_start (void);
 void jank_request_end (struct jank_request, enum jank_kind);
 /* Capture on main, carry by value through the renderer.  Only the
    clock is accessible to workers.  Publish back on main.  */
-struct jank_frame { uint64_t id, input, start, generation; };
+struct jank_frame { uint64_t id, input, start, generation, draw_start; };
 struct jank_frame jank_capture_frame (void);
 struct jank_frame jank_frame_start (void);
 uint64_t jank_clock (void);
@@ -78,7 +79,7 @@ void jank_clear (void);
 struct jank_session_row
 {
   uint64_t count, main_ns, peak, peak_id, peak_input;
-  uint64_t ge8, ge16, ge33, ge100, p50, p95, p99;
+  uint64_t ge8, ge16, ge33, ge100, p50, p95, p99, ge8330us, ge16670us;
 };
 struct jank_session_row jank_session_get (enum jank_kind);
 uint64_t jank_depth_drops (void);

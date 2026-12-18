@@ -11804,6 +11804,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
   if (!context)
     {
+#ifdef EMACS_CORE
+      drawStart = useMetal && jank_profiler_enabled ? jank_clock () : 0;
+#endif
       IOSurfaceRef surface = NULL;
       int width = NSWidth ([self bounds]) * scale;
       int height = NSHeight ([self bounds]) * scale;
@@ -11968,7 +11971,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
           if (changed)
             {
               token = jank_begin (JANK_METAL_HANDOFF);
-              [presenter submit:currentSurface scene:[metalRuns freeze] scroll:scrollPlan];
+              [presenter submit:currentSurface scene:[metalRuns freeze]
+                         scroll:scrollPlan drawStart:drawStart];
               jank_end (token);
             }
         }

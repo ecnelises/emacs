@@ -1889,7 +1889,7 @@ after a long session with the following expression.
 
 The session lasts from startup or `jank-profiler-reset` to the next
 reset or process exit. Only enabled periods contribute. Counts, peaks,
-main-thread self totals and the four inclusive thresholds are exact for
+main-thread self totals and the six inclusive thresholds are exact for
 completed events. `:completed` equals `:retained` plus `:evicted`. The latter
 counts overwritten details still represented in the totals. `:depth-drops`
 counts attempts to open scopes beyond the nesting limit. `:peak-id` and
@@ -1901,12 +1901,20 @@ interfaces.
 
 The C++ recorder adds one fixed histogram per kind. Durations below
 32 ns have exact bins. Each succeeding power of two has 16 subdivisions,
-for 976 unsigned 64-bit counters plus 12 summary fields per kind.
+for 976 unsigned 64-bit counters plus 14 summary fields per kind.
 Readout scans the bins once, reporting the high end of each nearest-rank
 bin capped at the observed maximum. `:p50-upper`, `:p95-upper` and
 `:p99-upper` are in milliseconds with less than 6.25% relative error
 for positive durations. Zero stays exact. For exact retained percentiles
 use `jank-profiler-summary`.
+
+Elisp can read the additional `:ge8330us` and `:ge16670us` counts from
+each session row. For a nonempty row, nearest-rank P95 is strictly
+below the corresponding target if the count at or above it is at most
+`(floor count 20)`. This works even when the histogram bucket straddles
+the target. The cutoffs use the stated decimal budgets. A missing
+phase has no evidence for either target. Rebuild the bundled Elisp
+along with the editor because the private session vector grew.
 
 Terminal on ARM64 macOS, median paired overhead across three fresh
 processes for each workload. Use the same commands on both revisions.
@@ -2010,6 +2018,20 @@ main-thread self times for the latest retained presentation or a given
 frame ID. Presentation includes queueing and callback delivery delay.
 It is an upper bound on visible latency. Cocoa update completion alone
 cannot establish when pixels reached the screen.
+
+Each Metal layer timestamps the first request for a fresh drawing context
+before surface acquisition. It passes that scalar to the presenter with
+the frozen scene. `metal-draw-offer` includes drawing, repairs, damage
+tracking and time waiting for AppKit to flush. Earlier layout is outside
+this interval. Multiple edits may share a context. A reset invalidates
+any outstanding start time. Only a valid drawable timestamp between
+offer and callback yields `metal-draw-display` (when the start is known)
+and `metal-callback-delay`. The latter ends on the callback thread before
+dispatch to main. These detached spans never increase main-thread self
+time. The session report retains their distributions across ring wrap.
+Use `jank-profiler-frame` for the corresponding retained frame and
+`jank-profiler-input-summary` for keyboard latency. None of these spans
+measures spacing between successive displayed frames.
 
 `M-x cf-emacs-jank-report` shows the first retained display per keyboard
 ID and the five largest completed main-thread phases for the slowest
@@ -4538,6 +4560,19 @@ samples out of 20. `achieved` measures requests per second. Display
 intervals use the difference between successive Metal presentation
 timestamps. They include pacing and missed refreshes. Ordinary Cocoa
 has no equivalent presentation telemetry here.
+
+The Atlas budget lines give exact exceedance counts (including equality)
+for the synchronous step, drawing through offer and, when available,
+drawing through display. In a 597 × 508 run with the display asleep,
+before adding these probes, 120 requests per rate produced 114 and 61
+offers at 60 and 120 Hz. Main P95 was 2.120 and 1.602 ms. Afterward
+the same command produced 120 and 61 offers with main P95 of 1.875 and
+3.246 ms. Drawing through offer took 12.353 and 16.237 ms at P95.
+At 120 Hz, 58 of 61 offers took at least 8.33 ms even though all 120
+synchronous steps finished below that threshold. All offers were
+skipped in both builds. These data illustrate deferred work and variable
+AppKit scheduling under occlusion. They establish neither a speedup
+nor visible frame performance.
 
 One ARM64 macOS run with a 597 × 508 logical pixel window yielded
 the following P95s over 120 requests per case. All 20 visibility

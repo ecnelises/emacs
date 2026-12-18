@@ -855,11 +855,12 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 }
 
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
-        scroll:(struct emacs_scroll_plan)move
+        scroll:(struct emacs_scroll_plan)move drawStart:(uint64_t)drawStart
 {
   if (pending && latestTrace.id)
     jank_finish_frame (&traces, latestTrace.id, JANK_COALESCED, jank_clock (), 0);
   latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
+  latestTrace.draw_start = drawStart;
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
   if (latestTrace.id)
     jank_track_frame (&traces, latestTrace);

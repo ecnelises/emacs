@@ -1343,6 +1343,9 @@ jank_symbol (enum jank_kind kind)
     case JANK_DRAWABLE: return Qmetal_drawable;
     case JANK_RENDER_ENCODE: return Qmetal_encode;
     case JANK_GPU: return Qmetal_gpu;
+    case JANK_DRAW_OFFER: return Qmetal_draw_offer;
+    case JANK_DRAW_DISPLAY: return Qmetal_draw_display;
+    case JANK_CALLBACK_DELAY: return Qmetal_callback_delay;
     case JANK_DISPLAY: return Qmetal_display;
     case JANK_COALESCED: return Qmetal_coalesced;
     case JANK_OFFER: return Qmetal_offer;
@@ -1439,7 +1442,8 @@ All durations are in nanoseconds.  */)
                                make_uint (r.peak_id), make_uint (r.peak_input),
                                make_uint (r.ge8), make_uint (r.ge16),
                                make_uint (r.ge33), make_uint (r.ge100),
-                               make_uint (r.p50), make_uint (r.p95), make_uint (r.p99));
+                               make_uint (r.p50), make_uint (r.p95), make_uint (r.p99),
+                               make_uint (r.ge8330us), make_uint (r.ge16670us));
       rows = Fcons (row, rows);
     }
   Lisp_Object result = CALLN (Fvector, make_fixnum (jank_size ()),
@@ -14177,6 +14181,9 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qmetal_encode, "metal-encode");
   DEFSYM (Qmetal_gpu, "metal-gpu");
   DEFSYM (Qinput_queue, "input-queue");
+  DEFSYM (Qmetal_draw_offer, "metal-draw-offer");
+  DEFSYM (Qmetal_draw_display, "metal-draw-display");
+  DEFSYM (Qmetal_callback_delay, "metal-callback-delay");
   DEFSYM (Qmetal_display, "metal-display");
   DEFSYM (Qmetal_coalesced, "metal-coalesced");
   DEFSYM (Qmetal_offer, "metal-offer");

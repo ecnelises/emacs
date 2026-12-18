@@ -6,6 +6,38 @@
 
 static void check (bool ok) { if (!ok) std::abort (); }
 
+static void frame_budgets ()
+{
+  jank_frames frames {};
+  auto stale = jank_clock ();
+  jank_clear ();
+  auto frame = jank_frame_start ();
+  frame.draw_start = stale;
+  jank_track_frame (&frames, frame);
+  jank_finish_frame (&frames, frame.id, JANK_PRESENT, frame.start, frame.start);
+  check (!jank_session_get (JANK_DRAW_OFFER).count);
+  check (!jank_session_get (JANK_DRAW_DISPLAY).count);
+  jank_clear ();
+  for (int i = 0; i < 1250; ++i)
+    for (auto ns : {8329999, 8330000, 16669999, 16670000})
+      {
+        frame = jank_frame_start ();
+        frame.draw_start = frame.start + 1;
+        frame.start += 101;
+        jank_track_frame (&frames, frame);
+        auto display = frame.draw_start + ns;
+        jank_finish_frame (&frames, frame.id, JANK_PRESENT, display + 70, display);
+        jank_finish_frame (&frames, frame.id, JANK_PRESENT, display + 80, display);
+      }
+  auto draws = jank_session_get (JANK_DRAW_DISPLAY);
+  check (draws.count == 5000 && !draws.main_ns && draws.ge8330us == 3750
+         && draws.ge16670us == 1250 && draws.peak == 16670000);
+  check (jank_session_get (JANK_DRAW_OFFER).peak == 100);
+  check (jank_session_get (JANK_DISPLAY).peak == 16669900);
+  check (jank_session_get (JANK_CALLBACK_DELAY).peak == 70);
+  jank_clear ();
+}
+
 static void frame_outcomes ()
 {
   jank_frames frames {};
@@ -17,12 +49,13 @@ static void frame_outcomes ()
   auto a = offer (), b = offer (), c = offer ();
   jank_finish_frame (&frames, b.id, JANK_PRESENT, b.start + 10, b.start + 7);
   check (jank_get (3).kind == JANK_DISPLAY && jank_get (3).duration == 7);
-  check (jank_get (4).kind == JANK_PRESENT && jank_get (4).frame == b.id);
+  check (jank_get (4).kind == JANK_CALLBACK_DELAY && jank_get (4).duration == 3);
+  check (jank_get (5).kind == JANK_PRESENT && jank_get (5).frame == b.id);
   jank_finish_frame (&frames, a.id, JANK_METAL_FAILED, a.start + 5, 0);
   jank_abandon_frames (&frames);
   jank_finish_frame (&frames, c.id, JANK_PRESENT, c.start + 10, c.start + 8);
-  check (jank_size () == 7 && jank_get (5).kind == JANK_METAL_FAILED);
-  check (jank_get (6).kind == JANK_METAL_ABANDONED && jank_get (6).frame == c.id);
+  check (jank_size () == 8 && jank_get (6).kind == JANK_METAL_FAILED);
+  check (jank_get (7).kind == JANK_METAL_ABANDONED && jank_get (7).frame == c.id);
 
   a = offer ();
   jank_clear ();
@@ -114,6 +147,7 @@ static void session_totals ()
 int main ()
 {
   session_totals ();
+  frame_budgets ();
   frame_outcomes ();
   jank_input ();
   auto key = jank_get (0);

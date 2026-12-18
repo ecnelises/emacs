@@ -152,18 +152,19 @@ could not be opened because the nesting stack was full.
 :by-kind ranks phases by cumulative main-thread self time.  Durations
 are in milliseconds.  Percentiles bound the nearest rank from above
 with less than 6.25 percent relative error.  Threshold counts and
-peaks are exact.  Peak IDs may refer to events no longer retained."
+peaks are exact.  :ge8330us and :ge16670us count durations at or above
+8.33 and 16.67 ms respectively.  Peak IDs may refer to events no longer retained."
   (let ((jank-profiler-enabled nil)
         (completed 0) rows)
     (pcase-let ((`[,retained ,dropped ,stats] (internal--jank-session)))
-      (pcase-dolist (`[,kind ,count ,main ,peak ,id ,input ,a ,b ,c ,d ,p50 ,p95 ,p99]
+      (pcase-dolist (`[,kind ,count ,main ,peak ,id ,input ,a ,b ,c ,d ,p50 ,p95 ,p99 ,fast ,slow]
                      stats)
         (cl-incf completed count)
         (push (list kind :count count :main-self-ms (/ main 1e6)
                     :peak-ms (/ peak 1e6) :peak-id id :peak-input input
                     :ge8 a :ge16 b :ge33 c :ge100 d
                     :p50-upper (/ p50 1e6) :p95-upper (/ p95 1e6)
-                    :p99-upper (/ p99 1e6))
+                    :p99-upper (/ p99 1e6) :ge8330us fast :ge16670us slow)
               rows))
       (list :completed completed :retained retained :evicted (- completed retained)
             :depth-drops dropped
@@ -343,7 +344,8 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
             (setq submit (/ (aref e 5) 1e6)))
            ((and (= (aref e 7) (aref present 7))
                  (memq (aref e 3) '(metal-queue metal-drawable metal-encode
-                                    metal-gpu metal-display)))
+                                    metal-gpu metal-display metal-draw-offer
+                                    metal-draw-display metal-callback-delay)))
             (push (cons (aref e 3) (/ (aref e 5) 1e6)) metal))
            ((and (= (aref e 2) input) (zerop (aref e 7))
                  (not (memq (aref e 3) '(keyboard jsonrpc-reply jsonrpc-error
@@ -444,6 +446,21 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
             (insert (format "  ≥8 ms %d    ≥16 ms %d    ≥33 ms %d    ≥100 ms %d\n"
                             (plist-get row :ge8) (plist-get row :ge16)
                             (plist-get row :ge33) (plist-get row :ge100)))))))
+    (let ((stats (plist-get session :by-kind)))
+      (when (assq 'metal-offer stats)
+        (insert (format "Metal since reset    %d offers    %d skipped    %d coalesced\n"
+                        (plist-get (alist-get 'metal-offer stats) :count)
+                        (or (plist-get (alist-get 'metal-skipped stats) :count) 0)
+                        (or (plist-get (alist-get 'metal-coalesced stats) :count) 0)))
+        (unless (assq 'metal-draw-display stats)
+          (insert "No timed draw-to-display samples.\n"))
+        (insert (format "%-20s %9s %12s %10s %10s\n"
+                        "Elapsed phase" "Count" "P95 upper ms" "≥8.33 ms" "≥16.67 ms"))
+        (dolist (kind '(metal-draw-offer metal-display metal-draw-display metal-callback-delay))
+          (when-let* ((row (alist-get kind stats)))
+            (insert (format "%-20s %9d %12.3f %10d %10d\n"
+                            kind (plist-get row :count) (plist-get row :p95-upper)
+                            (plist-get row :ge8330us) (plist-get row :ge16670us)))))))
     (insert "\n")))
 
 (defun cf-emacs--refresh-jank (&rest _ignored)

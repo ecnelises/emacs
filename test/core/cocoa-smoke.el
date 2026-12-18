@@ -924,6 +924,7 @@
         (insert "中文 👩‍💻")
         (redisplay t)
         (let ((after (core-cocoa-drain-atlas before)))
+          (should (assq 'metal-draw-offer (plist-get (jank-profiler-session) :by-kind)))
           (when (= (core-metal-visible after) 1)
             (with-timeout (4 (ert-fail "Missing input to Metal presentation"))
               (while (not (jank-profiler-frame)) (read-event nil nil 0.02)))
@@ -933,7 +934,8 @@
               (should (assq 'redisplay phases))
               (should (assq 'glyph phases))
               (should (numberp (plist-get frame :submit-ms)))
-              (dolist (phase '(metal-queue metal-drawable metal-encode metal-display))
+              (dolist (phase '(metal-queue metal-drawable metal-encode metal-display
+                               metal-draw-offer metal-draw-display metal-callback-delay))
                 (should (assq phase (plist-get frame :metal-ms))))
               (should (numberp (plist-get frame :display-latency-ms)))
               (should (plist-get (jank-profiler-input-summary) :display-ms))

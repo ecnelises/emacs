@@ -116,7 +116,8 @@
         (let ((kind (aref event 3)))
           (when (memq kind '(frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll
                              cocoa-damage metal-handoff metal-queue metal-drawable metal-encode metal-submit
-                             metal-gpu metal-coalesced metal-skipped metal-display metal-present))
+                             metal-gpu metal-coalesced metal-skipped metal-display metal-present
+                             metal-draw-offer metal-draw-display metal-callback-delay))
             (push (/ (aref event 5) 1e6) (alist-get kind phases)))
           (when (eq kind 'metal-display)
             (push (+ (aref event 4) (aref event 5)) display-times))
@@ -132,6 +133,14 @@
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (plist-get report :unresolved) materialized)
            'external-debugging-output)
+    (when before
+      (let ((stats (plist-get (jank-profiler-session) :by-kind)))
+        (dolist (kind '(benchmark metal-draw-offer metal-draw-display))
+          (when-let* ((row (alist-get kind stats)))
+            (princ (format "Scroll budget %s samples=%d >=8330us=%d >=16670us=%d\n"
+                           kind (plist-get row :count) (plist-get row :ge8330us)
+                           (plist-get row :ge16670us))
+                   'external-debugging-output)))))
     (core-scroll-breakdown events)
     (when before
       (let ((after (core-cocoa-metal-probe)))
