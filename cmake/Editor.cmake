@@ -193,9 +193,16 @@ if(BUILD_TESTING)
         -f core-tty-check-sync
       DEPENDS emacs USES_TERMINAL VERBATIM)
   endif()
+  # Run the GC-heavy editing cases separately under the same deadline.
+  # Complementary ERT selectors also cover newly added tests.
+  set(snapshot_edits [=[(or "^core-snapshot-substitute-" "^core-snapshot-transpose-" "^core-snapshot-undo-")]=])
   add_test(NAME editor.snapshot COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
-    -f ert-run-tests-batch-and-exit)
+    --eval "(ert-run-tests-batch-and-exit '(not ${snapshot_edits}))")
+  add_test(NAME editor.snapshot-edits COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
+    --eval "(ert-run-tests-batch-and-exit '${snapshot_edits})")
+  set_tests_properties(editor.snapshot editor.snapshot-edits PROPERTIES TIMEOUT 20)
   add_test(NAME editor.encoding-ranges COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/encoding-range-tests.el"
     -f ert-run-tests-batch-and-exit)
@@ -206,7 +213,7 @@ if(BUILD_TESTING)
   add_test(NAME editor.peer COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/peer-tests.el"
     -f ert-run-tests-batch-and-exit)
-  set_tests_properties(editor.snapshot editor.process-decoding editor.peer PROPERTIES TIMEOUT 20)
+  set_tests_properties(editor.process-decoding editor.peer PROPERTIES TIMEOUT 20)
   add_test(NAME editor.peer-pipe COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/peer-rpc-tests.el"
     -f cf-rpc-test-run)

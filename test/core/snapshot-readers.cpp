@@ -81,6 +81,7 @@ rewrite_branches ()
   };
   auto split = change (base, at, 'b');
   auto saved = change (split, at + 1, 'c');
+  auto extra = change (saved, at + 2, '\n');
   check (emacs_rope_shared_pages (saved.get ()) >= 2 && copy (base) == text);
   text[at] = 'b';
   text[at + 1] = 'c';
@@ -99,6 +100,13 @@ rewrite_branches ()
   std::barrier start (2);
   auto branch = [&] (unsigned char value) {
     start.arrive_and_wait ();
+    // Both branches share the surrounding line summaries.  Only one
+    // adds a second LF, moving the line origin of all later pages.
+    auto forked = change (extra, at + 3, value == 'd' ? '\n' : value);
+    size_t origin;
+    check (emacs_rope_line_at (forked.get (), 60 * block, &origin)
+           && origin == (value == 'd' ? 4u : 3u));
+    check (emacs_rope_line_at (extra.get (), 60 * block, &origin) && origin == 3);
     auto expected = text;
     size_t bytes;
     auto current = own (emacs_rope_replace_range (rest.get (), at, at,

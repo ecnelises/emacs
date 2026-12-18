@@ -908,9 +908,9 @@ out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 ### Consecutive observable replacements
 
-For adjacent hits with unchanged LF membership, isolate a run of at
+For adjacent equal-width hits, isolate a run of at
 most 256 bytes ending at a scalar boundary. Later changes within it
-copy just that leaf and reuse the page directory. Equal UTF-8 widths
+copy just that leaf and normally reuse the page directory. Equal UTF-8 widths
 preserve character and UTF-16 boundaries. Each version holds at most
 one changed entry, as for EOF growth. Moving to another entry repacks
 the affected page. A range copy must consult the changed entry even
@@ -933,13 +933,46 @@ out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (pair '((?a ?b) (?字 ?語) (?𠀀 ?😀) (?a ?\n))) (core-benchmark-dense-fontified-substitution (car pair) (cadr pair)))"
 ```
 
-LF changes still rebuild line summaries and regressed slightly in this
-run. Dense ASCII remains slower than the historical writable layout.
-Long runs can leave many short leaves. The separate sparse 500 MiB
-Terminal test still kept the writable view deferred (16.078 ms median).
-The reader test forks two writers from the same overridden page and
-checks retained bytes after switching slots and extending the tail.
-Elisp tests retain intermediate CJK versions across GC and undo.
+The earlier run still rebuilt line summaries on every LF change.
+The separate sparse 500 MiB Terminal test kept the writable view
+deferred (16.078 ms median).
+
+A change in LF or byte escape membership now reindexes the window.
+The first LF count change in a slot saves the line summaries before
+and after the slot. Subsequent versions combine those with the new
+leaf and adjust later page origins by the difference from the original
+feed count. These summaries own no prior text. If a leaf gains its
+first or loses its last byte escape, rebuild the affected page so
+strict readers see the correct availability of Unicode snapshots.
+
+ARM64 macOS Terminal batch, median milliseconds across three fresh
+buffers per pair with undo and 20,000 fontification callbacks each.
+FF and FE denote escaped bytes.
+
+| Replacement | 22c6a18a87d | Bounded window with shared line summaries |
+| --- | ---: | ---: |
+| a to b | 18.147 | 18.049 |
+| a to LF | 49.769 | 18.309 |
+| LF to a | 80.593 | 18.791 |
+| é to FF | 406.910 | 19.800 |
+| FF to é | 424.553 | 23.393 |
+| FF to FE | 17.999 | 18.229 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(let ((raw (unibyte-char-to-multibyte 255)))
+    (dolist (pair (list (list ?a ?b) (list ?a 10) (list 10 ?a)
+                        (list ?é raw) (list raw ?é)
+                        (list raw (unibyte-char-to-multibyte 254))))
+      (apply #'core-benchmark-dense-fontified-substitution pair)))"
+```
+
+The bound covers copied payload in the single-scalar rewrite. Splitting
+a leaf can still scan its edges, switching slots can rebuild the directory
+and long runs can leave many short leaves. Each callback still requires
+a distinct version. Native tests fork readers with different LF counts
+and check later pages against retained roots. Elisp tests inspect
+intermediate versions across GC and restore the original with undo.
 
 ## Shared editor undo
 

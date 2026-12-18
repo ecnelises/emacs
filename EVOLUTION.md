@@ -724,7 +724,7 @@ callers need no changes. See BUFFER.md for pixel checks and timings.
 
 ### Character substitution
 
-`subst-char-in-region` uses a full current Unicode root, including
+`subst-char-in-region` uses a full current Rope root, including
 through a narrowed indirect buffer. It finds the first match before
 running modification hooks, repeats the search on the resulting text
 and publishes the result before the after-change notification. An absent
@@ -735,16 +735,17 @@ per occurrence. The function still requires equal encoded byte widths.
 `NOUNDO` now preserves a clean buffer even for multi-character ranges,
 where the modification counter can advance by more than one. Ordinary
 undo keeps one change record per occurrence. When recording can invoke
-a fontification callback, the incremental writer publishes a Unicode
+a fontification callback, the incremental writer publishes a Rope
 root per match. A callback may read or retain the intermediate snapshot.
 Keep fontification changes limited to properties. A recursive text edit
 aborts the pending replacement, preserving earlier matches and the
 callback's own edit. Dense callbacks can cost substantially more than
-batched substitution. Adjacent replacements with unchanged line breaks
-now share the directory across versions. Each retained snapshot still
-reads the text visible to its own callback. Invalid Unicode replacements
-and unibyte buffers use the existing fallback. No Elisp signature or
-Scheme coordinate changes.
+batched substitution. Adjacent equal-width hits
+[reuse a bounded leaf and line summaries](BUFFER.md#consecutive-observable-replacements)
+even when adding or removing LF. Each retained snapshot still reads
+the text visible to its own callback. Escaped bytes stay private to
+editor storage until the last escape is removed. Unibyte buffers keep
+the existing fallback. No Elisp signature or Scheme coordinate changes.
 
 ### Elisp deletion records
 
@@ -1324,6 +1325,12 @@ update a current complete root. The editor still needs the gap mirror,
 including for paths that write directly into its memory.
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
+
+Run `ctest --test-dir out/terminal -R '^editor[.]snapshot'` to include
+both groups of snapshot tests. `editor.snapshot-edits` runs substitution,
+transposition and undo cases separately so repeated explicit collections
+fit the 20-second deadline under ASan. `editor.snapshot` runs the
+complementary selector from the same file.
 
 `core.snapshot` tests every gap position of a mixed-width string and
 invalid sequences. `editor.snapshot` moves the actual buffer gap, exercises

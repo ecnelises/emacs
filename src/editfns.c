@@ -4001,8 +4001,7 @@ Both characters must have the same length of multi-byte form.  */)
                 emacs_abort ();
               pos = BEG + index;
             }
-          bool reuse = emacs_rope_has_byte8 (root) || CHAR_BYTE8_P (toc)
-                       || (adjacent && fromc != '\n' && toc != '\n');
+          bool reuse = adjacent || emacs_rope_has_byte8 (root) || CHAR_BYTE8_P (toc);
           replace_scalar (pos, BEG_BYTE + hit, tostr, len,
                           reuse ? fromstr : NULL);
           if (changed < 0)

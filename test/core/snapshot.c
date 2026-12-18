@@ -210,12 +210,13 @@ mixed_storage (void)
   CHECK (plain && !emacs_rope_has_byte8 (plain) && first == at && after == at + 2);
   CHECK (emacs_rope_common_edge (mixed, 0, plain, 0, size + 1, false) == at);
   CHECK (emacs_rope_common_edge (mixed, 0, plain, 0, size + 1, true) == size - at);
-  CHECK (emacs_rope_shared_pages (plain));
+  CHECK (emacs_rope_shared_pages (plain) && emacs_rope_copied (plain) <= 256);
   CHECK (!emacs_rope_substitute (plain, at, at + 2, accent, disk + at, 2,
                                  &first, &after, &n));
   back = emacs_rope_storage_substitute (
     plain, at, at + 2, accent, disk + at, 2, &first, &after, &n);
   CHECK (back && emacs_rope_has_byte8 (back) && matches (back, disk, size + 2));
+  CHECK (emacs_rope_copied (back) <= 256);
   emacs_rope_release (plain);
   emacs_rope_release (back);
   struct emacs_utf8_format format = {EMACS_UTF8_LF, false};
@@ -1716,6 +1717,45 @@ mapping (void)
 }
 
 static int
+observable_substitution (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 70 * block;
+  const size_t at = block + 17, tail = 50 * block + 5;
+  unsigned char *text = malloc (size);
+  CHECK (text);
+  memset (text, 'a', size);
+  text[at + 2] = text[tail] = '\n';
+  size_t n, first, after, line;
+  struct emacs_rope *root = emacs_rope_from_utf8 (text, size, &n);
+  CHECK (root);
+  /* Move the feed count above and below the directory's original
+     value, then fold the override into a page on a distant edit.  */
+  const size_t offsets[] = {at, at + 1, at + 3, at + 2, at + 1, at, tail + 2};
+  const unsigned char edits[] = "\n\nbaaa\n";
+  for (size_t i = 0; i < sizeof edits - 1; ++i)
+    {
+      size_t pos = offsets[i];
+      struct emacs_rope *next = emacs_rope_substitute (
+        root, pos, pos + 1, text + pos, edits + i, 1, &first, &after, &n);
+      CHECK (next && first == pos && after == pos + 1);
+      CHECK (emacs_rope_copied (next) <= 256 && matches (root, text, size));
+      text[pos] = edits[i];
+      CHECK (matches (next, text, size));
+      size_t feeds = (text[at] == '\n') + (text[at + 1] == '\n')
+                     + (text[at + 2] == '\n');
+      CHECK (emacs_rope_line_at (next, tail, &line) && line == feeds);
+      struct emacs_rope_range range;
+      CHECK (emacs_rope_line_range (next, feeds + 1, &range));
+      CHECK (range.start.byte == tail + 1 && range.start.character == tail + 1);
+      emacs_rope_release (root);
+      root = next;
+    }
+  emacs_rope_release (root);
+  free (text);
+  return 0;
+}
+
+static int
 substitution (void)
 {
   const size_t n = 4 * EMACS_ROPE_BLOCK_BYTES;
@@ -2059,6 +2099,9 @@ main (void)
   if (failure)
     return failure;
   failure = mapping ();
+  if (failure)
+    return failure;
+  failure = observable_substitution ();
   if (failure)
     return failure;
   failure = substitution ();
