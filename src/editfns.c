@@ -1831,6 +1831,7 @@ This can copy the entire document.  With UNINDEX non-nil, start a raw
 storage fixture in an empty base buffer.  Return nil.  */)
   (Lisp_Object unindex)
 {
+  check_buffer_writer ();
   if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer))
     error ("Expected an empty base buffer");
   buffer_view_address (current_buffer);
@@ -2547,6 +2548,7 @@ BATCH is an ascending vector or a private descending list.
 Call inside an atomic change group.  Return the published root.  */)
   (Lisp_Object storage, Lisp_Object batch)
 {
+  check_buffer_writer ();
   return derive_snapshot (storage, batch, false);
 }
 
@@ -2592,6 +2594,7 @@ DEFUN ("internal--snapshot-load", Finternal__snapshot_load,
 Undo must be disabled.  Return snapshot storage sharing the input leaves.  */)
   (Lisp_Object fragment)
 {
+  check_buffer_writer ();
   if (!PSEUDOVECTORP (fragment, PVEC_SNAPSHOT)
       || !NILP (XSNAPSHOT (fragment)->source))
     error ("Expected detached snapshot");
@@ -3441,6 +3444,7 @@ a buffer or a string.  But this is deprecated.  */)
   (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
    Lisp_Object max_secs, Lisp_Object max_costs, Lisp_Object inherit)
 {
+  check_buffer_writer ();
   return replace_region_1 (beg, end, source, max_secs, max_costs, inherit, false);
 }
 

@@ -80,6 +80,7 @@ modify_text_properties (Lisp_Object buffer, Lisp_Object start, Lisp_Object end)
   ptrdiff_t b = XFIXNUM (start), e = XFIXNUM (end);
   struct buffer *buf = XBUFFER (buffer), *old = current_buffer;
 
+  check_buffer_writer ();
   set_buffer_internal (buf);
 
   prepare_to_modify_buffer_1 (b, e, NULL);

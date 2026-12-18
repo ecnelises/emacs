@@ -1228,6 +1228,24 @@ thread_all_before_buffer_killed (Lisp_Object current)
 
 
 
+/* Use the native thread identity even when Lisp dynamically rebinds
+   main-thread.  Check before hooks, undo boundaries or writable views.  */
+void
+check_buffer_writer (void)
+{
+  if (current_thread != &main_thread.s)
+    xsignal0 (Qbuffer_thread_error);
+}
+
+DEFUN ("internal--check-buffer-writer", Finternal__check_buffer_writer,
+       Sinternal__check_buffer_writer, 0, 0, 0,
+       doc: /* Signal buffer-thread-error outside the editor's main thread.  */)
+  (void)
+{
+  check_buffer_writer ();
+  return Qnil;
+}
+
 bool
 main_thread_p (const void *ptr)
 {
@@ -1296,6 +1314,13 @@ syms_of_threads (void)
   DEFSYM (Qthreadp, "threadp");
   DEFSYM (Qmutexp, "mutexp");
   DEFSYM (Qcondition_variable_p, "condition-variable-p");
+
+  DEFSYM (Qbuffer_thread_error, "buffer-thread-error");
+  Fput (Qbuffer_thread_error, Qerror_conditions,
+        list (Qbuffer_thread_error, Qerror));
+  Fput (Qbuffer_thread_error, Qerror_message,
+        build_string ("Only the main thread may edit buffer text"));
+  defsubr (&Sinternal__check_buffer_writer);
 
   DEFSYM (Qthread_buffer_killed, "thread-buffer-killed");
   Fput (Qthread_buffer_killed, Qerror_conditions,

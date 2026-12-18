@@ -55,6 +55,39 @@ The timings overlap.
   The default limit is 64 historical roots across all paths. Retained
   bytes depend on sharing and snapshots held by other readers.
 
+### Live editor writer ownership
+
+`check_buffer_writer` guards text change preparation before modification
+hooks. Direct insertion, deletion, replacement, decoding, buffer swaps,
+mode conversion and undo paths that bypass or precede preparation also
+check the owner. Lisp transaction entry points check before grouping
+edits. These checks concern text edits. Lisp still shares mutable
+objects, including markers and buffer-local variables. Worker code
+should operate on immutable inputs and private results.
+
+`cf-emacs-edit-async` branches the captured storage without source
+access for the compute callback. The worker validates the proposal and
+copies its strings to a private descending batch. It returns a tagged
+result with its own error data. A main-loop timer checks for completion
+every 10 ms, cancels itself before delivery and only joins an exited
+thread. Commit reuses the existing revision, narrowing, undo, hook
+and rollback checks. No new global task registry is involved.
+A future event-driven wakeup could avoid polling for long-lived
+workers. Cancellation currently suppresses delivery only.
+
+On macOS ARM64 Terminal, 32 workers read the final character of a
+100 MiB ASCII body followed by one Han character and proposed different
+replacements on the same revision. One committed, 31 received stale
+snapshot errors, and the profiler recorded no Rope materialization
+during submission and delivery. One undo restored the original tail.
+This tests revision races under the Lisp runtime lock. Native parallel
+readers have separate core tests.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-snapshot-workers)'
+```
+
 ### Publishing a complete edit
 
 Insertion, deletion, case mapping, substitution, translation,

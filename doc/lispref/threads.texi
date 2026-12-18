@@ -25,6 +25,21 @@ to threads, such as mutex locking or @code{thread-join}.
 also to create and control mutexes and condition variables, useful for
 thread synchronization.
 
+  In this fork, only the main thread can edit live buffer text.
+Edits in other threads signal @code{buffer-thread-error}, including
+edits to temporary buffers.  Timer callbacks run on the main thread.
+Avoid waiting for a timer from a worker that the main thread is
+joining.
+
+  To compute edits asynchronously, load @code{cf-emacs-snapshot} and
+call @code{cf-emacs-edit-async} on the main thread with a snapshot
+from @code{cf-emacs-buffer-snapshot}, a worker function and a
+completion function.  The worker receives a detached snapshot and
+returns a vector of @code{[start end text]} edits in ascending order.
+Offsets count characters from zero, excluding the end.  The main
+thread rejects stale results and calls the completion function with
+the edit count and @code{nil}, or @code{nil} and an error condition.
+
   While global variables are shared among all Emacs Lisp threads,
 local variables are not---a dynamic @code{let} binding is local.  Each
 thread also has its own current buffer (@pxref{Current Buffer}) and

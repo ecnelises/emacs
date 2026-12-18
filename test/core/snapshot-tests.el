@@ -9,6 +9,169 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(ert-deftest core-snapshot-worker-write-barrier ()
+  (skip-unless (featurep 'threads))
+  (with-temp-buffer
+    (let ((other (current-buffer)))
+      (insert "other")
+      (with-temp-buffer
+        (insert "<abc>")
+        (buffer-enable-undo)
+        (goto-char 3)
+        (let* ((source (current-buffer))
+               (snapshot (cf-emacs-buffer-snapshot))
+               (root (internal--snapshot-root))
+               (hook-ran nil)
+               (ops (list (lambda () (insert "x"))
+                          (lambda () (insert-char ?中 3))
+                          (lambda () (insert-buffer-substring other))
+                          (lambda () (delete-region 1 2))
+                          (lambda () (upcase-region 1 5))
+                          (lambda () (transpose-regions 1 2 3 4))
+                          (lambda () (subst-char-in-region 1 5 ?a ?A))
+                          (lambda () (put-text-property 1 2 'test t))
+                          (lambda () (erase-buffer))
+                          (lambda () (buffer-swap-text other))
+                          (lambda () (set-buffer-multibyte nil))
+                          (lambda () (insert-file-contents "nonexistent"))
+                          (lambda () (decode-coding-region 1 2 'utf-8))
+                          (lambda () (undo-boundary))
+                          (lambda () (cf-emacs-apply-edits snapshot [[0 1 "x"]]))
+                          (lambda () (internal--snapshot-commit
+                                      (cf-emacs--snapshot-storage snapshot)
+                                      [[0 1 "x"]])))))
+          (add-hook 'before-change-functions (lambda (&rest _) (setq hook-ran t)) nil t)
+          (let ((result
+                 (thread-join
+                  (make-thread
+                   (lambda ()
+                     (with-current-buffer source
+                       (let ((main-thread (current-thread)))
+                         (mapcar (lambda (op)
+                                   (condition-case err
+                                       (progn (funcall op) 'allowed)
+                                     (error (car err))))
+                                 ops))))))))
+            (should (equal result (make-list (length ops) 'buffer-thread-error))))
+          (should-not hook-ran)
+          (should-not buffer-undo-list)
+          (should (eq root (internal--snapshot-root)))
+          (should (cf-emacs-snapshot-current-p snapshot))
+          (should (equal (buffer-string) "<abc>"))
+          (should (equal (with-current-buffer other (buffer-string)) "other")))))))
+
+(defun core-snapshot--await-worker (done)
+  (let ((deadline (+ (float-time) 5)))
+    (while (and (not (funcall done)) (< (float-time) deadline))
+      (sleep-for 0.01))
+    (should (funcall done))))
+
+(ert-deftest core-snapshot-worker-commit ()
+  (skip-unless (featurep 'threads))
+  (should (cf-emacs-capability-p 'snapshot-worker))
+  (with-temp-buffer
+    (insert "<a中b>")
+    (narrow-to-region 2 5)
+    (buffer-enable-undo)
+    (let ((base (cf-emacs-buffer-snapshot)) result producer consumer writers)
+      (add-hook 'before-change-functions
+                (lambda (&rest _) (push (current-thread) writers)) nil t)
+      (cf-emacs-edit-async
+       base
+       (lambda (input)
+         (setq producer (current-thread))
+         (sleep-for 0.03)
+         (when (cf-emacs-snapshot-current-p input) (error "Live source"))
+         (let ((branch (cf-emacs-snapshot-branch input [[0 1 "😀"]])))
+           (vector (vector 0 1 (cf-emacs-snapshot-text branch 0 1))
+                   [2 3 "!"])))
+       (lambda (count err)
+         (setq consumer (current-thread))
+         (push (list count err) result)))
+      (garbage-collect)
+      (core-snapshot--await-worker (lambda () result))
+      (should (equal result '((2 nil))))
+      (should-not (eq producer main-thread))
+      (should (eq consumer main-thread))
+      (should (equal writers (list main-thread main-thread)))
+      (should (equal (buffer-string) "😀中!"))
+      (should (equal (cf-emacs-snapshot-text base) "a中b"))
+      (undo-only 1)
+      (should (equal (buffer-string) "a中b")))))
+
+(ert-deftest core-snapshot-worker-failures ()
+  (skip-unless (featurep 'threads))
+  (dolist (kind '(stale bounds killed read-only invalid error worker-write cancel))
+    (with-temp-buffer
+      (insert "abc")
+      (buffer-enable-undo)
+      (let* ((source (current-buffer))
+             result finished
+             (timer
+              (cf-emacs-edit-async
+               (cf-emacs-buffer-snapshot)
+               (lambda (_)
+                 (unwind-protect
+                     (pcase kind
+                       ('invalid [[0 20 "bad"]])
+                       ('error (error "Worker failed"))
+                       ('worker-write (with-current-buffer source (insert "x")))
+                       (_ [[0 1 "x"]]))
+                   (setq finished t)))
+               (lambda (count err)
+                 (push (list count err) result)))))
+        (pcase kind
+          ('stale (insert "!"))
+          ('bounds (narrow-to-region 2 4))
+          ('killed (kill-buffer source))
+          ('read-only (setq buffer-read-only t))
+          ('cancel (cancel-timer timer)))
+        (core-snapshot--await-worker (lambda () (and finished (or result (eq kind 'cancel)))))
+        (sleep-for 0.02)
+        (if (eq kind 'cancel)
+            (should-not result)
+          (should (= (length result) 1))
+          (should-not (caar result))
+          (should (cadar result))
+          (when (eq kind 'error)
+            (should (equal (cadar result) '(error "Worker failed"))))
+          (when (eq kind 'worker-write)
+            (should (eq (caadar result) 'buffer-thread-error))))
+        (when (buffer-live-p source)
+          (widen)
+          (should (equal (buffer-string) (if (eq kind 'stale) "abc!" "abc"))))))))
+
+(ert-deftest core-snapshot-worker-competing-edits ()
+  (skip-unless (featurep 'threads))
+  (with-temp-buffer
+    (insert "αβγ")
+    (buffer-enable-undo)
+    (let ((snapshot (cf-emacs-buffer-snapshot)) results)
+      (dolist (word '("第一" "第二"))
+        (let ((replacement word))
+          (cf-emacs-edit-async
+           snapshot (lambda (_) (vector (vector 1 2 replacement)))
+           (lambda (count err) (push (or count (car err)) results)))))
+      (core-snapshot--await-worker (lambda () (= 2 (length results))))
+      (should (member 1 results))
+      (should (memq 'error results))
+      (should (member (buffer-string) '("α第一γ" "α第二γ")))
+      (undo-only 1)
+      (should (equal (buffer-string) "αβγ")))))
+
+(ert-deftest core-snapshot-worker-timer-owner ()
+  (skip-unless (featurep 'threads))
+  ;; The main thread is waiting on the worker, which runs a nested
+  ;; process wait.  The latter must not dispatch the former's timer.
+  (let* (owner
+         (timer (run-at-time 0 nil (lambda () (setq owner (current-thread))))))
+    (unwind-protect
+        (progn
+          (thread-join (make-thread (lambda () (sleep-for 0.03))))
+          (core-snapshot--await-worker (lambda () owner))
+          (should (eq owner main-thread)))
+      (cancel-timer timer))))
+
 (ert-deftest core-snapshot-selection-compare ()
   (dolist (kind '(unicode binary escaped raw))
     (with-temp-buffer

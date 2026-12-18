@@ -6,6 +6,44 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-snapshot-workers ()
+  "Race 32 worker proposals against one large source revision."
+  (require 'cf-emacs-refactoring)
+  (with-temp-buffer
+    (let ((body (make-string (* 1024 1024) ?x)))
+      (dotimes (_ 100) (insert body)))
+    (insert "末")
+    (buffer-enable-undo)
+    (let* ((n (buffer-size))
+           (source (cf-emacs-buffer-snapshot))
+           (jank-profiler-enabled t)
+           (deadline (+ 15 (float-time))) results)
+      (jank-profiler-reset)
+      (dotimes (i 32)
+        (let ((name (number-to-string i)))
+          (cf-emacs-edit-async
+           source
+           (lambda (input)
+             (thread-yield)
+             (unless (equal (cf-emacs-snapshot-text input (1- n) n) "末")
+               (error "Worker read mutated text"))
+             (vector (vector (1- n) n name)))
+           (lambda (count err)
+             (push (list count err (eq (current-thread) main-thread)) results)))))
+      (garbage-collect)
+      (while (and (< (length results) 32) (< (float-time) deadline))
+        (sleep-for 0.01))
+      (unless (and (= 32 (length results))
+                   (= 1 (cl-count '(1 nil t) results :test #'equal))
+                   (= 31 (cl-count '(nil (error "Stale buffer snapshot") t) results :test #'equal))
+                   (internal--buffer-view-deferred-p t)
+                   (not (assq 'rope-materialize (jank-profiler-summary))))
+        (error "Invalid results %S" results))
+      (undo-only 1)
+      (unless (and (= n (buffer-size)) (eq ?末 (char-before (point-max))))
+        (error "Failed undo"))
+      (princ "32 workers, 1 commit, 31 stale, 0 materializations, undo passed\n"))))
+
 (defun core-benchmark-bidi-paragraphs ()
   "Time repeated direction queries across lines and at trailing whitespace."
   (dolist (kind '(lines spaces newlines))

@@ -578,6 +578,7 @@ An undo command will stop at this point,
 but another undo command will undo to the previous boundary.  */)
   (void)
 {
+  check_buffer_writer ();
   Lisp_Object tem;
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return Qnil;

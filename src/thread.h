@@ -325,6 +325,7 @@ extern void maybe_reacquire_global_lock (void);
 
 extern void init_threads (void);
 extern void syms_of_threads (void);
+extern void check_buffer_writer (void);
 extern bool main_thread_p (const void *);
 extern bool in_current_thread (void);
 

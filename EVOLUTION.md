@@ -2904,6 +2904,43 @@ editable target.
 ;; => ("A😀B" "A中B!" nil)
 ```
 
+### Main-thread edits from snapshot workers
+
+`buffer-thread-error` signals an attempted live text edit from a Lisp
+worker. This includes temporary buffers, indirect views, text properties,
+ordinary undo boundaries and direct snapshot commits. The check uses the
+runtime thread identity even if Lisp binds `main-thread`. Timer and
+deferred callbacks now run on the main thread. Waiting for process
+output in a worker no longer dispatches timers. Do not block the main
+thread in `thread-join` while a worker waits for a timer.
+
+Require `cf-emacs-refactoring` and check
+`(cf-emacs-capability-p 'snapshot-worker)`. Replace an editing
+`make-thread` body with a function that computes ranges on a detached
+snapshot. Start the following on the main thread in a writable Unicode
+buffer with undo enabled. It inserts a heading at the accessible start.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(cf-emacs-edit-async
+ (cf-emacs-buffer-snapshot)
+ (lambda (input)
+   (vector (vector 0 0 (format "Lines %d\n"
+                               (cf-emacs-snapshot-line-count input)))))
+ (lambda (count failure)
+   (if failure
+       (message "Edit failed (%s)" (error-message-string failure))
+     (message "Applied %d edits" count))))
+```
+
+The function returns a timer. Use `cancel-timer` before delivery to
+discard a pending edit and callback. The worker finishes independently.
+The completion receives a count or a condition, including errors from
+validation and stale revisions. It runs in the event loop's current
+buffer, so explicitly select the target if the callback needs it.
+Elisp threads share a cooperative runtime. Yield during long Lisp
+computations. Scheme workers keep their existing process protocol.
+
 ### UTF-16 snapshot positions
 
 Check `(cf-emacs-capability-p 'snapshot-utf16)` before using these

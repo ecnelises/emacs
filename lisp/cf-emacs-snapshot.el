@@ -9,6 +9,8 @@
 
 (require 'cl-lib)
 
+(declare-function internal--check-buffer-writer "thread.c" ())
+
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
@@ -193,6 +195,7 @@ past the line end.  Do not round or spill into the next line."
 
 (defun cf-emacs--commit-edits (begin batch &optional storage)
   "Commit BATCH relative to BEGIN and derive the next version of STORAGE."
+  (internal--check-buffer-writer)
   ;; A before-change function may wait for another script while
   ;; the old tick still matches.  Include indirect buffers too.
   (let ((base (or (buffer-base-buffer) (current-buffer))))
@@ -217,10 +220,62 @@ snapshots and overlapping ranges.  Commit as a single undo step."
      (cf-emacs--prepare-edits-fallback edits (cf-emacs--snapshot-size snapshot))))
   (length edits))
 
+(defun cf-emacs-edit-async (snapshot compute callback)
+  "Run COMPUTE on a detached copy of SNAPSHOT and commit on the main thread.
+Call this on the main thread.  COMPUTE receives an immutable, detached
+snapshot and returns an edit vector as for `cf-emacs-apply-edits'.
+The worker must not edit buffers.  It should yield periodically during
+long Lisp computations.  The main thread checks the original revision,
+restriction and write permissions again before applying any edits.
+
+Call CALLBACK on the main thread with (COUNT nil) on success, or
+(nil CONDITION) on failure.  CONDITION is a pair (SYMBOL . DATA).
+Return a timer.  Cancel it before dispatch with `cancel-timer'
+to discard the result and callback.  Cancellation leaves COMPUTE running."
+  (internal--check-buffer-writer)
+  (unless (and (functionp compute) (functionp callback))
+    (error "Expected worker and completion functions"))
+  (unless (cf-emacs-snapshot-current-p snapshot)
+    (error "Stale buffer snapshot"))
+  (let* ((input (cf-emacs-snapshot-branch snapshot []))
+         (worker
+          (make-thread
+           (lambda ()
+             ;; Unhandled worker errors go to thread-last-error, shared
+             ;; by all threads.  Carry this task's condition explicitly.
+             (condition-case err
+                 (let ((edits (funcall compute input)))
+                   ;; Freeze mutable vectors and strings before handoff.
+                   (cons t (internal--snapshot-prepare-edits
+                            edits (cf-emacs--snapshot-size input) nil)))
+               ((error quit) (cons nil err))))
+           "snapshot edits" 'silently))
+         timer)
+    ;; Schedule on the owner before returning to its event loop.  A
+    ;; worker completing during a long select cannot strand the result.
+    (setq timer
+          (run-at-time
+           0.01 0.01
+           (lambda ()
+             (unless (thread-live-p worker)
+               (cancel-timer timer)
+               (let (count failure)
+                 (condition-case err
+                     (let ((result (thread-join worker)))
+                       (cond
+                        ((null result) (error "Snapshot worker terminated"))
+                        ((car result)
+                         (cf-emacs--apply-batch snapshot (cdr result))
+                         (setq count (length (cdr result))))
+                        (t (setq failure (cdr result)))))
+                   ((error quit) (setq failure err)))
+                 (funcall callback count failure))))))))
+
 (defun cf-emacs--apply-workspace (proposals)
   "Commit validated (SNAPSHOT . BATCH) pairs together, one undo per buffer.
 Batches must be private, descending and nonempty.  Reserve every base
 buffer before any hook can launch another snapshot transaction."
+  (internal--check-buffer-writer)
   (let ((cf-emacs--committing cf-emacs--committing)
         (undo-outer-limit nil)
         (undo-limit most-positive-fixnum)
@@ -262,6 +317,7 @@ buffer before any hook can launch another snapshot transaction."
 
 (defun cf-emacs--apply-batch (snapshot batch)
   "Commit a validated vector or private descending BATCH to SNAPSHOT."
+  (internal--check-buffer-writer)
   (unless (cf-emacs--snapshot-buffer snapshot)
     (error "Cannot commit to a detached snapshot"))
   (unless (buffer-live-p (cf-emacs--snapshot-buffer snapshot))

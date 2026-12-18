@@ -2487,6 +2487,7 @@ Any narrowing restriction in effect (see `narrow-to-region') is removed,
 so the buffer is truly empty after this.  */)
   (void)
 {
+  check_buffer_writer ();
   labeled_restrictions_remove_in_current_buffer ();
   Fwiden ();
 
@@ -2598,6 +2599,7 @@ Using this function from `save-excursion' might produce surprising
 results, see Info node `(elisp)Swapping Text'.  */)
   (Lisp_Object buffer)
 {
+  check_buffer_writer ();
   struct buffer *other_buffer;
   CHECK_BUFFER (buffer);
   other_buffer = XBUFFER (buffer);
@@ -2970,6 +2972,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 static Lisp_Object
 set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 {
+  check_buffer_writer ();
   struct emacs_marker *tail, *markers;
   Lisp_Object btail, other;
   bool narrowed = (BEG != BEGV || Z != ZV);

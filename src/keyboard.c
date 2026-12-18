@@ -5441,6 +5441,10 @@ timer_check_2 (Lisp_Object timers, Lisp_Object idle_timers)
 struct timespec
 timer_check (void)
 {
+  /* A worker waiting for process output must not consume a main-loop
+     timer or a deferred callback that can commit a buffer change.  */
+  if (!main_thread_p (current_thread))
+    return invalid_timespec ();
   struct timespec nexttime;
   Lisp_Object timers, idle_timers;
 

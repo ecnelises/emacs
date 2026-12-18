@@ -4567,6 +4567,7 @@ by calling `format-decode', which see.  */)
   (Lisp_Object filename, Lisp_Object visit, Lisp_Object beg, Lisp_Object end,
    Lisp_Object replace)
 {
+  check_buffer_writer ();
   /* A good read blocksize for insert-file-contents.
      It is for reading a big chunk of a file into memory,
      as opposed to coreutils IO_BUFSIZE which is for 'cat'-like stream reads.

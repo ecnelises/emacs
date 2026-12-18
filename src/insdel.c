@@ -693,6 +693,8 @@ insert_1_both (const char *string,
 
   if (prepare)
     prepare_to_modify_buffer (PT, PT, NULL);
+  else
+    check_buffer_writer ();
 
   if (nbytes > BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE))
     buffer_overflow ();
@@ -953,6 +955,7 @@ void
 insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
                       ptrdiff_t bytes, bool before_markers)
 {
+  check_buffer_writer ();
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
   specpdl_ref roots = SPECPDL_INDEX ();
@@ -976,6 +979,7 @@ insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
                         struct emacs_unicode_output format, unsigned replacement,
                         ptrdiff_t bytes, bool before_markers)
 {
+  check_buffer_writer ();
   eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
@@ -996,6 +1000,7 @@ insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
 Lisp_Object
 insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
 {
+  check_buffer_writer ();
   specpdl_ref refs = SPECPDL_INDEX ();
   record_gc_roots (&fragment, 1);
   struct Lisp_Snapshot *part = XSNAPSHOT (fragment);
@@ -1258,6 +1263,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  const struct snapshot_span *span, enum replacement_kind kind,
                  const struct decoded_block *blocks)
 {
+  check_buffer_writer ();
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
@@ -2106,6 +2112,7 @@ Lisp_Object
 del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 	     ptrdiff_t to, ptrdiff_t to_byte, bool ret_string)
 {
+  check_buffer_writer ();
   ptrdiff_t nbytes_del, nchars_del;
   Lisp_Object deletion;
 
@@ -2255,6 +2262,7 @@ void
 prepare_to_modify_buffer_1 (ptrdiff_t start, ptrdiff_t end,
 			    ptrdiff_t *preserve_ptr)
 {
+  check_buffer_writer ();
   struct buffer *base_buffer;
   Lisp_Object temp;
 

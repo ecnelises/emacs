@@ -10379,6 +10379,8 @@ code_convert_region (Lisp_Object start, Lisp_Object end,
   ptrdiff_t from, from_byte, to, to_byte;
   Lisp_Object src_object;
 
+  if (!EQ (dst_object, Qt))
+    check_buffer_writer ();
   if (NILP (coding_system))
     coding_system = Qno_conversion;
   else
