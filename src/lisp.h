@@ -4396,7 +4396,10 @@ struct snapshot_span
   const struct emacs_rope *original;
   const struct emacs_rope_delta *edit;
   ptrdiff_t origin;
-  bool full, completes_full_text;
+  /* Full versions for intermediate joins.  ORIGINAL above remains
+     relative to the proposal for undo, even in mixed storage.  */
+  Lisp_Object backing, result;
+  bool final_step;
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);

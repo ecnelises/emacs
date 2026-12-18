@@ -126,6 +126,16 @@ rewrite_branches ()
     check (emacs_rope_shared_pages (mixed.get ()) > 0);
     check (copy (mixed) == text.substr (0, at) + "\xc0\x80\xc0\xbf\xc1\x80\xc1\xbf"
            + text.substr (at));
+    // Cut through the run of escapes at different scalar boundaries.
+    // An intermediate can outlive its two input handles.
+    size_t keep = value == 'd' ? 0 : 4;
+    auto intermediate = own (emacs_rope_storage_batch_step (
+      mixed.get (), at + keep, mixed.get (), at + 8, &bytes));
+    check (emacs_rope_has_byte8 (intermediate.get ()) == (keep != 0));
+    check (copy (intermediate) == copy (mixed).substr (0, at + keep) + text.substr (at));
+    auto rejoined = own (emacs_rope_storage_batch_step (
+      intermediate.get (), at, extra.get (), at, &bytes));
+    check (!emacs_rope_has_byte8 (rejoined.get ()) && copy (rejoined) == copy (extra));
     check (!emacs_rope_slice (mixed.get (), 1, text.size (), &bytes));
     check (!emacs_rope_cut (mixed.get (), at, at + 4, &fragment, &bytes));
     check (!fragment && !bytes);

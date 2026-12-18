@@ -1704,9 +1704,10 @@ fallbacks are described below.
 
 When a restriction excludes all escaped bytes, its public snapshot
 is valid Unicode. A transaction can build its result in these local
-coordinates. For each descending step, convert the frozen output byte
-offset to a character index in that result and splice the corresponding
-range into the current complete private Rope. The untouched prefix still
+coordinates. For a single replacement, convert the frozen output byte
+offset to a character index and splice the corresponding range into
+the current complete private Rope. The initial implementation did this
+for every descending step. The untouched prefix still
 uses the original restriction's byte origin. Hooks can capture intermediate
 versions and undo can keep large deletions as detached Unicode slices.
 The final candidate goes into the owner's restriction cache. The complete
@@ -1736,9 +1737,44 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval '(core-benchmark-mixed-transaction 1024)'
 ```
 
-Each restricted step can still rebuild page references. The fast path
-requires an unpinned complete backing root. Hooks requesting writable
-memory can force a transition to the compatibility layout.
+### Sharing private versions in descending batches
+
+For a batch with multiple changes, prepare a complete private result once
+by replacing the accessible range with the frozen Unicode result. Root the
+old and new complete versions across callbacks. Each intermediate join
+adds the inaccessible prefix byte count to both proposal offsets. Undo
+still indexes the original Unicode selection, so a hidden escape cannot
+change the type or contents of a deleted fragment. Only the final step
+publishes the complete prepared result. Its Unicode selection remains
+a separate cache entry.
+
+The editor-only `emacs_rope_storage_batch_step` counts leaves containing
+escapes on each retained side. Directory entries store the count before
+the page and a count within it. A boundary lookup inspects at most one
+partial page per side and checks the clipped leaf separately. This lets
+a join discard the last escape even if both inputs were mixed. Ordinary
+`emacs_rope_batch_step` continues to reject either mixed input.
+
+Terminal ARM64 macOS, median milliseconds over three fresh buffers,
+1,000 disjoint replacements of alternating ASCII characters with 漢😀
+between two escapes. The timed interval includes publication and undo
+recording. It excludes initial capture and the final text check.
+
+| Hidden prefix | 4c1a955f8d6 | Shared private versions |
+| --- | ---: | ---: |
+| 1 MiB | 12.768 | 1.802 |
+| 100 MiB | 22.376 | 1.651 |
+| 1 GiB | 121.398 | 1.833 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (size (list 1 100 1024)) (core-benchmark-mixed-batch size 1000))'
+```
+
+Preparing the private result still visits page references once. The
+prefix count costs one additional size_t per page. A previously joined
+input still requires flattening, and hooks requesting writable memory
+can force a transition to the compatibility layout.
 
 ### Intermediate transaction snapshots
 

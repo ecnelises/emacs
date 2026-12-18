@@ -190,6 +190,31 @@ mixed_storage (void)
      retained full leaf nor a clipped edge may certify those bytes.  */
   unsigned char *disk = malloc (size + 2);
   CHECK (disk && emacs_rope_copy (mixed, 0, size + 2, disk));
+  /* Join before, across and beyond the only escape.  The distant
+     offset forces the prefix count to cross a directory page.  */
+  CHECK (!emacs_rope_batch_step (mixed, at, mixed, at + 2, &n) && !n);
+  CHECK (!emacs_rope_storage_batch_step (mixed, at + 1, mixed, at, &n) && !n);
+  CHECK (!emacs_rope_storage_batch_step (mixed, at, mixed, at + 1, &n) && !n);
+  const size_t cuts[] = {0, at - 1, at, at + 2, at + 3, size - 1, size + 2};
+  for (size_t i = 0; i < sizeof cuts / sizeof *cuts; ++i)
+    for (size_t j = 0; j < sizeof cuts / sizeof *cuts; ++j)
+      {
+        size_t a = cuts[i], b = cuts[j];
+        struct emacs_rope *step = emacs_rope_storage_batch_step (mixed, a, mixed, b, &n);
+        CHECK (step && !emacs_rope_copied (step));
+        CHECK (emacs_rope_has_byte8 (step) == (a > at || b <= at));
+        CHECK (emacs_rope_end (step).byte == a + (size + 2 - b));
+        CHECK (emacs_rope_end (step).character
+               == a + (size + 2 - b) - (a > at) - (b <= at));
+        /* A second join flattens the previous seam, retaining just
+           its prefix, even if that discards the only remaining escape.  */
+        struct emacs_rope *again = emacs_rope_storage_batch_step (
+          step, a, mixed, size + 2, &n);
+        emacs_rope_release (step);
+        CHECK (again && emacs_rope_has_byte8 (again) == (a > at));
+        CHECK (matches (again, disk, a));
+        emacs_rope_release (again);
+      }
   struct emacs_transposition exchange = {0, 1, at, at + 1};
   CHECK (!emacs_rope_transpose (mixed, exchange, &n));
   struct emacs_rope *swapped = emacs_rope_storage_transpose (mixed, exchange, &n);

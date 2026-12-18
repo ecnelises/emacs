@@ -2004,19 +2004,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
   else if (span && !current_buffer->text->inhibit_shrinking
-           && (span->full ? current_buffer_rope () : buffer_storage_rope (current_buffer)))
+           && buffer_storage_rope (current_buffer))
     {
-      if (span->completes_full_text)
-        candidate = new;
-      else if (span->full)
+      if (span->final_step && !NILP (span->result))
+        candidate = span->result;
+      else if (!NILP (span->backing))
         {
-          /* The prefix is untouched.  All later edits already agree
-             with the final suffix, including insertions at FROM.  */
-          struct Lisp_Snapshot *next = begin_buffer_edit ();
-          size_t allocated;
-          next->rope = emacs_rope_batch_step (span->original, span->edit->first_byte,
-                                              XSNAPSHOT (new)->rope,
-                                              span->edit->offset, &allocated);
+          /* The prefix is untouched.  Both complete roots include
+             the same inaccessible prefix before the proposal.  */
+          struct Lisp_Snapshot *next = begin_storage_edit ();
+          size_t allocated, shift = span->origin - BEG_BYTE;
+          next->rope = emacs_rope_storage_batch_step (
+            XSNAPSHOT (span->backing)->rope, shift + span->edit->first_byte,
+            XSNAPSHOT (span->result)->rope, shift + span->edit->offset, &allocated);
           if (!next->rope)
             {
               if (allocated == SIZE_MAX)

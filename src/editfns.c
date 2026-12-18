@@ -2468,12 +2468,38 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   while (last < count && changes[last].start == changes[last].end
          && !changes[last].characters)
     ++last;
+  /* A restricted Unicode proposal omits the private document edges.
+     Preserve them once for the whole batch.  Both complete versions
+     must survive hooks replacing the live storage or collecting Lisp.  */
+  Lisp_Object versions[2] = {full ? storage : Qnil, full ? candidate : Qnil};
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (!full && count - last > 1 && private_edit_allowed ()
+      && buffer_storage_rope (current_buffer)
+      && !NILP (BVAR (XBUFFER (snapshot_owner ()), snapshot_mixed)))
+    {
+      versions[0] = BVAR (XBUFFER (snapshot_owner ()), snapshot_mixed);
+      record_gc_roots (versions, 2);
+      struct Lisp_Snapshot *next = begin_storage_edit ();
+      next->rope = emacs_rope_storage_replace_range (
+        XSNAPSHOT (versions[0])->rope, BEGV - BEG, ZV - BEG,
+        s->rope, 0, s->characters, &allocated);
+      if (!next->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (Z_BYTE - BEG_BYTE);
+          error ("Invalid restricted snapshot boundary");
+        }
+      consing_until_gc -= (ptrdiff_t) allocated;
+      XSETPSEUDOVECTOR (versions[1], next, PVEC_SNAPSHOT);
+    }
+#endif
   for (ptrdiff_t i = count; i-- > last; )
     {
       const struct emacs_rope_delta *e = &changes[i];
       if (e->start == e->end && !e->characters)
         continue;
-      struct snapshot_span span = {previous, e, origin, full, full && i == last};
+      struct snapshot_span span = {previous, e, origin, versions[0], versions[1],
+                                   i == last};
       apply_snapshot_edit (begin + e->start, begin + e->end, candidate,
                            e->characters, &span);
     }

@@ -32,7 +32,9 @@ together after the buffer layout change. See
 
 A [transaction inside a Unicode restriction](BUFFER.md#unicode-transactions-inside-mixed-storage)
 now keeps hidden escaped bytes in the complete private Rope, including
-through an indirect buffer. Elisp and Scheme use the same zero-based
+through an indirect buffer. Multiple edits [share both complete versions](BUFFER.md#sharing-private-versions-in-descending-batches)
+while callbacks observe each intermediate change. GC keeps both versions
+alive until the transaction unwinds. Elisp and Scheme use the same zero-based
 character offsets relative to the captured view. Recapture after changing
 the restriction. The full document remains unavailable to Unicode-only
 readers until its last escape is removed. Internal Elisp callers checking

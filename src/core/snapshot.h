@@ -386,6 +386,10 @@ struct emacs_rope *emacs_rope_batch_step (const struct emacs_rope *original,
                                          size_t prefix,
                                          const struct emacs_rope *result,
                                          size_t suffix, size_t *allocated);
+/* Editor-only join. Preserve escapes on either retained side.  */
+struct emacs_rope *emacs_rope_storage_batch_step (
+  const struct emacs_rope *original, size_t prefix,
+  const struct emacs_rope *result, size_t suffix, size_t *allocated);
 /* Like emacs_rope_edit, checking FINAL_LIMIT on the result and STEP_LIMIT
    after each right-to-left splice, in bytes.  SIZE_MAX disables a limit.
    A capacity rejection sets TOO_LARGE and allocates no result.  */

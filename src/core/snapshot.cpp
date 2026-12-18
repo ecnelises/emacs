@@ -439,7 +439,8 @@ class Index
     Lines<uint32_t> lines;
     size_t units;
     uint32_t page_units;
-    bool byte8 = false;
+    uint8_t mixed_leaves = 0;
+    size_t mixed_before = 0;
   };
   // Only a builder owns a mutable directory.  Publication moves its
   // allocation into immutable storage shared by whole-document views.
@@ -491,7 +492,7 @@ class Index
 
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
   Lines<size_t> lines;
-  bool byte8 = false;
+  size_t mixed_leaves = 0;
 
   void seal ()
   {
@@ -509,6 +510,21 @@ class Index
     return next[-1];
   }
 
+  // Joins use sealed, unjoined inputs. Count whole escaped leaves
+  // before SLOT, consulting overrides in the one partial page.
+  size_t mixed_before (size_t slot) const
+  {
+    if (!slot || !mixed_leaves)
+      return 0;
+    if (slot == slots)
+      return mixed_leaves;
+    const auto &ref = page_for (slot);
+    size_t n = ref.mixed_before;
+    for (size_t i = 0; i < slot - ref.first; ++i)
+      n += entry_at (ref, i).leaf.byte8;
+    return n;
+  }
+
 public:
   // Retain scalar summaries but no text.  Directory identity alone
   // cannot distinguish versions with a single overridden entry.
@@ -518,12 +534,12 @@ public:
     std::weak_ptr<const Override> entry;
     size_t slot, slots, length, chars, units;
     Lines<size_t> lines;
-    bool byte8;
+    size_t mixed_leaves;
 
     explicit Saved (const Index &index)
       : directory (index.pages), entry (index.changed), slot (index.changed_slot),
         slots (index.slots), length (index.length), chars (index.chars),
-        units (index.units), lines (index.lines), byte8 (index.byte8)
+        units (index.units), lines (index.lines), mixed_leaves (index.mixed_leaves)
     {}
 
     bool matches (const Index &index) const
@@ -547,7 +563,7 @@ public:
       result.chars = chars;
       result.units = units;
       result.lines = lines;
-      result.byte8 = byte8;
+      result.mixed_leaves = mixed_leaves;
       return true;
     }
   };
@@ -558,7 +574,7 @@ public:
     size_t end, character_end;
   };
 
-  bool mixed () const { return byte8; }
+  bool mixed () const { return mixed_leaves != 0; }
   bool joined () const { return bool (seam); }
 
   template<typename Clip>
@@ -604,6 +620,11 @@ public:
     chars = a.character + (result.chars - b.character);
     units = a.units + (result.units - b.units);
     lines.feeds = a.feeds + (result.lines.feeds - b.feeds);
+    // Only retained portions count. A clipped edge can exclude the
+    // last escape even when both source leaves contain escaped bytes.
+    mixed_leaves = original.mixed_before (a.slot - (a.edge.size != 0))
+      + a.edge.byte8 + b.edge.byte8
+      + (result.mixed_leaves - result.mixed_before (b.slot + (b.edge.size != 0)));
     shared = a.index->shared + b.index->shared;
     owned = sizeof (Seam) + 2 * sizeof (Index);
     seam = std::move (split);
@@ -652,7 +673,7 @@ public:
     length = source.length;
     chars = source.chars;
     units = source.units;
-    byte8 = source.byte8;
+    mixed_leaves = source.mixed_leaves;
     lines = source.lines;
   }
 
@@ -663,7 +684,7 @@ public:
     length += leaf.size - previous.size;
     chars += leaf.characters - previous.characters;
     units += leaf.units - previous.units;
-    byte8 |= leaf.byte8;
+    mixed_leaves += leaf.byte8 && !previous.byte8;
     lines.append (suffix);
     const auto &ref = pages->back ();
     changed_slot = slots - 1;
@@ -929,14 +950,14 @@ public:
       {
         seal ();
         tail = std::make_shared<Page> ();
-        draft.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0});
+        draft.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0, 0, mixed_leaves});
       }
     length += leaf.size;
     chars += leaf.characters;
     units += leaf.units;
     draft.back ().page_units += leaf.units;
-    draft.back ().byte8 |= leaf.byte8;
-    byte8 |= leaf.byte8;
+    draft.back ().mixed_leaves += leaf.byte8;
+    mixed_leaves += leaf.byte8;
     lines.append (leaf.lines);
     draft.back ().lines.append (leaf.lines);
     ++slots;
@@ -1015,8 +1036,8 @@ public:
     auto page = [&] (const Ref &ref) {
       seal ();
       draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
-                        units, ref.page_units, ref.byte8});
-      byte8 |= ref.byte8;
+                        units, ref.page_units, ref.mixed_leaves, mixed_leaves});
+      mixed_leaves += ref.mixed_leaves;
       units += ref.page_units;
       lines.append (ref.lines);
       ++shared;
@@ -2064,16 +2085,29 @@ append_range (emacs_rope &result, const emacs_rope &source,
 emacs_rope *
 emacs_rope_batch_step (const emacs_rope *original, size_t prefix,
                        const emacs_rope *result, size_t suffix, size_t *allocated)
+{
+  if (emacs_rope_has_byte8 (original) || emacs_rope_has_byte8 (result))
+    {
+      *allocated = 0;
+      return nullptr;
+    }
+  return emacs_rope_storage_batch_step (original, prefix, result, suffix, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_batch_step (const emacs_rope *original, size_t prefix,
+                               const emacs_rope *result, size_t suffix, size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!original || !result || original->index.mixed () || result->index.mixed ()
+    if (!original || !result
         || prefix > original->index.bytes ()
         || suffix > result->index.bytes ()
         || result->index.bytes () - suffix > SIZE_MAX - prefix)
       return nullptr;
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
+    root->allow_byte8 = original->index.mixed () || result->index.mixed ();
     if (original->index.joined () || result->index.joined ())
       {
         // A retained intermediate can itself be a branch input.

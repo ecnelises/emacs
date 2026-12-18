@@ -5,6 +5,30 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-mixed-batch (mib count)
+  "Time COUNT disjoint replacements with a MIB MiB inaccessible prefix."
+  (let ((block (make-string (ash 1 18) ?𠀀))
+        (batch (make-vector count nil)))
+    (dotimes (i count)
+      (aset batch i (vector (* 2 i) (1+ (* 2 i)) "漢😀")))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (dotimes (_ mib) (insert block))
+        (insert (byte-to-string 255) (make-string (* 2 count) ?a)
+                (byte-to-string 254))
+        (narrow-to-region (- (point-max) 1 (* 2 count)) (1- (point-max)))
+        (buffer-enable-undo)
+        (let ((base (cf-emacs-buffer-snapshot)))
+          (garbage-collect)
+          (let ((start (current-time)))
+            (cf-emacs-apply-edits base batch)
+            (let ((elapsed (float-time (time-since start))))
+              (unless (and (internal--buffer-view-deferred-p t)
+                           (equal (buffer-string) (apply #'concat (make-list count "漢😀a"))))
+                (error "Invalid mixed batch"))
+              (princ (format "mixed %d MiB %d edits %.3f ms\n"
+                             mib count (* 1000 elapsed))))))))))
+
 (defun core-benchmark-mixed-transaction (mib)
   "Time a Unicode transaction between escaped bytes with MIB MiB hidden."
   (require 'cf-emacs-refactoring)
