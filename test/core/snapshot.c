@@ -2318,6 +2318,46 @@ vector_boundaries (void)
 }
 
 static int
+ascii_map_blocks (void)
+{
+  unsigned char table[128], data[65], output[66];
+  for (int i = 0; i < 128; ++i)
+    table[i] = i;
+  unsigned char *src = data + 1;
+  for (unsigned i = 0; i < 64; ++i)
+    src[i] = (i * 37) % 128;
+  uint64_t changes = 0;
+  memset (output, 255, sizeof output);
+  CHECK (emacs_ascii_map64 (src, table, output + 1, &changes));
+  CHECK (!changes && output[1] == 255);
+  for (unsigned i = 0; i < 64; ++i)
+    {
+      unsigned char x = src[i];
+      table[x] ^= 127;
+      CHECK (emacs_ascii_map64 (src, table, output + 1, &changes));
+      CHECK (changes == (UINT64_C (1) << i));
+      for (unsigned j = 0; j < 64; ++j)
+        CHECK (output[j + 1] == table[src[j]]);
+      CHECK (output[0] == 255 && output[65] == 255);
+      memset (output, 255, sizeof output);
+      table[x] = 128;
+      CHECK (!emacs_ascii_map64 (src, table, output + 1, &changes));
+      table[x] = x;
+      src[i] |= 128;
+      CHECK (!emacs_ascii_map64 (src, table, output + 1, &changes));
+      src[i] = x;
+      CHECK (changes == (UINT64_C (1) << i));
+      for (unsigned j = 0; j < sizeof output; ++j)
+        CHECK (output[j] == 255);
+    }
+  for (int i = 0; i < 128; ++i)
+    table[i] ^= 127;
+  CHECK (emacs_ascii_map64 (src, table, output + 1, &changes));
+  CHECK (changes == UINT64_MAX);
+  return 0;
+}
+
+static int
 ascii_edges (void)
 {
   size_t n = EMACS_ROPE_BLOCK_BYTES, allocated, pos;
@@ -2491,6 +2531,9 @@ main (void)
   if (failure)
     return failure;
   failure = vector_boundaries ();
+  if (failure)
+    return failure;
+  failure = ascii_map_blocks ();
   if (failure)
     return failure;
   failure = ascii_edges ();

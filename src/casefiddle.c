@@ -491,6 +491,7 @@ record_case_input (ptrdiff_t start, ptrdiff_t end)
    exact runs on sparse input, then split only at large gaps.  */
 enum { CASE_EXACT_RUNS = 64, CASE_UNDO_GAP = 4096 };
 struct case_span { ptrdiff_t start, end, extra; };
+struct case_growth { ptrdiff_t pos, delta; };
 
 struct case_run
 {
@@ -498,9 +499,83 @@ struct case_run
   unsigned char *scratch;
   ptrdiff_t pos, point, first, last, extra;
   struct case_span *spans;
-  ptrdiff_t count;
-  bool resized;
+  ptrdiff_t count, expansions;
+  struct case_growth *growth;
+  bool resized, use_ascii;
+  unsigned char ascii[128];
+  bool ascii_word[128];
 };
+
+/* Derive the fast alphabet from this buffer on every large conversion.
+   A prefix character may carry an earlier word state through to sigma.
+   Leave those characters and all non-ASCII results to case_character.  */
+static void
+prepare_ascii_case (struct case_run *run)
+{
+  struct casing_context ctx = run->ctx;
+  for (int c = 0; c < 128; ++c)
+    {
+      struct casing_str_buf buf;
+      ctx.inword = false;
+      case_character (&buf, &ctx, c, NULL);
+      run->ascii_word[c] = ctx.inword;
+      run->ascii[c] = (buf.len_chars == 1 && buf.len_bytes == 1
+                       && !syntax_prefix_flag_p (c)) ? buf.data[0] : 128;
+    }
+  run->use_ascii = true;
+}
+
+/* FIRST and STOP are in output coordinates.  Undo stores the original
+   range, so subtract the growth preceding this run.  */
+static inline void
+note_case_run (struct case_run *run, ptrdiff_t first, ptrdiff_t stop,
+               ptrdiff_t growth)
+{
+  if (run->spans)
+    {
+      ptrdiff_t gap = first - run->last;
+      if (!run->count || gap >= CASE_UNDO_GAP
+          || (gap && run->count < CASE_EXACT_RUNS))
+        run->spans[run->count++] = (struct case_span) {
+          .start = first - run->extra
+        };
+      struct case_span *span = &run->spans[run->count - 1];
+      span->end = stop - run->extra - growth;
+      span->extra += growth;
+      run->extra += growth;
+    }
+  if (growth)
+    {
+      if (run->expansions < CASE_EXACT_RUNS)
+        run->growth[run->expansions] = (struct case_growth) {first, growth};
+      ++run->expansions;
+    }
+  if (run->first < 0)
+    run->first = first;
+  run->last = stop;
+}
+
+static void
+note_ascii_changes (struct case_run *run, uint64_t changes)
+{
+  ptrdiff_t stop = run->pos + 64 - stdc_leading_zeros (changes);
+  while (changes)
+    {
+      int start = stdc_trailing_zeros (changes);
+      /* Once the exact budget runs out, all gaps inside one block
+         are shorter than the threshold for starting another span.  */
+      if (!run->spans || run->count >= CASE_EXACT_RUNS)
+        {
+          note_case_run (run, run->pos + start, stop, 0);
+          break;
+        }
+      int end = start + stdc_trailing_zeros (~(changes >> start));
+      note_case_run (run, run->pos + start, run->pos + end, 0);
+      if (end == 64)
+        break;
+      changes &= UINT64_MAX << end;
+    }
+}
 
 /* No allocation or Lisp callbacks here.  Carry word state across runs
    and use the next leaf for the final-sigma lookahead.  */
@@ -512,40 +587,64 @@ map_case_run (void *data, struct emacs_utf8_chunk input,
   const unsigned char *src = input.data, *pending = src;
   const unsigned char *limit = src + input.size;
   unsigned char *out = run->scratch;
+  const unsigned char *retry = run->use_ascii ? src : limit;
   while (src < limit)
     {
-      const unsigned char *before = src;
-      int ch = string_char_advance (&src);
-      struct casing_str_buf buf;
-      if (!case_character (&buf, &run->ctx, ch, src < limit ? src : next))
+      if (src >= retry && limit - src >= 64)
         {
-          ++run->pos;
-          continue;
+          uint64_t changes;
+          if (emacs_ascii_map64 (src, run->ascii, out + (src - pending), &changes))
+            {
+              if (changes)
+                {
+                  note_ascii_changes (run, changes);
+                  if (pending < src)
+                    memcpy (out, pending, src - pending);
+                  out += src - pending + 64;
+                  pending = src + 64;
+                }
+              run->ctx.inword = run->ascii_word[src[63]];
+              run->pos += 64;
+              src += 64;
+              continue;
+            }
+          /* A rejected block may contain multibyte scalars.  Retry
+             only at a character boundary beyond the attempted block.  */
+          retry = src + 64;
+        }
+      const unsigned char *before = src;
+      struct casing_str_buf buf;
+      if (run->use_ascii && *src < 128 && run->ascii[*src] < 128)
+        {
+          /* Mixed blocks still benefit from the buffer's ASCII table.  */
+          unsigned char ch = *src++;
+          run->ctx.inword = run->ascii_word[ch];
+          if (run->ascii[ch] == ch)
+            {
+              ++run->pos;
+              continue;
+            }
+          buf.data[0] = run->ascii[ch];
+          buf.len_chars = buf.len_bytes = 1;
+        }
+      else
+        {
+          int ch = string_char_advance (&src);
+          if (!case_character (&buf, &run->ctx, ch, src < limit ? src : next))
+            {
+              ++run->pos;
+              continue;
+            }
         }
       /* A nonstandard case table may request a deletion.  The legacy
          writer handles the individual adjustments for that case.  */
       if (!buf.len_chars)
         return (struct emacs_utf8_chunk) {NULL, 1};
-      if (run->spans)
-        {
-          ptrdiff_t gap = run->pos - run->last;
-          if (!run->count || gap >= CASE_UNDO_GAP
-              || (gap && run->count < CASE_EXACT_RUNS))
-            run->spans[run->count++] = (struct case_span) {
-              .start = run->pos - run->extra
-            };
-          struct case_span *span = &run->spans[run->count - 1];
-          span->end = run->pos - run->extra + 1;
-          span->extra += buf.len_chars - 1;
-          run->extra += buf.len_chars - 1;
-        }
-      if (run->first < 0)
-        run->first = run->pos;
+      note_case_run (run, run->pos, run->pos + buf.len_chars, buf.len_chars - 1);
       if (run->point > run->pos)
         run->point += (ptrdiff_t) buf.len_chars - 1;
       run->resized |= buf.len_chars != 1 || buf.len_bytes != src - before;
       run->pos += buf.len_chars;
-      run->last = run->pos;
       if (pending < before)
         {
           memcpy (out, pending, before - pending);
@@ -570,12 +669,12 @@ compare_case_markers (const void *a, const void *b)
 }
 
 /* Map all original boundaries through expansions.  The active view
-   already moved during publication.  Revisit pinned input only for
-   interior boundaries or intervals, without a per-scalar log.  */
+   already moved during publication.  Sparse expansions have a bounded
+   log of output positions.  Only dense changes revisit pinned input.  */
 static void
 expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
                       ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t end,
-                      ptrdiff_t total)
+                      ptrdiff_t total, const struct case_run *run)
 {
   USE_SAFE_ALLOCA;
   struct emacs_marker **marks = NULL;
@@ -595,11 +694,15 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
       qsort (marks, count, sizeof *marks, compare_case_markers);
     }
   const struct emacs_rope *root = buffer_storage_rope (current_buffer);
-  ptrdiff_t added = 0;
+  ptrdiff_t added = 0, expansion = 0;
   bool properties = buffer_intervals (current_buffer) != NULL;
   bool overlays = buffer_has_overlays () || current_buffer->indirections;
   while (index < count || ((properties || overlays) && added < total))
     {
+      /* Jump to the next expansion in source coordinates before
+         relocating the markers which precede it.  */
+      if (run->expansions <= CASE_EXACT_RUNS && expansion < run->expansions)
+        pos = run->growth[expansion].pos - added;
       if (index < count && (emacs_marker_at (marks[index])->charpos <= pos || added == total
                             || (!properties && !overlays && emacs_marker_at (marks[index])->charpos >= end)))
         {
@@ -612,17 +715,27 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
           continue;
         }
       eassert (pos < end);
-      struct casing_str_buf buf;
-      int ch = text_reader_next (input, &pos, &byte);
-      const unsigned char *next = pos < end ? text_reader_at (input, byte) : NULL;
-      if (case_character (&buf, ctx, ch, next) && buf.len_chars > 1)
+      ptrdiff_t delta;
+      if (run->expansions <= CASE_EXACT_RUNS)
         {
-          if (properties)
-            offset_intervals (current_buffer, pos - 1 + added, buf.len_chars - 1);
-          if (overlays)
-            adjust_overlays_for_insert (pos + added, buf.len_chars - 1, true);
-          added += buf.len_chars - 1;
+          eassert (expansion < run->expansions);
+          delta = run->growth[expansion++].delta;
+          ++pos;
         }
+      else
+        {
+          struct casing_str_buf buf;
+          int ch = text_reader_next (input, &pos, &byte);
+          const unsigned char *next = pos < end ? text_reader_at (input, byte) : NULL;
+          if (!case_character (&buf, ctx, ch, next) || buf.len_chars <= 1)
+            continue;
+          delta = buf.len_chars - 1;
+        }
+      if (properties)
+        offset_intervals (current_buffer, pos - 1 + added, delta);
+      if (overlays)
+        adjust_overlays_for_insert (pos + added, delta, true);
+      added += delta;
     }
   SAFE_FREE ();
 }
@@ -636,10 +749,14 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
     return false;
   USE_SAFE_ALLOCA;
   size_t capacity = min (*end - *start, EMACS_ROPE_BLOCK_BYTES);
+  struct case_growth growth[CASE_EXACT_RUNS];
   struct case_run run = {
+    .growth = growth,
     .ctx = *ctx, .pos = *start, .point = PT, .first = -1,
     .scratch = SAFE_ALLOCA (capacity * sizeof ((struct casing_str_buf *) 0)->data)
   };
+  if (ctx->flag < CASE_CAPITALIZE && capacity >= 2048)
+    prepare_ascii_case (&run);
   /* The mapper cannot allocate or call Lisp.  Every span beyond the
      initial set requires a distinct gap of at least CASE_UNDO_GAP.  */
   if (!whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
@@ -684,7 +801,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
       bool metadata = *added && (buffer_intervals (current_buffer)
                                  || BUF_MARKERS (current_buffer)
                                  || buffer_has_overlays () || current_buffer->indirections);
-      if (metadata)
+      if (metadata && run.expansions > CASE_EXACT_RUNS)
         text_reader_pin (&input, &owner);
       ptrdiff_t begin = CHAR_TO_BYTE (*start);
       ptrdiff_t stop = run.last - *added;
@@ -693,7 +810,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
       replace_mapped_range (run.first, from, stop, to, NULL, run.last - run.first,
                             bytes, candidate, run.point, MAPPED_UNDO_CALLER);
       if (metadata)
-        expand_case_metadata (ctx, &input, *start, begin, *end, *added);
+        expand_case_metadata (ctx, &input, *start, begin, *end, *added, &run);
     }
   else
     {

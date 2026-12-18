@@ -214,6 +214,60 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
 }
 }
 
+// Every successful block maps 64 scalars to 64 bytes.  A high bit in
+// either the input or its mapping selects the caller's scalar path.
+// Do not write even a partial result on failure.
+bool
+emacs_ascii_map64 (const unsigned char *input, const unsigned char *table,
+                   unsigned char *output, uint64_t *changes)
+{
+  uint64_t mask = 0;
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+  const auto lo = vld1q_u8_x4 (table);
+  const auto hi = vld1q_u8_x4 (table + 64);
+  const auto src = vld1q_u8_x4 (input);
+  uint8x16x4_t dst;
+  auto invalid = vdupq_n_u8 (0);
+  auto different = vdupq_n_u8 (0);
+  for (unsigned i = 0; i < 4; ++i)
+    {
+      auto x = src.val[i];
+      auto y = vqtbl4q_u8 (lo, x) | vqtbl4q_u8 (hi, x - vdupq_n_u8 (64));
+      dst.val[i] = y;
+      invalid |= x | y;
+      different |= x ^ y;
+    }
+  if (vmaxvq_u8 (invalid) >= 128)
+    return false;
+  if (vmaxvq_u8 (different))
+    {
+      const uint8x16_t bits = {1, 2, 4, 8, 16, 32, 64, 128,
+                               1, 2, 4, 8, 16, 32, 64, 128};
+      for (unsigned i = 0; i < 4; ++i)
+        {
+          auto d = bits & ~vceqq_u8 (src.val[i], dst.val[i]);
+          mask |= uint64_t (vaddv_u8 (vget_low_u8 (d))) << (16 * i);
+          mask |= uint64_t (vaddv_u8 (vget_high_u8 (d))) << (16 * i + 8);
+        }
+      vst1q_u8_x4 (output, dst);
+    }
+#else
+  unsigned char mapped[64];
+  for (unsigned i = 0; i < 64; ++i)
+    {
+      unsigned char x = input[i];
+      if (x >= 128 || table[x] >= 128)
+        return false;
+      mapped[i] = table[x];
+      mask |= uint64_t (mapped[i] != x) << i;
+    }
+  if (mask)
+    std::memcpy (output, mapped, 64);
+#endif
+  *changes = mask;
+  return true;
+}
+
 bool
 emacs_utf8_measure (const unsigned char *data, size_t bytes, size_t *characters)
 {

@@ -7585,6 +7585,58 @@
           (should (equal expected (internal--snapshot-copy-text
                                    (internal--buffer-snapshot)))))))))
 
+(ert-deftest core-snapshot-case-ascii-blocks ()
+  ;; Compare the fast path and scalar writer across block and leaf edges.
+  (dolist (op '(upcase-region downcase-region))
+    (let ((text (concat (make-string 63 ?a) "XΣ " (make-string 60 ?A) "_Σ "
+                        (make-string 32637 ?a) "iΣ ſß" (make-string 4096 ?X)
+                        (apply #'concat (make-list 2048 "xX"))
+                        (string (unibyte-char-to-multibyte 255)) "ﬁi終"))
+          results)
+      (dolist (gap '(t nil))
+        (with-temp-buffer
+          (when gap (core-test-use-gap))
+          (let ((tab (copy-case-table (standard-case-table))))
+            (aset (case-table-get-table tab 'up) ?a ?Q)
+            (aset (case-table-get-table tab 'up) ?i ?İ)
+            (set-case-table tab))
+          (set-syntax-table (copy-syntax-table (syntax-table)))
+          (modify-syntax-entry ?_ "w p")
+          (insert "<" text ">")
+          (narrow-to-region 2 (1- (point-max)))
+          (goto-char 32769)
+          (let ((mark (copy-marker (- (point-max) 2))))
+            (buffer-enable-undo)
+            (funcall op (point-min) (point-max))
+            (push (list (buffer-string) (point) (position-bytes (point))
+                        (marker-position mark) (position-bytes mark))
+                  results)
+            (unless gap
+              (should (internal--buffer-view-deferred-p t))
+              (undo-boundary)
+              (undo-only 1)
+              (should (equal text (buffer-string)))
+              (undo-redo 1)
+              (should (equal (caar results) (buffer-string)))))))
+      (should (equal (car results) (cadr results))))))
+
+(ert-deftest core-snapshot-case-growth-log ()
+  (dolist (n '(1 64 65))
+    (with-temp-buffer
+      (insert (make-string 4096 ?X) (apply #'concat (make-list n "ﬃ中")) "尾")
+      (let ((before (copy-marker 4097))
+            (between (copy-marker 4098))
+            (after (copy-marker (1- (point-max))))
+            (ov (make-overlay 4098 (1- (point-max)))))
+        (put-text-property 4098 4099 'test t)
+        (upcase-region 1 (point-max))
+        (should (= before 4097))
+        (should (= between 4100 (overlay-start ov)))
+        (should (= after (+ 4097 (* 4 n)) (overlay-end ov)))
+        (should (= (position-bytes after) (+ 4097 (* 6 n))))
+        (should (get-text-property between 'test))
+        (should (eq (char-after after) ?尾))))))
+
 (ert-deftest core-snapshot-case-expanded-boundaries ()
   (with-temp-buffer
     (insert "<ß中漢ﬁ中a>")

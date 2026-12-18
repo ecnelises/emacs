@@ -1029,8 +1029,8 @@ and uses the new index to repair marker byte positions. A
 successor can discard the writable copy. Missing roots and
 unsupported custom mappings still use the scalar writer.
 
-Expansions with markers, overlays, properties or other views can require another
-pass over the pinned source to locate interior boundaries. Temporary
+More than 64 expansions with markers, overlays, properties or other views
+can require another pass over the pinned source to locate interior boundaries. Temporary
 metadata scales with the number of markers. Large indexed undo records share
 the old leaves. When undo is disabled and no fontifier is installed,
 the writer skips extracting the deleted range.
@@ -1057,6 +1057,58 @@ Across the same four runs, converting 12,000 copies of ß to SS took
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
+```
+
+### Block mapping for upper and lower case
+
+For regions of at least 2048 characters, the editor computes an ASCII
+mapping and word membership table once from the current buffer. A syntax
+prefix or a mapping outside single-byte ASCII forces scalar handling of
+that character. Capitalization and initials still use the context-sensitive
+mapper. No table survives the command.
+
+The C++ core checks 64 bytes at a time. Two AArch64 NEON lookups cover
+the 128 input values. A portable implementation has the same contract.
+Both validate the entire block before writing any output. Unchanged
+blocks leave the scratch area untouched. A 64-bit change mask locates
+the exact runs for the history budget below. A block containing a
+non-ASCII byte falls back to character boundaries, where eligible ASCII
+still uses the local table. The last mapped byte supplies the word state
+for a following sigma even when it starts the next leaf.
+
+The mapper saves up to 64 expansion positions and deltas in output
+coordinates, independently of undo. When restoring metadata it subtracts
+the preceding growth from each logged position to recover the original
+boundary. Beyond 64 expansions the editor can still scan the pinned
+source a second time. The first pass remains linear in selection size.
+No SIMD speedup is assumed for other architectures.
+
+On macOS ARM64, compare d90e4c8ff72 with the block mapper using the
+same benchmark file. Median milliseconds for `upcase-region` with undo
+enabled, with setup, GC and verification outside the timer. Sparse rows
+use three fresh buffers, repeated inputs use five. The first sparse
+case has ß before the ASCII interior and b after it. The last has a
+before the interior, ß! after it, an interior property and marker, and
+a trailing overlay. The last row used Cocoa in batch mode, all others
+used Terminal in batch mode. These timings exclude redisplay.
+
+| Input | Before ms | After ms |
+| --- | ---: | ---: |
+| Sparse 1 MiB | 5.491 | 0.065 |
+| Sparse 16 MiB | 86.689 | 0.848 |
+| Sparse 100 MiB | 537.089 | 5.501 |
+| 4 MiB repeated a | 31.396 | 0.579 |
+| 4 MiB repeated aX | 29.901 | 0.589 |
+| 4 MiB repeated ASCII assignment | 31.089 | 0.574 |
+| 4,193,280 bytes repeated 中aΣX and two spaces | 27.771 | 20.754 |
+| 4 MiB repeated X | 21.492 | 0.204 |
+| Late expansion 100 MiB | 1196.721 | 5.678 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(progn (dolist (n '(1 16 100)) (core-benchmark-case-undo n t)) (core-benchmark-case-runs 4))"
+out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(core-benchmark-case-tail 100)"
 ```
 
 ### Undo for case changes

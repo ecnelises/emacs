@@ -2417,6 +2417,52 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
               (princ (format "%s %d bytes %.3f ms materialized=%s\n"
                              kind (string-bytes text) ms (and copy t))))))))))
 
+(defun core-benchmark-case-runs (mib)
+  "Time uppercase conversion of MIB MiB in five fresh buffers per shape."
+  (dolist (unit '("a" "aX" "int total = 10; " "中aΣX  " "X"))
+    (let* ((text (apply #'concat
+                        (make-list (/ (ash mib 20) (* 1024 (string-bytes unit)))
+                                   (apply #'concat (make-list 1024 unit)))))
+           (expected (upcase text))
+           (gc-cons-threshold most-positive-fixnum)
+           (undo-outer-limit nil)
+           samples)
+      (dotimes (_ 5)
+        (with-temp-buffer
+          (insert text)
+          (buffer-enable-undo)
+          (garbage-collect)
+          (let ((start (current-time)))
+            (upcase-region 1 (point-max))
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (equal expected (buffer-string)) (error "Incorrect result"))
+          (primitive-undo 1 buffer-undo-list)
+          (unless (equal text (buffer-string)) (error "Incorrect undo"))))
+      (princ (format "%S %d bytes median %.3f ms\n"
+                     unit (string-bytes text) (nth 2 (sort samples #'<)))))))
+
+(defun core-benchmark-case-tail (mib)
+  "Measure a late expansion following MIB MiB with interior metadata."
+  (let ((body (make-string (ash mib 20) ?X))
+        (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert "a" body "ß!")
+        (let* ((half (ash (point-max) -1))
+               (mid (copy-marker half))
+               (ov (make-overlay (- (point-max) 2) (point-max))))
+          (put-text-property half (1+ half) 'test t)
+          (buffer-enable-undo)
+          (garbage-collect)
+          (let ((start (current-time)))
+            (upcase-region 1 (point-max))
+            (princ (format "%d MiB tail %.3f ms\n"
+                           mib (* 1000 (float-time (time-since start))))))
+          (unless (and (= mid half) (get-text-property half 'test)
+                       (= (overlay-end ov) (point-max))
+                       (equal (buffer-substring (- (point-max) 3) (point-max)) "SS!"))
+            (error "Incorrect tail expansion")))))))
+
 (defun core-benchmark-case-undo (mib &optional expand)
   "Uppercase around MIB MiB of unchanged ASCII, expanding ß if EXPAND."
   (let ((body (make-string (ash mib 20) ?X))

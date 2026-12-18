@@ -848,6 +848,13 @@ at that record. Access fontifiers and the scalar fallback still use
 whole-region deletion and insertion records. Ordinary callers and
 Scheme bindings need no changes.
 
+Large upper- and lowercase conversions now map eligible ASCII blocks
+using tables derived from the buffer. Sparse expansions reuse a bounded
+position log for marker, overlay and property updates. Elisp and Scheme
+callers retain their existing interfaces. See the [block mapper measurements](BUFFER.md#block-mapping-for-upper-and-lower-case).
+Capitalization, initials and dense Unicode expansions still require
+scalar work, and dense expansions can require another metadata pass.
+
 The regression suite checks sigma across leaf boundaries, CJK mixed
 with Latin expansions, multiple narrowed views, sticky properties,
 reentrant fontification and shared undo followed by redo. The Turkish
