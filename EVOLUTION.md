@@ -5849,6 +5849,55 @@ backward. These separate runs cannot isolate recorder cost. Repeat
 on an awake, visible display before evaluating presentation latency
 or enabling Metal by default.
 
+### Visible scroll timing and GPU completion
+
+The scroll benchmark now brings its isolated window forward before
+sampling either backend. Check the active, visible and sleep fields.
+For example, in a first trial the Cocoa window was occluded for both
+rates and the Metal window was visible. With explicit activation all
+four windows/rates reported active and visible throughout the samples.
+For three-line scrolls on this Mac at 60 / 120 Hz, main-thread P95 in
+ms was 1.264 / 1.204 for Cocoa and 3.791 / 2.188 for Metal in that
+paired run. No compatibility views were requested. Cocoa has no
+equivalent drawable feedback here. Keep Cocoa as the default.
+
+`jank-profiler-display-summary` adds `:gpu-display-ms` to the retained
+frame report. It matches GPU and display timestamps by frame, regardless
+of callback order. Only work wholly between offer and visible display
+contributes. This includes time waiting for the compositor and display,
+without isolating the cause. It excludes the callback delay.
+`M-x cf-emacs-jank-report` shows the distribution when available.
+No new resident events, Elisp arguments or Scheme changes are required.
+
+For a paired drawable-count experiment, build the probe and run from
+the source root on an awake display. The override is test-only.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+for n in 3 2 2 3 3 2; do
+  EMACS_BENCH_SCROLL_LINES=3 EMACS_BENCH_DRAWABLES=$n EMACS_COCOA_METAL=atlas \
+    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+    -l "$PWD/out/cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-scroll.el" \
+    -f core-cocoa-scroll-and-exit
+done
+```
+
+Median of three per-process P95 values in ms, 597 × 508 window, 120
+requests per rate per process. All 12 trials were active and unoccluded
+on a 120 Hz display. Each row counts 360 offers.
+
+| Drawables | Hz | Presented | Main | Offer to display | GPU end to display | Display interval |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 3 | 60 | 360 | 3.612 | 24.327 | 23.024 | 16.667 |
+| 2 | 60 | 360 | 3.833 | 20.392 | 19.506 | 16.667 |
+| 3 | 120 | 359 | 2.219 | 23.775 | 22.697 | 8.334 |
+| 2 | 120 | 359 | 2.105 | 21.499 | 20.847 | 8.334 |
+
+Both 120 Hz configurations skipped one offer. Their offer-to-display
+P95 ranges overlap (19.948–27.426 and 21.170–24.673 ms). The cadence
+does not establish low input latency. Keep the default drawable count
+pending broader measurements including typing and larger windows.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

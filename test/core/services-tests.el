@@ -26,6 +26,27 @@
     (should (= 3 (plist-get (plist-get report :callback-delay-ms) :p95)))
     (should-not (plist-get (jank-profiler-display-summary (cdr events)) :display-ms))))
 
+(ert-deftest core-jank-gpu-display ()
+  ;; Completion notifications can arrive after presentation.  Ignore
+  ;; missing GPU work, skipped frames and incompatible clock samples.
+  (let* ((events
+          (append
+           (cl-loop for id from 1 to 5 append
+                    (list (vector id 0 0 'metal-offer 100 0 0 id)
+                          (vector (+ id 5) 0 0 'metal-display 100 8000000 0 id)
+                          (vector (+ id 10) 0 0
+                                  (if (= id 3) 'metal-skipped 'metal-present)
+                                  100 9000000 0 id)))
+           '([16 0 0 metal-gpu 1000100 2000000 0 1]
+             [17 0 0 metal-gpu 0 2000000 0 2]
+             [18 0 0 metal-gpu 100 7000000 0 3]
+             [19 0 0 metal-gpu 100 8100000 0 4])))
+         (dist (plist-get (jank-profiler-display-summary events) :gpu-display-ms)))
+    (should (= 1 (plist-get dist :count)))
+    (should (= 5 (plist-get dist :p95)))
+    (should-not (plist-get (jank-profiler-display-summary (cdr events))
+                           :gpu-display-ms))))
+
 (defconst cf-test-script
   (expand-file-name "../../tools/chez/trim.ss" (file-name-directory load-file-name)))
 

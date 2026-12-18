@@ -320,6 +320,22 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         id<CoreBitmapLayer> layer = (id)[(NSView *)[window delegate] layer];
         if (![(id)layer respondsToSelector:@selector(metalStatus)])
           continue;
+        if (nargs && env->eq (env, args[0], env->intern (env, "scroll-setup")))
+          {
+            [NSApp activateIgnoringOtherApps:YES];
+            [window makeKeyAndOrderFront:nil];
+            if (@available (macOS 10.13.2, *))
+              for (CALayer *child in [(CALayer *)layer sublayers])
+                if ([child isKindOfClass:NSClassFromString (@"CAMetalLayer")])
+                  {
+                    CAMetalLayer *metal = (CAMetalLayer *)child;
+                    const char *setting = getenv ("EMACS_BENCH_DRAWABLES");
+                    if (setting && (!strcmp (setting, "2") || !strcmp (setting, "3")))
+                      metal.maximumDrawableCount = atoi (setting);
+                    return env->make_integer (env, metal.maximumDrawableCount);
+                  }
+            return env->make_integer (env, 0);
+          }
         if (nargs && env->eq (env, args[0], env->intern (env, "display-state")))
           {
             NSScreen *screen = [window screen];

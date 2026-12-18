@@ -209,17 +209,21 @@ Only retained offers contribute to the outcome counts.  :orphaned
 counts outcomes without an offer and :duplicates counts additional
 outcomes for the same frame.  :unresolved includes pending work.
 Measure offer to display and display to callback only for a retained
-presentation with a usable display timestamp."
+presentation with a usable display timestamp.  :gpu-display-ms measures
+the interval from GPU completion to display for the same frame, excluding
+missing or out-of-order timestamps.  Callback order does not matter."
   (let ((jank-profiler-enabled nil)
         (offers (make-hash-table :test #'eql))
         (ends (make-hash-table :test #'eql))
         (displays (make-hash-table :test #'eql))
-        (duplicates 0) (matched 0) counts samples delays)
+        (gpu (make-hash-table :test #'eql))
+        (duplicates 0) (matched 0) counts samples delays waits)
     (dolist (event (or events (jank-profiler-events)))
       (let ((id (aref event 7)) (kind (aref event 3)))
         (when (> id 0)
           (pcase kind
             ('metal-offer (puthash id (aref event 4) offers))
+            ('metal-gpu (puthash id event gpu))
             ('metal-display (puthash id (+ (aref event 4) (aref event 5)) displays))
             ((or 'metal-present 'metal-skipped 'metal-coalesced
                  'metal-failed 'metal-abandoned)
@@ -236,6 +240,11 @@ presentation with a usable display timestamp."
                      (display (gethash id displays))
                      (end (+ (aref event 4) (aref event 5)))
                      ((<= start display end)))
+           (when-let* ((work (gethash id gpu))
+                       (begin (aref work 4))
+                       (done (+ begin (aref work 5)))
+                       ((<= start begin done display)))
+             (push (- display done) waits))
            (push (- display start) samples)
            (push (- end display) delays))))
      offers)
@@ -250,6 +259,7 @@ presentation with a usable display timestamp."
           :duplicates duplicates
           :untimed-presented (- (alist-get 'metal-present counts 0) (length samples))
           :display-ms (and samples (jank-profiler--distribution samples))
+          :gpu-display-ms (and waits (jank-profiler--distribution waits))
           :callback-delay-ms (and delays (jank-profiler--distribution delays)))))
 
 (defun jank-profiler-input-summary (&optional events)
@@ -499,6 +509,11 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
             (dolist (phase (seq-take (plist-get frame :self-ms) 5))
               (insert (format "  %-20s %8.3f ms self\n" (car phase) (cdr phase)))))
           (insert "\n"))
+        (when-let* ((dist (plist-get (jank-profiler-display-summary events)
+                                     :gpu-display-ms)))
+          (insert (format "GPU completion to display in ms    %d samples    P50 %.2f    P95 %.2f    P99 %.2f\n\n"
+                          (plist-get dist :count) (plist-get dist :p50)
+                          (plist-get dist :p95) (plist-get dist :p99))))
         (cf-emacs--insert-rpc-latency events)
         (when (fboundp 'internal--jank-session)
           (cf-emacs--insert-jank-session (jank-profiler-session)))))
