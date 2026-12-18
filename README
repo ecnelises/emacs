@@ -33,6 +33,14 @@ defaults apply before site and user init files, including under -Q.
 Batch processing keeps its existing settings.  See EVOLUTION.md for
 configuration examples and the migration from pending-delete-mode.
 
+Interactive Tree-sitter modes for Bash, CSS, Elixir, HTML, JavaScript,
+JSDoc, JSON and Python can show text before highlighting is ready.
+Automatic background parsing starts at 1 MiB of accessible text,
+up to treesit-max-buffer-size.  Set treesit-background-parse-minimum-size
+to nil before mode setup to disable it.  A numeric value still selects
+a character threshold for post-command parsing.  Batch jobs keep
+on-demand parsing by default.
+
 Buffer storage
 --------------
 

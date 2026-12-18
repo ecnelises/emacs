@@ -1140,15 +1140,23 @@ Existing Elisp and Scheme callers need no changes.
 The Unix CMake editor with Tree-sitter language ABI 15 headers or newer
 can prepare the next tree on a C++23 worker. Rebuild the editor and
 dump together, and recompile `lisp/treesit.el` if using bytecode.
-Existing Elisp and Scheme callers need no migration. To request work
-after edits, set this before enabling a Tree-sitter major mode.
+The default value of `treesit-background-parse-minimum-size` is now
+`auto`. Elisp that performs arithmetic on the option must check
+`natnump` first. Scheme callers need no change. Set nil before mode
+setup to disable automatic requests. To request work after commands
+for any grammar, set a character threshold before enabling the mode.
 
 ```elisp
 (setq treesit-background-parse-minimum-size 65536)
 ```
 
-The threshold counts characters. The default is nil. Mode setup and a
-buffer-local post-command hook request work for the primary parser.
+With an integer threshold, mode setup and a buffer-local post-command
+hook request work for the primary parser. With `auto`, the interactive
+pre-redisplay hook requests work only when the accessible text spans
+1 MiB through `treesit-max-buffer-size` bytes and the primary grammar
+is in `treesit--background-languages`. This avoids a worker per hidden
+file during bulk mode setup. Batch jobs use on-demand parsing by default.
+Explicit requests work independently of this option.
 For explicit scheduling, `(treesit-parser-prefetch parser)` returns
 `pending`, `ready` or nil. Pass t as the second argument to check for
 existing work without starting a parse. An optional third argument
@@ -1179,8 +1187,8 @@ can abort the process. External scanners must tolerate concurrent
 independent parser instances. Cancellation is cooperative, so a long
 scanner call can delay a GC join. A foreground request can repeat work
 already in progress. There is no shared thread pool or per-language
-scheduling policy yet. These limits and actual interactive reuse rates
-need evaluation before enabling automatic requests by default.
+scheduling policy yet. Measure concurrent visible buffers and daily
+reuse before expanding the automatic language list.
 
 For the comparison, run the current benchmark file with the Terminal
 editor at `296052a3bba` and the worker build. Set `GRAMMARS` to the
@@ -1258,8 +1266,7 @@ The demand probe uses 20 fresh 4 MiB JSON parses per delay. In one run
 immediate and 4 ms demand both produced 20 late results and 20 synchronous
 parses, costing 147.409 and 141.232 ms of cumulative main-thread work.
 With a 12 ms delay all 20 results were used and main-thread work totaled
-0.328 ms. The delay is synthetic. Keep automatic requests opt-in while
-gathering real usage evidence.
+0.328 ms. This synthetic delay predates display-driven scheduling.
 
 #### Redisplay during a background parse
 
@@ -1335,8 +1342,49 @@ highlighting for less foreground work. The probe excludes visible
 presentation latency. Terminal and Cocoa tests use the grammar
 directory from `EMACS_TEST_JSON_GRAMMAR` for both Lisp and native
 checks. The display tests also pass in an interactive Cocoa window.
-External scanner concurrency and daily usage still need verification
-before automatic parsing becomes a general default.
+
+#### Interactive defaults and scanner coverage
+
+The automatic list covers Bash, CSS, Elixir, HTML, JavaScript, JSDoc,
+JSON and Python. To run the multi-language CTest, point
+`EMACS_TEST_GRAMMAR_DIR` at a directory containing all eight
+`libtree-sitter-LANGUAGE` libraries with the platform extension.
+For the separate JSON lifetime and editor tests also export
+`EMACS_TEST_JSON_GRAMMAR` with the JSON library's full path.
+
+```sh
+ctest --test-dir out/terminal -R 'editor.treesit|editor.newline' --output-on-failure
+ctest --test-dir out/cocoa -R 'editor.treesit|editor.newline' --output-on-failure
+```
+
+Each grammar undergoes twelve incremental edits of a multi-leaf token
+alternating ASCII and Han plus emoji. Four workers share a revision.
+One is cancelled, while the other three must match a fresh foreground
+parse in node symbols, field IDs, missing nodes, byte ranges and points.
+All eight passed with the worker and Rope instrumented under ASan plus
+UBSan and separately under TSan. The installed grammar libraries and
+Tree-sitter runtime were prebuilt, so sanitizer visibility inside them
+is limited. Other grammar revisions may behave differently.
+
+For the interactive probe run an isolated Cocoa editor with the
+grammar search path set, each build's own treesit.el and the same
+`test/core/line-motion-benchmark.el`, then evaluate
+`(core-benchmark-parser-auto)`. It edits the middle of a 4 MiB token,
+calls the display hook and polls for the adopted tree. These macOS
+ARM64 medians cover eleven new buffers per mode. No frame presentation
+or glyph painting is timed.
+
+| Mode | First hook acdafda3db5 ms | First hook auto ms | Tree ready auto ms |
+|---|---|---|---|
+| JSON | 8.014 | 0.029 | 8.209 |
+| Python | 6.409 | 0.032 | 7.054 |
+| JavaScript | 7.633 | 0.031 | 8.197 |
+
+All 33 post-edit requests were adopted. Python and JavaScript each
+also parsed synchronously at mode setup in every trial. This remains
+a separate opening cost. The workload stresses long tokens. Typical
+project files, external scanner versions and simultaneous windows
+still need daily-use measurements.
 
 ### Local literal searches
 

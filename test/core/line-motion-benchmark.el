@@ -109,6 +109,46 @@ With BURST, edit again immediately after starting the first parse."
                    (nth 10 (sort first #'<)) (nth 10 (sort done #'<))
                    (jank-profiler-treesit-session)))))
 
+(defun core-benchmark-parser-auto ()
+  "Measure default first redisplay hooks for large interactive buffers."
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (when noninteractive (error "Run in an interactive editor"))
+  (let ((jank-profiler-enabled t)
+        (body (make-string 1048576 ?𠀀)))
+    (dolist (mode '(json-ts-mode python-ts-mode js-ts-mode))
+      (let ((text (pcase mode
+                    ('json-ts-mode (concat "[true,\n\"" body "\"]"))
+                    ('python-ts-mode (concat "def f():\n    return \"" body "\"\n"))
+                    ('js-ts-mode (concat "const x = \"" body "\";\n"))))
+            first done)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (dotimes (_ 11)
+          (with-temp-buffer
+            (insert text)
+            (goto-char 1)
+            (funcall mode)
+            (unless treesit-primary-parser (error "Missing parser for %s" mode))
+            ;; Some modes parse during initialization.  Time an edit
+            ;; within the long token after that work in every mode.
+            (goto-char (/ (point-max) 2))
+            (insert "界")
+            (let ((start (current-time)))
+              (run-hook-with-args 'pre-redisplay-functions (selected-window))
+              (push (* 1000 (float-time (time-since start))) first)
+              (with-timeout (5 (error "Parse timeout"))
+                (while treesit--fontification-timer
+                  (sleep-for 0 1)
+                  (run-hook-with-args 'pre-redisplay-functions (selected-window))))
+              (let ((node (treesit-parser-root-node treesit-primary-parser)))
+                (when (treesit-node-check node 'has-error) (error "Parse failed")))
+              (push (* 1000 (float-time (time-since start))) done))))
+        (princ (format "%s first %.3f done %.3f ms %S\n" mode
+                       (nth 5 (sort first #'<)) (nth 5 (sort done #'<))
+                       (jank-profiler-treesit-session))
+               'external-debugging-output)))))
+
 (defun core-benchmark-parser-demand ()
   "Vary time before requesting the root of a freshly parsed 4 MiB JSON string."
   (require 'treesit)

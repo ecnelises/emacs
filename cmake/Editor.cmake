@@ -125,7 +125,9 @@ if(TREE_SITTER_LIBS)
     target_link_libraries(treesit_worker_test PRIVATE emacs_core Threads::Threads
       ${treesit_libraries} ${CMAKE_DL_LIBS})
     add_test(NAME editor.treesit-worker COMMAND treesit_worker_test)
-    set_tests_properties(editor.treesit-worker PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+    add_test(NAME editor.treesit-languages COMMAND treesit_worker_test --languages)
+    set_tests_properties(editor.treesit-worker editor.treesit-languages
+      PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
   endif()
 endif()
 if(APPLE AND "nsterm.m" IN_LIST editor_OBJC_sources)

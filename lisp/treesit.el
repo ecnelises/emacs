@@ -2321,14 +2321,31 @@ parser."
               (signal 'treesit-no-parser nil))))
     (car (treesit-parser-list))))
 
-(defcustom treesit-background-parse-minimum-size nil
-  "Minimum buffer size in characters for speculative Tree-sitter parsing.
-When set before major mode setup, prepare the primary parser after
-commands that change text.  A nil value disables automatic requests.
-Redisplay can show text before syntax highlighting is ready.
-Ordinary syntax queries can still parse synchronously when needed."
-  :type '(choice (const :tag "Disabled" nil) natnum)
+(defcustom treesit-background-parse-minimum-size 'auto
+  "When to prepare the primary syntax tree in the background.
+The default `auto' requests a tree at interactive redisplay for supported
+languages with at least 1 MiB of accessible text.  Batch jobs, small
+views and buffers above `treesit-max-buffer-size' parse on demand.
+An integer requests a parse after editing commands for any language
+in buffers with at least that many characters.  Nil disables requests.
+Set this option before major mode setup.  Redisplay may show text
+before highlighting is ready.  Syntax queries can still parse synchronously."
+  :type '(choice (const :tag "Automatic" auto)
+                 (const :tag "Disabled" nil)
+                 (natnum :tag "Minimum characters after commands"))
   :group 'treesit)
+
+(defconst treesit--background-languages
+  '(bash css elixir html javascript jsdoc json python)
+  "Primary grammars covered by concurrent incremental parse tests.")
+
+(defun treesit--background-enabled-p ()
+  (and (fboundp 'treesit-parser-prefetch)
+       (if (eq treesit-background-parse-minimum-size 'auto)
+           (and (not noninteractive) treesit-primary-parser
+                (memq (treesit-parser-language treesit-primary-parser)
+                      treesit--background-languages))
+         (natnump treesit-background-parse-minimum-size))))
 
 (defvar-local treesit--prefetch-tick nil)
 (defvar-local treesit--prefetch-retry nil
@@ -2343,7 +2360,7 @@ Ordinary syntax queries can still parse synchronously when needed."
 
 (defun treesit--prefetch-after-command ()
   "Prepare one parse per changed revision for the primary parser."
-  (when (and treesit-background-parse-minimum-size
+  (when (and (natnump treesit-background-parse-minimum-size)
              treesit-primary-parser
              (>= (buffer-size) treesit-background-parse-minimum-size)
              (or treesit--prefetch-retry
@@ -2406,6 +2423,17 @@ Ordinary syntax queries can still parse synchronously when needed."
 
 (defun treesit--prepare-redisplay (&rest _)
   "Let redisplay proceed without waiting for a speculative parse."
+  ;; Automatic requests start only when a view needs displaying.  Avoid
+  ;; spawning a worker for every hidden file opened by a project scan.
+  (when (and (eq treesit-background-parse-minimum-size 'auto)
+             (not (eql treesit--pre-redisplay-tick (buffer-chars-modified-tick)))
+             (not (eql treesit--prefetch-tick (buffer-chars-modified-tick)))
+             (memq treesit-primary-parser (treesit-parser-list nil nil t))
+             (treesit--background-enabled-p)
+             (<= (* 1024 1024)
+                 (- (position-bytes (point-max)) (position-bytes (point-min)))
+                 treesit-max-buffer-size))
+    (treesit--submit-prefetch))
   (if (treesit--display-parse-pending-p)
       (treesit--defer-fontification)
     (treesit--resume-fontification)
@@ -4785,7 +4813,7 @@ Make sure necessary parsers are created for the current buffer
 before calling this function."
   (unless treesit-primary-parser
     (setq treesit-primary-parser (treesit--guess-primary-parser)))
-  (when (and treesit-background-parse-minimum-size
+  (when (and (natnump treesit-background-parse-minimum-size)
              (fboundp 'treesit-parser-prefetch))
     (add-hook 'post-command-hook #'treesit--prefetch-after-command 0 t)
     (treesit--prefetch-after-command))
@@ -4803,8 +4831,7 @@ before calling this function."
                    (font-lock-fontify-syntactically-function
                     . treesit-font-lock-fontify-region)))
     (treesit-font-lock-recompute-features)
-    (if (and treesit-background-parse-minimum-size
-             (fboundp 'treesit-parser-prefetch))
+    (if (treesit--background-enabled-p)
         (progn
           (add-hook 'pre-redisplay-functions #'treesit--prepare-redisplay 0 t)
           (add-hook 'kill-buffer-hook #'treesit--resume-fontification 0 t)

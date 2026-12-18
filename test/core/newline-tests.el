@@ -150,6 +150,7 @@
       (should-error (treesit-parser-prefetch parser) :type 'treesit-parser-deleted))))
 
 (defvar treesit-background-parse-minimum-size)
+(defvar treesit--background-languages)
 
 (defun core-treesit-display-setup ()
   (require 'treesit)
@@ -197,6 +198,43 @@
           (sit-for 0.05))
         (should (eq 'font-lock-constant-face (get-text-property 2 'face)))
         (should (= treesit--pre-redisplay-tick (buffer-chars-modified-tick)))))))
+
+(ert-deftest core-treesit-display-auto ()
+  "Only the interactive, large, supported view starts a worker."
+  (skip-unless (and (fboundp 'treesit-parser-prefetch)
+                    (treesit-language-available-p 'json)))
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (should (eq 'auto treesit-background-parse-minimum-size))
+  (let ((jank-profiler-enabled t)
+        (text (concat "[true,\n\"" (make-string 262144 ?𠀀) "\"]")))
+    (dolist (case '(large small narrowed disabled unlisted))
+      (with-temp-buffer
+        (insert (if (eq case 'small) "[true]" text))
+        (when (eq case 'narrowed) (narrow-to-region 2 6))
+        (goto-char (point-min))
+        (let ((treesit-background-parse-minimum-size
+               (unless (eq case 'disabled) 'auto))
+              (treesit--background-languages
+               (unless (eq case 'unlisted) '(json))))
+          (jank-profiler-reset)
+          (json-ts-mode)
+          (should-not (memq #'treesit--prefetch-after-command post-command-hook))
+          (should-not (treesit-parser-prefetch treesit-primary-parser t))
+          (run-hook-with-args 'pre-redisplay-functions (selected-window))
+          (when (and (not noninteractive) (eq case 'large))
+            (with-timeout (5 (ert-fail "No worker completion"))
+              (while treesit--fontification-timer
+                (sleep-for 0 1)
+                (treesit--prepare-redisplay))))
+          (let* ((node (treesit-parser-root-node treesit-primary-parser))
+                 (stats (jank-profiler-treesit-session))
+                 (expected (if (and (not noninteractive) (eq case 'large)) 1 0)))
+            (should-not (treesit-node-check node 'has-error))
+            (should (= (treesit-node-end node) (point-max)))
+            (should (= expected (plist-get stats :submitted)))
+            (should (= expected (plist-get stats :used)))
+            (should (= (- 1 expected) (plist-get stats :synchronous)))))))))
 
 (ert-deftest core-treesit-display-retry ()
   "Cancellation holds one timer.  Only the latest revision is parsed."
