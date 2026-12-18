@@ -119,6 +119,18 @@ struct emacs_scroll_blit emacs_match_scroll (struct emacs_surface_layout,
    clips with OR.  Untracked writers must pass UINT64_MAX.  */
 uint64_t emacs_damage_bands (size_t height, size_t top, size_t bottom);
 
+/* Accumulate the tiles intersecting [left, right) in each selected
+   band.  Start a new writer with a zeroed mask.  */
+void emacs_damage_clip (struct emacs_damage *clips, size_t width,
+                        uint64_t bands, size_t left, size_t right);
+
+/* Compare only the marked tiles in BANDS.  The caller must cover all
+   possible stores since repair.  OUT must be distinct from CLIPS.  */
+bool emacs_surface_diff_tiles (struct emacs_surface_layout layout,
+                               const void *previous, const void *current,
+                               uint64_t bands, const struct emacs_damage *clips,
+                               struct emacs_damage *out);
+
 /* Record differences between two complete surfaces.  Returns false
    for identical pixels within the selected bands.  Both images contain
    height * stride bytes.  */

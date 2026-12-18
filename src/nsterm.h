@@ -766,6 +766,8 @@ enum ns_return_frame_mode
   bool useMetal, verifyMetal, rawWriter;
   EmacsMetalRecorder *metalRuns;
   uint64_t scanBands, stepWrites;
+  struct emacs_damage scanTiles;
+  bool wholeBands;
   struct emacs_scroll_plan scrollPlan;
   struct emacs_scroll_trace scrollTrace;
 #endif

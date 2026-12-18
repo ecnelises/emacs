@@ -117,6 +117,7 @@ static NSUInteger repairErrors;
   NSUInteger replayed, validated;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged;
+  NSUInteger comparedTiles, bandTiles; /* Verification only.  */
   BOOL pending, failed, verify, cacheEnabled;
   struct jank_frame latestTrace;
   struct jank_frames traces;
@@ -275,7 +276,8 @@ static NSUInteger repairErrors;
            @(replayed), @(validated), @(emacs_raster_pixel_bytes (samples)),
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
-           @(scrollWritten), @(scrollRequested), @(colorGlyphs)];
+           @(scrollWritten), @(scrollRequested), @(colorGlyphs),
+           @(comparedTiles), @(bandTiles)];
 }
 
 static struct emacs_surface_layout
@@ -478,6 +480,7 @@ surface_layout (IOSurfaceRef surface)
    requests.  Every older surface accumulates the changes, even for
    frames coalesced before they reach the render queue.  */
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
+                clips:(const struct emacs_damage *)clips
                scroll:(struct emacs_scroll_plan *)move
                 trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after
 {
@@ -494,10 +497,23 @@ surface_layout (IOSurfaceRef surface)
           const void *old = IOSurfaceGetBaseAddress (previous);
           const void *now = IOSurfaceGetBaseAddress (writer);
           *move = proposed;
-          changed = emacs_surface_finish (layout, old, now, bands, trace, after,
-                                          &changes, move);
+          changed = clips && !move->count
+            ? emacs_surface_diff_tiles (layout, old, now, bands, clips, &changes)
+            : emacs_surface_finish (layout, old, now, bands, trace, after,
+                                    &changes, move);
           if (verify)
             {
+              if (clips && !proposed.count)
+                {
+                  struct emacs_damage fullWidth = {0};
+                  emacs_damage_clip (&fullWidth, layout.width, bands, 0, layout.width);
+                  for (uint64_t todo = bands; todo; todo &= todo - 1)
+                    {
+                      unsigned row = __builtin_ctzll (todo);
+                      comparedTiles += __builtin_popcountll (clips->rows[row]);
+                      bandTiles += __builtin_popcountll (fullWidth.rows[row]);
+                    }
+                }
               struct emacs_damage all;
               struct emacs_scroll_plan reference = proposed;
               BOOL full = emacs_surface_finish (layout, old, now, UINT64_MAX, NULL, 0,

@@ -10,7 +10,7 @@
 
 // Alternate two buffers.  Each writer missed exactly the preceding edit.
 static std::vector<unsigned char>
-measure (size_t width, size_t height, bool full, bool incremental)
+measure (size_t width, size_t height, bool full, bool incremental, bool clipped = false)
 {
   using namespace std::chrono;
   const emacs_surface_layout layout {width, height, width * 4};
@@ -26,9 +26,14 @@ measure (size_t width, size_t height, bool full, bool incremental)
       else
         std::memcpy (writer.data (), source.data (), bytes);
 
+      emacs_damage clips {};
       uint64_t bands = UINT64_MAX;
       if (full)
-        std::memset (writer.data (), i, bytes);
+        {
+          std::memset (writer.data (), i, bytes);
+          if (clipped)
+            emacs_damage_clip (&clips, width, bands, 0, width);
+        }
       else
         {
           const size_t top = i * 17 % (height - 16);
@@ -37,9 +42,14 @@ measure (size_t width, size_t height, bool full, bool incremental)
             writer[y * layout.stride + left * 4] ^= 255;
           if (incremental)
             bands = emacs_damage_bands (height, top, top + 16);
+          if (clipped)
+            emacs_damage_clip (&clips, width, bands, left, left + 1);
         }
 
-      if (incremental)
+      if (clipped)
+        emacs_surface_diff_tiles (layout, source.data (), writer.data (), bands,
+                                  &clips, &stale);
+      else if (incremental)
         emacs_surface_diff (layout, source.data (), writer.data (), bands,
                             &stale);
       source.swap (writer);
@@ -49,7 +59,8 @@ measure (size_t width, size_t height, bool full, bool incremental)
     }
   std::sort (samples.begin (), samples.end ());
   std::printf ("%zux%zu %s %s p50 %.1f us p95 %.1f us\n", width, height,
-               full ? "full" : "cursor", incremental ? "repair+scan" : "copy",
+               full ? "full" : "cursor", clipped ? "repair+tiles"
+               : incremental ? "repair+scan" : "copy",
                samples[75], samples[142]);
   return source;
 }
@@ -240,7 +251,8 @@ main ()
       {
         const size_t height = width * 9 / 16;
         auto baseline = measure (width, height, full, false);
-        if (baseline != measure (width, height, full, true))
+        if (baseline != measure (width, height, full, true)
+            || baseline != measure (width, height, full, true, true))
           return 1;
         if (paired (width, full, false) != paired (width, full, true))
           return 1;

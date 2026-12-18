@@ -54,6 +54,7 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
         writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another
          trace:(struct emacs_scroll_trace *)trace;
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
+                clips:(const struct emacs_damage *)clips
                scroll:(struct emacs_scroll_plan *)move
                 trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after;
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene

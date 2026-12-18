@@ -12,6 +12,12 @@ band_height (size_t height)
   return std::max<size_t> (8, height / 64 + (height % 64 != 0));
 }
 
+size_t
+tile_width (size_t width)
+{
+  return ((width - 1) / 1024 + 1) * 16;
+}
+
 struct grid
 {
   size_t row_bytes, tile_bytes, tile_height, columns;
@@ -19,7 +25,7 @@ struct grid
 
   explicit grid (emacs_surface_layout layout)
     : row_bytes (layout.width * 4),
-      tile_bytes (((row_bytes - 1) / 4096 + 1) * 64),
+      tile_bytes (tile_width (layout.width) * 4),
       tile_height (band_height (layout.height)),
       columns ((row_bytes - 1) / tile_bytes + 1),
       all (columns == 64 ? UINT64_MAX : (uint64_t (1) << columns) - 1)
@@ -465,10 +471,25 @@ emacs_damage_bands (size_t height, size_t top, size_t bottom)
   return (UINT64_MAX << (top / step)) & (UINT64_MAX >> (63 - last));
 }
 
+void
+emacs_damage_clip (emacs_damage *clips, size_t width, uint64_t bands,
+                   size_t left, size_t right)
+{
+  right = std::min (width, right);
+  if (left >= right)
+    return;
+  const size_t step = tile_width (width);
+  const uint64_t mask = (UINT64_MAX << (left / step))
+                        & (UINT64_MAX >> (63 - (right - 1) / step));
+  for (; bands; bands &= bands - 1)
+    clips->rows[std::countr_zero (bands)] |= mask;
+}
+
 static bool
 surface_diff (emacs_surface_layout layout, const void *previous,
               const void *current, uint64_t bands, emacs_damage *out,
-              const emacs_scroll_trace *trace, uint64_t after)
+              const emacs_scroll_trace *trace, uint64_t after,
+              const emacs_damage *clips)
 {
   const grid g (layout);
   auto old = static_cast<const unsigned char *> (previous);
@@ -488,6 +509,8 @@ surface_diff (emacs_surface_layout layout, const void *previous,
       // written by the scroll can differ from the repaired image.
       uint64_t scan = trace && !(((trace->before | after) >> band) & 1)
         ? trace->copied.rows[band] & g.all : g.all;
+      if (clips)
+        scan &= clips->rows[band];
       while (scan)
         {
           const unsigned left = std::countr_zero (scan);
@@ -505,10 +528,18 @@ surface_diff (emacs_surface_layout layout, const void *previous,
 }
 
 bool
+emacs_surface_diff_tiles (emacs_surface_layout layout, const void *previous,
+                          const void *current, uint64_t bands,
+                          const emacs_damage *clips, emacs_damage *out)
+{
+  return surface_diff (layout, previous, current, bands, out, nullptr, 0, clips);
+}
+
+bool
 emacs_surface_diff (emacs_surface_layout layout, const void *previous,
                     const void *current, uint64_t bands, emacs_damage *out)
 {
-  return surface_diff (layout, previous, current, bands, out, nullptr, 0);
+  return surface_diff (layout, previous, current, bands, out, nullptr, 0, nullptr);
 }
 
 bool
@@ -521,7 +552,7 @@ emacs_surface_finish (emacs_surface_layout layout, const void *previous,
     trace = nullptr;
   const unsigned count = plan->count;
   plan->count = 0;
-  if (!surface_diff (layout, previous, current, bands, out, trace, after))
+  if (!surface_diff (layout, previous, current, bands, out, trace, after, nullptr))
     return false;
   for (unsigned i = 0; i < count; ++i)
     {

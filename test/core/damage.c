@@ -19,6 +19,31 @@ exercise (size_t width, size_t height)
   CHECK (!emacs_surface_diff (layout, writer, a, UINT64_MAX, &changes));
   CHECK (!emacs_surface_repair (layout, a, writer, &changes));
 
+  // Clip bounds are in pixels, with independent masks on each band.
+  // The last row and column can both be partial tiles.
+  for (size_t i = 0; i < 20; ++i)
+    {
+      struct emacs_damage clips = {0}, limited;
+      uint64_t selected = 0;
+      for (size_t j = 0; j < 5; ++j)
+        {
+          size_t x = j ? (i * 443 + j * 79) % width : width - 1;
+          size_t y = j ? (i * 137 + j * 23) % height : height - 1;
+          size_t stop = x + 1 + i * 3;
+          uint64_t bands = emacs_damage_bands (height, y, y + 3);
+          selected |= bands;
+          emacs_damage_clip (&clips, width, bands, x, stop);
+          for (size_t row = y; row < height && row < y + 3; ++row)
+            for (size_t col = x; col < width && col < stop; ++col)
+              b[row * stride + col * 4 + (i % 4)] ^= 1;
+        }
+      bool changed = emacs_surface_diff (layout, a, b, UINT64_MAX, &changes);
+      CHECK (changed == emacs_surface_diff_tiles (layout, a, b, selected,
+                                                  &clips, &limited));
+      CHECK (!memcmp (&changes, &limited, sizeof changes));
+      memcpy (b, a, size);
+    }
+
   // A writer sits out several frames, including changes that cancel out.
   for (size_t i = 0; i < 17; ++i)
     {
@@ -474,6 +499,15 @@ scroll (void)
 int
 main (void)
 {
+  struct emacs_damage clips = {0};
+  emacs_damage_clip (&clips, 0, UINT64_MAX, 0, SIZE_MAX);
+  emacs_damage_clip (&clips, 1024, 1, 32, 32);
+  emacs_damage_clip (&clips, 1024, 3, 15, 17);
+  emacs_damage_clip (&clips, 1024, 2, 1023, SIZE_MAX);
+  CHECK (clips.rows[0] == 3 && clips.rows[1] == (UINT64_C (1) << 63) + 3);
+  CHECK (!clips.rows[2]);
+  emacs_damage_clip (&clips, 1024, 4, 0, 1024);
+  CHECK (clips.rows[2] == UINT64_MAX);
   CHECK (!emacs_damage_bands (0, 0, 5));
   CHECK (!emacs_damage_bands (512, 512, 999));
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);

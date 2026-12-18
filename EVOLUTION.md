@@ -4880,11 +4880,16 @@ unchanged.
 ### Measuring CPU surface repair
 
 Each cached Metal surface tracks up to 64 by 64 stale tiles in 512 bytes.
-Drawing clips and scroll destinations select horizontal bands to inspect.
-A raw context or an update without recorded bounds requests a full scan.
-After Core Graphics flushes, the editor compares visible BGRA pixels in
-those bands with the latest image. It merges changed tiles into every
-older surface's mask, including surfaces still in flight. Identical
+The Cocoa layer accumulates the union of clipped drawing rectangles
+in a second 512-byte mask for each writer. It rounds the rectangle edges
+outwards in backing pixels. After Core Graphics flushes, the editor
+compares visible BGRA pixels in the selected tiles with the latest
+image. It still repairs whole stale bands before drawing so a later
+clip cannot overwrite an earlier edit. A raw context or an update
+without recorded bounds requests a full scan. A scroll, including a
+fallback copy, leaves horizontal filtering to the scroll trace.
+The presenter merges changed tiles into every older surface's mask,
+including surfaces still in flight. Identical
 updates leave any pending submission intact. A new writer gets a full
 copy. A returning writer copies adjacent stale tiles in spans, ignoring
 row padding. A failed comparison lock discards the masks so subsequent
@@ -4910,6 +4915,45 @@ run at 3840 by 2160, changing one byte on each of 16 rows took a median
 all pixels took 706 µs and 731 µs respectively. The scan can cost more
 than it saves on large updates. These timings exclude IOSurface locks,
 Core Graphics, GPU work and display scheduling.
+
+### Horizontal clipping for small updates
+
+The same `damage_bench` command compares band and tile scans in one
+process. Each pair starts from the same pixels and must produce the
+same image. The cursor changes one byte on each of 16 adjacent rows
+at one horizontal position. The full control overwrites the surface.
+The timer includes repair, the edit, clip tracking and comparison.
+These are medians of the per-process P50 and P95 values from three
+Release runs on this Mac, in microseconds.
+
+| Surface and edit | Band P50 | Tile P50 | Band P95 | Tile P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 1920 × 1080 cursor | 6.8 | 0.3 | 9.2 | 0.4 |
+| 3840 × 2160 cursor | 13.8 | 0.9 | 23.4 | 1.2 |
+| 1920 × 1080 full | 171.9 | 166.9 | 188.9 | 183.0 |
+| 3840 × 2160 full | 659.1 | 663.3 | 677.9 | 681.7 |
+
+Full repaints show no consistent gain. The 4K control was slightly
+slower. This reduces comparison reads for small edits. The number of
+stale tiles copied on reuse is unchanged, and a new surface still
+requires a complete reference image.
+
+`check-cocoa-metal` independently recomputes the complete mask and
+checks GPU output against the CPU reference. Its twelve small writes
+compared 20 of 760 candidate tiles. All 212 tests passed with 86
+checked surfaces. The window was occluded, so the run provides no
+visible presentation timing. The private test probe adds
+`core-metal-compared-tiles` and `core-metal-band-tiles` before visibility.
+Use `core-metal-visible` for visibility instead of a fixed list offset.
+Editor Elisp and Scheme interfaces are unchanged.
+
+In a separate `bench-cocoa-scroll` run at 597 × 508, the display was
+asleep throughout. At 60 and 120 requests per second, Cocoa main-thread
+P95 was 3.617 and 2.895 ms. Metal Atlas measured 1.753 and 3.221 ms.
+All four trials recorded zero Rope materializations. Metal recorded
+120 and 61 offers respectively, all skipped. Neither the main-thread
+timings nor the request count establishes a displayed frame rate or a
+consistent Metal advantage. Cocoa remains the default.
 
 ### Accounting for slow scroll requests
 

@@ -1148,7 +1148,7 @@ ns_update_end (struct frame *f)
   ns_updating_frame = NULL;
 }
 
-/* The clip bounds which rows can change.  Actual changed tiles are
+/* The clip bounds which tiles can change.  Actual changed tiles are
    determined from pixels once the complete update is flushed.  */
 static inline void
 ns_note_write (struct frame *f, NSRect rect)
@@ -11713,6 +11713,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
    destination afterward, including when the caller must copy it.  */
 - (BOOL)scrollSurface:(NSRect)source to:(NSPoint)dest
 {
+  /* Even a fallback scroll can write outside the current graphics clip.
+     Leave horizontal filtering to the verified scroll trace.  */
+  wholeBands = YES;
   if (!metalRuns || !presenter || !currentSurface || dest.x != source.origin.x
       || self.contentsScale != [[(NSView *)self.delegate window] backingScaleFactor])
     return NO;
@@ -11747,8 +11750,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 - (void)noteWrite:(NSRect)rect
 {
-  if (!useMetal || !currentSurface
-      || (scanBands == UINT64_MAX && stepWrites == UINT64_MAX))
+  if (!useMetal || !currentSurface || rawWriter
+      || (wholeBands && scanBands == UINT64_MAX && stepWrites == UINT64_MAX))
     return;
   size_t height = IOSurfaceGetHeight (currentSurface);
   CGFloat scale = [self contentsScale];
@@ -11758,6 +11761,15 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   if (top < height && bottom > 0)
     {
       uint64_t bands = emacs_damage_bands (height, MAX (0, top), MIN (height, bottom));
+      if (!wholeBands)
+        {
+          size_t width = IOSurfaceGetWidth (currentSurface);
+          CGFloat left = floor (NSMinX (rect) * scale);
+          CGFloat right = ceil (NSMaxX (rect) * scale);
+          if (left < width && right > 0)
+            emacs_damage_clip (&scanTiles, width, bands,
+                               MAX (0, left), MIN (width, right));
+        }
       if (bands & ~scanBands)
         [presenter repairBands:bands writer:currentSurface];
       scanBands |= bands;
@@ -11872,7 +11884,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       [metalRuns removeAllObjects];
       scrollPlan = (struct emacs_scroll_plan){0};
       scrollTrace.move.height = 0;
-      rawWriter = NO;
+      rawWriter = wholeBands = NO;
+      scanTiles = (struct emacs_damage){0};
       scanBands = 0;
       CGContextSetAllowsFontSubpixelPositioning (context, true);
 #endif
@@ -11903,7 +11916,9 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
     {
       [self finishRepair];
       changed = [presenter recordChanges:currentSurface
-                       bands:scanBands ? scanBands : UINT64_MAX scroll:&scrollPlan
+                       bands:scanBands ? scanBands : UINT64_MAX
+                       clips:scanBands && !rawWriter && !wholeBands ? &scanTiles : NULL
+                       scroll:&scrollPlan
                        trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
     }
 #endif
