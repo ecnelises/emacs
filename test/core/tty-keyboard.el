@@ -1,6 +1,8 @@
 ;;; tty-keyboard.el --- Kitty protocol over a PTY  -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(defvar xterm-detect-kitty-keyboard)
+(defvar xterm-query-timeout)
 (defconst core-keyboard-source (expand-file-name load-file-name))
 
 (defun core-keyboard-expect (expected)
@@ -22,7 +24,23 @@
              (progn
                (when (tty-kitty-keyboard-mode 'status)
                  (error "Unexpected initial mode"))
-               (tty-kitty-keyboard-mode 1)
+               (require 'term/xterm)
+               (send-string-to-terminal "WAIT-DA")
+               (let ((xterm-detect-kitty-keyboard nil))
+                 (xterm--query-primary-da))
+               (unless (terminal-parameter nil 'xterm--set-selection)
+                 (error "Missing DA clipboard capability"))
+               (set-terminal-parameter nil 'xterm--set-selection nil)
+               ;; An unsupported terminal replies only to DA.  A malformed
+               ;; mask must also leave input in the original mode.
+               (dotimes (_ 2)
+                 (xterm--query-primary-da)
+                 (when (tty-kitty-keyboard-mode 'status)
+                   (error "Spurious keyboard activation")))
+               (xterm--query-primary-da)
+               (unless (and (tty-kitty-keyboard-mode 'status)
+                            (terminal-parameter nil 'xterm--set-selection))
+                 (error "Missing keyboard or DA response"))
                (tty-kitty-keyboard-mode 1)
                (unless (tty-kitty-keyboard-mode 'status)
                  (error "Not enabled"))
@@ -55,6 +73,20 @@
                (tty-kitty-keyboard-mode -1)
                (tty-kitty-keyboard-mode -1)
                (mapc #'core-keyboard-expect "\t\e[105;5u")
+               ;; A delayed answer cannot override an explicit disable.
+               (xterm--query-primary-da)
+               (when (tty-kitty-keyboard-mode 'status)
+                 (error "Detection overrode explicit disable"))
+               (set-terminal-parameter nil 'xterm--set-selection nil)
+               (let ((xterm-query-timeout nil))
+                 (xterm--query-primary-da))
+               (dolist (key '([?a] [?b] [?c]))
+                 (let ((actual (read-key-sequence-vector nil)))
+                   (unless (equal actual key)
+                     (error "Interleaved key %S expected %S" actual key))))
+               (unless (and (terminal-parameter nil 'xterm--set-selection)
+                            (not (tty-kitty-keyboard-mode 'status)))
+                 (error "Asynchronous detection failed"))
                ;; One decoded byte can produce more events than fit in
                ;; the keyboard reader's fixed input array.
                (define-coding-system 'core-keyboard-hook "Expand input."
@@ -84,7 +116,20 @@
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
 
+(defun core-keyboard-startup-child ()
+  (when (and (tty-kitty-keyboard-mode 'status)
+             (terminal-parameter nil 'xterm--set-selection))
+    (send-string-to-terminal "WAIT-KEYS")
+    (core-keyboard-expect 'tab)
+    (core-keyboard-expect ?\C-i)
+    (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert "ok")))
+  (kill-emacs 0))
+
 (defun core-keyboard-check ()
+  (core-keyboard-run t)
+  (core-keyboard-run nil))
+
+(defun core-keyboard-run (startup)
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
         (file (make-temp-file "tty-keyboard-"))
@@ -97,19 +142,35 @@
           (setenv "LC_ALL" "en_US.UTF-8")
           (setenv "EMACS_TTY_OUTPUT" file)
           (setq child (start-process "keyboard" buf exe "-Q" "-nw" "--no-splash"
-                                     "-l" core-keyboard-source "-f" "core-keyboard-child"))
+                                     "-l" core-keyboard-source "-f"
+                                     (if startup "core-keyboard-startup-child"
+                                       "core-keyboard-child")))
           (set-process-coding-system child nil 'no-conversion)
           (set-process-window-size child 24 80)
           (with-current-buffer buf
             (let ((deadline (+ 20 (float-time))) (pos 1)
-                  (steps '(("\e[>1u" "\t\e[10" "5;5u\e[59;5u\e[97;9u\e[98;3u\e[9;5u\e[27u\r\177"
-                            "\e[1;9D\e[57400u\e[120;5u\e[102;5u"
-                            "\e[59;6u\e[103;6u\e[30028;9u\e[120;17u\e[20" "0~\t\e[105;5u\e[201" "~\e[122;9u\t\e[105;5u")
-                           ("WAIT-RESUME" "\e[98;9u")
-                           ("WAIT-QUIT" "\e[103;5u")
-                           ("\e[<u" "\t\e[105;5u")
-                           ("WAIT-EXPAND" "x")
-                           ("WAIT-SPLIT" "z" "\xe7" "\x95\x8c"))))
+                  (steps
+                   (if startup
+                       '(("\e[>0c" "\e[>0;200;0c")
+                         ("\e[?u\e[c" "\e[?0u\e[?62;52c")
+                         ("WAIT-KEYS" "\t\e[105;5u"))
+                     '(("\e[>0c" "\e[>0;200;0c")
+                       ("\e[?u\e[c" "\e[?62;1c")
+                       ("WAIT-DA")
+                       ("\e[c" "\e[?62;52c")
+                       ("\e[?u\e[c" "\e[?62;1c")
+                       ("\e[?u\e[c" "\e[?1;2u\e[?62;1c")
+                       ("\e[?u\e[c" "\e[?0" "u\e[?" "62;52c")
+                       ("\e[>1u" "\t\e[10" "5;5u\e[59;5u\e[97;9u\e[98;3u\e[9;5u\e[27u\r\177"
+                        "\e[1;9D\e[57400u\e[120;5u\e[102;5u"
+                        "\e[59;6u\e[103;6u\e[30028;9u\e[120;17u\e[20" "0~\t\e[105;5u\e[201" "~\e[122;9u\t\e[105;5u")
+                       ("WAIT-RESUME" "\e[98;9u")
+                       ("WAIT-QUIT" "\e[103;5u")
+                       ("\e[<u" "\t\e[105;5u")
+                       ("\e[?u\e[c" "\e[?1u\e[?62;1c")
+                       ("\e[?u\e[c" "a\e[?1ub\e[?62;52cc")
+                       ("WAIT-EXPAND" "x")
+                       ("WAIT-SPLIT" "z" "\xe7" "\x95\x8c")))))
               (while (and (process-live-p child) (< (float-time) deadline))
                 (accept-process-output child 0.05)
                 (goto-char pos)
@@ -125,7 +186,7 @@
                            (equal (buffer-string) "ok"))
                 (error "TTY keyboard %s: %s" (process-status child) (buffer-string))))
             (dolist (seq '("\e[>1u" "\e[<u"))
-              (unless (= 3 (how-many (regexp-quote seq) (point-min) (point-max)))
+              (unless (= (if startup 1 3) (how-many (regexp-quote seq) (point-min) (point-max)))
                 (error "Unexpected push/pop count for %S" seq))))
           (message "TTY keyboard passed"))
       (when (and child (process-live-p child)) (delete-process child))

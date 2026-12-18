@@ -52,6 +52,14 @@ The relevant features are:
   :type `(choice (const :tag "Check" check)
                  ,xterm--extra-capabilities-type))
 
+(defcustom xterm-detect-kitty-keyboard t
+  "Probe for Kitty keyboard disambiguation during capability checks.
+When enabled, physical Tab and Control-i can have distinct bindings.
+Set this to nil before terminal initialization to skip detection.
+Use `tty-kitty-keyboard-mode' to override it on a running terminal."
+  :type 'boolean
+  :version "31.1")
+
 (defcustom xterm-max-cut-length 100000
   "Maximum number of bytes to cut into xterm using the OSC 52 sequence.
 
@@ -849,15 +857,40 @@ Return the pasted text as a string."
           ;;(xterm--init-activate-get-selection)
           (xterm--init-activate-set-selection))))))
 
-(defun xterm--primary-da-handler ()
-  ;; The reply should be: \e [ ? NUMBER1 ; ... ; NUMBER_N c
-  (let ((str (xterm--read-string ?c)))
-    (when (member "52" (split-string str ";" t))
-      ;; Many modern terminals include 52 in their primary DA response,
-      ;; to indicate support for *writing* to the OS clipboard. The
-      ;; specification does not guarantee the clipboard can be read. See
-      ;; https://github.com/contour-terminal/vt-extensions/blob/master/clipboard-extension.md
-      (xterm--init-activate-set-selection))))
+(declare-function tty-kitty-keyboard-mode "term.c" (&optional arg tty))
+
+(defun xterm--primary-da-handler (&optional probe)
+  ;; Both replies start with CSI ?.  Stop at the first final byte so a
+  ;; keyboard reply cannot become part of the clipboard capability list.
+  (let ((remaining 256) digits event)
+    (while (and (setq event (xterm--read-event-for-query))
+                (> remaining 0)
+                (or (eq event ?\;) (and (integerp event) (<= ?0 event ?9))))
+      (setq remaining (1- remaining))
+      (push event digits))
+    (let ((str (concat (nreverse digits))))
+      (cond
+       ((and (eq event ?c) (string-match-p "\\`[0-9]+\\(?:;[0-9]+\\)*\\'" str))
+        (when (member "52" (split-string str ";" t))
+          ;; Primary DA 52 advertises writing, not reading, the clipboard.
+          (xterm--init-activate-set-selection))
+        (when (eq probe 'confirmed)
+          (tty-kitty-keyboard-mode 'detected)))
+       ((and (eq probe 'query) (eq event ?u))
+        ;; A zero mask also confirms support.  Wait for the DA fence before
+        ;; changing how the input reader interprets subsequent bytes.
+        (let ((confirmed (and (string-match-p "\\`[0-9]+\\'" str) 'confirmed)))
+          (xterm--query
+           nil (list (cons "\e[?" (lambda ()
+                                  (xterm--primary-da-handler confirmed)))))))
+       (event (push event unread-command-events))))))
+
+(defun xterm--query-primary-da ()
+  "Check for clipboard and keyboard support in one round trip."
+  (if (and xterm-detect-kitty-keyboard (fboundp 'tty-kitty-keyboard-mode))
+      (xterm--query "\e[?u\e[c"
+                    (list (cons "\e[?" (lambda () (xterm--primary-da-handler 'query)))))
+    (xterm--query "\e[c" '(("\e[?" . xterm--primary-da-handler)))))
 
 (defvar xterm-query-timeout 2
   "Seconds to wait for an answer from the terminal.
@@ -899,6 +932,7 @@ This uses `xterm--read-event-for-query' internally."
 
 (defun xterm--query (query handlers &optional no-async)
   "Send QUERY string to the terminal and watch for a response.
+A nil QUERY continues reading a previous request without discarding input.
 HANDLERS is an alist with elements of the form (STRING . FUNCTION).
 We run the first FUNCTION whose STRING matches the input events."
   ;; We used to query synchronously, but the need to use `discard-input' is
@@ -916,23 +950,29 @@ We run the first FUNCTION whose STRING matches the input events."
                    (define-key input-decode-map (car handler) nil))
                  (funcall (cdr handler))
                  []))))))
-    (if (and (or (null xterm-query-timeout) (input-pending-p))
+    (if (and (or (null xterm-query-timeout) (and query (input-pending-p)))
              (not no-async))
         (progn
           (funcall register handlers)
-          (send-string-to-terminal query))
+          (when query (send-string-to-terminal query)))
       ;; Pending input can be mistakenly returned by the calls to
       ;; read-event below: discard it.
-      (discard-input)
-      (send-string-to-terminal query)
+      (when query
+        (discard-input)
+        (send-string-to-terminal query))
       (while handlers
         (let ((handler (pop handlers))
               (i 0))
           (while (and (< i (length (car handler)))
                       (let ((evt (xterm--read-event-for-query)))
-                        (if (and (null evt) (= i 0) (not no-async))
-                            ;; Timeout on the first event: fallback on async.
+                        (if (and (not no-async)
+                                 (or (and (null evt) (= i 0))
+                                     (and (null query)
+                                          (not (eq evt (aref (car handler) i))))))
+                            ;; Timeout or a key between replies.  Return the
+                            ;; key and decode the next reply asynchronously.
                             (progn
+                              (when evt (push evt unread-command-events))
                               (funcall register (cons handler handlers))
                               (setq handlers nil)
                               nil)
@@ -990,9 +1030,7 @@ We run the first FUNCTION whose STRING matches the input events."
         ;; Device Attributes (DA)" query.
         (xterm--query "\e[>0c"
                       '(("\e[>" . xterm--version-handler)))
-        ;; Check primary DA for OSC-52 support
-        (xterm--query "\e[c"
-                      '(("\e[?" . xterm--primary-da-handler))))
+        (xterm--query-primary-da))
 
     (when (memq 'reportBackground xterm-extra-capabilities)
       (xterm--query "\e]11;?\e\\"

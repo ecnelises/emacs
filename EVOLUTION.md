@@ -5282,9 +5282,22 @@ cmake --build --preset cocoa --target check-tty-rgb
 
 The Unix CMake editor supports the disambiguation flag of the
 [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
-It starts disabled. In a terminal that supports flag 1 throughout the
-connection, including any multiplexer, use `M-x tty-kitty-keyboard-mode`
-or evaluate the following in the intended terminal frame.
+Xterm initialization with `xterm-extra-capabilities` set to `check` now
+probes by default. The existing primary device attributes request grows
+from three to seven bytes (CSI ? u followed by CSI c), with the same
+single write and no extra request/response round trip. A numeric keyboard
+response, including zero, followed by primary attributes enables flag 1.
+The DA reply alone leaves the old behavior intact. Clipboard capability
+52 is read only from the DA fields. When a key falls between replies the
+decoder returns it to the command loop and registers the pending reply
+on the terminal input map.
+
+To opt out before terminal initialization set
+`(setq xterm-detect-kitty-keyboard nil)` in early-init.el. An explicit
+mode change on a running terminal takes precedence over delayed detection.
+Fixed capability lists, including the dedicated screen and tmux defaults,
+skip the probe. For a path known to support flag 1 end to end use
+`M-x tty-kitty-keyboard-mode` or evaluate the following in that frame.
 
 ```elisp
 (tty-kitty-keyboard-mode 1)
@@ -5297,8 +5310,8 @@ or evaluate the following in the intended terminal frame.
 The bindings are examples and affect all frames. The mode itself is
 per terminal. Query it with `(tty-kitty-keyboard-mode 'status)`, disable
 with `(tty-kitty-keyboard-mode -1)`, or pass a frame or terminal as
-the second argument. No Elisp or Chez changes are required by default.
-When enabled, replace bindings to raw CSI bytes with bindings to events.
+the second argument. No Chez changes are required. Elisp that relies
+on raw CSI bytes should bind decoded events or opt out before startup.
 Physical Tab, Return, Backspace and Escape produce named keys. Explicit
 bindings for those events take precedence over Emacs function-key
 fallbacks. Control-i still produces character 9. Alt and Meta both
@@ -5312,8 +5325,8 @@ byte path. The editor pushes flag 1 on activation and pops it on
 disable, suspend or terminal reset. Resume pushes it again when enabled.
 Mode transitions and input discard clear partial sequences.
 
-There is no automatic negotiation. On unsupported terminals a standalone
-ESC can be held as an incomplete prefix. Disable the mode before switching
+Manually enabling on an unsupported terminal can leave a standalone
+ESC held as an incomplete prefix. Disable the mode before switching
 to an incompatible path. This implementation does not request key release
 events, alternate key codes, associated text or all-keys reporting. It
 handles common navigation, function and keypad codes, with no dedicated
@@ -5323,7 +5336,9 @@ before Emacs sees them.
 Run `ctest --preset core -R core.ttykey` for parser boundaries, invalid
 inputs and all modifier values. Run `cmake --build --preset terminal
 --target check-tty-keyboard` or use the `cocoa` preset for a PTY test
-with synthetic input, split writes, distinct Tab and Control-i bindings,
+with synthetic input. Two fresh processes cover startup with and without
+a keyboard response. They also check split and malformed answers, opt-out,
+asynchronous input interleaving, explicit disable, distinct Tab and Control-i bindings,
 paste, a busy Lisp loop, suspend/resume and balanced push/pop output.
 The PTY test does not verify a physical keyboard or terminal emulator.
 

@@ -2520,18 +2520,23 @@ With a positive prefix argument ARG enable it, otherwise disable it.
 With no ARG toggle it.  Return non-nil if enabled.
 TTY defaults to the selected frame's terminal.  Enable only when
 the terminal and any multiplexer support Kitty keyboard flag 1.
-Use the symbol `status' as ARG to read the setting without changing it.  */)
+Use the symbol `status' as ARG to read the setting without changing it.
+After detecting support, terminal initialization can pass `detected' to
+enable the mode unless the user already made an explicit choice.  */)
   (Lisp_Object arg, Lisp_Object tty)
 {
   struct terminal *terminal = decode_tty_terminal (tty);
   if (!terminal)
     error ("Not a tty terminal");
   struct tty_display_info *display = terminal->display_info.tty;
-  if (!EQ (arg, Qstatus))
+  bool detected = EQ (arg, Qdetected);
+  if (!EQ (arg, Qstatus) && !(detected && display->kitty_explicit))
     {
-      bool enable = NILP (arg) ? !display->kitty_enabled
+      bool enable = detected ? true : NILP (arg) ? !display->kitty_enabled
                     : XFIXNUM (Fprefix_numeric_value (arg)) > 0;
       block_input ();
+      if (!detected)
+        display->kitty_explicit = true;
       display->kitty_enabled = enable;
       if (display->output && display->term_initted)
         {
@@ -5201,6 +5206,7 @@ non-nil to enable this optimization.  */);
 #endif
 
   DEFSYM (Qstatus, "status");
+  DEFSYM (Qdetected, "detected");
   DEFSYM (Qtty_synchronized_output, "tty-synchronized-output");
   DEFSYM (Qtty_mode_set_strings, "tty-mode-set-strings");
   DEFSYM (Qtty_mode_reset_strings, "tty-mode-reset-strings");

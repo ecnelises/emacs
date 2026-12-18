@@ -64,7 +64,7 @@ struct tty_display_info
   bool_bf sync_output_active : 1;
 
   /* Kitty flag 1 is scoped to a terminal, even with multiple frames.  */
-  bool kitty_enabled, kitty_active, kitty_pasting;
+  bool kitty_enabled, kitty_active, kitty_pasting, kitty_explicit;
   unsigned char kitty_prefix[EMACS_TTY_PREFIX_MAX];
   unsigned char kitty_pending;
 
