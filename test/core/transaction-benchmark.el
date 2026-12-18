@@ -2740,6 +2740,27 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
       (princ (format "%d MiB, 1000 switches and reads median %.4f ms\n"
                      mib (nth 2 (sort times #'<)))))))
 
+(defun core-benchmark-sliding-snapshot (mib width)
+  "Move a WIDTH-character restriction through MIB MiB and read its first scalar."
+  (with-temp-buffer
+    (let ((block (apply #'concat (make-list 4096 (concat (make-string 252 ?a) "漢\n")))))
+      (dotimes (_ mib) (insert block)))
+    (internal--buffer-snapshot)
+    (let ((gc-cons-threshold most-positive-fixnum) times)
+      (dotimes (_ 5)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (dotimes (i 1000)
+            (widen)
+            (let ((first (+ 253 i)))
+              (narrow-to-region first (+ first width))
+              (unless (equal (internal--snapshot-copy-text (internal--buffer-snapshot) 0 1)
+                             (char-to-string (char-after first)))
+                (error "Wrong window at %d" first))))
+          (push (* 1000 (float-time (time-since start))) times)))
+      (princ (format "%d MiB width %d, 1000 sliding captures median %.4f ms\n"
+                     mib width (nth 2 (sort times #'<)))))))
+
 (defun core-benchmark-chez-peer (mib)
   "Compare line and peer review on one long line of MIB MiB of Han.
 Run from the repository root with Chez available."

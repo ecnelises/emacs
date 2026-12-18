@@ -1682,6 +1682,7 @@ bind_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   s->bytes = ZV_BYTE - BEGV_BYTE;
   s->version = CHARS_MODIFF;
   s->begin = BEGV;
+  s->begin_byte = BEGV_BYTE;
   Lisp_Object result;
   XSETPSEUDOVECTOR (result, s, PVEC_SNAPSHOT);
   return result;
@@ -1733,6 +1734,7 @@ install_full_root (struct buffer *owner, Lisp_Object root,
   s->bytes = end.byte;
   s->version = BUF_CHARS_MODIFF (owner);
   s->begin = BEG;
+  s->begin_byte = BEG_BYTE;
   if (emacs_rope_has_byte8 (s->rope))
     {
       owner->snapshot_mixed_ = root;
@@ -1813,6 +1815,7 @@ publish_edit (Lisp_Object candidate, ptrdiff_t begin, ptrdiff_t origin)
   s->source = snapshot_owner ();
   s->version = CHARS_MODIFF;
   s->begin = begin;
+  s->begin_byte = origin;
   install_snapshot (candidate, origin);
 }
 
@@ -1856,8 +1859,14 @@ than the current restriction.  Check it before reading current text.  */)
   return BVAR (owner, snapshot_root);
 }
 
-/* Coordinates of a view in its backing index.  Only a complete root
-   can back a view.  No lookup follows a chain of nested restrictions.  */
+/* A view and its backing index can both start inside the document.  */
+static size_t
+snapshot_byte_origin (const struct Lisp_Snapshot *s)
+{
+  return NILP (s->enclosing) ? 0
+    : s->begin_byte - XSNAPSHOT (s->enclosing)->begin_byte;
+}
+
 static const struct emacs_rope *
 snapshot_index (const struct Lisp_Snapshot *s, size_t *origin)
 {
@@ -1866,8 +1875,10 @@ snapshot_index (const struct Lisp_Snapshot *s, size_t *origin)
       *origin = 0;
       return s->rope;
     }
-  *origin = s->begin - BEG;
-  return XSNAPSHOT (s->enclosing)->rope;
+  const struct Lisp_Snapshot *parent = XSNAPSHOT (s->enclosing);
+  eassert (parent->rope && NILP (parent->enclosing));
+  *origin = s->begin - parent->begin;
+  return parent->rope;
 }
 
 /* Resolve once before exporting to a consumer that requires its own
@@ -1890,7 +1901,6 @@ snapshot_exact_rope (Lisp_Object storage)
         }
       consing_until_gc -= (ptrdiff_t) allocated;
       s->rope = rope;
-      s->byte_origin = 0;
       s->enclosing = Qnil;
     }
   return s->rope;
@@ -1918,41 +1928,71 @@ edit history intact so a subsequent full capture can replay changes.  */)
   struct buffer *owner = XBUFFER (old->source);
   bool published = EQ (storage, BVAR (owner, snapshot_root));
   Lisp_Object cached = BVAR (owner, snapshot_restriction);
-  if (published && !NILP (cached))
+  /* Flatten nested views.  In particular, a small exact slice can
+     support narrower captures without pinning the entire document.  */
+  Lisp_Object backing = NILP (old->enclosing) ? storage : old->enclosing;
+  const struct Lisp_Snapshot *index = XSNAPSHOT (backing);
+  ptrdiff_t bytes = ZV_BYTE - BEGV_BYTE;
+  bool overlap = false;
+  if (published && !NILP (cached) && XSNAPSHOT (cached)->version == CHARS_MODIFF)
     {
       const struct Lisp_Snapshot *view = XSNAPSHOT (cached);
-      if (view->version == CHARS_MODIFF && view->begin == BEGV
-          && view->characters == ZV - BEGV && view->bytes == ZV_BYTE - BEGV_BYTE)
+      if (view->begin == BEGV && view->characters == ZV - BEGV && view->bytes == bytes)
         return cached;
+      Lisp_Object window = NILP (view->enclosing) ? cached : view->enclosing;
+      const struct Lisp_Snapshot *part = XSNAPSHOT (window);
+      if (part->begin <= BEGV && ZV - part->begin <= part->characters
+          && part->bytes < index->bytes)
+        {
+          backing = window;
+          index = part;
+        }
+      overlap = view->begin < ZV && BEGV < view->begin + view->characters;
     }
 
-  size_t start = BEGV - old->begin, end = ZV - old->begin;
   specpdl_ref roots = SPECPDL_INDEX ();
-  record_gc_roots (&storage, 1);
+  record_gc_roots (&backing, 1);
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated = 0;
-  /* Use the existing absolute coordinates for broad views.  Small
-     fragments must not keep an arbitrarily large document alive.  */
-  ptrdiff_t bytes = ZV_BYTE - BEGV_BYTE;
-  if (published && old->begin == BEG && old->bytes == Z_BYTE - BEG_BYTE
-      && bytes > EMACS_ROPE_BLOCK_BYTES && bytes >= old->bytes - bytes)
-    {
-      s->enclosing = storage;
-      s->byte_origin = BEGV_BYTE - BEG_BYTE;
-    }
+  if (bytes && bytes >= index->bytes - bytes)
+    s->enclosing = backing;
   else
     {
-      size_t origin;
-      const struct emacs_rope *index = snapshot_index (old, &origin);
-      s->rope = emacs_rope_slice (index, origin + start, origin + end, &allocated);
+      /* For repeated sliding ranges leave room on either side.  Even
+         four-byte scalars cannot more than double the retained bytes.
+         Never extend a caller's slice beyond its accessible range.  */
+      ptrdiff_t margin = overlap && EQ (backing, storage)
+        ? min (4096, bytes / 8) : 0;
+      ptrdiff_t first = max (index->begin, BEGV - margin);
+      ptrdiff_t last = ZV + min (margin, index->begin + index->characters - ZV);
+      size_t start = first - index->begin, end = last - index->begin;
+      s->rope = emacs_rope_slice (index->rope, start, end, &allocated);
       if (!s->rope)
         {
           if (allocated == SIZE_MAX)
             memory_full (bytes);
           return unbind_to (roots, Qnil);
         }
-      eassert (emacs_rope_end (s->rope).byte == bytes);
+      if (first != BEGV || last != ZV)
+        {
+          size_t offset;
+          if (!emacs_rope_byte_offset (index->rope, start, &offset))
+            emacs_abort ();
+          s->source = index->source;
+          s->version = index->version;
+          s->begin = first;
+          s->begin_byte = index->begin_byte + offset;
+          s->characters = last - first;
+          s->bytes = emacs_rope_end (s->rope).byte;
+          eassert (s->bytes - bytes <= bytes);
+          XSETPSEUDOVECTOR (backing, s, PVEC_SNAPSHOT);
+          s = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source,
+                                             PVEC_SNAPSHOT);
+          s->enclosing = backing;
+        }
+      else
+        eassert (emacs_rope_end (s->rope).byte == bytes);
     }
   Lisp_Object result = bind_snapshot (s, allocated);
   if (published)
@@ -2612,10 +2652,10 @@ With non-nil TEXT copy just that line, including any terminating LF.  */)
   if (view)
     {
       if (!XFIXNAT (line))
-        range.start = (struct emacs_rope_position) {s->byte_origin, origin};
+        range.start = (struct emacs_rope_position) {snapshot_byte_origin (s), origin};
       if (XFIXNAT (line) == last - first)
         range.end = (struct emacs_rope_position) {
-          s->byte_origin + s->bytes, origin + s->characters
+          snapshot_byte_origin (s) + s->bytes, origin + s->characters
         };
       range.start.character -= origin;
       range.end.character -= origin;
@@ -2689,7 +2729,7 @@ Optional START and END are zero-based character offsets, END exclusive.  */)
   const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
   size_t origin;
   const struct emacs_rope *index = snapshot_index (s, &origin);
-  size_t first = NILP (s->enclosing) ? 0 : s->byte_origin;
+  size_t first = snapshot_byte_origin (s);
   size_t limit = first + s->bytes;
   if (NILP (start))
     start = make_fixnum (0);

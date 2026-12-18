@@ -325,8 +325,9 @@ excluding initial capture and GC, with ASCII and CJK in each 256-byte row.
 
 ### Broad restrictions across different ranges
 
-On a cache miss, a restriction larger than one block covering at least
-half of a current full Unicode root takes constant time to acquire. Its
+On a cache miss, a nonempty restriction covering at least half the
+bytes of an available enclosing Unicode index takes constant time to
+acquire. Its
 GC-traced parent owns the index. The editor already knows both character
 and byte bounds. Text reads and detached subranges address that index
 directly. Line lookups clip both ends, including an empty last line.
@@ -337,10 +338,9 @@ The editor thread calls `snapshot_exact_rope` when a consumer needs a
 standalone zero-based root, including before arming pipe callbacks.
 After successful slicing the view releases its parent. Both forms
 denote the same immutable text. No worker observes the Lisp cache.
-Only the published full root can back a new view, so there are no
-parent chains. Smaller restrictions still pay for a range directory and
-boundary leaves on a miss to avoid retaining a disproportionately large
-document. Elisp and Scheme need no migration.
+Nested restrictions refer directly to an exact index, so there are no
+parent chains. The table below measures the original optimization for
+broad views. See the sliding range measurements for smaller views.
 
 Run the same benchmark file with the Terminal builds from `23bf40f9237`
 and this change. Each iteration switches the starting character between
@@ -360,6 +360,49 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 100 | 7.459 | 0.800 |
 | 500 | 12.406 | 0.833 |
 | 1024 | 16.489 | 0.867 |
+
+### Sliding and nested restrictions
+
+A bound snapshot stores its absolute character and byte origins. The
+editor subtracts the backing snapshot's origins when reading the range.
+The backing index can belong to a smaller exact slice. A child may
+survive both the preceding view and the original document. An explicit
+restriction of a caller's snapshot stays within its bounds.
+
+When two successive requests to the published root overlap but the
+cached index cannot cover the second, the editor can build a local
+index with margins of up to 4,096 characters on each side. Each margin
+is capped at one eighth of the requested byte length in characters.
+Even with four-byte scalars the logical index range covers at most
+twice the requested bytes. Physical leaf allocations can extend beyond
+these bounds. A following request inside that index covering at least
+half its bytes reuses it in constant time. The first small capture,
+a distant miss and a change of revision can still require slicing
+boundary leaves and building a range directory. Mixed storage still
+needs a separate check for escaped bytes before exporting Unicode.
+
+Run the following with a Terminal build at `0855fcf3276` and with this
+change, using the new benchmark file for both. Each iteration moves the
+restriction one character and checks the first scalar against the live
+buffer. Results are median milliseconds for 1,000 iterations over five
+batches on macOS arm64, excluding initial indexing and explicit GC.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (width '(64 4096 65536 1048576)) (core-benchmark-sliding-snapshot 16 width))"
+```
+
+| Characters in range | Previous ms | Sliding ms |
+| ---: | ---: | ---: |
+| 64 | 1.248 | 0.869 |
+| 4,096 | 1.485 | 1.205 |
+| 65,536 | 3.326 | 1.164 |
+| 1,048,576 | 4.237 | 1.285 |
+
+Rebuild the executable and dump together. Elisp and Scheme offsets and
+public APIs are unchanged. The `core-snapshot-sliding-restriction` test
+covers nested UTF-16 and line coordinates, stale views after commit,
+undo, parent collection and detached branches after buffer destruction.
 
 ## Live positions
 

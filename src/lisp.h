@@ -4133,13 +4133,13 @@ struct Lisp_Snapshot
 {
   union vectorlike_header header;
   Lisp_Object undo_runs;
-  /* Large restrictions trace a complete immutable snapshot until an
-     exact native root is needed.  Only those views have a null rope.  */
+  /* Views trace one exact immutable index, never another view.  */
   Lisp_Object enclosing;
   Lisp_Object source;
   struct emacs_rope *rope;
   modiff_count version;
-  ptrdiff_t begin, characters, bytes, byte_origin;
+  /* Both origins are absolute buffer positions for bound snapshots.  */
+  ptrdiff_t begin, begin_byte, characters, bytes;
   /* Editor-thread cursor for scalar reads.  The leaf is
      borrowed from this object's own immutable root.  */
   const unsigned char *leaf_data;

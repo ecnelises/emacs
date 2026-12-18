@@ -1830,6 +1830,7 @@
                           core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion
                           core-snapshot-indirect-shared-root
+                          core-snapshot-sliding-restriction
                           core-snapshot-enclosing-view core-save-async-after-narrowed-read
                           core-snapshot-narrowed-batch core-save-async-after-narrowed-batch
                           core-save-async-backup-copy core-save-async-backup-conflicts
