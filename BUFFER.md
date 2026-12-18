@@ -7387,14 +7387,42 @@ The timer excludes initial capture, verification, undo and redisplay.
 The standalone test also checks that both inserted ranges point at
 the same payload after destroying the donor.
 
+### Editing while the parser retires cancelled revisions
+
+The editor.newline suite runs 16 rounds with a JSON grammar. Each round
+invalidates a pending or ready request by deleting a space and a second
+request by undoing a transaction. Redo submits the version to install.
+The test waits for cancelled workers to retire, runs GC every eighth
+round, and checks the final node type and position against a marker in a
+narrowed buffer. It also checks the old snapshot, byte coordinates,
+deferred view and materialization events.
+
+For a longer run set `EMACS_TEST_JSON_GRAMMAR` to the absolute path of
+the JSON grammar library. Run from the repository root on macOS with
+the Terminal build from 2891446186d and this test file.
+
+```sh
+for rounds in 128 4096; do
+  /usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+    -L out/terminal/editor/service-lisp -l test/core/newline-tests.el \
+    --eval "(core-treesit-edit-session $rounds 4194304)"
+done
+```
+
+With 16 MiB of supplementary characters, peak RSS was 63,094,784 and
+63,684,608 bytes in separate processes. Both runs passed without a
+recorded materialization. The longer run took 7.18 seconds including
+worker waits and 512 explicit collections. This exercises one hot
+location and a single parser. Peak RSS alone cannot rule out leaks.
+
 ## Next boundaries
 
 1. Version ownership, transaction construction and position publication
    are shared. The editor still advances its own tick at each observable
    splice. Keep intermediate versions visible to hooks, preserve labeled
    restrictions and check write permission in the originating view.
-   Verify end-to-end behavior under long editing sessions and concurrent
-   parsing, including repeated cancellation and GC.
+   Extend the single-parser session to distributed edits across buffers
+   and measure retained memory after closing them.
 2. Investigate the initial construction cost on varied file contents.
    Measure peak memory during explicit conversion to binary.
    Keep byte-preserving binary edits and narrowed views covered.
