@@ -252,6 +252,28 @@ exercise (void)
   for (unsigned y = 94; y < 100; ++y)
     memset (expected[y], 0, 16 * sizeof (uint32_t));
   expected[111][0] = expected[111][1] = 0;
+  /* Gaps include both already drawn pixels and transparent holes.
+     The first and last ink runs are cropped in backing coordinates.  */
+  struct emacs_scene_fill mixed[] = {
+    {{6, 127, 1, 2}, 0xff665544, EMACS_FILL_BACKGROUND},
+    {{19, 127, 2, 1}, 0xff112233, EMACS_FILL_CURSOR},
+    {{4, 127, 24, 2}, 0xff33aa66, EMACS_FILL_DASHES, 12},
+    {{3, 131, 12, 1}, 0xff993355, EMACS_FILL_DOTS, 4},
+    {{1, 133, 2, 1}, 0xff998877, EMACS_FILL_DASHES, 12}
+  };
+  expected[127][6] = expected[128][6] = mixed[0].bgra;
+  expected[127][19] = expected[127][20] = mixed[1].bgra;
+  for (unsigned i = 2; i < 5; ++i)
+    {
+      struct emacs_pixel_rect r = mixed[i].rect;
+      for (unsigned y = r.y; y < r.y + r.height; ++y)
+        for (unsigned x = r.x; x < r.x + r.width; ++x)
+          if (x / (i == 3 ? 2 : 6) % 2 == 0)
+            expected[y][x] = mixed[i].bgra;
+    }
+  stats = [atlas drawFills:mixed count:5 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  printf ("Mixed gaps %zu decorations, %zu rectangles\n", stats.decorations, regions.count - 31);
   [encoder endEncoding];
   id<MTLBuffer> result = [device newBufferWithLength:sizeof expected
                                             options:MTLResourceStorageModeShared];
@@ -264,6 +286,9 @@ exercise (void)
   [command commit];
   [command waitUntilCompleted];
   CHECK (command.status == MTLCommandBufferStatusCompleted);
+  CHECK (stats.decorations == 3 && stats.cursors == 1 && stats.backgrounds == 1);
+  CHECK (regions.count == 40);
+
   expected[4][8] = 0;
   CHECK (!memcmp (expected, result.contents, sizeof expected));
   command = [queue commandBuffer];

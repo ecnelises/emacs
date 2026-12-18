@@ -35,7 +35,9 @@ bool emacs_regions_add_solid (struct emacs_regions *, struct emacs_pixel_rect,
                               uint32_t bgra, const unsigned char *pixels,
                               size_t stride);
 
-/* Validate alternating SEGMENT-wide runs.  Set GAP only on success.  */
+/* Validate alternating SEGMENT-wide runs.  On success, an opaque GAP
+   reserves the whole rectangle.  Zero GAP reserves only the ink runs
+   appended to DRAWN.  On failure COUNT and GAP are unchanged.  */
 bool emacs_regions_add_pattern (struct emacs_regions *, struct emacs_pixel_rect,
                                 uint32_t ink, uint32_t segment,
                                 const unsigned char *pixels, size_t stride,

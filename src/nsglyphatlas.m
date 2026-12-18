@@ -574,11 +574,24 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
         }
       else if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
         {
+          size_t first = regions->count;
           uint32_t gap, segment = fills[i].period / 2;
           if (!patternPipeline || patterns >= EMACS_MAX_REGIONS
               || !emacs_regions_add_pattern (regions, r, value, segment,
                                               pixels, stride, &gap))
             continue;
+          if (!gap)
+            {
+              // Each reserved rectangle contributes one instance, so
+              // the region limit also bounds this batch.
+              for (size_t j = first; j < regions->count; ++j)
+                {
+                  struct emacs_pixel_rect run = regions->drawn[j];
+                  batch[n++] = (struct quad){run.x, run.y, value, run.width, run.height};
+                }
+              ++stats.decorations;
+              continue;
+            }
           /* Opaque colors have alpha 255.  Indices have a zero high byte.  */
           styles[patterns] = (vector_uint4){value, gap, segment, 0};
           value = patterns++;

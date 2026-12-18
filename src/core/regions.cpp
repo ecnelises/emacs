@@ -86,28 +86,55 @@ emacs_regions_add_pattern (emacs_regions *plan, emacs_pixel_rect r,
       || plan->count >= EMACS_MAX_REGIONS)
     return false;
 
-  /* Cocoa phases dashes by the glyph string's absolute x position.  */
+  // Preserve the absolute dash phase through both clipped edges.
+  // Keep a bounded list of ink runs in case gaps cannot be replayed
+  // as one opaque color.  Long uniform lines still need only one quad.
+  std::array<emacs_pixel_rect, 8> runs;
+  size_t count = 0;
   uint32_t background = 0;
-  bool saw_ink = false;
+  bool uniform = true;
   for (uint32_t x = r.x, end = r.x + r.width; x < end; )
     {
-      uint32_t length = std::min (end - x, segment - x % segment);
-      bool space = (x / segment) & 1;
-      if (space && !background)
+      const uint32_t length = std::min (end - x, segment - x % segment);
+      const emacs_pixel_rect part {x, r.y, length, r.height};
+      if (!((x / segment) & 1))
         {
-          std::memcpy (&background, pixels + size_t (r.y) * stride + size_t (x) * 4, 4);
-          if ((background >> 24) != 255)
+          if (!solid_pixels (part, ink, pixels, stride))
             return false;
+          if (count < runs.size ())
+            runs[count] = part;
+          ++count;
         }
-      if (!solid_pixels ({x, r.y, length, r.height}, space ? background : ink,
-                         pixels, stride))
+      else if (uniform)
+        {
+          if (!background)
+            std::memcpy (&background, pixels + size_t (r.y) * stride + size_t (x) * 4, 4);
+          uniform = (background >> 24) == 255 && solid_pixels (part, background, pixels, stride);
+        }
+      if (!uniform && count > runs.size ())
         return false;
-      saw_ink |= !space;
       x += length;
     }
-  if (!saw_ink || !background || !emacs_regions_add (plan, r))
+  if (!count)
     return false;
-  *gap = background;
+  if (uniform && background && emacs_regions_add (plan, r))
+    {
+      *gap = background;
+      return true;
+    }
+
+  // Leave gaps to earlier draws or the complementary surface copies.
+  // Roll back all runs if a later one collides with an existing draw.
+  const size_t start = plan->count;
+  if (count > runs.size () || count > EMACS_MAX_REGIONS - start)
+    return false;
+  for (size_t i = 0; i < count; ++i)
+    if (!emacs_regions_add (plan, runs[i]))
+      {
+        plan->count = start;
+        return false;
+      }
+  *gap = 0;
   return true;
 }
 

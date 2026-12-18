@@ -7852,6 +7852,34 @@ for gap colors and antialiasing. Irregular coverage, overdraw and waves
 shorter than two periods can still fall back to the surface copy.
 Visible latency and real editor clipping frequency remain unmeasured.
 
+### Dotted and dashed underlines across mixed backgrounds
+
+The region planner keeps up to eight visible ink runs while validating
+the pattern. A uniform opaque gap still permits one patterned quad
+for any line length. If the gap changes color, contains transparency,
+overlaps an earlier draw, or is clipped away entirely, the planner can
+reserve only the ink runs. The atlas emits those rectangles in one
+instanced batch. Earlier draws and the complementary blits own the
+gaps. The eight-run limit bounds fragmentation of the copy plan.
+A collision in any ink run rolls back all reservations for that line.
+
+The internal `emacs_regions_add_pattern` returns zero in the gap output
+on a successful split. Consume every newly reserved rectangle with the
+original ink in that case. An opaque gap still identifies a single
+patterned rectangle. Public Elisp and Scheme interfaces are unchanged.
+
+Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-atlas`
+with the new glyph-atlas.m fixture at b773fc1db39 and here. The old
+renderer reported zero decorations and two rectangles before failing
+the added coverage check. The new renderer reports three decorations
+and nine rectangles including the earlier background and cursor.
+The complete BGRA readback matches the expected ink, retained colors
+and transparent holes. Run `ctest --test-dir out/core -R core.regions`
+for the 5,166 horizontal crops, late collisions and capacity limits.
+The extra rectangles may increase blit counts. These measurements
+cover replay eligibility and pixels only. The source surface still
+validates ink, and long mixed lines can fall back to surface copies.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

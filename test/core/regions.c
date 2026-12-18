@@ -34,6 +34,38 @@ next_value (void)
   return state >> 16;
 }
 
+static int
+check_ink (struct emacs_regions *plan, struct emacs_pixel_rect line,
+           uint32_t ink, unsigned segment, unsigned char *pixels, size_t stride)
+{
+  unsigned runs = 0;
+  for (unsigned x = line.x; x < line.x + line.width; ++x)
+    if (!(x / segment % 2) && (x == line.x || x % segment == 0))
+      ++runs;
+  uint32_t gap = 42;
+  bool ok = emacs_regions_add_pattern (plan, line, ink, segment, pixels, stride, &gap);
+  CHECK (ok == (runs > 0 && runs <= 8));
+  if (!ok)
+    {
+      CHECK (gap == 42 && !plan->count);
+      return 0;
+    }
+  CHECK (!gap && plan->count == runs && !check_cover (plan));
+  for (unsigned x = line.x; x < line.x + line.width; ++x)
+    {
+      bool drawn = false;
+      for (size_t i = 0; i < plan->count; ++i)
+        {
+          struct emacs_pixel_rect r = plan->drawn[i];
+          CHECK (r.y == line.y && r.height == line.height);
+          drawn |= x >= r.x && x < r.x + r.width;
+        }
+      CHECK (drawn == !(x / segment % 2));
+    }
+  plan->count = 0;
+  return 0;
+}
+
 int
 main (void)
 {
@@ -101,12 +133,12 @@ main (void)
         CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, 48, &gap));
         CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, SIZE_MAX, &gap));
         CHECK (!emacs_regions_add_pattern (&plan, line, ink + 1, segment, pixels, stride, &gap));
-        /* Corrupt the last visible space, then make every space translucent.  */
+        /* Vary one gap, restore a uniform background, then use translucent gaps.  */
         unsigned last = 45;
         while (!(last / segment % 2))
           --last;
         image[scale][last]++;
-        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
+        CHECK (!check_ink (&plan, line, ink, segment, pixels, stride));
         image[scale][last]--;
         CHECK (!gap && !plan.count);
         CHECK (emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
@@ -119,9 +151,42 @@ main (void)
           for (unsigned x = 5; x < 46; ++x)
             if (x / segment % 2)
               image[y][x] = 0xaa112233;
-        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
-        CHECK (!gap && !plan.count);
+        CHECK (!check_ink (&plan, line, ink, segment, pixels, stride));
+        for (unsigned x = 5; x < 46; ++x)
+          for (unsigned w = 1; w <= 46 - x; ++w)
+            CHECK (!check_ink (&plan, (struct emacs_pixel_rect){x, 1, w, scale},
+                               ink, segment, pixels, stride));
       }
+
+  /* A prior draw occupies the final dot.  Rejection must not leave
+     earlier dots reserved, even when all ink colors agree.  */
+  {
+    struct emacs_regions plan = {.width = 16, .height = 1};
+    uint32_t image[16] = {0}, gap = 42;
+    for (unsigned i = 0; i < 16; i += 2)
+      image[i] = 0xff123456;
+    CHECK (emacs_regions_add (&plan, (struct emacs_pixel_rect){14, 0, 1, 1}));
+    CHECK (!emacs_regions_add_pattern (&plan, (struct emacs_pixel_rect){0, 0, 16, 1},
+                                       image[0], 1, (unsigned char *)image, sizeof image, &gap));
+    CHECK (plan.count == 1 && plan.drawn[0].x == 14 && gap == 42 && !check_cover (&plan));
+  }
+
+  /* The final two region slots cannot accommodate three ink runs.
+     The same slots remain available for a shorter clipped candidate.  */
+  {
+    struct emacs_regions plan = {.width = 16, .height = 10};
+    for (unsigned i = 0; i < EMACS_MAX_REGIONS - 2; ++i)
+      CHECK (emacs_regions_add (&plan, (struct emacs_pixel_rect){i % 16, i / 16, 1, 1}));
+    uint32_t image[10][16] = {0}, gap = 42;
+    for (unsigned i = 0; i < 6; i += 2)
+      image[9][i] = 0xff123456;
+    CHECK (!emacs_regions_add_pattern (&plan, (struct emacs_pixel_rect){0, 9, 6, 1},
+                                       image[9][0], 1, (unsigned char *)image, sizeof image[0], &gap));
+    CHECK (plan.count == EMACS_MAX_REGIONS - 2 && gap == 42);
+    CHECK (emacs_regions_add_pattern (&plan, (struct emacs_pixel_rect){0, 9, 4, 1},
+                                      image[9][0], 1, (unsigned char *)image, sizeof image[0], &gap));
+    CHECK (plan.count == EMACS_MAX_REGIONS && !gap && !check_cover (&plan));
+  }
 
   struct emacs_regions solid = {.width = 4, .height = 3};
   const struct emacs_pixel_rect bar = {1, 1, 2, 2};
