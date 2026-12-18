@@ -208,6 +208,7 @@ enum { GAP_BYTES_DFL = 2000 };
 #if (defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS \
      && !defined REL_ALLOC && !defined BYTE_COMBINING_DEBUG)
 /* The malloc backend can discard the layout while retaining its capacity.  */
+extern const unsigned char *detach_decoder_input (ptrdiff_t);
 extern void discard_buffer_view (struct buffer *);
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define HAVE_DEFERRED_BUFFER_VIEW 1
@@ -305,10 +306,9 @@ struct buffer_text
     /* Weak marker chain shared by every view of this text.  */
     struct emacs_marker *markers;
 
-    /* Usually false.  Temporarily true in decode_coding_gap to
-       prevent Fgarbage_collect from shrinking the gap and losing
-       not-yet-decoded bytes.  */
-    bool_bf inhibit_shrinking : 1;
+    /* The file decoder owns its input independently.  Only swapping
+       the destination document is forbidden during publication.  */
+    bool_bf decoding : 1;
 
     /* True if it needs to be redisplayed.  */
     bool_bf redisplay : 1;

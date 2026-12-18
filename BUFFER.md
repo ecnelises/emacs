@@ -2,8 +2,8 @@
 
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
-The local editor publishes full Unicode versions directly when the
-writable layout is unpinned. Only a compatibility hint remains after
+The local editor publishes full Unicode versions directly on the
+default allocator. Only a compatibility hint remains after
 these edits. Its Lisp snapshots and
 the C++ buffer use the same leaf, index and edit implementation in
 [snapshot.cpp](src/core/snapshot.cpp).
@@ -368,7 +368,7 @@ finish before the exchange marks the buffer modified. A failed callback
 can leave its own edits but adds no exchange records.
 The new root supplies the byte offset
 of the existing gap character position. Only the logical split needs
-updating on an unpinned default layout. Pinned layouts need both ranges
+updating on the default allocator. Non-deferable layouts need both ranges
 updated, including the middle when character or byte lengths differ.
 Fixed markers and point use the new scalar index
 to repair byte positions.
@@ -455,7 +455,7 @@ indexes. Equal-width substitution scans leaf spans directly, including
 on a miss. A change to newline or byte-escape membership rebuilds
 the affected leaf index. Other replacements retain the coordinate
 checkpoints. Access fontifiers see original matching ranges.
-An unpinned successor containing escapes stays private. Removing the
+A successor containing escapes stays private. Removing the
 last escape publishes a Unicode root. The public transaction and
 substitution APIs continue to reject mixed inputs.
 
@@ -590,8 +590,7 @@ and 128 KiB per operation. Unchanged runs retain their leaves. The
 writer compares unshared spans of the two versions in character order,
 tracking separate source and output byte offsets. Expanding and shrinking
 scalars can cancel in the total size while shifting interior positions.
-Only pinned or non-deferable layouts
-need the changed bytes written back.
+Only non-deferable layouts need the changed bytes written back.
 No matches leave the original root current.
 
 Properties, overlays, fontifiers and active or pending after-change
@@ -799,9 +798,9 @@ area bounded by six bytes per character in a 32 KiB block. A sigma at
 the end of a leaf can inspect the following letter. Equal-width changes
 refresh only modified spans in the writable view. For changed widths,
 the writer installs the range from the first through the last change
-and uses the new index to repair marker byte positions. An unpinned
-successor can discard the writable copy. Missing roots, pinned mixed
-input and unsupported custom mappings still use the scalar writer.
+and uses the new index to repair marker byte positions. A
+successor can discard the writable copy. Missing roots and
+unsupported custom mappings still use the scalar writer.
 
 Expansions in buffers with properties or other views can require another
 pass over the pinned source to locate interior boundaries. Temporary
@@ -872,7 +871,7 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -
 
 ### Case conversion with byte escapes
 
-The case adapter now uses the private run mapper for unpinned mixed
+The case adapter now uses the private run mapper for mixed
 input. It pins the original version when expanding a character in text
 with properties or indirect views. The second pass computes the new
 property boundaries from the old characters, then resolves saved view
@@ -1001,7 +1000,7 @@ the change adds or removes a newline.
 
 The editor runs the before-change hook only after finding a match. It
 builds the successor from the post-hook root, records undo against that
-root and publishes without updating an unpinned writable layout.
+root and publishes without updating the writable layout.
 The logical gap stays at its old position. The new root is available to after-change
 hooks and later splices. Dense rewrites can still copy every leaf.
 Sparse matches still record undo individually.
@@ -1140,7 +1139,7 @@ and run vector. The sizes of objects referenced by property lists are
 not included.
 
 Replay splices the fragment into the destination root. The writable
-layout is needed for an unindexed destination or a pinned view.
+layout is needed for an unindexed destination.
 Restore the property tree in balanced order before the normal after-change
 notifications. Explicit string copies locate the first and last runs
 by binary search and reproduce only the overlapping properties. Each
@@ -1155,7 +1154,7 @@ property runs. Public snapshot functions and the strict native cut
 reject mixed input. Each result tracks its own byte8 flag, including
 when a weak directory is restored. Removing the last escape makes the
 remaining text eligible for Unicode APIs. Replay can make it private
-again. A pinned mixed layout skips the joint cut. An explicit extraction
+again. An explicit extraction
 still copies the requested range.
 
 Run the current benchmark file in three fresh macOS Terminal processes
@@ -1391,7 +1390,7 @@ needs only the gap and terminator. A raw request can now fail during
 allocation. Changing multibyteness, dumping and partial capture can
 require this path. Pinned raw readers and staged
 decoder input still have physical storage. After a complete tail run
-is frozen, the editor can give its unpinned pages to the Rope.
+is frozen, the editor can give its pages to the Rope.
 
 #### Empty runtime buffers
 
@@ -1541,10 +1540,10 @@ immutable leaves or supply two unindexed runs, even when its source
 aliases the destination. A full replacement needs no journal.
 Publication happens after undo recording and before after-change
 hooks. A canceled insertion can reuse the old directory under a fresh
-revision. Clearing an unpinned multibyte buffer restores its empty root.
+revision. Clearing a multibyte buffer restores its empty root.
 
 A partial repair with a change outside the selection, incomplete
-history, an in-place rewrite or a pinned layout can still require a
+history or an in-place rewrite can still require a
 later capture. Invalid output retains writable storage. No Elisp or
 Scheme API changes are required. Elisp after-change hooks should
 expect a current snapshot immediately after a successful repair.
@@ -1579,7 +1578,7 @@ to the view and compares the entire immutable source.
 
 Elisp should use logical positions and avoid assumptions about gap
 capacity or a stale version after deleting a byte escape. Storage tests
-can use `(internal--materialize-buffer-view t)` in an empty, unpinned
+can use `(internal--materialize-buffer-view t)` in an empty
 base buffer to drop its index. The zero-argument form keeps the root.
 No Scheme changes are needed.
 
@@ -1642,11 +1641,11 @@ not peak usage or the cost of forcing all four raw views.
 
 #### Publishing after a raw read
 
-`install_snapshot` now releases the unpinned writable layout on every
+`install_snapshot` now releases the writable layout on every
 full nonempty publication. This also covers short raw captures and
 same-width edits. Partial snapshots preserve the inaccessible text.
 An empty buffer can still have decoder input staged inside the gap.
-A pinned reader needs its existing bytes updated until it finishes.
+General decoding takes ownership of those bytes before binding hooks.
 
 The following macOS ARM64 Terminal trials swap two four-byte Han
 characters at opposite ends after forcing a raw read. The current
@@ -1890,7 +1889,7 @@ origin. The candidate records its owner and modification tick. A
 restricted Unicode result can coexist with a complete private root.
 
 Only after building the candidate does the editor run modification hooks.
-It applies immutable spans in reverse source order. A rooted unpinned
+It applies immutable spans in reverse source order. A rooted
 Unicode destination can publish each step without writing a gap.
 The candidate stays rooted across GC. The undo group handles rollback.
 The adapter checks hook effects and final lengths,
@@ -3774,7 +3773,7 @@ also use a private work buffer while the destination retains a byte8
 root. Recheck the destination revision and complete storage before
 publishing the result. Malformed UTF-8 can take this second route and
 retain escapes on both sides of the splice. The work buffer can grow
-with the input. Pinned layouts and decoders requiring direct access can
+with the input. Decoders requiring direct access can
 still need writable memory. Reload with prefix matching has its own
 eligibility checks.
 
@@ -3805,7 +3804,7 @@ done
 ### Fixed raw, Emacs Mule and CCL file input
 
 All resolved file decoders can now use the same private work buffer
-for ordinary insertions into an unpinned Unicode root. A codec needs
+for ordinary insertions into a Unicode root. A codec needs
 Rope span support only to read directly from a fragmented source.
 File input already arrives in contiguous scratch space. The work
 buffer must remain distinct from the target, including indirect views.
@@ -4105,8 +4104,8 @@ of at most 16 KiB expands to at most one 32 KiB leaf. The fragment's
 index supplies both lengths. Keep the fragment rooted across hooks
 and splice it into the destination, including for in-place replacement.
 A private fragment with escapes never enters the strict insertion API.
-This still allocates space proportional to the encoded result. A
-pinned or unindexed destination can require an additional copy.
+This still allocates space proportional to the encoded result. An
+unindexed destination can require an additional copy.
 
 Run the current benchmark against eff534ad3c6 and the new macOS
 Terminal build. Each sample encodes 8 MiB of repeated 漢, 𠀀 and LF
@@ -4347,8 +4346,7 @@ Unicode runs into a private buffer before replacing the original range. It
 checks the document version after preparation and conversion. This
 keeps the input intact if encoding fails and avoids a temporary source
 string. Unicode output shares the work buffer's immutable leaves.
-Byte escapes can enter private mixed storage. Pinned layouts and insertion
-before markers can still use the legacy path.
+Byte escapes can enter private mixed storage. Insertion before markers can still use the legacy path.
 
 The same 64 KiB ASCII region was encoded with UTF-8 Unix in place
 on macOS ARM64 Terminal. The timer excludes snapshot preparation.
@@ -4392,8 +4390,7 @@ UTF-7, Chinese HZ, VIQR and ISCII adapters with this editor. The bundled
 adapters have been migrated. Scheme coordinates are unchanged.
 
 The private buffers can grow with the selection and its encoded result.
-Raw output can still require a writable view. Separate destinations
-with a pinned layout and process insertion before markers can still
+Raw output can still require a writable view. Process insertion before markers can still
 use the legacy conversion path.
 String results and external byte streams retain their separate error
 handling.
@@ -4515,7 +4512,6 @@ decoded result. The decoder can publish a Unicode root immediately if
 the result replaces the last escape in indexed storage. For a
 contiguous target, replacing the whole document or covering every
 exact change since the previous root can restore Unicode storage.
-Pinned layouts can prevent this recovery.
 Scratch buffers and output outside Unicode can still need writable
 storage.
 
@@ -5423,10 +5419,19 @@ Elisp callers using `t` on ordinary editable buffers now get individual
 raw bytes for UTF-8 encodings of surrogates, out-of-range codes and
 legacy five-byte sequences. Use `'to` before a separate coding-system
 decoder, as the iCalendar reader does after unfolding input. No Scheme
-interface changed. Pinned layouts and startup retain the fallback
-converter, as does demotion without a current root. A binary destination
-always needs space for the full output. A malformed suffix can still
-cost a second scan after strict validation.
+interface changed. On the default allocator these switches also apply
+during startup. Unindexed multibyte input gets a temporary validated
+index before demotion. Surrogates and legacy character codes beyond
+Unicode, except byte escapes, now signal an error before mutation.
+Convert those characters to Unicode or replace them explicitly before
+switching. Only builds without deferred storage keep the in-place
+conversion loops. A binary destination always needs space for the full
+output. A malformed suffix can still cost a second scan after strict
+validation.
+
+Use markers across mode changes. Internal byte offsets include escape
+leads and can exceed the binary length. The iCalendar unfolding code
+uses two markers and restores the original mode on nonlocal exit.
 
 Run `(core-benchmark-mixed-switch 65536)` after loading
 `test/core/transaction-benchmark.el` in Terminal batch mode. On ARM64
@@ -5443,7 +5448,7 @@ The input is 512 KiB. Five-run medians in milliseconds against
 21.570 to 2.723 for undo of demotion. The latter includes the Lisp
 undo command. Both timings exclude fixture setup and verification.
 
-A full unpinned snapshot request can index an editor layout containing
+A full snapshot request can index an editor layout containing
 escapes, including by taking ownership of an eligible mapping. Public
 Unicode capture still returns nil for mixed text. Repeated whole-buffer
 requests then check the private root in constant time. Clean restricted
@@ -5496,8 +5501,7 @@ physical gap. Both runs share the window owners described below, so
 even a gap shorter than a page needs no boundary copy. A window wholly
 inside the gap is unmapped on success. Checking the suffix or the total
 character count can still fail after the prefix has been indexed. In
-that case the editor retains both runs. Pinned layouts and narrowed
-captures remain available to their other readers.
+that case the editor retains both runs. Narrowed captures leave the rest of the source accessible.
 
 Run the following once per size and binary. The benchmark constructs
 a raw buffer of U+20000 characters with its gap in the middle. Timing
@@ -5527,7 +5531,7 @@ deferred writable view.
 On default macOS and Linux builds, a complete Unicode run of at least
 1 MiB at the gap tail in an empty multibyte buffer can become the
 first Rope even when a coding probe has modified the temporary bytes.
-The decoder must have exclusive access to an unpinned private anonymous
+The decoder must have exclusive access to a private anonymous
 mapping. External file mappings and shared memory never qualify.
 
 `emacs_rope_take_mapping` validates UTF-8, checks the character count
@@ -5538,7 +5542,7 @@ gap survives publication. Leaves reference the original addresses,
 with one shared owner per disjoint 1 MiB window. A leaf spanning a
 seam holds both owners. Unused windows are unmapped immediately and
 each remaining window is released with its last reference. GC charges
-the retained windows and index. Small or pinned runs use owned copies.
+the retained windows and index. Small runs use owned copies.
 
 On ARM64 macOS Terminal, `(core-benchmark-buffer-load MIB t)` gave
 these medians for automatic detection plus first snapshot across three
@@ -5595,8 +5599,8 @@ invoked a fontification callback that changed it.
 
 The old root describes the entire document until publication.
 `gap-size` is zero immediately after a direct edit. `gap-position` is a
-compatibility hint for the next materialization. Pinned layouts, staged
-decoder bytes, raw edits and buffers lacking a full root still require
+compatibility hint for the next materialization. Staged decoder bytes, raw
+edits and buffers lacking a full root still require
 writable storage. Their allocations can scale with document size.
 
 Use the following command with the Cocoa and Terminal presets. The
@@ -5646,21 +5650,52 @@ undo and forced UTF-8 recovery. `core-snapshot-file-populated-view`
 checks short direct reads followed by malformed input. The older
 `core-snapshot-middle-edits` test covers large mixed-width spans.
 
+### Independent file decoder input
+
+File detection can examine staged bytes at the end of the gap.
+Before the general decoder binds Lisp hooks it takes ownership of
+the input allocation in an empty buffer. A mapped allocation has an
+unwind record that unmaps it. A nonempty destination or dump-backed
+layout retains its existing bytes and copies only the incoming range.
+The layout can be collected or rebuilt immediately. The outermost
+decode still guards against swapping the destination document. A
+watcher that edits the destination invalidates the conversion.
+
+The general decoder writes to a separate output area. Raw text uses
+one size computation and shares the cursor implementation for Rope
+and contiguous input. The former input and output overlap handling
+and the global restriction on shrinking the layout are gone. Peak
+space for general conversion can now include both input and output.
+A complete UTF-8 Unix input without BOM handling or translation can
+instead become the first root directly, even with a post-read hook.
+The hook runs once on the published text and its changes remain part
+of the insertion's undo record. Interrupted conversion releases owners
+and restores undo recording. It cannot roll back arbitrary hook edits.
+
+Load `test/core/transaction-benchmark.el` in Terminal batch mode.
+These ARM64 macOS times are medians of three process medians against
+a9be2925f56. Each switch uses five trials and each file uses seven.
+The file fixture uses a custom UTF-8 coding system with an identity
+post-read hook. The optional `t` forces general conversion.
+
+| Call | Before ms | After ms |
+|---|---:|---:|
+| `(core-benchmark-unindexed-switch 65536)` | 22.230 | 1.575 |
+| `(core-benchmark-decoder-input 64)` | 0.176 | 0.041 |
+| `(core-benchmark-decoder-input 4096)` | 9.796 | 1.215 |
+| `(core-benchmark-decoder-input 64 t)` | 0.178 | 0.181 |
+| `(core-benchmark-decoder-input 4096 t)` | 9.918 | 10.362 |
+
+The forced 4 MiB case slowed by about 4.5%. Direct publication avoids
+that cost for eligible UTF-8. Other encodings still need work to limit
+the peak allocation and remove the remaining initial gap staging.
+
 ### Reclaiming space after deletion
 
 Direct splices remove the reservation immediately. For remaining
 large layouts, GC checks the base buffer once for all indirect views.
-With a current full Unicode root, it can drop the allocation entirely. Point, gap position, markers and the
-modification tick stay unchanged. Only a decoder with unpublished
-input reserves the layout against shrinking. Its outermost unwind
-record keeps the base buffer alive and releases the reservation on
-return, error, quit or throw. A buffer swap cannot transfer an active
-reservation. The decoder also protects the destination's undo list
-before binding modification hooks. A watcher that exits during binding
-can select a different buffer without leaving undo disabled.
-`core-snapshot-decoder-unwind` checks that interrupted UTF-16 input can
-be retried, indexed and undone. This cleanup does not roll back text
-already inserted by a decoder or edited by a watcher.
+With a current full Unicode root, it can drop the allocation entirely.
+Point, gap position, markers and the modification tick stay unchanged.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
 byte length. The target gap is 10% of the end byte position clamped to

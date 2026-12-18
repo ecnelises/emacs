@@ -184,8 +184,7 @@ undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
       size_t first = span ? span->edit->start : from - BEG;
       size_t last = span ? span->edit->end : to - BEG;
       size_t allocated;
-      if (candidate && (from != BEG || to != Z)
-          && !(mixed && current_buffer->text->inhibit_shrinking))
+      if (candidate && (from != BEG || to != Z))
         {
           struct Lisp_Snapshot *next
             = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);

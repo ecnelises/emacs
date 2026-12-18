@@ -199,31 +199,26 @@ call `icalendar-unfold-undecoded-region' directly instead, and
 decode it afterward."
   ;; TODO: also make this a command so it can be run manually?
   (with-current-buffer (or buffer (current-buffer))
+    ;; Markers track the actual binary boundaries.  Internal byte
+    ;; offsets count an escaped octet twice before conversion.
     (let ((was-multibyte enable-multibyte-characters)
-          (start-char (position-bytes start))
-          (end-char (position-bytes end))
-          (end-marker (make-marker)))
-      ;; set a marker at the original end position so we can return
-      ;; the updated position later:
-      (set-marker end-marker end)
-      ;; we put the buffer in unibyte mode and later restore its
-      ;; previous state, so that if the buffer was already multibyte,
-      ;; any multibyte characters where line folds broke up their
-      ;; bytes can be reinterpreted:
+          (first (copy-marker start))
+          (last (copy-marker end)))
       (set-buffer-multibyte nil)
-      (with-restriction start-char end-char
-        (run-hooks 'ical:pre-unfolding-hook)
-        (goto-char (point-min))
-        ;; since we can't be sure that line folds have a leading CR
-        ;; in already-decoded regions, do the best we can:
-        (while (re-search-forward (rx (seq (zero-or-one "\r") "\n"
-                                           (or " " "\t")))
-                                  nil t)
-          (replace-match "" nil nil)))
-      ;; restore previous state, possibly reinterpreting characters:
-      (set-buffer-multibyte was-multibyte)
-      ;; return the new end of the region, for format.el conversion:
-      (marker-position end-marker))))
+      (unwind-protect
+          (save-current-buffer
+            (with-restriction first last
+              (run-hooks 'ical:pre-unfolding-hook)
+              (goto-char (point-min))
+              ;; An earlier decoder may already have removed CR.
+              (while (re-search-forward (rx (zero-or-one "\r") "\n"
+                                             (or " " "\t"))
+                                        nil t)
+                (replace-match "" nil nil))))
+        ;; Reassemble scalars that were split by line folds.
+        (set-buffer-multibyte was-multibyte))
+      (marker-position last))))
+
 
 (defun ical:unfolded-buffer-from-region (start end &optional buffer)
   "Create a new, unfolded buffer with the same contents as the region.

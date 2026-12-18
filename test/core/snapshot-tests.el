@@ -3792,6 +3792,77 @@
             (widen)
             (should (equal "甲前後乙" (buffer-string)))))))))
 
+(ert-deftest core-snapshot-decoder-independent-input ()
+  ;; Reclaim the staging layout during hook binding.  Cover a small
+  ;; allocation, a mapped run and a nonempty destination with a suffix.
+  (unless (coding-system-p 'core-decoder-input)
+    (define-coding-system 'core-decoder-input "Test general file decoding."
+      :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode)
+      :post-read-conversion 'identity))
+  (ert-with-temp-file path
+    (dolist (size '(37 300000))
+      (let ((text (make-string size ?𠀀))
+            (coding-system-for-write 'utf-8-unix)
+            (coding-system-for-read 'core-decoder-input-unix)
+            (disable-ascii-optimization t))
+        (write-region text nil path nil 'silent)
+        (dolist (initial '("" "前後"))
+          (with-temp-buffer
+            (core-test-use-gap)
+            (insert initial)
+            (goto-char (if (zerop (length initial)) 1 2))
+            (buffer-enable-undo)
+            (let* ((target (current-buffer))
+                   seen
+                   (watcher
+                    (lambda (_symbol val op _where)
+                      (when (and (eq target (current-buffer)) (eq op 'let)
+                                 val (eq buffer-undo-list t) (not seen))
+                        (setq seen t)
+                        (should (equal initial (buffer-string)))
+                        (should (internal--buffer-snapshot))
+                        (internal--materialize-buffer-view)
+                        (garbage-collect)))))
+              (unwind-protect
+                  (progn
+                    (add-variable-watcher 'inhibit-modification-hooks watcher)
+                    (should (= size (cadr (insert-file-contents path)))))
+                (remove-variable-watcher 'inhibit-modification-hooks watcher))
+              (should seen)
+              (should (equal (buffer-string)
+                             (if (zerop (length initial)) text
+                               (concat "前" text "後"))))
+              (primitive-undo 1 buffer-undo-list)
+              (should (equal initial (buffer-string))))))))))
+
+(ert-deftest core-snapshot-unindexed-mixed-transition ()
+  (with-temp-buffer
+    (core-test-use-gap)
+    (let ((text (string ?中 (unibyte-char-to-multibyte 195)
+                        (unibyte-char-to-multibyte 169) ?𠀀)))
+      (insert text)
+      (goto-char 3)
+      (buffer-enable-undo)
+      (should-not (internal--buffer-view-deferred-p t))
+      (set-buffer-multibyte nil)
+      (should (= (point) 5))
+      (should (equal (buffer-string) (encode-coding-string text 'utf-8-unix)))
+      (undo-boundary)
+      (undo-only 1)
+      (should (equal (buffer-string) text))
+      (should (= (point) 3))
+      (should (internal--buffer-view-deferred-p t))))
+  (dolist (c '(#xd800 #xdfff #x110000 #x200000))
+    (with-temp-buffer
+      (insert (string ?a c ?b))
+      (buffer-enable-undo)
+      (let ((tick (buffer-chars-modified-tick)))
+        (should-error (set-buffer-multibyte nil))
+        (should enable-multibyte-characters)
+        (should (= tick (buffer-chars-modified-tick)))
+        (should-not buffer-undo-list)
+        (should (equal (buffer-string) (string ?a c ?b)))))))
+
 (ert-deftest core-snapshot-decoder-unwind ()
   (ert-with-temp-file path
     (let ((coding-system-for-write 'utf-16le-unix)
@@ -3821,7 +3892,9 @@
               (should (eq target (current-buffer)))
               (should-not (eq t buffer-undo-list))
               (should (zerop (buffer-size)))
-              ;; This fixture rejects an outstanding decoder reservation.
+              ;; The interrupted decoder must have released its swap guard.
+              (buffer-swap-text other)
+              (buffer-swap-text other)
               (internal--materialize-buffer-view t)
               (should (= 2 (cadr (insert-file-contents path))))
               (should (equal "試😀" (buffer-string)))
@@ -3872,6 +3945,35 @@
                 (primitive-undo 1 buffer-undo-list)
                 (should (equal "前後" (buffer-string))))))))
       (should (equal "unrelated" (buffer-string))))))
+
+(ert-deftest core-snapshot-file-utf8-post-read-root ()
+  (unless (coding-system-p 'core-test-post-read)
+    (define-coding-system 'core-test-post-read "Test file conversion."
+      :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode)
+      :post-read-conversion 'core-test-convert))
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'utf-8-unix)
+          (coding-system-for-read 'core-test-post-read-unix))
+      (dolist (size '(29 300000))
+        (let ((text (make-string size ?𠀀)) (called 0))
+          (write-region text nil path nil 'silent)
+          (with-temp-buffer
+            (core-test-use-gap)
+            (buffer-enable-undo)
+            (cl-letf (((symbol-function 'core-test-convert)
+                       (lambda (n)
+                         (cl-incf called)
+                         (should (= n size))
+                         (should (internal--buffer-view-deferred-p))
+                         (garbage-collect)
+                         (should (equal text (buffer-string)))
+                         (save-excursion (insert "!"))
+                         (1+ n))))
+              (should (= (1+ size) (cadr (insert-file-contents path)))))
+            (should (= called 1))
+            (should (equal (buffer-string) (concat "!" text)))
+            (primitive-undo 1 buffer-undo-list)
+            (should (zerop (buffer-size)))))))))
 
 (ert-deftest core-snapshot-file-post-read-target ()
   (unless (coding-system-p 'core-test-post-read)

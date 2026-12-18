@@ -1867,9 +1867,8 @@ This can copy the entire document.  With UNINDEX non-nil, start a raw
 storage fixture in an empty base buffer.  Return nil.  */)
   (Lisp_Object unindex)
 {
-  if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer
-                          || current_buffer->text->inhibit_shrinking))
-    error ("Expected an empty, unpinned base buffer");
+  if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer))
+    error ("Expected an empty base buffer");
   buffer_view_address (current_buffer);
   if (!NILP (unindex))
     publish_buffer_root (current_buffer, Qnil);
@@ -2120,10 +2119,9 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
         memory_full (bytes);
     }
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* Only a complete unpinned capture may replace the private layout.
+  /* Only a complete capture may replace the private layout.
      A failed public request can still index all the editor bytes.  */
-  bool full = initialized && BEGV == BEG && ZV == Z
-    && !current_buffer->text->inhibit_shrinking;
+  bool full = initialized && BEGV == BEG && ZV == Z;
 #else
   bool full = false;
 #endif
@@ -3792,7 +3790,7 @@ compareseq_early_abort (struct context *ctx)
 
 
 #ifdef EMACS_CORE
-/* Only pinned or non-deferable layouts survive full publication.
+/* Only non-deferable layouts survive full publication.
    GPT_BYTE already names the split in the new version.  */
 void
 write_pinned_range (const struct emacs_rope *root, ptrdiff_t from, ptrdiff_t to)

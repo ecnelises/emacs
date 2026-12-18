@@ -531,13 +531,11 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
 {
   ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  /* A full root makes the split purely logical.  Never discard bytes
-     pinned by a decoder or a raw reader.  Check for quit before changing
-     the layout, while the old version is still intact.  */
-  if (!current_buffer->text->inhibit_shrinking
-      && (current_buffer_rope ()
-          || (Z == BEG && (!current_buffer->text->beg
-                           || bytes >= BUFFER_VIEW_DEFER_THRESHOLD))))
+  /* A full root makes the split purely logical.  Check for quit
+     while the old version is still intact.  */
+  if (current_buffer_rope ()
+      || (Z == BEG && (!current_buffer->text->beg
+                       || bytes >= BUFFER_VIEW_DEFER_THRESHOLD)))
     {
       if (extra <= 0 && from <= GPT && GPT <= to)
         {
@@ -883,14 +881,13 @@ note_in_place_change (ptrdiff_t start)
   note_prepared_change (start);
 }
 
-/* Choose the storage path only after the successor has been validated.
-   A pinned decoder still owns bytes outside the visible text.  */
+/* Choose the storage path only after the successor has been validated.  */
 static bool
 prepare_splice (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t from_byte,
                 ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (!NILP (candidate) && !current_buffer->text->inhibit_shrinking)
+  if (!NILP (candidate))
     {
       maybe_quit ();
       return true;
@@ -921,8 +918,7 @@ remove_raw_range (ptrdiff_t from, ptrdiff_t from_byte,
   Z_BYTE -= bytes;
   GPT = from;
   GPT_BYTE = from_byte;
-  if (!current_buffer->text->inhibit_shrinking)
-    anchor_edit_gap ();
+  anchor_edit_gap ();
 }
 
 /* Publish after updating the view and modification tick.  A raw
@@ -964,8 +960,7 @@ commit_splice (Lisp_Object candidate, bool direct,
 static void
 remember_raw_baseline (void)
 {
-  if (current_buffer->text->snapshot_history
-      || current_buffer->text->inhibit_shrinking)
+  if (current_buffer->text->snapshot_history)
     return;
   struct Lisp_Snapshot *old = buffer_text_snapshot (current_buffer);
   if (!old)
@@ -988,7 +983,7 @@ storage_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
               const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
               bool unibyte)
 {
-  if (!next || current_buffer->text->inhibit_shrinking || !initialized)
+  if (!next || !initialized)
     return Qnil;
   struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
   size_t allocated;
@@ -1401,8 +1396,7 @@ insert_encoded_bytes (struct buffer *work, bool before_markers)
   Lisp_Object candidate = Qnil;
   specpdl_ref roots = SPECPDL_INDEX ();
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (bytes && !current_buffer->text->inhibit_shrinking
-      && !NILP (BVAR (work, enable_multibyte_characters)))
+  if (bytes && !NILP (BVAR (work, enable_multibyte_characters)))
     candidate = live_buffer_edit (begin_storage_edit (), PT, PT, work, BEG, chars,
                                   BEG_BYTE, BUF_Z_BYTE (work), bytes);
 #endif
@@ -1467,7 +1461,7 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
       record_gc_roots (&candidate, 1);
     }
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  else if (bytes && !current_buffer->text->inhibit_shrinking)
+  else if (bytes)
     {
       candidate = buffer_range_edit (begin_storage_edit (), PT, PT, input, BEG, chars);
       if (!NILP (candidate))
@@ -1508,8 +1502,7 @@ freeze_gap_input (ptrdiff_t bytes, size_t characters)
   const unsigned char *data = GAP_END_ADDR - bytes;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   struct buffer_text *text = current_buffer->text;
-  if (bytes >= BUFFER_VIEW_DEFER_THRESHOLD && text->mapped_bytes
-      && !text->inhibit_shrinking)
+  if (bytes >= BUFFER_VIEW_DEFER_THRESHOLD && text->mapped_bytes)
     {
       eassert (Z == BEG && GPT == BEG);
       next->rope = take_buffer_mapping (0, data - text->beg, bytes,
@@ -1645,15 +1638,14 @@ buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
 }
 
 #ifdef EMACS_CORE
-/* Mixed roots must only be published by a direct splice.  Pinned
-   writable layouts and bootstrap still use the original writer.  */
+/* Mixed roots must only be published by a direct splice.  */
 static Lisp_Object
 finish_buffer_copy (struct Lisp_Snapshot *next, size_t allocated)
 {
   if (emacs_rope_has_byte8 (next->rope))
     {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-      if (initialized && !current_buffer->text->inhibit_shrinking)
+      if (initialized)
         remember_raw_baseline ();
       else
 #endif
@@ -2013,15 +2005,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Keep a private destination when unrelated escapes remain.  */
   if (!span && fragment
-      && !current_buffer->text->inhibit_shrinking && !current_buffer_rope ()
+      && !current_buffer_rope ()
       && buffer_storage_rope (current_buffer))
     candidate = buffer_range_edit (begin_storage_edit (), from, to,
                                    XSNAPSHOT (new)->rope, BEG, inschars);
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
-  else if (span && !current_buffer->text->inhibit_shrinking
-           && buffer_storage_rope (current_buffer))
+  else if (span && buffer_storage_rope (current_buffer))
     {
       if (span->final_step && !NILP (span->result))
         candidate = span->result;
@@ -2622,8 +2613,7 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
                         ptrdiff_t to, ptrdiff_t to_byte,
                         struct recovery_input input)
 {
-  if (!initialized || NILP (BVAR (current_buffer, enable_multibyte_characters))
-      || current_buffer->text->inhibit_shrinking)
+  if (!initialized || NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
   struct buffer *owner = current_buffer->base_buffer
     ? current_buffer->base_buffer : current_buffer;

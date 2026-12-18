@@ -42,7 +42,7 @@ take_buffer_mapping (size_t left, size_t gap, size_t right,
                      size_t characters, size_t *allocated, bool storage)
 {
   struct buffer_text *text = current_buffer->text;
-  eassert (text->mapped_bytes && !text->inhibit_shrinking);
+  eassert (text->mapped_bytes);
   struct emacs_rope *root
     = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
       (text->beg, text->mapped_bytes, left, gap, right, characters, allocated);
@@ -78,12 +78,12 @@ begin_storage_edit (void)
 #endif
 }
 
-/* A pinned layout can only publish strict successors.  */
+/* Private roots require publication without a writable layout.  */
 static inline bool
 private_edit_allowed (void)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return initialized && !current_buffer->text->inhibit_shrinking;
+  return initialized;
 #else
   return false;
 #endif
@@ -105,12 +105,12 @@ extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
 extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
                                             size_t);
 extern Lisp_Object detached_snapshot (struct Lisp_Snapshot *, size_t);
-/* A complete successor replaces every unpinned writable layout.  */
+/* A complete successor replaces every writable layout.  */
 static inline bool
 buffer_edit_needs_copy (void)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return current_buffer->text->inhibit_shrinking && current_buffer->text->beg;
+  return false;
 #else
   return true;
 #endif

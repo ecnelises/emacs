@@ -5446,7 +5446,6 @@ by calling `format-decode', which see.  */)
      the short input on quit and publish it before resuming the quit.  */
   if ((NILP (visit) || !NILP (replace)) && total > 0
       && !NILP (coding_system) && buffer_storage_rope (current_buffer)
-      && !current_buffer->text->inhibit_shrinking
       && coding_can_stage_file ())
     {
       target = Fcurrent_buffer ();

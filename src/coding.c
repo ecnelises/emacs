@@ -188,56 +188,16 @@ detect_coding_XXX (struct coding_system *coding,
 
   These functions decode a byte sequence specified as a source by
   CODING.  All decoders can traverse a pinned Rope through INPUT.
-  Reserve ONE_MORE_BYTE for contiguous sources.  Store
-  the resulting text in CODING->charbuf, up to CODING->charbuf_size
-  entries.
+  Store the resulting text in CODING->charbuf, up to
+  CODING->charbuf_size entries.
 
   These functions set the information of original and decoded texts in
   CODING->consumed, CODING->consumed_char, and CODING->charbuf_used.
   They also set CODING->result to one of CODING_RESULT_XXX indicating
   how the decoding is finished.
 
-  Below is the template of these functions.  */
-
-#if 0
-static void
-decode_coding_XXXX (struct coding_system *coding, struct detection_input *input)
-{
-  const unsigned char *src = coding->source + coding->consumed;
-  const unsigned char *src_end = coding->source + coding->src_bytes;
-  /* SRC_BASE remembers the start position in source in each loop.
-     The loop will be exited when there's not enough source code, or
-     when there's no room in CHARBUF for a decoded character.  */
-  const unsigned char *src_base;
-  /* A buffer to produce decoded characters.  */
-  int *charbuf = coding->charbuf + coding->charbuf_used;
-  int *charbuf_end = coding->charbuf + coding->charbuf_size;
-  bool multibytep = coding->src_multibyte;
-
-  while (1)
-    {
-      src_base = src;
-      if (charbuf < charbuf_end)
-	/* No more room to produce a decoded character.  */
-	break;
-      ONE_MORE_BYTE (c);
-      /* Decode it. */
-    }
-
- no_more_source:
-  if (src_base < src_end
-      && coding->mode & CODING_MODE_LAST_BLOCK)
-    /* If the source ends by partial bytes to construct a character,
-       treat them as eight-bit raw data.  */
-    while (src_base < src_end && charbuf < charbuf_end)
-      *charbuf++ = *src_base++;
-  /* Remember how many bytes and characters we consumed.  If the
-     source is multibyte, the bytes and chars are not identical.  */
-  coding->consumed = coding->consumed_char = src_base - coding->source;
-  /* Remember how many characters we produced.  */
-  coding->charbuf_used = charbuf - coding->charbuf;
-}
-#endif
+  Raw text sets chars_at_source and uses the same input cursor during
+  output.  A decoder never shares writable storage with its input.  */
 
 /*** GENERAL NOTES on `encode_coding_XXX ()' functions ***
 
@@ -624,40 +584,6 @@ growable_destination (struct coding_system *coding)
 	  || NILP (coding->dst_object));
 }
 
-/* Safely get one byte from the source text pointed by SRC which ends
-   at SRC_END, and set C to that byte.  If there are not enough bytes
-   in the source, it jumps to 'no_more_source'.  If MULTIBYTEP,
-   and a multibyte character is found at SRC, set C to the
-   negative value of the character code.  The caller should declare
-   and set these variables appropriately in advance:
-	src, src_end, multibytep */
-
-#define ONE_MORE_BYTE(c)				\
-  do {							\
-    if (src == src_end)					\
-      {							\
-	if (src_base < src)				\
-	  record_conversion_result			\
-	    (coding, CODING_RESULT_INSUFFICIENT_SRC);	\
-	goto no_more_source;				\
-      }							\
-    c = *src++;						\
-    if (multibytep && (c & 0x80))			\
-      {							\
-	if ((c & 0xFE) == 0xC0)				\
-	  c = ((c & 1) << 6) | *src++;			\
-	else						\
-	  {						\
-	    src--;					\
-	    c = - string_char_advance (&src);		\
-	    record_conversion_result			\
-	      (coding, CODING_RESULT_INVALID_SRC);	\
-	  }						\
-      }							\
-    consumed_chars++;					\
-  } while (0)
-
-
 /* Detectors and decoders use offsets so lookahead and ISO-2022
    backtracking can cross leaves.  A buffer run ends on a character
    boundary.  Raw input can split an external encoding at any byte.  */
@@ -1005,22 +931,9 @@ coding_set_destination (struct coding_system *coding)
 {
   if (BUFFERP (coding->dst_object))
     {
-      if (BUFFERP (coding->src_object) && coding->src_pos < 0)
-	{
-	  coding->destination = BEG_ADDR + coding->dst_pos_byte - BEG_BYTE;
-	  coding->dst_bytes = (GAP_END_ADDR
-			       - (coding->src_bytes - coding->consumed)
-			       - coding->destination);
-	}
-      else
-	{
-	  /* We are sure that coding->dst_pos_byte is before the gap
-	     of the buffer. */
-	  coding->destination = (BUF_BEG_ADDR (XBUFFER (coding->dst_object))
-				 + coding->dst_pos_byte - BEG_BYTE);
-	  coding->dst_bytes = (BUF_GAP_END_ADDR (XBUFFER (coding->dst_object))
-			       - coding->destination);
-	}
+      struct buffer *buf = XBUFFER (coding->dst_object);
+      coding->destination = BUF_BEG_ADDR (buf) + coding->dst_pos_byte - BEG_BYTE;
+      coding->dst_bytes = BUF_GAP_END_ADDR (buf) - coding->destination;
     }
   else
     {
@@ -1053,29 +966,6 @@ coding_alloc_by_realloc (struct coding_system *coding, ptrdiff_t bytes)
   coding->dst_bytes = newbytes;
 }
 
-static void
-coding_alloc_by_making_gap (struct coding_system *coding,
-			    ptrdiff_t gap_head_used, ptrdiff_t bytes)
-{
-  if (EQ (coding->src_object, coding->dst_object))
-    {
-      /* The gap may contain the produced data at the head and not-yet
-	 consumed data at the tail.  To preserve those data, we at
-	 first make the gap size to zero, then increase the gap
-	 size.  */
-      ptrdiff_t add = GAP_SIZE;
-
-      GPT += gap_head_used, GPT_BYTE += gap_head_used;
-      GAP_SIZE = 0; ZV += add; Z += add; ZV_BYTE += add; Z_BYTE += add;
-      make_gap (bytes);
-      GAP_SIZE += add; ZV -= add; Z -= add; ZV_BYTE -= add; Z_BYTE -= add;
-      GPT -= gap_head_used, GPT_BYTE -= gap_head_used;
-    }
-  else
-    make_gap_1 (XBUFFER (coding->dst_object), bytes);
-}
-
-
 static unsigned char *
 alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
 		   unsigned char *dst)
@@ -1083,11 +973,7 @@ alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
   ptrdiff_t offset = dst - coding->destination;
 
   if (BUFFERP (coding->dst_object))
-    {
-      struct buffer *buf = XBUFFER (coding->dst_object);
-
-      coding_alloc_by_making_gap (coding, dst - BUF_GPT_ADDR (buf), nbytes);
-    }
+    make_gap_1 (XBUFFER (coding->dst_object), nbytes);
   else
     coding_alloc_by_realloc (coding, nbytes);
   coding_set_destination (coding);
@@ -7107,14 +6993,6 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
       int *buf = coding->charbuf;
       int *buf_end = buf + coding->charbuf_used;
 
-      if (EQ (coding->src_object, coding->dst_object)
-	  && ! NILP (coding->dst_object))
-	{
-	  eassert (growable_destination (coding));
-	  coding_set_source (coding);
-	  dst_end = ((unsigned char *) coding->source) + coding->consumed;
-	}
-
       while (buf < buf_end)
 	{
 	  int c = *buf;
@@ -7148,17 +7026,7 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 		      || ckd_add (&dst_size, dst_size, buf_end - buf))
 		    memory_full (SIZE_MAX);
 		  dst = alloc_destination (coding, dst_size, dst);
-		  if (EQ (coding->src_object, coding->dst_object)
-		      /* Input and output are not C buffers, which are safe to
-			 assume to be different.  */
-		      && !NILP (coding->src_object))
-		    {
-		      coding_set_source (coding);
-		      dst_end = (((unsigned char *) coding->source)
-				 + coding->consumed);
-		    }
-		  else
-		    dst_end = coding->destination + coding->dst_bytes;
+                  dst_end = coding->destination + coding->dst_bytes;
 		}
 
 	      for (i = 0; i < to_nchars; i++)
@@ -7180,17 +7048,31 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 	}
       carryover = buf_end - buf;
     }
-  else if (input && input->reader)
+  else
     {
-      /* Raw text from a pinned Unicode root cannot overlap the output.
-         An all-ASCII selection has identical byte and character counts.
-         Match ONE_MORE_BYTE for non-byte characters in unibyte output.  */
-      ptrdiff_t bytes = (coding->dst_multibyte
-                         ? coding->consumed : coding->consumed_char);
+      /* The raw decoder consumes one complete input range.  Count
+         output once, then write without relocating either cursor.  A
+         unibyte range of a Unicode Rope is necessarily ASCII.  */
+      eassert (input && !coding->produced);
+      bool escape = !input->reader && !coding->src_multibyte
+        && coding->dst_multibyte;
+      bool narrow = coding->src_multibyte && !coding->dst_multibyte;
+      ptrdiff_t bytes = escape
+        ? count_size_as_multibyte (input->data, coding->consumed)
+        : narrow ? coding->consumed_char : coding->consumed;
       if (bytes > dst_end - dst)
-        dst = alloc_destination (coding, bytes - (dst_end - dst), dst);
+        {
+          dst = alloc_destination (coding, bytes - (dst_end - dst), dst);
+          if (!input->reader)
+            {
+              coding_set_source (coding);
+              input->data = coding->source;
+            }
+        }
       ptrdiff_t pos = 0;
-      if (coding->src_multibyte && !coding->dst_multibyte)
+      if (escape)
+        dst += str_to_multibyte (dst, input->data, coding->consumed);
+      else if (narrow)
         while (pos < coding->consumed)
           {
             int c = input_next (input, &pos, true);
@@ -7202,125 +7084,15 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
         while (pos < coding->consumed)
           {
             const unsigned char *run = detection_at (input, pos);
-            ptrdiff_t end = min (coding->consumed,
-                                 input->reader->end - input->start);
+            ptrdiff_t end = coding->consumed;
+            if (input->reader)
+              end = min (end, input->reader->end - input->start);
             memcpy (dst, run, end - pos);
             dst += end - pos;
             pos = end;
           }
       eassert (dst - coding->destination == bytes);
       produced_chars = coding->consumed_char;
-    }
-  else
-    {
-      /* Source characters are at coding->source.  */
-      const unsigned char *src = coding->source;
-      const unsigned char *src_end = src + coding->consumed;
-
-      if (EQ (coding->dst_object, coding->src_object)
-	  /* Input and output are not C buffers, which are safe to
-	     assume to be different.  */
-	  && !NILP (coding->src_object))
-	{
-	  eassert (growable_destination (coding));
-	  dst_end = (unsigned char *) src;
-	}
-      if (coding->src_multibyte != coding->dst_multibyte)
-	{
-	  if (coding->src_multibyte)
-	    {
-	      bool multibytep = 1;
-	      MAYBE_UNUSED ptrdiff_t consumed_chars = 0;
-
-	      while (1)
-		{
-		  const unsigned char *src_base = src;
-		  int c;
-
-		  ONE_MORE_BYTE (c);
-		  if (dst == dst_end)
-		    {
-		      eassert (growable_destination (coding));
-		      if (EQ (coding->src_object, coding->dst_object)
-			  && !NILP (coding->src_object))
-			dst_end = (unsigned char *) src;
-		      if (dst == dst_end)
-			{
-			  ptrdiff_t offset = src - coding->source;
-
-			  dst = alloc_destination (coding, src_end - src + 1,
-						   dst);
-			  dst_end = coding->destination + coding->dst_bytes;
-			  coding_set_source (coding);
-			  src = coding->source + offset;
-			  src_end = coding->source + coding->consumed;
-			  if (EQ (coding->src_object, coding->dst_object)
-			      && !NILP (coding->src_object))
-			    dst_end = (unsigned char *) src;
-			}
-		    }
-		  *dst++ = c;
-		  produced_chars++;
-		}
-	    no_more_source:
-	      ;
-	    }
-	  else
-	    while (src < src_end)
-	      {
-		bool multibytep = 1;
-		int c = *src++;
-
-		if (dst >= dst_end - 1)
-		  {
-		    eassert (growable_destination (coding));
-		    if (EQ (coding->src_object, coding->dst_object)
-			&& !NILP (coding->src_object))
-		      dst_end = (unsigned char *) src;
-		    if (dst >= dst_end - 1)
-		      {
-			ptrdiff_t offset = src - coding->source;
-			ptrdiff_t more_bytes;
-
-			if (EQ (coding->src_object, coding->dst_object)
-			    && !NILP (coding->src_object))
-			  more_bytes = ((src_end - src) / 2) + 2;
-			else
-			  more_bytes = src_end - src + 2;
-			dst = alloc_destination (coding, more_bytes, dst);
-			dst_end = coding->destination + coding->dst_bytes;
-			coding_set_source (coding);
-			src = coding->source + offset;
-			src_end = coding->source + coding->consumed;
-			if (EQ (coding->src_object, coding->dst_object)
-			    && !NILP (coding->src_object))
-			  dst_end = (unsigned char *) src;
-		      }
-		  }
-		EMIT_ONE_BYTE (c);
-	      }
-	}
-      else
-	{
-	  if (!(EQ (coding->src_object, coding->dst_object)
-		&& !NILP (coding->src_object)))
-	    {
-	      ptrdiff_t require = coding->src_bytes - coding->dst_bytes;
-
-	      if (require > 0)
-		{
-		  ptrdiff_t offset = src - coding->source;
-
-		  dst = alloc_destination (coding, require, dst);
-		  coding_set_source (coding);
-		  src = coding->source + offset;
-		  src_end = coding->source + coding->consumed;
-		}
-	    }
-	  produced_chars = coding->consumed_char;
-	  while (src < src_end)
-	    *dst++ = *src++;
-	}
     }
 
   produced = dst - (coding->destination + coding->produced);
@@ -7457,17 +7229,9 @@ restore_decoder_undo (Lisp_Object saved)
    CODING->src_object is a buffer, a string, or nil.
    CODING->dst_object is a buffer.
 
-   If CODING->src_object is a buffer, it must be the current buffer.
-   In this case, if CODING->src_pos is positive, it is a position of
-   the source text in the buffer, otherwise, the source text is in the
-   gap area of the buffer, and CODING->src_pos specifies the offset of
-   the text from the end of the gap (and GPT must be equal to PT).
-
-   When the text is taken from the gap, it can't be at the beginning
-   of the gap because the new decoded text is progressively accumulated
-   at the beginning of the gap before it gets inserted at PT (this way,
-   as the output grows, the input shrinks, so we only need to allocate
-   enough space for `max(IN, OUT)` instead of `IN + OUT`).
+   Input is independent of the output layout.  READER traverses a
+   pinned version.  A file conversion owns the staged byte range until
+   unwind.  Other buffer sources use positive character positions.
 
    If CODING->src_object is a string, CODING->src_pos is an index to
    that string.
@@ -7506,9 +7270,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   if (BUFFERP (coding->dst_object))
     {
       set_buffer_internal (XBUFFER (coding->dst_object));
-      if (GPT != PT)
-	move_gap_both (PT, PT_BYTE);
-
       /* We must disable undo_list in order to record the whole insert
 	 transaction via record_insert at the end.  But doing so also
 	 disables the recording of the first change to the undo_list.
@@ -7532,6 +7293,9 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       if (!EQ (coding->dst_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
           || PT != coding->dst_pos || PT_BYTE != coding->dst_pos_byte)
         error ("Destination changed while binding decoder hooks");
+      /* The watcher may have rebuilt the layout at a different split.  */
+      if (GPT != PT)
+        move_gap_both (PT, PT_BYTE);
     }
 
   coding->consumed = coding->consumed_char = 0;
@@ -7950,13 +7714,8 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
    CODING->src_object is a buffer or a string.
    CODING->dst_object is a buffer or nil.
 
-   If CODING->src_object is a buffer, it must be the current buffer.
-   In this case, if CODING->src_pos is positive, it is a position of
-   the source text in the buffer, otherwise. the source text is in the
-   gap area of the buffer, and coding->src_pos specifies the offset of
-   the text from GPT (which must be the same as PT).  If this is the
-   same buffer as CODING->dst_object, CODING->src_pos must be
-   negative and CODING should not have `pre-write-conversion'.
+   A buffer source uses positive positions.  In-place conversions
+   stage the source or the result before replacing the range.
 
    If CODING->src_object is a string, CODING should not have
    `pre-write-conversion'.
@@ -8109,24 +7868,24 @@ code_conversion_save (bool with_work_buf, bool multibyte)
   return workbuf;
 }
 
-/* Only the outermost decoder owns the reservation.  Keep its base
-   alive even if a callback kills the indirect view.  */
+/* Keep the destination identity stable through nested conversions.
+   The input has its own lifetime, independent of every buffer view.  */
 static void
-release_decoder_input (Lisp_Object owner)
+finish_file_decode (Lisp_Object owner)
 {
-  XBUFFER (owner)->own_text.inhibit_shrinking = false;
+  XBUFFER (owner)->own_text.decoding = false;
 }
 
 static void
-reserve_decoder_input (void)
+begin_file_decode (void)
 {
-  if (!current_buffer->text->inhibit_shrinking)
+  if (!current_buffer->text->decoding)
     {
       Lisp_Object owner;
       XSETBUFFER (owner, current_buffer->base_buffer
                   ? current_buffer->base_buffer : current_buffer);
-      record_unwind_protect (release_decoder_input, owner);
-      current_buffer->text->inhibit_shrinking = true;
+      record_unwind_protect (finish_file_decode, owner);
+      current_buffer->text->decoding = true;
     }
 }
 
@@ -8159,29 +7918,28 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   if (CODING_REQUIRE_DETECTION (coding))
     detect_coding (coding, NULL);
   attrs = CODING_ID_ATTRS (coding->id);
-  if (! disable_ascii_optimization
-      && ! coding->src_multibyte
-      && ! NILP (CODING_ATTR_ASCII_COMPAT (attrs))
-      && NILP (CODING_ATTR_POST_READ (attrs))
-      && NILP (get_translation_table (attrs, 0, NULL)))
-    {
+  bool identity = !disable_ascii_optimization && !coding->src_multibyte
+    && !NILP (CODING_ATTR_ASCII_COMPAT (attrs))
+    && NILP (get_translation_table (attrs, 0, NULL));
 #ifdef EMACS_CORE
-      /* Only the identity conversion can publish the input as-is.
-         BOM removal, newline conversion and malformed data still use
-         the decoder below.  */
-      if (bytes && coding->dst_multibyte
-          && EQ (CODING_ID_NAME (coding->id), Qutf_8_unix)
-          && CODING_UTF_8_BOM (coding) == utf_without_bom)
+  /* Post-read conversion runs against the published document.  It
+     does not require a mutable intermediate UTF-8 layout.  */
+  if (identity && bytes && coding->dst_multibyte
+      && coding->decoder == decode_coding_utf_8
+      && EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
+      && CODING_UTF_8_BOM (coding) == utf_without_bom)
+    {
+      ptrdiff_t n = try_insert_utf8_from_gap (bytes, coding->insert_before_markers);
+      if (n >= 0)
         {
-          ptrdiff_t n = try_insert_utf8_from_gap (bytes, coding->insert_before_markers);
-          if (n >= 0)
-            {
-              coding->produced = bytes;
-              coding->produced_char = n;
-              return Qnil;
-            }
+          coding->produced = bytes;
+          coding->produced_char = n;
+          return CODING_ATTR_POST_READ (attrs);
         }
+    }
 #endif
+  if (identity && NILP (CODING_ATTR_POST_READ (attrs)))
+    {
       ptrdiff_t chars = coding->head_ascii;
       if (chars < 0)
 	chars = check_ascii (coding);
@@ -8256,8 +8014,20 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   code_conversion_save (0, 0);
 
   coding->mode |= CODING_MODE_LAST_BLOCK;
-  reserve_decoder_input ();
+  /* Binding decoder hooks can collect, edit or discard the layout.
+     Finish borrowing the staging area before running any of them.  */
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  coding->source = detach_decoder_input (coding->src_bytes);
+#else
+  unsigned char *input = record_xmalloc (max (1, coding->src_bytes));
+  memcpy (input, GAP_END_ADDR - coding->src_bytes, coding->src_bytes);
+  coding->source = input;
+#endif
+  coding->src_object = Qnil;
+  coding->src_pos = coding->src_pos_byte = 0;
+  begin_file_decode ();
   decode_coding (coding, NULL);
+  coding->source = NULL;
 
   return unbind_to (count, CODING_ATTR_POST_READ (attrs));
 }
@@ -9109,10 +8879,12 @@ decode_coding_object (struct coding_system *coding,
             move_gap_both (from, from_byte);
           need_marker_adjustment = emacs_markers_prepare_conversion
             (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-          reserve_decoder_input ();
-	  del_range_2 (from, from_byte, to, to_byte, false);
-	  coding->src_pos = -chars;
-	  coding->src_pos_byte = -bytes;
+          unsigned char *copy = record_xmalloc (max (1, bytes));
+          buffer_copy_bytes (current_buffer, from_byte, to_byte, copy);
+          coding->source = copy;
+          coding->src_object = Qnil;
+          coding->src_pos = coding->src_pos_byte = 0;
+          del_range_2 (from, from_byte, to, to_byte, false);
 #endif
 	}
       else
@@ -9202,7 +8974,6 @@ decode_coding_object (struct coding_system *coding,
   bool stage_output = BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
     && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
     && (NILP (src_object) || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
-    && !XBUFFER (dst_object)->text->inhibit_shrinking
     && buffer_storage_rope (XBUFFER (dst_object));
   /* Use the pinned version across destination hooks.  Borrow movable
      string bytes only now, after hooks that can mutate them or run GC.  */
@@ -9606,8 +9377,7 @@ encode_coding_object (struct coding_system *coding,
   if (same_buffer
       || (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
           && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
-          && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
-          && !XBUFFER (dst_object)->text->inhibit_shrinking))
+          && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)))
     {
       eassert (!same_buffer || (!coding->insert_before_markers
                                 && EQ (src_object, Fcurrent_buffer ())));

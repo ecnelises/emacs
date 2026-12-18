@@ -464,6 +464,30 @@
               (princ (format "%d records decode %.3f ms undo %.3f ms\n"
                              count up ms)))))))))
 
+(defun core-benchmark-unindexed-switch (count)
+  "Turn COUNT raw mixed records into binary without a previous index."
+  (let* ((data (apply #'concat (make-list count
+                         (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))))
+         (expected (encode-coding-string data 'utf-8-unix))
+         samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (internal--materialize-buffer-view t)
+        (insert data)
+        (when (internal--buffer-view-deferred-p t) (error "Expected raw input"))
+        (goto-char (1+ (* 3 (/ count 2))))
+        (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max) 768))))
+          (garbage-collect)
+          (let ((start (current-time)))
+            (set-buffer-multibyte nil)
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (and (equal (buffer-string) expected)
+                       (= (point) (1+ (* 8 (/ count 2))))
+                       (equal (mapcar #'marker-position marks)
+                              (number-sequence 1 (point-max) 2048)))
+            (error "Wrong unindexed switch")))))
+    (princ (format "%d records median %.3f ms\n" count (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-mixed-switch (count)
   "Time binary conversion of COUNT mixed records with live markers."
   (let* ((record (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))
@@ -1564,6 +1588,32 @@ Run once per process under /usr/bin/time -l for peak memory."
                 (error "Incorrect %s delivery for %s" mode coding)))))
       (delete-file path))
     (princ (format "%s %s median %.3f ms\n" coding mode (nth 2 (sort samples #'<))))))
+
+(defun core-benchmark-decoder-input (kib &optional general)
+  "Read KIB KiB of UTF-8 with a post-read hook.  GENERAL forces conversion."
+  (unless (coding-system-p 'core-bench-post)
+    (define-coding-system 'core-bench-post "Benchmark general conversion."
+      :coding-type 'utf-8 :mnemonic ?U :charset-list '(unicode)
+      :post-read-conversion 'identity))
+  (let* ((disable-ascii-optimization general)
+         (text (make-string (* kib 512) ?é))
+         (coding-system-for-write 'utf-8-unix)
+         (coding-system-for-read 'core-bench-post-unix)
+         (file (make-temp-file "decoder-" nil nil text))
+         samples)
+    (unwind-protect
+        (progn
+          (dotimes (_ 7)
+            (with-temp-buffer
+              (internal--materialize-buffer-view t)
+              (garbage-collect)
+              (let ((start (current-time)))
+                (insert-file-contents file)
+                (push (* 1000 (float-time (time-since start))) samples))
+              (unless (equal (buffer-string) text)
+                (error "Incorrect decoder result"))))
+          (princ (format "%d KiB median %.3f ms\n" kib (nth 3 (sort samples #'<)))))
+      (delete-file file))))
 
 (defun core-benchmark-file-decode (mib &optional process detect mixed)
   "Insert 64 KiB of UTF-16LE at the midpoint of a MIB MiB document.

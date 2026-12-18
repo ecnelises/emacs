@@ -656,7 +656,7 @@ even if it is dead.  The return value is never nil.  */)
   BUF_OVERLAY_UNCHANGED_MODIFIED (b) = 1;
   BUF_END_UNCHANGED (b) = 0;
   BUF_BEG_UNCHANGED (b) = 0;
-  b->text->inhibit_shrinking = false;
+  b->text->decoding = false;
   b->text->redisplay = false;
 
   b->newline_cache = 0;
@@ -1901,8 +1901,7 @@ compact_buffer (struct buffer *buffer)
       if (!EQ (BVAR(buffer, undo_list), Qt))
 	truncate_undo_list (buffer);
 
-      if (!buffer->text->inhibit_shrinking)
-        compact_buffer_gap (buffer);
+      compact_buffer_gap (buffer);
       BUF_COMPACT (buffer) = BUF_MODIFF (buffer);
     }
 }
@@ -2604,10 +2603,10 @@ results, see Info node `(elisp)Swapping Text'.  */)
   if (!BUFFER_LIVE_P (other_buffer))
     error ("Cannot swap a dead buffer's text");
 
-  /* Decoder input occupies invisible bytes owned by this layout.  */
+  /* Keep decoder output associated with the original document.  */
   if (other_buffer != current_buffer
-      && (current_buffer->text->inhibit_shrinking
-          || other_buffer->text->inhibit_shrinking))
+      && (current_buffer->text->decoding
+          || other_buffer->text->decoding))
     error ("Cannot swap buffer text during decoding");
 
   /* Actually, it probably works just fine.
@@ -2839,7 +2838,6 @@ prepare_utf8_buffer (void)
   size_t left = GPT_BYTE - BEG_BYTE, right = Z_BYTE - GPT_BYTE, allocated;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (current_buffer->text->mapped_bytes
-      && !current_buffer->text->inhibit_shrinking
       && left + right >= BUFFER_VIEW_DEFER_THRESHOLD)
     s->rope = take_buffer_mapping (left, GAP_SIZE, right, SIZE_MAX, &allocated, false);
   else
@@ -2878,24 +2876,29 @@ promote_utf8_buffer (Lisp_Object root)
 #endif
 
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-/* Each original byte is one character, even when several bytes together
-   spell valid UTF-8.  Build the result before changing any view state.  */
+/* Index an unversioned layout before changing any view state.  When
+   escaping binary input each original byte is one character, even
+   when several bytes together spell valid UTF-8.  */
 static Lisp_Object
-escape_binary_buffer (void)
+index_switch_input (bool escape)
 {
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
   struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
-  ptrdiff_t a = count_size_as_multibyte (left.data, left.size);
-  ptrdiff_t b = count_size_as_multibyte (right.data, right.size);
+  ptrdiff_t a = escape ? count_size_as_multibyte (left.data, left.size) : left.size;
+  ptrdiff_t b = escape ? count_size_as_multibyte (right.data, right.size) : right.size;
   if (a > BUF_BYTES_MAX - BEG_BYTE - b)
     buffer_overflow ();
   size_t allocated;
-  s->rope = emacs_rope_storage_copy (NULL, 0, 0, left, right, true,
+  s->rope = emacs_rope_storage_copy (NULL, 0, 0, left, right, escape,
                                      Z - BEG, a + b, &allocated);
   if (!s->rope)
-    memory_full (a + b);
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (a + b);
+      error ("Cannot convert non-Unicode characters to binary");
+    }
   return detached_snapshot (s, allocated);
 }
 
@@ -2983,7 +2986,8 @@ DEFUN ("set-buffer-multibyte", Fset_buffer_multibyte, Sset_buffer_multibyte,
        doc: /* Set the multibyte flag of the current buffer to FLAG.
 If FLAG is t, decode UTF-8, preserving malformed bytes individually
 as eight-bit characters.
-If FLAG is nil, this makes the buffer a single-byte buffer.
+If FLAG is nil, make the buffer unibyte.  Legacy non-Unicode
+characters other than raw byte escapes must be converted first.
 In these cases, the buffer contents remain unchanged as a sequence of
 bytes but the contents viewed as characters do change.
 If FLAG is `to', this makes the buffer a multibyte buffer by changing
@@ -3002,7 +3006,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 {
   struct emacs_marker *tail, *markers;
   Lisp_Object btail, other;
-  ptrdiff_t begv, zv;
   bool narrowed = (BEG != BEGV || Z != ZV);
   bool modified_p = !NILP (Fbuffer_modified_p (Qnil));
   Lisp_Object old_undo = BVAR (current_buffer, undo_list);
@@ -3030,18 +3033,26 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   struct binary_position_map positions = {0};
   Lisp_Object escaped = Qnil;
   unsigned char *binary = NULL;
-  if (initialized && Z != BEG && !current_buffer->text->inhibit_shrinking)
+  Lisp_Object indexed = Qnil;
+  if (Z != BEG)
     {
       if (!NILP (flag) && !EQ (flag, Qt))
         {
-          escaped = escape_binary_buffer ();
+          escaped = index_switch_input (true);
           byte_switch = true;
         }
-      else if (NILP (flag) && !unicode)
+      else if (NILP (flag) && !unicode && Z != Z_BYTE)
         {
           const struct emacs_rope *root = buffer_storage_rope (current_buffer);
           struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
-          if (root)
+          if (!root)
+            {
+              indexed = index_switch_input (false);
+              root = XSNAPSHOT (indexed)->rope;
+              if (emacs_rope_has_byte8 (root))
+                record_gc_roots (&indexed, 1);
+            }
+          if (emacs_rope_has_byte8 (root))
             {
               ptrdiff_t n = binary_width (root, 0, Z - BEG);
               if (n == Z - BEG)
@@ -3093,11 +3104,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   /* If the cached position is for this buffer, clear it out.  */
   clear_charpos_cache (current_buffer);
 
-  if (NILP (flag))
-    begv = BEGV_BYTE, zv = ZV_BYTE;
-  else
-    begv = BEGV, zv = ZV;
-
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
@@ -3110,7 +3116,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
          Both copying decoders accept scalars spanning the two runs.  */
       bool align = true;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-      align = !initialized || current_buffer->text->inhibit_shrinking;
+      align = false;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
       align |= NILP (raw) && current_buffer->text->mapped_bytes
         && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD;
@@ -3131,10 +3137,10 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
         }
 
 #ifdef EMACS_CORE
-      if (initialized && NILP (raw))
+      if (NILP (raw))
         strict = prepare_utf8_buffer ();
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-      if (initialized && NILP (strict) && !current_buffer->text->inhibit_shrinking)
+      if (NILP (strict))
         {
           struct Lisp_Snapshot *s
             = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -3183,14 +3189,12 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   else if (byte_switch)
     {
       switch_byte_storage (escaped, binary, map);
-      SAFE_FREE ();
+      unbind_to (sa_count, Qnil);
     }
 #endif
   else if (NILP (flag))
     {
-      ptrdiff_t pos, stop;
-      unsigned char *p;
-
+      /* The binary layout already contains exactly the output bytes.  */
       bset_enable_multibyte_characters (current_buffer, Qnil);
 
       Z = Z_BYTE;
@@ -3199,14 +3203,12 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
       GPT = GPT_BYTE;
       TEMP_SET_PT_BOTH (PT_BYTE, PT_BYTE);
 
-
       for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
 	emacs_marker_at (tail)->charpos = emacs_marker_at (tail)->bytepos;
 
-      /* A complete Unicode root excludes escaped raw bytes.  */
-      pos = BEG;
-      stop = GPT;
-      p = BEG_ADDR;
+#ifndef HAVE_DEFERRED_BUFFER_VIEW
+      ptrdiff_t pos = BEG, stop = GPT;
+      unsigned char *p = BEG_ADDR;
       while (!unicode)
 	{
 	  if (pos == stop)
@@ -3229,10 +3231,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 	      p = GAP_END_ADDR;
 	      *p++ = c;
 	      pos++;
-	      if (begv > pos)
-		begv -= bytes;
-	      if (zv > pos)
-		zv -= bytes;
 	      stop = Z;
 	    }
 	  else
@@ -3241,13 +3239,13 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 	      p += bytes, pos += bytes;
 	    }
 	}
+#endif
     }
   else
     {
-      ptrdiff_t pt = PT;
-      ptrdiff_t pos, stop;
-      unsigned char *p, *pend;
-
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+      promote_utf8_buffer (strict);
+#else
 #ifdef EMACS_CORE
       if (!NILP (strict))
         {
@@ -3255,7 +3253,9 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           goto remap_markers;
         }
 #endif
-
+      ptrdiff_t pt = PT;
+      ptrdiff_t pos, stop;
+      unsigned char *p, *pend;
       ptrdiff_t expanded = 0;
       /* Make the buffer contents valid as multibyte by converting
 	 8-bit characters to multibyte form.  */
@@ -3297,10 +3297,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 	      /* Now the gap is after the just inserted data.  */
 	      pos = GPT;
 	      p = GAP_END_ADDR;
-	      if (pos <= begv)
-		begv += bytes;
-	      if (pos <= zv)
-		zv += bytes;
 	      if (pos <= pt)
 		pt += bytes;
 	      pend = Z_ADDR;
@@ -3346,6 +3342,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 #ifdef EMACS_CORE
     remap_markers:
 #endif
+#endif /* !HAVE_DEFERRED_BUFFER_VIEW */
       tail = markers = BUF_MARKERS (current_buffer);
 
       /* This prevents BYTE_TO_CHAR (that is, buf_bytepos_to_charpos) from
@@ -5262,10 +5259,60 @@ release_buffer_layout (struct buffer *b)
 }
 
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+struct decoder_mapping
+{
+  unsigned char *base;
+  size_t size;
+};
+
+static void
+release_decoder_mapping (void *arg)
+{
+  struct decoder_mapping *mapping = arg;
+  if (munmap (mapping->base, mapping->size) != 0)
+    emacs_abort ();
+}
+#endif
+
+/* The caller's unwind scope owns the returned bytes.  Empty buffers
+   can give up the entire allocation, including an anonymous mapping.
+   Otherwise retain only the unpublished input, never the document.  */
+const unsigned char *
+detach_decoder_input (ptrdiff_t bytes)
+{
+  eassert (0 <= bytes && bytes <= GAP_SIZE);
+  if (!bytes)
+    return (const unsigned char *) "";
+  struct buffer_text *text = current_buffer->text;
+  if (Z != BEG || pdumper_object_p (text->beg))
+    {
+      unsigned char *copy = record_xmalloc (bytes);
+      memcpy (copy, GAP_END_ADDR - bytes, bytes);
+      return copy;
+    }
+
+  const unsigned char *input = GAP_END_ADDR - bytes;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (text->mapped_bytes)
+    {
+      struct decoder_mapping *mapping = record_xmalloc (sizeof *mapping);
+      mapping->base = text->beg;
+      mapping->size = text->mapped_bytes;
+      record_unwind_protect_ptr (release_decoder_mapping, mapping);
+      text->mapped_bytes = 0;
+    }
+  else
+#endif
+    record_unwind_protect_ptr (xfree, text->beg);
+  text->beg = NULL;
+  return input;
+}
+
 void
 discard_buffer_view (struct buffer *b)
 {
-  if (b->text->beg && !b->text->inhibit_shrinking)
+  if (b->text->beg)
     {
       block_input ();
       release_buffer_layout (b);
@@ -5278,7 +5325,7 @@ void
 resize_buffer_view (struct buffer *b, ptrdiff_t delta,
                     ptrdiff_t pos, ptrdiff_t byte)
 {
-  eassert (!b->text->inhibit_shrinking && BUF_GAP_SIZE (b) + delta >= 0);
+  eassert (BUF_GAP_SIZE (b) + delta >= 0);
   block_input ();
   if (b->text->beg)
     release_buffer_layout (b);

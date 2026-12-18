@@ -2852,7 +2852,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       if (buffer->own_text.intervals)
         dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.intervals);
       dump_marker_link (ctx, buffer, &buffer->own_text.markers);
-      DUMP_FIELD_COPY (out, buffer, own_text.inhibit_shrinking);
+      DUMP_FIELD_COPY (out, buffer, own_text.decoding);
       DUMP_FIELD_COPY (out, buffer, own_text.redisplay);
     }
 

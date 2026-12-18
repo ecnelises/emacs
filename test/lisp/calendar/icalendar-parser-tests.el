@@ -1818,6 +1818,25 @@ END:VCALENDAR
 
 
 ;; Tests from real world data:
+(ert-deftest ipt:unfold-byte-boundaries ()
+  (with-temp-buffer
+    (insert (string (unibyte-char-to-multibyte 255)) "p")
+    (let ((start (point)))
+      (insert (string (unibyte-char-to-multibyte #xc3)) "\r\n "
+              (string (unibyte-char-to-multibyte #xa9)))
+      (should (= (ical:unfold-region start (point)) (1+ start)))
+      (should enable-multibyte-characters)
+      (should (equal (buffer-string)
+                     (string (unibyte-char-to-multibyte 255) ?p ?é))))))
+
+(ert-deftest ipt:unfold-restores-mode-after-error ()
+  (with-temp-buffer
+    (insert "中\n x")
+    (let ((ical:pre-unfolding-hook (list (lambda () (error "Stop unfolding")))))
+      (should-error (ical:unfold-region 1 (point-max))))
+    (should enable-multibyte-characters)
+    (should (equal (buffer-string) "中\n x"))))
+
 (ert-deftest ipt:decode-after-unfolding ()
   (let ((file (make-temp-file "unfold" nil ".ics"))
         buffer)

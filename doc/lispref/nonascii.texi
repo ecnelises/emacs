@@ -325,6 +325,13 @@ Use @code{(set-buffer-multibyte 'to)} to keep one character per byte
 when another decoder will interpret the data.  For example, the two
 bytes C3 A9 become one character with @code{t} and two with @code{'to}.
 
+Before switching to unibyte representation, convert any legacy
+non-Unicode characters to Unicode.  The default storage backend signals
+an error for such characters, except for raw byte escapes.  To keep
+track of a region through this change, use markers.  The positions
+returned by @code{position-bytes} include internal escape bytes that
+disappear during conversion.
+
 This function leaves the buffer contents unchanged when viewed as a
 sequence of bytes.  As a consequence, it can change the contents
 viewed as characters; for instance, a sequence of three bytes which is
