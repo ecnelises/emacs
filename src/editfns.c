@@ -3303,7 +3303,8 @@ to pass a buffer rather than a string as SOURCE argument.
 
 This function returns t if a non-destructive replacement could be
 performed.  Otherwise, i.e., if MAX-SECS was exceeded, it returns
-nil.
+nil.  If a before-change hook edits either compared text or makes a
+compared range inaccessible, signal an error before applying the diff.
 
 SOURCE can also be a function that will be called with no arguments
 and with current buffer narrowed to BEG..END, and should return
@@ -3521,9 +3522,31 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
      modification hooks, because then they don't want that.  */
   if (!compare_only && !inhibit_modification_hooks)
     {
+      /* The edit script uses coordinates in both original texts.
+         Property changes alone do not invalidate those coordinates.  */
+      modiff_count version_a = CHARS_MODIFF, version_b = BUF_CHARS_MODIFF (b);
       prepare_to_modify_buffer (min_a, min_a + total_a, NULL);
+      if (current_buffer != a || CHARS_MODIFF != version_a
+          || min_a < BEGV || min_a + total_a > ZV)
+        error ("Destination changed after region comparison");
+      if (!BUFFER_LIVE_P (b) || BUF_CHARS_MODIFF (b) != version_b
+          || min_b < BUF_BEGV (b) || min_b + total_b > BUF_ZV (b))
+        error ("Source changed after region comparison");
       specbind (Qinhibit_modification_hooks, Qt);
       modification_hooks_inhibited = true;
+    }
+
+  /* An indirect source can share the destination text.  A later
+     change applied first can shift an earlier source run.  Keep the
+     compared middle and its properties stable until the last edit.  */
+  if (!compare_only && size_b && a->text == b->text)
+    {
+      source_buffer = code_conversion_save (
+        true, !NILP (BVAR (b, enable_multibyte_characters)));
+      set_buffer_internal (XBUFFER (source_buffer));
+      insert_from_buffer (b, ctx.beg_b, size_b, false);
+      ctx.beg_b = BEG;
+      set_buffer_internal (a);
     }
 
   ptrdiff_t i = size_a;

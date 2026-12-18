@@ -8,6 +8,75 @@
 (require 'ert)
 (require 'ert-x)
 
+(ert-deftest core-rope-diff-reentrant-preparation ()
+  (dolist (action '(source destination source-narrow destination-narrow
+                    kill-source properties))
+    (with-temp-buffer
+      (insert "aXcY𠀀")
+      (let ((source (current-buffer)))
+        (with-temp-buffer
+          (insert "abcZ𠀀")
+          (let ((before-change-functions
+                 (list (lambda (&rest _)
+                         (pcase action
+                           ('source
+                            (with-current-buffer source
+                              (goto-char 1) (insert "Q")))
+                           ('destination (goto-char 1) (insert "Q"))
+                           ('source-narrow
+                            (with-current-buffer source (narrow-to-region 2 5)))
+                           ('destination-narrow (narrow-to-region 2 5))
+                           ('kill-source (kill-buffer source))
+                           ('properties (put-text-property 1 2 'face 'bold)))
+                         (garbage-collect)))))
+            (if (eq action 'properties)
+                (progn
+                  (should (replace-region-contents 1 6 source))
+                  (should (eq (get-text-property 1 'face) 'bold))
+                  (should (equal (buffer-string) "aXcY𠀀")))
+              (should-error (replace-region-contents 1 6 source))
+              (widen)
+              (should (equal (buffer-string)
+                             (if (eq action 'destination) "QabcZ𠀀" "abcZ𠀀")))
+              (unless (eq action 'kill-source)
+                (with-current-buffer source
+                  (widen)
+                  (should (equal (buffer-string)
+                                 (if (eq action 'source) "QaXcY𠀀" "aXcY𠀀"))))))))))))
+
+(defun core-rope-diff--source-view (text a b indirect)
+  (with-temp-buffer
+    (insert text)
+    (let ((source (if indirect
+                      (make-indirect-buffer (current-buffer)
+                                            (generate-new-buffer-name " *alias*"))
+                    (generate-new-buffer " *copy*"))))
+      (unwind-protect
+          (progn
+            (with-current-buffer source
+              (unless indirect (insert text))
+              (narrow-to-region b (+ b 6)))
+            (buffer-enable-undo)
+            (let ((m (copy-marker (+ a 4))))
+              (should (replace-region-contents a (+ a 6) source))
+              (should (internal--buffer-view-deferred-p t))
+              (prog1 (list (buffer-string) (marker-position m) (position-bytes m))
+                (primitive-undo 1 buffer-undo-list)
+                (should (equal-including-properties (buffer-string) text)))))
+        (kill-buffer source)))))
+
+(ert-deftest core-rope-diff-shared-views ()
+  (dolist (text (list (copy-sequence "abcdefgbZcQhi")
+                      (concat "a漢cde𠀀g漢" (byte-to-string 255) "cQhi")))
+    (dotimes (i (length text))
+      (put-text-property i (1+ i) 'origin i text))
+    (cl-loop for a from 1 to 7 do
+             (cl-loop for b from 1 to 7 unless (= a b) do
+                      (let ((actual (core-rope-diff--source-view text a b t))
+                            (reference (core-rope-diff--source-view text a b nil)))
+                        (should (equal-including-properties (car actual) (car reference)))
+                        (should (equal (cdr actual) (cdr reference))))))))
+
 (ert-deftest core-rope-diff-middle ()
   (let* ((raw (string (unibyte-char-to-multibyte 255)))
          (prefix (concat (make-string 65536 ?𠀀) raw))

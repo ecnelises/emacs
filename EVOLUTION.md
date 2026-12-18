@@ -1205,11 +1205,19 @@ prefixes and suffixes before allocating the diff workspace. If a timed
 comparison expires, a vector source now contributes only its specified
 range. Pass the buffer itself to request all accessible text. See
 [diff timings and memory](BUFFER.md#comparing-and-replacing-live-ranges).
-Each changed range publishes a new root before after-change hooks. The source gap stays put when reading a
-different buffer. Replacement can signal an error if the source dies,
-its range becomes invalid or text changes during undo preparation.
+Each changed range publishes a new root before after-change hooks.
+The source gap stays put when reading a different buffer. Replacement
+can signal an error if the source dies, its range becomes invalid or
+text changes during undo preparation.
 Keep fontification hooks from changing either buffer's text during
 that step. Existing Elisp positions and Scheme offsets still apply.
+
+A before-change hook that edits either compared buffer or hides part
+of the compared range now aborts the diff before the first edit.
+Defer those changes to an after-change hook, or restart the comparison
+with fresh bounds after the hook finishes. A hook may still update
+properties. Indirect sources now retain the compared source text while
+applying multiple changes. No Scheme signature changed.
 
 A narrowed transaction selects the current full root when available.
 It checks every range against the view before translating offsets to the

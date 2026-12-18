@@ -2078,6 +2078,21 @@ Before and after hooks still receive the original full replacement bounds.
 The working set can still scale with both input lengths when changes
 span the entire document or either root is missing.
 
+After the before-change hooks return, the editor checks both text
+revisions and verifies that the original ranges remain accessible.
+A failed check signals an error before applying the script. Edits made
+by the hook itself survive. Property changes alone keep the script
+valid. If an indirect source shares the destination text, the editor
+stages the source middle and its properties in a temporary buffer.
+A replacement near the end can otherwise shift an earlier source
+range. For example, replacing the first six characters of
+`abcdefgbZcQhi` with characters 6 through 11 should yield
+`fgbZcQgbZcQhi`. Reading the changing source produced
+`gbbQcQgbZcQhi`. The regression suite compares 84 pairs of views
+against independent source buffers, including properties and undo.
+Individual runs still commit separately. A later undo callback failure
+can leave earlier changes applied.
+
 On this Mac the following median command times cover three fresh pairs
 of independent buffers per row, with undo and profiling enabled. Two
 equal runs of supplementary Han surround 漢 in the destination and 語a
