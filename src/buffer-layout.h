@@ -2,8 +2,8 @@
 #ifndef EMACS_BUFFER_LAYOUT_H
 #define EMACS_BUFFER_LAYOUT_H
 
-/* Private compatibility writers.  A writable address can allocate and
-   populate an entire layout.  Never keep one across GC, publication
+/* Private compatibility writers.  Call materialize_buffer_view explicitly
+   before accessing a deferred layout.  Never keep pointers across GC, publication
    or callbacks.  Readers use buffer_read_at, buffer_copy_bytes or a
    text_reader instead.  */
 enum { GAP_BYTES_DFL = 2000, GAP_BYTES_MIN = 20 };
@@ -23,8 +23,7 @@ static void materialize_buffer_view (struct buffer *);
 static inline unsigned char *
 buffer_view_address (struct buffer *b)
 {
-  if (!b->text->beg && BUFFER_LIVE_P (b))
-    materialize_buffer_view (b);
+  eassert (b->text->beg);
   return b->text->beg;
 }
 

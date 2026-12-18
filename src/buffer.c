@@ -1009,29 +1009,13 @@ set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte,
     {
       struct itree_node * const node = *nodes;
 
-      if (multibyte && map)
+      if (multibyte)
         {
           ptrdiff_t begin = itree_node_begin (tree, node);
           ptrdiff_t end = itree_node_end (tree, node);
           itree_node_set_region (tree, node,
                                  buffer_decoded_position (map, begin),
                                  buffer_decoded_position (map, end));
-        }
-      else if (multibyte)
-        {
-          ptrdiff_t begin = itree_node_begin (tree, node);
-          ptrdiff_t end = itree_node_end (tree, node);
-
-          /* This models the behavior of markers.  (The behavior of
-             text-intervals differs slightly.) */
-          while (begin < Z_BYTE
-                 && !CHAR_HEAD_P (FETCH_BYTE (begin)))
-            begin++;
-          while (end < Z_BYTE
-                 && !CHAR_HEAD_P (FETCH_BYTE (end)))
-            end++;
-          itree_node_set_region (tree, node, BYTE_TO_CHAR (begin),
-                                    BYTE_TO_CHAR (end));
         }
       else
         {
@@ -2519,42 +2503,6 @@ validate_region (Lisp_Object *b, Lisp_Object *e)
   *e = make_fixnum (end);
 }
 
-/* Advance BYTE_POS up to a character boundary
-   and return the adjusted position.  */
-
-ptrdiff_t
-advance_to_char_boundary (ptrdiff_t byte_pos)
-{
-  int c;
-
-  if (byte_pos == BEG)
-    /* Beginning of buffer is always a character boundary.  */
-    return BEG;
-
-  c = FETCH_BYTE (byte_pos);
-  if (! CHAR_HEAD_P (c))
-    {
-      /* We should advance BYTE_POS only when C is a constituent of a
-         multibyte sequence.  */
-      ptrdiff_t orig_byte_pos = byte_pos;
-
-      do
-	{
-	  byte_pos--;
-	  c = FETCH_BYTE (byte_pos);
-	}
-      while (! CHAR_HEAD_P (c) && byte_pos > BEG);
-      byte_pos += next_char_len (byte_pos);
-      if (byte_pos < orig_byte_pos)
-	byte_pos = orig_byte_pos;
-      /* If C is a constituent of a multibyte sequence, BYTE_POS was
-         surely advance to the correct character boundary.  If C is
-         not, BYTE_POS was unchanged.  */
-    }
-
-  return byte_pos;
-}
-
 static void
 swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
 {
@@ -2581,7 +2529,7 @@ snapshot_for_swap (struct buffer *from)
     {
       /* A stale or partial root cannot travel with the layout.  */
       if (BUF_Z (from) != BEG)
-        (void) buffer_view_address (from);
+        materialize_buffer_view (from);
       return Qnil;
     }
   struct Lisp_Snapshot *s
@@ -2807,10 +2755,24 @@ buffer_binary_position (const struct binary_position_map *map, ptrdiff_t pos)
   return CHAR_TO_BYTE (pos);
 }
 
+/* All coordinates still refer to the binary input.  Consult only the
+   published UTF-8 index, never the partially converted marker chain.  */
+static ptrdiff_t
+decoded_utf8_position (const struct emacs_rope *root, ptrdiff_t *byte)
+{
+  size_t offset = *byte - BEG_BYTE, character;
+  if (!emacs_rope_ceil_position (root, &offset, &character))
+    emacs_abort ();
+  *byte = BEG_BYTE + offset;
+  return BEG + character;
+}
+
 ptrdiff_t
 buffer_decoded_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
-  eassert (map && map->ranks && BEG <= pos && pos <= map->binary_end);
+  if (!map)
+    return decoded_utf8_position (current_buffer_rope (), &pos);
+  eassert (map->ranks && BEG <= pos && pos <= map->binary_end);
   return BEG + emacs_decode_position (map->ranks, pos - BEG);
 }
 
@@ -2846,7 +2808,7 @@ install_buffer_snapshot (Lisp_Object result, ptrdiff_t origin)
      capture must leave the rest of the old text available.  */
   bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
   if (!complete)
-    (void) buffer_view_address (owner);
+    materialize_buffer_view (owner);
   owner->snapshot_restriction_ = Qnil;
   owner->snapshot_mixed_ = Qnil;
   owner->snapshot_root_ = result;
@@ -3000,7 +2962,7 @@ storage fixture in an empty base buffer.  Return nil.  */)
   check_buffer_writer ();
   if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer))
     error ("Expected an empty base buffer");
-  buffer_view_address (current_buffer);
+  materialize_buffer_view (current_buffer);
   if (!NILP (unindex))
     publish_buffer_root (current_buffer, Qnil);
   return Qnil;
@@ -3103,11 +3065,17 @@ promote_utf8_buffer (Lisp_Object root)
   bset_enable_multibyte_characters (current_buffer, Qt);
   publish_buffer_splice (root);
   ZV = Z;
-  size_t point;
-  ptrdiff_t byte = advance_to_char_boundary (PT_BYTE);
-  if (!emacs_rope_character_at_byte (XSNAPSHOT (root)->rope, byte - BEG_BYTE, &point))
-    emacs_abort ();
-  TEMP_SET_PT_BOTH (BEG + point, byte);
+  const struct emacs_rope *rope = XSNAPSHOT (root)->rope;
+  ptrdiff_t byte = PT_BYTE;
+  ptrdiff_t point = decoded_utf8_position (rope, &byte);
+  TEMP_SET_PT_BOTH (point, byte);
+
+  for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+    if (!emacs_marker_active (m, &current_buffer->view))
+      {
+        struct emacs_location *at = emacs_marker_at (m);
+        at->charpos = decoded_utf8_position (rope, &at->bytepos);
+      }
 }
 
 /* Index an unversioned layout before changing any view state.  When
@@ -3118,6 +3086,7 @@ index_switch_input (bool escape)
 {
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  materialize_buffer_view (current_buffer);
   struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
   struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
   ptrdiff_t a = escape ? count_size_as_multibyte (left.data, left.size) : left.size;
@@ -3230,7 +3199,7 @@ static Lisp_Object
 set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 {
   check_buffer_writer ();
-  struct emacs_marker *tail, *markers;
+  struct emacs_marker *tail;
   Lisp_Object btail, other;
   bool narrowed = (BEG != BEGV || Z != ZV);
   bool modified_p = !NILP (Fbuffer_modified_p (Qnil));
@@ -3321,7 +3290,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
         }
     }
   if (!byte_switch && Z != BEG)
-    (void) BEG_ADDR;
+    materialize_buffer_view (current_buffer);
   /* If the cached position is for this buffer, clear it out.  */
   clear_charpos_cache (current_buffer);
 
@@ -3419,27 +3388,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   else
     {
       promote_utf8_buffer (strict);
-      tail = markers = BUF_MARKERS (current_buffer);
-
-      /* This prevents BYTE_TO_CHAR (that is, buf_bytepos_to_charpos) from
-	 getting confused by the markers that have not yet been updated.
-	 It is also a signal that it should never create a marker.  */
-      BUF_MARKERS (current_buffer) = NULL;
-
-      for (; tail; tail = tail->next)
-	{
-	  emacs_marker_at (tail)->bytepos = advance_to_char_boundary (emacs_marker_at (tail)->bytepos);
-	  emacs_marker_at (tail)->charpos = BYTE_TO_CHAR (emacs_marker_at (tail)->bytepos);
-	}
-
-      /* Make sure no markers were put on the chain
-	 while the chain value was incorrect.  */
-      if (BUF_MARKERS (current_buffer))
-	emacs_abort ();
-
-      BUF_MARKERS (current_buffer) = markers;
-
-      /* Character and byte lookups can now use the new marker chain.  */
       set_intervals_multibyte (true, NULL, Z_BYTE);
       set_overlays_multibyte (true, NULL);
     }
@@ -4804,7 +4752,7 @@ void
 prepare_unindexed_write (void)
 {
   check_buffer_writer ();
-  (void) buffer_view_address (current_buffer);
+  materialize_buffer_view (current_buffer);
 }
 
 /* Neither allocate nor expose a mutable pointer to the caller.  */
@@ -4863,6 +4811,8 @@ buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
 static void
 materialize_buffer_view (struct buffer *b)
 {
+  if (b->text->beg || !BUFFER_LIVE_P (b))
+    return;
   block_input ();
   struct buffer *owner = b->base_buffer ? b->base_buffer : b;
   Lisp_Object root = BVAR (owner, snapshot_mixed);
@@ -4956,6 +4906,7 @@ grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
   eassert (delta >= 0);
   block_input ();
   void *p;
+  materialize_buffer_view (b);
   unsigned char *old_beg = buffer_view_address (b);
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
@@ -5099,7 +5050,7 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
       resize_buffer_view (current_buffer, growth, from, from_byte);
       return;
     }
-  (void) BEG_ADDR;
+  materialize_buffer_view (current_buffer);
   if (GPT < from)
     move_buffer_split (current_buffer, from, from_byte);
   else if (GPT > to)
@@ -5151,7 +5102,7 @@ reserve_unindexed_splice (struct buffer_splice edit)
 {
   prepare_edit_space (edit.from, edit.from_byte, edit.to, edit.to_byte,
                       edit.bytes);
-  (void) BEG_ADDR;
+  materialize_buffer_view (current_buffer);
 }
 
 /* The split is inside the old interval.  The interval plus its spare

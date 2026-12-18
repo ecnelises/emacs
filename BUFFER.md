@@ -7218,6 +7218,28 @@ checking a sparse string model, coordinate conversions, line ranges,
 longest lines, local copies and a per-edit allocation bound. The
 unchanged seed version stays live throughout.
 
+## UTF-8 promotion and writable views
+
+Strict UTF-8 promotion publishes the Rope before converting point,
+markers, interval boundaries and overlays. Each position uses a single
+leaf lookup. An offset inside a scalar rounds forward to its end.
+The marker chain remains attached throughout. The lossless decoder
+still needs its own rank map because escaping can change byte lengths.
+Elisp callers keep using `set-buffer-multibyte`. Neither Elisp nor
+Scheme needs a coordinate or API change.
+
+Private writable addresses now require an existing layout. Only an
+explicit call to `materialize_buffer_view` can restore a discarded
+layout from the Rope. Converting back to a writable binary buffer can
+still require the entire byte sequence.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el -f core-benchmark-marker-promotion`.
+For 4.5 MiB of mixed UTF-8 and 32,768 markers spaced 143 bytes apart,
+three fresh processes reported medians of 2.821, 2.947 and 2.897 ms
+at 384076f66f4 with the same driver, then 2.512, 2.587 and 2.597 ms.
+Each process timed eleven promotions and verified every marker outside
+the timed section.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -7229,7 +7251,7 @@ unchanged seed version stays live throughout.
    typing groups can also reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Investigate the initial construction cost on varied file contents.
-   Audit encoding switches and raw view recovery.
+   Measure peak memory during explicit conversion to binary.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

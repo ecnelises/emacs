@@ -6,6 +6,30 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-marker-promotion ()
+  "Time UTF-8 promotion with markers at boundaries and interior bytes."
+  (let* ((row (encode-coding-string "a漢🙂\n" 'utf-8-unix))
+         (text (apply #'concat (make-list 1024
+                                         (apply #'concat (make-list 512 row)))))
+         (gc-cons-threshold most-positive-fixnum)
+         times)
+    (dotimes (_ 11)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert text)
+        (let ((marks (cl-loop for i below 32768
+                              collect (copy-marker (1+ (* 143 i))))))
+          (let ((start (current-time)))
+            (set-buffer-multibyte t)
+            (push (float-time (time-since start)) times))
+          (cl-loop for m in marks for offset from 0 by 143
+                   unless (= (marker-position m)
+                             (+ 1 (* 4 (/ offset 9))
+                                (aref [0 1 2 2 2 3 3 3 3] (% offset 9))))
+                   do (error "Bad marker at byte %d" offset)))))
+    (princ (format "32768 markers median %.3f ms\n"
+                   (* 1000 (nth 5 (sort times #'<)))))))
+
 (defun core-benchmark-unibyte-case ()
   "Measure binary case conversion across an interior storage split."
   (let* ((unit (unibyte-string ?a ?B ?c ?_ ?x 255 0 ?\s))

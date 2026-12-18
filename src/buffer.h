@@ -159,10 +159,6 @@ extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
 
-/* For those very rare cases where you may have a "random" pointer into
-   the middle of a multibyte char, this moves to the next boundary.  */
-extern ptrdiff_t advance_to_char_boundary (ptrdiff_t byte_pos);
-
 /* Define the actual buffer data structures.  */
 
 /* This data structure stores the cache of a position and its line and

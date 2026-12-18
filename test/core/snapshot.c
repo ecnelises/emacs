@@ -1536,7 +1536,16 @@ byte_offsets (void)
       if (i && (data[i] & 0xc0) != 0x80)
         ++scalar;
       CHECK (emacs_rope_character_at_byte (rope, i, &pos) && pos == scalar);
+      size_t rounded = i, expected = i;
+      while (expected < n && (data[expected] & 0xc0) == 0x80)
+        ++expected;
+      CHECK (emacs_rope_ceil_position (rope, &rounded, &pos));
+      CHECK (rounded == expected && pos == scalar + (expected != i));
     }
+  size_t eof = n, invalid = SIZE_MAX;
+  CHECK (emacs_rope_ceil_position (rope, &eof, &pos) && eof == n && pos == count);
+  CHECK (!emacs_rope_ceil_position (rope, &invalid, &pos));
+  CHECK (invalid == SIZE_MAX && pos == count);
   CHECK (emacs_rope_character_at_byte (rope, n, &pos) && pos == count);
   CHECK (!emacs_rope_character_at_byte (rope, n + 1, &pos) && pos == count);
   CHECK (!emacs_rope_character_at_byte (rope, SIZE_MAX, &pos) && pos == count);

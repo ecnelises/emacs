@@ -297,6 +297,10 @@ bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
    byte maps to the same scalar as its leading byte.  */
 bool emacs_rope_character_at_byte (const struct emacs_rope *, size_t byte,
                                    size_t *character);
+/* Round *BYTE up to a character boundary and return its character offset.
+   EOF is valid.  Leave both outputs unchanged on failure.  */
+bool emacs_rope_ceil_position (const struct emacs_rope *, size_t *byte,
+                               size_t *character);
 /* Exact boundaries including EOF.  On failure leave the output untouched.  */
 bool emacs_rope_utf16_offset (const struct emacs_rope *, size_t character,
                               size_t *offset);

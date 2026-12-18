@@ -2431,9 +2431,7 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
         {
           /* Child lengths still refer to the original byte range.  */
           left_end_byte = start_byte + LEFT_TOTAL_LENGTH (i);
-          left_end = map
-            ? buffer_decoded_position (map, left_end_byte)
-            : BYTE_TO_CHAR (advance_to_char_boundary (left_end_byte));
+          left_end = buffer_decoded_position (map, left_end_byte);
         }
       else
 	{
@@ -2452,9 +2450,7 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
         {
           /* Child lengths still refer to the original byte range.  */
           right_start_byte = end_byte - RIGHT_TOTAL_LENGTH (i);
-          right_start = map
-            ? buffer_decoded_position (map, right_start_byte)
-            : BYTE_TO_CHAR (advance_to_char_boundary (right_start_byte));
+          right_start = buffer_decoded_position (map, right_start_byte);
         }
       else
 	{

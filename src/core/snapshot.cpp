@@ -3283,11 +3283,14 @@ emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
   return true;
 }
 
-bool
-emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *character)
+static bool
+character_at_byte (const emacs_rope *rope, size_t byte, size_t *character,
+                   size_t *ceiling)
 {
   if (!rope || !character || byte > rope->index.bytes ())
     return false;
+  if (ceiling)
+    *ceiling = byte;
   const auto &index = rope->index;
   if (byte == index.bytes ())
     *character = index.characters ();
@@ -3303,8 +3306,16 @@ emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *chara
         {
           auto base = leaf.prefix (offset, &Prefix::byte);
           auto data = leaf.data.get ();
-          while ((data[offset] & 0xc0) == 0x80)
-            --offset;
+          /* A leaf always contains whole characters.  */
+          if (ceiling)
+            {
+              while (offset < leaf.size && (data[offset] & 0xc0) == 0x80)
+                ++offset;
+              *ceiling = entry.end - leaf.size + offset;
+            }
+          else
+            while ((data[offset] & 0xc0) == 0x80)
+              --offset;
           size_t at = base.byte, starts = base.character;
           for (; offset - at >= 64; at += 64)
             starts += scalar_starts<64> (data + at);
@@ -3316,6 +3327,18 @@ emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *chara
         }
     }
   return true;
+}
+
+bool
+emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *character)
+{
+  return character_at_byte (rope, byte, character, nullptr);
+}
+
+bool
+emacs_rope_ceil_position (const emacs_rope *rope, size_t *byte, size_t *character)
+{
+  return byte && character_at_byte (rope, *byte, character, byte);
 }
 
 bool
