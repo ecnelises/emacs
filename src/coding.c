@@ -8402,7 +8402,7 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
   size_t allocated = 0;
   if (eol == EOL_SEEN_CRLF || eol == EOL_SEEN_CR)
     {
-      struct emacs_rope *old = part->rope;
+      const struct emacs_rope *old = part->rope;
       size_t extra;
       if (eol == EOL_SEEN_CRLF)
         part->rope = emacs_rope_storage_decode_crlf (old, &extra);

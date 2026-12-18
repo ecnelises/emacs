@@ -193,11 +193,18 @@ undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
       size_t first = span ? span->edit->start : from - BEG;
       size_t last = span ? span->edit->end : to - BEG;
       size_t allocated;
-      if (candidate && (from != BEG || to != Z))
+      if (!span && from == BEG && to == Z)
+        {
+          retain_snapshot_root (part, source, false);
+          allocated = 0;
+        }
+      else if (candidate && (from != BEG || to != Z))
         {
           struct Lisp_Snapshot *next
             = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-          next->rope = emacs_rope_storage_cut (source, first, last, &part->rope, &allocated);
+          struct emacs_rope *removed;
+          next->rope = emacs_rope_storage_cut (source, first, last, &removed, &allocated);
+          part->rope = removed;
           if (next->rope)
             XSETPSEUDOVECTOR (*candidate, next, PVEC_SNAPSHOT);
         }

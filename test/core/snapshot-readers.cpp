@@ -51,10 +51,10 @@ compare (const Snapshot &snapshot, const std::string &expected)
 static void
 rewrite_branches ()
 {
-  using Root = std::shared_ptr<const emacs_rope>;
+  using Root = RopeRef;
   auto own = [] (emacs_rope *p) {
     check (p != nullptr);
-    return Root (p, emacs_rope_release);
+    return Root (p);
   };
   constexpr size_t block = EMACS_ROPE_BLOCK_BYTES;
   std::string text (68 * block + 100, 'a');
@@ -294,7 +294,8 @@ rewrite_branches ()
       joined.get (), at, at, mixed.get (), at, at + 4, &bytes));
     check (emacs_rope_has_byte8 (copied.get ()) && copy (copied) == copy (mixed));
     check (emacs_rope_copied (copied.get ()) == 0);
-    auto shared = own (emacs_rope_storage_share (copied.get (), &bytes));
+    auto shared = RopeRef::retain (copied.get ());
+    check (shared == copied);
     copied.reset ();
     check (emacs_rope_has_byte8 (shared.get ()) && copy (shared) == copy (mixed));
     check (emacs_rope_shared_pages (shared.get ()) && !emacs_rope_copied (shared.get ()));
@@ -354,10 +355,10 @@ directory_branches ()
 {
   if (sizeof (size_t) < 8)
     return;
-  using Root = std::shared_ptr<const emacs_rope>;
+  using Root = RopeRef;
   auto own = [] (emacs_rope *p) {
     check (p != nullptr);
-    return Root (p, emacs_rope_release);
+    return Root (p);
   };
   constexpr size_t mib = 1 << 20;
   std::string seed (mib, 'x');
@@ -436,8 +437,38 @@ directory_branches ()
   std::jthread one (exercise, 17), two (exercise, 1337);
 }
 
+// Only reader-owned references remain after the barrier.  Exercise
+// concurrent retain/release and last-owner destruction on either thread.
+static void
+handoff ()
+{
+  const unsigned char bytes[] = "漢𠀀";
+  size_t allocated;
+  auto source = emacs_rope_from_utf8 (bytes, sizeof bytes - 1, &allocated);
+  check (source && !emacs_rope_retain (nullptr));
+  std::barrier ready (3);
+  auto read = [&ready] (RopeRef owned) {
+    ready.arrive_and_wait ();
+    for (int i = 0; i < 10000; ++i)
+      {
+        auto copy = owned;
+        auto same = RopeRef::retain (copy.get ());
+        check (same == owned);
+        copy.reset ();
+        owned = std::move (same);
+        check (!same && emacs_rope_end (owned.get ()).character == 2);
+        size_t off;
+        check (emacs_rope_byte_offset (owned.get (), 1, &off) && off == 3);
+      }
+  };
+  std::jthread a (read, RopeRef::retain (source)), b (read, RopeRef::retain (source));
+  emacs_rope_release (source);
+  ready.arrive_and_wait ();
+}
+
 int main ()
 {
+  handoff ();
   directory_branches ();
   rewrite_branches ();
   std::string original (32767, 'a');
@@ -449,6 +480,10 @@ int main ()
   auto read = [&, base] {
     Buffer branch (base);
     check (branch.snapshot ().text ().span (0).data () == base.text ().span (0).data ());
+    Transaction foreign (base);
+    foreign.insert (0, "!");
+    check (branch.snapshot ().revision () == base.revision ());
+    check (branch.commit (foreign) == Result::stale);
     Transaction edit (branch.snapshot ());
     edit.insert (32768, "分支");
     start.arrive_and_wait ();

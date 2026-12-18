@@ -6,6 +6,30 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-retain-root (mib count)
+  "Keep COUNT pairs of detached branches and full slices of MIB MiB alive."
+  (with-temp-buffer
+    (let* ((gc-cons-threshold most-positive-fixnum)
+           (n (ash mib 18))
+           (held (make-vector (* 2 count) nil))
+           times)
+      (insert (make-string n ?𠀀))
+      (let ((base (internal--buffer-snapshot)))
+        (dotimes (_ 7)
+          (fillarray held nil)
+          (garbage-collect)
+          (let ((start (current-time)))
+            (dotimes (i count)
+              (aset held i (cdr (internal--snapshot-branch base [])))
+              (aset held (+ count i) (internal--snapshot-slice base 0 n)))
+            (push (* 1000 (float-time (time-since start))) times))
+          (dolist (i (list 0 count (1- (* 2 count))))
+            (unless (and (zerop (internal--snapshot-copied-bytes (aref held i)))
+                         (equal "𠀀" (internal--snapshot-copy-text (aref held i) (1- n) n)))
+              (error "Incorrect retained root")))))
+      (princ (format "%d MiB %d pairs median %.3f ms\n"
+                     mib count (nth 3 (sort times #'<)))))))
+
 (defun core-benchmark-fragment-batch (mib shared)
   "Insert the same MIB MiB snapshot twice, using fragments if SHARED."
   (let* ((chars (ash mib 18))

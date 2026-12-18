@@ -1813,21 +1813,65 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-deletion-undo size))"
 ```
 
+### Native version ownership
+
+The C++ writer, Lisp snapshots and Tree-sitter jobs share one atomic
+owner count on each immutable native root. A private builder transfers
+its initial reference on publication. To replace the former
+`emacs_rope_storage_share` call, retain a live root with
+`emacs_rope_retain` and release the const pointer once per owner with
+`emacs_rope_release`. Retaining takes constant time without allocation.
+A thread launch or synchronized queue must still publish the reference
+to a reader. The last release destroys the native root on that thread.
+C++ uses [RopeRef](src/core/rope-ref.hpp) for this lifetime. Lisp uses
+its GC finalizer. A parser job releases its reference after parsing,
+including cancellation. A worker never needs a Lisp object.
+
+A detached branch without edits, a full slice, a swap and a full
+Unicode load into an empty buffer can all hold the same root. A large
+whole-buffer deletion outside a batch can retain this root in undo
+and restore it into the empty document. Property runs, cursor caches,
+copy counters, source identity and revision checks belong to the Lisp
+handle. The internal diagnostic `internal--snapshot-same-root-p` tests
+only native identity. Swapping back or undoing never revalidates an old
+proposal. Independent standalone writers still create distinct initial
+versions sharing the directory, so equal revision numbers on sibling
+branches cannot authorize cross-document edits. Clipped views still
+need an exact slice when exported. Rebuild native consumers and the
+editor dump. Elisp and Scheme callers need no changes.
+
+Run both Terminal executables with the same driver using
+`-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-retain-root 16 10000)'`.
+Each trial keeps 10,000 detached branches and 10,000 full slices of
+one 16 MiB root alive. Source creation, GC and checks are outside the
+timer. In ABBA order on macOS arm64, the seven-trial process medians
+were 2.906 and 2.953 ms at da6c83aa538, then 2.608 and 2.623 ms with
+retained roots. Each Lisp result still allocates a wrapper.
+
+As a separate check, build `buffer_bench` at each revision with
+Clang C++23, -O3 and -DNDEBUG and run `buffer_bench 1024` in ABBA order.
+Snapshot capture averaged 3.49 and 3.55 ns before, 3.56 and 3.60 ns
+after. Mean edit times were 7.90 and 8.61 µs before, 7.56 and 8.64 µs
+after. Each local edit copied 43 payload bytes in all runs. This test
+shows no standalone speedup. Peak RSS including the input mapping
+remained about 2,062 MiB.
+
 ### Whole-document restoration
 
 A builder collects pages and retained subtrees in a private vector.
 Finishing a nonempty root publishes a shared immutable AVL directory.
-Whole-range slices and replacements retain one directory reference and
-copy the fixed-size totals for bytes, scalars, UTF-16 units and lines.
+The low-level slice and replacement builders can create independent
+versions by retaining one directory reference and copying the fixed-size
+totals for bytes, scalars, UTF-16 units and lines.
 Each handle keeps independent provenance and allocation counters. No
 handle points back to the previous handle. A general partial splice
 shares unaffected subtrees. A single small interior edit can reuse the
 entire directory as described below.
 
-The same rule covers a single complete fragment loaded into an empty
-buffer and an unmodified result from mapping, substitution or CRLF
-decoding. Recapture still verifies the input before it can reuse an
-identical directory. Relative page offsets survive a shifted prefix.
+Unmodified results from mapping, substitution or CRLF decoding can
+reuse the same directory. Recapture still verifies the input before
+reuse. The editor can also retain an existing root directly as described
+under [native version ownership](#native-version-ownership).
 
 Build with `cmake --build --preset core --target buffer_bench` and run
 `out/core/buffer_bench 500 restore` (also 1, 16 and 100). Each trial
@@ -2315,8 +2359,8 @@ These timings do not measure RSS savings or interactive redraw.
 ### Swapping buffer text
 
 Before `buffer-swap-text` moves any state, it prepares both incoming
-handles and protects them from GC. Each `emacs_rope_storage_share` call
-shares the page directory, including text outside the restriction.
+handles and protects them from GC. Each `emacs_rope_retain` call
+shares the complete native root, including text outside the restriction.
 The original handles keep their source and version. After exchanging
 the layouts, views and undo lists, the editor advances both ticks
 beyond the previous maximum and publishes the new roots before
@@ -7345,14 +7389,12 @@ the same payload after destroying the donor.
 
 ## Next boundaries
 
-1. Consolidate version ownership beyond the shared transaction builder
-   and position publication. The standalone writer
-   restores a prior root directly. The editor can now restore retained
-   transaction endpoints and dispatch mixed text edits together. Each
-   observable splice still publishes against the editor's own tick.
-   Short deletions, interior cuts and
-   typing groups can also reuse live indexes. Preserve
-   point motion hooks, labeled restrictions and per-view write checks.
+1. Version ownership, transaction construction and position publication
+   are shared. The editor still advances its own tick at each observable
+   splice. Keep intermediate versions visible to hooks, preserve labeled
+   restrictions and check write permission in the originating view.
+   Verify end-to-end behavior under long editing sessions and concurrent
+   parsing, including repeated cancellation and GC.
 2. Investigate the initial construction cost on varied file contents.
    Measure peak memory during explicit conversion to binary.
    Keep byte-preserving binary edits and narrowed views covered.

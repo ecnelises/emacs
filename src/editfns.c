@@ -2131,6 +2131,13 @@ Offsets count characters from zero, excluding END.  */)
   size_t allocated;
   size_t origin;
   const struct emacs_rope *index = snapshot_index (XSNAPSHOT (storage), &origin);
+  if (index && !origin && !XFIXNAT (start)
+      && XFIXNAT (end) == emacs_rope_end (index).character
+      && !emacs_rope_has_byte8 (index))
+    {
+      retain_snapshot_root (s, index, false);
+      return unbind_to (roots, detached_snapshot (s, 0));
+    }
   s->rope = emacs_rope_slice (index, origin + XFIXNAT (start),
                               origin + XFIXNAT (end), &allocated);
   if (!s->rope)
@@ -2267,6 +2274,11 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
     }
   size_t allocated;
   const struct emacs_rope *previous = snapshot_exact_rope (storage);
+  if (detached && !count && previous && !emacs_rope_has_byte8 (previous))
+    {
+      retain_snapshot_root (s, previous, false);
+      return SAFE_FREE_UNBIND_TO (roots, detached_snapshot (s, 0));
+    }
   /* A restricted root omits inaccessible bytes still charged to the
      live document.  Each descending splice must fit before hooks run.  */
   size_t step_limit = SIZE_MAX;
@@ -2596,14 +2608,29 @@ Optional START and END are zero-based character offsets, END exclusive.  */)
                           XFIXNAT (end) - XFIXNAT (start));
 }
 
+DEFUN ("internal--snapshot-same-root-p", Finternal__snapshot_same_root_p,
+       Sinternal__snapshot_same_root_p, 2, 2, 0,
+       doc: /* Return non-nil if A and B own the same exact native root.
+For diagnostics only.  Shared text does not imply matching revisions,
+source buffers, or permission to commit an edit.  */)
+  (Lisp_Object a, Lisp_Object b)
+{
+  return PSEUDOVECTORP (a, PVEC_SNAPSHOT) && PSEUDOVECTORP (b, PVEC_SNAPSHOT)
+    && XSNAPSHOT (a)->rope && XSNAPSHOT (a)->rope == XSNAPSHOT (b)->rope
+    ? Qt : Qnil;
+}
+
 DEFUN ("internal--snapshot-local-p", Finternal__snapshot_local_p,
        Sinternal__snapshot_local_p, 1, 1, 0,
        doc: /* Return non-nil if STORAGE was built by a local splice.  */)
   (Lisp_Object storage)
 {
-  return PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
-    && XSNAPSHOT (storage)->rope
-    && emacs_rope_local (XSNAPSHOT (storage)->rope) ? Qt : Qnil;
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
+    return Qnil;
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  return (s->ownership == SNAPSHOT_RESTORED
+          || (s->ownership == SNAPSHOT_BUILT && s->rope
+              && emacs_rope_local (s->rope))) ? Qt : Qnil;
 }
 
 DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
@@ -2613,8 +2640,9 @@ DEFUN ("internal--snapshot-copied-bytes", Finternal__snapshot_copied_bytes,
 {
   if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT))
     error ("Expected snapshot storage");
-  const struct emacs_rope *rope = XSNAPSHOT (storage)->rope;
-  return make_int (rope ? emacs_rope_copied (rope) : 0);
+  const struct Lisp_Snapshot *s = XSNAPSHOT (storage);
+  return make_int (s->ownership == SNAPSHOT_BUILT && s->rope
+                   ? emacs_rope_copied (s->rope) : 0);
 }
 
 DEFUN ("internal--snapshot-prepare-edits", Finternal__snapshot_prepare_edits,
@@ -6252,6 +6280,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_commit);
   defsubr (&Sinternal__snapshot_branch);
   defsubr (&Sinternal__snapshot_copied_bytes);
+  defsubr (&Sinternal__snapshot_same_root_p);
   defsubr (&Sinternal__snapshot_local_p);
   defsubr (&Sinternal__snapshot_prepare_edits);
   defsubr (&Sinternal__snapshot_replace);

@@ -1576,6 +1576,10 @@ private:
 
 struct emacs_rope
 {
+  // Private builders use unique ownership until publication.  Only the
+  // reference count can change through a published immutable handle.
+  mutable std::atomic<size_t> owners {1};
+
   // Every replay state is a prefix of BEFORE and a suffix of AFTER.
   // Only immutable coordinates survive collection of either endpoint.
   struct Batch
@@ -3234,13 +3238,6 @@ emacs_rope_storage_slice (const emacs_rope *source, size_t start, size_t end,
   return compose (source, &piece, 1, allocated, true);
 }
 
-emacs_rope *
-emacs_rope_storage_share (const emacs_rope *source, size_t *allocated)
-{
-  const emacs_rope_piece whole {nullptr, 0, source ? source->index.characters () : 0};
-  return compose (source, &whole, 1, allocated, true);
-}
-
 emacs_line_statistics
 emacs_rope_line_statistics (const emacs_rope *rope)
 {
@@ -3442,10 +3439,21 @@ emacs_rope_local (const emacs_rope *rope)
   return rope->local;
 }
 
-void
-emacs_rope_release (emacs_rope *rope)
+const emacs_rope *
+emacs_rope_retain (const emacs_rope *rope)
 {
-  delete rope;
+  // The caller already owns a live reference.  The handoff itself
+  // (thread launch, queue or lock) synchronizes access to the contents.
+  if (rope && rope->owners.fetch_add (1, std::memory_order_relaxed) == SIZE_MAX)
+    std::abort ();
+  return rope;
+}
+
+void
+emacs_rope_release (const emacs_rope *rope)
+{
+  if (rope && rope->owners.fetch_sub (1, std::memory_order_acq_rel) == 1)
+    delete rope;
 }
 
 size_t

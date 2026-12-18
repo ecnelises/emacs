@@ -220,9 +220,6 @@ size_t emacs_decode_position (const struct emacs_decode_rank *, size_t offset);
 struct emacs_rope *emacs_rope_storage_from_raw (const unsigned char *, size_t,
                                                enum emacs_utf8_eol,
                                                size_t *allocated);
-/* New owner for a whole storage index, preserving byte escapes.  */
-struct emacs_rope *emacs_rope_storage_share (const struct emacs_rope *,
-                                            size_t *allocated);
 /* Drop only the CR of each CRLF pair, retaining unchanged leaves.  */
 struct emacs_rope *emacs_rope_decode_crlf (const struct emacs_rope *source,
                                           size_t *allocated);
@@ -332,7 +329,12 @@ bool emacs_rope_find_newline_bytes (const struct emacs_rope *, size_t start,
                                     ptrdiff_t *found, size_t *byte);
 size_t emacs_rope_shared_pages (const struct emacs_rope *);
 bool emacs_rope_local (const struct emacs_rope *);
-void emacs_rope_release (struct emacs_rope *);
+/* Builders return one owning reference.  Retain a live, published root
+   before handing it to another owner.  This preserves version identity,
+   including edit metadata, and allocates nothing.  Release once per
+   owner on any thread.  Both operations accept null.  */
+const struct emacs_rope *emacs_rope_retain (const struct emacs_rope *);
+void emacs_rope_release (const struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);
 /* Copy [START, END) in bytes to a disjoint destination in one pass.
    Invalid bounds leave DEST untouched.  An empty range accepts NULL.  */

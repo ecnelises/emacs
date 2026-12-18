@@ -4136,7 +4136,7 @@ struct Lisp_Snapshot
   /* Views trace one exact immutable index, never another view.  */
   Lisp_Object enclosing;
   Lisp_Object source;
-  struct emacs_rope *rope;
+  const struct emacs_rope *rope;
   modiff_count version;
   /* Both origins are absolute buffer positions for bound snapshots.  */
   ptrdiff_t begin, begin_byte, characters, bytes;
@@ -4144,6 +4144,8 @@ struct Lisp_Snapshot
      borrowed from this object's own immutable root.  */
   const unsigned char *leaf_data;
   ptrdiff_t leaf_start, leaf_end;
+  /* Copy accounting belongs to a publication, not the retained version.  */
+  enum { SNAPSHOT_BUILT, SNAPSHOT_SHARED, SNAPSHOT_RESTORED } ownership;
 };
 
 INLINE struct Lisp_Snapshot *

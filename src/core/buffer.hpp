@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-#include "snapshot.h"
+#include "rope-ref.hpp"
 #include "markers.h"
 #include <cstdint>
 #include <deque>
@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -20,8 +21,8 @@ namespace emacs::text {
 class TextStorage
 {
   friend class Buffer;
-  std::shared_ptr<const emacs_rope> root;
-  explicit TextStorage (emacs_rope *p) : root (p, emacs_rope_release) {}
+  RopeRef root;
+  explicit TextStorage (emacs_rope *p) : root (p) {}
 
 public:
   size_t bytes () const { return emacs_rope_end (root.get ()).byte; }
@@ -46,7 +47,7 @@ class Snapshot
   friend class Buffer;
   TextStorage storage;
   std::uint64_t version;
-  Snapshot (TextStorage text, std::uint64_t v) : storage (text), version (v) {}
+  Snapshot (TextStorage text, std::uint64_t v) : storage (std::move (text)), version (v) {}
 
 public:
   const TextStorage &text () const { return storage; }
@@ -65,7 +66,7 @@ class Transaction
   std::optional<emacs_transposition> exchange;
 
 public:
-  explicit Transaction (Snapshot source) : base (source) {}
+  explicit Transaction (Snapshot source) : base (std::move (source)) {}
   // A transposition is a complete transaction, with its own marker map.
   void transpose (size_t a, size_t b, size_t c, size_t d);
   void replace (size_t start, size_t end, std::string_view text);

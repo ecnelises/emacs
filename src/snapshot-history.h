@@ -54,6 +54,18 @@ begin_storage_edit (void)
     : NULL;
 }
 
+/* Keep the exact immutable version without retaining its Lisp owner,
+   cursor, revision, restrictions or property runs.  Only a fresh
+   snapshot can adopt this reference.  */
+static inline void
+retain_snapshot_root (struct Lisp_Snapshot *s, const struct emacs_rope *root,
+                      bool restored)
+{
+  eassert (!s->rope && root);
+  s->rope = emacs_rope_retain (root);
+  s->ownership = restored ? SNAPSHOT_RESTORED : SNAPSHOT_SHARED;
+}
+
 /* Private roots require publication without a writable layout.  */
 static inline bool
 private_edit_allowed (void)

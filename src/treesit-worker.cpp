@@ -2,6 +2,7 @@
 #include "treesit-worker.h"
 
 #ifdef EMACS_TREESIT_WORKER
+#include "core/rope-ref.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -13,7 +14,7 @@
 
 struct treesit_job
 {
-  std::unique_ptr<emacs_rope, decltype (&emacs_rope_release)> root {nullptr, emacs_rope_release};
+  emacs::text::RopeRef root;
   std::unique_ptr<TSParser, decltype (&ts_parser_delete)> parser {ts_parser_new (), ts_parser_delete};
   using Tree = std::unique_ptr<TSTree, decltype (&ts_tree_delete)>;
   Tree previous {nullptr, ts_tree_delete}, result {nullptr, ts_tree_delete};
@@ -69,11 +70,10 @@ try
     if (!root || first > last || last > emacs_rope_end (root).byte || last > UINT32_MAX)
       return nullptr;
     auto job = std::make_unique<treesit_job> ();
-    size_t allocated;
-    job->root.reset (emacs_rope_storage_share (root, &allocated));
+    job->root = emacs::text::RopeRef::retain (root);
     uint32_t count;
     auto ranges = ts_parser_included_ranges (parser, &count);
-    if (!job->root || !job->parser
+    if (!job->parser
         || !ts_parser_set_language (job->parser.get (), ts_parser_language (parser))
         || !ts_parser_set_included_ranges (job->parser.get (), ranges, count))
       return nullptr;

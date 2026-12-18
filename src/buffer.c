@@ -2520,8 +2520,8 @@ swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
   other->overlays = tmp;
 }
 
-/* Old snapshots must keep their original source and tick.  A whole
-   slice shares the immutable directory, even for a narrowed buffer.  */
+/* Old snapshots keep their original source and tick.  The new owner
+   retains the entire root, even for a narrowed buffer.  */
 static Lisp_Object
 snapshot_for_swap (struct buffer *from)
 {
@@ -2534,11 +2534,8 @@ snapshot_for_swap (struct buffer *from)
     }
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t allocated;
-  s->rope = emacs_rope_storage_share (buffer_storage_rope (from), &allocated);
-  if (!s->rope)
-    memory_full (BUF_Z_BYTE (from) - BEG_BYTE);
-  return detached_snapshot (s, allocated);
+  retain_snapshot_root (s, buffer_storage_rope (from), false);
+  return detached_snapshot (s, 0);
 }
 
 DEFUN ("buffer-swap-text", Fbuffer_swap_text, Sbuffer_swap_text,

@@ -191,10 +191,10 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
       return too_large ? Result::too_large : Result::invalid;
     }
   TextStorage storage (root);
-  Snapshot next (storage, next_version ());
+  Snapshot next (std::move (storage), next_version ());
   if (next.storage.bytes () > limit)
     return Result::too_large;
-  publish (writer, next, std::move (changes), tx.exchange);
+  publish (writer, std::move (next), std::move (changes), tx.exchange);
   return Result::committed;
 }
 
@@ -402,7 +402,7 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
   else if (markers)
     for (auto it = edits.rbegin (); it != edits.rend (); ++it)
       relocate (markers, writer, *it, false);
-  head = next;
+  head = std::move (next);
 }
 
 bool Buffer::undo () { return replay (true); }
@@ -477,7 +477,7 @@ Buffer::replay (bool backward, std::uint64_t branch)
       if (m->anchor == EMACS_VIEW_POINT)
         emacs_view_restrict (m->view, m->view->begin, m->view->end);
   node = backward ? record.parent : record.child;
-  head = next;
+  head = std::move (next);
   if (selected == from.rbegin ())
     from.pop_back ();
   else

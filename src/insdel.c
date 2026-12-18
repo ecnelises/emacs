@@ -682,7 +682,14 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
   if (!STRINGP (text))
     {
       const struct emacs_rope *source = XTEXT_STORAGE (text)->rope;
-      Lisp_Object candidate = buffer_range_edit (next, PT, PT, source, BEG, nchars);
+      Lisp_Object candidate;
+      if (next && Z == BEG && XTEXT_STORAGE (text)->ownership == SNAPSHOT_SHARED)
+        {
+          retain_snapshot_root (next, source, true);
+          candidate = finish_storage_edit (next, 0);
+        }
+      else
+        candidate = buffer_range_edit (next, PT, PT, source, BEG, nchars);
       if (NILP (candidate))
         {
           struct buffer_splice edit = insertion_at (start, nchars, nbytes);
@@ -855,9 +862,12 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
     {
       struct Lisp_Snapshot *next
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-      size_t allocated;
-      next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
-                                      &input, 1, &allocated);
+      size_t allocated = 0;
+      if (Z == BEG)
+        retain_snapshot_root (next, input, false);
+      else
+        next->rope = emacs_rope_insert (current_buffer_rope (), PT - BEG,
+                                        &input, 1, &allocated);
       if (!next->rope)
         memory_full (bytes);
       consing_until_gc -= (ptrdiff_t) allocated;
