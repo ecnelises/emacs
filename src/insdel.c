@@ -1489,72 +1489,174 @@ DEFUN ("internal--undo-replacement", Finternal__undo_replacement,
   return Qnil;
 }
 
-DEFUN ("internal--undo-replacements", Finternal__undo_replacements,
-       Sinternal__undo_replacements, 1, 1, 0,
-       doc: /* Replay leading native replacements in HISTORY.
-Return the unconsumed tail.  Leave boundaries and other entries to
-`primitive-undo', including calls to a redefined replacement function.  */)
+/* A point-motion hook can change the target before the splice starts.  */
+static void
+undo_goto (Lisp_Object source, ptrdiff_t pos)
+{
+  modiff_count tick = CHARS_MODIFF;
+  Fgoto_char (make_fixnum (pos));
+  if (!EQ (source, Fcurrent_buffer ()) || tick != CHARS_MODIFF
+      || pos < BEGV || pos > ZV || PT != pos)
+    error ("Undo target changed during point motion");
+}
+
+/* Consume the marker records belonging to one deletion.  Remember the
+   exact view before insertion, since hooks can move or detach markers.
+   HISTORY and REST are rooted by the dispatcher.  */
+static void
+undo_reinsert (Lisp_Object source, Lisp_Object text, ptrdiff_t pos,
+               Lisp_Object *history, Lisp_Object *rest)
+{
+  ptrdiff_t at = pos < 0 ? -pos : pos;
+  if (at < BEGV || at > ZV)
+    error ("Changes to be undone are outside visible portion of buffer");
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object valid = Qnil;
+  record_gc_roots (&text, 1);
+  record_gc_roots (&valid, 1);
+  FOR_EACH_TAIL (*rest)
+    {
+      Lisp_Object adj = XCAR (*rest);
+      if (!CONSP (adj) || !MARKERP (XCAR (adj)) || !FIXNUMP (XCDR (adj)))
+        break;
+      Lisp_Object marker = XCAR (adj), view = Fmarker_buffer (marker);
+      if (!NILP (view) && XBUFFER (view)->text == current_buffer->text
+          && marker_position (marker) == at)
+        valid = Fcons (Fcons (view, Fcons (marker, XCDR (adj))), valid);
+      *history = *rest;
+    }
+  undo_goto (source, at);
+  if (STRINGP (text))
+    Finsert (1, &text);
+  else
+    Finternal__undo_insert (text);
+  if (!EQ (source, Fcurrent_buffer ()))
+    error ("Undo function switched buffer");
+  if (pos > 0)
+    undo_goto (source, pos);
+  for (; CONSP (valid); valid = XCDR (valid))
+    {
+      Lisp_Object pair = XCAR (valid), view = XCAR (pair), adj = XCDR (pair);
+      Lisp_Object marker = XCAR (adj);
+      if (EQ (view, Fmarker_buffer (marker)))
+        {
+          ptrdiff_t target = marker_position (marker) - XFIXNUM (XCDR (adj));
+          Fset_marker (marker, make_fixnum (clip_to_bounds (BEG, target, BUF_Z (XBUFFER (view)))),
+                       view);
+        }
+    }
+  unbind_to (depth, Qnil);
+}
+
+/* Match only the native long apply record.  Recheck its function after
+   every hook, leaving advised calls to the generic Lisp dispatcher.  */
+static bool
+undo_replacement_entry (Lisp_Object entry, Lisp_Object source,
+                        Lisp_Object *left, Lisp_Object *right)
+{
+  Lisp_Object fields[8];
+  for (size_t i = 0; i < ARRAYELTS (fields); ++i)
+    {
+      if (!CONSP (entry))
+        return false;
+      fields[i] = XCAR (entry);
+      entry = XCDR (entry);
+    }
+  if (!NILP (entry) || !EQ (fields[0], Qapply)
+      || !EQ (fields[4], Qinternal__undo_replacement)
+      || !FIXNUMP (fields[1]) || !FIXNUMP (fields[2]) || !FIXNUMP (fields[3])
+      || !EQ (fields[2], fields[5]) || !EQ (fields[3], fields[6]))
+    return false;
+  Lisp_Object fn = Fsymbol_function (Qinternal__undo_replacement);
+  if (!SUBRP (fn) || XSUBR (fn) != &Sinternal__undo_replacement.s)
+    return false;
+  Lisp_Object start = fields[2], end = fields[3], text = fields[7];
+  ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
+  if (from < BEGV || to > ZV)
+    error ("Changes to be undone are outside visible portion of buffer");
+  if (from >= to || undo_replacement_length (text) - (to - from) != XFIXNUM (fields[1]))
+    error ("Invalid replacement undo delta");
+  if (NILP (*left))
+    {
+      *left = Fcopy_marker (start, Qnil);
+      record_unwind_protect (detach_marker, *left);
+      *right = Fcopy_marker (end, Qt);
+      record_unwind_protect (detach_marker, *right);
+    }
+  else
+    {
+      Fset_marker (*left, start, source);
+      Fset_marker (*right, end, source);
+    }
+  specpdl_ref depth = SPECPDL_INDEX ();
+  record_gc_roots (&text, 1);
+  Finternal__undo_replacement (start, end, text);
+  if (!EQ (source, Fcurrent_buffer ()))
+    error ("Undo function switched buffer");
+  if (marker_position (*left) != from
+      || marker_position (*right) - to != XFIXNUM (fields[1]))
+    error ("Changes undone by function are different from the announced ones");
+  unbind_to (depth, Qnil);
+  return true;
+}
+
+DEFUN ("internal--undo-splices", Finternal__undo_splices,
+       Sinternal__undo_splices, 1, 1, 0,
+       doc: /* Replay leading text edits in HISTORY for `primitive-undo'.
+Return (TAIL . DID-APPLY), or nil when no entries were consumed.
+Stop before boundaries, point and property records, or custom calls.  */)
   (Lisp_Object history)
 {
   specpdl_ref depth = SPECPDL_INDEX ();
   Lisp_Object source = Fcurrent_buffer (), left = Qnil, right = Qnil, rest = Qnil;
-  Lisp_Object fields[8] = {Qnil};
+  bool consumed = false;
   record_gc_roots (&source, 1);
   record_gc_roots (&history, 1);
   record_gc_roots (&rest, 1);
-  record_gc_roots (fields, ARRAYELTS (fields));
   FOR_EACH_TAIL (history)
     {
       Lisp_Object entry = XCAR (history);
-      size_t i = 0;
-      while (i < ARRAYELTS (fields) && CONSP (entry))
-        {
-          fields[i++] = XCAR (entry);
-          entry = XCDR (entry);
-        }
-      if (i != ARRAYELTS (fields) || !NILP (entry) || !EQ (fields[0], Qapply)
-          || !EQ (fields[4], Qinternal__undo_replacement)
-          || !FIXNUMP (fields[1]) || !FIXNUMP (fields[2]) || !FIXNUMP (fields[3])
-          || !EQ (fields[2], fields[5]) || !EQ (fields[3], fields[6]))
+      if (!CONSP (entry))
         break;
-      /* Hooks can advise the next call or change the restriction.  */
-      Lisp_Object fn = Fsymbol_function (Qinternal__undo_replacement);
-      if (!SUBRP (fn) || XSUBR (fn) != &Sinternal__undo_replacement.s)
-        break;
-      Lisp_Object start = fields[2], end = fields[3], text = fields[7];
-      ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
-      if (from < BEGV || to > ZV)
-        error ("Changes to be undone are outside visible portion of buffer");
-      if (from >= to || undo_replacement_length (text) - (to - from) != XFIXNUM (fields[1]))
-        error ("Invalid replacement undo delta");
-      /* Match primitive-undo's pop before calling any Lisp.  A hook can
-         truncate the old list, collect, or rewrite the next entry.  */
+      /* Pop before invoking hooks that can truncate or rewrite the list.  */
       rest = XCDR (history);
-      if (NILP (left))
+      Lisp_Object head = XCAR (entry), tail = XCDR (entry);
+      if (FIXNUMP (tail))
         {
-          left = Fcopy_marker (start, Qnil);
-          record_unwind_protect (detach_marker, left);
-          right = Fcopy_marker (end, Qt);
-          record_unwind_protect (detach_marker, right);
+          /* Temporary validation markers must never enter the next
+             deletion's adjustment records.  */
+          if (!NILP (left) && XMARKER (left)->buffer)
+            {
+              detach_marker (left);
+              detach_marker (right);
+            }
+          if (FIXNUMP (head))
+            {
+              ptrdiff_t from = XFIXNUM (head), to = XFIXNUM (tail);
+              if (from < BEGV || to > ZV || from > to)
+                error ("Changes to be undone are outside visible portion of buffer");
+              undo_goto (source, from);
+              Fdelete_region (head, tail);
+              if (!EQ (source, Fcurrent_buffer ()))
+                error ("Undo function switched buffer");
+            }
+          else if (STRINGP (head) || PSEUDOVECTORP (head, PVEC_SNAPSHOT)
+                   || PSEUDOVECTORP (head, PVEC_UNDO_FRAGMENT))
+            undo_reinsert (source, head, XFIXNUM (tail), &history, &rest);
+          else
+            break;
         }
-      else
-        {
-          Fset_marker (left, start, source);
-          Fset_marker (right, end, source);
-        }
-      Finternal__undo_replacement (start, end, text);
-      if (!EQ (source, Fcurrent_buffer ()))
-        error ("Undo function switched buffer");
-      if (marker_position (left) != from
-          || marker_position (right) - to != XFIXNUM (fields[1]))
-        error ("Changes undone by function are different from the announced ones");
+      else if (!EQ (head, Qapply)
+               || !undo_replacement_entry (entry, source, &left, &right))
+        break;
+      consumed = true;
       if (!EQ (rest, XCDR (history)))
         {
           history = rest;
           break;
         }
     }
-  return unbind_to (depth, history);
+  return unbind_to (depth, consumed ? Fcons (history, NILP (left) ? Qnil : Qt) : Qnil);
 }
 
 void
@@ -2597,7 +2699,7 @@ syms_of_insdel (void)
 {
   defsubr (&Sinternal__undo_insert);
   defsubr (&Sinternal__undo_replacement);
-  defsubr (&Sinternal__undo_replacements);
+  defsubr (&Sinternal__undo_splices);
   defsubr (&Sinternal__undo_translation);
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);

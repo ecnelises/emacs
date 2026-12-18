@@ -3781,7 +3781,7 @@ then call `undo-more' one or more times to undo them."
 	(setq pending-undo-list t))))
 
 (declare-function internal--undo-fragment "editfns.c" (text &optional copy))
-(declare-function internal--undo-insert "insdel.c" (text))
+(declare-function internal--undo-splices "insdel.c" (history))
 
 (defun undo-text-p (object)
   "Return non-nil if OBJECT is text in a deletion undo entry."
@@ -3814,7 +3814,7 @@ Return what remains of the list."
         ;; We use oldlist only to check for EQ.  ++kfs
         (oldlist buffer-undo-list)
         (did-apply nil)
-        tail remaining
+        tail replay
         (next nil))
     (while (> arg 0)
       (while (setq tail list next (pop list)) ;Stop at an undo boundary.
@@ -3846,23 +3846,11 @@ Return what remains of the list."
            (when (or (> (point-min) beg) (< (point-max) end))
              (error "Changes to be undone are outside visible portion of buffer"))
            (put-text-property beg end prop val))
-          ;; Element (BEG . END) means range was inserted.
-          (`(,(and beg (pred integerp)) . ,(and end (pred integerp)))
-           ;; (and `(,beg . ,end) `(,(pred integerp) . ,(pred integerp)))
-           ;; Ideally: `(,(pred integerp beg) . ,(pred integerp end))
-           (when (or (> (point-min) beg) (< (point-max) end))
-             (error "Changes to be undone are outside visible portion of buffer"))
-           ;; Set point first thing, so that undoing this undo
-           ;; does not send point back to where it is now.
-           (goto-char beg)
-           (delete-region beg end))
-          ;; Consume a contiguous run without crossing a boundary.  A
-          ;; redefined replacement function still uses ordinary apply.
-          ((and `(apply ,_ ,_ ,_ internal--undo-replacement . ,_)
-                (guard (and (fboundp 'internal--undo-replacements)
-                            (not (eq tail (setq remaining
-                                                (internal--undo-replacements tail)))))))
-           (setq list remaining did-apply t))
+          ;; Consume mixed text changes and their marker adjustments
+          ;; together.  Custom apply entries remain under Lisp control.
+          ((and (pred consp) (guard (setq replay (internal--undo-splices tail))))
+           (setq list (car replay)
+                 did-apply (or did-apply (cdr replay))))
           ;; Element (apply FUN . ARGS) means call FUN to undo.
           (`(apply . ,fun-args)
            (let ((currbuff (current-buffer)))
@@ -3885,39 +3873,6 @@ Return what remains of the list."
              (unless (eq currbuff (current-buffer))
                (error "Undo function switched buffer"))
              (setq did-apply t)))
-          ;; Element (TEXT . POS) means TEXT was deleted.
-          (`(,(and text (pred undo-text-p)) . ,(and pos (pred integerp)))
-           (let ((valid-marker-adjustments nil)
-                 (owner (or (buffer-base-buffer) (current-buffer)))
-                 (apos (abs pos)))
-             (when (or (< apos (point-min)) (> apos (point-max)))
-               (error "Changes to be undone are outside visible portion of buffer"))
-             ;; Check that marker adjustments which were recorded
-             ;; with the (TEXT . POS) record are still valid, ie
-             ;; the markers haven't moved.  We check their validity
-             ;; before reinserting the string so as we don't need to
-             ;; mind marker insertion-type.
-             (while (and (markerp (car-safe (car list)))
-                         (integerp (cdr-safe (car list))))
-               (let* ((marker-adj (pop list))
-                      (m (car marker-adj))
-                      (view (marker-buffer m)))
-                 ;; The undo list and marker chain belong to the text,
-                 ;; but each marker must remain in its original view.
-                 (when (and view (= apos m)
-                            (eq owner (or (buffer-base-buffer view) view)))
-                   (push (cons view marker-adj) valid-marker-adjustments))))
-             (goto-char apos)
-             (if (stringp text)
-                 (insert text)
-               (internal--undo-insert text))
-             (when (> pos 0)
-               (goto-char pos))
-             ;; Adjust the valid marker adjustments
-             (pcase-dolist (`(,view ,m . ,delta) valid-marker-adjustments)
-               ;; Insertion hooks can detach or reassign a marker.
-               (when (eq view (marker-buffer m))
-                 (set-marker m (- m delta) view)))))
           ;; (MARKER . OFFSET) means a marker MARKER was adjusted by OFFSET.
           (`(,(and marker (pred markerp)) . ,(and offset (pred integerp)))
            (warn "Encountered %S entry in undo list with no matching (TEXT . POS) entry"

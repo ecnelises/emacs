@@ -7073,7 +7073,7 @@ exercise rewritten pages and swapped fragments. Editor tests retain the
 intermediates across forced collections and replace an inverse string
 with a different scalar of equal width.
 
-## Dispatching replacement history
+## Dispatching replacement history at d373c3ef977
 
 `primitive-undo` hands a consecutive run of native replacement entries
 to `internal--undo-replacements`. One pair of boundary markers covers
@@ -7121,14 +7121,50 @@ Separate process runs overlapped (undo 0.122–0.130 versus 0.126–0.132 ms).
 The reliable structural change is one native call and two temporary
 markers per run instead of per replacement.
 
+## Mixed undo and redo
+
+The editor now consumes a consecutive run of inserted ranges, deleted
+strings or detached fragments, their marker adjustments and replacement
+records in one native call. Point and property records, undo boundaries,
+custom calls and advised replacements return control to Lisp. Keep the
+signed insertion position to restore point on the correct side of the
+text. Reject point-motion hooks that invalidate that position or change
+the target document. See EVOLUTION.md for the private Elisp helper change.
+
+The reader collects only markers at the insertion point in views of the
+same text and keeps each original view rooted across callbacks. Recheck
+the view before applying its saved adjustment. Detach temporary validation
+markers before a deletion can add them to history. Each splice retains
+the normal modification hooks and revision checks. A narrowed transaction
+with a styled 36,000-byte deletion checks both marker biases across two
+views, forces collections and counts one call each for undo and redo.
+Sixty deterministic mixed Unicode batches compare the editor and both
+retained snapshots with an independent string model.
+
+Run the updated driver in three Terminal processes per build on macOS
+arm64. Each measures 31 cycles on 100 MiB. Mixed batches repeat one
+replacement, one insertion and one deletion. The timings overlap.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-retained-history 100 96 t) (core-benchmark-retained-history 100 96))'
+```
+
+| Median milliseconds | d373c3ef977 | Mixed dispatcher |
+| --- | --- | --- |
+| Mixed undo | 0.162, 0.184, 0.167 | 0.164, 0.167, 0.166 |
+| Mixed redo | 0.175, 0.198, 0.177 | 0.178, 0.177, 0.176 |
+| Replacement undo | 0.166, 0.167, 0.172 | 0.165, 0.165, 0.165 |
+| Replacement redo | 0.189, 0.191, 0.196 | 0.189, 0.188, 0.185 |
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
    writer. Both consume the same splice records. The standalone writer
    restores a prior root directly. The editor can now restore retained
-   transaction endpoints and dispatch consecutive replacements together.
-   Mixed histories still require Lisp dispatch and the editor publishes
-   against its own tick. Short deletions, interior cuts and
+   transaction endpoints and dispatch mixed text edits together. Each
+   observable splice still publishes against the editor's own tick.
+   Short deletions, interior cuts and
    typing groups can also reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Bound directory rebuilds for new leaf splits and larger working sets.

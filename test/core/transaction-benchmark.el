@@ -1209,8 +1209,9 @@ Default to one position near the midpoint."
             (princ (format "transpose %d MiB %.3f ms deferred=%S\n"
                            (or mib 4) ms (internal--buffer-view-deferred-p)))))))))
 
-(defun core-benchmark-retained-history (mib count)
-  "Undo and redo COUNT replacements with both versions live."
+(defun core-benchmark-retained-history (mib count &optional mixed)
+  "Undo and redo COUNT edits with both versions live.
+With MIXED, alternate replacement, insertion and deletion."
   (with-temp-buffer
     (let ((row (concat "界🙂" (make-string 56 ?a) "\n")))
       (dotimes (_ 14) (setq row (concat row row)))
@@ -1219,10 +1220,14 @@ Default to one position near the midpoint."
            (size (buffer-size))
            (step (/ size (1+ count)))
            (gc-cons-threshold most-positive-fixnum)
+           (delta 0)
            edits samples redo)
       (dotimes (i count)
-        (let ((pos (* step (1+ i))))
-          (push (vector pos (+ pos 3) "漢🙂") edits)))
+        (let* ((pos (* step (1+ i)))
+               (removed (if (and mixed (= 1 (% i 3))) 0 3))
+               (text (if (and mixed (= 2 (% i 3))) "" "漢🙂")))
+          (cl-incf delta (- (length text) removed))
+          (push (vector pos (+ pos removed) text) edits)))
       (buffer-enable-undo)
       (let ((result (atomic-change-group (internal--snapshot-commit base edits))))
         (dotimes (_ 31)
@@ -1240,13 +1245,14 @@ Default to one position near the midpoint."
             (let ((start (current-time)))
               (primitive-undo 1 history)
               (push (float-time (time-since start)) redo)))
-          (unless (and (= (buffer-size) (- size count))
+          (unless (and (= (buffer-size) (+ size delta))
                        (internal--buffer-view-deferred-p)
                        (equal (internal--snapshot-copy-text result step (+ step 2))
                               (buffer-substring (1+ step) (+ step 3))))
             (error "Redo mismatch"))))
-      (princ (format "%d MiB %d replacements undo/redo median %.3f/%.3f ms\n"
-                     mib count (* 1000 (nth 15 (sort samples #'<)))
+      (princ (format "%d MiB %d %s undo/redo median %.3f/%.3f ms\n"
+                     mib count (if mixed "mixed edits" "replacements")
+                     (* 1000 (nth 15 (sort samples #'<)))
                      (* 1000 (nth 15 (sort redo #'<))))))))
 
 (defun core-benchmark-batch-undo (mib)

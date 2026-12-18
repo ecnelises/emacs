@@ -861,6 +861,15 @@ Hooks observing undo now receive one change per replacement. Selective
 undo requires the entire replacement to be selected. The public edit
 vector format and Scheme API are unchanged.
 
+Mixed insertion, deletion and replacement history now runs through
+`internal--undo-splices`. Keep using `primitive-undo` for a complete
+undo group. Code instrumenting the private `internal--undo-replacements`
+helper should move to `internal--undo-splices` and recompile. It returns
+nil when no entry was handled, otherwise a pair of the remaining history
+and a flag indicating whether an apply entry ran. A successful call can
+consume marker adjustments as well as text records. Use change hooks
+for per-range observation. Scheme bindings require no changes.
+
 Large upper- and lowercase conversions now map eligible ASCII blocks
 using tables derived from the buffer. Sparse expansions reuse a bounded
 position log for marker, overlay and property updates. Elisp and Scheme
