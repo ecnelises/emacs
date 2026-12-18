@@ -9790,8 +9790,11 @@
 
 (defun core-snapshot-wait (proc)
   (let ((deadline (+ (float-time) 5)))
-    (while (and (process-live-p proc) (< (float-time) deadline))
-      (accept-process-output proc 0.05 nil t))
+    ;; A child can exit before its last pipe bytes reach the buffer.
+    ;; Keep the timeout for live but silent children and drain after exit.
+    (while (and (< (float-time) deadline)
+                (or (accept-process-output proc 0.05 nil t)
+                    (process-live-p proc))))
     (should (eq (process-status proc) 'exit))
     (should (zerop (process-exit-status proc)))))
 

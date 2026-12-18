@@ -7415,6 +7415,16 @@ recorded materialization. The longer run took 7.18 seconds including
 worker waits and 512 explicit collections. This exercises one hot
 location and a single parser. Peak RSS alone cannot rule out leaks.
 
+### Draining snapshot process fixtures
+
+A Terminal run observed point at 3 instead of 6 after the split
+raw-text-dos input. The child had exited while its output pipe could
+still contain bytes. The shared test helper now tries to read before
+checking liveness, including after exit. It retains the five-second
+deadline and the existing point, marker, snapshot and text assertions.
+The decoded process test passed 100 consecutive runs in one batch
+editor. No production process API changed.
+
 ## Next boundaries
 
 1. Version ownership, transaction construction and position publication
