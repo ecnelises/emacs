@@ -39,6 +39,8 @@ struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
      count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
       size:(MTLSize)size regions:(struct emacs_regions *)regions
    encoder:(id<MTLRenderCommandEncoder>)encoder;
+/* Encoded glyph and cell background draws in the current frame.  */
+@property (readonly) NSUInteger glyphDraws;
 @property (readonly) NSUInteger backdropPixels;
 @property (readonly) NSUInteger colorGlyphs;
 @property (readonly) NSUInteger hits;

@@ -129,6 +129,71 @@ color_glyphs (void)
   return 0;
 }
 
+/* Compare the instanced background and ink against a full bitmap.
+   Keep the last glyph visible at both sides of the inline byte limit.  */
+static int
+matched_runs (id<MTLDevice> device, id<MTLCommandQueue> queue,
+              MTLRenderPassDescriptor *pass, id<MTLTexture> target)
+{
+  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device colorSpace:NULL];
+  [atlas beginFrame];
+  CTFontRef font = CTFontCreateWithName (CFSTR ("Menlo"), 20, NULL);
+  UniChar chars[] = {' ', 'M'};
+  CGGlyph ids[2];
+  CHECK (atlas && font && CTFontGetGlyphsForCharacters (font, chars, ids, 2));
+  CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB ();
+  memset (pixels, 255, sizeof pixels);
+  CGContextRef ctx = CGBitmapContextCreate (pixels, width, height, 8, width * 4, space,
+    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+  CGColorSpaceRelease (space);
+  CHECK (ctx);
+  CGContextSetAllowsFontSubpixelPositioning (ctx, true);
+  CGContextSetShouldSubpixelPositionFonts (ctx, true);
+  CGContextSetShouldSubpixelQuantizeFonts (ctx, false);
+  for (unsigned row = 0; row < 3; ++row)
+    {
+      CGPoint p = {180 + 0.25 * row, height - (row * 36 + 26)};
+      CTFontDrawGlyphs (font, &ids[1], &p, 1, ctx);
+    }
+  CGContextRelease (ctx);
+
+  id<MTLCommandBuffer> cmd = [queue commandBuffer];
+  id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+  struct emacs_regions regions = {.width = width, .height = height};
+  const unsigned lengths[] = {1, 255, 256, 256};
+  for (unsigned row = 0; row < 4; ++row)
+    {
+      struct emacs_scene_glyph run[256];
+      unsigned n = lengths[row];
+      for (unsigned i = 0; i < n; ++i)
+        run[i] = (struct emacs_scene_glyph){ids[0], 0, 8, row * 36 + 26};
+      if (row < 3)
+        run[n - 1] = (struct emacs_scene_glyph){ids[1], row, 180, row * 36 + 26};
+      struct emacs_pixel_rect cell = {0, row * 36, width, 36};
+      CHECK ([atlas drawMatching:run count:n font:font scale:1 backdrop:cell
+                          pixels:(unsigned char *)pixels stride:sizeof pixels[0]
+                            size:MTLSizeMake (width, height, 1) regions:&regions encoder:encoder]);
+    }
+  [encoder endEncoding];
+  id<MTLBuffer> result = [device newBufferWithLength:sizeof pixels
+                                             options:MTLResourceStorageModeShared];
+  id<MTLBlitCommandEncoder> copy = [cmd blitCommandEncoder];
+  [copy copyFromTexture:target sourceSlice:0 sourceLevel:0
+           sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:MTLSizeMake (width, height, 1)
+               toBuffer:result destinationOffset:0 destinationBytesPerRow:width * 4
+  destinationBytesPerImage:sizeof pixels];
+  [copy endEncoding];
+  [cmd commit];
+  [cmd waitUntilCompleted];
+  CFRelease (font);
+  CHECK (cmd.status == MTLCommandBufferStatusCompleted && regions.count == 4);
+  CHECK (!memcmp (pixels, result.contents, sizeof pixels));
+  CHECK (atlas.glyphDraws == 5);
+  [atlas beginFrame];
+  CHECK (!atlas.glyphDraws);
+  return 0;
+}
+
 static int
 exercise (void)
 {
@@ -428,7 +493,7 @@ exercise (void)
         CHECK (distinct);
       }
   printf ("Metal glyph atlas: %d inked pixels, 22 hits, 522 misses, 6 pages\n", inked);
-  return 0;
+  return matched_runs (device, queue, pass, target);
 }
 
 int

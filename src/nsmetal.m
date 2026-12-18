@@ -138,7 +138,7 @@ static NSUInteger repairErrors;
   BOOL seedAttempted; /* Render queue only.  */
   NSUInteger consumedSerial, asyncFlushes;
   NSUInteger textureCreates, textureHits; /* Main thread, completed frames.  */
-  NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
+  NSUInteger drawnRuns, drawnGlyphs, glyphDraws, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
   NSUInteger replayed, validated, waveReplays;
   NSMapTable<id, NSMutableData *> *stale;
@@ -386,7 +386,7 @@ static NSUInteger repairErrors;
            @(comparedTiles), @(bandTiles), @(partialRepeats),
            @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles),
            @(seedBytes), @(paintTiles), @(changedTiles), @(surfaceTiles),
-           @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil)];
+           @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil), @(glyphDraws)];
 }
 
 static struct emacs_surface_layout
@@ -881,7 +881,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               move.moves[accepted++] = r;
           }
     }
-  NSUInteger glyphCount = 0, mixed = 0, margins = 0, colors = 0, n = 0;
+  NSUInteger glyphCount = 0, draws = 0, mixed = 0, margins = 0, colors = 0, n = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   struct emacs_fill_stats fills = {0};
   BOOL hasScene = scene.count || scene.fillCount;
@@ -944,6 +944,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               glyphCount += run->count;
             }
         }
+      draws = atlas.glyphDraws;
       colors = atlas.colorGlyphs;
       margins = atlas.backdropPixels;
       [encoder endEncoding];
@@ -1084,6 +1085,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
+          self->glyphDraws += draws;
           self->colorGlyphs += colors;
           self->backdropPixels += margins;
           self->mixedSwitches += mixed;

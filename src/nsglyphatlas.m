@@ -79,7 +79,7 @@ static NSString *const shader =
 - (void)beginFrame
 {
   allocations = 0;
-  _backdropPixels = _colorGlyphs = 0;
+  _glyphDraws = _backdropPixels = _colorGlyphs = 0;
   marginBudget = fillBudget = 256 * 1024;
 }
 
@@ -352,6 +352,7 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   [encoder setFragmentBytes:&dimension length:sizeof dimension atIndex:2];
   [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
               vertexCount:4 instanceCount:count];
+  ++_glyphDraws;
 }
 
 - (BOOL)draw:(const struct emacs_scene_glyph *)glyphs
@@ -422,7 +423,9 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
                 size:(MTLSize)size regions:(struct emacs_regions *)regions
              encoder:(id<MTLRenderCommandEncoder>)encoder
 {
-  struct quad q[capacity];
+  // Reserve the first instance for the verified cell background.
+  struct quad instances[capacity + 1];
+  struct quad *q = instances + 1;
   if (!encoder || !pixels || !regions || !size.width || !size.height
       || regions->width != size.width || regions->height != size.height
       || size.width > stride / 4 || size.height > SIZE_MAX / stride || !font)
@@ -531,10 +534,15 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
     }
   [encoder setScissorRect:(MTLScissorRect){rect.x, rect.y, rect.width, rect.height}];
   [encoder setFragmentBytes:palette length:sizeof palette atIndex:3];
-  struct quad background = {rect.x, rect.y, UINT_MAX, rect.width, rect.height};
-  [self encode:&background count:1 color:indexed size:size encoder:encoder];
-  if (x0 < x1)
-    [self encode:q count:count color:indexed size:size encoder:encoder];
+  // The background sentinel and glyph masks use the same palette,
+  // scissor, pipeline and page.  Keep their primitive order and cap
+  // each inline vertex upload at 4096 bytes, including for a full run.
+  _Static_assert (capacity * sizeof (struct quad) <= 4096, "inline vertex limit");
+  instances[0] = (struct quad){rect.x, rect.y, UINT_MAX, rect.width, rect.height};
+  NSUInteger total = x0 < x1 ? count + 1 : 1;
+  [self encode:instances count:MIN (total, capacity) color:indexed size:size encoder:encoder];
+  if (total > capacity)
+    [self encode:instances + capacity count:1 color:indexed size:size encoder:encoder];
   return YES;
 }
 

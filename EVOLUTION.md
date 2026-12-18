@@ -7925,6 +7925,44 @@ can include adjacent redraws. The test requires an actual two-character
 composition and at least 20 accepted glyphs. Complex shaping, multiple
 overlapping marks and arbitrary ligatures still require broader testing.
 
+### Instanced glyph backgrounds
+
+A verified grayscale run uses the same pipeline, scissor, page and
+palette for its cell and ink. The first instance now paints the opaque
+cell, then the remaining instances paint the glyph masks. Empty runs
+of spaces need only the cell instance. A full 256-glyph run sends the
+last glyph in a second draw to keep each inline vertex upload within
+4096 bytes. Color pages and independent decoration draws are unchanged.
+
+The private Metal probe adds glyph-draws immediately before visibility.
+It counts encoded cell and glyph draw calls on completed command buffers.
+Load the matching cocoa-metal.el with the rebuilt editor. Public Elisp
+and Scheme interfaces are unchanged.
+
+For the control use 556a64ad423 plus the new counter and probe reader
+only, retaining the separate background draw in drawMatching. Run
+`cmake --build out/cocoa --target bench-cocoa-input` and
+`cmake --build out/cocoa --target bench-cocoa-scroll` on each build.
+Use the atlas results for a 597 × 508 point window on macOS arm64.
+The two scroll samples each used 120 one-line steps.
+
+| Workload | Draws before → after | Accepted runs | Glyphs | Background pixels |
+|---|---:|---:|---:|---:|
+| 60 mixed-script keys | 259 → 181 | 181 | 184 | 55,246 |
+| 60 Hz scroll | 1356 → 735 | 735 | 772 | 293,582 |
+| 120 Hz scroll | 1356 → 735 | 735 | 772 | 293,582 |
+
+Coverage matched. At 60 and 120 requests per second respectively,
+encode P95 in ms changed from 0.424/0.277 to 0.380/0.305 and GPU P95
+from 0.237/0.240 to 0.225/0.249. The screen was asleep. These runs
+demonstrate a reduction in calls, with no consistent latency improvement.
+
+Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+The atlas fixture compares the whole GPU target against CoreText for
+one glyph, 255 glyphs, 256 glyphs and a full blank run. Each nonblank
+run places ink in the final instance. The four runs require five draws.
+The test also checks that a new frame resets the counter.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
