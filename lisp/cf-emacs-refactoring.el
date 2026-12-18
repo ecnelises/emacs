@@ -117,6 +117,7 @@
 (defvar jank-profiler-enabled)
 (declare-function jank-profiler-events "keyboard.c" ())
 (declare-function internal--jank-session "keyboard.c" ())
+(declare-function internal--jank-input-session "keyboard.c" ())
 (declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
 
 (defun jank-profiler--distribution (samples)
@@ -261,6 +262,53 @@ missing or out-of-order timestamps.  Callback order does not matter."
           :display-ms (and samples (jank-profiler--distribution samples))
           :gpu-display-ms (and waits (jank-profiler--distribution waits))
           :callback-delay-ms (and delays (jank-profiler--distribution delays)))))
+
+(defun jank-profiler--input-row (row)
+  (when row
+    (pcase-let ((`[,count ,peak ,frame ,input ,p50 ,p95 ,p99 ,a ,fast ,b ,slow ,c ,d]
+                 row))
+      (list :count count :peak-ms (/ peak 1e6) :peak-frame frame :peak-input input
+            :p50-upper (/ p50 1e6) :p95-upper (/ p95 1e6) :p99-upper (/ p99 1e6)
+            :ge8 a :ge8330us fast :ge16 b :ge16670us slow :ge33 c :ge100 d))))
+
+(defun jank-profiler-input-session ()
+  "Summarize keyboard dispatch to first timed Metal display since reset.
+Each input counts once.  :display-ms starts at dispatch.  The subset
+:native-display-ms starts at native event creation.  Both give upper
+bounds for percentiles, exact peaks and cumulative threshold counts.
+Recent keys can acquire a display or an earlier timestamp on a later read.
+:no-offer includes commands without a redraw.  :pending has an open
+offer and no timed display.  :coalesced-only and :skipped-only require
+all offers for that input to have that outcome.  :other includes mixed,
+failed, abandoned and untimed outcomes.  :expired counts incomplete
+groups retired after 256 newer inputs with offers, excluded from timing.
+Use `jank-profiler-input-summary' for exact percentiles of retained events."
+  (let ((jank-profiler-enabled nil))
+    (pcase-let ((`[,keys ,offered ,pending ,expired ,coalesced ,skipped ,other
+                  ,dispatch ,native] (internal--jank-input-session)))
+      (list :inputs keys :no-offer (- keys offered) :pending pending :expired expired
+            :coalesced-only coalesced :skipped-only skipped :other other
+            :display-ms (jank-profiler--input-row dispatch)
+            :native-display-ms (jank-profiler--input-row native)))))
+
+(defun cf-emacs--insert-input-session (stats)
+  (when (> (plist-get stats :inputs) 0)
+    (insert (format "Since reset    %d inputs    %d without a Metal offer\n"
+                    (plist-get stats :inputs) (plist-get stats :no-offer))
+            (format "  %d coalesced only    %d skipped only    %d pending    %d expired    %d other\n"
+                    (plist-get stats :coalesced-only) (plist-get stats :skipped-only)
+                    (plist-get stats :pending) (plist-get stats :expired)
+                    (plist-get stats :other)))
+    (dolist (entry '((:display-ms . "Dispatch") (:native-display-ms . "Native key")))
+      (when-let* ((row (plist-get stats (car entry))))
+        (insert (format "  %s to first display in ms    %d samples    P50 ≤%.2f    P95 ≤%.2f    P99 ≤%.2f\n"
+                        (cdr entry) (plist-get row :count) (plist-get row :p50-upper)
+                        (plist-get row :p95-upper) (plist-get row :p99-upper))
+                (format "    ≥8.33 ms %d    ≥16.67 ms %d    ≥33 ms %d    ≥100 ms %d    peak %.3f ms (frame %d)\n"
+                        (plist-get row :ge8330us) (plist-get row :ge16670us)
+                        (plist-get row :ge33) (plist-get row :ge100)
+                        (plist-get row :peak-ms) (plist-get row :peak-frame)))))
+    (insert "\n")))
 
 (defun jank-profiler-input-summary (&optional events)
   "Measure keyboard dispatch to first associated Metal display in EVENTS.
@@ -514,6 +562,7 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
           (insert (format "GPU completion to display in ms    %d samples    P50 %.2f    P95 %.2f    P99 %.2f\n\n"
                           (plist-get dist :count) (plist-get dist :p50)
                           (plist-get dist :p95) (plist-get dist :p99))))
+        (cf-emacs--insert-input-session (jank-profiler-input-session))
         (cf-emacs--insert-rpc-latency events)
         (when (fboundp 'internal--jank-session)
           (cf-emacs--insert-jank-session (jank-profiler-session)))))

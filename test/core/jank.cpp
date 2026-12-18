@@ -78,6 +78,75 @@ static void frame_outcomes ()
   jank_clear ();
 }
 
+static void input_session ()
+{
+  jank_clear ();
+  jank_frames frames {};
+  auto offer = [&] {
+    auto frame = jank_frame_start ();
+    jank_track_frame (&frames, frame);
+    return frame;
+  };
+  auto finish = [&] (jank_frame f, jank_kind outcome, uint64_t delay) {
+    jank_finish_frame (&frames, f.id, outcome, f.start + delay + 100,
+                       delay ? f.start + delay : 0);
+  };
+  finish (offer (), JANK_PRESENT, 10);
+  check (!jank_input_session ().offered);
+  auto origin = jank_clock ();
+  jank_input_from (origin);
+  auto key = jank_get (jank_size () - 2);
+  auto first = offer (), second = offer ();
+  jank_input ();
+  finish (second, JANK_PRESENT, 100000000);
+  auto stats = jank_input_session ();
+  check (stats.dispatch.count == 1 && stats.dispatch.ge100 == 1);
+  finish (first, JANK_PRESENT, 8000000);
+  stats = jank_input_session ();
+  check (stats.dispatch.count == 1 && stats.dispatch.peak_id == first.id
+         && stats.dispatch.peak_input == key.id
+         && stats.dispatch.peak == first.start + 8000000 - key.start
+         && stats.native.peak == first.start + 8000000 - origin);
+  finish (offer (), JANK_COALESCED, 0);
+  finish (offer (), JANK_COALESCED, 0);
+  jank_input ();
+  finish (offer (), JANK_SKIPPED, 0);
+  jank_input ();
+  finish (offer (), JANK_PRESENT, 0);
+  jank_input ();
+  finish (offer (), JANK_COALESCED, 0);
+  finish (offer (), JANK_SKIPPED, 0);
+  jank_input ();
+  auto late = offer ();
+  stats = jank_input_session ();
+  check (stats.offered == 6 && stats.coalesced == 1 && stats.skipped == 1
+         && stats.other == 2 && stats.pending == 1 && !stats.expired);
+  // Retire incomplete groups, reuse every slot and wrap the detail ring.
+  for (int i = 0; i < 5000; ++i)
+    {
+      jank_input ();
+      finish (offer (), JANK_PRESENT, 16670000);
+    }
+  finish (late, JANK_PRESENT, 200000000);
+  auto cursor = jank_cursor ();
+  stats = jank_input_session ();
+  check (stats.offered == 5006 && stats.dispatch.count == 5001
+         && stats.dispatch.ge16670us >= 5000 && stats.native.count == 1
+         && stats.native.peak_id == first.id && stats.expired == 1
+         && stats.coalesced == 1 && stats.skipped == 1 && stats.other == 2
+         && !stats.pending && jank_input_session ().dispatch.count == 5001
+         && jank_cursor () == cursor);
+  auto stale = offer ();
+  jank_clear ();
+  jank_input ();
+  finish (stale, JANK_PRESENT, 40000000);
+  finish (offer (), JANK_METAL_FAILED, 0);
+  stats = jank_input_session ();
+  check (stats.offered == 1 && stats.other == 1 && !stats.expired
+         && !stats.dispatch.count && !stats.native.count);
+  jank_clear ();
+}
+
 static void session_totals ()
 {
   jank_clear ();
@@ -146,6 +215,7 @@ static void session_totals ()
 
 int main ()
 {
+  input_session ();
   session_totals ();
   frame_budgets ();
   frame_outcomes ();

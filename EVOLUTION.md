@@ -2215,7 +2215,61 @@ Occlusion may leave every key unmatched. Keys without a redraw, missing
 timestamps, ring eviction and pending frames limit coverage. These
 synthetic runs cannot measure daily use or prove pixel changes.
 
-Sampling that pause pointed to repeated Core Text registry calls in
+#### First display across a session
+
+Use `(jank-profiler-input-session)` or the since-reset input section
+of `M-x cf-emacs-jank-report` for runs longer than the event ring.
+The existing input summary still computes exact percentiles from the
+supplied events. The new session rows give upper bounds for P50, P95
+and P99 using the session histogram, exact threshold counts and peak
+frame and input IDs. Dispatch time starts at keyboard processing.
+Native time includes queueing and requires a usable Cocoa timestamp.
+These are associations by input ID. A redraw for another reason can
+share that ID. Neither row establishes that the key changed pixels.
+
+The recorder keeps the latest 256 distinct inputs with Metal offers
+in a fixed array. Each frame carries a slot number and its input ID
+by value. An earlier display can replace the current sample even if
+the callback arrives after later inputs. On retirement, an unfinished
+group moves to `:expired` and contributes no sample, even if a provisional
+display was visible. A late completion cannot overwrite a reused slot.
+Completed groups feed two histograms. Reading folds in recent groups
+on a copy without changing the ring or its cursors. Reset invalidates
+all in-flight offers. The recorder stores only numbers in memory.
+
+Inputs split into timed displays, no offer, pending without a timed
+display, expired, coalesced only, skipped only and other outcomes.
+The last group includes mixed outcomes, failures and presentations
+without a timestamp. A skipped or coalesced offer never supplies a
+display estimate. No Elisp or Scheme migration is needed. Rebuild
+the editor and native renderer together for the changed frame struct.
+
+For the standalone recorder comparison, use the same benchmark source
+against each checkout's jank.cpp and jank.h.
+
+```sh
+c++ -std=c++23 -O3 -Isrc/core src/core/jank.cpp test/core/jank-input-bench.cpp -o /tmp/jank-input-bench
+/tmp/jank-input-bench
+out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+cmake --build out/cocoa --target bench-cocoa-input bench-cocoa-replace
+```
+
+On macOS arm64, 200,000 simulated key and frame pairs per trial,
+11 trials per process and three alternating process pairs gave
+69.05 ns per pair at 9200d67617e and 71.00 ns with session tracking.
+The Terminal keyboard macro measured 0.751% and 0.878% paired overhead
+respectively in one process per build, each with 20 pairs of 20,000
+commands. This does not measure daily use. Both Cocoa workloads compare
+the session rows with the complete incremental trace. The window was
+invisible for all 60 macro keys and 24 native test keys, yielding 84
+skipped-only inputs and no display timings. The C++ test injects
+out-of-order callbacks, a delayed completion after slot reuse and
+5,000 timed inputs across multiple wraps. Visible-screen validation
+remains outstanding.
+
+#### Investigating the supplementary Han key
+
+Sampling the U+20000 pause above pointed to repeated Core Text registry calls in
 `macfont_list`. The existing Cocoa family cache now retains one ordered
 descriptor array per family for unrestricted wildcard scans. Font change
 notifications release both names and descriptors. Explicit families and

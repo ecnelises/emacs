@@ -230,6 +230,24 @@
      (princ (format "SIP failed %S\n" err) 'external-debugging-output)
      (kill-emacs 1))))
 
+(defun core-cocoa-check-input-session (summary)
+  "Compare session totals against a complete incremental event trace."
+  (let ((session (jank-profiler-input-session)))
+    (princ (format "Input session=%S\n" session) 'external-debugging-output)
+    (unless (= (plist-get session :inputs) (plist-get summary :inputs))
+      (error "Session input count differs from complete history"))
+    (dolist (kind '(:display-ms :native-display-ms))
+      (let ((row (plist-get session kind))
+            (exact (plist-get summary kind)))
+        (dolist (field '(:count :ge8 :ge16 :ge33 :ge100))
+          (unless (equal (plist-get row field) (plist-get exact field))
+            (error "Session %s %s differs from complete history" kind field)))
+        (when exact
+          (unless (and (<= (plist-get exact :p50) (plist-get row :p50-upper))
+                       (<= (plist-get exact :p95) (plist-get row :p95-upper))
+                       (<= (plist-get exact :p99) (plist-get row :p99-upper)))
+            (error "Invalid session percentile bounds for %s" kind)))))))
+
 (defun core-cocoa-input-and-exit ()
   "Dispatch synthetic mixed-script keys and measure first display."
   (condition-case err
@@ -276,6 +294,7 @@
               (cl-incf index)
               (when (and frame (= (aref e 0) (plist-get frame :input)))
                 (setq slow index))))
+          (core-cocoa-check-input-session summary)
           (princ (format "Input first four layout self ms=%S\n"
                          (seq-take (nreverse layouts) 4))
                  'external-debugging-output)
@@ -346,6 +365,7 @@
     (setq events (nreverse events))
     (let* ((summary (jank-profiler-input-summary events))
            (stats (jank-profiler-summary events)))
+      (core-cocoa-check-input-session summary)
       (princ (format "Native replace=%s visible=%d summary=%S elapsed=%S offers=%S skipped=%S\n"
                      (if async "async" "sync") visible summary
                      (core-scroll-percentiles elapsed)

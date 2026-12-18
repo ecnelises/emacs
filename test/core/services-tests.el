@@ -522,6 +522,36 @@
                      '(:completed 0 :retained 0 :evicted 0 :depth-drops 0 :by-kind nil)))
       (should (= (plist-get row :count) 1)))))
 
+(ert-deftest cf-jank-input-session ()
+  (let ((jank-profiler-enabled t)
+        (overriding-terminal-local-map (make-sparse-keymap)))
+    (define-key overriding-terminal-local-map "x" #'ignore)
+    (jank-profiler-reset)
+    (execute-kbd-macro "x" 3)
+    (dotimes (_ 4100) (jank-profiler-call 'benchmark #'ignore))
+    (let ((before (jank-profiler-read))
+          (stats (jank-profiler-input-session)))
+      (should (= (plist-get stats :inputs) 3 (plist-get stats :no-offer)))
+      (should-not (plist-get stats :display-ms))
+      (should (equal before (jank-profiler-read))))
+    (jank-profiler-reset)
+    (should (zerop (plist-get (jank-profiler-input-session) :inputs))))
+  (cl-letf (((symbol-function 'internal--jank-input-session)
+             (lambda () [9 8 1 1 2 1 1
+                         [2 33000000 15 10 8000000 33000000 33000000 2 1 1 1 1 0]
+                         [1 35000000 15 10 35000000 35000000 35000000 1 1 1 1 1 0]])))
+    (let* ((stats (jank-profiler-input-session))
+           (row (plist-get stats :display-ms)))
+      (should (= 33.0 (plist-get row :p95-upper)))
+      (should (= 15 (plist-get row :peak-frame)))
+      (should (= 1 (plist-get row :ge8330us)))
+      (with-temp-buffer
+        (cf-emacs--insert-input-session stats)
+        (goto-char (point-min))
+        (should (search-forward "2 coalesced only    1 skipped only" nil t))
+        (should (search-forward "P95 ≤33.00" nil t))
+        (should (search-forward "peak 35.000 ms (frame 15)" nil t))))))
+
 (ert-deftest cf-jank-metal-session-report ()
   (let ((session (list :completed 10000 :evicted 5904 :depth-drops 0
                        :by-kind '((metal-offer :count 24 :main-self-ms 0)

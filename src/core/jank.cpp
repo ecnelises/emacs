@@ -68,6 +68,92 @@ struct Distribution
   }
 };
 
+// Offers can complete in any order, including after another input.
+// Keep the earliest display mutable until we retire its entire group.
+struct Input
+{
+  uint64_t id, dispatch, origin, display, frame, pending;
+  unsigned outcomes;
+  enum { coalesced = 1, skipped = 2, other = 4 };
+};
+
+struct InputTotals
+{
+  Distribution dispatch, native;
+  uint64_t pending, expired, coalesced, skipped, other;
+
+  void add (const Input &key, bool retiring)
+  {
+    if (retiring && key.pending)
+      ++expired; // A later callback could still change the first display.
+    else if (key.frame)
+      {
+        auto record = [&] (Distribution &dist, uint64_t start) {
+          dist.record ({key.frame, 0, key.id, start, key.display - start,
+                        0, key.frame, JANK_DISPLAY});
+        };
+        record (dispatch, key.dispatch);
+        if (key.origin)
+          record (native, key.origin);
+      }
+    else if (key.pending)
+      ++pending;
+    else if (key.outcomes == Input::coalesced)
+      ++coalesced;
+    else if (key.outcomes == Input::skipped)
+      ++skipped;
+    else
+      ++other;
+  }
+};
+
+struct InputHistory
+{
+  InputTotals retired;
+  Input recent[256];
+  uint64_t offered, dispatch, origin;
+
+  void offer (jank_frame &frame)
+  {
+    if (!frame.input)
+      return;
+    unsigned slot = (offered ? offered - 1 : 0) % std::size (recent);
+    if (!offered || recent[slot].id != frame.input)
+      {
+        slot = offered % std::size (recent);
+        if (offered >= std::size (recent))
+          retired.add (recent[slot], true);
+        ++offered;
+        recent[slot] = {frame.input, dispatch, origin, 0, 0, 0, 0};
+      }
+    frame.input_slot = slot;
+    ++recent[slot].pending;
+  }
+
+  void finish (jank_frame frame, jank_kind kind, uint64_t end)
+  {
+    if (!frame.input || frame.input_slot >= std::size (recent))
+      return;
+    Input &key = recent[frame.input_slot];
+    if (key.id != frame.input || !key.pending)
+      return;
+    if (kind == JANK_DISPLAY)
+      {
+        if (end >= key.dispatch && (!key.frame || end < key.display))
+          {
+            key.display = end;
+            key.frame = frame.id;
+          }
+      }
+    else
+      {
+        --key.pending;
+        key.outcomes |= kind == JANK_COALESCED ? Input::coalesced
+          : kind == JANK_SKIPPED ? Input::skipped : Input::other;
+      }
+  }
+};
+
 // One writer and reader, both on the editor's main thread.  An open
 // event is independent of ring wrap, including its direct child sum.
 struct Recorder
@@ -75,6 +161,7 @@ struct Recorder
   static constexpr int capacity = 4096, max_depth = 128;
   struct Frame { jank_event event; uint64_t children; };
   Distribution session[JANK_COUNT];
+  InputHistory inputs;
   uint64_t depth_drops;
   Frame stack[max_depth];
   jank_event ring[capacity];
@@ -123,10 +210,12 @@ jank_input_from (uint64_t origin)
   auto &r = editor;
   auto dispatch = now ();
   r.input = ++r.serial;
+  r.inputs.dispatch = dispatch;
+  r.inputs.origin = origin >= r.reset_time && origin <= dispatch ? origin : 0;
   append ({r.input, r.depth ? r.stack[r.depth - 1].event.id : 0,
            r.input, dispatch, 0, 0, 0, JANK_KEY});
   // Native queueing overlaps earlier commands and never changes self time.
-  if (origin && origin >= r.reset_time && origin <= dispatch)
+  if (r.inputs.origin)
     append ({++r.serial, 0, r.input, origin, dispatch - origin, 0, 0,
              JANK_INPUT_QUEUE});
 }
@@ -176,10 +265,26 @@ jank_clear ()
     if (dist.row.count)
       dist = {};
   editor.input = 0;
+  if (editor.inputs.offered)
+    {
+      editor.inputs.offered = 0;
+      editor.inputs.retired = {};
+    }
   editor.reset_time = now ();
   // Reserve a serial for the reset itself.  It is also the lower bound
   // for outstanding input IDs and represents "no input" in tickets.
   editor.generation = ++editor.serial;
+}
+
+jank_input_stats
+jank_input_session ()
+{
+  const auto &history = editor.inputs;
+  auto totals = history.retired;
+  for (size_t i = 0; i < std::size (history.recent) && i < history.offered; ++i)
+    totals.add (history.recent[i], false);
+  return {history.offered, totals.pending, totals.expired, totals.coalesced,
+          totals.skipped, totals.other, totals.dispatch.summary (), totals.native.summary ()};
 }
 
 // Event IDs follow open order.  A completion cursor also covers parents
@@ -230,7 +335,8 @@ jank_request_end (jank_request request, jank_kind kind)
 jank_frame
 jank_frame_start ()
 {
-  jank_frame frame {++editor.serial, editor.input, now (), editor.generation, 0};
+  jank_frame frame {++editor.serial, editor.input, now (), editor.generation, 0, 0};
+  editor.inputs.offer (frame);
   append ({frame.id, 0, frame.input, frame.start, 0, 0, frame.id, JANK_OFFER});
   return frame;
 }
@@ -239,8 +345,14 @@ void
 jank_publish (jank_frame frame, jank_kind kind, uint64_t start, uint64_t end)
 {
   if (frame.id && frame.generation == editor.generation && end >= start)
-    append ({++editor.serial, 0, frame.input, start, end - start, end - start,
-             frame.id, kind});
+    {
+      if (kind == JANK_DISPLAY || kind == JANK_PRESENT || kind == JANK_SKIPPED
+          || kind == JANK_COALESCED || kind == JANK_METAL_FAILED
+          || kind == JANK_METAL_ABANDONED)
+        editor.inputs.finish (frame, kind, end);
+      append ({++editor.serial, 0, frame.input, start, end - start, end - start,
+               frame.id, kind});
+    }
 }
 
 // A drawable callback can race renderer failure or teardown.  Only the

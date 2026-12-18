@@ -1447,6 +1447,37 @@ All durations are in nanoseconds.  */)
 }
 
 static Lisp_Object
+jank_input_row (struct jank_session_row r)
+{
+  if (!r.count)
+    return Qnil;
+  return CALLN (Fvector, make_uint (r.count), make_uint (r.peak),
+                make_uint (r.peak_id), make_uint (r.peak_input),
+                make_uint (r.p50), make_uint (r.p95), make_uint (r.p99),
+                make_uint (r.ge8), make_uint (r.ge8330us), make_uint (r.ge16),
+                make_uint (r.ge16670us), make_uint (r.ge33), make_uint (r.ge100));
+}
+
+DEFUN ("internal--jank-input-session", Finternal__jank_input_session,
+       Sinternal__jank_input_session, 0, 0, 0,
+       doc: /* Return first-display input statistics since the last reset.
+See `jank-profiler-input-session' for the public representation.  */)
+  (void)
+{
+  if (!main_thread_p (current_thread))
+    error ("Profiler requires the main thread");
+  specpdl_ref depth = SPECPDL_INDEX ();
+  specbind (Qjank_profiler_enabled, Qnil);
+  struct jank_input_stats s = jank_input_session ();
+  Lisp_Object result = CALLN (Fvector, make_uint (jank_session_get (JANK_KEY).count),
+                              make_uint (s.offered), make_uint (s.pending),
+                              make_uint (s.expired), make_uint (s.coalesced),
+                              make_uint (s.skipped), make_uint (s.other),
+                              jank_input_row (s.dispatch), jank_input_row (s.native));
+  return unbind_to (depth, result);
+}
+
+static Lisp_Object
 jank_events_since (Lisp_Object cursor, bool batch, Lisp_Object storage,
                    Lisp_Object offset)
 {
@@ -14190,6 +14221,7 @@ This is effective only in `noninteractive' sessions.  */);
   defsubr (&Sjank_profiler_events);
   defsubr (&Sjank_profiler_read);
   defsubr (&Sinternal__jank_session);
+  defsubr (&Sinternal__jank_input_session);
   defsubr (&Sjank_profiler_read_into);
   defsubr (&Sjank_profiler_reset);
   defsubr (&Sjank_profiler_call);

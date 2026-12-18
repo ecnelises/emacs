@@ -46,7 +46,11 @@ struct jank_request jank_request_start (void);
 void jank_request_end (struct jank_request, enum jank_kind);
 /* Capture on main, carry by value through the renderer.  Only the
    clock is accessible to workers.  Publish back on main.  */
-struct jank_frame { uint64_t id, input, start, generation, draw_start; };
+struct jank_frame
+{
+  uint64_t id, input, start, generation, draw_start;
+  unsigned input_slot;
+};
 struct jank_frame jank_capture_frame (void);
 struct jank_frame jank_frame_start (void);
 uint64_t jank_clock (void);
@@ -82,6 +86,14 @@ struct jank_session_row
   uint64_t ge8, ge16, ge33, ge100, p50, p95, p99, ge8330us, ge16670us;
 };
 struct jank_session_row jank_session_get (enum jank_kind);
+/* One sample per input with a timed display.  PEAK_ID identifies the
+   first displayed frame.  The rows do not add events to the ring.  */
+struct jank_input_stats
+{
+  uint64_t offered, pending, expired, coalesced, skipped, other;
+  struct jank_session_row dispatch, native;
+};
+struct jank_input_stats jank_input_session (void);
 uint64_t jank_depth_drops (void);
 uint64_t jank_cursor (void);
 int jank_size (void);
