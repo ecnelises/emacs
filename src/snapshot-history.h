@@ -8,7 +8,7 @@
    as one detached range instead of individual replacement records.  */
 enum { TRANSLATION_FRAGMENT_MIN = 128 };
 
-extern void record_substitution_run (ptrdiff_t, ptrdiff_t, int, int);
+extern void record_checked_translation (ptrdiff_t, ptrdiff_t, Lisp_Object);
 
 /* Editor thread only.  May allocate a range index for restricted input.  */
 extern const struct emacs_rope *snapshot_exact_rope (Lisp_Object);

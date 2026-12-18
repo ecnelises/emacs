@@ -3801,17 +3801,68 @@ publish_in_place_edit (Lisp_Object candidate)
   publish_buffer_edit (candidate);
 }
 
-/* The before-change hook has run.  Recompute matches in its resulting
-   text and retain the old root until all undo entries have been made.
-   A fontification callback can observe intermediate edits and therefore
-   still requires the incremental path.  */
+/* Dense short matches can share a slice of the original version.
+   Retain exact coordinates until the group justifies a fragment.
+   A long run always has a cheaper constant-size inverse.  */
+enum { SUBST_GROUP = 64, SUBST_GAP = 16, SUBST_LONG = 8 };
+
+struct substitution_group
+{
+  ptrdiff_t first[SUBST_GROUP], end[SUBST_GROUP], last;
+  int count;
+};
+
+static void
+flush_substitution_group (struct substitution_group *group, int from, int to,
+                          Lisp_Object result)
+{
+  if (group->count == SUBST_GROUP)
+    record_checked_translation (group->first[0], group->last, result);
+  else
+    for (int i = 0; i < group->count; ++i)
+      record_substitution_run (group->first[i], group->end[i], from, to);
+  group->count = 0;
+}
+
+static void
+record_substitutions (const struct emacs_rope *source, size_t first, size_t after,
+                      const unsigned char *from, const unsigned char *to,
+                      size_t width, Lisp_Object result)
+{
+  struct substitution_group group = {0};
+  int original = STRING_CHAR (from), replacement = STRING_CHAR (to);
+  for (size_t cursor = first; cursor < after; )
+    {
+      size_t offset;
+      size_t hit = emacs_rope_find_scalar_run (source, cursor, after,
+                                               from, width, &cursor);
+      if (hit == after || !emacs_rope_character_at_byte (source, hit, &offset))
+        emacs_abort ();
+      ptrdiff_t start = BEG + offset, count = (cursor - hit) / width;
+      if (group.count && (count >= SUBST_LONG || start - group.last > SUBST_GAP))
+        flush_substitution_group (&group, original, replacement, result);
+      if (count >= SUBST_LONG)
+        record_substitution_run (start, start + count, original, replacement);
+      else
+        {
+          group.last = start + count;
+          if (group.count < SUBST_GROUP)
+            {
+              group.first[group.count] = start;
+              group.end[group.count++] = group.last;
+            }
+        }
+    }
+  flush_substitution_group (&group, original, replacement, result);
+}
+
+/* All access callbacks have finished.  Keep the old version until the
+   inverse runs are recorded, then publish the complete replacement.  */
 static bool
 substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
                  const unsigned char *to, size_t width, bool undo,
                  ptrdiff_t *changed, ptrdiff_t *last_changed)
 {
-  if (undo && !NILP (Vbuffer_access_fontify_functions))
-    return false;
   struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*to));
   if (!next)
     return false;
@@ -3840,20 +3891,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
       *changed = BEG + pos;
       *last_changed = BEG + stop;
       if (undo && !EQ (BVAR (current_buffer, undo_list), Qt))
-        for (size_t cursor = first; cursor < after; )
-          {
-            size_t hit = emacs_rope_find_scalar_run (source, cursor, after,
-                                                     from, width, &cursor);
-            if (hit == after || !emacs_rope_character_at_byte (source, hit, &pos))
-              emacs_abort ();
-            size_t count = (cursor - hit) / width;
-            if (count >= 8)
-              record_substitution_run (BEG + pos, BEG + pos + count,
-                                       STRING_CHAR (from), STRING_CHAR (to));
-            else
-              for (size_t i = 0; i < count; ++i)
-                record_scalar_change (BEG + pos + i, BEG_BYTE + hit + i * width, width);
-          }
+        record_substitutions (source, first, after, from, to, width, candidate);
 
       write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);
     }
@@ -3917,42 +3955,70 @@ subst_char_in_region_unwind (Lisp_Object saved)
     }
 }
 
+/* Locate one exact match or a maximal run.  No borrowed span crosses
+   an access hook.  Byte and character cursors resume at the run end.  */
+static ptrdiff_t
+substitution_match (struct emacs_location *cursor, ptrdiff_t limit,
+                    int from, const unsigned char *encoded, int width, bool run)
+{
+  struct text_reader input = storage_reader_for (current_buffer);
+#ifdef EMACS_CORE
+  if (input.root)
+    {
+      size_t after, index;
+      size_t hit = emacs_rope_find_scalar_run (input.root,
+                                               cursor->bytepos - BEG_BYTE,
+                                               limit - BEG_BYTE, encoded, width,
+                                               run ? &after : NULL);
+      if (hit == limit - BEG_BYTE)
+        return 0;
+      if (!emacs_rope_character_at_byte (input.root, hit, &index))
+        emacs_abort ();
+      if (run)
+        {
+          cursor->charpos = BEG + index + (after - hit) / width;
+          cursor->bytepos = BEG_BYTE + after;
+        }
+      return BEG + index;
+    }
+#endif
+  ptrdiff_t first = 0;
+  while (cursor->bytepos < limit)
+    {
+      struct emacs_location at = *cursor;
+      if (text_reader_next (&input, &cursor->charpos, &cursor->bytepos) != from)
+        {
+          if (first)
+            {
+              *cursor = at;
+              break;
+            }
+          continue;
+        }
+      if (!first)
+        first = at.charpos;
+      if (!run)
+        break;
+    }
+  return first;
+}
+
 DEFUN ("subst-char-in-region", Fsubst_char_in_region,
        Ssubst_char_in_region, 4, 5, 0,
        doc: /* From START to END, replace FROMCHAR with TOCHAR each time it occurs.
 If optional arg NOUNDO is non-nil, don't record this change for undo
 and don't mark the buffer as really changed.
-Both characters must have the same length of multi-byte form.  */)
+Both characters must have the same length of multi-byte form.
+With undo recording requested, access fontifiers see each contiguous
+matching range before any of the replacements become visible.  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object fromchar, Lisp_Object tochar, Lisp_Object noundo)
 {
-  register ptrdiff_t pos, pos_byte, stop, i, len, end_byte;
-  /* Keep track of the first change in the buffer:
-     if 0 we haven't found it yet.
-     if < 0 we've found it and we've run the before-change-function.
-     if > 0 we've actually performed it and the value is its position.  */
-  ptrdiff_t changed = 0;
+  ptrdiff_t len, changed = 0, last_changed = 0;
   unsigned char fromstr[MAX_MULTIBYTE_LENGTH], tostr[MAX_MULTIBYTE_LENGTH];
-  unsigned char *p;
   specpdl_ref count = SPECPDL_INDEX ();
-  ptrdiff_t last_changed = 0;
-  bool multibyte_p
-    = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+  struct buffer *target = current_buffer;
+  bool multibyte_p = !NILP (BVAR (target, enable_multibyte_characters));
   int fromc, toc;
-
-#ifdef HAVE_TREE_SITTER
-  ptrdiff_t start_char = fix_position (start);
-  ptrdiff_t old_end_char = fix_position (end);
-  ptrdiff_t start_byte = CHAR_TO_BYTE (start_char);
-  ptrdiff_t old_end_byte = CHAR_TO_BYTE (old_end_char);
-  struct ts_linecol start_linecol
-    = treesit_linecol_maybe (start_char, start_byte,
-			     BUF_TS_LINECOL_POINT (current_buffer));
-  struct ts_linecol old_end_linecol
-    = treesit_linecol_maybe (old_end_char, old_end_byte,
-			     BUF_TS_LINECOL_POINT (current_buffer));
-#endif
-
- restart:
 
   validate_region (&start, &end);
   CHECK_CHARACTER (fromchar);
@@ -3971,97 +4037,60 @@ Both characters must have the same length of multi-byte form.  */)
       len = 1;
       fromstr[0] = fromc;
       tostr[0] = toc;
+      fromc = fromstr[0];
+      toc = tostr[0];
     }
+  ptrdiff_t begin = XFIXNUM (start), limit = XFIXNUM (end);
+  struct emacs_location cursor = {begin, CHAR_TO_BYTE (begin)};
+  ptrdiff_t pos = substitution_match (&cursor, CHAR_TO_BYTE (limit),
+                                      fromc, fromstr, len, false);
+  if (!pos)
+    return Qnil;
 
-  pos = XFIXNUM (start);
-  pos_byte = CHAR_TO_BYTE (pos);
-  stop = CHAR_TO_BYTE (XFIXNUM (end));
-  end_byte = stop;
-
-  /* If we don't want undo, turn off putting stuff on the list.
-     That's faster than getting rid of things,
-     and it prevents even the entry for a first change.
-     Also inhibit locking the file.  */
-  if (!changed && !NILP (noundo))
+  if (!NILP (noundo))
     {
-      /* Never restore this buffer's state into a callback's buffer.  */
       Lisp_Object saved = Fcons (Fcurrent_buffer (),
-                                 Fcons (BVAR (current_buffer, undo_list),
-                                        BVAR (current_buffer, filename)));
+                                 Fcons (BVAR (target, undo_list),
+                                        BVAR (target, filename)));
       record_unwind_protect (subst_char_in_region_unwind, saved);
-      bset_undo_list (current_buffer, Qt);
-      bset_filename (current_buffer, Qnil);
+      bset_undo_list (target, Qt);
+      bset_filename (target, Qnil);
     }
 
-#ifdef EMACS_CORE
-  if (!changed && buffer_storage_rope (current_buffer))
+  prepare_to_modify_buffer (pos, limit, NULL);
+  if (current_buffer != target || begin < BEGV || limit > ZV
+      || multibyte_p != !NILP (BVAR (target, enable_multibyte_characters)))
+    error ("Substitution target changed during preparation");
+
+  ptrdiff_t begin_byte = CHAR_TO_BYTE (begin), limit_byte = CHAR_TO_BYTE (limit);
+  if (NILP (noundo) && !NILP (Vbuffer_access_fontify_functions))
     {
-      const struct emacs_rope *source = buffer_storage_rope (current_buffer);
-      size_t hit = emacs_rope_find_scalar (source, pos_byte - BEG_BYTE,
-                                           end_byte - BEG_BYTE, fromstr, len);
-      if (hit == end_byte - BEG_BYTE)
+      modiff_count version = CHARS_MODIFF;
+      cursor = (struct emacs_location) {begin, begin_byte};
+      ptrdiff_t first;
+      pos = 0;
+      while ((first = substitution_match (&cursor, limit_byte, fromc,
+                                          fromstr, len, true)))
+        {
+          if (!pos)
+            pos = first;
+          update_buffer_properties (first, cursor.charpos);
+          if (target != current_buffer || version != CHARS_MODIFF
+              || begin < BEGV || limit > ZV
+              || multibyte_p != !NILP (BVAR (target, enable_multibyte_characters)))
+            error ("Substitution target changed during fontification");
+        }
+      if (!pos)
         return unbind_to (count, Qnil);
-      size_t first;
-      if (!emacs_rope_character_at_byte (source, hit, &first))
-        emacs_abort ();
-      pos = BEG + first;
-      goto prepare;
     }
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol start_linecol
+    = treesit_linecol_maybe (begin, begin_byte, BUF_TS_LINECOL_POINT (target));
+  struct ts_linecol old_end_linecol
+    = treesit_linecol_maybe (limit, limit_byte, BUF_TS_LINECOL_POINT (target));
 #endif
-
-  if (pos_byte < GPT_BYTE)
-    stop = min (stop, GPT_BYTE);
-  while (1)
-    {
-      ptrdiff_t pos_byte_next = pos_byte;
-
-      if (pos_byte >= stop)
-	{
-	  if (pos_byte >= end_byte) break;
-	  stop = end_byte;
-	}
-      p = BYTE_POS_ADDR (pos_byte);
-      if (multibyte_p)
-	pos_byte_next += next_char_len (pos_byte_next);
-      else
-	++pos_byte_next;
-      if (pos_byte_next - pos_byte == len
-	  && p[0] == fromstr[0]
-	  && (len == 1
-	      || (p[1] == fromstr[1]
-		  && (len == 2 || (p[2] == fromstr[2]
-				 && (len == 3 || p[3] == fromstr[3]))))))
-	{
-          if (!changed)
-            goto prepare;
-          if (changed < 0)
-            changed = pos;
-
-	  if (NILP (noundo))
-	    {
-	      record_scalar_change (pos, pos_byte, len);
-	      p = BYTE_POS_ADDR (pos_byte);
-	    }
-	  for (i = 0; i < len; i++) *p++ = tostr[i];
-	  if (NILP (noundo))
-	    note_in_place_change (pos);
-
-	  last_changed =  pos + 1;
-	}
-      pos_byte = pos_byte_next;
-      pos++;
-    }
-
-  goto done;
-
- prepare:
-  changed = -1;
-  prepare_to_modify_buffer (pos, XFIXNUM (end), NULL);
-  validate_region (&start, &end);
-  if (multibyte_p != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    error ("Buffer encoding changed during substitution");
   modiff_count previous = MODIFF;
-  mark_text_modified (pos, XFIXNUM (end));
+  mark_text_modified (pos, limit);
   if (!NILP (noundo))
     {
       modiff_count m = MODIFF;
@@ -4071,65 +4100,35 @@ Both characters must have the same length of multi-byte form.  */)
         BUF_AUTOSAVE_MODIFF (current_buffer) = m;
     }
 #ifdef EMACS_CORE
-  /* A fontifier observes each previous replacement.  Reacquire the
-     published root after every callback and search only the suffix.
-     Each scalar reports its own Tree-sitter change, while Lisp receives
-     the usual single after-change notification.  */
-  if (NILP (noundo) && !NILP (Vbuffer_access_fontify_functions)
-      && buffer_storage_rope (current_buffer)
-      && ((toc <= MAX_UNICODE_CHAR && !char_surrogate_p (toc))
-          || (private_edit_allowed () && CHAR_BYTE8_P (toc))))
-    {
-      size_t offset = CHAR_TO_BYTE (XFIXNUM (start)) - BEG_BYTE;
-      size_t limit = CHAR_TO_BYTE (XFIXNUM (end)) - BEG_BYTE;
-      while (offset < limit)
-        {
-          const struct emacs_rope *root = buffer_storage_rope (current_buffer);
-          if (!root || XFIXNUM (start) < BEGV || XFIXNUM (end) > ZV)
-            error ("Buffer changed during substitution");
-          size_t hit = emacs_rope_find_scalar (root, offset, limit, fromstr, len);
-          if (hit == limit)
-            break;
-          bool adjacent = last_changed && hit == offset;
-          if (adjacent)
-            pos = last_changed;
-          else
-            {
-              size_t index;
-              if (!emacs_rope_character_at_byte (root, hit, &index))
-                emacs_abort ();
-              pos = BEG + index;
-            }
-          bool reuse = adjacent || emacs_rope_has_byte8 (root) || CHAR_BYTE8_P (toc);
-          replace_scalar (pos, BEG_BYTE + hit, tostr, len,
-                          reuse ? fromstr : NULL);
-          if (changed < 0)
-            changed = pos;
-          last_changed = pos + 1;
-          offset = hit + len;
-        }
-      if (changed > 0)
-        goto notify_substitution;
-      return unbind_to (count, Qnil);
-    }
-  if (multibyte_p && substitute_rope (XFIXNUM (start), XFIXNUM (end),
-                                     fromstr, tostr, len, NILP (noundo),
-                                     &changed, &last_changed))
-    goto done;
+  if (!multibyte_p || !substitute_rope (begin, limit, fromstr, tostr, len,
+                                        NILP (noundo), &changed, &last_changed))
 #endif
-  note_prepared_change (pos);
-  /* Hooks may have moved the gap or changed the text.  */
-  goto restart;
+    {
+      /* Unibyte and non-Unicode encodings still need writable storage.
+         Acquire it before invalidating the old root.  */
+      (void) BUF_BEG_ADDR (target);
+      note_prepared_change (pos);
+      cursor = (struct emacs_location) {begin, begin_byte};
+      ptrdiff_t first;
+      while ((first = substitution_match (&cursor, limit_byte, fromc,
+                                          fromstr, len, true)))
+        {
+          if (!changed)
+            changed = first;
+          last_changed = cursor.charpos;
+          if (NILP (noundo) && !EQ (BVAR (target, undo_list), Qt))
+            record_substitution_run (first, last_changed, fromc, toc);
+          ptrdiff_t byte = cursor.bytepos - (last_changed - first) * len;
+          for (; byte < cursor.bytepos; byte += len)
+            memcpy (BUF_BYTE_ADDRESS (target, byte), tostr, len);
+        }
+    }
 
- done:
   if (changed > 0)
     {
 #ifdef HAVE_TREE_SITTER
-      treesit_record_change (start_byte, old_end_byte, old_end_byte,
-			     start_linecol, old_end_linecol, old_end_char);
-#endif
-#ifdef EMACS_CORE
-    notify_substitution:
+      treesit_record_change (begin_byte, limit_byte, limit_byte,
+                             start_linecol, old_end_linecol, limit);
 #endif
       signal_after_change (changed,
 			   last_changed - changed, last_changed - changed);

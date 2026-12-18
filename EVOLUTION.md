@@ -785,26 +785,22 @@ modification ticks for equality and avoid relying on an increment
 per occurrence. The function still requires equal encoded byte widths.
 
 `NOUNDO` now preserves a clean buffer even for multi-character ranges,
-where the modification counter can advance by more than one. For
-eight or more adjacent matches on the batch path, undo records
-`(apply 0 BEG END subst-char-in-region BEG END TO FROM)`. The inverse
-keeps markers and properties in place. An undo hook sees a substitution
-per run. Elisp packages inspecting `buffer-undo-list` should accept
-long-form `apply` entries and use `undo-make-selective-list` for regional
-undo. Short runs retain per-character records. See
-[the undo measurements](BUFFER.md#undo-for-contiguous-substitutions).
+where the modification counter can advance by more than one.
+When NOUNDO is nil, `buffer-access-fontify-functions` receives
+each contiguous matching range before any replacement. Fontifiers
+should process the entire half-open range and limit edits to
+properties. A recursive text edit cancels the pending substitutions
+and leaves the callback's own change intact. Use
+`after-change-functions` to inspect the completed text.
 
-When recording can invoke a fontification callback, the incremental writer publishes a Rope
-root per match. A callback may read or retain the intermediate snapshot.
-Keep fontification changes limited to properties. A recursive text edit
-aborts the pending replacement, preserving earlier matches and the
-callback's own edit. Dense callbacks can cost substantially more than
-batched substitution. Adjacent equal-width hits
-[reuse a bounded leaf and line summaries](BUFFER.md#consecutive-observable-replacements)
-even when adding or removing LF. Each retained snapshot still reads
-the text visible to its own callback. Escaped bytes stay private to
-editor storage until the last escape is removed. Unibyte buffers keep
-the existing fallback. No Elisp signature or Scheme coordinate changes.
+Packages reading `buffer-undo-list` should accept long-form `apply`
+records for both `subst-char-in-region` and `internal--undo-translation`.
+Dense groups of short runs share an original Rope slice and an
+expected result. Preserve the optional fifth argument to
+`internal--undo-translation` when copying an entry. Use
+`undo-make-selective-list` for regional undo. A conflicting unrecorded
+edit stops replay of that entry before any of its text is replaced. See [the undo measurements](BUFFER.md#undo-for-contiguous-substitutions).
+No Elisp signature or Scheme coordinate changes.
 
 ### Elisp deletion records
 

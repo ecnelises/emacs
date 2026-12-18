@@ -318,7 +318,6 @@ record_transposition (ptrdiff_t a, ptrdiff_t b, ptrdiff_t c, ptrdiff_t d,
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
 }
 
-#ifdef EMACS_CORE
 /* An equal-width substitution leaves markers and properties in place.
    Replay its inverse over exactly the matches, never across intervening
    text that already contained the replacement character.  */
@@ -334,10 +333,11 @@ record_substitution_run (ptrdiff_t beg, ptrdiff_t end, int from, int to)
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
 }
 
+#ifdef EMACS_CORE
 /* Preserve just the input text.  A scalar map does not change the
    interval tree, so replay leaves current properties in place too.  */
 void
-record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
+record_checked_translation (ptrdiff_t beg, ptrdiff_t end, Lisp_Object result)
 {
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return;
@@ -363,13 +363,38 @@ record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
   if (!part->rope)
     memory_full (Z_BYTE - BEG_BYTE);
   Lisp_Object fragment = detached_snapshot (part, allocated);
+  specpdl_ref refs = SPECPDL_INDEX ();
+  record_gc_roots (&fragment, 1);
+  Lisp_Object expected = Qnil;
+  if (!NILP (result))
+    {
+      /* This inverse also covers intervening unchanged text.  Retain
+         only the affected post-edit slice to detect unrecorded edits.  */
+      struct Lisp_Snapshot *guard
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_UNDO_FRAGMENT);
+      const struct emacs_rope *after = XSNAPSHOT (result)->rope;
+      guard->rope = emacs_rope_storage_replace_range (
+        after, 0, Z - BEG, after, beg - BEG, end - BEG, &allocated);
+      if (!guard->rope)
+        memory_full (Z_BYTE - BEG_BYTE);
+      expected = detached_snapshot (guard, allocated);
+      record_gc_roots (&expected, 1);
+    }
   prepare_record ();
   record_point (-1);
   Lisp_Object start = make_fixnum (beg), stop = make_fixnum (end);
-  Lisp_Object entry = CALLN (Flist, Qapply, make_fixnum (0), start, stop,
-                             Qinternal__undo_translation, start, stop,
-                             fragment, make_fixnum (0));
+  Lisp_Object args[] = { Qapply, make_fixnum (0), start, stop,
+                         Qinternal__undo_translation, start, stop,
+                         fragment, make_fixnum (0), expected };
+  Lisp_Object entry = Flist (ARRAYELTS (args) - NILP (expected), args);
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
+  unbind_to (refs, Qnil);
+}
+
+void
+record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
+{
+  record_checked_translation (beg, end, Qnil);
 }
 
 /* A changed run can cross either input's leaf boundaries.  Remember
@@ -574,7 +599,7 @@ undo_entry_size (Lisp_Object elt)
           /* Count the fixed substitution record.  Bound the walk for
              arbitrary user-supplied (possibly circular) argument lists.  */
           Lisp_Object args = XCDR (elt);
-          for (int i = 0; i < 8 && CONSP (args); ++i, args = XCDR (args))
+          for (int i = 0; i < 9 && CONSP (args); ++i, args = XCDR (args))
             {
               size += sizeof (struct Lisp_Cons);
               if (PSEUDOVECTORP (XCAR (args), PVEC_UNDO_FRAGMENT))

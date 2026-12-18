@@ -454,7 +454,7 @@ source slices. Whole pages survive and only clipped edges need new
 indexes. Equal-width substitution scans leaf spans directly, including
 on a miss. A change to newline or byte-escape membership rebuilds
 the affected leaf index. Other replacements retain the coordinate
-checkpoints. Access fontifiers still see one replacement at a time.
+checkpoints. Access fontifiers see original matching ranges.
 An unpinned successor containing escapes stays private. Removing the
 last escape publishes a Unicode root. The public transaction and
 substitution APIs continue to reject mixed inputs.
@@ -1031,13 +1031,19 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 Once the successor is ready, `emacs_rope_find_scalar_run` walks the
 unchanged source by byte position, including across leaf boundaries.
 Each match has the same width, so one index lookup locates the whole
-run in character coordinates. Runs of eight or more matches retain
-one long-form `apply` entry containing the exact range and inverse
-character pair. This amortizes the two temporary markers used by
-`primitive-undo` over the run. A preexisting target character splits
-the run. The inverse preserves interior markers, overlays and text
-properties. Undo and redo still rebuild the affected leaves. Access
-fontification keeps its observable per-character path.
+run in character coordinates. A long-form inverse substitution records
+one exact character pair and range per run. Runs of at least eight
+matches always use this constant-size record. Smaller runs separated
+by at most 16 untouched characters form a group. Below 64 runs the
+writer records separate inverses. At 64 runs it switches to a single
+pair of original and replacement Rope slices, extending both through nearby
+matches. The writer retains only the first 64 pairs of bounds.
+Restoring the slice includes the small intervening gaps and preserves
+markers and text properties. Undo and redo compare the expected slice
+with the live range, including those gaps, before preparing the change.
+A mismatch aborts that record. Selective undo clips both slices using
+the same character offset. The undo budget charges both logical sizes.
+Large gaps and long runs split the group.
 
 Selective undo adjusts both copies of the range in the entry. A skipped
 later insertion splits a run around the new text, even if it contains
@@ -1062,117 +1068,51 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 漢 → 字 | 4.978 | 0.145 | 75.469 | 0.152 |
 
 The recorded list length fell from 65,536 to one in both cases.
-This trial measures a single uninterrupted run. Alternating matches
-and misses still allocate the short replacement records.
+This trial measures a single uninterrupted run.
 
 ### Substitution with access fontification
 
-When undo recording can invoke Lisp, each match needs a published
-version before the next callback. Search from the byte after the
-previous hit in the latest root. A callback that changes the target
-text invalidates the current replacement before its undo record is
-written. Previous replacements remain visible and undoable. Tree-sitter
-receives each scalar change. On success Lisp receives one after-change
-notification for the affected range.
-
-For single-line ASCII leaves each checkpoint counts the same number of
-bytes, scalars and UTF-16 units and zero line feeds. A retained edge can
-share the corresponding prefix of the original checkpoint table even
-when the edge starts inside the leaf. Other edges rebuild their indexes.
-
-The following macOS ARM64 Terminal medians measure only the edit in
-milliseconds over three trials. With undo and two access callbacks,
-the previous build materialized the full writable view. The new build
-kept it deferred in all nine trials. Search still scans the full range.
-
-| MiB | 0a33c947ead | Incremental Rope |
-| ---: | ---: | ---: |
-| 16 | 29.525 | 0.324 |
-| 100 | 185.687 | 1.972 |
-| 500 | 941.272 | 16.164 |
-
-Dense callbacks remain expensive. In a separate Cocoa batch test
-20,000 adjacent ASCII replacements with a counting callback per match
-took 6.973 ms on 0a33c947ead, 113.677 ms with per-match publication
-and 82.005 ms with shared ASCII checkpoints. These are three-trial
-medians. Each callback can retain its own snapshot, so this path still
-allocates a version per occurrence. The ordinary callback-free path
-continues to batch matches.
-
-```sh
-out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval "(dolist (m '(16 100 500)) (core-benchmark-substitution m t))"
-out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  -f core-benchmark-dense-fontified-substitution
-```
+When NOUNDO is nil, the editor walks the post-hook text by maximal
+matching runs. The access fontifier sees those exact ranges before any
+substitution. Each call can retain the original snapshot. The next
+search reacquires storage and checks the target, encoding, revision
+and accessible range. Recursive text changes abort the pending
+substitution. The hook's own effects remain. The final replacement
+updates Tree-sitter and the after-change hook once. Binary buffers
+and text outside the supported scalar set retain a writable fallback.
 
 ### Consecutive observable replacements
 
-For adjacent equal-width hits, isolate a run of at
-most 256 bytes ending at a scalar boundary. Later changes within it
-copy just that leaf and normally reuse the page directory. Equal UTF-8 widths
-preserve character and UTF-16 boundaries. Each version holds at most
-one changed entry, as for EOF growth. Moving to another entry repacks
-the affected page. A range copy must consult the changed entry even
-when the range spans an entire page. No chain of older versions is
-needed to resolve a lookup. Undo consumes known scanner byte bounds.
+Older builds published a version per hit. The single-scalar leaf
+rewrite is still useful for one-character edits and translation, but
+substitution no longer exposes intermediate roots. For 20,000 adjacent
+characters, each trial below records undo and counts access callbacks.
+The count fell from 20,000 to one. Times are medians of three fresh
+macOS ARM64 Terminal buffers, in milliseconds. Use each revision's
+own dense harness because it checks the matching callback contract.
 
-Cocoa batch on ARM64 macOS, median milliseconds per 20,000 replacements
-over three fresh buffers with undo and a counting callback per hit.
-Use the updated benchmark file with both executables.
-
-| Replacement | 780b125ad0c | Shared directory |
+| From and to | 85016b0e7c2 | Batched |
 | --- | ---: | ---: |
-| a to b | 79.094 | 31.431 |
-| 字 to 語 | 165.981 | 32.189 |
-| 𠀀 to 😀 | 164.324 | 32.535 |
-| a to LF | 76.654 | 79.826 |
+| a to b | 18.393 | 0.116 |
+| 字 to 語 | 17.532 | 0.129 |
+| 𠀀 to 😀 | 18.306 | 0.088 |
+| a to LF | 18.735 | 0.105 |
 
-```sh
-out/cocoa/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval "(dolist (pair '((?a ?b) (?字 ?語) (?𠀀 ?😀) (?a ?\n))) (core-benchmark-dense-fontified-substitution (car pair) (cadr pair)))"
-```
-
-The earlier run still rebuilt line summaries on every LF change.
-The separate sparse 500 MiB Terminal test kept the writable view
-deferred (16.078 ms median).
-
-A change in LF or byte escape membership now reindexes the window.
-The first LF count change in a slot saves the line summaries before
-and after the slot. Subsequent versions combine those with the new
-leaf and adjust later page origins by the difference from the original
-feed count. These summaries own no prior text. If a leaf gains its
-first or loses its last byte escape, rebuild the affected page so
-strict readers see the correct availability of Unicode snapshots.
-
-ARM64 macOS Terminal batch, median milliseconds across three fresh
-buffers per pair with undo and 20,000 fontification callbacks each.
-FF and FE denote escaped bytes.
-
-| Replacement | 22c6a18a87d | Bounded window with shared line summaries |
-| --- | ---: | ---: |
-| a to b | 18.147 | 18.049 |
-| a to LF | 49.769 | 18.309 |
-| LF to a | 80.593 | 18.791 |
-| é to FF | 406.910 | 19.800 |
-| FF to é | 424.553 | 23.393 |
-| FF to FE | 17.999 | 18.229 |
+For 20,000 copies of 字語, changing 字 to 語 with undo enabled took
+3.478 ms before and 2.518 ms after. The original 40,000 undo entries
+became one checked record. Replaying it took 0.003 ms versus 792.264 ms
+previously. This measures one adjacent group, without callbacks or
+properties. Restoring a slice still visits its boundary leaves and
+affected markers. Separated groups require separate replay. Use the
+new scattered harness with both binaries.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval "(let ((raw (unibyte-char-to-multibyte 255)))
-    (dolist (pair (list (list ?a ?b) (list ?a 10) (list 10 ?a)
-                        (list ?é raw) (list raw ?é)
-                        (list raw (unibyte-char-to-multibyte 254))))
-      (apply #'core-benchmark-dense-fontified-substitution pair)))"
+  --eval "(dolist (pair '((?a ?b) (?字 ?語) (?𠀀 ?😀) (?a 10)))
+            (apply #'core-benchmark-dense-fontified-substitution pair))"
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-scattered-substitution 20000)'
 ```
-
-The bound covers copied payload in the single-scalar rewrite. Splitting
-a leaf can still scan its edges, switching slots can rebuild the directory
-and long runs can leave many short leaves. Each callback still requires
-a distinct version. Native tests fork readers with different LF counts
-and check later pages against retained roots. Elisp tests inspect
-intermediate versions across GC and restore the original with undo.
 
 ## Shared editor undo
 

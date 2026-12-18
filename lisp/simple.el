@@ -3947,7 +3947,7 @@ list can be applied to the current buffer."
        ((pcase undo-elt
           (`(apply 0 ,beg ,stop ,(and op (or 'subst-char-in-region
                                              'internal--undo-translation))
-                   ,beg ,stop ,arg ,value)
+                   ,beg ,stop ,arg ,value . ,expected)
            (dolist (span (undo--mapped-spans beg stop undo-deltas))
              (pcase-let* ((`(,left ,right ,offset) span)
                           (a (max start left)) (b (min end right)))
@@ -3955,7 +3955,8 @@ list can be applied to the current buffer."
                  (push `(apply 0 ,a ,b ,op ,a ,b ,arg
                                ,(if (eq op 'internal--undo-translation)
                                     (+ value offset (- a left))
-                                  value))
+                                  value)
+                               ,@expected)
                        selective-list))))
            t)))
        (t

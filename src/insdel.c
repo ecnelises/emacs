@@ -2290,7 +2290,9 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, insbytes);
 
 #ifdef EMACS_CORE
-  if (undo == MAPPED_UNDO_FRAGMENT && NILP (candidate))
+  if (undo == MAPPED_UNDO_CHECKED)
+    record_checked_translation (from, to, candidate);
+  else if (undo == MAPPED_UNDO_FRAGMENT && NILP (candidate))
     {
       if (!EQ (BVAR (current_buffer, undo_list), Qt))
         {
@@ -2359,11 +2361,46 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
 }
 
 #ifdef EMACS_CORE
+/* Verify the selected slice before undoing across short unchanged gaps.
+   An intervening edit may have discarded the destination index.  */
+static bool
+matches_undo_slice (Lisp_Object expected, ptrdiff_t start, ptrdiff_t from, ptrdiff_t to)
+{
+  if (!PSEUDOVECTORP (expected, PVEC_UNDO_FRAGMENT)
+      || start > XTEXT_STORAGE (expected)->characters - (to - from))
+    return false;
+  const struct emacs_rope *want = XTEXT_STORAGE (expected)->rope;
+  struct text_reader reader = storage_reader_for (current_buffer);
+  if (reader.root)
+    return emacs_rope_common_edge (want, start, reader.root, from - BEG,
+                                   to - from, false) == to - from;
+  ptrdiff_t byte = CHAR_TO_BYTE (from), limit = CHAR_TO_BYTE (to);
+  size_t offset, end;
+  if (!emacs_rope_byte_offset (want, start, &offset)
+      || !emacs_rope_byte_offset (want, start + to - from, &end)
+      || end - offset != limit - byte)
+    return false;
+  while (byte < limit)
+    {
+      size_t n;
+      const unsigned char *p = emacs_rope_span (want, offset, &n);
+      const unsigned char *q = text_reader_at (&reader, byte);
+      n = min (n, min (limit, reader.end) - byte);
+      if (!n || memcmp (p, q, n))
+        return false;
+      byte += n;
+      offset += n;
+    }
+  return true;
+}
+
 DEFUN ("internal--undo-translation", Finternal__undo_translation,
-       Sinternal__undo_translation, 4, 4, 0,
+       Sinternal__undo_translation, 4, 5, 0,
        doc: /* Restore [BEG, END) from OFFSET characters into undo FRAGMENT.
-The translation preserves character positions even when byte widths change.  */)
-  (Lisp_Object beg, Lisp_Object end, Lisp_Object fragment, Lisp_Object offset)
+The translation preserves character positions even when byte widths change.
+Optional EXPECTED must match the current range at the same OFFSET.  */)
+  (Lisp_Object beg, Lisp_Object end, Lisp_Object fragment, Lisp_Object offset,
+   Lisp_Object expected)
 {
   CHECK_FIXNUM (beg);
   CHECK_FIXNUM (end);
@@ -2374,6 +2411,8 @@ The translation preserves character positions even when byte widths change.  */)
       || from < BEGV || to > ZV || from >= to
       || start > XTEXT_STORAGE (fragment)->characters - (to - from))
     error ("Invalid translation undo range");
+  if (!NILP (expected) && !matches_undo_slice (expected, start, from, to))
+    error ("Text changed inside substitution undo range");
   struct buffer *target = current_buffer;
   modiff_count tick = CHARS_MODIFF;
   prepare_to_modify_buffer (from, to, NULL);
@@ -2410,7 +2449,8 @@ The translation preserves character positions even when byte widths change.  */)
 #endif
   ptrdiff_t point = PT;
   replace_mapped_range (from, first, to, last, (const char *) bytes, n, b - a,
-                        candidate, point, MAPPED_UNDO_FRAGMENT);
+                        candidate, point, (!NILP (expected) && !NILP (candidate)
+                                           ? MAPPED_UNDO_CHECKED : MAPPED_UNDO_FRAGMENT));
   if (NILP (candidate))
     TEMP_SET_PT_BOTH (point, CHAR_TO_BYTE (point));
 #ifdef HAVE_TREE_SITTER

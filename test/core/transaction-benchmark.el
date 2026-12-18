@@ -2054,8 +2054,32 @@ With FONTIFY, enable undo and count buffer access callbacks."
               (princ (format "%d U+%04X edit %.3f ms undo %.3f ms entries %d\n"
                              count from ms undo-ms entries)))))))))
 
+(defun core-benchmark-scattered-substitution (n)
+  "Measure substitution and undo over N alternating pairs."
+  (let* ((gc-cons-threshold most-positive-fixnum)
+         (original (mapconcat #'identity (make-list n "字語") "")))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert original)
+        (internal--buffer-snapshot)
+        (buffer-enable-undo)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (subst-char-in-region 1 (point-max) ?字 ?語)
+          (let ((edit (* 1000 (float-time (time-since start))))
+                (entries (length buffer-undo-list)))
+            (unless (equal (buffer-string) (make-string (* n 2) ?語))
+              (error "Substitution failed"))
+            (setq start (current-time))
+            (primitive-undo 1 buffer-undo-list)
+            (let ((undo (* 1000 (float-time (time-since start)))))
+              (unless (equal original (buffer-string))
+                (error "Undo failed"))
+              (princ (format "%d pairs: %.3f ms, %d entries, undo %.3f ms\n"
+                             n edit entries undo)))))))))
+
 (defun core-benchmark-dense-fontified-substitution (&optional from to)
-  "Measure 20000 adjacent replacements with a callback for each.
+  "Measure 20000 adjacent replacements with access fontification.
 FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
   (setq from (or from ?a) to (or to ?b))
   (dotimes (_ 3)
@@ -2070,11 +2094,11 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
              (start (current-time)))
         (subst-char-in-region 1 (point-max) from to)
         (let ((ms (* 1000 (float-time (time-since start)))))
-          (unless (and (= calls 20000)
+          (unless (and (= calls 1)
                        (equal (buffer-substring-no-properties 1 (point-max))
                               (make-string 20000 to)))
             (error "Dense substitution failed"))
-          (princ (format "U+%04X -> U+%04X %d callbacks %.3f ms\n"
+          (princ (format "U+%04X -> U+%04X callbacks=%d %.3f ms\n"
                          from to calls ms)))))))
 
 (defun core-benchmark-json (mib)

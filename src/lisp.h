@@ -4413,7 +4413,8 @@ struct snapshot_span
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);
-enum mapped_undo { MAPPED_UNDO_CALLER, MAPPED_UNDO_RUNS, MAPPED_UNDO_FRAGMENT };
+enum mapped_undo { MAPPED_UNDO_CALLER, MAPPED_UNDO_RUNS, MAPPED_UNDO_FRAGMENT,
+                   MAPPED_UNDO_CHECKED };
 extern void replace_mapped_range (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                   const char *, ptrdiff_t, ptrdiff_t,
                                   Lisp_Object, ptrdiff_t, enum mapped_undo);
@@ -5321,6 +5322,7 @@ extern void record_first_change (void);
 extern void record_transposition (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t, bool);
 extern void record_translation_fragment (ptrdiff_t, ptrdiff_t);
 extern void record_translation_changes (Lisp_Object, ptrdiff_t, ptrdiff_t);
+extern void record_substitution_run (ptrdiff_t, ptrdiff_t, int, int);
 extern void record_scalar_change (ptrdiff_t, ptrdiff_t, ptrdiff_t);
 extern void record_property_change (ptrdiff_t, ptrdiff_t,
 				    Lisp_Object, Lisp_Object,
