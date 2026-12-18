@@ -7746,6 +7746,47 @@ sustained memory use during resizing remain to be measured. Rebuild the
 private Cocoa probe with its Lisp status reader. Public Elisp and Scheme
 interfaces are unchanged.
 
+### Retaining the Metal spare across input bursts
+
+The first encoded frame now creates the spare even when an earlier
+offer was coalesced. Until completion the source remains in the busy
+set. Its tile mask accumulates edits on the main thread. Completion
+copies that mask to the spare before releasing the source, so each
+writer can be repaired independently. Detach, failure or loss of the
+source mask discards the copy. This keeps the one-spare limit. A burst
+that exhausts all writers can still require CPU initialization.
+
+Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+The new burst test checks for a ready or consumed spare after two offers
+at each width and validates the subsequent drawable readbacks. The private
+probe adds a spare-ready flag before visibility. Public Elisp and Scheme
+interfaces are unchanged.
+
+For the isolated comparison run from the repository root.
+
+```sh
+MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
+  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l "$PWD/out/cocoa/libcocoa_input_probe.so" -l "$PWD/test/core/cocoa-smoke.el" \
+  --eval '(progn (core-cocoa-measure-burst) (kill-emacs 0))'
+```
+
+For d2b52b505f2 copy just the measurement function and omit the new
+spare-ready assertion. Each of six widths (91 through 96 columns)
+has three consecutive edits after setup. Sum the logged byte deltas
+across widths, excluding setup.
+
+| Isolated run | Spare uses | CPU initialization bytes | CPU repair bytes | Pixel errors |
+|---|---:|---:|---:|---:|
+| d2b52b505f2 | 0 | 24,776,832 | 224,640 | 0 |
+| With inherited damage | 2 | 4,874,368 | 288,000 | 0 |
+
+Scheduling changes how many surfaces are still busy. In a separate full
+suite run all six bursts reused cached surfaces without taking the spare.
+The verification suite passed 226 tests. Its presentation probe reported
+zero visible frames. Visible scroll P95 and the relative cost of Metal
+and Cocoa remain open.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

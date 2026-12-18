@@ -135,6 +135,7 @@ static NSUInteger repairErrors;
      Render queue only.  Command buffers retain any evicted textures.  */
   id<MTLTexture> surfaceTextures[8];
   unsigned nextTexture;
+  BOOL seedAttempted; /* Render queue only.  */
   NSUInteger consumedSerial, asyncFlushes;
   NSUInteger textureCreates, textureHits; /* Main thread, completed frames.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
@@ -385,7 +386,7 @@ static NSUInteger repairErrors;
            @(comparedTiles), @(bandTiles), @(partialRepeats),
            @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles),
            @(seedBytes), @(paintTiles), @(changedTiles), @(surfaceTiles),
-           @(fullPaints), @(fullRepairs), @(spareUses)];
+           @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil)];
 }
 
 static struct emacs_surface_layout
@@ -970,8 +971,10 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
      GPU.  The editor never waits for this optional copy.  Keep the
      texture out of the cache until the surface has been adopted.  */
   id seed = nil;
-  if (serial == 1)
+  /* Earlier offers may have coalesced before nextDrawable returned.  */
+  if (!seedAttempted)
     {
+      seedAttempted = YES;
       IOSurfaceRef target = IOSurfaceCreate ((__bridge CFDictionaryRef)@{
         (__bridge id)kIOSurfaceWidth: @(width),
         (__bridge id)kIOSurfaceHeight: @(height),
@@ -1064,14 +1067,15 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         {
           if (gpuStart && gpuEnd)
             jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
-          /* A newer offer or a detached layer supersedes
-             this copy.  Never publish a stale seed as a clean writer.  */
-          if (seed && self->parent && !self->failed
-              && self->offered == serial && self->latest == source)
+          /* The source is still busy until finish.  Its damage mask
+             includes every intervening edit, even coalesced ones.
+             Give the copy its own mask before either can be reused.
+             A failed comparison invalidates both histories.  */
+          NSMutableData *damage = seed ? [self->stale objectForKey:source] : nil;
+          if (damage && self->parent && !self->failed)
             {
               self->spare = seed;
-              [self->stale setObject:[NSMutableData dataWithLength:sizeof (struct emacs_damage)]
-                              forKey:seed];
+              [self->stale setObject:[damage mutableCopy] forKey:seed];
             }
           self->textureCreates += creates;
           self->textureHits += hits;

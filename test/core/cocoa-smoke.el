@@ -1204,6 +1204,48 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(defun core-cocoa-measure-burst ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format nil)
+      (insert (make-string 100 ?\n))
+      (goto-char 1)
+      (redisplay t)
+      (core-cocoa-drain-atlas)
+      (dotimes (i 6)
+        (set-frame-size nil (+ 91 i) 32)
+        (redisplay t)
+        (insert "中")
+        (redisplay t)
+        (let ((a (core-cocoa-drain-atlas)))
+          (dotimes (_ 3)
+            (insert "a")
+            (redisplay t))
+          (let ((b (core-cocoa-drain-atlas a)))
+            (princ (format "Burst %d setup %d coalesced %d submissions %d spare %d cpu %d repair %d errors %d\n"
+                           i (core-metal-offered a) (core-metal-coalesced a)
+                           (- (core-metal-offered b) (core-metal-offered a))
+                           (- (core-metal-spare-uses b) (core-metal-spare-uses a))
+                           (- (core-metal-seed-bytes b) (core-metal-seed-bytes a))
+                           (- (core-metal-copied b) (core-metal-copied a))
+                           (core-metal-errors b))
+                   'external-debugging-output)
+            (should (>= (core-metal-offered a) 2))
+            (should (= 1 (+ (core-metal-spare-ready a) (core-metal-spare-uses a))))
+            (should (zerop (core-metal-errors b)))
+            (should (= (core-metal-checked b) (core-metal-completed b)))))))))
+
+(ert-deftest core-cocoa-metal-burst ()
+  (let ((width (frame-width)) (height (frame-height)))
+    (unwind-protect
+        (core-cocoa-measure-burst)
+      (set-frame-size nil width height)
+      (redisplay t)
+      (core-cocoa-drain-atlas))))
+
+
 (ert-deftest core-cocoa-metal-local-input ()
   (let ((border (or (frame-parameter nil 'internal-border-width) 0)))
     (unwind-protect
@@ -2226,7 +2268,8 @@
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
-                          '(core-cocoa-metal-local-input core-cocoa-jank-frame core-cocoa-metal))))
+                          '(core-cocoa-metal-burst core-cocoa-metal-local-input
+                            core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)
             (let* ((test (ert-get-test name))
