@@ -218,7 +218,7 @@ PARENT and BOL are the as in other matchers."
   "Return, for strings, a query based on what is supported by
 the available version of Tree-sitter for Java."
   (condition-case nil
-      (progn (treesit-query-capture 'java '((text_block) @font-lock-string-face))
+      (progn (treesit-query-compile 'java '((text_block) @font-lock-string-face) t)
 	     `((string_literal) @font-lock-string-face
 	       (text_block) @font-lock-string-face))
     (error

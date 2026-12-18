@@ -78,11 +78,11 @@
      ((parent-is "normal_command") parent-bol cmake-ts-indent-offset)
      ;; Release v0.4.0 wraps arguments in an argument_list node.
      ,@(ignore-errors
-         (treesit-query-capture 'cmake '((argument_list) @capture))
+         (treesit-query-compile 'cmake '((argument_list) @capture) t)
          `(((parent-is "argument_list") grand-parent cmake-ts-indent-offset)))
      ;; Release v0.3.0 wraps the body of commands into a body node.
      ,@(ignore-errors
-         (treesit-query-capture 'cmake '((body) @capture))
+         (treesit-query-compile 'cmake '((body) @capture) t)
          `(((parent-is "body") grand-parent cmake-ts-indent-offset))))))
 
 (defvar cmake-ts-mode--constants
@@ -111,7 +111,7 @@
 Check if a node type is available, then return the right font lock rules."
   ;; handle commit fe9b5e0
   (condition-case nil
-      (progn (treesit-query-capture 'cmake '((argument_list) @capture))
+      (progn (treesit-query-compile 'cmake '((argument_list) @capture) t)
              `(((foreach_command
                  ((argument_list) @font-lock-constant-face
                   (:match ,(rx-to-string

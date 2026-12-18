@@ -1014,7 +1014,7 @@ compilation and evaluation time conflicts."
      ;; Handle different releases of tree-sitter-c-sharp.
      ;; Check if keyword void_keyword is available, then return the correct rule."
      ,@(condition-case nil
-           (progn (treesit-query-capture 'csharp '((void_keyword) @capture))
+           (progn (treesit-query-compile 'csharp '((void_keyword) @capture) t)
                   `((method_declaration ,csharp-ts-mode--type-field [(identifier) (void_keyword)] @font-lock-type-face)))
          (error
           `((method_declaration ,csharp-ts-mode--type-field [(identifier) (predefined_type)] @font-lock-type-face))))

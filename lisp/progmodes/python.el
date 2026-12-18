@@ -1455,7 +1455,9 @@ For NODE, OVERRIDE, START, END, and ARGS, see
   :safe 'integerp)
 
 (defcustom python-indent-guess-indent-offset t
-  "Non-nil tells Python mode to guess `python-indent-offset' value."
+  "Non-nil tells Python mode to guess `python-indent-offset' value.
+At startup `python-ts-mode' samples the first 16384 characters.
+Run `python-indent-guess-indent-offset' to search the entire buffer."
   :type 'boolean
   :safe 'booleanp)
 
@@ -1585,6 +1587,29 @@ work on `python-indent-calculate-indentation' instead."
             (when python-indent-guess-indent-offset-verbose
               (message "Can't guess python-indent-offset, using defaults: %s"
                        python-indent-offset))))))))
+
+(defun python-ts--guess-indent-offset ()
+  "Infer indentation without forcing the source buffer's first parse."
+  ;; A regexp using syntax classes in the live buffer would invoke
+  ;; Tree-sitter through syntax-propertize.  Keep the lexical scan and
+  ;; its temporary string properties separate from the user's text.
+  (let* ((prefix (save-restriction
+                   (widen)
+                   (buffer-substring-no-properties
+                    (point-min) (min (point-max) (+ (point-min) 16384)))))
+         (width tab-width)
+         (offset
+          (with-temp-buffer
+            (set-syntax-table python-mode-syntax-table)
+            (setq-local tab-width width
+                        parse-sexp-lookup-properties t
+                        parse-sexp-ignore-comments t
+                        syntax-propertize-function python-syntax-propertize-function)
+            (insert prefix)
+            (python-indent-guess-indent-offset)
+            (and (local-variable-p 'python-indent-offset) python-indent-offset))))
+    (when offset
+      (setq-local python-indent-offset offset))))
 
 (defun python-indent-context ()
   "Get information about the current indentation context.
@@ -7511,7 +7536,7 @@ implementations: `python-mode' and `python-ts-mode'."
     (python-skeleton-add-menu-items)
 
     (when python-indent-guess-indent-offset
-      (python-indent-guess-indent-offset))
+      (python-ts--guess-indent-offset))
 
     (unless (boundp 'treesit-major-mode-remap-alist) ; Emacs 31.1
       (add-to-list 'auto-mode-alist (cons python--auto-mode-alist-regexp 'python-ts-mode))

@@ -1380,11 +1380,34 @@ or glyph painting is timed.
 | Python | 6.409 | 0.032 | 7.054 |
 | JavaScript | 7.633 | 0.031 | 8.197 |
 
-All 33 post-edit requests were adopted. Python and JavaScript each
-also parsed synchronously at mode setup in every trial. This remains
-a separate opening cost. The workload stresses long tokens. Typical
-project files, external scanner versions and simultaneous windows
-still need daily-use measurements.
+All 33 post-edit requests were adopted. In that build Python and
+JavaScript also parsed synchronously at mode setup in every trial.
+The workload stresses long tokens. Typical project files, external
+scanner versions and simultaneous windows still need daily-use measurements.
+
+#### Avoiding a parse during mode setup
+
+JavaScript, TypeScript, TSX, CMake, Java and C# now check grammar
+features by compiling a query eagerly. Use `treesit-query-valid-p`
+for a boolean test or `treesit-query-compile` with a non-nil third
+argument when a handler needs the query error. Capturing matches
+requires parsing the open document and is unnecessary for these checks.
+
+Python Tree-sitter setup uses the Python lexical syntax table in a
+temporary buffer to guess indentation from the first 16384 characters.
+The original syntax properties and parser are untouched. With a longer
+preamble, set `python-indent-offset` in project settings or run
+`M-x python-indent-guess-indent-offset` for a full search. Setting
+`python-indent-guess-indent-offset` to nil still disables guessing.
+
+With the grammar path above run the Terminal editor in batch mode
+with `-Q -l test/core/line-motion-benchmark.el -f core-benchmark-parser-setup`.
+Across 21 new buffers per mode with a 4 MiB token on macOS ARM64,
+median Python setup fell from 8.919 to 1.967 ms and JavaScript from
+11.190 to 4.104 ms relative to 61dbb0358bd. Synchronous parses fell
+from 21 to zero per mode. No workers were submitted in batch. The
+first explicit query still parses. Only Python and JavaScript were
+exercised here with installed grammars. The other probes were byte-compiled.
 
 ### Local literal searches
 

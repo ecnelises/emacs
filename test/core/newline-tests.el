@@ -199,6 +199,40 @@
         (should (eq 'font-lock-constant-face (get-text-property 2 'face)))
         (should (= treesit--pre-redisplay-tick (buffer-chars-modified-tick)))))))
 
+(ert-deftest core-treesit-setup-deferred ()
+  "Mode initialization must not query the whole document."
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (skip-unless (and (fboundp 'treesit-language-available-p)
+                    (treesit-language-available-p 'javascript)
+                    (treesit-language-available-p 'python)))
+  (let ((jank-profiler-enabled t)
+        (body (make-string 262144 ?𠀀)))
+    (dolist (mode '(js-ts-mode python-ts-mode))
+      (with-temp-buffer
+        (if (eq mode 'python-ts-mode)
+            (insert "\"\"\"Documentation\nif fake:\n      pass\n\"\"\"\n"
+                    "def f(x):\n  # comment\n  return \"" body "\"\n")
+          (insert "const f = function() { return \"" body "\"; };\n"))
+        (goto-char 1)
+        (jank-profiler-reset)
+        (funcall mode)
+        (when (eq mode 'python-ts-mode)
+          (should (= python-indent-offset 2)))
+        (let ((stats (jank-profiler-treesit-session)))
+          (should (zerop (plist-get stats :synchronous)))
+          (should (zerop (plist-get stats :submitted))))
+        (should-not (treesit-node-check (treesit-parser-root-node treesit-primary-parser)
+                                        'has-error))
+        (should (= 1 (plist-get (jank-profiler-treesit-session) :synchronous))))))
+  (with-temp-buffer
+    (insert "#" (make-string 17000 ?a) "\ndef f():\n  pass\n")
+    (let ((python-indent-guess-indent-offset-verbose nil))
+      (python-ts-mode))
+    (should (= python-indent-offset 4))
+    (python-indent-guess-indent-offset)
+    (should (= python-indent-offset 2))))
+
 (ert-deftest core-treesit-display-auto ()
   "Only the interactive, large, supported view starts a worker."
   (skip-unless (and (fboundp 'treesit-parser-prefetch)

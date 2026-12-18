@@ -109,6 +109,36 @@ With BURST, edit again immediately after starting the first parse."
                    (nth 10 (sort first #'<)) (nth 10 (sort done #'<))
                    (jank-profiler-treesit-session)))))
 
+(defun core-benchmark-parser-setup ()
+  "Time cold-buffer mode setup separately from syntax consumers."
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (let ((jank-profiler-enabled t)
+        (body (make-string 1048576 ?𠀀)))
+    (dolist (mode '(python-ts-mode js-ts-mode))
+      (let ((text (if (eq mode 'python-ts-mode)
+                      (concat "def f():\n  return \"" body "\"\n")
+                    (concat "const x = \"" body "\";\n")))
+            times)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (dotimes (_ 21)
+          (with-temp-buffer
+            (insert text)
+            (goto-char 1)
+            (let ((start (current-time)))
+              (funcall mode)
+              (push (* 1000 (float-time (time-since start))) times))
+            (unless (and treesit-primary-parser
+                         (or (eq mode 'js-ts-mode)
+                             (= (symbol-value 'python-indent-offset) 2)))
+              (error "Incorrect setup for %s" mode))))
+        (let ((stats (jank-profiler-treesit-session)))
+          (princ (format "%s setup median %.3f ms, %d sync %d submitted\n"
+                         mode (nth 10 (sort times #'<))
+                         (plist-get stats :synchronous) (plist-get stats :submitted))
+                 'external-debugging-output))))))
+
 (defun core-benchmark-parser-auto ()
   "Measure default first redisplay hooks for large interactive buffers."
   (require 'treesit)

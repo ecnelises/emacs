@@ -3425,7 +3425,7 @@ This function is intended for use in `after-change-functions'."
 Check if a node type is available, then return the right font lock rules
 for \"definition\" feature."
   (condition-case nil
-      (progn (treesit-query-capture 'javascript '((function_expression) @cap))
+      (progn (treesit-query-compile 'javascript '((function_expression) @cap) t)
              ;; Starting from version 0.20.2 of the grammar.
              '((function_expression
                 name: (identifier) @font-lock-function-name-face)
@@ -3445,7 +3445,7 @@ for \"definition\" feature."
 Check if a node type is available, then return the right indent rules."
   ;; handle commit bb1f97b
   (condition-case nil
-      (progn (treesit-query-capture 'javascript '((jsx_fragment) @capture))
+      (progn (treesit-query-compile 'javascript '((jsx_fragment) @capture) t)
              `(((match "<" "jsx_fragment") parent 0)
                ((parent-is "jsx_fragment") parent js-indent-level)))
     (error

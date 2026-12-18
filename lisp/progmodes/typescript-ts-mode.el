@@ -138,7 +138,7 @@ For changes to this variable to take effect, restart the major mode."
 Check if a node type is available, then return the right indent rules."
   ;; handle https://github.com/tree-sitter/tree-sitter-typescript/commit/b893426b82492e59388a326b824a346d829487e8
   (condition-case nil
-      (progn (treesit-query-capture 'tsx '((jsx_fragment) @capture))
+      (progn (treesit-query-compile 'tsx '((jsx_fragment) @capture) t)
              `(((match "<" "jsx_fragment") parent 0)
                ((parent-is "jsx_fragment") parent typescript-ts-indent-offset)))
     (treesit-query-error
@@ -317,7 +317,7 @@ LANGUAGE can be `typescript' or `tsx'.  Starting from version 0.20.4 of the
 typescript/tsx grammar, `function' becomes `function_expression'."
   (typescript-ts-mode--check-dialect language)
   (condition-case nil
-      (progn (treesit-query-capture language '((function_expression) @cap))
+      (progn (treesit-query-compile language '((function_expression) @cap) t)
              ;; New version of the grammar
              'function_expression)
     (treesit-query-error
