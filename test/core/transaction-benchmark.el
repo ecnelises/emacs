@@ -625,8 +625,9 @@
             (error "Wrong unindexed switch")))))
     (princ (format "%d records median %.3f ms\n" count (nth 2 (sort samples #'<))))))
 
-(defun core-benchmark-mixed-switch (count)
-  "Time binary conversion of COUNT mixed records with live markers."
+(defun core-benchmark-mixed-switch (count &optional undo)
+  "Time binary conversion of COUNT mixed records with live markers.
+With UNDO, include undo recording and verify the inverse after timing."
   (let* ((record (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))
          (text (apply #'concat (make-list count record)))
          (expected (apply #'concat (make-list count (unibyte-string
@@ -637,6 +638,7 @@
         (insert text)
         (goto-char (1+ (* 3 (/ count 2))))
         (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max) 768))))
+          (when undo (buffer-enable-undo))
           (garbage-collect)
           (let ((start (current-time)))
             (set-buffer-multibyte nil)
@@ -646,6 +648,12 @@
                            (equal (mapcar #'marker-position marks)
                                   (number-sequence 1 (point-max) 2048)))
                 (error "Incorrect mixed conversion"))
+              (when undo
+                (primitive-undo 1 buffer-undo-list)
+                (unless (and (equal text (buffer-string))
+                             (equal (mapcar #'marker-position marks)
+                                    (number-sequence 1 (point-max) 768)))
+                  (error "Incorrect mixed undo")))
               (princ (format "%d records %.3f ms\n" count ms)))))))))
 
 (defun core-benchmark-byte-switch (kib)

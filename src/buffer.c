@@ -2726,12 +2726,10 @@ results, see Info node `(elisp)Swapping Text'.  */)
 struct binary_position_map
 {
   const struct emacs_rope *root;
-  ptrdiff_t *prefix;
+  size_t *prefix;
   struct emacs_decode_rank *ranks;
   ptrdiff_t binary_end;
 };
-
-enum { BINARY_STRIDE = 256 };
 
 static ptrdiff_t
 binary_width (const struct emacs_rope *root, ptrdiff_t start, ptrdiff_t end)
@@ -2748,9 +2746,9 @@ buffer_binary_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
   if (map)
     {
-      ptrdiff_t offset = pos - BEG, slot = offset / BINARY_STRIDE;
-      return map->prefix[slot] + binary_width (map->root, slot * BINARY_STRIDE,
-                                               offset);
+      ptrdiff_t offset = pos - BEG, slot = offset / EMACS_BINARY_STRIDE;
+      return BEG_BYTE + map->prefix[slot]
+        + binary_width (map->root, slot * EMACS_BINARY_STRIDE, offset);
     }
   return CHAR_TO_BYTE (pos);
 }
@@ -3235,7 +3233,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
       else if (NILP (flag) && !unicode && Z != Z_BYTE)
         {
           const struct emacs_rope *root = buffer_storage_rope (current_buffer);
-          struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
           if (!root)
             {
               indexed = index_switch_input (false);
@@ -3246,43 +3243,26 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           if (emacs_rope_has_byte8 (root))
             {
               ptrdiff_t n = binary_width (root, 0, Z - BEG);
+              size_t capacity = 0;
               if (n == Z - BEG)
                 inverse = Qto;
               else
                 {
-                  /* A byte stream alone cannot distinguish a scalar
-                     from escaped bytes spelling its UTF-8 sequence.  */
+                  /* UTF-8 and escaped octets can spell the same bytes.  */
                   if (!EQ (old_undo, Qt))
-                    {
-                      inverse = Fmake_bool_vector (make_fixnum (n), Qnil);
-                      ptrdiff_t out = 0;
-                      for (size_t off = 0; off < Z_BYTE - BEG_BYTE; )
-                        {
-                          size_t size;
-                          const unsigned char *p = emacs_rope_span (root, off, &size);
-                          for (size_t i = 0; i < size; ++i)
-                            if (CHAR_BYTE8_HEAD_P (p[i]))
-                              bool_vector_set (inverse, out, true);
-                            else
-                              ++out;
-                          off += size;
-                        }
-                      eassert (out == n);
-                    }
+                    inverse = Fmake_bool_vector (make_fixnum (n), Qnil);
                   map = &positions;
                   map->root = root;
                   map->binary_end = BEG_BYTE + n;
-                  ptrdiff_t slots = (Z - BEG) / BINARY_STRIDE;
-                  SAFE_NALLOCA (map->prefix, 1, slots + 1);
-                  map->prefix[0] = BEG_BYTE;
-                  for (ptrdiff_t i = 1; i <= slots; ++i)
-                    map->prefix[i] = map->prefix[i - 1]
-                      + binary_width (root, (i - 1) * BINARY_STRIDE,
-                                      i * BINARY_STRIDE);
+                  capacity = (Z - BEG) / EMACS_BINARY_STRIDE + 1;
+                  SAFE_NALLOCA (map->prefix, 1, capacity);
                 }
               binary = xmalloc (n + 1);
-              if (!emacs_rope_storage_encode_exact (root, 0, Z_BYTE - BEG_BYTE,
-                                                     format, 0, binary, n))
+              unsigned char *bits = BOOL_VECTOR_P (inverse)
+                ? bool_vector_uchar_data (inverse) : NULL;
+              if (!emacs_rope_storage_export_binary (
+                    root, binary, n, positions.prefix, capacity,
+                    bits, bits ? (n + 7) / 8 : 0))
                 emacs_abort ();
               binary[n] = 0;
               byte_switch = true;

@@ -7240,6 +7240,31 @@ at 384076f66f4 with the same driver, then 2.512, 2.587 and 2.597 ms.
 Each process timed eleven promotions and verified every marker outside
 the timed section.
 
+## Mixed text to binary
+
+After sizing the output, the C++ writer exports a mixed root in one
+pass. It copies strict leaves directly and emits each escaped octet
+once. It records zero-based output offsets every 256 characters for
+point, markers, overlays and properties. If undo is enabled, one bit
+per output byte identifies escaped octets, even when adjacent escapes
+would form valid UTF-8. The editor adds its one-based origin only
+when looking up a position. Elisp and Scheme calls are unchanged.
+
+Use the same benchmark file with both Terminal builds. Run
+`-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-mixed-switch 262144 t)'`
+and repeat with nil. Each process times five conversions with 1,025
+live markers. The undo case verifies restored text and markers outside
+the timer. These are medians in ms on macOS arm64, in ABBA order
+within each row.
+
+| Undo recording | c7e68fffb3f | Combined export |
+| --- | --- | --- |
+| Off | 2.211, 2.774 | 1.273, 1.342 |
+| On | 2.955, 2.783 | 1.387, 1.388 |
+
+The explicit conversion still allocates the full binary destination.
+Sizing still scans mixed leaves. Ordinary edits do not use this export.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone

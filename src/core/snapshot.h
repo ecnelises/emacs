@@ -194,6 +194,14 @@ struct emacs_rope *emacs_rope_storage_slice (const struct emacs_rope *,
                                             size_t, size_t, size_t *allocated);
 struct emacs_rope *emacs_rope_storage_decode_crlf (const struct emacs_rope *,
                                                   size_t *allocated);
+/* Export the editor's binary view.  Optional PREFIX holds zero-based
+   output offsets at each character stride including aligned EOF.
+   Optional RAW records escaped octets for lossless undo, low bit first.  */
+enum { EMACS_BINARY_STRIDE = 256 };
+bool emacs_rope_storage_export_binary (
+  const struct emacs_rope *, unsigned char *out, size_t size,
+  size_t *prefix, size_t capacity, unsigned char *raw, size_t raw_size);
+
 /* One scratch entry per 64 input bytes plus an entry at EOF when
    aligned.  Counting starts strictly before an offset rounds positions
    inside a scalar forward.  RAW optionally marks forced escapes, low

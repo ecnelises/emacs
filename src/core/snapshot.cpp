@@ -3826,6 +3826,71 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size,
   return true;
 }
 
+bool
+emacs_rope_storage_export_binary (const emacs_rope *rope, unsigned char *out,
+                                  size_t size, size_t *prefix, size_t capacity,
+                                  unsigned char *raw, size_t raw_size)
+{
+  if (!rope || !out || size > rope->index.bytes ()
+      || (prefix && capacity <= rope->index.characters () / EMACS_BINARY_STRIDE)
+      || raw_size != (raw ? size / 8 + (size % 8 != 0) : 0))
+    return false;
+  if (raw)
+    std::memset (raw, 0, raw_size);
+  if (prefix)
+    prefix[0] = 0;
+  size_t written = 0;
+  for (size_t slot = 0; slot < rope->index.size (); ++slot)
+    {
+      auto entry = rope->index[slot];
+      const auto &leaf = entry.leaf;
+      const auto *p = leaf.data.get ();
+      size_t first = entry.character_end - leaf.characters;
+      if (!leaf.byte8)
+        {
+          if (leaf.size > size - written)
+            return false;
+          if (prefix)
+            for (size_t i = first / EMACS_BINARY_STRIDE + 1;
+                 i <= entry.character_end / EMACS_BINARY_STRIDE; ++i)
+              prefix[i] = written + leaf.byte_at (i * EMACS_BINARY_STRIDE - first);
+          std::memcpy (out + written, p, leaf.size);
+          written += leaf.size;
+          continue;
+        }
+      // Leaves end on scalar boundaries.  C0/C1 encode one raw octet.
+      for (size_t pos = first; pos < entry.character_end; )
+        {
+          unsigned char c = *p++;
+          if ((c & 0xfe) == 0xc0)
+            {
+              if (written == size)
+                return false;
+              if (raw)
+                raw[written / 8] |= 1u << (written % 8);
+              out[written++] = ((c & 1) << 6) | *p++;
+            }
+          else
+            {
+              size_t width = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+              if (width > size - written)
+                return false;
+              out[written++] = c;
+              if (width > 1)
+                out[written++] = *p++;
+              if (width > 2)
+                out[written++] = *p++;
+              if (width > 3)
+                out[written++] = *p++;
+            }
+          ++pos;
+          if (prefix && pos % EMACS_BINARY_STRIDE == 0)
+            prefix[pos / EMACS_BINARY_STRIDE] = written;
+        }
+    }
+  return written == size;
+}
+
 size_t
 emacs_decode_position (const emacs_decode_rank *ranks, size_t offset)
 {

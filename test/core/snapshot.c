@@ -2338,6 +2338,50 @@ substitution (void)
 }
 
 static int
+binary_export (void)
+{
+  enum { chars = 3 * EMACS_ROPE_BLOCK_BYTES, bytes = chars + 5,
+         slots = chars / EMACS_BINARY_STRIDE + 1, mask = (bytes + 7) / 8 };
+  unsigned char input[bytes], output[bytes + 1], forced[mask] = {0}, raw[mask];
+  struct emacs_decode_rank ranks[bytes / 64 + 1];
+  size_t allocated, prefix[slots];
+  memset (input, 'a', bytes);
+  /* Two escapes spelling a valid scalar, an astral scalar just before
+     a checkpoint, a pure leaf with a wide scalar, and an escaped EOF.  */
+  memcpy (input, "\303\251", 2);
+  forced[0] = 3;
+  memcpy (input + 255, "\360\240\200\200", 4);
+  memcpy (input + chars / 2 + 3, "\344\270\255", 3);
+  input[bytes - 1] = 255;
+  forced[mask - 1] = 1u << ((bytes - 1) % 8);
+  struct emacs_utf8_chunk left = {input, 256}, right = {input + 256, bytes - 256};
+  struct emacs_rope *root = emacs_rope_storage_decode_binary (
+    left, right, forced, mask, ranks, bytes / 64 + 1, &allocated);
+  CHECK (root && emacs_rope_end (root).character == chars);
+  memset (raw, 255, mask);
+  CHECK (emacs_rope_storage_export_binary (root, output, bytes, prefix, slots,
+                                          raw, mask));
+  CHECK (!memcmp (input, output, bytes) && !memcmp (raw, forced, mask));
+  for (size_t i = 0; i < slots; ++i)
+    {
+      size_t pos = i * EMACS_BINARY_STRIDE;
+      CHECK (prefix[i] == pos + (pos >= 256 ? 3 : 0) + (pos > chars / 2 ? 2 : 0));
+    }
+  CHECK (!emacs_rope_storage_export_binary (root, output, bytes, prefix, slots - 1,
+                                           NULL, 0));
+  CHECK (!emacs_rope_storage_export_binary (root, output, bytes, NULL, 0,
+                                           raw, mask - 1));
+  output[bytes - 1] = 42;
+  CHECK (!emacs_rope_storage_export_binary (root, output, bytes - 1, NULL, 0,
+                                           NULL, 0));
+  CHECK (output[bytes - 1] == 42);
+  CHECK (!emacs_rope_storage_export_binary (root, output, bytes + 1, NULL, 0,
+                                           NULL, 0));
+  emacs_rope_release (root);
+  return 0;
+}
+
+static int
 binary_decode (void)
 {
   /* Cross a rank boundary inside a scalar.  End exactly on another.
@@ -2810,6 +2854,8 @@ main (void)
   failure = encode_ascii ();
   if (failure)
     return failure;
+  failure = binary_export ();
+  if (failure) return failure;
   failure = binary_decode ();
   if (failure) return failure;
   failure = raw_decode ();
