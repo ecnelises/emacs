@@ -885,7 +885,10 @@ sharing the incoming full Rope. The handle carries the receiving owner
 and the new character tick. A narrowed buffer keeps its full text and
 moves its accessible range with the text. Old snapshots retain their
 original owner, tick and contents. A raw or partially indexed incoming
-buffer clears the receiving owner's cached root.
+buffer clears the receiving owner's cached root. A complete version
+with escaped bytes stays private across a swap. Request a Unicode
+snapshot of a clean restriction or decode the bytes before requesting
+a full Unicode snapshot.
 
 Elisp and Scheme edit APIs are unchanged. After a swap, take a fresh
 snapshot and recompute edits against that version. Swapping back does

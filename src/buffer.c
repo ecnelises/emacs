@@ -2558,7 +2558,7 @@ swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
 static Lisp_Object
 snapshot_for_swap (struct buffer *from)
 {
-  if (!buffer_text_snapshot (from))
+  if (!buffer_storage_snapshot (from))
     {
       /* A stale or partial root cannot travel with the layout.  */
       if (BUF_Z (from) != BEG)
@@ -2568,8 +2568,7 @@ snapshot_for_swap (struct buffer *from)
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  s->rope = emacs_rope_slice (buffer_text_rope (from), 0,
-                              BUF_Z (from) - BEG, &allocated);
+  s->rope = emacs_rope_storage_share (buffer_storage_rope (from), &allocated);
   if (!s->rope)
     memory_full (BUF_Z_BYTE (from) - BEG_BYTE);
   return detached_snapshot (s, allocated);

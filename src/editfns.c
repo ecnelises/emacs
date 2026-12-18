@@ -1745,9 +1745,15 @@ install_full_root (struct buffer *owner, Lisp_Object root,
   struct Lisp_Snapshot *s = XSNAPSHOT (root);
   s->characters = end.character;
   s->bytes = end.byte;
-  XSETBUFFER (s->source, owner);
   s->version = BUF_CHARS_MODIFF (owner);
   s->begin = BEG;
+  if (emacs_rope_has_byte8 (s->rope))
+    {
+      owner->snapshot_mixed_ = root;
+      owner->snapshot_restriction_ = Qnil;
+      return;
+    }
+  XSETBUFFER (s->source, owner);
   install_snapshot (root, BEG_BYTE);
 }
 
@@ -1765,19 +1771,7 @@ publish_buffer_splice (Lisp_Object root, ptrdiff_t hint, ptrdiff_t hint_byte)
   GPT_BYTE = hint_byte;
   GAP_SIZE = 0;
   eassert (hint <= Z && hint_byte <= Z_BYTE);
-  struct buffer *owner = XBUFFER (snapshot_owner ());
-  struct Lisp_Snapshot *s = XSNAPSHOT (root);
-  if (emacs_rope_has_byte8 (s->rope))
-    {
-      s->characters = end.character;
-      s->bytes = end.byte;
-      s->version = CHARS_MODIFF;
-      s->begin = BEG;
-      owner->snapshot_mixed_ = root;
-      owner->snapshot_restriction_ = Qnil;
-      return;
-    }
-  install_full_root (owner, root, end);
+  install_full_root (XBUFFER (snapshot_owner ()), root, end);
 }
 #endif
 
@@ -1787,12 +1781,15 @@ void
 publish_buffer_root (struct buffer *owner, Lisp_Object root)
 {
   eassert (!owner->base_buffer);
-  if (NILP (root))
+  /* Unlike a splice, a swap cannot keep the old owner's Unicode
+     baseline for recovery.  Its journal describes different text.  */
+  if (NILP (root) || emacs_rope_has_byte8 (XSNAPSHOT (root)->rope))
     {
       owner->snapshot_root_ = owner->snapshot_restriction_ = owner->snapshot_mixed_ = Qnil;
       if (owner->text->snapshot_history)
         owner->text->snapshot_history->version = 0;
-      return;
+      if (NILP (root))
+        return;
     }
   struct Lisp_Snapshot *s = XSNAPSHOT (root);
   struct emacs_rope_position end = emacs_rope_end (s->rope);

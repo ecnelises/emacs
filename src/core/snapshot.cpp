@@ -2631,6 +2631,13 @@ emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
   return emacs_rope_compose (source, &piece, 1, allocated);
 }
 
+emacs_rope *
+emacs_rope_storage_share (const emacs_rope *source, size_t *allocated)
+{
+  const emacs_rope_piece whole {nullptr, 0, source ? source->index.characters () : 0};
+  return compose (source, &whole, 1, allocated, true);
+}
+
 emacs_line_statistics
 emacs_rope_line_statistics (const emacs_rope *rope)
 {

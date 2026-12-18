@@ -206,6 +206,12 @@ rewrite_branches ()
       joined.get (), at, at, mixed.get (), at, at + 4, &bytes));
     check (emacs_rope_has_byte8 (copied.get ()) && copy (copied) == copy (mixed));
     check (emacs_rope_copied (copied.get ()) == 0);
+    auto shared = own (emacs_rope_storage_share (copied.get (), &bytes));
+    copied.reset ();
+    check (emacs_rope_has_byte8 (shared.get ()) && copy (shared) == copy (mixed));
+    check (emacs_rope_shared_pages (shared.get ()) && !emacs_rope_copied (shared.get ()));
+    check (!emacs_rope_slice (shared.get (), 0, emacs_rope_end (shared.get ()).character,
+                              &bytes));
     auto overlap = own (emacs_rope_storage_replace_range (
       mixed.get (), at, at + 2, mixed.get (), at + 1, at + 3, &bytes));
     auto duplicate = copy (mixed);

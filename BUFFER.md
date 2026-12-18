@@ -1547,7 +1547,7 @@ These timings do not measure RSS savings or interactive redraw.
 ### Swapping buffer text
 
 Before `buffer-swap-text` moves any state, it prepares both incoming
-handles and protects them from GC. A whole-range `emacs_rope_slice`
+handles and protects them from GC. Each `emacs_rope_storage_share` call
 shares the page directory, including text outside the restriction.
 The original handles keep their source and version. After exchanging
 the layouts, views and undo lists, the editor advances both ticks
@@ -1559,6 +1559,13 @@ When only one side has a complete current root, that side still shares
 its index. The other side moves its raw layout and clears the destination
 root and history baseline. A self-swap creates one fresh version.
 Neither side can be indirect or have live indirect buffers.
+
+A complete version with escaped bytes stays private. Its new handle
+inherits the incoming index and receives the destination tick. Clear
+the outgoing Unicode baseline and invalidate the incoming journal
+because the two no longer describe the same text. A clean restriction
+can obtain its own Unicode snapshot. Removing the last escape, including
+through undo, publishes a new full Unicode root.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
@@ -1581,6 +1588,26 @@ The first 1 MiB calls took 1.548 and 1.344 ms. Warm measurements
 approach the timer's microsecond resolution. All twelve new receivers
 remained deferred. Marker chains and live windows still require work.
 The benchmark excludes setup, redraw and future raw address requests.
+
+Appending one escaped byte to each source exercised the previous
+fallback to a writable layout. Using the updated harness with both
+Terminal builds on the same Mac gave these three-run medians.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(16 100 500)) (core-benchmark-buffer-swap size t))"
+```
+
+| MiB before escape | 9434a8fab61 (ms) | Private shared version (ms) |
+| ---: | ---: | ---: |
+| 16 | 0.074 | 0.001 |
+| 100 | 0.298 | 0.001 |
+| 500 | 1.478 | 0.003 |
+
+The first 16 MiB swaps took 1.764 and 1.798 ms. All nine receivers
+previously needed writable storage and all nine now stay deferred.
+The core test releases the source handle and checks shared pages,
+zero copied payload bytes and rejection by the strict slice API.
 
 ### Deferred growth and batch replacement
 

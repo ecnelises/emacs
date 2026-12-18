@@ -804,28 +804,32 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
-(defun core-benchmark-buffer-swap (mib)
-  "Swap MIB MiB of supplementary Han with an empty indexed buffer."
+(defun core-benchmark-buffer-swap (mib &optional mixed)
+  "Swap MIB MiB of supplementary Han with an empty indexed buffer.
+With MIXED append one escaped byte to the source."
   (dotimes (_ 3)
     (with-temp-buffer
       (internal--buffer-snapshot)
       (insert (make-string (ash mib 18) ?𠀀))
       (let ((source (current-buffer))
             (old (internal--snapshot-root)))
+        (when mixed (insert (byte-to-string 255)))
         (with-temp-buffer
           (internal--buffer-snapshot)
           (garbage-collect)
-          (unless (with-current-buffer source (internal--buffer-view-deferred-p))
+          (unless (with-current-buffer source (internal--buffer-view-deferred-p mixed))
             (error "Expected deferred source"))
           (let ((start (current-time)))
             (buffer-swap-text source)
             (let ((ms (* 1000 (float-time (time-since start)))))
               (unless (and (zerop (buffer-size source))
-                           (= (buffer-size) (internal--snapshot-length old))
-                           (= (char-after 1) ?𠀀) (= (char-before (point-max)) ?𠀀))
+                           (= (buffer-size) (+ (internal--snapshot-length old) (if mixed 1 0)))
+                           (= (char-after 1) ?𠀀)
+                           (= (char-before (point-max))
+                              (if mixed (unibyte-char-to-multibyte 255) ?𠀀)))
                 (error "Unexpected swapped text"))
-              (princ (format "%d MiB swap %.6f ms deferred=%S\n"
-                             mib ms (internal--buffer-view-deferred-p))))))))))
+              (princ (format "%d MiB mixed=%s swap %.6f ms deferred=%S\n"
+                             mib mixed ms (internal--buffer-view-deferred-p mixed))))))))))
 
 (defun core-benchmark-shared-layout (mib)
   "Measure process memory for four independent copies of MIB MiB of Han."
