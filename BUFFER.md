@@ -634,10 +634,10 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 ### Undo for dense translations
 
-When at least 128 consecutive characters change and every character
-between the first and last match is translated, one long-form `apply`
-entry retains a private slice of the original Rope. Leading and trailing
-unmatched text stays outside the fragment. The undo budget includes
+Each run of at least 128 consecutive changed characters gets a long-form
+`apply` entry retaining a private slice of the original Rope. Unchanged
+characters separate runs even when they match a translation target.
+The undo budget includes
 the logical payload bytes. Non-injective mappings can therefore undo
 without reconstructing the translation table. Replaying an indexed
 range shares the selected leaves, records the displaced text for redo
@@ -650,8 +650,8 @@ surviving span. New insertions split the destination. A deletion also
 splits the source, even when its survivors are now adjacent. Clipped
 undo entries keep the original fragment alive. If the destination has
 lost its index, replay stages only the selected bytes and records an
-ordinary string for redo. Sparse translations, sequence mappings and
-observable incremental changes can still produce many undo records.
+ordinary string for redo. Short runs, sequence mappings and observable
+incremental changes can still produce many undo records.
 
 The following Terminal benchmark on macOS arm64 translates repeated
 `x中` pairs to `😀y` and immediately calls `primitive-undo`. Each median
@@ -683,6 +683,44 @@ the control, replace `(SAVE_MODIFF < MODIFF || NILP (Vfirst_change_hook))`
 with `NILP (Vfirst_change_hook)` in `translate_rope`. A regression test
 starts clean and changes the translation table from the first-change
 hook, then verifies the mapping and undo back to a clean buffer.
+
+### Separate translated runs
+
+When every character from the first to the last match changes, the
+mapper already knows both endpoints. Otherwise the undo writer compares
+the source and successor by character with separate byte offsets.
+It carries an unfinished run across either version's leaf boundaries.
+A shared span ends the pending run immediately. For the first 127
+characters the scan retains the original width and whether it changed.
+That bounded information reproduces the incremental undo order for
+short runs. Longer runs need only their character bounds to share a
+slice. No additional scan of the mapped range is needed for replay.
+
+These Terminal medians use the same macOS arm64 harness with
+`abc698a3855` and the updated writer. Each row translates repeated
+`x中` pairs to `😀y` and then calls `primitive-undo`. Two groups have
+100,000 intervening copies of 界. The 128 groups have single spaces
+between them. Each row summarizes three fresh buffers per build.
+
+| Groups × pairs | Entries before → after | Edit before → after (ms) | Undo before → after (ms) |
+| --- | ---: | ---: | ---: |
+| 1 × 16,384 | 1 → 1 | 0.257 → 0.259 | 0.003 → 0.003 |
+| 2 × 8,192 | 65,536 → 2 | 2.138 → 0.771 | 189.802 → 0.015 |
+| 128 × 128 | 65,536 → 128 | 1.513 → 0.458 | 173.008 → 0.925 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-translation-undo 16384)
+                 (core-benchmark-translation-undo 8192 2 (make-string 100000 ?界))
+                 (core-benchmark-translation-undo 128 128 " ")
+                 (core-benchmark-translation-undo 1 4096 " "))'
+```
+
+The last expression tests 4,096 isolated pairs. Alternating the two
+executables five times with that expression alone gave 15 samples per
+build. Both recorded 16,384 entries. Median edit time rose from 0.420
+to 0.450 ms. Undo took 116.083 and 112.688 ms with overlapping ranges.
+The extra run tracking has a cost when no group reaches the threshold.
 
 For the existing equal-width control below, repeating the 16 MiB test
 on these two builds measured 8.889 and 6.797 ms respectively, with

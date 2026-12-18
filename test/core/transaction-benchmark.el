@@ -2092,11 +2092,16 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                            (* 1000 (float-time (time-subtract finish start)))
                            (internal--snapshot-copied-bytes root)))))))))
 
-(defun core-benchmark-translation-undo (count)
-  "Translate COUNT pairs of expanding and shrinking scalars and undo."
+(defun core-benchmark-translation-undo (count &optional groups separator)
+  "Translate COUNT pairs per group of expanding and shrinking scalars and undo.
+Use GROUPS repetitions with unchanged SEPARATOR text between them."
   (let ((table (make-char-table 'translation-table))
-        (input (apply #'concat (make-list count "x中")))
-        (mapped (apply #'concat (make-list count "😀y")))
+        (input (string-join (make-list (or groups 1)
+                                      (apply #'concat (make-list count "x中")))
+                            separator))
+        (mapped (string-join (make-list (or groups 1)
+                                       (apply #'concat (make-list count "😀y")))
+                             separator))
         (gc-cons-threshold most-positive-fixnum))
     (aset table ?x ?😀)
     (aset table ?中 ?y)
@@ -2116,8 +2121,8 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
               (unless (and (equal (buffer-string) input)
                            (internal--buffer-view-deferred-p))
                 (error "Incorrect translation undo"))
-              (princ (format "%d pairs edit %.3f ms undo %.3f ms entries %d\n"
-                             count ms undo-ms entries)))))))))
+              (princ (format "%d x %d pairs edit %.3f ms undo %.3f ms entries %d\n"
+                             (or groups 1) count ms undo-ms entries)))))))))
 
 (defun core-benchmark-translate-width (count undo)
   "Time COUNT pairs of expanding and shrinking scalars, optionally with UNDO."

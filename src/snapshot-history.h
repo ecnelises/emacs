@@ -4,6 +4,10 @@
 
 #include "core/snapshot.h"
 
+/* Minimum number of adjacent translated characters worth retaining
+   as one detached range instead of individual replacement records.  */
+enum { TRANSLATION_FRAGMENT_MIN = 128 };
+
 extern void record_substitution_run (ptrdiff_t, ptrdiff_t, int, int);
 
 /* Editor thread only.  May allocate a range index for restricted input.  */

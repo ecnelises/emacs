@@ -2267,7 +2267,7 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
     }
   else if (undo == MAPPED_UNDO_FRAGMENT)
     record_translation_fragment (from, to);
-  else if (undo == MAPPED_UNDO_SCALARS)
+  else if (undo == MAPPED_UNDO_RUNS)
     record_translation_changes (candidate, from_byte, to_byte);
 #endif
 

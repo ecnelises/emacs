@@ -4308,11 +4308,12 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
 #endif
   /* A dense one-to-one map can restore the original slice directly,
      even when several inputs translate to the same output.  */
-  bool dense = run.count >= 128 && run.count == run.after - run.first;
+  bool dense = (run.count >= TRANSLATION_FRAGMENT_MIN
+                && run.count == run.after - run.first);
   if (run.resized)
     replace_mapped_range (run.first, from, run.after, to, NULL,
                           run.after - run.first, inserted, candidate, PT,
-                          dense ? MAPPED_UNDO_FRAGMENT : MAPPED_UNDO_SCALARS);
+                          dense ? MAPPED_UNDO_FRAGMENT : MAPPED_UNDO_RUNS);
   else
     {
       if (dense)

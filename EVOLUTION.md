@@ -675,10 +675,12 @@ As with region casing, keep fontification callbacks limited to properties.
 Editing text while recording an in-place change aborts the
 outer translation. No Elisp signature or Scheme offset changes are needed.
 
-A batch that changes every character in a run of at least 128 now
+Each contiguous run of at least 128 changed characters in a batch
 records one `(apply 0 BEG END internal--undo-translation BEG END
-FRAGMENT OFFSET)` entry. OFFSET is a zero-based character offset into
-the original text. Packages reading `buffer-undo-list` should preserve
+FRAGMENT OFFSET)` entry. Shorter runs retain the individual records.
+One command can mix both forms. Unchanged separators stay outside the
+fragments, including during selective undo. OFFSET is a zero-based
+character offset into the original text. Packages reading `buffer-undo-list` should preserve
 the entire entry and delegate regional clipping to
 `undo-make-selective-list`. Use `undo-text-string` for an explicit copy
 of the fragment. Undo hooks can now observe one replacement for the

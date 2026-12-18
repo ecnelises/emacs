@@ -4403,7 +4403,7 @@ struct snapshot_span
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);
-enum mapped_undo { MAPPED_UNDO_CALLER, MAPPED_UNDO_SCALARS, MAPPED_UNDO_FRAGMENT };
+enum mapped_undo { MAPPED_UNDO_CALLER, MAPPED_UNDO_RUNS, MAPPED_UNDO_FRAGMENT };
 extern void replace_mapped_range (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                   const char *, ptrdiff_t, ptrdiff_t,
                                   Lisp_Object, ptrdiff_t, enum mapped_undo);

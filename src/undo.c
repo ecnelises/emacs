@@ -342,6 +342,47 @@ record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
 }
 
+/* A changed run can cross either input's leaf boundaries.  Remember
+   short runs until the next unchanged character, then emit the same
+   undo records as the incremental writer.  Long runs need only their
+   character bounds.  No borrowed pointers survive between spans.  */
+struct translation_undo_run
+{
+  ptrdiff_t start, byte, count;
+  struct
+  {
+    unsigned char width;
+    bool resized;
+  } scalar[TRANSLATION_FRAGMENT_MIN - 1];
+};
+
+static void
+flush_translation_undo (struct translation_undo_run *run)
+{
+  if (run->count >= TRANSLATION_FRAGMENT_MIN)
+    record_translation_fragment (run->start, run->start + run->count);
+  else
+    {
+      ptrdiff_t byte = run->byte;
+      for (ptrdiff_t i = 0; i < run->count; ++i)
+        {
+          ptrdiff_t pos = run->start + i;
+          int width = run->scalar[i].width;
+          if (run->scalar[i].resized)
+            {
+              Lisp_Object text = make_undo_text (pos, byte, pos + 1,
+                                                 byte + width, NULL);
+              record_insert (pos + 1, 1);
+              record_delete (pos, text, false);
+            }
+          else
+            record_scalar_change (pos, byte, width);
+          byte += width;
+        }
+    }
+  run->count = 0;
+}
+
 /* Walk the two frozen versions in scalar lockstep.  A width change
    shifts subsequent byte offsets, even when the total size is unchanged.
    Keep replace_range's undo order for those edits and skip shared runs.
@@ -353,6 +394,7 @@ record_translation_changes (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t to)
     return;
   const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   const struct emacs_rope *result = XSNAPSHOT (candidate)->rope;
+  struct translation_undo_run run = {0};
   size_t offset = from - BEG_BYTE, output = offset, end = to - BEG_BYTE;
   while (offset < end)
     {
@@ -364,6 +406,8 @@ record_translation_changes (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t to)
         emacs_abort ();
       if (old == mapped)
         {
+          if (run.count)
+            flush_translation_undo (&run);
           size_t n = min (a, b);
           offset += n;
           output += n;
@@ -376,22 +420,30 @@ record_translation_changes (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t to)
         {
           int width = BYTES_BY_CHAR_HEAD (old[i]);
           int size = BYTES_BY_CHAR_HEAD (mapped[j]);
-          if (width != size)
+          if (width != size || memcmp (old + i, mapped + j, width))
             {
-              ptrdiff_t byte = BEG_BYTE + offset + i;
-              Lisp_Object text = make_undo_text (BEG + pos, byte, BEG + pos + 1,
-                                                 byte + width, NULL);
-              record_insert (BEG + pos + 1, 1);
-              record_delete (BEG + pos, text, false);
+              if (!run.count)
+                {
+                  run.start = BEG + pos;
+                  run.byte = BEG_BYTE + offset + i;
+                }
+              if (run.count < TRANSLATION_FRAGMENT_MIN - 1)
+                {
+                  run.scalar[run.count].width = width;
+                  run.scalar[run.count].resized = width != size;
+                }
+              ++run.count;
             }
-          else if (memcmp (old + i, mapped + j, width))
-            record_scalar_change (BEG + pos, BEG_BYTE + offset + i, width);
+          else if (run.count)
+            flush_translation_undo (&run);
           i += width;
           j += size;
         }
       offset += i;
       output += j;
     }
+  if (run.count)
+    flush_translation_undo (&run);
 }
 #endif
 
