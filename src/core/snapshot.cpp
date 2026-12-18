@@ -215,10 +215,20 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
 }
 
 bool
+emacs_utf8_measure (const unsigned char *data, size_t bytes, size_t *characters)
+{
+  size_t remaining = bytes;
+  if ((bytes && !data) || !consume ({data, bytes}, remaining))
+    return false;
+  if (characters)
+    *characters = bytes - remaining;
+  return true;
+}
+
+bool
 emacs_utf8_valid (const unsigned char *data, size_t bytes)
 {
-  size_t limit = bytes;
-  return (!bytes || data) && consume ({data, bytes}, limit);
+  return emacs_utf8_measure (data, bytes, nullptr);
 }
 
 static emacs_edit_status

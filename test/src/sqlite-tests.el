@@ -39,6 +39,23 @@
 (declare-function sqlite-version "sqlite.c")
 (declare-function sqlite-execute-batch "sqlite.c")
 
+(ert-deftest sqlite-binding-ownership ()
+  (skip-unless (sqlite-available-p))
+  (let* ((db (sqlite-open))
+         (text (copy-sequence "abc"))
+         (blob (propertize (unibyte-string 0 255) 'coding-system 'binary))
+         (mixed (concat "界" (string (unibyte-char-to-multibyte #xff))))
+         (set (sqlite-select db "select ?, hex(?), hex(?)"
+                             (list text blob mixed) 'set)))
+    (unwind-protect
+        (progn
+          (aset text 0 ?z)
+          (aset blob 0 1)
+          (garbage-collect)
+          (should (equal (sqlite-next set) '("abc" "00FF" "E7958CFF"))))
+      (sqlite-finalize set)
+      (sqlite-close db))))
+
 (ert-deftest sqlite-select ()
   (skip-unless (sqlite-available-p))
   (let ((db (sqlite-open)))

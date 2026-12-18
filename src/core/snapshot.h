@@ -10,7 +10,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Validate a complete run of Unicode scalar values in UTF-8.  */
+/* Validate and optionally count Unicode scalars in one bounded pass.
+   On failure leave CHARACTERS unchanged.  */
+bool emacs_utf8_measure (const unsigned char *data, size_t bytes, size_t *characters);
 bool emacs_utf8_valid (const unsigned char *data, size_t bytes);
 
 /* Persistent paged rope.  The optional previous version is borrowed

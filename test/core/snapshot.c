@@ -2124,6 +2124,9 @@ vector_boundaries (void)
 {
   unsigned char text[128];
   memset (text, 'x', sizeof text);
+  size_t count = SIZE_MAX;
+  CHECK (emacs_utf8_measure (NULL, 0, &count) && count == 0);
+  CHECK (!emacs_utf8_measure (NULL, 1, &count) && count == 0);
   unsigned char *seq = text + 63;
   for (unsigned lead = 0; lead < 256; ++lead)
     for (unsigned second = 0; second < 256; ++second)
@@ -2132,7 +2135,10 @@ vector_boundaries (void)
         seq[1] = second;
         seq[2] = lead >= 0xe0 ? 0x80 : 'x';
         seq[3] = lead >= 0xf0 ? 0x80 : 'x';
-        CHECK (emacs_utf8_valid (text, sizeof text) == emacs_utf8_valid (seq, 4));
+        size_t a = SIZE_MAX, b = SIZE_MAX;
+        bool valid = emacs_utf8_measure (seq, 4, &a);
+        CHECK (emacs_utf8_measure (text, sizeof text, &b) == valid);
+        CHECK (valid ? b == a + sizeof text - 4 : a == SIZE_MAX && b == SIZE_MAX);
       }
 
   const unsigned char samples[][4] = {
@@ -2148,6 +2154,7 @@ vector_boundaries (void)
         for (size_t k = 1; k < width; ++k)
           CHECK (!emacs_utf8_valid (text, start + k));
         size_t n = start + width, allocated, units;
+        CHECK (emacs_utf8_measure (text, n, &count) && count == start + 1);
         struct emacs_rope *r = emacs_rope_capture (NULL, start + 1, text, n,
                                                    NULL, 0, &allocated);
         CHECK (r && matches (r, text, n));

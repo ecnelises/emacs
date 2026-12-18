@@ -240,10 +240,12 @@ sqlite_free (void *arg)
 static Lisp_Object
 encode_string (Lisp_Object string)
 {
-  if (STRING_MULTIBYTE (string))
-    return encode_string_utf_8 (string, Qnil, 0, Qt, Qt);
-  else
-    return string;
+  /* Only escaped bytes change during conversion to external octets.  */
+  if (STRING_MULTIBYTE (string) && SBYTES (string) != SCHARS (string)
+      && (memchr (SDATA (string), 0xc0, SBYTES (string))
+          || memchr (SDATA (string), 0xc1, SBYTES (string))))
+    return Fstring_as_unibyte (string);
+  return string;
 }
 
 static Lisp_Object
@@ -385,18 +387,18 @@ bind_values (sqlite3 *db, sqlite3_stmt *stmt, Lisp_Object values)
 						 Qnil, Qnil);
 	    }
 
-	  if (blob)
-	    {
-	      if (SBYTES (value) != SCHARS (value))
-		xsignal1 (Qsqlite_error, build_string ("BLOB values must be unibyte"));
-	    ret = sqlite3_bind_blob (stmt, i + 1,
-				       SSDATA (value), SBYTES (value),
-				       NULL);
-	    }
-	    else
-	      ret = sqlite3_bind_text (stmt, i + 1,
-				       SSDATA (encoded), SBYTES (encoded),
-				       NULL);
+	  /* A prepared statement can outlive both the source and any
+             temporary coding conversion.  SQLite owns the bound bytes.  */
+          if (blob)
+            {
+              if (SBYTES (value) != SCHARS (value))
+                xsignal1 (Qsqlite_error, build_string ("BLOB values must be unibyte"));
+              ret = sqlite3_bind_blob (stmt, i + 1, SSDATA (value),
+                                       SBYTES (value), SQLITE_TRANSIENT);
+            }
+          else
+            ret = sqlite3_bind_text (stmt, i + 1, SSDATA (encoded),
+                                     SBYTES (encoded), SQLITE_TRANSIENT);
 	}
       else if (FIXNUMP (value))
 	ret = sqlite3_bind_int64 (stmt, i + 1, XFIXNUM (value));

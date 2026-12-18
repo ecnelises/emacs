@@ -277,6 +277,29 @@ Fmod_test_globref_reordered (emacs_env *env, ptrdiff_t nargs,
 }
 
 
+static void memory_full (emacs_env *);
+
+/* Exercise make_string independently of copy_string_contents.  */
+static emacs_value
+Fmod_test_utf8_input (emacs_env *env, ptrdiff_t nargs, emacs_value args[],
+                      void *data)
+{
+  unsigned char bytes[4];
+  ptrdiff_t n = env->vec_size (env, args[0]);
+  if (env->non_local_exit_check (env) || n < 0 || n > 4)
+    return args[0];
+  for (ptrdiff_t i = 0; i < n; ++i)
+    {
+      emacs_value v = env->vec_get (env, args[0], i);
+      if (env->non_local_exit_check (env))
+        return args[0];
+      bytes[i] = env->extract_integer (env, v);
+      if (env->non_local_exit_check (env))
+        return args[0];
+    }
+  return env->make_string (env, (const char *) bytes, n);
+}
+
 /* Return a copy of the argument string where every 'a' is replaced
    with 'b'.  */
 static emacs_value
@@ -287,9 +310,19 @@ Fmod_test_string_a_to_b (emacs_env *env, ptrdiff_t nargs, emacs_value args[],
   ptrdiff_t size = 0;
   char * buf = NULL;
 
-  env->copy_string_contents (env, lisp_str, buf, &size);
+  if (!env->copy_string_contents (env, lisp_str, buf, &size))
+    return lisp_str;
   buf = malloc (size);
-  env->copy_string_contents (env, lisp_str, buf, &size);
+  if (!buf)
+    {
+      memory_full (env);
+      return lisp_str;
+    }
+  if (!env->copy_string_contents (env, lisp_str, buf, &size))
+    {
+      free (buf);
+      return lisp_str;
+    }
 
   for (ptrdiff_t i = 0; i + 1 < size; i++)
     if (buf[i] == 'a')
@@ -851,6 +884,7 @@ emacs_module_init (struct emacs_runtime *ert)
          NULL, NULL);
   DEFUN ("mod-test-globref-reordered", Fmod_test_globref_reordered, 0, 0, NULL,
          NULL);
+  DEFUN ("mod-test-utf8-input", Fmod_test_utf8_input, 1, 1, NULL, NULL);
   DEFUN ("mod-test-string-a-to-b", Fmod_test_string_a_to_b, 1, 1, NULL, NULL);
   DEFUN ("mod-test-return-unibyte", Fmod_test_return_unibyte, 0, 0, NULL, NULL);
   DEFUN ("mod-test-userptr-make", Fmod_test_userptr_make, 1, 1, NULL, NULL);

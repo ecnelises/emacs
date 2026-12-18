@@ -215,11 +215,7 @@ static bool module_assertions = false;
 static Lisp_Object
 module_decode_utf_8 (const char *str, ptrdiff_t len)
 {
-  /* We set HANDLE-8-BIT and HANDLE-OVER-UNI to nil to signal an error
-     if the argument is not a valid UTF-8 string.  While it isn't
-     documented how make_string and make_function behave in this case,
-     signaling an error is the most defensive and obvious reaction. */
-  Lisp_Object s = decode_string_utf_8 (Qnil, str, len, Qnil, false, Qnil, Qnil);
+  Lisp_Object s = make_checked_utf8_string (str, len);
   CHECK_TYPE (!NILP (s), Qutf_8_string_p, make_string_from_utf8 (str, len));
   return s;
 }
@@ -794,22 +790,11 @@ module_copy_string_contents (emacs_env *env, emacs_value value, char *buf,
   Lisp_Object lisp_str = value_to_lisp (value);
   CHECK_STRING (lisp_str);
 
-  /* We can set NOCOPY to true here because we only use the byte
-     sequence starting at SDATA and don't modify the original string
-     before copying out the data.
-
-     We set HANDLE-8-BIT and HANDLE-OVER-UNI to nil to signal an error
-     if the argument is not a valid Unicode string.  While it isn't
-     documented how copy_string_contents behaves in this case,
-     signaling an error is the most defensive and obvious reaction. */
-  Lisp_Object lisp_str_utf8
-    = encode_string_utf_8 (lisp_str, Qnil, true, Qnil, Qnil);
-
-  /* Since we set HANDLE-8-BIT and HANDLE-OVER-UNI to nil, the return
-     value can be nil, and we have to check for that. */
-  CHECK_TYPE (!NILP (lisp_str_utf8), Qunicode_string_p, lisp_str);
-
-  ptrdiff_t raw_size = SBYTES (lisp_str_utf8);
+  /* The module receives a copy and cannot retain a Lisp address.
+     Accept a unibyte string only when its bytes are valid UTF-8.  */
+  ptrdiff_t raw_size = SBYTES (lisp_str);
+  CHECK_TYPE (utf8_scalar_count (SSDATA (lisp_str), raw_size) >= 0,
+              Qunicode_string_p, lisp_str);
   ptrdiff_t required_buf_size = raw_size + 1;
 
   if (buf == NULL)
@@ -827,7 +812,7 @@ module_copy_string_contents (emacs_env *env, emacs_value value, char *buf,
     }
 
   *len = required_buf_size;
-  memcpy (buf, SDATA (lisp_str_utf8), raw_size + 1);
+  memcpy (buf, SDATA (lisp_str), raw_size + 1);
 
   MODULE_INTERNAL_CLEANUP ();
   return true;

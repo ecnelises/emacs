@@ -189,6 +189,18 @@ changes."
 (ert-deftest mod-test-globref-reordered ()
   (should (equal (mod-test-globref-reordered) '(t t t nil))))
 
+(ert-deftest mod-test-utf8-boundary ()
+  (should (equal (mod-test-string-a-to-b "a\0界😀") "b\0界😀"))
+  (should (equal (mod-test-string-a-to-b (unibyte-string #xe7 #x95 #x8c)) "界"))
+  (should (equal (mod-test-utf8-input [#xf0 #x9f #x98 #x80]) "😀"))
+  (dolist (bytes '([#x80] [#xc0 #x80] [#xe0 #x80 #x80] [#xed #xa0 #x80]
+                   [#xf0 #x9f #x98] [#xf4 #x90 #x80 #x80]))
+    (should-error (mod-test-utf8-input bytes) :type 'wrong-type-argument))
+  (dolist (text (list (unibyte-string #xff)
+                      (string (unibyte-char-to-multibyte #xff))
+                      (string #xd800) (string #x110000)))
+    (should-error (mod-test-string-a-to-b text) :type 'wrong-type-argument)))
+
 (ert-deftest mod-test-string-a-to-b-test ()
   (should (string= (mod-test-string-a-to-b "aaa") "bbb")))
 

@@ -1605,6 +1605,11 @@ including the terminating null byte.  The argument @var{len} must not
 be a @code{NULL} pointer, and, when the function is called, it should
 point to a value that specifies the size of @var{buf} in bytes.
 
+Both size queries and copies signal @code{wrong-type-argument} if the
+string contains raw eight-bit characters or non-Unicode scalar values.
+Unibyte strings must contain valid UTF-8.  Decode other text encodings
+with @code{decode-coding-string} before calling the module.
+
 If the buffer size specified by @code{*@var{len}} is large enough to
 hold the string's text, the function stores in @code{*@var{len}} the
 actual number of bytes copied to @var{buf}, including the terminating
@@ -1810,7 +1815,9 @@ raises the @code{overflow-error} error condition if @var{len} is
 negative or exceeds the maximum length of an Emacs string.  If
 @var{len} is zero, then @var{str} can be @code{NULL}, otherwise it
 must point to valid memory.  For nonzero @var{len}, @code{make_string}
-returns unique mutable string objects.
+returns unique mutable string objects.  Malformed UTF-8 raises
+@code{wrong-type-argument}.  Use @code{make_unibyte_string} for bytes
+that do not represent text.
 @end deftypefn
 
 @deftypefn Function emacs_value make_unibyte_string (emacs_env *@var{env}, const char *@var{str}, ptrdiff_t @var{len})

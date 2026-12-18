@@ -5829,6 +5829,49 @@ seven samples per codec and each string process uses five.
 Differences are small, including regressions of up to 3% for the charset
 strings. The main change is isolation of writes during conversion.
 
+### Native UTF-8 and SQLite ownership
+
+The module and GTK input adapters use the Rope scalar validator to count
+characters before allocating a Lisp string.  Both module size queries and
+copies validate their source, which can change between calls.  The GTK
+adapter retains its unibyte fallback.  The permissive display path can
+still represent raw octets and extended Emacs characters.  No adapter
+requests a writable gap from the deleted UTF-8 converters.
+
+Module callers must decode legacy encodings with `decode-coding-string`
+before passing text to `copy_string_contents`.  Invalid unibyte UTF-8 now
+raises `wrong-type-argument`.  Use `make_unibyte_string` for binary input.
+Replace the optional test primitives `internal-encode-string-utf-8` and
+`internal-decode-string-utf-8` with `encode-coding-string` and
+`decode-coding-string` using `utf-8-unix`, or use the corresponding
+coding-region operations for buffers.  Scheme service offsets are unchanged.
+
+SQLite takes its own copy of text and blob bindings at bind time.  Normal
+UTF-8 needs no temporary Lisp copy.  Escaped raw bytes are converted back
+to octets first.  For opaque blobs set the unibyte string's `coding-system`
+property to `binary`.  The ownership regression changes both source strings
+and collects garbage before stepping the statement.  On c46188e34e4 the
+query returned the modified text and blob.  The new test expects both
+originals, including the embedded zero.
+
+Run `make -C out/terminal/editor/test check-module-roots` to build the
+fixture, then run each Terminal binary with
+`-Q --batch -l test/core/utf8-boundary-benchmark.el -f core-utf8-boundary-benchmark`.
+On arm64 macOS, medians of three alternating runs with seven samples per
+run in milliseconds for 1 MiB inputs were
+
+| Operation | c46188e34e4 | Shared validator and owned bindings |
+| --- | ---: | ---: |
+| Module round trip, ASCII | 0.661 | 0.346 |
+| Module round trip, repeated 界😀x | 1.809 | 0.872 |
+| SQLite byte length, ASCII | 0.003 | 0.015 |
+| SQLite byte length, repeated 界😀x | 0.312 | 0.049 |
+
+The ASCII SQLite case pays for the mandatory copy.  These are in-memory
+measurements.  GTK input still needs live Linux testing.  This removes
+the legacy converter's insertion path while the editor still maintains
+a gap mirror for other readers and writers.
+
 ### Independent file decoder input
 
 File detection can examine staged bytes at the end of the gap.

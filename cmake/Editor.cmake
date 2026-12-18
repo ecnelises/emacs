@@ -260,6 +260,11 @@ if(BUILD_TESTING)
     -C "${editor_dir}/test" check-module-roots)
   set_tests_properties(editor.module-roots PROPERTIES
     SKIP_REGULAR_EXPRESSION "Skipping module roots")
+  add_test(NAME editor.sqlite-bindings COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/sqlite-tests.el"
+    --eval "(ert-run-tests-batch-and-exit 'sqlite-binding-ownership)")
+  set_tests_properties(editor.sqlite-bindings PROPERTIES
+    SKIP_REGULAR_EXPRESSION "SKIPPED +sqlite-binding-ownership")
   add_test(NAME editor.window-roots COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/window-roots-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/xdisp-tests.el"

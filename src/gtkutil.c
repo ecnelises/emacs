@@ -6374,8 +6374,7 @@ xg_im_context_commit (GtkIMContext *imc, gchar *str,
      modules commit.  */
 
   ie.kind = MULTIBYTE_CHAR_KEYSTROKE_EVENT;
-  ie.arg = decode_string_utf_8 (Qnil, str, strlen (str),
-				Qnil, false, Qnil, Qnil);
+  ie.arg = make_checked_utf8_string (str, strlen (str));
 
   /* STR is invalid and not really encoded in UTF-8.  */
   if (NILP (ie.arg))

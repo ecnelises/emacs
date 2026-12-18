@@ -282,7 +282,7 @@ $(foreach subdir, $(SUBDIRS), $(eval $(call subdir_template,$(subdir))))
 ifeq (@HAVE_MODULES@, yes)
 check-module-roots: $(test_module_dir)/mod-test$(SO)
 	$(EMACS) -Q --batch --module-assertions -l $(srcdir)/src/emacs-module-tests.el \
-	  --eval "(ert-run-tests-batch-and-exit 'mod-test-local-roots)"
+	  --eval "(ert-run-tests-batch-and-exit '(member mod-test-local-roots mod-test-utf8-boundary))"
 
 # -fPIC is a no-op on Windows, but causes a compiler warning
 ifeq ($(SO),.dll)
