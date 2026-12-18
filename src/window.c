@@ -2046,6 +2046,58 @@ POS, ROWH is the visible height of that row, and VPOS is the row number
   return in_window;
 }
 
+/* Predict point visibility from a completed selected-window layout.
+   A nil result sends Lisp through the normal hit test and point repair.  */
+DEFUN ("internal--pixel-scroll-offset", Finternal_pixel_scroll_offset,
+       Sinternal_pixel_scroll_offset, 1, 1, 0,
+       doc: /* Project DELTA from the current first row if point stays visible.
+Positive DELTA moves text up.  A negative result requires measuring
+preceding rows.  Return nil if the layout cannot predict the move.
+Do not change the window.  */)
+  (Lisp_Object delta)
+{
+#ifdef HAVE_WINDOW_SYSTEM
+  if (noninteractive || !FIXNUMP (delta) || !XFIXNUM (delta))
+    return Qnil;
+  struct window *w = XWINDOW (selected_window);
+  struct frame *f = WINDOW_XFRAME (w);
+  struct glyph_matrix *m = w->current_matrix;
+  if (!FRAME_WINDOW_P (f) || !m || MINI_WINDOW_P (w)
+      || XBUFFER (w->contents) != current_buffer || w->last_point != PT
+      || !w->window_end_valid || w->redisplay || w->force_start || w->hscroll
+      || windows_or_buffers_changed || FRAME_GARBAGED_P (f) || f->fonts_changed
+      || current_buffer->clip_changed || window_outdated (w)
+      || current_buffer->prevent_redisplay_optimizations_p
+      || m->buffer != current_buffer || m->begv != BEGV || m->zv != ZV
+      || window_wants_header_line (w) || window_wants_tab_line (w)
+      || !NILP (Vwindow_scroll_functions) || buffer_has_overlays ()
+      || w->cursor.vpos <= 0 || w->cursor.vpos >= m->nrows)
+    return Qnil;
+
+  struct glyph_row *top = m->rows;
+  struct glyph_row *cursor = MATRIX_ROW (m, w->cursor.vpos);
+  EMACS_INT offset = XFIXNUM (delta) - w->vscroll;
+  if (!top->enabled_p || !top->displays_text_p || top->mode_line_p
+      || top->reversed_p || top->continued_p || MATRIX_ROW_CONTINUATION_LINE_P (top)
+      || top->y != w->vscroll || offset >= top->height
+      || top->start.overlay_string_index >= 0 || top->start.dpvec_index >= 0
+      || top->start.pos.charpos != MATRIX_ROW_START_CHARPOS (top)
+      || MATRIX_ROW_START_CHARPOS (top) != marker_position (w->start)
+      || !cursor->enabled_p || !cursor->displays_text_p || cursor->mode_line_p
+      || cursor->reversed_p || cursor->visible_height != cursor->height
+      || cursor->height <= 0 || cursor->continued_p || MATRIX_ROW_CONTINUATION_LINE_P (cursor)
+      || cursor->y != w->cursor.y || w->cursor.x < 0
+      || w->cursor.x >= window_box_width (w, TEXT_AREA)
+      || PT < MATRIX_ROW_START_CHARPOS (cursor) || PT >= MATRIX_ROW_END_CHARPOS (cursor)
+      || cursor->y - XFIXNUM (delta) < 0
+      || MATRIX_ROW_BOTTOM_Y (cursor) - XFIXNUM (delta) > window_text_bottom_y (w))
+    return Qnil;
+  return make_fixnum (offset);
+#else
+  return Qnil;
+#endif
+}
+
 DEFUN ("window-line-height", Fwindow_line_height,
        Swindow_line_height, 0, 2, 0,
        doc: /* Return height in pixels of text line LINE in window WINDOW.
@@ -9603,6 +9655,7 @@ name to `'ignore'.  */);
   defsubr (&Sframe_old_selected_window);
   defsubr (&Sset_frame_selected_window);
   defsubr (&Spos_visible_in_window_p);
+  defsubr (&Sinternal_pixel_scroll_offset);
   defsubr (&Swindow_line_height);
   defsubr (&Swindow_buffer);
   defsubr (&Swindow_old_buffer);

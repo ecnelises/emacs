@@ -607,6 +607,56 @@
         (should (> (window-start) 1))
         (should (pos-visible-in-window-p))))))
 
+(ert-deftest core-cocoa-pixel-offset ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil scroll-margin 0)
+      (dotimes (i 140)
+        (insert (if (zerop (% i 4)) (propertize "大" 'face '(:height 1.35)) "小")
+                (format "%04d 中文 日本語 한글 𠀀 👩‍💻\n" i)))
+      (let ((start (progn (goto-char 1) (forward-line 40) (point)))
+            (project (symbol-function 'internal--pixel-scroll-offset))
+            traces within previous)
+        (dotimes (pass 2)
+          (goto-char start)
+          (forward-line 4)
+          (set-window-vscroll nil 0 t)
+          (set-window-start nil start)
+          (redisplay t)
+          (should (= 3 (internal--pixel-scroll-offset 3)))
+          (should (= -3 (internal--pixel-scroll-offset -3)))
+          (should-not (internal--pixel-scroll-offset (window-text-height nil t)))
+          (let ((window-scroll-functions (list #'ignore)))
+            (should-not (internal--pixel-scroll-offset 1)))
+          (save-excursion
+            (forward-line 1)
+            (should-not (internal--pixel-scroll-offset 1)))
+          (let (states)
+            (cl-letf (((symbol-function 'internal--pixel-scroll-offset)
+                       (lambda (step)
+                         (when (= pass 1)
+                           (let ((offset (funcall project step)))
+                             (when offset
+                               (if (< offset 0) (setq previous t) (setq within t)))
+                             offset)))))
+              (dolist (delta '(-3 -1 -4 -8 -13 -5 -7 -16 -4 1 4 7 3 8 15 4 12 7 2 -3 -1))
+                (if (< delta 0)
+                    (pixel-scroll-precision-scroll-up (- delta))
+                  (pixel-scroll-precision-scroll-down delta))
+                (redisplay t)
+                (push (list (window-start) (window-vscroll nil t) (window-end)
+                            (point) (posn-x-y (posn-at-point))
+                            (secure-hash 'sha256 (core-cocoa-text-pixels t)))
+                      states)))
+            (push (nreverse states) traces)))
+        (should within)
+        (should previous)
+        (should (equal (car traces) (cadr traces)))
+        (save-excursion (insert "changed"))
+        (should-not (internal--pixel-scroll-offset 1))))))
+
 (ert-deftest core-cocoa-pixel-row-reuse ()
   (save-window-excursion
     (delete-other-windows)
@@ -2389,7 +2439,7 @@
                         (when (and (fboundp 'core-cocoa-layer-repair)
                                    (not (getenv "EMACS_COCOA_METAL")))
                           '(core-cocoa-buffer-rotation core-cocoa-forced-row-reuse
-                            core-cocoa-pixel-row-reuse))
+                            core-cocoa-pixel-row-reuse core-cocoa-pixel-offset))
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
@@ -2401,6 +2451,7 @@
                             core-cocoa-metal-waves-and-relief
                             core-cocoa-metal-patterns
                             core-cocoa-forced-row-reuse core-cocoa-pixel-row-reuse
+                            core-cocoa-pixel-offset
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")

@@ -557,51 +557,63 @@ equal to the text height of the current window in pixels."
       (while (> delta max-height)
         (pixel-scroll-precision-scroll-down-page max-height)
         (setq delta (- delta max-height)))
-      (pixel-scroll-precision-scroll-down-page delta))))
+      (if-let* ((offset (internal--pixel-scroll-offset delta))
+                ((> offset 0)))
+          (progn
+            (set-window-start nil (window-start) t)
+            (set-window-vscroll nil offset t t)
+            nil)
+        (pixel-scroll-precision-scroll-down-page delta)))))
 
 ;;;###autoload
 (defun pixel-scroll-precision-scroll-up-page (delta)
   "Scroll the current window up by DELTA pixels.
 Note that this function doesn't work if DELTA is larger than
 the height of the current window."
-  (let* ((edges (window-edges nil t nil t))
-         (max-y (- (nth 3 edges)
-                   (nth 1 edges)))
-         (posn (posn-at-x-y 0 (+ (window-tab-line-height)
-                                 (window-header-line-height)
-                                 (- max-y delta))))
-         (point (posn-point posn)))
-    (let ((current-vscroll (window-vscroll nil t))
-          (wanted-pos (window-start)))
-      (setq delta (- delta current-vscroll))
-      ;; Keep the current rows valid when staying on the same line.
-      (when (>= delta 0)
-        (set-window-vscroll nil 0 t t))
-      (when (> delta 0)
-        (let* ((start (window-start))
-               (dims (window-text-pixel-size nil (cons start (- delta))
-                                             start nil nil nil t))
-               (height (nth 1 dims))
-               (position (nth 2 dims)))
-          (setq wanted-pos position)
-          (when (or (not position) (eq position start))
-            (signal 'beginning-of-buffer nil))
-          (setq delta (- delta height))))
-      (set-window-start nil wanted-pos
-                        (not (zerop delta)))
-      (when (< delta 0)
-        (set-window-vscroll nil (- delta) t t))
-      ;; vscroll and the window start are now set.  Move point to a
-      ;; position where redisplay will not recenter, if it is now
-      ;; outside the window.
-      (unless (pos-visible-in-window-p (point))
-        (let ((up-pos (save-excursion
-                        (goto-char point)
-                        (vertical-motion -1)
-                        (point))))
-          (if (pos-visible-in-window-p up-pos nil t)
-              (goto-char up-pos)
-            (goto-char (window-start))))))))
+  (let* ((offset (internal--pixel-scroll-offset (- delta)))
+         (anchor (point))
+         (tick (buffer-modified-tick))
+         ;; A fully visible cursor needs no replacement position.  The
+         ;; ordinary path must hit-test before changing the window.
+         (fallback (unless offset
+                     (let* ((edges (window-edges nil t nil t))
+                            (height (- (nth 3 edges) (nth 1 edges)))
+                            (y (+ (window-tab-line-height)
+                                  (window-header-line-height)
+                                  (- height delta))))
+                       (posn-point (posn-at-x-y 0 y)))))
+         (wanted-pos (window-start)))
+    (setq delta (if offset (- offset) (- delta (window-vscroll nil t))))
+    ;; Keep the current rows valid when staying on the same line.
+    (when (>= delta 0)
+      (set-window-vscroll nil 0 t t))
+    (when (> delta 0)
+      (let* ((start (window-start))
+             (dims (window-text-pixel-size nil (cons start (- delta))
+                                           start nil nil nil t))
+             (height (nth 1 dims))
+             (position (nth 2 dims)))
+        (setq wanted-pos position)
+        (when (or (not position) (eq position start))
+          (signal 'beginning-of-buffer nil))
+        (setq delta (- delta height))))
+    (set-window-start nil wanted-pos
+                      (not (zerop delta)))
+    (when (< delta 0)
+      (set-window-vscroll nil (- delta) t t))
+    ;; vscroll and the window start are now set.  Move point to a
+    ;; position where redisplay will not recenter, if it is now
+    ;; outside the window.
+    (unless (or (and offset (<= delta 0) (= anchor (point))
+                     (= tick (buffer-modified-tick)))
+                (pos-visible-in-window-p (point)))
+      (let ((up-pos (save-excursion
+                      (goto-char (or fallback anchor))
+                      (vertical-motion -1)
+                      (point))))
+        (if (pos-visible-in-window-p up-pos nil t)
+            (goto-char up-pos)
+          (goto-char (window-start)))))))
 
 (defun pixel-scroll-precision-interpolate (delta &optional old-window factor)
   "Interpolate a scroll of DELTA pixels.

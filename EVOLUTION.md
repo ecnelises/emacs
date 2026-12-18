@@ -8040,6 +8040,51 @@ completed ±1 and ±16 pixel trials. All six trials had zero Rope
 materializations. The display was asleep and all offers were skipped.
 Visible presentation latency and sustained 120 Hz remain unverified.
 
+### Predicting cursor visibility during precision scrolling
+
+The selected GUI window can use a completed matrix to predict whether
+a vertical move keeps the entire cursor row on screen. The private
+`internal--pixel-scroll-offset` query checks the window start, point,
+bounds, tick, clipping and row geometry. A stale matrix, overlay,
+scroll hook or unsupported layout sends the command through the
+existing hit test. A negative offset still requires measuring the
+preceding rows. After measurement the command checks the point and
+modification tick before trusting the prediction. The query never
+changes the window. No public Elisp or Scheme changes are needed.
+
+`core-cocoa-pixel-offset` runs the same 21 steps twice with variable
+row heights and compares pixel hashes, window bounds, point and cursor
+coordinates after every step. The first run disables prediction. The
+second checks that both positive and negative projections were used.
+
+For timing, build the current application and byte-compile the previous
+scroll commands into a temporary directory.
+
+```sh
+tmp=$(mktemp -d)
+git show bc1db4e727a:lisp/pixel-scroll.el > "$tmp/old-scroll.el"
+out/terminal/editor/src/emacs -Q --batch -f batch-byte-compile "$tmp/old-scroll.el"
+```
+
+Use the pixel benchmark above with steps −4 then +4. For the old
+commands add `-l "$tmp/old-scroll.elc"` after `--no-splash`. Use the
+same app and probe throughout. Order was old, new, new, old, old,
+new. Each number is the median of three runs of 120 requests.
+Times are milliseconds. Benchmark self time excludes nested profiler
+events, including redisplay.
+
+| Pixels | Benchmark self P95 | Main P50 | Main P95 | Main P99 | Cons cells |
+| --- | --- | --- | --- | --- | --- |
+| −4 | 0.880 / 0.108 | 2.447 / 2.307 | 3.332 / 3.451 | 4.268 / 4.545 | 30325 / 16256 |
+| +4 | 0.208 / 0.203 | 1.960 / 1.727 | 3.016 / 3.094 | 3.552 / 3.693 | 18245 / 16181 |
+
+All twelve runs drew 2808 glyphs backward or 2702 forward and had
+zero Rope materializations. The main-thread medians improved but
+P95 and P99 increased in both directions. Reverse benchmark self P99
+rose from 1.208 to 1.614 ms. Profile the remaining point repairs and
+frame work separately before drawing conclusions about tail latency.
+The display was asleep and no physical presentation was measured.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
