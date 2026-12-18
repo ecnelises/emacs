@@ -3238,6 +3238,48 @@ Run from the repository root with Chez available."
                          (ash 1 doublings) (nth 3 (sort samples #'<)))))
       (kill-buffer source))))
 
+(defun core-benchmark-deletion-history (mib count)
+  "Measure deletion, undo and redo of COUNT mixed characters in MIB MiB."
+  (with-temp-buffer
+    (let ((row (concat "界🙂" (make-string 56 ?a) "\n")))
+      (dotimes (_ 14) (setq row (concat row row)))
+      (dotimes (_ mib) (insert row)))
+    (let ((gc-cons-threshold most-positive-fixnum)
+          (size (buffer-size)) cuts undos redos)
+      (buffer-enable-undo)
+      (dotimes (i 101)
+        (let* ((pos (+ 1000 (mod (* i 71993) (- size count 2000))))
+               (base (internal--buffer-snapshot))
+               (expected (buffer-substring pos (+ pos count))))
+          (goto-char pos)
+          (setq buffer-undo-list nil)
+          (let ((start (current-time)))
+            (delete-region pos (+ pos count))
+            (push (float-time (time-since start)) cuts))
+          (let ((after (internal--buffer-snapshot))
+                (history buffer-undo-list))
+            (setq buffer-undo-list nil)
+            (let ((start (current-time)))
+              (primitive-undo 1 history)
+              (push (float-time (time-since start)) undos))
+            (unless (equal expected (buffer-substring pos (+ pos count)))
+              (error "Incorrect undo"))
+            (let ((start (current-time)))
+              (primitive-undo 1 buffer-undo-list)
+              (push (float-time (time-since start)) redos))
+            (unless (and (= (buffer-size) (- size count))
+                         (equal (internal--snapshot-copy-text after (1- pos) pos)
+                                (buffer-substring pos (1+ pos))))
+              (error "Incorrect redo"))
+            (primitive-undo 1 history)
+            (unless (and (= size (buffer-size)) (internal--buffer-view-deferred-p)
+                         (equal expected (internal--snapshot-copy-text
+                                          base (1- pos) (+ (1- pos) count))))
+              (error "Invalid history")))))
+      (princ (format "%d MiB %d chars cut/undo/redo median us %S\n" mib count
+                     (mapcar (lambda (xs) (* 1e6 (nth 50 (sort xs #'<))))
+                             (list cuts undos redos)))))))
+
 (defun core-benchmark-typing-undo (mib count)
   "Time COUNT consecutive insertions and their grouped undo in MIB MiB."
   (with-temp-buffer

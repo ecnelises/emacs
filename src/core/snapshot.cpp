@@ -1478,7 +1478,7 @@ struct emacs_rope
   };
   std::shared_ptr<const Typing> typing;
 
-  // Only a successful inverse carries a forward candidate.  The group
+  // A deletion can carry a candidate for reinsertion.  The group
   // describes the exact insertion, but doesn't own its text.  Weak links
   // in both directions prevent retaining a history of expired versions.
   struct Replay
@@ -4374,6 +4374,19 @@ try
         || result->index.characters () != plan.characters)
       return nullptr;
     *allocated = result->allocation ();
+    // A string-backed undo entry can restore the pre-deletion index
+    // just like redo of a typing group.  The byte comparison above
+    // also protects edits to the undo string and divergent branches.
+    if (!edit->bytes && group == edit->start && edit->end > edit->start
+        && plan.characters && !source->index.joined () && !result->index.joined ()
+        && source->index.bytes () - result->index.bytes () < block)
+      {
+        auto inverse = std::make_shared<const emacs_rope::Typing> (
+          group, Index::Saved (result->index), std::weak_ptr<const emacs_rope::Typing> {});
+        result->replay = std::make_shared<const emacs_rope::Replay> (
+          Index::Saved (source->index), std::move (inverse), source->replay);
+        *allocated += sizeof (emacs_rope::Typing) + sizeof (emacs_rope::Replay);
+      }
     if (edit->start == edit->end && edit->characters && original
         && !source->index.joined () && edit->bytes < block)
       {

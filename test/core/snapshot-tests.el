@@ -326,6 +326,35 @@
     (undo-only 1)
     (undo-boundary)))
 
+(ert-deftest core-snapshot-undo-short-deletion ()
+  (with-temp-buffer
+    (insert "外a" (propertize "界\n🙂" 'face 'bold) "b尾")
+    (let ((base (internal--buffer-snapshot))
+          (marker (copy-marker 6 t))
+          changes)
+      (narrow-to-region 2 7)
+      (goto-char 3)
+      (buffer-enable-undo)
+      (add-hook 'after-change-functions
+                (lambda (start end old) (push (list start end old) changes)) nil t)
+      (delete-region 3 6)
+      (let ((history buffer-undo-list)
+            (tick (buffer-chars-modified-tick)))
+        (setq buffer-undo-list nil)
+        (primitive-undo 1 history)
+        (should (> (buffer-chars-modified-tick) tick))
+        (should (= marker 6))
+        (should (eq (get-text-property 3 'face) 'bold))
+        (should (equal (buffer-string) "a界\n🙂b"))
+        (save-restriction
+          (widen)
+          (should (zerop (internal--snapshot-copied-bytes (internal--buffer-snapshot)))))
+        (primitive-undo 1 buffer-undo-list)
+        (should (= marker 3))
+        (should (equal (buffer-string) "ab"))
+        (should (equal changes '((3 3 3) (3 6 0) (3 3 3))))
+        (should (equal (internal--snapshot-copy-text base 0 7) "外a界\n🙂b尾"))))))
+
 (ert-deftest core-snapshot-undo-typing-groups ()
   (with-temp-buffer
     (insert "外a\n𠀀b尾")

@@ -6950,13 +6950,49 @@ concurrent branches edit the same pair of slots in opposite orders.
 The editor test checks markers, overlays, undo and retained snapshots
 inside a narrowed buffer.
 
+## Undo of short deletions
+
+For a deletion below 32 KiB with undo enabled, the editor still stores
+the removed string and its properties. The remaining Rope also records
+weak references to the two indexes using the same replay record as a
+typing group. Reinsert at the original offset with identical character
+count, byte length and contents to reuse the original index. A matching
+redo can reuse the shortened index. Neither record owns the text.
+Expired indexes, a divergent insertion, joined indexes and replacement
+of the entire buffer can use ordinary splice construction. The editor
+continues to run modification hooks and update markers, properties,
+restrictions and revision counters. No Elisp or Scheme changes are needed.
+
+Run the updated driver on Terminal at `c82850888a7` and with this change.
+Each process measures 101 positions with both snapshots retained, GC
+deferred and point movement outside the timed section. Values are the
+median of three process medians in microseconds on macOS arm64. The
+clock rounds short samples to microseconds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (n (quote (1 4096 24000))) (core-benchmark-deletion-history 32 n))'
+```
+
+| Characters removed | Previous delete / undo / redo | Current delete / undo / redo |
+| ---: | ---: | ---: |
+| 1 | 6 / 2 / 1 | 6 / 1 / 1 |
+| 4096 | 6 / 3 / 1 | 6 / 1 / 1 |
+| 24000 | 8 / 7 / 2 | 8 / 1 / 2 |
+
+The string copy on deletion and byte comparison on undo remain linear
+in the removed range. Each eligible deletion adds two small metadata
+allocations. The native test checks page sharing in both directions,
+same-length divergent bytes and loss of the original root. The editor
+test exercises a narrowed deletion with text properties and a marker.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
    writer. Both consume the same splice records. The standalone writer
    restores a prior root directly, while the editor still replays
-   individual undo entries and publishes against its own tick. A matching
-   interior deletion or typing group can reuse the live original index. Preserve
+   individual undo entries and publishes against its own tick. Matching
+   short deletions, interior cuts and typing groups can reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Bound directory rebuilds for new leaf splits and larger working sets.
    Audit encoding switches, raw view recovery and initial capture costs.

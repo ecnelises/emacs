@@ -74,6 +74,37 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+deletion_history (void)
+{
+  const unsigned char text[] = "a界\n🙂b";
+  size_t n;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, sizeof text - 1, &n);
+  struct emacs_rope_edit_range cut = {1, 4, NULL, 0, 0};
+  struct emacs_rope *rest = emacs_rope_storage_edit_grouped (base, &cut, false, 1, &n);
+  CHECK (rest && matches (rest, (const unsigned char *) "ab", 2));
+  struct emacs_rope_edit_range put = {1, 1, text + 1, 8, 3};
+  struct emacs_rope *undo = emacs_rope_storage_edit (rest, &put, false, &n);
+  CHECK (undo && emacs_rope_shared_pages (undo) == 1);
+  CHECK (matches (undo, text, sizeof text - 1));
+  struct emacs_rope *redo = emacs_rope_storage_edit (undo, &cut, false, &n);
+  CHECK (redo && emacs_rope_shared_pages (redo) == 1);
+  CHECK (matches (redo, (const unsigned char *) "ab", 2));
+  emacs_rope_release (redo);
+  emacs_rope_release (undo);
+  put.text = (const unsigned char *) "界\n🙃";
+  undo = emacs_rope_storage_edit (rest, &put, false, &n);
+  CHECK (undo && matches (undo, (const unsigned char *) "a界\n🙃b", sizeof text - 1));
+  emacs_rope_release (undo);
+  emacs_rope_release (base);
+  put.text = text + 1;
+  undo = emacs_rope_storage_edit (rest, &put, false, &n);
+  CHECK (undo && matches (undo, text, sizeof text - 1));
+  emacs_rope_release (undo);
+  emacs_rope_release (rest);
+  return 0;
+}
+
+static int
 typing_undo (void)
 {
   const unsigned char text[] = "a界\n𠀀b";
@@ -2757,6 +2788,7 @@ main (void)
   failure = append_versions ();
   if (failure)
     return failure;
+  CHECK (!deletion_history ());
   failure = typing_undo ();
   if (failure)
     return failure;

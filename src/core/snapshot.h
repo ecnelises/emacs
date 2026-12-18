@@ -448,9 +448,9 @@ bool emacs_rope_unicode_range (const struct emacs_rope *, size_t start, size_t e
 struct emacs_rope *emacs_rope_storage_edit (const struct emacs_rope *,
                                            const struct emacs_rope_edit_range *,
                                            bool unibyte, size_t *allocated);
-/* GROUP is the tentative zero-based start of a typing undo entry.
-   Only an exact inverse of a proven contiguous insertion can reuse
-   the original index.  SIZE_MAX disables recording new groups.  */
+/* GROUP is the tentative zero-based start of a typing undo entry
+   or the start of a deletion recorded for undo.  SIZE_MAX disables
+   recording new groups.  */
 struct emacs_rope *emacs_rope_storage_edit_grouped (
   const struct emacs_rope *, const struct emacs_rope_edit_range *,
   bool unibyte, size_t group, size_t *allocated);

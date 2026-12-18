@@ -509,7 +509,9 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   else
     {
       size_t group = SIZE_MAX;
-      if (from == to && chars && !EQ (BVAR (current_buffer, undo_list), Qt))
+      if (from < to && !chars && !EQ (BVAR (current_buffer, undo_list), Qt))
+        group = from - BEG;
+      else if (from == to && chars && !EQ (BVAR (current_buffer, undo_list), Qt))
         {
           Lisp_Object prior = MODIFF > SAVE_MODIFF ? pending_insert_record (from) : Qnil;
           group = NILP (prior) ? from - BEG : XFIXNUM (XCAR (prior)) - BEG;
