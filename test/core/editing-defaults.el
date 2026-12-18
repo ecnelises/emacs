@@ -16,6 +16,8 @@
   (should-not (default-value 'indent-tabs-mode))
   (should (= scroll-conservatively 8))
   (should-not (fboundp 'pending-delete-mode))
+  (unless (display-graphic-p)
+    (should-not (bound-and-true-p pixel-scroll-precision-mode)))
   (when (eq window-system 'ns)
     (should (eq (key-binding [?\s-z]) 'undo))
     (should (eq (key-binding [?\s-Z]) 'undo-redo)))

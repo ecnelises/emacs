@@ -1938,6 +1938,55 @@
                          (secure-hash 'sha256 before) (secure-hash 'sha256 after))
                  'external-debugging-output))))))
 
+(defun core-cocoa-dispatch-wheel (action)
+  "Dispatch one gesture and its native momentum via the active keymap."
+  (let ((count 0) event)
+    (core-cocoa-input-probe action)
+    (with-timeout (3 (ert-fail "Wheel input timeout"))
+      (while (not (core-cocoa-input-probe))
+        (accept-process-output nil 0.01)))
+    (while (setq event (read-event nil nil 0.02))
+      (when (and (consp event) (memq (event-basic-type event) '(wheel-down wheel-up)))
+        (let ((command (key-binding (vector (event-basic-type event)))))
+          (should (eq command 'pixel-scroll-precision))
+          (funcall command event)
+          (redisplay t)
+          (cl-incf count))))
+    (should (= count 4))))
+
+(ert-deftest core-cocoa-precision-default ()
+  (should pixel-scroll-precision-mode)
+  (should-not mwheel-coalesce-scroll-events)
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format nil)
+      (dotimes (i 200) (insert (format "%d 中文 𠀀\n" i)))
+      (goto-char 1)
+      (forward-line 6)
+      (set-window-start nil 1)
+      (redisplay t)
+      (let* ((anchor (point))
+             (y (cdr (posn-x-y (posn-at-point anchor))))
+             (steps (1+ (/ (frame-char-height) 4)))
+             (distance 0))
+        (dolist (action '(wheel wheel-reverse))
+          (dotimes (_ steps)
+            (core-cocoa-dispatch-wheel action)
+            (cl-incf distance (if (eq action 'wheel) 4 -4))
+            (should (= (- y (cdr (posn-x-y (posn-at-point anchor)))) distance))))
+        (should (= (window-start) 1))
+        (should (zerop (window-vscroll nil t)))
+        (should (internal--buffer-view-deferred-p))))))
+
+(ert-deftest core-cocoa-precision-tiny-window ()
+  (dolist (height '(0 1))
+    (cl-letf (((symbol-function 'window-text-height) (lambda (&rest _) height))
+              ((symbol-function 'pixel-scroll-precision-scroll-down-page)
+               (lambda (_) (ert-fail "No room for a page step"))))
+      (pixel-scroll-precision-scroll-down 4))))
+
 (ert-deftest core-cocoa-scroll ()
   (dolist (mode '(lines pixels suppressed))
     (let ((mwheel-coalesce-scroll-events (eq mode 'lines))
@@ -2135,7 +2184,9 @@
                             core-cocoa-default-size core-cocoa-font-size core-cocoa-family-override
                             core-cocoa-cell-advance core-cocoa-mixed-advances
                             core-cocoa-accent-advance core-cocoa-glyph-phases
-                            core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll core-cocoa-file-panel))
+                            core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll
+                            core-cocoa-precision-default core-cocoa-precision-tiny-window
+                            core-cocoa-file-panel))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
                             cf-chez-stream-lines cf-chez-stream-boundaries

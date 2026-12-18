@@ -167,7 +167,7 @@ check_accessibility (NSView *view, bool hidden)
 @end
 
 static void
-send_scroll (NSView *view)
+send_scroll (NSView *view, CGFloat delta)
 {
   for (int i = 0; i < 10; ++i)
     {
@@ -178,13 +178,13 @@ send_scroll (NSView *view)
         sample.phase = phase;
       else
         sample.momentumPhase = phase;
-      sample.scrollingDeltaY = i % 5 == 4 ? 0 : -.5;
+      sample.scrollingDeltaY = i % 5 == 4 ? 0 : delta;
       [view scrollWheel:(NSEvent *)sample];
       [sample release];
     }
 }
 
-enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private, ax_lines, wheel };
+enum input_action { composition, preview, commit, direct, invalid, partial, cancel, ax, ax_private, ax_lines, wheel, wheel_reverse };
 
 static const char *
 check_replacement (id<NSTextInputClient> view, enum input_action action)
@@ -193,7 +193,8 @@ check_replacement (id<NSTextInputClient> view, enum input_action action)
   switch (action)
     {
     case wheel:
-      send_scroll ((NSView *)view);
+    case wheel_reverse:
+      send_scroll ((NSView *)view, action == wheel ? -.5 : .5);
       break;
     case ax_lines:
       {
@@ -265,8 +266,8 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
     {
       enum input_action action = composition;
       const char *names[] = { "composition", "preview", "commit", "direct",
-                              "invalid", "partial", "cancel", "ax", "ax-private", "ax-lines", "wheel" };
-      for (int i = 0; i <= wheel; ++i)
+                              "invalid", "partial", "cancel", "ax", "ax-private", "ax-lines", "wheel", "wheel-reverse" };
+      for (int i = 0; i <= wheel_reverse; ++i)
         if (env->eq (env, args[0], env->intern (env, names[i])))
           action = i;
       result = NULL;

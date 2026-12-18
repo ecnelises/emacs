@@ -551,10 +551,13 @@ equal to the text height of the current window in pixels."
 (defun pixel-scroll-precision-scroll-down (delta)
   "Scroll the current window down by DELTA pixels."
   (let ((max-height (1- (window-text-height nil t))))
-    (while (> delta max-height)
-      (pixel-scroll-precision-scroll-down-page max-height)
-      (setq delta (- delta max-height)))
-    (pixel-scroll-precision-scroll-down-page delta)))
+    ;; A collapsed text area has no legal page step.  Subtracting
+    ;; zero here would leave the event loop stuck during a resize.
+    (when (> max-height 0)
+      (while (> delta max-height)
+        (pixel-scroll-precision-scroll-down-page max-height)
+        (setq delta (- delta max-height)))
+      (pixel-scroll-precision-scroll-down-page delta))))
 
 ;;;###autoload
 (defun pixel-scroll-precision-scroll-up-page (delta)

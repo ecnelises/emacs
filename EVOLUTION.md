@@ -2290,6 +2290,34 @@ panels with a live input source still need visual verification.
 
 ### Trackpad scrolling
 
+Interactive sessions starting in Cocoa enable
+`pixel-scroll-precision-mode` before site and user initialization.
+The mode is global in that session. It disables wheel coalescing and
+sets the default `make-cursor-line-fully-visible` to nil. AppKit supplies
+momentum. Keep Lisp kinetic scrolling disabled to avoid a second
+animation. Opening a later GUI frame from a terminal or daemon does
+not enable this mode automatically. Other initial backends and batch
+jobs keep their defaults. CMake builds pixel-scroll.el on the service
+load path to prevent stale local bytecode from overriding it.
+
+To restore line scrolling put `(pixel-scroll-precision-mode -1)`
+in init.el. Use an explicit 1 to opt in from a daemon. An unconditional
+argument-free mode call in an existing configuration can be removed.
+Code customizing the vertical wheel bindings should check the mode map.
+No Scheme API changes are required.
+
+Run `cmake --build out/cocoa --target check-cocoa-gui` and
+`MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+The probe sends four half-pixel finger samples and four half-pixel
+momentum samples with separate end phases through an EmacsView.
+At c59d7b77d3f the first gesture produced zero wheel events and no
+movement. With precision enabled it produces four events and a
+four-pixel displacement. The graphical test invokes the active binding,
+checks an anchor in mixed Unicode text after each gesture, crosses a
+line and reverses to the original viewport. A separate test checks
+that a zero or one pixel text area cannot loop on a nonpositive step.
+These synthetic tests do not establish physical trackpad latency.
+
 Cocoa keeps the two fractional axes in each EmacsView. A new gesture,
 cancellation, discrete wheel input or a change of scale, line height or
 precision mode clears the previous remainder. Lifting a finger preserves

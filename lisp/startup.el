@@ -1497,7 +1497,11 @@ please check its value")
                   undo-no-redo t)
     (column-number-mode 1)
     (delete-selection-mode 1)
-    (electric-pair-mode 1))
+    (electric-pair-mode 1)
+    ;; Only initial Cocoa sessions opt in.  Creating a GUI frame in
+    ;; a running terminal or daemon must not change global wheel bindings.
+    (when (and (eq initial-window-system 'ns) (featurep 'cocoa))
+      (pixel-scroll-precision-mode 1)))
 
   ;; Run the site-start library if it exists.
   ;; This used to come after the early init file, but was moved here to
