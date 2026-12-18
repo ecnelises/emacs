@@ -29,7 +29,8 @@ main (int argc, char **argv)
       auto parser = ts_parser_new ();
       assert (root && ts_parser_set_language (parser, grammar ()));
       size_t end = text.size () - 2;
-      auto job = treesit_launch (parser, nullptr, root, i, 2, end);
+      auto request = i % 2 ? jank_request_start () : jank_request {};
+      auto job = treesit_launch (parser, nullptr, root, i, 2, end, request);
       assert (job && treesit_matches (job, i, 2, end));
       assert (!treesit_matches (job, i + 1, 2, end));
       assert (!treesit_matches (job, i, 1, end));
@@ -38,7 +39,8 @@ main (int argc, char **argv)
       ts_parser_delete (parser);
       if (i % 3)
         {
-          treesit_cancel (job);
+          assert (treesit_cancel (job).start == request.start);
+          assert (!treesit_cancel (job).start);
           assert (!treesit_matches (job, i, 2, end) && !treesit_take (job));
         }
       else
@@ -56,7 +58,12 @@ main (int argc, char **argv)
           assert (!ts_node_has_error (node) && ts_node_end_byte (node) == end - 2);
           ts_tree_delete (tree);
         }
-      treesit_dispose (job);
+      auto timing = treesit_dispose (job);
+      assert (timing.request.start == request.start);
+      if (request.start)
+        assert (request.start <= timing.start && timing.start <= timing.end);
+      else
+        assert (!timing.start && !timing.end);
     }
   dlclose (library);
 #else

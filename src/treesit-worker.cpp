@@ -15,6 +15,7 @@ struct treesit_job
   std::unique_ptr<TSParser, decltype (&ts_parser_delete)> parser {ts_parser_new (), ts_parser_delete};
   using Tree = std::unique_ptr<TSTree, decltype (&ts_tree_delete)>;
   Tree previous {nullptr, ts_tree_delete}, result {nullptr, ts_tree_delete};
+  treesit_timing timing {};
   intmax_t revision;
   size_t first, last;
   std::atomic<bool> cancelled {false}, done {false};
@@ -39,7 +40,11 @@ struct treesit_job
     TSParseOptions options {this, [] (TSParseState *state) {
       return static_cast<treesit_job *> (state->payload)->cancelled.load ();
     }};
+    if (timing.request.start)
+      timing.start = jank_clock ();
     result.reset (ts_parser_parse_with_options (parser.get (), previous.get (), input, options));
+    if (timing.request.start)
+      timing.end = jank_clock ();
     previous.reset ();
     parser.reset ();
     root.reset ();
@@ -49,7 +54,7 @@ struct treesit_job
 
 treesit_job *
 treesit_launch (const TSParser *parser, const TSTree *tree, const emacs_rope *root,
-                intmax_t revision, size_t first, size_t last)
+                intmax_t revision, size_t first, size_t last, jank_request request)
 try
   {
     if (!root || first > last || last > emacs_rope_end (root).byte || last > UINT32_MAX)
@@ -65,6 +70,7 @@ try
       return nullptr;
     if (tree)
       job->previous.reset (ts_tree_copy (tree));
+    job->timing.request = request;
     job->revision = revision;
     job->first = first;
     job->last = last;
@@ -112,11 +118,12 @@ treesit_ready (const treesit_job *job)
   return treesit_finished (job) && !job->cancelled.load () && job->result;
 }
 
-void
+jank_request
 treesit_cancel (treesit_job *job)
 {
-  if (job)
-    job->cancelled.store (true);
+  if (job && !job->cancelled.exchange (true))
+    return job->timing.request;
+  return {};
 }
 
 TSTree *
@@ -125,10 +132,15 @@ treesit_take (treesit_job *job)
   return treesit_finished (job) && !job->cancelled.load () ? job->result.release () : nullptr;
 }
 
-void
+treesit_timing
 treesit_dispose (treesit_job *job)
 {
+  if (!job)
+    return {};
   treesit_cancel (job);
+  job->worker.join ();
+  auto timing = job->timing;
   delete job;
+  return timing;
 }
 #endif

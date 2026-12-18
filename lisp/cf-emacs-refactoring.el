@@ -154,7 +154,8 @@ could not be opened because the nesting stack was full.
 are in milliseconds.  Percentiles bound the nearest rank from above
 with less than 6.25 percent relative error.  Threshold counts and
 peaks are exact.  :ge8330us and :ge16670us count durations at or above
-8.33 and 16.67 ms respectively.  Peak IDs may refer to events no longer retained."
+8.33 and 16.67 ms respectively.  Peak IDs may refer to events no
+longer retained."
   (let ((jank-profiler-enabled nil)
         (completed 0) rows)
     (pcase-let ((`[,retained ,dropped ,stats] (internal--jank-session)))
@@ -173,6 +174,36 @@ peaks are exact.  :ge8330us and :ge16670us count durations at or above
                                   (> (plist-get (cdr a) :main-self-ms)
                                      (plist-get (cdr b) :main-self-ms))))))))
 
+(defconst jank-profiler--detached-kinds
+  '(keyboard input-queue jsonrpc-reply jsonrpc-error jsonrpc-timeout
+    jsonrpc-cancel jsonrpc-disconnect treesit-worker treesit-used treesit-late
+    treesit-stale treesit-failed treesit-abandoned)
+  "Events without a frame that do not participate in the main-thread stack.")
+
+(defun jank-profiler-treesit-session (&optional session)
+  "Summarize Tree-sitter costs and prefetch outcomes since reset.
+SESSION defaults to `jank-profiler-session'.  The reuse percentage counts
+only observed decisions, excluding unresolved submissions.  Worker timing
+arrives on collection and never contributes to main-thread milliseconds."
+  (let ((rows (plist-get (or session (jank-profiler-session)) :by-kind)))
+    (cl-flet ((stat (kind key) (or (plist-get (alist-get kind rows) key) 0)))
+      (let* ((submitted (stat 'treesit-submit :count))
+             (used (stat 'treesit-used :count))
+             (late (stat 'treesit-late :count))
+             (stale (stat 'treesit-stale :count))
+             (failed (stat 'treesit-failed :count))
+             (abandoned (stat 'treesit-abandoned :count))
+             (resolved (+ used late stale failed abandoned)))
+        (list :submitted submitted :used used :late late :stale stale
+              :failed failed :abandoned abandoned :unresolved (- submitted resolved)
+              :used-percent (and (> resolved 0) (/ (* 100.0 used) resolved))
+              :synchronous (stat 'treesit-sync :count)
+              :main-ms (+ (stat 'treesit-sync :main-self-ms)
+                          (stat 'treesit-submit :main-self-ms)
+                          (stat 'treesit-dispose :main-self-ms))
+              :workers (stat 'treesit-worker :count)
+              :worker-p95-upper (stat 'treesit-worker :p95-upper))))))
+
 (defun jank-profiler-breakdown (kind &optional events)
   "Rank completed synchronous KIND calls in EVENTS by total duration.
 EVENTS defaults to the current ring in completion order.  Each outermost
@@ -185,9 +216,7 @@ lost descendants.  Calls still open and detached spans are excluded."
     ;; call to its descendants, even across multiple cursor reads.
     (dolist (e (reverse (or events (jank-profiler-events))))
       (when (and (zerop (aref e 7))
-                 (not (memq (aref e 3) '(keyboard input-queue jsonrpc-reply
-                                         jsonrpc-error jsonrpc-timeout
-                                         jsonrpc-cancel jsonrpc-disconnect))))
+                 (not (memq (aref e 3) jank-profiler--detached-kinds)))
         (let ((root (gethash (aref e 1) owners)))
           (when (and (not root) (eq kind (aref e 3)))
             (setq root (vector (aref e 0) (aref e 5) (aref e 5) nil))
@@ -406,9 +435,7 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                                     metal-draw-display metal-callback-delay)))
             (push (cons (aref e 3) (/ (aref e 5) 1e6)) metal))
            ((and (= (aref e 2) input) (zerop (aref e 7))
-                 (not (memq (aref e 3) '(keyboard jsonrpc-reply jsonrpc-error
-                                          jsonrpc-timeout jsonrpc-cancel
-                                          jsonrpc-disconnect)))
+                 (not (memq (aref e 3) jank-profiler--detached-kinds))
                  (>= (aref e 4) (aref key 4))
                  (<= (+ (aref e 4) (aref e 5)) (or visible end)))
             (push (cons (aref e 3) (/ (aref e 6) 1e6)) phases))))
@@ -505,6 +532,19 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                             (plist-get row :ge8) (plist-get row :ge16)
                             (plist-get row :ge33) (plist-get row :ge100)))))))
     (let ((stats (plist-get session :by-kind)))
+      (when (or (assq 'treesit-submit stats) (assq 'treesit-sync stats))
+        (let ((ts (jank-profiler-treesit-session session)))
+          (insert (format "Tree-sitter    %d synchronous parses    %.3f ms main thread\n"
+                          (plist-get ts :synchronous) (plist-get ts :main-ms)))
+          (when (> (plist-get ts :submitted) 0)
+            (insert (format "  %d submitted    %d used    %d late    %d stale    %d failed    %d abandoned    %d unresolved\n"
+                            (plist-get ts :submitted) (plist-get ts :used)
+                            (plist-get ts :late) (plist-get ts :stale)
+                            (plist-get ts :failed) (plist-get ts :abandoned)
+                            (plist-get ts :unresolved))))
+          (when (> (plist-get ts :workers) 0)
+            (insert (format "  %d worker samples    P95 upper %.3f ms\n"
+                            (plist-get ts :workers) (plist-get ts :worker-p95-upper))))))
       (when (assq 'metal-offer stats)
         (insert (format "Metal since reset    %d offers    %d skipped    %d coalesced\n"
                         (plist-get (alist-get 'metal-offer stats) :count)

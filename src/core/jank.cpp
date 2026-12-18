@@ -319,17 +319,28 @@ jank_request_start ()
   return {editor.input ? editor.input : editor.generation, now ()};
 }
 
+static void
+detached (jank_request request, jank_kind kind, uint64_t start, uint64_t end)
+{
+  if (request.origin >= editor.generation && request.origin <= editor.serial
+      && request.start && request.start <= start && start <= end)
+    append ({++editor.serial, 0,
+             request.origin == editor.generation ? 0 : request.origin,
+             start, end - start, 0, 0, kind});
+}
+
 void
 jank_request_end (jank_request request, jank_kind kind)
 {
-  if (request.origin < editor.generation || request.origin > editor.serial
-      || kind < JANK_REPLY || kind > JANK_DISCONNECT)
-    return;
-  auto end = now ();
-  if (request.start <= end)
-    append ({++editor.serial, 0,
-             request.origin == editor.generation ? 0 : request.origin,
-             request.start, end - request.start, 0, 0, kind});
+  if ((kind >= JANK_REPLY && kind <= JANK_DISCONNECT)
+      || (kind >= JANK_TS_USED && kind <= JANK_TS_ABANDONED))
+    detached (request, kind, request.start, now ());
+}
+
+void
+jank_parse_worker (jank_request request, uint64_t start, uint64_t end)
+{
+  detached (request, JANK_TS_WORKER, start, end);
 }
 
 jank_frame

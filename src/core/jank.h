@@ -20,6 +20,9 @@ enum jank_kind
   JANK_FRAME_FLUSH, JANK_COCOA_PREPARE, JANK_COCOA_REPAIR,
   JANK_COCOA_REPAIR_SCROLL, JANK_METAL_HANDOFF,
   JANK_DRAW_OFFER, JANK_DRAW_DISPLAY, JANK_CALLBACK_DELAY,
+  JANK_TS_SUBMIT, JANK_TS_SYNC, JANK_TS_DISPOSE,
+  JANK_TS_WORKER, JANK_TS_USED, JANK_TS_LATE, JANK_TS_STALE, JANK_TS_FAILED,
+  JANK_TS_ABANDONED,
   JANK_DISPATCH, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
   JANK_RPC, JANK_BENCHMARK, JANK_COUNT
 };
@@ -44,6 +47,8 @@ extern void jank_scope (enum jank_kind);
 struct jank_request { uint64_t origin, start; };
 struct jank_request jank_request_start (void);
 void jank_request_end (struct jank_request, enum jank_kind);
+/* Publish a finished parse on the editor thread, using worker times.  */
+void jank_parse_worker (struct jank_request, uint64_t start, uint64_t end);
 /* Capture on main, carry by value through the renderer.  Only the
    clock is accessible to workers.  Publish back on main.  */
 struct jank_frame

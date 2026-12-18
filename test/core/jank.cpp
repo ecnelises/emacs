@@ -268,6 +268,31 @@ int main ()
   jank_clear ();
   jank_request_end (background, JANK_CANCEL);
   check (!jank_size ());
+  // A worker reports the input at submission, even when it is joined
+  // after a different key.  Detached times never reduce parent self time.
+  jank_input ();
+  auto parse = jank_request_start ();
+  auto parse_input = jank_last_input ();
+  auto parse_parent = jank_open (JANK_REDISPLAY);
+  jank_input ();
+  jank_parse_worker (parse, parse.start + 17, parse.start + 1017);
+  jank_request_end (parse, JANK_TS_USED);
+  jank_close (parse_parent);
+  check (jank_size () == 5);
+  auto work = jank_get (2);
+  check (work.kind == JANK_TS_WORKER && work.duration == 1000);
+  check (work.input == parse_input && !work.parent && !work.exclusive && !work.frame);
+  check (jank_get (3).kind == JANK_TS_USED && jank_get (3).input == parse_input);
+  check (jank_get (4).exclusive == jank_get (4).duration);
+  check (!jank_session_get (JANK_TS_WORKER).main_ns);
+  jank_parse_worker (parse, parse.start - 1, parse.start);
+  jank_parse_worker (parse, parse.start + 1, parse.start);
+  jank_request_end (parse, JANK_TS_SYNC);
+  check (jank_size () == 5);
+  jank_clear ();
+  jank_request_end (parse, JANK_TS_LATE);
+  jank_parse_worker (parse, parse.start, parse.start + 19);
+  check (!jank_size ());
   auto before_reset = jank_clock ();
   while (jank_clock () == before_reset) {}
   jank_clear ();

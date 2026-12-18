@@ -25,6 +25,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "coding.h"
 
 #include "treesit.h"
+#include "core/jank.h"
 
 #if HAVE_TREE_SITTER
 #include "character.h"
@@ -533,6 +534,34 @@ static Lisp_Object Vtreesit_str_empty;
    program to be like that.  So I think 1000 is already generous.  If
    we look at xdisp.c, its AST only have 30 levels.  */
 #define TREESIT_RECURSION_LIMIT 1000
+
+#ifdef EMACS_TREESIT_WORKER
+/* A cancelled job can outlive several edits.  Record its outcome at
+   the first decision, and its actual work only after the join.  */
+static void
+treesit_finish_request (struct treesit_job *job, enum jank_kind outcome)
+{
+  if (job)
+    {
+      struct jank_request request = treesit_cancel (job);
+      if (request.start && jank_profiler_enabled && main_thread_p (current_thread))
+        jank_request_end (request, outcome);
+    }
+}
+
+static void
+treesit_collect_job (struct Lisp_TS_Parser *p)
+{
+  if (!p->job)
+    return;
+  intmax_t token = jank_begin (JANK_TS_DISPOSE);
+  struct treesit_timing t = treesit_dispose (p->job);
+  p->job = NULL;
+  jank_end (token);
+  if (t.request.start && jank_profiler_enabled && main_thread_p (current_thread))
+    jank_parse_worker (t.request, t.start, t.end);
+}
+#endif
 
 static bool treesit_initialized = false;
 
@@ -1285,7 +1314,7 @@ treesit_record_change_1 (ptrdiff_t start_byte, ptrdiff_t old_end_byte,
       Lisp_Object lisp_parser = XCAR (parser_list);
       treesit_check_parser (lisp_parser);
 #ifdef EMACS_TREESIT_WORKER
-      treesit_cancel (XTS_PARSER (lisp_parser)->job);
+      treesit_finish_request (XTS_PARSER (lisp_parser)->job, JANK_TS_STALE);
 #endif
       TSTree *tree = XTS_PARSER (lisp_parser)->tree;
       /* See comment (ref:visible-beg-null) if you wonder why we don't
@@ -1530,7 +1559,7 @@ treesit_sync_visible_region (Lisp_Object parser)
 #ifdef EMACS_TREESIT_WORKER
   if (XTS_PARSER (parser)->visible_beg != BUF_BEGV_BYTE (buffer)
       || XTS_PARSER (parser)->visible_end != BUF_ZV_BYTE (buffer))
-    treesit_cancel (XTS_PARSER (parser)->job);
+    treesit_finish_request (XTS_PARSER (parser)->job, JANK_TS_STALE);
 #endif
   /* If we are setting visible_beg/end for the first time, we can skip
   the offset acrobatics and updating the tree below.  */
@@ -1838,14 +1867,11 @@ treesit_job_current (struct Lisp_TS_Parser *p, struct buffer *b)
 }
 
 static void
-treesit_retire_job (struct Lisp_TS_Parser *p)
+treesit_retire_job (struct Lisp_TS_Parser *p, enum jank_kind outcome)
 {
-  treesit_cancel (p->job);
+  treesit_finish_request (p->job, outcome);
   if (treesit_finished (p->job))
-    {
-      treesit_dispose (p->job);
-      p->job = NULL;
-    }
+    treesit_collect_job (p);
 }
 #endif
 
@@ -1872,8 +1898,10 @@ notifiers on the editor thread.  It can fall back to synchronous parsing.  */)
             return Qtreesit_pending;
           if (treesit_ready (p->job))
             return Qtreesit_ready;
+          treesit_retire_job (p, JANK_TS_FAILED);
         }
-      treesit_retire_job (p);
+      else
+        treesit_retire_job (p, JANK_TS_STALE);
     }
   if (p->job || !NILP (check_only))
     return Qnil;
@@ -1881,8 +1909,16 @@ notifiers on the editor thread.  It can fall back to synchronous parsing.  */)
   treesit_sync_visible_region (parser);
   const struct emacs_rope *root = buffer_storage_rope (b);
   if (root && p->need_reparse)
-    p->job = treesit_launch (p->parser, p->tree, root, BUF_CHARS_MODIFF (b),
-                             p->visible_beg - BEG_BYTE, p->visible_end - BEG_BYTE);
+    {
+      intmax_t token = jank_begin (JANK_TS_SUBMIT);
+      struct jank_request request = token ? jank_request_start () : (struct jank_request) {0};
+      p->job = treesit_launch (p->parser, p->tree, root, BUF_CHARS_MODIFF (b),
+                               p->visible_beg - BEG_BYTE, p->visible_end - BEG_BYTE,
+                               request);
+      jank_end (token);
+      if (token && !p->job)
+        jank_request_end (request, JANK_TS_FAILED);
+    }
   if (p->job)
     return Qtreesit_pending;
 #endif
@@ -1931,13 +1967,26 @@ treesit_ensure_parsed (Lisp_Object parser)
   struct Lisp_TS_Parser *p = XTS_PARSER (parser);
   if (p->job)
     {
+      enum jank_kind outcome = JANK_TS_STALE;
       if (treesit_job_current (p, buffer))
-        new_tree = treesit_take (p->job);
-      treesit_retire_job (p);
+        {
+          if (!treesit_finished (p->job))
+            outcome = JANK_TS_LATE;
+          else
+            {
+              new_tree = treesit_take (p->job);
+              outcome = new_tree ? JANK_TS_USED : JANK_TS_FAILED;
+            }
+        }
+      treesit_retire_job (p, outcome);
     }
 #endif
   if (!new_tree)
-    new_tree = ts_parser_parse (treesit_parser, tree, input);
+    {
+      intmax_t token = jank_begin (JANK_TS_SYNC);
+      new_tree = ts_parser_parse (treesit_parser, tree, input);
+      jank_end (token);
+    }
   /* This should be very rare (impossible, really): it only happens
      when 1) language is not set (impossible in Emacs because the user
      has to supply a language to create a parser), 2) parse canceled
@@ -2050,7 +2099,8 @@ void
 treesit_delete_parser (struct Lisp_TS_Parser *lisp_parser)
 {
 #ifdef EMACS_TREESIT_WORKER
-  treesit_dispose (lisp_parser->job);
+  treesit_finish_request (lisp_parser->job, JANK_TS_ABANDONED);
+  treesit_collect_job (lisp_parser);
 #endif
   if (lisp_parser->need_to_gc_buffer)
     Fkill_buffer (lisp_parser->buffer);
@@ -2415,7 +2465,7 @@ See `treesit-parser-list' for the buffer's parser list.  */)
     = Fdelete (parser, BVAR (buf, ts_parser_list));
 
 #ifdef EMACS_TREESIT_WORKER
-  treesit_cancel (XTS_PARSER (parser)->job);
+  treesit_finish_request (XTS_PARSER (parser)->job, JANK_TS_ABANDONED);
 #endif
   XTS_PARSER (parser)->deleted = true;
   return Qnil;
@@ -2704,7 +2754,7 @@ saved to PARSER internally.  */)
   treesit_sync_visible_region (parser);
 
 #ifdef EMACS_TREESIT_WORKER
-  treesit_cancel (XTS_PARSER (parser)->job);
+  treesit_finish_request (XTS_PARSER (parser)->job, JANK_TS_STALE);
 #endif
   XTS_PARSER (parser)->last_set_ranges = ranges;
   bool success;

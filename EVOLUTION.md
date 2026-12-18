@@ -1128,6 +1128,65 @@ measure excludes polling and assumes the result is ready before demand.
 This measures a chance to overlap useful work, with no demonstrated
 reduction in end-to-end interactive latency.
 
+#### Measuring parser work and reuse
+
+After loading `cf-emacs-refactoring`, call
+`(jank-profiler-treesit-session)` or open `M-x cf-emacs-jank-report`.
+No Elisp or Scheme migration is required. The session reports all
+recorded decisions since reset, including those evicted from the ring.
+
+The synchronous phases `treesit-submit`, `treesit-sync` and
+`treesit-dispose` cover launch, foreground parsing and job collection.
+Their cumulative self time excludes notifier execution. Each submission
+gets one terminal decision when observed with profiling enabled on the
+main thread. The decision's duration starts at submission and includes
+any time a ready result waited for a consumer.
+
+| Detached event | Decision |
+| --- | --- |
+| `treesit-used` | The editor took the prepared tree. |
+| `treesit-late` | Demand arrived before completion and triggered a synchronous parse. |
+| `treesit-stale` | A revision, restriction or range change invalidated the request. |
+| `treesit-failed` | Launch failed or the worker finished without a tree. |
+| `treesit-abandoned` | The parser was deleted or finalized before use. |
+
+The first cancellation consumes the outcome ticket. Collection joins
+the worker and reports its actual parse interval as `treesit-worker`,
+including partial work on cancellations. Workers read only the clock
+and write timestamps in their own job. The editor publishes the detached
+events with the submitting input ID and zero main-thread self time.
+Reset invalidates older tickets. Worker counts can lag decisions until
+collection. Disabling profiling before a decision, or retiring the job
+outside the main thread, can leave a recorded submission unresolved.
+Reuse is the percentage used among resolved submissions.
+
+Run the first two probes on `00c856bff78` and this build with the same
+benchmark source. Run the demand probe on the instrumented build.
+Set `GRAMMARS` to the JSON grammar directory as above.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch \
+  --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+  -l test/core/line-motion-benchmark.el \
+  -f core-benchmark-parser-recording -f core-benchmark-parser-prefetch
+out/terminal/editor/src/emacs -Q --batch \
+  --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+  -l test/core/line-motion-benchmark.el -f core-benchmark-parser-demand
+```
+
+On macOS arm64, four batches per setting of 2,000 edits plus synchronous
+parses took median 4.469/4.460 ms (recording off/on) before and
+4.566/4.572 ms afterward. The separate seven-parse probe took median
+0.014/0.015 ms of foreground time before/after, with elapsed medians
+7.589/7.587 ms. These short trials cannot establish daily overhead.
+
+The demand probe uses 20 fresh 4 MiB JSON parses per delay. In one run
+immediate and 4 ms demand both produced 20 late results and 20 synchronous
+parses, costing 147.409 and 141.232 ms of cumulative main-thread work.
+With a 12 ms delay all 20 results were used and main-thread work totaled
+0.328 ms. The delay is synthetic. Keep automatic requests opt-in while
+gathering real usage evidence.
+
 ### Local literal searches
 
 `search-forward`, `search-backward` and literal patterns recognized
