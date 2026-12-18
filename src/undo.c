@@ -317,6 +317,31 @@ record_substitution_run (ptrdiff_t beg, ptrdiff_t end, int from, int to)
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
 }
 
+/* Preserve just the input text.  A scalar map does not change the
+   interval tree, so replay leaves current properties in place too.  */
+void
+record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
+{
+  if (EQ (BVAR (current_buffer, undo_list), Qt))
+    return;
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_UNDO_FRAGMENT);
+  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
+  size_t allocated;
+  part->rope = emacs_rope_storage_replace_range (
+    source, 0, Z - BEG, source, beg - BEG, end - BEG, &allocated);
+  if (!part->rope)
+    memory_full (Z_BYTE - BEG_BYTE);
+  Lisp_Object fragment = detached_snapshot (part, allocated);
+  prepare_record ();
+  record_point (-1);
+  Lisp_Object start = make_fixnum (beg), stop = make_fixnum (end);
+  Lisp_Object entry = CALLN (Flist, Qapply, make_fixnum (0), start, stop,
+                             Qinternal__undo_translation, start, stop,
+                             fragment, make_fixnum (0));
+  bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
+}
+
 /* Walk the two frozen versions in scalar lockstep.  A width change
    shifts subsequent byte offsets, even when the total size is unchanged.
    Keep replace_range's undo order for those edits and skip shared runs.
@@ -468,7 +493,11 @@ undo_entry_size (Lisp_Object elt)
              arbitrary user-supplied (possibly circular) argument lists.  */
           Lisp_Object args = XCDR (elt);
           for (int i = 0; i < 8 && CONSP (args); ++i, args = XCDR (args))
-            size += sizeof (struct Lisp_Cons);
+            {
+              size += sizeof (struct Lisp_Cons);
+              if (PSEUDOVECTORP (XCAR (args), PVEC_UNDO_FRAGMENT))
+                size += sizeof (struct Lisp_Snapshot) + XTEXT_STORAGE (XCAR (args))->bytes;
+            }
         }
       else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT)
                || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
@@ -618,6 +647,7 @@ syms_of_undo (void)
   /* Marker for function call undo list elements.  */
   DEFSYM (Qapply, "apply");
   DEFSYM (Qsubst_char_in_region, "subst-char-in-region");
+  DEFSYM (Qinternal__undo_translation, "internal--undo-translation");
 
   pending_boundary = Qnil;
   staticpro (&pending_boundary);

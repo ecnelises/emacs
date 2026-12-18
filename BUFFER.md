@@ -566,8 +566,10 @@ Properties, overlays, fontifiers and active or pending after-change
 callbacks can require incremental publication. Sequence mappings discard
 the tentative map and restart through the scalar reader and range
 replacement machinery. Width changes also take that path when additional
-before-change or first-change hooks may observe each replacement. A callback can change
-a later mapping, so each edit reacquires its reader. Dense replacements
+before-change hooks may observe each replacement. The initial preparation
+runs any first-change hook on clean text. Once the buffer is modified,
+a registered first-change hook alone cannot observe another replacement.
+A callback can change a later mapping, so each edit reacquires its reader. Dense replacements
 on this path can still build many successive roots. Unibyte buffers and
 buffers without a current storage root retain the writable fallback.
 
@@ -606,14 +608,14 @@ For one-to-one Unicode mappings that change UTF-8 width, the case
 conversion and translation paths share `replace_mapped_range`. It
 prepares space before recording translation undo, publishes one root,
 and recomputes byte positions for point and markers. The Tree-sitter
-notification uses the old and new byte limits. Undo retains the original
+notification uses the old and new byte limits. Sparse undo retains the
 per-character order for both scalar overwrites and range replacements.
 
 Median milliseconds over five fresh ARM64 macOS Terminal buffers on
 2eb52f6a99e and the batched version follow. Each pair maps `x中` to
 `😀y`. The timer covers translation and snapshot acquisition. Setup, GC
-and checking both roots are outside the timer. Dense translation with
-undo still allocates individual undo records.
+and checking both roots are outside the timer. Both builds in this
+earlier comparison allocated individual undo records.
 
 | Characters | Undo | Incremental | Batched |
 | ---: | --- | ---: | ---: |
@@ -629,6 +631,58 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
                  (core-benchmark-translate-width 4096 t)
                  (core-benchmark-translate-width 16384 nil))'
 ```
+
+### Undo for dense translations
+
+When at least 128 consecutive characters change and every character
+between the first and last match is translated, one long-form `apply`
+entry retains a private slice of the original Rope. Leading and trailing
+unmatched text stays outside the fragment. The undo budget includes
+the logical payload bytes. Non-injective mappings can therefore undo
+without reconstructing the translation table. Replaying an indexed
+range shares the selected leaves, records the displaced text for redo
+and updates marker byte positions without moving their characters.
+The interval tree stays in place. The before-change callback can abort
+the operation by changing the text or hiding the target range.
+
+The selective undo planner tracks the original character offset of each
+surviving span. New insertions split the destination. A deletion also
+splits the source, even when its survivors are now adjacent. Clipped
+undo entries keep the original fragment alive. If the destination has
+lost its index, replay stages only the selected bytes and records an
+ordinary string for redo. Sparse translations, sequence mappings and
+observable incremental changes can still produce many undo records.
+
+The following Terminal benchmark on macOS arm64 translates repeated
+`x中` pairs to `😀y` and immediately calls `primitive-undo`. Each median
+covers three fresh buffers with GC and verification outside the timers.
+Use the current benchmark file with both executables.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-translation-undo 4096)
+                 (core-benchmark-translation-undo 16384))'
+```
+
+| Pairs | Edit 0e35a49bdd1 (ms) | Edit shared (ms) | Undo 0e35a49bdd1 (ms) | Undo shared (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 4,096 | 0.356 | 0.073 | 35.686 | 0.005 |
+| 16,384 | 1.465 | 0.273 | 163.409 | 0.002 |
+
+The original undo lists had 16,384 and 65,536 entries. Each shared
+list had one. These full-buffer restores can reuse the entire index
+and approach timer resolution. Interior restores can require index
+joins and marker repair. The benchmark excludes redisplay.
+
+Cocoa installs `ns-unselect-line` on `first-change-hook`. With the new
+fragment writer but the old hook guard, the same 16,384-pair test in
+`out/cocoa` still produced 65,536 records. Matching the actual hook
+condition reduced the count to one, with median edit time dropping
+from 173.642 to 0.292 ms and undo from 163.332 to 0.001 ms. To reproduce
+the control, replace `(SAVE_MODIFF < MODIFF || NILP (Vfirst_change_hook))`
+with `NILP (Vfirst_change_hook)` in `translate_rope`. A regression test
+starts clean and changes the translation table from the first-change
+hook, then verifies the mapping and undo back to a clean buffer.
 
 For the existing equal-width control below, repeating the 16 MiB test
 on these two builds measured 8.889 and 6.797 ms respectively, with

@@ -4403,9 +4403,10 @@ struct snapshot_span
 };
 extern void replace_snapshot_span (ptrdiff_t, ptrdiff_t, Lisp_Object,
                                    const struct snapshot_span *);
+enum mapped_undo { MAPPED_UNDO_CALLER, MAPPED_UNDO_SCALARS, MAPPED_UNDO_FRAGMENT };
 extern void replace_mapped_range (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                   const char *, ptrdiff_t, ptrdiff_t,
-                                  Lisp_Object, ptrdiff_t, bool);
+                                  Lisp_Object, ptrdiff_t, enum mapped_undo);
 extern void syms_of_insdel (void);
 
 /* Defined in dispnew.c.  */
@@ -5307,6 +5308,7 @@ extern Lisp_Object make_delete_undo_text (ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                           ptrdiff_t, Lisp_Object *);
 extern void record_delete (ptrdiff_t, Lisp_Object, bool);
 extern void record_first_change (void);
+extern void record_translation_fragment (ptrdiff_t, ptrdiff_t);
 extern void record_translation_changes (Lisp_Object, ptrdiff_t, ptrdiff_t);
 extern void record_scalar_change (ptrdiff_t, ptrdiff_t, ptrdiff_t);
 extern void record_property_change (ptrdiff_t, ptrdiff_t,

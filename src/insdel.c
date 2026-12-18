@@ -2238,7 +2238,7 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
                       ptrdiff_t to, ptrdiff_t to_byte,
                       const char *ins, ptrdiff_t inschars, ptrdiff_t insbytes,
                       Lisp_Object candidate, ptrdiff_t new_point,
-                      bool translation)
+                      enum mapped_undo undo)
 {
   ptrdiff_t nbytes_del, nchars_del;
 
@@ -2253,7 +2253,21 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, insbytes);
 
 #ifdef EMACS_CORE
-  if (translation)
+  if (undo == MAPPED_UNDO_FRAGMENT && NILP (candidate))
+    {
+      if (!EQ (BVAR (current_buffer, undo_list), Qt))
+        {
+          Lisp_Object old = make_buffer_string_both (from, from_byte, to, to_byte,
+                                                     false, NULL);
+          if (buffer_intervals (current_buffer))
+            copy_intervals_to_string (old, current_buffer, from, nchars_del);
+          record_insert (to, inschars);
+          record_delete (from, old, false);
+        }
+    }
+  else if (undo == MAPPED_UNDO_FRAGMENT)
+    record_translation_fragment (from, to);
+  else if (undo == MAPPED_UNDO_SCALARS)
     record_translation_changes (candidate, from_byte, to_byte);
 #endif
 
@@ -2307,6 +2321,73 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 }
 
+#ifdef EMACS_CORE
+DEFUN ("internal--undo-translation", Finternal__undo_translation,
+       Sinternal__undo_translation, 4, 4, 0,
+       doc: /* Restore [BEG, END) from OFFSET characters into undo FRAGMENT.
+The translation preserves character positions even when byte widths change.  */)
+  (Lisp_Object beg, Lisp_Object end, Lisp_Object fragment, Lisp_Object offset)
+{
+  CHECK_FIXNUM (beg);
+  CHECK_FIXNUM (end);
+  CHECK_FIXNAT (offset);
+  ptrdiff_t from = XFIXNUM (beg), to = XFIXNUM (end), start = XFIXNAT (offset);
+  if (!PSEUDOVECTORP (fragment, PVEC_UNDO_FRAGMENT)
+      || NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || from < BEGV || to > ZV || from >= to
+      || start > XTEXT_STORAGE (fragment)->characters - (to - from))
+    error ("Invalid translation undo range");
+  struct buffer *target = current_buffer;
+  modiff_count tick = CHARS_MODIFF;
+  prepare_to_modify_buffer (from, to, NULL);
+  if (target != current_buffer || tick != CHARS_MODIFF || from < BEGV || to > ZV
+      || NILP (BVAR (target, enable_multibyte_characters)))
+    error ("Buffer changed during translation undo");
+
+  const struct emacs_rope *source = XTEXT_STORAGE (fragment)->rope;
+  ptrdiff_t n = to - from, first = CHAR_TO_BYTE (from), last = CHAR_TO_BYTE (to);
+  size_t a, b;
+  if (!emacs_rope_byte_offset (source, start, &a)
+      || !emacs_rope_byte_offset (source, start + n, &b))
+    error ("Invalid translation fragment");
+  if (b - a > BUF_BYTES_MAX - (Z_BYTE - (last - first)))
+    buffer_overflow ();
+  Lisp_Object candidate = buffer_range_edit (begin_storage_edit (), from, to,
+                                              source, BEG + start, n);
+  specpdl_ref refs = SPECPDL_INDEX ();
+  record_gc_roots (&candidate, 1);
+  USE_SAFE_ALLOCA;
+  unsigned char *bytes = NULL;
+  if (NILP (candidate))
+    {
+      /* A later edit may have left the buffer without an index.  Copy
+         only the requested fragment, retaining the same marker rules.  */
+      bytes = SAFE_ALLOCA (b - a);
+      if (!emacs_rope_materialize (source, a, b, bytes))
+        emacs_abort ();
+    }
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol begin = treesit_linecol_maybe (
+    from, first, BUF_TS_LINECOL_POINT (target));
+  struct ts_linecol stop = treesit_linecol_maybe (to, last, begin);
+#endif
+  ptrdiff_t point = PT;
+  replace_mapped_range (from, first, to, last, (const char *) bytes, n, b - a,
+                        candidate, point, MAPPED_UNDO_FRAGMENT);
+  if (NILP (candidate))
+    TEMP_SET_PT_BOTH (point, CHAR_TO_BYTE (point));
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (first, last, first + (b - a), begin, stop, to);
+#endif
+  SAFE_FREE ();
+  unbind_to (refs, Qnil);
+  signal_after_change (from, n, n);
+  if (target == current_buffer && from >= BEGV && to <= ZV)
+    update_compositions (from, to, CHECK_ALL);
+  return Qnil;
+}
+#endif
+
 /* Delete characters in current buffer
    from FROM up to (but not including) TO.
    If TO comes before FROM, we delete nothing.  */
@@ -3170,6 +3251,7 @@ syms_of_insdel (void)
 {
 #ifdef EMACS_CORE
   defsubr (&Sinternal__undo_insert);
+  defsubr (&Sinternal__undo_translation);
 #endif
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);

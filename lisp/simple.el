@@ -3876,24 +3876,23 @@ are ignored.  If BEG and END are nil, all undo elements are used."
 ;; "ccaabad", as though the first "d" became detached from the
 ;; original "ddd" insertion.  This quirk is a FIXME.
 
-(defun undo--substitution-spans (beg end deltas)
-  "Return the surviving parts of [BEG, END) after skipped undo DELTAS.
-A later insertion can itself contain the replacement character.
-Exclude that new text even when it overlaps the selected region."
-  (let ((spans (list (cons beg end))))
+(defun undo--mapped-spans (beg end deltas)
+  "Return surviving (START STOP OFFSET) spans after skipped undo DELTAS.
+OFFSET counts characters relative to the original BEG.  Exclude newer
+insertions and keep separate offsets on both sides of a deletion."
+  (let ((spans (list (list beg end 0))))
     (dolist (delta deltas spans)
       (let ((pos (car delta)) (change (cdr delta)) next)
         (dolist (span spans)
-          (let ((a (car span)) (b (cdr span)))
-            (cond
-             ((<= b pos) (push span next))
-             ((and (< change 0) (< a pos))
-              (push (cons a pos) next)
-              (push (cons (- pos change) (- b change)) next))
-             (t
-              (let ((left (if (< a pos) a (max pos (- a change))))
-                    (right (max pos (- b change))))
-                (when (< left right) (push (cons left right) next)))))))
+          (pcase-let ((`(,a ,b ,offset) span))
+            (if (<= b pos)
+                (push span next)
+              (when (< a pos)
+                (push (list a pos offset) next))
+              (let ((right (max a (+ pos (max 0 change)))))
+                (when (< right b)
+                  (push (list (- right change) (- b change)
+                              (+ offset (- right a))) next))))))
         (setq spans (nreverse next))))))
 
 (defun undo-make-selective-list (start end)
@@ -3927,14 +3926,19 @@ list can be applied to the current buffer."
        ;; on finding them after (TEXT . POS) elements
        ((markerp (car-safe undo-elt))
         nil)
-       ;; Each substitution is independently reversible.  Clip the
-       ;; declared bounds and the inverse arguments together.
+       ;; Clip the declared bounds and the inverse arguments together.
        ((pcase undo-elt
-          (`(apply 0 ,beg ,stop subst-char-in-region ,beg ,stop ,from ,to)
-           (dolist (span (undo--substitution-spans beg stop undo-deltas))
-             (let ((a (max start (car span))) (b (min end (cdr span))))
+          (`(apply 0 ,beg ,stop ,(and op (or 'subst-char-in-region
+                                             'internal--undo-translation))
+                   ,beg ,stop ,arg ,value)
+           (dolist (span (undo--mapped-spans beg stop undo-deltas))
+             (pcase-let* ((`(,left ,right ,offset) span)
+                          (a (max start left)) (b (min end right)))
                (when (< a b)
-                 (push `(apply 0 ,a ,b subst-char-in-region ,a ,b ,from ,to)
+                 (push `(apply 0 ,a ,b ,op ,a ,b ,arg
+                               ,(if (eq op 'internal--undo-translation)
+                                    (+ value offset (- a left))
+                                  value))
                        selective-list))))
            t)))
        (t

@@ -675,6 +675,15 @@ As with region casing, keep fontification callbacks limited to properties.
 Editing text while recording an in-place change aborts the
 outer translation. No Elisp signature or Scheme offset changes are needed.
 
+A batch that changes every character in a run of at least 128 now
+records one `(apply 0 BEG END internal--undo-translation BEG END
+FRAGMENT OFFSET)` entry. OFFSET is a zero-based character offset into
+the original text. Packages reading `buffer-undo-list` should preserve
+the entire entry and delegate regional clipping to
+`undo-make-selective-list`. Use `undo-text-string` for an explicit copy
+of the fragment. Undo hooks can now observe one replacement for the
+range. See [dense translation undo](BUFFER.md#undo-for-dense-translations).
+
 String tables are indexed by character count. To map character N, supply
 at least N + 1 characters or use a translation char-table. Empty source
 vectors are ignored because they would consume no input. An empty

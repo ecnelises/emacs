@@ -4264,11 +4264,14 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
     return -1;
   USE_SAFE_ALLOCA;
   ptrdiff_t bytes = CHAR_TO_BYTE (end) - CHAR_TO_BYTE (start);
-  /* replace_range runs additional preparation for changes of width.  */
+  /* A width change would prepare each replacement again.  The outer
+     preparation already ran the first-change hook on a clean buffer.
+     Match signal_before_change's guard for any further calls.  */
   struct translation_run run = {
     .table = table, .pos = start, .storage = private_edit_allowed (),
     .allow_resize = inhibit_modification_hooks
-      || (NILP (Vbefore_change_functions) && NILP (Vfirst_change_hook)),
+      || (NILP (Vbefore_change_functions)
+          && (SAVE_MODIFF < MODIFF || NILP (Vfirst_change_hook))),
     .scratch = SAFE_ALLOCA (4 * min (end - start, EMACS_ROPE_BLOCK_BYTES))
   };
   const struct emacs_rope *source = buffer_storage_rope (current_buffer);
@@ -4303,12 +4306,19 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
                                                    BUF_TS_LINECOL_POINT (current_buffer));
   struct ts_linecol last = treesit_linecol_maybe (run.after, to, first);
 #endif
+  /* A dense one-to-one map can restore the original slice directly,
+     even when several inputs translate to the same output.  */
+  bool dense = run.count >= 128 && run.count == run.after - run.first;
   if (run.resized)
     replace_mapped_range (run.first, from, run.after, to, NULL,
-                          run.after - run.first, inserted, candidate, PT, true);
+                          run.after - run.first, inserted, candidate, PT,
+                          dense ? MAPPED_UNDO_FRAGMENT : MAPPED_UNDO_SCALARS);
   else
     {
-      record_translation_changes (candidate, from, to);
+      if (dense)
+        record_translation_fragment (run.first, run.after);
+      else
+        record_translation_changes (candidate, from, to);
       write_pinned_range (next->rope, from, to);
       note_prepared_change (start);
       publish_in_place_edit (candidate);
