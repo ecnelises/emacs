@@ -714,6 +714,15 @@ updated byte offsets. No Elisp signature or Scheme offset changes are
 needed. Packages inspecting large plain deletion records should use
 the undo text accessors described below.
 
+One-to-one case changes can now produce multiple
+`(apply 0 BEG END internal--undo-translation BEG END FRAGMENT OFFSET)`
+entries within one undo boundary. Undo hooks may run once per span.
+Use `undo-text-string` on FRAGMENT and take END minus BEG characters
+starting at the zero-based character OFFSET when inspecting an entry.
+Use `undo-make-selective-list` to clip history. Expect whole-region
+deletion and insertion records for expansions or active access
+fontifiers. Ordinary callers and Scheme bindings need no changes.
+
 The regression suite checks sigma across leaf boundaries, CJK mixed
 with Latin expansions, multiple narrowed views, sticky properties,
 reentrant fontification and shared undo followed by redo. The Turkish

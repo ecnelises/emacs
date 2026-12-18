@@ -2063,6 +2063,38 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
               (princ (format "%s %d bytes %.3f ms materialized=%s\n"
                              kind (string-bytes text) ms (and copy t))))))))))
 
+(defun core-benchmark-case-undo (mib)
+  "Uppercase two letters around MIB MiB of unchanged ASCII, then undo."
+  (let ((body (make-string (ash mib 20) ?X))
+        (gc-cons-threshold most-positive-fixnum)
+        (undo-outer-limit nil))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert "a" body "b")
+        (buffer-enable-undo)
+        (garbage-collect)
+        (let ((m (copy-marker (ash (buffer-size) -1)))
+              (start (current-time)))
+          (upcase-region 1 (point-max))
+          (let ((edit (* 1000 (float-time (time-since start))))
+                (retained 0))
+            (dolist (entry buffer-undo-list)
+              (cond ((undo-text-p (car-safe entry))
+                     (cl-incf retained (undo-text-length (car entry))))
+                    ((eq (car-safe entry) 'apply)
+                     (cl-incf retained (undo-text-length (nth 7 entry))))))
+            (unless (and (= (char-after 1) ?A) (= (char-before (point-max)) ?B))
+              (error "Incorrect case conversion"))
+            (setq start (current-time))
+            (primitive-undo 1 buffer-undo-list)
+            (let ((ms (* 1000 (float-time (time-since start)))))
+              (unless (and (= (char-after 1) ?a) (= (char-before (point-max)) ?b)
+                           (equal (buffer-substring 2 (1- (point-max))) body)
+                           (internal--buffer-view-deferred-p))
+                (error "Incorrect case undo"))
+              (princ (format "%d MiB edit %.3f undo %.3f ms retained %d chars marker %d\n"
+                             mib edit ms retained (marker-position m))))))))))
+
 (defun core-benchmark-case (mib)
   "Measure a sparse case edit and a dense expansion with undo enabled."
   (dolist (kind '(sparse expansion))

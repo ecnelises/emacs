@@ -471,12 +471,33 @@ do_casify_unibyte_region (struct casing_context *ctx,
   return 0;
 }
 
+/* Fontifiers may observe the initial selection or invalidate it.  */
+static void
+record_case_input (ptrdiff_t start, ptrdiff_t end)
+{
+  struct buffer *target = current_buffer;
+  modiff_count version = CHARS_MODIFF;
+  Lisp_Object text = make_undo_text (start, CHAR_TO_BYTE (start), end,
+                                     CHAR_TO_BYTE (end), NULL);
+  if (target != current_buffer || version != CHARS_MODIFF
+      || start < BEGV || end > ZV)
+    error ("Case conversion target changed during undo recording");
+  record_delete (start, text, false);
+}
+
 #ifdef EMACS_CORE
+/* Avoid one allocation per word on large prose selections.  Retain
+   exact runs on sparse input, then split only at large gaps.  */
+enum { CASE_EXACT_RUNS = 64, CASE_UNDO_GAP = 4096 };
+struct case_span { ptrdiff_t start, end; };
+
 struct case_run
 {
   struct casing_context ctx;
   unsigned char *scratch;
   ptrdiff_t pos, point, first, last;
+  struct case_span *spans;
+  ptrdiff_t count;
   bool resized;
 };
 
@@ -504,6 +525,16 @@ map_case_run (void *data, struct emacs_utf8_chunk input,
          writer handles the individual adjustments for that case.  */
       if (!buf.len_chars)
         return (struct emacs_utf8_chunk) {NULL, 1};
+      if (run->spans && buf.len_chars == 1)
+        {
+          ptrdiff_t gap = run->pos - run->last;
+          if (!run->count || gap >= CASE_UNDO_GAP
+              || (gap && run->count < CASE_EXACT_RUNS))
+            run->spans[run->count++].start = run->pos;
+          run->spans[run->count - 1].end = run->pos + 1;
+        }
+      else
+        run->spans = NULL;
       if (run->first < 0)
         run->first = run->pos;
       if (run->point > run->pos)
@@ -592,7 +623,7 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
 
 static bool
 casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
-             ptrdiff_t *added)
+             ptrdiff_t *added, bool *whole_undo)
 {
   struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (!next)
@@ -603,13 +634,17 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
     .ctx = *ctx, .pos = *start, .point = PT, .first = -1,
     .scratch = SAFE_ALLOCA (capacity * sizeof ((struct casing_str_buf *) 0)->data)
   };
+  /* The mapper cannot allocate or call Lisp.  Every span beyond the
+     initial set requires a distinct gap of at least CASE_UNDO_GAP.  */
+  if (!*whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
+    SAFE_NALLOCA (run.spans, 1, CASE_EXACT_RUNS + (*end - *start) / CASE_UNDO_GAP);
   const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t allocated;
   next->rope = (private_edit_allowed () ? emacs_rope_storage_map : emacs_rope_map)
     (source, *start - BEG, *end - BEG, map_case_run, &run, &allocated);
-  SAFE_FREE ();
   if (!next->rope)
     {
+      SAFE_FREE ();
       if (allocated == SIZE_MAX)
         memory_full (Z_BYTE - BEG_BYTE);
       return false;
@@ -618,6 +653,18 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
   specpdl_ref refs = SPECPDL_INDEX ();
   Lisp_Object owner = Qnil, candidate = detached_snapshot (next, allocated);
   record_gc_roots (&candidate, 1);
+  if (run.spans)
+    {
+      for (ptrdiff_t i = 0; i < run.count; ++i)
+        record_translation_fragment (run.spans[i].start, run.spans[i].end);
+    }
+  else if (!*whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
+    {
+      /* Expansions move property and view boundaries.  Retain the
+         original deletion and insertion pair for those changes.  */
+      record_case_input (*start, *end);
+      *whole_undo = true;
+    }
   if (run.resized)
     {
       struct text_reader input = storage_reader_for (current_buffer);
@@ -643,6 +690,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
       publish_in_place_edit (candidate);
     }
   unbind_to (refs, Qnil);
+  SAFE_FREE ();
   *start = run.first;
   *end = run.last;
   return true;
@@ -727,10 +775,14 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
   mark_text_modified (start, end);
   modiff_count version = CHARS_MODIFF;
   prepare_casing_context (&ctx, flag, true);
+  /* Loading a Unicode property table can run Lisp.  */
+  if (target != current_buffer || version != CHARS_MODIFF
+      || start < BEGV || end > ZV)
+    error ("Case conversion target changed during table lookup");
 
+#ifdef HAVE_TREE_SITTER
   ptrdiff_t start_byte = CHAR_TO_BYTE (start);
   ptrdiff_t old_end_byte = CHAR_TO_BYTE (end);
-#ifdef HAVE_TREE_SITTER
   struct ts_linecol start_linecol
     = treesit_linecol_maybe (start, start_byte,
 			     BUF_TS_LINECOL_POINT (current_buffer));
@@ -740,19 +792,18 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
 #endif
 
   ptrdiff_t orig_start = start, orig_end = end;
-  if (!EQ (BVAR (current_buffer, undo_list), Qt)
-      || !NILP (Vbuffer_access_fontify_functions))
-    {
-      Lisp_Object text = make_undo_text (start, start_byte, end, old_end_byte, NULL);
-      if (target != current_buffer || version != CHARS_MODIFF
-          || start < BEGV || end > ZV)
-        error ("Case conversion target changed during undo recording");
-      record_delete (start, text, false);
-    }
+  bool whole_undo = !NILP (Vbuffer_access_fontify_functions);
+  if (whole_undo)
+    record_case_input (start, end);
 #ifdef EMACS_CORE
-  if (!casify_rope (&ctx, &start, &end, &added))
+  if (!casify_rope (&ctx, &start, &end, &added, &whole_undo))
 #endif
     {
+      if (!whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
+        {
+          record_case_input (start, end);
+          whole_undo = true;
+        }
       note_prepared_change (start);
       added = NILP (BVAR (current_buffer, enable_multibyte_characters))
         ? do_casify_unibyte_region (&ctx, &start, &end)
@@ -760,7 +811,8 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
       if (start >= 0)
         note_in_place_change (start);
     }
-  record_insert (orig_start, orig_end - orig_start + added);
+  if (whole_undo)
+    record_insert (orig_start, orig_end - orig_start + added);
 #ifdef HAVE_TREE_SITTER
   ptrdiff_t new_end = orig_end + added;
   ptrdiff_t new_end_byte = CHAR_TO_BYTE (new_end);

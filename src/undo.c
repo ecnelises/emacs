@@ -328,8 +328,21 @@ record_translation_fragment (ptrdiff_t beg, ptrdiff_t end)
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_UNDO_FRAGMENT);
   const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t allocated;
-  part->rope = emacs_rope_storage_replace_range (
-    source, 0, Z - BEG, source, beg - BEG, end - BEG, &allocated);
+  /* Avoid pinning a whole source allocation for a few letters.  */
+  enum { small = 64 };
+  if (end - beg <= small)
+    {
+      unsigned char data[small * MAX_MULTIBYTE_LENGTH];
+      ptrdiff_t first = CHAR_TO_BYTE (beg), last = CHAR_TO_BYTE (end);
+      buffer_copy_bytes (current_buffer, first, last, data);
+      part->rope = emacs_rope_storage_copy (
+        source, 0, Z - BEG, (struct emacs_utf8_chunk) {data, last - first},
+        (struct emacs_utf8_chunk) {NULL, 0}, false, end - beg, last - first,
+        &allocated);
+    }
+  else
+    part->rope = emacs_rope_storage_replace_range (
+      source, 0, Z - BEG, source, beg - BEG, end - BEG, &allocated);
   if (!part->rope)
     memory_full (Z_BYTE - BEG_BYTE);
   Lisp_Object fragment = detached_snapshot (part, allocated);

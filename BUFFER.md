@@ -801,6 +801,43 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
 ```
 
+### Undo for one-to-one case changes
+
+With undo enabled, the run mapper records up to 64 exact changed spans.
+After that, fewer than 4096 intervening unchanged characters are included
+in the preceding span when the next change arrives. Larger gaps always
+split the record. The caller reserves space for 64 spans plus one per
+4096 input characters before entering the mapper. It records the old
+text after mapping succeeds and before publishing the new version.
+A no-op needs no text record. Expansions, active access fontifiers and
+the scalar fallback retain the full deletion and insertion pair.
+
+Translation fragments of up to 64 characters copy into independent
+storage so a small undo or redo cannot pin a large source allocation.
+Longer fragments share leaf storage and can retain memory outside their
+logical bounds. Replay preserves character positions and properties.
+Byte offsets follow the restored characters even for selective undo.
+
+On macOS ARM64 Terminal, uppercase two letters around the indicated
+unchanged ASCII interior, then undo. Medians in ms over three fresh
+buffers per size, comparing 65115a32deb with this change.
+
+| Interior | Edit before | Edit after | Undo before | Undo after | Recorded characters before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 MiB | 5.607 | 5.214 | 0.002 | 0.004 | 1,048,578 → 2 |
+| 16 MiB | 82.577 | 82.849 | 0.005 | 0.007 | 16,777,218 → 2 |
+| 100 MiB | 533.574 | 530.035 | 0.009 | 0.012 | 104,857,602 → 2 |
+
+The selection scan still dominates. Undo took a few extra microseconds.
+The counts measure logical history payloads, excluding metadata and
+shared storage. The middle marker previously moved to position 1 on
+undo. It now stays at its original position in all three sizes.
+Use the same benchmark file with each executable.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-case-undo '(1 16 100))"
+```
+
 ### Case conversion with byte escapes
 
 The case adapter now uses the private run mapper for unpinned mixed
