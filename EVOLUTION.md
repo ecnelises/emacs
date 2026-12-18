@@ -5283,9 +5283,9 @@ cmake --build --preset cocoa --target check-tty-rgb
 The Unix CMake editor supports the disambiguation flag of the
 [Kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/).
 Xterm initialization with `xterm-extra-capabilities` set to `check` now
-probes by default. The existing primary device attributes request grows
-from three to seven bytes (CSI ? u followed by CSI c), with the same
-single write and no extra request/response round trip. A numeric keyboard
+probes by default. The keyboard probe adds four bytes (CSI ? u) to the
+primary device attributes request (CSI c). The optional synchronized
+output query precedes both. They share one terminal write. A numeric keyboard
 response, including zero, followed by primary attributes enables flag 1.
 The DA reply alone leaves the old behavior intact. Clipboard capability
 52 is read only from the DA fields. When a key falls between replies the
@@ -5347,8 +5347,23 @@ The PTY test does not verify a physical keyboard or terminal emulator.
 On Unix a terminal with a terminfo `Sync` string that expands to
 `CSI ? 2026 h` for 1 and `CSI ? 2026 l` for 0 starts with the
 `tty-synchronized-output` terminal parameter enabled. Testing both
-expansions requires no interactive query. Missing and one-sided entries
-leave it off. For a known compatible terminal, including the entire
+expansions requires no interactive query. With a missing or one-sided
+entry, Xterm initialization in `check` mode now asks the terminal for
+[DEC mode 2026](https://gist.github.com/christianparpart/d8a62cc1ab659194337d73e399004036).
+The mode query adds nine bytes (`CSI ? 2026 $ p`) to the existing write.
+With Kitty detection enabled the combined request is 16 bytes, up from
+seven at e5e7823bf17. No additional round trip is required. With a
+valid Sync entry the same request stays at seven bytes.
+
+Only a reset, switchable mode (`CSI ? 2026 ; 2 $ y`) followed by
+valid primary attributes enables synchronization. An already active
+batch may belong to another writer. Unknown, permanently set, permanently
+reset and missing reports leave the parameter unchanged. A reply applies
+to the requesting live terminal. Check for an explicit parameter before
+sending the probe and again before applying an asynchronous response,
+so even an explicit nil wins. To disable probing without changing the
+terminfo default, set `(setq xterm-detect-synchronized-output nil)`
+in early-init.el. For a known compatible terminal, including the entire
 path through any multiplexer, Elisp can override the setting immediately.
 
 ```elisp
@@ -5370,11 +5385,38 @@ resetting terminal modes closes an active pair. Direct writes such as
 With PTY access and a `tic` that supports extended capabilities, run
 `cmake --build --preset terminal --target check-tty-sync` or use the
 `cocoa` preset. This builds a private terminfo database under the build
-directory and checks valid, one-sided and absent capabilities. The
+directory and checks valid, one-sided and absent capabilities. PTY
+startup tests replay split mode and keyboard replies, check that a valid
+Sync entry suppresses the query, and verify that the payload actually
+appears inside a synchronized update. Negative cases include states
+0, 1, 3 and 4, a different mode number, and an explicit disable between
+the request and a delayed response with interleaved keys. The
 layout test switches the parameter on, off and on again and checks the
 order and balance of the control sequences in a terminal transcript.
 This tests output bytes. Visible flicker and latency depend on the
 terminal emulator and its handling of synchronized output.
+
+A live macOS kitty run returned `CSI ? 2026 ; 2 $ y`, `CSI ? 0 u`
+and `CSI ? 62 ; 52 ; c`. The final empty attribute had caused the
+parser to reject the exchange. With the private entry lacking Sync,
+the first run reported nil for keyboard, sync and the redraw check.
+Accepting the optional trailing separator yielded t for all three
+checks on both Terminal and Cocoa executables, with both the private
+entry and kitty's native xterm-kitty database. The live test exercises
+a mixed-script redraw and checks the control sequence order in the
+editor's output. It does not measure pixels or physical keyboard events.
+
+After `check-tty-sync`, run this inside kitty from the repository root.
+Repeat for `out/cocoa`. To use kitty's own entry keep TERM and TERMINFO
+as provided by the terminal instead of setting them here.
+
+```sh
+report=$(mktemp)
+TERM=xterm-cf-absent TERMINFO="$PWD/out/terminal/test-terminfo" \
+  EMACS_TTY_OUTPUT="$report" out/terminal/editor/src/emacs -Q -nw --no-splash \
+  -l test/core/tty-keyboard.el -f core-keyboard-live
+cat "$report"
+```
 
 ### Ordered Cocoa drawing
 

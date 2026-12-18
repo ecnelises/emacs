@@ -212,6 +212,8 @@ if(BUILD_TESTING)
         "${editor_dir}/src/emacs" -Q --batch
         -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-layout.el"
         -f core-tty-check-sync
+        -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/tty-keyboard.el"
+        -f core-keyboard-check-sync
       DEPENDS emacs USES_TERMINAL VERBATIM)
   endif()
   # Run the GC-heavy editing cases separately under the same deadline.

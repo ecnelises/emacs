@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (defvar xterm-detect-kitty-keyboard)
+(defvar xterm-detect-synchronized-output)
 (defvar xterm-query-timeout)
 (defconst core-keyboard-source (expand-file-name load-file-name))
 
@@ -18,6 +19,29 @@
     (internal--buffer-snapshot))
   (buffer-size))
 
+(defun core-keyboard-sync-negative ()
+  (when (terminal-parameter nil 'tty-synchronized-output)
+    (error "Unexpected initial sync mode"))
+  (send-string-to-terminal "WAIT-SYNC")
+  (let ((xterm-detect-kitty-keyboard nil))
+    (dotimes (_ 5)
+      (set-terminal-parameter nil 'xterm--set-selection nil)
+      (xterm--query-primary-da)
+      (unless (and (terminal-parameter nil 'xterm--set-selection)
+                   (not (terminal-parameter nil 'tty-synchronized-output)))
+        (error "Unsupported mode or lost primary attributes")))
+    ;; An explicit nil while a reply is pending takes priority.
+    (set-terminal-parameter nil 'xterm--set-selection nil)
+    (let ((xterm-query-timeout nil))
+      (xterm--query-primary-da))
+    (set-terminal-parameter nil 'tty-synchronized-output nil)
+    (dolist (key '([?x] [?z]))
+      (unless (equal key (read-key-sequence-vector nil))
+        (error "Lost interleaved key %S" key)))
+    (unless (and (terminal-parameter nil 'xterm--set-selection)
+                 (not (terminal-parameter nil 'tty-synchronized-output)))
+      (error "Lost DA or delayed response overrode explicit nil"))))
+
 (defun core-keyboard-child ()
   (let ((result
          (condition-case err
@@ -25,8 +49,11 @@
                (when (tty-kitty-keyboard-mode 'status)
                  (error "Unexpected initial mode"))
                (require 'term/xterm)
+               (when (equal (getenv "TERM") "xterm-cf-invalid")
+                 (core-keyboard-sync-negative))
                (send-string-to-terminal "WAIT-DA")
-               (let ((xterm-detect-kitty-keyboard nil))
+               (let ((xterm-detect-kitty-keyboard nil)
+                     (xterm-detect-synchronized-output nil))
                  (xterm--query-primary-da))
                (unless (terminal-parameter nil 'xterm--set-selection)
                  (error "Missing DA clipboard capability"))
@@ -119,17 +146,57 @@
 (defun core-keyboard-startup-child ()
   (when (and (tty-kitty-keyboard-mode 'status)
              (terminal-parameter nil 'xterm--set-selection))
+    (when (member (getenv "TERM") '("xterm-cf-absent" "xterm-cf-sync"))
+      (unless (terminal-parameter nil 'tty-synchronized-output)
+        (kill-emacs 2))
+      (erase-buffer)
+      (insert "AUTO-SYNC-PAYLOAD")
+      (redraw-frame)
+      (redisplay t))
     (send-string-to-terminal "WAIT-KEYS")
     (core-keyboard-expect 'tab)
     (core-keyboard-expect ?\C-i)
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert "ok")))
   (kill-emacs 0))
 
+(defun core-keyboard-live ()
+  "Verify automatic mode selection and redraw inside a real Kitty terminal."
+  (let ((trace (make-temp-file "tty-live-"))
+        (keyboard (tty-kitty-keyboard-mode 'status))
+        (sync (terminal-parameter nil 'tty-synchronized-output))
+        (coding-system-for-write 'utf-8-unix)
+        ok)
+    (unwind-protect
+        (progn
+          (switch-to-buffer (get-buffer-create "*terminal test*"))
+          (erase-buffer)
+          (insert "LIVE-SYNC 中文 日本語 한글 😀")
+          (open-termscript trace)
+          (unwind-protect (progn (redraw-frame) (redisplay t))
+            (open-termscript nil))
+          (with-temp-buffer
+            (insert-file-contents-literally trace)
+            (goto-char (point-min))
+            (setq ok (and (search-forward "\e[?2026h" nil t)
+                          (search-forward "LIVE-SYNC" nil t)
+                          (search-forward "\e[?2026l" nil t)
+                          t))))
+      (delete-file trace)
+      (with-temp-file (getenv "EMACS_TTY_OUTPUT")
+        (insert (format "term=%s keyboard=%S sync=%S redraw=%S\n"
+                        (tty-type) keyboard sync ok)))
+      (kill-emacs (if (and keyboard sync ok) 0 1)))))
+
 (defun core-keyboard-check ()
   (core-keyboard-run t)
   (core-keyboard-run nil))
 
-(defun core-keyboard-run (startup)
+(defun core-keyboard-check-sync ()
+  (core-keyboard-run t "xterm-cf-absent")
+  (core-keyboard-run t "xterm-cf-sync")
+  (core-keyboard-run nil "xterm-cf-invalid"))
+
+(defun core-keyboard-run (startup &optional type)
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
         (file (make-temp-file "tty-keyboard-"))
@@ -138,7 +205,7 @@
         child)
     (unwind-protect
         (progn
-          (setenv "TERM" "xterm-256color")
+          (setenv "TERM" (or type "xterm-256color"))
           (setenv "LC_ALL" "en_US.UTF-8")
           (setenv "EMACS_TTY_OUTPUT" file)
           (setq child (start-process "keyboard" buf exe "-Q" "-nw" "--no-splash"
@@ -171,6 +238,24 @@
                        ("\e[?u\e[c" "a\e[?1ub\e[?62;52cc")
                        ("WAIT-EXPAND" "x")
                        ("WAIT-SPLIT" "z" "\xe7" "\x95\x8c")))))
+              (pcase type
+                ("xterm-cf-absent"
+                 (setq steps (list (car steps)
+                                   '("\e[?2026$p\e[?u\e[c" "\e[?2026;2$"
+                                     "y\e[?0u\e[?62;52;c")
+                                   (caddr steps))))
+                ("xterm-cf-invalid"
+                 (setq steps
+                       (append
+                        (take 2 steps)
+                        '(("WAIT-SYNC")
+                          ("\e[?2026$p\e[c" "\e[?2026;0$y\e[?62;52c")
+                          ("\e[?2026$p\e[c" "\e[?2026;1$y\e[?62;52c")
+                          ("\e[?2026$p\e[c" "\e[?2026;3$y\e[?62;52c")
+                          ("\e[?2026$p\e[c" "\e[?2026;4$y\e[?62;52c")
+                          ("\e[?2026$p\e[c" "\e[?2025;2$y\e[?62;52c")
+                          ("\e[?2026$p\e[c" "\e[?2026;2$yx\e[?62;52cz"))
+                        (nthcdr 2 steps)))))
               (while (and (process-live-p child) (< (float-time) deadline))
                 (accept-process-output child 0.05)
                 (goto-char pos)
@@ -179,6 +264,19 @@
                   (dolist (part (cdr (pop steps)))
                     (process-send-string child part)
                     (accept-process-output child 0.03)))))
+            (when (and startup type)
+              (goto-char (point-min))
+              (when (and (equal type "xterm-cf-sync")
+                         (search-forward "\e[?2026$p" nil t))
+                (error "Redundant query with Sync in terminfo"))
+              (goto-char (point-min))
+              (unless (and (search-forward "AUTO-SYNC-PAYLOAD" nil t)
+                           (save-excursion
+                             (and (re-search-backward
+                                   (concat (regexp-quote "\e[?2026") "[hl]") nil t)
+                                  (eq (char-before (match-end 0)) ?h)))
+                           (search-forward "\e[?2026l" nil t))
+                (error "Missing synchronized output on %s" type)))
             (with-temp-buffer
               (insert-file-contents file)
               (unless (and (eq (process-status child) 'exit)

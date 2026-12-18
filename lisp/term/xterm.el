@@ -60,6 +60,13 @@ Use `tty-kitty-keyboard-mode' to override it on a running terminal."
   :type 'boolean
   :version "31.1")
 
+(defcustom xterm-detect-synchronized-output t
+  "Probe DEC mode 2026 when terminfo lacks synchronized output.
+Only an inactive, switchable mode is enabled automatically.
+An explicit `tty-synchronized-output' terminal parameter takes precedence."
+  :type 'boolean
+  :version "31.1")
+
 (defcustom xterm-max-cut-length 100000
   "Maximum number of bytes to cut into xterm using the OSC 52 sequence.
 
@@ -859,9 +866,9 @@ Return the pasted text as a string."
 
 (declare-function tty-kitty-keyboard-mode "term.c" (&optional arg tty))
 
-(defun xterm--primary-da-handler (&optional probe)
-  ;; Both replies start with CSI ?.  Stop at the first final byte so a
-  ;; keyboard reply cannot become part of the clipboard capability list.
+(defun xterm--primary-da-handler (terminal kitty sync)
+  ;; Mode reports, keyboard flags and primary attributes share CSI ?.
+  ;; Only accept each optional reply once.  Primary DA ends the exchange.
   (let ((remaining 256) digits event)
     (while (and (setq event (xterm--read-event-for-query))
                 (> remaining 0)
@@ -870,27 +877,47 @@ Return the pasted text as a string."
       (push event digits))
     (let ((str (concat (nreverse digits))))
       (cond
-       ((and (eq event ?c) (string-match-p "\\`[0-9]+\\(?:;[0-9]+\\)*\\'" str))
-        (when (member "52" (split-string str ";" t))
-          ;; Primary DA 52 advertises writing, not reading, the clipboard.
-          (xterm--init-activate-set-selection))
-        (when (eq probe 'confirmed)
-          (tty-kitty-keyboard-mode 'detected)))
-       ((and (eq probe 'query) (eq event ?u))
-        ;; A zero mask also confirms support.  Wait for the DA fence before
-        ;; changing how the input reader interprets subsequent bytes.
-        (let ((confirmed (and (string-match-p "\\`[0-9]+\\'" str) 'confirmed)))
-          (xterm--query
-           nil (list (cons "\e[?" (lambda ()
-                                  (xterm--primary-da-handler confirmed)))))))
+       ((eq event ?c)
+        ;; Kitty can include a trailing empty DA field (CSI ? 62 ; 52 ; c).
+        (when (and (terminal-live-p terminal)
+                   (string-match-p "\\`[0-9]+\\(?:;[0-9]+\\)*;?\\'" str))
+          (when (member "52" (split-string str ";" t))
+            ;; Primary DA 52 advertises writing, not reading, the clipboard.
+            (xterm--init-activate-set-selection terminal))
+          (when (and (eq sync 'confirmed)
+                     (not (assq 'tty-synchronized-output
+                                (terminal-parameters terminal))))
+            (set-terminal-parameter terminal 'tty-synchronized-output t))
+          (when (eq kitty 'confirmed)
+            (tty-kitty-keyboard-mode 'detected terminal))))
+       ((and (eq sync 'query) (eq event ?$))
+        ;; Leave an already active batch to its owner.
+        (let ((final (xterm--read-event-for-query)))
+          (if (eq final ?y)
+              (xterm--read-primary-da
+               nil terminal kitty (and (equal str "2026;2") 'confirmed))
+            (when final (push final unread-command-events)))))
+       ((and (eq kitty 'query) (eq event ?u))
+        (xterm--read-primary-da
+         nil terminal (and (string-match-p "\\`[0-9]+\\'" str) 'confirmed) sync))
        (event (push event unread-command-events))))))
 
+(defun xterm--read-primary-da (query terminal kitty sync)
+  (xterm--query query
+                (list (cons "\e[?" (lambda ()
+                                    (xterm--primary-da-handler terminal kitty sync))))))
+
 (defun xterm--query-primary-da ()
-  "Check for clipboard and keyboard support in one round trip."
-  (if (and xterm-detect-kitty-keyboard (fboundp 'tty-kitty-keyboard-mode))
-      (xterm--query "\e[?u\e[c"
-                    (list (cons "\e[?" (lambda () (xterm--primary-da-handler 'query)))))
-    (xterm--query "\e[c" '(("\e[?" . xterm--primary-da-handler)))))
+  "Check for synchronized output, keyboard and clipboard support together."
+  (let ((kitty (and xterm-detect-kitty-keyboard
+                    (fboundp 'tty-kitty-keyboard-mode) 'query))
+        (sync (and xterm-detect-synchronized-output
+                   (not (memq system-type '(windows-nt ms-dos android)))
+                   (not (assq 'tty-synchronized-output (terminal-parameters)))
+                   'query)))
+    (xterm--read-primary-da
+     (concat (and sync "\e[?2026$p") (and kitty "\e[?u") "\e[c")
+     (frame-terminal) kitty sync)))
 
 (defvar xterm-query-timeout 2
   "Seconds to wait for an answer from the terminal.
@@ -1130,9 +1157,9 @@ We run the first FUNCTION whose STRING matches the input events."
   "Terminal initialization for `gui-get-selection'."
   (set-terminal-parameter nil 'xterm--get-selection t))
 
-(defun xterm--init-activate-set-selection ()
+(defun xterm--init-activate-set-selection (&optional terminal)
   "Terminal initialization for `gui-set-selection'."
-  (set-terminal-parameter nil 'xterm--set-selection t))
+  (set-terminal-parameter terminal 'xterm--set-selection t))
 
 (defun xterm--init-frame-title ()
   "Terminal initialization for XTerm frame titles."
