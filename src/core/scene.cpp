@@ -6,6 +6,30 @@
 #include <cmath>
 #include <climits>
 
+emacs_terminal_damage
+emacs_plan_terminal_damage (const uint8_t *cells, size_t columns, size_t motion)
+{
+  emacs_terminal_damage result {};
+  for (size_t start = 0, end; start < columns; start = end)
+    {
+      unsigned flags = cells[start];
+      end = start + 1;
+      while (end < columns && (cells[end] & EMACS_CELL_CONTINUATION))
+        flags |= cells[end++];
+      if (!(flags & EMACS_CELL_DIRTY))
+        continue;
+
+      // At capacity, cover the remaining edits with the last write.
+      if (result.count
+          && (result.count == std::size (result.writes)
+              || start - result.writes[result.count - 1].end <= motion))
+        result.writes[result.count - 1].end = end;
+      else
+        result.writes[result.count++] = {start, end};
+    }
+  return result;
+}
+
 namespace {
 constexpr emacs_rect
 intersection (emacs_rect a, const emacs_run &b)

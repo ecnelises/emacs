@@ -26,6 +26,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 
 #include "lisp.h"
 #include "core/jank.h"
+#ifdef EMACS_CORE
+#include "core/scene.h"
+#endif
 #include "termchar.h"
 /* cm.h must come after dispextern.h on Windows.  */
 #include "dispextern.h"
@@ -5938,6 +5941,52 @@ count_match (struct glyph *str1, struct glyph *end1, struct glyph *str2, struct 
 #endif
 
 
+#ifdef EMACS_CORE
+/* Split a replacement only when skipping unchanged columns can pay
+   for another cursor motion.  Keep scratch space bounded in redisplay.  */
+static bool
+write_terminal_damage (struct frame *f, int row, struct glyph *old,
+                       struct glyph *desired, int first, int end, int width)
+{
+  enum { motion = 8 };
+  uint8_t cells[1024];
+  if (end - first > sizeof cells
+      || CHAR_GLYPH_PADDING_P (old[first])
+      || CHAR_GLYPH_PADDING_P (desired[first])
+      || (end < width && (CHAR_GLYPH_PADDING_P (old[end])
+                          || CHAR_GLYPH_PADDING_P (desired[end]))))
+    return false;
+
+  /* Every profitable gap contains at least one sample.  Avoid scanning
+     the whole interval for dense changes.  */
+  int sample = first + motion + 1;
+  while (sample < end && !GLYPH_EQUAL_P (old + sample, desired + sample))
+    sample += motion + 1;
+  if (sample >= end)
+    return false;
+
+  for (int i = first; i < end; ++i)
+    {
+      if (old[i].type != CHAR_GLYPH || desired[i].type != CHAR_GLYPH)
+        return false;
+      cells[i - first] = (GLYPH_EQUAL_P (old + i, desired + i)
+                          ? 0 : EMACS_CELL_DIRTY);
+      if (CHAR_GLYPH_PADDING_P (old[i]) || CHAR_GLYPH_PADDING_P (desired[i]))
+        cells[i - first] |= EMACS_CELL_CONTINUATION;
+    }
+
+  struct emacs_terminal_damage plan
+    = emacs_plan_terminal_damage (cells, end - first, motion);
+  for (size_t i = 0; i < plan.count; ++i)
+    {
+      struct emacs_terminal_write run = plan.writes[i];
+      cursor_to (f, row, first + run.start);
+      write_glyphs (f, desired + first + run.start, run.end - run.start);
+    }
+  return true;
+}
+#endif
+
 /* Perform a frame-based update on line VPOS in frame FRAME.  */
 
 static void
@@ -6125,6 +6174,15 @@ write_row (struct frame *f, int vpos, bool updating_menu_p)
       np1--;
     }
   endmatch = obody + olen - op1;
+
+#ifdef EMACS_CORE
+  if (olen == nlen && osp == nsp && !updating_menu_p
+      && nlen - nsp - begmatch - endmatch > 10
+      && (vpos + 1 < FRAME_LINES (f) || nlen < FRAME_TOTAL_COLS (f))
+      && write_terminal_damage (f, vpos, obody, nbody, nsp + begmatch,
+                                nlen - endmatch, nlen))
+    return;
+#endif
 
   /* tem gets the distance to insert or delete.
      endmatch is how many characters we save by doing so.

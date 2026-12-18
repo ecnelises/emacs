@@ -59,6 +59,28 @@
       (set-terminal-parameter nil 'tty-synchronized-output original)
       (delete-file trace))))
 
+(defun core-tty-damage ()
+  "Check both ends of a sparse update in the actual terminal byte stream."
+  (let ((trace (make-temp-file "tty-damage-")))
+    (unwind-protect
+        (dolist (pair '((?X ?Z) (?界 ?漢)))
+          (erase-buffer)
+          (insert "pre" (car pair) (make-string 48 ?a) (car pair) "post")
+          (goto-char 1)
+          (redraw-frame)
+          (redisplay t)
+          (subst-char-in-region 1 (point-max) (car pair) (cadr pair) t)
+          (open-termscript trace)
+          (unwind-protect (redisplay t) (open-termscript nil))
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert-file-contents-literally trace)
+            (let ((glyph (encode-coding-string (string (cadr pair)) 'utf-8)))
+              (unless (and (= 2 (how-many glyph (point-min) (point-max)))
+                           (not (string-search "aaaaaaaa" (buffer-string))))
+                (error "Unexpected sparse update %S" (buffer-string))))))
+      (delete-file trace))))
+
 (defun core-tty-fill ()
   "Exercise reversed row padding, split-window borders and margin fills."
   (setq-local display-fill-column-indicator-character ?%
@@ -118,6 +140,7 @@
                               '(7 . 1) '((0 . 0) (1 . 0) (6 . 0) (7 . 0)))
                (core-tty-case (concat (make-string 77 ?x) "\tZ") '(79 . 2)
                               '((77 . 0) (1 . 1) (2 . 1)))
+               (core-tty-damage)
                (core-tty-fill)
                "ok")
            (error (error-message-string err)))))

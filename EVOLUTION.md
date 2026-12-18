@@ -4383,6 +4383,44 @@ They exclude the terminal emulator and display. Short rows leave more
 blank cells to batch. In a separate 80-column split-window comparison
 with colored margins and an indicator, all 14,740 output bytes matched.
 
+### Sparse terminal writes
+
+On terminals with character insertion and deletion, replacements of
+equal length used to send the entire interval between the first and
+last change. For ordinary character rows with aligned leading spaces,
+the C adapter now passes one byte per column to the C++ scene planner.
+A padding slot in either matrix joins the preceding cell. The planner
+merges changes across gaps of up to eight columns (an estimate of cursor
+motion cost) and folds overflow into the sixteenth write. It retains
+no matrix pointers. Sampling every ninth column rules out dense updates
+without comparing every glyph. Intervals over 1024 columns, composites,
+menu updates, bottom-right wrap and shifts keep the previous writer.
+Elisp and Scheme callers need no changes.
+
+Run this command from each checkout with a PTY available.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/tty-damage-benchmark.el -f core-tty-damage-benchmark
+```
+
+On macOS with an 80 by 24 xterm-256color PTY, each frame edits 18
+rows of 70 columns. Bytes cover 20 frames. Times are milliseconds for
+100 edits and redisplays, taking the median of five samples in each
+process and then the median across three alternating process pairs.
+
+| Edit | Bytes at 8d13c2b262f | Bytes now | ms before | ms now |
+| --- | ---: | ---: | ---: | ---: |
+| Both ends, ASCII middle | 26500 | 4740 | 20.707 | 21.734 |
+| Both ends, Han middle | 38740 | 4740 | 16.946 | 17.735 |
+| Entire row | 26500 | 26500 | 20.321 | 21.244 |
+| First column | 1660 | 1660 | 19.798 | 20.985 |
+
+Output volume fell for sparse updates. Local elapsed time rose by
+roughly 5% across all four cases, including the single-column control
+which skips the planner. Remote latency and emulator painting remain
+unmeasured. The layout test also checks actual UTF-8 output for edits
+to two wide glyphs separated by unchanged ASCII.
+
 ### Terminal colors
 
 Each Unix tty remembers its own detected color commands and its own
@@ -6120,7 +6158,8 @@ measurements do not establish a 120 Hz frame budget.
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
-Keep existing Elisp packages and personal configurations usable. Expose
+Migrate bundled Lisp alongside core changes. Document replacements for
+retired interfaces so external packages can adapt. Expose
 shared buffer, window, process and I/O services through a language-neutral
 API for Elisp and Chez Scheme. GUI and terminal clients are equal targets.
 There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.

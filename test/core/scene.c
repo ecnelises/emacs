@@ -19,6 +19,55 @@ sequence (struct emacs_scene scene, const char *ops, size_t body)
 int
 main (void)
 {
+  /* Exhaust every combination of dirt and old/new continuation bits.
+     A column is written iff its cluster changed or it bridges a cheap gap.  */
+  CHECK (!emacs_plan_terminal_damage (NULL, 0, 0).count);
+  for (unsigned pattern = 0; pattern < (1u << 14); ++pattern)
+    {
+      uint8_t flags[7];
+      bool dirty[7];
+      for (int i = 0; i < 7; ++i)
+        {
+          flags[i] = (pattern >> (2 * i)) & 3;
+          dirty[i] = flags[i] & EMACS_CELL_DIRTY;
+          if (i && (flags[i] & EMACS_CELL_CONTINUATION))
+            dirty[i] |= dirty[i - 1];
+        }
+      for (int i = 6; i > 0; --i)
+        if (flags[i] & EMACS_CELL_CONTINUATION)
+          dirty[i - 1] |= dirty[i];
+      for (size_t motion = 0; motion <= 3; ++motion)
+        {
+          struct emacs_terminal_damage plan
+            = emacs_plan_terminal_damage (flags, 7, motion);
+          bool covered[7] = {false};
+          CHECK (plan.count <= 7);
+          for (size_t j = 0; j < plan.count; ++j)
+            {
+              struct emacs_terminal_write run = plan.writes[j];
+              CHECK (run.start < run.end && run.end <= 7);
+              CHECK (!j || run.start > plan.writes[j - 1].end + motion);
+              for (size_t k = run.start; k < run.end; ++k)
+                covered[k] = true;
+            }
+          for (size_t i = 0; i < 7; ++i)
+            {
+              size_t a = i, b = i;
+              while (a && !dirty[a - 1]) --a;
+              while (b < 7 && !dirty[b]) ++b;
+              CHECK (covered[i] == (dirty[i] || (a && b < 7 && b - a <= motion)));
+            }
+        }
+    }
+  uint8_t alternating[101] = {0};
+  for (size_t i = 0; i < sizeof alternating; i += 2)
+    alternating[i] = EMACS_CELL_DIRTY;
+  struct emacs_terminal_damage full
+    = emacs_plan_terminal_damage (alternating, sizeof alternating, 0);
+  CHECK (full.count == EMACS_TERMINAL_WRITES);
+  CHECK (full.writes[full.count - 1].start == 2 * (full.count - 1));
+  CHECK (full.writes[full.count - 1].end == sizeof alternating);
+
   for (int scale = 1; scale <= 3; ++scale)
     for (int offset = -128; offset <= 128; ++offset)
       {

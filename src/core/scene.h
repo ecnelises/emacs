@@ -81,9 +81,22 @@ struct emacs_scene
   bool suppress_background;
 };
 
+/* Continuations join a column to its predecessor in either matrix.  */
+enum { EMACS_CELL_DIRTY = 1, EMACS_CELL_CONTINUATION = 2,
+       EMACS_TERMINAL_WRITES = 16 };
+struct emacs_terminal_write { size_t start, end; };
+struct emacs_terminal_damage
+{
+  struct emacs_terminal_write writes[EMACS_TERMINAL_WRITES];
+  size_t count;
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* Ordered half-open writes.  Merge gaps costing at most MOTION columns.  */
+struct emacs_terminal_damage emacs_plan_terminal_damage
+  (const uint8_t *cells, size_t columns, size_t motion);
 struct emacs_scene emacs_plan_run (const struct emacs_run *run);
 
 /* Round boundaries, carrying the signed remainder between adjacent
