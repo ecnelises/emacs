@@ -6,6 +6,28 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-bidi-paragraphs ()
+  "Time repeated direction queries across lines and at trailing whitespace."
+  (dolist (kind '(lines spaces newlines))
+    (with-temp-buffer
+      (setq-local bidi-paragraph-direction nil
+                  cache-long-scans nil)
+      (insert "אבג")
+      (pcase kind
+        ('lines (insert (apply #'concat (make-list 200 "a\n")) "x"))
+        ('spaces (insert (make-string 1048576 32) "\n") (goto-char 4))
+        ('newlines (insert (make-string 1048576 ?\n))))
+      (internal--buffer-snapshot)
+      (let ((n (if (eq kind 'lines) 1000 10)))
+        (dotimes (_ 5)
+          (garbage-collect)
+          (let ((start (current-time)))
+            (dotimes (_ n)
+              (unless (eq (current-bidi-paragraph-direction) 'right-to-left)
+                (error "Direction changed in %s" kind)))
+            (princ (format "%s %d %.3f ms\n" kind n
+                           (* 1000 (float-time (time-since start)))))))))))
+
 (defun core-benchmark-mixed-batch (mib count)
   "Time COUNT disjoint replacements with a MIB MiB inaccessible prefix."
   (let ((block (make-string (ash 1 18) ?𠀀))

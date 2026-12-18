@@ -245,6 +245,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "buffer.h"
 #include "dispextern.h"
 #include "region-cache.h"
+#include "bidi-lines.h"
 #include "sysstdio.h"
 
 static bool bidi_initialized = 0;
@@ -261,8 +262,6 @@ typedef enum {
   STRONG,
   EXPLICIT_FORMATTING
 } bidi_category_t;
-
-static Lisp_Object paragraph_start_re, paragraph_separate_re;
 
 
 /***********************************************************************
@@ -1131,11 +1130,6 @@ bidi_initialize (void)
     emacs_abort ();
   staticpro (&bidi_brackets_table);
 
-  paragraph_start_re = build_string ("^\\(\f\\|[ \t]*\\)$");
-  staticpro (&paragraph_start_re);
-  paragraph_separate_re = build_string ("^[ \t\f]*$");
-  staticpro (&paragraph_separate_re);
-
   bidi_cache_sp = 0;
   bidi_cache_total_alloc = 0;
   bidi_cache_max_elts = BIDI_CACHE_MAX_ELTS_PER_SLOT;
@@ -1473,6 +1467,27 @@ bidi_fetch_char_skip_isolates (ptrdiff_t charpos, ptrdiff_t bytepos,
 			Determining paragraph direction
  ***********************************************************************/
 
+/* The built-in rules are anchored at the accessible line start.  */
+static ptrdiff_t
+bidi_line_match (struct text_reader *reader, ptrdiff_t byte, bool start)
+{
+  if (byte < BEGV_BYTE || byte > ZV_BYTE)
+    return -1;
+  if (byte > BEGV_BYTE && *text_reader_at (reader, byte - 1) != '\n')
+    return -1;
+  return bidi_blank_suffix (reader, byte, ZV_BYTE, start);
+}
+
+/* No reader survives a call into the custom regexp engine.  */
+static ptrdiff_t
+bidi_boundary_match (Lisp_Object re, ptrdiff_t pos, ptrdiff_t byte, bool start)
+{
+  if (STRINGP (re))
+    return fast_looking_at (re, pos, byte, ZV, ZV_BYTE, Qnil);
+  struct text_reader reader = storage_reader_for (current_buffer);
+  return bidi_line_match (&reader, byte, start);
+}
+
 /* Check if buffer position CHARPOS/BYTEPOS is the end of a paragraph.
    Value is the non-negative length of the paragraph separator
    following the buffer position, -1 if position is at the beginning
@@ -1481,33 +1496,21 @@ bidi_fetch_char_skip_isolates (ptrdiff_t charpos, ptrdiff_t bytepos,
 static ptrdiff_t
 bidi_at_paragraph_end (ptrdiff_t charpos, ptrdiff_t bytepos)
 {
-  Lisp_Object sep_re;
-  Lisp_Object start_re;
-  ptrdiff_t val;
-
-  if (STRINGP (BVAR (current_buffer, bidi_paragraph_separate_re)))
-    sep_re = BVAR (current_buffer, bidi_paragraph_separate_re);
-  else
-    sep_re = paragraph_separate_re;
-  if (STRINGP (BVAR (current_buffer, bidi_paragraph_start_re)))
-    start_re = BVAR (current_buffer, bidi_paragraph_start_re);
-  else
-    start_re = paragraph_start_re;
-
-  /* Prevent quitting inside re_match_2, as redisplay_window could
-     have temporarily moved point.  */
-  specpdl_ref count = SPECPDL_INDEX ();
-  specbind (Qinhibit_quit, Qt);
-
-  val = fast_looking_at (sep_re, charpos, bytepos, ZV, ZV_BYTE, Qnil);
-  if (val < 0)
+  Lisp_Object sep = BVAR (current_buffer, bidi_paragraph_separate_re);
+  Lisp_Object start = BVAR (current_buffer, bidi_paragraph_start_re);
+  /* Both default start alternatives are also separators.  */
+  if (!STRINGP (sep) && !STRINGP (start))
     {
-      if (fast_looking_at (start_re, charpos, bytepos, ZV, ZV_BYTE, Qnil) >= 0)
-	val = -1;
-      else
-	val = -2;
+      ptrdiff_t len = bidi_boundary_match (sep, charpos, bytepos, false);
+      return len < 0 ? -2 : len;
     }
 
+  /* Redisplay may have temporarily moved point.  */
+  specpdl_ref count = SPECPDL_INDEX ();
+  specbind (Qinhibit_quit, Qt);
+  ptrdiff_t val = bidi_boundary_match (sep, charpos, bytepos, false);
+  if (val < 0)
+    val = bidi_boundary_match (start, charpos, bytepos, true) >= 0 ? -1 : -2;
   unbind_to (count, Qnil);
   return val;
 }
@@ -1565,18 +1568,40 @@ bidi_paragraph_cache_on_off (void)
    bidi_paragraph_init to about 10 ms.  */
 #define MAX_PARAGRAPH_SEARCH 7500
 
+/* A nearby newline in the same leaf needs no index lookup.  Bound
+   the work for long lines and leave those to the newline index.
+   POS already excludes the character immediately before BYTE.  */
+static bool
+bidi_previous_line (struct text_reader *reader, ptrdiff_t *pos, ptrdiff_t *byte)
+{
+  ptrdiff_t at = *byte;
+  text_reader_previous (reader, &at);
+  ptrdiff_t lower = max (max (reader->start, BEGV_BYTE), at - 128);
+  ptrdiff_t chars = *pos;
+  bool unibyte = NILP (BVAR (reader->buffer, enable_multibyte_characters));
+  while (at > lower)
+    {
+      unsigned char c = reader->data[at - reader->start - 1];
+      if (c == '\n')
+        break;
+      chars -= unibyte || CHAR_HEAD_P (c);
+      --at;
+    }
+  if (at == lower && at != BEGV_BYTE)
+    return false;
+  *pos = chars;
+  *byte = at;
+  return true;
+}
+
 /* Find the beginning of this paragraph by looking back in the buffer.
    Value is the byte position of the paragraph's beginning, or
-   BEGV_BYTE if paragraph_start_re is still not found after looking
+   BEGV_BYTE if no paragraph start is found after looking
    back MAX_PARAGRAPH_SEARCH lines in the buffer.  */
 static ptrdiff_t
 bidi_find_paragraph_start (ptrdiff_t pos, ptrdiff_t pos_byte)
 {
-  Lisp_Object re =
-    STRINGP (BVAR (current_buffer, bidi_paragraph_start_re))
-    ? BVAR (current_buffer, bidi_paragraph_start_re)
-    : paragraph_start_re;
-  ptrdiff_t limit = ZV, limit_byte = ZV_BYTE;
+  Lisp_Object re = BVAR (current_buffer, bidi_paragraph_start_re);
   struct region_cache *bpc = bidi_paragraph_cache_on_off ();
   ptrdiff_t n = 0, oldpos = pos, next;
   struct buffer *cache_buffer = current_buffer;
@@ -1587,26 +1612,37 @@ bidi_find_paragraph_start (ptrdiff_t pos, ptrdiff_t pos_byte)
   /* Prevent quitting inside re_match_2, as redisplay_window could
      have temporarily moved point.  */
   specpdl_ref count = SPECPDL_INDEX ();
-  specbind (Qinhibit_quit, Qt);
+  bool custom = STRINGP (re);
+  struct text_reader reader = {0};
+  if (custom)
+    specbind (Qinhibit_quit, Qt);
+  else
+    reader = storage_reader_for (current_buffer);
 
   while (pos_byte > BEGV_BYTE
-	 && n++ < MAX_PARAGRAPH_SEARCH
-	 && fast_looking_at (re, pos, pos_byte, limit, limit_byte, Qnil) < 0)
+         && n++ < MAX_PARAGRAPH_SEARCH
+         && (custom ? fast_looking_at (re, pos, pos_byte, ZV, ZV_BYTE, Qnil)
+                    : bidi_line_match (&reader, pos_byte, true)) < 0)
     {
       /* FIXME: What if the paragraph beginning is covered by a
 	 display string?  And what if a display string covering some
 	 of the text over which we scan back includes
-	 paragraph_start_re?  */
+	 the paragraph start regexp?  */
       --pos;
       if (bpc && region_cache_backward (cache_buffer, bpc, pos, &next))
 	{
 	  pos = next, pos_byte = CHAR_TO_BYTE (pos);
 	  break;
 	}
-      else
-	pos = find_newline_no_quit (pos, -1, -1, &pos_byte);
+      if (custom || !bidi_previous_line (&reader, &pos, &pos_byte))
+        {
+          pos = find_newline_no_quit (pos, -1, -1, &pos_byte);
+          if (!custom)
+            reader = storage_reader_for (current_buffer);
+        }
     }
-  unbind_to (count, Qnil);
+  if (custom)
+    unbind_to (count, Qnil);
   if (n >= MAX_PARAGRAPH_SEARCH)
     pos = BEGV, pos_byte = BEGV_BYTE;
   if (bpc)

@@ -487,7 +487,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
 #endif
-#include "text-reader.h"
+#include "bidi-lines.h"
 #include "charset.h"
 #include "indent.h"
 #include "commands.h"
@@ -27162,7 +27162,6 @@ See also `bidi-paragraph-direction'.  */)
       struct bidi_it itb;
       ptrdiff_t pos = BUF_PT (buf);
       ptrdiff_t bytepos = BUF_PT_BYTE (buf);
-      int c;
       void *itb_data = bidi_shelve_cache ();
 
       set_buffer_temp (buf);
@@ -27173,21 +27172,7 @@ See also `bidi-paragraph-direction'.  */)
 	 the previous non-empty line.  */
       if (pos >= ZV && pos > BEGV)
 	bytepos = CHAR_TO_BYTE (--pos);
-      AUTO_STRING (trailing_white_space, "[\f\t ]*\n");
-      if (fast_looking_at (trailing_white_space,
-			   pos, bytepos, ZV, ZV_BYTE, Qnil) > 0)
-	{
-	  while ((c = FETCH_BYTE (bytepos)) == '\n'
-		 || c == ' ' || c == '\t' || c == '\f')
-	    {
-	      if (bytepos <= BEGV_BYTE)
-		break;
-	      bytepos--;
-	      pos--;
-	    }
-	  while (!CHAR_HEAD_P (FETCH_BYTE (bytepos)))
-	    bytepos--;
-	}
+      bidi_previous_content (&pos, &bytepos);
       bidi_init_it (pos, bytepos, FRAME_WINDOW_P (SELECTED_FRAME ()), &itb);
       itb.paragraph_dir = NEUTRAL_DIR;
       itb.string.s = NULL;

@@ -774,6 +774,40 @@ Gap motion and allocation no longer affect these decisions. This also
 covers raw bytes and buffers without a current Rope. Elisp and Scheme
 callers need no changes. See BUFFER.md for pixel checks and timings.
 
+### Bidirectional paragraph layout
+
+The default paragraph rules read scalar-aligned runs directly. The
+backward search reuses one reader across short lines. It inspects up
+to 128 bytes in the current leaf before falling back to the newline
+index for longer lines or a leaf boundary. Tracking character heads
+keeps byte and character positions paired across supplementary text
+and escaped bytes. A narrowed view stops at its own beginning.
+
+The default start rule accepts spaces and tabs or a lone form feed.
+The separator also accepts combinations of all three. Setting either
+`bidi-paragraph-start-re` or `bidi-paragraph-separate-re` to a string
+still selects the regexp engine for that rule. A reader never crosses
+a custom match. `current-bidi-paragraph-direction` scans trailing
+whitespace through the same runs without compiling a regexp.
+Elisp and Scheme callers need no changes.
+
+ARM64 macOS Terminal, median elapsed milliseconds for each batch over
+five trials, compared with `de77c4836a3`. The benchmark disables the
+long-scan cache and checks the direction after every query. These are
+layout queries. Measuring visible scrolling still requires frame and
+presentation timestamps on the target display.
+
+| Text following Hebrew | Queries | Before | After |
+| --- | ---: | ---: | ---: |
+| 200 short lines | 1000 | 49.671 | 1.488 |
+| 1 MiB spaces followed by LF | 10 | 51.927 | 4.003 |
+| 1 MiB line feeds | 10 | 18.988 | 2.911 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-bidi-paragraphs
+```
+
 ### Character substitution
 
 `subst-char-in-region` uses a full current Rope root, including
