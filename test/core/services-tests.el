@@ -269,6 +269,73 @@
       (when (buffer-live-p (jsonrpc--events-buffer conn))
         (kill-buffer (jsonrpc--events-buffer conn))))))
 
+(ert-deftest cf-jank-jsonrpc-report ()
+  (let* ((events '([10 0 2 jsonrpc-reply 0 120000000 0 0]
+                   [11 9 8 lsp 120000000 3000000 3000000 0]
+                   [9 0 8 jsonrpc-dispatch 119000000 5000000 2000000 0]
+                   [12 0 8 jsonrpc-timeout 130000000 16000000 0 0]))
+         (original (copy-tree events t)))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'jank-profiler-events) (lambda () events)))
+        (cf-emacs--refresh-jank))
+      (should (re-search-forward "jsonrpc-reply +1 +120\\.00 +120\\.00 +120\\.00 +1 +1 +1 +1" nil t))
+      (should (re-search-forward "jsonrpc-timeout +1 +16\\.00 +16\\.00 +16\\.00 +1 +1 +0 +0" nil t))
+      (should (search-forward "Slowest outer dispatch    5.000 ms    event 9    input 8" nil t))
+      (should (re-search-forward "lsp +3\\.000 ms self" nil t))
+      (should (re-search-forward "jsonrpc-dispatch +2\\.000 ms self" nil t))
+      (should-not (search-forward "120.000 ms self" nil t)))
+    (should (equal events original))
+    (with-temp-buffer
+      (cf-emacs--insert-rpc-latency (last events 2))
+      (should (string-match-p "3.000 ms missing from history" (buffer-string))))
+    (with-temp-buffer
+      (cf-emacs--insert-rpc-latency (last events))
+      (should-not (string-match-p "Slowest outer dispatch" (buffer-string))))))
+
+(ert-deftest cf-jank-jsonrpc-input-and-unwind ()
+  (require 'jsonrpc)
+  (let ((conn (make-instance 'jsonrpc-connection :name "cf-jank-input"
+                             :events-buffer-config '(:size 0)))
+        (jank-profiler-enabled t)
+        (overriding-terminal-local-map (make-sparse-keymap)))
+    (define-key overriding-terminal-local-map "x" #'ignore)
+    (cl-letf (((symbol-function 'jsonrpc-connection-send) #'ignore))
+      (jank-profiler-reset)
+      (execute-kbd-macro "x")
+      (let* ((id (car (jsonrpc-async-request
+                       conn :test nil :timeout nil
+                       :success-fn (lambda (_)
+                                     (jank-profiler-call 'lsp #'error "callback")))))
+             (cont (assq id (jsonrpc--continuations conn))))
+        (execute-kbd-macro "x")
+        (should-error (jsonrpc-connection-receive conn (list :id id :result t)))
+        (should-not (nth 5 cont))
+        (jsonrpc--finish-request cont 'jsonrpc-cancel)
+        (jank-profiler-call 'remote-rpc #'ignore)
+        (let* ((events (jank-profiler-events))
+               (keys (seq-filter (lambda (e) (eq (aref e 3) 'keyboard)) events))
+               (find (lambda (kind) (seq-find (lambda (e) (eq (aref e 3) kind)) events)))
+               (reply (funcall find 'jsonrpc-reply))
+               (dispatch (funcall find 'jsonrpc-dispatch))
+               (callback (funcall find 'lsp)))
+          (should (= 2 (length keys)))
+          (should (= (aref reply 2) (aref (car keys) 0)))
+          (should (= (aref dispatch 2) (aref callback 2) (aref (cadr keys) 0)))
+          (should (= (aref callback 1) (aref dispatch 0)))
+          (should (zerop (aref (funcall find 'remote-rpc) 1)))
+          (should-not (funcall find 'jsonrpc-cancel)))))))
+
+(ert-deftest cf-jank-jsonrpc-ticket-validation ()
+  (let ((jank-profiler-enabled t))
+    (jank-profiler-reset)
+    (let ((ticket (internal--jank-request-start)))
+      (dolist (bad (list -1 (ash 1 64) "text"))
+        (should-error (internal--jank-request-end (cons bad (cdr ticket)) 'jsonrpc-reply))
+        (should-error (internal--jank-request-end (cons (car ticket) bad) 'jsonrpc-reply)))
+      (internal--jank-request-end (cons (1- (ash 1 64)) 0) 'jsonrpc-reply)
+      (internal--jank-request-end (cons (car ticket) (1- (ash 1 64))) 'jsonrpc-reply)
+      (should-not (assq 'jsonrpc-reply (jank-profiler-summary))))))
+
 (ert-deftest cf-jank-completion-cursor ()
   (let ((jank-profiler-enabled t)
         (gc-cons-threshold most-positive-fixnum)

@@ -2090,6 +2090,15 @@ later timer is still attributed to that timer. The recorder does not
 separate network delay from server work. Other RPC transports need
 their own integration.
 
+`M-x cf-emacs-jank-report` shows the local dispatch distribution and
+each observed asynchronous outcome separately, even in a terminal.
+The slowest outer dispatch lists up to five phases by exclusive time
+and reports any missing descendants. Its input ID is the one current
+on receipt. A reply records the input at send time, which can be earlier.
+Do not add asynchronous elapsed time to local dispatch or treat two
+events with the same input as a unique request pair. The report works
+from the existing ring on refresh and records no additional fields.
+
 Public Elisp calls and Scheme adapters need no changes. Code destructuring
 private `jsonrpc--continuations` entries should accept a sixth, internal
 ticket field or use `nth` for the original fields. Treat the ticket as
@@ -2113,6 +2122,35 @@ uses `memory-use-counts` around 100,000 ticket starts. In Cocoa batch
 the old implementation allocated 300,000 vector cells and seven conses.
 The new representation uses one cons per ticket and no vector cells.
 The probe includes the counters' own list allocation.
+
+The next run inlined continuation registration and completion and
+checked native nonnegative fixnums before general integer conversion.
+Clearing the ticket field precedes the recorder call. The same test
+also ran after an insertion and deletion to associate replies with a
+real input ID in the recorder. These are synthetic keys. Each cell is
+the median across three processes, each with 21 alternating pairs.
+Off and on columns are microseconds per request. The overhead column
+uses paired ratios, so it can differ from the ratio of the two medians.
+
+| Input | Build | Off | On | Paired overhead | Range |
+| --- | --- | ---: | ---: | ---: | ---: |
+| None | e62209ebba3 | 4.252 | 4.360 | 2.03% | 2.02–2.28% |
+| None | Inline | 4.249 | 4.327 | 1.70% | 0.97–2.08% |
+| Macro | e62209ebba3 | 4.236 | 4.323 | 2.03% | 1.43–2.88% |
+| Macro | Inline | 4.272 | 4.329 | 1.51% | 0.96–2.01% |
+
+```sh
+for i in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch --eval '(execute-kbd-macro "a\177")' \
+    -l test/core/jank-rpc-bench.el
+done
+```
+
+Omit the `--eval` argument for the no-input case. The ranges overlap,
+and the macro case shows no absolute speedup with recording enabled.
+Both medians remain above 1%. The continuation still owns one cons per
+ticket. A trial with 64 reusable native slots needed cleanup on send
+failure and measured 4.425 µs enabled with the macro. It was discarded.
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el`
 on an idle machine. On this Mac, 20 alternating pairs of 20,000 commands

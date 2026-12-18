@@ -1522,8 +1522,11 @@ A profiler reset invalidates outstanding tickets.  */)
   if (!jank_profiler_enabled || !main_thread_p (current_thread) || NILP (ticket))
     return Qnil;
   CHECK_CONS (ticket);
-  struct jank_request r = {check_uinteger_max (XCAR (ticket), UINT64_MAX),
-                           check_uinteger_max (XCDR (ticket), UINT64_MAX)};
+  Lisp_Object origin = XCAR (ticket), start = XCDR (ticket);
+  struct jank_request r = {
+    FIXNATP (origin) ? XFIXNAT (origin) : check_uinteger_max (origin, UINT64_MAX),
+    FIXNATP (start) ? XFIXNAT (start) : check_uinteger_max (start, UINT64_MAX)
+  };
   for (int k = JANK_REPLY; k <= JANK_DISCONNECT; ++k)
     if (EQ (outcome, jank_symbol (k)))
       {

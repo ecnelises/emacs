@@ -44,7 +44,7 @@
 (require 'warnings)
 (require 'pcase)
 
-(defvar jank-profiler-enabled)
+(defvar jank-profiler-enabled nil)
 (declare-function internal--jank-request-start "keyboard.c" ())
 (declare-function internal--jank-request-end "keyboard.c" (ticket outcome))
 (declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
@@ -254,12 +254,11 @@ JSONRPC message."
         (setf (jsonrpc--events-buffer connection)
               (current-buffer))))))
 
-(defun jsonrpc--finish-request (continuation outcome)
+(defsubst jsonrpc--finish-request (continuation outcome)
   "Complete the numeric latency ticket on CONTINUATION once."
-  (when-let* ((cell (nthcdr 5 continuation))
-              (ticket (car cell)))
-    (setcar cell nil)
-    (internal--jank-request-end ticket outcome)))
+  (let ((cell (nthcdr 5 continuation)))
+    (when (car cell)
+      (internal--jank-request-end (prog1 (car cell) (setcar cell nil)) outcome))))
 
 (defun jsonrpc-forget-pending-continuations (connection)
   "Stop waiting for responses from the current JSONRPC CONNECTION."
@@ -279,7 +278,7 @@ circumvent that.")
   "Process FOREIGN-MESSAGE just received from CONN.
 This function will destructure MESSAGE and call the appropriate
 dispatcher in CONN."
-  (if (bound-and-true-p jank-profiler-enabled)
+  (if jank-profiler-enabled
       (jank-profiler-call 'jsonrpc-dispatch #'jsonrpc--receive conn foreign-message)
     (jsonrpc--receive conn foreign-message)))
 
@@ -930,7 +929,7 @@ Return the continuation (ID METHOD SUCCESS-FN ERROR-FN TIMER TICKET)."
       (setf conts (delete ass conts))
       ass)))
 
-(defun jsonrpc--schedule (conn id method success-fn error-fn timer &optional ticket)
+(defsubst jsonrpc--schedule (conn id method success-fn error-fn timer &optional ticket)
   (push (list id method success-fn error-fn timer ticket)
         (jsonrpc--continuations conn)))
 
@@ -1028,7 +1027,7 @@ TIMEOUT is nil)."
     ;; Really send it thru the wire
     ;;
     (let ((ticket (and (not sync-request)
-                       (bound-and-true-p jank-profiler-enabled)
+                       jank-profiler-enabled
                        (internal--jank-request-start))))
       (apply #'jsonrpc-connection-send connection
              :id id

@@ -367,6 +367,35 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
 
 (declare-function command-jank-samples "keyboard.c" (&optional clear details))
 
+(defun cf-emacs--insert-rpc-latency (events)
+  "Show detached request outcomes and local dispatch work in EVENTS."
+  (let ((rpc (seq-filter (lambda (e)
+                           (memq (aref e 3) '(jsonrpc-dispatch jsonrpc-reply
+                                              jsonrpc-error jsonrpc-cancel
+                                              jsonrpc-timeout jsonrpc-disconnect)))
+                         events)))
+    (when rpc
+      (insert "JSON-RPC in ms    Dispatch runs locally.  Async times include transport.\n"
+              "                   Count      P50      P95      P99     ≥8    ≥16    ≥33   ≥100\n")
+      (pcase-dolist (`(,kind . ,dist) (jank-profiler-summary rpc))
+        (insert (format "%-18s %5d %8.2f %8.2f %8.2f %6d %6d %6d %6d\n"
+                        kind (plist-get dist :count) (plist-get dist :p50)
+                        (plist-get dist :p95) (plist-get dist :p99)
+                        (plist-get dist :ge8) (plist-get dist :ge16)
+                        (plist-get dist :ge33) (plist-get dist :ge100))))
+      (when (seq-some (lambda (e) (eq (aref e 3) 'jsonrpc-dispatch)) rpc)
+        (when-let* ((slow (car (jank-profiler-breakdown 'jsonrpc-dispatch events)))
+                    (id (plist-get slow :id))
+                    (event (seq-find (lambda (e) (= (aref e 0) id)) rpc)))
+          (insert (format "Slowest outer dispatch    %.3f ms    event %d    input %s\n"
+                          (plist-get slow :total-ms) id
+                          (if (zerop (aref event 2)) "none" (aref event 2))))
+          (dolist (phase (seq-take (plist-get slow :self-ms) 5))
+            (insert (format "  %-20s %8.3f ms self\n" (car phase) (cdr phase))))
+          (when (> (plist-get slow :missing-ms) 0)
+            (insert (format "  %.3f ms missing from history\n" (plist-get slow :missing-ms))))))
+      (insert "\n"))))
+
 (defun cf-emacs--refresh-jank (&rest _ignored)
   "Refresh the current latency report."
   (let ((inhibit-read-only t)
@@ -402,7 +431,8 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                             id (plist-get frame :display-latency-ms)))
             (dolist (phase (seq-take (plist-get frame :self-ms) 5))
               (insert (format "  %-20s %8.3f ms self\n" (car phase) (cdr phase)))))
-          (insert "\n"))))
+          (insert "\n"))
+        (cf-emacs--insert-rpc-latency events)))
     (insert "Slow commands in milliseconds, newest first.  g refreshes, q quits.\n"
             "Times include nested input waits and exclude the next redisplay.\n\n")
     (insert (format "%10s %9s %9s %9s %4s  %s\n"
@@ -418,7 +448,7 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
 (defvar cf-emacs--jank-buffer nil)
 
 (defun cf-emacs-jank-report ()
-  "Show slow commands and available keyboard-to-display measurements."
+  "Show slow commands, JSON-RPC timings and keyboard-to-display measurements."
   (interactive)
   (unless (cf-emacs-capability-p 'command-jank)
     (user-error "No command latency sampler in this editor"))
