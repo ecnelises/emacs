@@ -2579,6 +2579,17 @@ ns_frame_up_to_date (struct frame *f)
 	  ns_update_end(f);
 	  unblock_input ();
 	}
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+      /* Offer the completed frame after mouse highlighting.  Waiting for
+         AppKit to service setNeedsDisplay can merge two scroll steps
+         before the render queue sees either.  Leave initial attachment
+         and drawing outside redisplay to the normal layer callback.  */
+      block_input ();
+      EmacsLayer *layer = (EmacsLayer *) [FRAME_NS_VIEW (f) layer];
+      if ([layer isKindOfClass:[EmacsLayer class]] && [layer metalPresenter])
+        [layer display];
+      unblock_input ();
+#endif
     }
 }
 

@@ -4516,6 +4516,16 @@ encodes a full texture copy and submits each command buffer. It receives
 no editor or Lisp pointers. The normal path performs no GPU readback.
 The main thread repairs reusable CPU images before incremental drawing.
 
+After initial attachment, `ns_frame_up_to_date` offers a completed
+Metal frame after mouse highlighting. This keeps split-window edits
+together and gives the renderer a chance to start before the next
+AppKit update. The existing layer display method leaves an active
+drawing context alone, checks damage before handing off a scene, and
+clears the consumed context. A later display callback with no further
+drawing does nothing. AppKit still handles initial attachment, changes
+outside redisplay and ordinary Cocoa. The editor never requests a
+drawable or waits for GPU completion here.
+
 Each layer keeps up to two submitted sources and one replaceable pending
 source. The next edit starts from the latest CPU image, including pending
 changes. No surface in that set can be selected as a writer. A change
@@ -4573,6 +4583,31 @@ synchronous steps finished below that threshold. All offers were
 skipped in both builds. These data illustrate deferred work and variable
 AppKit scheduling under occlusion. They establish neither a speedup
 nor visible frame performance.
+
+Repeat `bench-cocoa-scroll` at a75ee2c95bc and after handing off
+completed frames inside redisplay. The same occluded 597 × 508 Atlas
+window received 120 one-line requests per rate. Times are P95 ms.
+The two final runs use the same presenter code.
+
+| Build | Hz | Offers | Draw to offer | Main | Draw to offer ≥8.33 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Before | 60 | 120 | 6.574 | 1.874 | 0 |
+| After 1 | 60 | 120 | 0.950 | 3.529 | 0 |
+| After 2 | 60 | 120 | 0.974 | 2.072 | 0 |
+| Before | 120 | 61 | 16.830 | 1.758 | 60 |
+| After 1 | 120 | 120 | 0.788 | 2.851 | 0 |
+| After 2 | 120 | 120 | 0.867 | 1.837 | 0 |
+
+The renderer received all scroll steps and executed 120 scroll blits
+per rate. Main-thread calls now cover damage and handoff, and their
+P95 increased. Input polling also repaints the cursor after each step.
+The two runs each prepared 240 surfaces per rate. At 120 Hz repairs
+rose from 19,515,392 to 50,692,096 bytes. Delaying focus acquisition
+until the first write did not reduce this work and was discarded.
+The cursor can be partially erased even while marked on, so skipping
+its repaint needs stronger evidence. The display was asleep and all
+offers were skipped. Visible timing, cursor flicker and the relative
+cost of Metal versus Cocoa remain open.
 
 One ARM64 macOS run with a 597 × 508 logical pixel window yielded
 the following P95s over 120 requests per case. All 20 visibility

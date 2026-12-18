@@ -573,7 +573,11 @@
         (dolist (step '(1 1 1 -1 -1 -1))
           (forward-line step)
           (set-window-start nil (point))
-          (redisplay t)
+          (let ((offered (core-metal-offered (core-cocoa-metal-probe))))
+            (redisplay t)
+            ;; Each changed viewport must reach the presenter before
+            ;; the next event wait, even when the window is occluded.
+            (should (= (1+ offered) (core-metal-offered (core-cocoa-metal-probe)))))
           (read-event nil nil 0.02))
         (let* ((after (core-cocoa-drain-atlas before))
                (copies (- (core-metal-scroll-copies after) (core-metal-scroll-copies before)))
@@ -925,6 +929,10 @@
         (redisplay t)
         (let ((after (core-cocoa-drain-atlas before)))
           (should (assq 'metal-draw-offer (plist-get (jank-profiler-session) :by-kind)))
+          ;; A later AppKit callback must not be required to start rendering.
+          (should (seq-some (lambda (call)
+                              (assq 'metal-handoff (plist-get call :self-ms)))
+                            (jank-profiler-breakdown 'redisplay)))
           (when (= (core-metal-visible after) 1)
             (with-timeout (4 (ert-fail "Missing input to Metal presentation"))
               (while (not (jank-profiler-frame)) (read-event nil nil 0.02)))
