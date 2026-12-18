@@ -112,6 +112,43 @@ emacs_regions_add_pattern (emacs_regions *plan, emacs_pixel_rect r,
 }
 
 bool
+emacs_regions_add_wave (emacs_regions *plan, emacs_pixel_rect r,
+                        const unsigned char *pixels, size_t stride,
+                        emacs_wave_tile *tile)
+{
+  if (!tile || !pixels || (r.height != 3 && r.height != 6)
+      || !fits (*plan, r) || stride / 4 < plan->width
+      || stride > SIZE_MAX / plan->height || plan->count >= EMACS_MAX_REGIONS)
+    return false;
+
+  // Cocoa antialiases both slopes.  Preserve its exact coverage and
+  // color space by sampling a period, then verify every repetition.
+  const size_t period = r.height / 3 * 4;
+  if (r.width < 2 * period)
+    return false;
+  emacs_wave_tile sample {};
+  bool varied = false;
+  for (size_t y = 0; y < r.height; ++y)
+    {
+      const auto *row = pixels + (r.y + y) * stride + size_t (r.x) * 4;
+      auto *first = sample.pixels + y * period;
+      std::memcpy (first, row, period * 4);
+      for (size_t x = 0; x < period; ++x)
+        {
+          if ((first[x] >> 24) != 255)
+            return false;
+          varied |= first[x] != first[0];
+        }
+      if (std::memcmp (row, row + period * 4, (r.width - period) * 4))
+        return false;
+    }
+  if (!varied || !emacs_regions_add (plan, r))
+    return false;
+  *tile = sample;
+  return true;
+}
+
+bool
 emacs_regions_add_backdrop (emacs_regions *plan, emacs_pixel_rect outer,
                             emacs_pixel_rect ink, uint32_t bgra,
                             const unsigned char *pixels, size_t stride, size_t *budget)

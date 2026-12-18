@@ -41,6 +41,13 @@ bool emacs_regions_add_pattern (struct emacs_regions *, struct emacs_pixel_rect,
                                 const unsigned char *pixels, size_t stride,
                                 uint32_t *gap);
 
+/* One four-point wave period at 1x or 2x.  The first column is
+   anchored at the candidate's left edge.  */
+struct emacs_wave_tile { uint32_t pixels[8 * 6]; };
+bool emacs_regions_add_wave (struct emacs_regions *, struct emacs_pixel_rect,
+                             const unsigned char *pixels, size_t stride,
+                             struct emacs_wave_tile *tile);
+
 /* INK has already passed coverage validation.  Reserve OUTER only if
    its margins are solid.  Charge the scan even when a pixel differs.  */
 bool emacs_regions_add_backdrop (struct emacs_regions *, struct emacs_pixel_rect outer,

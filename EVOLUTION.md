@@ -5717,6 +5717,45 @@ No application Elisp or Scheme changes are required. The private test
 probe adds three counters before visibility. Use the named accessors
 in `test/core/cocoa-metal.el` for that list.
 
+### Wavy underlines and bevels
+
+The ordered scene records a candidate across the middle of a wavy
+underline, leaving two points at each end for clipping. At 1x and
+2x the C++ region planner takes one four-point period from the final
+Cocoa pixels, checks opacity and horizontal variation, and compares
+every repetition including the partial tail. A successful draw uses
+the Metal pattern shader with local coordinates. Each tile consumes
+four or thirteen of the 128 four-word style slots, including its
+header. An exhausted table leaves further patterns to the copy path.
+Solids can still draw. No surface pointer survives validation.
+
+Raised and pressed borders use disjoint solid strips inside the corner
+joins. A thick light edge has a separate dark outer stroke. Cocoa now
+draws that stroke on the right edge too, fixing a duplicate left stroke.
+Existing Elisp face specs and Scheme callers need no changes.
+
+Use the same test file and probe as the pattern test above, replacing
+the final evaluation with the following expression for both builds.
+
+```elisp
+(progn (core-cocoa-measure-decorations) (kill-emacs 0))
+```
+
+Two isolated runs per version in old/new/new/old order on macOS ARM64
+measured 11 forced redraws each. Times are median main-thread ms
+excluding the wait for verification.
+
+| Case | Accepted before → after | 5368b955dbd | With scene commands |
+|---|---:|---:|---:|
+| Waves | 0 → 22 | 6.956, 6.383 | 6.487, 7.012 |
+| Raised and pressed borders | 0 → 110 | 6.367, 7.257 | 4.014, 7.023 |
+
+Timings overlap. The Metal validation suite checked 227 frames with
+zero visible presentations. The standalone atlas test reads back 1x
+and 2x tiles, a full style table and a subsequent solid draw. Cocoa
+still rasterizes the reference image. A future direct renderer needs
+independent coverage for antialiased slopes, clipped ends and corners.
+
 ### Selection and text backgrounds
 
 Region overlays resolve to faces before the macOS font driver runs.
@@ -6731,8 +6770,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    damage based on actual writes and independent in-flight resources.
    Handle terminal compositions whose display width spans multiple
    columns in a single matrix slot and profile composition layout.
-   Extend native Metal drawing to wavy underlines and relief while preserving the order
-   of fills and glyphs. Compare full redraws and
+   Remove reference raster dependencies for antialiased waves, bevel
+   corners and clipped decorations. Compare full redraws and
    latency with Cocoa before switching.
 6. Test reviewed saves, draft recovery and idle notifications over SSH
    between physical machines, including a native Linux editor.

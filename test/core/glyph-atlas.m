@@ -162,7 +162,9 @@ exercise (void)
     {{width - 13, height - 1, 13, 1}, 0xff9876ab, EMACS_FILL_DECORATION},
     {{8, 4, 2, 1}, 0xff010203, EMACS_FILL_BACKGROUND},
     {{5, 14, 239, 2}, 0xffee8811, EMACS_FILL_DOTS},
-    {{9, 21, 240, 3}, 0xff2299dd, EMACS_FILL_DASHES}
+    {{9, 21, 240, 3}, 0xff2299dd, EMACS_FILL_DASHES},
+    {{7, 26, 231, 3}, 0xff000000, EMACS_FILL_WAVE},
+    {{3, 31, 229, 6}, 0xff000000, EMACS_FILL_WAVE}
   };
   uint32_t expected[height][width] = {0};
   for (int y = 0; y < 11; ++y)
@@ -179,6 +181,13 @@ exercise (void)
         for (unsigned x = r.x; x < r.x + r.width; ++x)
           expected[y][x] = x / segment % 2 ? 0xffe2d134 : solids[i].bgra;
     }
+  for (int i = 5; i <= 6; ++i)
+    {
+      struct emacs_pixel_rect r = solids[i].rect;
+      for (unsigned y = 0; y < r.height; ++y)
+        for (unsigned x = 0; x < r.width; ++x)
+          expected[r.y + y][r.x + x] = 0xff123400 + 16 * y + x % (r.height / 3 * 4);
+    }
   struct emacs_regions regions = {.width = width, .height = height};
   /* Unmatched backgrounds also cost validation work.  Separate batches
      must not restart the frame budget.  The cursor fits on the next frame.  */
@@ -192,11 +201,36 @@ exercise (void)
     size:size regions:&regions encoder:encoder];
   CHECK (!exhausted.cursors && !regions.count);
   [atlas beginFrame];
-  struct emacs_fill_stats stats = [atlas drawFills:solids count:5
+  struct emacs_fill_stats stats = [atlas drawFills:solids count:7
     pixels:(const unsigned char *)expected stride:sizeof expected[0]
     size:size regions:&regions encoder:encoder];
-  CHECK (stats.cursors == 1 && stats.decorations == 3 && !stats.backgrounds);
-  CHECK (regions.count == 4 && !atlas.pages);
+  CHECK (stats.cursors == 1 && stats.decorations == 5 && !stats.backgrounds);
+  CHECK (regions.count == 6 && !atlas.pages);
+
+  /* Nine 2x tiles use 117 style slots.  The tenth cannot fit, but
+     eleven more dots still can.  Solids use no style slots.  */
+  struct emacs_scene_fill full[23];
+  for (unsigned i = 0; i < 10; ++i)
+    {
+      full[i] = (struct emacs_scene_fill){{0, 40 + 6*i, 16, 6}, 0xff000000, EMACS_FILL_WAVE};
+      for (unsigned y = 0; y < 6; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+          expected[40 + 6*i + y][x] = 0xff000000 + 16 * y + x % 8;
+    }
+  for (unsigned i = 0; i < 12; ++i)
+    {
+      full[10 + i] = (struct emacs_scene_fill){{0, 100 + i, 2, 1}, 0xff123456, EMACS_FILL_DOTS};
+      expected[100 + i][0] = 0xff123456;
+      expected[100 + i][1] = 0xffabcdef;
+    }
+  full[22] = (struct emacs_scene_fill){{0, 112, 1, 1}, 0xff778899, EMACS_FILL_CURSOR};
+  expected[112][0] = full[22].bgra;
+  stats = [atlas drawFills:full count:23 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  CHECK (stats.decorations == 20 && stats.cursors == 1 && regions.count == 27);
+  for (unsigned y = 94; y < 100; ++y)
+    memset (expected[y], 0, 16 * sizeof (uint32_t));
+  expected[111][0] = expected[111][1] = 0;
   [encoder endEncoding];
   id<MTLBuffer> result = [device newBufferWithLength:sizeof expected
                                             options:MTLResourceStorageModeShared];

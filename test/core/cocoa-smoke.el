@@ -793,6 +793,46 @@
               (should (= (core-metal-checked restored)
                          (core-metal-completed restored))))))))))
 
+(defun core-cocoa-measure-decorations ()
+  "Return verified Metal wave and relief counts for eleven redraws each."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (mapcar
+       (lambda (kind)
+         (erase-buffer)
+         (insert "\n")
+         (dolist (face (if (eq kind 'wave)
+                           '((:underline (:style wave :color "red"))
+                             (:underline (:style wave :color "blue") :background "yellow"))
+                         '((:box (:line-width 1 :style released-button) :background "gray70")
+                           (:box (:line-width 3 :style pressed-button) :background "gray60"))))
+           (insert "   " (propertize (make-string 24 32) 'face face) "\n"))
+         (goto-char 1)
+         (redisplay t)
+         (let* ((before (core-cocoa-drain-atlas))
+                (after before) samples)
+           (dotimes (_ 11)
+             (let ((start (current-time)))
+               (redraw-frame)
+               (redisplay t)
+               (push (* 1000 (float-time (time-since start))) samples))
+             (setq after (core-cocoa-drain-atlas after)))
+           (let ((draws (- (core-metal-decorations after) (core-metal-decorations before))))
+             (princ (format "Metal %s %d decorations, median %.3f ms\n"
+                            kind draws (nth 5 (sort samples #'<))) 'external-debugging-output)
+             (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+               (should (= (core-metal-checked after) (core-metal-completed after))))
+             draws)))
+       '(wave relief)))))
+
+(ert-deftest core-cocoa-metal-waves-and-relief ()
+  (pcase-let ((`(,waves ,edges) (core-cocoa-measure-decorations)))
+    (should (>= waves (* 11 2)))
+    (should (>= edges (* 11 10)))))
+
 (ert-deftest core-cocoa-metal-patterns ()
   (save-window-excursion
     (delete-other-windows)
@@ -1916,6 +1956,7 @@
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
+                            core-cocoa-metal-waves-and-relief
                             core-cocoa-metal-patterns
                             core-cocoa-forced-row-reuse
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll

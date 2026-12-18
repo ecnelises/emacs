@@ -29,7 +29,11 @@ static NSString *const shader =
   " uint c = v.base;"
   " if ((c >> 24) == 0) {"
   "   uint4 p = styles[c];"
-  "   c = ((uint(v.position.x) / p.z) & 1u) ? p.y : p.x; }"
+  "   if (p.w) {"
+  "     uint row = min(uint(v.uv.y), p.w-1);"
+  "     uint x = uint(v.uv.x) % p.z;"
+  "     c = styles[p.x + (row*p.z+x)/4][x%4];"
+  "   } else c = ((uint(v.position.x) / p.z) & 1u) ? p.y : p.x; }"
   " return float4(as_type<uchar4>(c).bgra) / 255.0f; }\n"
   "fragment float4 color_fragment(V v [[stage_in]],"
   " device const uchar4 *page [[buffer(0)]], constant uint &side [[buffer(2)]]) {"
@@ -555,10 +559,23 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
         continue;
       fillBudget -= area;
       uint32_t value = fills[i].bgra;
-      if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
+      if (fills[i].kind == EMACS_FILL_WAVE)
+        {
+          struct emacs_wave_tile tile;
+          uint32_t period = r.height / 3 * 4;
+          size_t slots = (size_t)period * r.height / 4;
+          if (!patternPipeline || patterns + 1 + slots > EMACS_MAX_REGIONS
+              || !emacs_regions_add_wave (regions, r, pixels, stride, &tile))
+            continue;
+          value = patterns++;
+          styles[value] = (vector_uint4){patterns, 0, period, r.height};
+          memcpy (styles + patterns, tile.pixels, slots * sizeof *styles);
+          patterns += slots;
+        }
+      else if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
         {
           uint32_t gap, segment = r.height * (fills[i].kind == EMACS_FILL_DOTS ? 1 : 3);
-          if (!patternPipeline
+          if (!patternPipeline || patterns >= EMACS_MAX_REGIONS
               || !emacs_regions_add_pattern (regions, r, value, segment,
                                               pixels, stride, &gap))
             continue;
@@ -572,6 +589,7 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       switch (fills[i].kind)
         {
         case EMACS_FILL_BACKGROUND: ++stats.backgrounds; break;
+        case EMACS_FILL_WAVE:
         case EMACS_FILL_DOTS:
         case EMACS_FILL_DASHES:
         case EMACS_FILL_DECORATION: ++stats.decorations; break;

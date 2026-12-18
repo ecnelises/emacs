@@ -37,6 +37,41 @@ next_value (void)
 int
 main (void)
 {
+  for (unsigned scale = 1; scale <= 2; ++scale)
+    {
+      struct emacs_regions plan = {.width = 48, .height = 9};
+      struct emacs_pixel_rect wave = {3, 2, 39, 3 * scale};
+      struct emacs_wave_tile tile = {0};
+      uint32_t image[9][53] = {0};
+      unsigned char *pixels = (unsigned char *)image;
+      size_t stride = sizeof image[0];
+      unsigned period = 4 * scale;
+      for (unsigned y = 0; y < wave.height; ++y)
+        for (unsigned x = 0; x < wave.width; ++x)
+          image[2 + y][3 + x] = 0xff000000 | (y << 8) | (x % period);
+      image[2][41] ^= 1;
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      image[2][41] ^= 1;
+      for (unsigned x = 3; x < 42; x += period)
+        image[3][x] ^= 0xff000000;
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      for (unsigned x = 3; x < 42; x += period)
+        image[3][x] ^= 0xff000000;
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride / 2, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, SIZE_MAX, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, NULL));
+      wave.width = period * 2 - 1;
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (!plan.count && !tile.pixels[0]);
+      wave.width = 39;
+      CHECK (emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      for (unsigned y = 0; y < wave.height; ++y)
+        for (unsigned x = 0; x < period; ++x)
+          CHECK (tile.pixels[y * period + x] == image[2 + y][3 + x]);
+      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (plan.count == 1 && !check_cover (&plan));
+    }
+
   for (unsigned scale = 1; scale <= 3; ++scale)
     for (unsigned segment = scale; segment <= 3 * scale; segment += 2 * scale)
       {
