@@ -1941,6 +1941,23 @@ staging (void)
   memset (area, 0xff, n);
   CHECK (emacs_rope_copy (sample, 0, n, input) && !memcmp (input, expected, n));
   emacs_rope_release (sample);
+  /* A raw visit transfers the private mapping, including invalid bytes.
+     Its edited successor must keep the untouched windows alive.  */
+  CHECK (!emacs_rope_binary_take_mapping (area, size, size + 1, &allocated)
+         && !allocated && area[n - 1] == 0xff);
+  sample = emacs_rope_binary_take_mapping (area, size, n, &allocated);
+  CHECK (sample && allocated >= size && !emacs_rope_copied (sample));
+  CHECK (emacs_rope_end (sample).byte == n && !emacs_rope_binary_utf8_p (sample));
+  size_t window = 1024 * 1024;
+  struct emacs_rope *edited = emacs_rope_binary_edit (
+    sample, window - 1, window + 1, (const unsigned char *) "ab", 2, NULL, 0, &allocated);
+  emacs_rope_release (sample);
+  CHECK (edited && emacs_rope_copy (edited, 0, n, input));
+  for (size_t i = 0; i < n; ++i)
+    CHECK (input[i] == (i == window - 1 ? 'a' : i == window ? 'b' : 0xff));
+  emacs_rope_release (edited);
+  area = mmap (NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (area != MAP_FAILED);
   /* The first window ends inside this four-byte character.  */
   size_t cross = 1024 * 1024 - 5;
   memcpy (expected + cross, "\xf0\xa0\x80\x80", 4);
@@ -2469,6 +2486,15 @@ decode_fragmented (void)
       emacs_rope_release (root);
       root = next;
     }
+  CHECK (!emacs_rope_binary_as_utf8 (root, &allocated) && !allocated);
+  struct emacs_rope *valid = emacs_rope_binary_edit (
+    root, 4, 5, NULL, 0, NULL, 0, &allocated);
+  CHECK (valid);
+  struct emacs_rope *unicode = emacs_rope_binary_as_utf8 (valid, &allocated);
+  emacs_rope_release (valid);
+  CHECK (unicode && emacs_rope_copied (unicode) == 4);
+  CHECK (matches (unicode, (const unsigned char *) "𠀀x", 5));
+  emacs_rope_release (unicode);
   for (unsigned char mask = 0; mask < 16; ++mask)
     {
       struct emacs_rope *decoded = emacs_rope_storage_decode_view (
@@ -2480,6 +2506,36 @@ decode_fragmented (void)
       emacs_rope_release (decoded);
     }
   emacs_rope_release (root);
+  return 0;
+}
+
+static int
+strict_sample (void)
+{
+  enum { block = EMACS_ROPE_BLOCK_BYTES, size = block * 2 + 11 };
+  unsigned char *input = malloc (size);
+  CHECK (input);
+  for (size_t split = 0; split <= 4; ++split)
+    {
+      memset (input, 'a', size);
+      memcpy (input + block - split, "𠀀", 4);
+      size_t allocated, available;
+      struct emacs_rope *sample = emacs_rope_binary_sample (input, size, &allocated);
+      CHECK (sample);
+      struct emacs_rope *text = emacs_rope_binary_as_utf8 (sample, &allocated);
+      CHECK (text && emacs_rope_copied (text) == (split && split < 4 ? 4 : 0));
+      const unsigned char *first = emacs_rope_span (sample, 0, &available);
+      CHECK (first && emacs_rope_span (text, 0, &available) == first);
+      emacs_rope_release (sample);
+      CHECK (matches (text, input, size));
+      emacs_rope_release (text);
+      input[block - split + 2] = 0xff;
+      sample = emacs_rope_binary_sample (input, size, &allocated);
+      CHECK (sample && !emacs_rope_binary_as_utf8 (sample, &allocated) && !allocated);
+      CHECK (*emacs_rope_span (sample, block - split + 2, &available) == 0xff);
+      emacs_rope_release (sample);
+    }
+  free (input);
   return 0;
 }
 
@@ -3159,6 +3215,8 @@ main (void)
   failure = binary_export ();
   if (failure) return failure;
   failure = decode_fragmented ();
+  if (failure) return failure;
+  failure = strict_sample ();
   if (failure) return failure;
   failure = binary_decode ();
   if (failure) return failure;

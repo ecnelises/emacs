@@ -3663,13 +3663,51 @@ Run from the repository root with Chez available."
       (delete-file file))
     (princ (format "%d MiB probe edits %.3f ms\n" mib (nth 3 (sort samples #'<))))))
 
-(defun core-benchmark-probe-read (kib)
-  "Read KIB KiB through a Lisp coding probe into an empty document."
+(defun core-benchmark-binary-visit (mib)
+  "Time explicit and probe-selected binary file visits of MIB MiB."
+  (let* ((coding-system-for-write 'no-conversion)
+         (data (concat (unibyte-string 255 0) (make-string (- (ash mib 20) 2) ?a)))
+         (file (make-temp-file "binary-visit-" nil nil data)))
+    (unwind-protect
+        (dolist (mode '(explicit unchanged edited))
+          (let* ((coding-system-for-read (and (eq mode 'explicit) 'no-conversion))
+                 (set-auto-coding-function
+                  (lambda (&rest _)
+                    (when (eq mode 'edited) (insert "!"))
+                    'no-conversion))
+                 (expected (if (eq mode 'edited) (concat "!" data) data))
+                 (indexed 0)
+                 samples)
+            (dotimes (_ 7)
+              (with-temp-buffer
+                (garbage-collect)
+                (let ((start (current-time)))
+                  (insert-file-contents file t)
+                  (push (* 1000 (float-time (time-since start))) samples))
+                (when (internal--buffer-view-deferred-p t) (cl-incf indexed))
+                (unless (and (not enable-multibyte-characters)
+                             (equal expected (buffer-string)))
+                  (error "Incorrect binary visit"))))
+            (princ (format "%d MiB %s %.3f ms %d/7 indexed\n"
+                           mib mode (nth 3 (sort samples #'<)) indexed))))
+      (delete-file file))))
+
+(defun core-benchmark-probe-read (kib &optional edit)
+  "Read KIB KiB through a Lisp coding probe into an empty document.
+With EDIT, insert one byte at the midpoint before selecting UTF-8."
   (let* ((text (make-string (* kib 512) ?é))
+         (middle (/ (length text) 2))
          (coding-system-for-write 'utf-8-unix)
          (coding-system-for-read nil)
-         (set-auto-coding-function (lambda (&rest _) 'utf-8-unix))
+         (set-auto-coding-function
+          (lambda (_ size)
+            (when edit
+              (goto-char (1+ (/ size 2)))
+              (insert "!"))
+            'utf-8-unix))
          (file (make-temp-file "probe-" nil nil text))
+         (expected (if edit (concat (substring text 0 middle) "!" (substring text middle))
+                     text))
          samples)
     (unwind-protect
         (dotimes (_ 7)
@@ -3678,10 +3716,11 @@ Run from the repository root with Chez available."
             (let ((start (current-time)))
               (insert-file-contents file)
               (push (* 1000 (float-time (time-since start))) samples))
-            (unless (equal (buffer-string) text)
+            (unless (equal (buffer-string) expected)
               (error "Incorrect probe result"))))
       (delete-file file))
-    (princ (format "%d KiB probe median %.3f ms\n" kib (nth 3 (sort samples #'<))))))
+    (princ (format "%d KiB probe edit=%s median %.3f ms\n"
+                   kib edit (nth 3 (sort samples #'<))))))
 
 (defun core-benchmark-insert-undo (doublings)
   "Time first undo of whole-buffer insertions with both roots live."

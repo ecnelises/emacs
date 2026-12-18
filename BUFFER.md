@@ -1933,7 +1933,8 @@ overlays, then drops the sample without recreating its raw layout.
 The editor prepares an empty root in the original mode before calling Lisp so an
 interrupted probe can return to indexed editing without allocating a
 root on the unwind path. A retained sample snapshot remains readable.
-Successful detection still copies changed sample bytes for decoding.
+After detection the file reader can retain the edited version for
+direct UTF-8 validation or binary publication.
 
 Run the same benchmark file on db2d715402d and the rebuilt Terminal.
 
@@ -4550,9 +4551,9 @@ automatic coding detection. The file reader keeps independent ownership
 of the input. Each sample leaf initially carries only byte coordinates.
 The callback can edit the sample, retain a version, promote it to Unicode,
 or exit nonlocally. Cleanup drops the temporary layout and restores an
-empty root in the original mode. An edited sample still requires a full
-logical copy back to the decoder input. A read-only callback leaves the
-original input in place.
+empty root in the original mode. The decoder can still request a full
+logical copy for encodings requiring conversion. A read-only callback
+leaves the original input in place.
 
 For aligned macOS input of at least 64 KiB, the core attempts a single
 copy-on-write transfer of whole pages into a private mapping. Separate
@@ -4585,6 +4586,55 @@ slightly slower in this run. The core test changes the original pages
 after capture and verifies every sample byte. Editor tests cover NUL,
 FF, retained snapshots, narrowing, recursive detection, same-size edits
 and nonlocal exits from both binary and Unicode destinations.
+
+### Reusing coding samples and private file mappings
+
+An edited sample stays alive through coding setup via a retained
+reference in the file input's unwind record. For verbatim UTF-8 Unix
+input, the core shares a validated version or builds an index over the
+sample's existing bytes. When a scalar straddles leaves, only that
+scalar is copied, including when each byte has a separate owner.
+Invalid sequences fall back to the general decoder with the original
+edited bytes. Other encodings, translation tables, detection and
+post-read hooks still use the general input path. A callback that
+leaves unindexed text requires a copy before the sample is discarded.
+
+Raw visits now switch the empty buffer's text owner along with its
+multibyte mode. A byte-preserving read can publish the sample itself
+with ordinary marker and undo handling. Without a sample, an empty
+binary destination can adopt the private input mapping on macOS and
+Linux. Each window owns at most 1 MiB. Any unused pages beyond the file
+length remain outside the text. Failed adoption leaves the mapping with
+the file reader. Bounded probes for nonempty destinations also use
+binary Rope storage. No Elisp or Scheme calls change.
+
+Run the current driver against Terminal builds at `6dd99857f04` and this
+revision. On macOS arm64 each row is the median of three process medians
+in ms, seven reads per process, ABBAAB order. Timings include the file
+read, callback when present and final publication. Verification follows
+the timer.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-probe-read 64 t)' \
+  --eval '(core-benchmark-probe-read 16384 t)' \
+  --eval '(core-benchmark-probe-read 16384)' \
+  --eval '(core-benchmark-binary-visit 16)'
+```
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| 64 KiB UTF-8, one inserted byte | 0.054 | 0.050 |
+| 16 MiB UTF-8, one inserted byte | 6.409 | 5.207 |
+| 16 MiB UTF-8, unchanged control | 5.073 | 5.150 |
+| 16 MiB binary, explicit coding | 2.467 | 1.250 |
+| 16 MiB binary, unchanged probe | 2.436 | 1.200 |
+| 16 MiB binary, edited probe | 3.694 | 1.158 |
+
+All 63 binary visits kept Rope storage, up from zero. Unchanged UTF-8
+was slightly slower in this run. The tests verify cross-window edits
+after input release, every split of a four-byte scalar, malformed input,
+alternate encodings and binary write-back followed by undo.
 
 ### Post-read result ownership
 

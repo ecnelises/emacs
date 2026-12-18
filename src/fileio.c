@@ -4090,6 +4090,7 @@ static void
 release_file_input (void *arg)
 {
   struct file_decode_input *input = arg;
+  emacs_rope_release (input->sample);
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (input->mapped)
     resize_editor_mapping (&input->mapped, input->data, 0, 0);
@@ -4115,6 +4116,54 @@ reserve_file_input (struct file_decode_input *input, ptrdiff_t used,
     }
 #endif
   input->data = xrealloc (input->data, capacity);
+}
+
+/* The callback can promote, narrow or replace the whole sample.
+   Keep the full version alive across restoration and coding setup.  */
+static void
+retain_file_sample (struct file_decode_input *input, ptrdiff_t bytes,
+                    ptrdiff_t capacity)
+{
+  const struct emacs_rope *root = NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? buffer_binary_rope (current_buffer) : buffer_storage_rope (current_buffer);
+  if (root)
+    input->sample = emacs_rope_retain (root);
+  else
+    {
+      if (bytes > capacity)
+        reserve_file_input (input, 0, bytes);
+      buffer_copy_bytes (current_buffer, BEG_BYTE, Z_BYTE, input->data);
+    }
+}
+
+/* Validate before transferring ownership.  Other encodings and invalid
+   sequences must see the exact edited bytes in the general decoder.  */
+static Lisp_Object
+resolve_file_sample (struct file_decode_input *input, ptrdiff_t bytes,
+                     ptrdiff_t capacity, struct coding_system *coding)
+{
+  if (bytes && !NILP (BVAR (current_buffer, enable_multibyte_characters))
+      && coding_reads_utf8_verbatim (coding))
+    {
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      size_t allocated;
+      part->rope = emacs_rope_binary_as_utf8 (input->sample, &allocated);
+      if (part->rope)
+        {
+          release_file_input (input);
+          return detached_snapshot (part, allocated);
+        }
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+    }
+  if (bytes > capacity)
+    reserve_file_input (input, 0, bytes);
+  if (bytes && !emacs_rope_copy (input->sample, 0, bytes, input->data))
+    emacs_abort ();
+  emacs_rope_release (input->sample);
+  input->sample = NULL;
+  return Qnil;
 }
 
 /* Read from a non-regular file, keeping the result across a quit.  */
@@ -4512,8 +4561,8 @@ probe_file_coding (Lisp_Object filename, const char *bytes, ptrdiff_t size)
   bset_directory (XBUFFER (sample), BVAR (current_buffer, directory));
   set_buffer_internal (XBUFFER (sample));
   bset_enable_multibyte_characters (current_buffer, Qnil);
-  insert_1_both (bytes, size, size, 0, 0, 0);
-  TEMP_SET_PT_BOTH (BEG, BEG_BYTE);
+  if (size)
+    expose_coding_sample ((const unsigned char *) bytes, size);
   Lisp_Object result = calln (Vset_auto_coding_function, filename,
                               make_fixnum (size));
   return unbind_to (depth, result);
@@ -4581,6 +4630,7 @@ by calling `format-decode', which see.  */)
   Lisp_Object p;
   off_t total = 0;
   struct file_decode_input input = {0};
+  bool sample_changed = false;
   ptrdiff_t capacity = 0;
   Lisp_Object fragment = Qnil;
   bool regular;
@@ -5566,10 +5616,11 @@ by calling `format-decode', which see.  */)
               || !NILP (BVAR (current_buffer, enable_multibyte_characters)))
             {
               inserted = Z_BYTE - BEG_BYTE;
-              if (inserted > capacity)
-                reserve_file_input (&input, 0, inserted);
-              buffer_copy_bytes (current_buffer, BEG_BYTE, Z_BYTE, input.data);
+              sample_changed = true;
+              retain_file_sample (&input, inserted, capacity);
             }
+          else if (inserted && (!NILP (visit) || NILP (multibyte)))
+            input.sample = emacs_rope_retain (buffer_binary_rope (current_buffer));
           unbind_to (count1, Qnil);
         }
 
@@ -5595,15 +5646,32 @@ by calling `format-decode', which see.  */)
 	  /* Can't do this if part of the buffer might be preserved.  */
 	  && NILP (replace))
 	{
-	  /* Visiting a file with these coding system makes the buffer
-	     unibyte.  */
-	  if (inserted > 0)
-	    bset_enable_multibyte_characters (current_buffer, Qnil);
-	  else
-	    Fset_buffer_multibyte (Qnil);
+          /* Switch the empty text owner along with its mode.  The file
+             input is independent of the destination throughout.  */
+          Fset_buffer_multibyte (Qnil);
 	}
     }
 
+  coding.dst_multibyte
+    = !NILP (BVAR (current_buffer, enable_multibyte_characters));
+  if (input.sample && inserted && Z == BEG && !CODING_MAY_REQUIRE_DECODING (&coding)
+      && !emacs_rope_has_byte8 (input.sample))
+    {
+      insert_binary_sample (input.sample, inserted);
+      release_file_input (&input);
+      goto decoded_input;
+    }
+  if (sample_changed && input.sample)
+    {
+      fragment = resolve_file_sample (&input, inserted, capacity, &coding);
+      if (!NILP (fragment))
+        record_gc_roots (&fragment, 1);
+    }
+  else if (input.sample)
+    {
+      emacs_rope_release (input.sample);
+      input.sample = NULL;
+    }
   if (!NILP (fragment))
     {
       if (inserted)
@@ -5612,8 +5680,6 @@ by calling `format-decode', which see.  */)
       goto decoded_input;
     }
   Lisp_Object post_read = Qnil;
-  coding.dst_multibyte
-    = !NILP (BVAR (current_buffer, enable_multibyte_characters));
   if (CODING_MAY_REQUIRE_DECODING (&coding)
       && (inserted > 0 || CODING_REQUIRE_FLUSHING (&coding)))
     {
@@ -5624,7 +5690,26 @@ by calling `format-decode', which see.  */)
   else if (inserted > 0)
     {
       eassert (!coding.dst_multibyte);
-      insert_decoded_bytes (input.data, inserted, inserted, false);
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+      if (input.mapped && Z == BEG)
+        {
+          size_t allocated;
+          input.sample = emacs_rope_binary_take_mapping (
+            input.data, input.mapped, inserted, &allocated);
+          if (input.sample)
+            {
+              input.data = NULL;
+              input.mapped = 0;
+              consing_until_gc -= (ptrdiff_t) allocated;
+            }
+          else if (allocated == SIZE_MAX)
+            memory_full (inserted);
+        }
+#endif
+      if (input.sample)
+        insert_binary_sample (input.sample, inserted);
+      else
+        insert_decoded_bytes (input.data, inserted, inserted, false);
     }
   release_file_input (&input);
   if (!NILP (post_read))

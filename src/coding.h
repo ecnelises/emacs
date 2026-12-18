@@ -718,11 +718,13 @@ extern Lisp_Object coding_inherit_eol_type (Lisp_Object, Lisp_Object);
 extern Lisp_Object complement_process_encoding_system (Lisp_Object);
 extern Lisp_Object make_string_from_utf8 (const char *, ptrdiff_t);
 
-/* Private file input.  A successful Rope adoption clears both fields.  */
+/* Private file input.  An edited sample owns a reference until the
+   selected decoder can adopt it or needs contiguous bytes.  */
 struct file_decode_input
 {
   unsigned char *data;
   size_t mapped;
+  const struct emacs_rope *sample;
 };
 extern Lisp_Object decode_file_input (struct coding_system *,
                                       struct file_decode_input *, ptrdiff_t);

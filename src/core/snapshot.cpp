@@ -2497,9 +2497,11 @@ emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated
 }
 
 #if defined __APPLE__ || defined __linux__
+enum class MappingKind { unicode, storage, binary };
+
 static emacs_rope *
 take_mapping (unsigned char *base, size_t size, size_t left, size_t gap,
-              size_t right, size_t characters, size_t *allocated, bool storage)
+              size_t right, size_t characters, size_t *allocated, MappingKind kind)
 try
   {
     *allocated = 0;
@@ -2516,10 +2518,22 @@ try
     Mapping prefix {{{base, left}, {}}, windows, 0};
     Mapping suffix {{{base + left + gap, right}, {}}, windows, left + gap};
     auto result = std::make_unique<emacs_rope> ();
-    result->allow_byte8 = storage;
-    if (!result->fill (prefix, 0, left) || !result->fill (suffix, 0, right)
-        || (characters != SIZE_MAX && characters != result->index.characters ()))
-      return nullptr;
+    if (kind == MappingKind::binary)
+      {
+        result->binary_only = result->local = true;
+        for (size_t at = 0; at < left; at += block)
+          {
+            size_t n = std::min (left - at, block);
+            result->append ({prefix.freeze (at, n), {}, n, n, {}, uint32_t (n), 0, true});
+          }
+      }
+    else
+      {
+        result->allow_byte8 = kind == MappingKind::storage;
+        if (!result->fill (prefix, 0, left) || !result->fill (suffix, 0, right)
+            || (characters != SIZE_MAX && characters != result->index.characters ()))
+          return nullptr;
+      }
     size_t retained = 0;
     // No owner may release a page until all allocation and checks succeed.
     size_t cost = result->allocation ();
@@ -2546,7 +2560,7 @@ emacs_rope_take_mapping (unsigned char *base, size_t size, size_t left,
                          size_t gap, size_t right, size_t characters,
                          size_t *allocated)
 {
-  return take_mapping (base, size, left, gap, right, characters, allocated, false);
+  return take_mapping (base, size, left, gap, right, characters, allocated, MappingKind::unicode);
 }
 
 emacs_rope *
@@ -2554,7 +2568,14 @@ emacs_rope_storage_take_mapping (unsigned char *base, size_t size, size_t left,
                                  size_t gap, size_t right, size_t characters,
                                  size_t *allocated)
 {
-  return take_mapping (base, size, left, gap, right, characters, allocated, true);
+  return take_mapping (base, size, left, gap, right, characters, allocated, MappingKind::storage);
+}
+
+emacs_rope *
+emacs_rope_binary_take_mapping (unsigned char *base, size_t size, size_t bytes,
+                                size_t *allocated)
+{
+  return take_mapping (base, size, bytes, 0, 0, bytes, allocated, MappingKind::binary);
 }
 #endif
 
@@ -2927,6 +2948,67 @@ emacs_rope_binary_utf8_p (const emacs_rope *root)
   return root && !root->binary_only && !root->index.mixed ();
 }
 
+emacs_rope *
+emacs_rope_binary_as_utf8 (const emacs_rope *source, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || source->index.mixed ())
+      return nullptr;
+    if (!source->binary_only)
+      return share_version (*source, true, allocated);
+
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    const auto &index = source->index;
+    for (size_t pos = 0; pos < index.bytes (); )
+      {
+        auto entry = index.lookup (pos);
+        const auto &leaf = entry.leaf;
+        size_t n = entry.end - pos;
+        if (!leaf.opaque && n == leaf.size)
+          {
+            result->append (leaf);
+            pos = entry.end;
+            continue;
+          }
+        // A binary edit may split a scalar across up to four leaves.
+        // Borrow the aligned prefix and copy only that trailing scalar.
+        const auto *data = leaf.data.get () + (leaf.size - n);
+        size_t stop = n;
+        size_t width = 0;
+        if (entry.end < index.bytes () && data[n - 1] >= 0x80)
+          {
+            size_t tail = n - 1;
+            while (tail && n - tail < 4 && (data[tail] & 0xc0) == 0x80)
+              --tail;
+            unsigned char c = data[tail];
+            width = c < 0xc2 || c > 0xf4 ? 0 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+            if (width > n - tail)
+              stop = tail;
+          }
+        if (stop && !result->index_leaf ({leaf.data, data}, stop))
+          return nullptr;
+        pos += stop;
+        if (stop < n)
+          {
+            unsigned char bridge[4];
+            if (width > index.bytes () - pos
+                || !emacs_rope_copy (source, pos, pos + width, bridge)
+                || !result->fill (Gap {{bridge, width}, {}}, 0, width))
+              return nullptr;
+            pos += width;
+          }
+      }
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 static void
 append_binary_leaf (emacs_rope &result, std::shared_ptr<const unsigned char[]> bytes,
                     size_t n)
@@ -3027,14 +3109,9 @@ try
     *allocated = 0;
     if ((!data && bytes) || bytes > PTRDIFF_MAX)
       return nullptr;
-    auto result = std::make_unique<emacs_rope> ();
-    result->local = result->binary_only = true;
 #ifdef __APPLE__
-    if (bytes >= 2 * block && !(uintptr_t (data) % vm_page_size)
-        && !(Mapping::window % vm_page_size))
+    if (bytes >= 2 * block && !(uintptr_t (data) % vm_page_size))
       {
-        // Clone the sample in one operation. Transfer ownership in
-        // bounded windows so retaining a small edit can release the rest.
         size_t size = (bytes + vm_page_size - 1) & ~(size_t (vm_page_size) - 1);
         void *base = mmap (nullptr, size, PROT_READ | PROT_WRITE,
                            MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -3042,24 +3119,20 @@ try
           {
             Mapping::Window pending {static_cast<unsigned char *> (base), size};
             restore_run (pending.base, data, bytes);
-            while (bytes)
+            if (auto *sample = emacs_rope_binary_take_mapping (pending.base, size, bytes,
+                                                              allocated))
               {
-                auto owner = std::make_shared<Mapping::Window> ();
-                owner->base = pending.base;
-                owner->size = std::min (pending.size, Mapping::window);
-                pending.size -= owner->size;
-                pending.base = pending.size ? pending.base + owner->size : nullptr;
-                size_t n = std::min (bytes, owner->size);
-                for (size_t at = 0; at < n; at += block)
-                  append_binary_leaf (*result, {owner, owner->base + at},
-                                      std::min (block, n - at));
-                result->extra_bytes += sizeof (Mapping::Window) + owner->size - n;
-                result->copied += n;
-                bytes -= n;
+                pending.base = nullptr;
+                sample->copied = bytes;
+                return sample;
               }
+            if (*allocated == SIZE_MAX)
+              return nullptr;
           }
       }
 #endif
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = result->binary_only = true;
     append_binary_bytes (*result, data, bytes);
     *allocated = result->allocation ();
     return result.release ();

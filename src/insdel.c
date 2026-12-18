@@ -990,6 +990,24 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers,
   check_markers ();
 }
 
+/* Publish a retained probe as ordinary file input.  The temporary
+   sample itself had no marker movement or undo record.  */
+void
+insert_binary_sample (const struct emacs_rope *source, ptrdiff_t bytes)
+{
+  check_buffer_writer ();
+  eassert (Z == BEG && NILP (BVAR (current_buffer, enable_multibyte_characters))
+           && bytes == emacs_rope_end (source).byte && !emacs_rope_has_byte8 (source));
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  retain_snapshot_root (s, source, false);
+  Lisp_Object candidate = detached_snapshot (s, 0);
+  s->ownership = SNAPSHOT_BINARY_OWNER;
+  commit_decoded_run (bytes, bytes, false, candidate, true);
+}
+
 /* Publish an independent decoded block without moving point.  */
 void
 insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,

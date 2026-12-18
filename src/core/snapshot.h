@@ -134,6 +134,10 @@ struct emacs_rope *emacs_rope_take_mapping (unsigned char *base, size_t size,
 struct emacs_rope *emacs_rope_storage_take_mapping (
   unsigned char *base, size_t size, size_t left, size_t gap, size_t right,
   size_t characters, size_t *allocated);
+/* Transfer a contiguous private mapping as opaque bytes.  Ownership
+   stays with the caller on failure.  Padding after BYTES is not text.  */
+struct emacs_rope *emacs_rope_binary_take_mapping (
+  unsigned char *base, size_t size, size_t bytes, size_t *allocated);
 #endif
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
@@ -474,6 +478,10 @@ bool emacs_rope_has_byte8 (const struct emacs_rope *);
    reads, ownership, byte length and further binary edits are valid.
    Copy SIZE bytes of DATA or share [OFFSET, OFFSET + SIZE) of PART.  */
 bool emacs_rope_binary_utf8_p (const struct emacs_rope *);
+/* Validate a byte version without copying complete scalar runs.
+   Return NULL on malformed input and leave the source intact.  */
+struct emacs_rope *emacs_rope_binary_as_utf8 (const struct emacs_rope *,
+                                             size_t *allocated);
 /* All coordinates for binary operations count bytes, including inside
    UTF-8 scalars.  A missing match returns END for both bounds.  */
 size_t emacs_rope_find_byte_run (const struct emacs_rope *, size_t start,

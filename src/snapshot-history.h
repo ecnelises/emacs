@@ -136,6 +136,7 @@ extern void insert_encoded_unibyte (Lisp_Object, size_t, size_t,
                                      struct emacs_unicode_output, unsigned,
                                      ptrdiff_t, bool);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
+extern void insert_binary_sample (const struct emacs_rope *, ptrdiff_t);
 extern void publish_buffer_splice (Lisp_Object);
 extern void publish_buffer_root (struct buffer *, Lisp_Object);
 
