@@ -584,7 +584,8 @@ enum ns_return_frame_mode
 - (void) clearActive;
 - (void) clearAll;
 - (BOOL) changed;
-- (void) addDisplayItemWithImage: (EmacsImage *)img
+- (void) addDisplayItemWithImage: (NSImage *)img
+                      symbolName: (NSString *)symbol
                              idx: (int)idx
                              tag: (int)tag
                        labelText: (NSString *)label

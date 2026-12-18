@@ -2010,6 +2010,34 @@ it with the first element of callback events. It no longer equals the
 OS file descriptor. Removing a watch permanently invalidates that ID.
 Users of `file-notify-add-watch` need no changes.
 
+## Desktop toolbars
+
+Desktop graphical frames start without a toolbar. Set `(tool-bar-mode 1)`
+in the init file to show it globally, or specify `(tool-bar-lines . 1)`
+for an individual frame. Android retains its touch toolbar. Terminal
+display and the separate window tool bar are unchanged. X resources
+can explicitly enable the toolbar with `toolBar: on`.
+
+A tool bar menu item can supply a literal `:ns-symbol` name. On macOS
+11 and later AppKit looks it up with the label or caption as the
+accessibility description. The native item uses a stable symbol and
+label identifier across rebuilds. Keep the ordinary image for missing
+symbols, older systems and other backends. Existing third-party icons
+remain unchanged unless the item opts in.
+
+```elisp
+(tool-bar-add-item "search" #'isearch-forward 'my-search
+                   :label "Search" :ns-symbol "magnifyingglass")
+```
+
+The shared command map still supplies ordinary files to Windows and
+non-GTK X11. GTK and PGTK try the theme's symbolic names first, then
+regular theme names and legacy names before using a file. Rebuild the
+editor, Lisp bytecode and dump together for the Cocoa item layout.
+Cocoa tests check default visibility, native symbols, accessible names,
+fallback images and per-frame toggles. Other desktop backends and Android
+still need native visual checks. No Scheme interface has changed.
+
 ## Cocoa toolbar
 
 `(ns-toggle-toolbar frame)` now toggles only that frame, even when

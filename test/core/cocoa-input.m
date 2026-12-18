@@ -676,6 +676,25 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
       {
         if (nargs && env->eq (env, args[0], env->intern (env, "scale")))
           return env->make_float (env, [window backingScaleFactor]);
+        if (nargs && env->eq (env, args[0], env->intern (env, "toolbar-symbols")))
+          {
+#if MAC_OS_X_VERSION_MAX_ALLOWED >= 110000
+            if (@available (macOS 11.0, *))
+              {
+                int count = 0;
+                for (NSToolbarItem *item in [[window toolbar] items])
+                  if ([[item itemIdentifier] hasPrefix:@"sf:"])
+                    {
+                      NSImage *image = [item image];
+                      if (!image || ![[image accessibilityDescription] length])
+                        return env->make_integer (env, -1);
+                      ++count;
+                    }
+                return env->make_integer (env, count);
+              }
+#endif
+            return env->intern (env, "nil");
+          }
         if (nargs && env->eq (env, args[0], env->intern (env, "toolbar")))
           {
             NSToolbar *toolbar = [window toolbar];

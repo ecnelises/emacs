@@ -10449,6 +10449,10 @@ parse_tool_bar_item (Lisp_Object key, Lisp_Object item, Lisp_Object *props)
       else if (EQ (ikey, QChelp))
         /* `:help HELP-STRING'.  */
         set_prop (TOOL_BAR_ITEM_HELP, value);
+#ifdef NS_IMPL_COCOA
+      else if (EQ (ikey, QCns_symbol) && STRINGP (value))
+        set_prop (TOOL_BAR_ITEM_NS_SYMBOL, value);
+#endif
       else if (EQ (ikey, QCvert_only))
         /* `:vert-only t/nil'.  */
         set_prop (TOOL_BAR_ITEM_VERT_ONLY, value);
@@ -14037,6 +14041,9 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (QCtoggle, ":toggle");
   DEFSYM (QCradio, ":radio");
   DEFSYM (QClabel, ":label");
+#ifdef NS_IMPL_COCOA
+  DEFSYM (QCns_symbol, ":ns-symbol");
+#endif
   DEFSYM (QCvert_only, ":vert-only");
 
   /* Symbols to use for parts of windows.  */

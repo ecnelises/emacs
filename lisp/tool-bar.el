@@ -47,7 +47,7 @@
 
 See `tool-bar-add-item' and `tool-bar-add-item-from-menu' for
 conveniently adding tool bar items."
-  :init-value t
+  :init-value (eq system-type 'android)
   :global t
   ;; It's defined in C/cus-start, this stops the d-m-m macro defining it again.
   :variable tool-bar-mode
@@ -211,7 +211,9 @@ is less or equal to 256, then ICON.xpm, then ICON.pbm, and finally
 ICON.xbm, using `find-image'.
 
 Use this function only to make bindings in the global value of `tool-bar-map'.
-To define items in any other map, use `tool-bar-local-item'."
+To define items in any other map, use `tool-bar-local-item'.
+Use :ns-symbol with an SF Symbols name for a macOS system image.
+ICON remains the fallback on other platforms and older systems."
   (apply #'tool-bar-local-item icon def key tool-bar-map props)
   (tool-bar--flush-cache))
 
@@ -326,26 +328,36 @@ holds a keymap."
 (defun tool-bar-setup ()
   (setq tool-bar-separator-image-expression
 	(tool-bar--image-expression "separator"))
-  (tool-bar-add-item-from-menu 'find-file "new" nil :label "New File"
+  (tool-bar-add-item-from-menu 'find-file "new" nil
+                               :ns-symbol "doc.badge.plus" :label "New File"
 			       :vert-only t)
   (tool-bar-add-item-from-menu 'menu-find-file-existing "open" nil
+                               :ns-symbol "folder"
 			       :label "Open" :vert-only t)
-  (tool-bar-add-item-from-menu 'dired-from-menubar "diropen" nil :vert-only t)
-  (tool-bar-add-item-from-menu 'kill-this-buffer "close" nil :vert-only t)
+  (tool-bar-add-item-from-menu 'dired-from-menubar "diropen" nil
+                               :ns-symbol "folder.badge.gearshape" :vert-only t)
+  (tool-bar-add-item-from-menu 'kill-this-buffer "close" nil
+                               :ns-symbol "xmark" :vert-only t)
   (tool-bar-add-item-from-menu 'save-buffer "save" nil
+                               :ns-symbol "square.and.arrow.down"
 			       :label "Save")
   (define-key-after (default-value 'tool-bar-map) [separator-1] menu-bar-separator)
-  (tool-bar-add-item-from-menu 'undo "undo" nil)
+  (tool-bar-add-item-from-menu 'undo "undo" nil
+                               :ns-symbol "arrow.uturn.backward")
   (define-key-after (default-value 'tool-bar-map) [separator-2] menu-bar-separator)
   (tool-bar-add-item-from-menu (lookup-key menu-bar-edit-menu [cut])
-			       "cut" nil :vert-only t)
+			       "cut" nil
+                               :ns-symbol "scissors" :vert-only t)
   (tool-bar-add-item-from-menu (lookup-key menu-bar-edit-menu [copy])
-			       "copy" nil :vert-only t)
+			       "copy" nil
+                               :ns-symbol "doc.on.doc" :vert-only t)
   (tool-bar-add-item-from-menu (lookup-key menu-bar-edit-menu [paste])
-			       "paste" nil :vert-only t)
+			       "paste" nil
+                               :ns-symbol "doc.on.clipboard" :vert-only t)
   (define-key-after (default-value 'tool-bar-map) [separator-3] menu-bar-separator)
   (tool-bar-add-item-from-menu 'isearch-forward "search"
-			       nil :label "Search" :vert-only t)
+			       nil
+                               :ns-symbol "magnifyingglass" :label "Search" :vert-only t)
   ;;(tool-bar-add-item-from-menu 'ispell-buffer "spell")
 
   ;; There's no icon appropriate for News and we need a command rather

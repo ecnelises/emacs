@@ -3116,6 +3116,15 @@ command @var{def}, and @var{key} is the fake function key symbol in the
 prefix keymap.  The remaining arguments @var{props} are additional
 property list elements to add to the menu item specification.
 
+On macOS 11 and later, the optional @code{:ns-symbol} property
+names an SF Symbol to display in the native frame tool bar.  Supply
+a short @code{:label} for accessibility.  Other platforms and systems
+without the named symbol use the regular image specification.
+@example
+(tool-bar-add-item "search" #'isearch-forward 'my-search
+                   :label "Search" :ns-symbol "magnifyingglass")
+@end example
+
 To define items in some local map, bind @code{tool-bar-map} with
 @code{let} around calls of this function:
 @example

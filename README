@@ -33,6 +33,12 @@ defaults apply before site and user init files, including under -Q.
 Batch processing keeps its existing settings.  See EVOLUTION.md for
 configuration examples and the migration from pending-delete-mode.
 
+Desktop toolbars start hidden.  Use M-x tool-bar-mode or put
+(tool-bar-mode 1) in your init file to restore them.  Android keeps
+its touch toolbar.  macOS uses SF Symbols when available, and GTK
+prefers symbolic icons from the desktop theme.  The regular image
+files remain available on all platforms.
+
 Interactive Tree-sitter modes for Bash, CSS, Elixir, HTML, JavaScript,
 JSDoc, JSON and Python can show text before highlighting is ready.
 Automatic background parsing starts at 1 MiB of accessible text,

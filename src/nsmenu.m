@@ -1172,27 +1172,40 @@ update_frame_tool_bar_1 (struct frame *f, EmacsToolbar *toolbar)
       if (NILP (helpObj))
         helpObj = TOOLPROP (TOOL_BAR_ITEM_CAPTION);
 
-      /* Ignore invalid image specifications.  */
-      if (!valid_image_p (image))
+      NSString *label = [NSString stringWithLispString:labelObj];
+      NSString *symbol = nil;
+      NSImage *icon = nil;
+#if defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MAX_ALLOWED >= 110000
+      Lisp_Object name = TOOLPROP (TOOL_BAR_ITEM_NS_SYMBOL);
+      if (STRINGP (name) && SCHARS (name))
+        if (@available (macOS 11.0, *))
+          {
+            symbol = [NSString stringWithLispString:name];
+            NSString *description = [label length] ? label
+              : [NSString stringWithLispString:TOOLPROP (TOOL_BAR_ITEM_CAPTION)];
+            icon = [NSImage imageWithSystemSymbolName:symbol
+                             accessibilityDescription:description];
+          }
+#endif
+      if (!icon)
         {
-          /* Don't log anything, GNUS makes invalid images all the time.  */
-          continue;
+          /* Older systems and third-party items keep their file images.  */
+          symbol = nil;
+          if (!valid_image_p (image))
+            continue;
+          img_id = lookup_image (f, image, -1);
+          img = IMAGE_FROM_ID (f, img_id);
+          prepare_image_for_display (f, img);
+          if (img->load_failed_p || img->pixmap == nil)
+            continue;
+          icon = img->pixmap;
         }
 
-      img_id = lookup_image (f, image, -1);
-      img = IMAGE_FROM_ID (f, img_id);
-      prepare_image_for_display (f, img);
-
-      if (img->load_failed_p || img->pixmap == nil)
-        {
-          NSLog (@"Could not prepare toolbar image for display.");
-          continue;
-        }
-
-      [toolbar addDisplayItemWithImage: img->pixmap
+      [toolbar addDisplayItemWithImage: icon
+                            symbolName: symbol
                                    idx: k++
                                    tag: i
-                             labelText: [NSString stringWithLispString:labelObj]
+                             labelText: label
                               helpText: [NSString stringWithLispString:helpObj]
                                enabled: enabled_p];
 #undef TOOLPROP
@@ -1306,7 +1319,8 @@ update_frame_tool_bar (struct frame *f)
     enablement == prevEnablement ? NO : YES;
 }
 
-- (void) addDisplayItemWithImage: (EmacsImage *)img
+- (void) addDisplayItemWithImage: (NSImage *)img
+                      symbolName: (NSString *)symbol
                              idx: (int)idx
                              tag: (int)tag
                        labelText: (NSString *)label
@@ -1316,8 +1330,10 @@ update_frame_tool_bar (struct frame *f)
   NSTRACE ("[EmacsToolbar addDisplayItemWithImage: ...]");
 
   /* 1) come up w/identifier */
-  NSString *identifier = [NSString stringWithFormat: @"%lu%@",
-                                   (unsigned long)[img hash], label];
+  /* AppKit can return a different image object on each symbol lookup.  */
+  NSString *identifier = symbol
+    ? [NSString stringWithFormat:@"sf:%@:%@", symbol, label]
+    : [NSString stringWithFormat:@"%lu%@", (unsigned long)[img hash], label];
   [activeIdentifiers addObject: identifier];
 
   /* 2) create / reuse item */

@@ -1349,8 +1349,8 @@ menus' visual appearance.
 @cindex mode, tool bar
 @cindex icons, toolbar
 
-  On graphical displays, Emacs puts a @dfn{tool bar} at the top of each
-frame, just below the menu bar.  This is a row of buttons with icons
+  On desktop graphical displays the @dfn{tool bar} starts hidden.
+On Android it starts visible.  The tool bar is a row of buttons with icons
 which you can click on with the mouse to invoke various commands.  Emacs
 can also optionally display a tool bar at the top of each window
 (@pxref{Window Tool Bar}).

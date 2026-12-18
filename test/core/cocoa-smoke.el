@@ -99,6 +99,36 @@
           (should (= loaded (image-cache-size))))
       (image-flush image))))
 
+(ert-deftest core-cocoa-toolbar-symbols ()
+  (let ((frame-inhibit-implied-resize t))
+    (should-not tool-bar-mode)
+    (should-not (core-cocoa-zoom-probe 'toolbar))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (switch-to-buffer (current-buffer))
+            (tool-bar-mode 1)
+            (redisplay t)
+            (let ((count (core-cocoa-zoom-probe 'toolbar))
+                  (symbols (core-cocoa-zoom-probe 'toolbar-symbols)))
+              (should (> count 0))
+              (when symbols
+                (should (>= symbols 6))
+                (use-local-map (make-sparse-keymap))
+                (define-key (current-local-map) [tool-bar cf-symbol]
+                            '(menu-item "Test symbol" ignore :ns-symbol "star"))
+                (define-key (current-local-map) [tool-bar cf-fallback]
+                            `(menu-item "Fallback" ignore
+                                        :ns-symbol "org.gnu.emacs.nonexistent"
+                                        :image (image :type gif :file ,core-cocoa-gif-file)))
+                (force-mode-line-update)
+                (redisplay t)
+                (should (= (+ 2 count) (core-cocoa-zoom-probe 'toolbar)))
+                (should (= (1+ symbols) (core-cocoa-zoom-probe 'toolbar-symbols)))))))
+      (tool-bar-mode -1)
+      (redisplay t))
+    (should-not (core-cocoa-zoom-probe 'toolbar))))
+
 (ert-deftest core-cocoa-toolbar-rebuild ()
   (let* ((frame (selected-frame))
          (lines (frame-parameter frame 'tool-bar-lines))
@@ -1886,7 +1916,8 @@
         (load-file (expand-file-name "../src/xdisp-tests.el" dir))
         (let* ((tests
                 (append (when (fboundp 'core-cocoa-input-probe)
-                          '(core-cocoa-toolbar core-cocoa-toolbar-rebuild core-cocoa-zoom
+                          '(core-cocoa-toolbar-symbols core-cocoa-toolbar
+                            core-cocoa-toolbar-rebuild core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
                             core-cocoa-font-catalog core-cocoa-supplementary-cascade

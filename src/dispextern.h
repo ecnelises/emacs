@@ -3462,6 +3462,10 @@ enum tool_bar_item_idx
   /* Image(s) to display.  This is either a single image specification
      or a vector of specifications.  */
   TOOL_BAR_ITEM_IMAGES,
+#ifdef NS_IMPL_COCOA
+  /* Optional system image name.  Retain IMAGES for fallback.  */
+  TOOL_BAR_ITEM_NS_SYMBOL,
+#endif
 
   /* The binding.  */
   TOOL_BAR_ITEM_BINDING,
