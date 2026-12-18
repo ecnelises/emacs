@@ -65,6 +65,10 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 /* Main thread only.  A newly queued frame can satisfy one flush
    while its command is in flight and the second slot is free.  */
 - (BOOL)consumeSubmittedFrame;
+/* A single rectangular clip and an unflipped text axis.  The callback
+   runs synchronously and is never retained by the presenter.  */
+- (BOOL)paintWave:(CGRect)rect color:(CGColorRef)color context:(CGContextRef)ctx
+             draw:(void (*)(void *))draw;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
 - (IOSurfaceRef)latestSurface;
 - (void)detach;

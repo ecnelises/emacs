@@ -9,11 +9,11 @@
 struct emacs_raster_cache;
 
 /* One synchronous draw on a BGRA clip.  The geometry contains only
-   initialized bytes and describes glyph positions relative to the clip.
+   initialized bytes and describes drawing positions relative to the clip.
    The caller owns the bitmap, geometry and draw context throughout.  */
 struct emacs_raster_run
 {
-  const void *font;
+  const void *resource;
   double scale;
   uint64_t ink;
   const void *geometry;
@@ -34,9 +34,9 @@ enum emacs_raster_result
 extern "C" {
 #endif
 
-/* One thread and color space per cache.  Font identities remain valid
+/* One thread and color space per cache.  Resource identities remain valid
    until the corresponding release.  Both callbacks may be null for
-   externally owned fonts.  */
+   externally owned resources.  */
 struct emacs_raster_cache *emacs_raster_create (void (*retain) (const void *),
                                                 void (*release) (const void *));
 void emacs_raster_destroy (struct emacs_raster_cache *);

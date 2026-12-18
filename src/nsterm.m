@@ -3573,20 +3573,20 @@ ns_get_glyph_string_clip_rect (struct glyph_string *s, NativeRectangle *nr)
   --------------------------------------------------------------------- */
 
 static void
-ns_draw_underwave (struct glyph_string *s, EmacsCGFloat width, EmacsCGFloat x)
+ns_draw_underwave (void *opaque)
 {
+  NSRect waveClip = *(NSRect *)opaque;
+  EmacsCGFloat x = NSMinX (waveClip);
   int wave_height = 3, wave_length = 2;
   int y, dx, dy, odd, xmax;
   NSPoint a, b;
-  NSRect waveClip;
 
   dx = wave_length;
   dy = wave_height - 1;
-  y =  s->ybase - wave_height + 3;
-  xmax = x + width;
+  y = NSMinY (waveClip);
+  xmax = NSMaxX (waveClip);
 
   /* Find and set clipping rectangle */
-  waveClip = NSMakeRect (x, y, width, wave_height);
   [[NSGraphicsContext currentContext] saveGraphicsState];
   NSRectClip (waveClip);
 
@@ -3680,7 +3680,8 @@ ns_fill_underline (struct glyph_string *s, enum face_underline_type style,
 
 static void
 ns_draw_text_decoration (struct glyph_string *s, struct face *face,
-                         NSColor *defaultCol, CGFloat width, CGFloat x)
+                         NSColor *defaultCol, CGFloat width, CGFloat x,
+                         bool single_clip)
 /* --------------------------------------------------------------------------
    Draw underline, overline, and strike-through on glyph string s.
    -------------------------------------------------------------------------- */
@@ -3702,7 +3703,20 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
               [color set];
             }
 
-          ns_draw_underwave (s, width, x);
+          NSRect wave = NSMakeRect (x, s->ybase, width, 3);
+          bool painted = false;
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+          if (single_clip && width >= 32)
+            {
+              EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (s->f) layer];
+              CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+              if ([layer glyphRunsForContext:ctx])
+                painted = [[layer metalPresenter] paintWave:wave color:color.CGColor
+                                                   context:ctx draw:ns_draw_underwave];
+            }
+#endif
+          if (!painted)
+            ns_draw_underwave (&wave);
           /* Keep the clipped end caps in the reference surface.  */
           if (width >= 12)
             ns_record_fill (s->f, NSMakeRect (x + 2, s->ybase, width - 4, 3),
@@ -4472,7 +4486,7 @@ ns_dumpglyphs_image (struct glyph_string *s, NSRect r)
     tdCol = [NSColor colorWithUnsignedLong: NS_FACE_FOREGROUND (face)];
 
   /* Draw underline, overline, strike-through.  */
-  ns_draw_text_decoration (s, face, tdCol, br.size.width, br.origin.x);
+  ns_draw_text_decoration (s, face, tdCol, br.size.width, br.origin.x, false);
 
   /* If we must draw a relief around the image, do it.  */
   if (s->img->relief
@@ -4647,7 +4661,7 @@ ns_draw_stretch_glyph_string (struct glyph_string *s, bool defer_decoration)
       fg_color = [NSColor colorWithUnsignedLong:
 			    NS_FACE_FOREGROUND (s->face)];
       ns_draw_text_decoration (s, s->face, fg_color,
-			       s->background_width, s->x);
+			       s->background_width, s->x, false);
     }
 }
 
@@ -4968,7 +4982,7 @@ ns_draw_scene (struct glyph_string *s)
             unsigned long fg = NS_FACE_FOREGROUND (s->face);
             NSColor *color = fg || kind == EMACS_RUN_STRETCH
               ? [NSColor colorWithUnsignedLong:fg] : FRAME_FOREGROUND_COLOR (s->f);
-            ns_draw_text_decoration (s, s->face, color, paint->width, paint->x);
+            ns_draw_text_decoration (s, s->face, color, paint->width, paint->x, n == 1);
           }
           break;
         }
@@ -5079,7 +5093,7 @@ ns_draw_glyph_string (struct glyph_string *s)
 			  : FRAME_FOREGROUND_COLOR (s->f));
 
 	  /* Draw underline, overline, strike-through. */
-	  ns_draw_text_decoration (s, s->face, col, s->width, s->x);
+	  ns_draw_text_decoration (s, s->face, col, s->width, s->x, false);
 	}
       }
 
@@ -5111,7 +5125,7 @@ ns_draw_glyph_string (struct glyph_string *s)
       fg_color = [NSColor colorWithUnsignedLong: NS_FACE_FOREGROUND (s->face)];
 
       ns_draw_text_decoration (s, s->face, fg_color,
-			       s->background_width, s->x);
+			       s->background_width, s->x, false);
     }
 
   ns_unfocus (s->f);

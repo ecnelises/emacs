@@ -9,9 +9,9 @@
 
 /* Samples belong to the main thread and one layer color space.  */
 static void
-retain_font (const void *font)
+retain_resource (const void *resource)
 {
-  CFRetain (font);
+  CFRetain (resource);
 }
 
 struct native_draw
@@ -120,7 +120,7 @@ static NSUInteger repairErrors;
   NSUInteger textureCreates, textureHits; /* Main thread, completed frames.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
-  NSUInteger replayed, validated;
+  NSUInteger replayed, validated, waveReplays;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged, partialRepeats;
   NSUInteger comparedTiles, bandTiles; /* Verification only.  */
@@ -167,6 +167,51 @@ static NSUInteger repairErrors;
   return self;
 }
 
+/* Identical wave phases at different origins can still produce
+   different antialiasing.  Key on the exact backing position and
+   source components as well as the source color space.  */
+- (BOOL)paintWave:(CGRect)rect color:(CGColorRef)color context:(CGContextRef)ctx
+             draw:(void (*)(void *))draw
+{
+  if (!cacheEnabled || failed || !color || CGColorGetPattern (color)
+      || CGColorGetAlpha (color) != 1 || CGColorGetNumberOfComponents (color) != 4
+      || rect.size.width < 32 || rect.size.width > 8192 || rect.size.height != 3
+      || !CGRectEqualToRect (rect, CGRectIntegral (rect))
+      || !CGRectContainsRect (CGContextGetClipBoundingBox (ctx), rect))
+    return NO;
+  CGAffineTransform t = CGContextGetCTM (ctx);
+  CGFloat scale = layer.contentsScale;
+  size_t height = CGBitmapContextGetHeight (ctx);
+  if ((scale != 1 && scale != 2) || t.a != scale || t.d != -scale
+      || t.b || t.c || t.tx || t.ty != height
+      || CGRectGetMinX (rect) < 0 || CGRectGetMinY (rect) < 0
+      || CGRectGetMaxX (rect) * scale > UINT32_MAX || height > UINT32_MAX
+      || CGRectGetMaxX (rect) * scale > CGBitmapContextGetWidth (ctx)
+      || CGRectGetMaxY (rect) * scale > height || CGBitmapContextGetBitsPerPixel (ctx) != 32)
+    return NO;
+  size_t x = rect.origin.x * scale, y = rect.origin.y * scale;
+  size_t stride = CGBitmapContextGetBytesPerRow (ctx);
+  CGContextFlush (ctx);
+  unsigned char *base = CGBitmapContextGetData (ctx);
+  if (!base)
+    return NO;
+  if (!samples)
+    samples = emacs_raster_create (retain_resource, CFRelease);
+  struct emacs_raster_run run = {
+    CGColorGetColorSpace (color), scale, ((uint64_t)y << 32) | x,
+    CGColorGetComponents (color), 4 * sizeof (CGFloat),
+    base + y * stride + x * 4, (size_t)rect.size.width * 4 * scale, 3 * scale, stride
+  };
+  struct native_draw native = {ctx, draw, &rect};
+  enum emacs_raster_result result
+    = emacs_raster_paint (samples, &run, verify, draw_native, &native);
+  if (result == EMACS_RASTER_REPLAY)
+    ++waveReplays;
+  else if (result == EMACS_RASTER_MISMATCH)
+    ++repairErrors;
+  return result != EMACS_RASTER_BYPASS;
+}
+
 /* The mac-ct context has already flipped its text axis.  Map a single
    integral clip back to top-down backing rows.  Fail open to the font
    driver for unusual transforms and large or very short runs.  */
@@ -210,7 +255,7 @@ static NSUInteger repairErrors;
     return NO;
   base += y * stride + x * 4;
   if (!samples)
-    samples = emacs_raster_create (retain_font, CFRelease);
+    samples = emacs_raster_create (retain_resource, CFRelease);
   struct emacs_raster_run raster = {
     font, scale, ink, relative, count * sizeof *glyphs,
     base, row, rows, stride
@@ -297,7 +342,7 @@ static NSUInteger repairErrors;
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
            @(comparedTiles), @(bandTiles), @(partialRepeats),
-           @(textureCreates), @(textureHits), @(asyncFlushes)];
+           @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays)];
 }
 
 static struct emacs_surface_layout

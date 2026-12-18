@@ -793,6 +793,85 @@
               (should (= (core-metal-checked restored)
                          (core-metal-completed restored))))))))))
 
+(defun core-cocoa-measure-wave-replay ()
+  "Measure forced redraws of long decorated runs in an atlas window."
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil truncate-lines t)
+      (dotimes (i 16)
+        (insert (make-string (% i 4) 32)
+                (propertize (make-string 54 32) 'face
+                            (if (zerop (% i 2))
+                                '(:underline (:style wave :color "red"))
+                              '(:background "yellow" :underline (:style wave :color "blue"))))
+                "\n"))
+      (goto-char 1)
+      (redisplay t)
+      (let* ((before (core-cocoa-drain-atlas)) (after before) times)
+        (dotimes (_ 21)
+          (let ((start (current-time)))
+            (redraw-frame)
+            (redisplay t)
+            (push (* 1000 (float-time (time-since start))) times))
+          (setq after (core-cocoa-drain-atlas after)))
+        (princ (format "Wave redraw median %.3f ms, %d GPU decorations\n"
+                       (nth 10 (sort times #'<))
+                       (- (core-metal-decorations after) (core-metal-decorations before)))
+               'external-debugging-output)
+        (princ (format "Wave replays %d errors %d pixels %s\n"
+                       (- (core-metal-wave-replays after) (core-metal-wave-replays before))
+                       (- (core-metal-errors after) (core-metal-errors before))
+                       (secure-hash 'sha256 (core-cocoa-text-pixels t)))
+               'external-debugging-output)
+        (list before after)))))
+
+(ert-deftest core-cocoa-metal-wave-replay ()
+  (pcase-let ((`(,before ,after) (core-cocoa-measure-wave-replay)))
+    (should (> (core-metal-wave-replays after) (core-metal-wave-replays before)))
+    (should (zerop (core-metal-errors after)))
+    (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+      (should (= (core-metal-checked after) (core-metal-completed after))))))
+
+(ert-deftest core-cocoa-metal-wave-changes ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (let (previous original)
+        ;; Each transition changes exactly one of the phase, ink or
+        ;; underlying pixels.  Return to the initial run at the end.
+        (dolist (spec '((4 "red" "white" 32)
+                        (5 "red" "white" 32)
+                        (5 "blue" "white" 32)
+                        (5 "blue" "yellow" 32)
+                        (5 "blue" "yellow" ?g)
+                        (4 "red" "white" 32)))
+          (pcase-let ((`(,offset ,color ,background ,char) spec))
+            (erase-buffer)
+            (insert (propertize " " 'display `(space :width (,offset)))
+                    (propertize (make-string 24 char) 'face
+                                `(:background ,background
+                                  :underline (:style wave :color ,color)))
+                    "\n")
+            (goto-char 1)
+            (redisplay t)
+            (let* ((before (core-cocoa-drain-atlas))
+                   (hash (secure-hash 'sha256 (core-cocoa-text-pixels))))
+              (should-not (equal previous hash))
+              (unless original (setq original hash))
+              (setq previous hash)
+              (redraw-frame)
+              (redisplay t)
+              (let ((after (core-cocoa-drain-atlas before)))
+                (should (zerop (core-metal-errors after)))
+                (should (> (core-metal-wave-replays after)
+                           (core-metal-wave-replays before)))
+                (should (equal hash (secure-hash 'sha256 (core-cocoa-text-pixels))))))))
+        (should (equal previous original))))))
+
 (defun core-cocoa-measure-decorations ()
   "Return verified Metal wave and relief counts for eleven redraws each."
   (save-window-excursion
@@ -1956,6 +2035,8 @@
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
+                            core-cocoa-metal-wave-changes
+                            core-cocoa-metal-wave-replay
                             core-cocoa-metal-waves-and-relief
                             core-cocoa-metal-patterns
                             core-cocoa-forced-row-reuse

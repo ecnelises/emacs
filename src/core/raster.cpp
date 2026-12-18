@@ -16,7 +16,7 @@ using bytes = std::unique_ptr<unsigned char[]>;
 
 struct sample
 {
-  const void *font;
+  const void *resource;
   uint64_t ink;
   double scale;
   size_t hash, length, row, rows, input_stride, first, end;
@@ -34,7 +34,7 @@ struct sample
 
   bool matches (const emacs_raster_run &r, size_t key) const
   {
-    if (hash != key || font != r.font || ink != r.ink || scale != r.scale
+    if (hash != key || resource != r.resource || ink != r.ink || scale != r.scale
         || length != r.geometry_bytes || rows != r.rows || row != r.row_bytes
         || std::memcmp (geometry.get (), r.geometry, length))
       return false;
@@ -47,7 +47,7 @@ struct sample
 
   bool capture (const emacs_raster_run &r, size_t key)
   {
-    font = r.font;
+    resource = r.resource;
     ink = r.ink;
     scale = r.scale;
     hash = key;
@@ -130,7 +130,7 @@ struct emacs_raster_cache
     auto &old = entries[--count];
     used -= old->cost ();
     if (release)
-      release (old->font);
+      release (old->resource);
     old.reset ();
   }
 
@@ -167,7 +167,7 @@ emacs_raster_result
 emacs_raster_paint (emacs_raster_cache *cache, const emacs_raster_run *run,
                     bool verify, void (*draw) (void *), void *context)
 {
-  if (!cache || !run || !draw || !run->font || !run->pixels || !run->geometry
+  if (!cache || !run || !draw || !run->resource || !run->pixels || !run->geometry
       || !std::isfinite (run->scale) || run->scale <= 0
       || !run->geometry_bytes || run->geometry_bytes > 4096
       || !run->rows || run->rows > 256 || !run->row_bytes || run->row_bytes % 4
@@ -200,7 +200,7 @@ emacs_raster_paint (emacs_raster_cache *cache, const emacs_raster_run *run,
   if (!fresh->finish (r))
     return EMACS_RASTER_DRAWN;
   if (cache->retain)
-    cache->retain (r.font);
+    cache->retain (r.resource);
   while (cache->count == capacity || cache->used + fresh->cost () > budget)
     cache->evict ();
   cache->used += fresh->cost ();

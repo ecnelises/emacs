@@ -5843,6 +5843,45 @@ lookups and pixel copies and excludes waiting for GPU completion and
 visible display. The default Cocoa path and full-copy Metal mode remain
 unchanged.
 
+### Reusing wave strokes
+
+Atlas mode shares the layer's bounded text raster cache with wave
+underlines. Each wave uses the source color space as the retained
+resource, its exact four color components, backing scale, absolute
+pixel origin, dimensions and every input pixel in the three-point
+band. A hit avoids the per-segment Cocoa strokes. Native drawing still
+handles first use, changed backgrounds and descenders, short runs,
+split or partial clips and unusual transforms. Detaching the layer
+releases both kinds of resource. The existing
+`EMACS_COCOA_RASTER_CACHE=0` switch also disables wave reuse in atlas
+mode. No Elisp or Scheme migration is needed.
+
+Keep the full origin in the key. An earlier experiment using only the
+horizontal phase produced 42 pixel mismatches in the repeated redraw
+fixture in the full verification suite. With absolute coordinates all
+336 repeated strokes matched fresh Cocoa draws. The tests also change
+the horizontal origin by one point, ink, background and underlying text.
+Build the current probe alongside the test because the status list now
+includes a separate wave replay counter.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+EMACS_COCOA_METAL=atlas out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  -l "$PWD/test/core/cocoa-smoke.el" \
+  --eval '(progn (core-cocoa-measure-wave-replay) (kill-emacs 0))'
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+On macOS ARM64, two runs per build in old/new/new/old order measured
+21 forced redraws of 16 long decorated rows. Main-thread medians were
+10.024 and 10.307 ms at 004cfc17310 and 6.053 and 5.875 ms with reuse.
+The four full-height 340-point strip hashes matched. Each run submitted
+336 wave decorations. The separate verification suite checked 293
+frames with no visible presentations. This workload measures repeated
+drawing at fixed positions. Cold draws, scrolling to different origins
+and visible presentation latency remain separate work.
+
 ### Measuring CPU surface repair
 
 Each cached Metal surface tracks up to 64 by 64 stale tiles in 512 bytes.
