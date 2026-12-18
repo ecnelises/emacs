@@ -3178,20 +3178,17 @@ emacs_rope_match_bytes (const emacs_rope *base, size_t offset,
   return true;
 }
 
-// Compare one independently validated file block against the source at
-// equal distances from either end.  The two matches may overlap.  The
-// caller clips them after it knows the full decoded character count.
+// A backward comparison starts just before each exclusive endpoint.
+// The caller bounds LIMIT by the bytes available in both directions.
 static size_t
 matching_bytes (const emacs_rope &base, const emacs_rope &part,
-                size_t distance, bool backward)
+                size_t xoff, size_t yoff, size_t limit, bool backward)
 {
-  if (distance >= base.index.bytes ())
-    return 0;
-  size_t n = 0, limit = std::min (base.index.bytes () - distance, part.index.bytes ());
+  size_t n = 0;
   while (n < limit)
     {
-      size_t a = backward ? base.index.bytes () - distance - n - 1 : distance + n;
-      size_t b = backward ? part.index.bytes () - n - 1 : n;
+      size_t a = backward ? xoff - n - 1 : xoff + n;
+      size_t b = backward ? yoff - n - 1 : yoff + n;
       size_t lo, hi, start, end;
       auto x = emacs_rope_leaf (&base, a, &lo, &hi);
       auto y = emacs_rope_leaf (&part, b, &start, &end);
@@ -3204,7 +3201,7 @@ matching_bytes (const emacs_rope &base, const emacs_rope &part,
           x -= step - 1;
           y -= step - 1;
         }
-      if (std::memcmp (x, y, step))
+      if (x != y && std::memcmp (x, y, step))
         {
           for (size_t i = 0; i < step; ++i)
             {
@@ -3218,6 +3215,36 @@ matching_bytes (const emacs_rope &base, const emacs_rope &part,
   return n;
 }
 
+size_t
+emacs_rope_common_edge (const emacs_rope *a, size_t first,
+                        const emacs_rope *b, size_t second,
+                        size_t count, bool backward)
+{
+  size_t ax, ay, bx, by;
+  if (!count || !emacs_rope_byte_offset (a, first, &ax)
+      || !emacs_rope_byte_offset (b, second, &bx)
+      || count > a->index.characters () - first
+      || count > b->index.characters () - second
+      || !emacs_rope_byte_offset (a, first + count, &ay)
+      || !emacs_rope_byte_offset (b, second + count, &by))
+    return 0;
+  size_t bytes = matching_bytes (*a, *b, backward ? ay : ax, backward ? by : bx,
+                                 std::min (ay - ax, by - bx), backward);
+  if (bytes == ay - ax && bytes == by - bx)
+    return count;
+  // A mismatch can split a scalar.  Count only complete characters
+  // on the matched side, including for two-byte internal escapes.
+  size_t cut = backward ? ay - bytes : ax + bytes;
+  size_t pos, byte;
+  if (!emacs_rope_character_at_byte (a, cut, &pos))
+    std::abort ();
+  if (!backward)
+    return pos - first;
+  if (!emacs_rope_byte_offset (a, pos, &byte))
+    std::abort ();
+  return first + count - pos - (byte != cut);
+}
+
 emacs_rope_match
 emacs_rope_match_block (const emacs_rope *base, const emacs_rope *part,
                         size_t before, size_t after)
@@ -3225,8 +3252,11 @@ emacs_rope_match_block (const emacs_rope *base, const emacs_rope *part,
   emacs_rope_match result {};
   if (!base || !part || !part->index.bytes ())
     return result;
-  size_t left = matching_bytes (*base, *part, before, false);
-  size_t right = matching_bytes (*base, *part, after, true);
+  size_t n = base->index.bytes (), m = part->index.bytes ();
+  size_t left = before >= n ? 0
+    : matching_bytes (*base, *part, before, 0, std::min (n - before, m), false);
+  size_t right = after >= n ? 0
+    : matching_bytes (*base, *part, n - after, m, std::min (n - after, m), true);
   size_t cut = part->index.bytes () - right;
   // Round an incomplete prefix down and an incomplete suffix up.
   size_t first, byte;

@@ -1200,8 +1200,12 @@ receives only the low eight bits of each character, including zero for
 See [cross-buffer conversion measurements](BUFFER.md#copying-into-a-buffer-without-a-root).
 
 `replace-buffer-contents` and `replace-region-contents` can now compare
-live Unicode versions directly. Each changed range publishes a new root
-before after-change hooks. The source gap stays put when reading a
+live Unicode and escaped-byte versions directly. They skip equal
+prefixes and suffixes before allocating the diff workspace. If a timed
+comparison expires, a vector source now contributes only its specified
+range. Pass the buffer itself to request all accessible text. See
+[diff timings and memory](BUFFER.md#comparing-and-replacing-live-ranges).
+Each changed range publishes a new root before after-change hooks. The source gap stays put when reading a
 different buffer. Replacement can signal an error if the source dies,
 its range becomes invalid or text changes during undo preparation.
 Keep fontification hooks from changing either buffer's text during

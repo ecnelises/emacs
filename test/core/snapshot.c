@@ -208,6 +208,8 @@ mixed_storage (void)
   struct emacs_rope *plain = emacs_rope_storage_substitute (
     mixed, at, at + 2, disk + at, accent, 2, &first, &after, &n);
   CHECK (plain && !emacs_rope_has_byte8 (plain) && first == at && after == at + 2);
+  CHECK (emacs_rope_common_edge (mixed, 0, plain, 0, size + 1, false) == at);
+  CHECK (emacs_rope_common_edge (mixed, 0, plain, 0, size + 1, true) == size - at);
   CHECK (emacs_rope_shared_pages (plain));
   CHECK (!emacs_rope_substitute (plain, at, at + 2, accent, disk + at, 2,
                                  &first, &after, &n));
@@ -803,6 +805,10 @@ block_matching (void)
             }
           else
             CHECK (m.prefix == size - 5 && m.suffix == size - 5 && m.origin == before);
+          CHECK (emacs_rope_common_edge (base, before, part, 0, size - 5, false)
+                 == m.prefix);
+          CHECK (emacs_rope_common_edge (base, before, part, 0, size - 5, true)
+                 == m.suffix);
           m = emacs_rope_match_block (base, part, SIZE_MAX, SIZE_MAX);
           CHECK (!m.prefix && !m.suffix);
           emacs_rope_release (part);
@@ -814,6 +820,12 @@ block_matching (void)
   struct emacs_rope *x = emacs_rope_from_utf8 (a, 3, &allocated);
   struct emacs_rope *y = emacs_rope_from_utf8 (b, 3, &allocated);
   CHECK (x && y);
+  CHECK (!emacs_rope_common_edge (x, 0, y, 0, 1, true));
+  CHECK (!emacs_rope_common_edge (x, 0, y, 0, 1, false));
+  CHECK (!emacs_rope_common_edge (x, 0, x, 0, SIZE_MAX, true));
+  CHECK (!emacs_rope_common_edge (x, 0, x, SIZE_MAX, 1, false));
+  CHECK (!emacs_rope_common_edge (NULL, 0, x, 0, 1, true));
+  CHECK (emacs_rope_common_edge (x, 0, x, 0, 1, true) == 1);
   struct emacs_rope_match m = emacs_rope_match_block (x, y, 0, 0);
   CHECK (!m.prefix && !m.suffix);
   emacs_rope_release (x);

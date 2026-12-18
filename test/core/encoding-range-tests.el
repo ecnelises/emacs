@@ -8,6 +8,82 @@
 (require 'ert)
 (require 'ert-x)
 
+(ert-deftest core-rope-diff-middle ()
+  (let* ((raw (string (unibyte-char-to-multibyte 255)))
+         (prefix (concat (make-string 65536 ?𠀀) raw))
+         (suffix (concat raw (make-string 65537 ?字)))
+         (old (concat prefix "漢" suffix))
+         (new (concat prefix "語a" suffix))
+         (source (generate-new-buffer " *diff-source*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer source
+            (insert "XXX" new "YYY")
+            (put-text-property 65541 65543 'face 'italic))
+          (with-temp-buffer
+            (insert "[" old "]")
+            (narrow-to-region 2 (1- (point-max)))
+            (put-text-property 2 4 'face 'bold)
+            (goto-char 65545)
+            (buffer-enable-undo)
+            (let ((m (copy-marker 65546)) before after
+                  (jank-profiler-enabled t))
+              (jank-profiler-reset)
+              (let ((before-change-functions
+                     (list (lambda (&rest args) (push args before))))
+                    (after-change-functions
+                     (list (lambda (&rest args) (push args after)))))
+                (should (replace-region-contents
+                         2 (point-max) (vector source 4 (+ 4 (length new))))))
+              (should (equal before (list (list 2 (+ 2 (length old))))))
+              (should (equal after (list (list 2 (+ 2 (length new)) (length old)))))
+              (should-not (assq 'rope-materialize (jank-profiler-summary)))
+              (should (internal--buffer-view-deferred-p t))
+              (should (with-current-buffer source (internal--buffer-view-deferred-p t)))
+              (should (equal (buffer-string) new))
+              (should (eq (get-text-property 2 'face) 'bold))
+              (should (eq (get-text-property 65539 'face) 'italic))
+              (should (= (point) 65546))
+              (should (= m 65547))
+              (primitive-undo 1 buffer-undo-list)
+              (should (equal (buffer-string) old)))))
+      (kill-buffer source))))
+
+(ert-deftest core-rope-diff-timeout-vector ()
+  (let ((source (generate-new-buffer " *diff-timeout*"))
+        (prefix (make-string 65539 ?漢)))
+    (unwind-protect
+        (progn
+          (with-current-buffer source (insert "XXX" prefix "bYYY"))
+          (with-temp-buffer
+            (insert "[" prefix "a]")
+            (should-not (replace-region-contents
+                         2 (1- (point-max)) (vector source 4 (+ 5 (length prefix))) 0.0))
+            (should (equal (buffer-string) (concat "[" prefix "b]")))))
+      (kill-buffer source))))
+
+(ert-deftest core-rope-diff-ranges ()
+  (let ((state (cl-make-random-state 88265))
+        (alphabet (vector ?a ?a ?漢 ?𠀀 ?𠀁 ?\n ?é (unibyte-char-to-multibyte 191))))
+    (cl-flet ((sample ()
+                (apply #'string (cl-loop repeat (cl-random 24 state)
+                                         collect (aref alphabet (cl-random 8 state))))))
+      (dotimes (_ 400)
+        (let* ((left (concat "前" (sample)))
+               (right (concat (sample) "後"))
+               (old (concat left (sample) right))
+               (new (concat left (sample) right))
+               ranges)
+          (dolist (gap '(t nil))
+            (with-temp-buffer
+              (when gap (core-test-use-gap))
+              (insert "[" old "]")
+              (narrow-to-region 2 (1- (point-max)))
+              (push (internal--region-changes new) ranges)
+              (should (replace-region-contents 2 (point-max) new))
+              (should (equal (buffer-string) new))))
+          (should (equal (car ranges) (cadr ranges))))))))
+
 (defun core-mixed-exchange--run (gap fixed)
   (with-temp-buffer
     (when gap (core-test-use-gap))

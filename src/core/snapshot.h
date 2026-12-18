@@ -271,6 +271,13 @@ bool emacs_rope_match_bytes (const struct emacs_rope *base, size_t offset,
                              const unsigned char *data, size_t bytes,
                              size_t *origin, size_t *characters);
 
+/* Equal prefix (or suffix when BACKWARD) of two COUNT-character ranges.
+   Offsets and result count characters.  Invalid ranges return zero.
+   Both roots may contain internal byte escapes.  */
+size_t emacs_rope_common_edge (const struct emacs_rope *a, size_t first,
+                               const struct emacs_rope *b, size_t second,
+                               size_t count, bool backward);
+
 /* Match a decoded block with BEFORE and AFTER bytes elsewhere in the
    stream.  PREFIX and SUFFIX count complete scalars and can overlap.
    ORIGIN is the source character offset for a full suffix match.  */

@@ -3098,7 +3098,7 @@ diff_cursor_for (struct buffer *b)
     .buffer = b,
     .single_byte = BUF_ZV (b) == BUF_ZV_BYTE (b),
 #ifdef EMACS_CORE
-    .root = buffer_text_rope (b),
+    .root = buffer_storage_rope (b),
 #endif
   };
 }
@@ -3205,6 +3205,40 @@ copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, in
       out[i] = BUF_FETCH_CHAR_AS_MULTIBYTE (buf, pos);
       pos += multi ? BYTES_BY_CHAR_HEAD (BUF_FETCH_BYTE (buf, pos)) : 1;
     }
+}
+
+#ifdef EMACS_CORE
+/* Match the same initial diagonals as compareseq before sizing its
+   workspace.  Return to C for interrupts and deadlines between runs.  */
+static ptrdiff_t
+diff_common_edge (struct context *ctx, ptrdiff_t a, ptrdiff_t b,
+                  ptrdiff_t length, bool backward)
+{
+  ptrdiff_t matched = 0;
+  while (matched < length)
+    {
+      ptrdiff_t n = min (length - matched, 65536);
+      ptrdiff_t offset = backward ? length - matched - n : matched;
+      ptrdiff_t step = emacs_rope_common_edge (
+        ctx->a.root, a - BEG + offset, ctx->b.root, b - BEG + offset,
+        n, backward);
+      matched += step;
+      maybe_quit ();
+      if (compareseq_early_abort (ctx))
+        return -1;
+      if (step != n)
+        break;
+    }
+  return matched;
+}
+#endif
+
+static bool
+diff_compare (struct context *ctx, ptrdiff_t size_a, ptrdiff_t size_b)
+{
+  if (sys_setjmp (ctx->jmp))
+    return true;
+  return compareseq (0, size_a, 0, size_b, false, ctx);
 }
 
 static Lisp_Object replace_region_1 (Lisp_Object, Lisp_Object, Lisp_Object,
@@ -3385,19 +3419,7 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
 
   specpdl_ref count = SPECPDL_INDEX ();
 
-  ptrdiff_t diags = size_a + size_b + 3;
-  ptrdiff_t del_bytes = size_a / CHAR_BIT + 1;
-  ptrdiff_t ins_bytes = size_b / CHAR_BIT + 1;
-  ptrdiff_t *buffer;
-  ptrdiff_t bytes_needed;
-  if (ckd_mul (&bytes_needed, diags, 2 * sizeof *buffer)
-      || ckd_add (&bytes_needed, bytes_needed, del_bytes + ins_bytes))
-    memory_full (SIZE_MAX);
   USE_SAFE_ALLOCA;
-  buffer = SAFE_ALLOCA (bytes_needed);
-  unsigned char *deletions_insertions = memset (buffer + 2 * diags, 0,
-						del_bytes + ins_bytes);
-
   /* The rest of the code is not prepared to handle a string SOURCE.  */
   if (!b)
     {
@@ -3419,41 +3441,69 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
     .b = diff_cursor_for (b),
     .beg_a = min_a,
     .beg_b = min_b,
-    .deletions = deletions_insertions,
-    .insertions = deletions_insertions + del_bytes,
-    .fdiag = buffer + size_b + 1,
-    .bdiag = buffer + diags + size_b + 1,
     .heuristic = true,
     .too_expensive = too_expensive,
     .time_limit = time_limit,
   };
 
-  if (compare_only && (!ctx.a.single_byte || !ctx.b.single_byte))
+  ptrdiff_t total_a = size_a, total_b = size_b;
+  bool expired = false;
+#ifdef EMACS_CORE
+  if (ctx.a.root && ctx.b.root)
+    {
+      ptrdiff_t prefix = diff_common_edge (&ctx, min_a, min_b,
+                                            min (size_a, size_b), false);
+      ptrdiff_t n = prefix < 0 ? 0 : min (size_a, size_b) - prefix;
+      ptrdiff_t suffix = diff_common_edge (&ctx, min_a + size_a - n,
+                                           min_b + size_b - n, n, true);
+      expired = prefix < 0 || suffix < 0;
+      if (expired)
+        size_a = size_b = 0;
+      else
+        {
+          size_a -= prefix + suffix;
+          size_b -= prefix + suffix;
+          ctx.beg_a += prefix;
+          ctx.beg_b += prefix;
+        }
+    }
+#endif
+
+  ptrdiff_t diags = size_a + size_b + 3;
+  ptrdiff_t del_bytes = size_a / CHAR_BIT + 1;
+  ptrdiff_t ins_bytes = size_b / CHAR_BIT + 1;
+  ptrdiff_t *buffer;
+  ptrdiff_t bytes_needed;
+  if (ckd_mul (&bytes_needed, diags, 2 * sizeof *buffer)
+      || ckd_add (&bytes_needed, bytes_needed, del_bytes + ins_bytes))
+    memory_full (SIZE_MAX);
+  buffer = SAFE_ALLOCA (bytes_needed);
+  unsigned char *deletions_insertions = memset (buffer + 2 * diags, 0,
+						del_bytes + ins_bytes);
+
+  ctx.deletions = deletions_insertions;
+  ctx.insertions = deletions_insertions + del_bytes;
+  ctx.fdiag = buffer + size_b + 1;
+  ctx.bdiag = buffer + diags + size_b + 1;
+
+  if (size_a && size_b && compare_only
+      && (!ctx.a.single_byte || !ctx.b.single_byte))
     {
       /* Only internal--region-changes bounds both inputs to one draft.
          Leave general replace-region-contents memory use unchanged.  */
       SAFE_NALLOCA (ctx.chars_a, 1, size_a + size_b);
       ctx.chars_b = ctx.chars_a + size_a;
-      copy_diff_chars (&ctx.a, min_a, size_a, ctx.chars_a);
-      copy_diff_chars (&ctx.b, min_b, size_b, ctx.chars_b);
+      copy_diff_chars (&ctx.a, ctx.beg_a, size_a, ctx.chars_a);
+      copy_diff_chars (&ctx.b, ctx.beg_b, size_b, ctx.chars_b);
     }
 
-  /* compareseq requires indices to be zero-based.  We add BEGV back
-     later.  */
-  bool early_abort;
-  if (! sys_setjmp (ctx.jmp))
-    early_abort = compareseq (0, size_a, 0, size_b, false, &ctx);
-  else
-    early_abort = true;
-
-  if (early_abort)
+  if (expired || diff_compare (&ctx, size_a, size_b))
     {
       if (compare_only)
         return SAFE_FREE_UNBIND_TO (count, Qt);
       Lisp_Object src = CALLN (Fvector, source_buffer,
-			       make_fixnum (BUF_BEGV (b)),
-			       make_fixnum (BUF_ZV (b)));
-      replace_range (min_a, min_a + size_a, src, true, false, inh);
+                               make_fixnum (min_b), make_fixnum (min_b + total_b));
+      replace_range (min_a, min_a + total_a, src, true, false, inh);
       SAFE_FREE_UNBIND_TO (count, Qnil);
       return Qnil;
     }
@@ -3471,7 +3521,7 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
      modification hooks, because then they don't want that.  */
   if (!compare_only && !inhibit_modification_hooks)
     {
-      prepare_to_modify_buffer (min_a, min_a + size_a, NULL);
+      prepare_to_modify_buffer (min_a, min_a + total_a, NULL);
       specbind (Qinhibit_modification_hooks, Qt);
       modification_hooks_inhibited = true;
     }
@@ -3491,16 +3541,16 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
       if ((i > 0 && bit_is_set (ctx.deletions, i - 1))
 	  || (j > 0 && bit_is_set (ctx.insertions, j - 1)))
 	{
-          ptrdiff_t end_a = min_a + i;
-          ptrdiff_t end_b = min_b + j;
+          ptrdiff_t end_a = ctx.beg_a + i;
+          ptrdiff_t end_b = ctx.beg_b + j;
           /* Find the beginning of the current change run.  */
 	  while (i > 0 && bit_is_set (ctx.deletions, i - 1))
             --i;
 	  while (j > 0 && bit_is_set (ctx.insertions, j - 1))
             --j;
 
-          ptrdiff_t beg_a = min_a + i;
-          ptrdiff_t beg_b = min_b + j;
+          ptrdiff_t beg_a = ctx.beg_a + i;
+          ptrdiff_t beg_b = ctx.beg_b + j;
           eassert (beg_a <= end_a);
           eassert (beg_b <= end_b);
           eassert (beg_a < end_a || beg_b < end_b);
@@ -3508,9 +3558,10 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
             {
               if (++change_count > 512)
                 return SAFE_FREE_UNBIND_TO (count, Qt);
-              Lisp_Object range = CALLN (Fvector, make_fixnum (i),
+              Lisp_Object range = CALLN (Fvector, make_fixnum (beg_a - min_a),
                                          make_fixnum (end_a - min_a),
-                                         make_fixnum (j), make_fixnum (end_b - min_b));
+                                         make_fixnum (beg_b - min_b),
+                                         make_fixnum (end_b - min_b));
               changes = Fcons (range, changes);
             }
           else
@@ -3530,8 +3581,8 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
 
   if (modification_hooks_inhibited)
     {
-      signal_after_change (min_a, size_a, size_b);
-      update_compositions (min_a, min_a + size_b, CHECK_INSIDE);
+      signal_after_change (min_a, total_a, total_b);
+      update_compositions (min_a, min_a + total_b, CHECK_INSIDE);
       /* We've locked the buffer's file above in
 	 prepare_to_modify_buffer; if the buffer is unchanged at this
 	 point, i.e. no insertions or deletions have been made, unlock

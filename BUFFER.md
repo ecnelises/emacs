@@ -2058,12 +2058,55 @@ with zero payload bytes copied into the published root.
 
 ## Comparing and replacing live ranges
 
-The editor's diff keeps a cursor per Unicode root during comparison.
-Adjacent comparisons advance or back up within a leaf. A jump or leaf
-crossing seeks by scalar index. When both accessible prefixes are ASCII,
-the cursor indexes bytes from the leaf origin. A bounded draft comparison
-can still predecode character arrays. The general diff still allocates
-diagonals and change bitmaps proportional to the input lengths.
+When both buffers have current storage roots, the editor first removes
+the common prefix and then the nonoverlapping common suffix from the
+comparison. This follows the same order as the first two loops of
+`compareseq`. The C++ reader skips identical spans by address and
+compares independent leaf spans by bytes. A mismatch inside a scalar
+excludes the whole character on either side, including a byte escape.
+Every 65,536 characters or sooner the C caller can quit or enforce the
+deadline. A timeout replaces the original destination range with exactly
+the requested source range, including vector bounds.
+
+Only the remaining middle needs diagonals and change bitmaps. A bounded
+draft comparison can predecode that middle. For other comparisons the
+editor keeps a cursor per storage root. Adjacent comparisons advance or
+back up within a leaf. A jump or leaf crossing seeks by character index.
+When both accessible prefixes are ASCII, the cursor indexes bytes from
+the leaf origin. Draft results are relative to the original inputs.
+Before and after hooks still receive the original full replacement bounds.
+The working set can still scale with both input lengths when changes
+span the entire document or either root is missing.
+
+On this Mac the following median command times cover three fresh pairs
+of independent buffers per row, with undo and profiling enabled. Two
+equal runs of supplementary Han surround 漢 in the destination and 語a
+in the source. The outermost characters are 前 or an escaped 255. Neither
+version reported writable view materialization. In the 100 MiB case the
+two diagonal arrays and bitmaps requested about 806 MiB before trimming
+and 98 bytes afterwards on a 64-bit build. Those are allocation sizes,
+not measured resident memory.
+
+| Interior | Outer characters | Before (ms) | After (ms) |
+| --- | --- | ---: | ---: |
+| 1 MiB | Unicode | 1.918 | 0.035 |
+| 1 MiB | Escaped | 10.744 | 0.030 |
+| 100 MiB | Unicode | 184.258 | 3.238 |
+| 100 MiB | Escaped | 2256.629 | 3.259 |
+
+A separate shared-storage trial doubled a single MiB ten times and
+compared two logical GiB documents with the same midpoint change. The
+command took 6.289 ms. Peak process RSS including setup and undo was
+29,900,800 bytes. The shared fixture measures reuse of existing leaves.
+It does not measure reading two independent GiB files from disk.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (size '(1 100)) (dolist (mixed '(nil t))
+            (core-benchmark-region-diff size mixed)))"
+/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch \
+  -l test/core/transaction-benchmark.el -f core-benchmark-shared-diff
+```
 
 `emacs_rope_replace_range` builds a root from the destination prefix,
 the selected source range and the destination suffix. Insertion is the
