@@ -939,6 +939,39 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-metal-async-flush ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format nil)
+      (insert "入力 ")
+      (redisplay t)
+      (core-cocoa-metal-probe 'scroll-setup)
+      (let ((before (core-cocoa-drain-atlas)))
+        ;; Exercise the normal event loop between asynchronous offers.
+        ;; Each posted key must remain readable through the next flush.
+        (dotimes (_ 6)
+          (insert "中")
+          (redisplay t)
+          (should (core-cocoa-post-key))
+          (redisplay t)
+          (should (eq (read-event nil nil 2) ?a))
+          (core-cocoa-drain-atlas))
+        (let* ((after (core-cocoa-drain-atlas before))
+               (flushes (- (core-metal-async-flushes after)
+                           (core-metal-async-flushes before)))
+               (frames (- (core-metal-submitted after)
+                          (core-metal-submitted before))))
+          (princ (format "Metal asynchronous flushes %d of %d, display %S\n"
+                         flushes frames (core-cocoa-metal-probe 'display-state))
+                 'external-debugging-output)
+          (should (<= flushes frames))
+          (when (= 1 (nth 1 (core-cocoa-metal-probe 'display-state)))
+            (should (> flushes 0)))
+          (should (zerop (core-metal-errors after)))
+          (should (internal--buffer-view-deferred-p)))))))
+
 (ert-deftest core-cocoa-jank-frame ()
   (require 'cf-emacs-refactoring)
   (save-window-excursion
@@ -1773,7 +1806,7 @@
                             core-cocoa-metal-region core-cocoa-metal-solids
                             core-cocoa-forced-row-reuse
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
-                            core-cocoa-metal-scroll-batches))
+                            core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))

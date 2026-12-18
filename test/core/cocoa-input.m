@@ -308,6 +308,22 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 - (void)display;
 @end
 
+/* AppKit can report an unoccluded window on a sleeping screen.
+   Preserve the raw occlusion and power flags in display-state.  */
+static int
+screen_asleep (NSScreen *screen)
+{
+  NSNumber *number = [[screen deviceDescription] objectForKey:@"NSScreenNumber"];
+  return number ? (int) CGDisplayIsAsleep ([number unsignedIntValue]) : -1;
+}
+
+static BOOL
+display_visible (NSWindow *window)
+{
+  return ([window occlusionState] & NSWindowOcclusionStateVisible)
+    && screen_asleep (window.screen) != 1;
+}
+
 /* Force a burst without pumping the main run loop.  The renderer
    must keep the newest pending image and protect every GPU reader.  */
 static emacs_value
@@ -339,14 +355,13 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         if (nargs && env->eq (env, args[0], env->intern (env, "display-state")))
           {
             NSScreen *screen = [window screen];
-            NSNumber *number = [[screen deviceDescription] objectForKey:@"NSScreenNumber"];
             NSInteger hz = 0;
             if (@available (macOS 12.0, *))
               hz = [screen maximumFramesPerSecond];
             intmax_t values[] = { [NSApp isActive], [window isKeyWindow],
                                   [window isOnActiveSpace],
                                   !([window occlusionState] & NSWindowOcclusionStateVisible),
-                                  number ? (int) CGDisplayIsAsleep ([number unsignedIntValue]) : -1,
+                                  screen_asleep (screen),
                                   hz };
             emacs_value result[sizeof values / sizeof *values];
             for (size_t i = 0; i < sizeof values / sizeof *values; ++i)
@@ -355,8 +370,7 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                                  sizeof values / sizeof *values, result);
           }
         if (nargs && env->eq (env, args[0], env->intern (env, "visible")))
-          return env->intern (env, [window occlusionState] & NSWindowOcclusionStateVisible
-                              ? "t" : "nil");
+          return env->intern (env, display_visible (window) ? "t" : "nil");
         if (nargs && env->eq (env, args[0], env->intern (env, "reset")))
           [layer releaseSurfaces];
         if (nargs && env->eq (env, args[0], env->intern (env, "mismatch")))
@@ -387,7 +401,7 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
               CGContextRestoreGState (ctx);
               [layer display];
             }
-        BOOL visible = ([window occlusionState] & NSWindowOcclusionStateVisible) != 0;
+        BOOL visible = display_visible (window);
         NSArray *status = [[layer metalStatus] arrayByAddingObject:@(visible)];
         /* Lisp calls can drain the autorelease pool mid-enumeration.  */
         intmax_t values[40];

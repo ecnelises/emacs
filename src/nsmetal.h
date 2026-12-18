@@ -62,6 +62,9 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
                 trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after;
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
         scroll:(struct emacs_scroll_plan)move drawStart:(uint64_t)drawStart;
+/* Main thread only.  A newly queued frame can satisfy one flush
+   while its command is in flight and the second slot is free.  */
+- (BOOL)consumeSubmittedFrame;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
 - (IOSurfaceRef)latestSurface;
 - (void)detach;

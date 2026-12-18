@@ -116,6 +116,7 @@ static NSUInteger repairErrors;
      Render queue only.  Command buffers retain any evicted textures.  */
   id<MTLTexture> surfaceTextures[8];
   unsigned nextTexture;
+  NSUInteger consumedSerial, asyncFlushes;
   NSUInteger textureCreates, textureHits; /* Main thread, completed frames.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
@@ -248,6 +249,19 @@ static NSUInteger repairErrors;
   return (__bridge IOSurfaceRef)latest;
 }
 
+/* A pending offer depends on the main queue servicing completion
+   callbacks.  Never bypass the pump under pressure or twice for the
+   same frame, including redisplays which did not change any pixels.  */
+- (BOOL)consumeSubmittedFrame
+{
+  if (failed || pending || busy.count != 1 || busy.firstObject != latest
+      || consumedSerial == submitted || !parent)
+    return NO;
+  consumedSerial = submitted;
+  ++asyncFlushes;
+  return YES;
+}
+
 - (BOOL)ownsSurface:(IOSurfaceRef)surface
 {
   id object = (__bridge id)surface;
@@ -283,7 +297,7 @@ static NSUInteger repairErrors;
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
            @(comparedTiles), @(bandTiles), @(partialRepeats),
-           @(textureCreates), @(textureHits)];
+           @(textureCreates), @(textureHits), @(asyncFlushes)];
 }
 
 static struct emacs_surface_layout

@@ -5880,9 +5880,31 @@ ns_update_window_end (struct window *w, bool cursor_on_p,
 }
 #endif
 
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+@interface EmacsLayer (MetalFlush)
+- (BOOL)consumeSubmittedFrame;
+@end
+#endif
+
 static void
 ns_flush_display (struct frame *f)
 {
+#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+  /* ns_frame_up_to_date has already submitted the selected window.
+     The render queue can present without reentering AppKit.  Preserve
+     the event pump for queued requests, transitions and other windows.  */
+  if (f == SELECTED_FRAME () && [NSThread isMainThread]
+      && !hold_event_q.nr && !ns_pending_files.count && !ns_pending_service_names.count
+      && ns_last_use_native_fullscreen == ns_use_native_fullscreen
+      && ![NSApp modalWindow])
+    {
+      EmacsView *view = FRAME_NS_VIEW (f);
+      EmacsLayer *layer = (EmacsLayer *)[view layer];
+      if ([[view window] isKeyWindow] && ![view inLiveResize]
+          && [layer isKindOfClass:[EmacsLayer class]] && [layer consumeSubmittedFrame])
+        return;
+    }
+#endif
   struct input_event ie;
 
   EVENT_INIT (ie);
@@ -11653,6 +11675,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 - (EmacsMetalRecorder *)glyphRunsForContext:(CGContextRef)ctx
 {
   return ctx == context ? metalRuns : nil;
+}
+
+- (BOOL)consumeSubmittedFrame
+{
+  return !context && [presenter consumeSubmittedFrame];
 }
 
 - (EmacsMetalPresenter *)metalPresenter

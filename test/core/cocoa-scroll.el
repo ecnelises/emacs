@@ -149,6 +149,10 @@
                        (- (core-metal-unchanged after) (core-metal-unchanged before))
                        (- (core-metal-errors after) (core-metal-errors before)))
                'external-debugging-output)
+        (princ (format "Scroll async-flushes=%d\n"
+                       (- (core-metal-async-flushes after)
+                          (core-metal-async-flushes before)))
+               'external-debugging-output)
         (princ (format "Scroll texture-creates=%d texture-hits=%d\n"
                        (- (core-metal-texture-creates after) (core-metal-texture-creates before))
                        (- (core-metal-texture-hits after) (core-metal-texture-hits before)))
@@ -209,6 +213,8 @@
         (internal--buffer-snapshot)
         (select-frame-set-input-focus (selected-frame))
         (redisplay t)
+        (core-scroll-wait 0.2)
+        (core-cocoa-metal-probe 'scroll-setup)
         (core-scroll-wait 0.5)
         (jank-profiler-reset)
         (setq cursor (aref (jank-profiler-read) 0))

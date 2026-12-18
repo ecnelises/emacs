@@ -5989,6 +5989,55 @@ latency ranges overlapped. The grouped runs do not establish an
 end-to-end improvement. Cocoa remains the default. Larger windows,
 typing and CPU reference drawing costs still need separate measurement.
 
+### Flushing submitted Metal frames
+
+The selected key window can satisfy one flush from an already submitted
+Metal frame. The main thread checks that the latest surface is the sole
+in-flight writer and the layer has no open drawing context. It consumes
+the submission serial once. A second flush, a pending frame, two busy
+slots, a failed presenter or live resize still enters the native event
+pump. Held editor events, pending file and service requests, modal
+windows and changes to the native fullscreen preference also keep the
+normal path. The regular input loop still dispatches AppKit events.
+This change does not disable display synchronization.
+
+The Cocoa tests post native keys between flushes and verify delivery.
+The test probe reports a window on a sleeping display as unavailable
+for presentation even when AppKit reports it as unoccluded. The raw
+power and occlusion flags remain separately available. A sleeping
+display can validate readback, queue drainage and skipped outcomes
+only. A foreground run is required to exercise the fast path.
+Application Elisp and Scheme interfaces are unchanged.
+
+Repeat the three-line atlas scroll workload and the following input
+workload three times with the same driver on each binary. The input
+driver brings the window forward and dispatches 60 mixed-script keys
+through keyboard macros. The native-key test is separate.
+
+```sh
+cmake --build out/cocoa --target bench-cocoa-input
+```
+
+ARM64 macOS, 597 × 508 active window, awake 120 Hz display. The table
+compares medians of three process P95 values in milliseconds against
+`8ce0eeec16f`. Each process offers 120 frames per rate. The flush
+column is exclusive main-thread time. Offer to display includes only
+visible frames.
+
+| Requests/s | Flush before / after | Main before / after | Offer to display before / after | Presented before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 60 | 1.533 / 0.005 | 3.691 / 2.524 | 20.914 / 21.443 | 360 / 360 |
+| 120 | 0.109 / 0.003 | 2.174 / 1.434 | 21.819 / 21.985 | 360 / 358 |
+
+All 720 new scroll requests used the asynchronous flush. Two drawable
+callbacks reported skipped frames. No offers remained unresolved and
+no Rope materializations occurred. All 180 keys on each build matched
+a visible frame. Input to display P95 was 25.706 ms before and 25.870 ms
+after. The shorter synchronous flush frees editor time. These runs do
+not demonstrate a reduction in visible latency or justify switching
+the default Cocoa backend. Display scheduling and the cold first-use
+layout spike still need investigation.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
