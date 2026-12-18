@@ -1654,16 +1654,16 @@ and installs the exact root used as the source. The previous post-edit
 leaf comparison and the Lisp loop translating narrowed batches are gone.
 The atomic change group still rolls back failed edits. Undo replays
 the existing Lisp records. Its ordinary insertions and deletions also
-update a current complete root. The editor still needs the gap mirror,
-including for paths that write directly into its memory.
+update a current complete root. Raw writers are confined to the
+[private layout boundary](BUFFER.md#raw-address-boundary).
 `core-snapshot-mixed-batches` checks 8,000 mixed edits against a separate
 flat-string implementation.
 
 Run `ctest --test-dir out/terminal -R '^editor[.]snapshot'` to include
-both groups of snapshot tests. `editor.snapshot-edits` runs substitution,
-transposition and undo cases separately so repeated explicit collections
-fit the 20-second deadline under ASan. `editor.snapshot` runs the
-complementary selector from the same file.
+all three snapshot groups. `editor.snapshot-edits` runs substitution,
+transposition and undo cases. `editor.snapshot-io` selects file, decode
+and encode tests. `editor.snapshot` runs the complement from the same
+file. Each group retains its 20-second deadline under ASan.
 
 `core.snapshot` tests every gap position of a mixed-width string and
 invalid sequences. `editor.snapshot` moves the actual buffer gap, exercises

@@ -215,13 +215,18 @@ if(BUILD_TESTING)
   # Run the GC-heavy editing cases separately under the same deadline.
   # Complementary ERT selectors also cover newly added tests.
   set(snapshot_edits [=[(or "^core-snapshot-substitute-" "^core-snapshot-transpose-" "^core-snapshot-undo-")]=])
+  set(snapshot_io [=[(or "^core-snapshot-file-" "^core-snapshot-decode-" "^core-snapshot-encode-")]=])
   add_test(NAME editor.snapshot COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
-    --eval "(ert-run-tests-batch-and-exit '(not ${snapshot_edits}))")
+    --eval "(ert-run-tests-batch-and-exit '(not (or ${snapshot_edits} ${snapshot_io})))")
   add_test(NAME editor.snapshot-edits COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
     --eval "(ert-run-tests-batch-and-exit '${snapshot_edits})")
-  set_tests_properties(editor.snapshot editor.snapshot-edits PROPERTIES TIMEOUT 20)
+  add_test(NAME editor.snapshot-io COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/snapshot-tests.el"
+    --eval "(ert-run-tests-batch-and-exit '${snapshot_io})")
+  set_tests_properties(editor.snapshot editor.snapshot-edits editor.snapshot-io
+    PROPERTIES TIMEOUT 20)
   add_test(NAME editor.encoding-ranges COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/encoding-range-tests.el"
     -f ert-run-tests-batch-and-exit)

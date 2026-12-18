@@ -2868,6 +2868,36 @@ Run from the repository root with Chez available."
                            (if bad "bad" "good") ms (buffer-modified-p)
                            (length buffer-undo-list)))))))))
 
+(defun core-benchmark-probe-unwind (mib)
+  "Time discarding MIB MiB of Unicode text after a coding probe exits."
+  (require 'cf-emacs-refactoring)
+  (let* ((coding-system-for-read nil)
+         (file (make-temp-file "probe-" nil nil "seed"))
+         (text (make-string (ash mib 18) ?𠀀))
+         (jank-profiler-enabled t)
+         (copies 0) start samples
+         (set-auto-coding-function
+          (lambda (&rest _)
+            (set-buffer-multibyte t)
+            (insert text)
+            (unless (internal--buffer-view-deferred-p) (error "Missing root"))
+            (jank-profiler-reset)
+            (setq start (current-time))
+            (throw 'probe 'done))))
+    (unwind-protect
+        (dotimes (_ 7)
+          (with-temp-buffer
+            (garbage-collect)
+            (unless (eq 'done (catch 'probe (insert-file-contents file)))
+              (error "Probe did not run"))
+            (push (* 1000 (float-time (time-since start))) samples)
+            (when (assq 'rope-materialize (jank-profiler-summary)) (cl-incf copies))
+            (unless (and enable-multibyte-characters (zerop (buffer-size)))
+              (error "Sample survived unwind"))))
+      (delete-file file))
+    (princ (format "%d MiB probe unwind %.3f ms, %d/7 materialized\n"
+                   mib (nth 3 (sort samples #'<)) copies))))
+
 (defun core-benchmark-probe-read (kib)
   "Read KIB KiB through a Lisp coding probe into an empty document."
   (let* ((text (make-string (* kib 512) ?é))

@@ -46,10 +46,6 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define PT (current_buffer->view.point.charpos + 0)
 #define PT_BYTE (current_buffer->view.point.bytepos + 0)
 
-/* Position of gap in buffer.  */
-#define GPT (current_buffer->text->gpt)
-#define GPT_BYTE (current_buffer->text->gpt_byte)
-
 /* Position of end of accessible range of buffer.  */
 #define ZV (current_buffer->view.end.charpos)
 #define ZV_BYTE (current_buffer->view.end.bytepos)
@@ -57,40 +53,6 @@ enum { BEG = 1, BEG_BYTE = BEG };
 /* Position of end of buffer.  */
 #define Z (current_buffer->text->z)
 #define Z_BYTE (current_buffer->text->z_byte)
-
-/* Macros for the addresses of places in the buffer.  */
-
-/* WARNING: Use the 'char *' pointers to buffer text with care in code
-   that could GC: GC can relocate buffer text, invalidating such
-   pointers.  It is best to use character or byte position instead,
-   delaying the access through BYTE_POS_ADDR etc. pointers to the
-   latest possible moment.  If you must use the 'char *' pointers
-   (e.g., for speed), be sure to adjust them after any call that could
-   potentially GC.  */
-
-/* Address of beginning of buffer.  */
-#define BEG_ADDR (BUF_BEG_ADDR (current_buffer))
-
-/* Address of beginning of accessible range of buffer.  */
-#define BEGV_ADDR (BYTE_POS_ADDR (current_buffer->view.begin.bytepos))
-
-/* Address of point in buffer.  */
-#define PT_ADDR (BYTE_POS_ADDR (current_buffer->view.point.bytepos))
-
-/* Address of beginning of gap in buffer.  */
-#define GPT_ADDR (BEG_ADDR + current_buffer->text->gpt_byte - BEG_BYTE)
-
-/* Address of end of gap in buffer.  */
-#define GAP_END_ADDR (BEG_ADDR + current_buffer->text->gpt_byte + current_buffer->text->gap_size - BEG_BYTE)
-
-/* Address of end of accessible range of buffer.  */
-#define ZV_ADDR (BYTE_POS_ADDR (current_buffer->view.end.bytepos))
-
-/* Address of end of buffer.  */
-#define Z_ADDR (BEG_ADDR + current_buffer->text->gap_size + current_buffer->text->z_byte - BEG_BYTE)
-
-/* Size of gap.  */
-#define GAP_SIZE (current_buffer->text->gap_size)
 
 /* Modification count.  */
 #define MODIFF (current_buffer->text->modiff)
@@ -105,19 +67,9 @@ enum { BEG = 1, BEG_BYTE = BEG };
 #define SAVE_MODIFF (current_buffer->text->save_modiff)
 
 
-/* Position of gap in buffer.  */
-#define BUF_GPT(buf) ((buf)->text->gpt)
-#define BUF_GPT_BYTE(buf) ((buf)->text->gpt_byte)
-
 /* Position of end of buffer.  */
 #define BUF_Z(buf) ((buf)->text->z)
 #define BUF_Z_BYTE(buf) ((buf)->text->z_byte)
-
-/* Address of beginning of buffer.  */
-#define BUF_BEG_ADDR(buf) buffer_view_address (buf)
-
-/* Size of gap.  */
-#define BUF_GAP_SIZE(buf) ((buf)->text->gap_size)
 
 /* Modification count.  */
 #define BUF_MODIFF(buf) ((buf)->text->modiff)
@@ -164,8 +116,6 @@ extern void set_point_both (ptrdiff_t, ptrdiff_t);
 extern void temp_set_point_both (struct buffer *,
 				 ptrdiff_t, ptrdiff_t);
 extern void set_point_from_marker (Lisp_Object);
-extern void grow_buffer_gap (struct buffer *, ptrdiff_t);
-extern void move_buffer_split (struct buffer *, ptrdiff_t, ptrdiff_t);
 
 INLINE void
 SET_PT (ptrdiff_t position)
@@ -200,12 +150,7 @@ BUF_TEMP_SET_PT (struct buffer *buffer, ptrdiff_t position)
 #define BUF_BYTES_MAX \
   (ptrdiff_t) min (MOST_POSITIVE_FIXNUM - 1, min (SIZE_MAX, PTRDIFF_MAX))
 
-/* Default spare bytes after compaction and padding for growth.  */
-enum { GAP_BYTES_DFL = 2000 };
-
 #ifdef EMACS_CORE
-extern void discard_buffer_view (struct buffer *);
-extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # if defined __APPLE__ || defined __linux__
 #  define HAVE_MAPPED_BUFFER_VIEW 1
 extern void copy_editor_mapping (unsigned char *, const unsigned char *, size_t);
@@ -214,9 +159,6 @@ extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
 # endif
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
-
-/* Minimum spare bytes after compaction.  */
-enum { GAP_BYTES_MIN = 20 };
 
 /* For those very rare cases where you may have a "random" pointer into
    the middle of a multibyte char, this moves to the next boundary.  */
@@ -879,23 +821,6 @@ bset_text_conversion_style (struct buffer *b, Lisp_Object val)
   b->text_conversion_style_ = val;
 }
 
-/* BUFFER_CEILING_OF (resp. BUFFER_FLOOR_OF), when applied to n, return
-   the max (resp. min) p such that
-
-   BYTE_POS_ADDR (p) - BYTE_POS_ADDR (n) == p - n       */
-
-INLINE ptrdiff_t
-BUFFER_CEILING_OF (ptrdiff_t bytepos)
-{
-  return (bytepos < GPT_BYTE && GPT < ZV ? GPT_BYTE : ZV_BYTE) - 1;
-}
-
-INLINE ptrdiff_t
-BUFFER_FLOOR_OF (ptrdiff_t bytepos)
-{
-  return BEGV <= GPT && GPT_BYTE <= bytepos ? GPT_BYTE : BEGV_BYTE;
-}
-
 /* The BUF_BEGV[_BYTE], BUF_ZV[_BYTE], and BUF_PT[_BYTE] functions cannot
    be used for assignment; use SET_BUF_* functions below for that.  */
 
@@ -951,43 +876,6 @@ INLINE ptrdiff_t
 BUF_BEG_BYTE (struct buffer *buf)
 {
   return BEG_BYTE;
-}
-
-#ifdef EMACS_CORE
-extern void materialize_buffer_view (struct buffer *);
-#endif
-
-/* All pointers into shared text, including those for indirect buffers,
-   must see a populated compatibility view.  */
-INLINE unsigned char *
-buffer_view_address (struct buffer *buf)
-{
-#ifdef EMACS_CORE
-  if (!buf->text->beg && !NILP (BVAR (buf, name)))
-    materialize_buffer_view (buf);
-#endif
-  return buf->text->beg;
-}
-
-/* Address of beginning of gap of buffer.  */
-INLINE unsigned char *
-BUF_GPT_ADDR (struct buffer *buf)
-{
-  return BUF_BEG_ADDR (buf) + buf->text->gpt_byte - BEG_BYTE;
-}
-
-/* Address of end of buffer.  */
-INLINE unsigned char *
-BUF_Z_ADDR (struct buffer *buf)
-{
-  return BUF_BEG_ADDR (buf) + buf->text->gap_size + buf->text->z_byte - BEG_BYTE;
-}
-
-/* Address of end of gap in buffer.  */
-INLINE unsigned char *
-BUF_GAP_END_ADDR (struct buffer *buf)
-{
-  return BUF_BEG_ADDR (buf) + buf->text->gpt_byte + buf->text->gap_size - BEG_BYTE;
 }
 
 /* Accumulate the logical range [START, END) before advancing either
@@ -1057,31 +945,6 @@ SET_BUF_PT_BOTH (struct buffer *buf, ptrdiff_t charpos, ptrdiff_t byte)
   buf->view.point.bytepos = byte;
 }
 
-/* Functions to access a character or byte in the current buffer,
-   or convert between a byte position and an address.
-   These functions do not check that the position is in range.  */
-
-/* See the important WARNING above about using the 'char *' pointers
-   returned by these functions.  */
-
-/* Return the address of byte position N in current buffer.  */
-
-INLINE unsigned char *
-BYTE_POS_ADDR (ptrdiff_t n)
-{
-  return (n < GPT_BYTE ? 0 : GAP_SIZE) + n + BEG_ADDR - BEG_BYTE;
-}
-
-/* Return the address of char position N.  */
-
-INLINE unsigned char *
-CHAR_POS_ADDR (ptrdiff_t n)
-{
-  return ((n < GPT ? 0 : GAP_SIZE)
-	  + buf_charpos_to_bytepos (current_buffer, n)
-	  + BEG_ADDR - BEG_BYTE);
-}
-
 /* Convert a character position to a byte position.  */
 
 INLINE ptrdiff_t
@@ -1096,15 +959,6 @@ INLINE ptrdiff_t
 BYTE_TO_CHAR (ptrdiff_t bytepos)
 {
   return buf_bytepos_to_charpos (current_buffer, bytepos);
-}
-
-/* Convert PTR, the address of a byte in the buffer, into a byte position.  */
-
-INLINE ptrdiff_t
-PTR_BYTE_POS (unsigned char const *ptr)
-{
-  ptrdiff_t byte = ptr - current_buffer->text->beg;
-  return byte - (byte <= GPT_BYTE - BEG_BYTE ? 0 : GAP_SIZE) + BEG_BYTE;
 }
 
 /* Number of Lisp_Objects at the beginning of struct buffer.
@@ -1372,20 +1226,6 @@ buffer_has_overlays (void)
   return !itree_empty_p (current_buffer->overlays);
 }
 
-/* Functions for accessing a character or byte,
-   or converting between byte positions and addresses,
-   in a specified buffer.  */
-
-/* Return the address of character at byte position POS in buffer BUF.
-   Note that both arguments can be computed more than once.  */
-
-INLINE unsigned char *
-BUF_BYTE_ADDRESS (struct buffer *buf, ptrdiff_t pos)
-{
-  return (BUF_BEG_ADDR (buf) + pos - BEG_BYTE
-	  + (pos < buf->text->gpt_byte ? 0 : buf->text->gap_size));
-}
-
 #ifdef EMACS_CORE
 /* Borrow the current full text only until the next allocation or
    callback.  A stale root is still useful as a recapture baseline.  */
@@ -1422,6 +1262,11 @@ extern void buffer_cache_leaf (struct Lisp_Snapshot *, ptrdiff_t);
 extern void buffer_copy_bytes (struct buffer *, ptrdiff_t first,
                                ptrdiff_t last, void *dest);
 
+/* Borrow BYTE in unindexed storage.  Optional FIRST and LAST receive
+   the half-open bounds of the contiguous run containing BYTE.  */
+extern const unsigned char *buffer_unindexed_run (struct buffer *, ptrdiff_t,
+                                                   ptrdiff_t *, ptrdiff_t *);
+
 /* Borrow one scalar (or a byte within it), never a contiguous buffer.
    Leaves end on character boundaries.  Do not retain this pointer
    across allocations, edits or callbacks.  EOF probes read a zero.  */
@@ -1439,7 +1284,7 @@ buffer_read_at (struct buffer *buf, ptrdiff_t byte)
       return s->leaf_data + (byte - s->leaf_start);
     }
 #endif
-  return BUF_BYTE_ADDRESS (buf, byte);
+  return buffer_unindexed_run (buf, byte, NULL, NULL);
 }
 
 INLINE unsigned char
@@ -1489,27 +1334,6 @@ FETCH_CHAR (ptrdiff_t pos)
   return (!NILP (BVAR (current_buffer, enable_multibyte_characters))
 	  ? FETCH_MULTIBYTE_CHAR (pos)
 	  : FETCH_BYTE (pos));
-}
-
-/* Return the address of character at char position POS in buffer BUF.
-   Note that both arguments can be computed more than once.  */
-
-INLINE unsigned char *
-BUF_CHAR_ADDRESS (struct buffer *buf, ptrdiff_t pos)
-{
-  return (BUF_BEG_ADDR (buf) + buf_charpos_to_bytepos (buf, pos) - BEG_BYTE
-	  + (pos < buf->text->gpt ? 0 : buf->text->gap_size));
-}
-
-/* Convert PTR, the address of a char in buffer BUF, into a byte
-   position.  */
-
-INLINE ptrdiff_t
-BUF_PTR_BYTE_POS (struct buffer *buf, unsigned char *ptr)
-{
-  ptrdiff_t byte = ptr - buf->text->beg;
-  return (byte - (byte <= BUF_GPT_BYTE (buf) - BEG_BYTE ? 0 : BUF_GAP_SIZE (buf))
-	  + BEG_BYTE);
 }
 
 /* Return character at byte position POS in buffer BUF.  If BUF is

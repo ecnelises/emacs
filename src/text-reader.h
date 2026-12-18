@@ -47,11 +47,8 @@ text_reader_at (struct text_reader *r, ptrdiff_t byte)
       else
 #endif
         {
-          struct buffer *b = r->buffer;
-          ptrdiff_t gap = BUF_GPT_BYTE (b);
-          r->start = byte < gap ? BEG_BYTE : gap;
-          r->end = byte < gap ? gap : BUF_Z_BYTE (b);
-          r->data = BUF_BYTE_ADDRESS (b, r->start);
+          r->data = buffer_unindexed_run (r->buffer, byte, &r->start, &r->end);
+          r->data -= byte - r->start;
         }
     }
   return r->data + (byte - r->start);

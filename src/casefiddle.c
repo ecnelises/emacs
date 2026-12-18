@@ -26,6 +26,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "character.h"
 #include "buffer.h"
+#include "buffer-layout.h"
 #include "commands.h"
 #include "syntax.h"
 #include "composite.h"

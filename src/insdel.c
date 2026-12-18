@@ -30,6 +30,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "intervals.h"
 #include "character.h"
 #include "buffer.h"
+#include "buffer-layout.h"
 #include "core/position.h"
 #include "snapshot-history.h"
 #include "text-reader.h"
@@ -894,7 +895,12 @@ expose_coding_sample (const unsigned char *data, ptrdiff_t bytes)
 void
 reset_coding_sample (void)
 {
-  GAP_SIZE += Z_BYTE - BEG_BYTE;
+  /* A promoted sample may have no layout.  Do not allocate one or
+     retain its size as spare capacity while unwinding a Lisp exit.  */
+  if (current_buffer->text->beg)
+    GAP_SIZE += Z_BYTE - BEG_BYTE;
+  else
+    GAP_SIZE = 0;
   ZV = Z = GPT = BEG;
   ZV_BYTE = Z_BYTE = GPT_BYTE = BEG_BYTE;
   anchor_edit_gap ();

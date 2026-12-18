@@ -1568,9 +1568,43 @@ when there is no allocation. Deleting all text needs no payload.
 It copies the prefix and suffix around the current split and writes
 the gap and end sentinels before exposing the allocation. Empty text
 needs only the gap and terminator. A raw request can now fail during
-allocation. Changing multibyteness, dumping and partial capture can
-require this path. Pinned raw readers still require physical storage. File input
+allocation. Changing multibyteness and partial capture can require
+this path. Pinned raw readers still require physical storage. File input
 owns a separate allocation whose pages can transfer to the Rope.
+
+#### Raw address boundary
+
+The public editor header no longer exposes split positions, writable
+addresses, pointer subtraction or gap growth. Native readers should
+use `buffer_read_at` for one scalar, `text_reader` for runs, and
+`buffer_copy_bytes` for an independent range. Reacquire pointers after
+callbacks. Only buffer management, edits, insertion/deletion and case
+conversion include `buffer-layout.h`. The unindexed reader borrows an
+existing allocation. It cannot trigger materialization. No Elisp or
+Scheme changes are required.
+
+A coding probe can promote the temporary sample to Unicode and narrow
+or edit it. Unwind restores the full coordinates, adjusts markers and
+overlays, then drops the sample without recreating its raw layout.
+The editor prepares an empty Unicode root before calling Lisp so an
+interrupted probe can return to indexed editing without allocating a
+root on the unwind path. A retained sample snapshot remains readable.
+Successful detection still copies changed sample bytes for decoding.
+
+Run the same benchmark file on db2d715402d and the rebuilt Terminal.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-probe-unwind 16) (core-benchmark-probe-unwind 100) (core-benchmark-direct-splice 100))'
+```
+
+Three alternating macOS arm64 processes per build each took the median
+of seven trials. At 16 and 100 MiB, unwind materializations fell from
+21/21 to 0/21 for each size. Median process times fell from 0.053 to
+0.003 ms and 0.322 to 0.005 ms respectively. These probes exclude
+setup, subsequent collection and initial file reading. The 100 MiB
+control with 200 distant edit pairs took 2.118/2.155 ms, with overlapping
+times. The portable Terminal dump shrank by 56 bytes in these builds.
 
 #### Empty runtime buffers
 
@@ -1580,8 +1614,11 @@ The first Unicode edit can go directly from the empty root to the
 successor. Changing the mode of an empty buffer updates the revision,
 undo and indirect views without requesting an address. A first raw
 insertion reserves space for the bytes and the terminator together.
-Bootstrap buffers and allocators without deferred views
-still allocate the initial gap.
+Bootstrap buffers also start without an allocation. The portable
+dumper skips empty payloads. For nonempty buffers it writes logical
+bytes in blocks of at most 8192 bytes plus a zero terminator. It
+records zero spare capacity and the split at the end. Rebuild the
+editor and its dump together.
 
 Elisp code should use `buffer-size` to check for empty text. A new
 buffer can have zero reserved bytes. The internal diagnostic
@@ -6451,10 +6488,9 @@ whitespace checker also treats a standalone CR as a break.
    individual undo entries and publishes against its own tick. A matching
    interior deletion can now reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
-2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in display invalidation, compatibility writers and input methods.
-   Remove the gap mirror only after editor transactions, rollback and
-   text properties have equivalent coverage.
+2. Reduce the remaining private layout users in buffer management,
+   case conversion, legacy encoding edits and raw snapshot capture.
+   Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,
    test startup, command dispatch, hooks, errors and object lifetime in

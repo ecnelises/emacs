@@ -2814,7 +2814,7 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
     {
       eassert (base_offset == ctx->obj_offset);
 
-      if (BUFFER_LIVE_P (buffer))
+      if (BUFFER_LIVE_P (buffer) && BUF_Z_BYTE (buffer) != BEG_BYTE)
         {
           dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.beg);
 	  dump_remember_cold_op (ctx, COLD_OP_BUFFER,
@@ -2822,16 +2822,17 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
 						Lisp_Vectorlike));
         }
       else
-        eassert (buffer->own_text.beg == NULL);
+        out->own_text.beg = NULL;
 
 #ifdef HAVE_MAPPED_BUFFER_VIEW
       out->own_text.mapped_bytes = 0;
 #endif
-      DUMP_FIELD_COPY (out, buffer, own_text.gpt);
+      /* Cold text contains only logical bytes and one end sentinel.  */
+      out->own_text.gpt = buffer->own_text.z;
+      out->own_text.gpt_byte = buffer->own_text.z_byte;
+      out->own_text.gap_size = 0;
       DUMP_FIELD_COPY (out, buffer, own_text.z);
-      DUMP_FIELD_COPY (out, buffer, own_text.gpt_byte);
       DUMP_FIELD_COPY (out, buffer, own_text.z_byte);
-      DUMP_FIELD_COPY (out, buffer, own_text.gap_size);
       DUMP_FIELD_COPY (out, buffer, own_text.modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.chars_modiff);
       DUMP_FIELD_COPY (out, buffer, own_text.utf16_start);
@@ -3462,21 +3463,22 @@ dump_cold_buffer (struct dump_context *ctx, Lisp_Object data)
   eassert (buffer_offset > 0);
   struct buffer *b = XBUFFER (data);
   eassert (b->text == &b->own_text);
-  /* Zero the gap so we don't dump uninitialized bytes.  */
-  memset (BUF_GPT_ADDR (b), 0, BUF_GAP_SIZE (b));
-  /* See buffer.c for this calculation.  */
-  ptrdiff_t nbytes =
-    BUF_Z_BYTE (b)
-    - BUF_BEG_BYTE (b)
-    + BUF_GAP_SIZE (b)
-    + 1;
-  if (nbytes > DUMP_OFF_MAX)
+  if (BUF_Z_BYTE (b) - BEG_BYTE >= DUMP_OFF_MAX)
     error ("buffer too large");
   dump_remember_fixup_ptr_raw
     (ctx,
      buffer_offset + dump_offsetof (struct buffer, own_text.beg),
      ctx->offset);
-  dump_write (ctx, b->own_text.beg, ptrdiff_t_to_dump_off (nbytes));
+  /* Do not mutate the source or expand a deferred root for dumping.  */
+  unsigned char block[8192];
+  for (ptrdiff_t at = BEG_BYTE; at < BUF_Z_BYTE (b); )
+    {
+      ptrdiff_t n = min (BUF_Z_BYTE (b) - at, (ptrdiff_t) sizeof block);
+      buffer_copy_bytes (b, at, at + n, block);
+      dump_write (ctx, block, ptrdiff_t_to_dump_off (n));
+      at += n;
+    }
+  dump_write (ctx, "", 1);
 }
 
 static void

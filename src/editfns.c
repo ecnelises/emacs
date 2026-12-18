@@ -52,6 +52,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "systime.h"
 #include "character.h"
 #include "buffer.h"
+#include "buffer-layout.h"
 #include "snapshot-history.h"
 #include "core/blake3.h"
 #include "text-reader.h"
@@ -1699,7 +1700,7 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
      capture must leave the rest of the old text available.  */
   bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
   if (!complete)
-    (void) BUF_BEG_ADDR (owner);
+    (void) buffer_view_address (owner);
   owner->snapshot_restriction_ = Qnil;
   owner->snapshot_mixed_ = Qnil;
   owner->snapshot_root_ = result;
@@ -1781,24 +1782,28 @@ publish_buffer_root (struct buffer *owner, Lisp_Object root)
   install_full_root (owner, root, end);
 }
 
-/* The new buffer need not be current.  Avoid switching views or
-   running Lisp during initialization.  */
-void
-initialize_empty_snapshot (struct buffer *b)
+/* Prepare a fresh owner before entering a scope whose cleanup must
+   publish empty text without allocating or modifying a retained root.  */
+Lisp_Object
+make_empty_buffer_root (void)
 {
-  eassert (!b->base_buffer && BUF_Z (b) == BEG);
-  if (NILP (BVAR (b, enable_multibyte_characters)))
-    return;
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
   s->rope = emacs_rope_from_utf8 (NULL, 0, &allocated);
   if (!s->rope)
     memory_full (0);
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object root;
-  XSETPSEUDOVECTOR (root, s, PVEC_SNAPSHOT);
-  publish_buffer_root (b, root);
+  return detached_snapshot (s, allocated);
+}
+
+/* The new buffer need not be current.  Avoid switching views or
+   running Lisp during initialization.  */
+void
+initialize_empty_snapshot (struct buffer *b)
+{
+  eassert (!b->base_buffer && BUF_Z (b) == BEG);
+  if (!NILP (BVAR (b, enable_multibyte_characters)))
+    publish_buffer_root (b, make_empty_buffer_root ());
 }
 
 static Lisp_Object
@@ -4024,7 +4029,7 @@ matching range before any of the replacements become visible.  */)
     {
       /* Unibyte and non-Unicode encodings still need writable storage.
          Acquire it before invalidating the old root.  */
-      (void) BUF_BEG_ADDR (target);
+      (void) buffer_view_address (target);
       note_prepared_change (pos);
       cursor = (struct emacs_location) {begin, begin_byte};
       ptrdiff_t first;
@@ -4038,7 +4043,7 @@ matching range before any of the replacements become visible.  */)
             record_substitution_run (first, last_changed, fromc, toc);
           ptrdiff_t byte = cursor.bytepos - (last_changed - first) * len;
           for (; byte < cursor.bytepos; byte += len)
-            memcpy (BUF_BYTE_ADDRESS (target, byte), tostr, len);
+            memcpy (buffer_writable_at (target, byte), tostr, len);
         }
     }
 

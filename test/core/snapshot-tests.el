@@ -5718,6 +5718,40 @@
               (should (equal (if abort "甲乙" "甲outer乙") (buffer-string)))
               (should (internal--buffer-view-deferred-p)))))))))
 
+(ert-deftest core-snapshot-file-probe-discard ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-read nil)
+          (coding-system-for-write 'utf-8-unix)
+          (jank-profiler-enabled t))
+      (write-region "seed" nil path nil 'silent)
+      (dolist (abort '(t nil))
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (let* (root mark
+                 (set-auto-coding-function
+                  (lambda (&rest _)
+                    (set-buffer-multibyte t)
+                    (goto-char 3)
+                    (insert "中😀")
+                    (setq root (internal--buffer-snapshot)
+                          mark (copy-marker 4))
+                    (narrow-to-region 2 5)
+                    (should (internal--buffer-view-deferred-p))
+                    (jank-profiler-reset)
+                    (when abort (throw 'probe 'aborted))
+                    'utf-8-unix)))
+            (if abort
+                (should (eq 'aborted (catch 'probe (insert-file-contents path))))
+              (insert-file-contents path))
+            (should-not (assq 'rope-materialize (jank-profiler-summary)))
+            (should enable-multibyte-characters)
+            (should (= 1 (point-min) (point) mark))
+            (should (equal (buffer-string) (if abort "" "se中😀ed")))
+            (should (equal (internal--snapshot-copy-text root) "se中😀ed"))
+            (insert "後")
+            (should (internal--buffer-view-deferred-p))
+            (should (equal (buffer-string) (if abort "後" "後se中😀ed")))))))))
+
 (ert-deftest core-snapshot-file-probe-destination ()
   (ert-with-temp-file path
     (let ((coding-system-for-write 'utf-8-unix)

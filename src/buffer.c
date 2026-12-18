@@ -43,6 +43,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "commands.h"
 #include "character.h"
 #include "buffer.h"
+#include "buffer-layout.h"
 #include "snapshot-history.h"
 #include "region-cache.h"
 #include "indent.h"
@@ -130,7 +131,6 @@ Lisp_Object Vbuffer_alist;
 
 static Lisp_Object QSFundamental;	/* A string "Fundamental".  */
 
-static void alloc_buffer_text (struct buffer *, ptrdiff_t);
 static void free_buffer_text (struct buffer *b);
 static void copy_overlays (struct buffer *, struct buffer *);
 static void modify_overlay (struct buffer *, ptrdiff_t, ptrdiff_t);
@@ -610,22 +610,13 @@ even if it is dead.  The return value is never nil.  */)
 
   memset (&b->local_flags, 0, sizeof (b->local_flags));
 
-  /* A runtime buffer starts without a writable layout.  Bootstrap
-     buffers still supply their bytes to the portable dumper.  */
-  if (initialized)
-    {
-      b->text->beg = NULL;
-      BUF_GAP_SIZE (b) = 0;
+  /* Bootstrap and runtime buffers both allocate on the first raw write.
+     An empty portable dump entry needs no address or anchor.  */
+  b->text->beg = NULL;
+  BUF_GAP_SIZE (b) = 0;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-      b->text->mapped_bytes = 0;
+  b->text->mapped_bytes = 0;
 #endif
-    }
-  else
-    {
-      BUF_GAP_SIZE (b) = GAP_BYTES_MIN;
-      alloc_buffer_text (b, GAP_BYTES_MIN + 1);
-      b->text->beg[0] = b->text->beg[GAP_BYTES_MIN] = 0;
-    }
 
   struct emacs_location start = {BEG, BEG_BYTE};
   b->view = (struct emacs_view) {start, start, start};
@@ -2588,7 +2579,7 @@ snapshot_for_swap (struct buffer *from)
     {
       /* A stale or partial root cannot travel with the layout.  */
       if (BUF_Z (from) != BEG)
-        (void) BUF_BEG_ADDR (from);
+        (void) buffer_view_address (from);
       return Qnil;
     }
   struct Lisp_Snapshot *s
@@ -4467,29 +4458,6 @@ call_overlay_mod_hooks (Lisp_Object list, Lisp_Object overlay, bool after,
 			    Buffer-text Allocation
  ***********************************************************************/
 
-/* Allocate NBYTES bytes for buffer B's text buffer.  */
-
-static void
-alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
-{
-  void *p;
-
-  block_input ();
-  p = xmalloc (nbytes);
-
-  if (p == NULL)
-    {
-      unblock_input ();
-      memory_full (nbytes);
-    }
-
-  b->text->beg = p;
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-  b->text->mapped_bytes = 0;
-#endif
-  unblock_input ();
-}
-
 #ifdef HAVE_MAPPED_BUFFER_VIEW
 /* Both allocations start on private page boundaries.  On macOS let
    the kernel share full pages until the probe writes to its sample.  */
@@ -4557,6 +4525,21 @@ resize_editor_mapping (size_t *mapped, unsigned char *base,
 }
 #endif
 
+/* Borrow BYTE from an existing layout without allocating for a read.  */
+const unsigned char *
+buffer_unindexed_run (struct buffer *b, ptrdiff_t byte,
+                      ptrdiff_t *first, ptrdiff_t *last)
+{
+  const unsigned char *base = b->text->beg;
+  eassert (base && byte >= BEG_BYTE && byte < BUF_Z_BYTE (b));
+  bool left = byte < BUF_GPT_BYTE (b);
+  if (first)
+    *first = left ? BEG_BYTE : BUF_GPT_BYTE (b);
+  if (last)
+    *last = left ? BUF_GPT_BYTE (b) : BUF_Z_BYTE (b);
+  return base + (byte - BEG_BYTE) + (left ? 0 : BUF_GAP_SIZE (b));
+}
+
 /* Resolve the owner after the caller allocates DEST.  A window or
    input method can request text from a buffer that is not current.  */
 void
@@ -4574,10 +4557,10 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
     }
   ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
   if (first < split)
-    memcpy (dest, BUF_BYTE_ADDRESS (b, first), split - first);
+    memcpy (dest, buffer_unindexed_run (b, first, NULL, NULL), split - first);
   if (split < last)
     memcpy ((unsigned char *) dest + (split - first),
-            BUF_BYTE_ADDRESS (b, split), last - split);
+            buffer_unindexed_run (b, split, NULL, NULL), last - split);
 }
 
 /* Cache only on the immutable version that owns the returned bytes.
@@ -4691,7 +4674,7 @@ grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
   eassert (delta >= 0);
   block_input ();
   void *p;
-  unsigned char *old_beg = BUF_BEG_ADDR (b);
+  unsigned char *old_beg = buffer_view_address (b);
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;

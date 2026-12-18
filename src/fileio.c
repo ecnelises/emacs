@@ -4045,20 +4045,19 @@ decide_coding_unwind (Lisp_Object unwind_data)
   Lisp_Object multibyte = XCAR (unwind_data);
   Lisp_Object tmp = XCDR (unwind_data);
   Lisp_Object undo_list = XCAR (tmp);
-  Lisp_Object buffer = XCDR (tmp);
+  Lisp_Object buffer = XCAR (XCDR (tmp));
+  Lisp_Object empty = XCDR (XCDR (tmp));
 
   if (NILP (Fbuffer_live_p (buffer)))
     return;
   set_buffer_internal (XBUFFER (buffer));
 
-  /* A probe may have narrowed the sample or explicitly promoted it
-     to Unicode.  Recover any deferred bytes before resetting the size.  */
+  /* A probe may have narrowed the sample or promoted it to Unicode.
+     Restore the full coordinates for marker and overlay cleanup.  */
   BEGV = BEG;
   BEGV_BYTE = BEG_BYTE;
   ZV = Z;
   ZV_BYTE = Z_BYTE;
-  if (Z != BEG)
-    buffer_view_address (current_buffer);
 
   /* We are about to discard the temporary sample.
      So move markers that set-auto-coding might have created to BEG,
@@ -4084,6 +4083,9 @@ decide_coding_unwind (Lisp_Object unwind_data)
   /* Now we are safe to change the buffer's multibyteness directly.  */
   bset_enable_multibyte_characters (current_buffer, multibyte);
   bset_undo_list (current_buffer, undo_list);
+  if (!current_buffer_rope ())
+    publish_buffer_root (current_buffer->base_buffer
+                         ? current_buffer->base_buffer : current_buffer, empty);
 }
 
 /* Keep external bytes independent of editor layouts and Lisp callbacks.
@@ -5526,9 +5528,11 @@ by calling `format-decode', which see.  */)
           Lisp_Object multibyte
             = BVAR (current_buffer, enable_multibyte_characters);
           Lisp_Object destination = Fcurrent_buffer ();
+          Lisp_Object empty = initialized && !NILP (multibyte)
+            ? make_empty_buffer_root () : Qnil;
           Lisp_Object unwind_data
-            = Fcons (multibyte,
-                     Fcons (BVAR (current_buffer, undo_list), destination));
+            = Fcons (multibyte, Fcons (BVAR (current_buffer, undo_list),
+                                       Fcons (destination, empty)));
 	  specpdl_ref count1 = SPECPDL_INDEX ();
 
 	  bset_enable_multibyte_characters (current_buffer, Qnil);

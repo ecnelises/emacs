@@ -89,6 +89,7 @@ begin_in_place_edit (bool inserting_escape)
   return inserting_escape ? NULL : begin_buffer_edit ();
 }
 
+extern Lisp_Object make_empty_buffer_root (void);
 extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, const unsigned char *,
