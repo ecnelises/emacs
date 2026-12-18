@@ -8739,6 +8739,33 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
   return NULL;
 }
 
+/* Preserve the caller's point through the conversion and any subsequent
+   hook edits.  Restore only a live, accessible position, even on a Lisp
+   exit.  A marker strictly inside the input collapses to its start.  */
+static void
+restore_conversion_point (Lisp_Object marker)
+{
+  struct Lisp_Marker *m = XMARKER (marker);
+  if (m->buffer && BUFFER_LIVE_P (m->buffer))
+    {
+      set_buffer_internal (m->buffer);
+      struct emacs_location at = *marker_location (m);
+      TEMP_SET_PT_BOTH (clip_to_bounds (BEGV, at.charpos, ZV),
+                        clip_to_bounds (BEGV_BYTE, at.bytepos, ZV_BYTE));
+    }
+  detach_marker (marker);
+}
+
+static void
+save_conversion_point (ptrdiff_t end)
+{
+  Lisp_Object marker = build_marker (current_buffer, PT, PT_BYTE);
+  /* Point at the end follows output even for an empty input with BOM.  */
+  if (PT == end)
+    XMARKER (marker)->position.bias = EMACS_POSITION_AFTER;
+  record_unwind_protect (restore_conversion_point, marker);
+}
+
 /* Decode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
 
@@ -8781,8 +8808,6 @@ decode_coding_object (struct coding_system *coding,
   ptrdiff_t chars = to - from;
   ptrdiff_t bytes = to_byte - from_byte;
   Lisp_Object attrs;
-  ptrdiff_t saved_pt = -1, saved_pt_byte UNINIT;
-  bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
   Lisp_Object fragment = Qnil;
   bool private_input = false;
@@ -8843,7 +8868,7 @@ decode_coding_object (struct coding_system *coding,
 #endif
       if (BASE_EQ (src_object, dst_object))
 	{
-	  saved_pt = PT, saved_pt_byte = PT_BYTE;
+          save_conversion_point (to);
 	  TEMP_SET_PT_BOTH (from, from_byte);
           modiff_count version = CHARS_MODIFF;
           bool multi = !NILP (BVAR (current_buffer, enable_multibyte_characters));
@@ -8896,8 +8921,6 @@ decode_coding_object (struct coding_system *coding,
           coding->dst_pos_byte = from_byte;
           coding->dst_multibyte = multi;
           attrs = CODING_ID_ATTRS (coding->id);
-          need_marker_adjustment = emacs_markers_prepare_conversion
-            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
           replace_converted_range (from, to, fragment);
           goto decoded;
         }
@@ -9042,31 +9065,6 @@ decode_coding_object (struct coding_system *coding,
       coding->dst_object = Qnil;
       buffer_copy_bytes (current_buffer, BEG_BYTE, Z_BYTE, destination);
       coding->destination = destination;
-    }
-
-  if (saved_pt >= 0)
-    {
-      /* This is the case of:
-	 (BUFFERP (src_object) && BASE_EQ (src_object, dst_object))
-	 As we have moved PT while replacing the original buffer
-	 contents, we must recover it now.  */
-      set_buffer_internal (XBUFFER (src_object));
-      if (saved_pt < from)
-	TEMP_SET_PT_BOTH (saved_pt, saved_pt_byte);
-      else if (saved_pt < from + chars)
-	TEMP_SET_PT_BOTH (from, from_byte);
-      else if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	TEMP_SET_PT_BOTH (saved_pt + (coding->produced_char - chars),
-			  saved_pt_byte + (coding->produced - bytes));
-      else
-	TEMP_SET_PT_BOTH (saved_pt + (coding->produced - bytes),
-			  saved_pt_byte + (coding->produced - bytes));
-
-      if (need_marker_adjustment)
-        emacs_markers_finish_conversion
-          (BUF_MARKERS (current_buffer), &current_buffer->view, from, from_byte,
-           NILP (BVAR (current_buffer, enable_multibyte_characters))
-           ? coding->produced : coding->produced_char, coding->produced);
     }
 
   if (private_input)
@@ -9304,8 +9302,6 @@ encode_coding_object (struct coding_system *coding,
   ptrdiff_t chars = to - from;
   ptrdiff_t bytes = to_byte - from_byte;
   Lisp_Object attrs;
-  ptrdiff_t saved_pt = -1, saved_pt_byte UNINIT;
-  bool need_marker_adjustment = 0;
   Lisp_Object old_deactivate_mark;
 
   old_deactivate_mark = Vdeactivate_mark;
@@ -9342,8 +9338,7 @@ encode_coding_object (struct coding_system *coding,
     {
       eassert (!coding->insert_before_markers && EQ (src_object, Fcurrent_buffer ()));
       record_unwind_current_buffer ();
-      saved_pt = PT;
-      saved_pt_byte = PT_BYTE;
+      save_conversion_point (to);
       version = CHARS_MODIFF;
       prepare_to_modify_buffer (from, to, NULL);
       if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
@@ -9419,8 +9414,6 @@ encode_coding_object (struct coding_system *coding,
           coding->dst_object = dst_object;
           coding->dst_pos = from;
           coding->dst_pos_byte = from_byte;
-          need_marker_adjustment = emacs_markers_prepare_conversion
-            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
           if (PT > from && PT <= to)
             TEMP_SET_PT_BOTH (from, from_byte);
           if (multi)
@@ -9456,31 +9449,6 @@ encode_coding_object (struct coding_system *coding,
                            coding->produced_char);
       update_compositions (coding->dst_pos,
                            coding->dst_pos + coding->produced_char, CHECK_ALL);
-    }
-
-  if (saved_pt >= 0)
-    {
-      /* This is the case of:
-	 (BUFFERP (src_object) && BASE_EQ (src_object, dst_object))
-	 As we have moved PT while replacing the original buffer
-	 contents, we must recover it now.  */
-      set_buffer_internal (XBUFFER (src_object));
-      if (saved_pt < from)
-	TEMP_SET_PT_BOTH (saved_pt, saved_pt_byte);
-      else if (saved_pt < from + chars)
-	TEMP_SET_PT_BOTH (from, from_byte);
-      else if (! NILP (BVAR (current_buffer, enable_multibyte_characters)))
-	TEMP_SET_PT_BOTH (saved_pt + (coding->produced_char - chars),
-			  saved_pt_byte + (coding->produced - bytes));
-      else
-	TEMP_SET_PT_BOTH (saved_pt + (coding->produced - bytes),
-			  saved_pt_byte + (coding->produced - bytes));
-
-      if (need_marker_adjustment)
-        emacs_markers_finish_conversion
-          (BUF_MARKERS (current_buffer), &current_buffer->view, from, from_byte,
-           NILP (BVAR (current_buffer, enable_multibyte_characters))
-           ? coding->produced : coding->produced_char, coding->produced);
     }
 
   Vdeactivate_mark = old_deactivate_mark;

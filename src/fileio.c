@@ -4062,7 +4062,9 @@ decide_coding_unwind (Lisp_Object unwind_data)
   /* We are about to discard the temporary sample.
      So move markers that set-auto-coding might have created to BEG,
      just in case.  */
-  adjust_markers_for_delete (BEG, BEG_BYTE, Z, Z_BYTE);
+  emacs_publish_positions (BUF_MARKERS (current_buffer), &current_buffer->view,
+                           (struct buffer_splice) {BEG, BEG_BYTE, Z, Z_BYTE, 0, 0},
+                           EMACS_POSITION_BEFORE, EMACS_MARKER_NORMAL);
   adjust_overlays_for_delete (BEG, Z - BEG);
   set_buffer_intervals (current_buffer, NULL);
   TEMP_SET_PT_BOTH (BEG, BEG_BYTE);

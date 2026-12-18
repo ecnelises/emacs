@@ -2151,7 +2151,6 @@ dump_marker (struct dump_context *ctx, const struct Lisp_Marker *marker)
 
   START_DUMP_PVEC (ctx, &marker->header, struct Lisp_Marker, out);
   dump_pseudovector_lisp_fields (ctx, &out->header, &marker->header);
-  DUMP_FIELD_COPY (out, marker, position.need_adjustment);
   DUMP_FIELD_COPY (out, marker, position.bias);
   if (marker->buffer)
     {

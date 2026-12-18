@@ -35,6 +35,27 @@
     (princ (format "%d MiB shared=%s median %.3f ms\n"
                    mib shared (nth 3 (sort times #'<))))))
 
+(defun core-benchmark-conversion-markers (count)
+  "Measure in-place decoding with COUNT live markers on both edges."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (markers (make-vector count nil))
+        times)
+    (dotimes (_ 11)
+      (with-temp-buffer
+        (insert "前" (encode-coding-string "漢" 'utf-8) "後")
+        (dotimes (i count)
+          (aset markers i (if (zerop (% i 2)) (copy-marker 2 t) (copy-marker 5))))
+        (garbage-collect)
+        (let ((start (current-time)))
+          (decode-coding-region 2 5 'utf-8-unix)
+          (push (* 1000000 (float-time (time-since start))) times))
+        (unless (and (= (point) 4) (equal (buffer-string) "前漢後"))
+          (error "Incorrect conversion"))
+        (dotimes (i count)
+          (unless (= (aref markers i) (+ 2 (% i 2)))
+            (error "Incorrect marker %s" i)))))
+    (princ (format "%d markers median %.3f us\n" count (nth 5 (sort times #'<))))))
+
 (defun core-benchmark-marker-promotion ()
   "Time UTF-8 promotion with markers at boundaries and interior bytes."
   (let* ((row (encode-coding-string "a漢🙂\n" 'utf-8-unix))

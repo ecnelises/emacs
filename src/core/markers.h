@@ -28,11 +28,21 @@ enum emacs_anchor
 bool emacs_view_restrict (struct emacs_view *view, struct emacs_location begin,
                           struct emacs_location end);
 
-/* Apply an edit inside the writing view.  Its lower bound stays put,
-   including at an insertion into an empty restriction.  */
-void emacs_view_replace (struct emacs_view *writer, struct emacs_location from,
-                         struct emacs_location to, struct emacs_location inserted,
-                         enum emacs_position_bias point_bias);
+/* Splice coordinates are logical.  Reserve while the old version is
+   intact.  Destructive replacement staging follows undo recording.
+   No client borrows the destination or observes an intermediate deletion.  */
+struct buffer_splice
+{
+  ptrdiff_t from, from_byte, to, to_byte;
+  ptrdiff_t chars, bytes;
+};
+
+enum emacs_marker_policy
+{
+  EMACS_MARKER_NORMAL,
+  EMACS_MARKER_INSERT_BEFORE,
+  EMACS_MARKER_CONVERT
+};
 
 /* One weak chain per document, including all indirect views.  Hosts
    embed the node in stable storage and unlink before reclaiming it.
@@ -47,7 +57,6 @@ struct emacs_marker
   };
   enum emacs_position_bias bias;
   unsigned char anchor;
-  bool need_adjustment;
 };
 
 /* View anchors participate in ordinary undo and weak-chain traversal,
@@ -74,21 +83,16 @@ void emacs_view_bind (struct emacs_view *view, struct emacs_marker *point,
                       struct emacs_marker *begin, struct emacs_marker *end);
 void emacs_marker_link (struct emacs_marker **head, struct emacs_marker *node);
 void emacs_marker_unlink (struct emacs_marker **head, struct emacs_marker *node);
-void emacs_markers_replace (struct emacs_marker *head, const struct emacs_view *active,
-                            ptrdiff_t from, ptrdiff_t from_byte,
-                            ptrdiff_t to, ptrdiff_t to_byte,
-                            ptrdiff_t chars, ptrdiff_t bytes, bool before_markers);
+/* Publish both coordinates of the writing view and the marker chain
+   together.  HEAD may be null for a temporary or separately mapped
+   view.  WRITER may be null for a document-wide edit or replay.  */
+void emacs_publish_positions (struct emacs_marker *head, struct emacs_view *writer,
+                              struct buffer_splice edit,
+                              enum emacs_position_bias point_bias,
+                              enum emacs_marker_policy policy);
 void emacs_markers_transpose (struct emacs_marker *head, const struct emacs_view *active,
                               struct emacs_transposition chars,
                               struct emacs_transposition bytes);
-
-/* A conversion deletes and reinserts text.  Preserve endpoints whose
-   affinity would otherwise place them on the opposite boundary.  */
-bool emacs_markers_prepare_conversion (struct emacs_marker *head, const struct emacs_view *active,
-                                       ptrdiff_t from, ptrdiff_t to);
-void emacs_markers_finish_conversion (struct emacs_marker *head, const struct emacs_view *active,
-                                      ptrdiff_t from, ptrdiff_t from_byte,
-                                      ptrdiff_t chars, ptrdiff_t bytes);
 
 #ifdef __cplusplus
 }

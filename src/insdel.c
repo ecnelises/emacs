@@ -112,59 +112,16 @@ adjust_suspend_auto_hscroll (ptrdiff_t from, ptrdiff_t to)
 }
 
 
-void
-adjust_markers_for_delete (ptrdiff_t from, ptrdiff_t from_byte,
-                           ptrdiff_t to, ptrdiff_t to_byte)
-{
-  adjust_suspend_auto_hscroll (from, to);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
-                         from, from_byte, to, to_byte, 0, 0, false);
-  adjust_overlays_for_delete (from, to - from);
-}
-
 static void
-adjust_markers_for_insert (ptrdiff_t from, ptrdiff_t from_byte,
-                           ptrdiff_t to, ptrdiff_t to_byte, bool before_markers)
+adjust_replaced_overlays (struct buffer_splice edit)
 {
-  adjust_suspend_auto_hscroll (from, to);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
-                         from, from_byte, from, from_byte,
-                    to - from, to_byte - from_byte, before_markers);
-  adjust_overlays_for_insert (from, to - from, before_markers);
-}
-
-/* Relocate the writing view without crossing interval boundaries or
-   running motion hooks.  Sibling views follow the marker chain.  */
-static void
-edit_view (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
-           ptrdiff_t chars, ptrdiff_t bytes, enum emacs_position_bias bias)
-{
-  emacs_view_replace (&current_buffer->view,
-                      (struct emacs_location) {from, from_byte},
-                      (struct emacs_location) {to, to_byte},
-                      (struct emacs_location) {chars, bytes}, bias);
-  eassert (PT_BYTE >= PT && PT_BYTE - PT <= ZV_BYTE - ZV);
-}
-
-static void
-adjust_markers_for_replace (ptrdiff_t from, ptrdiff_t from_byte,
-                            ptrdiff_t old_chars, ptrdiff_t old_bytes,
-                            ptrdiff_t new_chars, ptrdiff_t new_bytes)
-{
-  if (old_chars == 0)
+  if (edit.from == edit.to)
+    adjust_overlays_for_insert (edit.from, edit.chars, false);
+  else
     {
-      adjust_markers_for_insert (from, from_byte, from + new_chars,
-                                 from_byte + new_bytes, false);
-      return;
+      adjust_overlays_for_insert (edit.to, edit.chars, true);
+      adjust_overlays_for_delete (edit.from, edit.to - edit.from);
     }
-  adjust_suspend_auto_hscroll (from, from + old_chars);
-  emacs_markers_replace (BUF_MARKERS (current_buffer), &current_buffer->view,
-                         from, from_byte, from + old_chars, from_byte + old_bytes,
-                    new_chars, new_bytes, false);
-  check_markers ();
-
-  adjust_overlays_for_insert (from + old_chars, new_chars, true);
-  adjust_overlays_for_delete (from, old_chars);
 }
 
 /* Starting at POS (BYTEPOS), find the byte position corresponding to
@@ -438,9 +395,20 @@ insertion_at (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes)
                                  chars, bytes};
 }
 
+/* Publish positions and storage with no intervening Lisp callback.
+   Mapped translations rebuild marker bytes from the new index.  A
+   temporary coding sample has no marker publication at all.  */
 static void
-commit_splice (Lisp_Object candidate, struct buffer_splice edit)
+commit_splice (Lisp_Object candidate, struct buffer_splice edit,
+               enum emacs_position_bias bias, enum emacs_marker_policy policy,
+               bool move_markers)
 {
+  if (move_markers)
+    adjust_suspend_auto_hscroll (edit.from, edit.from == edit.to
+                                 ? edit.from + edit.chars : edit.to);
+  emacs_publish_positions (move_markers ? BUF_MARKERS (current_buffer) : NULL,
+                           &current_buffer->view, edit, bias, policy);
+  eassert (PT_BYTE >= PT && PT_BYTE - PT <= ZV_BYTE - ZV);
   if (NILP (candidate))
     publish_unindexed_splice (edit);
   else
@@ -549,13 +517,13 @@ commit_insertion (Lisp_Object candidate, ptrdiff_t nchars,
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
   struct emacs_location start = current_buffer->view.point;
-  edit_view (PT, PT_BYTE, PT, PT_BYTE, nchars, nbytes, EMACS_POSITION_POINT);
-  commit_splice (candidate, insertion_at (start, nchars, nbytes));
+  commit_splice (candidate, insertion_at (start, nchars, nbytes),
+                 EMACS_POSITION_POINT, before_markers ? EMACS_MARKER_INSERT_BEFORE
+                 : EMACS_MARKER_NORMAL, true);
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
 
-  adjust_markers_for_insert (start.charpos, start.bytepos, PT, PT_BYTE,
-                             before_markers);
+  adjust_overlays_for_insert (start.charpos, nchars, before_markers);
   offset_intervals (current_buffer, start.charpos, nchars);
 }
 
@@ -762,7 +730,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
 /* Decoded text is inserted at point without advancing it.  */
 static void
 finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
-                    Lisp_Object candidate)
+                    Lisp_Object candidate, bool before_markers, bool sample)
 {
   eassert (NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? chars == bytes : chars <= bytes);
@@ -770,9 +738,9 @@ finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
   struct ts_linecol line = treesit_linecol_maybe (
     at.charpos, at.bytepos, BUF_TS_LINECOL_POINT (current_buffer));
 #endif
-  edit_view (at.charpos, at.bytepos, at.charpos, at.bytepos,
-             chars, bytes, EMACS_POSITION_BEFORE);
-  commit_splice (candidate, insertion_at (at, chars, bytes));
+  commit_splice (candidate, insertion_at (at, chars, bytes),
+                 EMACS_POSITION_BEFORE, before_markers ? EMACS_MARKER_INSERT_BEFORE
+                 : EMACS_MARKER_NORMAL, !sample);
 
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (at.bytepos, at.bytepos, at.bytepos + bytes,
@@ -789,7 +757,7 @@ expose_coding_sample (const unsigned char *data, ptrdiff_t bytes)
   struct buffer_splice edit = insertion_at (current_buffer->view.point, bytes, bytes);
   reserve_unindexed_splice (edit);
   stage_coding_sample (edit, data);
-  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes, Qnil);
+  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes, Qnil, false, true);
 }
 
 static void
@@ -808,13 +776,11 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers,
   modiff_incr (&MODIFF, nchars);
   note_text_change (ins_charpos, ins_bytepos, 0, nbytes, exact);
 
-  finish_decoded_run (at, nchars, nbytes, candidate);
+  finish_decoded_run (at, nchars, nbytes, candidate, before_markers, false);
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
 
-  adjust_markers_for_insert (ins_charpos, ins_bytepos,
-			     ins_charpos + nchars, ins_bytepos + nbytes,
-			     before_markers);
+  adjust_overlays_for_insert (ins_charpos, nchars, before_markers);
 
   if (buffer_intervals (current_buffer))
     {
@@ -1392,8 +1358,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
-  if (conversion)
-    adjust_markers_for_delete (from, from_byte, to, to_byte);
   if (NILP (candidate))
     {
       if (fragment)
@@ -1407,22 +1371,19 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         stage_splice_text (edit, SDATA (new), insbytes, new_is_multibyte);
     }
 
-  edit_view (from, from_byte, to, to_byte, inschars, outgoing_insbytes,
-             EMACS_POSITION_POINT);
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
-  commit_splice (candidate, edit);
-
-  /* Adjust markers for the deletion and the insertion.  */
+  commit_splice (candidate, edit, EMACS_POSITION_POINT,
+                 conversion ? EMACS_MARKER_CONVERT : EMACS_MARKER_NORMAL, true);
+  check_markers ();
   if (conversion)
     {
+      adjust_overlays_for_delete (from, nchars_del);
       if (inschars)
-        adjust_markers_for_insert (from, from_byte, from + inschars,
-                                   from_byte + outgoing_insbytes, false);
+        adjust_overlays_for_insert (from, inschars, false);
     }
   else
-    adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
-			      inschars, outgoing_insbytes);
+    adjust_replaced_overlays (edit);
 
   offset_intervals (current_buffer, from, inschars - nchars_del);
 
@@ -1738,11 +1699,11 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   if (NILP (candidate))
     stage_splice_bytes (edit, ins);
 
-  edit_view (from, from_byte, to, to_byte, inschars, insbytes,
-             EMACS_POSITION_BEFORE);
+  bool relocate = NILP (candidate) && inschars != nchars_del;
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, insbytes, false);
-  commit_splice (candidate, edit);
+  commit_splice (candidate, edit, EMACS_POSITION_BEFORE, EMACS_MARKER_NORMAL,
+                 relocate);
   if (!NILP (candidate))
     {
       size_t offset;
@@ -1751,9 +1712,8 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
         emacs_abort ();
       TEMP_SET_PT_BOTH (new_point, BEG_BYTE + offset);
     }
-  if (NILP (candidate) && inschars != nchars_del)
-    adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
-                                inschars, insbytes);
+  if (relocate)
+    adjust_replaced_overlays (edit);
   else
     adjust_markers_bytepos (from, from_byte, from + inschars,
                             from_byte + insbytes, true);
@@ -2175,17 +2135,13 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
      history.  */
   record_delete (from, deletion, true);
 
-  adjust_markers_for_delete (from, from_byte, to, to_byte);
-
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   modiff_incr (&MODIFF, nchars_del);
   note_text_change (from, from_byte, nbytes_del, 0, true);
 
-  edit_view (from, from_byte, to, to_byte, 0, 0, EMACS_POSITION_BEFORE);
-
-  offset_intervals (current_buffer, from, - nchars_del);
-
-  commit_splice (candidate, edit);
+  commit_splice (candidate, edit, EMACS_POSITION_BEFORE, EMACS_MARKER_NORMAL, true);
+  adjust_overlays_for_delete (from, nchars_del);
+  offset_intervals (current_buffer, from, -nchars_del);
 
   check_markers ();
 

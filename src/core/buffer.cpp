@@ -306,18 +306,14 @@ static void
 relocate (emacs_marker *markers, emacs_view *writer, const emacs_rope_delta &edit,
           bool inverse)
 {
-  auto [start, end, first, last, chars, bytes, offset] = edit;
-  if (inverse)
-    emacs_markers_replace (markers, nullptr, start, first, start + chars, first + bytes,
-                           end - start, last - first, false);
-  else
-    {
-      if (writer)
-        emacs_view_replace (writer, {ptrdiff_t (start), ptrdiff_t (first)},
-                            {ptrdiff_t (end), ptrdiff_t (last)},
-                            {ptrdiff_t (chars), ptrdiff_t (bytes)}, EMACS_POSITION_POINT);
-      emacs_markers_replace (markers, writer, start, first, end, last, chars, bytes, false);
-    }
+  ptrdiff_t from = edit.start, byte = edit.first_byte;
+  ptrdiff_t to = edit.end, last = edit.last_byte;
+  ptrdiff_t chars = edit.characters, bytes = edit.bytes;
+  buffer_splice splice = inverse
+    ? buffer_splice {from, byte, from + chars, byte + bytes, to - from, last - byte}
+    : buffer_splice {from, byte, to, last, chars, bytes};
+  emacs_publish_positions (markers, writer, splice,
+                           EMACS_POSITION_POINT, EMACS_MARKER_NORMAL);
 }
 
 static void

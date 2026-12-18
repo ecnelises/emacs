@@ -437,7 +437,8 @@ buffer death unlink the nodes. Swapping text rebinds them to the receiving
 view. The portable dump resolves a view pointer through its buffer owner.
 
 Both editor edits and standalone view transactions pass the writing
-view to `emacs_view_replace`. It maps point and updates the accessible
+view and marker chain to `emacs_publish_positions`. It maps point and
+updates the accessible
 end by the net character and byte deltas of the splice. The lower bound
 is fixed because the edit lies inside the restriction. A batch applies
 these changes right to left. No marker bias is temporarily overwritten.
@@ -622,8 +623,10 @@ together. At an insertion, BEFORE stays and AFTER and POINT advance.
 A nonempty replacement keeps its start fixed, maps its end to the new
 end and collapses interior markers to the start. POINT maps the interior
 to the new end. Transpositions move both coordinates with the text.
-Coding conversions preserve endpoint affinity across deletion and
-reinsertion. Overlay updates and Lisp undo records remain editor duties.
+For conversion of a nonempty range, including decompression, markers
+at the two endpoints stay on their respective edges. An interior AFTER
+marker follows the output. Overlay updates and Lisp undo records remain
+editor duties.
 
 Publication applies edits right to left after validation and allocation.
 Undo restores the root and applies inverse edits left to right, including
@@ -631,6 +634,39 @@ to markers created after publication. For nonempty removals it also
 restores original offsets in the closed range, since deletion can make
 both endpoints indistinguishable. Cost is linear in live markers times
 batch length in the worst case. Pure insertions skip the restoration scan.
+
+### Publication and conversion hooks
+
+The editor and standalone writer use the same logical `buffer_splice`
+and publish character and byte positions in one traversal. The editor
+installs the successor with no Lisp callback between position and text
+publication. Temporary coding samples omit the marker chain. Scalar
+maps that preserve character offsets still use the new Rope to remap
+marker bytes. Native callers should replace separate view and marker
+updates with `emacs_publish_positions` and rebuild the editor dump.
+
+In-place encoding and decoding used to mark endpoints, delete, insert
+and correct the endpoints after change hooks ran. A hook could observe
+reversed boundaries and have its own marker moves overwritten. All
+markers now reach their new positions before notification. A temporary
+marker tracks the caller's point across nested hook edits and restores
+it within the live restriction on normal return and nonlocal exit.
+No pending conversion flags survive on individual markers.
+
+Elisp hooks should read the final positions directly. Remove any manual
+repair of reversed endpoints. Empty input that emits a signature now
+follows insertion rules. Use `(copy-marker pos nil)` to stay before
+the signature and `(copy-marker pos t)` to advance. The old behavior
+reversed these two affinities. Scheme calls are unchanged.
+
+Run both Terminal builds with the same driver using
+`-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-conversion-markers 32768)'`.
+With undo disabled and markers alternating between the edges of one
+UTF-8 input scalar, the two process medians at cf3a66a4bb4 were 200
+and 194 µs. Single-pass publication took 64 and 65 µs. With zero
+markers all four medians were 2 µs. Each process measured eleven
+conversions in an ABBA comparison on macOS arm64. Setup, collection
+and marker verification were outside the timer.
 
 ### Transpositions
 
@@ -7309,8 +7345,8 @@ the same payload after destroying the donor.
 
 ## Next boundaries
 
-1. Consolidate editor transaction publication with the standalone
-   writer beyond the shared transaction builder. The standalone writer
+1. Consolidate version ownership beyond the shared transaction builder
+   and position publication. The standalone writer
    restores a prior root directly. The editor can now restore retained
    transaction endpoints and dispatch mixed text edits together. Each
    observable splice still publishes against the editor's own tick.

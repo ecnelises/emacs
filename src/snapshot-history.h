@@ -3,6 +3,7 @@
 #define EMACS_SNAPSHOT_HISTORY_H
 
 #include "core/snapshot.h"
+#include "core/markers.h"
 
 /* Minimum number of adjacent translated characters worth retaining
    as one detached range instead of individual replacement records.  */
@@ -67,15 +68,6 @@ begin_in_place_edit (bool inserting_escape)
     return begin_storage_edit ();
   return inserting_escape ? NULL : begin_buffer_edit ();
 }
-
-/* Splice coordinates are logical.  Reserve while the old version is
-   intact.  Destructive replacement staging follows undo recording.
-   No client borrows the destination or observes an intermediate deletion.  */
-struct buffer_splice
-{
-  ptrdiff_t from, from_byte, to, to_byte;
-  ptrdiff_t chars, bytes;
-};
 
 extern void detach_dumped_text (void);
 extern void reserve_unindexed_splice (struct buffer_splice);
