@@ -3981,8 +3981,10 @@
                    (set-auto-coding-function
                     (lambda (&rest _)
                       (should-not enable-multibyte-characters)
+                      (should (internal--buffer-view-deferred-p t))
                       (goto-char pos)
                       (insert extra)
+                      (should (internal--buffer-view-deferred-p t))
                       (garbage-collect)
                       'utf-8-unix)))
               (insert-file-contents path)
@@ -6843,6 +6845,32 @@
               (should (equal "甲乙" (internal--snapshot-copy-text old)))
               (should (equal (if abort "甲乙" "甲outer乙") (buffer-string)))
               (should (internal--buffer-view-deferred-p)))))))))
+
+(ert-deftest core-snapshot-file-probe-binary-unwind ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-read nil)
+          (coding-system-for-write 'no-conversion))
+      (write-region (unibyte-string 0 255 97) nil path nil 'silent)
+      (dolist (binary '(nil t))
+        (with-temp-buffer
+          (when binary (set-buffer-multibyte nil))
+          (let ((set-auto-coding-function
+                 (lambda (&rest _)
+                   (should-not enable-multibyte-characters)
+                   (should (internal--buffer-view-deferred-p t))
+                   (should (equal (buffer-string) (unibyte-string 0 255 97)))
+                   (goto-char 2)
+                   (insert "x")
+                   (narrow-to-region 2 4)
+                   (garbage-collect)
+                   (throw 'probe 'done))))
+            (should (eq 'done (catch 'probe (insert-file-contents path))))
+            (should (eq (not enable-multibyte-characters) binary))
+            (should (zerop (buffer-size)))
+            (should (internal--buffer-view-deferred-p t))
+            (insert "next")
+            (should (equal "next" (buffer-string)))
+            (should (internal--buffer-view-deferred-p t))))))))
 
 (ert-deftest core-snapshot-file-probe-discard ()
   (ert-with-temp-file path

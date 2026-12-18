@@ -1930,7 +1930,7 @@ Scheme changes are required.
 A coding probe can promote the temporary sample to Unicode and narrow
 or edit it. Unwind restores the full coordinates, adjusts markers and
 overlays, then drops the sample without recreating its raw layout.
-The editor prepares an empty Unicode root before calling Lisp so an
+The editor prepares an empty root in the original mode before calling Lisp so an
 interrupted probe can return to indexed editing without allocating a
 root on the unwind path. A retained sample snapshot remains readable.
 Successful detection still copies changed sample bytes for decoding.
@@ -3804,8 +3804,8 @@ during translation lookahead. It reads movable spans when no current
 root is available. For unibyte buffers, at most five bytes of scratch
 space bridge a sequence split by the gap. The general encoder still uses
 blocks of up to 8,388,608 characters. General encoder output now uses
-a private byte array. Editable unibyte coding samples still require
-writable views.
+a private byte array. Editable unibyte coding samples use binary Rope
+versions.
 
 Run the following with a CMake Terminal build.
 
@@ -4542,6 +4542,49 @@ Using the automatic detection command above on macOS arm64, the median
 of three process medians (five insertions each) changed from 0.241 to
 0.237 ms at 100 MiB and 0.240 to 0.244 ms at 500 MiB compared with
 42fe6c95698. Neither build materialized a document in these trials.
+
+### Editable coding samples in empty destinations
+
+The editor publishes a private binary Rope before calling Lisp for
+automatic coding detection. The file reader keeps independent ownership
+of the input. Each sample leaf initially carries only byte coordinates.
+The callback can edit the sample, retain a version, promote it to Unicode,
+or exit nonlocally. Cleanup drops the temporary layout and restores an
+empty root in the original mode. An edited sample still requires a full
+logical copy back to the decoder input. A read-only callback leaves the
+original input in place.
+
+For aligned macOS input of at least 64 KiB, the core attempts a single
+copy-on-write transfer of whole pages into a private mapping. Separate
+owners release windows of up to 1 MiB independently. Other inputs and
+platforms copy into bounded leaves. The private C staging function
+`stage_coding_sample` is gone. The unwind handler passes its prepared
+empty root to `reset_coding_sample`. Public Elisp and Scheme calls are
+unchanged.
+
+Compare the same driver on Terminal builds at `8d93584317e` and this
+revision. The table reports medians of three process medians in ms on
+macOS arm64 in ABBAAB order, seven trials per process.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-probe-edits 16)' \
+  --eval '(core-benchmark-probe-read 16384)' \
+  --eval '(core-benchmark-probe-read 64)'
+```
+
+| Timed operation | Raw layout | Binary Rope |
+| --- | ---: | ---: |
+| 16 alternating insertions near opposite ends of 16 MiB | 5.859 | 0.025 |
+| Read 16 MiB through an unchanged probe | 5.194 | 5.300 |
+| Read 64 KiB through an unchanged probe | 0.044 | 0.050 |
+
+The edit timer excludes file input and exits before decoding. The two
+read timers include detection and decoding. Both unchanged reads were
+slightly slower in this run. The core test changes the original pages
+after capture and verifies every sample byte. Editor tests cover NUL,
+FF, retained snapshots, narrowing, recursive detection, same-size edits
+and nonlocal exits from both binary and Unicode destinations.
 
 ### Post-read result ownership
 
@@ -6283,8 +6326,8 @@ invoked a fontification callback that changed it.
 
 The old root describes the entire document until publication.
 A direct edit leaves zero spare bytes. If a reader requests raw
-addresses, the editor can supply a single run. Editable coding samples, raw
-edits and buffers lacking a full root still require
+addresses, the editor can supply a single run. Raw edits and buffers
+lacking a full root still require
 writable storage. Their allocations can scale with document size.
 
 Use the following command with the Cocoa and Terminal presets. The

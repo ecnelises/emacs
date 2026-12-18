@@ -1934,6 +1934,13 @@ staging (void)
   unsigned char *area = mmap (NULL, size, PROT_READ | PROT_WRITE,
                               MAP_PRIVATE | MAP_ANON, -1, 0);
   CHECK (area != MAP_FAILED);
+  /* A probe can outlive the original input and its following edits.  */
+  memcpy (area, expected, n);
+  struct emacs_rope *sample = emacs_rope_binary_sample (area, n, &allocated);
+  CHECK (sample && allocated >= n);
+  memset (area, 0xff, n);
+  CHECK (emacs_rope_copy (sample, 0, n, input) && !memcmp (input, expected, n));
+  emacs_rope_release (sample);
   /* The first window ends inside this four-byte character.  */
   size_t cross = 1024 * 1024 - 5;
   memcpy (expected + cross, "\xf0\xa0\x80\x80", 4);

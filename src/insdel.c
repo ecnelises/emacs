@@ -946,10 +946,16 @@ void
 expose_coding_sample (const unsigned char *data, ptrdiff_t bytes)
 {
   eassert (Z == BEG && NILP (BVAR (current_buffer, enable_multibyte_characters)));
-  struct buffer_splice edit = insertion_at (current_buffer->view.point, bytes, bytes);
-  reserve_unindexed_splice (edit);
-  stage_coding_sample (edit, data);
-  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes, Qnil, false, true);
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  s->rope = emacs_rope_binary_sample (data, bytes, &allocated);
+  if (!s->rope)
+    memory_full (bytes);
+  Lisp_Object candidate = detached_snapshot (s, allocated);
+  s->ownership = SNAPSHOT_BINARY_OWNER;
+  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes,
+                      candidate, false, true);
 }
 
 static void

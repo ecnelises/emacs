@@ -415,6 +415,9 @@ struct emacs_rope *emacs_rope_binary_encode (
   const struct emacs_rope *base, size_t at, const struct emacs_rope *source,
   size_t start, size_t end, struct emacs_unicode_output, unsigned replacement,
   size_t bytes, size_t *allocated);
+/* Make an independent, editable binary sample for a file coding probe.  */
+struct emacs_rope *emacs_rope_binary_sample (
+  const unsigned char *data, size_t bytes, size_t *allocated);
 /* Replace [FIRST,LAST) with exactly BYTES arbitrary octets.  READ uses
    the synchronous reader contract above.  A final one-byte request
    must report EOF.  No partial version is published on failure.  */

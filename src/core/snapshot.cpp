@@ -471,7 +471,7 @@ struct Mapping : Gap
 };
 #endif
 
-// Anchor each KiB at a scalar boundary.  A prefix fits in eight bytes
+// Anchor each KiB at a scalar boundary.  Each checkpoint records escape counts
 // and follows the immutable leaf across page splits and reused versions.
 constexpr size_t stride = 1024;
 static_assert (block <= UINT16_MAX);
@@ -606,7 +606,7 @@ struct Entry
   size_t end, character_end;
 };
 
-// Only the editor's private compatibility view permits page replacement.
+// Only private editor layouts and sample mappings permit page replacement.
 // Lisp strings, files and other copy destinations always use memcpy.
 static void
 restore_run (unsigned char *dest, const unsigned char *src, size_t n)
@@ -3017,6 +3017,58 @@ append_binary_bytes (emacs_rope &result, const unsigned char *data, size_t size)
       pos += n;
     }
 }
+
+// A Lisp coding callback can retain text or replace the input buffer.
+// Give the sample independent byte owners without indexing its encoding.
+emacs_rope *
+emacs_rope_binary_sample (const unsigned char *data, size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if ((!data && bytes) || bytes > PTRDIFF_MAX)
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = result->binary_only = true;
+#ifdef __APPLE__
+    if (bytes >= 2 * block && !(uintptr_t (data) % vm_page_size)
+        && !(Mapping::window % vm_page_size))
+      {
+        // Clone the sample in one operation. Transfer ownership in
+        // bounded windows so retaining a small edit can release the rest.
+        size_t size = (bytes + vm_page_size - 1) & ~(size_t (vm_page_size) - 1);
+        void *base = mmap (nullptr, size, PROT_READ | PROT_WRITE,
+                           MAP_ANON | MAP_PRIVATE, -1, 0);
+        if (base != MAP_FAILED)
+          {
+            Mapping::Window pending {static_cast<unsigned char *> (base), size};
+            restore_run (pending.base, data, bytes);
+            while (bytes)
+              {
+                auto owner = std::make_shared<Mapping::Window> ();
+                owner->base = pending.base;
+                owner->size = std::min (pending.size, Mapping::window);
+                pending.size -= owner->size;
+                pending.base = pending.size ? pending.base + owner->size : nullptr;
+                size_t n = std::min (bytes, owner->size);
+                for (size_t at = 0; at < n; at += block)
+                  append_binary_leaf (*result, {owner, owner->base + at},
+                                      std::min (block, n - at));
+                result->extra_bytes += sizeof (Mapping::Window) + owner->size - n;
+                result->copied += n;
+                bytes -= n;
+              }
+          }
+      }
+#endif
+    append_binary_bytes (*result, data, bytes);
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_binary_read (const emacs_rope *base, size_t first, size_t last,

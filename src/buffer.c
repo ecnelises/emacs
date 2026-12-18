@@ -5204,19 +5204,6 @@ stage_splice_blocks (struct buffer_splice edit, const struct decoded_block *bloc
 }
 
 void
-stage_coding_sample (struct buffer_splice edit, const unsigned char *data)
-{
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-  if (edit.bytes >= BUFFER_VIEW_DEFER_THRESHOLD && current_buffer->text->raw.mapped_bytes)
-    {
-      copy_editor_mapping (splice_destination (edit), data, edit.bytes);
-      return;
-    }
-#endif
-  stage_splice_bytes (edit, data);
-}
-
-void
 stage_encoded_splice (struct buffer_splice edit, const struct emacs_rope *source,
                       size_t start, size_t end, struct emacs_unicode_output format,
                       unsigned replacement)
@@ -5281,17 +5268,15 @@ publish_unindexed_splice (struct buffer_splice edit)
 }
 
 void
-reset_coding_sample (void)
+reset_coding_sample (Lisp_Object empty)
 {
-  /* A promoted sample may have no layout.  Do not allocate one or
-     retain its size as spare capacity while unwinding a Lisp exit.  */
-  if (current_buffer->text->raw.beg)
-    GAP_SIZE += Z_BYTE - BEG_BYTE;
+  /* Callbacks may promote, edit or explicitly materialize the sample.
+     Restore the preallocated empty version without allocating on unwind.  */
+  discard_buffer_view (current_buffer);
   ZV = Z = BEG;
   ZV_BYTE = Z_BYTE = BEG_BYTE;
-  if (current_buffer->text->raw.beg)
-    GPT_BYTE = BEG_BYTE;
-  anchor_edit_gap ();
+  struct buffer *owner = current_buffer->base_buffer;
+  publish_swapped_root (owner ? owner : current_buffer, empty);
 }
 
 static void

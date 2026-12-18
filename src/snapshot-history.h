@@ -111,7 +111,6 @@ extern void stage_splice_rope (struct buffer_splice, const struct emacs_rope *,
 extern void stage_splice_blocks (struct buffer_splice, const struct decoded_block *);
 extern void stage_splice_buffer (struct buffer_splice, struct buffer *,
                                  ptrdiff_t, ptrdiff_t);
-extern void stage_coding_sample (struct buffer_splice, const unsigned char *);
 extern void stage_encoded_splice (struct buffer_splice, const struct emacs_rope *,
                                   size_t, size_t, struct emacs_unicode_output,
                                   unsigned);

@@ -4078,16 +4078,10 @@ decide_coding_unwind (Lisp_Object unwind_data)
         where the coding-system is `raw-text-unix`).
      Here we choose 2.  */
 
-  /* The caller retained the sample, including any probe edits.
-     No bytes need to survive this reset, even on a nonlocal exit.  */
-  reset_coding_sample ();
-
-  /* Now we are safe to change the buffer's multibyteness directly.  */
+  /* Restore the original mode before installing its empty root.  */
   bset_enable_multibyte_characters (current_buffer, multibyte);
   bset_undo_list (current_buffer, undo_list);
-  if (!current_buffer_rope ())
-    publish_buffer_root (current_buffer->base_buffer
-                         ? current_buffer->base_buffer : current_buffer, empty);
+  reset_coding_sample (empty);
 }
 
 /* Keep external bytes independent of editor layouts and Lisp callbacks.
@@ -5531,8 +5525,7 @@ by calling `format-decode', which see.  */)
           Lisp_Object multibyte
             = BVAR (current_buffer, enable_multibyte_characters);
           Lisp_Object destination = Fcurrent_buffer ();
-          Lisp_Object empty = initialized && !NILP (multibyte)
-            ? make_empty_buffer_root () : Qnil;
+          Lisp_Object empty = initialized ? make_empty_buffer_root () : Qnil;
           Lisp_Object unwind_data
             = Fcons (multibyte, Fcons (BVAR (current_buffer, undo_list),
                                        Fcons (destination, empty)));

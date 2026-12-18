@@ -3635,6 +3635,34 @@ Run from the repository root with Chez available."
     (princ (format "%d MiB probe unwind %.3f ms, %d/7 materialized\n"
                    mib (nth 3 (sort samples #'<)) copies))))
 
+(defun core-benchmark-probe-edits (mib)
+  "Time alternating insertions near both ends of a coding sample."
+  (let* ((coding-system-for-read nil)
+         (coding-system-for-write 'no-conversion)
+         (file (make-temp-file "probe-" nil nil (make-string (ash mib 20) ?a)))
+         (gc-cons-threshold most-positive-fixnum)
+         samples
+         (set-auto-coding-function
+          (lambda (_name size)
+            (let ((start (current-time)))
+              (dotimes (i 16)
+                (goto-char (if (zerop (% i 2)) 2 (1- (point-max))))
+                (insert "x"))
+              (push (* 1000 (float-time (time-since start))) samples))
+            (unless (and (= (buffer-size) (+ size 16))
+                         (= (char-after 2) ?x)
+                         (= (char-before (1- (point-max))) ?x))
+              (error "Incorrect probe edits"))
+            (throw 'probe 'done))))
+    (unwind-protect
+        (dotimes (_ 7)
+          (with-temp-buffer
+            (garbage-collect)
+            (unless (eq 'done (catch 'probe (insert-file-contents file)))
+              (error "Probe did not run"))))
+      (delete-file file))
+    (princ (format "%d MiB probe edits %.3f ms\n" mib (nth 3 (sort samples #'<))))))
+
 (defun core-benchmark-probe-read (kib)
   "Read KIB KiB through a Lisp coding probe into an empty document."
   (let* ((text (make-string (* kib 512) ?é))

@@ -4364,7 +4364,7 @@ extern void replace_decoded_blocks (ptrdiff_t, ptrdiff_t,
                                     const struct decoded_block *);
 extern void insert_decoded_bytes (const unsigned char *, ptrdiff_t, ptrdiff_t, bool);
 extern void expose_coding_sample (const unsigned char *, ptrdiff_t);
-extern void reset_coding_sample (void);
+extern void reset_coding_sample (Lisp_Object);
 extern void replace_converted_range (ptrdiff_t, ptrdiff_t, Lisp_Object);
 extern void insert_from_string (Lisp_Object, ptrdiff_t, ptrdiff_t,
 				ptrdiff_t, ptrdiff_t, bool);
