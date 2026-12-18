@@ -6744,6 +6744,36 @@ requires reading the full line across many rounds. The scripts differ
 on embedded CR. The peer follows LF line boundaries, while the streaming
 whitespace checker also treats a standalone CR as a break.
 
+## Fixed-width writes outside the Unicode index
+
+Case conversion no longer includes the private layout header. The
+unindexed path prepares storage before invalidating the original tick,
+reads scalars through the logical reader and sends same-width changes
+to `overwrite_unindexed_bytes`. The storage layer splits a write at the
+physical boundary. Resizing still uses the ordinary mapped splice.
+Single-scalar translation uses the same fixed-width writer.
+
+Binary conversions process 1 KiB at a time. At 2048 bytes and above,
+the current buffer's case and syntax tables supply the transitions
+for each byte and incoming word state. Word state follows the text
+across blocks. This workspace excludes undo and any buffer-access
+hooks, which can still request the entire selection.
+
+Run the same probe on the Terminal build at dec6c8b3c06 and the rebuilt
+editor with the new benchmark file.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-unibyte-case
+```
+
+Nine trials per operation on a split 4 MiB unibyte buffer containing
+ASCII, NUL and byte 255 gave median times in milliseconds of 37.008
+to 2.410 for uppercasing, 27.927 to 2.450 for lowercasing and 29.965
+to 16.539 for capitalization. These figures exclude undo and buffer
+construction. Unicode buffers continue to use the indexed mapper.
+Elisp and Scheme interfaces are unchanged.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -6753,7 +6783,7 @@ whitespace checker also treats a standalone CR as a break.
    interior deletion or typing group can reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Reduce the remaining private layout users in buffer management,
-   case conversion, legacy encoding edits and raw snapshot capture.
+   legacy encoding edits and raw snapshot capture.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

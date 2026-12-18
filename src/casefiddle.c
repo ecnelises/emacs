@@ -26,7 +26,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "character.h"
 #include "buffer.h"
-#include "buffer-layout.h"
 #include "commands.h"
 #include "syntax.h"
 #include "composite.h"
@@ -453,18 +452,60 @@ do_casify_unibyte_region (struct casing_context *ctx,
   ptrdiff_t first = -1, last = -1;  /* Position of first and last changes.  */
   ptrdiff_t end = *endp;
 
-  for (ptrdiff_t pos = *startp; pos < end; ++pos)
+  /* The only state carried between single-byte conversions is whether
+     the preceding character was in a word.  Derive both transitions
+     from this buffer's tables once per large selection.  */
+  struct step { unsigned char byte; bool inword, changed; } table[2][256];
+  bool use_table = end - *startp >= 2048;
+  bool contextual = ctx->flag >= CASE_CAPITALIZE;
+  if (use_table)
+    for (int state = 0; state <= contextual; ++state)
+      for (int byte = 0; byte < 256; ++byte)
+        {
+          struct casing_context copy = *ctx;
+          copy.inword = state;
+          int ch = make_char_multibyte (byte);
+          int cased = case_single_character (&copy, ch);
+          table[state][byte] = (struct step) {
+            make_char_unibyte (cased), contextual && copy.inword, cased != ch
+          };
+        }
+
+  unsigned char block[1024];
+  for (ptrdiff_t pos = *startp; pos < end; )
     {
-      int ch = make_char_multibyte (FETCH_BYTE (pos));
-      int cased = case_single_character (ctx, ch);
-      if (cased == ch)
-	continue;
-
-      last = pos + 1;
-      if (first < 0)
-	first = pos;
-
-      *BYTE_POS_ADDR (pos) = make_char_unibyte (cased);
+      ptrdiff_t n = min (end - pos, (ptrdiff_t) sizeof block);
+      buffer_copy_bytes (current_buffer, pos, pos + n, block);
+      ptrdiff_t begin = n, stop = 0;
+      for (ptrdiff_t i = 0; i < n; ++i)
+        {
+          if (use_table)
+            {
+              struct step step = table[ctx->inword][block[i]];
+              ctx->inword = step.inword;
+              if (!step.changed)
+                continue;
+              block[i] = step.byte;
+            }
+          else
+            {
+              int ch = make_char_multibyte (block[i]);
+              int cased = case_single_character (ctx, ch);
+              if (ch == cased)
+                continue;
+              block[i] = make_char_unibyte (cased);
+            }
+          begin = min (begin, i);
+          stop = i + 1;
+        }
+      if (stop)
+        {
+          overwrite_unindexed_bytes (pos + begin, block + begin, stop - begin);
+          if (first < 0)
+            first = pos + begin;
+          last = pos + stop;
+        }
+      pos += n;
     }
 
   *startp = first;
@@ -841,10 +882,13 @@ do_casify_multibyte_region (struct casing_context *ctx,
 
   for (; size; --size)
     {
-      int len, ch = string_char_and_length (BYTE_POS_ADDR (pos_byte), &len);
+      int len;
+      int ch = string_char_and_length (buffer_read_at (current_buffer, pos_byte),
+                                      &len);
+      const unsigned char *next = size > 1
+        ? buffer_read_at (current_buffer, pos_byte + len) : NULL;
       struct casing_str_buf buf;
-      if (!case_character (&buf, ctx, ch,
-			   size > 1 ? BYTE_POS_ADDR (pos_byte + len) : NULL))
+      if (!case_character (&buf, ctx, ch, next))
 	{
 	  pos_byte += len;
 	  ++pos;
@@ -856,7 +900,7 @@ do_casify_multibyte_region (struct casing_context *ctx,
 	first = pos;
 
       if (buf.len_chars == 1 && buf.len_bytes == len)
-	memcpy (BYTE_POS_ADDR (pos_byte), buf.data, len);
+	overwrite_unindexed_bytes (pos_byte, buf.data, len);
       else
 	{
 	  /* Replace one character with the other(s), keeping text
@@ -932,6 +976,7 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
           record_case_input (start, end);
           whole_undo = true;
         }
+      prepare_unindexed_write ();
       note_prepared_change (start);
       added = NILP (BVAR (current_buffer, enable_multibyte_characters))
         ? do_casify_unibyte_region (&ctx, &start, &end)

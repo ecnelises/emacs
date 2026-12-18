@@ -4543,6 +4543,28 @@ buffer_unindexed_run (struct buffer *b, ptrdiff_t byte,
   return base + (byte - BEG_BYTE) + (left ? 0 : BUF_GAP_SIZE (b));
 }
 
+void
+prepare_unindexed_write (void)
+{
+  check_buffer_writer ();
+  (void) buffer_view_address (current_buffer);
+}
+
+/* Neither allocate nor expose a mutable pointer to the caller.  */
+void
+overwrite_unindexed_bytes (ptrdiff_t byte, const unsigned char *source,
+                           ptrdiff_t size)
+{
+  eassert (current_buffer->text->beg && BEGV_BYTE <= byte && byte <= ZV_BYTE
+           && size >= 0 && size <= ZV_BYTE - byte);
+  ptrdiff_t left = clip_to_bounds (0, GPT_BYTE - byte, size);
+  unsigned char *dest = current_buffer->text->beg + (byte - BEG_BYTE);
+  if (left)
+    memcpy (dest, source, left);
+  if (size > left)
+    memcpy (dest + left + GAP_SIZE, source + left, size - left);
+}
+
 /* Resolve the owner after the caller allocates DEST.  A window or
    input method can request text from a buffer that is not current.  */
 void

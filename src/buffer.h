@@ -1262,6 +1262,13 @@ extern void buffer_cache_leaf (struct Lisp_Snapshot *, ptrdiff_t);
 extern void buffer_copy_bytes (struct buffer *, ptrdiff_t first,
                                ptrdiff_t last, void *dest);
 
+/* Raw fallback for edits preserving every character's byte width.
+   Prepare before advancing the text tick.  The caller owns change
+   accounting, undo and notifications.  SOURCE must be independent.  */
+extern void prepare_unindexed_write (void);
+extern void overwrite_unindexed_bytes (ptrdiff_t byte, const unsigned char *source,
+                                       ptrdiff_t size);
+
 /* Borrow BYTE in unindexed storage.  Optional FIRST and LAST receive
    the half-open bounds of the contiguous run containing BYTE.  */
 extern const unsigned char *buffer_unindexed_run (struct buffer *, ptrdiff_t,

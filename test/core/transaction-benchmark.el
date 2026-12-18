@@ -6,6 +6,32 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-unibyte-case ()
+  "Measure binary case conversion across an interior storage split."
+  (let* ((unit (unibyte-string ?a ?B ?c ?_ ?x 255 0 ?\s))
+         (text (apply #'concat (make-list 4096
+                                          (apply #'concat (make-list 128 unit)))))
+         (gc-cons-threshold most-positive-fixnum))
+    (dolist (op '(upcase-region downcase-region capitalize-region))
+      (let (times)
+        (dotimes (_ 9)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert text)
+            (goto-char 2000001)
+            (insert "x")
+            (delete-char -1)
+            (let ((start (current-time)))
+              (funcall op 1 (point-max))
+              (push (* 1000 (float-time (time-since start))) times))
+            (unless (equal (buffer-substring 1 9)
+                           (pcase op
+                             ('upcase-region (upcase unit))
+                             ('downcase-region (downcase unit))
+                             (_ (capitalize unit))))
+              (error "Unexpected case conversion"))))
+        (princ (format "%s 4 MiB median %.3f ms\n" op (nth 4 (sort times #'<))))))))
+
 (defun core-benchmark-worker-delivery ()
   "Measure worker return to main-thread completion during an idle wait."
   (let ((gc-cons-threshold most-positive-fixnum) samples)

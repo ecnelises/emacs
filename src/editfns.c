@@ -4060,7 +4060,7 @@ matching range before any of the replacements become visible.  */)
     {
       /* Unibyte and non-Unicode encodings still need writable storage.
          Acquire it before invalidating the old root.  */
-      (void) buffer_view_address (target);
+      prepare_unindexed_write ();
       note_prepared_change (pos);
       cursor = (struct emacs_location) {begin, begin_byte};
       ptrdiff_t first;
@@ -4291,7 +4291,10 @@ translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
   struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
   Lisp_Object candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1, false);
   if (NILP (candidate))
-    memcpy (BYTE_POS_ADDR (byte), buf, width);
+    {
+      prepare_unindexed_write ();
+      overwrite_unindexed_bytes (byte, buf, width);
+    }
   note_in_place_change (pos);
   if (!NILP (candidate))
     publish_buffer_splice (candidate);
