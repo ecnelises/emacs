@@ -1362,6 +1362,30 @@ commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage sto
   check_markers ();
 }
 
+/* Publish an independent decoded block without moving point.  */
+void
+insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
+                      ptrdiff_t bytes, bool before_markers)
+{
+  if (bytes > BUF_BYTES_MAX - Z_BYTE)
+    buffer_overflow ();
+  specpdl_ref roots = SPECPDL_INDEX ();
+  Lisp_Object candidate = Qnil;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    candidate = storage_edit (begin_storage_edit (), PT, PT,
+                              data, bytes, chars, false);
+  if (!NILP (candidate))
+    record_gc_roots (&candidate, 1);
+#endif
+  bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
+  if (!direct)
+    memcpy (GPT_ADDR, data, bytes);
+  commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
+                      before_markers, candidate, true);
+  unbind_to (roots, Qnil);
+}
+
 #ifdef EMACS_CORE
 /* Only a unibyte destination needs a contiguous reservation.  The
    rooted input has already been measured before the change hooks.  */

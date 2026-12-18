@@ -214,6 +214,8 @@ extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t
 # define HAVE_DEFERRED_BUFFER_VIEW 1
 # if defined __APPLE__ || defined __linux__
 #  define HAVE_MAPPED_BUFFER_VIEW 1
+extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
+                                             size_t, size_t);
 # endif
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif

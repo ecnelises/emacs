@@ -6754,74 +6754,6 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
 }
 
 
-static void
-decode_eol (struct coding_system *coding)
-{
-  Lisp_Object eol_type;
-  unsigned char *p, *pbeg, *pend;
-
-  eol_type = CODING_ID_EOL_TYPE (coding->id);
-  if (EQ (eol_type, Qunix) || inhibit_eol_conversion)
-    return;
-
-  if (NILP (coding->dst_object))
-    pbeg = coding->destination;
-  else
-    pbeg = BYTE_POS_ADDR (coding->dst_pos_byte);
-  pend = pbeg + coding->produced;
-
-  if (VECTORP (eol_type))
-    {
-      struct detection_input input = { .data = pbeg };
-      int eol_seen = detect_eol (&input, coding->produced,
-                                 coding_category_raw_text, true);
-      if (eol_seen != EOL_SEEN_NONE)
-	eol_type = adjust_coding_eol_type (coding, eol_seen);
-    }
-
-  if (EQ (eol_type, Qmac))
-    {
-      for (p = pbeg; p < pend; p++)
-	if (*p == '\r')
-	  *p = '\n';
-    }
-  else if (EQ (eol_type, Qdos))
-    {
-      ptrdiff_t n = 0;
-      ptrdiff_t pos = coding->dst_pos;
-      ptrdiff_t pos_byte = coding->dst_pos_byte;
-      ptrdiff_t pos_end = pos_byte + coding->produced - 1;
-
-      /* This assertion is here instead of code, now deleted, that
-	 handled the NILP case, which no longer happens with the
-	 current codebase.  */
-      eassert (!NILP (coding->dst_object));
-
-      while (pos_byte < pos_end)
-	{
-	  int incr;
-
-	  p = BYTE_POS_ADDR (pos_byte);
-	  if (coding->dst_multibyte)
-	    incr = BYTES_BY_CHAR_HEAD (*p);
-	  else
-	    incr = 1;
-
-	  if (*p == '\r' && p[1] == '\n')
-	    {
-	      del_range_2 (pos, pos_byte, pos + 1, pos_byte + 1, 0);
-	      n++;
-	      pos_end--;
-	    }
-	  pos++;
-	  pos_byte += incr;
-	}
-      coding->produced -= n;
-      coding->produced_char -= n;
-    }
-}
-
-
 /* MAX_LOOKUP's maximum value.  MAX_LOOKUP is an int and so cannot
    exceed INT_MAX.  Also, MAX_LOOKUP is multiplied by sizeof (int) for
    alloca, so it cannot exceed MAX_ALLOCA / sizeof (int).  */
@@ -6977,11 +6909,92 @@ get_translation (Lisp_Object trans, int *buf, int *buf_end, ptrdiff_t *nchars)
   return Qnil;
 }
 
+/* Only decoders that still need a final EOL decision or property
+   remapping stage the full output.  Keep the allocation independent
+   of the destination and release it on nonlocal exits.  */
+struct decoded_tags
+{
+  struct decoded_tags *next;
+  ptrdiff_t start;
+  int used;
+  int data[FLEXIBLE_ARRAY_MEMBER];
+};
+
+struct decoded_stage
+{
+  struct coding_system *coding;
+  unsigned char *bytes;
+  struct decoded_tags *first, *last;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  size_t mapped;
+#endif
+  modiff_count version;
+};
+
+static void
+free_decoded_stage (void *arg)
+{
+  struct decoded_stage *stage = arg;
+  if (stage->coding->destination == stage->bytes)
+    {
+      stage->coding->destination = NULL;
+      stage->coding->dst_bytes = 0;
+    }
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (stage->mapped)
+    resize_editor_mapping (&stage->mapped, stage->bytes, 0, 0);
+  else
+#endif
+    xfree (stage->bytes);
+  while (stage->first)
+    {
+      struct decoded_tags *block = stage->first;
+      stage->first = block->next;
+      xfree (block);
+    }
+}
+
+static void
+reserve_decoded_output (struct decoded_stage *stage, ptrdiff_t used,
+                        ptrdiff_t capacity)
+{
+  struct coding_system *coding = stage->coding;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (coding->dst_multibyte && capacity >= BUFFER_VIEW_DEFER_THRESHOLD)
+    {
+      unsigned char *data = resize_editor_mapping (&stage->mapped, stage->bytes,
+                                                   used, capacity);
+      if (!data)
+        memory_full (capacity);
+      stage->bytes = data;
+    }
+  else
+#endif
+    stage->bytes = xrealloc (stage->bytes, capacity);
+  coding->destination = stage->bytes;
+  coding->dst_bytes = capacity;
+}
+
+static unsigned char *
+grow_decoded_output (struct coding_system *coding, struct decoded_stage *stage,
+                     ptrdiff_t extra, unsigned char *dst)
+{
+  if (!stage)
+    return alloc_destination (coding, extra, dst);
+  ptrdiff_t offset = dst - stage->bytes;
+  ptrdiff_t capacity;
+  if (ckd_add (&capacity, coding->dst_bytes, max (extra, coding->dst_bytes / 2)))
+    buffer_overflow ();
+  reserve_decoded_output (stage, offset, capacity);
+  return stage->bytes + offset;
+}
+
 /* Keep one translated CR across output batches, independently of
    incomplete external code units retained by the input decoder.  */
 struct decoded_endings
 {
   bool pending_cr;
+  struct decoded_stage *stage;
 #ifdef EMACS_CORE
   enum emacs_utf8_eol format;
 #endif
@@ -7117,7 +7130,7 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 		  if (ckd_mul (&dst_size, to_nchars, MAX_MULTIBYTE_LENGTH)
 		      || ckd_add (&dst_size, dst_size, buf_end - buf))
 		    memory_full (SIZE_MAX);
-		  dst = alloc_destination (coding, dst_size, dst);
+		  dst = grow_decoded_output (coding, endings->stage, dst_size, dst);
                   dst_end = coding->destination + coding->dst_bytes;
 		}
 
@@ -7154,7 +7167,8 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
         : narrow ? coding->consumed_char : coding->consumed;
       if (bytes > dst_end - dst)
         {
-          dst = alloc_destination (coding, bytes - (dst_end - dst), dst);
+          dst = grow_decoded_output (coding, endings->stage,
+                                     bytes - (dst_end - dst), dst);
           if (!input->reader)
             {
               coding_set_source (coding);
@@ -7208,7 +7222,7 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
      the same units for annotations, undo and the after-change range.  */
   if (BUFFERP (coding->dst_object) && !coding->dst_multibyte)
     produced_chars = produced;
-  if (BUFFERP (coding->dst_object) && produced_chars > 0)
+  if (!endings->stage && BUFFERP (coding->dst_object) && produced_chars > 0)
     insert_from_gap (produced_chars, produced, 0,
 		     coding->insert_before_markers);
   coding->produced += produced;
@@ -7324,6 +7338,230 @@ produce_annotation (struct coding_system *coding, ptrdiff_t pos)
     }
 }
 
+/* Copy only annotations, never pointers into the reusable character
+   array.  Each tag carries its scalar offset within this batch.  */
+static void
+save_decoded_tags (struct decoded_stage *stage, struct coding_system *coding,
+                   ptrdiff_t start)
+{
+  int *src = coding->charbuf, *end = src + coding->charbuf_used;
+  int size = 0;
+  for (int *p = src; p < end; )
+    if (*p >= 0)
+      ++p;
+    else
+      {
+        if (*p < -2 && p[1])
+          size += 1 - *p;
+        p -= *p;
+      }
+  if (!size)
+    return;
+  struct decoded_tags *block = xmalloc (sizeof *block + size * sizeof (int));
+  block->next = NULL;
+  block->start = start;
+  block->used = size;
+  if (stage->last)
+    stage->last->next = block;
+  else
+    stage->first = block;
+  stage->last = block;
+  int *out = block->data, offset = 0;
+  while (src < end)
+    if (*src >= 0)
+      ++offset, ++src;
+    else
+      {
+        int n = -*src;
+        if (n > 2 && src[1])
+          {
+            *out++ = offset;
+            memcpy (out, src, n * sizeof *src);
+            out += n;
+          }
+        src += n;
+      }
+}
+
+/* Sparse removals need just one offset each.  Cap the probe so dense
+   short lines go straight to the constant-time rank table.  */
+struct cr_word { ptrdiff_t before; uint64_t bits; };
+struct removed_crs
+{
+  struct cr_word *words;
+  ptrdiff_t *offsets, count;
+};
+
+static struct removed_crs *
+prepare_cr_map (struct coding_system *coding)
+{
+  struct removed_crs *map = record_xmalloc (sizeof *map);
+  *map = (struct removed_crs) {0};
+  ptrdiff_t n = 0, limit = coding->produced_char / 128;
+  const unsigned char *p = coding->destination, *end = p + coding->produced;
+  while (n < limit && (p = memchr (p, '\r', end - p)))
+    ++n, ++p;
+  if (n < limit)
+    map->offsets = record_xmalloc (n * sizeof *map->offsets);
+  else
+    map->words = record_xmalloc ((coding->produced_char / 64 + 1)
+                                 * sizeof *map->words);
+  return map;
+}
+
+static ptrdiff_t
+decoded_boundary (const struct removed_crs *map, ptrdiff_t pos)
+{
+  if (!map)
+    return pos;
+  if (map->words)
+    {
+      struct cr_word word = map->words[pos / 64];
+      uint64_t mask = (UINT64_C (1) << (pos % 64)) - 1;
+      return pos - word.before - stdc_count_ones (word.bits & mask);
+    }
+  ptrdiff_t lo = 0, hi = map->count;
+  while (lo < hi)
+    {
+      ptrdiff_t mid = lo + (hi - lo) / 2;
+      if (map->offsets[mid] < pos)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+  return pos - lo;
+}
+
+static struct removed_crs *
+normalize_decoded_output (struct coding_system *coding, bool annotated)
+{
+  Lisp_Object type = CODING_ID_EOL_TYPE (coding->id);
+  unsigned char *data = coding->destination;
+  ptrdiff_t bytes = coding->produced;
+  if (VECTORP (type))
+    {
+      struct detection_input input = { .data = data };
+      int seen = detect_eol (&input, bytes, coding_category_raw_text, true);
+      if (seen != EOL_SEEN_NONE)
+        type = adjust_coding_eol_type (coding, seen);
+    }
+  if ((!EQ (type, Qdos) && !EQ (type, Qmac)) || !bytes
+      || !memchr (data, '\r', bytes))
+    return NULL;
+#ifdef EMACS_CORE
+  if (!annotated || EQ (type, Qmac))
+    {
+      coding->produced = emacs_normalize_endings
+        (data, bytes, EQ (type, Qmac) ? EMACS_UTF8_CR : EMACS_UTF8_CRLF);
+      coding->produced_char -= bytes - coding->produced;
+      return NULL;
+    }
+#endif
+  struct removed_crs *map = annotated ? prepare_cr_map (coding) : NULL;
+  struct cr_word *words = map ? map->words : NULL;
+  ptrdiff_t pos = 0, used = 0;
+  for (ptrdiff_t i = 0; i < bytes; ++i)
+    {
+      if (coding->dst_multibyte && !CHAR_HEAD_P (data[i]))
+        {
+          data[used++] = data[i];
+          continue;
+        }
+      if (words && pos % 64 == 0)
+        words[pos / 64] = (struct cr_word) {i - used, 0};
+      if (data[i] == '\r' && EQ (type, Qdos)
+          && i + 1 < bytes && data[i + 1] == '\n')
+        {
+          if (words)
+            words[pos / 64].bits |= UINT64_C (1) << (pos % 64);
+          else if (map)
+            map->offsets[map->count++] = pos;
+        }
+      else
+        data[used++] = data[i] == '\r' && EQ (type, Qmac) ? '\n' : data[i];
+      ++pos;
+    }
+  eassert (pos == coding->produced_char);
+  if (words && pos % 64 == 0)
+    words[pos / 64] = (struct cr_word) {bytes - used, 0};
+  coding->produced_char -= bytes - used;
+  coding->produced = used;
+  return map;
+}
+
+/* Freeze large batches into independently releasable Rope windows.
+   The stage keeps ownership on validation failure, including legacy
+   character codes outside the storage alphabet.  */
+static bool
+adopt_decoded_stage (struct coding_system *coding, struct decoded_stage *stage)
+{
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (stage->mapped && coding->produced >= BUFFER_VIEW_DEFER_THRESHOLD
+      && (Z == BEG || buffer_storage_rope (current_buffer)))
+    {
+      struct Lisp_Snapshot *part
+        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+      size_t allocated;
+      part->rope = emacs_rope_storage_take_mapping
+        (stage->bytes, stage->mapped, coding->produced, 0, 0,
+         coding->produced_char, &allocated);
+      if (part->rope)
+        {
+          stage->bytes = NULL;
+          stage->mapped = 0;
+          insert_decoded_snapshot (detached_snapshot (part, allocated),
+                                   coding->insert_before_markers);
+          return true;
+        }
+      if (allocated == SIZE_MAX)
+        memory_full (coding->produced);
+    }
+#endif
+  return false;
+}
+
+static void
+publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage)
+{
+  if (!EQ (Fcurrent_buffer (), coding->dst_object)
+      || CHARS_MODIFF != stage->version || PT != coding->dst_pos
+      || PT_BYTE != coding->dst_pos_byte
+      || coding->dst_multibyte
+         != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Destination changed during decoding");
+  ptrdiff_t original = coding->produced_char;
+  struct removed_crs *map = normalize_decoded_output (coding, stage->first != NULL);
+  coding->destination = NULL;
+  coding->dst_bytes = 0;
+  if (coding->produced && !adopt_decoded_stage (coding, stage))
+    insert_decoded_bytes (stage->bytes, coding->produced_char, coding->produced,
+                          coding->insert_before_markers);
+  /* Charset ranges can shrink.  Composition component counts refer to
+     the original sequence and cannot describe a shortened cluster.  */
+  for (struct decoded_tags *block = stage->first; block; block = block->next)
+    for (int *p = block->data; p < block->data + block->used; )
+      {
+        ptrdiff_t pos = block->start + *p++;
+        int len = -*p;
+        bool charset = p[1] == CODING_ANNOTATE_CHARSET_MASK;
+        ptrdiff_t from = charset ? pos - p[2] : pos;
+        ptrdiff_t to = charset ? pos : pos + p[2];
+        if (from >= 0 && from < to && to <= original)
+          {
+            from = decoded_boundary (map, from);
+            to = decoded_boundary (map, to);
+            if (charset && from < to)
+              {
+                p[2] = to - from;
+                produce_charset (coding, p, coding->dst_pos + to);
+              }
+            else if (p[1] == CODING_ANNOTATE_COMPOSITION_MASK && to - from == p[2])
+              produce_composition (coding, p, coding->dst_pos + from);
+          }
+        p += len;
+      }
+}
+
 /* The destination can be different from the buffer selected by Lisp
    when a variable watcher or a decoder exits nonlocally.  */
 static void
@@ -7401,9 +7639,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       if (!EQ (coding->dst_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
           || PT != coding->dst_pos || PT_BYTE != coding->dst_pos_byte)
         error ("Destination changed while binding decoder hooks");
-      /* The watcher may have rebuilt the layout at a different split.  */
-      if (GPT != PT)
-        move_gap_both (PT, PT_BYTE);
     }
 
   coding->consumed = coding->consumed_char = 0;
@@ -7449,6 +7684,19 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     }
 #endif
 
+  struct decoded_stage stage = {.coding = coding};
+  bool final_pass = !normalized && !inhibit_eol_conversion
+    && !EQ (CODING_ID_EOL_TYPE (coding->id), Qunix);
+  if (final_pass && BUFFERP (coding->dst_object))
+    {
+      stage.version = CHARS_MODIFF;
+      record_unwind_protect_ptr (free_decoded_stage, &stage);
+      reserve_decoded_output (&stage, 0, max (64, coding->src_bytes));
+      endings.stage = &stage;
+    }
+  else if (BUFFERP (coding->dst_object) && GPT != PT)
+    move_gap_both (PT, PT_BYTE);
+
   carryover = 0;
   if (coding->decoder == decode_coding_ccl)
     {
@@ -7476,7 +7724,8 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
         coding->charbuf_size -= carryover;
       int held = compact_lines ? compact_charset_lines (coding, pending) : 0;
 #endif
-      coding_set_destination (coding);
+      if (!endings.stage)
+        coding_set_destination (coding);
       carryover = produce_chars (coding, translation_table, 0, &input, &endings);
       /* Raw text consumes the block in one pass.  Conversion to unibyte
          can report invalid input, masking a pending CR at the end.
@@ -7484,7 +7733,12 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       if (coding->chars_at_source)
         break;
       if (coding->annotated)
-	produce_annotation (coding, pos);
+        {
+          if (endings.stage)
+            save_decoded_tags (&stage, coding, pos - coding->dst_pos);
+          else
+            produce_annotation (coding, pos);
+        }
       for (i = 0; i < carryover; i++)
 	coding->charbuf[i]
 	  = coding->charbuf[coding->charbuf_used - carryover + i];
@@ -7501,7 +7755,8 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 
   if (carryover > 0)
     {
-      coding_set_destination (coding);
+      if (!endings.stage)
+        coding_set_destination (coding);
       coding->charbuf_used = carryover;
       produce_chars (coding, translation_table, 1, NULL, &endings);
     }
@@ -7511,7 +7766,8 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     {
       ptrdiff_t nbytes = coding->src_bytes - coding->consumed;
       coding_set_source (coding);
-      coding_set_destination (coding);
+      if (!endings.stage)
+        coding_set_destination (coding);
       struct detection_input tail = {
         .reader = reader, .start = reader ? coding->src_pos_byte : 0,
         .data = coding->source, .multibyte = coding->src_multibyte
@@ -7550,7 +7806,8 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
                 {
                   coding_set_source (coding);
                   tail.data = coding->source;
-                  coding_set_destination (coding);
+                  if (!endings.stage)
+                    coding_set_destination (coding);
                 }
             }
         }
@@ -7566,16 +7823,18 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 
   if (endings.pending_cr)
     {
-      coding_set_destination (coding);
+      if (!endings.stage)
+        coding_set_destination (coding);
       eassert (coding->produced < coding->dst_bytes);
       coding->destination[coding->produced++] = '\r';
       ++coding->produced_char;
       if (BUFFERP (coding->dst_object))
         insert_from_gap (1, 1, false, coding->insert_before_markers);
     }
-  if (!normalized && !EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
-      && !inhibit_eol_conversion)
-    decode_eol (coding);
+  if (endings.stage)
+    publish_decoded_stage (coding, &stage);
+  else if (final_pass)
+    normalize_decoded_output (coding, false);
   if (BUFFERP (coding->dst_object))
     {
       bset_undo_list (current_buffer, undo_list);

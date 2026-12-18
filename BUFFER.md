@@ -5662,8 +5662,8 @@ The insertion and undo counts use the compacted bytes and characters.
 
 This removes one buffer deletion per CRLF from these paths. The general
 decoder still needs writable output staging. Unresolved EOL detection
-and composition-bearing decoders still use the final buffer pass. No changes to Elisp or
-Scheme callers are required.
+and composition-bearing decoders can use the independent output storage
+described below. No changes to Elisp or Scheme callers are required.
 
 Run the following on macOS with the Terminal build. The fixture decodes
 100,000 lines containing ASCII and Han text and translates a to b. It
@@ -5693,8 +5693,8 @@ counts only retained scalars inside that suffix. A CR at a batch boundary
 can carry a four-integer charset record into the next batch. Reserve those
 five slots separately so that later ASCII runs keep the same properties.
 CR-only conversion preserves positions and can use the byte compactor.
-Translated CRLF, unibyte CRLF and composition annotations still need
-the final buffer pass.
+Translated CRLF, unibyte CRLF and composition annotations can require
+a final pass over private decoder output.
 
 The test `core-snapshot-charset-endings` checks text properties against
 a Unix decode followed by explicit edits, including a second batch
@@ -5718,6 +5718,66 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -
 | Shift-JIS | 2.902 | 1.191 | 0.955 | 0.912 |
 | Big5 | 2.869 | 1.209 | 0.956 | 0.935 |
 | Latin-1 | 2.482 | 0.874 | 0.608 | 0.597 |
+
+### Independent output for deferred newline decisions
+
+When a general decoder still needs a newline decision or a property
+remap, it now produces private bytes and saves charset and composition
+records with their batch offsets. The output lifetime ends at decoder
+unwind unless a Rope takes ownership first. The decoder verifies the
+destination, character tick, insertion point and multibyte setting before
+publication. It compacts the bytes once, inserts the block at point and
+applies the remapped tags before the caller runs its after-change hook.
+The old pass that addressed buffer bytes and deleted each CR separately
+is gone. This does not provide rollback for arbitrary Lisp callbacks.
+
+A sparse table holds removed CR positions when fewer than one in 128
+characters is CR. Denser input uses a 64-bit mask and prefix count per
+64 original characters, including the final boundary. Only annotated
+CRLF input needs this index. Charset ranges can shrink. A composition
+whose own sequence lost a character is discarded because its components
+would describe a different sequence. Elisp and Scheme callers should
+compose the final decoded text when they depend on such a cluster.
+Compositions following a converted line break keep their mapped ranges.
+
+On macOS and Linux with the deferred layout, multibyte stages at least
+1 MiB use the same anonymous page allocator as buffer views. A valid
+large result can transfer independently releasable page windows to the
+storage Rope, including byte escapes. Other outputs use a prepared
+splice. Decoding can still require a contiguous private output block,
+and property records and input may coexist with it. Direct decoders
+that already know their line endings retain their batch paths.
+
+The property-map and mapped-output tests cover ISO-2022 compositions,
+an exact 64-character boundary, Shift-JIS expansion through the mapping
+threshold, markers, collection and undo. A separate differential run
+against 42ec9422bc6 matched text and property runs in 210 cases with
+mixed external bytes and translation tables.
+
+Run these commands on macOS with the Terminal build.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-benchmark
+/usr/bin/time -l out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-staging-memory
+```
+
+The first fixture translates 20,000 lines to a string. The second
+decodes 32 MiB to a new buffer. Times are milliseconds, taking medians
+of three alternating process pairs and five trials per process for the
+string tests. The buffer test uses one decode per process.
+
+| Input | 42ec9422bc6 | Deferred publication |
+| --- | ---: | ---: |
+| ISO-2022-JP CRLF | 6.436 | 5.859 |
+| Emacs Mule CRLF | 12.933 | 13.417 |
+| Shift-JIS CRLF | 5.393 | 4.939 |
+| UTF-8 automatic EOL | 4.273 | 3.409 |
+| 32 MiB Shift-JIS CRLF | 232.434 | 226.180 |
+
+Emacs Mule was about 4% slower here. Median peak process RSS for the
+32 MiB case went from 104,120,320 to 103,350,272 bytes. An intermediate
+implementation copying the complete output peaked at 145,162,240 bytes.
+These observations include allocator and process overhead.
 
 ### Independent file decoder input
 

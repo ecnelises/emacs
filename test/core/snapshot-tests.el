@@ -4265,6 +4265,67 @@
             (let ((inhibit-eol-conversion t))
               (should (equal text (decode-coding-region 2 (point-max) coding t))))))))))
 
+(ert-deftest core-snapshot-decoder-mapped-output ()
+  ;; Begin below 1 MiB and grow past it while expanding two-byte
+  ;; Shift-JIS characters.  A CRLF every 257 characters uses sparse ranks.
+  (let* ((row (concat (make-string 255 ?界) "a\r\n"))
+         (raw (encode-coding-string (apply #'concat (make-list 1600 row))
+                                    'japanese-shift-jis-unix))
+         (standard-translation-table-for-decode (make-translation-table '((?a . ?b))))
+         (size (* 1600 257)))
+    (with-temp-buffer
+      (insert "[]")
+      (goto-char 2)
+      (buffer-enable-undo)
+      (let ((old (internal--buffer-snapshot))
+            (end (copy-marker 2 t)))
+        (should (= size (decode-coding-string raw 'japanese-shift-jis-dos
+                                              nil (current-buffer))))
+        (should (internal--buffer-view-deferred-p))
+        (should (= (+ 2 size) end))
+        (garbage-collect)
+        (dolist (i '(0 63 64 1023 1599))
+          (let ((pos (+ 2 (* i 257))))
+            (should (equal "界b\n" (buffer-substring-no-properties
+                                    (+ pos 254) (+ pos 257))))
+            (should (eq (get-text-property pos 'charset) 'japanese-jisx0208))))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) (internal--snapshot-copy-text old)))))))
+
+(ert-deftest core-snapshot-decoder-property-map ()
+  ;; Each decoded sequence is 64 characters before CRLF conversion.
+  ;; Exercise both sides of rank boundaries and a final end boundary.
+  (let* ((row (concat (make-string 57 ?x) "\r\n\e0ab\e1\r\n\e$B4A\e(B"))
+         (decoded (concat (make-string 57 ?x) "\nab\n漢"))
+         (count 540)
+         (raw (apply #'concat (make-list count row)))
+         (text (apply #'concat (make-list count decoded))))
+    (dolist (codec '(iso-2022-7bit iso-2022-7bit-dos))
+      (with-temp-buffer
+        (insert "前" raw "後")
+        (let ((old (internal--buffer-snapshot))
+              (end (copy-marker (1- (point-max)) t))
+              (jank-profiler-enabled t)
+              changes)
+          (narrow-to-region 2 end)
+          (buffer-enable-undo)
+          (jank-profiler-reset)
+          (let ((after-change-functions
+                 (list (lambda (beg finish n)
+                         (push (list beg finish n) changes)))))
+            (should (= (length text) (decode-coding-region (point-min) end codec))))
+          (should-not (assq 'rope-materialize (jank-profiler-summary)))
+          (should (equal changes (list (list 2 (+ 2 (length text)) (length raw)))))
+          (should (= end (point-max)))
+          (should (equal text (buffer-string)))
+          (dotimes (i count)
+            (let ((pos (+ 2 (* i (length decoded)) 58)))
+              (should (equal (find-composition pos) (list pos (+ 2 pos) t)))
+              (should (eq (get-text-property (+ 3 pos) 'charset) 'japanese-jisx0208))))
+          (widen)
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal (buffer-string) (internal--snapshot-copy-text old))))))))
+
 (ert-deftest core-snapshot-charset-endings ()
   ;; Derive properties from the LF decoder before removing any CR.
   ;; A split pair must not displace later charset boundaries.

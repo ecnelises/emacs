@@ -4364,6 +4364,7 @@ struct decoded_block
 };
 extern void replace_decoded_blocks (ptrdiff_t, ptrdiff_t,
                                     const struct decoded_block *);
+extern void insert_decoded_bytes (const unsigned char *, ptrdiff_t, ptrdiff_t, bool);
 extern void insert_from_gap_1 (ptrdiff_t, ptrdiff_t, bool);
 extern void insert_from_gap (ptrdiff_t, ptrdiff_t, bool, bool);
 #ifdef EMACS_CORE

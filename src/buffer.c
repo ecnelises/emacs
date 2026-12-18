@@ -5032,15 +5032,16 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
 }
 
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-/* Large raw layouts use private anonymous pages.  Keep a smaller
-   layout mapped until its next discard so shrinking cannot fail.  */
-static unsigned char *
-resize_mapped_view (struct buffer_text *text, unsigned char *base,
-                    size_t used, size_t requested)
+/* Large raw layouts and decoder output use private anonymous pages.
+   Leave ownership unchanged on growth failure.  A zero request releases
+   an existing mapping.  */
+unsigned char *
+resize_editor_mapping (size_t *mapped, unsigned char *base,
+                       size_t used, size_t requested)
 {
   size_t page = getpagesize ();
   size_t size = (requested + page - 1) & -page;
-  size_t old = text->mapped_bytes;
+  size_t old = *mapped;
   if (size <= old)
     {
       if (size < old && munmap (base + size, old - size) != 0)
@@ -5054,7 +5055,7 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
           void *resized = mremap (base, old, size, MREMAP_MAYMOVE);
           if (resized != MAP_FAILED)
             {
-              text->mapped_bytes = size;
+              *mapped = size;
               return resized;
             }
         }
@@ -5084,8 +5085,8 @@ resize_mapped_view (struct buffer_text *text, unsigned char *base,
         }
       base = dest;
     }
-  text->mapped_bytes = size;
-  return base;
+  *mapped = size;
+  return size ? base : NULL;
 }
 #endif
 
@@ -5150,7 +5151,7 @@ materialize_buffer_view (struct buffer *b)
   unsigned char *beg;
 # ifdef HAVE_MAPPED_BUFFER_VIEW
   if (size >= BUFFER_VIEW_DEFER_THRESHOLD)
-    beg = resize_mapped_view (b->text, NULL, 0, size);
+    beg = resize_editor_mapping (&b->text->mapped_bytes, NULL, 0, size);
   else
 # endif
     beg = xmalloc (size);
@@ -5204,7 +5205,8 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 #else
 # ifdef HAVE_MAPPED_BUFFER_VIEW
   if (b->text->mapped_bytes || new_nbytes >= BUFFER_VIEW_DEFER_THRESHOLD)
-    p = resize_mapped_view (b->text, b->text->beg, keep, new_nbytes);
+    p = resize_editor_mapping (&b->text->mapped_bytes, b->text->beg,
+                               keep, new_nbytes);
   else
 # endif
     p = xrealloc (b->text->beg, new_nbytes);
