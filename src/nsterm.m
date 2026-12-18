@@ -11988,19 +11988,29 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       int width = NSWidth ([self bounds]) * scale;
       int height = NSHeight ([self bounds]) * scale;
 
-      for (id object in cache)
-        {
 #ifdef EMACS_CORE
-          if ([presenter ownsSurface:(IOSurfaceRef)object])
-            continue;
+      /* Prefer the previous scroll source once both the render queue and
+         the system have released it.  Never wait for a busy reader.  */
+      IOSurfaceRef prior = [presenter scrollBaseSurface];
+      if (prior && ![presenter ownsSurface:prior] && !IOSurfaceIsInUse (prior)
+          && [cache indexOfObjectIdenticalTo:(id)prior] != NSNotFound)
+        surface = prior;
 #endif
-          if (!IOSurfaceIsInUse ((IOSurfaceRef)object))
-            {
-              surface = (IOSurfaceRef)object;
-              [cache removeObject:object];
-              break;
-            }
-        }
+      if (!surface)
+        for (id object in cache)
+          {
+#ifdef EMACS_CORE
+            if ([presenter ownsSurface:(IOSurfaceRef)object])
+              continue;
+#endif
+            if (!IOSurfaceIsInUse ((IOSurfaceRef)object))
+              {
+                surface = (IOSurfaceRef)object;
+                break;
+              }
+          }
+      if (surface)
+        [cache removeObjectIdenticalTo:(id)surface];
 
       if (!surface
 #ifdef EMACS_CORE

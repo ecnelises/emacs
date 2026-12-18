@@ -128,7 +128,8 @@ scroll_writer (unsigned width)
   struct emacs_surface_layout layout = {width, height, stride};
   unsigned char *old = malloc (bytes), *now = malloc (bytes);
   unsigned char *ref = malloc (bytes), *work = malloc (bytes);
-  CHECK (old && now && ref && work);
+  unsigned char *original = malloc (bytes);
+  CHECK (old && now && ref && work && original);
   for (unsigned trial = 0; trial < 100; ++trial)
     {
       unsigned step = 1 + trial % 19;
@@ -149,6 +150,7 @@ scroll_writer (unsigned width)
       struct emacs_damage changes;
       emacs_surface_diff (layout, old, now, UINT64_MAX, &changes);
       struct emacs_scroll_blit match = emacs_match_scroll (layout, old, now, last);
+      memcpy (original, old, bytes);
       // Keep an independent reference image from before the cursor.
       memcpy (old, now, bytes);
       unsigned cursor = trial * 31 % height;
@@ -207,6 +209,35 @@ scroll_writer (unsigned width)
           CHECK (trace.move.height == move.height);
           CHECK (!memcmp (ref, work, bytes));
 
+          // Reacquire exactly the surface used for the verified move.
+          // One band has new ink, another clip has been repaired early.
+          struct emacs_damage due = changes, ready = {0}, subset;
+          uint64_t todo = UINT64_MAX;
+          memcpy (work, original, bytes);
+          emacs_damage_clip (&ready, width, UINT64_MAX, x, x + 1);
+          emacs_damage_take (&due, &todo, UINT64_MAX, &ready, &subset);
+          emacs_surface_repair (layout, old, work, &subset);
+          emacs_damage_take (&due, &todo, writes, NULL, &subset);
+          emacs_surface_repair (layout, old, work, &subset);
+          work[cursor * stride + 4 * (x + count - 1)] ^= 255;
+          size_t restored;
+          CHECK (emacs_repair_and_scroll (layout, work, move, match, &changes,
+                                          writes, &trace, old, &due, &restored, true)
+                 <= 4 * count * move.height);
+          CHECK (!memcmp (work, ref, bytes));
+          CHECK (reverse || !trace.retained_tiles);
+          struct emacs_damage scanned, all;
+          struct emacs_scroll_plan proof = {1, {move}}, check_all = proof;
+          struct emacs_damage touched_tiles = trace.copied;
+          emacs_damage_clip (&touched_tiles, width, writes, x + count - 1, x + count);
+          CHECK (emacs_surface_finish (layout, old, work, UINT64_MAX, &touched_tiles,
+                                       &trace, 0, &scanned, &proof)
+                 == emacs_surface_finish (layout, old, work, UINT64_MAX, NULL,
+                                          NULL, 0, &all, &check_all));
+          CHECK (!memcmp (&all, &scanned, sizeof all));
+          CHECK (proof.count == check_all.count);
+          CHECK (!memcmp (proof.moves, check_all.moves, proof.count * sizeof move));
+
           // Simulate an older writer with unrelated stale bands.  The
           // cursor band was repaired before the cursor was drawn.
           struct emacs_damage stale;
@@ -222,7 +253,7 @@ scroll_writer (unsigned width)
           emacs_surface_diff (layout, now, work, UINT64_MAX, &stale);
           size_t repaired = SIZE_MAX;
           CHECK (emacs_repair_and_scroll (layout, work, move, match, &changes,
-                                          writes, &trace, old, &stale, &repaired)
+                                          writes, &trace, old, &stale, &repaired, false)
                  <= 4 * count * move.height);
           CHECK (repaired < 4 * width * height);
           CHECK (!memcmp (work, ref, bytes));
@@ -231,7 +262,7 @@ scroll_writer (unsigned width)
           memset (&invalid, 0xff, sizeof invalid);
           size_t unchanged = SIZE_MAX;
           CHECK (emacs_repair_and_scroll (layout, work, move, match, &changes,
-                                          writes, NULL, old, &invalid, &unchanged)
+                                          writes, NULL, old, &invalid, &unchanged, false)
                  == SIZE_MAX);
           CHECK (unchanged == SIZE_MAX && !memcmp (work, ref, bytes));
 
@@ -257,6 +288,7 @@ scroll_writer (unsigned width)
           CHECK (!memcmp (&b, &plan.moves[1], sizeof b));
         }
     }
+  free (original);
   free (old);
   free (now);
   free (ref);
@@ -283,7 +315,7 @@ dense_repair_scroll (void)
       memset (writer, 0x5c, height * stride);
       size_t repaired = 0;
       size_t copied = emacs_repair_and_scroll (layout, writer, move, move, &stale,
-                                                0, &trace, latest, &stale, &repaired);
+                                                0, &trace, latest, &stale, &repaired, false);
       CHECK (copied == (height - step) * width * 4);
       CHECK (repaired == step * width * 4);
       for (unsigned y = 0; y < height; ++y)
@@ -293,6 +325,12 @@ dense_repair_scroll (void)
           for (unsigned x = width * 4; x < stride; ++x)
             CHECK (writer[y * stride + x] == 0x5c);
         }
+      // Every destination tile already equals its translated source.
+      struct emacs_scroll_blit prior = {0, to, from, width, height - step};
+      copied = emacs_repair_and_scroll (layout, writer, move, prior, &stale,
+                                        0, &trace, latest, &stale, &repaired, true);
+      CHECK (!copied && repaired == step * width * 4);
+      CHECK (trace.retained_tiles == 63 * 64);
     }
   free (latest);
   free (writer);

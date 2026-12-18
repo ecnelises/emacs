@@ -718,7 +718,9 @@
                             (core-metal-scroll-written before)))
                 (requested (- (core-metal-scroll-requested after)
                               (core-metal-scroll-requested before))))
-            (princ (format "Metal CPU scroll %d of %d bytes\n" written requested)
+            (princ (format "Metal CPU scroll %d of %d bytes, %d retained tiles\n"
+                           written requested (- (core-metal-retained-tiles after)
+                                                (core-metal-retained-tiles before)))
                    'external-debugging-output)
             (should (< 0 written requested)))
           (should (zerop (core-metal-errors after)))

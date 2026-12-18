@@ -119,10 +119,12 @@ static NSUInteger repairErrors;
   id pendingReader, repairReader;
   struct emacs_damage remaining;
   uint64_t pendingBands;
+  /* Identity only.  The cache and stale mask govern actual reuse.  */
+  id scrollBase;
   struct emacs_scroll_plan latestScroll;
   struct emacs_damage latestChanges;
   struct emacs_scroll_steps steps;
-  NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested;
+  NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested, retainedTiles;
   struct emacs_fill_stats solid;
   id latest;
   EmacsMetalScene *latestScene;
@@ -306,6 +308,11 @@ static NSUInteger repairErrors;
   emacs_raster_destroy (samples);
 }
 
+- (IOSurfaceRef)scrollBaseSurface
+{
+  return failed ? NULL : (__bridge IOSurfaceRef)scrollBase;
+}
+
 - (IOSurfaceRef)latestSurface
 {
   return (__bridge IOSurfaceRef)latest;
@@ -340,6 +347,7 @@ static NSUInteger repairErrors;
   parent = nil;
   pending = NO;
   latest = nil;
+  scrollBase = nil;
   pendingReader = nil;
   latestScene = nil;
   emacs_raster_destroy (samples);
@@ -359,7 +367,7 @@ static NSUInteger repairErrors;
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
            @(comparedTiles), @(bandTiles), @(partialRepeats),
-           @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays)];
+           @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles)];
 }
 
 static struct emacs_surface_layout
@@ -406,6 +414,7 @@ surface_layout (IOSurfaceRef surface)
         if (actual.rows[i] & ~remaining.rows[i])
           {
             repairErrors++;
+            scrollBase = nil;
             remaining.rows[i] |= actual.rows[i];
             pendingBands |= UINT64_C (1) << i;
           }
@@ -511,7 +520,10 @@ surface_layout (IOSurfaceRef surface)
     for (unsigned i = 0; i < latestScroll.count && written == SIZE_MAX; ++i)
       written = emacs_repair_and_scroll (layout, data, move, latestScroll.moves[i],
                                          &latestChanges, bands, trace, previous,
-                                         previous ? &remaining : NULL, &repaired);
+                                         previous ? &remaining : NULL, &repaired,
+                                         scrollBase == (__bridge id)writer);
+  if (written != SIZE_MAX)
+    retainedTiles += trace->retained_tiles;
   if (previous && written == SIZE_MAX && repeat && steps.valid && move.to < move.from)
     written = emacs_repair_and_repeat (layout, data, move, stepWrites, &steps,
                                        bands, trace, previous, &remaining, &repaired);
@@ -1101,6 +1113,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   latestScene = scene;
   latestScroll = move;
   pendingReader = !failed && move.count ? latest : nil;
+  scrollBase = pendingReader;
   offered++;
   latest = (__bridge id)surface;
   if (failed)

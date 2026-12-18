@@ -137,7 +137,7 @@ emacs_scroll_copy (emacs_surface_layout layout, void *pixels,
     }
   if (trace)
     {
-      *trace = {move, writes, 0, {}};
+      *trace = {move, writes, 0, {}, 0};
       uint64_t bands = emacs_damage_bands (layout.height, move.to,
                                            size_t (move.to) + move.height);
       emacs_damage_clip (&trace->copied, layout.width, bands, move.x,
@@ -194,14 +194,14 @@ emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_bl
                       emacs_scroll_trace *trace)
 {
   return emacs_repair_and_scroll (layout, pixels, move, verified, changes,
-                                  writes, trace, nullptr, nullptr, nullptr);
+                                  writes, trace, nullptr, nullptr, nullptr, false);
 }
 
 size_t
 emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
                          emacs_scroll_blit verified, const emacs_damage *changes,
                          uint64_t writes, emacs_scroll_trace *trace, const void *latest,
-                         const emacs_damage *stale, size_t *repaired)
+                         const emacs_damage *stale, size_t *repaired, bool original)
 {
   if (trace)
     trace->move.height = 0;
@@ -229,6 +229,13 @@ emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll
       return columns & changes->rows[reverse ? b : a];
     return columns;
   };
+  // For a reversal, latest[verified.to] equals original[verified.from].
+  // A stale tile in that exact writer can already contain the result.
+  emacs_damage retained;
+  size_t retained_tiles = 0;
+  const bool returning = reverse && original && stale;
+  if (returning)
+    retained = {};
   if (stale)
     {
       if (!latest || latest == pixels || !repaired)
@@ -260,13 +267,24 @@ emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll
               skip &= stores (lo, (lo - move.to + move.from) / g.tile_height, b);
               skip &= stores (hi - 1, (hi - 1 - move.to + move.from) / g.tile_height, b);
             }
+          // Only whole tiles untouched since the prior scroll qualify.
+          // A source draw anywhere in the translated band breaks equality.
+          if (returning && y >= first && stop <= end)
+            {
+              size_t source = y - move.to + move.from;
+              if (!(writes & emacs_damage_bands (layout.height, source, source + stop - y)))
+                {
+                  retained.rows[b] = skip & remaining.rows[b];
+                  retained_tiles += std::popcount (retained.rows[b]);
+                }
+            }
           remaining.rows[b] &= ~skip;
         }
       *repaired = emacs_surface_repair (layout, latest, pixels, &remaining);
     }
   size_t written = 0;
   if (trace)
-    *trace = {move, writes, 0, {}};
+    *trace = {move, writes, 0, {}, retained_tiles};
   // The last verified scroll proved latest[to] == older[from].
   // If the old source tile did not change, latest[to] == latest[from].
   // The same equality works in reverse.  Any intervening drawing in
@@ -281,8 +299,11 @@ emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll
       // Only untouched bands may read from the preceding image.
       const auto input = stale && stale->rows[a]
         ? static_cast<const unsigned char *> (latest) : base;
+      // Retained tiles still need damage tracking against the front.
       if (trace)
         trace->copied.rows[b] |= dirty;
+      if (returning)
+        dirty &= ~retained.rows[b];
       while (dirty)
         {
           unsigned start = std::countr_zero (dirty);
@@ -328,7 +349,7 @@ extend_trace (emacs_scroll_trace &trace, emacs_scroll_blit move,
           return;
         }
     }
-  trace = {move, frame_writes, 0, {}};
+  trace = {move, frame_writes, 0, {}, 0};
 }
 
 size_t

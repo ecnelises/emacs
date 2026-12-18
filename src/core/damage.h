@@ -37,7 +37,8 @@ struct emacs_damage
 };
 
 /* Zero initialize for each repaired writer.  BEFORE covers bands
-   drawn before or between tracked steps.  COPIED covers scroll stores.
+   drawn before or between tracked steps.  COPIED covers scroll stores
+   and retained destinations that can differ from the latest surface.
    UNCERTAIN follows intervening drawing to its final destination.
    A zero-height move disables reuse.  */
 struct emacs_scroll_trace
@@ -45,6 +46,7 @@ struct emacs_scroll_trace
   struct emacs_scroll_blit move;
   uint64_t before, uncertain;
   struct emacs_damage copied;
+  size_t retained_tiles;
 };
 
 /* Adjacent strips of one scroll step, ordered from the outgoing edge.
@@ -99,13 +101,15 @@ size_t emacs_scroll_surface (struct emacs_surface_layout, void *pixels,
    tiles in bands untouched by drawing.  LATEST is a distinct, immutable
    source for those bands.  On success the writer is complete and
    *REPAIRED counts the stores outside the scroll copy.  On failure
-   neither image nor *REPAIRED changes.  */
+   neither image nor *REPAIRED changes.  Set ORIGINAL only if every
+   remaining stale tile still contains the exact input of VERIFIED.  */
 size_t emacs_repair_and_scroll (struct emacs_surface_layout, void *writer,
                                 struct emacs_scroll_blit move,
                                 struct emacs_scroll_blit verified,
                                 const struct emacs_damage *changes, uint64_t writes,
                                 struct emacs_scroll_trace *trace, const void *latest,
-                                const struct emacs_damage *stale, size_t *repaired);
+                                const struct emacs_damage *stale, size_t *repaired,
+                                bool original);
 
 /* WRITES covers drawing since the preceding step, across frame boundaries.
    Set valid to zero after any untracked scroll.  SIZE_MAX leaves pixels

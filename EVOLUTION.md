@@ -7342,6 +7342,57 @@ zero repair errors. All four passes recorded zero Rope materializations.
 The display was asleep and the window occluded. Repeat with visible
 presentations before evaluating either refresh-rate target.
 
+### Reuse the preceding surface on scroll reversal
+
+After a verified translation, pixels in its destination equal the
+corresponding pixels in the preceding surface. When scrolling back,
+the presenter prefers that exact surface if the cache still holds it
+and neither the system nor an in-flight frame owns it. A busy surface
+does not delay acquisition. The presenter keeps the object identity
+alongside the verified translation until the next submission or detach.
+
+The core retains a destination tile only when it still holds the
+original pixels, the verified translation covers the entire tile and
+its translated source has no intervening writes. Partial repairs remove
+tiles from eligibility. Source reads from unrepaired bands still use
+the locked front. Retained tiles participate in damage comparison and
+GPU blit verification exactly like copied tiles. Drawing, unaligned
+edges, changed step sizes and missing history can require ordinary
+copies. The C entry point takes an explicit provenance flag. Callers
+without that proof pass false. Public Elisp and Scheme APIs are unchanged.
+The internal Metal test probe adds a retained tile count before visibility.
+
+The damage test compares both directions with an independent row copy,
+including a cursor write and early repairs inside the previous surface.
+It checks the resulting damage mask and GPU translation against a full
+scan. For aligned dense reversals it requires zero destination copies.
+
+```sh
+cmake --build out/core --target damage_bench
+for run in 1 2 3; do out/core/damage_bench --reverse; done
+```
+
+The two-writer control uses identical damage history in both cases and
+checks the final pixels. Each case reverses a 32-pixel translation after
+each step. Times below are the median of three P95 measurements of 100
+repair and move operations after ten warmups on macOS ARM64. They exclude
+drawing and final damage comparison.
+
+| Width and content | Bytes fused / retained | P95 µs fused / retained |
+|---|---:|---:|
+| 1920 sparse | 133568 / 3008 | 5.5 / 2.2 |
+| 1920 dense | 8014080 / 180480 | 221.6 / 5.6 |
+| 3840 sparse | 551168 / 11520 | 22.0 / 4.5 |
+| 3840 dense | 33070080 / 691200 | 808.5 / 14.4 |
+
+Run the standalone narrow clip fixture above at 250c924e9c6 and with
+the new presenter. Across three forward steps and three backward steps
+the original window wrote 6,498,816 scroll bytes. The new window retained
+150 tiles and wrote 6,191,616 bytes. Both requested 23,887,872 bytes.
+This workload reverses once. Cache rotation without the surface preference
+retained zero tiles in an intermediate run. The opportunity depends on
+GPU completion and is absent during sustained one-way scrolling.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

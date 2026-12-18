@@ -123,7 +123,7 @@ scroll (unsigned width, bool dense, bool compare)
 // Alternate two writers.  The idle one is missing exactly the last
 // frame's changes.  Include both repair and scroll in the timed section.
 static std::vector<unsigned char>
-repair_scroll (unsigned width, bool dense, bool fused)
+repair_scroll (unsigned width, bool dense, bool fused, bool original = false)
 {
   using namespace std::chrono;
   unsigned height = width * 9 / 16;
@@ -152,7 +152,8 @@ repair_scroll (unsigned width, bool dense, bool fused)
         }
       else if (fused)
         copied = emacs_repair_and_scroll (layout, writer.data (), move, verified,
-                                          &stale, 0, &trace, latest.data (), &stale, &repaired);
+                                          &stale, 0, &trace, latest.data (), &stale, &repaired,
+                                          original);
       else
         {
           repaired = emacs_surface_repair (layout, latest.data (), writer.data (), &stale);
@@ -175,7 +176,7 @@ repair_scroll (unsigned width, bool dense, bool fused)
     }
   std::sort (samples.begin (), samples.end ());
   std::printf ("%u repair-scroll %s %s p50 %.1f us p95 %.1f us %zu bytes\n", width,
-               dense ? "dense" : "sparse", fused ? "fused" : "separate",
+               dense ? "dense" : "sparse", original ? "retained" : fused ? "fused" : "separate",
                samples[49], samples[94], total / 100);
   return latest;
 }
@@ -356,6 +357,17 @@ cocoa_scroll (unsigned width, unsigned percent, bool fused)
 int
 main (int argc, char **argv)
 {
+  if (argc == 2 && !std::strcmp (argv[1], "--reverse"))
+    {
+      for (unsigned width : {1920, 3840})
+        for (bool dense : {false, true})
+          {
+            auto reference = repair_scroll (width, dense, true);
+            if (reference != repair_scroll (width, dense, true, true))
+              return 1;
+          }
+      return 0;
+    }
   if (argc == 2 && !std::strcmp (argv[1], "--cocoa"))
     {
       for (unsigned width : {1920, 3840})
@@ -381,7 +393,8 @@ main (int argc, char **argv)
         if (moved != scroll (width, full, true))
           return 1;
         if (moved != repair_scroll (width, full, false)
-            || moved != repair_scroll (width, full, true))
+            || moved != repair_scroll (width, full, true)
+            || moved != repair_scroll (width, full, true, true))
           return 1;
       }
 }

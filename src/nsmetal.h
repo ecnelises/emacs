@@ -71,6 +71,8 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 - (BOOL)paintWave:(CGRect)rect color:(CGColorRef)color context:(CGContextRef)ctx
              draw:(void (*)(void *))draw;
 - (BOOL)ownsSurface:(IOSurfaceRef)surface;
+/* Main-thread hint only.  Check cache membership and ownership before use.  */
+- (IOSurfaceRef)scrollBaseSurface;
 - (IOSurfaceRef)latestSurface;
 - (void)detach;
 - (NSArray *)status;
