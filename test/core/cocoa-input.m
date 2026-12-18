@@ -520,6 +520,41 @@ zoom_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
   return env->intern (env, "nil");
 }
 
+/* Ask Core Text directly, without resolving the cascade font by name.  */
+static emacs_value
+cascade_glyph (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  char name[256];
+  ptrdiff_t length = sizeof name;
+  emacs_value none = env->intern (env, "nil");
+  if (!env->copy_string_contents (env, args[0], name, &length))
+    return none;
+  double points = env->extract_float (env, args[1]);
+  intmax_t code = env->extract_integer (env, args[2]);
+  if (env->non_local_exit_check (env) != emacs_funcall_exit_return
+      || code < 0x20000 || code > 0x2ffff)
+    return none;
+  UniChar pair[2];
+  CFStringGetSurrogatePairForLongCharacter (code, pair);
+  CFStringRef text = CFStringCreateWithCharacters (NULL, pair, 2);
+  CTFontRef base = CTFontCreateWithName ((CFStringRef)[NSString stringWithUTF8String:name],
+                                          points, NULL);
+  CTFontRef face = CTFontCreateForString (base, text, CFRangeMake (0, 2));
+  CGGlyph glyphs[2] = {0};
+  if (face)
+    {
+      CFStringRef family = CTFontCopyFamilyName (face);
+      if (!CFEqual (family, CFSTR (".LastResort"))
+          && !CFEqual (family, CFSTR ("LastResort")))
+        CTFontGetGlyphsForCharacters (face, pair, glyphs, 2);
+      CFRelease (family);
+      CFRelease (face);
+    }
+  CFRelease (base);
+  CFRelease (text);
+  return glyphs[0] ? env->make_integer (env, glyphs[0]) : none;
+}
+
 /* Independently measure one BMP character without using the editor's
    glyph cache, layout iterator or snapped widths.  */
 static emacs_value
@@ -622,6 +657,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-notify-font-change");
   args[1] = env->make_function (env, 0, 0, notify_font_change,
                                 "Simulate a local font catalog change.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-cascade-glyph");
+  args[1] = env->make_function (env, 3, 3, cascade_glyph,
+                                "Query the native supplementary glyph.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-glyph-advance");
   args[1] = env->make_function (env, 3, 3, glyph_advance,

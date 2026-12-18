@@ -848,6 +848,15 @@ See the documentation of `create-fontset-from-fontset-spec' for the format.")
 
   ;; Setup the default fontset.
   (create-default-fontset)
+  ;; Ask Core Text for the actual supplementary ideograph.  A font
+  ;; covering part of this plane need not have a glyph for U+20000.
+  (when (eq system-type 'darwin)
+    (set-fontset-font "fontset-default" '(#x20000 . #x2ffff)
+                      (font-spec :type 'mac-ct :registry "unicode-sip"))
+    ;; Avoid the first KSC registry scan for precomposed Hangul.
+    ;; Leave Jamo composition and the generic fallback list alone.
+    (set-fontset-font "fontset-default" '(#xac00 . #xd7a3)
+                      (font-spec :family "Apple SD Gothic Neo")))
   ;; Create the standard fontset.
   (condition-case err
       (create-fontset-from-fontset-spec ns-standard-fontset-spec t)

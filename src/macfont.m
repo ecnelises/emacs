@@ -122,7 +122,7 @@ static Boolean cfnumber_get_font_symbolic_traits_value (CFNumberRef,
 static void macfont_store_descriptor_attributes (CTFontDescriptorRef,
                                                  Lisp_Object);
 static Lisp_Object macfont_descriptor_entity (CTFontDescriptorRef, Lisp_Object,
-                                              CTFontSymbolicTraits);
+                                              CTFontSymbolicTraits, CTFontRef);
 static CFStringRef macfont_create_family_with_symbol (Lisp_Object);
 static int macfont_glyph_extents (struct font *, CGGlyph,
                                   struct font_metrics *, CGFloat *, int);
@@ -947,12 +947,11 @@ macfont_store_descriptor_attributes (CTFontDescriptorRef desc,
 
 static Lisp_Object
 macfont_descriptor_entity (CTFontDescriptorRef desc, Lisp_Object extra,
-                           CTFontSymbolicTraits synth_sym_traits)
+                           CTFontSymbolicTraits synth_sym_traits, CTFontRef cascade)
 {
   Lisp_Object entity;
   CFDictionaryRef dict;
   CTFontSymbolicTraits sym_traits = 0;
-  CFStringRef name;
 
   entity = font_make_entity ();
 
@@ -973,9 +972,11 @@ macfont_descriptor_entity (CTFontDescriptorRef desc, Lisp_Object extra,
   if (BASE_EQ (AREF (entity, FONT_SIZE_INDEX), make_fixnum (0)))
     ASET (entity, FONT_AVGWIDTH_INDEX, make_fixnum (0));
   ASET (entity, FONT_EXTRA_INDEX, Fcopy_sequence (extra));
-  name = CTFontDescriptorCopyAttribute (desc, kCTFontNameAttribute);
+  /* The entity owns exactly one reference in either representation.  */
+  CFTypeRef source = cascade ? CFRetain (cascade)
+    : CTFontDescriptorCopyAttribute (desc, kCTFontNameAttribute);
   font_put_extra (entity, QCfont_entity,
-		  Fcons (make_mint_ptr ((void *) name),
+                  Fcons (make_mint_ptr ((void *) source),
 			 make_fixnum (sym_traits)));
   if (synth_sym_traits & kCTFontTraitItalic)
     FONT_SET_STYLE (entity, FONT_SLANT_INDEX,
@@ -1436,6 +1437,7 @@ static CFMutableDictionaryRef macfont_cache_dictionary;
 struct macfont_cache
 {
   int reference_count;
+  bool private_face;
   CFCharacterSetRef cf_charset;
   struct {
     /* The cached glyph for a BMP character c is stored in
@@ -1551,6 +1553,11 @@ macfont_release_cache (struct macfont_cache *cache)
       if (cache->uvs.table)
         CFRelease (cache->uvs.table);
       memset (&cache->uvs, 0, sizeof (cache->uvs));
+      if (cache->private_face)
+        {
+          CFRelease (cache->cf_charset);
+          xfree (cache);
+        }
     }
 }
 
@@ -2610,7 +2617,7 @@ macfont_list (struct frame *f, Lisp_Object spec)
                                                          (sym_traits | synth),
                                                          j))
                     {
-                      entity = macfont_descriptor_entity (desc, extra, synth);
+                      entity = macfont_descriptor_entity (desc, extra, synth, NULL);
                       if (! NILP (entity))
                         val = Fcons (entity, val);
                     }
@@ -2663,7 +2670,7 @@ macfont_match (struct frame * frame, Lisp_Object spec)
   if (desc)
     {
       entity = macfont_descriptor_entity (desc, AREF (spec, FONT_EXTRA_INDEX),
-                                          0);
+                                          0, NULL);
       CFRelease (desc);
     }
   unblock_input ();
@@ -2700,10 +2707,10 @@ macfont_free_entity (Lisp_Object entity)
 {
   Lisp_Object val = assq_no_quit (QCfont_entity,
                                   AREF (entity, FONT_EXTRA_INDEX));
-  CFStringRef name = xmint_pointer (XCAR (XCDR (val)));
+  CFTypeRef source = xmint_pointer (XCAR (XCDR (val)));
 
   block_input ();
-  CFRelease (name);
+  CFRelease (source);
   unblock_input ();
 }
 
@@ -2725,11 +2732,13 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   if (! CONSP (val)
       || ! CONSP (XCDR (val)))
     return Qnil;
-  font_name = xmint_pointer (XCAR (XCDR (val)));
+  CFTypeRef source = xmint_pointer (XCAR (XCDR (val)));
   sym_traits = XFIXNUM (XCDR (XCDR (val)));
 
   block_input ();
-  macfont = CTFontCreateWithName (font_name, pixel_size, NULL);
+  bool native = CFGetTypeID (source) == CTFontGetTypeID ();
+  macfont = native ? CTFontCreateCopyWithAttributes (source, pixel_size, NULL, NULL)
+                   : CTFontCreateWithName (source, pixel_size, NULL);
   if (macfont)
     pixel_size = CTFontGetSize (macfont);
   unblock_input ();
@@ -2751,6 +2760,7 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   block_input ();
 
   macfont_info = (struct macfont_info *) font;
+  font_name = native ? CTFontCopyPostScriptName (macfont) : source;
   macfont_info->macfont = macfont;
   macfont_info->cgfont = CTFontCopyGraphicsFont (macfont, NULL);
 
@@ -2760,7 +2770,16 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
                                                                   pixel_size);
   else
     macfont_info->screen_font = NULL;
-  macfont_info->cache = macfont_lookup_cache (font_name);
+  if (native)
+    {
+      /* A public font with the same family can have a different cmap.
+         Scope both coverage and glyph IDs to the actual cascade face.  */
+      macfont_info->cache = xzalloc (sizeof *macfont_info->cache);
+      macfont_info->cache->private_face = true;
+      macfont_info->cache->cf_charset = CTFontCopyCharacterSet (macfont);
+    }
+  else
+    macfont_info->cache = macfont_lookup_cache (font_name);
   macfont_retain_cache (macfont_info->cache);
   macfont_info->metrics = NULL;
   macfont_info->metrics_nrows = 0;
@@ -2874,6 +2893,8 @@ macfont_open (struct frame *f, Lisp_Object entity, double pixel_size)
   font_put_extra (font_object, QCcore_text_size, make_float (pixel_size));
   font_put_extra (font_object, QCcore_text_name,
                   cfstring_to_lisp_nodecode (font_name));
+  if (native)
+    CFRelease (font_name);
   if (font->cell_advance)
     font_put_extra (font_object, QCcore_text_advance,
                     make_float (font->cell_advance));
@@ -2918,12 +2939,17 @@ macfont_has_char (Lisp_Object font, int c)
   if (FONT_ENTITY_P (font))
     {
       Lisp_Object val;
-      CFStringRef name;
-
       val = assq_no_quit (QCfont_entity, AREF (font, FONT_EXTRA_INDEX));
-      val = XCDR (val);
-      name = xmint_pointer (XCAR (val));
-      charset = macfont_get_cf_charset_for_name (name);
+      CFTypeRef source = xmint_pointer (XCAR (XCDR (val)));
+      if (CFGetTypeID (source) == CTFontGetTypeID ())
+        {
+          CFCharacterSetRef coverage = CTFontCopyCharacterSet (source);
+          result = CFCharacterSetIsLongCharacterMember (coverage, c);
+          CFRelease (coverage);
+          unblock_input ();
+          return result;
+        }
+      charset = macfont_get_cf_charset_for_name (source);
     }
   else
     charset = macfont_get_cf_charset (XFONT_OBJECT (font));
@@ -2932,6 +2958,73 @@ macfont_has_char (Lisp_Object font, int c)
   unblock_input ();
 
   return result;
+}
+
+/* Resolve a supplementary ideograph using the actual scalar.  Return
+   t for a missing glyph and nil to retry ordinary fontset matching.
+   Keep the base face traits and the editor's exact size selection.  */
+Lisp_Object
+macfont_sip_font (struct frame *f, struct face *face, int c)
+{
+  struct font *base = face->ascii_face->font;
+  if (!base || base->driver != &macfont_driver || !NILP (Vface_ignored_fonts))
+    return Qnil;
+
+  UniChar chars[2];
+  CFIndex count = macfont_store_utf32char_to_unichars (c, chars);
+  block_input ();
+  CFStringRef text = CFStringCreateWithCharacters (NULL, chars, count);
+  CTFontRef font = text ? CTFontCreateForString (((struct macfont_info *) base)->macfont,
+                                               text, CFRangeMake (0, count)) : NULL;
+  if (text)
+    CFRelease (text);
+  CFStringRef family = font ? CTFontCopyFamilyName (font) : NULL;
+  CGGlyph glyphs[2] = {0};
+  bool missing = family && (CFEqual (family, CFSTR (".LastResort"))
+                            || CFEqual (family, CFSTR ("LastResort"))
+                            || !CTFontGetGlyphsForCharacters (font, chars, glyphs, count)
+                            || !glyphs[0]);
+  bool resolved = family != NULL;
+  if (family)
+    CFRelease (family);
+  if (!resolved || missing)
+    {
+      if (font)
+        CFRelease (font);
+      unblock_input ();
+      return missing ? Qt : Qnil;
+    }
+
+  /* Cache the exact cascade face in the driver's ordinary entity
+     list.  The entity owns the Core Text reference until cache clear.
+     Reopening a private family by name can silently select another
+     version with different glyphs.  */
+  CFStringRef name = CTFontCopyPostScriptName (font);
+  Lisp_Object spec = Ffont_spec (0, NULL);
+  ASET (spec, FONT_TYPE_INDEX, Qmac_ct);
+  /* Catalog list keys always have nil size.  Keep these entities
+     separate even if a caller supplies the same PostScript name.  */
+  ASET (spec, FONT_SIZE_INDEX, make_fixnum (0));
+  ASET (spec, FONT_REGISTRY_INDEX, intern ("unicode-sip"));
+  font_put_extra (spec, QCcore_text_name, cfstring_to_lisp_nodecode (name));
+  CFRelease (name);
+  Lisp_Object cache = font_get_cache (f, &macfont_driver);
+  Lisp_Object entry = assoc_no_quit (spec, XCDR (cache));
+  Lisp_Object entity;
+  if (CONSP (entry) && VECTORP (XCDR (entry)) && ASIZE (XCDR (entry)) > 0)
+    entity = AREF (XCDR (entry), 0);
+  else
+    {
+      CTFontDescriptorRef desc = CTFontCopyFontDescriptor (font);
+      entity = macfont_descriptor_entity (desc, Qnil, 0, font);
+      CFRelease (desc);
+      ASET (entity, FONT_SIZE_INDEX, make_fixnum (0));
+      XSETCDR (cache, Fcons (Fcons (spec, make_vector (1, entity)), XCDR (cache)));
+    }
+  CFRelease (font);
+  unblock_input ();
+  Lisp_Object object = font_open_for_lface (f, entity, face->lface, spec);
+  return !NILP (object) && font_has_char (f, object, c) ? object : Qnil;
 }
 
 static unsigned

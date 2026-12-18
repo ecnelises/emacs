@@ -880,6 +880,7 @@ extern Lisp_Object font_style_symbolic (Lisp_Object font,
 
 extern bool font_match_p (Lisp_Object spec, Lisp_Object font);
 extern bool font_is_ignored (const char *name, ptrdiff_t namelen);
+extern Lisp_Object font_get_cache (struct frame *, struct font_driver const *);
 extern Lisp_Object font_list_entities (struct frame *, Lisp_Object);
 
 extern Lisp_Object font_get_name (Lisp_Object font_object);
@@ -1007,6 +1008,9 @@ extern void syms_of_w32font (void);
 extern struct font_driver const nsfont_driver;
 extern void syms_of_nsfont (void);
 extern void syms_of_macfont (void);
+#ifdef NS_IMPL_COCOA
+extern Lisp_Object macfont_sip_font (struct frame *, struct face *, int);
+#endif
 #endif	/* HAVE_NS */
 #if defined (USE_CAIRO) || defined (USE_BE_CAIRO)
 extern struct font_driver const ftcrfont_driver;

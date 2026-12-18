@@ -201,6 +201,35 @@
      (princ (format "Scroll failed %S\n" err) 'external-debugging-output)
      (kill-emacs 1))))
 
+(defun core-cocoa-sip-and-exit ()
+  "Measure the first redisplay of supplementary Han characters."
+  (condition-case err
+      (progn
+        (when (equal (getenv "EMACS_BENCH_SIP") "legacy")
+          (set-fontset-font "fontset-default" '(#x20000 . #x2ffff)
+                            '(nil . "unicode-sip")))
+        (switch-to-buffer (get-buffer-create "*supplementary*"))
+        (setq-local mode-line-format nil)
+        (insert "入力 文a")
+        (redisplay t)
+        (dolist (ch '(#x20000 #x20bb7 #x20087 #x2a6a5 #x2ffff #x20bb7))
+          (let ((start (current-time)))
+            (insert ch)
+            (redisplay t)
+            (let* ((ms (* 1000 (float-time (time-since start))))
+                   (font (font-at (1- (point))))
+                   (glyph (and font (aref (font-get-glyphs font 0 1 (vector ch)) 0))))
+              (princ (format "SIP %x %.3f ms %S %S\n" ch ms
+                             (and font (font-get font :core-text-name))
+                             (and glyph (aref glyph 3)))
+                     'external-debugging-output))))
+        (unless (internal--buffer-view-deferred-p)
+          (error "Unexpected buffer materialization"))
+        (kill-emacs 0))
+    (error
+     (princ (format "SIP failed %S\n" err) 'external-debugging-output)
+     (kill-emacs 1))))
+
 (defun core-cocoa-input-and-exit ()
   "Dispatch synthetic mixed-script keys and measure first display."
   (condition-case err

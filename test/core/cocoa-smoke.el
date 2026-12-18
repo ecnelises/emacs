@@ -1256,6 +1256,48 @@
           (redisplay t)
           (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels)))))))))
 
+(ert-deftest core-cocoa-supplementary-cascade ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "A" #x20000 #x20bb7 #x20087 #x2a6a5 #x2ffff #x20bb7)
+      (internal--buffer-snapshot)
+      (dotimes (_ 2)
+        (redisplay t)
+        (let* ((base (font-at 1))
+               (name (font-get base :core-text-name))
+               (size (font-get base :core-text-size)))
+          (dolist (pos '(2 3 4 5 6 7))
+            (let* ((expected (core-cocoa-cascade-glyph name size (char-after pos)))
+                   (font (font-at pos))
+                   (glyph (and font (aref (font-get-glyphs font pos (1+ pos)) 0))))
+              (should (equal expected (and glyph (aref glyph 3))))))
+          (should (eq (font-at 3) (font-at 7)))
+          (should (internal--buffer-view-deferred-p)))
+        (core-cocoa-notify-font-change)
+        (clear-font-cache)
+        (garbage-collect))
+      (when (find-font (font-spec :family "Apple SD Gothic Neo"))
+        (goto-char (point-max))
+        (insert #xac00 ?한 #xd7a3)
+        (redisplay t)
+        (dotimes (i 3)
+          (let* ((pos (- (point-max) (1+ i)))
+                 (font (font-at pos)))
+            (should (equal (font-get font :family) (intern "Apple SD Gothic Neo")))
+            (should (aref (font-get-glyphs font pos (1+ pos)) 0)))))
+      ;; A configured family takes precedence over the native default.
+      (when (find-font (font-spec :family "PingFang SC"))
+        (unwind-protect
+            (progn
+              (set-fontset-font "fontset-default" #x20bb7 (font-spec :family "PingFang SC"))
+              (clear-font-cache)
+              (redisplay t)
+              (should (equal (font-get (font-at 3) :family) (intern "PingFang SC"))))
+          (set-fontset-font "fontset-default" #x20bb7
+                            (font-spec :type 'mac-ct :registry "unicode-sip"))
+          (clear-font-cache))))))
+
 (ert-deftest core-cocoa-font-catalog ()
   (skip-unless (fboundp 'core-cocoa-notify-font-change))
   (let* ((scripts '(han kana hangul emoji))
@@ -1659,7 +1701,7 @@
                           '(core-cocoa-toolbar core-cocoa-toolbar-rebuild core-cocoa-zoom
                             core-cocoa-appearance core-cocoa-composition
                             core-cocoa-replacements core-cocoa-ax-text core-cocoa-ax-lines
-                            core-cocoa-font-catalog
+                            core-cocoa-font-catalog core-cocoa-supplementary-cascade
                             core-cocoa-default-size core-cocoa-font-size core-cocoa-family-override
                             core-cocoa-cell-advance core-cocoa-mixed-advances
                             core-cocoa-accent-advance core-cocoa-glyph-phases

@@ -2598,7 +2598,7 @@ font_finish_cache (struct frame *f, struct font_driver const *driver)
 }
 
 
-static Lisp_Object
+Lisp_Object
 font_get_cache (struct frame *f, struct font_driver const *driver)
 {
   Lisp_Object val = driver->get_cache (f);

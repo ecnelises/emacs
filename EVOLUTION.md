@@ -6038,6 +6038,85 @@ not demonstrate a reduction in visible latency or justify switching
 the default Cocoa backend. Display scheduling and the cold first-use
 layout spike still need investigation.
 
+### Core Text fallback for supplementary ideographs
+
+Cocoa installs a single `mac-ct` rule for U+20000 through U+2FFFF in
+the default fontset. A font can cover part of this plane while lacking
+U+20000, the representative used by the legacy registry. The driver
+now asks Core Text for the actual scalar in the ASCII face's cascade.
+A LastResort response leaves the glyph missing. Each realized fontset
+records success or failure for that scalar alone. Explicit family lists,
+other drivers and configurations with ignored fonts keep ordinary
+selection. The native cascade rule applies only to plane 2.
+
+The driver cache owns the returned Core Text font until entity release.
+The opened size has its own coverage and glyph cache. Name lookup can
+open a different font file even when family and style look equivalent.
+For example, on this Mac the public PingFang HK lacked U+2A6A5 while
+the system cascade supplied glyph 46459 from a private face. Tests ask
+Core Text independently for glyph IDs, repeat after cache clearing and
+GC, and check an explicit family override. Live installation of new
+fonts while the frame is open remains unverified.
+
+The default regional glyph choice can change. On this machine U+20BB7
+now uses PingFang TC instead of PingFang SC. Elisp configurations that
+need a specific regional style can set it before displaying the text.
+
+```elisp
+(set-fontset-font "fontset-default" #x20bb7 (font-spec :family "PingFang SC"))
+```
+
+No Scheme change is required. To compare the old generic rule with
+the native rule, alternate fresh processes on one build.
+
+```sh
+for trial in 1 2 3; do
+  for mode in legacy native; do
+    EMACS_BENCH_SIP=$mode out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+      -Q --no-splash -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-sip-and-exit
+  done
+done
+```
+
+ARM64 macOS, median milliseconds over three processes in the fixed
+order below. The timer covers insertion and synchronous redisplay.
+Font inspection is outside the timer. These are CPU measurements
+with no visible presentation requirement. Earlier characters warm
+the caches for later ones.
+
+| Scalar | Generic | Native | Native result |
+| --- | ---: | ---: | --- |
+| U+20000 | 52.080 | 6.862 | Missing in both |
+| U+20BB7 | 0.872 | 0.978 | Glyph 44733 |
+| U+20087 | 0.159 | 0.492 | Glyph 29120 |
+| U+2A6A5 | 0.215 | 3.128 | Previously missing, glyph 46459 |
+| U+2FFFF | 0.220 | 0.272 | Missing in both |
+| U+20BB7 repeated | 0.177 | 0.214 | Glyph 44733 |
+
+The old wildcard search also warmed the Korean registry. Once that
+scan was removed, the first precomposed Hangul syllable became slower.
+The Cocoa default now requests Apple SD Gothic Neo for U+AC00 through
+U+D7A3 and retains generic fallback. Jamo composition is unchanged.
+To select another family, use the same Elisp example with the target
+range `'(#xac00 . #xd7a3)` and the preferred installed family.
+
+Run `cmake --build out/cocoa --target bench-cocoa-input` in three fresh
+processes per configuration. To repeat the generic comparison, restore
+the default fontset rules from `e5ced0f534a` in `ns-win.el` and rebuild.
+The intermediate case keeps the new plane 2 rule alone. Each run sends
+60 mixed-script keys. Medians of the layout self times in milliseconds
+on this Mac with the screen asleep follow. No visible latency samples
+were available.
+
+| First occurrence | Generic | Plane 2 only | Both rules |
+| --- | ---: | ---: | ---: |
+| Third key, U+20000 | 49.389 | 10.047 | 8.258 |
+| Fourth key, 한 | 0.982 | 11.132 | 3.377 |
+
+The fourth key still costs more than after an exhaustive font scan.
+One of three final third-key measurements reached 10.326 ms. These
+measurements do not establish a 120 Hz frame budget.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
