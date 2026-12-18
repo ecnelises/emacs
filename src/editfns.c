@@ -3706,16 +3706,22 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
                  const unsigned char *to, size_t width, bool undo,
                  ptrdiff_t *changed, ptrdiff_t *last_changed)
 {
-  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*to));
+  bool binary = NILP (BVAR (current_buffer, enable_multibyte_characters));
+  struct Lisp_Snapshot *next = binary ? begin_splice_edit ()
+    : begin_in_place_edit (CHAR_BYTE8_HEAD_P (*to));
   if (!next)
     return false;
-  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
-  size_t begin, limit, first, after, allocated;
-  if (!emacs_rope_byte_offset (source, start - BEG, &begin)
-      || !emacs_rope_byte_offset (source, end - BEG, &limit))
+  const struct emacs_rope *source = binary ? buffer_binary_rope (current_buffer)
+    : buffer_storage_rope (current_buffer);
+  size_t begin = start - BEG, limit = end - BEG, first, after, allocated;
+  if (!binary && (!emacs_rope_byte_offset (source, start - BEG, &begin)
+                  || !emacs_rope_byte_offset (source, end - BEG, &limit)))
     emacs_abort ();
-  next->rope = emacs_rope_storage_substitute (source, begin, limit, from, to,
-                                              width, &first, &after, &allocated);
+  next->rope = binary
+    ? emacs_rope_binary_substitute (source, begin, limit, *from, *to,
+                                    &first, &after, &allocated)
+    : emacs_rope_storage_substitute (source, begin, limit, from, to,
+                                     width, &first, &after, &allocated);
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
@@ -3727,14 +3733,24 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
   record_gc_roots (&candidate, 1);
   if (first < after)
     {
-      size_t pos, stop;
-      if (!emacs_rope_character_at_byte (source, first, &pos)
-          || !emacs_rope_character_at_byte (source, after, &stop))
+      size_t pos = first, stop = after;
+      if (!binary && (!emacs_rope_character_at_byte (source, first, &pos)
+                      || !emacs_rope_character_at_byte (source, after, &stop)))
         emacs_abort ();
       *changed = BEG + pos;
       *last_changed = BEG + stop;
       if (undo && !EQ (BVAR (current_buffer, undo_list), Qt))
-        record_substitutions (source, first, after, from, to, width, candidate);
+        {
+          if (binary)
+            for (size_t cursor = first; cursor < after; )
+              {
+                size_t hit = emacs_rope_find_byte_run (source, cursor, after,
+                                                       *from, &cursor);
+                record_substitution_run (BEG + hit, BEG + cursor, *from, *to);
+              }
+          else
+            record_substitutions (source, first, after, from, to, width, candidate);
+        }
     }
   note_prepared_change (start);
   publish_buffer_splice (candidate);
@@ -3759,6 +3775,18 @@ static ptrdiff_t
 substitution_match (struct emacs_location *cursor, ptrdiff_t limit,
                     int from, const unsigned char *encoded, int width, bool run)
 {
+  const struct emacs_rope *binary = buffer_binary_rope (current_buffer);
+  if (binary)
+    {
+      size_t after;
+      size_t hit = emacs_rope_find_byte_run (binary, cursor->bytepos - BEG_BYTE,
+                                            limit - BEG_BYTE, *encoded, run ? &after : NULL);
+      if (hit == limit - BEG_BYTE)
+        return 0;
+      if (run)
+        cursor->charpos = cursor->bytepos = BEG_BYTE + after;
+      return BEG + hit;
+    }
   struct text_reader input = storage_reader_for (current_buffer);
   if (input.root)
     {
@@ -3895,11 +3923,10 @@ matching range before any of the replacements become visible.  */)
       if (BUF_AUTOSAVE_MODIFF (current_buffer) == previous)
         BUF_AUTOSAVE_MODIFF (current_buffer) = m;
     }
-  if (!multibyte_p || !substitute_rope (begin, limit, fromstr, tostr, len,
-                                        NILP (noundo), &changed, &last_changed))
+  if (!substitute_rope (begin, limit, fromstr, tostr, len,
+                        NILP (noundo), &changed, &last_changed))
     {
-      /* Unibyte and non-Unicode encodings still need writable storage.
-         Acquire it before invalidating the old root.  */
+      /* Acquire unindexed storage before invalidating the old root.  */
       prepare_unindexed_write ();
       note_prepared_change (pos);
       cursor = (struct emacs_location) {begin, begin_byte};
@@ -6041,7 +6068,15 @@ ring.  */)
   ptrdiff_t old_end = Z;
   struct text_reader before = storage_reader_for (current_buffer);
   Lisp_Object owner = Qnil;
-  text_reader_pin (&before, &owner);
+  const struct emacs_rope *binary_before = buffer_binary_rope (current_buffer);
+  if (binary_before)
+    {
+      struct buffer *base = current_buffer->base_buffer;
+      owner = BVAR (base ? base : current_buffer, snapshot_binary);
+      record_gc_roots (&owner, 1);
+    }
+  else
+    text_reader_pin (&before, &owner);
   prepare_to_modify_buffer (start1, end2, NULL);
   if (current_buffer != XBUFFER (buf) || old_end != Z
       || start1 < BEGV || end2 > ZV)
@@ -6056,17 +6091,23 @@ ring.  */)
                                           count, false) != count)
         error ("Transposition target changed during preparation");
     }
+  if (version != CHARS_MODIFF && binary_before
+      && !emacs_rope_binary_equal (binary_before, buffer_binary_rope (current_buffer),
+                                   start1 - BEG, end2 - BEG))
+    error ("Transposition target changed during preparation");
   unbind_to (refs, Qnil);
   Lisp_Object candidate = Qnil;
-  struct Lisp_Snapshot *next = begin_in_place_edit (false);
+  struct Lisp_Snapshot *next = begin_splice_edit ();
   if (next)
     {
       struct emacs_transposition ranges = {
         start1 - BEG, end1 - BEG, start2 - BEG, end2 - BEG
       };
       size_t allocated;
-      next->rope = emacs_rope_storage_transpose (buffer_storage_rope (current_buffer),
-                                                 ranges, &allocated);
+      const struct emacs_rope *binary = buffer_binary_rope (current_buffer);
+      next->rope = binary ? emacs_rope_binary_transpose (binary, ranges, &allocated)
+        : emacs_rope_storage_transpose (buffer_storage_rope (current_buffer),
+                                        ranges, &allocated);
       if (!next->rope)
         {
           if (allocated == SIZE_MAX)

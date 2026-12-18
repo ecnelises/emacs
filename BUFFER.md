@@ -7684,7 +7684,58 @@ new version for each byte before further tuning. The distant edit probe
 doubles a one MiB string of FF bytes seven times with self-insertion.
 Rope versions can share the payload. Timings exclude construction.
 
-In-place fills, transpositions, some encoding conversions and inserts
-from raw buffers can still request writable storage. Interior typing
+Some encoding conversions and inserts from raw buffers can still
+request writable storage. Interior typing
 can still fragment byte leaves. Elisp and Scheme need no changes.
 Tests requiring an actual physical split use `core-test-use-binary-gap`.
+
+## Binary transposition and substitution
+
+For a unibyte Rope, `transpose-regions` joins five byte ranges from
+the original version. It retains whole pages and aliases boundary
+leaf data, even when an endpoint splits a UTF-8 scalar. The original
+version stays live through preparation. If a before-change hook edits
+the buffer, the editor checks the affected range against the original
+before exchanging it. Hooks may temporarily change and restore text.
+Hooks that leave a different range should defer their edits until
+after the transposition or run them before calling the command.
+
+`subst-char-in-region` matches arbitrary octets, including NUL and
+continuation bytes. It copies only leaves containing matches. The
+editor records the exact matching runs for undo and publishes the
+whole new version before the after-change hook. The binary directory
+remains private. Any newly invalid UTF-8 requires decoding on promotion.
+An explicitly unindexed buffer retains the raw algorithms.
+
+Use the same driver in Terminal editors at `29218eade49` and this
+revision. The optional t selects the normal binary path. Omitting it
+still benchmarks the explicit raw fixture.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-unindexed-fill t)' \
+  --eval '(core-benchmark-unindexed-transpose t)'
+```
+
+The table shows the median of three alternating process medians in
+milliseconds on macOS arm64. Each process measures nine fills and
+seven exchanges per size, checking the complete output outside timing.
+Undo is disabled and exchanges keep markers fixed. The shortest times
+are close to clock resolution.
+
+| Operation in MiB | Before | After |
+| --- | ---: | ---: |
+| Replace 4 MiB of ASCII a with NUL | 8.589 | 1.054 |
+| Exchange 1 and 1 across 32 | 1.887 | 0.004 |
+| Exchange 8 and 8 across 16 | 2.057 | 0.002 |
+| Exchange 3 and 13 across 16 | 2.855 | 0.002 |
+| Exchange 13 and 3 across 16 | 2.838 | 0.002 |
+
+After 1,024 byte splices the core test runs 128 rounds of unequal
+or empty range exchanges and substitutions against a flat byte array.
+It checks both versions and verifies zero payload copies for exchanges.
+Editor tests cover narrowing, properties, both marker policies, undo,
+reentrant hooks, and literal file output after splitting a scalar.
+Many isolated matches can still require many undo records. A single
+replacement can copy a full leaf. The previous small append regression
+remains open.

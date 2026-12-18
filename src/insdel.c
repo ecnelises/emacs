@@ -454,18 +454,6 @@ finish_storage_edit (struct Lisp_Snapshot *next, size_t allocated)
   return candidate;
 }
 
-/* Only ordinary splices accept a binary version.  Keep it away from
-   scalar-based consumers such as case conversion and translation.  */
-static struct Lisp_Snapshot *
-begin_splice_edit (void)
-{
-  if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    return begin_storage_edit ();
-  return buffer_binary_rope (current_buffer)
-    ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
-    : NULL;
-}
-
 static Lisp_Object
 binary_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
              const unsigned char *data, ptrdiff_t bytes,

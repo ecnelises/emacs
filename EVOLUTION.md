@@ -174,6 +174,13 @@ unchanged. A public snapshot becomes available once the accessible text
 is Unicode. Pinned mixed layouts can still need a writable view. See
 [exchange and substitution measurements](BUFFER.md#exchanging-and-substituting-text-with-escaped-bytes).
 
+Unibyte Rope buffers use byte coordinates for these commands, including
+inside valid UTF-8. A before-change hook that leaves different bytes
+in a transposition range now aborts the exchange. Run such edits before
+the command or defer them to an after-change hook. Elisp signatures
+and Scheme bindings are unchanged. See
+[binary measurements](BUFFER.md#binary-transposition-and-substitution).
+
 `translate-region-internal` can now map escaped bytes and Unicode
 characters in the same buffer, including width changes. Elisp callers
 can use `unibyte-char-to-multibyte` for a raw byte in a translation

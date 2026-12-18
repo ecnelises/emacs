@@ -464,6 +464,19 @@ bool emacs_rope_has_byte8 (const struct emacs_rope *);
    reads, ownership, byte length and further binary edits are valid.
    Copy SIZE bytes of DATA or share [OFFSET, OFFSET + SIZE) of PART.  */
 bool emacs_rope_binary_utf8_p (const struct emacs_rope *);
+/* All coordinates for binary operations count bytes, including inside
+   UTF-8 scalars.  A missing match returns END for both bounds.  */
+size_t emacs_rope_find_byte_run (const struct emacs_rope *, size_t start,
+                                 size_t end, unsigned char byte, size_t *after);
+bool emacs_rope_binary_equal (const struct emacs_rope *, const struct emacs_rope *,
+                              size_t first, size_t last);
+struct emacs_rope *emacs_rope_binary_transpose (const struct emacs_rope *,
+                                               struct emacs_transposition,
+                                               size_t *allocated);
+struct emacs_rope *emacs_rope_binary_substitute (
+  const struct emacs_rope *, size_t start, size_t end,
+  unsigned char from, unsigned char to, size_t *first, size_t *after,
+  size_t *allocated);
 struct emacs_rope *emacs_rope_binary_edit (
   const struct emacs_rope *, size_t first, size_t last,
   const unsigned char *data, size_t size, const struct emacs_rope *part,

@@ -2804,6 +2804,78 @@ emacs_rope_binary_utf8_p (const emacs_rope *root)
   return root && !root->binary_only && !root->index.mixed ();
 }
 
+static void
+append_binary_leaf (emacs_rope &result, std::shared_ptr<const unsigned char[]> bytes,
+                    size_t n)
+{
+  if (!result.binary_only && result.index_leaf (bytes, n))
+    return;
+  // No scalar checkpoints exist for opaque bytes.  Only the byte
+  // aggregate is used, including when sharing whole directory pages.
+  result.binary_only = true;
+  result.append ({std::move (bytes), {}, n, n, {}, uint32_t (n)});
+}
+
+static void
+share_binary (emacs_rope &result, const emacs_rope &source, size_t a, size_t b)
+{
+  if (a == b)
+    return;
+  const auto &index = source.index;
+  size_t i = index.locate (a), j = index.locate (b);
+  auto edge = [&] (size_t slot, size_t begin, size_t end) {
+    auto entry = index[slot];
+    const auto &leaf = entry.leaf;
+    size_t skip = begin - (entry.end - leaf.size);
+    append_binary_leaf (result, {leaf.data, leaf.data.get () + skip}, end - begin);
+  };
+  if (i == j)
+    {
+      edge (i, a, b);
+      return;
+    }
+  auto head = index[i];
+  if (a > head.end - head.leaf.size)
+    edge (i++, a, head.end);
+  if (i < j)
+    {
+      result.binary_only |= source.binary_only;
+      result.index.retain (index, i, j);
+    }
+  if (j < index.size ())
+    {
+      auto tail = index[j];
+      size_t start = tail.end - tail.leaf.size;
+      if (start < b)
+        edge (j, start, b);
+    }
+}
+
+emacs_rope *
+emacs_rope_binary_transpose (const emacs_rope *source, emacs_transposition t,
+                             size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || source->index.mixed () || t.a > t.b || t.b > t.c
+        || t.c > t.d || t.d > source->index.bytes ())
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    share_binary (*result, *source, 0, t.a);
+    share_binary (*result, *source, t.c, t.d);
+    share_binary (*result, *source, t.b, t.c);
+    share_binary (*result, *source, t.a, t.b);
+    share_binary (*result, *source, t.d, source->index.bytes ());
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_binary_edit (const emacs_rope *base, size_t first, size_t last,
                         const unsigned char *data, size_t size,
@@ -2848,49 +2920,9 @@ try
             return result.release ();
           }
       }
-    auto add = [&] (std::shared_ptr<const unsigned char[]> bytes, size_t n) {
-      if (!result->binary_only && result->index_leaf (bytes, n))
-        return;
-      // No scalar checkpoints exist for opaque bytes.  Only the byte
-      // aggregate is used, including when sharing whole directory pages.
-      result->binary_only = true;
-      result->append ({std::move (bytes), {}, n, n, {}, uint32_t (n)});
-    };
-    auto share = [&] (const emacs_rope &source, size_t a, size_t b) {
-      if (a == b)
-        return;
-      const auto &index = source.index;
-      size_t i = index.locate (a), j = index.locate (b);
-      auto edge = [&] (size_t slot, size_t begin, size_t end) {
-        auto entry = index[slot];
-        const auto &leaf = entry.leaf;
-        size_t skip = begin - (entry.end - leaf.size);
-        add ({leaf.data, leaf.data.get () + skip}, end - begin);
-      };
-      if (i == j)
-        {
-          edge (i, a, b);
-          return;
-        }
-      auto head = index[i];
-      if (a > head.end - head.leaf.size)
-        edge (i++, a, head.end);
-      if (i < j)
-        {
-          result->binary_only |= source.binary_only;
-          result->index.retain (index, i, j);
-        }
-      if (j < index.size ())
-        {
-          auto tail = index[j];
-          size_t start = tail.end - tail.leaf.size;
-          if (start < b)
-            edge (j, start, b);
-        }
-    };
-    share (*base, 0, first);
+    share_binary (*result, *base, 0, first);
     if (part)
-      share (*part, offset, offset + size);
+      share_binary (*result, *part, offset, offset + size);
     else
       for (size_t pos = 0; pos < size; )
         {
@@ -2902,11 +2934,11 @@ try
               --n;
           auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
           std::memcpy (bytes.get (), data + pos, n);
-          add (std::move (bytes), n);
+          append_binary_leaf (*result, std::move (bytes), n);
           result->copied += n;
           pos += n;
         }
-    share (*base, last, base->index.bytes ());
+    share_binary (*result, *base, last, base->index.bytes ());
     *allocated = result->allocation ();
     return result.release ();
   }
@@ -3083,15 +3115,16 @@ emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
   return emacs_rope_find_scalar_run (source, start, end, from, width, nullptr);
 }
 
-size_t
-emacs_rope_find_scalar_run (const emacs_rope *source, size_t start, size_t end,
-                             const unsigned char *from, size_t width, size_t *after)
+template<bool binary>
+static size_t
+find_run (const emacs_rope *source, size_t start, size_t end,
+          const unsigned char *from, size_t width, size_t *after)
 {
   if (after)
     *after = end;
   size_t remaining = 1;
   if (!source || !from || !width || end > source->index.bytes ()
-      || !consume ({from, width}, remaining, nullptr, true))
+      || (!binary && !consume ({from, width}, remaining, nullptr, true)))
     return end;
   while (start < end)
     {
@@ -3124,6 +3157,20 @@ emacs_rope_find_scalar_run (const emacs_rope *source, size_t start, size_t end,
       start += n;
     }
   return end;
+}
+
+size_t
+emacs_rope_find_scalar_run (const emacs_rope *source, size_t start, size_t end,
+                             const unsigned char *from, size_t width, size_t *after)
+{
+  return find_run<false> (source, start, end, from, width, after);
+}
+
+size_t
+emacs_rope_find_byte_run (const emacs_rope *source, size_t start, size_t end,
+                          unsigned char byte, size_t *after)
+{
+  return find_run<true> (source, start, end, &byte, 1, after);
 }
 
 // Consecutive observable edits target one scalar at a time.  Split a
@@ -3162,6 +3209,7 @@ rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
   return true;
 }
 
+template<bool binary = false>
 static emacs_rope *
 substitute (const emacs_rope *source, size_t start, size_t end,
             const unsigned char *from, const unsigned char *to,
@@ -3173,12 +3221,13 @@ try
     size_t a = 1, b = 1;
     if (!source || (!storage && source->index.mixed ()) || start > end
         || end > source->index.bytes () || !width || !from || !to
-        || !consume ({from, width}, a, nullptr, storage)
-        || !consume ({to, width}, b, nullptr, storage))
+        || (!binary && (!consume ({from, width}, a, nullptr, storage)
+                        || !consume ({to, width}, b, nullptr, storage))))
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
     result->allow_byte8 = storage;
+    result->binary_only = source->binary_only;
     // Equal widths preserve scalar and UTF-16 offsets.  Reindex on
     // changes to either line breaks or the presence of byte escapes.
     bool preserve = (*from == '\n') == (*to == '\n')
@@ -3199,7 +3248,7 @@ try
         size_t hit = next (std::max (start, base) - base);
         if (hit == limit)
           continue;
-        if (end - start == width)
+        if (!binary && end - start == width)
           {
             if (!rewrite_scalar (*result, index, slot, leaf, hit, {to, width}, preserve))
               return nullptr;
@@ -3215,6 +3264,21 @@ try
         auto data = std::make_shared_for_overwrite<unsigned char[]> (leaf.size);
         std::memcpy (data.get (), leaf.data.get (), leaf.size);
         *first = std::min (*first, base + hit);
+        if constexpr (binary)
+          {
+            size_t stop = limit;
+            while (leaf.data[stop - 1] != *from)
+              --stop;
+            *after = base + stop;
+            std::replace (data.get () + hit, data.get () + stop, *from, *to);
+            result->copied += leaf.size;
+            if (preserve && *from < 128 && *to < 128)
+              result->append ({std::move (data), leaf.prefixes, leaf.size,
+                               leaf.characters, leaf.lines, leaf.units, leaf.byte8});
+            else
+              append_binary_leaf (*result, std::move (data), leaf.size);
+            continue;
+          }
         // Adjacent matches form a run.  Avoid a fresh memchr and
         // variable-sized memcpy for every scalar in dense conversions.
         auto replace = [&]<size_t N> () {
@@ -3233,10 +3297,10 @@ try
         };
         switch (width)
           {
-          case 1: replace.operator()<1> (); break;
-          case 2: replace.operator()<2> (); break;
-          case 3: replace.operator()<3> (); break;
-          case 4: replace.operator()<4> (); break;
+          case 1: replace.template operator()<1> (); break;
+          case 2: replace.template operator()<2> (); break;
+          case 3: replace.template operator()<3> (); break;
+          case 4: replace.template operator()<4> (); break;
           default: return nullptr;
           }
         result->copied += leaf.size;
@@ -3259,6 +3323,15 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_binary_substitute (const emacs_rope *source, size_t start, size_t end,
+                              unsigned char from, unsigned char to,
+                              size_t *first, size_t *after, size_t *allocated)
+{
+  return substitute<true> (source, start, end, &from, &to, 1, first, after,
+                           allocated, false);
+}
 
 emacs_rope *
 emacs_rope_substitute (const emacs_rope *source, size_t start, size_t end,
@@ -4511,6 +4584,14 @@ matching_bytes (const emacs_rope &base, const emacs_rope &part,
       n += step;
     }
   return n;
+}
+
+bool
+emacs_rope_binary_equal (const emacs_rope *a, const emacs_rope *b,
+                         size_t first, size_t last)
+{
+  return a && b && first <= last && last <= a->index.bytes () && last <= b->index.bytes ()
+    && matching_bytes (*a, *b, first, first, last - first, false) == last - first;
 }
 
 size_t

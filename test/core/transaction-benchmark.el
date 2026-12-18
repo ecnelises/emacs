@@ -1356,14 +1356,14 @@ Default to one position near the midpoint."
                        mib (if forward "right" "left")
                        (nth 3 (sort times #'<)) (nth 3 (sort allocations #'<))))))))
 
-(defun core-benchmark-unindexed-fill ()
-  "Replace one 4 MiB run spanning an interior unibyte split."
+(defun core-benchmark-unindexed-fill (&optional binary-view)
+  "Replace one 4 MiB run in raw storage or a BINARY-VIEW."
   (let ((input (make-string (ash 4 20) ?a))
         (expected (make-string (ash 4 20) 0))
         times)
     (dotimes (_ 9)
       (with-temp-buffer
-        (core-test-use-binary-gap)
+        (if binary-view (set-buffer-multibyte nil) (core-test-use-binary-gap))
         (insert input)
         (goto-char 1000001)
         (insert "x")
@@ -1374,8 +1374,8 @@ Default to one position near the midpoint."
         (unless (equal expected (buffer-string)) (error "Invalid fill"))))
     (princ (format "4 MiB unibyte fill median %.3f ms\n" (nth 4 (sort times #'<))))))
 
-(defun core-benchmark-unindexed-transpose ()
-  "Swap unibyte ranges on opposite sides of an interior storage split."
+(defun core-benchmark-unindexed-transpose (&optional binary-view)
+  "Swap unibyte ranges in raw storage or a BINARY-VIEW."
   (dolist (sizes '((1 32 1) (8 16 8) (3 16 13) (13 16 3)))
     (let* ((a (make-string (ash (nth 0 sizes) 20) ?A))
            (middle (make-string (ash (nth 1 sizes) 20) ?-))
@@ -1383,7 +1383,7 @@ Default to one position near the midpoint."
            (expected (concat b middle a)) samples)
       (dotimes (_ 7)
         (with-temp-buffer
-          (core-test-use-binary-gap)
+          (if binary-view (set-buffer-multibyte nil) (core-test-use-binary-gap))
           (insert a middle b)
           (goto-char (+ 1 (length a) (/ (length middle) 2)))
           (insert "x")

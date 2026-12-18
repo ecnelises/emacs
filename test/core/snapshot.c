@@ -2870,6 +2870,39 @@ binary_edits (void)
       CHECK (emacs_rope_copy (root, 0, length, actual));
       CHECK (!memcmp (bytes, actual, length));
     }
+  for (size_t i = 0; i < 128; ++i)
+    {
+      state = state * 1664525u + 1013904223u;
+      size_t a = state % (length / 4), b = a + (i % 7 ? state % 8193 : 0);
+      size_t c = length / 2 + state % (length / 4);
+      size_t d = c + (i % 5 ? (state >> 16) % 16001 : 0);
+      struct emacs_transposition t = {a, b, c, d};
+      struct emacs_rope *swap = emacs_rope_binary_transpose (root, t, &allocated);
+      CHECK (swap && !emacs_rope_copied (swap));
+      CHECK (emacs_rope_binary_equal (root, swap, 0, a));
+      CHECK (emacs_rope_binary_equal (root, swap, d, length));
+      CHECK (emacs_rope_copy (root, 0, length, actual));
+      CHECK (!memcmp (actual, bytes, length));
+      emacs_exchange_bytes (bytes + a, b - a, bytes + c, d - c);
+      CHECK (emacs_rope_copy (swap, 0, length, actual));
+      CHECK (!memcmp (actual, bytes, length));
+      emacs_rope_release (root);
+
+      unsigned char from = bytes[a], to = i % 2 ? 255 : 10;
+      size_t first, after, stop = d;
+      root = emacs_rope_binary_substitute (swap, a, d, from, to,
+                                          &first, &after, &allocated);
+      CHECK (root && first == a);
+      while (bytes[stop - 1] != from)
+        --stop;
+      CHECK (after == stop);
+      for (size_t pos = a; pos < d; ++pos)
+        if (bytes[pos] == from)
+          bytes[pos] = to;
+      CHECK (emacs_rope_copy (root, 0, length, actual));
+      CHECK (!memcmp (actual, bytes, length));
+      emacs_rope_release (swap);
+    }
   struct emacs_decode_rank *ranks = calloc (length / 64 + 1, sizeof *ranks);
   CHECK (ranks);
   struct emacs_rope *decoded = emacs_rope_storage_decode_view (
