@@ -569,7 +569,38 @@ replacement machinery. Width changes also take that path when additional
 before-change or first-change hooks may observe each replacement. A callback can change
 a later mapping, so each edit reacquires its reader. Dense replacements
 on this path can still build many successive roots. Unibyte buffers and
-buffers without a Unicode root retain the writable fallback.
+buffers without a current storage root retain the writable fallback.
+
+### Translating text containing byte escapes
+
+The private run mapper accepts escaped bytes on both sides of a
+mapping. It validates changed runs and shares untouched pages, just
+like the Unicode mapper. Only the private variant accepts byte escapes.
+The undo comparison reads the same immutable input as the mapper.
+The incremental path acquires a new storage reader after each change
+so an after-change function can observe intermediate text. Pinned
+mixed input and characters outside Unicode and byte escapes can still
+require the writable layout.
+
+On this Mac, three trials per row translated two 汉 characters around
+an ASCII interior with one escaped 255 at its midpoint. Profiling and
+undo were enabled. Median command times exclude buffer construction
+and result checks. All twelve baseline trials materialized the view.
+None of the new trials did. Scanning the interior remains linear.
+
+| Interior | Replacement | Before (ms) | After (ms) |
+| --- | --- | ---: | ---: |
+| 1 MiB | 漢 | 4.025 | 0.490 |
+| 1 MiB | a | 4.012 | 0.460 |
+| 100 MiB | 漢 | 407.792 | 44.503 |
+| 100 MiB | a | 393.982 | 45.034 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (n '(1 100)) (dolist (c '(?漢 ?a))
+            (core-benchmark-mixed-translation n c)))"
+```
+
 
 For one-to-one Unicode mappings that change UTF-8 width, the case
 conversion and translation paths share `replace_mapped_range`. It

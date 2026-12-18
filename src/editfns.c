@@ -4033,7 +4033,7 @@ struct translation_run
   Lisp_Object table;
   unsigned char *scratch;
   ptrdiff_t pos, first, after, count;
-  bool resized, allow_resize, unchanged[128];
+  bool resized, allow_resize, storage, unchanged[128];
 };
 
 /* Preserve one scalar per input character.  Copy unchanged runs only
@@ -4063,7 +4063,8 @@ map_translation_run (void *data, struct emacs_utf8_chunk input,
         {
           unsigned char buf[MAX_MULTIBYTE_LENGTH];
           int replacement = XFIXNUM (val);
-          if (replacement > MAX_UNICODE_CHAR || char_surrogate_p (replacement))
+          if ((replacement > MAX_UNICODE_CHAR || char_surrogate_p (replacement))
+              && !(run->storage && CHAR_BYTE8_P (replacement)))
             return (struct emacs_utf8_chunk) {NULL, 1};
           int size = CHAR_STRING (replacement, buf);
           if (size != width)
@@ -4098,19 +4099,19 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
 {
   if (!can_batch_text_changes ())
     return -1;
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (!next)
     return -1;
   USE_SAFE_ALLOCA;
   ptrdiff_t bytes = CHAR_TO_BYTE (end) - CHAR_TO_BYTE (start);
   /* replace_range runs additional preparation for changes of width.  */
   struct translation_run run = {
-    .table = table, .pos = start,
+    .table = table, .pos = start, .storage = private_edit_allowed (),
     .allow_resize = inhibit_modification_hooks
       || (NILP (Vbefore_change_functions) && NILP (Vfirst_change_hook)),
     .scratch = SAFE_ALLOCA (4 * min (end - start, EMACS_ROPE_BLOCK_BYTES))
   };
-  const struct emacs_rope *source = current_buffer_rope ();
+  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t allocated;
   /* Translation tables often leave most ASCII characters alone.  */
   for (int ch = 0; ch < 128; ++ch)
@@ -4118,8 +4119,8 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
       Lisp_Object val = translation_value (table, ch, true);
       run.unchanged[ch] = NILP (val) || EQ (val, make_fixnum (ch));
     }
-  next->rope = emacs_rope_map (source, start - BEG, end - BEG,
-                               map_translation_run, &run, &allocated);
+  next->rope = (run.storage ? emacs_rope_storage_map : emacs_rope_map)
+    (source, start - BEG, end - BEG, map_translation_run, &run, &allocated);
   SAFE_FREE ();
   if (!next->rope)
     {
@@ -4150,7 +4151,7 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
       record_translation_changes (candidate, from, to);
       write_pinned_range (next->rope, from, to);
       note_prepared_change (start);
-      publish_buffer_edit (candidate);
+      publish_in_place_edit (candidate);
     }
   unbind_to (refs, Qnil);
 #ifdef HAVE_TREE_SITTER
@@ -4164,10 +4165,23 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
 #endif
 
 static void
-translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
+translate_scalar (ptrdiff_t pos, ptrdiff_t byte, int ch, int replacement,
+                  unsigned char *buf, int width)
 {
   struct buffer *target = current_buffer;
-  replace_scalar (pos, byte, buf, width, NULL);
+  const unsigned char *from = NULL;
+#ifdef EMACS_CORE
+  unsigned char original[MAX_MULTIBYTE_LENGTH];
+  if (private_edit_allowed () && buffer_storage_rope (target)
+      && (!current_buffer_rope () || CHAR_BYTE8_P (replacement))
+      && (CHAR_BYTE8_P (replacement)
+          || (replacement <= MAX_UNICODE_CHAR && !char_surrogate_p (replacement))))
+    {
+      CHAR_STRING (ch, original);
+      from = original;
+    }
+#endif
+  replace_scalar (pos, byte, buf, width, from);
   signal_after_change (pos, 1, 1);
   if (target == current_buffer && pos >= BEGV && pos < ZV)
     update_compositions (pos, pos + 1, CHECK_BORDER);
@@ -4209,7 +4223,7 @@ It returns the number of characters changed.  */)
     }
 #endif
   ptrdiff_t changed = 0, byte = CHAR_TO_BYTE (pos);
-  struct text_reader reader = text_reader_for (target);
+  struct text_reader reader = storage_reader_for (target);
   while (pos < limit)
     {
       ptrdiff_t at = pos, offset = byte;
@@ -4242,7 +4256,7 @@ It returns the number of characters changed.  */)
           else
             width = CHAR_STRING (XFIXNUM (val), buf);
           if (width == offset - byte)
-            translate_scalar (pos, byte, buf, width);
+            translate_scalar (pos, byte, ch, XFIXNUM (val), buf, width);
           else
             replace_range (pos, pos + 1,
                            make_multibyte_string ((char *) buf, 1, width),
@@ -4262,7 +4276,7 @@ It returns the number of characters changed.  */)
       if (target != current_buffer || pos < BEGV || limit > ZV
           || multibyte != !NILP (BVAR (target, enable_multibyte_characters)))
         error ("Buffer changed during translation");
-      reader = text_reader_for (target);
+      reader = storage_reader_for (target);
       byte = CHAR_TO_BYTE (pos);
     }
   return make_fixnum (changed);

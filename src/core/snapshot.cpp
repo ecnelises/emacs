@@ -2067,17 +2067,18 @@ catch (...)
     return nullptr;
   }
 
-emacs_rope *
-emacs_rope_map (const emacs_rope *source, size_t start, size_t end,
-                emacs_run_mapper map, void *context, size_t *allocated)
+static emacs_rope *
+map_runs (const emacs_rope *source, size_t start, size_t end,
+          emacs_run_mapper map, void *context, size_t *allocated, bool storage)
 try
   {
     *allocated = 0;
-    if (!source || source->index.mixed () || !map || start > end
+    if (!source || (!storage && source->index.mixed ()) || !map || start > end
         || end > source->index.characters ())
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = storage;
     size_t retained = 0;
     for (size_t slot = index.locate (start, true); start < end; ++slot)
       {
@@ -2113,6 +2114,20 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_map (const emacs_rope *source, size_t start, size_t end,
+                emacs_run_mapper map, void *context, size_t *allocated)
+{
+  return map_runs (source, start, end, map, context, allocated, false);
+}
+
+emacs_rope *
+emacs_rope_storage_map (const emacs_rope *source, size_t start, size_t end,
+                        emacs_run_mapper map, void *context, size_t *allocated)
+{
+  return map_runs (source, start, end, map, context, allocated, true);
+}
 
 // Leaves end at scalar boundaries.  A valid leading byte cannot occur
 // inside a different scalar, so matching needs no character decoding.

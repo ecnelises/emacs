@@ -311,7 +311,7 @@ record_translation_changes (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t to)
 {
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return;
-  const struct emacs_rope *source = current_buffer_rope ();
+  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   const struct emacs_rope *result = XSNAPSHOT (candidate)->rope;
   size_t offset = from - BEG_BYTE, output = offset, end = to - BEG_BYTE;
   while (offset < end)

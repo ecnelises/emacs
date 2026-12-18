@@ -1887,6 +1887,36 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
             (error "Incorrect translation"))
           (princ (format "%d pairs undo=%s %.3f ms\n" count undo ms)))))))
 
+(defun core-benchmark-mixed-translation (mib replacement)
+  "Translate two characters around MIB MiB of ASCII and one byte escape."
+  (require 'cf-emacs-refactoring)
+  (let ((table (make-char-table 'translation-table))
+        (half (ash mib 19))
+        (gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t))
+    (aset table ?汉 replacement)
+    (dotimes (_ 3)
+      (garbage-collect)
+      (with-temp-buffer
+        (insert "汉")
+        (insert-char ?x half)
+        (insert (byte-to-string 255))
+        (insert-char ?x half)
+        (insert "汉")
+        (buffer-enable-undo)
+        (unless (internal--buffer-view-deferred-p t) (error "Expected Rope"))
+        (jank-profiler-reset)
+        (let* ((start (current-time))
+               (hits (translate-region-internal 1 (point-max) table))
+               (ms (* 1000 (float-time (time-since start))))
+               (copy (assq 'rope-materialize (jank-profiler-summary))))
+          (unless (and (= hits 2) (= (char-after 1) replacement)
+                       (= (char-after (+ half 2)) (unibyte-char-to-multibyte 255))
+                       (= (char-before (point-max)) replacement))
+            (error "Incorrect mixed translation"))
+          (princ (format "%d MiB %c %.3f ms materialized=%s\n"
+                         mib replacement ms (and copy t))))))))
+
 (defun core-benchmark-translate (mib)
   "Time two CJK translations around an unchanged ASCII interior of MIB MiB."
   (let ((size (- (* mib 1024 1024) 6))

@@ -220,6 +220,10 @@ typedef struct emacs_utf8_chunk (*emacs_run_mapper)
 struct emacs_rope *emacs_rope_map (const struct emacs_rope *, size_t start,
                                    size_t end, emacs_run_mapper, void *,
                                    size_t *allocated);
+/* Private variant.  Both mapper input and output can contain byte escapes.  */
+struct emacs_rope *emacs_rope_storage_map (const struct emacs_rope *, size_t start,
+                                           size_t end, emacs_run_mapper, void *,
+                                           size_t *allocated);
 /* Map a scalar boundary (including EOF) to a UTF-8 byte offset.  */
 bool emacs_rope_byte_offset (const struct emacs_rope *, size_t character,
                              size_t *byte);

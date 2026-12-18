@@ -42,6 +42,12 @@ unchanged. A public snapshot becomes available once the accessible text
 is Unicode. Pinned mixed layouts can still need a writable view. See
 [exchange and substitution measurements](BUFFER.md#exchanging-and-substituting-text-with-escaped-bytes).
 
+`translate-region-internal` can now map escaped bytes and Unicode
+characters in the same buffer, including width changes. Elisp callers
+can use `unibyte-char-to-multibyte` for a raw byte in a translation
+table. Scheme and public UTF-8 snapshots retain their existing contracts.
+See [translation timings](BUFFER.md#translating-text-containing-byte-escapes).
+
 ### Live indirect views
 
 `make-indirect-buffer` now copies the current coordinates of the base

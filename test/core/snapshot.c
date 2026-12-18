@@ -1675,6 +1675,19 @@ mapping (void)
   CHECK (!emacs_rope_map (base, block - 1, size, map_run, &output, &allocated));
   CHECK (!emacs_rope_map (base, 0, size + 1, map_run, &output, &allocated));
   CHECK (!emacs_rope_map (base, 0, size, NULL, &output, &allocated));
+  CHECK (!emacs_rope_storage_map (base, block - 1, size, map_run, &output, &allocated));
+  output = (struct emacs_utf8_chunk) {(const unsigned char *) "\xc1\xbf", 2};
+  CHECK (!emacs_rope_map (base, block - 1, size, map_run, &output, &allocated));
+  struct emacs_rope *mixed = emacs_rope_storage_map (
+    base, block - 1, size, map_run, &output, &allocated);
+  CHECK (mixed && emacs_rope_has_byte8 (mixed) && emacs_rope_copied (mixed) == 2);
+  CHECK (!emacs_rope_map (mixed, 0, size, map_run, &output, &allocated));
+  output = (struct emacs_utf8_chunk) {(const unsigned char *) "x", 1};
+  struct emacs_rope *restored = emacs_rope_storage_map (
+    mixed, block - 1, size, map_run, &output, &allocated);
+  CHECK (restored && !emacs_rope_has_byte8 (restored) && matches (restored, text, size));
+  emacs_rope_release (restored);
+  emacs_rope_release (mixed);
   output = (struct emacs_utf8_chunk) {(const unsigned char *) "AB", 2};
   struct emacs_rope *result = emacs_rope_map (base, block - 1, size - 1,
                                                map_run, &output, &allocated);
