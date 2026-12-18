@@ -132,3 +132,43 @@ emacs_tab_width (int64_t x, int columns, double advance, double *remainder)
   *remainder = stop - (x + width);
   return static_cast<int> (std::min (width, double (INT_MAX)));
 }
+
+emacs_relief
+emacs_plan_relief (emacs_rect outer, emacs_rect inner, bool raised)
+{
+  emacs_relief plan {};
+  const double x = outer.x, y = outer.y;
+  const double right = x + outer.width, bottom = y + outer.height;
+  const double ix = inner.x, iy = inner.y;
+  const double ir = ix + inner.width, ib = iy + inner.height;
+  if (!(x <= ix && ix < ir && ir <= right && y <= iy && iy < ib && ib <= bottom))
+    return plan;
+
+  auto emit = [&] (double x0, double y0, double x1, double y1, emacs_relief_ink ink) {
+    if (x1 > x0 && y1 > y0)
+      plan.parts[plan.count++] = {{x0, y0, x1 - x0, y1 - y0}, ink};
+  };
+
+  // Thick sides have a one-point dark outer stroke.  Where two strokes
+  // meet the writer clears a one-point square to the frame background.
+  const double l = ix - x > 1, t = iy - y > 1;
+  const double r = right - ir > 1, b = bottom - ib > 1;
+  emit (x, y, x + l, y + t, EMACS_RELIEF_CLEAR);
+  emit (right - r, y, right, y + t, EMACS_RELIEF_CLEAR);
+  emit (x, bottom - b, x + l, bottom, EMACS_RELIEF_CLEAR);
+  emit (right - r, bottom - b, right, bottom, EMACS_RELIEF_CLEAR);
+  emit (x + l, y, right - r, y + t, EMACS_RELIEF_DARK);
+  emit (x + l, bottom - b, right - r, bottom, EMACS_RELIEF_DARK);
+  emit (x, y + t, x + l, bottom - b, EMACS_RELIEF_DARK);
+  emit (right - r, y + t, right, bottom - b, EMACS_RELIEF_DARK);
+
+  // Top left and bottom right have uniform ink.  Leave the two
+  // diagonal joins to the antialiased path.
+  auto first = raised ? EMACS_RELIEF_LIGHT : EMACS_RELIEF_DARK;
+  auto second = raised ? EMACS_RELIEF_DARK : EMACS_RELIEF_LIGHT;
+  emit (x + l, y + t, ir, iy, first);
+  emit (x + l, iy, ix, ib, first);
+  emit (ix, ib, right - r, bottom - b, second);
+  emit (ir, iy, right - r, ib, second);
+  return plan;
+}

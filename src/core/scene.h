@@ -51,6 +51,20 @@ struct emacs_rect
   double x, y, width, height;
 };
 
+/* Non-overlapping opaque parts of a bevel in logical coordinates.
+   Equal inner and outer edges denote open sides.  */
+enum emacs_relief_ink { EMACS_RELIEF_CLEAR, EMACS_RELIEF_DARK, EMACS_RELIEF_LIGHT };
+struct emacs_relief_part
+{
+  struct emacs_rect rect;
+  enum emacs_relief_ink ink;
+};
+struct emacs_relief
+{
+  struct emacs_relief_part parts[12];
+  size_t count;
+};
+
 struct emacs_run
 {
   enum emacs_run_kind kind;
@@ -100,6 +114,8 @@ extern "C" {
 void emacs_extend_terminal_damage (struct emacs_terminal_damage *plan,
                                    const uint8_t *cells, size_t columns,
                                    size_t motion);
+struct emacs_relief emacs_plan_relief (struct emacs_rect outer,
+                                       struct emacs_rect inner, bool raised);
 struct emacs_scene emacs_plan_run (const struct emacs_run *run);
 
 /* Round boundaries, carrying the signed remainder between adjacent

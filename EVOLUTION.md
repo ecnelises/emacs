@@ -7261,6 +7261,39 @@ The fourth key still costs more than after an exhaustive font scan.
 One of three final third-key measurements reached 10.326 ms. These
 measurements do not establish a 120 Hz frame budget.
 
+### Relief geometry and decoration clips
+
+The C++ scene splits a relief into at most twelve disjoint rectangles
+in logical coordinates. Open sides come from coincident edges. The
+top left and bottom right joins share the adjacent side's ink. Thick
+sides add a dark outer stroke and clear their shared tips to the frame
+background. Cocoa supplies the resolved colors and retains the two
+antialiased diagonal joins. A scalar grid oracle covers all 512
+combinations of four side widths and two relief directions.
+
+The recorder intersects decorations and cursors with the current clip
+bounds before converting to backing pixels. Horizontal cropping keeps
+the absolute dash phase. Vertical cropping of patterned fills falls
+back to Cocoa. Final pixel checks still guard against clip holes and
+later overlapping writes. Elisp and Scheme callers need no changes.
+
+Run this fixture at cd1bf975e36 and with the new planner on macOS.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
+  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  -l "$PWD/test/core/cocoa-smoke.el" \
+  --eval '(unwind-protect (core-cocoa-measure-decorations) (kill-emacs 0))'
+```
+
+On macOS ARM64, eleven redraws of two buttons produced 110 accepted
+Metal decoration rectangles before and 176 after. The respective
+redraw medians of 6.773 and 6.727 ms do not establish a speedup.
+The separate Metal validation run compared 732 frames with no visible
+presentations. Keep Cocoa as the default pending visible latency data.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
@@ -7289,8 +7322,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    damage based on actual writes and independent in-flight resources.
    Profile terminal composition layout and check zero-width payloads
    against real terminal emulators.
-   Remove reference raster dependencies for antialiased waves, bevel
-   corners and clipped decorations. Compare full redraws and
+   Remove reference raster dependencies for antialiased waves, diagonal
+   bevel joins and partially clipped patterns. Compare full redraws and
    latency with Cocoa before switching.
 6. Test reviewed saves, draft recovery and idle notifications over SSH
    between physical machines, including a native Linux editor.

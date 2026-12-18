@@ -75,6 +75,18 @@
   if (!ctx || !color || _recorder.fill_count () >= EMACS_MAX_REGIONS
       || CGColorGetAlpha (color) != 1 || CGColorGetPattern (color))
     return;
+  // Keep the full vertical period for patterns.  The atlas checks
+  // final pixels for holes in nonrectangular clips and later overdraw.
+  if (kind != EMACS_FILL_BACKGROUND)
+    {
+      CGRect visible = CGRectIntersection (rect, CGContextGetClipBoundingBox (ctx));
+      if (CGRectIsEmpty (visible))
+        return;
+      if ((kind == EMACS_FILL_WAVE || kind == EMACS_FILL_DOTS || kind == EMACS_FILL_DASHES)
+          && visible.size.height != rect.size.height)
+        return;
+      rect = visible;
+    }
   CGFloat x = rect.origin.x * scale, y = rect.origin.y * scale;
   CGFloat w = rect.size.width * scale, h = rect.size.height * scale;
   if (!(x >= 0 && y >= 0 && w > 0 && h > 0 && w * h <= 65536

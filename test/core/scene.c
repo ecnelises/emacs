@@ -16,9 +16,56 @@ sequence (struct emacs_scene scene, const char *ops, size_t body)
   return true;
 }
 
+/* Check all open, thin and thick sides against a per-point model.  */
+static bool
+relief (int left, int top, int right, int bottom, bool raised)
+{
+  struct emacs_rect outer = {-3.5, 1.5, 12, 11};
+  struct emacs_rect inner = {outer.x + left, outer.y + top,
+                             12 - left - right, 11 - top - bottom};
+  struct emacs_relief plan = emacs_plan_relief (outer, inner, raised);
+  int map[11][12] = {0};
+  if (plan.count > 12)
+    return false;
+  for (size_t i = 0; i < plan.count; ++i)
+    {
+      struct emacs_rect r = plan.parts[i].rect;
+      if (r.x < outer.x || r.y < outer.y || r.width <= 0 || r.height <= 0
+          || r.x + r.width > outer.x + 12 || r.y + r.height > outer.y + 11)
+        return false;
+      for (int y = r.y - outer.y; y < r.y - outer.y + r.height; ++y)
+        for (int x = r.x - outer.x; x < r.x - outer.x + r.width; ++x)
+          {
+            if (map[y][x])
+              return false;
+            map[y][x] = 1 + plan.parts[i].ink;
+          }
+    }
+  for (int y = 0; y < 11; ++y)
+    for (int x = 0; x < 12; ++x)
+      {
+        bool h = (top > 1 && y == 0) || (bottom > 1 && y == 10);
+        bool v = (left > 1 && x == 0) || (right > 1 && x == 11);
+        bool first = x < left || y < top;
+        bool second = x >= 12 - right || y >= 11 - bottom;
+        int expected = h && v ? 1 + EMACS_RELIEF_CLEAR
+          : h || v ? 1 + EMACS_RELIEF_DARK
+          : first == second ? 0
+          : 1 + (first == raised ? EMACS_RELIEF_LIGHT : EMACS_RELIEF_DARK);
+        if (map[y][x] != expected)
+          return false;
+      }
+  return true;
+}
+
 int
 main (void)
 {
+  for (int i = 0; i < 512; ++i)
+    CHECK (relief (i & 3, (i >> 2) & 3, (i >> 4) & 3, (i >> 6) & 3, i & 256));
+  CHECK (!emacs_plan_relief ((struct emacs_rect){0, 0, 2, 2},
+                             (struct emacs_rect){1, 1, 0, 0}, true).count);
+
   /* Exhaust every combination of dirt and old/new continuation bits.
      A column is written iff its cluster changed or it bridges a cheap gap.  */
   for (unsigned pattern = 0; pattern < (1u << 14); ++pattern)

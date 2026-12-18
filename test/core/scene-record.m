@@ -52,6 +52,24 @@ main (int argc, char **argv)
           || sample.fills[1].bgra != sample.fills[2].bgra
           || sample.fills[3].bgra != 0xffffffff)
         return 1;
+      /* Clip in logical units before scaling.  A horizontal crop keeps
+         the dash phase, a vertical crop would change its period.  */
+      CGContextScaleCTM (other, 2, 2);
+      CGContextClipToRect (other, CGRectMake (2.5, 3, 15, 4));
+      [runs fill:cell color:color kind:EMACS_FILL_CURSOR scale:2 context:other];
+      [runs fill:CGRectMake (-4, 4, 24, 1) color:color
+            kind:EMACS_FILL_DASHES scale:2 context:other];
+      [runs fill:CGRectMake (4, 2, 12, 3) color:color
+            kind:EMACS_FILL_WAVE scale:2 context:other];
+      [runs fill:CGRectMake (0, 7, 12, 1) color:color
+            kind:EMACS_FILL_DECORATION scale:2 context:other];
+      EmacsMetalScene *crop = [runs freeze];
+      if (crop.fillCount != 2 || crop.fills[0].kind != EMACS_FILL_CURSOR
+          || crop.fills[0].rect.x != 5 || crop.fills[0].rect.y != 6
+          || crop.fills[0].rect.width != 11 || crop.fills[0].rect.height != 8
+          || crop.fills[1].kind != EMACS_FILL_DASHES || crop.fills[1].rect.x != 5
+          || crop.fills[1].rect.width != 30 || crop.fills[1].rect.height != 2)
+        return 1;
       CGContextRelease (other);
       CGColorSpaceRelease (linear);
       int trials = argc == 2 && !strcmp (argv[1], "--check") ? 0 : 18;

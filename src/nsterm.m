@@ -3927,28 +3927,6 @@ ns_setup_relief_colors (struct glyph_string *s)
     }
 }
 
-#if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
-/* The outer point of a thick edge is always dark.  Leave the bevel
-   joins and rounded corners to Cocoa.  */
-static void
-ns_record_bevel (EmacsMetalRecorder *recorder, CGContextRef ctx, CGFloat scale,
-                 NSRect edge, NSRectEdge side, NSColor *color, NSColor *dark)
-{
-  CGFloat thickness = (side == NSMinYEdge || side == NSMaxYEdge)
-    ? NSHeight (edge) : NSWidth (edge);
-  if (thickness > 1 && color != dark)
-    {
-      NSRect stroke, rest;
-      NSDivideRect (edge, &stroke, &rest, 1, side);
-      [recorder fill:stroke color:dark.CGColor kind:EMACS_FILL_DECORATION
-               scale:scale context:ctx];
-      edge = rest;
-    }
-  [recorder fill:edge color:color.CGColor kind:EMACS_FILL_DECORATION
-           scale:scale context:ctx];
-}
-#endif
-
 static void
 ns_draw_relief (NSRect outer, int hthickness, int vthickness, char raised_p,
 		char top_p, char bottom_p, char left_p, char right_p,
@@ -4108,30 +4086,19 @@ ns_draw_relief (NSRect outer, int hthickness, int vthickness, char raised_p,
   EmacsMetalRecorder *recorder = [layer glyphRunsForContext:ctx];
   if (recorder && !NSIsEmptyRect (inner))
     {
-      CGFloat scale = layer.contentsScale;
-      NSColor *dark = di->dark_relief_color;
-      NSColor *first = raised_p ? di->light_relief_color : dark;
-      NSColor *second = raised_p ? dark : di->light_relief_color;
-      if (top_p)
-        ns_record_bevel (recorder, ctx, scale,
-                         NSMakeRect (NSMinX (inner), NSMinY (outer),
-                                     NSWidth (inner), hthickness),
-                         NSMinYEdge, first, dark);
-      if (left_p)
-        ns_record_bevel (recorder, ctx, scale,
-                         NSMakeRect (NSMinX (outer), NSMinY (inner),
-                                     vthickness, NSHeight (inner)),
-                         NSMinXEdge, first, dark);
-      if (bottom_p)
-        ns_record_bevel (recorder, ctx, scale,
-                         NSMakeRect (NSMinX (inner), NSMaxY (inner),
-                                     NSWidth (inner), hthickness),
-                         NSMaxYEdge, second, dark);
-      if (right_p)
-        ns_record_bevel (recorder, ctx, scale,
-                         NSMakeRect (NSMaxX (inner), NSMinY (inner),
-                                     vthickness, NSHeight (inner)),
-                         NSMaxXEdge, second, dark);
+      struct emacs_relief plan = emacs_plan_relief (
+        (struct emacs_rect){NSMinX (outer), NSMinY (outer), NSWidth (outer), NSHeight (outer)},
+        (struct emacs_rect){NSMinX (inner), NSMinY (inner), NSWidth (inner), NSHeight (inner)},
+        raised_p);
+      CGColorRef inks[] = {FRAME_BACKGROUND_COLOR (s->f).CGColor,
+                           di->dark_relief_color.CGColor, di->light_relief_color.CGColor};
+      for (size_t i = 0; i < plan.count; ++i)
+        {
+          struct emacs_rect r = plan.parts[i].rect;
+          [recorder fill:NSMakeRect (r.x, r.y, r.width, r.height)
+                   color:inks[plan.parts[i].ink] kind:EMACS_FILL_DECORATION
+                   scale:layer.contentsScale context:ctx];
+        }
     }
 #endif
 }

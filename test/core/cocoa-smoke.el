@@ -979,7 +979,9 @@
 (ert-deftest core-cocoa-metal-waves-and-relief ()
   (pcase-let ((`(,waves ,edges) (core-cocoa-measure-decorations)))
     (should (>= waves (* 11 2)))
-    (should (>= edges (* 11 10)))))
+    ;; Four thin sides plus four cleared corners, four outer strokes
+    ;; and four inner strips on the thick button.
+    (should (>= edges (* 11 16)))))
 
 (ert-deftest core-cocoa-metal-patterns ()
   (save-window-excursion
