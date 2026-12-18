@@ -4764,8 +4764,15 @@ is sent until the entire interval has been checked.
 
 When row lengths differ and no matching suffix needs to move, the
 planner treats new columns as dirty and lets the existing line eraser
-clear any old tail. Composites in the changed interval, menu updates,
-bottom-right wrap and shifted suffixes keep the previous writer.
+clear any old tail. If a suffix is worth moving, plan only the aligned
+overlap before it. Advance the matched prefix past that overlap and
+let the terminal insert or delete the remaining columns once. Reject
+a split through a wide character before issuing the first write.
+
+One-column compositions use the same damage plan. Static compositions
+initialize their slice bounds so that recycled matrix slots compare
+consistently. Compositions occupying multiple columns in a single slot,
+menu updates and bottom-right wrap still use the previous writer.
 Elisp and Scheme callers need no changes.
 
 Run this command from each checkout with a PTY available.
@@ -4812,6 +4819,25 @@ controls that bypass the planner. The PTY layout test verifies that
 edits on either side of 1100 unchanged columns omit the middle in a
 1200-column terminal. The core test compares every two-part split of
 all seven-column dirt and continuation patterns against one full scan.
+
+### Terminal suffix shifts and composed text
+
+The same benchmark adds a 16-column suffix that shifts one column
+in alternating directions and a separate case with 68 explicitly
+composed accented letters between the two edits. Run the updated
+fixture against both executables. Three processes per build gave
+these medians on an 80 by 24 xterm-256color PTY.
+
+| Edit | Bytes/20 frames at 6ce0a8ebcf6 | Bytes now | ms/100 before | ms/100 now |
+| --- | ---: | ---: | ---: | ---: |
+| Shift suffix | 22360 | 6360 | 38.393 | 38.584 |
+| Composed middle | 75460 | 4740 | 511.377 | 506.143 |
+
+This reduces traffic. Local timings overlap, and layout of the
+composed rows remains expensive. The `check-tty-layout` and
+`check-tty-sync` targets inspect the second write position, skipped
+text and character insertion/deletion escapes. The layout test
+also exercises 1200 columns across several planner chunks.
 
 ### Terminal colors
 
@@ -6644,7 +6670,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes and independent in-flight resources.
-   Extend sparse terminal writes to composed cells and shifted suffixes.
+   Handle terminal compositions whose display width spans multiple
+   columns in a single matrix slot and profile composition layout.
    Extend native Metal drawing to wavy underlines and relief while preserving the order
    of fills and glyphs. Compare full redraws and
    latency with Cocoa before switching.

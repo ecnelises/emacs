@@ -5942,6 +5942,15 @@ count_match (struct glyph *str1, struct glyph *end1, struct glyph *str2, struct 
 
 
 #ifdef EMACS_CORE
+/* Wide characters have explicit padding slots.  A composition has
+   only one slot, so its column offset is usable here only at width 1.  */
+static bool
+terminal_column_p (const struct glyph *g)
+{
+  return g->type == CHAR_GLYPH
+    || (g->type == COMPOSITE_GLYPH && g->pixel_width == 1);
+}
+
 /* Split a replacement only when skipping unchanged columns can pay
    for another cursor motion.  Keep scratch space bounded in redisplay.  */
 static bool
@@ -5974,8 +5983,8 @@ write_terminal_damage (struct frame *f, int row, struct glyph *old,
       for (int j = 0; j < count; ++j)
         {
           int i = base + j;
-          if (desired[i].type != CHAR_GLYPH
-              || (i < old_width && old[i].type != CHAR_GLYPH))
+          if (!terminal_column_p (desired + i)
+              || (i < old_width && !terminal_column_p (old + i)))
             return false;
           cells[j] = (i < old_width && GLYPH_EQUAL_P (old + i, desired + i)
                       ? 0 : EMACS_CELL_DIRTY);
@@ -6184,15 +6193,6 @@ write_row (struct frame *f, int vpos, bool updating_menu_p)
     }
   endmatch = obody + olen - op1;
 
-#ifdef EMACS_CORE
-  if ((olen == nlen || !endmatch) && osp == nsp && !updating_menu_p
-      && nlen - nsp - begmatch - endmatch > 10
-      && (vpos + 1 < FRAME_LINES (f) || nlen < FRAME_TOTAL_COLS (f))
-      && write_terminal_damage (f, vpos, obody, nbody, nsp + begmatch,
-                                nlen - endmatch, olen, nlen))
-    goto just_erase;
-#endif
-
   /* tem gets the distance to insert or delete.
      endmatch is how many characters we save by doing so.
      Is it worth it?  */
@@ -6205,6 +6205,26 @@ write_row (struct frame *f, int vpos, bool updating_menu_p)
 #endif
 	  ))
     endmatch = 0;
+
+#ifdef EMACS_CORE
+  /* When a matching suffix moves, update only the aligned overlap.
+     Leave the shift to the ordinary insert/delete code below.  A split
+     through a wide character rejects the plan before any output.  */
+  if (osp == nsp && !updating_menu_p
+      && (vpos + 1 < FRAME_LINES (f) || nlen < FRAME_TOTAL_COLS (f)))
+    {
+      int first = nsp + begmatch;
+      int end = endmatch ? min (olen, nlen) - endmatch : nlen;
+      if (end - first > 10
+          && write_terminal_damage (f, vpos, obody, nbody, first, end,
+                                    olen, nlen))
+        {
+          if (!endmatch || olen == nlen)
+            goto just_erase;
+          begmatch += end - first;
+        }
+    }
+#endif
 
   /* nsp - osp is the distance to insert or delete.
      If that is nonzero, begmatch is known to be nonzero also.

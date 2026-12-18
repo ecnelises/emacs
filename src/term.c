@@ -1647,6 +1647,7 @@ tty_emit_run (struct it *it, enum emacs_run_kind kind, int width,
       glyph->pixel_width = width;
       glyph->u.cmp.id = it->cmp_it.id;
       glyph->u.cmp.automatic = it->cmp_it.ch >= 0;
+      glyph->slice.cmp.from = glyph->slice.cmp.to = 0;
       if (glyph->u.cmp.automatic)
         {
           glyph->slice.cmp.from = it->cmp_it.from;

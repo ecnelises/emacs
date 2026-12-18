@@ -6,11 +6,12 @@
 
 (defun core-tty-damage-step (kind from to)
   (subst-char-in-region 1 (point-max) from to t)
-  (when (eq kind 'resize)
+  (when (memq kind '(resize shift))
     (save-excursion
       (goto-char 1)
       (dotimes (_ 18)
         (end-of-line)
+        (when (eq kind 'shift) (backward-char 16))
         (if (= to ?y) (insert "y") (delete-char -1))
         (forward-line 1))))
   (redisplay t))
@@ -18,10 +19,16 @@
 (defun core-tty-damage-sample (kind)
   (erase-buffer)
   (let ((middle (pcase kind
+                  ('composed (apply #'concat (make-list 68 (compose-string "e\u0301"))))
+                  ('shift (make-string 52 ?a))
                   ('wide (make-string 34 ?界))
                   ('dense (make-string 68 ?x))
                   (_ (make-string 68 ?a)))))
-    (dotimes (_ 18) (insert "x" middle (if (eq kind 'single) "z\n" "x\n"))))
+    (dotimes (_ 18)
+      (insert "x" middle (pcase kind
+                           ('single "z\n")
+                           ('shift "x0123456789abcdef\n")
+                           (_ "x\n")))))
   (goto-char 1)
   (redraw-frame)
   (redisplay t)
@@ -53,7 +60,7 @@
                (switch-to-buffer (get-buffer-create "*tty-damage*"))
                (setq-local mode-line-format nil)
                (let ((report (mapconcat #'core-tty-damage-sample
-                                        '(resize sparse wide dense single) "")))
+                                        '(shift composed resize sparse wide dense single) "")))
                  (with-temp-file (getenv "EMACS_TTY_REPORT") (insert report)))
                "ok")
            (error (error-message-string err)))))
