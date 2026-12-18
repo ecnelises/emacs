@@ -201,6 +201,29 @@
     (princ (format "%d MiB single insert median %.3f ms\n"
                    mib (nth 2 (sort samples #'<))))))
 
+(defun core-benchmark-late-escape (mib)
+  "Time a multibyte input with one escaped byte after MIB MiB of Han."
+  (let* ((raw (unibyte-char-to-multibyte 255))
+         (text (concat (make-string (ash mib 18) ?𠀀) (string raw)))
+         (gc-cons-threshold most-positive-fixnum))
+    (dolist (middle '(nil t))
+      (let (samples)
+        (dotimes (_ 5)
+          (garbage-collect)
+          (with-temp-buffer
+            (when middle (insert "前後") (goto-char 2))
+            (let ((start (current-time)))
+              (insert text)
+              (push (* 1000 (float-time (time-since start))) samples))
+            (unless (and (internal--buffer-view-deferred-p t)
+                         (not (internal--buffer-view-deferred-p))
+                         (= (buffer-size) (+ (length text) (if middle 2 0)))
+                         (= (char-before) raw)
+                         (eq (char-after) (and middle ?後)))
+              (error "Lost private storage or escaped byte"))))
+        (princ (format "%d MiB late escape %s %.3f ms\n"
+                       mib (if middle "middle" "initial") (nth 2 (sort samples #'<))))))))
+
 (defun core-benchmark-escaped-edit (mib)
   "Insert, read and delete an escaped byte inside MIB MiB of Unicode."
   (require 'cf-emacs-refactoring)

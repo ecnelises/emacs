@@ -572,32 +572,57 @@ remember_raw_baseline (void)
   current_buffer->text->snapshot_history = h;
 }
 
-/* Keep the private representation behind the storage boundary.  Leave
-   non-Unicode Emacs characters other than byte escapes to raw writers.
-   NEXT may be reused after a failed strict UTF-8 validation.  */
+/* Mixed roots must only be published by a direct splice.  */
 static Lisp_Object
-storage_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
-              const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
-              bool unibyte)
+finish_storage_edit (struct Lisp_Snapshot *next, size_t allocated)
 {
-  if (!next || !initialized)
+  if (emacs_rope_has_byte8 (next->rope))
+    {
+      if (initialized)
+        remember_raw_baseline ();
+      else
+        {
+          emacs_rope_release (next->rope);
+          next->rope = NULL;
+          return Qnil;
+        }
+    }
+  consing_until_gc -= (ptrdiff_t) allocated;
+  Lisp_Object candidate;
+  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
+  return candidate;
+}
+
+/* Index Unicode and escaped bytes together.  Escapes make the version
+   private after startup.  Other non-Unicode characters require a raw
+   layout, as do binary destinations.  */
+Lisp_Object
+build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+                   const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
+                   bool unibyte)
+{
+  if (!next)
     return Qnil;
   struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
   size_t allocated;
-  next->rope = emacs_rope_storage_edit (buffer_storage_rope (current_buffer),
-                                        &edit, unibyte, &allocated);
+  if (Z == BEG && !unibyte)
+    {
+      /* Index the initial input in full leaves without planning a splice.  */
+      struct emacs_utf8_chunk input = {data, bytes};
+      next->rope = emacs_rope_storage_copy (NULL, 0, 0, input,
+                                            (struct emacs_utf8_chunk) {0},
+                                            false, chars, bytes, &allocated);
+    }
+  else
+    next->rope = emacs_rope_storage_edit (buffer_storage_rope (current_buffer),
+                                          &edit, unibyte, &allocated);
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
         memory_full (bytes);
       return Qnil;
     }
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object result;
-  XSETPSEUDOVECTOR (result, next, PVEC_SNAPSHOT);
-  if (emacs_rope_has_byte8 (next->rope))
-    remember_raw_baseline ();
-  return result;
+  return finish_storage_edit (next, allocated);
 }
 
 /* Publish the prepared text before exposing its new intervals to hooks.
@@ -629,25 +654,6 @@ commit_insertion (Lisp_Object candidate, ptrdiff_t nchars,
   adjust_markers_for_insert (start.charpos, start.bytepos, PT, PT_BYTE,
                              before_markers);
   offset_intervals (current_buffer, start.charpos, nchars);
-}
-
-/* DATA is stable input, or NULL for bytes staged at the gap by a
-   conversion or buffer copy.  The text is still unchanged on entry.  */
-static void
-finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
-                  ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers)
-{
-  Lisp_Object candidate = next
-    ? build_buffer_edit (next, PT, PT, data ? data : GPT_ADDR, nbytes, nchars)
-    : Qnil;
-  if (NILP (candidate) && data)
-    candidate = storage_edit (next, PT, PT, data, nbytes, nchars, false);
-  if (NILP (candidate) && data)
-    {
-      prepare_insert_space (nbytes);
-      memcpy (GPT_ADDR, data, nbytes);
-    }
-  commit_insertion (candidate, nchars, nbytes, before_markers);
 }
 
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
@@ -683,8 +689,15 @@ insert_1_both (const char *string,
     buffer_overflow ();
 
   struct emacs_location start = current_buffer->view.point;
-  finish_insertion (begin_storage_edit (), (const unsigned char *) string,
-                    nchars, nbytes, before_markers);
+  Lisp_Object candidate = build_buffer_edit (begin_storage_edit (), PT, PT,
+                                              (const unsigned char *) string,
+                                              nbytes, nchars, false);
+  if (NILP (candidate))
+    {
+      prepare_insert_space (nbytes);
+      memcpy (GPT_ADDR, string, nbytes);
+    }
+  commit_insertion (candidate, nchars, nbytes, before_markers);
 
   if (!inherit && buffer_intervals (current_buffer))
     set_text_properties (make_fixnum (start.charpos), make_fixnum (PT),
@@ -807,21 +820,20 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     }
   else
     {
-      Lisp_Object mixed = Qnil;
-      if (outgoing_nbytes > nbytes)
-        mixed = storage_edit (next, PT, PT, SDATA (text) + pos_byte, nbytes, nchars, true);
-      if (!NILP (mixed))
-        commit_insertion (mixed, nchars, outgoing_nbytes, before_markers);
-      else if (outgoing_nbytes != nbytes)
+      Lisp_Object candidate
+        = build_buffer_edit (next, PT, PT, SDATA (text) + pos_byte,
+                             nbytes, nchars, outgoing_nbytes > nbytes);
+      if (NILP (candidate))
         {
           prepare_insert_space (outgoing_nbytes);
-          copy_text (SDATA (text) + pos_byte, GPT_ADDR, nbytes,
-                     STRING_MULTIBYTE (text),
-                     !NILP (BVAR (current_buffer, enable_multibyte_characters)));
-          finish_insertion (next, NULL, nchars, outgoing_nbytes, before_markers);
+          if (outgoing_nbytes == nbytes)
+            memcpy (GPT_ADDR, SDATA (text) + pos_byte, nbytes);
+          else
+            copy_text (SDATA (text) + pos_byte, GPT_ADDR, nbytes,
+                       STRING_MULTIBYTE (text),
+                       !NILP (BVAR (current_buffer, enable_multibyte_characters)));
         }
-      else
-        finish_insertion (next, SDATA (text) + pos_byte, nchars, nbytes, before_markers);
+      commit_insertion (candidate, nchars, outgoing_nbytes, before_markers);
       intervals = string_intervals (text);
       if (nbytes < SBYTES (text))
         intervals = copy_intervals (intervals, pos, nchars);
@@ -932,8 +944,8 @@ insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
   specpdl_ref roots = SPECPDL_INDEX ();
   Lisp_Object candidate = Qnil;
   if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    candidate = storage_edit (begin_storage_edit (), PT, PT,
-                              data, bytes, chars, false);
+    candidate = build_buffer_edit (begin_storage_edit (), PT, PT,
+                                   data, bytes, chars, false);
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
   prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
@@ -1075,27 +1087,6 @@ buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
   return written;
 }
 
-/* Mixed roots must only be published by a direct splice.  */
-static Lisp_Object
-finish_buffer_copy (struct Lisp_Snapshot *next, size_t allocated)
-{
-  if (emacs_rope_has_byte8 (next->rope))
-    {
-      if (initialized)
-        remember_raw_baseline ();
-      else
-        {
-          emacs_rope_release (next->rope);
-          next->rope = NULL;
-          return Qnil;
-        }
-    }
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object candidate;
-  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
-  return candidate;
-}
-
 /* Both inputs are immutable, even when copying within one buffer.
    Build the destination directly without an intermediate slice.  */
 static Lisp_Object
@@ -1115,7 +1106,7 @@ buffer_range_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
         memory_full (chars);
       error ("Invalid buffer replacement range");
     }
-  return finish_buffer_copy (next, allocated);
+  return finish_storage_edit (next, allocated);
 }
 
 /* A source without a current root can still contain a Unicode range.
@@ -1157,7 +1148,7 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
         memory_full (outgoing);
       return Qnil;
     }
-  return finish_buffer_copy (next, allocated);
+  return finish_storage_edit (next, allocated);
 }
 
 /* NOTE: If we ever make insert_from_buffer_1 public, make sure to
@@ -1199,16 +1190,14 @@ insert_from_buffer_1 (struct buffer *buf,
   struct Lisp_Snapshot *next = begin_storage_edit ();
   Lisp_Object candidate = live_buffer_edit (next, PT, PT, buf, from, nchars,
                                             from_byte, to_byte, outgoing_nbytes);
-  if (!NILP (candidate))
-    commit_insertion (candidate, nchars, outgoing_nbytes, false);
-  else
+  if (NILP (candidate))
     {
       prepare_insert_space (outgoing_nbytes);
       ptrdiff_t written = buffer_range_bytes (buf, from_byte, to_byte,
                                               GPT_ADDR, target_multi);
       eassert (written == outgoing_nbytes);
-      finish_insertion (next, NULL, nchars, outgoing_nbytes, false);
     }
+  commit_insertion (candidate, nchars, outgoing_nbytes, false);
 
   if (!alias)
     {
@@ -1481,17 +1470,11 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   else if (replacement_fragment)
     candidate = buffer_range_edit (begin_buffer_edit (), from, to,
                                    XSNAPSHOT (new)->rope, BEG, inschars);
-  else if (STRINGP (new) && outgoing_insbytes == insbytes)
-    {
-      struct Lisp_Snapshot *next = begin_buffer_edit ();
-      if (next)
-        candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars);
-    }
   if (NILP (candidate) && STRINGP (new) && target_multi)
     {
       struct Lisp_Snapshot *next = begin_storage_edit ();
-      candidate = storage_edit (next, from, to, SDATA (new), insbytes, inschars,
-                                outgoing_insbytes > insbytes);
+      candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars,
+                                     outgoing_insbytes > insbytes);
     }
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
@@ -2061,7 +2044,7 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
            == Z_BYTE - BEG_BYTE - (to_byte - from_byte) + input.bytes);
   eassert (emacs_rope_end (next->rope).character
            == Z - BEG - (to - from) + input.chars);
-  return finish_buffer_copy (next, allocated);
+  return finish_storage_edit (next, allocated);
 }
 
 /* Delete a range of text, specified both as character positions
@@ -2119,13 +2102,12 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
     }
   if (NILP (candidate))
     {
-      struct Lisp_Snapshot *next = begin_buffer_edit ();
-      candidate = next
-        ? build_buffer_edit (next, from, to, NULL, 0, 0)
-        : recover_replaced_range (from, from_byte, to, to_byte,
-                                  (struct recovery_input) {0});
+      if (!current_buffer_rope ())
+        candidate = recover_replaced_range (from, from_byte, to, to_byte,
+                                             (struct recovery_input) {0});
       if (NILP (candidate))
-        candidate = storage_edit (begin_storage_edit (), from, to, NULL, 0, 0, false);
+        candidate = build_buffer_edit (begin_storage_edit (), from, to,
+                                       NULL, 0, 0, false);
     }
   prepare_splice (candidate, from, from_byte, to, to_byte, 0);
 

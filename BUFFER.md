@@ -1493,6 +1493,44 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (action '(empty edit binary)) (core-benchmark-new-buffers 10000 action))"
 ```
 
+#### Indexing inserted strings once
+
+The editor indexes Unicode and escaped bytes in the same pass. It can
+build the first version directly from a complete multibyte string. For
+later changes the builder retains the unaffected pages and validates
+the inserted bytes. Its result determines whether a full public snapshot
+is available. The public transaction API continues to require Unicode.
+
+A converted string or a buffer range that needs a raw destination goes
+directly to the reserved bytes. There is no second attempt to construct
+a version from those writable bytes. Binary and unindexed destinations
+still need this path. During bootstrap a private result also falls back
+to raw text. The editor tests exercise byte escapes around 32 KiB
+boundaries, marker movement, undo, retained snapshots and materialization.
+
+Use the updated script for both Terminal executables on macOS arm64.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-large-insert 16) (core-benchmark-late-escape 16) (core-benchmark-direct-splice 100))'
+```
+
+Three process pairs ran in old/new, new/old, new/old order. The table
+reports the median of their per-process medians in milliseconds, with
+five trials for insertion and seven for the distant edit pairs.
+
+| Operation | ee12297d287 | One pass |
+| --- | ---: | ---: |
+| 16 MiB Han into empty text | 4.415 | 4.710 |
+| Same input with a final escaped byte | 8.900 | 4.500 |
+| Same escaped input between two characters | 8.902 | 4.590 |
+| 200 distant insert/delete pairs in 100 MiB | 2.038 | 2.078 |
+
+A final escape used to discard almost a full document of indexed data
+and trigger a second pass. Avoiding that work roughly halved both
+escaped input times. The Unicode controls rose by 6.7% and 2.0% in this
+run. The individual measurements overlapped between builds.
+
 #### Private storage for escaped bytes
 
 A buffer with a complete Unicode version can accept inserted characters

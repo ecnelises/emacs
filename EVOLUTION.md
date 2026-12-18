@@ -70,6 +70,12 @@ changed. Native Windows builds still need separate validation.
 
 ### Editing escaped bytes without expanding the document
 
+String insertion, replacement, scalar translation and decoded bytes
+use [one storage builder](BUFFER.md#indexing-inserted-strings-once).
+A late escaped byte no longer causes a second indexing pass. Converted
+input for raw destinations still needs writable storage. No Elisp or
+Scheme API changes are required.
+
 Inserting `(byte-to-string 255)` into a rooted multibyte buffer now
 shares unchanged Rope pages. Search, composition, display and marker
 queries can use that same private version. The public snapshot API

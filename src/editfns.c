@@ -1805,32 +1805,6 @@ publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
   return install_snapshot (bind_snapshot (s, allocated), BEGV_BYTE);
 }
 
-/* The caller has prepared the target and allocated NEXT.  Consume
-   borrowed bytes synchronously before undo or interval bookkeeping.  */
-Lisp_Object
-build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
-                   const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars)
-{
-  struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
-  size_t allocated;
-  /* A first insert already supplies the entire input.  Index and
-     validate it in one pass without planning a splice into empty text.  */
-  next->rope = Z == BEG
-    ? emacs_rope_capture (NULL, chars, data, bytes, NULL, 0, &allocated)
-    : emacs_rope_edit (current_buffer_rope (), &edit, 1, NULL, &allocated);
-  if (!next->rope)
-    {
-      if (allocated == SIZE_MAX)
-        memory_full (bytes);
-      /* Emacs raw bytes and non-Unicode characters have no UTF-8 root.  */
-      return Qnil;
-    }
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object result;
-  XSETPSEUDOVECTOR (result, next, PVEC_SNAPSHOT);
-  return result;
-}
-
 /* Bind only after the compatibility view and modification tick agree.  */
 static void
 publish_edit (Lisp_Object candidate, ptrdiff_t begin, ptrdiff_t origin)
@@ -3834,42 +3808,6 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
 }
 
 static void
-replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
-                const unsigned char *from)
-{
-  record_scalar_change (pos, byte, width);
-#ifdef HAVE_TREE_SITTER
-  struct ts_linecol first = treesit_linecol_maybe (pos, byte,
-                                                   BUF_TS_LINECOL_POINT (current_buffer));
-  struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
-#endif
-  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
-  Lisp_Object candidate = Qnil;
-  if (next && from)
-    {
-      size_t first, end, allocated;
-      next->rope = emacs_rope_storage_substitute (
-        buffer_storage_rope (current_buffer), byte - BEG_BYTE,
-        byte - BEG_BYTE + width, from, buf, width, &first, &end, &allocated);
-      if (!next->rope && allocated == SIZE_MAX)
-        memory_full (width);
-      if (!next->rope || first == end)
-        emacs_abort ();
-      candidate = detached_snapshot (next, allocated);
-    }
-  else if (next && current_buffer_rope ())
-    candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1);
-  if (NILP (candidate))
-    memcpy (BYTE_POS_ADDR (byte), buf, width);
-  note_in_place_change (pos);
-  if (!NILP (candidate))
-    publish_buffer_splice (candidate);
-#ifdef HAVE_TREE_SITTER
-  treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
-#endif
-}
-
-static void
 subst_char_in_region_unwind (Lisp_Object saved)
 {
   struct buffer *target = XBUFFER (XCAR (saved));
@@ -4246,21 +4184,25 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
 }
 
 static void
-translate_scalar (ptrdiff_t pos, ptrdiff_t byte, int ch, int replacement,
-                  unsigned char *buf, int width)
+translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
 {
   struct buffer *target = current_buffer;
-  const unsigned char *from = NULL;
-  unsigned char original[MAX_MULTIBYTE_LENGTH];
-  if (private_edit_allowed () && buffer_storage_rope (target)
-      && (!current_buffer_rope () || CHAR_BYTE8_P (replacement))
-      && (CHAR_BYTE8_P (replacement)
-          || (replacement <= MAX_UNICODE_CHAR && !char_surrogate_p (replacement))))
-    {
-      CHAR_STRING (ch, original);
-      from = original;
-    }
-  replace_scalar (pos, byte, buf, width, from);
+  record_scalar_change (pos, byte, width);
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol first = treesit_linecol_maybe (pos, byte,
+                                                   BUF_TS_LINECOL_POINT (current_buffer));
+  struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
+#endif
+  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
+  Lisp_Object candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1, false);
+  if (NILP (candidate))
+    memcpy (BYTE_POS_ADDR (byte), buf, width);
+  note_in_place_change (pos);
+  if (!NILP (candidate))
+    publish_buffer_splice (candidate);
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
+#endif
   signal_after_change (pos, 1, 1);
   if (target == current_buffer && pos >= BEGV && pos < ZV)
     update_compositions (pos, pos + 1, CHECK_BORDER);
@@ -4333,7 +4275,7 @@ It returns the number of characters changed.  */)
           else
             width = CHAR_STRING (XFIXNUM (val), buf);
           if (width == offset - byte)
-            translate_scalar (pos, byte, ch, XFIXNUM (val), buf, width);
+            translate_scalar (pos, byte, buf, width);
           else
             replace_range (pos, pos + 1,
                            make_multibyte_string ((char *) buf, 1, width),
