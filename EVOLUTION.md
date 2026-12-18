@@ -1580,8 +1580,9 @@ Ordinary multibyte buffers publish an empty root before the first
 buffer-list callback. The startup buffer acquires its root after dump
 restore. Inhibiting buffer hooks, including via `with-temp-buffer`,
 now affects callbacks only. Temporary Unicode buffers also publish
-their first edit immediately. Switching to unibyte mode drops the
-owner's root. Returning to multibyte mode indexes valid UTF-8 before
+their first edit immediately. Switching to unibyte mode can borrow a
+complete Unicode root as a byte view. Returning to multibyte mode checks
+for a reusable UTF-8 index before
 remapping markers and overlays across all views. Previously held
 snapshots stay readable.
 
@@ -1595,6 +1596,11 @@ offsets. For example, an ideographic variation selector adds one scalar
 and two UTF-16 units even when it adds no display columns. Consumers
 should continue to use the coordinate system specified by each API.
 See the [temporary buffer timings](BUFFER.md#temporary-buffers).
+
+Binary insertions can now retire the previous private handle as soon
+as the next version commits. Readers retaining the old version still
+see its original bytes. Elisp and Scheme callers need no changes. See
+[ownership and GC measurements](BUFFER.md#retiring-private-binary-versions-during-insertion).
 
 For eligible `insert-file-contents` calls the reader now builds an
 immutable version before reserving any writable text. A regular file

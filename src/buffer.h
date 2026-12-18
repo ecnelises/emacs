@@ -274,8 +274,8 @@ struct buffer
   /* Private full version containing raw byte escapes.  Never return it
      from a Unicode snapshot API.  The base buffer traces this owner.  */
   Lisp_Object snapshot_mixed_;
-  /* Byte-only view of a former Unicode version.  Its character index
-     and revision do not describe the unibyte buffer.  */
+  /* A borrowed Unicode version or a private binary owner.  Only the
+     byte index describes the unibyte buffer.  */
   Lisp_Object snapshot_binary_;
 
   /* The name of the file visited in this buffer, or nil.  */

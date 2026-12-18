@@ -1015,6 +1015,11 @@ public:
     return true;
   }
 
+  size_t exclusive_changes () const
+  {
+    return changed.use_count () == 1 ? change_count * sizeof (Override) : 0;
+  }
+
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
   size_t characters () const { return chars; }
@@ -3772,6 +3777,16 @@ emacs_rope_release (const emacs_rope *rope)
 {
   if (rope && rope->owners.fetch_sub (1, std::memory_order_acq_rel) == 1)
     delete rope;
+}
+
+size_t
+emacs_rope_retire (const emacs_rope *rope)
+{
+  if (!rope || rope->owners.fetch_sub (1, std::memory_order_acq_rel) != 1)
+    return 0;
+  size_t retired = sizeof *rope + rope->index.exclusive_changes ();
+  delete rope;
+  return retired;
 }
 
 size_t

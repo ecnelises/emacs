@@ -6073,6 +6073,9 @@ ring.  */)
     {
       struct buffer *base = current_buffer->base_buffer;
       owner = BVAR (base ? base : current_buffer, snapshot_binary);
+      /* A recursive insertion must publish into a different wrapper.  */
+      if (XSNAPSHOT (owner)->ownership == SNAPSHOT_BINARY_OWNER)
+        XSNAPSHOT (owner)->ownership = SNAPSHOT_BUILT;
       record_gc_roots (&owner, 1);
     }
   else

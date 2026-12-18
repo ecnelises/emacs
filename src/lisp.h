@@ -4144,8 +4144,11 @@ struct Lisp_Snapshot
      borrowed from this object's own immutable root.  */
   const unsigned char *leaf_data;
   ptrdiff_t leaf_start, leaf_end;
-  /* Copy accounting belongs to a publication, not the retained version.  */
-  enum { SNAPSHOT_BUILT, SNAPSHOT_SHARED, SNAPSHOT_RESTORED } ownership;
+  /* Copy accounting belongs to a publication.  Only a private binary
+     owner may replace its handle.  Freeze it before pinning the wrapper
+     across editor callbacks.  */
+  enum { SNAPSHOT_BUILT, SNAPSHOT_SHARED, SNAPSHOT_RESTORED,
+         SNAPSHOT_BINARY_OWNER } ownership;
 };
 
 INLINE struct Lisp_Snapshot *

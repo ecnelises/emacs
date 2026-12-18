@@ -3077,6 +3077,84 @@
         (insert "!")
         (should (equal (buffer-string) (concat "!" bytes)))))))
 
+(ert-deftest core-snapshot-binary-view-retire ()
+  ;; Populate the leaf cache before changing its bytes through an indirect
+  ;; view.  The first insertion must detach from the public Unicode root.
+  (with-temp-buffer
+    (insert "abcdef")
+    (let ((old (internal--buffer-snapshot)))
+      (set-buffer-multibyte nil)
+      (insert "g")
+      (let ((view (make-indirect-buffer (current-buffer)
+                                        (generate-new-buffer-name " *binary*"))))
+        (unwind-protect
+            (progn
+              (buffer-enable-undo)
+              (with-current-buffer view
+                (goto-char 2)
+                (let ((edge (copy-marker 2 t)))
+                  (dotimes (i 64)
+                    (should (= (char-after 2) (if (zerop i) ?b (1- i))))
+                    (goto-char 2)
+                    (if (zerop (% i 2)) (insert i) (insert (unibyte-string i)))
+                    (should (= (char-after 2) i)))
+                  (should (= edge 66))))
+              (garbage-collect)
+              (should (equal (buffer-string)
+                             (concat "a" (apply #'unibyte-string (number-sequence 63 0 -1))
+                                     "bcdefg")))
+              (should (internal--buffer-view-deferred-p t))
+              (should (equal (internal--snapshot-copy-text old) "abcdef")))
+          (kill-buffer view))))))
+
+(ert-deftest core-snapshot-binary-view-retire-hook ()
+  ;; Retain the old text across a nested insert that invalidates its tail.
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "abcdef")
+    (let ((before-change-functions
+           (list (lambda (&rest _)
+                   (goto-char 3)
+                   (insert "!")
+                   (delete-char 1)
+                   (garbage-collect)))))
+      (should-error (transpose-regions 1 3 5 7)
+                    :type 'error)
+      (should (equal (buffer-string) "ab!def")))))
+
+(ert-deftest core-snapshot-binary-view-abort-insertion ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "ab")
+    (insert "c")
+    (buffer-enable-undo)
+    (let ((before-change-functions (list (lambda (&rest _) (setq quit-flag t)))))
+      (should (eq (condition-case nil (insert "!")
+                    (quit 'cancelled))
+                  'cancelled)))
+    (should (equal (buffer-string) "abc"))
+    (should-not buffer-undo-list)
+    (insert "d")
+    (should (equal (buffer-string) "abcd"))
+    (primitive-undo 1 buffer-undo-list)
+    (should (equal (buffer-string) "abc"))))
+
+(ert-deftest core-snapshot-binary-view-append-undo ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert (unibyte-string 255))
+    (buffer-enable-undo)
+    (let ((edge (copy-marker (point) t))
+          (bytes (unibyte-string 0 255 27)))
+      (dotimes (_ 6000) (insert bytes))
+      (should (= edge 18002))
+      (should (= (char-before) 27))
+      (garbage-collect)
+      (primitive-undo 1 buffer-undo-list)
+      (should (= edge 2))
+      (should (equal (buffer-string) (unibyte-string 255)))
+      (should (internal--buffer-view-deferred-p t)))))
+
 (ert-deftest core-snapshot-fresh-binary-view ()
   (ert-with-temp-file path
     (with-temp-buffer

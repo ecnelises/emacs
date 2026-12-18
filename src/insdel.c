@@ -513,14 +513,62 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
   return finish_storage_edit (next, allocated);
 }
 
+static void
+release_pending_binary (void *rope)
+{
+  emacs_rope_release (rope);
+}
+
+/* Return a private owner only after preparation hooks have run.  A
+   converted Unicode buffer can still share its wrapper with readers.  */
+static Lisp_Object
+binary_insertion_owner (ptrdiff_t chars, ptrdiff_t bytes)
+{
+  if (chars != bytes || !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return Qnil;
+  struct buffer *base = current_buffer->base_buffer;
+  Lisp_Object root = BVAR (base ? base : current_buffer, snapshot_binary);
+  return !NILP (root) && XSNAPSHOT (root)->ownership == SNAPSHOT_BINARY_OWNER
+    ? root : Qnil;
+}
+
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
 static void
 commit_insertion (Lisp_Object candidate, ptrdiff_t nchars,
-                  ptrdiff_t nbytes, bool before_markers)
+                  ptrdiff_t nbytes, bool before_markers,
+                  const unsigned char *binary)
 {
   specpdl_ref roots = SPECPDL_INDEX ();
-  if (!NILP (candidate))
+  struct emacs_rope *pending = NULL;
+  size_t allocated = 0;
+  if (binary)
+    {
+      /* The buffer roots the wrapper.  Protect the unpublished handle
+         until quit and undo recording can no longer unwind the edit.  */
+      record_unwind_protect_nothing ();
+      pending = emacs_rope_binary_edit (XSNAPSHOT (candidate)->rope,
+                                        PT - BEG, PT - BEG, binary, nbytes,
+                                        NULL, 0, &allocated);
+      if (!pending)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (nbytes);
+          error ("Invalid binary buffer insertion");
+        }
+      set_unwind_protect_ptr (roots, release_pending_binary, pending);
+      if (!NILP (Vquit_flag) || pending_signals)
+        {
+          modiff_count tick = CHARS_MODIFF;
+          ptrdiff_t point = PT;
+          struct buffer *target = current_buffer;
+          maybe_quit ();
+          if (target != current_buffer || tick != CHARS_MODIFF || point != PT
+              || !EQ (candidate, binary_insertion_owner (nchars, nbytes)))
+            error ("Buffer changed during binary insertion");
+        }
+    }
+  else if (!NILP (candidate))
     {
       record_gc_roots (&candidate, 1);
       maybe_quit ();
@@ -530,6 +578,27 @@ commit_insertion (Lisp_Object candidate, ptrdiff_t nchars,
 
   BUF_COMPUTE_UNCHANGED (current_buffer, PT, PT);
   record_insert (PT, nchars);
+  if (pending)
+    {
+      struct Lisp_Snapshot *s = XSNAPSHOT (candidate);
+      eassert (EQ (candidate, binary_insertion_owner (nchars, nbytes)));
+      clear_unwind_protect (roots);
+      const struct emacs_rope *old = s->rope;
+      s->rope = pending;
+      s->leaf_data = NULL;
+      s->leaf_start = s->leaf_end = 0;
+      struct emacs_rope_position end = emacs_rope_end (pending);
+      s->bytes = end.byte;
+      s->characters = end.character;
+      /* Charge new storage net of metadata freed synchronously.
+         An independent reader keeps the old version fully charged.  */
+      size_t retired = emacs_rope_retire (old);
+      if (allocated > retired)
+        consing_until_gc -= (ptrdiff_t) (allocated - retired);
+    }
+  else if (!NILP (candidate)
+           && NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    XSNAPSHOT (candidate)->ownership = SNAPSHOT_BINARY_OWNER;
   modiff_incr (&MODIFF, nchars);
   note_text_change (PT, PT_BYTE, 0, nbytes, true);
 
@@ -579,16 +648,19 @@ insert_1_both (const char *string,
     buffer_overflow ();
 
   struct emacs_location start = current_buffer->view.point;
-  Lisp_Object candidate = build_buffer_edit (begin_splice_edit (), PT, PT,
-                                              (const unsigned char *) string,
-                                              nbytes, nchars, false);
+  Lisp_Object candidate = binary_insertion_owner (nchars, nbytes);
+  const unsigned char *data = (const unsigned char *) string;
+  bool reuse = !NILP (candidate);
+  if (!reuse)
+    candidate = build_buffer_edit (begin_splice_edit (), PT, PT, data,
+                                   nbytes, nchars, false);
   if (NILP (candidate))
     {
       struct buffer_splice edit = insertion_at (start, nchars, nbytes);
       reserve_unindexed_splice (edit);
       stage_splice_bytes (edit, string);
     }
-  commit_insertion (candidate, nchars, nbytes, before_markers);
+  commit_insertion (candidate, nchars, nbytes, before_markers, reuse ? data : NULL);
 
   if (!inherit && buffer_intervals (current_buffer))
     set_text_properties (make_fixnum (start.charpos), make_fixnum (PT),
@@ -695,9 +767,9 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     buffer_overflow ();
   struct emacs_location start = current_buffer->view.point;
 
-  struct Lisp_Snapshot *next = begin_splice_edit ();
   if (!STRINGP (text))
     {
+      struct Lisp_Snapshot *next = begin_splice_edit ();
       const struct emacs_rope *source = XTEXT_STORAGE (text)->rope;
       Lisp_Object candidate;
       if (next && Z == BEG && XTEXT_STORAGE (text)->ownership == SNAPSHOT_SHARED)
@@ -713,14 +785,19 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
           reserve_unindexed_splice (edit);
           stage_splice_rope (edit, source, 0);
         }
-      commit_insertion (candidate, nchars, nbytes, false);
+      commit_insertion (candidate, nchars, nbytes, false, NULL);
       intervals = restore_undo_intervals (XTEXT_STORAGE (text)->undo_runs, pos, nchars);
     }
   else
     {
-      Lisp_Object candidate
-        = build_buffer_edit (next, PT, PT, SDATA (text) + pos_byte,
-                             nbytes, nchars, outgoing_nbytes > nbytes);
+      Lisp_Object candidate = binary_insertion_owner (nchars, nbytes);
+      bool reuse = !NILP (candidate);
+      if (!reuse)
+        {
+          struct Lisp_Snapshot *next = begin_splice_edit ();
+          candidate = build_buffer_edit (next, PT, PT, SDATA (text) + pos_byte,
+                                         nbytes, nchars, outgoing_nbytes > nbytes);
+        }
       if (NILP (candidate))
         {
           struct buffer_splice edit = insertion_at (start, nchars, outgoing_nbytes);
@@ -731,7 +808,8 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
             stage_splice_text (edit, SDATA (text) + pos_byte, nbytes,
                                STRING_MULTIBYTE (text));
         }
-      commit_insertion (candidate, nchars, outgoing_nbytes, before_markers);
+      commit_insertion (candidate, nchars, outgoing_nbytes, before_markers,
+                        reuse ? SDATA (text) + pos_byte : NULL);
       intervals = string_intervals (text);
       if (nbytes < SBYTES (text))
         intervals = copy_intervals (intervals, pos, nchars);
@@ -1099,7 +1177,7 @@ insert_from_buffer_1 (struct buffer *buf,
       reserve_unindexed_splice (edit);
       stage_splice_buffer (edit, buf, from_byte, to_byte);
     }
-  commit_insertion (candidate, nchars, outgoing_nbytes, false);
+  commit_insertion (candidate, nchars, outgoing_nbytes, false, NULL);
 
   if (!alias)
     {

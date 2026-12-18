@@ -338,6 +338,9 @@ bool emacs_rope_local (const struct emacs_rope *);
    owner on any thread.  Both operations accept null.  */
 const struct emacs_rope *emacs_rope_retain (const struct emacs_rope *);
 void emacs_rope_release (const struct emacs_rope *);
+/* Release one reference and return a lower bound on the bytes retired
+   with the handle.  Shared leaves and directory nodes are excluded.  */
+size_t emacs_rope_retire (const struct emacs_rope *);
 size_t emacs_rope_copied (const struct emacs_rope *);
 /* Copy [START, END) in bytes to a disjoint destination in one pass.
    Invalid bounds leave DEST untouched.  An empty range accepts NULL.  */

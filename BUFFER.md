@@ -7788,3 +7788,46 @@ payload copy counts, reject split scalars and inconsistent lengths, and
 overwrite borrowed blocks. Editor tests cover source deletion and GC
 during change hooks, mixed input, marker motion, undo and a 150,000-byte
 inflate across producer blocks.
+
+## Retiring private binary versions during insertion
+
+Each insertion still constructs a new immutable Rope. After the first
+ordinary binary insertion the base buffer owns a private Lisp wrapper.
+Subsequent byte and string insertions can replace its handle at commit.
+Preparation hooks run before choosing the owner. A pending handle has
+an unwind cleanup until the quit check and undo recording finish. At
+publication the editor resets the cached leaf, updates both lengths and
+drops its reference to the previous version. GC accounting charges new
+storage less the retired handle and its exclusive index overrides, down
+to a minimum of zero. Shared payloads and directory pages receive no
+credit. An independently retained version stays fully charged.
+
+A Unicode wrapper borrowed on conversion is ineligible. Code holding
+a binary wrapper across callbacks must freeze it first, as in
+`transpose-regions`. An independent C++ reader retains the immutable
+handle in the usual way. Tests cover an insert inside a transposition
+hook, indirect views with cached leaves, a quit followed by another
+append, undo across append blocks, and retirement with a live reader.
+
+Compare the Terminal build at `2658912ebc0` with this revision. Run the
+two commands in one process, alternating builds three times on macOS
+arm64. The driver checks ten reads against the expected bytes after
+each write loop. Undo is disabled. The collection count includes reads.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-binary-append 20000)' \
+  --eval '(core-benchmark-binary-append 200000)'
+```
+
+| Buffer | Appends | Median write ms before / after | Ten reads ms before / after | GC before / after |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh | 20,000 | 18.829 / 5.401 | 0.017 / 0.017 | 4 / 0 |
+| Converted | 20,000 | 18.067 / 5.456 | 0.006 / 0.006 | 4 / 0 |
+| Fresh | 200,000 | 186.142 / 63.998 | 3.304 / 3.280 | 43 / 4 |
+| Converted | 200,000 | 192.758 / 64.884 | 3.187 / 3.320 | 43 / 4 |
+
+The fresh case is still slower than the historical 4.183 ms measurement
+for 20,000 writes into a raw layout. Each byte still creates a C++
+version. The 200,000-byte read timings include collections and do not
+show a consistent improvement. Interior fragmentation remains open.

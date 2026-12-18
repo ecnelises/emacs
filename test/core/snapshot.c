@@ -2856,7 +2856,11 @@ binary_output (void)
   struct emacs_rope *bom = emacs_rope_binary_encode (
     base, 1, src, 4, n + 4, fmt, 0, n + 3, &allocated);
   CHECK (bom && emacs_rope_copied (bom) == 3);
-  emacs_rope_release (src);
+  CHECK (!emacs_rope_retire (NULL));
+  const struct emacs_rope *pin = emacs_rope_retain (src);
+  CHECK (!emacs_rope_retire (src));
+  CHECK (emacs_rope_copy (pin, 0, n + 5, actual) && !memcmp (actual, data, n + 5));
+  CHECK (emacs_rope_retire (pin) > 0);
   emacs_rope_release (base);
   CHECK (emacs_rope_copy (plain, 0, n + 2, actual));
   CHECK (*actual == 'x' && !memcmp (actual + 1, data + 4, n + 1));
