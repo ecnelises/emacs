@@ -484,8 +484,11 @@ current character across that callback. It resolves the next character
 against the current root. See [scalar reads](BUFFER.md#scalar-reads).
 
 Native callers should use `FETCH_BYTE` only for reading. It no longer
-returns an assignable location. A legacy writer requiring a raw address
-uses `BYTE_POS_ADDR` and must still account for text changes. For a
+returns an assignable location. The native `BYTE_POS_ADDR` macro has been removed.
+Use a versioned splice for indexed text. A fixed-width fallback on
+unindexed text calls `prepare_unindexed_write` before advancing the tick
+and `overwrite_unindexed_bytes` with independent data. The caller remains
+responsible for change hooks and undo. For a
 read-only copy use `buffer_copy_bytes` with an explicit buffer and
 one-based byte positions. This replaces the separate gap-copy loops in
 Cocoa, text conversion and ordinary substring extraction. Rebuild native

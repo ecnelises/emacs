@@ -2518,9 +2518,37 @@ bounded_edits (void)
   return 0;
 }
 
+static int
+exchange_bytes (void)
+{
+  static const size_t sizes[] = {0, 1, 17, 4095, 4096, 4097, 8192, 8439, 15360, 27001};
+  unsigned char *text = malloc (90000), *expected = malloc (90000);
+  CHECK (text && expected);
+  for (size_t i = 0; i < sizeof sizes / sizeof *sizes; ++i)
+    for (size_t j = 0; j < sizeof sizes / sizeof *sizes; ++j)
+      for (size_t k = 0; k <= sizeof sizes / sizeof *sizes; ++k)
+        {
+          size_t a = sizes[i], b = sizes[j], mid = k ? sizes[k - 1] : 0;
+          size_t len = a + mid + b;
+          for (size_t x = 0; x < len + 2; ++x)
+            text[x] = (x * 71 + x / 233) & 255;
+          memcpy (expected, text + 1 + a + mid, b);
+          memcpy (expected + b, text + 1 + a, mid);
+          memcpy (expected + b + mid, text + 1, a);
+          unsigned char guard = text[len + 1];
+          emacs_exchange_bytes (text + 1, a, text + 1 + a + mid, b);
+          CHECK (!memcmp (text + 1, expected, len));
+          CHECK (!text[0] && text[len + 1] == guard);
+        }
+  free (text);
+  free (expected);
+  return 0;
+}
+
 int
 main (void)
 {
+  CHECK (!exchange_bytes ());
   int failure = batch_steps ();
   if (failure)
     return failure;

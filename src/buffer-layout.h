@@ -47,8 +47,6 @@ buffer_writable_at (struct buffer *b, ptrdiff_t byte)
     + (byte < BUF_GPT_BYTE (b) ? 0 : BUF_GAP_SIZE (b));
 }
 
-#define BYTE_POS_ADDR(byte) buffer_writable_at (current_buffer, (byte))
-
 #define BEG_ADDR buffer_view_address (current_buffer)
 #define GPT_ADDR BUF_GPT_ADDR (current_buffer)
 #define GAP_END_ADDR BUF_GAP_END_ADDR (current_buffer)

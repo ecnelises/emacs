@@ -34,27 +34,6 @@ current_buffer_rope (void)
   return buffer_text_rope (current_buffer);
 }
 
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-/* Transfer the complete private layout only after both runs validate.
-   Callers must publish the returned root before requesting raw bytes.  */
-static inline struct emacs_rope *
-take_buffer_mapping (size_t left, size_t gap, size_t right,
-                     size_t characters, size_t *allocated, bool storage)
-{
-  struct buffer_text *text = current_buffer->text;
-  eassert (text->mapped_bytes);
-  struct emacs_rope *root
-    = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
-      (text->beg, text->mapped_bytes, left, gap, right, characters, allocated);
-  if (root)
-    {
-      text->beg = NULL;
-      text->mapped_bytes = 0;
-    }
-  return root;
-}
-#endif
-
 /* Allocate the GC owner before borrowing input bytes.  Only a complete
    current root can supply the unchanged prefix and suffix.  */
 static inline struct Lisp_Snapshot *
@@ -89,6 +68,13 @@ begin_in_place_edit (bool inserting_escape)
   return inserting_escape ? NULL : begin_buffer_edit ();
 }
 
+extern Lisp_Object install_buffer_snapshot (Lisp_Object, ptrdiff_t);
+extern struct emacs_rope *capture_unindexed_buffer (const struct emacs_rope *,
+                                                     size_t, bool, size_t *);
+extern void prepare_unindexed_transposition (struct emacs_transposition,
+                                              struct emacs_transposition);
+extern void transpose_unindexed_bytes (struct emacs_transposition);
+extern void fill_unindexed_bytes (ptrdiff_t, ptrdiff_t, const unsigned char *, int);
 extern Lisp_Object make_empty_buffer_root (void);
 extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,

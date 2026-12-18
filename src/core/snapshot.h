@@ -15,6 +15,10 @@ extern "C" {
 bool emacs_utf8_measure (const unsigned char *data, size_t bytes, size_t *characters);
 bool emacs_utf8_valid (const unsigned char *data, size_t bytes);
 
+/* Exchange ordered, disjoint byte ranges in one allocation.  For
+   unequal sizes the intervening bytes must also be live text.  */
+void emacs_exchange_bytes (unsigned char *, size_t, unsigned char *, size_t);
+
 /* Map 64 ASCII bytes through a 128-byte table.  Non-ASCII input or
    output returns false and leaves both outputs untouched.  Bit i in
    CHANGES marks byte i.  Only write OUTPUT if at least one bit is set.  */

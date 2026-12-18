@@ -2813,6 +2813,262 @@ buffer_decoded_position (const struct binary_position_map *map, ptrdiff_t pos)
   return BEG + emacs_decode_position (map->ranks, pos - BEG);
 }
 
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+/* Transfer the complete private layout only after both runs validate.
+   Callers must publish the returned root before requesting raw bytes.  */
+static struct emacs_rope *
+take_buffer_mapping (size_t left, size_t gap, size_t right,
+                     size_t characters, size_t *allocated, bool storage)
+{
+  struct buffer_text *text = current_buffer->text;
+  eassert (text->mapped_bytes);
+  struct emacs_rope *root
+    = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
+      (text->beg, text->mapped_bytes, left, gap, right, characters, allocated);
+  if (root)
+    {
+      text->beg = NULL;
+      text->mapped_bytes = 0;
+    }
+  return root;
+}
+#endif
+
+Lisp_Object
+install_buffer_snapshot (Lisp_Object result, ptrdiff_t origin)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (result);
+  struct buffer *owner = XBUFFER (s->source);
+  s->leaf_data = NULL;
+  s->leaf_start = s->leaf_end = 0;
+  /* A complete successor also supplies the deferred view.  A partial
+     capture must leave the rest of the old text available.  */
+  bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
+  if (!complete)
+    (void) buffer_view_address (owner);
+  owner->snapshot_restriction_ = Qnil;
+  owner->snapshot_mixed_ = Qnil;
+  owner->snapshot_root_ = result;
+  /* Once the complete root is visible, readers can reconstruct a raw
+     layout from it.  An empty buffer can still hold staged input.  */
+  if (complete)
+    {
+      if (s->bytes)
+        discard_buffer_view (owner);
+      if (!owner->text->beg)
+        BUF_GAP_SIZE (owner) = min (BUF_GAP_SIZE (owner), GAP_BYTES_DFL);
+    }
+  struct snapshot_history *history = owner->text->snapshot_history;
+  if (history)
+    {
+      history->version = s->version;
+      history->exact_through = s->version;
+      history->begin = s->begin;
+      history->base_bytes = s->bytes;
+      history->origin = origin;
+      history->count = 0;
+    }
+  return result;
+}
+
+static void
+install_full_root (struct buffer *owner, Lisp_Object root,
+                   struct emacs_rope_position end)
+{
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  s->characters = end.character;
+  s->bytes = end.byte;
+  s->version = BUF_CHARS_MODIFF (owner);
+  s->begin = BEG;
+  s->begin_byte = BEG_BYTE;
+  if (emacs_rope_has_byte8 (s->rope))
+    {
+      owner->snapshot_mixed_ = root;
+      owner->snapshot_restriction_ = Qnil;
+      return;
+    }
+  XSETBUFFER (s->source, owner);
+  install_buffer_snapshot (root, BEG_BYTE);
+}
+
+/* A new version has no physical split.  An eventual address request
+   materializes a single run unless a raw writer first reserves space.  */
+void
+publish_buffer_splice (Lisp_Object root)
+{
+  struct emacs_rope_position end = emacs_rope_end (XSNAPSHOT (root)->rope);
+  discard_buffer_view (current_buffer);
+  GPT = Z = BEG + end.character;
+  GPT_BYTE = Z_BYTE = BEG_BYTE + end.byte;
+  GAP_SIZE = 0;
+  struct buffer *owner = current_buffer->base_buffer;
+  install_full_root (owner ? owner : current_buffer, root, end);
+}
+
+/* Bind a fresh full version without switching buffers.  An unindexed
+   incoming layout has no reusable baseline in its new owner.  */
+void
+publish_buffer_root (struct buffer *owner, Lisp_Object root)
+{
+  eassert (!owner->base_buffer);
+  /* Unlike a splice, a swap cannot keep the old owner's Unicode
+     baseline for recovery.  Its journal describes different text.  */
+  if (NILP (root) || emacs_rope_has_byte8 (XSNAPSHOT (root)->rope))
+    {
+      owner->snapshot_root_ = owner->snapshot_restriction_ = owner->snapshot_mixed_ = Qnil;
+      if (owner->text->snapshot_history)
+        owner->text->snapshot_history->version = 0;
+      if (NILP (root))
+        return;
+    }
+  struct Lisp_Snapshot *s = XSNAPSHOT (root);
+  struct emacs_rope_position end = emacs_rope_end (s->rope);
+  eassert (end.character == BUF_Z (owner) - BEG
+           && end.byte == BUF_Z_BYTE (owner) - BEG_BYTE);
+  install_full_root (owner, root, end);
+}
+
+/* The caller has already tried the published root and its restrictions.
+   Borrow only the accessible raw runs, even for a zero-length view.  */
+struct emacs_rope *
+capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count,
+                          bool local, size_t *allocated)
+{
+  struct snapshot_history *history = current_buffer->text->snapshot_history;
+  ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
+  if (bytes && !current_buffer->text->beg)
+    error ("Missing source for unindexed capture");
+  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
+  struct emacs_rope *root = NULL;
+  const unsigned char *left = BEGV_BYTE < split
+    ? buffer_unindexed_run (current_buffer, BEGV_BYTE, NULL, NULL) : NULL;
+  const unsigned char *right = split < ZV_BYTE
+    ? buffer_unindexed_run (current_buffer, split, NULL, NULL) : NULL;
+  size_t left_size = split - BEGV_BYTE, right_size = ZV_BYTE - split;
+  if (local)
+    {
+      root = emacs_rope_splice (previous, chars, left, left_size,
+                               right, right_size, history->changes,
+                               change_count, allocated);
+      if (!root && *allocated == SIZE_MAX)
+        memory_full (bytes);
+    }
+  /* Only a complete capture may replace the private layout.
+     A failed public request can still index all the editor bytes.  */
+  bool full = initialized && BEGV == BEG && ZV == Z;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (!root && full && bytes >= BUFFER_VIEW_DEFER_THRESHOLD
+      && current_buffer->text->mapped_bytes)
+    root = take_buffer_mapping (left_size, GAP_SIZE, right_size, chars,
+                               allocated, true);
+  else
+#endif
+  if (!root)
+    {
+      *allocated = 0;
+      if (previous || !full)
+        root = emacs_rope_recapture (previous, chars, left, left_size,
+                                    right, right_size,
+                                    change_count ? history->changes : NULL,
+                                    change_count, allocated);
+      if (!root && full && *allocated != SIZE_MAX)
+        root = emacs_rope_storage_copy (
+          NULL, 0, 0, (struct emacs_utf8_chunk) {left, left_size},
+          (struct emacs_utf8_chunk) {right, right_size}, false, chars, bytes,
+          allocated);
+    }
+  return root;
+}
+
+DEFUN ("internal--buffer-raw-layout", Finternal_buffer_raw_layout,
+       Sinternal_buffer_raw_layout, 0, 0, 0,
+       doc: /* Return (SPLIT . RESERVED-BYTES) for storage diagnostics.
+After a Rope edit SPLIT is the full buffer end.  Do not materialize it.  */)
+  (void)
+{
+  return Fcons (make_fixnum (GPT), make_fixnum (GAP_SIZE));
+}
+
+DEFUN ("internal--materialize-buffer-view", Finternal__materialize_buffer_view,
+       Sinternal__materialize_buffer_view, 0, 1, 0,
+       doc: /* Populate the current buffer's raw view for storage tests.
+This can copy the entire document.  With UNINDEX non-nil, start a raw
+storage fixture in an empty base buffer.  Return nil.  */)
+  (Lisp_Object unindex)
+{
+  check_buffer_writer ();
+  if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer))
+    error ("Expected an empty base buffer");
+  buffer_view_address (current_buffer);
+  if (!NILP (unindex))
+    publish_buffer_root (current_buffer, Qnil);
+  return Qnil;
+}
+
+DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
+       Sinternal__buffer_view_deferred_p, 0, 1, 0,
+       doc: /* Return non-nil if the Unicode Rope has no writable view, even when empty.
+With MIXED non-nil, also accept private storage containing escaped bytes.  */)
+  (Lisp_Object mixed)
+{
+  const struct emacs_rope *root = NILP (mixed) ? current_buffer_rope ()
+                                              : buffer_storage_rope (current_buffer);
+  return !current_buffer->text->beg && root ? Qt : Qnil;
+}
+
+/* Moving the split can quit.  Finish preparation before changing
+   properties.  With matching extents the middle stays where it is.  */
+void
+prepare_unindexed_transposition (struct emacs_transposition chars,
+                                 struct emacs_transposition bytes)
+{
+  prepare_unindexed_write ();
+  size_t split = GPT;
+  if (split <= chars.a || split >= chars.d)
+    return;
+  if (chars.b - chars.a == chars.d - chars.c
+      && bytes.b - bytes.a == bytes.d - bytes.c
+      && chars.b <= split && split <= chars.c)
+    return;
+  if (split - chars.a < chars.d - split)
+    move_buffer_split (current_buffer, chars.a, bytes.a);
+  else
+    move_buffer_split (current_buffer, chars.d, bytes.d);
+}
+
+void
+transpose_unindexed_bytes (struct emacs_transposition bytes)
+{
+  size_t n = bytes.b - bytes.a, m = bytes.d - bytes.c;
+  unsigned char *a = buffer_writable_at (current_buffer, bytes.a);
+  /* Unequal runs have been made contiguous.  An empty trailing
+     range can start exactly at the split, on its near side.  */
+  unsigned char *b = n == m ? buffer_writable_at (current_buffer, bytes.c)
+    : a + (bytes.c - bytes.a);
+  emacs_exchange_bytes (a, n, b, m);
+}
+
+/* The split is a character boundary and each replacement preserves
+   the encoded width.  Resolve each run once, including dense binary fills.  */
+void
+fill_unindexed_bytes (ptrdiff_t byte, ptrdiff_t end,
+                      const unsigned char *data, int width)
+{
+  eassert (width > 0 && BEGV_BYTE <= byte && end <= ZV_BYTE);
+  while (byte < end)
+    {
+      ptrdiff_t stop = byte < GPT_BYTE ? min (end, GPT_BYTE) : end;
+      unsigned char *dest = buffer_writable_at (current_buffer, byte);
+      eassert ((stop - byte) % width == 0);
+      if (width == 1)
+        memset (dest, *data, stop - byte);
+      else
+        for (ptrdiff_t i = 0; i < stop - byte; i += width)
+          memcpy (dest + i, data, width);
+      byte = stop;
+    }
+}
+
 /* Strict decoding can adopt a mapping.  On failure both input runs
    remain available for the lossless decoder.  */
 static Lisp_Object
@@ -5194,6 +5450,9 @@ DEFUN ("overlay-tree", Foverlay_tree, Soverlay_tree, 0, 1, 0,
 void
 syms_of_buffer (void)
 {
+  defsubr (&Sinternal_buffer_raw_layout);
+  defsubr (&Sinternal__buffer_view_deferred_p);
+  defsubr (&Sinternal__materialize_buffer_view);
   staticpro (&last_overlay_modification_hooks);
   last_overlay_modification_hooks = make_nil_vector (10);
 

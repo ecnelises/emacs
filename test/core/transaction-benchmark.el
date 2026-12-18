@@ -1064,6 +1064,46 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                 (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
                                mib edit undo chars (marker-position m)))))))))))
 
+(defun core-benchmark-unindexed-fill ()
+  "Replace one 4 MiB run spanning an interior unibyte split."
+  (let ((input (make-string (ash 4 20) ?a))
+        (expected (make-string (ash 4 20) 0))
+        times)
+    (dotimes (_ 9)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert input)
+        (goto-char 1000001)
+        (insert "x")
+        (delete-char -1)
+        (let ((start (current-time)))
+          (subst-char-in-region 1 (point-max) ?a 0 t)
+          (push (* 1000 (float-time (time-since start))) times))
+        (unless (equal expected (buffer-string)) (error "Invalid fill"))))
+    (princ (format "4 MiB unibyte fill median %.3f ms\n" (nth 4 (sort times #'<))))))
+
+(defun core-benchmark-unindexed-transpose ()
+  "Swap unibyte ranges on opposite sides of an interior storage split."
+  (dolist (sizes '((1 32 1) (8 16 8) (3 16 13) (13 16 3)))
+    (let* ((a (make-string (ash (nth 0 sizes) 20) ?A))
+           (middle (make-string (ash (nth 1 sizes) 20) ?-))
+           (b (make-string (ash (nth 2 sizes) 20) ?B))
+           (expected (concat b middle a)) samples)
+      (dotimes (_ 7)
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert a middle b)
+          (goto-char (+ 1 (length a) (/ (length middle) 2)))
+          (insert "x")
+          (delete-char -1)
+          (let ((start (current-time)))
+            (transpose-regions 1 (1+ (length a))
+                               (- (point-max) (length b)) (point-max) t)
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (equal (buffer-string) expected)
+            (error "Invalid raw transpose"))))
+      (princ (format "%S MiB median %.3f ms\n" sizes (nth 3 (sort samples #'<)))))))
+
 (defun core-benchmark-transpose (&optional mib)
   "Exchange unequal ends of MIB (default 4) MiB of Han with 32 fixed markers."
   (dotimes (_ 3)

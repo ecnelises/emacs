@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <vector>
 #include <span>
 #include <utility>
@@ -212,6 +213,95 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
     }
   return true;
 }
+}
+
+// Exchange disjoint runs using fixed scratch space.  Equal lengths can
+// straddle a storage split in the untouched middle.
+void
+emacs_exchange_bytes (unsigned char *a, size_t n, unsigned char *b, size_t m)
+{
+  unsigned char scratch[4096];
+  auto swap_runs = [&] (unsigned char *p, unsigned char *q, size_t count)
+    {
+      while (count)
+        {
+          size_t chunk = std::min (count, sizeof scratch);
+          std::memcpy (scratch, p, chunk);
+          std::memcpy (p, q, chunk);
+          std::memcpy (q, scratch, chunk);
+          p += chunk;
+          q += chunk;
+          count -= chunk;
+        }
+    };
+
+  size_t common = std::min (n, m);
+  swap_runs (a, b + (m - common), common);
+  if (n == m)
+    return;
+
+  // A1 A2 M B becomes B A2 M A1.  Rotate A2 past M A1.
+  // A M B1 B2 becomes B2 M B1 A.  Rotate B1 before B2 M.
+  auto p = n > m ? a + m : a;
+  size_t left = n > m ? n - m : b - a;
+  size_t right = n > m ? b - a - n + m : m - n;
+  // A rotation with a large common stride can copy each block directly
+  // to its final position.  Keep small strides on sequential runs.
+  if (left > sizeof scratch && right > sizeof scratch)
+    {
+      size_t stride = std::gcd (left, right);
+      if (stride >= 256)
+        {
+          for (size_t offset = 0; offset < stride; )
+            {
+              size_t chunk = std::min (stride - offset, sizeof scratch);
+              std::memcpy (scratch, p + offset, chunk);
+              size_t dest = offset;
+              for (;;)
+                {
+                  size_t src = dest < right ? dest + left : dest - right;
+                  if (src == offset)
+                    break;
+                  std::memcpy (p + dest, p + src, chunk);
+                  dest = src;
+                }
+              std::memcpy (p + dest, scratch, chunk);
+              offset += chunk;
+            }
+          return;
+        }
+    }
+  while (left > sizeof scratch && right > sizeof scratch)
+    {
+      if (left == right)
+        {
+          swap_runs (p, p + left, left);
+          return;
+        }
+      if (left < right)
+        {
+          swap_runs (p, p + left, left);
+          p += left;
+          right -= left;
+        }
+      else
+        {
+          swap_runs (p + left - right, p + left, right);
+          left -= right;
+        }
+    }
+  if (left <= right)
+    {
+      std::memcpy (scratch, p, left);
+      std::memmove (p, p + left, right);
+      std::memcpy (p + right, scratch, left);
+    }
+  else
+    {
+      std::memcpy (scratch, p + left, right);
+      std::memmove (p + right, p, left);
+      std::memcpy (p, scratch, right);
+    }
 }
 
 // Every successful block maps 64 scalars to 64 bytes.  A high bit in
