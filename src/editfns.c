@@ -1693,16 +1693,6 @@ make_empty_buffer_root (void)
   return detached_snapshot (s, allocated);
 }
 
-/* The new buffer need not be current.  Avoid switching views or
-   running Lisp during initialization.  */
-void
-initialize_empty_snapshot (struct buffer *b)
-{
-  eassert (!b->base_buffer && BUF_Z (b) == BEG);
-  if (!NILP (BVAR (b, enable_multibyte_characters)))
-    publish_buffer_root (b, make_empty_buffer_root ());
-}
-
 static Lisp_Object
 publish_snapshot (struct Lisp_Snapshot *s, size_t allocated)
 {

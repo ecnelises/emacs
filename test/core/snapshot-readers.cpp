@@ -466,8 +466,50 @@ handoff ()
   ready.arrive_and_wait ();
 }
 
+// Both branches compete for the same unused tail.  A losing writer
+// must detach, and no later claim may change a published byte.
+static void
+binary_append_branches ()
+{
+  auto append = [] (const RopeRef &root, unsigned char byte) {
+    size_t cost, end = emacs_rope_end (root.get ()).byte;
+    RopeRef next (emacs_rope_binary_edit (root.get (), end, end, &byte, 1,
+                                          nullptr, 0, &cost));
+    check (next.get () && emacs_rope_end (next.get ()).byte == end + 1);
+    return next;
+  };
+  size_t cost;
+  RopeRef empty (emacs_rope_from_utf8 (nullptr, 0, &cost));
+  auto shared = append (append (empty, 'a'), 'b');
+  std::barrier start (2);
+  auto write = [&] (unsigned char value) {
+    auto root = shared;
+    start.arrive_and_wait ();
+    for (size_t i = 0; i < 20000; ++i)
+      root = append (root, value);
+    check (emacs_rope_binary_utf8_p (root.get ()) == (value < 128));
+    size_t leaves = 0;
+    for (size_t pos = 0; pos < 20002; )
+      {
+        size_t first, last;
+        auto data = emacs_rope_leaf (root.get (), pos, &first, &last);
+        check (data && first == pos && last > pos && last <= 20002);
+        for (; pos < last; ++pos)
+          check (data[pos - first] == (pos < 2 ? 'a' + pos : value));
+        ++leaves;
+      }
+    check (leaves <= 4);
+    unsigned char original[2];
+    check (emacs_rope_end (shared.get ()).byte == 2
+           && emacs_rope_copy (shared.get (), 0, 2, original)
+           && original[0] == 'a' && original[1] == 'b');
+  };
+  std::jthread ascii (write, 'x'), binary (write, 255);
+}
+
 int main ()
 {
+  binary_append_branches ();
   handoff ();
   directory_branches ();
   rewrite_branches ();

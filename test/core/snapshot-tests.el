@@ -1761,7 +1761,7 @@
   ;; The empty trailing range is on the near side of the physical split.
   (dolist (binary '(nil t))
     (with-temp-buffer
-      (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+      (if binary (core-test-use-binary-gap) (core-test-use-gap))
       (let* ((left (if binary (unibyte-string 0 255) "𠀀é"))
              (middle (make-string 9001 ?x))
              (right (if binary (unibyte-string 128 1) "é𠀀")))
@@ -2293,7 +2293,7 @@
 (ert-deftest core-snapshot-mapped-indirect-conversion ()
   (skip-unless (memq system-type '(darwin gnu/linux)))
   (with-temp-buffer
-    (set-buffer-multibyte nil)
+    (core-test-use-binary-gap)
     (let* ((prefix (concat "が漢" (make-string 131072 ?𠀀)))
            (text (concat prefix (make-string 131072 ?𠀀) "한"))
            (at (1+ (length prefix))))
@@ -2997,11 +2997,61 @@
       (let ((bytes (make-string size 0)))
         (aset bytes (1- size) 255)
         (insert bytes)
+        (should (internal--buffer-view-deferred-p t))
         (should (equal bytes (buffer-string)))
         (should (= (point) (1+ size)))
         (goto-char 1)
         (insert "!")
         (should (equal (buffer-string) (concat "!" bytes)))))))
+
+(ert-deftest core-snapshot-fresh-binary-view ()
+  (ert-with-temp-file path
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (should (internal--buffer-view-deferred-p t))
+      (let* ((text (concat "a" (make-string 270000 ?𠀀) "漢"))
+             (bytes (encode-coding-string text 'utf-8-unix))
+             (coding-system-for-write 'no-conversion)
+             (jank-profiler-enabled t))
+        (jank-profiler-reset)
+        (insert bytes)
+        (goto-char 32770)
+        (insert "!")
+        (delete-char -1)
+        (write-region (point-min) (point-max) path nil 'silent)
+        (should (equal bytes (core-snapshot--file-bytes path)))
+        (should (internal--buffer-view-deferred-p t))
+        (set-buffer-multibyte t)
+        (should (equal (buffer-string) text))
+        (should (zerop (internal--snapshot-copied-bytes (internal--snapshot-root))))
+        (should-not (assq 'rope-materialize (jank-profiler-summary)))))))
+
+(ert-deftest core-snapshot-file-literal-binary-edits ()
+  (ert-with-temp-file path
+    (let* ((unit (apply #'unibyte-string (number-sequence 0 255)))
+           (bytes (apply #'concat (make-list 4097 unit)))
+           (coding-system-for-write 'no-conversion)
+           (jank-profiler-enabled t))
+      (write-region bytes nil path nil 'silent)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert-file-contents-literally path)
+        (should (equal bytes (buffer-string)))
+        (should (internal--buffer-view-deferred-p t))
+        (buffer-enable-undo)
+        (setq buffer-undo-list nil)
+        (jank-profiler-reset)
+        (goto-char 32768)
+        (delete-char 3)
+        (insert (unibyte-string 0 255))
+        (let ((expected (concat (substring bytes 0 32767) (unibyte-string 0 255)
+                                (substring bytes 32770))))
+          (write-region (point-min) (point-max) path nil 'silent)
+          (should (equal expected (core-snapshot--file-bytes path))))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal bytes (buffer-string)))
+        (should (internal--buffer-view-deferred-p t))
+        (should-not (assq 'rope-materialize (jank-profiler-summary)))))))
 
 (ert-deftest core-snapshot-temporary-append ()
   (let ((prefix (make-string 1023 ?a))
@@ -5915,7 +5965,7 @@
 (ert-deftest core-snapshot-write-unibyte-split ()
   (ert-with-temp-file path
     (with-temp-buffer
-      (set-buffer-multibyte nil)
+      (core-test-use-binary-gap)
       (let ((bytes (unibyte-string 0 255 #xf0 #xa0 #x80 #x80 10 255)))
         (insert bytes)
         (dolist (coding '(no-conversion utf-8-unix utf-8-dos utf-16be-unix))
@@ -6815,7 +6865,7 @@
 (ert-deftest core-snapshot-substitute-unindexed-split ()
   (dolist (binary '(nil t))
     (with-temp-buffer
-      (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+      (if binary (core-test-use-binary-gap) (core-test-use-gap))
       (let* ((from (if binary ?a ?𠀀))
              (to (if binary 0 ?𠀁))
              (before (make-string 16384 from)))
@@ -10722,7 +10772,7 @@
   ;; move and GC with another buffer current.
   (dolist (size '(600000 1200000 3200000 6600000))
     (with-temp-buffer
-      (set-buffer-multibyte nil)
+      (core-test-use-binary-gap)
       (let* ((head (unibyte-string 0 254 10))
              (body (make-string size 97))
              (suffix (if (= size 1200000) 1800000 (/ size 3)))

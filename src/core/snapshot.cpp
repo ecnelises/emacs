@@ -2765,6 +2765,39 @@ append_range (emacs_rope &result, const emacs_rope &source,
   return true;
 }
 
+// Repeated small EOF writes can extend the last allocation without
+// copying the old prefix.  Delay reserving space for one-off strings.
+static bool
+claim_tail (const emacs_rope &source, emacs_rope &result, const Leaf &leaf,
+            size_t bytes, std::shared_ptr<const unsigned char[]> &data,
+            size_t minimum)
+{
+  size_t end = leaf.size + bytes;
+  if (auto *block = source.extension)
+    {
+      size_t expected = leaf.size;
+      if (end > AppendBlock::capacity
+          || !block->used.compare_exchange_strong (expected, end,
+                                                    std::memory_order_relaxed))
+        return false;
+      result.extension = block;
+      data = leaf.data;
+    }
+  else
+    {
+      if (leaf.size < minimum || leaf.size >= stride)
+        return false;
+      auto fresh = std::make_shared_for_overwrite<AppendBlock> ();
+      fresh->used.store (end, std::memory_order_relaxed);
+      std::memcpy (fresh->data, leaf.data.get (), leaf.size);
+      result.extension = fresh.get ();
+      data = {fresh, fresh->data};
+      result.copied += leaf.size;
+      result.extra_bytes += sizeof (AppendBlock);
+    }
+  return true;
+}
+
 bool
 emacs_rope_binary_utf8_p (const emacs_rope *root)
 {
@@ -2787,6 +2820,34 @@ try
 
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
+    if (data && size && size <= stride && first == last
+        && first == base->index.bytes () && first)
+      {
+        const auto &index = base->index;
+        auto tail = index[index.size () - 1];
+        const Leaf &leaf = tail.leaf;
+        std::shared_ptr<const unsigned char[]> owner;
+        if (claim_tail (*base, *result, leaf, size, owner, 1))
+          {
+            size_t n = leaf.size + size;
+            std::memcpy (result->extension->data + leaf.size, data, size);
+            result->copied += size;
+            if (!base->extension)
+              result->index.retain (index, 0, index.size () - 1);
+            if (base->binary_only
+                || !result->index_leaf (owner, n, &leaf, base->extension ? &index : nullptr))
+              {
+                result->binary_only = true;
+                Leaf extended {std::move (owner), {}, n, n, {}, uint32_t (n)};
+                if (base->extension)
+                  result->index.extend (index, leaf, std::move (extended), {});
+                else
+                  result->append (extended);
+              }
+            *allocated = result->allocation ();
+            return result.release ();
+          }
+      }
     auto add = [&] (std::shared_ptr<const unsigned char[]> bytes, size_t n) {
       if (!result->binary_only && result->index_leaf (bytes, n))
         return;
@@ -2834,6 +2895,11 @@ try
       for (size_t pos = 0; pos < size; )
         {
           size_t n = std::min (block, size - pos);
+          // Keep valid UTF-8 eligible for zero-copy promotion.  An
+          // arbitrary run of continuation bytes must still make progress.
+          if (n < size - pos && !result->binary_only)
+            while (block - n < 3 && (data[pos + n] & 0xc0) == 0x80)
+              --n;
           auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
           std::memcpy (bytes.get (), data + pos, n);
           add (std::move (bytes), n);
@@ -4548,37 +4614,6 @@ struct Editor
     return true;
   }
 
-  // Repeated small EOF writes can extend the last allocation without
-  // copying the old prefix.  Delay reserving space for one-off strings.
-  bool claim_tail (const Leaf &leaf, size_t bytes,
-                   std::shared_ptr<const unsigned char[]> &data)
-  {
-    size_t end = leaf.size + bytes;
-    if (auto *block = source.extension)
-      {
-        size_t expected = leaf.size;
-        if (end > AppendBlock::capacity
-            || !block->used.compare_exchange_strong (expected, end,
-                                                      std::memory_order_relaxed))
-          return false;
-        result.extension = block;
-        data = leaf.data;
-      }
-    else
-      {
-        if (leaf.size < stride / 4 || leaf.size >= stride)
-          return false;
-        auto fresh = std::make_shared_for_overwrite<AppendBlock> ();
-        fresh->used.store (end, std::memory_order_relaxed);
-        std::memcpy (fresh->data, leaf.data.get (), leaf.size);
-        result.extension = fresh.get ();
-        data = {fresh, fresh->data};
-        result.copied += leaf.size;
-        result.extra_bytes += sizeof (AppendBlock);
-      }
-    return true;
-  }
-
   // Keep the sealed directory for repeated edits in one small leaf.
   // Validate all new bytes before exposing this version to readers.
   bool patch_leaf (const emacs_rope_edit_range &edit, emacs_rope_delta *output,
@@ -4617,7 +4652,7 @@ struct Editor
       {
         const auto &leaf = index[index.size () - 1].leaf;
         std::shared_ptr<const unsigned char[]> data;
-        if (claim_tail (leaf, edit.bytes, data))
+        if (claim_tail (source, result, leaf, edit.bytes, data, stride / 4))
           {
             std::memcpy (result.extension->data + leaf.size, edit.text, edit.bytes);
             result.copied += edit.bytes;

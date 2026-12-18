@@ -2852,6 +2852,18 @@ install_full_root (struct buffer *owner, Lisp_Object root,
   install_buffer_snapshot (root, BEG_BYTE);
 }
 
+/* The new buffer need not be current.  Avoid switching views or
+   running Lisp during initialization.  */
+void
+initialize_empty_snapshot (struct buffer *b)
+{
+  eassert (!b->base_buffer && BUF_Z (b) == BEG);
+  if (!NILP (BVAR (b, enable_multibyte_characters)))
+    publish_buffer_root (b, make_empty_buffer_root ());
+  else if (!b->text->raw.beg)
+    b->snapshot_binary_ = make_empty_buffer_root ();
+}
+
 /* A new version has no physical split.  An eventual address request
    materializes a single run unless a raw writer first reserves space.  */
 void
@@ -3297,7 +3309,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   /* A read-only byte interpretation of strict UTF-8 needs no new
      storage.  On return, bind a new version so the old snapshot stays
      stale for transactions, even if the bytes never changed.  */
-  bool borrow = NILP (flag) && unicode && Z != BEG
+  bool borrow = NILP (flag) && unicode
     && !current_buffer->text->raw.beg;
   Lisp_Object strict = Qnil;
   if (EQ (flag, Qt) && NILP (raw)
@@ -3390,6 +3402,8 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 
   /* Empty text has no positions to remap.  Do not request an anchor
      or disturb input that a decoder may have staged in the layout.  */
+  if (borrow)
+    current_buffer->snapshot_binary_ = current_buffer->snapshot_root_;
   if (Z == BEG)
     bset_enable_multibyte_characters (current_buffer, NILP (flag) ? Qnil : Qt);
   else if (byte_switch)
@@ -3399,8 +3413,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
     }
   else if (NILP (flag))
     {
-      if (borrow)
-        current_buffer->snapshot_binary_ = current_buffer->snapshot_root_;
       bset_enable_multibyte_characters (current_buffer, Qnil);
 
       Z = Z_BYTE;

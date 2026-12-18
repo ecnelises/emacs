@@ -11,4 +11,9 @@ the previous Unicode root."
   (when (internal--snapshot-restrict (internal--snapshot-root))
     (error "Expected raw layout without a current root")))
 
+(defun core-test-use-binary-gap ()
+  "Prepare the unindexed binary writer in an empty buffer."
+  (set-buffer-multibyte nil)
+  (internal--materialize-buffer-view t))
+
 (provide 'core-gap-fixture)

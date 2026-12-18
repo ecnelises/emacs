@@ -2,6 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
+(require 'core-gap-fixture
+         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
 (defun core-benchmark-binary-compact (mib)
   "Measure GC and regrowth after removing three quarters of MIB MiB."
@@ -13,7 +15,7 @@
     (dotimes (_ 5)
       (garbage-collect)
       (with-temp-buffer
-        (set-buffer-multibyte nil)
+        (core-test-use-binary-gap)
         (dotimes (_ mib) (insert block))
         (goto-char (1+ (- n edge)))
         (insert (unibyte-string 0 255))

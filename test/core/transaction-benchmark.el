@@ -114,7 +114,7 @@
       (let (times)
         (dotimes (_ 9)
           (with-temp-buffer
-            (set-buffer-multibyte nil)
+            (core-test-use-binary-gap)
             (insert text)
             (goto-char 2000001)
             (insert "x")
@@ -1178,11 +1178,36 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                 (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
                                mib edit undo chars (marker-position m)))))))))))
 
-(defun core-benchmark-binary-edits (doublings)
+(defun core-benchmark-binary-append (count)
+  "Measure COUNT one-byte writes and ten full reads per binary buffer."
+  (dolist (kind '(fresh converted))
+    (with-temp-buffer
+      (when (eq kind 'converted) (insert "a"))
+      (set-buffer-multibyte nil)
+      (let ((byte (unibyte-string 255))
+            (prefix (buffer-string)))
+        (garbage-collect)
+        (let ((start (current-time)) (collections gcs-done))
+          (dotimes (_ count) (insert byte))
+          (let ((written (current-time)) last)
+            (dotimes (_ 10) (setq last (buffer-string)))
+            (let ((end (current-time)))
+              (unless (equal last (concat prefix (fillarray (make-string count 0) 255)))
+                (error "Wrong binary append"))
+              (princ (format "%s %d writes %.3f ms reads %.3f ms GC %d\n"
+                             kind count (* 1000 (float-time (time-subtract written start)))
+                             (* 1000 (float-time (time-subtract end written)))
+                             (- gcs-done collections))))))))))
+
+(defun core-benchmark-binary-edits (doublings &optional fresh)
   "Insert and delete arbitrary octets at 21 distant positions."
   (require 'cf-emacs-refactoring)
   (with-temp-buffer
-    (insert (make-string 262144 ?𠀀))
+    (if fresh
+        (progn
+          (set-buffer-multibyte nil)
+          (insert (fillarray (make-string 1048576 0) 255)))
+      (insert (make-string 262144 ?𠀀)))
     (dotimes (_ doublings) (insert-buffer-substring (current-buffer)))
     (let ((old (internal--buffer-snapshot))
           (octets (unibyte-string 255 0 193))
@@ -1199,7 +1224,9 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
           (delete-char -3)
           (push (* 1000 (float-time (time-since start))) times)))
       (unless (and (= (buffer-size) size)
-                   (equal (internal--snapshot-copy-text old 0 1) "𠀀"))
+                   (if fresh
+                       (and (null old) (= (char-after 1) (char-before (point-max)) 255))
+                     (equal (internal--snapshot-copy-text old 0 1) "𠀀")))
         (error "Incorrect binary edit"))
       (setq times (sort times #'<))
       (princ (format "%d MiB median %.4f P95 %.4f ms materialized %s\n"
@@ -1310,7 +1337,7 @@ Default to one position near the midpoint."
         (dotimes (_ 7)
           (garbage-collect)
           (with-temp-buffer
-            (set-buffer-multibyte nil)
+            (core-test-use-binary-gap)
             (insert a b c d e)
             (goto-char (1+ (* 2 part)))
             (insert "!")
@@ -1336,7 +1363,7 @@ Default to one position near the midpoint."
         times)
     (dotimes (_ 9)
       (with-temp-buffer
-        (set-buffer-multibyte nil)
+        (core-test-use-binary-gap)
         (insert input)
         (goto-char 1000001)
         (insert "x")
@@ -1356,7 +1383,7 @@ Default to one position near the midpoint."
            (expected (concat b middle a)) samples)
       (dotimes (_ 7)
         (with-temp-buffer
-          (set-buffer-multibyte nil)
+          (core-test-use-binary-gap)
           (insert a middle b)
           (goto-char (+ 1 (length a) (/ (length middle) 2)))
           (insert "x")

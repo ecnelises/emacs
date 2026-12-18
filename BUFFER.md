@@ -19,8 +19,8 @@ step. Reacquire native pointers after publishing a version.
 
 The private mapped allocator for large raw views is independent of
 Rope ownership. [Binary views](#editing-binary-views) share the directory.
-Fresh unibyte buffers, non-Unicode Emacs characters and unindexed
-input still use raw writers. A request for a legacy address can still
+Fresh unibyte buffers start on that same directory. Non-Unicode Emacs
+characters and unindexed input can still use raw writers. A request for a legacy address can still
 materialize the whole buffer. The editor no longer selects a different
 publication path based on its allocator or byte-combining debug flags.
 
@@ -7637,8 +7637,54 @@ test compares every byte after 1,024 deterministic splices, then
 decodes and exports the result. Editor tests cover undo, GC, self
 copies, multi-leaf conversion and positions inside a split scalar.
 
-Fresh binary buffers still start with a raw layout. In-place fills,
-transpositions, some encoding conversions and inserts from raw buffers
-can request writable storage. Repeated tiny writes can leave many small
-leaves. Measure sustained typing and fragmentation before extending
-this representation to all unibyte buffers.
+## Fresh binary buffers and repeated appends
+
+An empty buffer switched to unibyte mode keeps its empty root. A new
+buffer created directly in unibyte mode also gets a private empty version.
+Staged decoder input keeps its existing layout. Normal byte insertions
+and literal file reads now build leaves directly. Bulk writes move a
+leaf boundary back by at most three bytes to keep valid UTF-8 eligible
+for promotion. Invalid octets still enter byte-only storage unchanged.
+
+Small writes at EOF can claim space after the published end of an
+8 KiB append block. The first claim copies a short tail into the block.
+An atomic reservation gives competing branches disjoint ownership.
+Only the winning branch extends the block. Other branches start a
+separate leaf. Each version retains its own length and checkpoints.
+The concurrent reader test appends 20,000 bytes independently on each
+of two branches, checks every byte, bounds each branch to four leaves
+and rechecks the shared original. One branch writes ASCII and the other
+writes FF. The editor tests also read a file containing all 256 byte
+values, edit across a leaf boundary, verify the saved bytes and undo.
+
+Run the same driver with the Terminal build at `8bbd0435668` and this
+revision. The figures below are medians of three alternating runs on
+macOS arm64 in milliseconds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-binary-append 20000)' \
+  --eval '(core-benchmark-binary-edits 7 t)'
+```
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Fresh buffer, 20,000 single-byte appends | 4.183 | 17.289 |
+| Fresh buffer, ten full reads | 0.012 | 0.015 |
+| Converted buffer, 20,000 single-byte appends | 73.515 | 17.042 |
+| Converted buffer, ten full reads | 2.151 | 0.006 |
+| Fresh 128 MiB buffer, distant edits P50 | 0.877 | 0.004 |
+| Fresh 128 MiB buffer, distant edits P95 | 0.894 | 0.007 |
+
+The fresh append loop previously used raw storage with zero collections.
+The converted buffer previously created a leaf per byte and collected
+20 times. Both now collect four times. Fresh sequential writes regressed
+by about 0.66 microseconds per call. Measure the cost of allocating a
+new version for each byte before further tuning. The distant edit probe
+doubles a one MiB string of FF bytes seven times with self-insertion.
+Rope versions can share the payload. Timings exclude construction.
+
+In-place fills, transpositions, some encoding conversions and inserts
+from raw buffers can still request writable storage. Interior typing
+can still fragment byte leaves. Elisp and Scheme need no changes.
+Tests requiring an actual physical split use `core-test-use-binary-gap`.
