@@ -2868,6 +2868,44 @@ Run from the repository root with Chez available."
                            (if bad "bad" "good") ms (buffer-modified-p)
                            (length buffer-undo-list)))))))))
 
+(defun core-benchmark-selection-paste (mib mouse)
+  "Replace MIB MiB via yank, with a matching mouse selection if MOUSE."
+  (require 'delsel)
+  (let ((old delete-selection-mode)
+        (transient-mark-mode t)
+        (gc-cons-threshold most-positive-fixnum)
+        (interprogram-paste-function nil)
+        (text (make-string (ash mib 18) ?𠀀))
+        times allocations)
+    (unwind-protect
+        (progn
+          (delete-selection-mode 1)
+          (dotimes (_ 7)
+            (garbage-collect)
+            (with-temp-buffer
+              (insert text)
+              (internal--buffer-snapshot)
+              (push-mark 1 t t)
+              (buffer-enable-undo)
+              (let* ((this-command 'yank)
+                     (kill-ring (if mouse (list text "新") '("新")))
+                     (kill-ring-yank-pointer kill-ring)
+                     (mouse-last-region-beg (and mouse 1))
+                     (mouse-last-region-end (point))
+                     (mouse-last-region-tick (buffer-modified-tick))
+                     (before (nth 4 (memory-use-counts)))
+                     (start (current-time)))
+                (run-hooks 'pre-command-hook)
+                (command-execute 'yank)
+                (push (* 1000 (float-time (time-since start))) times)
+                (push (- (nth 4 (memory-use-counts)) before) allocations)
+                (unless (and (= 1 (buffer-size)) (= ?新 (char-after 1))
+                             (internal--buffer-view-deferred-p))
+                  (error "Wrong replacement %S" (buffer-size)))))))
+      (delete-selection-mode (if old 1 -1)))
+    (princ (format "%d MiB mouse=%s %.3f ms %d allocated string chars\n"
+                   mib mouse (nth 3 (sort times #'<)) (nth 3 (sort allocations #'<))))))
+
 (defun core-benchmark-probe-unwind (mib)
   "Time discarding MIB MiB of Unicode text after a coding probe exits."
   (require 'cf-emacs-refactoring)

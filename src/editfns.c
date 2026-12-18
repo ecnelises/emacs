@@ -2987,6 +2987,33 @@ using `string-make-multibyte' or `string-make-unibyte', which see.  */)
   return Qnil;
 }
 
+DEFUN ("internal--region-equal-string-p", Finternal_region_equal_string_p,
+       Sinternal_region_equal_string_p, 3, 3, 0,
+       doc: /* Return t if START through END equals STRING as for `string='.
+Ignore properties and compare internal bytes without copying the region.  */)
+  (Lisp_Object start, Lisp_Object end, Lisp_Object string)
+{
+  CHECK_STRING (string);
+  validate_region (&start, &end);
+  if (XFIXNUM (end) - XFIXNUM (start) != SCHARS (string))
+    return Qnil;
+  ptrdiff_t first = CHAR_TO_BYTE (XFIXNUM (start));
+  ptrdiff_t last = CHAR_TO_BYTE (XFIXNUM (end));
+  if (last - first != SBYTES (string))
+    return Qnil;
+  struct text_reader reader = storage_reader_for (current_buffer);
+  for (ptrdiff_t at = first; at < last; )
+    {
+      maybe_quit ();
+      const unsigned char *p = text_reader_at (&reader, at);
+      ptrdiff_t bytes = min (min (reader.end, last) - at, 65536);
+      if (memcmp (p, SDATA (string) + (at - first), bytes))
+        return Qnil;
+      at += bytes;
+    }
+  return Qt;
+}
+
 DEFUN ("compare-buffer-substrings", Fcompare_buffer_substrings, Scompare_buffer_substrings,
        6, 6, 0,
        doc: /* Compare two substrings of two buffers; return result as number.
@@ -6529,6 +6556,7 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sformat_message);
 
   defsubr (&Sinsert_buffer_substring);
+  defsubr (&Sinternal_region_equal_string_p);
   defsubr (&Scompare_buffer_substrings);
   defsubr (&Sinternal__region_changes);
   defsubr (&Sreplace_region_contents);

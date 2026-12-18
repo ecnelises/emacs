@@ -152,6 +152,44 @@ The remaining live string bytes are consistent with one small undo
 payload per removed character. This change does not unify the editor's
 hook-aware rollback with the standalone writer's history.
 
+### Selection replacement
+
+After command resolution, `command-execute` dispatches marked commands
+to `delete-selection--execute`. A change group covers deletion and the
+interactive command, including argument acquisition. Failure cancels
+the group and restores point and mark in the original live buffer.
+Commands that cancel silently must signal quit or error to roll back.
+Changes in other buffers, register and kill ring updates, and external
+hook effects remain outside this group.
+
+Ordinary paste skips the selection comparison. For mouse selections,
+`internal--region-equal-string-p` checks character and byte lengths
+and compares successive reader spans against the kill ring string.
+The comparison ignores properties, allocates no region string and
+checks for quit at least every 64 KiB. Equal mouse selections still
+require a linear scan.
+
+Terminal batch medians over seven trials, replacing a selection of
+four-byte characters with one character, before (13c64ed4b85) and
+after the dispatch change. The allocation column measures the delta
+in string data reported by `memory-use-counts`, excluding setup.
+
+| Selection | Mouse match | Before ms | After ms | String data before → after |
+|---|---|---:|---:|---:|
+| 16 MiB | no | 0.231 | 0.014 | 16 MiB → 0 |
+| 100 MiB | no | 2.908 | 0.028 | 100 MiB → 0 |
+| 16 MiB | yes | 0.568 | 0.367 | 16 MiB → 0 |
+| 100 MiB | yes | 4.043 | 3.722 | 100 MiB → 0 |
+
+Run the same benchmark file against each build with its matching Lisp.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (mouse (list nil t))
+            (core-benchmark-selection-paste 16 mouse)
+            (core-benchmark-selection-paste 100 mouse))'
+```
+
 ### Local redo branches
 
 Use `M-x undo-redo-branch` after undoing alternate edits at the same

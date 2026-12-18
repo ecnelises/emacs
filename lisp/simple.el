@@ -602,12 +602,9 @@ rather than files.  These modes usually use read-only buffers."
   "Special hook to tell if `self-insert-command' will use the region.
 It must be called via `run-hook-with-args-until-success' with no arguments.
 
-If any function on this hook returns a non-nil value, `delete-selection-mode'
-will act on that value (see `delete-selection-helper') and will
-usually delete the region.  If all the functions on this hook return
-nil, it is an indication that `self-insert-command' needs the region
-untouched by `delete-selection-mode' and will itself do whatever is
-appropriate with the region.
+A non-nil return means that the command needs the selection intact,
+for example to wrap it in delimiters.  Otherwise Delete Selection mode
+can replace the active region.
 Any function on `post-self-insert-hook' that acts on the region should
 add a function to this hook so that `delete-selection-mode' could
 refrain from deleting the region before the `post-self-insert-hook'
@@ -2786,6 +2783,8 @@ instead."
   (let ((if (cconv--interactive-helper--if f)))
     `(interactive ,(if (functionp if) `(funcall ',if) if))))
 
+(declare-function delete-selection--execute "delsel" (cmd record-flag keys))
+
 (defun command-execute (cmd &optional record-flag keys special)
   ;; BEWARE: Called directly from the C code.
   "Execute CMD as an editor command.
@@ -2837,7 +2836,14 @@ don't clear it."
           (execute-kbd-macro final prefixarg))
          (t
           ;; Pass `cmd' rather than `final', for the backtrace's sake.
-          (prog1 (call-interactively cmd record-flag keys)
+          ;; Resolve autoloads and disabled commands before touching text.
+          ;; Keep the ordinary no-selection path free of extra Lisp calls.
+          (prog1 (if (and mark-active (not special)
+                          (bound-and-true-p delete-selection-mode)
+                          (not buffer-read-only) (symbolp cmd)
+                          (get cmd 'delete-selection) (use-region-p))
+                     (delete-selection--execute cmd record-flag keys)
+                   (call-interactively cmd record-flag keys))
             (when-let* ((info
                          (and (symbolp cmd)
                               (not (get cmd 'command-execute-obsolete-warned))

@@ -99,12 +99,9 @@ When Delete Selection mode is enabled, typed text replaces the selection
 if the selection is active.  Otherwise, typed text is just inserted at
 point regardless of any selection.
 
-See `delete-selection-helper' and `delete-selection-pre-hook' for
-information on adapting behavior of commands in Delete Selection mode."
-  :global t :group 'editing-basics
-  (if (not delete-selection-mode)
-      (remove-hook 'pre-command-hook 'delete-selection-pre-hook)
-    (add-hook 'pre-command-hook 'delete-selection-pre-hook)))
+Set the `delete-selection' property on commands that replace a region.
+See `delete-selection--execute' for the supported values."
+  :global t :group 'editing-basics)
 
 ;;;###autoload
 (define-minor-mode delete-selection-local-mode
@@ -115,14 +112,8 @@ For compatibility with features and packages that are aware of
 `delete-selection-mode' in the current buffer as needed."
   :global nil :group 'editing-basics
   :variable (buffer-local-value 'delete-selection-mode (current-buffer))
-  (cond
-   ((eq delete-selection-mode (default-value 'delete-selection-mode))
-    (kill-local-variable 'delete-selection-mode))
-   ((not (default-value 'delete-selection-mode))
-    ;; Locally enabled, but globally disabled.
-    (delete-selection-mode 1)                ; Setup the hooks.
-    (setq-default delete-selection-mode nil) ; But keep it globally disabled.
-    )))
+  (when (eq delete-selection-mode (default-value 'delete-selection-mode))
+    (kill-local-variable 'delete-selection-mode)))
 
 (defvar delete-selection--replacement-text nil
   "Can be a string or an overlay.")
@@ -210,117 +201,68 @@ so it does not work when `delete-selection-save-to-register' is nil."
               (setq count (1- count)))
           (message "Cannot locate replacement text"))))))
 
-(defun delete-selection-helper (type)
-  "Delete selection according to TYPE:
- `yank'
-     For commands which do a yank; ensures the region about to be
-     deleted isn't immediately yanked back, which would make the
-     command a no-op.
- `supersede'
-     Delete the active region and ignore the current command,
-     i.e. the command will just delete the region.  This is for
-     commands that normally delete small amounts of text, like
-     a single character -- they will instead delete the whole
-     active region.
- `kill'
-     `kill-region' is used on the selection, rather than
-     `delete-region'.  (Text selected with the mouse will
-     typically be yankable anyhow.)
- FUNCTION
-     For commands which need to dynamically determine this
-     behavior.  FUNCTION should take no argument and return a
-     value acceptable as TYPE, or nil.  In the latter case,
-     FUNCTION should itself do with the active region whatever is
-     appropriate.
- Other non-nil values
-     The normal case: delete the active region prior to executing
-     the command which will insert replacement text."
-  (condition-case data
-      (cond ((eq type 'kill)            ;Deprecated, backward compatibility.
-	     (delete-active-region t)
-	     (if (and overwrite-mode
-		      (eq this-command 'self-insert-command))
-		 (let ((overwrite-mode nil))
-		   (self-insert-command
-		    (prefix-numeric-value current-prefix-arg))
-		   (setq this-command 'ignore))))
-	    ((eq type 'yank)
-	     ;; Before a yank command, make sure we don't yank the
-	     ;; head of the kill-ring that really comes from the
-	     ;; currently active region we are going to delete.
-	     ;; That would make yank a no-op.
-	     (when (and (string= (buffer-substring-no-properties
-				  (point) (mark))
-				 (car kill-ring))
-			(fboundp 'mouse-region-match)
-			(mouse-region-match))
-	       (current-kill 1))
-             (let ((pos (copy-marker (region-beginning))))
-               (delete-active-region)
-               ;; If the region was, say, rectangular, make sure we yank
-               ;; from the top, to "replace".
-               (goto-char pos)))
-	    ((eq type 'supersede)
-	     (let ((empty-region (= (point) (mark))))
-	       (delete-active-region)
-	       (unless empty-region
-		 (setq this-command 'ignore))))
-	    ((functionp type) (delete-selection-helper (funcall type)))
-	    (type
-	     (delete-active-region)
-	     (if (and overwrite-mode
-		      (eq this-command 'self-insert-command))
-		 (let ((overwrite-mode nil))
-		   (self-insert-command
-		    (prefix-numeric-value current-prefix-arg))
-		   (setq this-command 'ignore)))))
-    ;; If the user has quit here (for instance, if the user is
-    ;; presented with a "changed on disk; really edit the buffer?"
-    ;; prompt, but hit `C-g'), just ding.
-    (quit (ding))
-    ;; If ask-user-about-supersession-threat signals an error,
-    ;; stop safe_run_hooks from clearing out pre-command-hook.
-    (file-supersession (message "%s" (cadr data)) (ding))
-    (text-read-only
-     ;; This signal may come either from `delete-active-region' or
-     ;; `self-insert-command' (when `overwrite-mode' is non-nil).
-     ;; To avoid clearing out `pre-command-hook' we handle this case
-     ;; by issuing a simple message.  Note, however, that we do not
-     ;; handle all related problems: When read-only text ends before
-     ;; the end of the region, the latter is not deleted but any
-     ;; subsequent insertion will succeed.  We could avoid this case
-     ;; by doing a (setq this-command 'ignore) here.  This would,
-     ;; however, still not handle the case where read-only text ends
-     ;; precisely where the region starts: In that case the deletion
-     ;; would succeed but the subsequent insertion would fail with a
-     ;; text-read-only error.  To handle that case we would have to
-     ;; investigate text properties at both ends of the region and
-     ;; skip the deletion when inserting text is forbidden there.
-     (message "Text is read-only") (ding))))
+(declare-function internal--region-equal-string-p "editfns.c" (start end string))
 
-(defun delete-selection-pre-hook ()
-  "Function run before commands that delete selections are executed.
-Commands which will delete the selection need a `delete-selection'
-property on their symbol; commands which insert text but don't
-have this property won't delete the selection.
-See `delete-selection-helper'."
-  (when (and delete-selection-mode (use-region-p)
-	     (not buffer-read-only)
-             (or (null delete-selection-temporary-region)
-                 (and delete-selection-temporary-region
-                      (consp transient-mark-mode)
-                      (eq (car transient-mark-mode) 'only))
-                 (and (not (eq delete-selection-temporary-region 'selection))
-                      (eq transient-mark-mode 'lambda))))
-    (delete-selection-helper (and (symbolp this-command)
-                                  (get this-command 'delete-selection)))))
+(defun delete-selection--execute (cmd record-flag keys)
+  "Run CMD with RECORD-FLAG and KEYS as a selection replacement.
+The `delete-selection' property may be t for ordinary replacement,
+`yank' to skip a matching mouse selection on the kill ring, `kill'
+to save the selection, or `supersede' to delete without running CMD.
+A function may return one of these values or nil to keep the region."
+  (let ((type (get cmd 'delete-selection)))
+    (when (and delete-selection-temporary-region
+               (not (and (consp transient-mark-mode)
+                         (eq (car transient-mark-mode) 'only)))
+               (or (eq delete-selection-temporary-region 'selection)
+                   (not (eq transient-mark-mode 'lambda))))
+      (setq type nil))
+    (when (and (not (memq type '(yank supersede kill))) (functionp type))
+      (setq type (funcall type)))
+    (if (or (null type) (= (point) (mark))
+            (and (eq cmd 'self-insert-command)
+                 (zerop (prefix-numeric-value current-prefix-arg))))
+        (call-interactively cmd record-flag keys)
+      (let ((target (current-buffer))
+            (origin (point))
+            (anchor (mark))
+            (start (and (eq type 'yank) (copy-marker (region-beginning))))
+            (active mark-active)
+            ;; Do not remove an undo boundary underneath the change group.
+            (amalgamating-undo-limit 0)
+            done)
+        (unwind-protect
+            (prog1
+                (atomic-change-group
+                  (when (and (eq type 'yank) (stringp (car kill-ring))
+                             (mouse-region-match)
+                             (internal--region-equal-string-p
+                              origin anchor (car kill-ring)))
+                    (current-kill 1))
+                  (delete-active-region (eq type 'kill))
+                  (unless (eq target (current-buffer))
+                    (error "Selection deletion changed buffers"))
+                  (cond
+                   ((eq type 'supersede) (setq this-command 'ignore) nil)
+                   ((and overwrite-mode (eq cmd 'self-insert-command))
+                    (let ((overwrite-mode nil))
+                      (call-interactively cmd record-flag keys)))
+                   (t
+                    ;; Rectangular deletion can leave point on the last row.
+                    (when start (goto-char start))
+                    (call-interactively cmd record-flag keys))))
+              (setq done t))
+          (when start (set-marker start nil))
+          (when (and (not done) (buffer-live-p target))
+            (with-current-buffer target
+              (goto-char origin)
+              (set-marker (mark-marker) anchor)
+              (setq mark-active active deactivate-mark nil))))))))
 
 (defun delete-selection-uses-region-p ()
-  "Return t when `delete-selection-mode' should not delete the region.
+  "Return t when `delete-selection-mode' may delete the region.
 
 The `self-insert-command' could be the current command or may be
-called by the current command.  If this function returns nil,
-then `delete-selection' is allowed to delete the region.
+called by the current command.  A nil result preserves the selection.
 
 This function is intended for use as the value of the
 `delete-selection' property of a command, and shouldn't be used

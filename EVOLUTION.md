@@ -41,6 +41,12 @@ Backup policy, autosave and file confirmation prompts are unchanged.
 Replace calls to the removed `pending-delete-mode` alias with
 `delete-selection-mode`. Commands should set the `delete-selection`
 symbol property. CC and VHDL modes now use only this property.
+Remove calls to `delete-selection-pre-hook` and `delete-selection-helper`.
+Use `(put 'my-inserter 'delete-selection t)` and invoke it through
+`command-execute` for the same behavior as an interactive key.
+Direct `call-interactively` bypasses replacement.
+See [selection replacement](BUFFER.md#selection-replacement) for rollback limits.
+
 The command loop closes the previous undo group before running
 `pre-command-hook`. Extensions that delete a selection there can let
 the insertion share its undo group. Call `undo-boundary` explicitly

@@ -311,7 +311,9 @@ instead signal an error if the mark is inactive.
 @vindex delete-selection-temporary-region
   Interactive sessions enable Delete Selection mode by default.
 Typing a character replaces the active region.  Undo once to restore
-the selected text.  Some commands use the region themselves.  For
+the selected text.  If replacement fails, for example because the
+kill ring is empty, the original text is restored.
+Some commands use the region themselves.  For
 example, Electric Pair mode can wrap it in parentheses.
 You can tune replacement by customizing the
 @code{delete-selection-temporary-region} option.  Its default value is

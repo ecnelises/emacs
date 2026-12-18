@@ -7219,8 +7219,8 @@ When Delete Selection mode is enabled, typed text replaces the selection
 if the selection is active.  Otherwise, typed text is just inserted at
 point regardless of any selection.
 
-See `delete-selection-helper' and `delete-selection-pre-hook' for
-information on adapting behavior of commands in Delete Selection mode.
+Set the `delete-selection' property on commands that replace a region.
+See `delete-selection--execute' for the supported values.
 
 This is a global minor mode.  If called interactively, toggle the
 `Delete-Selection mode' mode.  If the prefix argument is positive,
