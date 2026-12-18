@@ -357,13 +357,15 @@ stays fixed. Undo uses the inverse permutation for all live positions,
 including markers created after commit. Unlike a deletion, an exchange
 does not collapse positions.
 
-In the editor, preparation runs before building the candidate, and
-undo recording can still read the original root. The writer pins the
-candidate across fontification. For equal-length disjoint ranges the
-writer roots both undo payloads and validates the target after each
-capture. Both callbacks and any interruptible raw gap motion finish
-before marking the buffer modified and adding the first change record.
-A failed callback can leave its own edits but adds no exchange records.
+The editor pins the original storage across preparation. If the revision
+changes, it compares the full exchange range with the new version.
+Temporary edits that restore the range and buffer length are allowed.
+Without an original index only length and bounds are checked. The writer
+pins the candidate across access fontification. Equal-length
+disjoint ranges receive two fontification calls. The writer checks the
+target after each call. Callbacks and any interruptible raw gap motion
+finish before the exchange marks the buffer modified. A failed callback
+can leave its own edits but adds no exchange records.
 The new root supplies the byte offset
 of the existing gap character position. Only the logical split needs
 updating on an unpinned default layout. Pinned layouts need both ranges
@@ -373,11 +375,41 @@ to repair byte positions.
 The after-change hook sees the published version. Without a current
 root the editor retains the contiguous swap path.
 
-Editor undo restores text and properties through ordinary change
-records. It does not apply the C++ inverse to the Lisp marker chain.
-Large indexed exchanges retain text leaves and property runs for undo.
-The core tests enumerate all 210 ordered boundary
-tuples in a six-character document and check undo and marker positions.
+Editor undo stores the inverse exchange of [a, a + d − c) and
+[d − (b − a), d) and the fixed-marker flag. Short apply permits a
+marker on the first character to move with it. Long apply would check
+that the start marker stayed at a. Replaying the same operation also
+moves current properties and records the forward exchange for redo.
+The temporary interval cleanup creates no property undo records.
+Exchanging unequal lengths still copies the middle interval tree.
+Selective undo requires the complete surviving exchange. A partially
+selected exchange stops traversal into older history because positions
+inside the permutation cannot be adjusted with a single length delta.
+
+The core tests enumerate all 210 ordered boundary tuples in a
+six-character document. Editor tests exercise every nontrivial tuple
+with moving and fixed markers, text properties, redo and markers created
+after the exchange.
+
+On macOS ARM64 Terminal, exchange one Han character and three characters
+around an unchanged supplementary Han interior. Medians in ms over
+three fresh buffers per size, against 250380e6962.
+
+| Interior | Edit before | Edit after | Undo before | Undo after | Undo payload characters before → after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 MiB | 0.004 | 0.006 | 0.002 | 0.002 | 262,148 → 0 |
+| 16 MiB | 0.003 | 0.005 | 0.001 | 0.002 | 4,194,308 → 0 |
+| 100 MiB | 0.008 | 0.011 | 0.003 | 0.004 | 26,214,404 → 0 |
+
+These are logical text counts. Earlier records shared leaves and the
+new record still occupies a fixed list of arguments. No speedup is
+established at these durations. The 100 MiB middle marker now returns
+to 13,107,200 on undo. Previously it collapsed to 1.
+Run the same benchmark file with each executable.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-transpose-undo '(1 16 100))"
+```
 
 Run the following for the fixed-marker benchmark.
 

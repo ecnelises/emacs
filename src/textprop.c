@@ -1463,7 +1463,8 @@ set_text_properties (Lisp_Object start, Lisp_Object end, Lisp_Object properties,
 /* Replace properties of text from START to END with new list of
    properties PROPERTIES.  OBJECT is the buffer or string containing
    the text.  This does not obey any hooks.
-   I is the interval that START is located in.  */
+   I is the interval that START is located in.  Pass Qnil for OBJECT
+   when the caller already records the entire operation for undo.  */
 
 void
 set_text_properties_1 (Lisp_Object start, Lisp_Object end,

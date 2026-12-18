@@ -928,10 +928,17 @@ with live indirect buffers remain ineligible. See the
 `Transaction::transpose(a, b, c, d)` exchanges two ordered half-open
 scalar ranges in one commit. The C++ writer and `transpose-regions`
 use the same Rope operation and position transform. The C++ undo record
-retains the previous root and inverse permutation. Editor undo still
-uses Elisp change records. Eligible records share the intervening
-text with the old root. With undo disabled and no fontification callback, the editor
-skips the unused undo string.
+retains the previous root and inverse permutation. Editor undo now
+records `(apply transpose-regions A B C D FIXED)`. The four one-based
+character boundaries describe the inverse exchange in the resulting
+buffer. Packages reading history should preserve this record intact.
+Use `undo-make-selective-list` to adjust for intervening edits. Select
+the entire exchange to undo it. A partial overlap stops traversal of
+older entries. Live markers follow the text during undo and redo unless
+FIXED is non-nil. The command signature and Scheme offsets are unchanged.
+Before-change hooks may insert and remove temporary text. Preserve the
+buffer length and the original contents of the indexed exchange range
+when returning from the hook.
 
 Access fontifiers run before the exchange marks the buffer modified.
 A fontifier that needs to inspect the original text can still do so.

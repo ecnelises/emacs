@@ -381,10 +381,7 @@ Execute tests as described by `editfns-tests--transpose-regions-tests'."
                    pmpos))
             (should (equal (mapcar #'marker-position pmarkers) pmpos)))
           ;; Undo the transposition and check text and properties again,
-          ;; if needed.  This does not undo any marker transpositions as
-          ;; per the comment before the call to transpose_markers in
-          ;; Ftranspose_regions, so nothing to check on the marker side
-          ;; after the undo.
+          ;; if needed.
           (when test-undo
             (undo)
             (should (equal-including-properties

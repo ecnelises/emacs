@@ -6253,11 +6253,30 @@ ring.  */)
   else if ((start1 == end1 || start2 == end2) && end1 == start2)
     return Qnil;
 
-  prepare_to_modify_buffer (start1, end2, NULL);
-  if (current_buffer != XBUFFER (buf) || start1 < BEGV || end2 > ZV)
-    error ("Transposition target changed during preparation");
   specpdl_ref refs = SPECPDL_INDEX ();
+  modiff_count version = CHARS_MODIFF;
+  ptrdiff_t old_end = Z;
 #ifdef EMACS_CORE
+  struct text_reader before = storage_reader_for (current_buffer);
+  Lisp_Object owner = Qnil;
+  text_reader_pin (&before, &owner);
+#endif
+  prepare_to_modify_buffer (start1, end2, NULL);
+  if (current_buffer != XBUFFER (buf) || old_end != Z
+      || start1 < BEGV || end2 > ZV)
+    error ("Transposition target changed during preparation");
+#ifdef EMACS_CORE
+  /* A hook may temporarily insert and remove text (bug#76124).
+     Verify the original range if its revision changed.  */
+  if (version != CHARS_MODIFF && before.root)
+    {
+      const struct emacs_rope *now = buffer_storage_rope (current_buffer);
+      size_t first = start1 - BEG, count = end2 - start1;
+      if (!now || emacs_rope_common_edge (before.root, first, now, first,
+                                          count, false) != count)
+        error ("Transposition target changed during preparation");
+    }
+  unbind_to (refs, Qnil);
   Lisp_Object candidate = Qnil;
   struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (next)
@@ -6321,26 +6340,17 @@ ring.  */)
     }
 #endif
 
-  /* A fontifier for either range can quit or edit the target.  Keep
-     both payloads private until all callbacks and gap motion succeed.  */
-  modiff_count version = CHARS_MODIFF;
-  bool split = len1 == len2 && end1 != start2;
-  const struct { ptrdiff_t start, start_byte, end, end_byte; } ranges[] =
-    {
-      { start1, start1_byte, split ? end1 : end2, split ? end1_byte : end2_byte },
-      { start2, start2_byte, end2, end2_byte }
-    };
-  Lisp_Object saved[2] = { Qnil, Qnil };
-  int count = split ? 2 : 1;
-  if (!EQ (BVAR (current_buffer, undo_list), Qt)
-      || !NILP (Vbuffer_access_fontify_functions))
+  /* Fontify the original ranges before the inverse enters history.
+     No text or property payload is needed for a permutation.  */
+  if (!NILP (Vbuffer_access_fontify_functions))
     {
       record_gc_roots (&buf, 1);
-      record_gc_roots (saved, count);
-      for (int i = 0; i < count; ++i)
+      version = CHARS_MODIFF;
+      bool split = len1 == len2 && end1 != start2;
+      for (int i = 0; i < (split ? 2 : 1); ++i)
         {
-          saved[i] = make_undo_text (ranges[i].start, ranges[i].start_byte,
-                                     ranges[i].end, ranges[i].end_byte, NULL);
+          update_buffer_properties (i ? start2 : start1,
+                                    !i && split ? end1 : end2);
           if (current_buffer != XBUFFER (buf) || version != CHARS_MODIFF
               || start1 < BEGV || end2 > ZV)
             error ("Transposition target changed during undo recording");
@@ -6361,13 +6371,10 @@ ring.  */)
       }
 
   mark_text_modified (start1, end2);
-  if (!EQ (BVAR (current_buffer, undo_list), Qt))
-    for (int i = 0; i < count; ++i)
-      {
-        record_delete (ranges[i].start, saved[i], false);
-        record_insert (ranges[i].start, ranges[i].end - ranges[i].start);
-      }
+  record_transposition (start1, end1, start2, end2, !NILP (leave_markers));
 
+  /* Clear intervals without recording property edits.  The inverse
+     permutation moves all the grafted properties back with the text.  */
   cur_intv = buffer_intervals (current_buffer);
   tmp_interval1 = copy_intervals (cur_intv, start1, len1);
   tmp_interval2 = copy_intervals (cur_intv, start2, len2);
@@ -6378,23 +6385,20 @@ ring.  */)
     {
       tmp_interval3 = validate_interval_range (buf, &startr1, &endr1, 0);
       if (tmp_interval3)
-	set_text_properties_1 (startr1, endr1, Qnil, buf, tmp_interval3);
+	set_text_properties_1 (startr1, endr1, Qnil, Qnil, tmp_interval3);
 
       tmp_interval3 = validate_interval_range (buf, &startr2, &endr2, 0);
       if (tmp_interval3)
-	set_text_properties_1 (startr2, endr2, Qnil, buf, tmp_interval3);
+	set_text_properties_1 (startr2, endr2, Qnil, Qnil, tmp_interval3);
     }
   else
-    /* Regions have different length, character-wise.  Handle undo and
-       text properties for both regions as one long piece of text
-       spanning both regions and the mid.  But while doing so, save the
-       intervals of the mid to later restore them in their new
-       position.  */
+    /* The middle moves too.  Save its properties before clearing
+       the full range and graft them at their new position below.  */
     {
       tmp_interval_mid = copy_intervals (cur_intv, end1, len_mid);
       tmp_interval3 = validate_interval_range (buf, &startr1, &endr2, 0);
       if (tmp_interval3)
-	set_text_properties_1 (startr1, endr2, Qnil, buf, tmp_interval3);
+	set_text_properties_1 (startr1, endr2, Qnil, Qnil, tmp_interval3);
     }
 
 #ifdef EMACS_CORE
@@ -6465,8 +6469,6 @@ ring.  */)
 
   if (NILP (leave_markers))
     {
-      /* FIXME: Since the undo info doesn't record the transposition as its own
-	 operation, we won't enjoy 'transpose_markers' during undo :-(  */
       struct emacs_transposition chars = {start1, end1, start2, end2};
       struct emacs_transposition bytes = {
         start1_byte, end1_byte, start2_byte, end2_byte

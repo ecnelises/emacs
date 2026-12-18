@@ -740,6 +740,40 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
     (princ (format "%d MiB %s %.3f ms materialized=%d/5\n"
                    mib op (nth 2 (sort samples #'<)) copies))))
 
+(defun core-benchmark-transpose-undo (mib)
+  "Exchange unequal ends around MIB MiB of Han text and undo."
+  (let* ((n (ash mib 18))
+         (body (make-string n ?𠀀))
+         (gc-cons-threshold most-positive-fixnum)
+         (undo-outer-limit nil))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert "漢" body "ab한")
+        (let ((m (copy-marker (/ n 2))))
+          (buffer-enable-undo)
+          (garbage-collect)
+          (let ((start (current-time)))
+            (transpose-regions 1 2 (+ n 2) (+ n 5))
+            (let ((edit (* 1000 (float-time (time-since start))))
+                  (chars 0))
+              (unless (and (= m (+ 2 (/ n 2)))
+                           (equal (buffer-substring 1 4) "ab한")
+                           (= (char-before (point-max)) ?漢))
+                (error "Incorrect exchange"))
+              (dolist (entry buffer-undo-list)
+                (when (undo-text-p (car-safe entry))
+                  (cl-incf chars (undo-text-length (car entry)))))
+              (setq start (current-time))
+              (primitive-undo 1 buffer-undo-list)
+              (let ((undo (* 1000 (float-time (time-since start)))))
+                (unless (and (= (char-after 1) ?漢)
+                             (equal (buffer-substring 2 (+ n 2)) body)
+                             (equal (buffer-substring (+ n 2) (point-max)) "ab한")
+                             (internal--buffer-view-deferred-p))
+                  (error "Incorrect inverse exchange"))
+                (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
+                               mib edit undo chars (marker-position m)))))))))))
+
 (defun core-benchmark-transpose (&optional mib)
   "Exchange unequal ends of MIB (default 4) MiB of Han with 32 fixed markers."
   (dotimes (_ 3)

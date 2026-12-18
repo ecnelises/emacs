@@ -3926,6 +3926,23 @@ list can be applied to the current buffer."
        ;; on finding them after (TEXT . POS) elements
        ((markerp (car-safe undo-elt))
         nil)
+       ;; An inverse exchange must move all three spans together.  If
+       ;; only part is selected, older positions within the exchange
+       ;; no longer refer to the same text.  Stop at that boundary.
+       ((pcase undo-elt
+          (`(apply transpose-regions ,a ,b ,c ,d ,fixed)
+           (let* ((spans (undo--mapped-spans a d undo-deltas))
+                  (left (caar spans))
+                  (right (cadr (car (last spans)))))
+             (cond
+              ((or (null spans) (<= right start) (<= end left)))
+              ((and (null (cdr spans)) (= (- right left) (- d a))
+                    (<= start left right end))
+               (push `(apply transpose-regions ,left ,(+ left (- b a))
+                             ,(- right (- d c)) ,right ,fixed)
+                     selective-list))
+              (t (setq ulist nil))))
+           t)))
        ;; Clip the declared bounds and the inverse arguments together.
        ((pcase undo-elt
           (`(apply 0 ,beg ,stop ,(and op (or 'subst-char-in-region

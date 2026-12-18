@@ -1563,6 +1563,73 @@
     (primitive-undo 1 buffer-undo-list)
     (should (equal (buffer-string) "abcdef"))))
 
+(ert-deftest core-snapshot-transpose-inverse ()
+  ;; Every ordered quadruple, including empty ends and adjacent spans.
+  (dolist (fixed '(nil t))
+    (cl-loop for a from 1 to 7 do
+      (cl-loop for b from a to 7 do
+        (cl-loop for c from b to 7 do
+          (cl-loop for d from c to 7
+                   unless (and (= b c) (or (= a b) (= c d))) do
+            (with-temp-buffer
+              (insert "a漢𠀀か한b")
+              (put-text-property 2 5 'face 'bold)
+              (put-text-property 4 7 'test 'end)
+              (goto-char 4)
+              (let* ((text (buffer-string))
+                     (positions (number-sequence 1 7))
+                     (marks (mapcar #'copy-marker positions))
+                     (bytes (mapcar #'position-bytes positions)))
+                (buffer-enable-undo)
+                (transpose-regions a b c d fixed)
+                (let ((after (buffer-string))
+                      (moved (mapcar #'marker-position marks))
+                      (later (copy-marker (nth 3 marks) t)))
+                  (should (equal buffer-undo-list
+                                 `((apply transpose-regions ,a ,(+ a (- d c))
+                                          ,(- d (- b a)) ,d ,fixed))))
+                  (undo-boundary)
+                  (undo-only 1)
+                  (should (equal-including-properties (buffer-string) text))
+                  (should (= later (point) 4))
+                  (should (equal (mapcar #'marker-position marks) positions))
+                  (should (equal (mapcar #'position-bytes marks) bytes))
+                  (undo-redo 1)
+                  (should (equal-including-properties (buffer-string) after))
+                  (should (equal (mapcar #'marker-position marks) moved)))))))))))
+
+(ert-deftest core-snapshot-transpose-stale-inverse ()
+  (with-temp-buffer
+    (insert "a漢bc")
+    (buffer-enable-undo)
+    (transpose-regions 1 2 3 5)
+    (let ((before-change-functions
+           (list (lambda (&rest _)
+                   (goto-char 1)
+                   (delete-char 1)
+                   (insert "前")))))
+      (should-error (primitive-undo 1 buffer-undo-list)))
+    (should (equal (buffer-string) "前c漢a"))))
+
+(ert-deftest core-snapshot-transpose-selective ()
+  (with-temp-buffer
+    (insert "前a漢bc後")
+    (buffer-enable-undo)
+    (upcase-region 2 3)
+    (undo-boundary)
+    (transpose-regions 2 3 4 6)
+    (undo-boundary)
+    (goto-char 1)
+    (insert "𠀀")
+    (undo-boundary)
+    ;; The shifted exchange is indivisible.  The earlier case record
+    ;; would change unrelated text if applied to its old coordinates.
+    (should (equal (undo-make-selective-list 3 4) '(nil)))
+    (let ((entries (cdr (undo-make-selective-list 3 7))))
+      (should (equal (car entries) '(apply transpose-regions 3 5 6 7 nil)))
+      (primitive-undo 1 entries)
+      (should (equal (buffer-string) "𠀀前A漢bc後")))))
+
 (ert-deftest core-snapshot-transpose-indirect-undo ()
   (with-temp-buffer
     (buffer-enable-undo)
@@ -1586,6 +1653,7 @@
                                (concat "前ab한" (make-string 350000 ?あ) "漢後"))))
               (undo-boundary)
               (undo-only 1)
+              (should (= base-mark 2))
               (should (internal--buffer-view-deferred-p))
               (widen)
               (should (equal (buffer-string) original))))

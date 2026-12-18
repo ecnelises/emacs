@@ -301,6 +301,23 @@ record_scalar_change (ptrdiff_t beg, ptrdiff_t byte, ptrdiff_t width)
   record_insert (beg, 1);
 }
 
+/* Undo by exchanging the post-edit ranges.  Use short apply because
+   the first character (and hence a marker on it) moves with the text.  */
+void
+record_transposition (ptrdiff_t a, ptrdiff_t b, ptrdiff_t c, ptrdiff_t d,
+                      bool fixed)
+{
+  if (EQ (BVAR (current_buffer, undo_list), Qt))
+    return;
+  prepare_record ();
+  record_point (-1);
+  Lisp_Object entry = CALLN (Flist, Qapply, Qtranspose_regions,
+                             make_fixnum (a), make_fixnum (a + (d - c)),
+                             make_fixnum (d - (b - a)), make_fixnum (d),
+                             fixed ? Qt : Qnil);
+  bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
+}
+
 #ifdef EMACS_CORE
 /* An equal-width substitution leaves markers and properties in place.
    Replay its inverse over exactly the matches, never across intervening
@@ -711,6 +728,7 @@ syms_of_undo (void)
 
   /* Marker for function call undo list elements.  */
   DEFSYM (Qapply, "apply");
+  DEFSYM (Qtranspose_regions, "transpose-regions");
   DEFSYM (Qsubst_char_in_region, "subst-char-in-region");
   DEFSYM (Qinternal__undo_translation, "internal--undo-translation");
 
