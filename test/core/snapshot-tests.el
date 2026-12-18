@@ -4265,6 +4265,35 @@
             (let ((inhibit-eol-conversion t))
               (should (equal text (decode-coding-region 2 (point-max) coding t))))))))))
 
+(ert-deftest core-snapshot-charset-endings ()
+  ;; Derive properties from the LF decoder before removing any CR.
+  ;; A split pair must not displace later charset boundaries.
+  (dolist (base '(japanese-shift-jis chinese-big5 iso-latin-1))
+    (let* ((unix (coding-system-change-eol-conversion base 0))
+           (letter (if (eq base 'iso-latin-1) "é" "界"))
+           (extra (if (eq base 'japanese-shift-jis) "ｶ" letter)))
+      (dolist (prefix (list letter "a"))
+        (dolist (suffix '("\n" "!" "\r\n"))
+          (let* ((text (concat prefix (make-string 16372 ?x) "\r" suffix
+                               letter (make-string 16380 ?x) extra "\r\n"
+                               letter "\r\r\n" extra "\r"))
+                 (raw (encode-coding-string text unix))
+                 (original (decode-coding-string raw unix)))
+            (dolist (eol '(1 2))
+              (let* ((codec (coding-system-change-eol-conversion base eol))
+                     (actual (decode-coding-string raw codec))
+                     (expected
+                      (if (= eol 2)
+                          (subst-char-in-string ?\r ?\n original)
+                        (with-temp-buffer
+                          (insert original)
+                          (goto-char 1)
+                          (while (search-forward "\r\n" nil t)
+                            (delete-region (- (point) 2) (1- (point))))
+                          (buffer-string)))))
+                (ert-info ((format "%s %s %S" codec prefix suffix))
+                  (should (equal-including-properties actual expected)))))))))))
+
 (ert-deftest core-snapshot-ccl-endings ()
   ;; CCL can generate line breaks absent from the input.  Its final
   ;; CR must survive even if the preceding pair ends an output batch.

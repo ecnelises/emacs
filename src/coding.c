@@ -6991,6 +6991,74 @@ struct decoded_endings
 static enum emacs_utf8_eol region_eol_format (struct coding_system *);
 #endif
 
+static bool
+decode_more_p (const struct coding_system *coding)
+{
+  return (coding->result == CODING_RESULT_INSUFFICIENT_DST
+          || (coding->consumed < coding->src_bytes
+              && (coding->result == CODING_RESULT_SUCCESS
+                  || coding->result == CODING_RESULT_INVALID_SRC)));
+}
+
+#ifdef EMACS_CORE
+/* The charset, Shift-JIS and Big5 decoders emit runs of scalar values
+   followed by [-4, mask, length, id].  A run can have an unannotated
+   ASCII prefix.  Compact before publishing either text or properties.
+   Return a trailing CR and its optional property for the next batch.  */
+static int
+compact_charset_lines (struct coding_system *coding, int pending[5])
+{
+  int *src = coding->charbuf, *out = src;
+  int *end = src + coding->charbuf_used;
+  int held = 0;
+  coding->annotated = false;
+  while (src < end)
+    {
+      int *tag = src;
+      while (tag < end && *tag >= 0)
+        ++tag;
+      eassert (tag == end || (end - tag >= 4 && tag[0] == -4
+                              && tag[1] == CODING_ANNOTATE_CHARSET_MASK
+                              && tag[2] >= 0 && tag[2] <= tag - src));
+      int *after = tag == end ? end : tag + 4;
+      int *start = tag == end ? end : tag - tag[2];
+      int length = 0;
+      for (; src < tag; ++src)
+        {
+          if (*src == '\r')
+            {
+              int *next = src + 1 < tag ? src + 1 : after;
+              if (next < end && *next == '\n')
+                continue;
+              if (next == end && decode_more_p (coding))
+                {
+                  pending[held++] = '\r';
+                  if (src >= start)
+                    {
+                      memcpy (pending + 1, tag, 4 * sizeof *tag);
+                      pending[3] = 1;
+                      held += 4;
+                    }
+                  continue;
+                }
+            }
+          length += src >= start;
+          *out++ = *src;
+        }
+      if (length)
+        {
+          memmove (out, tag, 4 * sizeof *tag);
+          out[2] = length;
+          out += 4;
+          coding->annotated = true;
+        }
+      src = after;
+    }
+  coding->charbuf_used = out - coding->charbuf;
+  return held;
+}
+#endif
+
 static int
 produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 	       bool last_block, struct detection_input *input,
@@ -7123,7 +7191,7 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 #ifdef EMACS_CORE
   if (endings->format != EMACS_UTF8_AUTO && produced)
     {
-      eassert (!coding->annotated);
+      eassert (!coding->annotated || endings->format == EMACS_UTF8_CR);
       unsigned char *batch = coding->destination + coding->produced;
       ptrdiff_t used = produced;
       if (endings->format == EMACS_UTF8_CRLF && batch[used - 1] == '\r')
@@ -7214,11 +7282,11 @@ produce_charset (struct coding_system *coding, int *charbuf, ptrdiff_t pos)
    size, and that is the largest value.  */
 #define MAX_CHARBUF_EXTRA_SIZE ((MAX_ANNOTATION_LENGTH * 3) + 1)
 
-#define ALLOC_CONVERSION_WORK_AREA(coding, size)		\
+#define ALLOC_CONVERSION_WORK_AREA(coding, size, extra)		\
   do {								\
     ptrdiff_t units = min ((size) + MAX_CHARBUF_EXTRA_SIZE,	\
 			   MAX_CHARBUF_SIZE);			\
-    coding->charbuf = SAFE_ALLOCA (units * sizeof (int));	\
+    coding->charbuf = SAFE_ALLOCA ((units + (extra)) * sizeof (int));	\
     coding->charbuf_size = units;				\
   } while (0)
 
@@ -7343,7 +7411,10 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   coding->chars_at_source = 0;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
 
-  ALLOC_CONVERSION_WORK_AREA (coding, coding->src_bytes);
+  /* A deferred CR plus a charset tag must not reduce the next batch:
+     changing a decoder boundary changes the charset of ASCII suffixes.  */
+  enum { charset_prefix = 5 };
+  ALLOC_CONVERSION_WORK_AREA (coding, coding->src_bytes, charset_prefix);
 
   attrs = CODING_ID_ATTRS (coding->id);
   translation_table = get_translation_table (attrs, 0, NULL);
@@ -7351,12 +7422,23 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   struct decoded_endings endings = {0};
   bool normalized = false;
 #ifdef EMACS_CORE
-  /* Only these decoders never emit annotations in pre-conversion
-     coordinates.  Unknown EOL styles still require a detection pass.  */
+  /* Charset tags count input scalars.  Translation can merge or expand
+     those scalars, so retain the final pass for translated properties.
+     A CR-only conversion never changes the number of positions.  */
+  bool charset_runs = (coding->decoder == decode_coding_charset
+                       || coding->decoder == decode_coding_sjis
+                       || coding->decoder == decode_coding_big5);
+  bool compact_lines = (charset_runs && NILP (translation_table)
+                        && coding->dst_multibyte
+                        && region_eol_format (coding) == EMACS_UTF8_CRLF);
+  normalized = compact_lines;
+  int pending[charset_prefix];
+  /* Unknown EOL styles still require a detection pass.  */
   if (coding->decoder == decode_coding_utf_8
       || coding->decoder == decode_coding_utf_16
       || coding->decoder == decode_coding_raw_text
-      || coding->decoder == decode_coding_ccl)
+      || coding->decoder == decode_coding_ccl
+      || (charset_runs && region_eol_format (coding) == EMACS_UTF8_CR))
     {
       enum emacs_utf8_eol format = region_eol_format (coding);
       if (format == EMACS_UTF8_CRLF || format == EMACS_UTF8_CR)
@@ -7384,7 +7466,16 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
         .reader = reader, .start = reader ? coding->src_pos_byte : 0,
         .data = coding->source, .multibyte = coding->src_multibyte
       };
+#ifdef EMACS_CORE
+      if (compact_lines)
+        coding->charbuf_size += carryover;
+#endif
       coding->decoder (coding, &input);
+#ifdef EMACS_CORE
+      if (compact_lines)
+        coding->charbuf_size -= carryover;
+      int held = compact_lines ? compact_charset_lines (coding, pending) : 0;
+#endif
       coding_set_destination (coding);
       carryover = produce_chars (coding, translation_table, 0, &input, &endings);
       /* Raw text consumes the block in one pass.  Conversion to unibyte
@@ -7397,11 +7488,16 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       for (i = 0; i < carryover; i++)
 	coding->charbuf[i]
 	  = coding->charbuf[coding->charbuf_used - carryover + i];
+#ifdef EMACS_CORE
+      if (held)
+        {
+          eassert (!carryover && held <= coding->charbuf_size);
+          memcpy (coding->charbuf, pending, held * sizeof *pending);
+          carryover = held;
+        }
+#endif
     }
-  while (coding->result == CODING_RESULT_INSUFFICIENT_DST
-	 || (coding->consumed < coding->src_bytes
-	     && (coding->result == CODING_RESULT_SUCCESS
-		 || coding->result == CODING_RESULT_INVALID_SRC)));
+  while (decode_more_p (coding));
 
   if (carryover > 0)
     {
@@ -7821,7 +7917,7 @@ encode_coding (struct coding_system *coding)
   coding->produced = coding->produced_char = 0;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
 
-  ALLOC_CONVERSION_WORK_AREA (coding, coding->src_chars);
+  ALLOC_CONVERSION_WORK_AREA (coding, coding->src_chars, 0);
 
   if (coding->encoder == encode_coding_ccl)
     {

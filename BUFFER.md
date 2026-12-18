@@ -5662,9 +5662,7 @@ The insertion and undo counts use the compacted bytes and characters.
 
 This removes one buffer deletion per CRLF from these paths. The general
 decoder still needs writable output staging. Unresolved EOL detection
-and decoders that can attach charset or composition properties still
-use the final buffer pass. Converting those annotations requires mapping
-their positions through the compacted output. No changes to Elisp or
+and composition-bearing decoders still use the final buffer pass. No changes to Elisp or
 Scheme callers are required.
 
 Run the following on macOS with the Terminal build. The fixture decodes
@@ -5685,6 +5683,41 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -
 
 The LF controls bypass conversion. UTF-8 LF was about 5% slower in
 this run. These measurements exclude disk reads and display.
+
+### Charset properties across decoded line breaks
+
+For multibyte destinations without a translation table, Shift-JIS, Big5
+and the generic charset decoder compact CRLF in the scalar work area.
+Each charset record describes a suffix of the preceding run. Its length
+counts only retained scalars inside that suffix. A CR at a batch boundary
+can carry a four-integer charset record into the next batch. Reserve those
+five slots separately so that later ASCII runs keep the same properties.
+CR-only conversion preserves positions and can use the byte compactor.
+Translated CRLF, unibyte CRLF and composition annotations still need
+the final buffer pass.
+
+The test `core-snapshot-charset-endings` checks text properties against
+a Unix decode followed by explicit edits, including a second batch
+boundary. A separate comparison with 11f26c6ad47 on 160 mixed byte
+inputs across five encodings matched text and charset values. In 15
+cases printed strings differed only in adjacent intervals with identical
+properties. Elisp and Scheme callers can keep their existing decoding
+calls. Compare text and properties instead of serialized interval splits.
+
+Run the following in the macOS Terminal build. Each trial decodes 50,000
+lines and checks the text and initial charset. Times are milliseconds,
+taking the median of five trials per process and the median across
+three alternating process pairs.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-charset-eol-benchmark
+```
+
+| Encoding | CRLF at 11f26c6ad47 | CRLF now | LF before | LF now |
+| --- | ---: | ---: | ---: | ---: |
+| Shift-JIS | 2.902 | 1.191 | 0.955 | 0.912 |
+| Big5 | 2.869 | 1.209 | 0.956 | 0.935 |
+| Latin-1 | 2.482 | 0.874 | 0.608 | 0.597 |
 
 ### Independent file decoder input
 
