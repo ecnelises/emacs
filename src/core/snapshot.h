@@ -491,6 +491,15 @@ bool emacs_rope_binary_equal (const struct emacs_rope *, const struct emacs_rope
 struct emacs_rope *emacs_rope_binary_transpose (const struct emacs_rope *,
                                                struct emacs_transposition,
                                                size_t *allocated);
+/* Byte translation, optionally carrying word state between leaves.
+   Supply 256 entries for a stateless map or two rows of 256 for
+   contextual casing.  Initial state is false.  */
+struct emacs_byte_step { unsigned char byte; bool inword, changed; };
+struct emacs_byte_changes { size_t first, after, count; };
+struct emacs_rope *emacs_rope_binary_map (
+  const struct emacs_rope *, size_t start, size_t end,
+  const struct emacs_byte_step *table, bool contextual,
+  struct emacs_byte_changes *, size_t *allocated);
 struct emacs_rope *emacs_rope_binary_substitute (
   const struct emacs_rope *, size_t start, size_t end,
   unsigned char from, unsigned char to, size_t *first, size_t *after,

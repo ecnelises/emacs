@@ -8095,3 +8095,45 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 Editor tests compare 64 seeded selections with both a raw destination
 and independently masked character values. Separate tests cover
 narrowing, undo, properties, markers, raw splits and output leaf seams.
+
+## Binary case conversion and translation
+
+Binary versions now map byte intervals directly, including intervals
+inside a UTF-8 sequence. A two-row table carries word state between
+leaves for capitalization. Stateless mappings try 64 ASCII bytes at
+a time. Other input uses the byte table, including NUL and high bytes.
+Only changed leaves get new payloads. ASCII edits that preserve line
+breaks reuse the leaf's position summaries.
+
+The editor prepares the case and syntax tables before entering the
+native mapper. Translation batches literal replacements and records
+per-byte undo against the original root. Observable hooks, properties
+and variable-length rules keep incremental translation. A single-byte
+write there also publishes a binary splice. Dense incremental translation
+can still create many versions. Explicitly unindexed buffers keep their
+raw writer. No Elisp or Scheme migration is required.
+
+Run the same driver with each Terminal executable, alternating old and
+new in ABBAAB order. Each process reports the median of nine fresh
+buffers per operation, excluding setup and verification.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  -f core-benchmark-binary-map
+```
+
+Median of three process medians in ms on arm64, starting at bd0b480c5be.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Uppercase two bytes in 4 MiB | 0.225 | 0.009 |
+| Uppercase 4 MiB of lowercase ASCII ending in NUL | 2.952 | 0.653 |
+| Uppercase 4 MiB with one lowercase letter | 2.527 | 0.216 |
+| Translate 64 KiB with a byte string table | 5.971 | 0.011 |
+
+The deferred view survived 108 of 108 operations, up from zero. These
+timings exclude undo and hooks. An initial scalar implementation took
+7.614 ms for dense uppercase. The ASCII block path removed that regression.
+Native tests check copy bounds, unchanged slices, state at leaf boundaries
+and preservation of the original root. Editor tests cover restrictions,
+custom word and case tables, hooks, undo, redo and embedded binary data.

@@ -4065,11 +4065,74 @@ map_translation_run (void *data, struct emacs_utf8_chunk input,
   return (struct emacs_utf8_chunk) {run->scratch, out - run->scratch + tail};
 }
 
+/* Only batch literal byte replacements.  Callbacks and variable-width
+   rules need to observe intermediate versions.  */
+static ptrdiff_t
+translate_binary_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
+{
+  struct Lisp_Snapshot *next = begin_splice_edit ();
+  if (!next)
+    return -1;
+  struct emacs_byte_step steps[256];
+  for (int ch = 0; ch < 256; ++ch)
+    {
+      Lisp_Object val = translation_value (table, ch, false);
+      if (VECTORP (val) || CONSP (val)
+          || (!STRINGP (table) && CHARACTERP (val) && !ASCII_CHAR_P (XFIXNUM (val))
+              && XFIXNUM (val) != ch))
+        return -1;
+      int byte = CHARACTERP (val) ? XFIXNUM (val) : ch;
+      steps[ch] = (struct emacs_byte_step) {byte, false, ch != byte};
+    }
+  struct emacs_byte_changes changes;
+  size_t allocated;
+  next->rope = emacs_rope_binary_map (buffer_binary_rope (current_buffer),
+                                      start - BEG, end - BEG, steps, false,
+                                      &changes, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (end - start);
+      return -1;
+    }
+  Lisp_Object candidate = detached_snapshot (next, allocated);
+  if (!changes.count)
+    return 0;
+  ptrdiff_t from = BEG + changes.first, to = BEG + changes.after;
+#ifdef HAVE_TREE_SITTER
+  struct ts_linecol first = treesit_linecol_maybe (from, from,
+                                                   BUF_TS_LINECOL_POINT (current_buffer));
+  struct ts_linecol last = treesit_linecol_maybe (to, to, first);
+#endif
+  if (!EQ (BVAR (current_buffer, undo_list), Qt))
+    {
+      /* Keep the incremental undo order without publishing a fresh
+         version for each byte.  Batching excludes access callbacks.  */
+      specpdl_ref refs = SPECPDL_INDEX ();
+      record_gc_roots (&candidate, 1);
+      struct text_reader reader = storage_reader_for (current_buffer);
+      for (ptrdiff_t pos = from; pos < to; ++pos)
+        if (steps[*text_reader_at (&reader, pos)].changed)
+          record_scalar_change (pos, pos, 1);
+      unbind_to (refs, Qnil);
+    }
+  note_prepared_change (start);
+  publish_buffer_splice (candidate);
+#ifdef HAVE_TREE_SITTER
+  treesit_record_change (from, to, to, first, last, to);
+#endif
+  signal_after_change (from, to - from, to - from);
+  update_compositions (from, to, CHECK_ALL);
+  return changes.count;
+}
+
 static ptrdiff_t
 translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
 {
   if (!can_batch_text_changes ())
     return -1;
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return translate_binary_rope (table, start, end);
   struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (!next)
     return -1;
@@ -4154,7 +4217,8 @@ translate_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width)
                                                    BUF_TS_LINECOL_POINT (current_buffer));
   struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
 #endif
-  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
+  struct Lisp_Snapshot *next = NILP (BVAR (current_buffer, enable_multibyte_characters))
+    ? begin_splice_edit () : begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
   Lisp_Object candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1, false);
   if (NILP (candidate))
     {
@@ -4199,7 +4263,7 @@ It returns the number of characters changed.  */)
       || multibyte != !NILP (BVAR (target, enable_multibyte_characters)))
     error ("Buffer changed during translation");
   mark_text_modified (pos, limit);
-  if (multibyte && pos < limit)
+  if (pos < limit)
     {
       ptrdiff_t n = translate_rope (table, pos, limit);
       if (n >= 0)

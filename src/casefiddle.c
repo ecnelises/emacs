@@ -29,6 +29,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "commands.h"
 #include "syntax.h"
 #include "composite.h"
+#include "core/snapshot.h"
 #include "keymap.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
@@ -455,8 +456,14 @@ do_casify_unibyte_region (struct casing_context *ctx,
   /* The only state carried between single-byte conversions is whether
      the preceding character was in a word.  Derive both transitions
      from this buffer's tables once per large selection.  */
-  struct step { unsigned char byte; bool inword, changed; } table[2][256];
+  struct emacs_byte_step table[512];
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *next = begin_splice_edit ();
+#endif
   bool use_table = end - *startp >= 2048;
+#ifdef EMACS_CORE
+  use_table |= next != NULL;
+#endif
   bool contextual = ctx->flag >= CASE_CAPITALIZE;
   if (use_table)
     for (int state = 0; state <= contextual; ++state)
@@ -466,11 +473,35 @@ do_casify_unibyte_region (struct casing_context *ctx,
           copy.inword = state;
           int ch = make_char_multibyte (byte);
           int cased = case_single_character (&copy, ch);
-          table[state][byte] = (struct step) {
+          table[state * 256 + byte] = (struct emacs_byte_step) {
             make_char_unibyte (cased), contextual && copy.inword, cased != ch
           };
         }
 
+#ifdef EMACS_CORE
+  if (next)
+    {
+      struct emacs_byte_changes changes;
+      size_t allocated;
+      next->rope = emacs_rope_binary_map (buffer_binary_rope (current_buffer),
+                                          *startp - BEG, end - BEG, table,
+                                          contextual, &changes, &allocated);
+      if (!next->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (end - *startp);
+          emacs_abort ();
+        }
+      Lisp_Object candidate = detached_snapshot (next, allocated);
+      note_prepared_change (*startp);
+      publish_buffer_splice (candidate);
+      *startp = changes.count ? BEG + (ptrdiff_t) changes.first : -1;
+      *endp = BEG + changes.after;
+      return 0;
+    }
+#endif
+  prepare_unindexed_write ();
+  note_prepared_change (*startp);
   unsigned char block[1024];
   for (ptrdiff_t pos = *startp; pos < end; )
     {
@@ -481,7 +512,7 @@ do_casify_unibyte_region (struct casing_context *ctx,
         {
           if (use_table)
             {
-              struct step step = table[ctx->inword][block[i]];
+              struct emacs_byte_step step = table[ctx->inword * 256 + block[i]];
               ctx->inword = step.inword;
               if (!step.changed)
                 continue;
@@ -508,6 +539,8 @@ do_casify_unibyte_region (struct casing_context *ctx,
       pos += n;
     }
 
+  if (first >= 0)
+    note_in_place_change (first);
   *startp = first;
   *endp = last;
   return 0;
@@ -976,13 +1009,16 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
           record_case_input (start, end);
           whole_undo = true;
         }
-      prepare_unindexed_write ();
-      note_prepared_change (start);
-      added = NILP (BVAR (current_buffer, enable_multibyte_characters))
-        ? do_casify_unibyte_region (&ctx, &start, &end)
-        : do_casify_multibyte_region (&ctx, &start, &end);
-      if (start >= 0)
-        note_in_place_change (start);
+      if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        added = do_casify_unibyte_region (&ctx, &start, &end);
+      else
+        {
+          prepare_unindexed_write ();
+          note_prepared_change (start);
+          added = do_casify_multibyte_region (&ctx, &start, &end);
+          if (start >= 0)
+            note_in_place_change (start);
+        }
     }
   if (whole_undo)
     record_insert (orig_start, orig_end - orig_start + added);

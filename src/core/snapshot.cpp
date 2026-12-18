@@ -3616,6 +3616,112 @@ catch (...)
   }
 
 emacs_rope *
+emacs_rope_binary_map (const emacs_rope *source, size_t start, size_t end,
+                       const emacs_byte_step *table, bool contextual,
+                       emacs_byte_changes *changes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!source || !table || !changes || start > end || end > source->index.bytes ()
+        || source->index.mixed ())
+      return nullptr;
+    *changes = {end, end, 0};
+    const auto &index = source->index;
+    auto result = std::make_unique<emacs_rope> ();
+    result->binary_only = source->binary_only;
+    unsigned char ascii[128];
+    bool fast = !contextual && end - start >= 64;
+    if (fast)
+      for (unsigned ch = 0; ch < 128; ++ch)
+        {
+          ascii[ch] = table[ch].changed ? table[ch].byte : ch;
+          // The mask measures byte differences.  The caller can also
+          // report a casing change that projects back to the same byte.
+          if ((ascii[ch] == ch && table[ch].changed)
+              || (ch == '\n') != (ascii[ch] == '\n'))
+            fast = false;
+        }
+    size_t retained = 0;
+    bool inword = false;
+    for (size_t slot = index.locate (start); start < end; ++slot)
+      {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t base = entry.end - leaf.size;
+        size_t stop = std::min (entry.end, end) - base;
+        std::shared_ptr<unsigned char[]> data;
+        bool preserve = true;
+        auto writable = [&] (size_t first) {
+          if (!data)
+            {
+              data = std::make_shared_for_overwrite<unsigned char[]> (leaf.size);
+              std::memcpy (data.get (), leaf.data.get (), leaf.size);
+              changes->first = std::min (changes->first, base + first);
+            }
+          return data.get ();
+        };
+        size_t retry = 0;
+        for (size_t i = start - base; i < stop; )
+          {
+            if (fast && i >= retry && stop - i >= 64)
+              {
+                unsigned char block[64];
+                uint64_t mask;
+                if (emacs_ascii_map64 (leaf.data.get () + i, ascii, block, &mask))
+                  {
+                    if (mask)
+                      {
+                        std::memcpy (writable (i + std::countr_zero (mask)) + i, block, 64);
+                        changes->after = base + i + 64 - std::countl_zero (mask);
+                        changes->count += std::popcount (mask);
+                      }
+                    i += 64;
+                    continue;
+                  }
+                retry = i + 64;
+              }
+            unsigned char ch = leaf.data[i];
+            auto step = table[(contextual && inword ? 256 : 0) + ch];
+            inword = step.inword;
+            if (step.changed)
+              {
+                writable (i)[i] = step.byte;
+                preserve &= ch < 128 && step.byte < 128
+                  && (ch == '\n') == (step.byte == '\n');
+                changes->after = base + i + 1;
+                ++changes->count;
+              }
+            ++i;
+          }
+        if (data)
+          {
+            if (retained < slot)
+              result->index.retain (index, retained, slot);
+            retained = slot + 1;
+            result->copied += leaf.size;
+            if (preserve)
+              result->append ({std::move (data), leaf.prefixes, leaf.size,
+                               leaf.characters, leaf.lines, leaf.units, leaf.escapes, leaf.opaque});
+            else
+              append_binary_leaf (*result, std::move (data), leaf.size);
+          }
+        start = entry.end;
+      }
+    if (!retained)
+      result->index.share (index);
+    else if (retained < index.size ())
+      result->index.retain (index, retained, index.size ());
+    result->local = true;
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
 emacs_rope_binary_substitute (const emacs_rope *source, size_t start, size_t end,
                               unsigned char from, unsigned char to,
                               size_t *first, size_t *after, size_t *allocated)

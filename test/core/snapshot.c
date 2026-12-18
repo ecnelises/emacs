@@ -3058,6 +3058,34 @@ binary_edits (void)
   struct emacs_rope *root = emacs_rope_binary_edit (
     seed, 0, n, NULL, n, seed, 0, &allocated);
   CHECK (root && !emacs_rope_copied (root));
+  struct emacs_byte_step steps[512] = {0};
+  struct emacs_byte_changes changes;
+  const size_t edge = EMACS_ROPE_BLOCK_BYTES;
+  steps['a'] = (struct emacs_byte_step) {'a', true, false};
+  steps[256 + 'a'] = (struct emacs_byte_step) {255, false, true};
+  CHECK (!emacs_rope_binary_map (root, n, n + 1, steps, true, &changes, &allocated));
+  struct emacs_rope *mapped = emacs_rope_binary_map (
+    root, edge - 1, edge + 2, steps, true, &changes, &allocated);
+  CHECK (mapped && changes.first == edge && changes.after == edge + 1
+         && changes.count == 1 && emacs_rope_copied (mapped) == edge);
+  CHECK (!emacs_rope_binary_utf8_p (mapped));
+  CHECK (emacs_rope_copy (mapped, 0, n, actual) && actual[edge] == 255);
+  actual[edge] = 'a';
+  CHECK (!memcmp (actual, bytes, n));
+  emacs_rope_release (mapped);
+  mapped = emacs_rope_binary_map (root, 0, n, steps, false, &changes, &allocated);
+  CHECK (mapped && !changes.count && !emacs_rope_copied (mapped));
+  CHECK (emacs_rope_copy (mapped, 0, n, actual) && !memcmp (actual, bytes, n));
+  emacs_rope_release (mapped);
+  steps['a'] = (struct emacs_byte_step) {'A', false, true};
+  mapped = emacs_rope_binary_map (root, edge - 7, edge + 128, steps, false,
+                                  &changes, &allocated);
+  CHECK (mapped && changes.first == edge - 7 && changes.after == edge + 128
+         && changes.count == 135 && emacs_rope_binary_utf8_p (mapped));
+  CHECK (emacs_rope_copy (mapped, 0, n, actual));
+  for (size_t i = 0; i < n; ++i)
+    CHECK (actual[i] == (i >= edge - 7 && i < edge + 128 ? 'A' : 'a'));
+  emacs_rope_release (mapped);
   size_t length = n;
   uint32_t state = 797;
   for (size_t i = 0; i < 1024; ++i)

@@ -104,6 +104,37 @@
     (princ (format "32768 markers median %.3f ms\n"
                    (* 1000 (nth 5 (sort times #'<)))))))
 
+(defun core-benchmark-binary-map ()
+  "Time byte maps on fresh binary versions and count retained views."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (table (apply #'unibyte-string (number-sequence 0 255))))
+    (aset table ?a ?A)
+    (dolist (op '(local full sparse translate))
+      (let* ((size (if (eq op 'translate) 65536 (* 4 1024 1024)))
+             (text (make-string size (if (eq op 'sparse) ?A ?a)))
+             (mid (/ size 2))
+             (retained 0) times)
+        (aset text mid ?a)
+        (aset text (1- size) 0)
+        (dotimes (_ 9)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (insert text)
+            (let ((start (current-time)))
+              (pcase op
+                ('local (upcase-region mid (+ mid 2)))
+                ('translate (translate-region-internal 1 (point-max) table))
+                (_ (upcase-region 1 (point-max))))
+              (push (* 1000 (float-time (time-since start))) times))
+            (when (internal--buffer-view-deferred-p t)
+              (setq retained (1+ retained)))
+            (unless (and (= (char-after (1+ mid)) ?A)
+                         (= (char-before (point-max)) 0)
+                         (= (char-after 1) (if (eq op 'local) ?a ?A)))
+              (error "Incorrect binary mapping"))))
+        (princ (format "%s %.4f ms retained %d/9\n"
+                       op (nth 4 (sort times #'<)) retained))))))
+
 (defun core-benchmark-unibyte-case ()
   "Measure binary case conversion across an interior storage split."
   (let* ((unit (unibyte-string ?a ?B ?c ?_ ?x 255 0 ?\s))

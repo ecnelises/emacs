@@ -63,7 +63,7 @@ begin_storage_edit (void)
 }
 
 /* Splices and byte-aware rewrites accept a binary version.  Keep it away from
-   scalar-based consumers such as case conversion and translation.  */
+   consumers that address the root by Unicode scalar offsets.  */
 static inline struct Lisp_Snapshot *
 begin_splice_edit (void)
 {
