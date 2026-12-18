@@ -195,7 +195,12 @@
           (princ (format "Scroll drawables=%S\n" (core-cocoa-metal-probe 'scroll-setup))
                  'external-debugging-output)
           (core-scroll-wait 0.5)
-          (dolist (hz '(60 120)) (core-scroll-sample hz lines)))
+          (if-let* ((rate (getenv "EMACS_BENCH_SCROLL_HZ")))
+              (progn
+                (unless (string-match-p "\\`[1-9][0-9]\\{0,2\\}\\'" rate)
+                  (error "Expected a scroll rate of 1 to 999 Hz"))
+                (core-scroll-sample (string-to-number rate) lines))
+            (dolist (hz '(60 120)) (core-scroll-sample hz lines))))
         (kill-emacs 0))
     (error
      (princ (format "Scroll failed %S\n" err) 'external-debugging-output)

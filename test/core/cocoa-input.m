@@ -300,7 +300,12 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                 : env->intern (env, "nil");
 }
 
+@protocol CoreMetalVerification
+- (dispatch_queue_t)verificationQueue;
+@end
+
 @protocol CoreBitmapLayer
+- (id<CoreMetalVerification>)metalPresenter;
 - (instancetype)initWithDoubleBuffered:(bool)flag;
 - (CGContextRef)getContext;
 - (CGContextRef)getTrackedContext;
@@ -390,21 +395,39 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
               [layer display];
           }
         else if (nargs && env->is_not_nil (env, args[0]))
-          for (int i = 0; i < 12; i++)
-            {
-              CGContextRef ctx = [layer getTrackedContext];
-              if (!ctx)
-                break;
-              CGContextSaveGState (ctx);
-              if (i == 0)
-                burst++;
-              CGContextSetRGBFillColor (ctx, i / 12.0, burst % 2, 0.75, 1);
-              NSRect rect = NSMakeRect (i * 13, (i % 3) * 17, 1, 8);
-              [layer noteWrite:rect];
-              CGContextFillRect (ctx, rect);
-              CGContextRestoreGState (ctx);
-              [layer display];
-            }
+          {
+            dispatch_queue_t queue = NULL;
+            if (env->eq (env, args[0], env->intern (env, "pressure")))
+              {
+                queue = [[layer metalPresenter] verificationQueue];
+                if (!queue)
+                  return env->intern (env, "nil");
+                dispatch_suspend (queue);
+              }
+            @try
+              {
+                for (int i = 0; i < 12; i++)
+                  {
+                    CGContextRef ctx = [layer getTrackedContext];
+                    if (!ctx)
+                      break;
+                    CGContextSaveGState (ctx);
+                    if (i == 0)
+                      burst++;
+                    CGContextSetRGBFillColor (ctx, i / 12.0, burst % 2, 0.75, 1);
+                    NSRect rect = NSMakeRect (i * 13, (i % 3) * 17, 1, 8);
+                    [layer noteWrite:rect];
+                    CGContextFillRect (ctx, rect);
+                    CGContextRestoreGState (ctx);
+                    [layer display];
+                  }
+              }
+            @finally
+              {
+                if (queue)
+                  dispatch_resume (queue);
+              }
+          }
         BOOL visible = display_visible (window);
         NSArray *status = [[layer metalStatus] arrayByAddingObject:@(visible)];
         /* Lisp calls can drain the autorelease pool mid-enumeration.  */

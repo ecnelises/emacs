@@ -7010,6 +7010,56 @@ not demonstrate a reduction in visible latency or justify switching
 the default Cocoa backend. Display scheduling and the cold first-use
 layout spike still need investigation.
 
+### Selecting the newest scene after drawable acquisition
+
+Each Metal presenter has one replaceable offer. The main thread publishes
+the source, scroll reader, scene, scroll plan and timing information as
+one immutable unit. The render queue takes it after `nextDrawable`
+returns. The lock only protects the pointer exchange. A replacement
+reuses the dispatched task and closes the older trace as coalesced.
+The new trace starts paying for drawable wait at its own offer time.
+Surface texture lookup is now part of encoding.
+
+Once taken, a pair remains pinned through GPU completion. If both slots
+have been taken, the main thread keeps one pending pair as before.
+The verification probe pauses a drained queue while offering 12 edits.
+One submission must survive, with 11 coalesced traces, a matching final
+serial and successful pixel readback. Application Elisp and Scheme need
+no changes.
+
+Use this revision's scroll driver for both builds. Run the following
+three times per build, alternating `9f8aad46005` and the new presenter.
+The first command exercises 60 and 120 requests per second. The second
+overloads the display at 240 requests per second.
+
+```sh
+EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll
+EMACS_BENCH_SCROLL_LINES=3 EMACS_BENCH_SCROLL_HZ=240 \
+  cmake --build out/cocoa --target bench-cocoa-scroll
+```
+
+Atlas on ARM64 macOS, active 597 × 508 window on an awake 120 Hz
+display. Each timing is the median of three process P95s in milliseconds.
+Presented counts span all three runs. The comparison ran the atlas
+command from the target directly for each app bundle.
+
+| Requests/s | Main before / after | Display interval before / after | Offer to display before / after | Presented before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 60 | 0.862 / 2.041 | 16.667 / 16.672 | 23.087 / 23.825 | 360 / 360 |
+| 120 | 0.835 / 1.246 | 16.667 / 8.334 | 59.060 / 30.445 | 338 / 360 |
+| 240 | 1.083 / 1.019 | 8.334 / 8.334 | 49.778 / 35.003 | 191 / 187 |
+
+At 120 requests/s the queue P95 fell from 17.277 to 0.025 ms. Visible
+latency varied from 24.05 to 65.92 ms before and 22.37 to 37.57 ms
+after. At 240 requests/s the new presenter coalesced four more offers
+and reduced latency in every trial. All offers were presented or
+coalesced. No trace was unresolved, duplicated or orphaned.
+
+The 60 and 120 Hz main-thread medians increased, and 60 Hz visible
+latency was slightly higher. Profile the cost of publishing offers
+under sustained input and repeat on larger windows. The compositor
+still adds substantial latency. Keep Cocoa as the default.
+
 ### Core Text fallback for supplementary ideographs
 
 Cocoa installs a single `mac-ct` rule for U+20000 through U+2FFFF in

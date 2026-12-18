@@ -83,6 +83,22 @@ copy_region (id<MTLBlitCommandEncoder> blit, id<MTLTexture> source,
        destinationSlice:0 destinationLevel:0 destinationOrigin:origin];
 }
 
+/* Publish the whole scene and its matching scroll history together.
+   Immutable once visible to the render queue.  */
+@interface EmacsMetalOffer : NSObject
+{
+@public
+  id source, reader;
+  EmacsMetalScene *scene;
+  NSUInteger serial;
+  struct jank_frame trace;
+  CFTimeInterval host;
+  struct emacs_scroll_plan move;
+}
+@end
+@implementation EmacsMetalOffer
+@end
+
 /* Each presenter belongs to one size and backing scale.  A resize
    detaches the entire generation, including any outstanding drawables.
    Only the main thread mutates the source list and the pending flag.  */
@@ -95,6 +111,7 @@ static NSUInteger repairErrors;
   CAMetalLayer *layer;
   id<MTLCommandQueue> commands;
   dispatch_queue_t render;
+  EmacsMetalOffer *waiting; /* Protected by @synchronized (self).  */
   NSMutableArray *busy;
   /* Busy writers and their optional scroll sources are paired by index.
      A surface can be both an older writer and a newer reader.  */
@@ -743,20 +760,25 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
-- (BOOL)encode:(id)source scene:(EmacsMetalScene *)scene serial:(NSUInteger)serial
-        scroll:(struct emacs_scroll_plan)move reader:(id)reader
-         trace:(struct jank_frame)trace host:(CFTimeInterval)host
+- (BOOL)encode:(EmacsMetalOffer *)offer drawable:(id<CAMetalDrawable>)drawable
+     requested:(uint64_t)requested
 {
-  uint64_t dequeued = trace.id ? jank_clock () : 0;
+  id source = offer->source, reader = offer->reader;
+  EmacsMetalScene *scene = offer->scene;
+  NSUInteger serial = offer->serial;
+  struct emacs_scroll_plan move = offer->move;
+  CFTimeInterval host = offer->host;
+  struct jank_frame trace = offer->trace;
+  /* A replacement can arrive during nextDrawable.  Charge it only
+     for the wait after its own offer.  */
+  uint64_t dequeued = MAX (requested, trace.start);
+  uint64_t acquired = trace.id ? jank_clock () : 0;
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
   size_t width = IOSurfaceGetWidth (surface), height = IOSurfaceGetHeight (surface);
   unsigned hits = 0;
   id<MTLTexture> texture = [self textureForSurface:surface hits:&hits];
   if (!texture)
     return NO;
-  uint64_t requested = trace.id ? jank_clock () : 0;
-  id<CAMetalDrawable> drawable = [layer nextDrawable];
-  uint64_t acquired = trace.id ? jank_clock () : 0;
   if (!drawable || drawable.texture.width != width || drawable.texture.height != height
       || width > UINT32_MAX || height > UINT32_MAX)
     return NO;
@@ -969,7 +991,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       uint64_t end = jank_clock ();
       dispatch_async (dispatch_get_main_queue (), ^{
         jank_publish (trace, JANK_RENDER_QUEUE, trace.start, dequeued);
-        jank_publish (trace, JANK_DRAWABLE, requested, acquired);
+        jank_publish (trace, JANK_DRAWABLE, dequeued, acquired);
         jank_publish (trace, JANK_RENDER_ENCODE, acquired, start);
         jank_publish (trace, JANK_SUBMIT, start, end);
       });
@@ -977,27 +999,69 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   return YES;
 }
 
+/* The verification probe can hold a drained queue across a burst
+   without relying on the window server's drawable recycling policy.  */
+- (dispatch_queue_t)verificationQueue
+{
+  return verify ? render : nil;
+}
+
 - (void)enqueueLatest
 {
-  id source = latest;
-  EmacsMetalScene *scene = latestScene;
-  NSUInteger serial = offered;
-  struct jank_frame trace = latestTrace;
-  CFTimeInterval host = latestHost;
-  id reader = pendingReader;
-  struct emacs_scroll_plan move = latestScroll;
-  [busy addObject:source];
-  [scrollReaders addObject:reader ?: NSNull.null];
+  EmacsMetalOffer *packet = [EmacsMetalOffer new];
+  packet->source = latest;
+  packet->reader = pendingReader;
+  packet->scene = latestScene;
+  packet->serial = offered;
+  packet->trace = latestTrace;
+  packet->host = latestHost;
+  packet->move = latestScroll;
+
+  EmacsMetalOffer *previous;
+  BOOL room = busy.count < 2;
+  @synchronized (self)
+    {
+      previous = waiting;
+      if (previous || room)
+        waiting = packet;
+    }
+  if (!previous && !room)
+    {
+      pending = YES;
+      return;
+    }
   pendingReader = nil;
   pending = NO;
+  if (previous)
+    {
+      /* Only the last pair can still be waiting.  Once the render
+         queue takes it, neither surface may change until finish.  */
+      NSUInteger index = busy.count - 1;
+      busy[index] = packet->source;
+      scrollReaders[index] = packet->reader ?: NSNull.null;
+      if (previous->trace.id)
+        jank_finish_frame (&traces, previous->trace.id, JANK_COALESCED,
+                           jank_clock (), 0);
+      coalesced++;
+      return;
+    }
+  [busy addObject:packet->source];
+  [scrollReaders addObject:packet->reader ?: NSNull.null];
   submitted++;
   dispatch_async (render, ^{
     @autoreleasepool
       {
-        if (![self encode:source scene:scene serial:serial scroll:move
-                      reader:reader trace:trace host:host])
+        uint64_t requested = jank_clock ();
+        id<CAMetalDrawable> drawable = [self->layer nextDrawable];
+        EmacsMetalOffer *offer;
+        @synchronized (self)
+          {
+            offer = self->waiting;
+            self->waiting = nil;
+          }
+        if (![self encode:offer drawable:drawable requested:requested])
           dispatch_async (dispatch_get_main_queue (), ^{
-            [self finish:source success:NO trace:trace];
+            [self finish:offer->source success:NO trace:offer->trace];
           });
       }
   });
@@ -1006,8 +1070,12 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
 - (void)submit:(IOSurfaceRef)surface scene:(EmacsMetalScene *)scene
         scroll:(struct emacs_scroll_plan)move drawStart:(uint64_t)drawStart
 {
-  if (pending && latestTrace.id)
-    jank_finish_frame (&traces, latestTrace.id, JANK_COALESCED, jank_clock (), 0);
+  if (pending)
+    {
+      if (latestTrace.id)
+        jank_finish_frame (&traces, latestTrace.id, JANK_COALESCED, jank_clock (), 0);
+      coalesced++;
+    }
   latestTrace = failed ? (struct jank_frame){0} : jank_capture_frame ();
   latestTrace.draw_start = drawStart;
   latestHost = latestTrace.id ? CACurrentMediaTime () : 0;
@@ -1020,13 +1088,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   latest = (__bridge id)surface;
   if (failed)
     parent.contents = latest;
-  else if (busy.count < 2)
-    [self enqueueLatest];
   else
-    {
-      if (pending)
-        coalesced++;
-      pending = YES;
-    }
+    [self enqueueLatest];
 }
 @end
