@@ -1876,13 +1876,15 @@ treesit_retire_job (struct Lisp_TS_Parser *p, enum jank_kind outcome)
 #endif
 
 DEFUN ("treesit-parser-prefetch", Ftreesit_parser_prefetch,
-       Streesit_parser_prefetch, 1, 2, 0,
+       Streesit_parser_prefetch, 1, 3, 0,
        doc: /* Prepare PARSER's next syntax tree on an immutable buffer revision.
 Return `pending' while running, `ready' when finished, or nil when
 unavailable or stale.  With CHECK-ONLY non-nil, never start new work.
+With REPORT-BUSY non-nil, return `busy' if a cancelled worker still
+occupies the parser.  Retry later to submit the current revision.
 The next ordinary node request installs a matching result and invokes
 notifiers on the editor thread.  It can fall back to synchronous parsing.  */)
-  (Lisp_Object parser, Lisp_Object check_only)
+  (Lisp_Object parser, Lisp_Object check_only, Lisp_Object report_busy)
 {
   treesit_check_parser (parser);
 #ifdef EMACS_TREESIT_WORKER
@@ -1903,7 +1905,9 @@ notifiers on the editor thread.  It can fall back to synchronous parsing.  */)
       else
         treesit_retire_job (p, JANK_TS_STALE);
     }
-  if (p->job || !NILP (check_only))
+  if (p->job)
+    return NILP (report_busy) ? Qnil : Qtreesit_busy;
+  if (!NILP (check_only))
     return Qnil;
   treesit_check_buffer_size (b);
   treesit_sync_visible_region (parser);
@@ -5544,6 +5548,7 @@ depending on customization of `treesit-enabled-modes'.  */);
   defsubr (&Streesit_parser_changed_regions);
 
   DEFSYM (Qtreesit_pending, "pending");
+  DEFSYM (Qtreesit_busy, "busy");
   DEFSYM (Qtreesit_ready, "ready");
   defsubr (&Streesit_parser_prefetch);
   defsubr (&Streesit_parser_root_node);

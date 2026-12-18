@@ -1151,8 +1151,12 @@ The threshold counts characters. The default is nil. Mode setup and a
 buffer-local post-command hook request work for the primary parser.
 For explicit scheduling, `(treesit-parser-prefetch parser)` returns
 `pending`, `ready` or nil. Pass t as the second argument to check for
-existing work without starting a parse. No polling is necessary for
-normal syntax consumers. An ordinary node or changed-region request
+existing work without starting a parse. An optional third argument
+requests a distinct `busy` result while a cancelled job still occupies
+the slot. Existing one- and two-argument callers still receive nil
+in that case. Rebuild the editor and recompile `lisp/treesit.el`
+together for the new automatic retry. Scheme APIs are unchanged.
+No polling is necessary for normal syntax consumers. An ordinary node or changed-region request
 adopts a ready match, computes affected ranges and calls notifiers
 on the editor thread. If the worker has not finished, that request
 cancels it and parses synchronously. Raw layouts and older runtimes
@@ -1293,6 +1297,46 @@ also runs interactively in Cocoa to verify that a timer restores
 highlighting after the first frame without another edit. Actual
 key-to-frame latency and the cost of temporary stale highlighting
 still need measurement in daily editing.
+
+#### Rapid edits during cancellation
+
+A second command can invalidate the first parse while the worker is
+still releasing its private parser and snapshot. The primary parser
+records the latest requested text tick and retries submission from
+the next command, display pass or existing fontification timer. There
+is no queue of captured buffers. The old worker must finish before a
+new worker starts. The retry captures current bounds and ranges. The
+editor still checks the revision and visible bounds before adoption.
+A hidden buffer stops polling and can resume on its next display.
+An explicit syntax query can still demand a synchronous tree.
+
+Use the JSON setup above and the same benchmark file on both builds,
+with each editor's own `treesit.el` or matching bytecode.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch \
+  --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+  -l test/core/line-motion-benchmark.el \
+  --eval '(core-benchmark-parser-redisplay t)'
+```
+
+Each run submits 20 fresh 4 MiB JSON strings and edits each before
+the first display hook. The probe requests JIT fontification and
+polls at 1 ms intervals. On macOS ARM64 two processes per build ran
+in old/new/new/old order. Both builds discarded all 20 stale requests.
+
+| Build | First hook and JIT median ms | Highlight ready median ms | Synchronous parses per run |
+|---|---|---|---|
+| f9be2d710f7 | 7.832, 8.287 | 7.846, 8.301 | 20 |
+| Retry latest | 0.044, 0.044 | 10.117, 10.124 | 0 |
+
+Each retry run adopted all 20 replacements. This trades later
+highlighting for less foreground work. The probe excludes visible
+presentation latency. Terminal and Cocoa tests use the grammar
+directory from `EMACS_TEST_JSON_GRAMMAR` for both Lisp and native
+checks. The display tests also pass in an interactive Cocoa window.
+External scanner concurrency and daily usage still need verification
+before automatic parsing becomes a general default.
 
 ### Local literal searches
 

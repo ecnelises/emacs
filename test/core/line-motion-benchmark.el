@@ -65,8 +65,9 @@
 
 (defvar treesit-background-parse-minimum-size)
 
-(defun core-benchmark-parser-redisplay ()
-  "Time the first redisplay hooks and eventual fontification of 4 MiB JSON."
+(defun core-benchmark-parser-redisplay (&optional burst)
+  "Time first display and eventual fontification of 4 MiB JSON.
+With BURST, edit again immediately after starting the first parse."
   (require 'treesit)
   (require 'cf-emacs-refactoring)
   (let ((jank-profiler-enabled t)
@@ -89,6 +90,10 @@
         (jit-lock-register #'font-lock-fontify-region)
         (let ((start (current-time)))
           (treesit--prefetch-after-command)
+          (when burst
+            (goto-char 2)
+            (insert " ")
+            (treesit--prefetch-after-command))
           (run-hook-with-args 'pre-redisplay-functions (selected-window))
           (jit-lock-function 1)
           (push (* 1000 (float-time (time-since start))) first)
@@ -98,7 +103,7 @@
               (run-hook-with-args 'pre-redisplay-functions (selected-window))
               (jit-lock-function 1)))
           (push (* 1000 (float-time (time-since start))) done)
-          (unless (eq 'font-lock-constant-face (get-text-property 2 'face))
+          (unless (eq 'font-lock-constant-face (get-text-property (if burst 3 2) 'face))
             (error "Incorrect face %S" (text-properties-at 2))))))
     (princ (format "Median first %.3f ms, finished %.3f ms, %S\n"
                    (nth 10 (sort first #'<)) (nth 10 (sort done #'<))

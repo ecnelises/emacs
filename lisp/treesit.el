@@ -2331,16 +2331,25 @@ Ordinary syntax queries can still parse synchronously when needed."
   :group 'treesit)
 
 (defvar-local treesit--prefetch-tick nil)
+(defvar-local treesit--prefetch-retry nil
+  "Primary parser waiting for its previous worker to retire.")
+
+(defun treesit--submit-prefetch ()
+  "Try to submit the current revision without waiting for cancellation."
+  (let ((status (treesit-parser-prefetch treesit-primary-parser nil t)))
+    (setq treesit--prefetch-retry (and (eq status 'busy) treesit-primary-parser)
+          treesit--prefetch-tick (and status (buffer-chars-modified-tick)))
+    status))
 
 (defun treesit--prefetch-after-command ()
   "Prepare one parse per changed revision for the primary parser."
   (when (and treesit-background-parse-minimum-size
              treesit-primary-parser
              (>= (buffer-size) treesit-background-parse-minimum-size)
-             (not (eql treesit--prefetch-tick (buffer-chars-modified-tick)))
-             (memq treesit-primary-parser (treesit-parser-list nil nil t))
-             (treesit-parser-prefetch treesit-primary-parser))
-    (setq treesit--prefetch-tick (buffer-chars-modified-tick))))
+             (or treesit--prefetch-retry
+                 (not (eql treesit--prefetch-tick (buffer-chars-modified-tick))))
+             (memq treesit-primary-parser (treesit-parser-list nil nil t)))
+    (treesit--submit-prefetch)))
 
 (defun treesit--pre-redisplay (&rest _)
   "Force a reparse on primary parser and mark regions to be fontified."
@@ -2370,7 +2379,11 @@ Ordinary syntax queries can still parse synchronously when needed."
        (eql treesit--prefetch-tick (buffer-chars-modified-tick))
        (not (eql treesit--pre-redisplay-tick treesit--prefetch-tick))
        (memq treesit-primary-parser (treesit-parser-list nil nil t))
-       (eq 'pending (treesit-parser-prefetch treesit-primary-parser t))))
+       ;; A new command supersedes the waiting revision.  Reuse the
+       ;; existing display timer and never queue a snapshot per edit.
+       (if (eq treesit--prefetch-retry treesit-primary-parser)
+           (memq (treesit--submit-prefetch) '(busy pending))
+         (eq 'pending (treesit-parser-prefetch treesit-primary-parser t)))))
 
 (defun treesit--retry-fontification (buffer)
   "Request a fresh display pass once BUFFER's worker finishes."
