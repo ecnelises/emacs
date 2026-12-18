@@ -465,6 +465,66 @@ encode_blocks (void)
 }
 
 static int
+reader_utf16_bmp (void)
+{
+  /* Generate a scalar reference independently of the Rope encoder.  */
+  unsigned char *raw = malloc (2 * 65536), *expected = malloc (3 * 65536);
+  CHECK (raw && expected);
+  for (int little = 0; little <= 1; ++little)
+    {
+      size_t units = 0, bytes = 0, allocated;
+      for (unsigned c = 0; c < 65536; ++c)
+        {
+          if (c >= 0xd800 && c <= 0xdfff)
+            continue;
+          raw[2 * units + little] = c >> 8;
+          raw[2 * units + !little] = c & 255;
+          ++units;
+          if (c < 128)
+            expected[bytes++] = c;
+          else
+            {
+              if (c < 2048)
+                expected[bytes++] = 0xc0 | (c >> 6);
+              else
+                {
+                  expected[bytes++] = 0xe0 | (c >> 12);
+                  expected[bytes++] = 0x80 | ((c >> 6) & 63);
+                }
+              expected[bytes++] = 0x80 | (c & 63);
+            }
+        }
+      struct emacs_utf8_chunk chunk = {raw, 2 * units};
+      struct emacs_rope *r = emacs_rope_from_utf16_reader (
+        read_chunk, &chunk, chunk.size, little, NULL, &allocated);
+      CHECK (r && !chunk.size && matches (r, expected, bytes));
+      emacs_rope_release (r);
+
+      /* No lane of an otherwise three-byte group may emit a surrogate.
+         The first group follows the initial scalar refill.  */
+      for (size_t i = 0; i < 64; ++i)
+        {
+          raw[2 * i + little] = 0x4e;
+          raw[2 * i + !little] = 0;
+        }
+      for (size_t lane = 0; lane < 16; ++lane)
+        for (int high = 0xd8; high <= 0xdf; ++high)
+          {
+            size_t at = 2 * (16 + lane) + little;
+            raw[at] = high;
+            chunk = (struct emacs_utf8_chunk) {raw, 128};
+            CHECK (!emacs_rope_from_utf16_reader (
+              read_chunk, &chunk, chunk.size, little, NULL, &allocated));
+            CHECK (!allocated);
+            raw[at] = 0x4e;
+          }
+    }
+  free (raw);
+  free (expected);
+  return 0;
+}
+
+static int
 reader_utf16 (void)
 {
   size_t allocated;
@@ -2192,6 +2252,9 @@ main (void)
   if (failure)
     return failure;
   failure = encode_blocks ();
+  if (failure)
+    return failure;
+  failure = reader_utf16_bmp ();
   if (failure)
     return failure;
   failure = reader_utf16 ();

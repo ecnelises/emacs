@@ -6,6 +6,9 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+# include <arm_neon.h>
+#endif
 
 namespace emacs_unicode {
 // Input may end inside a scalar.  Withhold the final non-ASCII
@@ -65,6 +68,33 @@ struct Utf16Input
     return static_cast<Utf16Input *> (p)->fill (out, capacity);
   }
 
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+  // Only consume a complete group of uniform-width scalars.  A pair
+  // or a mixed group goes through unit (), including across refills.
+  size_t group (unsigned char *out, size_t room)
+  {
+    auto bytes = vld2q_u8 (input + pos);
+    auto lo = bytes.val[!little], hi = bytes.val[little];
+    if (!vmaxvq_u8 (vorrq_u8 (hi, vshrq_n_u8 (lo, 7))))
+      {
+        vst1q_u8 (out, lo);
+        return 16;
+      }
+    if (room < 48 || vminvq_u8 (hi) < 8
+        || vmaxvq_u8 (vceqq_u8 (vshrq_n_u8 (hi, 3), vdupq_n_u8 (0x1b))))
+      return 0;
+    // U+0800..U+FFFF excluding D800..DFFF.  Split the payload 4/6/6.
+    uint8x16x3_t triples;
+    triples.val[0] = vorrq_u8 (vdupq_n_u8 (0xe0), vshrq_n_u8 (hi, 4));
+    triples.val[1] = vorrq_u8 (vdupq_n_u8 (0x80),
+                               vsliq_n_u8 (vshrq_n_u8 (lo, 6),
+                                           vandq_u8 (hi, vdupq_n_u8 (15)), 2));
+    triples.val[2] = vorrq_u8 (vdupq_n_u8 (0x80), vandq_u8 (lo, vdupq_n_u8 (63)));
+    vst3q_u8 (out, triples);
+    return 48;
+  }
+#endif
+
   size_t fill (unsigned char *out, size_t capacity)
   {
     size_t written = 0;
@@ -79,6 +109,16 @@ struct Utf16Input
       }
     while (written < capacity && (pos < size || remaining))
       {
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+        // Probe each group only once even for alternating scripts.
+        if (pos % 32 == 0 && size - pos >= 32 && capacity - written >= 16)
+          if (auto n = group (out + written, capacity - written))
+            {
+              pos += 32;
+              written += n;
+              continue;
+            }
+#endif
         int c = unit ();
         if (c == eof)
           break;

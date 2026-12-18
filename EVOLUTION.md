@@ -1143,6 +1143,14 @@ need no changes. See the displaced suffix measurements for
 [UTF-8](BUFFER.md#sharing-a-displaced-utf-8-suffix) and
 [UTF-16](BUFFER.md#sharing-a-displaced-utf-16-suffix).
 
+On little-endian ARM64 with NEON, the UTF-16 stream decoder checks
+groups of 16 code units after a refill. It writes ASCII groups or
+uniform three-byte UTF-8 groups directly to the current leaf. A group
+containing a surrogate, mixed widths or too little output space uses
+the scalar decoder. Both paths support either file byte order. Other
+targets retain the scalar decoder. No Elisp or Scheme migration is
+required. See [UTF-16 decoding measurements](BUFFER.md#batched-utf-16-input).
+
 GC can discard a large unpinned layout using the full Rope. On macOS,
 raw views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.

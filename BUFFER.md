@@ -4773,6 +4773,46 @@ is transcoded even when the suffix is shared.
 | 3d33566f2a1 | 175.295, 172.658, 171.261 | 197.3 |
 | UTF-16 end alignment | 167.049, 168.378, 167.781 | 146.2 |
 
+### Batched UTF-16 input
+
+The AArch64 decoder separates high and low bytes for 16 complete
+code units in the input cache. Zero high bytes and seven-bit low bytes
+produce 16 output bytes. For the 48-byte path every high byte must be
+at least 08 hex and outside D8 through DF hex. Interleaving the 4, 6
+and 6 payload bits emits three bytes per scalar. Neither path reads
+past the cache or splits its stores across leaves. The scalar loop
+retains responsibility for surrogate pairs, short tails and refills.
+It probes a given group at most once, including in mixed text.
+
+Run the following on ARM64 macOS with each Terminal build. Each process
+checks the decoded result and reports medians of five operations.
+The first fixture contains 100 MiB of decoded text, mostly ASCII with
+one Han character per line. The second uses 16 MiB of UTF-16LE on
+disk, entirely Han. The latter checks both insertion between delimiters
+and replacing one interior character in an existing Rope.
+
+```sh
+for trial in 1 2 3; do
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-reload-sharing 100 'utf-16le-dos 'shifted)"
+  "$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+    --eval '(progn (core-benchmark-utf16-file 16 nil) (core-benchmark-utf16-file 16 t))'
+done
+```
+
+| Workload | e12a198460a ms | Batched ms |
+| --- | --- | --- |
+| 100 MiB displaced suffix | 167.049, 168.378, 167.781 | 76.198, 77.964, 77.020 |
+| 16 MiB Han insertion | 24.481, 24.720, 24.477 | 9.052, 9.281, 8.866 |
+| 16 MiB Han reload | 20.301, 20.262, 19.987 | 4.897, 4.619, 4.377 |
+
+The snapshot suite compares every non-surrogate BMP scalar against a
+separate scalar reference in both byte orders. It places isolated
+surrogates in every lane of otherwise three-byte groups. Existing
+cases split valid pairs at an input refill and split supplementary
+output at each internal byte boundary. Highly mixed scripts can still
+spend most of their time in the scalar loop. Reload remains synchronous.
+
 ### Mixed line endings during reload
 
 Automatic UTF-8 detection can encounter CR, then CRLF, then a bare LF.
