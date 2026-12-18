@@ -639,6 +639,14 @@
           (princ (format "Metal batched scroll %d of %d bytes\n" written requested)
                  'external-debugging-output)
           (should (< 0 written (/ requested 2)))
+          ;; Each completed frame needs a writer and at most one
+          ;; previous surface, even with several scroll rectangles.
+          (let ((frames (- (core-metal-completed after) (core-metal-completed before)))
+                (hits (- (core-metal-texture-hits after) (core-metal-texture-hits before)))
+                (creates (- (core-metal-texture-creates after)
+                            (core-metal-texture-creates before))))
+            (should (> hits 0))
+            (should (<= frames (+ hits creates) (* 2 frames))))
           (should (zerop (core-metal-errors after)))
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
@@ -1015,11 +1023,17 @@
                        (core-metal-presented final) (core-metal-skipped final))
                'external-debugging-output)
         (should (= 6 (length (core-cocoa-metal-probe 'display-state))))
+        ;; A completed command buffer can still be waiting for display
+        ;; feedback.  Start a new recording generation so the preceding
+        ;; burst cannot publish outcomes without their matching offers.
+        (jank-profiler-reset)
         (setq start (aref (jank-profiler-read) 0))
         ;; Detach with work in flight as during a backing resize.
         (core-cocoa-metal-probe t)
         (let ((replacement (core-cocoa-metal-probe 'reset)))
           (should (zerop (core-metal-completed replacement)))
+          (should (zerop (core-metal-texture-creates replacement)))
+          (should (zerop (core-metal-texture-hits replacement)))
           (should (= (core-metal-offered replacement) 12))
           (should (zerop (core-metal-errors replacement)))
           (should (zerop (core-metal-sample-bytes replacement)))

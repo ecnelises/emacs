@@ -5948,6 +5948,47 @@ P95 ranges overlap (19.948–27.426 and 21.170–24.673 ms). The cadence
 does not establish low input latency. Keep the default drawable count
 pending broader measurements including typing and larger windows.
 
+### Reusing IOSurface textures on the render queue
+
+Each Metal presenter owns up to eight BGRA texture views. Two in-flight
+frames can each hold a writer and scroll reader, another pair can be
+pending, and the editor can draw into another writer. The serial render
+queue matches the retained IOSurface by identity and replaces views in
+round-robin order. Encoded commands retain their resources independently.
+Backing size, scale or device changes replace the presenter. A detached
+generation can finish pending commands without sharing its textures with
+the new one. The main thread still checks writer ownership and surface
+use before drawing. This cache holds views of existing pixels and does
+not change the CPU reference image or the glyph atlas.
+
+The Cocoa probe reports texture creations and hits on successful
+completion. The verification test resets the profiler generation before
+the detach and failure workload. A command can finish before its display
+callback arrives, so resetting the read cursor alone can leave a terminal
+event whose offer predates the measurement. The test still requires
+zero orphaned, duplicate and unresolved outcomes in the new generation.
+No application Elisp or Scheme API changes are needed.
+
+Run the visible scroll command above without the drawable override,
+with three lines per step and the atlas backend. These are medians of
+three per-process P95 values in milliseconds before and after the
+change against `11c30765ce2`. Each rate had 120 offers per process.
+The 597 × 508 window was active and visible throughout on a 120 Hz
+display. All offers reached display with zero Rope materializations.
+
+| Requests/s | Main before / after | GPU before / after | Offer to display before / after | Display interval before / after |
+| ---: | ---: | ---: | ---: | ---: |
+| 60 | 3.960 / 3.691 | 0.559 / 0.449 | 23.936 / 20.914 | 16.667 / 16.667 |
+| 120 | 1.558 / 2.174 | 0.627 / 0.503 | 22.092 / 21.819 | 8.334 / 8.334 |
+
+The previous renderer created two views per accepted scroll frame.
+Across the six new timed samples, 720 frames reused all 1,440 views
+after warmup. Both GPU distributions improved in this sample. At 120
+requests per second the main-thread P95 increased and the display
+latency ranges overlapped. The grouped runs do not establish an
+end-to-end improvement. Cocoa remains the default. Larger windows,
+typing and CPU reference drawing costs still need separate measurement.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

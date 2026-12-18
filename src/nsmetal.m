@@ -112,6 +112,11 @@ static NSUInteger repairErrors;
   id targetSpace;
   NSUInteger colorGlyphs;
   EmacsGlyphAtlas *atlas; /* Render queue only.  */
+  /* Two in-flight writer/reader pairs, a pending pair and a writer.
+     Render queue only.  Command buffers retain any evicted textures.  */
+  id<MTLTexture> surfaceTextures[8];
+  unsigned nextTexture;
+  NSUInteger textureCreates, textureHits; /* Main thread, completed frames.  */
   NSUInteger drawnRuns, drawnGlyphs, candidates, mixedSwitches, backdropPixels;
   struct emacs_raster_cache *samples;
   NSUInteger replayed, validated;
@@ -277,7 +282,8 @@ static NSUInteger repairErrors;
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
-           @(comparedTiles), @(bandTiles), @(partialRepeats)];
+           @(comparedTiles), @(bandTiles), @(partialRepeats),
+           @(textureCreates), @(textureHits)];
 }
 
 static struct emacs_surface_layout
@@ -650,6 +656,32 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   return trace.start + (uint64_t) ns;
 }
 
+/* A texture is a view of the surface, independent of which frame
+   last wrote its pixels.  Compare the retained IOSurface itself so
+   recycling a numeric surface ID cannot select a stale view.  The
+   presenter owns one device, format and size for its entire lifetime.  */
+- (id<MTLTexture>)textureForSurface:(IOSurfaceRef)surface hits:(unsigned *)hits
+{
+  const unsigned capacity = sizeof surfaceTextures / sizeof surfaceTextures[0];
+  for (unsigned i = 0; i < capacity && surfaceTextures[i]; ++i)
+    if (surfaceTextures[i].iosurface == surface)
+      {
+        ++*hits;
+        return surfaceTextures[i];
+      }
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    width:IOSurfaceGetWidth (surface) height:IOSurfaceGetHeight (surface) mipmapped:NO];
+  id<MTLTexture> texture = [commands.device newTextureWithDescriptor:desc
+                           iosurface:surface plane:0];
+  if (texture)
+    {
+      surfaceTextures[nextTexture] = texture;
+      nextTexture = (nextTexture + 1) % capacity;
+    }
+  return texture;
+}
+
 /* Only this serial queue can wait for a drawable.  The editor never
    waits for a drawable, GPU command or verification readback.  */
 - (BOOL)encode:(id)source scene:(EmacsMetalScene *)scene serial:(NSUInteger)serial
@@ -659,11 +691,8 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   uint64_t dequeued = trace.id ? jank_clock () : 0;
   IOSurfaceRef surface = (__bridge IOSurfaceRef)source;
   size_t width = IOSurfaceGetWidth (surface), height = IOSurfaceGetHeight (surface);
-  MTLTextureDescriptor *desc = [MTLTextureDescriptor
-    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-    width:width height:height mipmapped:NO];
-  id<MTLTexture> texture = [commands.device newTextureWithDescriptor:desc
-                           iosurface:surface plane:0];
+  unsigned hits = 0;
+  id<MTLTexture> texture = [self textureForSurface:surface hits:&hits];
   if (!texture)
     return NO;
   uint64_t requested = trace.id ? jank_clock () : 0;
@@ -687,8 +716,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   unsigned accepted = 0;
   if (reader && move.count)
     {
-      history = [commands.device newTextureWithDescriptor:desc
-                          iosurface:(__bridge IOSurfaceRef)reader plane:0];
+      history = [self textureForSurface:(__bridge IOSurfaceRef)reader hits:&hits];
       if (history)
         for (unsigned i = 0; i < move.count; ++i)
           {
@@ -824,6 +852,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           }];
         }
     }
+  unsigned creates = 1 + (history != nil) - hits;
   [command presentDrawable:drawable];
   [command addCompletedHandler:^(id<MTLCommandBuffer> result) {
     uint64_t gpuStart = 0, gpuEnd = 0;
@@ -840,6 +869,8 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
         {
           if (gpuStart && gpuEnd)
             jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
+          self->textureCreates += creates;
+          self->textureHits += hits;
           self->scrollCopies += accepted;
           self->scrollPixels += copied;
           self->candidates += scene.count;

@@ -149,6 +149,10 @@
                        (- (core-metal-unchanged after) (core-metal-unchanged before))
                        (- (core-metal-errors after) (core-metal-errors before)))
                'external-debugging-output)
+        (princ (format "Scroll texture-creates=%d texture-hits=%d\n"
+                       (- (core-metal-texture-creates after) (core-metal-texture-creates before))
+                       (- (core-metal-texture-hits after) (core-metal-texture-hits before)))
+               'external-debugging-output)
         (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d moved=%d requested=%d\n"
                        (- (core-metal-scroll-copies after) (core-metal-scroll-copies before))
                        (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))
