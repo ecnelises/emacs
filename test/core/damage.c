@@ -123,6 +123,20 @@ scroll_writer (unsigned width)
           for (unsigned i = 0; i < move.height; ++i)
             memcpy (ref + (move.to + i) * stride + 4 * x,
                     now + (move.from + i) * stride + 4 * x, 4 * count);
+          struct emacs_damage dirty = {0};
+          emacs_damage_clip (&dirty, width, writes, x + count - 1, x + count);
+          struct emacs_damage pending = {0};
+          emacs_damage_clip (&pending, width, ~writes, 0, width);
+          for (unsigned y = 0; y < height; ++y)
+            if (!(writes & emacs_damage_bands (height, y, y + 1)))
+              memset (work + y * stride, 213, width * 4);
+          CHECK (emacs_scroll_from_front (layout, work, old, &pending, writes,
+                                          move, &dirty) != SIZE_MAX);
+          CHECK (!memcmp (work, ref, bytes));
+          memcpy (work, old, bytes);
+          emacs_surface_repair (layout, ref, work, &dirty);
+          CHECK (!memcmp (work, ref, bytes));
+          memcpy (work, now, bytes);
           struct emacs_scroll_trace trace = {.move = move};
           CHECK (emacs_scroll_copy (layout, work, move, writes, &trace)
                  == 4 * count * move.height);
@@ -258,6 +272,14 @@ unchanged_scroll (void)
   struct emacs_scroll_blit bad = move;
   bad.x = 1;
   trace.move = move;
+  struct emacs_damage pending, dirty = {0};
+  memset (&pending, 255, sizeof pending);
+  CHECK (emacs_scroll_from_front (layout, now, old, &pending, 0, bad, &dirty) == SIZE_MAX);
+  CHECK (emacs_scroll_from_front (layout, now, now, &pending, 0, move, &dirty) == SIZE_MAX);
+  CHECK (!memcmp (&dirty, &changes, sizeof dirty));
+  // An aligned translation plus its exposed strip writes every pixel once.
+  CHECK (emacs_scroll_from_front (layout, now, old, &pending, 0, move, &dirty)
+         == layout.height * layout.stride);
   CHECK (emacs_scroll_copy (layout, now, bad, 0, &trace) == SIZE_MAX);
   CHECK (!trace.move.height && !memcmp (now, old, layout.stride * layout.height));
   bad = move;

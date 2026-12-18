@@ -2035,7 +2035,7 @@
                           core-cocoa-switch-frame)
                         (when (and (fboundp 'core-cocoa-layer-repair)
                                    (not (getenv "EMACS_COCOA_METAL")))
-                          '(core-cocoa-buffer-rotation))
+                          '(core-cocoa-buffer-rotation core-cocoa-forced-row-reuse))
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas

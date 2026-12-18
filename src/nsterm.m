@@ -11797,9 +11797,49 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 }
 #endif
 
+#ifdef EMACS_CORE
+- (void)dropCocoaFront
+{
+  if (cocoaFront)
+    {
+      IOSurfaceUnlock (cocoaFront, kIOSurfaceLockReadOnly, nil);
+      CFRelease (cocoaFront);
+      cocoaFront = NULL;
+    }
+}
+
+- (void)repairCocoaBands:(uint64_t)bands
+{
+  if (!cocoaFront)
+    return;
+  struct emacs_surface_layout layout = {
+    IOSurfaceGetWidth (currentSurface), IOSurfaceGetHeight (currentSurface),
+    IOSurfaceGetBytesPerRow (currentSurface)
+  };
+  struct emacs_damage part = {0};
+  for (uint64_t todo = bands; todo; todo &= todo - 1)
+    {
+      unsigned b = __builtin_ctzll (todo);
+      part.rows[b] = cocoaPending.rows[b];
+      cocoaPending.rows[b] = 0;
+    }
+  void *front = IOSurfaceGetBaseAddress (cocoaFront);
+  void *writer = IOSurfaceGetBaseAddress (currentSurface);
+  emacs_surface_repair (layout, front, writer, &part);
+  struct emacs_damage diff;
+  if (verifyCocoaRepair
+      && emacs_surface_diff (layout, front, writer, bands & ~scanBands, &diff))
+    emacs_abort ();
+  if (bands == UINT64_MAX)
+    [self dropCocoaFront];
+}
+#endif
+
 - (void) releaseSurfaces
 {
 #ifdef EMACS_CORE
+  [self dropCocoaFront];
+  cocoaScrolled = NO;
   cocoaPeer = 0;
   [presenter detach];
   [presenter release];
@@ -11844,7 +11884,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
   CGContextRef result = [self getTrackedContext];
 #ifdef EMACS_CORE
   /* A raw context can be written anywhere.  */
-  [presenter repairBands:UINT64_MAX writer:currentSurface];
+  [self finishRepair];
   rawWriter = YES;
   scanBands = stepWrites = UINT64_MAX;
 #endif
@@ -11876,9 +11916,28 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
     {
       /* An ordinary row copy will announce this exact destination
          through noteWrite: if no cached translation is available.  */
-      if (!metalRuns || !presenter || dest.x != source.origin.x)
+      if (dest.x != source.origin.x)
         return NO;
       struct emacs_scroll_blit move = {x, from, to, w, h};
+      if (!useMetal && cocoaPeer)
+        cocoaScrolled = YES;
+      if (cocoaFront && !rawWriter && !wholeBands)
+        {
+          struct emacs_surface_layout layout = {
+            IOSurfaceGetWidth (currentSurface), IOSurfaceGetHeight (currentSurface),
+            IOSurfaceGetBytesPerRow (currentSurface)
+          };
+          void *front = IOSurfaceGetBaseAddress (cocoaFront);
+          void *writer = IOSurfaceGetBaseAddress (currentSurface);
+          if (emacs_scroll_from_front (layout, writer, front, &cocoaPending,
+                                       scanBands, move, &scanTiles) == SIZE_MAX)
+            return NO;
+          [self dropCocoaFront];
+          scanBands |= emacs_damage_bands (layout.height, to, to + h);
+          return YES;
+        }
+      if (!metalRuns || !presenter)
+        return NO;
       BOOL another = scrollPlan.count != 0;
       emacs_record_scroll (&scrollPlan, move);
       if ([presenter scroll:currentSurface move:move writes:scanBands
@@ -11902,6 +11961,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 - (void)finishRepair
 {
+  [self repairCocoaBands:UINT64_MAX];
   [presenter repairBands:UINT64_MAX writer:currentSurface];
 }
 
@@ -11928,7 +11988,12 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
                                MAX (0, left), MIN (width, right));
         }
       if (bands & ~scanBands)
-        [presenter repairBands:bands writer:currentSurface];
+        {
+          if (cocoaFront)
+            [self repairCocoaBands:bands & ~scanBands];
+          else
+            [presenter repairBands:bands writer:currentSurface];
+        }
       scanBands |= bands;
       stepWrites |= bands;
     }
@@ -12031,6 +12096,8 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       if (!context)
         {
 #ifdef EMACS_CORE
+          [self dropCocoaFront];
+          cocoaPeer = 0;
           [presenter discardRepair];
 #endif
           NSLog (@"Failed to create context for frame %@", [self delegate]);
@@ -12082,6 +12149,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
     }
   else if (displaying && cocoaPeer)
     {
+      [self repairCocoaBands:UINT64_MAX];
       /* Reusing the front in place leaves the other surface farther
          behind.  Retain the union until the next successful repair.  */
       if (rawWriter || wholeBands || !scanBands)
@@ -12184,8 +12252,21 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       /* The IOSurface cache retains both buffers within one size
          generation.  A new or untracked writer needs a complete base.
          After copying, the old front and writer are identical.  */
+      BOOL defer = cocoaScrolled && !useMetal;
+      cocoaScrolled = NO;
       if (cocoaPeer && IOSurfaceGetID (destination) == cocoaPeer)
         {
+          if (defer)
+            {
+              /* A tracked draw must announce its clip before writing.
+                 A subsequent scroll can read untouched bands directly
+                 from this locked front, bypassing the destination repair.  */
+              cocoaFront = (IOSurfaceRef)CFRetain (source);
+              cocoaPending = cocoaStale;
+              cocoaStale = (struct emacs_damage){0};
+              cocoaPeer = IOSurfaceGetID (source);
+              return YES;
+            }
           struct emacs_surface_layout layout = {
             IOSurfaceGetWidth (destination), IOSurfaceGetHeight (destination),
             IOSurfaceGetBytesPerRow (destination)

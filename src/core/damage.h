@@ -75,6 +75,15 @@ size_t emacs_scroll_copy (struct emacs_surface_layout, void *pixels,
                           struct emacs_scroll_blit move, uint64_t writes,
                           struct emacs_scroll_trace *trace);
 
+/* Finish a pending repair and copy a vertical scroll in one pass.
+   Bands in WRITES have already been repaired and may contain new ink.
+   STALE describes the remaining repairs.  Return total bytes stored
+   or SIZE_MAX without changing the writer or DIRTY on invalid input.  */
+size_t emacs_scroll_from_front (struct emacs_surface_layout, void *writer,
+                                const void *front, const struct emacs_damage *stale,
+                                uint64_t writes, struct emacs_scroll_blit,
+                                struct emacs_damage *dirty);
+
 /* Scroll a repaired writer using a verified translation from the last
    frame and its change mask.  WRITES covers all bands already touched
    in this writer.  Return bytes copied, or SIZE_MAX without modification

@@ -147,6 +147,48 @@ emacs_scroll_copy (emacs_surface_layout layout, void *pixels,
 }
 
 size_t
+emacs_scroll_from_front (emacs_surface_layout layout, void *writer, const void *front,
+                         const emacs_damage *stale, uint64_t writes,
+                         emacs_scroll_blit move, emacs_damage *dirty)
+{
+  if (!writer || !front || writer == front || !stale || !dirty
+      || !valid_scroll (layout, move) || layout.width > SIZE_MAX / 4
+      || layout.stride < layout.width * 4 || layout.height > SIZE_MAX / layout.stride)
+    return SIZE_MAX;
+
+  const grid g (layout);
+  const size_t left = size_t (move.x) * 4, bytes = size_t (move.width) * 4;
+  const size_t right = left + bytes, bottom = size_t (move.to) + move.height;
+  auto remaining = *stale;
+  // Keep partial edge tiles so the pixels outside the move survive.
+  const size_t first = left / g.tile_bytes + (left % g.tile_bytes != 0);
+  const size_t end = right == g.row_bytes ? g.columns : right / g.tile_bytes;
+  if (first < end)
+    {
+      const uint64_t covered = (UINT64_MAX << first) & (UINT64_MAX >> (64 - end));
+      for (size_t y = 0, b = 0; y < layout.height; y += g.tile_height, ++b)
+        if (y >= move.to && std::min (y + g.tile_height, layout.height) <= bottom)
+          remaining.rows[b] &= ~covered;
+    }
+  size_t stored = emacs_surface_repair (layout, front, writer, &remaining);
+  // The front is immutable.  Only earlier drawing (e.g. cursor erasure)
+  // requires reading the writer, so still respect vertical overlap.
+  for (size_t i = 0; i < move.height; ++i)
+    {
+      const size_t row = move.to > move.from ? move.height - 1 - i : i;
+      const size_t src = move.from + row;
+      const void *base = (writes >> (src / g.tile_height)) & 1 ? writer : front;
+      std::memcpy (static_cast<unsigned char *> (writer)
+                   + (move.to + row) * layout.stride + left,
+                   static_cast<const unsigned char *> (base) + src * layout.stride + left,
+                   bytes);
+    }
+  emacs_damage_clip (dirty, layout.width, emacs_damage_bands (layout.height, move.to, bottom),
+                     move.x, size_t (move.x) + move.width);
+  return stored + bytes * move.height;
+}
+
+size_t
 emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
                       emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes,
                       emacs_scroll_trace *trace)

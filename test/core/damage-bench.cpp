@@ -305,9 +305,65 @@ pane_scroll (unsigned width, bool split)
                samples[1][50], samples[1][96], samples[2][50], samples[2][96]);
 }
 
-int
-main ()
+// Alternate directions before the unchanged exposed strip fills the image.
+static std::vector<unsigned char>
+cocoa_scroll (unsigned width, unsigned percent, bool fused)
 {
+  using namespace std::chrono;
+  const unsigned height = width * 9 / 16;
+  const emacs_surface_layout layout {width, height, width * 4};
+  std::vector<unsigned char> front (layout.stride * height);
+  for (unsigned y = 0; y < height; ++y)
+    std::memset (front.data () + y * layout.stride, y, layout.stride * percent / 100);
+  auto writer = front;
+  std::vector<double> samples;
+  emacs_damage stale {};
+  size_t stores = 0;
+  for (unsigned i = 0; i < 110; ++i)
+    {
+      unsigned from = i % 16 < 8 ? 32 : 0;
+      emacs_scroll_blit move {0, from, 32 - from, width, height - 32};
+      const auto start = steady_clock::now ();
+      size_t bytes;
+      if (fused)
+        {
+          emacs_damage dirty {};
+          bytes = emacs_scroll_from_front (layout, writer.data (), front.data (), &stale,
+                                           0, move, &dirty);
+          stale = dirty;
+        }
+      else
+        {
+          bytes = emacs_surface_repair (layout, front.data (), writer.data (), &stale);
+          emacs_scroll_trace trace;
+          bytes += emacs_scroll_copy (layout, writer.data (), move, 0, &trace);
+          stale = trace.copied;
+        }
+      front.swap (writer);
+      duration<double, std::micro> elapsed = steady_clock::now () - start;
+      if (i >= 10)
+        {
+          samples.push_back (elapsed.count ());
+          stores += bytes;
+        }
+    }
+  std::sort (samples.begin (), samples.end ());
+  std::printf ("%u %u%% %s %.2f MB P50/P95 %.1f/%.1f us\n", width, percent,
+               fused ? "fused" : "copy", stores / 1e8, samples[49], samples[94]);
+  return front;
+}
+
+int
+main (int argc, char **argv)
+{
+  if (argc == 2 && !std::strcmp (argv[1], "--cocoa"))
+    {
+      for (unsigned width : {1920, 3840})
+        for (unsigned percent : {25, 50, 100})
+          if (cocoa_scroll (width, percent, false) != cocoa_scroll (width, percent, true))
+            return 1;
+      return 0;
+    }
   for (unsigned width : {1920, 3840})
     for (bool split : {false, true})
       pane_scroll (width, split);

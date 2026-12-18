@@ -5895,7 +5895,8 @@ or missing bounds requires a full copy on the next rotation. A broad
 scroll can still cover most tiles. The Metal presenter keeps its own
 per-surface history for multiple in-flight frames.
 
-With module support, run the current probe against both editors.
+For the historical cursor comparison, use the probe from b6cc8d6e01d
+against both editors. The current probe also requires combined scrolling.
 
 ```sh
 cmake --build out/cocoa --target emacs cocoa_input_probe
@@ -5923,6 +5924,38 @@ The GUI test target also sets `EMACS_COCOA_VERIFY_REPAIR=1` to check
 each partial repair against the full source and abort on divergence.
 Exclude this extra scan from timing. These numbers do not measure
 visible frame latency or GPU traffic. Elisp and Scheme are unchanged.
+
+### Combining Cocoa rotation and vertical scrolling
+
+After a vertical scroll, the next known alternate writer defers repair.
+The layer retains the read-locked front until a scroll, unrestricted
+access, publication or teardown. Each tracked clip first repairs its
+horizontal bands. The first eligible move reads those bands from the
+writer in overlap-safe order to preserve earlier drawing. It reads
+untouched bands from the front. The remaining repair omits only tiles
+completely overwritten by the move. A second move uses the ordinary
+repaired writer. In-place updates, unknown buffers and Metal keep
+their existing paths. No Elisp or Scheme changes are required.
+
+Run `cmake --build out/core --target damage_bench` and
+`out/core/damage_bench --cocoa`. The macOS ARM64 fixture alternates
+two buffers, reversing a 32-pixel translation every eight iterations.
+It compares the final images and times 100 steps after ten warmups.
+The baseline repairs stale tiles before copying rows. With half the
+width populated, the results were as follows.
+
+| Pixels | Separate P50/P95 µs | Combined P50/P95 µs | MB written per step |
+|---|---|---|---|
+| 1920 × 1080 | 354.9/432.3 | 234.2/286.3 | 16.18 → 8.20 |
+| 3840 × 2160 | 1309.7/1441.4 | 1052.7/1203.2 | 65.73 → 33.22 |
+
+Comparing line endings before copying cost about 1.9 ms at 4K with
+half-width content and was discarded. These timings exclude IOSurface
+locks, painting and presentation. The Cocoa rotation probe also checks
+24 frames per scale against an independent image, including 20 combined
+moves each at 1× and 2×, split edge tiles, direction changes, earlier
+ink and raw access. Run the scroll probe on the new editor only.
+Visible latency at 120 Hz and lock contention still need measurement.
 
 ### Measuring CPU surface repair
 

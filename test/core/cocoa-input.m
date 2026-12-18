@@ -305,6 +305,8 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 - (CGContextRef)getContext;
 - (CGContextRef)getTrackedContext;
 - (void)noteWrite:(NSRect)rect;
+- (BOOL)scrollSurface:(NSRect)source to:(NSPoint)dest;
+- (void)finishRepair;
 - (NSArray *)metalStatus;
 - (void)releaseSurfaces;
 - (void)display;
@@ -503,12 +505,97 @@ check_layer_repair (id<CoreBitmapLayer> layer, unsigned scale)
   return rotated >= 80 && inplace >= 20;
 }
 
+// Supply only the window scale used by the layer's backing-pixel check.
+@interface CoreScaleDelegate : NSObject <CALayerDelegate>
+@property CGFloat backingScaleFactor;
+@end
+@implementation CoreScaleDelegate
+- (id)window { return self; }
+@end
+
+static BOOL
+check_layer_scroll (id<CoreBitmapLayer> layer, unsigned scale)
+{
+  CALayer *view = (CALayer *)layer;
+  [layer releaseSurfaces];
+  view.contentsScale = scale;
+  view.bounds = CGRectMake (0, 0, 961, 541);
+  size_t w = 961 * scale, h = 541 * scale, pitch = w * 4;
+  NSMutableData *shadow = [NSMutableData dataWithLength:pitch * h];
+  unsigned char *ref = shadow.mutableBytes;
+  for (size_t y = 0; y < h; ++y)
+    memset (ref + y * pitch, y, pitch);
+  unsigned fused = 0;
+  for (unsigned i = 0; i < 24; ++i)
+    {
+      IOSurfaceRef held = (IOSurfaceRef)view.contents;
+      if (held)
+        IOSurfaceIncrementUseCount (held);
+      CGContextRef ctx = i ? [layer getTrackedContext] : [layer getContext];
+      if (held)
+        IOSurfaceDecrementUseCount (held);
+      if (!ctx || CGBitmapContextGetWidth (ctx) != w || CGBitmapContextGetHeight (ctx) != h)
+        return NO;
+      unsigned char *pixels = CGBitmapContextGetData (ctx);
+      size_t stride = CGBitmapContextGetBytesPerRow (ctx);
+      if (!i)
+        for (size_t y = 0; y < h; ++y)
+          memcpy (pixels + y * stride, ref + y * pitch, pitch);
+      else if (i == 9)
+        [layer getContext];
+      else
+        {
+          // Earlier ink in a source band must survive the translation.
+          [layer noteWrite:NSMakeRect (110, 60, 1, 1)];
+          pixels[60 * scale * stride + 440 * scale] ^= 63;
+          ref[60 * scale * pitch + 440 * scale] ^= 63;
+          unsigned from = i % 4 < 2 ? 17 : 0, to = 17 - from;
+          NSRect src = NSMakeRect (5, from, 951, 524);
+          BOOL moved = [layer scrollSurface:src to:NSMakePoint (5, to)];
+          if (moved)
+            ++fused;
+          else
+            {
+              [layer finishRepair];
+              [layer noteWrite:NSMakeRect (5, to, 951, 524)];
+            }
+          for (size_t r = 0; r < 524 * scale; ++r)
+            {
+              size_t row = to ? 524 * scale - 1 - r : r;
+              size_t a = from * scale + row, b = to * scale + row;
+              memcpy (ref + b * pitch + 20 * scale, ref + a * pitch + 20 * scale,
+                      951 * scale * 4);
+              if (!moved)
+                memcpy (pixels + b * stride + 20 * scale, pixels + a * stride + 20 * scale,
+                        951 * scale * 4);
+            }
+        }
+      for (size_t y = 0; y < h; ++y)
+        if (memcmp (pixels + y * stride, ref + y * pitch, pitch))
+          return NO;
+      [layer display];
+      if (!view.contents || (IOSurfaceRef)view.contents == held)
+        return NO;
+    }
+  fprintf (stderr, "Cocoa %ux fused scrolls %u\n", scale, fused);
+  return fused >= 18;
+}
+
 static emacs_value
 layer_repair (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
   id<CoreBitmapLayer> layer =
     [[NSClassFromString (@"EmacsLayer") alloc] initWithDoubleBuffered:true];
   BOOL ok = layer && check_layer_repair (layer, 1) && check_layer_repair (layer, 2);
+  CoreScaleDelegate *delegate = [[CoreScaleDelegate alloc] init];
+  ((CALayer *)layer).delegate = delegate;
+  for (unsigned scale = 1; ok && scale <= 2; ++scale)
+    {
+      delegate.backingScaleFactor = scale;
+      ok = check_layer_scroll (layer, scale);
+    }
+  ((CALayer *)layer).delegate = nil;
+  [delegate release];
   [(id)layer release];
   return env->intern (env, ok ? "t" : "nil");
 }

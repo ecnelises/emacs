@@ -768,7 +768,10 @@ enum ns_return_frame_mode
   uint64_t scanBands, stepWrites, drawStart;
   struct emacs_damage scanTiles;
   /* The other Cocoa buffer may miss several in-place updates.  */
-  bool verifyCocoaRepair;
+  bool verifyCocoaRepair, cocoaScrolled;
+  /* Retained read lock until the first scroll, raw access or display.  */
+  IOSurfaceRef cocoaFront;
+  struct emacs_damage cocoaPending;
   IOSurfaceID cocoaPeer;
   struct emacs_damage cocoaStale;
   bool wholeBands;
