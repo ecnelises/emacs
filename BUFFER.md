@@ -1779,20 +1779,19 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 ### Whole-document restoration
 
-A builder assembles page references in a private vector. Finishing a
-nonempty root moves that allocation into a shared immutable directory.
+A builder collects pages and retained subtrees in a private vector.
+Finishing a nonempty root publishes a shared immutable AVL directory.
 Whole-range slices and replacements retain one directory reference and
 copy the fixed-size totals for bytes, scalars, UTF-16 units and lines.
 Each handle keeps independent provenance and allocation counters. No
 handle points back to the previous handle. A general partial splice
-builds a directory sharing unaffected pages. A single small interior
-edit can reuse the directory as described below. Sealing a nonempty
-directory adds a shared ownership allocation to that path.
+shares unaffected subtrees. A single small interior edit can reuse the
+entire directory as described below.
 
 The same rule covers a single complete fragment loaded into an empty
 buffer and an unmodified result from mapping, substitution or CRLF
 decoding. Recapture still verifies the input before it can reuse an
-identical directory. Only whole versions can reuse all page offsets.
+identical directory. Relative page offsets survive a shifted prefix.
 
 Build with `cmake --build --preset core --target buffer_bench` and run
 `out/core/buffer_bench 500 restore` (also 1, 16 and 100). Each trial
@@ -7157,6 +7156,68 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | Replacement undo | 0.166, 0.167, 0.172 | 0.165, 0.165, 0.165 |
 | Replacement redo | 0.189, 0.191, 0.196 | 0.189, 0.188, 0.185 |
 
+## Persistent page directory
+
+The previous directory assigned an absolute origin to every page.
+Splitting a leaf near the beginning could therefore rebuild thousands
+of directory entries. Sealed pages now hold at most 32 leaf entries with
+relative ends. An immutable AVL tree over these pages aggregates bytes,
+characters, UTF-16 units, line statistics, escaped leaves and slot counts.
+Descent accumulates skipped left subtrees to recover the requested page's
+origins. Lookups take logarithmic tree depth plus bounded page work.
+Sequential copies visit successor pages in order after the first seek.
+
+Retention passes through a fully covered, unchanged subtree by reference.
+Partial pages and pages containing overrides are repacked. The builder
+collects those pieces in document order, then concatenates by height and
+copies rotation paths. Reserve hints are capped at 32 subtree references.
+Initial indexing and large edit scripts can grow that temporary vector.
+The ninth distinct cursor still folds the bounded override array, but
+the fold can now reuse entire subtrees. Gap summaries for a new cursor
+also consume subtree totals. Old snapshots and concurrent branches keep
+their own root identities. No Elisp or Scheme migration is needed.
+
+Use the same updated benchmark source with Core at `fa61b0f6ba1` and
+this build, in ABBA order on macOS arm64. Each process inserts a newline
+and two mixed-width scalars at 201 positions, starting from the same
+original root each time. The document repeats one MiB of ASCII backing
+storage. This isolates a fresh split from file loading and repeated
+cursor edits. Allocation is the builder's charge per version, including
+index work, not RSS. Times exclude destruction of the edited version.
+
+```sh
+cmake --build out/core --target buffer_bench
+for size in 128 1024 8192 16384; do out/core/buffer_bench "$size" split; done
+out/core/buffer_bench 16 index
+```
+
+| Logical MiB | Previous P95 µs | AVL P95 µs | Previous / AVL median bytes |
+| ---: | ---: | ---: | ---: |
+| 128 | 4.334, 2.250 | 4.625, 1.958 | 14457 / 6569 |
+| 1024 | 18.750, 8.083 | 7.208, 2.250 | 93305 / 7865 |
+| 8192 | 106.958, 64.000 | 6.250, 2.291 | 724089 / 9017 |
+| 16384 | 149.625, 116.084 | 5.625, 2.584 | 1444985 / 9881 |
+
+The 128 MiB timings overlap. A full 16 MiB mixed-code read took
+0.203/0.204 ms previously and 0.212/0.208 ms with the tree. Internal
+nodes add per-page metadata and pointer traversal. The split benchmark
+does not measure initial indexing or interactive redisplay.
+
+As a separate check, run `out/core/buffer_bench 1024` in the same order.
+This writes one GiB of generated mixed Unicode text to a temporary file
+and times constructing the standalone buffer from the mapping. Initial
+construction took 229.41/234.80 ms previously and 242.69/241.77 ms with
+the tree. Peak process RSS including the input mapping was 2062.1 versus
+2062.3 MiB. Average transaction time over 100 positions fell from
+17.80/16.34 to 8.57/8.44 µs at 43 payload bytes copied per edit.
+These numbers exclude disk setup, editor hooks and redisplay.
+
+The concurrent differential test doubles a shared one MiB seed to
+four GiB. Two branches each attempt 400 random changes across 63 sites,
+checking a sparse string model, coordinate conversions, line ranges,
+longest lines, local copies and a per-edit allocation bound. The
+unchanged seed version stays live throughout.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -7167,8 +7228,8 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
    Short deletions, interior cuts and
    typing groups can also reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
-2. Bound directory rebuilds for new leaf splits and larger working sets.
-   Audit encoding switches, raw view recovery and initial capture costs.
+2. Investigate the initial construction cost on varied file contents.
+   Audit encoding switches and raw view recovery.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

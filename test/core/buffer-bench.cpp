@@ -127,10 +127,52 @@ index_bench (size_t size)
   return 0;
 }
 
+// Split fresh leaves on one retained version.  Repeat one MiB of
+// backing storage to isolate directory work from input and disk I/O.
+static int
+split_bench (size_t mib)
+{
+  std::string text (1 << 20, 'a');
+  size_t bytes;
+  auto seed = emacs_rope_from_utf8 (
+    reinterpret_cast<const unsigned char *> (text.data ()), text.size (), &bytes);
+  if (!seed)
+    return 1;
+  std::vector<const emacs_rope *> parts (mib, seed);
+  auto root = emacs_rope_insert (nullptr, 0, parts.data (), parts.size (), &bytes);
+  emacs_rope_release (seed);
+  if (!root)
+    return 1;
+  std::array<double, 201> timings;
+  std::array<size_t, 201> charges;
+  size_t length = mib << 20;
+  for (size_t i = 0; i < timings.size (); ++i)
+    {
+      size_t at = (1 + i * 37 % 201) * (length / 202) + 7;
+      const unsigned char added[] = "中\n🙂";
+      emacs_rope_edit_range edit {at, at, added, sizeof added - 1, 3};
+      auto start = Clock::now ();
+      auto next = emacs_rope_storage_edit (root, &edit, false, &charges[i]);
+      timings[i] = us (start);
+      if (!next || emacs_rope_end (next).byte != length + edit.bytes
+          || emacs_rope_end (root).byte != length || emacs_rope_line_feeds (next) != 1)
+        return 1;
+      emacs_rope_release (next);
+    }
+  emacs_rope_release (root);
+  std::ranges::sort (timings);
+  std::ranges::sort (charges);
+  std::printf ("%zu MiB split p50/p95 %.3f/%.3f us allocation p50/p95 %zu/%zu B\n",
+               mib, timings[100], timings[190], charges[100], charges[190]);
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
   int mib = argc == 2 || argc == 3 ? std::atoi (argv[1]) : 0;
+  if (argc == 3 && std::string_view (argv[2]) == "split" && mib > 0 && mib <= 16384)
+    return split_bench (mib);
   if (mib != 1 && mib != 16 && mib != 100 && mib != 500 && mib != 1024)
     return 2;
   int count = argc == 3 ? std::atoi (argv[2]) : 0;

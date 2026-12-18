@@ -629,29 +629,47 @@ restore_run (unsigned char *dest, const unsigned char *src, size_t n)
   std::memcpy (dest, src, n);
 }
 
-// Page entries are relative to their page, so a splice before a shared
-// page only changes its directory entry.  Published roots are immutable.
+// Page entries are relative to their page. An immutable AVL directory
+// aggregates page counts and coordinates without absolute suffix offsets.
 class Index
 {
   static constexpr size_t width = 32;
   static_assert (width * block <= UINT32_MAX);
+  // Leaf pages contain relative ends. Internal nodes own no text and
+  // summarize both children, so an edit can share a whole shifted suffix.
   using Page = std::vector<Entry>;
+  struct Directory;
+  using Tree = std::shared_ptr<const Directory>;
+  struct Directory
+  {
+    Tree left, right;
+    Page page;
+    size_t slots = 0, bytes = 0, chars = 0, units = 0, mixed = 0;
+    Lines<size_t> lines;
+    size_t count = 1;
+    int height = 1;
+  };
+  // Borrowed only while descending an immutable directory. All origins
+  // are in the sealed version before applying cursor overrides.
   struct Ref
   {
-    std::shared_ptr<const Page> page;
-    size_t first, byte, character, line_start;
-    Lines<uint32_t> lines;
-    size_t units;
-    uint32_t page_units;
-    uint8_t mixed_leaves = 0;
-    size_t mixed_before = 0;
+    const Page *page = nullptr;
+    size_t first = 0, byte = 0, character = 0, line_start = 0;
+    size_t units = 0, mixed_before = 0;
+
+    void skip (const Directory &tree)
+    {
+      first += tree.slots;
+      byte += tree.bytes;
+      character += tree.chars;
+      line_start += tree.lines.feeds;
+      units += tree.units;
+      mixed_before += tree.mixed;
+    }
   };
-  // Only a builder owns a mutable directory.  Publication moves its
-  // allocation into immutable storage shared by whole-document views.
-  using Directory = std::vector<Ref>;
-  Directory draft;
-  std::shared_ptr<const Directory> pages;
-  std::shared_ptr<Page> tail;
+  std::vector<Tree> draft;
+  Tree pages;
+  std::shared_ptr<Directory> tail;
   // A bounded sorted set of cursor leaves shares one sealed directory.
   // Each replacement is relative to the sealed entry, never a prior root.
   static constexpr size_t max_changes = 8;
@@ -724,16 +742,108 @@ class Index
   {
     if (tail)
       {
-        owned += sizeof (Page) + tail->capacity () * sizeof (Entry);
-        tail.reset ();
+        owned += sizeof (Directory) + tail->page.capacity () * sizeof (Entry);
+        draft.push_back (std::move (tail));
       }
   }
 
-  const Ref &page_for (size_t slot) const
+  Tree branch (const Tree &a, const Tree &b)
   {
-    auto next = std::upper_bound (pages->begin (), pages->end (), slot,
-                                  [] (size_t i, const Ref &r) { return i < r.first; });
-    return next[-1];
+    auto node = std::make_shared<Directory> ();
+    owned += sizeof (Directory);
+    node->left = a;
+    node->right = b;
+    node->slots = a->slots + b->slots;
+    node->bytes = a->bytes + b->bytes;
+    node->chars = a->chars + b->chars;
+    node->units = a->units + b->units;
+    node->mixed = a->mixed + b->mixed;
+    node->lines = a->lines;
+    node->lines.append (b->lines);
+    node->count = a->count + b->count;
+    node->height = 1 + std::max (a->height, b->height);
+    return node;
+  }
+
+  // After a recursive concatenation the taller child grew by at most
+  // one level. Rotate by copying nodes, never mutating published paths.
+  Tree balance (const Tree &a, const Tree &b)
+  {
+    if (a->height > b->height + 1)
+      {
+        const auto &inner = a->right;
+        if (a->left->height >= inner->height)
+          return branch (a->left, branch (inner, b));
+        return branch (branch (a->left, inner->left), branch (inner->right, b));
+      }
+    if (b->height > a->height + 1)
+      {
+        const auto &inner = b->left;
+        if (b->right->height >= inner->height)
+          return branch (branch (a, inner), b->right);
+        return branch (branch (a, inner->left), branch (inner->right, b->right));
+      }
+    return branch (a, b);
+  }
+
+  Tree concatenate (const Tree &a, const Tree &b)
+  {
+    if (a->height > b->height + 1)
+      return balance (a->left, concatenate (a->right, b));
+    if (b->height > a->height + 1)
+      return balance (concatenate (a, b->left), b->right);
+    return branch (a, b);
+  }
+
+  Tree assemble (std::span<const Tree> parts)
+  {
+    if (parts.size () == 1)
+      return parts.front ();
+    size_t mid = parts.size () / 2;
+    return concatenate (assemble (parts.first (mid)), assemble (parts.subspan (mid)));
+  }
+
+  template<typename Before>
+  Ref seek (Before before) const
+  {
+    Ref origin;
+    auto node = pages.get ();
+    while (node->left)
+      {
+        Ref right = origin;
+        right.skip (*node->left);
+        if (before (right))
+          node = node->left.get ();
+        else
+          {
+            origin = right;
+            node = node->right.get ();
+          }
+      }
+    origin.page = &node->page;
+    return origin;
+  }
+
+  Ref page_for (size_t slot) const
+  {
+    return seek ([slot] (const Ref &r) { return slot < r.first; });
+  }
+
+  // Start at the page covering SLOT and walk successors in order.
+  // Returning false from the callback stops before the next page.
+  template<typename Fn>
+  static bool scan_pages (const Directory &node, Ref origin, size_t slot, Fn &fn)
+  {
+    if (!node.left)
+      {
+        origin.page = &node.page;
+        return fn (origin);
+      }
+    if (slot < origin.first + node.left->slots
+        && !scan_pages (*node.left, origin, slot, fn))
+      return false;
+    origin.skip (*node.left);
+    return scan_pages (*node.right, origin, slot, fn);
   }
 
   // Joins use sealed, unjoined inputs. Count whole escaped leaves
@@ -783,7 +893,7 @@ public:
       result.pages = std::move (pages);
       result.changed = std::move (changed);
       result.change_count = count;
-      result.shared = result.pages->size ();
+      result.shared = result.pages->count;
       result.slots = slots;
       result.length = length;
       result.chars = chars;
@@ -805,8 +915,9 @@ public:
 
   bool can_patch_interior (size_t slot) const
   {
-    return pages && pages->size () > 1 && slot + 1 < slots
-      && (change_count < max_changes || modified (slot, slot + 1));
+    // At the override limit rewrite folds the touched paths into the
+    // tree. Keep the small cursor leaf available for the next edit.
+    return pages && pages->count > 1 && slot + 1 < slots;
   }
 
   // Validate a character range without constructing a slice.  A join
@@ -917,21 +1028,26 @@ public:
         // sides.  Ordinary line queries use the two existing indexes.
         Lines<size_t> total;
         auto add = [&] (const auto &entry) { total.append (entry.lines); };
-        visit (0, slots, add, add);
+        auto page = [&] (const Tree &t) { add (*t); };
+        visit (0, slots, page, add);
         return {total.feeds + (total.last != 0), total.longest, length - total.feeds};
       }
     return {lines.feeds + (lines.last != 0), lines.longest, length - lines.feeds};
   }
   size_t shared_pages () const { return shared; }
-  void reserve (size_t leaves) { draft.reserve (leaves / width + 1); }
+  void reserve (size_t leaves)
+  {
+    draft.reserve (std::min (leaves / width + 1, size_t (32)));
+  }
 
   size_t finish ()
   {
     seal ();
-    if (draft.empty ())
-      return owned + draft.capacity () * sizeof (Ref);
-    pages = std::make_shared<const Directory> (std::move (draft));
-    return owned + sizeof (Directory) + pages->capacity () * sizeof (Ref);
+    if (!draft.empty ())
+      pages = assemble (draft);
+    owned += draft.capacity () * sizeof (Tree);
+    std::vector<Tree> ().swap (draft);
+    return owned;
   }
 
   // The source is sealed.  Its page counts and prefix summaries are
@@ -942,7 +1058,7 @@ public:
     pages = source.pages;
     change_count = source.change_count;
     changed = source.changed;
-    shared = seam ? source.shared : pages ? pages->size () : 0;
+    shared = seam ? source.shared : pages ? pages->count : 0;
     slots = source.slots;
     length = source.length;
     chars = source.chars;
@@ -960,7 +1076,7 @@ public:
     units += leaf.units - previous.units;
     mixed_leaves += leaf.byte8 && !previous.byte8;
     lines.append (suffix);
-    const auto &ref = pages->back ();
+    const auto ref = page_for (slots - 1);
     change_count = 1;
     auto edits = std::make_shared<Override[]> (1);
     edits[0] = {{std::move (leaf), length - ref.byte, chars - ref.character}, slots - 1, {}};
@@ -988,13 +1104,15 @@ public:
         sides->original_units = base.leaf.units;
         sides->original_feeds = base.leaf.lines.feeds;
         auto before = [&] (const auto &item) { sides->before.append (item.lines); };
-        source.visit (first, edit.slot, before, before);
+        auto prefix = [&] (const Tree &t) { before (*t); };
+        source.visit (first, edit.slot, prefix, before);
         if (edit.context)
           sides->after = edit.context->after;
         else if (i + 1 == edits.size ())
           {
             auto after = [&] (const auto &item) { sides->after.append (item.lines); };
-            source.visit (edit.slot + 1, slots, after, after);
+            auto suffix = [&] (const Tree &t) { after (*t); };
+            source.visit (edit.slot + 1, slots, suffix, after);
           }
         edit.context = std::move (sides);
         owned += sizeof (Surroundings);
@@ -1115,11 +1233,9 @@ public:
           return edit.slot;
         pos = pos - span + (by_character ? c.original_chars : c.original_bytes);
       }
-    auto next = std::upper_bound (pages->begin (), pages->end (), pos,
-                                  [=] (size_t p, const Ref &r) {
-                                    return p < (by_character ? r.character : r.byte);
-                                  });
-    const auto &ref = next[-1];
+    auto ref = seek ([=] (const Ref &r) {
+      return pos < (by_character ? r.character : r.byte);
+    });
     pos -= by_character ? ref.character : ref.byte;
     auto it = std::upper_bound (ref.page->begin (), ref.page->end (), pos,
                                 [=] (size_t p, const Entry &e) {
@@ -1146,11 +1262,7 @@ public:
         auto pos = b.index->line_start (line - a.feeds + b.feeds);
         return {a.byte + (pos.byte - b.byte), a.character + (pos.character - b.character)};
       }
-    auto next = std::lower_bound (pages->begin (), pages->end (), line,
-                                  [this] (const Ref &r, size_t n) {
-                                    return line_origin (r) < n;
-                                  });
-    const auto &ref = next[-1];
+    auto ref = seek ([&] (const Ref &r) { return line <= line_origin (r); });
     line -= line_origin (ref);
     for (size_t i = 0; i < ref.page->size (); ++i)
       {
@@ -1260,11 +1372,7 @@ public:
           units = units - edit.context->original_units + edit.leaf.units;
       return units;
     };
-    auto next = std::upper_bound (pages->begin (), pages->end (), pos,
-                                  [&] (size_t n, const Ref &ref) {
-                                    return n < origin (ref, reverse);
-                                  });
-    const auto &ref = next[-1];
+    auto ref = seek ([&] (const Ref &r) { return pos < origin (r, reverse); });
     pos -= origin (ref, reverse);
     size_t out = origin (ref, !reverse);
     for (size_t i = 0; i < ref.page->size (); ++i)
@@ -1304,25 +1412,27 @@ public:
 
   void append (const Leaf &leaf)
   {
-    if (!tail || tail->size () == width)
+    if (!tail || tail->slots == width)
       {
         seal ();
-        tail = std::make_shared<Page> ();
-        draft.push_back ({tail, slots, length, chars, lines.feeds, {}, units, 0, 0, mixed_leaves});
+        tail = std::make_shared<Directory> ();
       }
     length += leaf.size;
     chars += leaf.characters;
     units += leaf.units;
-    draft.back ().page_units += leaf.units;
-    draft.back ().mixed_leaves += leaf.byte8;
     mixed_leaves += leaf.byte8;
     lines.append (leaf.lines);
-    draft.back ().lines.append (leaf.lines);
     ++slots;
-    tail->push_back ({leaf, length - draft.back ().byte, chars - draft.back ().character});
+    tail->bytes += leaf.size;
+    tail->chars += leaf.characters;
+    tail->units += leaf.units;
+    tail->mixed += leaf.byte8;
+    tail->lines.append (leaf.lines);
+    ++tail->slots;
+    tail->page.push_back ({leaf, tail->bytes, tail->chars});
   }
 
-  // Seek once, then walk immutable pages without allocating or retaining.
+  // Copy directly from immutable pages without allocating or retaining.
   template<bool restore = false>
   bool copy (size_t start, size_t end, unsigned char *dest) const
   {
@@ -1346,44 +1456,43 @@ public:
     const unsigned char *data = nullptr;
     size_t pending = 0;
     size_t slot = locate (start);
-    const Ref *ref = &page_for (slot);
-    while (start < end)
-      {
-        const auto &page = *ref->page;
-        for (size_t i = slot - ref->first; i < page.size () && start < end; ++i)
-          {
-            const auto &entry = entry_at (*ref, i);
-            size_t limit = adjusted (slot, ref->byte + entry.end, false);
-            size_t offset = entry.leaf.size - (limit - start);
-            size_t n = std::min (limit, end) - start;
-            auto source = entry.leaf.data.get () + offset;
-            if constexpr (restore)
-              {
-                // Scalar-aligned leaves need not end at page boundaries.
-                // Merge adjacent slices only within the same owner.
-                if (!run || data + pending != source
-                    || run->data.owner_before (entry.leaf.data)
-                    || entry.leaf.data.owner_before (run->data))
-                  {
-                    if (pending)
-                      restore_run (dest, data, pending);
-                    dest += pending;
-                    run = &entry.leaf;
-                    data = source;
-                    pending = 0;
-                  }
-                pending += n;
-              }
-            else
-              {
-                std::memcpy (dest, source, n);
-                dest += n;
-              }
-            start += n;
-            ++slot;
-          }
-        ++ref;
-      }
+    auto read = [&] (const Ref &ref) {
+      const auto &page = *ref.page;
+      for (size_t i = slot - ref.first; i < page.size () && start < end; ++i)
+        {
+          const auto &entry = entry_at (ref, i);
+          size_t limit = adjusted (slot, ref.byte + entry.end, false);
+          size_t offset = entry.leaf.size - (limit - start);
+          size_t n = std::min (limit, end) - start;
+          auto source = entry.leaf.data.get () + offset;
+          if constexpr (restore)
+            {
+              // Scalar-aligned leaves need not end at page boundaries.
+              // Merge adjacent slices only within the same owner.
+              if (!run || data + pending != source
+                  || run->data.owner_before (entry.leaf.data)
+                  || entry.leaf.data.owner_before (run->data))
+                {
+                  if (pending)
+                    restore_run (dest, data, pending);
+                  dest += pending;
+                  run = &entry.leaf;
+                  data = source;
+                  pending = 0;
+                }
+              pending += n;
+            }
+          else
+            {
+              std::memcpy (dest, source, n);
+              dest += n;
+            }
+          start += n;
+          ++slot;
+        }
+      return start < end;
+    };
+    scan_pages (*pages, {}, slot, read);
     if constexpr (restore)
       restore_run (dest, data, pending);
     return true;
@@ -1391,17 +1500,16 @@ public:
 
   void retain (const Index &source, size_t first, size_t last)
   {
-    auto page = [&] (const Ref &ref) {
+    auto page = [&] (const Tree &tree) {
       seal ();
-      draft.push_back ({ref.page, slots, length, chars, lines.feeds, ref.lines,
-                        units, ref.page_units, ref.mixed_leaves, mixed_leaves});
-      mixed_leaves += ref.mixed_leaves;
-      units += ref.page_units;
-      lines.append (ref.lines);
-      ++shared;
-      slots += ref.page->size ();
-      length += ref.page->back ().end;
-      chars += ref.page->back ().character_end;
+      draft.push_back (tree);
+      mixed_leaves += tree->mixed;
+      units += tree->units;
+      lines.append (tree->lines);
+      shared += tree->count;
+      slots += tree->slots;
+      length += tree->bytes;
+      chars += tree->chars;
     };
     auto leaf = [&] (const Leaf &entry) { append (entry); };
     source.visit (first, last, page, leaf);
@@ -1436,21 +1544,32 @@ private:
           }
         return;
       }
-    const Ref *next = &page_for (first);
-    while (first < last)
+    visit_tree (pages, 0, first, last, page, leaf);
+  }
+
+  template<typename PageFn, typename LeafFn>
+  void visit_tree (const Tree &tree, size_t base, size_t first, size_t last,
+                   PageFn &page, LeafFn &leaf) const
+  {
+    size_t end = base + tree->slots;
+    if (first <= base && end <= last && tree->slots >= width / 4
+        && !modified (base, end))
       {
-        const auto &ref = *next++;
-        size_t start = first - ref.first;
-        size_t n = std::min (last - first, ref.page->size () - start);
-        // Repack small pages to bound fragmentation across many versions.
-        if (n == ref.page->size () && n >= width / 4
-            && !modified (first, first + n))
-          page (ref);
-        else
-          for (size_t i = 0; i < n; ++i)
-            leaf (entry_at (ref, start + i).leaf);
-        first += n;
+        page (tree);
+        return;
       }
+    if (tree->left)
+      {
+        size_t split = base + tree->left->slots;
+        if (first < split)
+          visit_tree (tree->left, base, first, last, page, leaf);
+        if (last > split)
+          visit_tree (tree->right, split, first, last, page, leaf);
+        return;
+      }
+    Ref ref {&tree->page, base};
+    for (size_t i = std::max (first, base); i < std::min (last, end); ++i)
+      leaf (entry_at (ref, i - base).leaf);
   }
 };
 }

@@ -345,8 +345,99 @@ rewrite_branches ()
   std::jthread first (branch, 'd'), second (branch, 'e');
 }
 
+// Each site replaces one original ASCII scalar.  A flat table of
+// replacements is enough to check the logical 4 GiB document without
+// materializing it, including positions on both sides of page edges.
+static void
+directory_branches ()
+{
+  if (sizeof (size_t) < 8)
+    return;
+  using Root = std::shared_ptr<const emacs_rope>;
+  auto own = [] (emacs_rope *p) {
+    check (p != nullptr);
+    return Root (p, emacs_rope_release);
+  };
+  constexpr size_t mib = 1 << 20;
+  std::string seed (mib, 'x');
+  size_t allocated;
+  auto base = own (emacs_rope_from_utf8 (
+    reinterpret_cast<const unsigned char *> (seed.data ()), seed.size (), &allocated));
+  for (int i = 0; i < 12; ++i)
+    {
+      const emacs_rope *parts[] = {base.get (), base.get ()};
+      base = own (emacs_rope_insert (nullptr, 0, parts, 2, &allocated));
+    }
+  constexpr size_t length = 4096 * mib;
+  check (emacs_rope_end (base.get ()).byte == length);
+  auto exercise = [&] (unsigned key) {
+    struct Piece { std::string_view text; size_t chars, units; };
+    constexpr Piece choices[] = {{"x", 1, 1}, {"", 0, 0}, {"中", 1, 1},
+                                 {"🙂", 1, 2}, {"\n", 1, 1}, {"a🙂\n", 3, 4}};
+    std::array<Piece, 63> model;
+    model.fill (choices[0]);
+    auto site = [] (size_t i) { return (i + 1) * 64 * mib + (i * 9973 % 65537) - 32768; };
+    auto root = base;
+    std::mt19937 rng (key);
+    for (size_t step = 0; step < 400; ++step)
+      {
+        size_t index = rng () % model.size (), at = site (index);
+        for (size_t i = 0; i < index; ++i)
+          at = at - 1 + model[i].chars;
+        auto value = choices[rng () % std::size (choices)];
+        if (value.text == model[index].text)
+          continue;
+        emacs_rope_edit_range edit {at, at + model[index].chars,
+          reinterpret_cast<const unsigned char *> (value.text.data ()),
+          value.text.size (), value.chars};
+        size_t cost;
+        root = own (emacs_rope_storage_edit (root.get (), &edit, false, &cost));
+        check (cost < 128 * 1024 && emacs_rope_shared_pages (root.get ()) >= 4000);
+        model[index] = value;
+        size_t bytes = 0, chars = 0, units = 0, feeds = 0, last = 0, longest = 0;
+        for (size_t i = 0; i < model.size (); ++i)
+          {
+            auto p = model[i];
+            size_t gap = site (i) - (i ? site (i - 1) + 1 : 0);
+            bytes += gap;
+            chars += gap;
+            units += gap;
+            size_t n;
+            check (emacs_rope_byte_offset (root.get (), chars, &n) && n == bytes);
+            check (emacs_rope_character_at_byte (root.get (), bytes, &n) && n == chars);
+            check (emacs_rope_utf16_offset (root.get (), chars, &n) && n == units);
+            check (emacs_rope_utf16_character (root.get (), units, &n) && n == chars);
+            check (emacs_rope_line_at (root.get (), chars, &n) && n == feeds);
+            std::string expected = "xx" + std::string (p.text) + "xx";
+            std::string actual (expected.size (), ' ');
+            check (emacs_rope_copy (root.get (), bytes - 2, bytes + p.text.size () + 2,
+                                    reinterpret_cast<unsigned char *> (actual.data ())));
+            check (actual == expected);
+            bytes += p.text.size ();
+            chars += p.chars;
+            units += p.units;
+            if (p.text.ends_with ('\n'))
+              {
+                emacs_rope_range range;
+                check (emacs_rope_line_range (root.get (), ++feeds, &range));
+                check (range.start.byte == bytes && range.start.character == chars);
+                longest = std::max (longest, bytes - last - 1);
+                last = bytes;
+              }
+          }
+        bytes += length - site (model.size () - 1) - 1;
+        auto stats = emacs_rope_line_statistics (root.get ());
+        check (stats.lines == feeds + 1 && stats.content_bytes == bytes - feeds);
+        check (stats.longest == std::max (longest, bytes - last));
+        check (emacs_rope_line_feeds (base.get ()) == 0);
+      }
+  };
+  std::jthread one (exercise, 17), two (exercise, 1337);
+}
+
 int main ()
 {
+  directory_branches ();
   rewrite_branches ();
   std::string original (32767, 'a');
   original += "𠀀中\n";
