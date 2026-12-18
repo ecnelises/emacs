@@ -18,8 +18,9 @@ translations, substitutions and transpositions have no second copy
 step. Reacquire native pointers after publishing a version.
 
 The private mapped allocator for large raw views is independent of
-Rope ownership. Binary text, non-Unicode Emacs characters and unindexed
-input still need raw writers. A request for a legacy address can still
+Rope ownership. [Binary views](#editing-binary-views) share the directory.
+Fresh unibyte buffers, non-Unicode Emacs characters and unindexed
+input still use raw writers. A request for a legacy address can still
 materialize the whole buffer. The editor no longer selects a different
 publication path based on its allocator or byte-combining debug flags.
 
@@ -6034,7 +6035,7 @@ the position map for point, markers, properties and overlays. An
 invalid suffix leaves both original runs available for byte escaping.
 Flag `to` continues to escape every high byte individually.
 
-Switching to binary mode still needs a writable layout. A complete
+Switching to binary mode can retain a deferred root. A complete
 Unicode root guarantees the absence of raw byte escapes, so the editor
 can skip the second scan for escapes. It uses the previous index to
 map properties and each view's overlay endpoints before invalidating
@@ -7459,10 +7460,9 @@ The split can now stay at byte position 6 while its character position
 changes from 3 to 6 and back on undo. Run the test with
 `ctest --test-dir out/terminal -R '^editor.snapshot-edits$'`.
 
-Binary and unindexed writers still use two physical runs separated by
-reserved space. Converting a deferred Unicode root to writable binary
-text still requires a full byte view. Removing the character field does
-not change that cost.
+Raw binary and unindexed writers still use two physical runs separated
+by reserved space. Operations requiring mutable addresses can still
+restore a full byte view.
 
 ## Raw allocation lifetime
 
@@ -7556,12 +7556,11 @@ without keeping the original buffer alive. A dump stores the bytes.
 Switching back with t before writing retains the same Rope under a
 fresh snapshot. Transactions from before the switch remain stale.
 The first raw writer creates a full writable layout, placing spare
-space at the edit when possible. Escaping every byte with `to`, restoring
-mixed encodings and editing arbitrary binary data can still require
-full conversion. Elisp and Scheme callers need no changes.
+space at the edit when possible. The next section describes edits
+that now avoid this step. Elisp and Scheme callers need no changes.
 
 Use the same benchmark file with Terminal editors from `737239fc411`
-and this revision. Run each memory probe in a fresh process.
+and `0ebf8bbcb58`. Run each memory probe in a fresh process.
 
 ```sh
 editor=out/terminal/editor/src/emacs
@@ -7592,3 +7591,54 @@ was 291.75 MiB before and 27.75–27.79 MiB after. The old writer moved
 the suffix from an end split. The new writer restores both sides into
 their final locations. Aligned runs can use Mach page copies. RSS here
 does not predict costs for fragmented input or other operating systems.
+
+## Editing binary views
+
+After a deferred Unicode buffer switches to unibyte mode, ordinary
+byte insertions, deletions, byte string replacements and copies between
+binary views retain whole directory pages and borrow partial leaves.
+An overlapping copy reads the original version. Positions and markers
+use byte counts, including when an edit cuts through a UTF-8 scalar.
+The base buffer traces the private version across GC and indirect edits.
+
+A directory with an invalid or split scalar is marked byte-only.
+Only byte lengths and byte ranges are meaningful in that directory.
+No public Unicode snapshot is available in unibyte mode. On returning
+to multibyte mode, a fully validated index can be reused immediately.
+Otherwise the decoder walks the leaves and bridges up to four bytes
+at a time. It allocates decoded output and a position map proportional
+to the input size. Invalid octets survive as individual escaped bytes.
+The `to` option and copies into Unicode buffers escape all high octets
+directly from source leaves. Elisp and Scheme interfaces are unchanged.
+
+For a comparison with `0ebf8bbcb58`, run this driver in both Terminal builds.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(mapc #'core-benchmark-binary-edits '(0 4 7 10))"
+```
+
+Each process doubles a shared one MiB seed, retains a snapshot and
+switches to binary mode. At 21 distant positions it inserts FF 00 C1,
+checks the last byte and deletes the three bytes. The table gives the
+median of three alternating runs per build on macOS arm64. Timings in
+milliseconds exclude construction, point movement, undo and redisplay.
+The one GiB runs were collected separately during GUI testing.
+
+| Logical size | Old P50 | New P50 | Old P95 | New P95 |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 0.012 | 0.002 | 0.088 | 0.006 |
+| 16 MiB | 0.168 | 0.003 | 0.242 | 0.005 |
+| 128 MiB | 1.197 | 0.004 | 1.543 | 0.005 |
+| 1 GiB | 8.451 | 0.005 | 11.355 | 0.010 |
+
+Every old run recorded materialization. No new run did. The core
+test compares every byte after 1,024 deterministic splices, then
+decodes and exports the result. Editor tests cover undo, GC, self
+copies, multi-leaf conversion and positions inside a split scalar.
+
+Fresh binary buffers still start with a raw layout. In-place fills,
+transpositions, some encoding conversions and inserts from raw buffers
+can request writable storage. Repeated tiny writes can leave many small
+leaves. Measure sustained typing and fragmentation before extending
+this representation to all unibyte buffers.

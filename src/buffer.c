@@ -2859,10 +2859,19 @@ publish_buffer_splice (Lisp_Object root)
 {
   struct emacs_rope_position end = emacs_rope_end (XSNAPSHOT (root)->rope);
   discard_buffer_view (current_buffer);
-  Z = BEG + end.character;
   Z_BYTE = BEG_BYTE + end.byte;
   struct buffer *owner = current_buffer->base_buffer;
-  install_full_root (owner ? owner : current_buffer, root, end);
+  if (!owner)
+    owner = current_buffer;
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    {
+      Z = Z_BYTE;
+      owner->snapshot_binary_ = root;
+      return;
+    }
+  owner->snapshot_binary_ = Qnil;
+  Z = BEG + end.character;
+  install_full_root (owner, root, end);
 }
 
 /* Bind a fresh full version without switching buffers.  An unindexed
@@ -3087,6 +3096,19 @@ index_switch_input (bool escape)
 {
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  const struct emacs_rope *binary = buffer_binary_rope (current_buffer);
+  if (escape && binary)
+    {
+      size_t allocated;
+      ptrdiff_t bytes = multibyte_range_size (current_buffer, BEG_BYTE, Z_BYTE);
+      if (bytes > BUF_BYTES_MAX - BEG_BYTE)
+        buffer_overflow ();
+      s->rope = emacs_rope_storage_escape_range (NULL, 0, 0, binary, 0,
+                                                Z - BEG, bytes, &allocated);
+      if (!s->rope)
+        memory_full (bytes);
+      return detached_snapshot (s, allocated);
+    }
   materialize_buffer_view (current_buffer);
   struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
   struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
@@ -3278,14 +3300,15 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   bool borrow = NILP (flag) && unicode && Z != BEG
     && !current_buffer->text->raw.beg;
   Lisp_Object strict = Qnil;
-  if (EQ (flag, Qt) && NILP (raw) && !NILP (current_buffer->snapshot_binary_))
+  if (EQ (flag, Qt) && NILP (raw)
+      && emacs_rope_binary_utf8_p (buffer_binary_rope (current_buffer)))
     {
       struct Lisp_Snapshot *s
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
       retain_snapshot_root (s, XSNAPSHOT (current_buffer->snapshot_binary_)->rope, false);
       strict = detached_snapshot (s, 0);
     }
-  if (!byte_switch && !borrow && NILP (strict) && Z != BEG)
+  if (!byte_switch && !borrow && !buffer_binary_rope (current_buffer) && Z != BEG)
     materialize_buffer_view (current_buffer);
   /* If the cached position is for this buffer, clear it out.  */
   clear_charpos_cache (current_buffer);
@@ -3316,7 +3339,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
             }
         }
 
-      if (NILP (raw))
+      if (NILP (raw) && !buffer_binary_rope (current_buffer))
         strict = prepare_utf8_buffer ();
       if (NILP (strict))
         {
@@ -3326,11 +3349,19 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           map = &positions;
           map->binary_end = Z;
           SAFE_NALLOCA (map->ranks, 1, count);
-          struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
-          struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
-          s->rope = emacs_rope_storage_decode_binary (
-            left, right, NILP (raw) ? NULL : bool_vector_uchar_data (raw),
-            NILP (raw) ? 0 : (bytes + 7) / 8, map->ranks, count, &allocated);
+          const unsigned char *bits = NILP (raw) ? NULL : bool_vector_uchar_data (raw);
+          size_t size = bits ? (bytes + 7) / 8 : 0;
+          const struct emacs_rope *source = buffer_binary_rope (current_buffer);
+          if (source)
+            s->rope = emacs_rope_storage_decode_view (
+              source, bits, size, map->ranks, count, &allocated);
+          else
+            {
+              struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
+              struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
+              s->rope = emacs_rope_storage_decode_binary (
+                left, right, bits, size, map->ranks, count, &allocated);
+            }
           if (!s->rope)
             memory_full (bytes);
           escaped = detached_snapshot (s, allocated);

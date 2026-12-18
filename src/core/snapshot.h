@@ -215,6 +215,9 @@ struct emacs_rope *emacs_rope_storage_decode_binary (
   struct emacs_utf8_chunk left, struct emacs_utf8_chunk right,
   const unsigned char *raw, size_t raw_size,
   struct emacs_decode_rank *ranks, size_t capacity, size_t *allocated);
+struct emacs_rope *emacs_rope_storage_decode_view (
+  const struct emacs_rope *, const unsigned char *raw, size_t raw_size,
+  struct emacs_decode_rank *ranks, size_t capacity, size_t *allocated);
 size_t emacs_decode_position (const struct emacs_decode_rank *, size_t offset);
 
 struct emacs_rope *emacs_rope_storage_from_raw (const unsigned char *, size_t,
@@ -456,6 +459,15 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
    access and position lookups.  For UNIBYTE input, escape each high
    byte while building leaves.  EDIT then counts external bytes.  */
 bool emacs_rope_has_byte8 (const struct emacs_rope *);
+/* Private byte view of strict UTF-8 or a previous binary edit.  Byte
+   offsets can split scalars.  Until binary_utf8_p succeeds, only byte
+   reads, ownership, byte length and further binary edits are valid.
+   Copy SIZE bytes of DATA or share [OFFSET, OFFSET + SIZE) of PART.  */
+bool emacs_rope_binary_utf8_p (const struct emacs_rope *);
+struct emacs_rope *emacs_rope_binary_edit (
+  const struct emacs_rope *, size_t first, size_t last,
+  const unsigned char *data, size_t size, const struct emacs_rope *part,
+  size_t offset, size_t *allocated);
 /* True for a valid half-open character range containing no escapes.
    Does not allocate or export the enclosing root.  */
 bool emacs_rope_unicode_range (const struct emacs_rope *, size_t start, size_t end);
@@ -529,6 +541,12 @@ struct emacs_rope *emacs_rope_storage_copy (
   const struct emacs_rope *base, size_t first, size_t last,
   struct emacs_utf8_chunk left, struct emacs_utf8_chunk right,
   bool binary, size_t chars, size_t bytes, size_t *allocated);
+/* Replace [FIRST,LAST) in storage with COUNT individually escaped
+   octets from a binary version, starting at byte OFFSET.  */
+struct emacs_rope *emacs_rope_storage_escape_range (
+  const struct emacs_rope *base, size_t first, size_t last,
+  const struct emacs_rope *source, size_t offset, size_t count,
+  size_t bytes, size_t *allocated);
 /* Insert immutable PARTS at character OFFSET, retaining their leaves.
    A null SOURCE denotes an empty document for concatenation.  */
 struct emacs_rope *emacs_rope_insert (const struct emacs_rope *source,

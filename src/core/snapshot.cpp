@@ -1686,6 +1686,9 @@ struct emacs_rope
   size_t copied = 0, extra_bytes = 0;
   // Only the private storage builder admits C0/C1 byte escapes.
   bool allow_byte8 = false;
+  // A byte splice can bisect a scalar or introduce malformed UTF-8.
+  // Such a directory is private to byte readers until decoded again.
+  bool binary_only = false;
   AppendBlock *extension = nullptr; // Owned by the last leaf's data pointer.
   bool local = false;
 
@@ -2761,6 +2764,91 @@ append_range (emacs_rope &result, const emacs_rope &source,
     }
   return true;
 }
+
+bool
+emacs_rope_binary_utf8_p (const emacs_rope *root)
+{
+  return root && !root->binary_only && !root->index.mixed ();
+}
+
+emacs_rope *
+emacs_rope_binary_edit (const emacs_rope *base, size_t first, size_t last,
+                        const unsigned char *data, size_t size,
+                        const emacs_rope *part, size_t offset, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || base->index.mixed () || first > last || last > base->index.bytes ()
+        || size > SIZE_MAX - (base->index.bytes () - (last - first))
+        || (part ? data || part->index.mixed () || offset > part->index.bytes ()
+                   || size > part->index.bytes () - offset
+                 : offset || (size && !data)))
+      return nullptr;
+
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    auto add = [&] (std::shared_ptr<const unsigned char[]> bytes, size_t n) {
+      if (!result->binary_only && result->index_leaf (bytes, n))
+        return;
+      // No scalar checkpoints exist for opaque bytes.  Only the byte
+      // aggregate is used, including when sharing whole directory pages.
+      result->binary_only = true;
+      result->append ({std::move (bytes), {}, n, n, {}, uint32_t (n)});
+    };
+    auto share = [&] (const emacs_rope &source, size_t a, size_t b) {
+      if (a == b)
+        return;
+      const auto &index = source.index;
+      size_t i = index.locate (a), j = index.locate (b);
+      auto edge = [&] (size_t slot, size_t begin, size_t end) {
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t skip = begin - (entry.end - leaf.size);
+        add ({leaf.data, leaf.data.get () + skip}, end - begin);
+      };
+      if (i == j)
+        {
+          edge (i, a, b);
+          return;
+        }
+      auto head = index[i];
+      if (a > head.end - head.leaf.size)
+        edge (i++, a, head.end);
+      if (i < j)
+        {
+          result->binary_only |= source.binary_only;
+          result->index.retain (index, i, j);
+        }
+      if (j < index.size ())
+        {
+          auto tail = index[j];
+          size_t start = tail.end - tail.leaf.size;
+          if (start < b)
+            edge (j, start, b);
+        }
+    };
+    share (*base, 0, first);
+    if (part)
+      share (*part, offset, offset + size);
+    else
+      for (size_t pos = 0; pos < size; )
+        {
+          size_t n = std::min (block, size - pos);
+          auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
+          std::memcpy (bytes.get (), data + pos, n);
+          add (std::move (bytes), n);
+          result->copied += n;
+          pos += n;
+        }
+    share (*base, last, base->index.bytes ());
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_batch_step (const emacs_rope *original, size_t prefix,
@@ -3960,24 +4048,26 @@ emacs_decode_position (const emacs_decode_rank *ranks, size_t offset)
 
 // Preserve invalid octets individually.  In particular a malformed
 // prefix must never swallow the start of the next valid scalar.
-emacs_rope *
-emacs_rope_storage_decode_binary (emacs_utf8_chunk left, emacs_utf8_chunk right,
-                                   const unsigned char *raw, size_t raw_size,
-                                   emacs_decode_rank *ranks, size_t capacity,
-                                   size_t *allocated)
+template<bool view>
+static emacs_rope *
+decode_binary (const emacs_rope *source, emacs_utf8_chunk left, emacs_utf8_chunk right,
+               const unsigned char *raw, size_t raw_size,
+               emacs_decode_rank *ranks, size_t capacity, size_t *allocated)
 try
   {
     *allocated = 0;
     if ((left.size && !left.data) || (right.size && !right.data)
         || right.size > SIZE_MAX / 2 || left.size > SIZE_MAX / 2 - right.size)
       return nullptr;
-    size_t bytes = left.size + right.size;
-    if (!ranks || capacity <= bytes / 64
+    size_t bytes = view ? source->index.bytes () : left.size + right.size;
+    if (bytes > SIZE_MAX / 2 || !ranks || capacity <= bytes / 64
         || raw_size != (raw ? (bytes + 7) / 8 : 0))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
     result->allow_byte8 = result->local = true;
     size_t slot = 0, characters = 0;
+    size_t begin = 0, end = 0;
+    const unsigned char *leaf = nullptr;
     ranks[0] = {};
     for (size_t pos = 0; pos < bytes; )
       {
@@ -3986,8 +4076,15 @@ try
         size_t used = 0;
         while (pos < bytes)
           {
-            const auto *p = pos < left.size ? left.data + pos
-                                            : right.data + (pos - left.size);
+            const unsigned char *p;
+            if constexpr (view)
+              {
+                if (pos >= end)
+                  leaf = emacs_rope_leaf (source, pos, &begin, &end);
+                p = leaf + (pos - begin);
+              }
+            else
+              p = pos < left.size ? left.data + pos : right.data + (pos - left.size);
             unsigned char lead = *p;
             size_t n = lead < 0x80 ? 1 : lead < 0xc2 || lead > 0xf4 ? 0
               : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
@@ -4002,7 +4099,16 @@ try
                       n = 0;
                 if (n)
                   {
-                    if (pos < left.size && n > left.size - pos)
+                    if constexpr (view)
+                      {
+                        if (n > end - pos)
+                          {
+                            if (!emacs_rope_copy (source, pos, pos + n, bridge))
+                              return nullptr;
+                            p = bridge;
+                          }
+                      }
+                    else if (pos < left.size && n > left.size - pos)
                       {
                         size_t a = left.size - pos;
                         std::memcpy (bridge, p, a);
@@ -4042,6 +4148,26 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_storage_decode_binary (emacs_utf8_chunk left, emacs_utf8_chunk right,
+                                   const unsigned char *raw, size_t raw_size,
+                                   emacs_decode_rank *ranks, size_t capacity,
+                                   size_t *allocated)
+{
+  return decode_binary<false> (nullptr, left, right, raw, raw_size,
+                               ranks, capacity, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_decode_view (const emacs_rope *source, const unsigned char *raw,
+                               size_t raw_size, emacs_decode_rank *ranks,
+                               size_t capacity, size_t *allocated)
+{
+  *allocated = 0;
+  return source ? decode_binary<true> (source, {}, {}, raw, raw_size,
+                                       ranks, capacity, allocated) : nullptr;
+}
 
 emacs_rope *
 emacs_rope_storage_from_raw (const unsigned char *data, size_t bytes,
@@ -4102,6 +4228,47 @@ try
             || !append_escaped_block (*result, {bytes, n}, n + high))
           return nullptr;
       }
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
+emacs_rope_storage_escape_range (const emacs_rope *base, size_t first, size_t last,
+                                 const emacs_rope *source, size_t offset, size_t count,
+                                 size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    size_t existing = base ? base->index.characters () : 0;
+    if (!source || first > last || last > existing || count > bytes
+        || offset > source->index.bytes () || count > source->index.bytes () - offset
+        || (base && (base->binary_only || bytes > SIZE_MAX - base->index.bytes ())))
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = result->allow_byte8 = true;
+    if (first && !append_range (*result, *base, 0, first))
+      return nullptr;
+    while (count)
+      {
+        size_t a, b;
+        const auto *data = emacs_rope_leaf (source, offset, &a, &b);
+        size_t n = std::min ({count, b - offset, block / 2});
+        Bytes part {data + (offset - a), n};
+        size_t encoded = n + std::count_if (part.begin (), part.end (),
+                                           [] (unsigned char c) { return c >= 128; });
+        if (encoded > bytes || !append_escaped_block (*result, part, encoded))
+          return nullptr;
+        bytes -= encoded;
+        offset += n;
+        count -= n;
+      }
+    if (bytes || (last < existing && !append_range (*result, *base, last, existing)))
+      return nullptr;
     *allocated = result->allocation ();
     return result.release ();
   }

@@ -1178,6 +1178,34 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                 (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
                                mib edit undo chars (marker-position m)))))))))))
 
+(defun core-benchmark-binary-edits (doublings)
+  "Insert and delete arbitrary octets at 21 distant positions."
+  (require 'cf-emacs-refactoring)
+  (with-temp-buffer
+    (insert (make-string 262144 ?𠀀))
+    (dotimes (_ doublings) (insert-buffer-substring (current-buffer)))
+    (let ((old (internal--buffer-snapshot))
+          (octets (unibyte-string 255 0 193))
+          (jank-profiler-enabled t)
+          (size (ash 1048576 doublings)) times)
+      (set-buffer-multibyte nil)
+      (garbage-collect)
+      (jank-profiler-reset)
+      (dotimes (i 21)
+        (goto-char (+ 2 (* (1+ (% (* i 11) 21)) (/ size 22))))
+        (let ((start (current-time)))
+          (insert octets)
+          (unless (= (char-before) 193) (error "Wrong insertion"))
+          (delete-char -3)
+          (push (* 1000 (float-time (time-since start))) times)))
+      (unless (and (= (buffer-size) size)
+                   (equal (internal--snapshot-copy-text old 0 1) "𠀀"))
+        (error "Incorrect binary edit"))
+      (setq times (sort times #'<))
+      (princ (format "%d MiB median %.4f P95 %.4f ms materialized %s\n"
+                     (ash 1 doublings) (nth 10 times) (nth 19 times)
+                     (and (assq 'rope-materialize (jank-profiler-summary)) t))))))
+
 (defun core-benchmark-binary-memory (&optional write)
   "Inspect a shared 512 MiB document and optionally WRITE one byte."
   (with-temp-buffer

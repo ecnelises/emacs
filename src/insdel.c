@@ -454,9 +454,36 @@ finish_storage_edit (struct Lisp_Snapshot *next, size_t allocated)
   return candidate;
 }
 
-/* Index Unicode and escaped bytes together.  Escapes make the version
-   private after startup.  Other non-Unicode characters require a raw
-   layout, as do binary destinations.  */
+/* Only ordinary splices accept a binary version.  Keep it away from
+   scalar-based consumers such as case conversion and translation.  */
+static struct Lisp_Snapshot *
+begin_splice_edit (void)
+{
+  if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return begin_storage_edit ();
+  return buffer_binary_rope (current_buffer)
+    ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
+    : NULL;
+}
+
+static Lisp_Object
+binary_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
+             const unsigned char *data, ptrdiff_t bytes,
+             const struct emacs_rope *part, ptrdiff_t offset)
+{
+  size_t allocated;
+  next->rope = emacs_rope_binary_edit (buffer_binary_rope (current_buffer),
+                                       from - BEG, to - BEG, data, bytes,
+                                       part, offset, &allocated);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      error ("Invalid binary buffer edit");
+    }
+  return detached_snapshot (next, allocated);
+}
+
 Lisp_Object
 build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
                    const unsigned char *data, ptrdiff_t bytes, ptrdiff_t chars,
@@ -464,6 +491,8 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
 {
   if (!next)
     return Qnil;
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return bytes == chars ? binary_edit (next, from, to, data, bytes, NULL, 0) : Qnil;
   struct emacs_rope_edit_range edit = {from - BEG, to - BEG, data, bytes, chars};
   size_t allocated;
   if (Z == BEG && !unibyte)
@@ -562,7 +591,7 @@ insert_1_both (const char *string,
     buffer_overflow ();
 
   struct emacs_location start = current_buffer->view.point;
-  Lisp_Object candidate = build_buffer_edit (begin_storage_edit (), PT, PT,
+  Lisp_Object candidate = build_buffer_edit (begin_splice_edit (), PT, PT,
                                               (const unsigned char *) string,
                                               nbytes, nchars, false);
   if (NILP (candidate))
@@ -678,7 +707,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
     buffer_overflow ();
   struct emacs_location start = current_buffer->view.point;
 
-  struct Lisp_Snapshot *next = begin_storage_edit ();
+  struct Lisp_Snapshot *next = begin_splice_edit ();
   if (!STRINGP (text))
     {
       const struct emacs_rope *source = XTEXT_STORAGE (text)->rope;
@@ -809,9 +838,8 @@ insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
     buffer_overflow ();
   specpdl_ref roots = SPECPDL_INDEX ();
   Lisp_Object candidate = Qnil;
-  if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    candidate = build_buffer_edit (begin_storage_edit (), PT, PT,
-                                   data, bytes, chars, false);
+  candidate = build_buffer_edit (begin_splice_edit (), PT, PT,
+                                 data, bytes, chars, false);
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
   struct buffer_splice edit = insertion_at (current_buffer->view.point, chars, bytes);
@@ -967,9 +995,31 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
 {
   if (!next)
     return Qnil;
+  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    {
+      const struct emacs_rope *part = buffer_binary_rope (buf);
+      return part ? binary_edit (next, from, to, NULL, outgoing, part,
+                                 first - BEG_BYTE) : Qnil;
+    }
   struct text_reader reader = storage_reader_for (buf);
   if (reader.root)
     return buffer_range_edit (next, from, to, reader.root, start, chars);
+
+  size_t allocated;
+  const struct emacs_rope *binary = buffer_binary_rope (buf);
+  if (binary)
+    {
+      next->rope = emacs_rope_storage_escape_range (
+        buffer_storage_rope (current_buffer), from - BEG, to - BEG,
+        binary, first - BEG_BYTE, chars, outgoing, &allocated);
+      if (!next->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (outgoing);
+          error ("Invalid binary source range");
+        }
+      return finish_storage_edit (next, allocated);
+    }
 
   /* Borrow both runs only after hooks and allocation.  No pointer into
      the source survives this call, including when the buffers alias.  */
@@ -986,7 +1036,6 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
           eassert (last <= reader.end);
         }
     }
-  size_t allocated;
   next->rope = emacs_rope_storage_copy (
     buffer_storage_rope (current_buffer), from - BEG, to - BEG, left, right,
     NILP (BVAR (buf, enable_multibyte_characters)), chars, outgoing, &allocated);
@@ -1035,7 +1084,7 @@ insert_from_buffer_1 (struct buffer *buf,
      shares this text.  Capture them at the same revision as the bytes.  */
   bool alias = buf->text == current_buffer->text;
   intervals = alias ? copy_intervals (buffer_intervals (buf), from, nchars) : NULL;
-  struct Lisp_Snapshot *next = begin_storage_edit ();
+  struct Lisp_Snapshot *next = begin_splice_edit ();
   Lisp_Object candidate = live_buffer_edit (next, PT, PT, buf, from, nchars,
                                             from_byte, to_byte, outgoing_nbytes);
   if (NILP (candidate))
@@ -1314,8 +1363,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                                          BEG + start, inschars);
         }
     }
-  else if (insbuf && buffer_storage_rope (current_buffer))
-    candidate = live_buffer_edit (begin_storage_edit (), from, to, insbuf, insbeg,
+  else if (insbuf && (buffer_storage_rope (current_buffer)
+                      || buffer_binary_rope (current_buffer)))
+    candidate = live_buffer_edit (begin_splice_edit (), from, to, insbuf, insbeg,
                                   inschars, insbeg_bytes, insend_bytes, outgoing_insbytes);
   else if (!span && target_multi && from < to && insbytes == outgoing_insbytes
       && !current_buffer_rope ())
@@ -1327,9 +1377,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   else if (replacement_fragment)
     candidate = buffer_range_edit (begin_buffer_edit (), from, to,
                                    XTEXT_STORAGE (new)->rope, BEG, inschars);
-  if (NILP (candidate) && STRINGP (new) && target_multi)
+  if (NILP (candidate) && STRINGP (new) && !blocks)
     {
-      struct Lisp_Snapshot *next = begin_storage_edit ();
+      struct Lisp_Snapshot *next = begin_splice_edit ();
       candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars,
                                      outgoing_insbytes > insbytes);
     }
@@ -2135,7 +2185,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
         candidate = recover_replaced_range (from, from_byte, to, to_byte,
                                              (struct recovery_input) {0});
       if (NILP (candidate))
-        candidate = build_buffer_edit (begin_storage_edit (), from, to,
+        candidate = build_buffer_edit (begin_splice_edit (), from, to,
                                        NULL, 0, 0, false);
     }
   struct buffer_splice edit = {from, from_byte, to, to_byte, 0, 0};

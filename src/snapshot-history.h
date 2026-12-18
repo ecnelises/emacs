@@ -30,6 +30,14 @@ buffer_storage_rope (struct buffer *b)
 }
 
 static inline const struct emacs_rope *
+buffer_binary_rope (struct buffer *b)
+{
+  struct buffer *owner = b->base_buffer ? b->base_buffer : b;
+  Lisp_Object root = BVAR (owner, snapshot_binary);
+  return NILP (root) ? NULL : XSNAPSHOT (root)->rope;
+}
+
+static inline const struct emacs_rope *
 current_buffer_rope (void)
 {
   return buffer_text_rope (current_buffer);

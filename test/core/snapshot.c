@@ -2832,9 +2832,67 @@ uniform_positions (void)
   return 0;
 }
 
+static int
+binary_edits (void)
+{
+  size_t allocated;
+  const size_t n = 5 * EMACS_ROPE_BLOCK_BYTES;
+  unsigned char *bytes = malloc (n + 4096), *actual = malloc (n + 4096);
+  CHECK (bytes && actual);
+  memset (bytes, 'a', n);
+  struct emacs_rope *seed = emacs_rope_from_utf8 (bytes, n, &allocated);
+  CHECK (seed && emacs_rope_binary_utf8_p (seed));
+  CHECK (!emacs_rope_binary_edit (seed, 1, 0, NULL, 0, NULL, 0, &allocated));
+  CHECK (!emacs_rope_binary_edit (seed, 0, 0, NULL, 5, seed, n - 4, &allocated));
+  struct emacs_rope *root = emacs_rope_binary_edit (
+    seed, 0, n, NULL, n, seed, 0, &allocated);
+  CHECK (root && !emacs_rope_copied (root));
+  size_t length = n;
+  uint32_t state = 797;
+  for (size_t i = 0; i < 1024; ++i)
+    {
+      state = state * 1664525u + 1013904223u;
+      size_t pos = state % (length + 1);
+      size_t count = (state >> 17) % 7;
+      if (count > length - pos)
+        count = length - pos;
+      unsigned char input[] = {0xff, i, 0, i >> 8};
+      struct emacs_rope *next = emacs_rope_binary_edit (
+        root, pos, pos + count, input, sizeof input, NULL, 0, &allocated);
+      CHECK (next && !emacs_rope_binary_utf8_p (next));
+      CHECK (emacs_rope_copied (next) == sizeof input);
+      memmove (bytes + pos + sizeof input, bytes + pos + count, length - pos - count);
+      memcpy (bytes + pos, input, sizeof input);
+      length = length - count + sizeof input;
+      emacs_rope_release (root);
+      root = next;
+      CHECK (emacs_rope_end (root).byte == length);
+      CHECK (emacs_rope_copy (root, 0, length, actual));
+      CHECK (!memcmp (bytes, actual, length));
+    }
+  struct emacs_decode_rank *ranks = calloc (length / 64 + 1, sizeof *ranks);
+  CHECK (ranks);
+  struct emacs_rope *decoded = emacs_rope_storage_decode_view (
+    root, NULL, 0, ranks, length / 64 + 1, &allocated);
+  CHECK (decoded && emacs_rope_has_byte8 (decoded));
+  emacs_rope_release (root);
+  CHECK (emacs_rope_storage_export_binary (decoded, actual, length, NULL, 0, NULL, 0));
+  CHECK (!memcmp (actual, bytes, length));
+  CHECK (emacs_rope_copy (seed, 0, n, actual));
+  for (size_t i = 0; i < n; ++i)
+    CHECK (actual[i] == 'a');
+  emacs_rope_release (decoded);
+  emacs_rope_release (seed);
+  free (ranks);
+  free (actual);
+  free (bytes);
+  return 0;
+}
+
 int
 main (void)
 {
+  CHECK (!binary_edits ());
   CHECK (!uniform_positions ());
   CHECK (!exchange_bytes ());
   CHECK (!interior_directory ());
