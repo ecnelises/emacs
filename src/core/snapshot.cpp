@@ -1361,9 +1361,11 @@ observe_endings (Bytes bytes, emacs_utf8_eol seen)
   return seen;
 }
 
-// Only the reader owns these bytes.  Once indexed they are immutable.
+} // namespace
+
+// Only the producer owns these bytes.  Once indexed they are immutable.
 size_t
-normalize_endings (unsigned char *data, size_t n, emacs_utf8_eol eol)
+emacs_normalize_endings (unsigned char *data, size_t n, emacs_utf8_eol eol)
 {
   if (eol != EMACS_UTF8_CR && eol != EMACS_UTF8_CRLF)
     return n;
@@ -1380,7 +1382,6 @@ normalize_endings (unsigned char *data, size_t n, emacs_utf8_eol eol)
     if (!(data[i] == '\r' && i + 1 < n && data[i + 1] == '\n'))
       data[used++] = data[i];
   return used;
-}
 }
 
 static bool append_range (emacs_rope &, const emacs_rope &, size_t, size_t);
@@ -1502,7 +1503,7 @@ try
     };
     auto publish = [&] (Draft &leaf) {
       auto ending = retry && predicted != EMACS_UTF8_AUTO ? predicted : seen;
-      size_t used = normalize_endings (leaf.bytes.get (), leaf.size, ending);
+      size_t used = emacs_normalize_endings (leaf.bytes.get (), leaf.size, ending);
       if (base)
         {
           Bytes bytes {leaf.bytes.get (), used};
@@ -3232,7 +3233,7 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size,
   result.copied += size;
   if (size != 2 * input.size ())
     {
-      size_t used = normalize_endings (data.get (), size, eol);
+      size_t used = emacs_normalize_endings (data.get (), size, eol);
       return result.index_leaf (std::move (data), used);
     }
 

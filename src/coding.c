@@ -6977,15 +6977,39 @@ get_translation (Lisp_Object trans, int *buf, int *buf_end, ptrdiff_t *nchars)
   return Qnil;
 }
 
+/* Keep one translated CR across output batches, independently of
+   incomplete external code units retained by the input decoder.  */
+struct decoded_endings
+{
+  bool pending_cr;
+#ifdef EMACS_CORE
+  enum emacs_utf8_eol format;
+#endif
+};
+
+#ifdef EMACS_CORE
+static enum emacs_utf8_eol region_eol_format (struct coding_system *);
+#endif
+
 static int
 produce_chars (struct coding_system *coding, Lisp_Object translation_table,
-	       bool last_block, struct detection_input *input)
+	       bool last_block, struct detection_input *input,
+               struct decoded_endings *endings)
 {
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   ptrdiff_t produced;
   ptrdiff_t produced_chars = 0;
   int carryover = 0;
+
+  if (endings->pending_cr)
+    {
+      /* The previous batch reserved this byte by withholding its CR.  */
+      eassert (dst < dst_end && !coding->chars_at_source);
+      *dst++ = '\r';
+      ++produced_chars;
+      endings->pending_cr = false;
+    }
 
   if (! coding->chars_at_source)
     {
@@ -7096,6 +7120,22 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
     }
 
   produced = dst - (coding->destination + coding->produced);
+#ifdef EMACS_CORE
+  if (endings->format != EMACS_UTF8_AUTO && produced)
+    {
+      eassert (!coding->annotated);
+      unsigned char *batch = coding->destination + coding->produced;
+      ptrdiff_t used = produced;
+      if (endings->format == EMACS_UTF8_CRLF && batch[used - 1] == '\r')
+        {
+          endings->pending_cr = true;
+          --used;
+        }
+      used = emacs_normalize_endings (batch, used, endings->format);
+      produced_chars -= produced - used;
+      produced = used;
+    }
+#endif
   /* Every byte is a buffer position in a unibyte destination.  Use
      the same units for annotations, undo and the after-change range.  */
   if (BUFFERP (coding->dst_object) && !coding->dst_multibyte)
@@ -7308,6 +7348,25 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   attrs = CODING_ID_ATTRS (coding->id);
   translation_table = get_translation_table (attrs, 0, NULL);
 
+  struct decoded_endings endings = {0};
+  bool normalized = false;
+#ifdef EMACS_CORE
+  /* Only these decoders never emit annotations in pre-conversion
+     coordinates.  Unknown EOL styles still require a detection pass.  */
+  if (coding->decoder == decode_coding_utf_8
+      || coding->decoder == decode_coding_utf_16
+      || coding->decoder == decode_coding_raw_text
+      || coding->decoder == decode_coding_ccl)
+    {
+      enum emacs_utf8_eol format = region_eol_format (coding);
+      if (format == EMACS_UTF8_CRLF || format == EMACS_UTF8_CR)
+        {
+          endings.format = format;
+          normalized = true;
+        }
+    }
+#endif
+
   carryover = 0;
   if (coding->decoder == decode_coding_ccl)
     {
@@ -7327,7 +7386,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       };
       coding->decoder (coding, &input);
       coding_set_destination (coding);
-      carryover = produce_chars (coding, translation_table, 0, &input);
+      carryover = produce_chars (coding, translation_table, 0, &input, &endings);
       /* Raw text consumes the block in one pass.  Conversion to unibyte
          can report invalid input, masking a pending CR at the end.
          Never replay the prefix.  Leave the CR for carryover below.  */
@@ -7348,7 +7407,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     {
       coding_set_destination (coding);
       coding->charbuf_used = carryover;
-      produce_chars (coding, translation_table, 1, NULL);
+      produce_chars (coding, translation_table, 1, NULL, &endings);
     }
 
   coding->carryover_bytes = 0;
@@ -7390,7 +7449,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
                     }
                   coding->charbuf[coding->charbuf_used++] = c;
                 }
-              produce_chars (coding, Qnil, 1, NULL);
+              produce_chars (coding, Qnil, 1, NULL, &endings);
               if (pos < coding->src_bytes)
                 {
                   coding_set_source (coding);
@@ -7409,7 +7468,16 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       coding->consumed = coding->src_bytes;
     }
 
-  if (! EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
+  if (endings.pending_cr)
+    {
+      coding_set_destination (coding);
+      eassert (coding->produced < coding->dst_bytes);
+      coding->destination[coding->produced++] = '\r';
+      ++coding->produced_char;
+      if (BUFFERP (coding->dst_object))
+        insert_from_gap (1, 1, false, coding->insert_before_markers);
+    }
+  if (!normalized && !EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
       && !inhibit_eol_conversion)
     decode_eol (coding);
   if (BUFFERP (coding->dst_object))

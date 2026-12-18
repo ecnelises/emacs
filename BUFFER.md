@@ -5650,6 +5650,42 @@ undo and forced UTF-8 recovery. `core-snapshot-file-populated-view`
 checks short direct reads followed by malformed input. The older
 `core-snapshot-middle-edits` test covers large mixed-width spans.
 
+### Normalize translated output before insertion
+
+The general UTF-8, UTF-16, raw text and CCL decoders share the C++ Rope
+reader's newline conversion on unpublished bytes. For known CRLF and
+CR formats this happens after translation and before each insertion.
+A trailing CR in CRLF mode reserves one byte for the next batch. A final
+unpaired CR is emitted once. This state is local to the decode call.
+The external decoder still owns partial input across process reads.
+The insertion and undo counts use the compacted bytes and characters.
+
+This removes one buffer deletion per CRLF from these paths. The general
+decoder still needs writable output staging. Unresolved EOL detection
+and decoders that can attach charset or composition properties still
+use the final buffer pass. Converting those annotations requires mapping
+their positions through the compacted output. No changes to Elisp or
+Scheme callers are required.
+
+Run the following on macOS with the Terminal build. The fixture decodes
+100,000 lines containing ASCII and Han text and translates a to b. It
+checks the entire result after each trial. Times in milliseconds are
+medians of three alternating process pairs with five trials per process.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-eol-benchmark
+```
+
+| Encoding | 14cebfba339 | Batch conversion |
+| --- | ---: | ---: |
+| UTF-8 CRLF | 5.244 | 2.524 |
+| UTF-16LE CRLF | 5.323 | 2.515 |
+| UTF-8 LF | 1.710 | 1.798 |
+| UTF-16LE LF | 1.818 | 1.803 |
+
+The LF controls bypass conversion. UTF-8 LF was about 5% slower in
+this run. These measurements exclude disk reads and display.
+
 ### Independent file decoder input
 
 File detection can examine staged bytes at the end of the gap.

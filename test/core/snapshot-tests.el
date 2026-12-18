@@ -4265,6 +4265,53 @@
             (let ((inhibit-eol-conversion t))
               (should (equal text (decode-coding-region 2 (point-max) coding t))))))))))
 
+(ert-deftest core-snapshot-ccl-endings ()
+  ;; CCL can generate line breaks absent from the input.  Its final
+  ;; CR must survive even if the preceding pair ends an output batch.
+  (unless (coding-system-p 'core-snapshot-ccl-lines)
+    (define-ccl-program core-snapshot-ccl-lines
+      '(3 ((loop (read r0) (write r0) (write 13) (write 10) (repeat)))
+          ((write 13))))
+    (define-coding-system 'core-snapshot-ccl-lines "Generate CRLF."
+      :mnemonic ?X :coding-type 'ccl :eol-type 'dos
+      :ascii-compatible-p nil :default-char 0 :charset-list '(unicode)
+      :ccl-decoder 'core-snapshot-ccl-lines :ccl-encoder 'core-snapshot-copy-ccl))
+  (let ((expected (concat (apply #'concat (make-list 22000 "x\n")) "\r")))
+    (should (equal expected (decode-coding-string (make-string 22000 ?x)
+                                                 'core-snapshot-ccl-lines)))))
+
+(ert-deftest core-snapshot-translated-endings ()
+  ;; The general UTF-8 and UTF-16 decoders fill 16384 and 16382
+  ;; character slots respectively.  Translation can create a split CRLF.
+  (dolist (base '(utf-8 utf-16le utf-16be))
+    (dolist (size '(16380 16381 16382 16383 16384))
+      (let* ((prefix (make-string size ?x))
+             (body (concat prefix "R\n漢𠀀\r\r\nR!\nR"))
+             (bytes (encode-coding-string body (coding-system-change-eol-conversion base 0)))
+             (standard-translation-table-for-decode
+              (make-translation-table '((?R . ?\r)))))
+        (dolist (entry '((1 . "\n漢𠀀\r\n\r!\n\r") (2 . "\n\n漢𠀀\n\n\n\n!\n\n")))
+          (let ((coding (coding-system-change-eol-conversion base (car entry)))
+                (expected (concat prefix (cdr entry))))
+            (should (equal expected (decode-coding-string bytes coding))))))))
+  (let ((standard-translation-table-for-decode (make-translation-table '((?R . ?\r)))))
+    (should (equal (string-to-list (decode-coding-string
+                                    (unibyte-string ?R 240 160) 'utf-8-dos))
+                   (list ?\r (unibyte-char-to-multibyte 240)
+                         (unibyte-char-to-multibyte 160))))
+    (with-temp-buffer
+      (insert "[" (make-string 16383 ?x) "R\nR]")
+      (let ((old (internal--buffer-snapshot))
+            (end (copy-marker (1- (point-max)) t)))
+        (buffer-enable-undo)
+        (narrow-to-region 2 end)
+        (should (= 16385 (decode-coding-region (point-min) end 'utf-8-dos)))
+        (should (equal (buffer-string) (concat (make-string 16383 ?x) "\n\r")))
+        (should (= end (point-max)))
+        (widen)
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) (internal--snapshot-copy-text old)))))))
+
 (ert-deftest core-snapshot-decode-crlf-boundaries ()
   (with-temp-buffer
     (let* ((prefix (make-string 32767 ?a))

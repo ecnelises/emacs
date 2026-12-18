@@ -37,6 +37,9 @@ enum emacs_utf8_eol
 {
   EMACS_UTF8_AUTO, EMACS_UTF8_LF, EMACS_UTF8_CR, EMACS_UTF8_CRLF
 };
+/* Compact an unpublished output batch in place.  The caller owns
+   incomplete CRLF pairs at batch boundaries.  Return the byte count.  */
+size_t emacs_normalize_endings (unsigned char *, size_t, enum emacs_utf8_eol);
 struct emacs_utf8_format
 {
   enum emacs_utf8_eol eol;
