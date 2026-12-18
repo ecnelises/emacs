@@ -5403,9 +5403,30 @@ actual é and two adjacent escaped bytes spelling é. Elisp should keep
 the internal apply entry opaque and use the ordinary undo commands.
 There is no public Elisp or Scheme signature change.
 
-The inverse still expands escapes in a mutable layout. Pinned layouts,
-startup and buffers without a current root retain the fallback converter.
-A binary destination always needs space for the full output.
+The inverse and normal UTF-8 promotion now build Rope leaves directly.
+The strict path still adopts eligible mappings. If strict validation
+fails, the lossless decoder reads the two input runs, bridging at most
+four bytes across the split. Mixed undo bypasses strict validation and
+supplies the saved escape bits. Both paths preserve NUL and line endings.
+The decoder borrows a table of character counts and start masks, one
+16-byte entry per 64 input bytes on 64-bit hosts plus an aligned end
+sentinel. A prefix population count rounds positions inside a scalar
+forward. The table is released when the switch finishes.
+
+A scalar inherits its first byte's properties. The interval tree keeps
+original byte bounds during recursion and splices out empty nodes in
+order. A killed buffer also relinquishes its command position so an
+allocator reusing its address cannot attach that position to a new
+buffer's undo entry.
+
+Elisp callers using `t` on ordinary editable buffers now get individual
+raw bytes for UTF-8 encodings of surrogates, out-of-range codes and
+legacy five-byte sequences. Use `'to` before a separate coding-system
+decoder, as the iCalendar reader does after unfolding input. No Scheme
+interface changed. Pinned layouts and startup retain the fallback
+converter, as does demotion without a current root. A binary destination
+always needs space for the full output. A malformed suffix can still
+cost a second scan after strict validation.
 
 Run `(core-benchmark-mixed-switch 65536)` after loading
 `test/core/transaction-benchmark.el` in Terminal batch mode. On ARM64
@@ -5414,6 +5435,13 @@ to 1.544 ms with direct encoding. The input repeats 中, raw FF and
 U+20000 with 257 live markers. The timed section excludes setup, undo
 recording and verification. The regression suite separately exercises
 undo, redo, indirect restrictions and 200 seeded random round trips.
+
+With the same workload in the reverse direction, run
+`(core-benchmark-mixed-promote 65536)` in the same batch environment.
+The input is 512 KiB. Five-run medians in milliseconds against
+1dde3f2987b on ARM64 macOS were 24.131 to 1.224 for promotion and
+21.570 to 2.723 for undo of demotion. The latter includes the Lisp
+undo command. Both timings exclude fixture setup and verification.
 
 A full unpinned snapshot request can index an editor layout containing
 escapes, including by taking ownership of an eligible mapping. Public

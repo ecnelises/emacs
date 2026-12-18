@@ -431,6 +431,39 @@
               (princ (format "ar %.3f ms\n"
                              (* 1000 (float-time (time-since start))))))))))))
 
+(defun core-benchmark-mixed-promote (count)
+  "Decode COUNT mixed records with live markers and measure undo separately."
+  (let* ((text (apply #'concat (make-list count
+                       (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))))
+         (input (encode-coding-string text 'utf-8-unix))
+         (gc-cons-threshold most-positive-fixnum)
+         (inhibit-message t))
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert input)
+        (goto-char (1+ (/ (length input) 2)))
+        (insert "a")
+        (delete-char -1)
+        (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max) 2048))))
+          (garbage-collect)
+          (let ((start (current-time)) up)
+            (set-buffer-multibyte t)
+            (setq up (* 1000 (float-time (time-since start))))
+            (unless (and (equal text (buffer-string))
+                         (equal (mapcar #'marker-position marks)
+                                (number-sequence 1 (point-max) 768)))
+              (error "Incorrect mixed decode"))
+            (buffer-enable-undo)
+            (set-buffer-multibyte nil)
+            (undo-boundary)
+            (setq start (current-time))
+            (undo-only 1)
+            (let ((ms (* 1000 (float-time (time-since start)))))
+              (unless (equal text (buffer-string)) (error "Incorrect mixed undo"))
+              (princ (format "%d records decode %.3f ms undo %.3f ms\n"
+                             count up ms)))))))))
+
 (defun core-benchmark-mixed-switch (count)
   "Time binary conversion of COUNT mixed records with live markers."
   (let* ((record (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))

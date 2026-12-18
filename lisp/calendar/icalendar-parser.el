@@ -304,8 +304,9 @@ arguments VISIT, BEG, END are as in `insert-file-contents'."
             (set-buffer-multibyte nil)
             (insert-file-contents-literally filename visit beg end t)
             (ical:unfold-undecoded-region (point-min) (point-max))
-            ;; now proceed with decoding:
-            (set-buffer-multibyte t)
+            ;; Keep one character per octet until the file decoder
+            ;; selects a coding system, even across a removed fold.
+            (set-buffer-multibyte 'to)
             (decode-coding-inserted-region (point-min) (point-max) filename)
             ;; ensure we'll use CR-LF line endings on write, even if they weren't
             ;; in the source data.  The standard also says UTF-8 is the default

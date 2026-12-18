@@ -2001,6 +2001,49 @@ substitution (void)
 }
 
 static int
+binary_decode (void)
+{
+  /* Cross a rank boundary inside a scalar.  End exactly on another.
+     Every split must retain stray, surrogate and truncated bytes.  */
+  unsigned char input[128], output[128], raw[16] = {0};
+  memset (input, 'a', sizeof input);
+  memcpy (input + 63, "\360\240\200\200\377\355\240\200\303\251", 10);
+  input[127] = 0xc2;
+  struct emacs_decode_rank ranks[3];
+  struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
+  size_t allocated;
+  for (int forced = 0; forced < 2; ++forced)
+    {
+      if (forced)
+        raw[71 / 8] = 1u << (71 % 8);
+      for (size_t split = 0; split <= sizeof input; ++split)
+        {
+          struct emacs_utf8_chunk left = {input, split};
+          struct emacs_utf8_chunk right = {input + split, sizeof input - split};
+          struct emacs_rope *root = emacs_rope_storage_decode_binary (
+            left, right, raw, sizeof raw, ranks, 3, &allocated);
+          CHECK (root && emacs_rope_has_byte8 (root));
+          CHECK (emacs_rope_end (root).character == 124 + forced);
+          for (size_t i = 0; i <= sizeof input; ++i)
+            {
+              size_t pos = i < 64 ? i : i < 67 ? 64 : i - 3;
+              if (!forced && i >= 73)
+                --pos;
+              CHECK (emacs_decode_position (ranks, i) == pos);
+            }
+          CHECK (emacs_rope_storage_encode_exact (
+            root, 0, emacs_rope_end (root).byte, format, 0, output, sizeof output));
+          CHECK (!memcmp (input, output, sizeof input));
+          emacs_rope_release (root);
+        }
+    }
+  struct emacs_utf8_chunk all = {input, sizeof input}, empty = {0};
+  CHECK (!emacs_rope_storage_decode_binary (all, empty, raw, 15, ranks, 3, &allocated));
+  CHECK (!emacs_rope_storage_decode_binary (empty, all, NULL, 0, ranks, 2, &allocated));
+  return 0;
+}
+
+static int
 raw_decode (void)
 {
   size_t n = EMACS_ROPE_BLOCK_BYTES / 2, allocated;
@@ -2346,6 +2389,8 @@ main (void)
   failure = encode_ascii ();
   if (failure)
     return failure;
+  failure = binary_decode ();
+  if (failure) return failure;
   failure = raw_decode ();
   if (failure) return failure;
   failure = decode_crlf ();

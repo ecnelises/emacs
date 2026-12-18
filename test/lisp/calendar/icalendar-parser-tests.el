@@ -1818,6 +1818,23 @@ END:VCALENDAR
 
 
 ;; Tests from real world data:
+(ert-deftest ipt:decode-after-unfolding ()
+  (let ((file (make-temp-file "unfold" nil ".ics"))
+        buffer)
+    (unwind-protect
+        (progn
+          (let ((coding-system-for-write 'no-conversion))
+            (with-temp-file file
+              (set-buffer-multibyte nil)
+              (insert "SUMMARY:" (unibyte-string #xf0 #xa0) "\r\n "
+                      (unibyte-string #x80 #x80) "\r\n")))
+          (let ((coding-system-for-read 'utf-8-dos))
+            (setq buffer (ical:unfolded-buffer-from-file file)))
+          (with-current-buffer buffer
+            (should (equal (buffer-string) "SUMMARY:𠀀\n"))))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (delete-file file))))
+
 (ert-deftest ipt:bad-organizer-params ()
   "Real example: bad ORGANIZER property with params introduced by colon"
   (let ((bad "ORGANIZER:CN=ORGANIZER:mailto:anonymized@domain.example\n")

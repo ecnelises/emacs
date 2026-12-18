@@ -318,6 +318,13 @@ Set the representation type of the current buffer.  If @var{multibyte}
 is non-@code{nil}, the buffer becomes multibyte.  If @var{multibyte}
 is @code{nil}, the buffer becomes unibyte.
 
+Use @code{t} to interpret the bytes as UTF-8.  In a normal editable
+buffer, malformed bytes become individual eight-bit characters.  This
+includes encoded surrogates and legacy sequences beyond U+10FFFF.
+Use @code{(set-buffer-multibyte 'to)} to keep one character per byte
+when another decoder will interpret the data.  For example, the two
+bytes C3 A9 become one character with @code{t} and two with @code{'to}.
+
 This function leaves the buffer contents unchanged when viewed as a
 sequence of bytes.  As a consequence, it can change the contents
 viewed as characters; for instance, a sequence of three bytes which is

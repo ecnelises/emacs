@@ -1267,6 +1267,56 @@
             (should-not (internal--snapshot-root))
             (should (equal text (internal--snapshot-copy-text root)))))))))
 
+(ert-deftest core-snapshot-promote-byte-properties ()
+  ;; A continuation-only interval can have surviving children on both
+  ;; sides.  Every scalar keeps the property of its first byte.
+  (dolist (prefix (list "" (unibyte-string 255)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert prefix (encode-coding-string
+                      (apply #'concat (make-list 20 "ab中𠀀xé")) 'utf-8-unix))
+      (dotimes (i (buffer-size))
+        (put-text-property (1+ i) (+ 2 i) 'original i))
+      (set-buffer-multibyte t)
+      (let ((off 0))
+        (dotimes (i (buffer-size))
+          (should (= off (get-text-property (1+ i) 'original)))
+          (cl-incf off (length (encode-coding-string
+                                (string (char-after (1+ i))) 'utf-8-unix))))))))
+
+(ert-deftest core-snapshot-promote-invalid-boundaries ()
+  ;; Surrogates, out-of-range and legacy five-byte codes are raw octets.
+  (let* ((invalid (unibyte-string #xed #xa0 #x80 #xf4 #x90 #x80 #x80
+                                  #xf8 #x88 #x80 #x80 #x80 #xc0 #x80 #xe2))
+         (prefix (unibyte-string #xff #xf0 #xa0 #x80 #x80 #xc3 #xa9))
+         (bytes (concat prefix invalid))
+         (text (apply #'string (unibyte-char-to-multibyte 255) ?𠀀 ?é
+                      (mapcar #'unibyte-char-to-multibyte invalid)))
+         (expected (append '(1 2 3 3 3 3 4 4) (number-sequence 5 (1+ (length text)))))
+         (jank-profiler-enabled t))
+    (dotimes (i (length expected))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert bytes)
+        (goto-char (1+ i))
+        (insert "a")
+        (delete-char -1)
+        (put-text-property 3 7 'sample t)
+        (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max))))
+              (ov (make-overlay 4 7)))
+          (jank-profiler-reset)
+          (set-buffer-multibyte t)
+          (should (internal--buffer-view-deferred-p t))
+          (should-not (assq 'rope-materialize (jank-profiler-summary)))
+          (should (= (point) (nth i expected)))
+          (should (equal (mapcar #'marker-position marks) expected))
+          (should (equal (list (overlay-start ov) (overlay-end ov)) '(3 4)))
+          (should (equal (buffer-string) text))
+          (should (get-text-property 3 'sample))
+          (should-not (get-text-property 4 'sample))
+          (set-buffer-multibyte nil)
+          (should (equal (buffer-string) bytes)))))))
+
 (ert-deftest core-snapshot-promote-invalid-suffix ()
   ;; Validation can fail after indexing a large prefix.  Both physical
   ;; runs must remain available to the byte escape converter.
@@ -1280,6 +1330,7 @@
       (insert "x")
       (delete-char -1)
       (set-buffer-multibyte t)
+      (should (internal--buffer-view-deferred-p t))
       (should-not (internal--buffer-snapshot))
       (should (= (point) 131073))
       (should (= (char-after) ?𠀀))
@@ -1747,6 +1798,20 @@
     (should (equal (buffer-string) "abcdef新"))
     (primitive-undo 1 buffer-undo-list)
     (should (equal (buffer-string) "abcdef"))))
+
+(ert-deftest core-snapshot-undo-dead-buffer-position ()
+  ;; Give the allocator opportunities to reuse the former owner's address.
+  (with-temp-buffer
+    (insert "123456789")
+    (buffer-enable-undo)
+    (undo-boundary))
+  (garbage-collect)
+  (dotimes (_ 200)
+    (with-temp-buffer
+      (insert "abc")
+      (buffer-enable-undo)
+      (transpose-regions 1 2 3 4)
+      (should (equal buffer-undo-list '((apply transpose-regions 1 2 3 4 nil)))))))
 
 (ert-deftest core-snapshot-transpose-inverse ()
   ;; Every ordered quadruple, including empty ends and adjacent spans.

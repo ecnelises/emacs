@@ -2428,12 +2428,13 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
       ptrdiff_t left_end, left_end_byte;
 
       if (multi_flag)
-	{
-	  left_end_byte
-            = advance_to_char_boundary (start_byte + LEFT_TOTAL_LENGTH (i));
-	  left_end = BYTE_TO_CHAR (left_end_byte);
-	  eassert (CHAR_TO_BYTE (left_end) == left_end_byte);
-	}
+        {
+          /* Child lengths still refer to the original byte range.  */
+          left_end_byte = start_byte + LEFT_TOTAL_LENGTH (i);
+          left_end = map
+            ? buffer_decoded_position (map, left_end_byte)
+            : BYTE_TO_CHAR (advance_to_char_boundary (left_end_byte));
+        }
       else
 	{
 	  left_end = start + LEFT_TOTAL_LENGTH (i);
@@ -2448,12 +2449,13 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
       ptrdiff_t right_start_byte, right_start;
 
       if (multi_flag)
-	{
-	  right_start_byte
-            = advance_to_char_boundary (end_byte - RIGHT_TOTAL_LENGTH (i));
-	  right_start = BYTE_TO_CHAR (right_start_byte);
-	  eassert (CHAR_TO_BYTE (right_start) == right_start_byte);
-	}
+        {
+          /* Child lengths still refer to the original byte range.  */
+          right_start_byte = end_byte - RIGHT_TOTAL_LENGTH (i);
+          right_start = map
+            ? buffer_decoded_position (map, right_start_byte)
+            : BYTE_TO_CHAR (advance_to_char_boundary (right_start_byte));
+        }
       else
 	{
 	  right_start = end - RIGHT_TOTAL_LENGTH (i);
@@ -2465,25 +2467,12 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
 				 end, end_byte);
     }
 
-  /* Rounding to char boundaries can theoretically make this interval
-     spurious.  If so, delete one child, and copy its property list
-     to this interval.  */
-  if (LEFT_TOTAL_LENGTH (i) + RIGHT_TOTAL_LENGTH (i) >= TOTAL_LENGTH (i))
-    {
-      if (i->left)
-	{
-	  set_interval_plist (i, i->left->plist);
-	  i->left->total_length = 0;
-	  delete_interval ((i)->left);
-	}
-      else
-	{
-	  eassume (i->right);
-	  set_interval_plist (i, i->right->plist);
-	  i->right->total_length = 0;
-	  delete_interval (i->right);
-	}
-    }
+  /* Continuation bytes can lose their entire interval.  Splice its
+     surviving subtrees in order.  Copying a child's properties into
+     this node would reorder them if that child has descendants.  */
+  eassert (LENGTH (i) >= 0);
+  if (LENGTH (i) == 0)
+    delete_interval (i);
 }
 
 /* Update the intervals of the current buffer
@@ -2491,11 +2480,11 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
    or to fit them as non-multibyte (if not MULTI_FLAG).  */
 
 void
-set_intervals_multibyte (bool multi_flag, const struct binary_position_map *map)
+set_intervals_multibyte (bool multi_flag, const struct binary_position_map *map,
+                         ptrdiff_t binary_end)
 {
   INTERVAL i = buffer_intervals (current_buffer);
 
   if (i)
-    set_intervals_multibyte_1 (i, multi_flag, map, BEG, BEG_BYTE, Z,
-                               map ? buffer_binary_position (map, Z) : Z_BYTE);
+    set_intervals_multibyte_1 (i, multi_flag, map, BEG, BEG_BYTE, Z, binary_end);
 }

@@ -285,9 +285,12 @@ extern bool get_property_and_range (ptrdiff_t, Lisp_Object, Lisp_Object *,
 extern Lisp_Object get_local_map (ptrdiff_t, struct buffer *, Lisp_Object);
 extern INTERVAL update_interval (INTERVAL, ptrdiff_t);
 struct binary_position_map;
+extern ptrdiff_t buffer_decoded_position (const struct binary_position_map *,
+                                          ptrdiff_t);
 extern ptrdiff_t buffer_binary_position (const struct binary_position_map *,
                                          ptrdiff_t);
-extern void set_intervals_multibyte (bool, const struct binary_position_map *);
+extern void set_intervals_multibyte (bool, const struct binary_position_map *,
+                                     ptrdiff_t);
 extern INTERVAL validate_interval_range (Lisp_Object, Lisp_Object *,
                                          Lisp_Object *, bool);
 extern INTERVAL interval_of (ptrdiff_t, Lisp_Object);

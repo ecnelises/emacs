@@ -3257,6 +3257,99 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size,
   return true;
 }
 
+size_t
+emacs_decode_position (const emacs_decode_rank *ranks, size_t offset)
+{
+  auto &word = ranks[offset / 64];
+  uint64_t mask = (uint64_t {1} << (offset % 64)) - 1;
+  return word.before + std::popcount (word.starts & mask);
+}
+
+// Preserve invalid octets individually.  In particular a malformed
+// prefix must never swallow the start of the next valid scalar.
+emacs_rope *
+emacs_rope_storage_decode_binary (emacs_utf8_chunk left, emacs_utf8_chunk right,
+                                   const unsigned char *raw, size_t raw_size,
+                                   emacs_decode_rank *ranks, size_t capacity,
+                                   size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if ((left.size && !left.data) || (right.size && !right.data)
+        || right.size > SIZE_MAX / 2 || left.size > SIZE_MAX / 2 - right.size)
+      return nullptr;
+    size_t bytes = left.size + right.size;
+    if (!ranks || capacity <= bytes / 64
+        || raw_size != (raw ? (bytes + 7) / 8 : 0))
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = result->local = true;
+    size_t slot = 0, characters = 0;
+    ranks[0] = {};
+    for (size_t pos = 0; pos < bytes; )
+      {
+        size_t room = std::min (block, 2 * (bytes - pos));
+        auto data = std::make_shared_for_overwrite<unsigned char[]> (room);
+        size_t used = 0;
+        while (pos < bytes)
+          {
+            const auto *p = pos < left.size ? left.data + pos
+                                            : right.data + (pos - left.size);
+            unsigned char lead = *p;
+            size_t n = lead < 0x80 ? 1 : lead < 0xc2 || lead > 0xf4 ? 0
+              : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+            unsigned char bridge[4];
+            if (n > 1)
+              {
+                if (n > bytes - pos)
+                  n = 0;
+                if (raw)
+                  for (size_t i = pos; i < pos + n; ++i)
+                    if (raw[i / 8] & (1u << (i % 8)))
+                      n = 0;
+                if (n)
+                  {
+                    if (pos < left.size && n > left.size - pos)
+                      {
+                        size_t a = left.size - pos;
+                        std::memcpy (bridge, p, a);
+                        std::memcpy (bridge + a, right.data, n - a);
+                        p = bridge;
+                      }
+                    if (!emacs_utf8_valid (p, n))
+                      n = 0;
+                  }
+              }
+            size_t width = n ? n : 2;
+            if (width > room - used)
+              break;
+            if (slot != pos / 64)
+              ranks[++slot] = {characters, 0};
+            ranks[slot].starts |= uint64_t {1} << (pos % 64);
+            ++characters;
+            if (n)
+              std::memcpy (data.get () + used, p, n);
+            else
+              escape_block (data.get () + used, {&lead, 1}, 2);
+            used += width;
+            pos += n ? n : 1;
+          }
+        result->copied += used;
+        result->extra_bytes += room - used;
+        if (!result->index_leaf (std::move (data), used))
+          return nullptr;
+      }
+    if (slot != bytes / 64)
+      ranks[++slot] = {characters, 0};
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_storage_from_raw (const unsigned char *data, size_t bytes,
                              emacs_utf8_eol eol, size_t *allocated)
