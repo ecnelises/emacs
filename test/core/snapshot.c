@@ -2833,6 +2833,53 @@ uniform_positions (void)
 }
 
 static int
+binary_output (void)
+{
+  size_t allocated, n = 1 << 20;
+  unsigned char *data = malloc (n + 5), *actual = malloc (n + 5);
+  CHECK (data && actual);
+  memcpy (data, "x\xef\xbb\xbf", 4);
+  for (size_t i = 4; i < n + 4; i += 4)
+    memcpy (data + i, "\xf0\xa0\x80\x80", 4);
+  data[n + 4] = 'y';
+  struct emacs_rope *base = emacs_rope_from_utf8 ((const unsigned char *) "xy", 2, &allocated);
+  struct emacs_rope *src = emacs_rope_from_utf8 (data, n + 5, &allocated);
+  CHECK (src && base);
+  struct emacs_unicode_output fmt = { .eol = EMACS_UTF8_LF };
+  CHECK (!emacs_rope_binary_encode (base, 1, src, 5, n + 4, fmt, 0, n - 1, &allocated));
+  CHECK (!emacs_rope_binary_encode (base, 1, src, 4, n + 3, fmt, 0, n - 1, &allocated));
+  CHECK (!emacs_rope_binary_encode (base, 1, src, 4, n + 4, fmt, 0, n + 1, &allocated));
+  struct emacs_rope *plain = emacs_rope_binary_encode (
+    base, 1, src, 4, n + 4, fmt, 0, n, &allocated);
+  CHECK (plain && !emacs_rope_copied (plain));
+  fmt.signature = true;
+  struct emacs_rope *bom = emacs_rope_binary_encode (
+    base, 1, src, 4, n + 4, fmt, 0, n + 3, &allocated);
+  CHECK (bom && emacs_rope_copied (bom) == 3);
+  emacs_rope_release (src);
+  emacs_rope_release (base);
+  CHECK (emacs_rope_copy (plain, 0, n + 2, actual));
+  CHECK (*actual == 'x' && !memcmp (actual + 1, data + 4, n + 1));
+  CHECK (emacs_rope_copy (bom, 0, n + 5, actual) && !memcmp (actual, data, n + 5));
+  emacs_rope_release (bom);
+  data[1] = 255;
+  struct emacs_utf8_chunk chunks[] = { {data + 1, 1}, {NULL, 0}, {data + 2, n + 2} };
+  CHECK (!emacs_rope_binary_chunks (plain, 1, n + 1, chunks, 3, n + 2, &allocated));
+  CHECK (!emacs_rope_binary_chunks (plain, 1, n + 1, chunks, 3, n + 4, &allocated));
+  struct emacs_rope *out = emacs_rope_binary_chunks (
+    plain, 1, n + 1, chunks, 3, n + 3, &allocated);
+  emacs_rope_release (plain);
+  CHECK (out && emacs_rope_copied (out) == n + 3);
+  memcpy (actual, data, n + 5);
+  memset (data, 0, n + 5);
+  CHECK (emacs_rope_copy (out, 0, n + 5, data) && !memcmp (actual, data, n + 5));
+  emacs_rope_release (out);
+  free (actual);
+  free (data);
+  return 0;
+}
+
+static int
 binary_edits (void)
 {
   size_t allocated;
@@ -2925,6 +2972,7 @@ binary_edits (void)
 int
 main (void)
 {
+  CHECK (!binary_output ());
   CHECK (!binary_edits ());
   CHECK (!uniform_positions ());
   CHECK (!exchange_bytes ());

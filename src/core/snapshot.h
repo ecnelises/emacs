@@ -414,6 +414,18 @@ bool emacs_rope_storage_encode_exact (const struct emacs_rope *, size_t start,
                                       size_t end, struct emacs_unicode_output,
                                       unsigned replacement, unsigned char *out,
                                       size_t capacity);
+/* Insert exactly BYTES of encoded output at byte AT in a binary version.
+   START and END are scalar-aligned byte offsets in SOURCE.  */
+struct emacs_rope *emacs_rope_binary_encode (
+  const struct emacs_rope *base, size_t at, const struct emacs_rope *source,
+  size_t start, size_t end, struct emacs_unicode_output, unsigned replacement,
+  size_t bytes, size_t *allocated);
+/* Replace [FIRST,LAST) with COUNT borrowed blocks of arbitrary bytes.
+   The producer can release the blocks as soon as this returns.  */
+struct emacs_rope *emacs_rope_binary_chunks (
+  const struct emacs_rope *base, size_t first, size_t last,
+  const struct emacs_utf8_chunk *chunks, size_t count, size_t bytes,
+  size_t *allocated);
 /* Encode a nonempty byte range into private multibyte leaves.  Each
    external byte becomes one character.  Never expose as Unicode.  */
 struct emacs_rope *emacs_rope_storage_encode_fragment (

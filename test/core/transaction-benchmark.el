@@ -2264,6 +2264,41 @@ With SEPARATE, insert the result from another source buffer."
                    mib (if separate "separate" "in-place")
                    (nth 2 (sort samples #'<)) materialized))))
 
+(defun core-benchmark-encoded-binary (mib)
+  "Encode into the middle of a fresh MIB MiB binary destination."
+  (require 'cf-emacs-refactoring)
+  (let ((block (fillarray (make-string 1048576 0) 255))
+        (text (concat (make-string 262143 ?𠀀) "漢\n"))
+        (jank-profiler-enabled t))
+    (with-temp-buffer
+      (insert "<" text ">")
+      (let ((source (current-buffer)))
+        (dolist (coding '(utf-8-unix utf-8-with-signature-dos
+                          utf-16le-with-signature-unix))
+          (let ((expected (encode-coding-string text coding))
+                (at (1+ (ash mib 19))) (copies 0) samples)
+            (dotimes (_ 7)
+              (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (dotimes (_ mib) (insert block))
+                (goto-char at)
+                (garbage-collect)
+                (jank-profiler-reset)
+                (let* ((target (current-buffer))
+                       (start (current-time))
+                       (n (with-current-buffer source
+                            (encode-coding-region 2 (1- (point-max)) coding target))))
+                  (push (* 1000 (float-time (time-since start))) samples)
+                  (when (assq 'rope-materialize (jank-profiler-summary))
+                    (cl-incf copies))
+                  (unless (and (= n (length expected))
+                               (= (buffer-size) (+ (ash mib 20) n))
+                               (= (char-before at) (char-after (+ at n)) 255)
+                               (equal expected (buffer-substring at (+ at n))))
+                    (error "Incorrect output for %s" coding)))))
+            (princ (format "%d MiB %s %.4f ms materialized %d/7\n"
+                           mib coding (nth 3 (sort samples #'<)) copies))))))))
+
 (defun core-benchmark-encoded-string (mib coding)
   "Return MIB MiB of Rope text as a unibyte string in CODING."
   (let* ((block (concat (make-string 262143 ?𠀀) "漢\n"))
@@ -3359,6 +3394,38 @@ Run from the repository root with Chez available."
                     (princ (format "%d MiB %s %.3f ms\n" mib mode ms))))
               (when (process-live-p job) (delete-process job))
               (when (buffer-live-p review) (kill-buffer review)))))))))
+
+(defun core-benchmark-binary-replace (mib)
+  "Replace a small range surrounded by MIB MiB of binary data."
+  (require 'cf-emacs-refactoring)
+  (let ((block (fillarray (make-string 524288 0) 255))
+        (at (1+ (ash mib 19)))
+        (jank-profiler-enabled t))
+    (dolist (inflate '(nil t))
+      (let* ((input (if inflate (unibyte-string 120 156 75 76 74 6 0 2 77 1 39) "abc"))
+             (end (+ at (length input)))
+             (expected (if inflate "abc" (encode-coding-string input 'utf-16le-unix)))
+             (copies 0) samples)
+        (dotimes (_ 7)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (dotimes (_ mib) (insert block))
+            (insert input)
+            (dotimes (_ mib) (insert block))
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let ((start (current-time)))
+              (if inflate (zlib-decompress-region at end)
+                (encode-coding-region at end 'utf-16le-unix))
+              (push (* 1000 (float-time (time-since start))) samples))
+            (when (assq 'rope-materialize (jank-profiler-summary))
+              (cl-incf copies))
+            (unless (and (= (buffer-size) (+ (ash mib 20) (length expected)))
+                         (equal expected (buffer-substring at (+ at (length expected)))))
+              (error "Incorrect replacement"))))
+        (princ (format "%d MiB %s %.4f ms materialized %d/7\n"
+                       mib (if inflate "inflate" "encode")
+                       (nth 3 (sort samples #'<)) copies))))))
 
 (defun core-benchmark-inflate (path)
   "Time successful and corrupt input from the same compressed PATH."

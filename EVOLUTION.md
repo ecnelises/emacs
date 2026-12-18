@@ -624,6 +624,11 @@ target. Destination hooks still see the original target and can change
 or kill the source without changing the selected input. Elisp and Scheme
 callers need no changes. See [buffer measurements](BUFFER.md#encoding-directly-into-buffers).
 
+Binary Rope destinations now retain the surrounding text during insertion,
+in-place encoding and zlib decompression. Unchanged UTF-8 ranges can share
+the pinned source even if a hook kills its buffer. See the
+[binary output measurements](BUFFER.md#encoding-and-decompression-into-binary-rope-buffers).
+
 UTF-8, UTF-16 and raw text can also write byte escapes into a multibyte
 target, including in place, without an intermediate conversion buffer.
 The encoder builds the complete fragment before destination hooks. A

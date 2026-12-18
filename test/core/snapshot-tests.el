@@ -4289,6 +4289,40 @@
           (primitive-undo 1 buffer-undo-list))
         (should (equal "[]" (buffer-string)))))))
 
+(ert-deftest core-snapshot-encode-binary-output ()
+  (dolist (codec '(utf-8-unix utf-8-with-signature-unix utf-8-with-signature-dos
+                   utf-16le-with-signature-unix utf-16be-dos))
+    (dolist (extra (list "" (unibyte-string 255)))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (let* ((target (current-buffer))
+               (body (concat (make-string 20000 ?𠀀) extra "\n漢"))
+               (bytes (encode-coding-string body codec))
+               (left (unibyte-string 240 160))
+               (right (unibyte-string 128 128)))
+          (insert left right)
+          (goto-char 3)
+          (buffer-enable-undo)
+          (let ((edge (copy-marker 3 t)))
+            (with-temp-buffer
+              (insert "[" body "]")
+              (let ((source (current-buffer)))
+                (with-current-buffer target
+                  (setq-local before-change-functions
+                              (list (lambda (&rest _)
+                                      (kill-buffer source)
+                                      (garbage-collect)))))
+                (should (= (length bytes)
+                           (encode-coding-region 2 (1- (point-max)) codec target)))))
+            (setq-local before-change-functions nil)
+            (should (internal--buffer-view-deferred-p t))
+            (should (= edge (+ 3 (length bytes))))
+            (should (equal (buffer-string) (concat left bytes right)))
+            (primitive-undo 1 buffer-undo-list)
+            (should (internal--buffer-view-deferred-p t))
+            (should (= edge 3))
+            (should (equal (buffer-string) (concat left right)))))))))
+
 (ert-deftest core-snapshot-encoder-binary-replace ()
   (with-temp-buffer
     (set-buffer-multibyte nil)
@@ -4301,8 +4335,10 @@
       (should (= (length bytes)
                  (encode-coding-region 2 (point) codec)))
       (should (= (point) (+ 2 (length bytes))))
+      (should (internal--buffer-view-deferred-p t))
       (should (equal (buffer-string) (concat "[" bytes "]")))
       (primitive-undo 1 buffer-undo-list)
+      (should (internal--buffer-view-deferred-p t))
       (should (equal (buffer-string) (concat "[" body "]"))))))
 
 (ert-deftest core-snapshot-encode-killed-source ()
@@ -4805,6 +4841,21 @@
         (should (= right (point) (point-max)))
         (should (= (position-bytes (point)) (1+ (string-bytes (buffer-string)))))))))
 
+(ert-deftest core-snapshot-conversion-zlib-blocks ()
+  (skip-unless (and (fboundp 'zlib-available-p) (zlib-available-p)))
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    ;; A zlib stream containing 150000 copies of FF.
+    (insert "<" (base64-decode-string
+                 "eJztwTEBAAAAwqD+qWcLL6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAeBiXOsg6") ">")
+    (buffer-enable-undo)
+    (let ((original (buffer-string)))
+      (should (zlib-decompress-region 2 (1- (point-max))))
+      (should (internal--buffer-view-deferred-p t))
+      (should (equal (buffer-string) (concat "<" (fillarray (make-string 150000 0) 255) ">")))
+      (primitive-undo 1 buffer-undo-list)
+      (should (equal (buffer-string) original)))))
+
 (ert-deftest core-snapshot-conversion-zlib-edges ()
   (skip-unless (and (fboundp 'zlib-available-p) (zlib-available-p)))
   (with-temp-buffer
@@ -4815,6 +4866,7 @@
           (left (copy-marker 2 t))
           (right (copy-marker 13)))
       (should (zlib-decompress-region 2 13))
+      (should (internal--buffer-view-deferred-p t))
       (should (equal (buffer-string) "<abc>"))
       (should (= left 2))
       (should (= right 5))

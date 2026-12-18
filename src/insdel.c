@@ -838,8 +838,7 @@ insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
   unbind_to (roots, Qnil);
 }
 
-/* Only a unibyte destination needs a contiguous reservation.  The
-   rooted input has already been measured before the change hooks.  */
+/* The rooted input was measured before the destination change hooks.  */
 void
 insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
                         struct emacs_unicode_output format, unsigned replacement,
@@ -849,10 +848,29 @@ insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
   eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
   if (bytes > BUF_BYTES_MAX - Z_BYTE)
     buffer_overflow ();
-  struct buffer_splice edit = insertion_at (current_buffer->view.point, bytes, bytes);
-  reserve_unindexed_splice (edit);
-  stage_encoded_splice (edit, XSNAPSHOT (owner)->rope, start, end, format, replacement);
-  commit_decoded_run (bytes, bytes, before_markers, Qnil, true);
+  Lisp_Object candidate = Qnil;
+  struct Lisp_Snapshot *next = begin_splice_edit ();
+  if (next)
+    {
+      size_t allocated;
+      next->rope = emacs_rope_binary_encode (
+        buffer_binary_rope (current_buffer), PT_BYTE - BEG_BYTE,
+        XSNAPSHOT (owner)->rope, start, end, format, replacement, bytes, &allocated);
+      if (!next->rope)
+        {
+          if (allocated == SIZE_MAX)
+            memory_full (bytes);
+          error ("Inconsistent encoded region size");
+        }
+      candidate = detached_snapshot (next, allocated);
+    }
+  else
+    {
+      struct buffer_splice edit = insertion_at (current_buffer->view.point, bytes, bytes);
+      reserve_unindexed_splice (edit);
+      stage_encoded_splice (edit, XSNAPSHOT (owner)->rope, start, end, format, replacement);
+    }
+  commit_decoded_run (bytes, bytes, before_markers, candidate, true);
 }
 
 /* Insert an already validated version at point without
@@ -1122,6 +1140,35 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
 
 enum replacement_kind { ORDINARY_REPLACEMENT, CONVERSION, REPLACEMENT_REPLAY };
 
+static Lisp_Object
+binary_block_edit (ptrdiff_t from, ptrdiff_t to, const struct decoded_block *blocks,
+                   ptrdiff_t count, ptrdiff_t bytes)
+{
+  struct Lisp_Snapshot *next = begin_splice_edit ();
+  if (!next)
+    return Qnil;
+  if (count == 1)
+    return binary_edit (next, from, to, blocks->bytes, bytes, NULL, 0);
+
+  /* Borrow producer blocks until the new version owns their contents.  */
+  struct emacs_utf8_chunk *chunks = xnmalloc (count, sizeof *chunks);
+  ptrdiff_t i = 0;
+  for (const struct decoded_block *b = blocks; b; b = b->next)
+    chunks[i++] = (struct emacs_utf8_chunk) { b->bytes, b->used };
+  size_t allocated;
+  next->rope = emacs_rope_binary_chunks (buffer_binary_rope (current_buffer),
+                                         from - BEG, to - BEG, chunks, count,
+                                         bytes, &allocated);
+  xfree (chunks);
+  if (!next->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      error ("Invalid binary output blocks");
+    }
+  return detached_snapshot (next, allocated);
+}
+
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
@@ -1132,6 +1179,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
+  ptrdiff_t nblocks = 0;
   bool conversion = kind == CONVERSION;
   bool replay = kind == REPLACEMENT_REPLAY;
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT)
@@ -1160,7 +1208,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       insbeg = 0;
       inschars = 0;
       for (const struct decoded_block *b = blocks; b; b = b->next)
-        inschars += b->used;
+        {
+          if (b->used < 0 || b->used > BUF_BYTES_MAX - inschars)
+            buffer_overflow ();
+          inschars += b->used;
+          ++nblocks;
+        }
     }
   else if (STRINGP (new))
     {
@@ -1304,7 +1357,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     error ("Source changed while recording undo");
   Lisp_Object candidate = Qnil;
   /* Keep a private destination when unrelated escapes remain.  */
-  if (replay && fragment)
+  if (blocks && buffer_binary_rope (current_buffer))
+    candidate = binary_block_edit (from, to, blocks, nblocks, inschars);
+  else if (replay && fragment)
     candidate = buffer_range_edit (begin_storage_edit (), from, to,
                                    XTEXT_STORAGE (new)->rope, BEG, inschars);
   else if (!span && fragment

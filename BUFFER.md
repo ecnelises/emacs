@@ -7739,3 +7739,52 @@ reentrant hooks, and literal file output after splitting a scalar.
 Many isolated matches can still require many undo records. A single
 replacement can copy a full leaf. The previous small append regression
 remains open.
+
+## Encoding and decompression into binary Rope buffers
+
+A separate unibyte destination can retain both sides of the insertion
+even if point splits a UTF-8 scalar. The encoder reads the source version
+pinned before destination hooks. For strict UTF-8 with unchanged line
+endings it shares the selected payload and copies only an optional BOM.
+Other direct conversions fill new leaves with bounded output, finishing
+each scalar before starting another leaf. The measured length must match
+the assembled version before publication.
+
+For in-place binary conversion and zlib output the producer still owns
+temporary bytes. A single block uses a byte splice. Multiple blocks are
+copied into leaves while the producer is alive. Both routes preserve the
+surrounding bytes by reference. Explicit raw staging still uses a writable
+reservation. General codecs can allocate contiguous output. Neither path
+addresses repeated small appends.
+
+Run the current driver against the Terminal binaries at `618787460de`
+and this revision on macOS arm64.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-encoded-binary 64)' \
+  --eval '(core-benchmark-binary-replace 64)'
+```
+
+Each cell gives the median of three process medians in milliseconds,
+alternating builds with seven fresh targets per process. Each operation
+has 32 MiB of FF on either side. Insertion reads 1 MiB of Unicode input.
+Replacement encodes abc or inflates a zlib stream containing abc, so the
+last two rows measure the cost of preserving surrounding text. Setup,
+GC before each sample and result checks are outside the timer. Undo and
+redisplay are disabled. The profiler recorded full materialization in
+105 of 105 baseline operations and zero of 105 after the change.
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| Insert UTF-8 LF | 3.497 | 0.004 |
+| Insert UTF-8 BOM CRLF | 3.715 | 0.040 |
+| Insert UTF-16LE BOM LF | 4.112 | 0.438 |
+| Encode in place to UTF-16LE | 3.893 | 0.009 |
+| Inflate in place | 3.868 | 0.009 |
+
+Core tests release the source before reading the shared output, check
+payload copy counts, reject split scalars and inconsistent lengths, and
+overwrite borrowed blocks. Editor tests cover source deletion and GC
+during change hooks, mixed input, marker motion, undo and a 150,000-byte
+inflate across producer blocks.

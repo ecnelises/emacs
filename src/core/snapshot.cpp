@@ -2876,6 +2876,59 @@ catch (...)
     return nullptr;
   }
 
+static void
+append_binary_bytes (emacs_rope &result, const unsigned char *data, size_t size)
+{
+  for (size_t pos = 0; pos < size; )
+    {
+      size_t n = std::min (block, size - pos);
+      // Keep valid UTF-8 eligible for zero-copy promotion.  An
+      // arbitrary run of continuation bytes must still make progress.
+      if (n < size - pos && !result.binary_only)
+        while (block - n < 3 && (data[pos + n] & 0xc0) == 0x80)
+          --n;
+      auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
+      std::memcpy (bytes.get (), data + pos, n);
+      append_binary_leaf (result, std::move (bytes), n);
+      result.copied += n;
+      pos += n;
+    }
+}
+
+emacs_rope *
+emacs_rope_binary_chunks (const emacs_rope *base, size_t first, size_t last,
+                          const emacs_utf8_chunk *chunks, size_t count,
+                          size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || base->index.mixed () || first > last || last > base->index.bytes ()
+        || bytes > SIZE_MAX - (base->index.bytes () - (last - first))
+        || (count && !chunks))
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    share_binary (*result, *base, 0, first);
+    for (size_t i = 0; i < count; ++i)
+      {
+        auto [data, n] = chunks[i];
+        if (n > bytes || (n && !data))
+          return nullptr;
+        append_binary_bytes (*result, data, n);
+        bytes -= n;
+      }
+    if (bytes)
+      return nullptr;
+    share_binary (*result, *base, last, base->index.bytes ());
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
 emacs_rope *
 emacs_rope_binary_edit (const emacs_rope *base, size_t first, size_t last,
                         const unsigned char *data, size_t size,
@@ -2924,20 +2977,7 @@ try
     if (part)
       share_binary (*result, *part, offset, offset + size);
     else
-      for (size_t pos = 0; pos < size; )
-        {
-          size_t n = std::min (block, size - pos);
-          // Keep valid UTF-8 eligible for zero-copy promotion.  An
-          // arbitrary run of continuation bytes must still make progress.
-          if (n < size - pos && !result->binary_only)
-            while (block - n < 3 && (data[pos + n] & 0xc0) == 0x80)
-              --n;
-          auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
-          std::memcpy (bytes.get (), data + pos, n);
-          append_binary_leaf (*result, std::move (bytes), n);
-          result->copied += n;
-          pos += n;
-        }
+      append_binary_bytes (*result, data, size);
     share_binary (*result, *base, last, base->index.bytes ());
     *allocated = result->allocation ();
     return result.release ();
@@ -4047,6 +4087,68 @@ emacs_rope_storage_encode_exact (const emacs_rope *rope, size_t start, size_t en
     }
   return written == size && !format.signature;
 }
+
+emacs_rope *
+emacs_rope_binary_encode (const emacs_rope *base, size_t at, const emacs_rope *source,
+                          size_t start, size_t end, emacs_unicode_output format,
+                          unsigned replacement, size_t bytes, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if (!base || base->index.mixed () || at > base->index.bytes ()
+        || bytes > SIZE_MAX - base->index.bytes () || !source || source->binary_only
+        || start >= end || end > source->index.bytes ())
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->local = true;
+    share_binary (*result, *base, 0, at);
+    if (!format.utf16 && !source->index.mixed ()
+        && (format.eol == EMACS_UTF8_LF || format.eol == EMACS_UTF8_AUTO))
+      {
+        size_t n;
+        auto first = emacs_rope_span (source, start, &n);
+        auto last = emacs_rope_span (source, end, &n);
+        size_t prefix = format.signature ? 3 : 0;
+        if (bytes < prefix || bytes - prefix != end - start
+            || (*first & 0xc0) == 0x80 || (last && (*last & 0xc0) == 0x80))
+          return nullptr;
+        if (prefix)
+          {
+            unsigned char signature[3];
+            write_signature (signature, format);
+            append_binary_bytes (*result, signature, prefix);
+          }
+        share_binary (*result, *source, start, end);
+      }
+    else
+      {
+        // The encoder finishes each scalar in the same leaf, including
+        // a surrogate pair or a CRLF expansion at the output boundary.
+        while (start < end)
+          {
+            size_t room = std::clamp (bytes, size_t (7), block);
+            auto data = std::make_shared_for_overwrite<unsigned char[]> (room);
+            size_t n = emacs_rope_storage_encode_block (
+              source, &start, end, &format, replacement, data.get (), room);
+            if (!n || n > room || n > bytes)
+              return nullptr;
+            append_binary_leaf (*result, std::move (data), n);
+            result->copied += n;
+            result->extra_bytes += room - n;
+            bytes -= n;
+          }
+        if (bytes)
+          return nullptr;
+      }
+    share_binary (*result, *base, at, base->index.bytes ());
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 static void
 escape_block (unsigned char *out, Bytes bytes, size_t size)
