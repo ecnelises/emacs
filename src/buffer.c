@@ -2850,19 +2850,13 @@ prepare_utf8_buffer (void)
 static void
 promote_utf8_buffer (Lisp_Object root)
 {
-  struct Lisp_Snapshot *s = XSNAPSHOT (root);
   bset_enable_multibyte_characters (current_buffer, Qt);
-  Z = ZV = BEG + emacs_rope_end (s->rope).character;
-  publish_buffer_root (current_buffer, root);
-  /* A copied Rope can join a scalar across the former physical gap.
-     Only the logical split needs to move after publication.  */
-  size_t split, point;
-  GPT_BYTE = advance_to_char_boundary (GPT_BYTE);
+  publish_buffer_splice (root);
+  ZV = Z;
+  size_t point;
   ptrdiff_t byte = advance_to_char_boundary (PT_BYTE);
-  if (!emacs_rope_character_at_byte (s->rope, GPT_BYTE - BEG_BYTE, &split)
-      || !emacs_rope_character_at_byte (s->rope, byte - BEG_BYTE, &point))
+  if (!emacs_rope_character_at_byte (XSNAPSHOT (root)->rope, byte - BEG_BYTE, &point))
     emacs_abort ();
-  GPT = BEG + split;
   TEMP_SET_PT_BOTH (BEG + point, byte);
 }
 
@@ -2912,27 +2906,19 @@ switch_byte_storage (Lisp_Object escaped, unsigned char *binary,
                      const struct binary_position_map *map)
 {
   const struct emacs_rope *root = NILP (escaped) ? NULL : XSNAPSHOT (escaped)->rope;
-  ptrdiff_t point = PT, split = GPT, end = Z;
-  if (map && root)
-    {
-      point = buffer_decoded_position (map, point);
-      split = buffer_decoded_position (map, split);
-    }
-  else if (map)
-    {
-      point = buffer_binary_position (map, point);
-      split = buffer_binary_position (map, split);
-      end = buffer_binary_position (map, end);
-    }
-  discard_buffer_view (current_buffer);
+  ptrdiff_t point = PT;
+  if (map)
+    point = root ? buffer_decoded_position (map, point)
+                 : buffer_binary_position (map, point);
   bset_enable_multibyte_characters (current_buffer, root ? Qt : Qnil);
   if (root)
-    publish_buffer_splice (escaped, split, switched_byte_position (root, split));
+    publish_buffer_splice (escaped);
   else
     {
+      ptrdiff_t end = map ? buffer_binary_position (map, Z) : Z;
+      discard_buffer_view (current_buffer);
       current_buffer->text->beg = binary;
-      Z_BYTE = Z = ZV = end;
-      GPT_BYTE = GPT = split;
+      GPT_BYTE = GPT = Z_BYTE = Z = end;
       GAP_SIZE = 0;
     }
   ZV = Z;

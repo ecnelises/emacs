@@ -2,9 +2,8 @@
 
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
-The local editor publishes full Unicode versions directly on the
-default allocator. Only a compatibility hint remains after
-these edits. Its Lisp snapshots and
+The local editor publishes full Unicode versions without carrying
+a split position between edits. Its Lisp snapshots and
 the C++ buffer use the same leaf, index and edit implementation in
 [snapshot.cpp](src/core/snapshot.cpp).
 
@@ -54,6 +53,36 @@ The timings overlap.
   A successful divergent commit clears redo. Failed commits leave both
   directions intact. Reset clears both histories. The default limit is 64 roots. This bounds depth,
   not retained bytes. Readers may also hold versions outside this history.
+
+### Publishing a complete edit
+
+Insertion, deletion, case mapping, substitution, translation,
+transposition and UTF-8 promotion publish a complete successor with
+one argument. The root supplies both lengths. The raw adapter sets
+its two split coordinates to the full end, even through a narrowed
+indirect view. Only an operation that needs writable space chooses a
+new internal split. A first capture of an unindexed layout can still
+retain the original split. An empty decoded fragment can bind a version
+without invalidating input staged in an empty buffer.
+
+Run the following with each Terminal executable on macOS arm64.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-direct-splice 100) (core-benchmark-transpose 100))'
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-direct-splice 1024)'
+```
+
+At 100 MiB, three processes per build ran in old/new, new/old,
+new/old order. The median for 200 distant insert/delete pairs went
+from 2.003 ms at 7ed27990ff5 to 2.004 ms. The median exchange of
+unequal ends with 32 fixed markers took 0.027 and 0.025 ms across
+nine trials per build. All exchanges left the raw view deferred.
+At 1 GiB one process per build measured 6.941 and 6.504 ms for the
+edit pairs. Each splice benchmark takes the median of seven trials
+and rejects any recorded materialization. These timings do not
+establish a speedup.
 
 ### Bounded transaction construction
 
@@ -389,10 +418,9 @@ disjoint ranges receive two fontification calls. The writer checks the
 target after each call. Callbacks and any interruptible raw gap motion
 finish before the exchange marks the buffer modified. A failed callback
 can leave its own edits but adds no exchange records.
-The new root supplies the byte offset
-of the existing gap character position. Only the logical split needs
-updating on the default allocator. Non-deferable layouts need both ranges
-updated, including the middle when character or byte lengths differ.
+A rooted exchange discards the old raw layout. It needs no byte lookup
+for a split inside either exchanged range. Unindexed layouts need both
+ranges updated, including the middle when character or byte lengths differ.
 Fixed markers and point use the new scalar index
 to repair byte positions.
 The after-change hook sees the published version. Without a current
@@ -5677,8 +5705,8 @@ count. A deletion rejects stale coordinates if recording the old text
 invoked a fontification callback that changed it.
 
 The old root describes the entire document until publication.
-A direct edit leaves zero spare bytes and a split hint for the
-next materialization. Editable coding samples, raw
+A direct edit leaves zero spare bytes. If a reader requests raw
+addresses, the editor can supply a single run. Editable coding samples, raw
 edits and buffers lacking a full root still require
 writable storage. Their allocations can scale with document size.
 

@@ -942,14 +942,17 @@ the cost of retaining versions from the cost of filling the editor gap.
 
 ### Deferred writable text
 
-On malloc-backed builds, the base buffer and its indirect views can
-release the entire writable allocation. Direct Unicode insertions,
+The base buffer and its indirect views can release the entire writable
+allocation, including a private mapping. Direct Unicode insertions,
 deletions, replacements and decoded fragments publish the new Rope
 without reserving space in a gap. Its indexes determine both buffer
 lengths. A raw address request may still allocate and fill a complete
 view on demand and can fail under memory pressure.
 
-A direct splice leaves only a split hint for a future raw view. Elisp callers should use `buffer-size`
+[Publishing a complete edit](BUFFER.md#publishing-a-complete-edit)
+also drops the old split, including after a transposition or a change
+of case. The diagnostic `internal--buffer-raw-layout` reports the full
+end and zero spare bytes after these edits. Elisp callers should use `buffer-size`
 for character counts, `position-bytes` for byte coordinates and change
 hook arguments for edit lengths. Scheme offsets are unchanged. Buffer
 access fontification that modifies text while preparing a deletion
@@ -1108,7 +1111,7 @@ The CMake editor uses a persistent rope with a paged index for snapshots.
 When a complete edit history is available, the C adapter in `editfns.c`
 tries a splice first. On macOS and Linux a full capture of at least
 1 MiB can transfer both sides of an unpinned private mapping to C++.
-The editor keeps the logical split. Partial captures and pinned storage
+A capture can retain the split until the next edit. Partial captures and pinned storage
 can lend `emacs_rope_recapture` two spans for the duration of the call.
 See [split captures](BUFFER.md#taking-both-sides-of-a-gap).
 

@@ -684,7 +684,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
   else
     {
       note_prepared_change (*start);
-      publish_in_place_edit (candidate);
+      publish_buffer_splice (candidate);
     }
   unbind_to (refs, Qnil);
   SAFE_FREE ();

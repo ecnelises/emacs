@@ -539,8 +539,7 @@ commit_splice (Lisp_Object candidate,
     {
       /* An old root cannot reconstruct raw input.  Keep that layout
          through undo recording, then publish the complete successor.  */
-      discard_buffer_view (current_buffer);
-      publish_buffer_splice (candidate, from + chars, from_byte + bytes);
+      publish_buffer_splice (candidate);
       return;
     }
   eassert (GPT == from && GPT_BYTE == from_byte && GAP_SIZE >= bytes);
@@ -1011,7 +1010,8 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
       commit_decoded_run (chars, bytes, before_markers, candidate, emacs_rope_has_byte8 (input));
     }
   else if (!NILP (candidate))
-    publish_in_place_edit (candidate);
+    publish_buffer_root (current_buffer->base_buffer ? current_buffer->base_buffer
+                         : current_buffer, candidate);
   /* A private mixed version belongs only to the buffer.  */
   if (!NILP (candidate) && emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
     candidate = Qnil;

@@ -926,7 +926,7 @@ and does not measure the size of an encoded file.  */)
 DEFUN ("internal--buffer-raw-layout", Finternal_buffer_raw_layout,
        Sinternal_buffer_raw_layout, 0, 0, 0,
        doc: /* Return (SPLIT . RESERVED-BYTES) for storage diagnostics.
-SPLIT may be a hint for a deferred view.  Do not materialize it.  */)
+After a Rope edit SPLIT is the full buffer end.  Do not materialize it.  */)
   (void)
 {
   return Fcons (make_fixnum (GPT), make_fixnum (GAP_SIZE));
@@ -1743,19 +1743,16 @@ install_full_root (struct buffer *owner, Lisp_Object root,
   install_snapshot (root, BEG_BYTE);
 }
 
-/* The immutable successor owns both document dimensions.  The split
-   hint is used only if a later consumer requests a contiguous view.  */
+/* A new version has no physical split.  An eventual address request
+   materializes a single run unless a raw writer first reserves space.  */
 void
-publish_buffer_splice (Lisp_Object root, ptrdiff_t hint, ptrdiff_t hint_byte)
+publish_buffer_splice (Lisp_Object root)
 {
   struct emacs_rope_position end = emacs_rope_end (XSNAPSHOT (root)->rope);
-  eassert (!current_buffer->text->beg);
-  Z = BEG + end.character;
-  Z_BYTE = BEG_BYTE + end.byte;
-  GPT = hint;
-  GPT_BYTE = hint_byte;
+  discard_buffer_view (current_buffer);
+  GPT = Z = BEG + end.character;
+  GPT_BYTE = Z_BYTE = BEG_BYTE + end.byte;
   GAP_SIZE = 0;
-  eassert (hint <= Z && hint_byte <= Z_BYTE);
   install_full_root (XBUFFER (snapshot_owner ()), root, end);
 }
 
@@ -2127,8 +2124,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
     {
       eassert (full);
       Lisp_Object private_root = detached_snapshot (s, allocated);
-      discard_buffer_view (owner);
-      publish_buffer_splice (private_root, GPT, GPT_BYTE);
+      publish_buffer_splice (private_root);
       return unbind_to (roots, Qnil);
     }
   if (!s->rope)
@@ -3739,19 +3735,6 @@ compareseq_early_abort (struct context *ctx)
 }
 
 
-void
-publish_in_place_edit (Lisp_Object candidate)
-{
-  if (emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
-    {
-      eassert (private_edit_allowed ());
-      discard_buffer_view (current_buffer);
-      publish_buffer_splice (candidate, GPT, GPT_BYTE);
-      return;
-    }
-  publish_buffer_root (XBUFFER (snapshot_owner ()), candidate);
-}
-
 /* Dense short matches can share a slice of the original version.
    Retain exact coordinates until the group justifies a fragment.
    A long run always has a cheaper constant-size inverse.  */
@@ -3845,7 +3828,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
         record_substitutions (source, first, after, from, to, width, candidate);
     }
   note_prepared_change (start);
-  publish_in_place_edit (candidate);
+  publish_buffer_splice (candidate);
   unbind_to (refs, Qnil);
   return true;
 }
@@ -3880,7 +3863,7 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
     memcpy (BYTE_POS_ADDR (byte), buf, width);
   note_in_place_change (pos);
   if (!NILP (candidate))
-    publish_in_place_edit (candidate);
+    publish_buffer_splice (candidate);
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
 #endif
@@ -4250,7 +4233,7 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
       else
         record_translation_changes (candidate, from, to);
       note_prepared_change (start);
-      publish_in_place_edit (candidate);
+      publish_buffer_splice (candidate);
     }
   unbind_to (refs, Qnil);
 #ifdef HAVE_TREE_SITTER
@@ -6292,17 +6275,7 @@ ring.  */)
 	set_text_properties_1 (startr1, endr2, Qnil, Qnil, tmp_interval3);
     }
 
-  if (next)
-    {
-      if (start1 < GPT && GPT < end2)
-        {
-          size_t offset;
-          if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
-            emacs_abort ();
-          GPT_BYTE = BEG_BYTE + offset;
-        }
-    }
-  else
+  if (!next)
     {
       USE_SAFE_ALLOCA;
       if (len1_byte == len2_byte)
@@ -6341,7 +6314,7 @@ ring.  */)
     }
   note_in_place_change (start1);
   if (next)
-    publish_in_place_edit (candidate);
+    publish_buffer_splice (candidate);
   unbind_to (refs, Qnil);
 
   if (NILP (leave_markers))

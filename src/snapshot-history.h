@@ -89,7 +89,6 @@ begin_in_place_edit (bool inserting_escape)
   return inserting_escape ? NULL : begin_buffer_edit ();
 }
 
-extern void publish_in_place_edit (Lisp_Object);
 extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, const unsigned char *,
@@ -102,7 +101,7 @@ extern void insert_encoded_unibyte (Lisp_Object, size_t, size_t,
                                      struct emacs_unicode_output, unsigned,
                                      ptrdiff_t, bool);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
-extern void publish_buffer_splice (Lisp_Object, ptrdiff_t, ptrdiff_t);
+extern void publish_buffer_splice (Lisp_Object);
 extern void publish_buffer_root (struct buffer *, Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.

@@ -1052,6 +1052,7 @@
   (dolist (fixed '(nil t))
     (dolist (gap '(1 2 3 4 5 6 7 8 9))
       (with-temp-buffer
+        (core-test-use-gap)
         (insert "前𠀀xyかな한後")
         (goto-char gap)
         (insert "x")
@@ -1062,8 +1063,10 @@
                (mapped (if fixed '(1 2 3 4 5 6 7 8 9) '(1 7 5 6 2 3 4 8 9)))
                (after-change-functions
                 (list (lambda (&rest _) (core-snapshot--published expected)))))
-          (transpose-regions 2 3 5 8 fixed)
           (should (= gap (car (internal--buffer-raw-layout))))
+          (transpose-regions 2 3 5 8 fixed)
+          (should (internal--buffer-view-deferred-p))
+          (should (equal (internal--buffer-raw-layout) (cons (point-max) 0)))
           (should (= (point) (nth (1- gap) mapped)))
           (should (equal (mapcar #'marker-position marks) mapped))
           (dolist (m marks)
@@ -1738,7 +1741,7 @@
               (should-not (internal--buffer-view-deferred-p)))
             (transpose-regions 2 3 (- (1+ end) (length right)) (1+ end) fixed)
             (should (internal--buffer-view-deferred-p))
-            (should (= (car (internal--buffer-raw-layout)) 4))
+            (should (equal (internal--buffer-raw-layout) (cons (point-max) 0)))
             (should (= (marker-position mark) (if fixed 2 end)))
             (should (= (point) (if fixed 4 (+ 3 (length right)))))
             (should (= (position-bytes (point))
@@ -2470,7 +2473,7 @@
 
 (ert-deftest core-snapshot-middle-edits ()
   ;; The four-byte scalar straddles the first MiB.  Move through more
-  ;; than one checkpoint in each direction, then change the gap width.
+  ;; than one checkpoint in each direction without moving a raw split.
   (let* ((text (concat (make-string (1- (ash 1 20)) ?a) "𠀀"
                        (make-string 550000 ?漢) "か\u3099"
                        (make-string 1300000 ?b) "한"))
@@ -2495,7 +2498,9 @@
               (insert "あ")
               (setq expected (concat (substring expected 0 at) "あ"
                                      (substring expected at)))
-              (should (= (car (internal--buffer-raw-layout)) (point)))
+              (should (= (point) (+ at 2)))
+              (should (internal--buffer-view-deferred-p))
+              (should (equal (internal--buffer-raw-layout) (cons (point-max) 0)))
               (should (equal "あ" (internal--snapshot-copy-text
                                    (internal--snapshot-root) at (1+ at)))))
             (garbage-collect)
@@ -8974,6 +8979,8 @@
               (should-not (internal--buffer-view-deferred-p))
               (apply (caar step) (cdar step))
               (should (internal--buffer-view-deferred-p))
+              ;; Shared storage ends after the hidden closing bracket.
+              (should (equal (internal--buffer-raw-layout) (cons 7 0)))
               (should (equal (buffer-string) (cadr step)))
               (with-current-buffer base
                 (should (internal--buffer-view-deferred-p))
