@@ -6,28 +6,31 @@
 #include <cmath>
 #include <climits>
 
-emacs_terminal_damage
-emacs_plan_terminal_damage (const uint8_t *cells, size_t columns, size_t motion)
+void
+emacs_extend_terminal_damage (emacs_terminal_damage *plan, const uint8_t *cells,
+                              size_t columns, size_t motion)
 {
-  emacs_terminal_damage result {};
-  for (size_t start = 0, end; start < columns; start = end)
+  auto &p = *plan;
+  for (size_t i = 0; i < columns; ++i, ++p.columns)
     {
-      unsigned flags = cells[start];
-      end = start + 1;
-      while (end < columns && (cells[end] & EMACS_CELL_CONTINUATION))
-        flags |= cells[end++];
-      if (!(flags & EMACS_CELL_DIRTY))
-        continue;
-
-      // At capacity, cover the remaining edits with the last write.
-      if (result.count
-          && (result.count == std::size (result.writes)
-              || start - result.writes[result.count - 1].end <= motion))
-        result.writes[result.count - 1].end = end;
-      else
-        result.writes[result.count++] = {start, end};
+      if (!(cells[i] & EMACS_CELL_CONTINUATION))
+        {
+          p.cluster_start = p.columns;
+          p.cluster_dirty = false;
+        }
+      if (!p.cluster_dirty)
+        {
+          if (!(cells[i] & EMACS_CELL_DIRTY))
+            continue;
+          // A dirty continuation also invalidates its earlier columns.
+          // At capacity, cover all remaining edits with the last write.
+          if (!p.count || (p.count < std::size (p.writes)
+                           && p.cluster_start - p.writes[p.count - 1].end > motion))
+            p.writes[p.count++].start = p.cluster_start;
+          p.cluster_dirty = true;
+        }
+      p.writes[p.count - 1].end = p.columns + 1;
     }
-  return result;
 }
 
 namespace {

@@ -59,24 +59,29 @@
       (set-terminal-parameter nil 'tty-synchronized-output original)
       (delete-file trace))))
 
-(defun core-tty-damage ()
+(defun core-tty-damage (&optional width)
   "Check both ends of a sparse update in the actual terminal byte stream."
   (let ((trace (make-temp-file "tty-damage-")))
     (unwind-protect
-        (dolist (pair '((?X ?Z) (?界 ?漢)))
+        (dolist (pair '((?X ?Z) (?界 ?漢) (?X ?Z grow) (?Z ?X shrink)))
           (erase-buffer)
-          (insert "pre" (car pair) (make-string 48 ?a) (car pair) "post")
+          (insert "pre" (car pair) (make-string (or width 48) ?a) (car pair)
+                  (pcase (nth 2 pair) ('grow "") ('shrink "Z") (_ "post")))
           (goto-char 1)
           (redraw-frame)
           (redisplay t)
           (subst-char-in-region 1 (point-max) (car pair) (cadr pair) t)
+          (save-excursion
+            (goto-char (point-max))
+            (pcase (nth 2 pair) ('grow (insert "Z")) ('shrink (delete-char -1))))
           (open-termscript trace)
           (unwind-protect (redisplay t) (open-termscript nil))
           (with-temp-buffer
             (set-buffer-multibyte nil)
             (insert-file-contents-literally trace)
             (let ((glyph (encode-coding-string (string (cadr pair)) 'utf-8)))
-              (unless (and (= 2 (how-many glyph (point-min) (point-max)))
+              (unless (and (= (if (eq (nth 2 pair) 'grow) 3 2)
+                              (how-many glyph (point-min) (point-max)))
                            (not (string-search "aaaaaaaa" (buffer-string))))
                 (error "Unexpected sparse update %S" (buffer-string))))))
       (delete-file trace))))
@@ -147,7 +152,7 @@
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
 
-(defun core-tty-run (source entry &optional type)
+(defun core-tty-run (source entry &optional type columns)
   "Run the same executable interactively under a PTY with a bounded wait."
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
@@ -159,11 +164,11 @@
           (setenv "TERM" (or type "xterm-256color"))
           (setenv "LC_ALL" "en_US.UTF-8")
           (setenv "EMACS_TTY_OUTPUT" file)
-          (setenv "COLUMNS" "80")
+          (setenv "COLUMNS" (number-to-string (or columns 80)))
           (setenv "LINES" "24")
           (setq child (start-process "layout" nil exe "-Q" "-nw" "--no-splash"
                                      "-l" source "-f" entry))
-          (set-process-window-size child 24 80)
+          (set-process-window-size child 24 (or columns 80))
           (let ((deadline (+ 15 (float-time))))
             (while (and (process-live-p child) (< (float-time) deadline))
               (accept-process-output nil 0.1)))
@@ -178,7 +183,19 @@
       (when (and child (process-live-p child)) (delete-process child))
       (delete-file file))))
 
+(defun core-tty-wide-child ()
+  (let ((result (condition-case err
+                    (progn
+                      (switch-to-buffer (get-buffer-create "*tty-wide*"))
+                      (unless (= (frame-width) 1200) (error "Wrong PTY width"))
+                      (core-tty-damage 1100)
+                      "ok")
+                  (error (error-message-string err)))))
+    (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
+    (kill-emacs (if (equal result "ok") 0 1))))
+
 (defun core-tty-check (&optional type)
+  (unless type (core-tty-run core-tty-source "core-tty-wide-child" nil 1200))
   (core-tty-run core-tty-source "core-tty-child" type))
 
 (defun core-tty-driver-child ()

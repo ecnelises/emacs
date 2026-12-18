@@ -5946,37 +5946,46 @@ count_match (struct glyph *str1, struct glyph *end1, struct glyph *str2, struct 
    for another cursor motion.  Keep scratch space bounded in redisplay.  */
 static bool
 write_terminal_damage (struct frame *f, int row, struct glyph *old,
-                       struct glyph *desired, int first, int end, int width)
+                       struct glyph *desired, int first, int end,
+                       int old_width, int new_width)
 {
   enum { motion = 8 };
-  uint8_t cells[1024];
-  if (end - first > sizeof cells
+  int common = min (end, old_width);
+  if (common - first <= motion + 1
       || CHAR_GLYPH_PADDING_P (old[first])
       || CHAR_GLYPH_PADDING_P (desired[first])
-      || (end < width && (CHAR_GLYPH_PADDING_P (old[end])
-                          || CHAR_GLYPH_PADDING_P (desired[end]))))
+      || (end < old_width && CHAR_GLYPH_PADDING_P (old[end]))
+      || (end < new_width && CHAR_GLYPH_PADDING_P (desired[end])))
     return false;
 
   /* Every profitable gap contains at least one sample.  Avoid scanning
      the whole interval for dense changes.  */
-  int sample = first + motion + 1;
-  while (sample < end && !GLYPH_EQUAL_P (old + sample, desired + sample))
+  ptrdiff_t sample = first + motion + 1;
+  while (sample < common && !GLYPH_EQUAL_P (old + sample, desired + sample))
     sample += motion + 1;
-  if (sample >= end)
+  if (sample >= common)
     return false;
 
-  for (int i = first; i < end; ++i)
+  struct emacs_terminal_damage plan = {0};
+  for (int base = first; base < end; )
     {
-      if (old[i].type != CHAR_GLYPH || desired[i].type != CHAR_GLYPH)
-        return false;
-      cells[i - first] = (GLYPH_EQUAL_P (old + i, desired + i)
-                          ? 0 : EMACS_CELL_DIRTY);
-      if (CHAR_GLYPH_PADDING_P (old[i]) || CHAR_GLYPH_PADDING_P (desired[i]))
-        cells[i - first] |= EMACS_CELL_CONTINUATION;
+      uint8_t cells[128];
+      int count = min (end - base, 128);
+      for (int j = 0; j < count; ++j)
+        {
+          int i = base + j;
+          if (desired[i].type != CHAR_GLYPH
+              || (i < old_width && old[i].type != CHAR_GLYPH))
+            return false;
+          cells[j] = (i < old_width && GLYPH_EQUAL_P (old + i, desired + i)
+                      ? 0 : EMACS_CELL_DIRTY);
+          if (CHAR_GLYPH_PADDING_P (desired[i])
+              || (i < old_width && CHAR_GLYPH_PADDING_P (old[i])))
+            cells[j] |= EMACS_CELL_CONTINUATION;
+        }
+      emacs_extend_terminal_damage (&plan, cells, count, motion);
+      base += count;
     }
-
-  struct emacs_terminal_damage plan
-    = emacs_plan_terminal_damage (cells, end - first, motion);
   for (size_t i = 0; i < plan.count; ++i)
     {
       struct emacs_terminal_write run = plan.writes[i];
@@ -6176,12 +6185,12 @@ write_row (struct frame *f, int vpos, bool updating_menu_p)
   endmatch = obody + olen - op1;
 
 #ifdef EMACS_CORE
-  if (olen == nlen && osp == nsp && !updating_menu_p
+  if ((olen == nlen || !endmatch) && osp == nsp && !updating_menu_p
       && nlen - nsp - begmatch - endmatch > 10
       && (vpos + 1 < FRAME_LINES (f) || nlen < FRAME_TOTAL_COLS (f))
       && write_terminal_damage (f, vpos, obody, nbody, nsp + begmatch,
-                                nlen - endmatch, nlen))
-    return;
+                                nlen - endmatch, olen, nlen))
+    goto just_erase;
 #endif
 
   /* tem gets the distance to insert or delete.

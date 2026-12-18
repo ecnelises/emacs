@@ -4,6 +4,17 @@
 (defconst core-tty-damage-source (expand-file-name load-file-name))
 (load (expand-file-name "tty-layout.el" (file-name-directory load-file-name)) nil t)
 
+(defun core-tty-damage-step (kind from to)
+  (subst-char-in-region 1 (point-max) from to t)
+  (when (eq kind 'resize)
+    (save-excursion
+      (goto-char 1)
+      (dotimes (_ 18)
+        (end-of-line)
+        (if (= to ?y) (insert "y") (delete-char -1))
+        (forward-line 1))))
+  (redisplay t))
+
 (defun core-tty-damage-sample (kind)
   (erase-buffer)
   (let ((middle (pcase kind
@@ -20,20 +31,16 @@
           (open-termscript trace)
           (unwind-protect
               (dotimes (_ 10)
-                (subst-char-in-region 1 (point-max) ?x ?y t)
-                (redisplay t)
-                (subst-char-in-region 1 (point-max) ?y ?x t)
-                (redisplay t))
+                (core-tty-damage-step kind ?x ?y)
+                (core-tty-damage-step kind ?y ?x))
             (open-termscript nil))
           (setq bytes (file-attribute-size (file-attributes trace)))
           (dotimes (_ 5)
             (garbage-collect)
             (let ((start (current-time)))
               (dotimes (_ 50)
-                (subst-char-in-region 1 (point-max) ?x ?y t)
-                (redisplay t)
-                (subst-char-in-region 1 (point-max) ?y ?x t)
-                (redisplay t))
+                (core-tty-damage-step kind ?x ?y)
+                (core-tty-damage-step kind ?y ?x))
               (push (* 1000 (float-time (time-since start))) samples)))
           (format "%s %d bytes/20 frames %.3f ms/100 frames\n"
                   kind bytes (nth 2 (sort samples #'<))))
@@ -46,7 +53,7 @@
                (switch-to-buffer (get-buffer-create "*tty-damage*"))
                (setq-local mode-line-format nil)
                (let ((report (mapconcat #'core-tty-damage-sample
-                                        '(sparse wide dense single) "")))
+                                        '(resize sparse wide dense single) "")))
                  (with-temp-file (getenv "EMACS_TTY_REPORT") (insert report)))
                "ok")
            (error (error-message-string err)))))

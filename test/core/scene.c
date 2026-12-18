@@ -21,7 +21,6 @@ main (void)
 {
   /* Exhaust every combination of dirt and old/new continuation bits.
      A column is written iff its cluster changed or it bridges a cheap gap.  */
-  CHECK (!emacs_plan_terminal_damage (NULL, 0, 0).count);
   for (unsigned pattern = 0; pattern < (1u << 14); ++pattern)
     {
       uint8_t flags[7];
@@ -38,8 +37,18 @@ main (void)
           dirty[i - 1] |= dirty[i];
       for (size_t motion = 0; motion <= 3; ++motion)
         {
-          struct emacs_terminal_damage plan
-            = emacs_plan_terminal_damage (flags, 7, motion);
+          struct emacs_terminal_damage plan = {0};
+          emacs_extend_terminal_damage (&plan, flags, 7, motion);
+          for (size_t split = 0; split <= 7; ++split)
+            {
+              struct emacs_terminal_damage parts = {0};
+              emacs_extend_terminal_damage (&parts, flags, split, motion);
+              emacs_extend_terminal_damage (&parts, flags + split, 7 - split, motion);
+              CHECK (parts.count == plan.count && parts.columns == 7);
+              for (size_t j = 0; j < plan.count; ++j)
+                CHECK (parts.writes[j].start == plan.writes[j].start
+                       && parts.writes[j].end == plan.writes[j].end);
+            }
           bool covered[7] = {false};
           CHECK (plan.count <= 7);
           for (size_t j = 0; j < plan.count; ++j)
@@ -62,8 +71,8 @@ main (void)
   uint8_t alternating[101] = {0};
   for (size_t i = 0; i < sizeof alternating; i += 2)
     alternating[i] = EMACS_CELL_DIRTY;
-  struct emacs_terminal_damage full
-    = emacs_plan_terminal_damage (alternating, sizeof alternating, 0);
+  struct emacs_terminal_damage full = {0};
+  emacs_extend_terminal_damage (&full, alternating, sizeof alternating, 0);
   CHECK (full.count == EMACS_TERMINAL_WRITES);
   CHECK (full.writes[full.count - 1].start == 2 * (full.count - 1));
   CHECK (full.writes[full.count - 1].end == sizeof alternating);

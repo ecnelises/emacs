@@ -4430,8 +4430,15 @@ A padding slot in either matrix joins the preceding cell. The planner
 merges changes across gaps of up to eight columns (an estimate of cursor
 motion cost) and folds overflow into the sixteenth write. It retains
 no matrix pointers. Sampling every ninth column rules out dense updates
-without comparing every glyph. Intervals over 1024 columns, composites,
-menu updates, bottom-right wrap and shifts keep the previous writer.
+without comparing every glyph. The adapter scans in 128-column chunks.
+The plan carries the last cluster across chunk boundaries and can extend
+a write back to its first column when a continuation changes. No output
+is sent until the entire interval has been checked.
+
+When row lengths differ and no matching suffix needs to move, the
+planner treats new columns as dirty and lets the existing line eraser
+clear any old tail. Composites in the changed interval, menu updates,
+bottom-right wrap and shifted suffixes keep the previous writer.
 Elisp and Scheme callers need no changes.
 
 Run this command from each checkout with a PTY available.
@@ -4457,6 +4464,27 @@ roughly 5% across all four cases, including the single-column control
 which skips the planner. Remote latency and emulator painting remain
 unmeasured. The layout test also checks actual UTF-8 output for edits
 to two wide glyphs separated by unchanged ASCII.
+
+### Wide rows and changing row lengths
+
+Run the same command with the updated benchmark script for both
+executables. The resize case alternates between 70 and 71 columns,
+changing both ends of each of 18 rows. With the same PTY and median
+method as above, process order was old/new, new/old, new/old.
+
+| Edit | Bytes at 307ff7b0768 | Bytes after | ms before | ms after |
+| --- | ---: | ---: | ---: | ---: |
+| Resize | 27220 | 5460 | 35.404 | 36.144 |
+| Both ends, ASCII middle | 4740 | 4740 | 20.586 | 21.475 |
+| Both ends, Han middle | 4740 | 4740 | 17.142 | 17.530 |
+| Entire row | 26500 | 26500 | 20.453 | 21.413 |
+| First column | 1660 | 1660 | 20.375 | 20.618 |
+
+Resize traffic fell 80%. Local times increased by 1 to 5% including
+controls that bypass the planner. The PTY layout test verifies that
+edits on either side of 1100 unchanged columns omit the middle in a
+1200-column terminal. The core test compares every two-part split of
+all seven-column dirt and continuation patterns against one full scan.
 
 ### Terminal colors
 
@@ -6254,8 +6282,9 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes and independent in-flight resources.
-   Extend asynchronous presentation to native Metal drawing. Preserve
-   background, glyph and decoration order. Compare full redraws and
+   Extend sparse terminal writes to composed cells and shifted suffixes.
+   Extend native Metal drawing to decorations while preserving the order
+   of fills and glyphs. Compare full redraws and
    latency with Cocoa before switching.
 6. Test reviewed saves, draft recovery and idle notifications over SSH
    between physical machines, including a native Linux editor.
