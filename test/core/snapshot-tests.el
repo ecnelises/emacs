@@ -6094,7 +6094,15 @@
                                    [0 12000 "始"]))))
                  (entries (seq-filter (lambda (x) (undo-text-p (car-safe x)))
                                       buffer-undo-list)))
-            (should (eq result (internal--snapshot-root)))
+            (if partial
+                (progn
+                  (should (eq result (internal--buffer-snapshot)))
+                  (should-not (eq result (internal--snapshot-root)))
+                  (should (internal--buffer-view-deferred-p t))
+                  (save-restriction
+                    (widen)
+                    (should-not (internal--buffer-snapshot))))
+              (should (eq result (internal--snapshot-root))))
             (should (equal (buffer-string) "始𠀀x末"))
             (should (= (length entries) 3))
             (garbage-collect)

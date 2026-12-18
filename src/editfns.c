@@ -2483,7 +2483,15 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       || s->characters != (full ? Z : ZV) - begin
       || s->bytes != (full ? Z_BYTE : ZV_BYTE) - origin)
     error ("Snapshot edit changed buffer bounds");
-  if (!EQ (candidate, BVAR (XBUFFER (snapshot_owner ()), snapshot_root)))
+  struct buffer *owner = XBUFFER (snapshot_owner ());
+  if (!full && buffer_storage_rope (current_buffer))
+    {
+      /* Each splice already published a complete private successor.
+         Cache the Unicode result only for this restriction.  Installing
+         it as the root would force a writable copy of the hidden text.  */
+      owner->snapshot_restriction_ = bind_snapshot (s, 0);
+    }
+  else if (!EQ (candidate, BVAR (owner, snapshot_root)))
     publish_edit (candidate, begin, origin);
   return SAFE_FREE_UNBIND_TO (roots, candidate);
 }

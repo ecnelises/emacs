@@ -5,6 +5,28 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-mixed-transaction (mib)
+  "Time a Unicode transaction between escaped bytes with MIB MiB hidden."
+  (require 'cf-emacs-refactoring)
+  (let ((block (make-string (ash 1 18) ?𠀀))
+        (jank-profiler-enabled t))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (dotimes (_ mib) (insert block))
+        (insert (byte-to-string 255) "abcde" (byte-to-string 254))
+        (narrow-to-region (- (point-max) 6) (1- (point-max)))
+        (buffer-enable-undo)
+        (let ((base (cf-emacs-buffer-snapshot)))
+          (garbage-collect)
+          (jank-profiler-reset)
+          (let ((start (current-time)))
+            (cf-emacs-apply-edits base [[0 1 "😀文"] [2 4 ""] [5 5 "!"]])
+            (let ((elapsed (float-time (time-since start))))
+              (unless (equal (buffer-string) "😀文be!") (error "Invalid result"))
+              (princ (format "mixed %d MiB %.3f ms deferred=%S materialized=%S\n"
+                             mib (* 1000 elapsed) (internal--buffer-view-deferred-p t)
+                             (and (assq 'rope-materialize (jank-profiler-summary)) t))))))))))
+
 (defun core-benchmark-gap-capture (mib)
   "Time the first full snapshot of MIB MiB of raw text split at midpoint."
   (let ((block (make-string (ash 1 18) ?𠀀)))

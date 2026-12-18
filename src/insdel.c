@@ -2003,7 +2003,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
-  else if (span && !current_buffer->text->inhibit_shrinking && current_buffer_rope ())
+  else if (span && !current_buffer->text->inhibit_shrinking
+           && (span->full ? current_buffer_rope () : buffer_storage_rope (current_buffer)))
     {
       if (span->completes_full_text)
         candidate = new;
@@ -2027,7 +2028,10 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         }
       else
         {
-          struct Lisp_Snapshot *next = begin_buffer_edit ();
+          /* Offsets in the proposal exclude inaccessible text.  Splice
+             its Unicode range into the complete private version even
+             if an escape on either side prevents public capture.  */
+          struct Lisp_Snapshot *next = begin_storage_edit ();
           const struct emacs_rope *result = XSNAPSHOT (new)->rope;
           size_t start;
           if (!emacs_rope_character_at_byte (result, span->edit->offset, &start))

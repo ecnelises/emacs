@@ -1686,8 +1686,8 @@ intact. Even if a hook recaptures intermediate text, that prefix is
 available from the pinned original. Large deletions retain slices and
 property runs. Smaller ranges copy their text from the same version
 and get properties from live intervals. A restricted root uses its own byte
-origin. Document-wide and restricted commits share the final binding
-of owner, modification tick and history.
+origin. The candidate records its owner and modification tick. A
+restricted Unicode result can coexist with a complete private root.
 
 Only after building the candidate does the editor run modification hooks.
 It applies immutable spans in reverse source order. A rooted unpinned
@@ -1699,6 +1699,46 @@ the post-edit leaf walk, including the old full comparison when splice
 history was unavailable. A regression test independently recaptures the
 gap after a hook mutates the proposal. Single-edit publication and its
 fallbacks are described below.
+
+### Unicode transactions inside mixed storage
+
+When a restriction excludes all escaped bytes, its public snapshot
+is valid Unicode. A transaction can build its result in these local
+coordinates. For each descending step, convert the frozen output byte
+offset to a character index in that result and splice the corresponding
+range into the current complete private Rope. The untouched prefix still
+uses the original restriction's byte origin. Hooks can capture intermediate
+versions and undo can keep large deletions as detached Unicode slices.
+The final candidate goes into the owner's restriction cache. The complete
+private root retains both hidden edges, including their escaped bytes.
+Widening across an escape still prevents public Unicode capture.
+
+Terminal batch on ARM64 macOS, three fresh buffers per size. Each has
+a hidden prefix of four-byte scalars and a five-character selection
+between escaped bytes. Times are median milliseconds for committing
+three edits with undo and profiling enabled, excluding setup and capture.
+
+| Hidden prefix | 33877d2e8d3 | Private splices |
+| --- | ---: | ---: |
+| 1 MiB | 0.017 | 0.010 |
+| 100 MiB | 0.394 | 0.016 |
+| 1 GiB | unmeasured | 0.063 |
+
+All six baseline transactions recorded materialization. All nine updated
+runs retained deferred storage without a materialization event. Use the
+same benchmark file with both executables. The 1 GiB check ran separately
+on the updated editor.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (size (list 1 100)) (core-benchmark-mixed-transaction size))'
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-mixed-transaction 1024)'
+```
+
+Each restricted step can still rebuild page references. The fast path
+requires an unpinned complete backing root. Hooks requesting writable
+memory can force a transition to the compatibility layout.
 
 ### Intermediate transaction snapshots
 

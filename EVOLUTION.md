@@ -30,6 +30,16 @@ that current text is Unicode. Rebuild the editor and portable dump
 together after the buffer layout change. See
 [private storage and measurements](BUFFER.md#private-storage-for-escaped-bytes).
 
+A [transaction inside a Unicode restriction](BUFFER.md#unicode-transactions-inside-mixed-storage)
+now keeps hidden escaped bytes in the complete private Rope, including
+through an indirect buffer. Elisp and Scheme use the same zero-based
+character offsets relative to the captured view. Recapture after changing
+the restriction. The full document remains unavailable to Unicode-only
+readers until its last escape is removed. Internal Elisp callers checking
+the identity of a restricted commit in mixed storage should compare
+the result with `internal--buffer-snapshot`. The diagnostic
+`internal--snapshot-root` can still refer to an older Unicode baseline.
+
 Regular file replacement with `insert-file-contents` can now share
 unchanged Unicode runs even when the buffer contains escaped bytes.
 The REPLACE argument, hook order and Scheme interface are unchanged.
