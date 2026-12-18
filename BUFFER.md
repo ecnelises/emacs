@@ -6091,10 +6091,8 @@ The strict path still adopts eligible mappings. If strict validation
 fails, the lossless decoder reads the two input runs, bridging at most
 four bytes across the split. Mixed undo bypasses strict validation and
 supplies the saved escape bits. Both paths preserve NUL and line endings.
-The decoder borrows a table of character counts and start masks, one
-16-byte entry per 64 input bytes on 64-bit hosts plus an aligned end
-sentinel. A prefix population count rounds positions inside a scalar
-forward. The table is released when the switch finishes.
+The decoder uses the new Rope's escape counts to round positions
+inside a scalar forward. The same lookup works across binary leaves.
 
 A scalar inherits its first byte's properties. The interval tree keeps
 original byte bounds during recursion and splices out empty nodes in
@@ -6112,8 +6110,8 @@ index before demotion. Surrogates and legacy character codes beyond
 Unicode, except byte escapes, now signal an error before mutation.
 Convert those characters to Unicode or replace them explicitly before
 switching. Only builds without deferred storage keep the in-place
-conversion loops. A binary destination always needs space for the full
-output. A malformed suffix can still cost a second scan after strict
+conversion loops. A binary destination can share strict leaves.
+A malformed suffix can still cost a second scan after strict
 validation.
 
 Use markers across mode changes. Internal byte offsets include escape
@@ -7305,7 +7303,7 @@ Strict UTF-8 promotion publishes the Rope before converting point,
 markers, interval boundaries and overlays. Each position uses a single
 leaf lookup. An offset inside a scalar rounds forward to its end.
 The marker chain remains attached throughout. The lossless decoder
-still needs its own rank map because escaping can change byte lengths.
+subtracts escape counts to recover the input byte coordinates.
 Elisp callers keep using `set-buffer-multibyte`. Neither Elisp nor
 Scheme needs a coordinate or API change.
 
@@ -7406,10 +7404,60 @@ three process medians in milliseconds and exclude input construction.
 | 131,072 mixed records with markers and undo | 0.804 | 0.452 |
 
 The 256 MiB switch avoids an 8 MiB scratch table on a 64-bit host.
-The optional undo mask still needs one bit per output byte. Promotion
-from binary to mixed text still constructs a scalar-start table.
+The optional undo mask still needs one bit per output byte.
 The `core.snapshot` test checks 8,192 ranges across a 2.4 MB document,
 both sides of transaction seams and all offsets in a smaller example.
+
+### Promoting mixed binary data without a position table
+
+Both directions of `set-buffer-multibyte` use the text index. During
+promotion a binary offset selects a subtree by subtracting its escape
+count from its internal byte count. A search within the page and the
+leaf checkpoints bounds the remaining scan to one checkpoint interval.
+An offset inside a valid scalar advances to its end. Every malformed
+octet consumes exactly one input byte. Transaction seams use the
+binary lengths of the retained sides.
+
+The binary decoder reuses strict leaves, including their indexes, when
+the undo mask permits. An opaque leaf has only a byte length. If its
+payload validates in place, the decoder attaches a new index to the
+same bytes. Otherwise it decodes into new leaves and bridges up to four
+bytes across input boundaries. A mask bit on any byte of a candidate
+scalar prevents that scalar from being joined. These rules preserve
+the distinction between adjacent escaped bytes and real Unicode.
+
+The private C functions `emacs_rope_storage_decode_binary` and
+`emacs_rope_storage_decode_view` drop the rank array and capacity.
+Pass the returned root to `emacs_decode_position`. Invalid offsets
+and opaque binary roots return `SIZE_MAX`. Elisp and Scheme calls
+are unchanged.
+
+Run the current driver on Terminal builds at `319654c319a` and this
+revision on macOS arm64. Use the second command in a separate process.
+Each row reports the median of three process medians in ms, with five
+samples per process in ABBAAB build order.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-sparse-promote 16)' \
+  --eval '(core-benchmark-mixed-promote 131072)'
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-sparse-promote 64)'
+```
+
+| Input | Temporary ranks | Indexed promotion |
+| --- | ---: | ---: |
+| 16 MiB ASCII around one FF | 34.586 | 0.409 |
+| 64 MiB ASCII around one FF | 142.333 | 1.814 |
+| 131,072 mixed records with markers | 2.501 | 2.206 |
+| Undo demotion of those records | 2.718 | 2.476 |
+
+The 64 MiB sample avoids about 16 MiB of temporary rank storage.
+These times exclude initial buffer construction. Opaque bytes still
+require validation and dense malformed input still requires rewriting.
+Position queries now pay for an index lookup per marker. The tests
+cover every split of a malformed 128-byte sample, all 16 forced-escape
+masks across a four-leaf scalar, and reads after releasing the source.
 
 ## Shared transaction payloads
 

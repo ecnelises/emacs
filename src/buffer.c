@@ -2728,12 +2728,11 @@ results, see Info node `(elisp)Swapping Text'.  */)
   return Qnil;
 }
 
-/* Demotion queries the old Rope directly.  Promotion counts scalar starts in the
-   binary input, including positions inside a newly decoded scalar.  */
+/* Both directions use the text root.  Demotion reads the old index,
+   promotion uses the newly decoded one.  */
 struct binary_position_map
 {
   const struct emacs_rope *root;
-  struct emacs_decode_rank *ranks;
   ptrdiff_t binary_end;
 };
 
@@ -2772,8 +2771,11 @@ buffer_decoded_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
   if (!map)
     return decoded_utf8_position (current_buffer_rope (), &pos);
-  eassert (map->ranks && BEG <= pos && pos <= map->binary_end);
-  return BEG + emacs_decode_position (map->ranks, pos - BEG);
+  eassert (map->root && BEG <= pos && pos <= map->binary_end);
+  size_t offset = emacs_decode_position (map->root, pos - BEG);
+  if (offset == SIZE_MAX)
+    emacs_abort ();
+  return BEG + offset;
 }
 
 #ifdef HAVE_MAPPED_BUFFER_VIEW
@@ -3240,7 +3242,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   Lisp_Object inverse = NILP (flag) ? Qt : Qnil;
   bool byte_switch = false;
   struct binary_position_map *map = NULL;
-  USE_SAFE_ALLOCA;
+  specpdl_ref roots = SPECPDL_INDEX ();
   struct binary_position_map positions = {0};
   Lisp_Object escaped = Qnil;
   Lisp_Object binary = Qnil;
@@ -3346,25 +3348,25 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
         {
           struct Lisp_Snapshot *s
             = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-          size_t bytes = Z - BEG, count = bytes / 64 + 1, allocated;
+          size_t bytes = Z - BEG, allocated;
           map = &positions;
           map->binary_end = Z;
-          SAFE_NALLOCA (map->ranks, 1, count);
           const unsigned char *bits = NILP (raw) ? NULL : bool_vector_uchar_data (raw);
           size_t size = bits ? (bytes + 7) / 8 : 0;
           const struct emacs_rope *source = buffer_binary_rope (current_buffer);
           if (source)
             s->rope = emacs_rope_storage_decode_view (
-              source, bits, size, map->ranks, count, &allocated);
+              source, bits, size, &allocated);
           else
             {
               struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
               struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
               s->rope = emacs_rope_storage_decode_binary (
-                left, right, bits, size, map->ranks, count, &allocated);
+                left, right, bits, size, &allocated);
             }
           if (!s->rope)
             memory_full (bytes);
+          map->root = s->rope;
           escaped = detached_snapshot (s, allocated);
           byte_switch = true;
         }
@@ -3398,7 +3400,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   else if (byte_switch)
     {
       switch_byte_storage (escaped, binary, map);
-      unbind_to (sa_count, Qnil);
+      unbind_to (roots, Qnil);
     }
   else if (NILP (flag))
     {

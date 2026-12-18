@@ -200,23 +200,17 @@ struct emacs_rope *emacs_rope_storage_export_binary (
   const struct emacs_rope *, size_t size,
   unsigned char *raw, size_t raw_size, size_t *allocated);
 
-/* One scratch entry per 64 input bytes plus an entry at EOF when
-   aligned.  Counting starts strictly before an offset rounds positions
-   inside a scalar forward.  RAW optionally marks forced escapes, low
-   bit first, with one bit per input byte.  */
-struct emacs_decode_rank
-{
-  size_t before;
-  uint64_t starts;
-};
+/* RAW optionally marks forced escapes, low bit first, one bit per input byte.  */
 struct emacs_rope *emacs_rope_storage_decode_binary (
   struct emacs_utf8_chunk left, struct emacs_utf8_chunk right,
   const unsigned char *raw, size_t raw_size,
-  struct emacs_decode_rank *ranks, size_t capacity, size_t *allocated);
+  size_t *allocated);
 struct emacs_rope *emacs_rope_storage_decode_view (
   const struct emacs_rope *, const unsigned char *raw, size_t raw_size,
-  struct emacs_decode_rank *ranks, size_t capacity, size_t *allocated);
-size_t emacs_decode_position (const struct emacs_decode_rank *, size_t offset);
+  size_t *allocated);
+/* External byte offset to character, rounding interior positions forward.
+   Return SIZE_MAX for an invalid offset or an opaque binary root.  */
+size_t emacs_decode_position (const struct emacs_rope *, size_t offset);
 
 struct emacs_rope *emacs_rope_storage_from_raw (const unsigned char *, size_t,
                                                enum emacs_utf8_eol,

@@ -2368,6 +2368,16 @@ escape_counts (void)
       CHECK (emacs_rope_storage_encoded_size (root, a, b, utf8, 0) == n);
       CHECK (emacs_rope_storage_encoded_size (root, a, b, utf16, 0x10000) == 2 * u);
     }
+  const size_t rounded[] = {0, 1, 2, 3, 4, 4, 4, 4};
+  for (size_t i = 0; i < 8 * rows; i += 31)
+    CHECK (emacs_decode_position (root, i) == (i / 8) * 5 + rounded[i % 8]);
+  CHECK (emacs_decode_position (root, 8 * rows) == chars);
+  struct emacs_rope *step = emacs_rope_storage_batch_step (
+    root, 10 * 120001 + 3, root, 10 * 70001 + 3, &alloc);
+  CHECK (step);
+  for (size_t i = 0; i < 8 * (rows + 50000); i += 127)
+    CHECK (emacs_decode_position (step, i) == (i / 8) * 5 + rounded[i % 8]);
+  emacs_rope_release (step);
   struct emacs_rope *out = emacs_rope_storage_export_binary (
     root, 8 * rows, NULL, 0, &alloc);
   emacs_rope_release (root);
@@ -2388,7 +2398,6 @@ binary_export (void)
   enum { chars = 3 * EMACS_ROPE_BLOCK_BYTES, bytes = chars + 5,
          mask = (bytes + 7) / 8 };
   unsigned char input[bytes], output[bytes + 1], forced[mask] = {0}, raw[mask];
-  struct emacs_decode_rank ranks[bytes / 64 + 1];
   size_t allocated;
   memset (input, 'a', bytes);
   /* Two escapes spelling a valid scalar, an astral scalar just before
@@ -2401,20 +2410,28 @@ binary_export (void)
   forced[mask - 1] = 1u << ((bytes - 1) % 8);
   struct emacs_utf8_chunk left = {input, 256}, right = {input + 256, bytes - 256};
   struct emacs_rope *root = emacs_rope_storage_decode_binary (
-    left, right, forced, mask, ranks, bytes / 64 + 1, &allocated);
+    left, right, forced, mask, &allocated);
   CHECK (root && emacs_rope_end (root).character == chars);
   memset (raw, 255, mask);
   struct emacs_rope *binary = emacs_rope_storage_export_binary (
     root, bytes, raw, mask, &allocated);
   CHECK (binary && emacs_rope_copied (binary) < bytes);
   CHECK (!memcmp (raw, forced, mask));
+  struct emacs_rope *restored = emacs_rope_storage_decode_view (
+    binary, raw, mask, &allocated);
+  CHECK (restored && emacs_rope_copied (restored) < bytes);
+  CHECK (emacs_rope_end (restored).character == chars);
+  CHECK (emacs_decode_position (binary, 0) == SIZE_MAX);
   struct emacs_unicode_output utf8 = {0};
   for (size_t pos = 0; pos <= chars; ++pos)
     {
       size_t offset = pos + (pos >= 256 ? 3 : 0) + (pos > chars / 2 ? 2 : 0);
+      CHECK (emacs_decode_position (root, offset) == pos);
+      CHECK (emacs_decode_position (restored, offset) == pos);
       CHECK (emacs_rope_storage_encoded_size (root, 0, pos, utf8, 0) == offset);
       CHECK (emacs_rope_storage_encoded_size (root, pos, chars, utf8, 0) == bytes - offset);
     }
+  CHECK (emacs_decode_position (root, bytes + 1) == SIZE_MAX);
   CHECK (!emacs_rope_storage_export_binary (root, bytes, raw, mask - 1, &allocated));
   CHECK (!emacs_rope_storage_export_binary (root, bytes - 1, NULL, 0, &allocated));
   CHECK (!emacs_rope_storage_export_binary (root, bytes + 1, NULL, 0, &allocated));
@@ -2422,19 +2439,52 @@ binary_export (void)
   CHECK (emacs_rope_copy (binary, 0, bytes, output));
   CHECK (!memcmp (input, output, bytes));
   emacs_rope_release (binary);
+  CHECK (emacs_rope_storage_encode_exact (
+    restored, 0, emacs_rope_end (restored).byte, utf8, 0, output, bytes));
+  CHECK (!memcmp (input, output, bytes));
+  emacs_rope_release (restored);
+  return 0;
+}
+
+static int
+decode_fragmented (void)
+{
+  /* Four independent one-byte leaves form a valid scalar. A forced
+     escape on a continuation invalidates the entire sequence. */
+  const unsigned char bytes[] = {0xf0, 0xa0, 0x80, 0x80, 0xff, 'x'};
+  size_t allocated;
+  struct emacs_rope *root = emacs_rope_from_utf8 (NULL, 0, &allocated);
+  for (size_t i = sizeof bytes; i; --i)
+    {
+      struct emacs_rope *next = emacs_rope_binary_edit (
+        root, 0, 0, bytes + i - 1, 1, NULL, 0, &allocated);
+      CHECK (next);
+      emacs_rope_release (root);
+      root = next;
+    }
+  for (unsigned char mask = 0; mask < 16; ++mask)
+    {
+      struct emacs_rope *decoded = emacs_rope_storage_decode_view (
+        root, &mask, 1, &allocated);
+      CHECK (decoded && emacs_rope_end (decoded).character == (mask ? 6 : 3));
+      for (size_t i = 0; i <= sizeof bytes; ++i)
+        CHECK (emacs_decode_position (decoded, i)
+               == (mask || !i ? i : i <= 4 ? 1 : i - 3));
+      emacs_rope_release (decoded);
+    }
+  emacs_rope_release (root);
   return 0;
 }
 
 static int
 binary_decode (void)
 {
-  /* Cross a rank boundary inside a scalar.  End exactly on another.
+  /* Split a four-byte scalar across the middle of the input.
      Every split must retain stray, surrogate and truncated bytes.  */
   unsigned char input[128], output[128], raw[16] = {0};
   memset (input, 'a', sizeof input);
   memcpy (input + 63, "\360\240\200\200\377\355\240\200\303\251", 10);
   input[127] = 0xc2;
-  struct emacs_decode_rank ranks[3];
   struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
   size_t allocated;
   for (int forced = 0; forced < 2; ++forced)
@@ -2446,7 +2496,7 @@ binary_decode (void)
           struct emacs_utf8_chunk left = {input, split};
           struct emacs_utf8_chunk right = {input + split, sizeof input - split};
           struct emacs_rope *root = emacs_rope_storage_decode_binary (
-            left, right, raw, sizeof raw, ranks, 3, &allocated);
+            left, right, raw, sizeof raw, &allocated);
           CHECK (root && emacs_rope_has_byte8 (root));
           CHECK (emacs_rope_end (root).character == 124 + forced);
           for (size_t i = 0; i <= sizeof input; ++i)
@@ -2454,7 +2504,7 @@ binary_decode (void)
               size_t pos = i < 64 ? i : i < 67 ? 64 : i - 3;
               if (!forced && i >= 73)
                 --pos;
-              CHECK (emacs_decode_position (ranks, i) == pos);
+              CHECK (emacs_decode_position (root, i) == pos);
             }
           CHECK (emacs_rope_storage_encode_exact (
             root, 0, emacs_rope_end (root).byte, format, 0, output, sizeof output));
@@ -2463,8 +2513,8 @@ binary_decode (void)
         }
     }
   struct emacs_utf8_chunk all = {input, sizeof input}, empty = {0};
-  CHECK (!emacs_rope_storage_decode_binary (all, empty, raw, 15, ranks, 3, &allocated));
-  CHECK (!emacs_rope_storage_decode_binary (empty, all, NULL, 0, ranks, 2, &allocated));
+  CHECK (!emacs_rope_storage_decode_binary (all, empty, raw, 15, &allocated));
+  CHECK (emacs_decode_position (NULL, 0) == SIZE_MAX);
   return 0;
 }
 
@@ -3001,10 +3051,8 @@ binary_edits (void)
       CHECK (!memcmp (actual, bytes, length));
       emacs_rope_release (swap);
     }
-  struct emacs_decode_rank *ranks = calloc (length / 64 + 1, sizeof *ranks);
-  CHECK (ranks);
   struct emacs_rope *decoded = emacs_rope_storage_decode_view (
-    root, NULL, 0, ranks, length / 64 + 1, &allocated);
+    root, NULL, 0, &allocated);
   CHECK (decoded && emacs_rope_has_byte8 (decoded));
   emacs_rope_release (root);
   struct emacs_rope *exported = emacs_rope_storage_export_binary (
@@ -3017,7 +3065,6 @@ binary_edits (void)
     CHECK (actual[i] == 'a');
   emacs_rope_release (decoded);
   emacs_rope_release (seed);
-  free (ranks);
   free (actual);
   free (bytes);
   return 0;
@@ -3103,6 +3150,8 @@ main (void)
   if (failure)
     return failure;
   failure = binary_export ();
+  if (failure) return failure;
+  failure = decode_fragmented ();
   if (failure) return failure;
   failure = binary_decode ();
   if (failure) return failure;

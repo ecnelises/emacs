@@ -650,6 +650,29 @@
               (princ (format "ar %.3f ms\n"
                              (* 1000 (float-time (time-since start))))))))))))
 
+(defun core-benchmark-sparse-promote (mib)
+  "Decode MIB MiB of ASCII surrounding one malformed octet."
+  (let* ((half (* mib 524288))
+         (side (make-string half ?a))
+         (gc-cons-threshold most-positive-fixnum)
+         samples)
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert side (unibyte-string 255) side)
+        (let ((mark (copy-marker (+ 2 half))))
+          (garbage-collect)
+          (let ((start (current-time)))
+            (set-buffer-multibyte t)
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (and (internal--buffer-view-deferred-p t)
+                       (= (buffer-size) (1+ (* 2 half)))
+                       (= mark (+ 2 half))
+                       (= (char-before mark) (unibyte-char-to-multibyte 255))
+                       (= (char-after mark) ?a))
+            (error "Incorrect sparse decode")))))
+    (princ (format "%d MiB decode median %.3f ms\n" mib (nth 2 (sort samples #'<))))))
+
 (defun core-benchmark-mixed-promote (count)
   "Decode COUNT mixed records with live markers and measure undo separately."
   (let* ((text (apply #'concat (make-list count

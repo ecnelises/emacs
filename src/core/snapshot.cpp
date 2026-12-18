@@ -526,6 +526,7 @@ struct Leaf
   Lines<uint16_t> lines;
   uint32_t units;
   uint16_t escapes = 0;
+  bool opaque = false; // Only a byte length is available.
   Bytes bytes () const { return {data.get (), size}; }
 
   // Equality at the UTF-8 width bounds proves uniformity.  With no
@@ -942,6 +943,68 @@ public:
     return count + base.escapes
       + std::count_if (p + base.byte, p + leaf.byte_at (local),
                        [] (unsigned char c) { return (c & 0xfe) == 0xc0; });
+  }
+
+  // Convert a byte offset in the external binary stream to a scalar
+  // boundary. Escaped octets each occupy one input byte. An interior
+  // offset in a valid UTF-8 scalar advances to the next character.
+  size_t decoded_position (size_t pos) const
+  {
+    if (pos == binary_bytes ())
+      return chars;
+    if (chars == binary_bytes ())
+      return pos;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t cut = a.byte - a.index->escapes_before (a.character);
+        if (pos < cut)
+          return a.index->decoded_position (pos);
+        size_t start = b.byte - b.index->escapes_before (b.character);
+        return a.character + (b.index->decoded_position (start + (pos - cut)) - b.character);
+      }
+    auto origin = [this] (const Ref &r) {
+      return adjusted (r.first, r.byte, false) - r.escapes_before_slot;
+    };
+    auto ref = seek ([&] (const Ref &r) { return pos < origin (r); });
+    pos -= origin (ref);
+    size_t out = adjusted (ref.first, ref.character, true);
+    for (size_t i = 0; i < ref.page->size (); ++i)
+      {
+        const auto &leaf = entry_at (ref, i).leaf;
+        size_t span = leaf.size - leaf.escapes;
+        if (pos >= span)
+          {
+            pos -= span;
+            out += leaf.characters;
+            continue;
+          }
+        if (span == leaf.characters)
+          return out + pos;
+        if (size_t width = leaf.uniform_width ())
+          return out + (pos + width - 1) / width;
+        Prefix base {};
+        if (auto first = leaf.prefixes.get ())
+          {
+            auto next = std::upper_bound (first, first + (leaf.size - 1) / stride,
+                                          pos, [] (size_t n, const Prefix &p) {
+                                            return n < size_t (p.byte - p.escapes);
+                                          });
+            if (next != first)
+              base = next[-1];
+          }
+        size_t input = base.byte - base.escapes;
+        out += base.character;
+        for (size_t at = base.byte; input < pos; ++out)
+          {
+            unsigned char c = leaf.data[at];
+            size_t width = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+            at += width;
+            input += width - ((c & 0xfe) == 0xc0);
+          }
+        return out;
+      }
+    return SIZE_MAX;
   }
 
   bool joined () const { return bool (seam); }
@@ -2873,7 +2936,7 @@ append_binary_leaf (emacs_rope &result, std::shared_ptr<const unsigned char[]> b
   // No scalar checkpoints exist for opaque bytes.  Only the byte
   // aggregate is used, including when sharing whole directory pages.
   result.binary_only = true;
-  result.append ({std::move (bytes), {}, n, n, {}, uint32_t (n)});
+  result.append ({std::move (bytes), {}, n, n, {}, uint32_t (n), 0, true});
 }
 
 static void
@@ -3026,7 +3089,7 @@ try
                 || !result->index_leaf (owner, n, &leaf, base->extension ? &index : nullptr))
               {
                 result->binary_only = true;
-                Leaf extended {std::move (owner), {}, n, n, {}, uint32_t (n)};
+                Leaf extended {std::move (owner), {}, n, n, {}, uint32_t (n), 0, true};
                 if (base->extension)
                   result->index.extend (index, leaf, std::move (extended), {});
                 else
@@ -3377,7 +3440,7 @@ try
             result->copied += leaf.size;
             if (preserve && *from < 128 && *to < 128)
               result->append ({std::move (data), leaf.prefixes, leaf.size,
-                               leaf.characters, leaf.lines, leaf.units, leaf.escapes});
+                               leaf.characters, leaf.lines, leaf.units, leaf.escapes, leaf.opaque});
             else
               append_binary_leaf (*result, std::move (data), leaf.size);
             continue;
@@ -3409,7 +3472,7 @@ try
         result->copied += leaf.size;
         if (preserve)
           result->append ({std::move (data), leaf.prefixes, leaf.size,
-                           leaf.characters, leaf.lines, leaf.units, leaf.escapes});
+                           leaf.characters, leaf.lines, leaf.units, leaf.escapes, leaf.opaque});
         else if (!result->index_leaf (std::move (data), leaf.size))
           return nullptr;
       }
@@ -4328,11 +4391,28 @@ catch (...)
   }
 
 size_t
-emacs_decode_position (const emacs_decode_rank *ranks, size_t offset)
+emacs_decode_position (const emacs_rope *root, size_t offset)
 {
-  auto &word = ranks[offset / 64];
-  uint64_t mask = (uint64_t {1} << (offset % 64)) - 1;
-  return word.before + std::popcount (word.starts & mask);
+  return !root || root->binary_only || offset > root->index.binary_bytes ()
+    ? SIZE_MAX : root->index.decoded_position (offset);
+}
+
+// Bits in the same byte outside the selected leaf belong to its neighbors.
+static bool
+forced_escape (const unsigned char *raw, size_t first, size_t end)
+{
+  if (!raw)
+    return false;
+  while (first < end && first % 8)
+    {
+      if (raw[first / 8] & (1u << (first % 8)))
+        return true;
+      ++first;
+    }
+  if (first == end)
+    return false;
+  return std::any_of (raw + first / 8, raw + end / 8, [] (unsigned char c) { return c; })
+    || (end % 8 && (raw[end / 8] & ((1u << (end % 8)) - 1)));
 }
 
 // Preserve invalid octets individually.  In particular a malformed
@@ -4341,7 +4421,7 @@ template<bool view>
 static emacs_rope *
 decode_binary (const emacs_rope *source, emacs_utf8_chunk left, emacs_utf8_chunk right,
                const unsigned char *raw, size_t raw_size,
-               emacs_decode_rank *ranks, size_t capacity, size_t *allocated)
+               size_t *allocated)
 try
   {
     *allocated = 0;
@@ -4349,29 +4429,56 @@ try
         || right.size > SIZE_MAX / 2 || left.size > SIZE_MAX / 2 - right.size)
       return nullptr;
     size_t bytes = view ? source->index.bytes () : left.size + right.size;
-    if (bytes > SIZE_MAX / 2 || !ranks || capacity <= bytes / 64
+    if (bytes > SIZE_MAX / 2
         || raw_size != (raw ? (bytes + 7) / 8 : 0))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
     result->allow_byte8 = result->local = true;
-    size_t slot = 0, characters = 0;
-    size_t begin = 0, end = 0;
-    const unsigned char *leaf = nullptr;
-    ranks[0] = {};
     for (size_t pos = 0; pos < bytes; )
       {
-        size_t room = std::min (block, 2 * (bytes - pos));
+        size_t begin = pos, end = bytes;
+        const unsigned char *leaf = nullptr;
+        if constexpr (view)
+          {
+            auto entry = source->index.lookup (pos);
+            const auto &part = entry.leaf;
+            end = entry.end;
+            size_t skip = pos - (end - part.size);
+            leaf = part.data.get () + skip;
+            if (!forced_escape (raw, pos, end))
+              {
+                if (!skip && !part.opaque && !part.escapes)
+                  {
+                    result->append (part);
+                    pos = end;
+                    continue;
+                  }
+                // Bytes following a malformed run may still be strict
+                // UTF-8. Validate in place before borrowing the payload.
+                size_t charge = result->extra_bytes;
+                result->allow_byte8 = false;
+                bool valid = result->index_leaf ({part.data, leaf}, end - pos);
+                result->allow_byte8 = true;
+                if (valid)
+                  {
+                    pos = end;
+                    continue;
+                  }
+                result->extra_bytes = charge;
+              }
+          }
+        // The final input byte can lead a four-byte scalar crossing
+        // into the next leaf. Give that scalar room even in a tiny run.
+        size_t room = std::min (block, 2 * (end - pos));
+        if (end < bytes && room < block)
+          room += 2;
         auto data = std::make_shared_for_overwrite<unsigned char[]> (room);
         size_t used = 0;
-        while (pos < bytes)
+        while (pos < end)
           {
             const unsigned char *p;
             if constexpr (view)
-              {
-                if (pos >= end)
-                  leaf = emacs_rope_leaf (source, pos, &begin, &end);
-                p = leaf + (pos - begin);
-              }
+              p = leaf + (pos - begin);
             else
               p = pos < left.size ? left.data + pos : right.data + (pos - left.size);
             unsigned char lead = *p;
@@ -4411,10 +4518,6 @@ try
             size_t width = n ? n : 2;
             if (width > room - used)
               break;
-            if (slot != pos / 64)
-              ranks[++slot] = {characters, 0};
-            ranks[slot].starts |= uint64_t {1} << (pos % 64);
-            ++characters;
             if (n)
               std::memcpy (data.get () + used, p, n);
             else
@@ -4427,8 +4530,6 @@ try
         if (!result->index_leaf (std::move (data), used))
           return nullptr;
       }
-    if (slot != bytes / 64)
-      ranks[++slot] = {characters, 0};
     *allocated = result->allocation ();
     return result.release ();
   }
@@ -4441,21 +4542,17 @@ catch (...)
 emacs_rope *
 emacs_rope_storage_decode_binary (emacs_utf8_chunk left, emacs_utf8_chunk right,
                                    const unsigned char *raw, size_t raw_size,
-                                   emacs_decode_rank *ranks, size_t capacity,
                                    size_t *allocated)
 {
-  return decode_binary<false> (nullptr, left, right, raw, raw_size,
-                               ranks, capacity, allocated);
+  return decode_binary<false> (nullptr, left, right, raw, raw_size, allocated);
 }
 
 emacs_rope *
 emacs_rope_storage_decode_view (const emacs_rope *source, const unsigned char *raw,
-                               size_t raw_size, emacs_decode_rank *ranks,
-                               size_t capacity, size_t *allocated)
+                               size_t raw_size, size_t *allocated)
 {
   *allocated = 0;
-  return source ? decode_binary<true> (source, {}, {}, raw, raw_size,
-                                       ranks, capacity, allocated) : nullptr;
+  return source ? decode_binary<true> (source, {}, {}, raw, raw_size, allocated) : nullptr;
 }
 
 emacs_rope *
