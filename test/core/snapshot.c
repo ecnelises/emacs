@@ -2805,9 +2805,37 @@ exchange_bytes (void)
   return 0;
 }
 
+static int
+uniform_positions (void)
+{
+  const char *samples[] = {"a", "é", "中", "𠀀"};
+  for (size_t width = 1; width <= 4; ++width)
+    {
+      size_t count = EMACS_ROPE_BLOCK_BYTES * 2 + 13, n = width * count;
+      unsigned char *data = malloc (n);
+      CHECK (data);
+      for (size_t i = 0; i < n; i += width)
+        memcpy (data + i, samples[width - 1], width);
+      size_t allocated;
+      struct emacs_rope *root = emacs_rope_from_utf8 (data, n, &allocated);
+      free (data);
+      CHECK (root);
+      for (size_t byte = 0; byte <= n; ++byte)
+        {
+          size_t pos, rounded = byte, next = (byte + width - 1) / width;
+          CHECK (emacs_rope_character_at_byte (root, byte, &pos) && pos == byte / width);
+          CHECK (emacs_rope_ceil_position (root, &rounded, &pos));
+          CHECK (pos == next && rounded == next * width);
+        }
+      emacs_rope_release (root);
+    }
+  return 0;
+}
+
 int
 main (void)
 {
+  CHECK (!uniform_positions ());
   CHECK (!exchange_bytes ());
   CHECK (!interior_directory ());
   CHECK (!cursor_directory ());

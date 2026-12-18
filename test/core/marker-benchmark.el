@@ -24,3 +24,27 @@
           (push (* 1000 (float-time (time-since start))) times)))
       (princ (format "%s %d pairs median %.3f ms\n" (if raw 'raw 'rope)
                      samples (nth 3 (sort times #'<)))))))
+
+;; Repeated rows let us check every byte (including continuation bytes)
+;; without using the index under test to construct the expected answer.
+(dolist (mixed '(nil t))
+  (with-temp-buffer
+    (let ((block (make-string (ash 1 18) ?𠀀)))
+      (dotimes (_ 64) (insert block)))
+    (when mixed (insert (byte-to-string 255)))
+    (goto-char 1)
+    (let ((samples 100000) times)
+      (dotimes (_ 7)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (dotimes (i samples)
+            (let* ((pos (1+ (% (* i 7919) (ash 1 24))))
+                   (byte (- (* pos 4) 3)))
+              (unless (and (= (position-bytes pos) byte)
+                           (= (byte-to-position (+ byte (% i 4))) pos))
+                (error "Bad coordinate at %d" pos))))
+          (push (* 1000 (float-time (time-since start))) times)))
+      (unless (internal--buffer-view-deferred-p t)
+        (error "Coordinate lookup materialized the text"))
+      (princ (format "64 MiB %s %d pairs median %.3f ms\n"
+                     (if mixed 'mixed 'unicode) samples (nth 3 (sort times #'<)))))))

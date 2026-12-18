@@ -1199,7 +1199,11 @@ public:
                 a.byte + (entry.end - b.byte),
                 a.character + (entry.character_end - b.character)};
       }
-    const auto &ref = page_for (slot);
+    return view_at (page_for (slot), slot);
+  }
+
+  View view_at (const Ref &ref, size_t slot) const
+  {
     const auto &e = entry_at (ref, slot - ref.first);
     return {e.leaf, adjusted (slot, ref.byte + e.end, false),
             adjusted (slot, ref.character + e.character_end, true)};
@@ -1219,6 +1223,38 @@ public:
         size_t offset = pos - cut + (by_character ? b.character : b.byte);
         return a.slot + (b.index->locate (offset, by_character) - b.slot);
       }
+    return locate_sealed (pos, by_character, nullptr);
+  }
+
+  // The caller has excluded EOF. Clip joined leaves in source coordinates
+  // before translating the right side into the joined version.
+  View lookup (size_t pos, bool by_character = false) const
+  {
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        size_t cut = by_character ? a.character : a.byte;
+        if (pos < cut)
+          {
+            auto entry = a.index->lookup (pos, by_character);
+            return entry.end > a.byte ? View {a.edge, a.byte, a.character} : entry;
+          }
+        auto entry = b.index->lookup (pos - cut + (by_character ? b.character : b.byte),
+                                      by_character);
+        bool clipped = entry.end - entry.leaf.size < b.byte;
+        return {clipped ? b.edge : entry.leaf, a.byte + (entry.end - b.byte),
+                a.character + (entry.character_end - b.character)};
+      }
+    Ref ref;
+    size_t slot = locate_sealed (pos, by_character, &ref);
+    return view_at (ref, slot);
+  }
+
+private:
+  // Resolve the page and slot in the same descent. An override can
+  // identify its slot before we have visited the directory at all.
+  size_t locate_sealed (size_t pos, bool by_character, Ref *found) const
+  {
     // Undo each preceding shift before comparing the next sealed origin.
     for (const auto &edit : changes ())
       {
@@ -1230,12 +1266,18 @@ public:
           break;
         size_t span = by_character ? edit.leaf.characters : edit.leaf.size;
         if (pos - begin < span)
-          return edit.slot;
+          {
+            if (found)
+              *found = page_for (edit.slot);
+            return edit.slot;
+          }
         pos = pos - span + (by_character ? c.original_chars : c.original_bytes);
       }
     auto ref = seek ([=] (const Ref &r) {
       return pos < (by_character ? r.character : r.byte);
     });
+    if (found)
+      *found = ref;
     pos -= by_character ? ref.character : ref.byte;
     auto it = std::upper_bound (ref.page->begin (), ref.page->end (), pos,
                                 [=] (size_t p, const Entry &e) {
@@ -1248,6 +1290,7 @@ public:
     return ref.first + (it - ref.page->begin ());
   }
 
+public:
   // Find the page containing the preceding LF.  Several pages may
   // start on the same line, including pages after its last byte.
   emacs_rope_position line_start (size_t line) const
@@ -1305,7 +1348,8 @@ public:
         offset = offset - cut + (scalar ? b.character : b.byte);
         return a.feeds + (b.index->line_at (offset, scalar) - b.feeds);
       }
-    const auto &ref = page_for (locate (offset, scalar));
+    Ref ref;
+    locate_sealed (offset, scalar, &ref);
     size_t line = line_origin (ref);
     offset -= adjusted (ref.first, scalar ? ref.character : ref.byte, scalar);
     for (size_t i = 0; i < ref.page->size (); ++i)
@@ -3256,7 +3300,7 @@ emacs_rope_scalar (const emacs_rope *root, size_t position,
 {
   if (!root || !begin || !end || position >= root->index.characters ())
     return nullptr;
-  auto entry = root->index[root->index.locate (position, true)];
+  auto entry = root->index.lookup (position, true);
   const Leaf &leaf = entry.leaf;
   *begin = leaf.data.get ();
   *end = *begin + leaf.size;
@@ -3273,7 +3317,7 @@ emacs_rope_byte_offset (const emacs_rope *rope, size_t character, size_t *byte)
     *byte = index.bytes ();
   else
     {
-      auto entry = index[index.locate (character, true)];
+      auto entry = index.lookup (character, true);
       size_t first = entry.character_end - entry.leaf.characters;
       *byte = entry.end - entry.leaf.size + entry.leaf.byte_at (character - first);
     }
@@ -3293,12 +3337,19 @@ character_at_byte (const emacs_rope *rope, size_t byte, size_t *character,
     *character = index.characters ();
   else
     {
-      auto entry = index[index.locate (byte)];
+      auto entry = index.lookup (byte);
       const auto &leaf = entry.leaf;
       size_t offset = byte - (entry.end - leaf.size);
       size_t first = entry.character_end - leaf.characters;
-      if (leaf.characters == leaf.size)
-        *character = first + offset;
+      if (size_t width = leaf.uniform_width ())
+        {
+          // All scalars are the same width. Interior byte positions
+          // round down for readers and up for marker promotion.
+          size_t count = (offset + (ceiling ? width - 1 : 0)) / width;
+          *character = first + count;
+          if (ceiling)
+            *ceiling = entry.end - leaf.size + count * width;
+        }
       else
         {
           auto base = leaf.prefix (offset, &Prefix::byte);
@@ -3481,7 +3532,7 @@ emacs_rope_leaf (const emacs_rope *rope, size_t offset, size_t *start, size_t *e
 {
   if (!rope || !start || !end || offset >= rope->index.bytes ())
     return nullptr;
-  auto entry = rope->index[rope->index.locate (offset)];
+  auto entry = rope->index.lookup (offset);
   *start = entry.end - entry.leaf.size;
   *end = entry.end;
   return entry.leaf.data.get ();
@@ -3652,7 +3703,7 @@ encode_content (const emacs_rope *rope, size_t *offset, size_t end,
   size_t n = 0;
   while (*offset < end && room - n >= 4)
     {
-      auto entry = rope->index[rope->index.locate (*offset)];
+      auto entry = rope->index.lookup (*offset);
       const auto &leaf = entry.leaf;
       Bytes input = leaf.bytes ().subspan (*offset - (entry.end - leaf.size),
                                            std::min (entry.end, end) - *offset);

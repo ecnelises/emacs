@@ -7501,3 +7501,45 @@ rounds the spare space after the edit to a page boundary when possible.
 This lets both mapped runs use page copies after the split disappears.
 Later changes can still break alignment. The benchmark verifies the
 entire restored string outside the timed interval.
+
+## Coordinate lookup in published versions
+
+The directory returns the page origin with the leaf slot in one descent.
+Scalar reads, leaf borrows, byte and character offsets, encoding and line
+lookup reuse that origin. Joined versions clip the two boundary leaves
+in source coordinates. Cursor overrides still use the sealed page's
+origin and apply earlier edits once.
+
+For leaves proven to contain only one-, three- or four-byte scalars,
+integer division gives the containing character. Marker promotion rounds
+up to the following boundary for an interior byte. An average width of
+two bytes does not prove uniformity, so it retains the prefix search.
+Elisp byte positions and substring bounds also use private indexed roots
+containing escaped octets. The public Unicode snapshot still excludes
+escapes. No Elisp or Scheme migration is needed.
+
+Run both Terminal builds with the same script from this revision.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/marker-benchmark.el
+```
+
+The following times in milliseconds are medians of three process medians
+on macOS ARM64, each with seven timed iterations. Run order was old, new,
+new, old, old, new. Each pair converts a character position to bytes and
+a byte position back to characters.
+
+| Input | Pairs | df4fa168b93 | Single descent and width calculation |
+| --- | ---: | ---: | ---: |
+| 64 MiB of supplementary characters | 100000 | 74.698 | 65.722 |
+| Same with one trailing escaped octet | 100000 | 85.686 | 65.427 |
+| Small mixed-script Rope | 20000 | 14.785 | 15.197 |
+| Small unindexed fixture | 2000 | 4.519 | 4.578 |
+
+The large tests verify every sampled position and check that storage
+stays deferred. The small mixed-script case was 2.8% slower. The large
+results describe predominantly uniform leaves and do not establish a
+speedup for general editing. The unindexed fixture still uses the
+marker-based scan. Core snapshot readers, buffer and snapshot tests
+also ran with ThreadSanitizer and separately with AddressSanitizer
+plus UndefinedBehaviorSanitizer.

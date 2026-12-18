@@ -947,8 +947,8 @@ If BYTEPOS is out of range, the value is nil.  */)
     return Qnil;
   size_t character;
   if (Z != Z_BYTE
-      && emacs_rope_character_at_byte (current_buffer_rope (), pos_byte - BEG_BYTE,
-                                       &character))
+      && emacs_rope_character_at_byte (buffer_storage_rope (current_buffer),
+                                       pos_byte - BEG_BYTE, &character))
     return make_fixnum (BEG + character);
   if (Z != Z_BYTE)
     /* There are multibyte characters in the buffer.
@@ -1534,7 +1534,7 @@ make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
 {
   /* Resolve distant bounds without walking the mutable text or
      installing temporary markers in the editor's position cache.  */
-  const struct emacs_rope *rope = current_buffer_rope ();
+  const struct emacs_rope *rope = buffer_storage_rope (current_buffer);
   if (rope && Z_BYTE != Z)
     {
       size_t first, last;
