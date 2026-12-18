@@ -7787,6 +7787,42 @@ The verification suite passed 226 tests. Its presentation probe reported
 zero visible frames. Visible scroll P95 and the relative cost of Metal
 and Cocoa remain open.
 
+### Scanning changed tile columns
+
+A differing pixel marks a whole tile. Later scan lines in the same
+strip now skip those columns, comparing up to two remaining contiguous
+ranges before narrowing differences to individual tiles. Fragmented
+masks go straight to per-tile comparisons. The first difference still
+requires a full-width test. This affects both scroll comparison and
+publication. It changes no public Elisp or Scheme interface.
+
+Build `cmake --build out/core --target damage_bench` in Release mode.
+Run `out/core/damage_bench --diff` on 38e1f0bf091 with the new benchmark
+file and on this revision in ABBA order. Each process measures 100
+scans after ten warmups per case and checks every result against the
+mask computed while drawing pixels. Padding differs even for equal
+images. Times below are the two P95 values in microseconds on macOS
+arm64, excluding fixture creation and verification.
+
+| Width and changes | Before | After |
+|---|---:|---:|
+| 1919 equal | 177.8, 178.0 | 247.9, 176.1 |
+| 1919 left third | 184.0, 179.6 | 176.3, 162.5 |
+| 1919 center | 273.0, 286.8 | 188.9, 187.7 |
+| 3839 equal | 693.2, 678.7 | 644.2, 653.9 |
+| 3839 left third | 620.0, 579.8 | 525.9, 555.0 |
+| 3839 center | 897.8, 963.9 | 658.0, 718.9 |
+| 3839 alternating columns | 510.2, 531.7 | 511.7, 548.1 |
+| 3839 full | 8.9, 9.1 | 9.0, 9.1 |
+| 3839 growing edge | 590.7, 605.4 | 632.7, 628.5 |
+
+An edge advancing one tile every row can defeat each new range check
+and cost extra work. Equal 1919 scans also had a noisy first trial.
+The clearest win was a fixed interior region. These are isolated
+comparison costs. The screen was asleep for the baseline editor
+benchmark and all 240 Metal offers were skipped. Repeat visible
+60/120 Hz scrolling before drawing conclusions about frame latency.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

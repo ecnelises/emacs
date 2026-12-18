@@ -354,9 +354,68 @@ cocoa_scroll (unsigned width, unsigned percent, bool fused)
   return front;
 }
 
+// Compare the published tile mask with an independent per-pixel oracle.
+// Include a partial last tile and differing row padding.
+static void
+measure_damage (unsigned width, unsigned mode)
+{
+  using namespace std::chrono;
+  const size_t height = width * 9 / 16;
+  const emacs_surface_layout layout {width, height, width * 4 + 64};
+  std::vector<unsigned char> front (layout.stride * height), writer (front);
+  const size_t tile = ((width + 1023) / 1024) * 16;
+  const size_t band = (height + 63) / 64;
+  emacs_damage expected {};
+  for (size_t y = 0; y < height; ++y)
+    {
+      writer[y * layout.stride + width * 4] = 1;
+      for (size_t x = 0; x < width; ++x)
+        {
+          bool ink = false;
+          switch (mode)
+            {
+            case 0: break;
+            case 1: ink = x < width / 3; break;
+            case 2: ink = x >= width / 3 && x < width / 2; break;
+            case 3: ink = (x / tile) % 2; break;
+            case 4: ink = true; break;
+            case 5: ink = x < (y % band + 1) * tile || (y % band == band - 1 && x == width - 1); break;
+            }
+          if (ink)
+            {
+              writer[y * layout.stride + x * 4 + 3] = 1;
+              expected.rows[y / band] |= uint64_t (1) << (x / tile);
+            }
+        }
+    }
+  std::vector<double> samples;
+  for (unsigned i = 0; i < 110; ++i)
+    {
+      emacs_damage actual {};
+      auto start = steady_clock::now ();
+      bool changed = emacs_surface_diff (layout, front.data (), writer.data (),
+                                         UINT64_MAX, &actual);
+      duration<double, std::micro> elapsed = steady_clock::now () - start;
+      if (changed != (mode != 0) || std::memcmp (&actual, &expected, sizeof actual))
+        std::abort ();
+      if (i >= 10)
+        samples.push_back (elapsed.count ());
+    }
+  std::sort (samples.begin (), samples.end ());
+  const char *names[] = {"equal", "prefix", "center", "striped", "full", "growing"};
+  std::printf ("%u %-8s %.1f/%.1f us\n", width, names[mode], samples[49], samples[94]);
+}
+
 int
 main (int argc, char **argv)
 {
+  if (argc == 2 && !std::strcmp (argv[1], "--diff"))
+    {
+      for (unsigned width : {1919, 3839})
+        for (unsigned mode = 0; mode < 6; ++mode)
+          measure_damage (width, mode);
+      return 0;
+    }
   if (argc == 2 && !std::strcmp (argv[1], "--reverse"))
     {
       for (unsigned width : {1920, 3840})

@@ -677,6 +677,28 @@ scroll (void)
   return 0;
 }
 
+// Split the clean span in two, then change both leading tiles and
+// interiors on later rows.  Column 63 is partial and padding differs.
+static int
+strip_edges (void)
+{
+  enum { width = 1011, stride = 4 * width + 64 };
+  struct emacs_surface_layout layout = {width, 8, stride};
+  unsigned char a[8][stride] = {0}, b[8][stride] = {0};
+  const unsigned columns[] = {27, 0, 28, 63, 10, 45, 26, 62};
+  struct emacs_damage actual;
+  uint64_t expected = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    {
+      b[i][stride - 1] = 1;
+      b[i][columns[i] * 64] = 1;
+      expected |= UINT64_C (1) << columns[i];
+      CHECK (emacs_surface_diff (layout, a, b, 1, &actual));
+      CHECK (actual.rows[0] == expected);
+    }
+  return 0;
+}
+
 int
 main (void)
 {
@@ -694,7 +716,7 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return scroll_edge_tiles () || dense_repair_scroll () || dense_repeated_repair ()
+  return strip_edges () || scroll_edge_tiles () || dense_repair_scroll () || dense_repeated_repair ()
     || unchanged_scroll ()
     || scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
     || repeated_scroll (1024, 263, 320) || repeated_scroll (1194, 1016, 80)

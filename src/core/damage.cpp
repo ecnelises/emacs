@@ -42,9 +42,31 @@ strip_changes (const unsigned char *src, const unsigned char *dst, size_t stride
   for (size_t y = 0; y < height && dirty != all; ++y)
     {
       const size_t offset = y * stride;
-      if (!std::memcmp (src + offset, dst + offset, width))
-        continue;
-      for (uint64_t todo = all & ~dirty; todo; todo &= todo - 1)
+      uint64_t todo = all & ~dirty;
+      // A difference anywhere in a column settles it for this strip.
+      // Compare long clean runs together, skipping settled columns
+      // even when ink on subsequent rows would fail a full-row test.
+      if (!dirty)
+        {
+          if (!std::memcmp (src + offset, dst + offset, width))
+            continue;
+        }
+      else if (std::popcount (todo & ~(todo << 1)) <= 2)
+        {
+          for (uint64_t runs = todo; runs;)
+            {
+              const unsigned first = std::countr_zero (runs);
+              const unsigned end = first + std::countr_one (runs >> first);
+              const uint64_t rest = end == 64 ? 0 : runs & (UINT64_MAX << end);
+              const size_t left = first * tile_bytes;
+              const size_t right = std::min (width, end * tile_bytes);
+              if (end - first > 1
+                  && !std::memcmp (src + offset + left, dst + offset + left, right - left))
+                todo &= ~(runs ^ rest);
+              runs = rest;
+            }
+        }
+      for (; todo; todo &= todo - 1)
         {
           const size_t x = std::countr_zero (todo) * tile_bytes;
           if (std::memcmp (src + offset + x, dst + offset + x,
