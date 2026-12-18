@@ -140,13 +140,17 @@ class Buffer
   };
   struct Undo
   {
+    // Commit revisions identify nodes even when replay gives the same
+    // storage a fresh publication revision.
+    std::uint64_t parent, child;
     TextStorage storage;
     std::vector<emacs_rope_delta> changes;
     std::vector<Restore> collapsed;
     std::optional<emacs_transposition> inverse;
   };
   std::deque<Undo> history, future;
-  bool replay (bool backward);
+  std::uint64_t node = 1;
+  bool replay (bool backward, std::uint64_t branch = 0);
   emacs_marker *markers = nullptr;
   void detach_markers () noexcept;
   Result commit_from (emacs_view *writer, const Transaction &tx, size_t limit);
@@ -169,6 +173,9 @@ public:
   void reset (std::string_view text);
   Result commit (const Transaction &tx, size_t byte_limit = SIZE_MAX);
   bool undo ();
+  // Most recently undone child first. IDs are local to this writer.
+  std::vector<std::uint64_t> redo_branches () const;
   bool redo ();
+  bool redo (std::uint64_t branch);
 };
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "buffer.hpp"
 #include <algorithm>
+#include <iterator>
 #include <stdexcept>
 
 namespace emacs::text {
@@ -127,6 +128,7 @@ void
 Buffer::reset (std::string_view text)
 {
   head = Snapshot (capture (text), next_version ());
+  node = head.version;
   history.clear ();
   future.clear ();
   detach_markers ();
@@ -345,7 +347,7 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
   std::span<const emacs_rope_delta> edits (changes);
   if (undo_limit)
     {
-      Undo record {head.storage, std::move (changes), {}, {}};
+      Undo record {node, next.version, head.storage, std::move (changes), {}, {}};
       if (exchange)
         record.inverse = inverted (*exchange);
       // A pure insertion batch never collapses positions.
@@ -373,9 +375,11 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
               }
           }
       history.push_back (std::move (record));
-      future.clear ();
-      if (history.size () > undo_limit)
-        history.pop_front ();
+      // Every undone descendant precedes its parent in future.  Its
+      // front is always a leaf, so pruning cannot orphan any children.
+      if (history.size () + future.size () > undo_limit)
+        (future.empty () ? history : future).pop_front ();
+      node = next.version;
     }
   // Coordinates refer to the original version.  Apply right to left,
   // exactly as the editor does when dispatching modification hooks.
@@ -390,19 +394,43 @@ Buffer::publish (emacs_view *writer, Snapshot next, std::vector<emacs_rope_delta
 bool Buffer::undo () { return replay (true); }
 bool Buffer::redo () { return replay (false); }
 
+bool Buffer::redo (std::uint64_t branch)
+{
+  return branch && replay (false, branch);
+}
+
+std::vector<std::uint64_t>
+Buffer::redo_branches () const
+{
+  std::vector<std::uint64_t> result;
+  for (auto it = future.rbegin (); it != future.rend (); ++it)
+    if (it->parent == node)
+      result.push_back (it->child);
+  return result;
+}
+
 bool
-Buffer::replay (bool backward)
+Buffer::replay (bool backward, std::uint64_t branch)
 {
   auto &from = backward ? history : future;
   auto &to = backward ? future : history;
   if (from.empty ())
     return false;
-  auto &record = from.back ();
+  auto selected = from.rbegin ();
+  if (!backward)
+    {
+      selected = std::find_if (selected, from.rend (), [this, branch] (const Undo &edge) {
+        return edge.parent == node && (!branch || edge.child == branch);
+      });
+      if (selected == from.rend ())
+        return false;
+    }
+  auto &record = *selected;
   Snapshot next (record.storage, next_version ());
 
   // Positions created since publication may collapse during either
   // direction of replay. Save weak anchors before changing any of them.
-  Undo reverse {head.storage, {}, {}, {}};
+  Undo reverse {record.parent, record.child, head.storage, {}, {}, {}};
   for (auto *m = markers; m; m = m->next)
     {
       auto *marker = static_cast<Marker *> (m);
@@ -434,8 +462,12 @@ Buffer::replay (bool backward)
     for (auto *m = markers; m; m = m->next)
       if (m->anchor == EMACS_VIEW_POINT)
         emacs_view_restrict (m->view, m->view->begin, m->view->end);
+  node = backward ? record.parent : record.child;
   head = next;
-  from.pop_back ();
+  if (selected == from.rbegin ())
+    from.pop_back ();
+  else
+    from.erase (std::prev (selected.base ()));
   return true;
 }
 }

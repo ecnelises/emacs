@@ -2,7 +2,9 @@
 #include "buffer.hpp"
 #include "blake3.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <random>
 #include <stdexcept>
 
 using namespace emacs::text;
@@ -26,6 +28,146 @@ verify (Snapshot s, std::string_view bytes)
                     bytes.size (), flat);
   text.digest (tree);
   check (std::string_view (tree) == flat);
+}
+
+// A flat string per node, explicit children and an independent leaf
+// eviction rule.  The writer itself stores only the two edge deques.
+static void
+random_history ()
+{
+  struct Node
+  {
+    std::string text;
+    std::uint64_t parent, last_undo;
+    std::vector<std::uint64_t> children;
+  };
+  std::mt19937 rng (421);
+  for (size_t limit : {1, 3, 17, 64})
+    {
+      Buffer b ("中", limit);
+      std::vector<Node> tree (2);
+      tree[1].text = "中";
+      std::uint64_t at = 1, root = 1, revision = 1;
+      size_t retained = 0;
+      for (int i = 0; i < 3000; ++i)
+        {
+          auto &n = tree[at];
+          auto options = b.redo_branches ();
+          check (options == n.children);
+          auto op = rng () % 10;
+          if (op < 4 && at != root)
+            {
+              check (b.undo ());
+              n.last_undo = ++revision;
+              auto &siblings = tree[n.parent].children;
+              std::erase (siblings, at);
+              siblings.insert (siblings.begin (), at);
+              at = n.parent;
+            }
+          else if (op < 7 && !options.empty ())
+            {
+              size_t index = rng () % options.size ();
+              check (index ? b.redo (options[index]) : b.redo ());
+              at = options[index];
+              ++revision;
+            }
+          else
+            {
+              auto text = n.text;
+              auto pos = rng () % (text.size () - 2);
+              auto removed = rng () % (text.size () - 2 - pos);
+              char c = 'a' + rng () % 26;
+              Transaction edit (b.snapshot ());
+              edit.replace (1 + pos, 1 + pos + removed, std::string (1, c));
+              check (b.commit (edit) == Result::committed);
+              text.replace (3 + pos, removed, 1, c);
+              n.children.insert (n.children.begin (), ++revision);
+              tree.resize (revision + 1);
+              tree[revision] = {text, at, 0, {}};
+              at = revision;
+              if (++retained > limit)
+                {
+                  std::uint64_t leaf = 0;
+                  for (auto j = root; j < at; ++j)
+                    if (tree[j].last_undo && tree[j].children.empty ()
+                        && (!leaf || tree[j].last_undo < tree[leaf].last_undo))
+                      leaf = j;
+                  if (leaf)
+                    {
+                      std::erase (tree[tree[leaf].parent].children, leaf);
+                      tree[leaf] = {};
+                    }
+                  else
+                    {
+                      check (tree[root].children.size () == 1);
+                      root = tree[root].children.front ();
+                    }
+                  --retained;
+                }
+            }
+          check (b.snapshot ().revision () == revision);
+          verify (b.snapshot (), tree[at].text);
+        }
+    }
+}
+
+static void
+branch_history ()
+{
+  Buffer b ("a中😀z", 4);
+  auto anchor = b.track (2, EMACS_POSITION_AFTER);
+  auto view = b.view ();
+  view.narrow (1, 3);
+  view.move (2);
+  Transaction cut (b.snapshot ());
+  cut.erase (1, 3);
+  check (b.commit (cut) == Result::committed);
+  auto left = b.snapshot ();
+  auto late = b.track (1, EMACS_POSITION_BEFORE);
+  Transaction add (left);
+  add.insert (1, "ß");
+  check (b.commit (add) == Result::committed);
+  auto leaf = b.snapshot ();
+  check (b.undo () && b.undo ());
+  check (anchor->position () == 2 && anchor->byte_position () == 4);
+  check (view.positions ().point.charpos == 2);
+  Transaction exchange (b.snapshot ());
+  exchange.transpose (0, 1, 3, 4);
+  check (b.commit (exchange) == Result::committed);
+  auto right = b.snapshot ();
+  verify (right, "z中😀a");
+  check (!b.redo () && !b.redo (leaf.revision ()));
+  check (b.undo ());
+  auto choices = b.redo_branches ();
+  check (choices == std::vector<std::uint64_t> {right.revision (), left.revision ()});
+  auto base = b.snapshot ();
+  check (!b.redo (0) && !b.redo (leaf.revision ()) && !b.redo (UINT64_MAX));
+  check (b.snapshot ().revision () == base.revision ());
+  check (b.commit (exchange) == Result::stale && b.redo_branches () == choices);
+  check (b.redo (left.revision ()));
+  check (b.snapshot ().text ().span (0).data () == left.text ().span (0).data ());
+  check (b.snapshot ().revision () > base.revision () && b.commit (add) == Result::stale);
+  check (anchor->position () == 1 && late->position () == 1);
+  check (b.redo () && !b.redo ());
+  verify (b.snapshot (), "aßz");
+  check (b.undo () && b.undo () && b.redo (right.revision ()));
+  verify (b.snapshot (), "z中😀a");
+  check (b.undo () && b.redo () && b.undo ());
+  check (b.redo_branches () == choices);
+
+  // Evict the oldest leaf before its parent, retaining the active path.
+  for (int i = 0; i < 2; ++i)
+    {
+      Transaction next (b.snapshot ());
+      next.insert (0, "x");
+      check (b.commit (next) == Result::committed);
+    }
+  check (b.undo () && b.undo () && b.redo (left.revision ()));
+  check (!b.redo () && b.redo_branches ().empty ());
+  verify (leaf, "aßz");
+  b.reset ("reset");
+  check (!b.redo () && !b.undo () && b.redo_branches ().empty ());
+  check (!anchor->position () && !view.live ());
 }
 
 static void
@@ -356,6 +498,8 @@ replay_anchors ()
 int
 main ()
 {
+  random_history ();
+  branch_history ();
   bounded_transactions ();
   replay_anchors ();
   writing_view ();

@@ -50,9 +50,10 @@ The timings overlap.
 * Each successful batch occupies one undo slot. Undo restores the exact
   old root under a fresh revision. Redo restores the successor in the
   same way. A proposal made before the reverted edit stays stale.
-  A successful divergent commit clears redo. Failed commits leave both
-  directions intact. Reset clears both histories. The default limit is 64 roots. This bounds depth,
-  not retained bytes. Readers may also hold versions outside this history.
+  A divergent commit keeps the previous child available at the fork.
+  Failed commits leave all paths intact. Reset clears every path.
+  The default limit is 64 historical roots across all paths. Retained
+  bytes depend on sharing and snapshots held by other readers.
 
 ### Publishing a complete edit
 
@@ -161,6 +162,36 @@ Transfer snapshots by value to readers. Only the writer thread may
 touch the corresponding Buffer, View or Marker. Elisp and Scheme
 entry points have not changed. The standalone API does not replace
 the editor's property and hook-aware undo system.
+
+Within a single writer, `redo_branches ()` lists the current node's
+children in most recently undone order. Pass an ID to `redo (id)` to
+select a child. Plain `redo ()` takes the first choice. IDs are original
+commit revisions local to one writer. Zero, siblings of the current
+node, deeper descendants and pruned IDs are rejected without changing
+the revision or moving markers. Use a fresh snapshot for the next
+transaction even after returning to a known node.
+
+Each edge holds one shared destination root, edit deltas and weak
+position records. Undo reverses the edge and puts it after its undone
+descendants. Redo reverses just the chosen edge. This preserves the
+oldest undone leaf at the front of the redo deque. When the total
+budget is reached, a new edit drops that leaf first. With no undone
+edges it drops the oldest ancestor. Scanning for a branch and removing
+an interior edge can take linear time in the history limit. The limit
+of zero used by the remote writer disables all history.
+
+`core.buffer` compares 12,000 seeded operations at four history limits
+with an explicit tree of flat strings. Separate checks cover shared
+leaf identity, Unicode marker offsets, narrowed views, transposition
+and stale transactions. Rebuild `buffer_bench` and run
+`out/core/buffer_bench 100` three times. Each trial makes 100 siblings
+by editing and undoing at the same root. On macOS arm64 the median
+of the per-process means at 02d32ceffb5 and with bounded branching
+was 6.57/6.87 µs per edit, 0.057/0.039 µs per undo and 0.027/0.029 µs
+per default redo. Both copied 42 bytes per insertion on average with
+203.4 MiB median peak RSS. These measurements cover the standalone
+writer. Local Elisp undo still needs integration with branch selection
+and restoration of text properties.
 
 `core.snapshot-readers` runs two concurrent branches against a retained
 version while the writer performs 1,200 seeded edits around a leaf
