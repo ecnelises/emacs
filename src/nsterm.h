@@ -767,6 +767,10 @@ enum ns_return_frame_mode
   EmacsMetalRecorder *metalRuns;
   uint64_t scanBands, stepWrites, drawStart;
   struct emacs_damage scanTiles;
+  /* The other Cocoa buffer may miss several in-place updates.  */
+  bool verifyCocoaRepair;
+  IOSurfaceID cocoaPeer;
+  struct emacs_damage cocoaStale;
   bool wholeBands;
   struct emacs_scroll_plan scrollPlan;
   struct emacs_scroll_trace scrollTrace;

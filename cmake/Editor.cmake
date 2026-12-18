@@ -352,7 +352,8 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
     if("emacs-module.c" IN_LIST editor_C_sources)
       add_library(cocoa_input_probe MODULE EXCLUDE_FROM_ALL test/core/cocoa-input.m)
       target_include_directories(cocoa_input_probe PRIVATE "${editor_dir}/src")
-      target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText")
+      target_link_libraries(cocoa_input_probe PRIVATE "-framework Cocoa" "-framework CoreText"
+        "-framework IOSurface" "-framework QuartzCore")
       set(cocoa_probe_args -l "$<TARGET_FILE:cocoa_input_probe>")
       set(scroll_command
         "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
@@ -391,7 +392,8 @@ if(APPLE AND HOST_BUNDLE STREQUAL "ns-app")
         DEPENDS emacs cocoa_input_probe check-cocoa-atlas USES_TERMINAL VERBATIM)
     endif()
     add_custom_target(check-cocoa-gui
-      COMMAND "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
+      COMMAND "${CMAKE_COMMAND}" -E env --unset=EMACS_COCOA_METAL EMACS_COCOA_VERIFY_REPAIR=1
+        "${editor_dir}/nextstep/Emacs.app/Contents/MacOS/Emacs"
         -Q --no-splash ${cocoa_probe_args} -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cocoa-smoke.el"
         -f core-check-cocoa-and-exit
       DEPENDS emacs USES_TERMINAL VERBATIM)

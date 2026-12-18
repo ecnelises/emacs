@@ -5882,6 +5882,48 @@ frames with no visible presentations. This workload measures repeated
 drawing at fixed positions. Cold draws, scrolling to different origins
 and visible presentation latency remain separate work.
 
+### Incremental repair in the default Cocoa backend
+
+A double-buffered Cocoa layer now remembers the IOSurface ID of the
+previous front and a 512-byte union of touched tiles. When that surface
+returns as a writer, the shared C++ damage code copies only these spans
+from the current front. Updating the front in place accumulates further
+damage until the other buffer rotates back. Surface IDs refer only to
+the current generation of the layer's retained pool. Releasing the
+pool invalidates the ID. A new or unknown writer, raw context access
+or missing bounds requires a full copy on the next rotation. A broad
+scroll can still cover most tiles. The Metal presenter keeps its own
+per-surface history for multiple in-flight frames.
+
+With module support, run the current probe against both editors.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+env -u EMACS_COCOA_METAL -u EMACS_COCOA_VERIFY_REPAIR \
+  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs -Q --no-splash \
+  -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  --eval '(kill-emacs (if (core-cocoa-layer-repair) 0 1))'
+cmake --build out/cocoa --target check-cocoa-gui
+```
+
+The offscreen fixture holds one surface in use at a time to produce
+83 rotations and 20 in-place edits per scale on a 961 × 541 point
+layer. It compares every visible pixel against the preceding frame
+before each change. Work includes a small cursor, a partial edge tile,
+a full repaint and an unrestricted writer. The following macOS ARM64
+times cover acquisition and publication of 100 frames after four warmups,
+excluding painting and shadow copies. Runs alternate old/new/new/old.
+
+| Scale | 043ec7e74aa P50/P95 µs | Tile repair P50/P95 µs |
+|---|---|---|
+| 1× | 25.87/76.50, 25.00/27.92 | 2.33/3.21, 2.25/2.96 |
+| 2× | 104.79/112.08, 101.17/107.33 | 2.88/8.00, 2.67/4.38 |
+
+The GUI test target also sets `EMACS_COCOA_VERIFY_REPAIR=1` to check
+each partial repair against the full source and abort on divergence.
+Exclude this extra scan from timing. These numbers do not measure
+visible frame latency or GPU traffic. Elisp and Scheme are unchanged.
+
 ### Measuring CPU surface repair
 
 Each cached Metal surface tracks up to 64 by 64 stale tiles in 512 bytes.
@@ -6417,7 +6459,7 @@ nested layer work and includes uninstrumented native event processing.
 It does not measure GPU completion.
 
 `cocoa-prepare` times initial writer population including the source
-lock, full Cocoa copies and decisions to defer Metal repairs. It excludes
+lock, Cocoa tile or full copies and decisions to defer Metal repairs. It excludes
 the destination lock. `cocoa-repair` covers nonempty band requests,
 including deferred work inside a later clip. `cocoa-repair-scroll`
 times attempts to combine repair and movement in the core, including

@@ -2,6 +2,7 @@
 // Exercise the public NSTextInputClient protocol while AppKit is running.
 // This module is loaded only by the isolated graphical test process.
 #import <Cocoa/Cocoa.h>
+#import <IOSurface/IOSurface.h>
 #import <CoreText/CoreText.h>
 #import <QuartzCore/CAMetalLayer.h>
 #include <emacs-module.h>
@@ -300,6 +301,7 @@ probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 }
 
 @protocol CoreBitmapLayer
+- (instancetype)initWithDoubleBuffered:(bool)flag;
 - (CGContextRef)getContext;
 - (CGContextRef)getTrackedContext;
 - (void)noteWrite:(NSRect)rect;
@@ -419,6 +421,96 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
         return list;
       }
   return env->intern (env, "nil");
+}
+
+/* Hold the published surface in use to force alternate writers on an
+   offscreen layer.  The shadow contains the complete preceding frame.
+   Exclude the comparisons and shadow copies from acquisition timing.  */
+static bool
+check_layer_repair (id<CoreBitmapLayer> layer, unsigned scale)
+{
+  CALayer *view = (CALayer *)layer;
+  view.contentsScale = scale;
+  view.bounds = CGRectMake (0, 0, 961, 541);
+  size_t width = 961 * scale, height = 541 * scale;
+  NSMutableData *shadow = [NSMutableData dataWithLength:width * height * 4];
+  unsigned char *previous = shadow.mutableBytes;
+  unsigned rotated = 0, inplace = 0;
+  double times[100];
+  id alternate = nil;
+  for (unsigned i = 0; i < 104; ++i)
+    {
+      /* The first acquisition may discard the entire old generation
+         on a scale change.  Only pin surfaces from this generation.  */
+      IOSurfaceRef front = i ? (IOSurfaceRef)view.contents : NULL;
+      /* Pin the other buffer periodically to exercise two successive
+         changes to the front before the alternate is repaired.  */
+      BOOL repeat = alternate && i % 5 == 0;
+      IOSurfaceRef held = repeat ? (IOSurfaceRef)alternate : front;
+      if (held)
+        IOSurfaceIncrementUseCount (held);
+      double start = CACurrentMediaTime ();
+      CGContextRef ctx = [layer getTrackedContext];
+      double elapsed = CACurrentMediaTime () - start;
+      if (held)
+        IOSurfaceDecrementUseCount (held);
+      if (!ctx || CGBitmapContextGetWidth (ctx) != width
+          || CGBitmapContextGetHeight (ctx) != height)
+        return false;
+      unsigned char *pixels = CGBitmapContextGetData (ctx);
+      size_t stride = CGBitmapContextGetBytesPerRow (ctx);
+      if (i)
+        for (size_t y = 0; y < height; ++y)
+          if (memcmp (previous + y * width * 4, pixels + y * stride, width * 4))
+            return false;
+      CGRect rect = CGRectMake (i * 59 % 945, i * 47 % 520, 2, 16);
+      if (i == 0 || i == 51)
+        rect = view.bounds;
+      if (i == 29)
+        rect = CGRectMake (960, 540, 1, 1);
+      if (i == 35)
+        ctx = [layer getContext];
+      else
+        [layer noteWrite:rect];
+      CGContextSetRGBFillColor (ctx, i / 105.0, 0.25, 0.5, 1);
+      CGContextFillRect (ctx, rect);
+      CGContextFlush (ctx);
+      for (size_t y = 0; y < height; ++y)
+        memcpy (previous + y * width * 4, pixels + y * stride, width * 4);
+      start = CACurrentMediaTime ();
+      [layer display];
+      elapsed += CACurrentMediaTime () - start;
+      if (i >= 4)
+        times[i - 4] = elapsed * 1e6;
+      if (!view.contents || held == (IOSurfaceRef)view.contents)
+        return false;
+      if (front == (IOSurfaceRef)view.contents)
+        ++inplace;
+      else if (front && i)
+        {
+          /* The layer retains both surfaces until its dimensions change.  */
+          alternate = (id)front;
+          ++rotated;
+        }
+    }
+  for (unsigned i = 1; i < 100; ++i)
+    for (unsigned j = i; j && times[j] < times[j - 1]; --j)
+      {
+        double t = times[j]; times[j] = times[j - 1]; times[j - 1] = t;
+      }
+  fprintf (stderr, "Cocoa repair %ux %u rotations %u in place P50/P95 %.2f/%.2f us\n",
+           scale, rotated, inplace, times[49], times[94]);
+  return rotated >= 80 && inplace >= 20;
+}
+
+static emacs_value
+layer_repair (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
+{
+  id<CoreBitmapLayer> layer =
+    [[NSClassFromString (@"EmacsLayer") alloc] initWithDoubleBuffered:true];
+  BOOL ok = layer && check_layer_repair (layer, 1) && check_layer_repair (layer, 2);
+  [(id)layer release];
+  return env->intern (env, ok ? "t" : "nil");
 }
 
 // The isolated scroll test uses one window and one vertical scroller.
@@ -665,6 +757,10 @@ emacs_module_init (struct emacs_runtime *runtime)
   args[0] = env->intern (env, "core-cocoa-glyph-advance");
   args[1] = env->make_function (env, 3, 3, glyph_advance,
                                 "Measure a BMP character in CoreText.", NULL);
+  env->funcall (env, env->intern (env, "fset"), 2, args);
+  args[0] = env->intern (env, "core-cocoa-layer-repair");
+  args[1] = env->make_function (env, 0, 0, layer_repair,
+                                "Compare alternating Cocoa writers against full frames.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-metal-probe");
   args[1] = env->make_function (env, 0, 1, metal_probe,

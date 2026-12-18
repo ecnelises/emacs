@@ -11722,6 +11722,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
       const char *mode = getenv ("EMACS_COCOA_METAL");
       verifyMetal = mode && !strcmp (mode, "verify");
+      verifyCocoaRepair = getenv ("EMACS_COCOA_VERIFY_REPAIR") != NULL;
       bool atlasMode = mode && !strcmp (mode, "atlas");
       useMetal = verifyMetal || atlasMode || (mode && !strcmp (mode, "1"));
       if (verifyMetal || atlasMode)
@@ -11799,6 +11800,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 - (void) releaseSurfaces
 {
 #ifdef EMACS_CORE
+  cocoaPeer = 0;
   [presenter detach];
   [presenter release];
   presenter = nil;
@@ -11905,7 +11907,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 
 - (void)noteWrite:(NSRect)rect
 {
-  if (!useMetal || !currentSurface || rawWriter
+  if ((!useMetal && !cocoaPeer) || !currentSurface || rawWriter
       || (wholeBands && scanBands == UINT64_MAX && stepWrites == UINT64_MAX))
     return;
   size_t height = IOSurfaceGetHeight (currentSurface);
@@ -12078,6 +12080,15 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
                        scroll:&scrollPlan
                        trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
     }
+  else if (displaying && cocoaPeer)
+    {
+      /* Reusing the front in place leaves the other surface farther
+         behind.  Retain the union until the next successful repair.  */
+      if (rawWriter || wholeBands || !scanBands)
+        cocoaPeer = 0;
+      else
+        emacs_damage_merge (&cocoaStale, &scanTiles);
+    }
 #endif
   IOReturn lockStatus = IOSurfaceUnlock (currentSurface, 0, nil);
   if (lockStatus != kIOReturnSuccess)
@@ -12167,6 +12178,30 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
     {
       if ([presenter repair:destination defer:metalRuns != nil])
         return YES;
+    }
+  else if (doubleBuffered)
+    {
+      /* The IOSurface cache retains both buffers within one size
+         generation.  A new or untracked writer needs a complete base.
+         After copying, the old front and writer are identical.  */
+      if (cocoaPeer && IOSurfaceGetID (destination) == cocoaPeer)
+        {
+          struct emacs_surface_layout layout = {
+            IOSurfaceGetWidth (destination), IOSurfaceGetHeight (destination),
+            IOSurfaceGetBytesPerRow (destination)
+          };
+          emacs_surface_repair (layout, sourceData, destinationData, &cocoaStale);
+          if (verifyCocoaRepair)
+            for (size_t y = 0; y < layout.height; ++y)
+              if (memcmp ((char *)sourceData + y * layout.stride,
+                          (char *)destinationData + y * layout.stride,
+                          layout.width * 4))
+                emacs_abort ();
+        }
+      else
+        memcpy (destinationData, sourceData, numBytes);
+      cocoaPeer = IOSurfaceGetID (source);
+      cocoaStale = (struct emacs_damage){0};
     }
   else
 #endif

@@ -502,6 +502,9 @@
                                      (core-metal-offered previous)))))))
     status))
 
+(ert-deftest core-cocoa-buffer-rotation ()
+  (should (core-cocoa-layer-repair)))
+
 (ert-deftest core-cocoa-clipped-scroll-margin ()
   (save-window-excursion
     (delete-other-windows)
@@ -2030,6 +2033,9 @@
                           xdisp-test-format-mode-line core-window-restore-callback
                           core-cocoa-tip-reentry core-cocoa-delete-popup-frame
                           core-cocoa-switch-frame)
+                        (when (and (fboundp 'core-cocoa-layer-repair)
+                                   (not (getenv "EMACS_COCOA_METAL")))
+                          '(core-cocoa-buffer-rotation))
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
