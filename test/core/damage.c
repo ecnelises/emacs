@@ -338,6 +338,52 @@ dense_repair_scroll (void)
 }
 
 static int
+scroll_edge_tiles (void)
+{
+  enum { width = 1024, height = 512, stride = 4 * width, step = 8 };
+  const struct emacs_surface_layout layout = {width, height, stride};
+  const struct emacs_scroll_blit move = {0, 0, step, width, height - step};
+  const struct emacs_scroll_blit proof = {0, 8, step + 8, width, height - step - 12};
+  struct emacs_scroll_trace trace;
+  struct emacs_damage changes = {0};
+  unsigned char *front = calloc (height, stride), *writer = calloc (height, stride);
+  CHECK (front && writer);
+
+  // Missing rows on both sides and an intervening cursor band need
+  // no stores when every pixel still agrees.
+  uint64_t writes = UINT64_C (1) << 3;
+  CHECK (!emacs_scroll_surface (layout, writer, move, proof, &changes, writes, &trace));
+  CHECK (!memcmp (&trace.copied, &changes, sizeof changes));
+
+  // The incoming first pixel already exists in an unrepaired tile.
+  // It must participate in final damage even though no store is needed.
+  front[0] = writer[0] = writer[step * stride] = 42;
+  changes.rows[0] = 1;
+  struct emacs_damage stale = {0};
+  stale.rows[1] = 1;
+  size_t repaired = SIZE_MAX;
+  // A cursor in the last column moves down one band and disappears
+  // from its old location.  Only two 16-pixel spans should be written.
+  writer[25 * stride - 1] = 87;
+  size_t moved = emacs_repair_and_scroll (layout, writer, move, proof, &changes,
+                                          writes, &trace, front, &stale, &repaired, false);
+  CHECK (moved == 2 * 16 * 4 && !repaired);
+  CHECK (writer[step * stride] == 42 && !writer[25 * stride - 1]);
+  CHECK (writer[33 * stride - 1] == 87);
+  CHECK (trace.copied.rows[1] == 1);
+  struct emacs_scroll_plan plan = {1, {move}};
+  struct emacs_damage limited, full;
+  CHECK (emacs_surface_finish (layout, front, writer, UINT64_MAX, &trace.copied,
+                               &trace, 0, &limited, &plan));
+  CHECK (emacs_surface_diff (layout, front, writer, UINT64_MAX, &full));
+  CHECK (!memcmp (&limited, &full, sizeof full));
+  CHECK (plan.count == 1 && plan.moves[0].from == 25);
+  free (writer);
+  free (front);
+  return 0;
+}
+
+static int
 unchanged_scroll (void)
 {
   struct emacs_surface_layout layout = {1024, 512, 4096};
@@ -648,7 +694,8 @@ main (void)
   CHECK (emacs_damage_bands (512, 0, 512) == UINT64_MAX);
   CHECK (emacs_damage_bands (512, 7, 9) == 3);
   CHECK (emacs_damage_bands (512, 511, 900) == (UINT64_C (1) << 63));
-  return dense_repair_scroll () || dense_repeated_repair () || unchanged_scroll ()
+  return scroll_edge_tiles () || dense_repair_scroll () || dense_repeated_repair ()
+    || unchanged_scroll ()
     || scroll_writer (17) || scroll_writer (1024) || scroll_writer (2047)
     || repeated_scroll (1024, 263, 320) || repeated_scroll (1194, 1016, 80)
     || split_scroll () || scroll () || exercise (1, 1) || exercise (17, 9)

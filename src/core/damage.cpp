@@ -285,6 +285,9 @@ emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll
   size_t written = 0;
   if (trace)
     *trace = {move, writes, 0, {}, retained_tiles};
+  // Limit comparisons to a few bands even if most of the earlier
+  // translation was invalidated by drawing.
+  size_t compare_rows = 8 * g.tile_height;
   // The last verified scroll proved latest[to] == older[from].
   // If the old source tile did not change, latest[to] == latest[from].
   // The same equality works in reverse.  Any intervening drawing in
@@ -299,6 +302,22 @@ emacs_repair_and_scroll (emacs_surface_layout layout, void *pixels, emacs_scroll
       // Only untouched bands may read from the preceding image.
       const auto input = stale && stale->rows[a]
         ? static_cast<const unsigned char *> (latest) : base;
+      // Outside the verified span a cursor or a clipped edge can
+      // invalidate an entire row.  Compare with the actual destination
+      // after partial repair.  Stale tiles can already hold the desired
+      // value but must still be compared with the front at publication.
+      if (compare_rows && dirty == columns
+          && (dst < first || dst >= end || ((writes >> a | writes >> b) & 1)))
+        {
+          --compare_rows;
+          const size_t offset = left / g.tile_bytes;
+          const size_t x = offset * g.tile_bytes;
+          dirty = strip_changes (input + src * layout.stride + x,
+                                 base + dst * layout.stride + x, layout.stride,
+                                 right - x, 1, g.tile_bytes, columns >> offset) << offset;
+          if (trace && stale)
+            trace->copied.rows[b] |= stale->rows[b] & columns;
+        }
       // Retained tiles still need damage tracking against the front.
       if (trace)
         trace->copied.rows[b] |= dirty;

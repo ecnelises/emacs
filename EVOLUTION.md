@@ -7393,6 +7393,58 @@ This workload reverses once. Cache rotation without the surface preference
 retained zero tiles in an intermediate run. The opportunity depends on
 GPU completion and is absent during sustained one-way scrolling.
 
+### Unverified rows at the scroll edges
+
+The last verified scroll can end inside a line, and a cursor can
+invalidate a whole band of rows. When either would require a full
+row move, compare source and destination tiles after partial repair.
+Read the locked front for unrepaired sources. Keep skipped stale
+destinations in the damage trace because they can differ from the
+front even if they already contain the correct incoming pixels.
+The scan budget is eight band heights per move. Beyond that limit
+the existing copy path handles broad invalidation. No public Elisp
+or Scheme interfaces change.
+
+The damage test uses a shortened translation, two unverified edges,
+a cursor and a stale tile that already contains the incoming pixel.
+Only two 16-pixel spans need stores. The final damage mask must agree
+with a full comparison, including that stale tile.
+
+Build the Cocoa editor and probe at 29dd7b49031 (A) and this revision
+(B). Use separate bundles with matching dumps and the same resources.
+Run the following workload in B A A B B A order.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+for n in 1 -1 3 -3; do
+  EMACS_BENCH_SCROLL_LINES=$n EMACS_BENCH_SCROLL_HZ=120 EMACS_COCOA_METAL=atlas \
+    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
+done
+```
+
+The 597 × 508 macOS ARM64 window issued 120 requests per process.
+Each pair shows A / B. Bytes count CPU scroll stores excluding repairs
+and GPU blits. Times are medians of three P95 values in milliseconds.
+The repair and scroll column includes the new comparisons.
+
+| Lines | Bytes | Repair and scroll P95 | Frame flush P95 | Main P95 |
+|---:|---:|---:|---:|---:|
+| 1 | 59,508,224 / 36,153,856 | 0.165 / 0.205 | 0.119 / 0.138 | 1.753 / 1.751 |
+| -1 | 59,563,008 / 36,323,584 | 0.216 / 0.229 | 0.108 / 0.104 | 1.791 / 1.646 |
+| 3 | 62,859,264 / 39,713,408 | 0.221 / 0.226 | 0.131 / 1.160 | 2.091 / 2.947 |
+| -3 | 62,936,064 / 39,966,464 | 0.210 / 0.258 | 0.112 / 0.113 | 2.046 / 2.030 |
+
+CPU scroll writes fell by 36–39 percent in all four cases.
+The comparison costs time. Repair and scroll P95 rose by 0.005 to
+0.048 ms. Main-thread P95 was mixed, with a regression at +3 lines
+accompanied by a higher flush P95. The four-column grouping experiment
+did not consistently reduce the comparison cost. Keep measuring frame
+flush and visible latency before changing the default backend. The
+display was asleep in all 24 processes. No repair errors or Rope
+materializations were recorded.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
