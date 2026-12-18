@@ -2402,6 +2402,7 @@ compare_string_intervals (Lisp_Object s1, Lisp_Object s2)
 
 static void
 set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
+                           const struct binary_position_map *map,
 			   ptrdiff_t start, ptrdiff_t start_byte,
 			   ptrdiff_t end, ptrdiff_t end_byte)
 {
@@ -2436,10 +2437,10 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
       else
 	{
 	  left_end = start + LEFT_TOTAL_LENGTH (i);
-	  left_end_byte = CHAR_TO_BYTE (left_end);
+	  left_end_byte = buffer_binary_position (map, left_end);
 	}
 
-      set_intervals_multibyte_1 (i->left, multi_flag, start, start_byte,
+      set_intervals_multibyte_1 (i->left, multi_flag, map, start, start_byte,
 				 left_end, left_end_byte);
     }
   if (i->right)
@@ -2456,10 +2457,10 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
       else
 	{
 	  right_start = end - RIGHT_TOTAL_LENGTH (i);
-	  right_start_byte = CHAR_TO_BYTE (right_start);
+	  right_start_byte = buffer_binary_position (map, right_start);
 	}
 
-      set_intervals_multibyte_1 (i->right, multi_flag,
+      set_intervals_multibyte_1 (i->right, multi_flag, map,
 				 right_start, right_start_byte,
 				 end, end_byte);
     }
@@ -2490,10 +2491,11 @@ set_intervals_multibyte_1 (INTERVAL i, bool multi_flag,
    or to fit them as non-multibyte (if not MULTI_FLAG).  */
 
 void
-set_intervals_multibyte (bool multi_flag)
+set_intervals_multibyte (bool multi_flag, const struct binary_position_map *map)
 {
   INTERVAL i = buffer_intervals (current_buffer);
 
   if (i)
-    set_intervals_multibyte_1 (i, multi_flag, BEG, BEG_BYTE, Z, Z_BYTE);
+    set_intervals_multibyte_1 (i, multi_flag, map, BEG, BEG_BYTE, Z,
+                               map ? buffer_binary_position (map, Z) : Z_BYTE);
 }

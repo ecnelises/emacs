@@ -431,6 +431,29 @@
               (princ (format "ar %.3f ms\n"
                              (* 1000 (float-time (time-since start))))))))))))
 
+(defun core-benchmark-mixed-switch (count)
+  "Time binary conversion of COUNT mixed records with live markers."
+  (let* ((record (string ?中 (unibyte-char-to-multibyte 255) ?𠀀))
+         (text (apply #'concat (make-list count record)))
+         (expected (apply #'concat (make-list count (unibyte-string
+                              228 184 173 255 240 160 128 128))))
+         (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 5)
+      (with-temp-buffer
+        (insert text)
+        (goto-char (1+ (* 3 (/ count 2))))
+        (let ((marks (mapcar #'copy-marker (number-sequence 1 (point-max) 768))))
+          (garbage-collect)
+          (let ((start (current-time)))
+            (set-buffer-multibyte nil)
+            (let ((ms (* 1000 (float-time (time-since start)))))
+              (unless (and (equal expected (buffer-string))
+                           (= (point) (1+ (* 8 (/ count 2))))
+                           (equal (mapcar #'marker-position marks)
+                                  (number-sequence 1 (point-max) 2048)))
+                (error "Incorrect mixed conversion"))
+              (princ (format "%d records %.3f ms\n" count ms)))))))))
+
 (defun core-benchmark-byte-switch (kib)
   "Round-trip KIB KiB of binary data with every other byte high."
   (let* ((block (apply #'concat (make-list 512 (unibyte-string 65 255))))

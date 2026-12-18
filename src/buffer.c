@@ -1002,7 +1002,8 @@ free_buffer_overlays (struct buffer *b)
 */
 
 static void
-set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte)
+set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte,
+                            const struct binary_position_map *map)
 {
   if (!tree)
     return;
@@ -1045,8 +1046,9 @@ set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte)
         {
           ptrdiff_t begin = itree_node_begin (tree, node);
           ptrdiff_t end = itree_node_end (tree, node);
-          itree_node_set_region (tree, node, CHAR_TO_BYTE (begin),
-                                 CHAR_TO_BYTE (end));
+          itree_node_set_region (tree, node,
+                                 buffer_binary_position (map, begin),
+                                 buffer_binary_position (map, end));
         }
     }
   SAFE_FREE ();
@@ -1055,17 +1057,17 @@ set_view_overlays_multibyte (struct itree_tree *tree, bool multibyte)
 /* Indirect views share the position map but own separate overlay
    trees.  Convert all of them while the base has Unicode coordinates.  */
 static void
-set_overlays_multibyte (bool multibyte)
+set_overlays_multibyte (bool multibyte, const struct binary_position_map *map)
 {
   if (Z == Z_BYTE)
     return;
-  set_view_overlays_multibyte (current_buffer->overlays, multibyte);
+  set_view_overlays_multibyte (current_buffer->overlays, multibyte, map);
   if (current_buffer->indirections)
     {
       Lisp_Object tail, buffer;
       FOR_EACH_LIVE_BUFFER (tail, buffer)
         if (XBUFFER (buffer)->base_buffer == current_buffer)
-          set_view_overlays_multibyte (XBUFFER (buffer)->overlays, multibyte);
+          set_view_overlays_multibyte (XBUFFER (buffer)->overlays, multibyte, map);
     }
 }
 
@@ -2763,6 +2765,42 @@ results, see Info node `(elisp)Swapping Text'.  */)
   return Qnil;
 }
 
+/* Escaped bytes occupy two internal bytes but only one output byte.
+   Bound every metadata lookup to one short range of the immutable root.
+   The checkpoints belong to the current conversion only.  */
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+enum { BINARY_STRIDE = 256 };
+struct binary_position_map
+{
+  const struct emacs_rope *root;
+  ptrdiff_t *prefix;
+};
+
+static ptrdiff_t
+binary_width (const struct emacs_rope *root, ptrdiff_t start, ptrdiff_t end)
+{
+  struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
+  size_t n = emacs_rope_storage_encoded_size (root, start, end, format, 0);
+  if (n > PTRDIFF_MAX)
+    emacs_abort ();
+  return n;
+}
+#endif
+
+ptrdiff_t
+buffer_binary_position (const struct binary_position_map *map, ptrdiff_t pos)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (map)
+    {
+      ptrdiff_t offset = pos - BEG, slot = offset / BINARY_STRIDE;
+      return map->prefix[slot] + binary_width (map->root, slot * BINARY_STRIDE,
+                                               offset);
+    }
+#endif
+  return CHAR_TO_BYTE (pos);
+}
+
 #ifdef EMACS_CORE
 /* Adopt validated UTF-8 before converting the byte-based metadata.
    The split is already at a scalar boundary.  On malformed input the
@@ -2845,14 +2883,20 @@ switched_byte_position (const struct emacs_rope *root, ptrdiff_t pos)
   return BEG_BYTE + offset;
 }
 
-/* A byte-preserving switch changes no character positions.  In
-   particular, overlays, properties and saved restrictions already use
-   the right coordinates.  Recompute only the cached byte positions.  */
+/* Only mixed demotion changes character positions.  Its properties
+   and overlays have already been converted before publication.  */
 static void
-switch_byte_storage (Lisp_Object escaped, unsigned char *binary)
+switch_byte_storage (Lisp_Object escaped, unsigned char *binary,
+                     const struct binary_position_map *map)
 {
   const struct emacs_rope *root = NILP (escaped) ? NULL : XSNAPSHOT (escaped)->rope;
-  ptrdiff_t point = PT, split = GPT;
+  ptrdiff_t point = PT, split = GPT, end = Z;
+  if (map)
+    {
+      point = buffer_binary_position (map, point);
+      split = buffer_binary_position (map, split);
+      end = buffer_binary_position (map, end);
+    }
   discard_buffer_view (current_buffer);
   bset_enable_multibyte_characters (current_buffer, root ? Qt : Qnil);
   if (root)
@@ -2860,19 +2904,38 @@ switch_byte_storage (Lisp_Object escaped, unsigned char *binary)
   else
     {
       current_buffer->text->beg = binary;
-      Z_BYTE = Z;
-      GPT_BYTE = GPT;
+      Z_BYTE = Z = ZV = end;
+      GPT_BYTE = GPT = split;
       GAP_SIZE = 0;
     }
   ZV_BYTE = Z_BYTE;
   for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
     {
+      /* Active anchors alias PT, BEGV and ZV, updated directly.  */
+      if (emacs_marker_active (m, &current_buffer->view))
+        continue;
       struct emacs_location *at = emacs_marker_at (m);
+      if (map)
+        at->charpos = buffer_binary_position (map, at->charpos);
       at->bytepos = switched_byte_position (root, at->charpos);
     }
   TEMP_SET_PT_BOTH (point, switched_byte_position (root, point));
 }
 #endif
+
+static Lisp_Object set_buffer_multibyte_1 (Lisp_Object, Lisp_Object);
+
+DEFUN ("internal--undo-mixed-multibyte", Finternal__undo_mixed_multibyte,
+       Sinternal__undo_mixed_multibyte, 1, 1, 0,
+       doc: /* Restore multibyte text with RAW marking escaped binary offsets.  */)
+  (Lisp_Object raw)
+{
+  CHECK_BOOL_VECTOR (raw);
+  if (!NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || bool_vector_size (raw) != Z - BEG)
+    error ("Mixed multibyte undo requires matching binary text");
+  return set_buffer_multibyte_1 (Qt, raw);
+}
 
 DEFUN ("set-buffer-multibyte", Fset_buffer_multibyte, Sset_buffer_multibyte,
        1, 1, 0,
@@ -2888,6 +2951,12 @@ buffers sharing this text.  A position inside a newly decoded character
 advances to the boundary after that character.
 If undo is enabled, the change is recorded in the current buffer.  */)
   (Lisp_Object flag)
+{
+  return set_buffer_multibyte_1 (flag, Qnil);
+}
+
+static Lisp_Object
+set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 {
   struct emacs_marker *tail, *markers;
   Lisp_Object btail, other;
@@ -2913,7 +2982,10 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 #endif
   Lisp_Object inverse = NILP (flag) ? Qt : Qnil;
   bool byte_switch = false;
+  struct binary_position_map *map = NULL;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
+  USE_SAFE_ALLOCA;
+  struct binary_position_map positions;
   Lisp_Object escaped = Qnil;
   unsigned char *binary = NULL;
   if (initialized && Z != BEG && !current_buffer->text->inhibit_shrinking)
@@ -2927,18 +2999,48 @@ If undo is enabled, the change is recorded in the current buffer.  */)
         {
           const struct emacs_rope *root = buffer_storage_rope (current_buffer);
           struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
-          /* Every Unicode scalar emits at least one byte.  Equality
-             means the root contains only ASCII and escaped bytes.  */
-          if (root && emacs_rope_storage_encoded_size (root, 0, Z - BEG,
-                                                       format, 0) == Z - BEG)
+          if (root)
             {
-              binary = xmalloc (Z - BEG + 1);
+              ptrdiff_t n = binary_width (root, 0, Z - BEG);
+              if (n == Z - BEG)
+                inverse = Qto;
+              else
+                {
+                  /* A byte stream alone cannot distinguish a scalar
+                     from escaped bytes spelling its UTF-8 sequence.  */
+                  if (!EQ (old_undo, Qt))
+                    {
+                      inverse = Fmake_bool_vector (make_fixnum (n), Qnil);
+                      ptrdiff_t out = 0;
+                      for (size_t off = 0; off < Z_BYTE - BEG_BYTE; )
+                        {
+                          size_t size;
+                          const unsigned char *p = emacs_rope_span (root, off, &size);
+                          for (size_t i = 0; i < size; ++i)
+                            if (CHAR_BYTE8_HEAD_P (p[i]))
+                              bool_vector_set (inverse, out, true);
+                            else
+                              ++out;
+                          off += size;
+                        }
+                      eassert (out == n);
+                    }
+                  map = &positions;
+                  map->root = root;
+                  ptrdiff_t slots = (Z - BEG) / BINARY_STRIDE;
+                  SAFE_NALLOCA (map->prefix, 1, slots + 1);
+                  map->prefix[0] = BEG_BYTE;
+                  for (ptrdiff_t i = 1; i <= slots; ++i)
+                    map->prefix[i] = map->prefix[i - 1]
+                      + binary_width (root, (i - 1) * BINARY_STRIDE,
+                                      i * BINARY_STRIDE);
+                }
+              binary = xmalloc (n + 1);
               if (!emacs_rope_storage_encode_exact (root, 0, Z_BYTE - BEG_BYTE,
-                                                     format, 0, binary, Z - BEG))
+                                                     format, 0, binary, n))
                 emacs_abort ();
-              binary[Z - BEG] = 0;
+              binary[n] = 0;
               byte_switch = true;
-              inverse = Qto;
             }
         }
     }
@@ -2960,11 +3062,11 @@ If undo is enabled, the change is recorded in the current buffer.  */)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
-  if (NILP (flag) && !byte_switch)
+  if (NILP (flag) && (!byte_switch || map))
     {
       /* Use the current index before changing its version.  */
-      set_intervals_multibyte (false);
-      set_overlays_multibyte (false);
+      set_intervals_multibyte (false, map);
+      set_overlays_multibyte (false, map);
     }
 
   BUF_COMPUTE_UNCHANGED (current_buffer, BEG, Z);
@@ -2981,7 +3083,10 @@ If undo is enabled, the change is recorded in the current buffer.  */)
     bset_enable_multibyte_characters (current_buffer, NILP (flag) ? Qnil : Qt);
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   else if (byte_switch)
-    switch_byte_storage (escaped, binary);
+    {
+      switch_byte_storage (escaped, binary, map);
+      SAFE_FREE ();
+    }
 #endif
   else if (NILP (flag))
     {
@@ -3065,10 +3170,11 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 	}
 
 #ifdef EMACS_CORE
-      if (initialized && EQ (flag, Qt) && promote_utf8_buffer ())
+      if (initialized && EQ (flag, Qt) && NILP (raw) && promote_utf8_buffer ())
         goto remap_markers;
 #endif
 
+      ptrdiff_t expanded = 0;
       /* Make the buffer contents valid as multibyte by converting
 	 8-bit characters to multibyte form.  */
       pos = BEG;
@@ -3091,6 +3197,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 	  if (ASCII_CHAR_P (*p))
 	    p++, pos++;
 	  else if (EQ (flag, Qt)
+                   && (NILP (raw) || !bool_vector_bitref (raw, pos - BEG - expanded))
 		   && 0 < (bytes = multibyte_length (p, pend, true, false)))
 	    p += bytes, pos += bytes;
 	  else
@@ -3103,7 +3210,8 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 	      *p = tmp[0];
 	      TEMP_SET_PT_BOTH (pos + 1, pos + 1);
 	      bytes--;
-	      insert_1_both ((char *) tmp + 1, bytes, bytes, 1, 0, 0);
+	      expanded += bytes;
+              insert_1_both ((char *) tmp + 1, bytes, bytes, 1, 0, 0);
 	      /* Now the gap is after the just inserted data.  */
 	      pos = GPT;
 	      p = GAP_END_ADDR;
@@ -3181,17 +3289,15 @@ If undo is enabled, the change is recorded in the current buffer.  */)
       /* FIXME: Is it worth the trouble, really?  Couldn't we just throw
          away all the text-properties instead of trying to guess how
          to adjust them?  AFAICT the result is not reliable anyway.  */
-      set_intervals_multibyte (true);
-      set_overlays_multibyte (true);
+      set_intervals_multibyte (true, NULL);
+      set_overlays_multibyte (true, NULL);
     }
 
   if (!EQ (old_undo, Qt))
     {
-      /* Represent all the above changes by a special undo entry.  */
-      bset_undo_list (current_buffer,
-		      Fcons (list3 (Qapply,
-				    Qset_buffer_multibyte, inverse),
-			     old_undo));
+      Lisp_Object fn = BOOL_VECTOR_P (inverse) ? Qinternal__undo_mixed_multibyte
+                                               : Qset_buffer_multibyte;
+      bset_undo_list (current_buffer, Fcons (list3 (Qapply, fn, inverse), old_undo));
     }
 
   current_buffer->prevent_redisplay_optimizations_p = 1;
@@ -6535,6 +6641,7 @@ There is no reason to change that value except for debugging purposes.  */);
   defsubr (&Serase_buffer);
   defsubr (&Sbuffer_swap_text);
   defsubr (&Sset_buffer_multibyte);
+  defsubr (&Sinternal__undo_mixed_multibyte);
   defsubr (&Skill_all_local_variables);
 
   defsubr (&Soverlayp);
@@ -6576,5 +6683,6 @@ There is no reason to change that value except for debugging purposes.  */);
   DEFSYM (Qdelete_auto_save_file_if_necessary, "delete-auto-save-file-if-necessary");
   DEFSYM (Qinitial_major_mode, "initial-major-mode");
   DEFSYM (Qto, "to");
+  DEFSYM (Qinternal__undo_mixed_multibyte, "internal--undo-mixed-multibyte");
   DEFSYM (Qset_buffer_multibyte, "set-buffer-multibyte");
 }

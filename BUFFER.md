@@ -5391,9 +5391,29 @@ from the new index. Properties and overlays retain character coordinates.
 For ASCII plus escaped bytes, switching back writes directly to binary
 storage. Undo uses `to` for this escaped representation, so adjacent
 bytes C3 A9 stay two characters even though they spell a valid scalar.
-Text containing both non-ASCII Unicode scalars and escaped bytes still
-uses the layout converter on return to binary. Pinned layouts and
-startup also retain the old conversion path.
+
+Mixed roots with both Unicode and escaped bytes also encode directly
+into the final binary allocation. A temporary table stores the output
+position every 256 characters. Point, markers, property intervals and
+overlays across all views use that table and a bounded suffix of the
+old root. Active view anchors alias the current positions and must
+only move once. On undo-enabled buffers a bit per binary byte records
+which bytes were escaped. This preserves the difference between an
+actual é and two adjacent escaped bytes spelling é. Elisp should keep
+the internal apply entry opaque and use the ordinary undo commands.
+There is no public Elisp or Scheme signature change.
+
+The inverse still expands escapes in a mutable layout. Pinned layouts,
+startup and buffers without a current root retain the fallback converter.
+A binary destination always needs space for the full output.
+
+Run `(core-benchmark-mixed-switch 65536)` after loading
+`test/core/transaction-benchmark.el` in Terminal batch mode. On ARM64
+macOS the median of five conversions fell from 21.787 ms at 5eb85436428
+to 1.544 ms with direct encoding. The input repeats 中, raw FF and
+U+20000 with 257 live markers. The timed section excludes setup, undo
+recording and verification. The regression suite separately exercises
+undo, redo, indirect restrictions and 200 seeded random round trips.
 
 A full unpinned snapshot request can index an editor layout containing
 escapes, including by taking ownership of an eligible mapping. Public
