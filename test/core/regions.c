@@ -49,27 +49,41 @@ main (void)
       for (unsigned y = 0; y < wave.height; ++y)
         for (unsigned x = 0; x < wave.width; ++x)
           image[2 + y][3 + x] = 0xff000000 | (y << 8) | (x % period);
+      CHECK (!emacs_regions_add_wave (&plan, wave, 0, pixels, stride, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, 12, pixels, stride, &tile));
+      struct emacs_pixel_rect tall = {3, 0, 39, 3 * scale + 1};
+      CHECK (!emacs_regions_add_wave (&plan, tall, period, pixels, stride, &tile));
       image[2][41] ^= 1;
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       image[2][41] ^= 1;
       for (unsigned x = 3; x < 42; x += period)
         image[3][x] ^= 0xff000000;
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       for (unsigned x = 3; x < 42; x += period)
         image[3][x] ^= 0xff000000;
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride / 2, &tile));
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, SIZE_MAX, &tile));
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, NULL));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride / 2, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, SIZE_MAX, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, NULL));
       wave.width = period * 2 - 1;
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       CHECK (!plan.count && !tile.pixels[0]);
       wave.width = 39;
-      CHECK (emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       for (unsigned y = 0; y < wave.height; ++y)
         for (unsigned x = 0; x < period; ++x)
           CHECK (tile.pixels[y * period + x] == image[2 + y][3 + x]);
-      CHECK (!emacs_regions_add_wave (&plan, wave, pixels, stride, &tile));
+      CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       CHECK (plan.count == 1 && !check_cover (&plan));
+      for (unsigned h = 1; h < wave.height; ++h)
+        {
+          plan.count = 0;
+          struct emacs_pixel_rect crop = {4, 3, 38, h};
+          CHECK (emacs_regions_add_wave (&plan, crop, period, pixels, stride, &tile));
+          for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < period; ++x)
+              CHECK (tile.pixels[y * period + x] == image[3 + y][4 + x]);
+          CHECK (!tile.pixels[h * period]);
+        }
     }
 
   for (unsigned scale = 1; scale <= 3; ++scale)

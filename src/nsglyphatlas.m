@@ -555,17 +555,17 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
     {
       struct emacs_pixel_rect r = fills[i].rect;
       size_t area = (size_t)r.width * r.height;
-      if (area > fillBudget)
+      if (area > fillBudget || !emacs_fill_period_valid (fills[i]))
         continue;
       fillBudget -= area;
       uint32_t value = fills[i].bgra;
       if (fills[i].kind == EMACS_FILL_WAVE)
         {
           struct emacs_wave_tile tile;
-          uint32_t period = r.height / 3 * 4;
+          uint32_t period = fills[i].period;
           size_t slots = (size_t)period * r.height / 4;
           if (!patternPipeline || patterns + 1 + slots > EMACS_MAX_REGIONS
-              || !emacs_regions_add_wave (regions, r, pixels, stride, &tile))
+              || !emacs_regions_add_wave (regions, r, period, pixels, stride, &tile))
             continue;
           value = patterns++;
           styles[value] = (vector_uint4){patterns, 0, period, r.height};
@@ -574,7 +574,7 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
         }
       else if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
         {
-          uint32_t gap, segment = r.height * (fills[i].kind == EMACS_FILL_DOTS ? 1 : 3);
+          uint32_t gap, segment = fills[i].period / 2;
           if (!patternPipeline || patterns >= EMACS_MAX_REGIONS
               || !emacs_regions_add_pattern (regions, r, value, segment,
                                               pixels, stride, &gap))

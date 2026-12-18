@@ -42,9 +42,10 @@ bool emacs_regions_add_pattern (struct emacs_regions *, struct emacs_pixel_rect,
                                 uint32_t *gap);
 
 /* One four-point wave period at 1x or 2x.  The first column is
-   anchored at the candidate's left edge.  */
+   anchored at the candidate's left edge.  Only visible rows are stored.  */
 struct emacs_wave_tile { uint32_t pixels[8 * 6]; };
 bool emacs_regions_add_wave (struct emacs_regions *, struct emacs_pixel_rect,
+                             uint32_t period,
                              const unsigned char *pixels, size_t stride,
                              struct emacs_wave_tile *tile);
 

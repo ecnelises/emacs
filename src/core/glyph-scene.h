@@ -19,7 +19,28 @@ struct emacs_scene_fill
   struct emacs_pixel_rect rect;
   uint32_t bgra;
   enum emacs_fill_kind kind;
+  /* Complete horizontal repeat in backing pixels, independent of the
+     visible height.  Zero for solid fills.  */
+  uint32_t period;
 };
+
+/* A crop can shrink the visible height, never the repeat.  */
+static inline bool
+emacs_fill_period_valid (struct emacs_scene_fill fill)
+{
+  switch (fill.kind)
+    {
+    case EMACS_FILL_DOTS:
+      return fill.period % 2 == 0 && fill.period / 2 >= fill.rect.height;
+    case EMACS_FILL_DASHES:
+      return fill.period % 6 == 0 && fill.period / 6 >= fill.rect.height;
+    case EMACS_FILL_WAVE:
+      return (fill.period == 4 || fill.period == 8)
+        && fill.rect.height <= fill.period / 4 * 3;
+    default:
+      return !fill.period;
+    }
+}
 
 /* Backing pixels from the top left.  Phase selects a quarter pixel.
    Commands refer to a frame-local resource table by integer index.  */
@@ -77,7 +98,8 @@ public:
     auto r = command.rect;
     if (!r.width || !r.height || r.width > UINT16_MAX || r.height > UINT16_MAX
         || r.x > INT32_MAX - r.width || r.y > INT32_MAX - r.height
-        || (command.bgra >> 24) != 255 || fill_count () >= EMACS_MAX_REGIONS)
+        || (command.bgra >> 24) != 255 || !emacs_fill_period_valid (command)
+        || fill_count () >= EMACS_MAX_REGIONS)
       return false;
     try
       {

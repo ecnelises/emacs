@@ -112,18 +112,18 @@ emacs_regions_add_pattern (emacs_regions *plan, emacs_pixel_rect r,
 }
 
 bool
-emacs_regions_add_wave (emacs_regions *plan, emacs_pixel_rect r,
+emacs_regions_add_wave (emacs_regions *plan, emacs_pixel_rect r, uint32_t period,
                         const unsigned char *pixels, size_t stride,
                         emacs_wave_tile *tile)
 {
-  if (!tile || !pixels || (r.height != 3 && r.height != 6)
+  if (!tile || !pixels || (period != 4 && period != 8)
+      || r.height > period / 4 * 3
       || !fits (*plan, r) || stride / 4 < plan->width
       || stride > SIZE_MAX / plan->height || plan->count >= EMACS_MAX_REGIONS)
     return false;
 
   // Cocoa antialiases both slopes.  Preserve its exact coverage and
   // color space by sampling a period, then verify every repetition.
-  const size_t period = r.height / 3 * 4;
   if (r.width < 2 * period)
     return false;
   emacs_wave_tile sample {};

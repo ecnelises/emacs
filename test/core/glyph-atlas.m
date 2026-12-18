@@ -161,10 +161,10 @@ exercise (void)
     {{0, 0, 3, 11}, 0xff123456, EMACS_FILL_CURSOR},
     {{width - 13, height - 1, 13, 1}, 0xff9876ab, EMACS_FILL_DECORATION},
     {{8, 4, 2, 1}, 0xff010203, EMACS_FILL_BACKGROUND},
-    {{5, 14, 239, 2}, 0xffee8811, EMACS_FILL_DOTS},
-    {{9, 21, 240, 3}, 0xff2299dd, EMACS_FILL_DASHES},
-    {{7, 26, 231, 3}, 0xff000000, EMACS_FILL_WAVE},
-    {{3, 31, 229, 6}, 0xff000000, EMACS_FILL_WAVE}
+    {{5, 14, 239, 2}, 0xffee8811, EMACS_FILL_DOTS, 4},
+    {{9, 21, 240, 3}, 0xff2299dd, EMACS_FILL_DASHES, 18},
+    {{7, 26, 231, 3}, 0xff000000, EMACS_FILL_WAVE, 4},
+    {{3, 31, 229, 6}, 0xff000000, EMACS_FILL_WAVE, 8}
   };
   uint32_t expected[height][width] = {0};
   for (int y = 0; y < 11; ++y)
@@ -207,19 +207,40 @@ exercise (void)
   CHECK (stats.cursors == 1 && stats.decorations == 5 && !stats.backgrounds);
   CHECK (regions.count == 6 && !atlas.pages);
 
+  /* Cropping in both axes retains the original horizontal period.
+     In particular a three-row 2x wave must not turn into a 1x wave.  */
+  struct emacs_scene_fill cropped[] = {
+    {{5, 114, 201, 1}, 0xff123456, EMACS_FILL_DOTS, 4},
+    {{7, 116, 201, 2}, 0xff778899, EMACS_FILL_DASHES, 24},
+    {{9, 119, 203, 3}, 0xff000000, EMACS_FILL_WAVE, 8},
+    {{3, 123, 207, 1}, 0xff000000, EMACS_FILL_WAVE, 4}
+  };
+  for (unsigned i = 0; i < 4; ++i)
+    {
+      struct emacs_pixel_rect r = cropped[i].rect;
+      for (unsigned y = 0; y < r.height; ++y)
+        for (unsigned x = 0; x < r.width; ++x)
+          expected[r.y + y][r.x + x] = i < 2
+            ? ((r.x + x) / (i ? 12 : 2) % 2 ? 0xffabcdef : cropped[i].bgra)
+            : 0xff112200 + 16 * y + (x + 1) % (i == 2 ? 8 : 4);
+    }
+  stats = [atlas drawFills:cropped count:4 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  CHECK (stats.decorations == 4 && regions.count == 10);
+
   /* Nine 2x tiles use 117 style slots.  The tenth cannot fit, but
      eleven more dots still can.  Solids use no style slots.  */
   struct emacs_scene_fill full[23];
   for (unsigned i = 0; i < 10; ++i)
     {
-      full[i] = (struct emacs_scene_fill){{0, 40 + 6*i, 16, 6}, 0xff000000, EMACS_FILL_WAVE};
+      full[i] = (struct emacs_scene_fill){{0, 40 + 6*i, 16, 6}, 0xff000000, EMACS_FILL_WAVE, 8};
       for (unsigned y = 0; y < 6; ++y)
         for (unsigned x = 0; x < 16; ++x)
           expected[40 + 6*i + y][x] = 0xff000000 + 16 * y + x % 8;
     }
   for (unsigned i = 0; i < 12; ++i)
     {
-      full[10 + i] = (struct emacs_scene_fill){{0, 100 + i, 2, 1}, 0xff123456, EMACS_FILL_DOTS};
+      full[10 + i] = (struct emacs_scene_fill){{0, 100 + i, 2, 1}, 0xff123456, EMACS_FILL_DOTS, 2};
       expected[100 + i][0] = 0xff123456;
       expected[100 + i][1] = 0xffabcdef;
     }
@@ -227,7 +248,7 @@ exercise (void)
   expected[112][0] = full[22].bgra;
   stats = [atlas drawFills:full count:23 pixels:(const unsigned char *)expected
                    stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
-  CHECK (stats.decorations == 20 && stats.cursors == 1 && regions.count == 27);
+  CHECK (stats.decorations == 20 && stats.cursors == 1 && regions.count == 31);
   for (unsigned y = 94; y < 100; ++y)
     memset (expected[y], 0, 16 * sizeof (uint32_t));
   expected[111][0] = expected[111][1] = 0;

@@ -52,6 +52,13 @@ main ()
   CHECK (!recorder.fill ({{UINT32_MAX, 0, 1, 1}, 0xffffffff, EMACS_FILL_CURSOR}));
   CHECK (!recorder.fill ({{0, 0, 1, 1}, 0x7fffffff, EMACS_FILL_CURSOR}));
   CHECK (!recorder.fill ({{0, 0, 65536, 1}, 0xffffffff, EMACS_FILL_CURSOR}));
+  CHECK (!recorder.fill ({{0, 0, 8, 1}, 0xffffffff, EMACS_FILL_DOTS, 3}));
+  CHECK (!recorder.fill ({{0, 0, 8, 3}, 0xffffffff, EMACS_FILL_DASHES, 12}));
+  CHECK (!recorder.fill ({{0, 0, 8, 4}, 0xffffffff, EMACS_FILL_WAVE, 4}));
+  CHECK (!recorder.fill ({{0, 0, 8, 1}, 0xffffffff, EMACS_FILL_CURSOR, 2}));
+  CHECK (recorder.fill ({{0, 0, 8, 1}, 0xffffffff, EMACS_FILL_DASHES, 12}));
+  auto pattern = recorder.freeze ();
+  CHECK (pattern && pattern->fills ().size () == 1 && pattern->fills ()[0].period == 12);
   CHECK (recorder.fill ({{0, 0, 2, 20}, 0xff123456, EMACS_FILL_CURSOR}));
   auto cursor = recorder.freeze ();
   CHECK (cursor && cursor->commands ().empty () && cursor->fills ().size () == 1);

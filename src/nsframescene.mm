@@ -75,15 +75,27 @@
   if (!ctx || !color || _recorder.fill_count () >= EMACS_MAX_REGIONS
       || CGColorGetAlpha (color) != 1 || CGColorGetPattern (color))
     return;
-  // Keep the full vertical period for patterns.  The atlas checks
-  // final pixels for holes in nonrectangular clips and later overdraw.
+  // Derive the period before clipping.  The atlas checks the visible
+  // rows for holes in nonrectangular clips and later overdraw.
+  uint32_t period = 0;
+  if (kind == EMACS_FILL_WAVE || kind == EMACS_FILL_DOTS || kind == EMACS_FILL_DASHES)
+    {
+      CGFloat thickness = rect.size.height * scale;
+      if (!(thickness > 0 && thickness <= UINT16_MAX) || floor (thickness) != thickness)
+        return;
+      if (kind == EMACS_FILL_WAVE)
+        {
+          if (thickness != 3 && thickness != 6)
+            return;
+          period = uint32_t (thickness) / 3 * 4;
+        }
+      else
+        period = uint32_t (thickness) * (kind == EMACS_FILL_DOTS ? 2 : 6);
+    }
   if (kind != EMACS_FILL_BACKGROUND)
     {
       CGRect visible = CGRectIntersection (rect, CGContextGetClipBoundingBox (ctx));
       if (CGRectIsEmpty (visible))
-        return;
-      if ((kind == EMACS_FILL_WAVE || kind == EMACS_FILL_DOTS || kind == EMACS_FILL_DASHES)
-          && visible.size.height != rect.size.height)
         return;
       rect = visible;
     }
@@ -98,7 +110,7 @@
   emacs_pixel_rect bounds {uint32_t (x), uint32_t (y), uint32_t (w), uint32_t (h)};
   if (_lastColor == (__bridge id)color && _lastSpace == (__bridge id)space)
     {
-      _recorder.fill ({bounds, _lastBGRA, kind});
+      _recorder.fill ({bounds, _lastBGRA, kind, period});
       return;
     }
   CGColorRef target = CGColorCreateCopyByMatchingToColorSpace (
@@ -122,7 +134,7 @@
       _lastColor = (__bridge id)color;
       _lastSpace = (__bridge id)space;
       _lastBGRA = bgra;
-      _recorder.fill ({bounds, bgra, kind});
+      _recorder.fill ({bounds, bgra, kind, period});
     }
   CGColorRelease (target);
 }

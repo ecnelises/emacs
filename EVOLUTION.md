@@ -7823,6 +7823,35 @@ comparison costs. The screen was asleep for the baseline editor
 benchmark and all 240 Metal offers were skipped. Repeat visible
 60/120 Hz scrolling before drawing conclusions about frame latency.
 
+### Pattern periods at window edges
+
+The immutable fill command carries a horizontal period in backing
+pixels. The recorder derives it before intersecting with the clip.
+A dash or dot has equal ink and space lengths, anchored at global x.
+A wave repeats every four points. The atlas samples one period starting
+at the visible left edge and uploads only visible rows. A three-row
+crop of a 2x wave still has an eight-pixel period. The recorder and
+atlas reject periods inconsistent with the visible height.
+
+Rebuild native scene producers and consumers together. Supply zero for
+solids and the complete cycle for patterned fills. The private wave
+region API now takes the period after the rectangle. No public Elisp
+or Scheme changes are required.
+
+Run `out/cocoa/scene_record_bench --check`. On 0751e9369dc add the
+two new cropped line calls and print the candidate count before the
+old crop assertion. The same clip records two candidates on that
+revision and five now. The fully hidden line is excluded in both.
+Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+The atlas test checks all bytes of the GPU target including four
+synthetic crops and their untouched margins. The region test covers
+every partial wave height at both scales, stride padding and bad periods.
+
+This extends replay coverage. Cocoa still supplies the reference pixels
+for gap colors and antialiasing. Irregular coverage, overdraw and waves
+shorter than two periods can still fall back to the surface copy.
+Visible latency and real editor clipping frequency remain unmeasured.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.
