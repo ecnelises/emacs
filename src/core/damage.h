@@ -141,6 +141,13 @@ uint64_t emacs_damage_bands (size_t height, size_t top, size_t bottom);
 void emacs_damage_clip (struct emacs_damage *clips, size_t width,
                         uint64_t bands, size_t left, size_t right);
 
+/* Transfer pending tiles covered by CLIPS in BANDS to a fresh subset.
+   Null CLIPS requests complete bands.  Clear exhausted bits in PENDING
+   and return the bands containing actual copies.  */
+uint64_t emacs_damage_take (struct emacs_damage *remaining, uint64_t *pending,
+                            uint64_t bands, const struct emacs_damage *clips,
+                            struct emacs_damage *subset);
+
 /* Compare only the marked tiles in BANDS.  The caller must cover all
    possible stores since repair.  OUT must be distinct from CLIPS.  */
 bool emacs_surface_diff_tiles (struct emacs_surface_layout layout,

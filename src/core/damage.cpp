@@ -559,6 +559,30 @@ emacs_damage_clip (emacs_damage *clips, size_t width, uint64_t bands,
     clips->rows[std::countr_zero (bands)] |= mask;
 }
 
+uint64_t
+emacs_damage_take (emacs_damage *remaining, uint64_t *pending, uint64_t bands,
+                   const emacs_damage *clips, emacs_damage *subset)
+{
+  *subset = {};
+  uint64_t copies = 0;
+  for (uint64_t todo = bands & *pending; todo; todo &= todo - 1)
+    {
+      const unsigned i = std::countr_zero (todo);
+      const uint64_t bit = UINT64_C (1) << i;
+      auto &row = remaining->rows[i];
+      const uint64_t take = clips ? row & clips->rows[i] : row;
+      if (take)
+        {
+          copies |= bit;
+          subset->rows[i] = take;
+          row &= ~take;
+        }
+      if (!row)
+        *pending &= ~bit;
+    }
+  return copies;
+}
+
 static bool
 surface_diff (emacs_surface_layout layout, const void *previous,
               const void *current, uint64_t bands, emacs_damage *out,

@@ -19,6 +19,47 @@ exercise (size_t width, size_t height)
   CHECK (!emacs_surface_diff (layout, writer, a, UINT64_MAX, &changes));
   CHECK (!emacs_surface_repair (layout, a, writer, &changes));
 
+  // Compare a lazy writer with an eagerly repaired image.  Keep the
+  // cumulative clip mask, revisit earlier tiles and flush whole bands
+  // before a simulated scroll read.  Padding must remain untouched.
+  struct emacs_damage remaining = {0}, announced = {0}, part;
+  uint64_t pending = emacs_damage_bands (height, 0, height);
+  emacs_damage_clip (&remaining, width, pending, 0, width);
+  memset (writer, 0xab, size);
+  size_t stored = 0;
+  uint32_t seed = 123;
+  for (unsigned i = 0; i < 256; ++i)
+    {
+      seed = seed * 1664525u + 1013904223u;
+      size_t x = seed % width;
+      size_t y = (seed >> 12) % height;
+      uint64_t band = emacs_damage_bands (height, y, y + 1);
+      emacs_damage_clip (&announced, width, band, x, x + 1);
+      uint64_t taken = emacs_damage_take (&remaining, &pending, band, &announced, &part);
+      CHECK (!(taken & ~band));
+      stored += emacs_surface_repair (layout, a, writer, &part);
+      CHECK (!emacs_surface_diff_tiles (layout, b, writer, band, &announced, &changes));
+      writer[y * stride + x * 4] = b[y * stride + x * 4] = 1 + i % 255;
+      CHECK (!emacs_damage_take (&remaining, &pending, band, &announced, &part));
+      CHECK (!emacs_surface_repair (layout, a, writer, &part));
+      if (i % 17 == 0)
+        {
+          emacs_damage_take (&remaining, &pending, band, NULL, &part);
+          stored += emacs_surface_repair (layout, a, writer, &part);
+          CHECK (!(pending & band));
+          CHECK (!emacs_surface_diff (layout, b, writer, band, &changes));
+        }
+    }
+  emacs_damage_take (&remaining, &pending, UINT64_MAX, NULL, &part);
+  stored += emacs_surface_repair (layout, a, writer, &part);
+  CHECK (!pending && stored == width * height * 4);
+  CHECK (!emacs_surface_diff (layout, b, writer, UINT64_MAX, &changes));
+  for (size_t y = 0; y < height; ++y)
+    for (size_t x = width * 4; x < stride; ++x)
+      CHECK (writer[y * stride + x] == 0xab);
+  memcpy (b, a, size);
+  emacs_surface_repair (layout, a, writer, NULL);
+
   // Clip bounds are in pixels, with independent masks on each band.
   // The last row and column can both be partial tiles.
   for (size_t i = 0; i < 20; ++i)

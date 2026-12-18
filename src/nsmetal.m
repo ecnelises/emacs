@@ -396,7 +396,20 @@ surface_layout (IOSurfaceRef surface)
     if (remaining.rows[i])
       pendingBands |= UINT64_C (1) << i;
   if (verify)
-    pendingBands = emacs_damage_bands (layout.height, 0, layout.height);
+    {
+      /* Check coverage before a clipped write can change a neighboring
+         tile in the same band.  Recover missing bits for safe replay.  */
+      struct emacs_damage actual;
+      emacs_surface_diff (layout, IOSurfaceGetBaseAddress (self.latestSurface),
+                          IOSurfaceGetBaseAddress (writer), UINT64_MAX, &actual);
+      for (unsigned i = 0; i < 64; ++i)
+        if (actual.rows[i] & ~remaining.rows[i])
+          {
+            repairErrors++;
+            remaining.rows[i] |= actual.rows[i];
+            pendingBands |= UINT64_C (1) << i;
+          }
+    }
   if (defer && pendingBands && !failed)
     for (unsigned i = 0; i < latestScroll.count; ++i)
       {
@@ -411,38 +424,35 @@ surface_layout (IOSurfaceRef surface)
             return YES;
           }
       }
-  [self repairBands:UINT64_MAX writer:writer];
+  [self repairBands:UINT64_MAX writer:writer clips:NULL];
   return NO;
 }
 
-/* A clip is announced before drawing.  Repair the whole intersecting
-   band once, so subsequent calls never overwrite newly drawn pixels.  */
+/* Every write announces its clip.  Two writes in the same band may
+   visit different tiles.  Never overwrite a previously prepared tile.  */
 - (void)repairBands:(uint64_t)bands writer:(IOSurfaceRef)writer
+              clips:(const struct emacs_damage *)clips
 {
-  bands &= pendingBands;
-  if (!bands)
+  if (!(bands & pendingBands))
+    return;
+  struct emacs_damage subset;
+  uint64_t copies = emacs_damage_take (&remaining, &pendingBands, bands, clips, &subset);
+  if (!copies)
     return;
   intmax_t token = jank_begin (JANK_COCOA_REPAIR);
-  struct emacs_damage subset = {0};
-  pendingBands &= ~bands;
-  for (uint64_t todo = bands; todo; todo &= todo - 1)
-    {
-      unsigned band = __builtin_ctzll (todo);
-      subset.rows[band] = remaining.rows[band];
-      remaining.rows[band] = 0;
-    }
   struct emacs_surface_layout layout = surface_layout (writer);
-  const char *src = IOSurfaceGetBaseAddress (self.latestSurface);
-  char *dst = IOSurfaceGetBaseAddress (writer);
+  const void *src = IOSurfaceGetBaseAddress (self.latestSurface);
+  void *dst = IOSurfaceGetBaseAddress (writer);
   copiedBytes += emacs_surface_repair (layout, src, dst, &subset);
   if (verify)
-    for (size_t y = 0; y < layout.height; ++y)
-      if ((bands & emacs_damage_bands (layout.height, y, y + 1))
-          && memcmp (src + y * layout.stride, dst + y * layout.stride, layout.width * 4))
+    {
+      struct emacs_damage diff;
+      if (emacs_surface_diff_tiles (layout, src, dst, copies, &subset, &diff))
         {
           repairErrors++;
-          memcpy (dst + y * layout.stride, src + y * layout.stride, layout.width * 4);
+          emacs_surface_repair (layout, src, dst, &diff);
         }
+    }
   if (!pendingBands)
     [self discardRepair];
   jank_end (token);
@@ -464,6 +474,8 @@ surface_layout (IOSurfaceRef surface)
     }
   unsigned char *data = IOSurfaceGetBaseAddress (writer);
   size_t width = (size_t)move.width * 4;
+  /* Scroll sources use writer rows in any previously drawn band.  */
+  [self repairBands:bands writer:writer clips:NULL];
   scrollRequested += width * move.height;
   NSMutableData *expected = nil;
   const void *previous = repairReader
@@ -514,7 +526,7 @@ surface_layout (IOSurfaceRef surface)
   if (previous)
     {
       if (written == SIZE_MAX)
-        [self repairBands:UINT64_MAX writer:writer];
+        [self repairBands:UINT64_MAX writer:writer clips:NULL];
       else
         [self discardRepair];
     }
@@ -567,9 +579,14 @@ surface_layout (IOSurfaceRef surface)
 - (BOOL)recycleUnchanged:(IOSurfaceRef)writer bands:(uint64_t)bands
                    clips:(const struct emacs_damage *)clips
 {
-  if (!repairReader || repairReader != latest || failed || !clips
-      || (bands & pendingBands))
+  if (!repairReader || repairReader != latest || failed || !clips)
     return NO;
+  for (uint64_t todo = bands & pendingBands; todo; todo &= todo - 1)
+    {
+      unsigned row = __builtin_ctzll (todo);
+      if (remaining.rows[row] & clips->rows[row])
+        return NO;
+    }
 
   struct emacs_surface_layout layout = surface_layout (writer);
   const void *previous = IOSurfaceGetBaseAddress (self.latestSurface);
@@ -610,7 +627,7 @@ surface_layout (IOSurfaceRef surface)
     {
       if (!move->count && [self recycleUnchanged:writer bands:bands clips:clips])
         return NO;
-      [self repairBands:UINT64_MAX writer:writer];
+      [self repairBands:UINT64_MAX writer:writer clips:NULL];
     }
   struct emacs_scroll_plan proposed = *move;
   *move = (struct emacs_scroll_plan){0};

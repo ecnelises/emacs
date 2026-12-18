@@ -7294,6 +7294,54 @@ redraw medians of 6.773 and 6.727 ms do not establish a speedup.
 The separate Metal validation run compared 732 frames with no visible
 presentations. Keep Cocoa as the default pending visible latency data.
 
+### Tile repair before narrow Metal writes
+
+A recycled Metal writer with deferred repairs can now prepare two
+different clips in the same horizontal band independently. The C++ core
+takes only the intersection of the accumulated drawing clips and the
+remaining stale tiles. Each tile is removed before drawing and cannot
+be copied over new ink. An unchanged writer goes back to the pool with
+its unvisited tiles still marked. Before a scroll reads from a band
+containing new ink, finish that band. Raw context access and publication
+of changed frames still finish every outstanding repair.
+
+In verification mode the presenter checks stale coverage against the
+locked front before drawing, compares each repaired subset, then checks
+the final writer against the full reference. The damage test compares
+256 deterministic random writes per size against eager repair, including
+repeated clips, full-band reads, partial tiles and padded strides.
+
+For the comparison at fbc36071859 use the same updated probe and Lisp
+fixture on both builds. Run on macOS with Metal validation enabled.
+
+```sh
+cmake --build out/cocoa --target emacs cocoa_input_probe
+MTL_DEBUG_LAYER=1 EMACS_COCOA_METAL=verify \
+  out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  -l "$PWD/test/core/cocoa-smoke.el" \
+  --eval '(let ((stats (ert-run-tests-batch "core-cocoa-metal-scroll-blit")))
+            (kill-emacs (ert-stats-completed-unexpected stats)))'
+```
+
+The fixture announces eighteen unchanged cursor-sized clips after each
+of six scrolls. In standalone runs on macOS ARM64, the six repeat
+passes copied 598,016 bytes before and 16,384 after, with a full repair
+cost of 29,114,496 bytes in either run. The scroll moves themselves
+wrote 6,498,816 bytes in both runs. The counters exclude verification
+reads, new surfaces and GPU traffic. They do not measure display
+latency. Initializing an untracked writer still requires a full base.
+No Elisp or Scheme migration is needed.
+
+With `EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll`,
+the 597 × 508 mixed-script window issued 120 requests per rate.
+Main-thread P95 in milliseconds at 60 and 120 requests per second
+was 3.188 and 2.103 for Cocoa, 2.274 and 1.898 for Metal. Both Metal
+passes recorded 120 scroll blits, 120 unchanged partial repeats and
+zero repair errors. All four passes recorded zero Rope materializations.
+The display was asleep and the window occluded. Repeat with visible
+presentations before evaluating either refresh-rate target.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

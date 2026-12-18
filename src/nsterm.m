@@ -11933,7 +11933,7 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 - (void)finishRepair
 {
   [self repairCocoaBands:UINT64_MAX];
-  [presenter repairBands:UINT64_MAX writer:currentSurface];
+  [presenter repairBands:UINT64_MAX writer:currentSurface clips:NULL];
 }
 
 - (void)noteWrite:(NSRect)rect
@@ -11958,13 +11958,11 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
             emacs_damage_clip (&scanTiles, width, bands,
                                MAX (0, left), MIN (width, right));
         }
-      if (bands & ~scanBands)
-        {
-          if (cocoaFront)
-            [self repairCocoaBands:bands & ~scanBands];
-          else
-            [presenter repairBands:bands writer:currentSurface];
-        }
+      if (cocoaFront && (bands & ~scanBands))
+        [self repairCocoaBands:bands & ~scanBands];
+      else if (presenter)
+        [presenter repairBands:bands writer:currentSurface
+                         clips:wholeBands ? NULL : &scanTiles];
       scanBands |= bands;
       stepWrites |= bands;
     }

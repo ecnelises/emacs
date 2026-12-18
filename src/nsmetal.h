@@ -48,7 +48,8 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 /* YES transfers the latest surface's read lock to the presenter.
    Resolve before a raw access, publication or generation change.  */
 - (BOOL)repair:(IOSurfaceRef)writer defer:(BOOL)defer;
-- (void)repairBands:(uint64_t)bands writer:(IOSurfaceRef)writer;
+- (void)repairBands:(uint64_t)bands writer:(IOSurfaceRef)writer
+              clips:(const struct emacs_damage *)clips;
 - (void)discardRepair;
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
         writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another

@@ -394,6 +394,18 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
             if ([layer getContext])
               [layer display];
           }
+        else if (nargs && env->eq (env, args[0], env->intern (env, "repeat-clips")))
+          {
+            /* Two disjoint cursor clips in the same bands, with no
+               change in final ink.  Announce both before returning the writer.  */
+            CGContextRef ctx = [layer getTrackedContext];
+            if (!ctx)
+              return env->intern (env, "nil");
+            for (int y = 32; y < 320; y += 32)
+              for (int x = 24; x <= 200; x += 176)
+                [layer noteWrite:NSMakeRect (x, y, 1, 12)];
+            [layer display];
+          }
         else if (nargs && env->is_not_nil (env, args[0]))
           {
             dispatch_queue_t queue = NULL;
