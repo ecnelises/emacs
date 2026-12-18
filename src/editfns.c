@@ -6256,9 +6256,9 @@ ring.  */)
   if (!next && start1 < GPT && GPT < end2)
     {
       if (GPT - start1 < end2 - GPT)
-        move_gap_both (start1, start1_byte);
+        move_buffer_split (current_buffer, start1, start1_byte);
       else
-        move_gap_both (end2, end2_byte);
+        move_buffer_split (current_buffer, end2, end2_byte);
     }
 
   mark_text_modified (start1, end2);

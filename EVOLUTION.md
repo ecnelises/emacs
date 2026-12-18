@@ -1277,7 +1277,12 @@ the scalar decoder. Both paths support either file byte order. Other
 targets retain the scalar decoder. No Elisp or Scheme migration is
 required. See [UTF-16 decoding measurements](BUFFER.md#batched-utf-16-input).
 
-GC can discard a large unpinned layout using the full Rope. On macOS,
+GC can discard a large layout using the full Rope. For unindexed or
+binary buffers it can shrink a populated layout by moving the suffix
+once. Compaction takes the owner explicitly and never changes the
+current buffer. Native code should use `move_buffer_split` with the
+target buffer for raw layout movement. The global `make_gap` and
+`make_gap_1` entry points have been removed. On macOS and Linux,
 raw views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.
 Rebuild the editor and its dump together. Elisp code should compute

@@ -1843,28 +1843,59 @@ No argument or nil as argument means do this for the current buffer.  */)
   return Qnil;
 }
 
-/* Shrink a mostly empty writable view without moving its suffix through
-   the deleted bytes.  The current version owns that suffix independently
-   of the allocation, including when an indirect buffer made the edit.  */
+/* GC visits the base buffer even when an indirect view made the edit.
+   Keep both the current buffer and the logical coordinates unchanged.  */
 static void
 compact_buffer_gap (struct buffer *b)
 {
   ptrdiff_t keep = clip_to_bounds (GAP_BYTES_MIN, BUF_Z_BYTE (b) / 10,
                                    GAP_BYTES_DFL);
   ptrdiff_t remove = BUF_GAP_SIZE (b) - keep;
-  if (remove <= 0)
-    return;
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
-  /* A raw reader may have left a large populated view behind.  */
-  if (remove < 512 * 1024 || remove < bytes / 2 || !buffer_text_rope (b))
+  if (remove < 512 * 1024 || remove < bytes / 2)
+    return;
+  if (buffer_text_rope (b))
     {
-# ifdef DOUG_LEA_MALLOC
-      make_gap_1 (b, -remove);
-# endif
+      resize_buffer_view (b, -remove, BUF_GPT (b), BUF_GPT_BYTE (b));
       return;
     }
 
-  resize_buffer_view (b, -remove, BUF_GPT (b), BUF_GPT_BYTE (b));
+  unsigned char *base = b->text->beg;
+  if (!base || pdumper_object_p (base))
+    return;
+  /* A large raw document must move its suffix on the next growth.
+     Retain up to one allocation threshold for repeated writes.  */
+  if (bytes >= 2 * BUFFER_VIEW_DEFER_THRESHOLD)
+    {
+      keep = min (bytes / 10, BUFFER_VIEW_DEFER_THRESHOLD);
+      remove = BUF_GAP_SIZE (b) - keep;
+      if (remove < bytes / 2)
+        return;
+    }
+  block_input ();
+  /* Move only the suffix and its terminator.  A failed optional shrink
+     leaves the old allocation usable with the smaller logical gap.  */
+  unsigned char *end = BUF_GAP_END_ADDR (b);
+  memmove (end - remove, end, BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) + 1);
+  BUF_GAP_SIZE (b) = keep;
+  size_t size = bytes + keep + 1;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (b->text->mapped_bytes)
+    {
+      eassert (size < b->text->mapped_bytes);
+      b->text->beg = resize_editor_mapping (&b->text->mapped_bytes, base, size, size);
+    }
+  else
+#endif
+    {
+      unsigned char *smaller = realloc (base, size);
+      if (smaller)
+        {
+          b->text->beg = smaller;
+          __lsan_ignore_object (smaller);
+        }
+    }
+  unblock_input ();
 }
 
 /* Truncate undo list and shrink the gap of BUFFER.  */
@@ -3080,7 +3111,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           if (LEADING_CODE_P (*q))
             {
               ptrdiff_t split = GPT_BYTE - (GPT_ADDR - q);
-              move_gap_both (split, split);
+              move_buffer_split (current_buffer, split, split);
             }
         }
 
@@ -4625,17 +4656,59 @@ materialize_buffer_view (struct buffer *b)
   unblock_input ();
 }
 
-/* Raw callers may have staged input anywhere in the gap.  */
+/* Move an existing split without inventing intermediate document
+   lengths.  Binary buffers can check for quit at any byte.  Unindexed
+   multibyte text must stop only at the supplied character boundary.  */
 void
-enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
+move_buffer_split (struct buffer *b, ptrdiff_t pos, ptrdiff_t byte)
 {
+  eassert (pos == buf_bytepos_to_charpos (b, byte)
+           && byte == buf_charpos_to_bytepos (b, pos));
+  if (BUF_GPT_BYTE (b) == byte)
+    return;
+  maybe_quit ();
+  ptrdiff_t split = BUF_GPT_BYTE (b);
+  ptrdiff_t gap = BUF_GAP_SIZE (b);
+  unsigned char *base = b->text->beg;
+  if (base && gap)
+    {
+      bool binary = NILP (BVAR (b, enable_multibyte_characters));
+      while (split != byte)
+        {
+          ptrdiff_t step = byte - split;
+          if (binary)
+            step = clip_to_bounds (-1024 * 1024, step, 1024 * 1024);
+          unsigned char *p = base + (split - BEG_BYTE);
+          if (step < 0)
+            memmove (p + step + gap, p + step, -step);
+          else
+            memmove (p, p + gap, step);
+          split += step;
+          if (split != byte && QUITP)
+            {
+              pos = byte = split;
+              break;
+            }
+        }
+      base[byte - BEG_BYTE] = 0;
+    }
+  BUF_GPT (b) = pos;
+  BUF_GPT_BYTE (b) = byte;
+  maybe_quit ();
+}
+
+/* A zero increment detaches dumped text before a raw write.  Growth
+   moves the suffix once without a temporary second gap or quit binding.  */
+void
+grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
+{
+  eassert (delta >= 0);
   block_input ();
   void *p;
   unsigned char *old_beg = BUF_BEG_ADDR (b);
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
-  ptrdiff_t keep = min (old_nbytes, new_nbytes);
 
   if (pdumper_object_p (old_beg))
     b->text->beg = NULL;
@@ -4645,7 +4718,7 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (b->text->mapped_bytes || new_nbytes >= BUFFER_VIEW_DEFER_THRESHOLD)
     p = resize_editor_mapping (&b->text->mapped_bytes, b->text->beg,
-                               keep, new_nbytes);
+                               old_nbytes, new_nbytes);
   else
 #endif
     p = xrealloc (b->text->beg, new_nbytes);
@@ -4663,9 +4736,16 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
     }
 
   if (old_beg)
-    memcpy (p, old_beg, keep);
+    memcpy (p, old_beg, old_nbytes);
 
   b->text->beg = p;
+  if (delta)
+    {
+      unsigned char *end = BUF_GAP_END_ADDR (b);
+      memmove (end + delta, end, BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) + 1);
+      BUF_GAP_SIZE (b) += delta;
+      *BUF_GPT_ADDR (b) = 0;
+    }
   unblock_input ();
 }
 

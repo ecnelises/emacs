@@ -164,8 +164,8 @@ extern void set_point_both (ptrdiff_t, ptrdiff_t);
 extern void temp_set_point_both (struct buffer *,
 				 ptrdiff_t, ptrdiff_t);
 extern void set_point_from_marker (Lisp_Object);
-extern void enlarge_buffer_text (struct buffer *, ptrdiff_t);
-extern void prepare_insert_space (ptrdiff_t);
+extern void grow_buffer_gap (struct buffer *, ptrdiff_t);
+extern void move_buffer_split (struct buffer *, ptrdiff_t, ptrdiff_t);
 
 INLINE void
 SET_PT (ptrdiff_t position)
@@ -200,9 +200,7 @@ BUF_TEMP_SET_PT (struct buffer *buffer, ptrdiff_t position)
 #define BUF_BYTES_MAX \
   (ptrdiff_t) min (MOST_POSITIVE_FIXNUM - 1, min (SIZE_MAX, PTRDIFF_MAX))
 
-/* Maximum gap size after compact_buffer, in bytes.  Also
-   used in make_gap_larger to get some extra reserved space.  */
-
+/* Default spare bytes after compaction and padding for growth.  */
 enum { GAP_BYTES_DFL = 2000 };
 
 #ifdef EMACS_CORE
@@ -217,9 +215,7 @@ extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
 enum { BUFFER_VIEW_DEFER_THRESHOLD = 1024 * 1024 };
 #endif
 
-/* Minimum gap size after compact_buffer, in bytes.  Also
-   used in make_gap_smaller to avoid too small gap size.  */
-
+/* Minimum spare bytes after compaction.  */
 enum { GAP_BYTES_MIN = 20 };
 
 /* For those very rare cases where you may have a "random" pointer into

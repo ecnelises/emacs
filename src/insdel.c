@@ -50,8 +50,6 @@ static Lisp_Object buffer_range_edit (struct Lisp_Snapshot *, ptrdiff_t, ptrdiff
 static void insert_from_text (Lisp_Object, ptrdiff_t, ptrdiff_t, ptrdiff_t,
 			      ptrdiff_t, bool, bool);
 static void insert_from_buffer_1 (struct buffer *, ptrdiff_t, ptrdiff_t, bool);
-static void gap_left (ptrdiff_t, ptrdiff_t);
-static void gap_right (ptrdiff_t, ptrdiff_t);
 
 /* List of elements of the form (BEG-UNCHANGED END-UNCHANGED CHANGE-AMOUNT)
    describing changes which happened while combine_after_change_calls
@@ -99,132 +97,6 @@ check_markers (void)
 
 #endif /* MARKER_DEBUG */
 
-/* Move gap to byte position BYTEPOS, which is also char position CHARPOS.
-   Note that this can quit!  */
-
-void
-move_gap_both (ptrdiff_t charpos, ptrdiff_t bytepos)
-{
-  eassert (charpos == BYTE_TO_CHAR (bytepos)
-	   && bytepos == CHAR_TO_BYTE (charpos));
-  if (bytepos < GPT_BYTE)
-    gap_left (charpos, bytepos);
-  else if (bytepos > GPT_BYTE)
-    gap_right (charpos, bytepos);
-}
-
-/* Move the gap to a position less than the current GPT.
-   BYTEPOS describes the new position as a byte position,
-   and CHARPOS is the corresponding char position.  */
-
-static void
-gap_left (ptrdiff_t charpos, ptrdiff_t bytepos)
-{
-  unsigned char *to, *from;
-  ptrdiff_t i;
-  ptrdiff_t new_s1;
-
-  i = GPT_BYTE;
-  to = GAP_END_ADDR;
-  from = GPT_ADDR;
-  new_s1 = GPT_BYTE; /* May point in the middle of multibyte sequences.  */
-
-  /* Now copy the characters.  To move the gap down,
-     copy characters up.  */
-
-  while (1)
-    {
-      /* I gets number of characters left to copy.  */
-      i = new_s1 - bytepos;
-      if (i == 0)
-	break;
-      /* If a quit is requested, stop copying now.
-	 Change BYTEPOS to be where we have actually moved the gap to.
-	 Note that this cannot happen when we are called to make the
-	 gap larger or smaller, since make_gap_larger and
-	 make_gap_smaller set inhibit-quit.  */
-      if (QUITP)
-	{
-          /* FIXME: This can point in the middle of a multibyte character.  */
-	  bytepos = new_s1;
-	  charpos = BYTE_TO_CHAR (bytepos);
-	  break;
-	}
-      /* Move at most 32000 chars before checking again for a quit.  */
-      /* FIXME: This 32KB chunk size dates back to before 1991.
-         Maybe we should bump it to reflect the >1000x increase
-         in memory size and bandwidth since that time.
-         Is it even worthwhile checking `quit` within this loop?
-         Especially since make_gap_smaller/larger binds inhibit-quit anyway!  */
-      if (i > 32000)
-	i = 32000;
-      new_s1 -= i;
-      from -= i, to -= i;
-      memmove (to, from, i);
-    }
-
-  /* Adjust buffer data structure, to put the gap at BYTEPOS.
-     BYTEPOS is where the loop above stopped, which may be what
-     was specified or may be where a quit was detected.  */
-  GPT_BYTE = bytepos;
-  GPT = charpos;
-  eassert (charpos <= bytepos);
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-  maybe_quit ();
-}
-
-/* Move the gap to a position greater than the current GPT.
-   BYTEPOS describes the new position as a byte position,
-   and CHARPOS is the corresponding char position.  */
-
-static void
-gap_right (ptrdiff_t charpos, ptrdiff_t bytepos)
-{
-  register unsigned char *to, *from;
-  register ptrdiff_t i;
-  ptrdiff_t new_s1; /* May point in the middle of multibyte sequences.  */
-
-  i = GPT_BYTE;
-  from = GAP_END_ADDR;
-  to = GPT_ADDR;
-  new_s1 = GPT_BYTE;
-
-  /* Now copy the characters.  To move the gap up,
-     copy characters down.  */
-
-  while (1)
-    {
-      /* I gets number of characters left to copy.  */
-      i = bytepos - new_s1;
-      if (i == 0)
-	break;
-      /* If a quit is requested, stop copying now.
-	 Change BYTEPOS to be where we have actually moved the gap to.
-	 Note that this cannot happen when we are called to make the
-	 gap larger or smaller, since make_gap_larger and
-	 make_gap_smaller set inhibit-quit.  */
-      if (QUITP)
-	{
-          /* FIXME: This can point in the middle of a multibyte character.  */
-	  bytepos = new_s1;
-	  charpos = BYTE_TO_CHAR (bytepos);
-	  break;
-	}
-      /* Move at most 32000 chars before checking again for a quit.  */
-      if (i > 32000)
-	i = 32000;
-      new_s1 += i;
-      memmove (to, from, i);
-      from += i, to += i;
-    }
-
-  GPT = charpos;
-  GPT_BYTE = bytepos;
-  eassert (charpos <= bytepos);
-  if (GAP_SIZE > 0) *(GPT_ADDR) = 0; /* Put an anchor.  */
-  maybe_quit ();
-}
-
 /* If the selected window's old pointm is adjacent or covered by the
    region from FROM to TO, unsuspend auto hscroll in that window.  */
 
@@ -387,133 +259,6 @@ gap_growth (ptrdiff_t requested)
   return growth + min (GAP_BYTES_DFL, room - growth);
 }
 
-/* Make the gap NBYTES_ADDED bytes longer.  */
-
-static void
-make_gap_larger (ptrdiff_t nbytes_added)
-{
-  Lisp_Object tem;
-  ptrdiff_t real_gap_loc;
-  ptrdiff_t real_gap_loc_byte;
-  ptrdiff_t old_gap_size;
-  nbytes_added = gap_growth (nbytes_added);
-  enlarge_buffer_text (current_buffer, nbytes_added);
-
-  /* Prevent quitting in gap_left.  We cannot allow a quit there,
-     because that would leave the buffer text in an inconsistent
-     state, with 2 gap holes instead of just one.  */
-  tem = Vinhibit_quit;
-  Vinhibit_quit = Qt;
-
-  real_gap_loc = GPT;
-  real_gap_loc_byte = GPT_BYTE;
-  old_gap_size = GAP_SIZE;
-
-  /* Call the newly allocated space a gap at the end of the whole space.  */
-  GPT = Z + GAP_SIZE;
-  GPT_BYTE = Z_BYTE + GAP_SIZE;
-  GAP_SIZE = nbytes_added;
-
-  /* Move the new gap down to be consecutive with the end of the old one.  */
-  gap_left (real_gap_loc + old_gap_size, real_gap_loc_byte + old_gap_size);
-
-  /* Now combine the two into one large gap.  */
-  GAP_SIZE += old_gap_size;
-  GPT = real_gap_loc;
-  GPT_BYTE = real_gap_loc_byte;
-
-  /* Put an anchor.  */
-  *(Z_ADDR) = 0;
-
-  Vinhibit_quit = tem;
-}
-
-#ifdef DOUG_LEA_MALLOC
-
-/* Make the gap NBYTES_REMOVED bytes shorter.  */
-
-static void
-make_gap_smaller (ptrdiff_t nbytes_removed)
-{
-  Lisp_Object tem;
-  ptrdiff_t real_gap_loc;
-  ptrdiff_t real_gap_loc_byte;
-  ptrdiff_t real_Z;
-  ptrdiff_t real_Z_byte;
-  ptrdiff_t new_gap_size;
-
-  /* Make sure the gap is at least GAP_BYTES_MIN bytes.  */
-  if (GAP_SIZE - nbytes_removed < GAP_BYTES_MIN)
-    nbytes_removed = GAP_SIZE - GAP_BYTES_MIN;
-
-  /* Prevent quitting in gap_right.  We cannot allow a quit there,
-     because that would leave the buffer text in an inconsistent
-     state, with 2 gap holes instead of just one.  */
-  tem = Vinhibit_quit;
-  Vinhibit_quit = Qt;
-
-  real_gap_loc = GPT;
-  real_gap_loc_byte = GPT_BYTE;
-  new_gap_size = GAP_SIZE - nbytes_removed;
-  real_Z = Z;
-  real_Z_byte = Z_BYTE;
-
-  /* Pretend that the last unwanted part of the gap is the entire gap,
-     and that the first desired part of the gap is part of the buffer
-     text.  */
-  memset (GPT_ADDR, 0, new_gap_size);
-  GPT += new_gap_size;
-  GPT_BYTE += new_gap_size;
-  Z += new_gap_size;
-  Z_BYTE += new_gap_size;
-  GAP_SIZE = nbytes_removed;
-
-  /* Move the unwanted pretend gap to the end of the buffer.  */
-  gap_right (Z, Z_BYTE);
-
-  enlarge_buffer_text (current_buffer, -nbytes_removed);
-
-  /* Now restore the desired gap.  */
-  GAP_SIZE = new_gap_size;
-  GPT = real_gap_loc;
-  GPT_BYTE = real_gap_loc_byte;
-  Z = real_Z;
-  Z_BYTE = real_Z_byte;
-
-  /* Put an anchor.  */
-  *(Z_ADDR) = 0;
-
-  Vinhibit_quit = tem;
-}
-
-#endif /* DOUG_LEA_MALLOC */
-
-void
-make_gap (ptrdiff_t nbytes_added)
-{
-  if (nbytes_added >= 0)
-    /* With set-buffer-multibyte on a large buffer, we can end up growing the
-     * buffer *many* times.  Avoid an O(N^2) behavior by increasing by an
-     * amount at least proportional to the size of the buffer.
-     * On my test (a 223.9MB zip file on a Thinkpad T61):
-     * With /5    =>  24s
-     * With /32   =>  25s
-     * With /64   =>  26s
-     * With /128  =>  28s
-     * With /1024 =>  51s
-     * With /4096 => 131s
-     * With /∞    => gave up after 858s
-     * Of course, ideally we should never call set-buffer-multibyte on
-     * a non-empty buffer (e.g. use buffer-swap-text instead).
-     * We chose /64 because it already brings almost the best performance while
-     * limiting the potential wasted memory to 1.5%.  */
-    make_gap_larger (nbytes_added);
-#ifdef DOUG_LEA_MALLOC
-  else
-    make_gap_smaller (-nbytes_added);
-#endif
-}
-
 /* Reserve the net insertion while the old text and its complete root
    still agree.  A gap anywhere in the deleted interval can absorb it.
    Neither temporary decoder storage nor raw allocator calls use this.  */
@@ -554,31 +299,18 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
     }
   (void) BEG_ADDR;
   if (GPT < from)
-    move_gap_both (from, from_byte);
+    move_buffer_split (current_buffer, from, from_byte);
   else if (GPT > to)
-    move_gap_both (to, to_byte);
+    move_buffer_split (current_buffer, to, to_byte);
   if (extra > 0)
-    make_gap (extra);
+    grow_buffer_gap (current_buffer, gap_growth (extra));
 }
 
 /* Reserve an insertion at point before writing any staged bytes.  */
-void
+static void
 prepare_insert_space (ptrdiff_t bytes)
 {
   prepare_edit_space (PT, PT_BYTE, PT, PT_BYTE, bytes);
-}
-
-/* Add NBYTES to B's gap.  It's enough to temporarily
-   fake current_buffer and avoid real switch to B.  */
-
-void
-make_gap_1 (struct buffer *b, ptrdiff_t nbytes)
-{
-  struct buffer *oldb = current_buffer;
-
-  current_buffer = b;
-  make_gap (nbytes);
-  current_buffer = oldb;
 }
 
 /* Copy NBYTES bytes of text from FROM_ADDR to TO_ADDR.
@@ -2503,7 +2235,7 @@ prepare_to_modify_buffer_1 (ptrdiff_t start, ptrdiff_t end,
      don't take a COW fault on the buffer text and keep it around
      forever.  */
   if (pdumper_object_p (current_buffer->text->beg))
-    enlarge_buffer_text (current_buffer, 0);
+    grow_buffer_gap (current_buffer, 0);
   eassert (!pdumper_object_p (current_buffer->text->beg));
 
   run_undoable_change();

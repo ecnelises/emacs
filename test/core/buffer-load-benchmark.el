@@ -3,6 +3,38 @@
 
 (require 'cf-emacs-snapshot)
 
+(defun core-benchmark-binary-compact (mib)
+  "Measure GC and regrowth after removing three quarters of MIB MiB."
+  (let* ((gc-cons-threshold most-positive-fixnum)
+         (n (ash mib 20))
+         (edge (/ n 8))
+         (block (make-string (ash 1 20) 120))
+         before after collections growth)
+    (dotimes (_ 5)
+      (garbage-collect)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (dotimes (_ mib) (insert block))
+        (goto-char (1+ (- n edge)))
+        (insert (unibyte-string 0 255))
+        (delete-region (1+ edge) (- (point) 2))
+        (setq before (cdr (internal--buffer-raw-layout)))
+        (let ((start (current-time)))
+          (garbage-collect)
+          (push (* 1000 (float-time (time-since start))) collections))
+        (setq after (cdr (internal--buffer-raw-layout)))
+        (goto-char (1+ edge))
+        (let ((start (current-time)))
+          (insert block)
+          (push (* 1000 (float-time (time-since start))) growth))
+        (unless (and (= (buffer-size) (+ 2 (* 2 edge) (length block)))
+                     (= (char-after) 0) (= (char-after (1+ (point))) 255)
+                     (= (char-before (point-max)) 120))
+          (error "Incorrect binary regrowth"))))
+    (princ (format "%d MiB spare %d -> %d GC %.3f ms regrow %.3f ms\n"
+                   mib before after (nth 2 (sort collections #'<))
+                   (nth 2 (sort growth #'<))))))
+
 (defun core-benchmark--compact (snapshot size row)
   "Keep SNAPSHOT live across deletion and undo in a SIZE character buffer."
   (let* ((undo-outer-limit nil)

@@ -6026,8 +6026,39 @@ With a current full Unicode root, it can drop the allocation entirely.
 Point, gap position, markers and the modification tick stay unchanged.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
-byte length. The target gap is 10% of the end byte position clamped to
-20 through 2000 bytes.
+byte length. The default target is 10% of the end byte position clamped
+to 20 through 2000 bytes. For raw documents of at least 2 MiB it is
+10% of remaining text bytes capped at 1 MiB to allow repeated writes.
+The threshold applies after reserving this space. GC moves the suffix
+and terminator once, then releases trailing mapped pages or attempts to
+shrink the malloc allocation. If realloc fails, the old allocation
+still contains the complete text with a smaller logical gap.
+
+The base buffer owns the layout. No operation temporarily changes
+`current_buffer` to resize another buffer. A growing raw allocation
+moves the suffix once, keeping both document lengths valid. Binary
+split movement checks for quit between 1 MiB chunks. Raw multibyte
+moves finish at a known scalar boundary before checking for quit, so
+an exceptionally long unindexed move can delay cancellation.
+
+Run the Terminal editor with `-Q --batch -l test/core/buffer-load-benchmark.el`
+and `--eval '(core-benchmark-binary-compact 100)'`, substituting 16
+for the smaller run. The benchmark deletes the middle three quarters,
+forces GC and inserts 1 MiB at the split. Each figure is the median
+of three process medians over five trials per process on macOS arm64,
+alternating `92346d0d6c0` and the new build. Spare bytes describe the
+logical reservation after GC, not process RSS.
+
+| Original MiB | Spare bytes before / after | GC ms before / after | Insert ms before / after |
+| ---: | ---: | ---: | ---: |
+| 16 | 12,584,910 / 419,430 | 2.837 / 2.979 | 0.048 / 0.227 |
+| 100 | 78,834,270 / 1,048,576 | 3.036 / 3.888 | 0.053 / 0.044 |
+
+The smaller buffer must grow again for the 1 MiB insert. Retaining
+only 2000 bytes in the larger one also forced growth, costing 1.582 ms
+in a separate run. Moving the suffix during GC can still take time
+proportional to the remaining text. Indexed Unicode splices do not
+perform this raw compaction.
 
 The following historical comparison predates logical split movement.
 It used page-aligned suffix restoration on macOS.
