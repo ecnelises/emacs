@@ -30,6 +30,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "character.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+# ifndef WINDOWSNT
+#  include "treesit-worker.h"
+# endif
 #endif
 #include "text-reader.h"
 
@@ -560,11 +563,13 @@ load_tree_sitter_if_necessary (bool required)
 #endif
 }
 
+#ifndef EMACS_TREESIT_WORKER
 static void *
 treesit_calloc_wrapper (size_t n, size_t size)
 {
   return xzalloc (n * size);
 }
+#endif
 
 static void
 treesit_initialize (void)
@@ -572,7 +577,11 @@ treesit_initialize (void)
   if (!treesit_initialized)
     {
       load_tree_sitter_if_necessary (true);
+      /* Native workers cannot call editor allocation or signal Lisp
+         errors.  Keep Tree-sitter's libc allocator on both threads.  */
+#ifndef EMACS_TREESIT_WORKER
       ts_set_allocator (xmalloc, treesit_calloc_wrapper, xrealloc, xfree);
+#endif
       treesit_initialized = true;
     }
 }
@@ -1275,6 +1284,9 @@ treesit_record_change_1 (ptrdiff_t start_byte, ptrdiff_t old_end_byte,
       CHECK_CONS (parser_list);
       Lisp_Object lisp_parser = XCAR (parser_list);
       treesit_check_parser (lisp_parser);
+#ifdef EMACS_TREESIT_WORKER
+      treesit_cancel (XTS_PARSER (lisp_parser)->job);
+#endif
       TSTree *tree = XTS_PARSER (lisp_parser)->tree;
       /* See comment (ref:visible-beg-null) if you wonder why we don't
 	 update visible_beg/end when tree is NULL.  */
@@ -1515,6 +1527,11 @@ treesit_sync_visible_region (Lisp_Object parser)
   struct buffer *buffer = XBUFFER (XTS_PARSER (parser)->buffer);
   const bool track_linecol = treesit_buf_tracks_linecol_p (buffer);
 
+#ifdef EMACS_TREESIT_WORKER
+  if (XTS_PARSER (parser)->visible_beg != BUF_BEGV_BYTE (buffer)
+      || XTS_PARSER (parser)->visible_end != BUF_ZV_BYTE (buffer))
+    treesit_cancel (XTS_PARSER (parser)->job);
+#endif
   /* If we are setting visible_beg/end for the first time, we can skip
   the offset acrobatics and updating the tree below.  */
   if (tree == NULL)
@@ -1753,7 +1770,11 @@ treesit_get_affected_ranges (TSTree *old_tree, TSTree *new_tree,
       uint32_t len;
       TSRange *ranges = ts_tree_get_changed_ranges (old_tree, new_tree, &len);
       lisp_ranges = treesit_make_ranges (ranges, len, parser, buf);
+#ifdef EMACS_TREESIT_WORKER
+      free (ranges);
+#else
       xfree (ranges);
+#endif
     }
   else
     {
@@ -1805,6 +1826,69 @@ treesit_read_buffer (void *payload, uint32_t index, TSPoint position,
   return (const char *) p;
 }
 
+#ifdef EMACS_TREESIT_WORKER
+/* Never wait for a speculative parse in a node request.  A cancelled
+   job retains its slot until it finishes, bounding work per parser.  */
+static bool
+treesit_job_current (struct Lisp_TS_Parser *p, struct buffer *b)
+{
+  return BUFFER_LIVE_P (b) && !p->deleted && p->need_reparse
+    && treesit_matches (p->job, BUF_CHARS_MODIFF (b),
+                        BUF_BEGV_BYTE (b) - BEG_BYTE, BUF_ZV_BYTE (b) - BEG_BYTE);
+}
+
+static void
+treesit_retire_job (struct Lisp_TS_Parser *p)
+{
+  treesit_cancel (p->job);
+  if (treesit_finished (p->job))
+    {
+      treesit_dispose (p->job);
+      p->job = NULL;
+    }
+}
+#endif
+
+DEFUN ("treesit-parser-prefetch", Ftreesit_parser_prefetch,
+       Streesit_parser_prefetch, 1, 2, 0,
+       doc: /* Prepare PARSER's next syntax tree on an immutable buffer revision.
+Return `pending' while running, `ready' when finished, or nil when
+unavailable or stale.  With CHECK-ONLY non-nil, never start new work.
+The next ordinary node request installs a matching result and invokes
+notifiers on the editor thread.  It can fall back to synchronous parsing.  */)
+  (Lisp_Object parser, Lisp_Object check_only)
+{
+  treesit_check_parser (parser);
+#ifdef EMACS_TREESIT_WORKER
+  struct Lisp_TS_Parser *p = XTS_PARSER (parser);
+  struct buffer *b = XBUFFER (p->buffer);
+  if (!BUFFER_LIVE_P (b) || p->within_reparse)
+    return Qnil;
+  if (p->job)
+    {
+      if (treesit_job_current (p, b))
+        {
+          if (!treesit_finished (p->job))
+            return Qtreesit_pending;
+          if (treesit_ready (p->job))
+            return Qtreesit_ready;
+        }
+      treesit_retire_job (p);
+    }
+  if (p->job || !NILP (check_only))
+    return Qnil;
+  treesit_check_buffer_size (b);
+  treesit_sync_visible_region (parser);
+  const struct emacs_rope *root = buffer_storage_rope (b);
+  if (root && p->need_reparse)
+    p->job = treesit_launch (p->parser, p->tree, root, BUF_CHARS_MODIFF (b),
+                             p->visible_beg - BEG_BYTE, p->visible_end - BEG_BYTE);
+  if (p->job)
+    return Qtreesit_pending;
+#endif
+  return Qnil;
+}
+
 /* Parse the buffer.  We don't parse until we have to.  When we have to,
    we call this function to parse and update the tree.  Return the
    affected ranges (a list of (BEG . END)).  If reparse didn't happen
@@ -1842,7 +1926,18 @@ treesit_ensure_parsed (Lisp_Object parser)
   eassert (source.begin == BUF_BEGV_BYTE (buffer));
   eassert (source.end == BUF_ZV_BYTE (buffer));
   TSInput input = {&source, treesit_read_buffer, TSInputEncodingUTF8};
-  TSTree *new_tree = ts_parser_parse (treesit_parser, tree, input);
+  TSTree *new_tree = NULL;
+#ifdef EMACS_TREESIT_WORKER
+  struct Lisp_TS_Parser *p = XTS_PARSER (parser);
+  if (p->job)
+    {
+      if (treesit_job_current (p, buffer))
+        new_tree = treesit_take (p->job);
+      treesit_retire_job (p);
+    }
+#endif
+  if (!new_tree)
+    new_tree = ts_parser_parse (treesit_parser, tree, input);
   /* This should be very rare (impossible, really): it only happens
      when 1) language is not set (impossible in Emacs because the user
      has to supply a language to create a parser), 2) parse canceled
@@ -1890,6 +1985,7 @@ make_treesit_parser (Lisp_Object buffer, TSParser *parser,
   lisp_parser->embed_level = Qnil;
   lisp_parser->buffer = buffer;
   lisp_parser->parser = parser;
+  lisp_parser->job = NULL;
   lisp_parser->tree = tree;
   lisp_parser->need_reparse = true;
   lisp_parser->visible_beg = BUF_BEGV_BYTE (XBUFFER (buffer));
@@ -1953,6 +2049,9 @@ make_treesit_query (Lisp_Object query, Lisp_Object language)
 void
 treesit_delete_parser (struct Lisp_TS_Parser *lisp_parser)
 {
+#ifdef EMACS_TREESIT_WORKER
+  treesit_dispose (lisp_parser->job);
+#endif
   if (lisp_parser->need_to_gc_buffer)
     Fkill_buffer (lisp_parser->buffer);
   ts_tree_delete (lisp_parser->tree);
@@ -2315,6 +2414,9 @@ See `treesit-parser-list' for the buffer's parser list.  */)
   BVAR (buf, ts_parser_list)
     = Fdelete (parser, BVAR (buf, ts_parser_list));
 
+#ifdef EMACS_TREESIT_WORKER
+  treesit_cancel (XTS_PARSER (parser)->job);
+#endif
   XTS_PARSER (parser)->deleted = true;
   return Qnil;
 }
@@ -2601,6 +2703,9 @@ saved to PARSER internally.  */)
   treesit_check_buffer_size (XBUFFER (XTS_PARSER (parser)->buffer));
   treesit_sync_visible_region (parser);
 
+#ifdef EMACS_TREESIT_WORKER
+  treesit_cancel (XTS_PARSER (parser)->job);
+#endif
   XTS_PARSER (parser)->last_set_ranges = ranges;
   bool success;
   if (NILP (ranges))
@@ -5388,6 +5493,9 @@ depending on customization of `treesit-enabled-modes'.  */);
   defsubr (&Streesit_parser_set_embed_level);
   defsubr (&Streesit_parser_changed_regions);
 
+  DEFSYM (Qtreesit_pending, "pending");
+  DEFSYM (Qtreesit_ready, "ready");
+  defsubr (&Streesit_parser_prefetch);
   defsubr (&Streesit_parser_root_node);
   defsubr (&Streesit_parse_string);
 

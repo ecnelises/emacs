@@ -63,6 +63,34 @@
           (error "Invalid JSON parse"))
         (princ (format "JSON %.3f ms\n" ms))))))
 
+(defun core-benchmark-parser-prefetch ()
+  "Compare foreground work and elapsed time for a 4 MiB JSON parse."
+  (require 'treesit)
+  (dotimes (_ 7)
+    (with-temp-buffer
+      (insert "\"" (make-string 1048576 ?𠀀) "\"")
+      (let* ((parser (treesit-parser-create 'json))
+             (start (current-time))
+             (job (and (fboundp 'treesit-parser-prefetch)
+                       (treesit-parser-prefetch parser)))
+             (submitted (current-time)))
+        (when job
+          (with-timeout (10 (error "Parse timeout"))
+            (while (eq (treesit-parser-prefetch parser t) 'pending)
+              (sleep-for 0.001)))
+          (unless (eq (treesit-parser-prefetch parser t) 'ready)
+            (error "Missing parse result")))
+        (let* ((before (current-time))
+               (node (treesit-parser-root-node parser))
+               (end (current-time)))
+          (unless (and (= (treesit-node-end node) (point-max))
+                       (not (treesit-node-check node 'has-error)))
+            (error "Invalid parse"))
+          (princ (format "JSON %s foreground %.4f elapsed %.4f ms\n" job
+                         (* 1000 (+ (float-time (time-subtract submitted start))
+                                    (float-time (time-subtract end before))))
+                         (* 1000 (float-time (time-subtract end start))))))))))
+
 (defun core-benchmark-parser-mixed (mib)
   "Parse a 4 KiB JSON string with MIB MiB of inaccessible mixed storage."
   (require 'cf-emacs-refactoring)

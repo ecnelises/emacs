@@ -3042,8 +3042,10 @@ The Tree-sitter input cursor belongs to a single synchronous
 visible start. The callback stops at the visible end or the current
 leaf boundary, whichever comes first. Without a current full root
 it stops at the gap or buffer end instead of reading through the gap.
-The buffer owns the borrowed text. A parser that runs asynchronously
-or calls Lisp during parsing would need to pin its version explicitly.
+The buffer owns the borrowed text during synchronous parsing.
+[Speculative parsing](EVOLUTION.md#background-tree-sitter-parsing) instead
+pins an immutable native version before launching a worker. Its input
+callback clips reads to that version's saved byte bounds.
 
 On macOS Terminal, `core-benchmark-parser-input` in
 `test/core/line-motion-benchmark.el` took 9.475 ms with the previous

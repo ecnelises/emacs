@@ -9,6 +9,8 @@ cmake-settings:
 	$(info OBJC_OPTIONS=$(strip $(filter -std=%,$(CC)) $(CPPFLAGS) $(ALL_OBJC_CFLAGS) $(PROFILING_CFLAGS)))
 	$(info HOST_LDFLAGS=$(strip $(TEMACS_LDFLAGS) $(LDFLAGS)))
 	$(info HOST_LIBS=$(strip $(LIBES)))
+	$(info TREE_SITTER_LIBS=$(strip $(TREE_SITTER_LIBS)))
+	$(info TREE_SITTER_CFLAGS=$(strip $(TREE_SITTER_CFLAGS)))
 	$(info HOST_PDUMPER=$(HAVE_PDUMPER))
 	$(info HOST_CODESIGN=$(DO_CODESIGN))
 	$(info HOST_BUNDLE=$(filter ns-app,$(OTHER_FILES)))

@@ -72,7 +72,7 @@ endfunction()
 
 set(host_make "${GNU_MAKE}" -C "${editor_dir}/src" -f Makefile -f "${editor_rules}")
 read_host_settings("${editor_dir}/src" "${editor_rules}" cmake-settings
-  C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS
+  C_SOURCES OBJC_SOURCES C_OPTIONS OBJC_OPTIONS TREE_SITTER_LIBS TREE_SITTER_CFLAGS
   HOST_LDFLAGS HOST_LIBS HOST_PDUMPER HOST_CODESIGN HOST_BUNDLE
   DOC_OBJECTS MACHINE_OBJECTS BUILD_OBJECTS
   HOST_CHECK_STRUCTS STRUCT_HEADERS HOST_AWK
@@ -112,6 +112,22 @@ set_target_properties(temacs PROPERTIES
 separate_arguments(host_libraries UNIX_COMMAND "${HOST_LIBS}")
 target_link_options(temacs PRIVATE "SHELL:${HOST_LDFLAGS}")
 target_link_libraries(temacs PRIVATE emacs_core editor_gnulib ${host_libraries})
+if(TREE_SITTER_LIBS)
+  find_package(Threads REQUIRED)
+  target_sources(temacs PRIVATE src/treesit-worker.cpp)
+  target_compile_options(temacs PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:SHELL:${TREE_SITTER_CFLAGS}>")
+  target_link_libraries(temacs PRIVATE Threads::Threads)
+  if(BUILD_TESTING)
+    add_executable(treesit_worker_test test/core/treesit-worker.cpp src/treesit-worker.cpp)
+    target_include_directories(treesit_worker_test PRIVATE src)
+    target_compile_options(treesit_worker_test PRIVATE "SHELL:${TREE_SITTER_CFLAGS}")
+    separate_arguments(treesit_libraries UNIX_COMMAND "${TREE_SITTER_LIBS}")
+    target_link_libraries(treesit_worker_test PRIVATE emacs_core Threads::Threads
+      ${treesit_libraries} ${CMAKE_DL_LIBS})
+    add_test(NAME editor.treesit-worker COMMAND treesit_worker_test)
+    set_tests_properties(editor.treesit-worker PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 30)
+  endif()
+endif()
 if(APPLE AND "nsterm.m" IN_LIST editor_OBJC_sources)
   enable_language(OBJCXX)
   set_target_properties(temacs PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED ON)

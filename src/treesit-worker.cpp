@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "treesit-worker.h"
+
+#ifdef EMACS_TREESIT_WORKER
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <thread>
+#include <pthread.h>
+#include <signal.h>
+
+struct treesit_job
+{
+  std::unique_ptr<emacs_rope, decltype (&emacs_rope_release)> root {nullptr, emacs_rope_release};
+  std::unique_ptr<TSParser, decltype (&ts_parser_delete)> parser {ts_parser_new (), ts_parser_delete};
+  using Tree = std::unique_ptr<TSTree, decltype (&ts_tree_delete)>;
+  Tree previous {nullptr, ts_tree_delete}, result {nullptr, ts_tree_delete};
+  intmax_t revision;
+  size_t first, last;
+  std::atomic<bool> cancelled {false}, done {false};
+  // Destruction joins before releasing any data used by the callback.
+  std::jthread worker;
+
+  static const char *read (void *payload, uint32_t at, TSPoint, uint32_t *length)
+  {
+    auto &job = *static_cast<treesit_job *> (payload);
+    *length = 0;
+    if (at >= job.last - job.first || job.cancelled.load ())
+      return nullptr;
+    size_t available;
+    auto data = emacs_rope_span (job.root.get (), job.first + at, &available);
+    *length = std::min (available, job.last - job.first - at);
+    return reinterpret_cast<const char *> (data);
+  }
+
+  void run ()
+  {
+    TSInput input {this, read, TSInputEncodingUTF8, nullptr};
+    TSParseOptions options {this, [] (TSParseState *state) {
+      return static_cast<treesit_job *> (state->payload)->cancelled.load ();
+    }};
+    result.reset (ts_parser_parse_with_options (parser.get (), previous.get (), input, options));
+    previous.reset ();
+    parser.reset ();
+    root.reset ();
+    done.store (true, std::memory_order_release);
+  }
+};
+
+treesit_job *
+treesit_launch (const TSParser *parser, const TSTree *tree, const emacs_rope *root,
+                intmax_t revision, size_t first, size_t last)
+try
+  {
+    if (!root || first > last || last > emacs_rope_end (root).byte || last > UINT32_MAX)
+      return nullptr;
+    auto job = std::make_unique<treesit_job> ();
+    size_t allocated;
+    job->root.reset (emacs_rope_storage_share (root, &allocated));
+    uint32_t count;
+    auto ranges = ts_parser_included_ranges (parser, &count);
+    if (!job->root || !job->parser
+        || !ts_parser_set_language (job->parser.get (), ts_parser_language (parser))
+        || !ts_parser_set_included_ranges (job->parser.get (), ranges, count))
+      return nullptr;
+    if (tree)
+      job->previous.reset (ts_tree_copy (tree));
+    job->revision = revision;
+    job->first = first;
+    job->last = last;
+    // Inherit a blocked asynchronous signal mask.  Editor interrupts
+    // and profiling ticks must not run Lisp handlers on this thread.
+    sigset_t blocked, previous;
+    sigfillset (&blocked);
+    for (int signum : {SIGBUS, SIGFPE, SIGILL, SIGSEGV, SIGTRAP, SIGABRT})
+      sigdelset (&blocked, signum);
+    if (pthread_sigmask (SIG_BLOCK, &blocked, &previous))
+      return nullptr;
+    try
+      {
+        job->worker = std::jthread (&treesit_job::run, job.get ());
+      }
+    catch (...)
+      {
+        pthread_sigmask (SIG_SETMASK, &previous, nullptr);
+        throw;
+      }
+    pthread_sigmask (SIG_SETMASK, &previous, nullptr);
+    return job.release ();
+  }
+catch (...)
+  {
+    return nullptr;
+  }
+
+bool
+treesit_matches (const treesit_job *job, intmax_t revision, size_t first, size_t last)
+{
+  return !job->cancelled.load () && job->revision == revision
+    && job->first == first && job->last == last;
+}
+
+bool
+treesit_finished (const treesit_job *job)
+{
+  return job->done.load (std::memory_order_acquire);
+}
+
+bool
+treesit_ready (const treesit_job *job)
+{
+  return treesit_finished (job) && !job->cancelled.load () && job->result;
+}
+
+void
+treesit_cancel (treesit_job *job)
+{
+  if (job)
+    job->cancelled.store (true);
+}
+
+TSTree *
+treesit_take (treesit_job *job)
+{
+  return treesit_finished (job) && !job->cancelled.load () ? job->result.release () : nullptr;
+}
+
+void
+treesit_dispose (treesit_job *job)
+{
+  treesit_cancel (job);
+  delete job;
+}
+#endif

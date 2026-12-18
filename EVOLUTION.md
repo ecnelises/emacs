@@ -1065,6 +1065,69 @@ internal representation and offsets during incremental parses.
 A parser can still report syntax errors for malformed text.
 Existing Elisp and Scheme callers need no changes.
 
+### Background Tree-sitter parsing
+
+The Unix CMake editor with Tree-sitter language ABI 15 headers or newer
+can prepare the next tree on a C++23 worker. Rebuild the editor and
+dump together, and recompile `lisp/treesit.el` if using bytecode.
+Existing Elisp and Scheme callers need no migration. To request work
+after edits, set this before enabling a Tree-sitter major mode.
+
+```elisp
+(setq treesit-background-parse-minimum-size 65536)
+```
+
+The threshold counts characters. The default is nil. Mode setup and a
+buffer-local post-command hook request work for the primary parser.
+For explicit scheduling, `(treesit-parser-prefetch parser)` returns
+`pending`, `ready` or nil. Pass t as the second argument to check for
+existing work without starting a parse. No polling is necessary for
+normal syntax consumers. An ordinary node or changed-region request
+adopts a ready match, computes affected ranges and calls notifiers
+on the editor thread. If the worker has not finished, that request
+cancels it and parses synchronously. Raw layouts and older runtimes
+continue to use synchronous input.
+
+Each Lisp parser owns at most one job. Before launch the editor shares
+a native Rope handle, copies the previous syntax tree with
+`ts_tree_copy` when available, and prepares a separate parser with the
+same language and included ranges. The worker reads bounded spans,
+including internal byte escapes, without touching a Lisp object.
+The editor checks parser liveness, text revision and both visible
+byte bounds before adoption. Edits, included-range changes, visible
+range synchronization and parser deletion cancel obsolete work.
+Worker completion publishes the tree with release/acquire ordering.
+Finalization cancels and joins before destroying job storage.
+
+Worker-enabled builds keep Tree-sitter's default libc allocator for
+both foreground and background operations. Native allocation failure
+can abort the process. External scanners must tolerate concurrent
+independent parser instances. Cancellation is cooperative, so a long
+scanner call can delay a GC join. A foreground request can repeat work
+already in progress. There is no shared thread pool or per-language
+scheduling policy yet. These limits and actual interactive reuse rates
+need evaluation before enabling automatic requests by default.
+
+For the comparison, run the current benchmark file with the Terminal
+editor at `296052a3bba` and the worker build. Set `GRAMMARS` to the
+directory containing the JSON grammar and `EMACS_TEST_JSON_GRAMMAR`
+to the full path of its shared library for the native lifetime test.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch \
+  --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+  -l test/core/line-motion-benchmark.el --eval '(core-benchmark-parser-prefetch)'
+ctest --test-dir out/terminal -R editor.treesit-worker --output-on-failure
+```
+
+On macOS arm64 with Tree-sitter 0.26.9, a 4 MiB quoted JSON string took
+7.127 ms synchronously versus 0.013 ms to submit and consume a prepared
+tree, medians of seven fresh parsers. The elapsed median increased from
+7.127 to 7.580 ms including one-millisecond polling. The foreground
+measure excludes polling and assumes the result is ready before demand.
+This measures a chance to overlap useful work, with no demonstrated
+reduction in end-to-end interactive latency.
+
 ### Local literal searches
 
 `search-forward`, `search-backward` and literal patterns recognized

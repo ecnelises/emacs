@@ -95,6 +95,7 @@ in a Emacs not built with tree-sitter library."
      (declare-function treesit-parser-changed-regions "treesit.c")
 
      (declare-function treesit-parser-root-node "treesit.c")
+     (declare-function treesit-parser-prefetch "treesit.c")
      (declare-function treesit-parse-string "treesit.c")
 
      (declare-function treesit-parser-set-included-ranges "treesit.c")
@@ -2319,6 +2320,26 @@ parser."
           (or (car (treesit-parser-list))
               (signal 'treesit-no-parser nil))))
     (car (treesit-parser-list))))
+
+(defcustom treesit-background-parse-minimum-size nil
+  "Minimum buffer size in characters for speculative Tree-sitter parsing.
+When set before major mode setup, prepare the primary parser after
+commands that change text.  A nil value disables automatic requests.
+Ordinary syntax queries can still parse synchronously when needed."
+  :type '(choice (const :tag "Disabled" nil) natnum)
+  :group 'treesit)
+
+(defvar-local treesit--prefetch-tick nil)
+
+(defun treesit--prefetch-after-command ()
+  "Prepare one parse per changed revision for the primary parser."
+  (when (and treesit-background-parse-minimum-size
+             treesit-primary-parser
+             (>= (buffer-size) treesit-background-parse-minimum-size)
+             (not (eql treesit--prefetch-tick (buffer-chars-modified-tick)))
+             (memq treesit-primary-parser (treesit-parser-list nil nil t))
+             (treesit-parser-prefetch treesit-primary-parser))
+    (setq treesit--prefetch-tick (buffer-chars-modified-tick))))
 
 (defun treesit--pre-redisplay (&rest _)
   "Force a reparse on primary parser and mark regions to be fontified."
@@ -4706,6 +4727,10 @@ Make sure necessary parsers are created for the current buffer
 before calling this function."
   (unless treesit-primary-parser
     (setq treesit-primary-parser (treesit--guess-primary-parser)))
+  (when (and treesit-background-parse-minimum-size
+             (fboundp 'treesit-parser-prefetch))
+    (add-hook 'post-command-hook #'treesit--prefetch-after-command 0 t)
+    (treesit--prefetch-after-command))
   ;; Font-lock.
   (when treesit-font-lock-settings
     ;; Functions like `treesit-font-lock-recompute-features' and

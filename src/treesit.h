@@ -77,6 +77,8 @@ struct Lisp_TS_Parser
   Lisp_Object buffer;
   /* The pointer to the tree-sitter parser.  Never NULL.  */
   TSParser *parser;
+  /* Native background parse, never shared between Lisp parsers.  */
+  struct treesit_job *job;
   /* Pointer to the syntax tree.  Initially is NULL, so check for NULL
      before use.  */
   TSTree *tree;
