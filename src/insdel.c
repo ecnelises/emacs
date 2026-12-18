@@ -1280,7 +1280,7 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
 
 /* Decoded text leaves point before the insertion.  A complete Rope
    uses the view coordinates.  Only staged input uses a gap coordinate.  */
-enum decoded_storage { DECODED_ROPE, DECODED_HEAD, DECODED_TAIL };
+enum decoded_storage { DECODED_ROPE, DECODED_HEAD };
 
 static void
 finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
@@ -1294,20 +1294,8 @@ finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
 #endif
   edit_view (at.charpos, at.bytepos, at.charpos, at.bytepos,
              chars, bytes, EMACS_POSITION_BEFORE);
-  if (storage == DECODED_TAIL)
-    {
-      GAP_SIZE -= bytes;
-      Z += chars;
-      Z_BYTE += bytes;
-      anchor_edit_gap ();
-#ifdef EMACS_CORE
-      if (!NILP (candidate))
-        publish_buffer_edit (candidate);
-#endif
-    }
-  else
-    commit_splice (candidate, storage == DECODED_ROPE,
-                   at.charpos, at.bytepos, chars, bytes);
+  commit_splice (candidate, storage == DECODED_ROPE,
+                 at.charpos, at.bytepos, chars, bytes);
 
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (at.bytepos, at.bytepos, at.bytepos + bytes,
@@ -1315,12 +1303,31 @@ finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
 #endif
 }
 
-/* Expose raw decoder input without undo, cache or marker updates.  */
+/* Lisp probes can edit the complete sample in an otherwise empty buffer.
+   Its temporary text has no undo, cache or marker publication.  */
 void
-insert_from_gap_1 (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail)
+expose_coding_sample (const unsigned char *data, ptrdiff_t bytes)
 {
-  finish_decoded_run ((struct emacs_location) {GPT, GPT_BYTE}, nchars, nbytes,
-                      text_at_gap_tail ? DECODED_TAIL : DECODED_HEAD, Qnil);
+  eassert (Z == BEG && NILP (BVAR (current_buffer, enable_multibyte_characters)));
+  prepare_insert_space (bytes);
+  unsigned char *dest = GPT_ADDR;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (bytes >= BUFFER_VIEW_DEFER_THRESHOLD && current_buffer->text->mapped_bytes)
+    copy_editor_mapping (dest, data, bytes);
+  else
+#endif
+    memcpy (dest, data, bytes);
+  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes,
+                      DECODED_HEAD, Qnil);
+}
+
+void
+reset_coding_sample (void)
+{
+  GAP_SIZE += Z_BYTE - BEG_BYTE;
+  ZV = Z = GPT = BEG;
+  ZV_BYTE = Z_BYTE = GPT_BYTE = BEG_BYTE;
+  anchor_edit_gap ();
 }
 
 static void
@@ -1436,23 +1443,6 @@ insert_encoded_bytes (struct buffer *work, bool before_markers)
   unbind_to (roots, Qnil);
 }
 
-/* Commit the text and any decoded charset or composition intervals.
-   The caller has prepared the destination and owns the hooks.  */
-void
-insert_decoded_output (struct buffer *work, Lisp_Object output, bool before_markers)
-{
-  ptrdiff_t chars = BUF_Z (work) - BEG;
-  if (!chars)
-    return;
-  if (NILP (output))
-    insert_encoded_bytes (work, before_markers);
-  else
-    insert_decoded_snapshot (output, before_markers);
-  if (buffer_intervals (work))
-    graft_intervals_into_buffer (copy_intervals (buffer_intervals (work), BEG, chars),
-                                 PT, chars, current_buffer, false);
-}
-
 /* Insert an already validated version at point without
    advancing point.  The caller owns preparation and change hooks.
    An empty destination can acquire its first root here, including
@@ -1510,100 +1500,15 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
   return unbind_to (refs, candidate);
 }
 
-/* The initial run is still private to the editor.  Freeze it before
-   exposing it to the legacy readers and writers.  */
-static Lisp_Object
-freeze_gap_input (ptrdiff_t bytes, size_t characters)
-{
-  /* A coding probe can edit the temporary unibyte input, invalidating
-     the empty root.  This complete run needs no previous version.  */
-  eassert (Z == BEG);
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    return Qnil;
-  struct Lisp_Snapshot *next
-    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t allocated;
-  const unsigned char *data = GAP_END_ADDR - bytes;
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-  struct buffer_text *text = current_buffer->text;
-  if (bytes >= BUFFER_VIEW_DEFER_THRESHOLD && text->mapped_bytes)
-    {
-      eassert (Z == BEG && GPT == BEG);
-      next->rope = take_buffer_mapping (0, data - text->beg, bytes,
-                                        characters, &allocated, false);
-    }
-  else
-#endif
-    {
-      next->rope = emacs_rope_from_utf8 (data, bytes, &allocated);
-      if (next->rope && characters != SIZE_MAX
-          && emacs_rope_end (next->rope).character != characters)
-        return Qnil;
-    }
-  if (!next->rope)
-    {
-      if (allocated == SIZE_MAX)
-        memory_full (bytes);
-      return Qnil;
-    }
-  consing_until_gc -= (ptrdiff_t) allocated;
-  Lisp_Object candidate;
-  XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
-  return candidate;
-}
-
-/* Leave the input untouched if it needs the general decoder.  */
-ptrdiff_t
-try_insert_utf8_from_gap (ptrdiff_t bytes, bool before_markers)
-{
-  if (Z != BEG)
-    return -1;
-  Lisp_Object candidate = freeze_gap_input (bytes, SIZE_MAX);
-  if (NILP (candidate))
-    return -1;
-  ptrdiff_t chars = emacs_rope_end (XSNAPSHOT (candidate)->rope).character;
-  commit_decoded_run (chars, bytes, DECODED_TAIL, before_markers, candidate, false);
-  return chars;
-}
 #endif
 
-/* Insert a sequence of NCHARS chars which occupy NBYTES bytes
-   starting at GAP_END_ADDR - NBYTES (if text_at_gap_tail) and at
-   GPT_ADDR (if not text_at_gap_tail).
-
-  If BEFORE_MARKERS is true, insert before markers.  At the moment only
-  read_and_insert_process_output in process.c sets this to true.  */
-
+/* Legacy encoders write a contiguous result into their work buffer.  */
 void
-insert_from_gap (ptrdiff_t nchars, ptrdiff_t nbytes, bool text_at_gap_tail,
-		 bool before_markers)
+commit_encoded_output (ptrdiff_t chars, ptrdiff_t bytes, bool before_markers)
 {
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    nchars = nbytes;
-
-  /* No need to call prepare_to_modify_buffer, since this is called
-     from places that replace some region with a different text, so
-     prepare_to_modify_buffer was already called by the deletion part
-     of this dance.  */
-#ifdef EMACS_CORE
-  /* decode_coding_gap leaves a complete decoded run at the tail.
-     Head writes can be intermediate decoder chunks.  Do not index
-     those chunks individually.  */
-  Lisp_Object candidate = Qnil;
-  if (text_at_gap_tail && Z == BEG)
-    candidate = freeze_gap_input (nbytes, nchars);
-  else if (text_at_gap_tail)
-    {
-      struct Lisp_Snapshot *next = begin_buffer_edit ();
-      if (next)
-        candidate = build_buffer_edit (next, GPT, GPT, GAP_END_ADDR - nbytes,
-                                       nbytes, nchars);
-    }
-#else
-  Lisp_Object candidate = Qnil;
-#endif
-  commit_decoded_run (nchars, nbytes, text_at_gap_tail ? DECODED_TAIL : DECODED_HEAD,
-                      before_markers, candidate, false);
+    chars = bytes;
+  commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil, false);
 }
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the

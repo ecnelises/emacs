@@ -3700,6 +3700,99 @@
               (when (eq kind 'decoded)
                 (should (internal--buffer-view-deferred-p))))))))))
 
+(ert-deftest core-snapshot-file-private-input ()
+  ;; A general decoder must run against the actual destination.  An edit
+  ;; during hook binding invalidates the original publication point.
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'japanese-shift-jis-unix)
+          (coding-system-for-read 'japanese-shift-jis-unix)
+          (disable-ascii-optimization t))
+      (write-region "漢字" nil path nil 'silent)
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (buffer-enable-undo)
+        (let* ((target (current-buffer))
+               (old (internal--buffer-snapshot))
+               seen
+               (watcher
+                (lambda (_ value op _where)
+                  (when (and (eq target (current-buffer)) value (eq op 'let)
+                             (eq buffer-undo-list t) (not seen))
+                    (setq seen t)
+                    (should (internal--buffer-view-deferred-p))
+                    (garbage-collect)
+                    (save-excursion (insert "!"))))))
+          (unwind-protect
+              (progn
+                (add-variable-watcher 'inhibit-modification-hooks watcher)
+                (should-error (insert-file-contents path)))
+            (remove-variable-watcher 'inhibit-modification-hooks watcher))
+          (should seen)
+          (should (equal "前後" (internal--snapshot-copy-text old)))
+          (should (equal "前!後" (buffer-string)))
+          (should-not (eq buffer-undo-list t))
+          (should (= 2 (cadr (insert-file-contents path))))
+          (should (equal "前漢字!後" (buffer-string)))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal "前!後" (buffer-string))))))))
+
+(ert-deftest core-snapshot-file-publication-point ()
+  (ert-with-temp-file path
+    (write-region "input" nil path nil 'silent)
+    (dolist (coding-system-for-read '(utf-8-unix iso-latin-1-unix))
+      (with-temp-buffer
+        (insert "前後")
+        (goto-char 2)
+        (let* ((old (internal--buffer-snapshot))
+               (target (current-buffer))
+               ;; The first set is part of prepare_to_modify_buffer.
+               (sets 0)
+               (watcher (lambda (_ value op _where)
+                          (when (and (eq op 'set) value (eq target (current-buffer))
+                                     (= 2 (cl-incf sets)))
+                            (goto-char (point-max))))))
+          (unwind-protect
+              (progn
+                (add-variable-watcher 'deactivate-mark watcher)
+                (should-error (insert-file-contents path)))
+            (remove-variable-watcher 'deactivate-mark watcher))
+          (should (= (point) (point-max)))
+          (should (equal "前後" (buffer-string)))
+          (should (equal "前後" (internal--snapshot-copy-text old))))))))
+
+(ert-deftest core-snapshot-file-signature-at-eof ()
+  (ert-with-temp-file path
+    (let ((coding-system-for-write 'no-conversion)
+          (coding-system-for-read 'utf-8-auto))
+      (dolist (bytes (list (unibyte-string #xef) (unibyte-string #xef #xbb)))
+        (write-region bytes nil path nil 'silent)
+        (with-temp-buffer
+          (should (= (length bytes) (cadr (insert-file-contents path))))
+          (should (eq last-coding-system-used 'utf-8))
+          (should (equal bytes (encode-coding-string (buffer-string) 'utf-8-unix))))))))
+
+(ert-deftest core-snapshot-file-probe-same-length ()
+  (ert-with-temp-file path
+    (dolist (bytes '(19 1048581))
+      (let ((coding-system-for-write 'no-conversion)
+            (coding-system-for-read nil)
+            (set-auto-coding-function
+             (lambda (_file size)
+               (should (= bytes size))
+               (goto-char 3)
+               (delete-char 1)
+               (insert "z")
+               (narrow-to-region 2 5)
+               (garbage-collect)
+               'utf-8-unix)))
+        (write-region (make-string bytes ?a) nil path nil 'silent)
+        (with-temp-buffer
+          (should (= bytes (cadr (insert-file-contents path))))
+          (should (= bytes (buffer-size)))
+          (should (equal "aazaa" (buffer-substring 1 6)))
+          (should (= ?a (char-before (point-max)))))))))
+
 (ert-deftest core-snapshot-file-staged-codecs ()
   (ert-with-temp-file path
     (dolist (coding '(no-conversion raw-text-unix raw-text-dos raw-text-mac

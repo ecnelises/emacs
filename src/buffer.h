@@ -208,12 +208,12 @@ enum { GAP_BYTES_DFL = 2000 };
 #if (defined EMACS_CORE && !defined USE_MMAP_FOR_BUFFERS \
      && !defined REL_ALLOC && !defined BYTE_COMBINING_DEBUG)
 /* The malloc backend can discard the layout while retaining its capacity.  */
-extern const unsigned char *detach_decoder_input (ptrdiff_t);
 extern void discard_buffer_view (struct buffer *);
 extern void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
 # define HAVE_DEFERRED_BUFFER_VIEW 1
 # if defined __APPLE__ || defined __linux__
 #  define HAVE_MAPPED_BUFFER_VIEW 1
+extern void copy_editor_mapping (unsigned char *, const unsigned char *, size_t);
 extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
                                              size_t, size_t);
 # endif

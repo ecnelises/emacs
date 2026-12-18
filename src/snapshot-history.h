@@ -119,7 +119,6 @@ buffer_edit_needs_copy (void)
 extern void write_pinned_range (const struct emacs_rope *, ptrdiff_t, ptrdiff_t);
 extern void insert_snapshot_text (Lisp_Object);
 extern void replace_converted_range (ptrdiff_t, ptrdiff_t, Lisp_Object);
-extern void insert_decoded_output (struct buffer *, Lisp_Object, bool);
 extern void insert_encoded_unibyte (Lisp_Object, size_t, size_t,
                                      struct emacs_unicode_output, unsigned,
                                      ptrdiff_t, bool);

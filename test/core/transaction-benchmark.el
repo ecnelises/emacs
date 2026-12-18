@@ -2784,4 +2784,24 @@ Run from the repository root with Chez available."
                            (if bad "bad" "good") ms (buffer-modified-p)
                            (length buffer-undo-list)))))))))
 
+(defun core-benchmark-probe-read (kib)
+  "Read KIB KiB through a Lisp coding probe into an empty document."
+  (let* ((text (make-string (* kib 512) ?é))
+         (coding-system-for-write 'utf-8-unix)
+         (coding-system-for-read nil)
+         (set-auto-coding-function (lambda (&rest _) 'utf-8-unix))
+         (file (make-temp-file "probe-" nil nil text))
+         samples)
+    (unwind-protect
+        (dotimes (_ 7)
+          (with-temp-buffer
+            (garbage-collect)
+            (let ((start (current-time)))
+              (insert-file-contents file)
+              (push (* 1000 (float-time (time-since start))) samples))
+            (unless (equal (buffer-string) text)
+              (error "Incorrect probe result"))))
+      (delete-file file))
+    (princ (format "%d KiB probe median %.3f ms\n" kib (nth 3 (sort samples #'<))))))
+
 ;;; transaction-benchmark.el ends here

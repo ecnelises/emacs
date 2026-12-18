@@ -897,10 +897,7 @@ coding_set_source (struct coding_system *coding)
     {
       struct buffer *buf = XBUFFER (coding->src_object);
 
-      if (coding->src_pos < 0)
-	coding->source = BUF_GAP_END_ADDR (buf) + coding->src_pos_byte;
-      else
-	coding->source = BUF_BYTE_ADDRESS (buf, coding->src_pos_byte);
+      coding->source = BUF_BYTE_ADDRESS (buf, coding->src_pos_byte);
     }
   else if (STRINGP (coding->src_object))
     {
@@ -6475,10 +6472,12 @@ adjust_coding_eol_type (struct coding_system *coding, int eol_seen)
 
 /* Detect how a text specified in CODING is encoded.  If a coding
    system is detected, update fields of CODING by the detected coding
-   system.  */
+   system.  MAY_CONTINUE allows process input to carry a partial signature
+   to the next read.  File and region probes always have a fixed extent.  */
 
 static void
-detect_coding (struct coding_system *coding, struct text_reader *reader)
+detect_coding (struct coding_system *coding, struct text_reader *reader,
+               bool may_continue)
 {
   ptrdiff_t src, src_end;
   unsigned int saved_mode = coding->mode;
@@ -6695,8 +6694,7 @@ detect_coding (struct coding_system *coding, struct text_reader *reader)
 	= AREF (CODING_ID_ATTRS (coding->id), coding_attr_utf_bom);
       /* A split signature is inconclusive.  Keep detection enabled
          while the UTF-8 decoder carries the prefix to the next read.  */
-      if (!reader && NILP (coding->src_object)
-          && !(coding->mode & CODING_MODE_LAST_BLOCK)
+      if (may_continue
           && src_end > 0 && src_end < 3 && input.data[0] == UTF_8_BOM_1
           && (src_end == 1 || input.data[1] == UTF_8_BOM_2))
         return;
@@ -8161,8 +8159,8 @@ encode_coding (struct coding_system *coding)
   } while (coding->consumed_char < coding->src_chars);
 
   if (BUFFERP (coding->dst_object) && coding->produced_char > 0)
-    insert_from_gap (coding->produced_char, coding->produced, 0,
-		     coding->insert_before_markers);
+    commit_encoded_output (coding->produced_char, coding->produced,
+                           coding->insert_before_markers);
 
   SAFE_FREE ();
 }
@@ -8277,24 +8275,54 @@ begin_file_decode (void)
     }
 }
 
-/* Decode the *last* BYTES of the gap and insert them at point.
-   Return the conversion to run after publication in the target buffer.
-   Detection can select a callback even for initially undecided input.  */
+#ifdef EMACS_CORE
+/* Validate external bytes before publishing them.  A failed validation
+   leaves INPUT intact for the ordinary, byte-preserving decoder.  */
+static ptrdiff_t
+publish_file_utf8 (struct file_decode_input *input, ptrdiff_t start,
+                   ptrdiff_t bytes, bool before_markers)
+{
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (input->mapped)
+    {
+      part->rope = emacs_rope_take_mapping (input->data, input->mapped, 0,
+                                            start, bytes, SIZE_MAX, &allocated);
+      if (part->rope)
+        *input = (struct file_decode_input) {0};
+    }
+  else
+#endif
+    part->rope = emacs_rope_from_utf8 (input->data + start, bytes, &allocated);
+  if (!part->rope)
+    {
+      if (allocated == SIZE_MAX)
+        memory_full (bytes);
+      return -1;
+    }
+  ptrdiff_t chars = emacs_rope_end (part->rope).character;
+  insert_decoded_snapshot (detached_snapshot (part, allocated), before_markers);
+  return chars;
+}
+#endif
+
+/* The caller owns the input across detection, conversion and Lisp exits.
+   Return the post-read conversion to run on the published text.  */
 Lisp_Object
-decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
+decode_file_input (struct coding_system *coding, struct file_decode_input *input,
+                   ptrdiff_t bytes)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object attrs;
-
-  eassert (GPT_BYTE == PT_BYTE);
-
-  coding->src_object = Fcurrent_buffer ();
-  coding->src_chars = bytes;
-  coding->src_bytes = bytes;
-  coding->src_pos = -bytes;
-  coding->src_pos_byte = -bytes;
+  ptrdiff_t start = 0;
+  coding->source = bytes ? input->data : (const unsigned char *) "";
+  coding->src_object = Qnil;
+  coding->src_chars = coding->src_bytes = bytes;
+  coding->src_pos = coding->src_pos_byte = 0;
   coding->src_multibyte = false;
-  coding->dst_object = coding->src_object;
+  coding->dst_object = Fcurrent_buffer ();
   coding->dst_pos = PT;
   coding->dst_pos_byte = PT_BYTE;
   eassert (coding->dst_multibyte
@@ -8304,7 +8332,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
   coding->detected_utf8_bytes = coding->detected_utf8_chars = -1;
   coding->eol_seen = EOL_SEEN_NONE;
   if (CODING_REQUIRE_DETECTION (coding))
-    detect_coding (coding, NULL);
+    detect_coding (coding, NULL, false);
   attrs = CODING_ID_ATTRS (coding->id);
   bool identity = !disable_ascii_optimization && !coding->src_multibyte
     && !NILP (CODING_ATTR_ASCII_COMPAT (attrs))
@@ -8317,16 +8345,17 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
       && EQ (CODING_ID_EOL_TYPE (coding->id), Qunix)
       && CODING_UTF_8_BOM (coding) == utf_without_bom)
     {
-      ptrdiff_t n = try_insert_utf8_from_gap (bytes, coding->insert_before_markers);
+      ptrdiff_t n = publish_file_utf8 (input, 0, bytes, coding->insert_before_markers);
       if (n >= 0)
         {
+          coding->source = NULL;
           coding->produced = bytes;
           coding->produced_char = n;
           return CODING_ATTR_POST_READ (attrs);
         }
     }
 #endif
-  if (identity && NILP (CODING_ATTR_POST_READ (attrs)))
+  if (identity && bytes && NILP (CODING_ATTR_POST_READ (attrs)))
     {
       ptrdiff_t chars = coding->head_ascii;
       if (chars < 0)
@@ -8342,7 +8371,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 	      else
 		chars = check_utf_8 (coding);
 	      if (CODING_UTF_8_BOM (coding) != utf_without_bom
-		  && coding->head_ascii == 0
+		  && coding->head_ascii == 0 && bytes >= 3
 		  && coding->source[0] == UTF_8_BOM_1
 		  && coding->source[1] == UTF_8_BOM_2
 		  && coding->source[2] == UTF_8_BOM_3)
@@ -8350,6 +8379,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 		  chars--;
 		  bytes -= 3;
 		  coding->src_bytes -= 3;
+                  start = 3;
 		}
 	    }
 	  else
@@ -8367,7 +8397,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 	    }
 	  if (EQ (eol_type, Qmac))
 	    {
-	      unsigned char *src_end = GAP_END_ADDR;
+	      unsigned char *src_end = input->data + start + bytes;
 	      unsigned char *src = src_end - coding->src_bytes;
 
 	      while (src < src_end)
@@ -8378,7 +8408,7 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 	    }
 	  else if (EQ (eol_type, Qdos))
 	    {
-	      unsigned char *src = GAP_END_ADDR;
+	      unsigned char *src = input->data + start + bytes;
 	      unsigned char *src_beg = src - coding->src_bytes;
 	      unsigned char *dst = src;
 	      ptrdiff_t diff;
@@ -8390,29 +8420,29 @@ decode_coding_gap (struct coding_system *coding, ptrdiff_t bytes)
 		    src--;
 		}
 	      diff = dst - src;
+              start += diff;
 	      bytes -= diff;
 	      chars -= diff;
 	    }
 	  coding->produced = bytes;
 	  coding->produced_char = chars;
-	  insert_from_gap (chars, bytes, 1, coding->insert_before_markers);
+	  coding->source = NULL;
+#ifdef EMACS_CORE
+          if (bytes && coding->dst_multibyte
+              && (Z == BEG || buffer_storage_rope (current_buffer))
+              && publish_file_utf8 (input, start, bytes,
+                                    coding->insert_before_markers) >= 0)
+            return Qnil;
+#endif
+          if (bytes)
+            insert_decoded_bytes (input->data + start, chars, bytes,
+                                  coding->insert_before_markers);
 	  return Qnil;
 	}
     }
   code_conversion_save (0, 0);
 
   coding->mode |= CODING_MODE_LAST_BLOCK;
-  /* Binding decoder hooks can collect, edit or discard the layout.
-     Finish borrowing the staging area before running any of them.  */
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  coding->source = detach_decoder_input (coding->src_bytes);
-#else
-  unsigned char *input = record_xmalloc (max (1, coding->src_bytes));
-  memcpy (input, GAP_END_ADDR - coding->src_bytes, coding->src_bytes);
-  coding->source = input;
-#endif
-  coding->src_object = Qnil;
-  coding->src_pos = coding->src_pos_byte = 0;
   begin_file_decode ();
   decode_coding (coding, NULL);
   coding->source = NULL;
@@ -8575,7 +8605,7 @@ coding_resolve_utf16_file (struct coding_system *coding,
   coding->source = prefix;
   coding->src_multibyte = false;
   coding->src_chars = coding->src_bytes = bytes;
-  detect_coding (coding, NULL);
+  detect_coding (coding, NULL, false);
   coding->source = NULL;
   if (!coding_can_read_utf16 (coding))
     return false;
@@ -9040,14 +9070,6 @@ decode_raw_fragment (struct coding_system *coding)
   return fragment;
 }
 
-/* Stage file input separately from the destination.  Post-read
-   callbacks run after publication.  */
-bool
-coding_can_stage_file (void)
-{
-  return !BASE_EQ (Fcurrent_buffer (), Vcode_conversion_reused_workbuf);
-}
-
 /* Retain immutable leaves across conversion and destination hooks.
    A movable source needs a private copy of just the selected bytes.
    INPUT and OWNER belong to the caller until the conversion unwinds.  */
@@ -9076,14 +9098,14 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
       if (coding->src_bytes)
         {
           if (detect)
-            detect_coding (coding, input);
+            detect_coding (coding, input, false);
           return input;
         }
       coding->src_pos = coding->src_pos_byte = 0;
       coding->source = (const unsigned char *) "";
     }
   if (detect)
-    detect_coding (coding, NULL);
+    detect_coding (coding, NULL, false);
   return NULL;
 }
 
@@ -9192,7 +9214,7 @@ decode_coding_object (struct coding_system *coding,
         {
           struct text_reader probe = storage_reader_for (current_buffer);
           coding->src_pos_byte = from_byte;
-          detect_coding (coding, &probe);
+          detect_coding (coding, &probe, false);
           /* With no signature the general decoder uses the configured
              default byte order and keeps the first code unit.  */
           if (coding->decoder == decode_coding_utf_16
@@ -9294,7 +9316,8 @@ decode_coding_object (struct coding_system *coding,
     }
 
   if (!private_input && NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
-    detect_coding (coding, NULL);
+    detect_coding (coding, NULL, NILP (src_object)
+                   && !(coding->mode & CODING_MODE_LAST_BLOCK));
   attrs = CODING_ID_ATTRS (coding->id);
 
 #ifdef EMACS_CORE

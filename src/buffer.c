@@ -5032,6 +5032,22 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
 }
 
 #ifdef HAVE_MAPPED_BUFFER_VIEW
+/* Both allocations start on private page boundaries.  On macOS let
+   the kernel share full pages until the probe writes to its sample.  */
+void
+copy_editor_mapping (unsigned char *dest, const unsigned char *base, size_t used)
+{
+  size_t whole = 0;
+# ifdef __APPLE__
+  size_t page = getpagesize ();
+  whole = used & -page;
+  if (whole && mach_vm_copy (mach_task_self (), (uintptr_t) base, whole,
+                             (uintptr_t) dest) != KERN_SUCCESS)
+    whole = 0;
+# endif
+  memcpy (dest + whole, base + whole, used - whole);
+}
+
 /* Large raw layouts and decoder output use private anonymous pages.
    Leave ownership unchanged on growth failure.  A zero request releases
    an existing mapping.  */
@@ -5066,15 +5082,7 @@ resize_editor_mapping (size_t *mapped, unsigned char *base,
         return NULL;
       if (old)
         {
-          /* Only raw growth needs the old layout, including staged input.  */
-          size_t whole = 0;
-# ifdef __APPLE__
-          whole = used & -page;
-          if (whole && mach_vm_copy (mach_task_self (), (uintptr_t) base, whole,
-                                     (uintptr_t) dest) != KERN_SUCCESS)
-            whole = 0;
-# endif
-          memcpy (dest + whole, base + whole, used - whole);
+          copy_editor_mapping (dest, base, used);
           if (munmap (base, old) != 0)
             emacs_abort ();
         }
@@ -5261,56 +5269,6 @@ release_buffer_layout (struct buffer *b)
 }
 
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-struct decoder_mapping
-{
-  unsigned char *base;
-  size_t size;
-};
-
-static void
-release_decoder_mapping (void *arg)
-{
-  struct decoder_mapping *mapping = arg;
-  if (munmap (mapping->base, mapping->size) != 0)
-    emacs_abort ();
-}
-#endif
-
-/* The caller's unwind scope owns the returned bytes.  Empty buffers
-   can give up the entire allocation, including an anonymous mapping.
-   Otherwise retain only the unpublished input, never the document.  */
-const unsigned char *
-detach_decoder_input (ptrdiff_t bytes)
-{
-  eassert (0 <= bytes && bytes <= GAP_SIZE);
-  if (!bytes)
-    return (const unsigned char *) "";
-  struct buffer_text *text = current_buffer->text;
-  if (Z != BEG || pdumper_object_p (text->beg))
-    {
-      unsigned char *copy = record_xmalloc (bytes);
-      memcpy (copy, GAP_END_ADDR - bytes, bytes);
-      return copy;
-    }
-
-  const unsigned char *input = GAP_END_ADDR - bytes;
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-  if (text->mapped_bytes)
-    {
-      struct decoder_mapping *mapping = record_xmalloc (sizeof *mapping);
-      mapping->base = text->beg;
-      mapping->size = text->mapped_bytes;
-      record_unwind_protect_ptr (release_decoder_mapping, mapping);
-      text->mapped_bytes = 0;
-    }
-  else
-#endif
-    record_unwind_protect_ptr (xfree, text->beg);
-  text->beg = NULL;
-  return input;
-}
-
 void
 discard_buffer_view (struct buffer *b)
 {

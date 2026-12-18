@@ -1388,9 +1388,8 @@ It copies the prefix and suffix around the current split and writes
 the gap and end sentinels before exposing the allocation. Empty text
 needs only the gap and terminator. A raw request can now fail during
 allocation. Changing multibyteness, dumping and partial capture can
-require this path. Pinned raw readers and staged
-decoder input still have physical storage. After a complete tail run
-is frozen, the editor can give its pages to the Rope.
+require this path. Pinned raw readers still require physical storage. File input
+owns a separate allocation whose pages can transfer to the Rope.
 
 #### Empty runtime buffers
 
@@ -1400,8 +1399,7 @@ The first Unicode edit can go directly from the empty root to the
 successor. Changing the mode of an empty buffer updates the revision,
 undo and indirect views without requesting an address. A first raw
 insertion reserves space for the bytes and the terminator together.
-A decoder that has already staged input in an empty buffer retains
-its storage. Bootstrap buffers and allocators without deferred views
+Bootstrap buffers and allocators without deferred views
 still allocate the initial gap.
 
 Elisp code should use `buffer-size` to check for empty text. A new
@@ -1644,8 +1642,7 @@ not peak usage or the cost of forcing all four raw views.
 `install_snapshot` now releases the writable layout on every
 full nonempty publication. This also covers short raw captures and
 same-width edits. Partial snapshots preserve the inaccessible text.
-An empty buffer can still have decoder input staged inside the gap.
-General decoding takes ownership of those bytes before binding hooks.
+General file decoding retains input independently across hook bindings.
 
 The following macOS ARM64 Terminal trials swap two four-byte Han
 characters at opposite ends after forcing a raw read. The current
@@ -3045,13 +3042,12 @@ bytes and 500 ranges against an independent flat string.
 ## Decoded file visits
 
 An initial insertion builds indexed leaves directly from the supplied
-bytes. When the decoder leaves one complete run at the gap tail, the
-writer uses that span before updating the gap and publishes the new
-version before change hooks. For streamed conversions in a full buffer,
+bytes. The writer publishes complete runs from independent storage
+before change hooks. For streamed conversions in a full buffer,
 file insertion captures settled text once if a visit or a previously
 published root requires it. Independent detached loads retain their own
 root. Binary buffers and invalid Unicode cannot supply a Unicode root.
-The gap still holds a second copy of ordinary file contents.
+Ordinary Unicode visits can release the writable layout.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/buffer-load-benchmark.el -f core-benchmark-buffer-load
@@ -3161,8 +3157,8 @@ The encoder tracks character and byte positions separately, including
 during translation lookahead. It reads movable spans when no current
 root is available. For unibyte buffers, at most five bytes of scratch
 space bridge a sequence split by the gap. The general encoder still uses
-blocks of up to 8,388,608 characters. Input decoding and in-place conversions
-can still use the gap as staging space.
+blocks of up to 8,388,608 characters. Legacy encoder output and editable unibyte
+coding samples still require writable views.
 
 Run the following with a CMake Terminal build.
 
@@ -3740,8 +3736,8 @@ and verifies that the retained middle survives release of the old root.
 ### Decoding files into existing Rope buffers
 
 Regular file insertion with a resolved charset, Shift JIS, Big5 or
-ISO-2022 decoder stages input in a private conversion buffer. Earlier
-UTF-16 measurements below describe this staging path before direct
+ISO-2022 decoder uses private byte storage. Earlier UTF-16 measurements
+below describe the conversion buffer implementation before direct
 file decoding. After decoding, the editor checks the target
 revision and inserts the snapshot and decoded intervals at point.
 Malformed bytes can use private mixed leaves. See the reload paths
@@ -3769,10 +3765,10 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 
 For ordinary insertion the Unicode reader builds independent leaves.
 It never needs to inspect the destination bytes. General decoders can
-also use a private work buffer while the destination retains a byte8
+also use private byte storage while the destination retains a byte8
 root. Recheck the destination revision and complete storage before
 publishing the result. Malformed UTF-8 can take this second route and
-retain escapes on both sides of the splice. The work buffer can grow
+retain escapes on both sides of the splice. Temporary storage can grow
 with the input. Decoders requiring direct access can
 still need writable memory. Reload with prefix matching has its own
 eligibility checks.
@@ -3803,14 +3799,10 @@ done
 
 ### Fixed raw, Emacs Mule and CCL file input
 
-All resolved file decoders can now use the same private work buffer
-for ordinary insertions into a Unicode root. A codec needs
-Rope span support only to read directly from a fragmented source.
-File input already arrives in contiguous scratch space. The work
-buffer must remain distinct from the target, including indirect views.
-A decoded Unicode result uses a Rope splice. Raw byte escapes still
-require a writable layout at publication. Ordinary visits keep their separate path.
-The insertion phase of REPLACE can also use this work buffer. Elisp and Scheme APIs are unchanged.
+The benchmarks below measured the earlier private work buffer for
+resolved file decoders. The current implementation retains separate
+input and output allocations and publishes directly into the target.
+See Independent file decoder input for the ownership rules.
 
 The Terminal benchmark inserts 32 KiB of ASCII at the midpoint of
 each document. The table gives ARM64 macOS medians of five insertions
@@ -3849,7 +3841,7 @@ private mixed leaves. Detection for a new, empty buffer
 continues to expose raw bytes to the auto-coding function.
 
 The decoder returns the selected post-read function. Publication and
-release of the work buffer precede that callback. It sees the insertion
+release of the file input precede that callback. It sees the insertion
 in the destination at the original point, with undo disabled during
 conversion. Unwinding adjusts the insertion's undo range even if the
 hook throws. A hook that switches buffers no longer makes the file
@@ -5529,7 +5521,7 @@ deferred writable view.
 ### Decoder mapping ownership
 
 On default macOS and Linux builds, a complete Unicode run of at least
-1 MiB at the gap tail in an empty multibyte buffer can become the
+1 MiB in a private input allocation can become the
 first Rope even when a coding probe has modified the temporary bytes.
 The decoder must have exclusive access to a private anonymous
 mapping. External file mappings and shared memory never qualify.
@@ -5537,8 +5529,7 @@ mapping. External file mappings and shared memory never qualify.
 `emacs_rope_take_mapping` validates UTF-8, checks the character count
 when supplied and finishes the index before accepting ownership.
 Failure leaves every byte with the caller for ordinary decoding.
-On success the editor drops its writable pointer. Only the logical
-gap survives publication. Leaves reference the original addresses,
+On success the reader clears its writable pointer. Leaves reference the original addresses,
 with one shared owner per disjoint 1 MiB window. A leaf spanning a
 seam holds both owners. Unused windows are unmapped immediately and
 each remaining window is released with its last reference. GC charges
@@ -5599,7 +5590,7 @@ invoked a fontification callback that changed it.
 
 The old root describes the entire document until publication.
 `gap-size` is zero immediately after a direct edit. `gap-position` is a
-compatibility hint for the next materialization. Staged decoder bytes, raw
+compatibility hint for the next materialization. Editable coding samples, raw
 edits and buffers lacking a full root still require
 writable storage. Their allocations can scale with document size.
 
@@ -5874,25 +5865,54 @@ a gap mirror for other readers and writers.
 
 ### Independent file decoder input
 
-File detection can examine staged bytes at the end of the gap.
-Before the general decoder binds Lisp hooks it takes ownership of
-the input allocation in an empty buffer. A mapped allocation has an
-unwind record that unmaps it. A nonempty destination or dump-backed
-layout retains its existing bytes and copies only the incoming range.
-The layout can be collected or rebuilt immediately. The outermost
-decode still guards against swapping the destination document. A
-watcher that edits the destination invalidates the conversion.
+The file reader owns raw bytes from the first read through coding
+detection. Regular files use the size estimate as a hint. Short reads,
+growth and nonregular streams use the same bounded read loop. A quit
+on a stream retains its prefix. The input allocation has an unwind
+record and can grow without moving the document. On macOS and Linux,
+allocations of at least 1 MiB use private anonymous mappings. Validated
+UTF-8 can transfer the mapping directly, including an offset for a BOM
+or normalized CRLF. The separate streaming Unicode path still builds
+leaves directly. A rejected UTF-8 candidate leaves input intact.
 
-The general decoder writes to a separate output area. Raw text uses
-one size computation and shares the cursor implementation for Rope
-and contiguous input. The former input and output overlap handling
-and the global restriction on shrinking the layout are gone. Peak
-space for general conversion can now include both input and output.
-A complete UTF-8 Unix input without BOM handling or translation can
-instead become the first root directly, even with a post-read hook.
-The hook runs once on the published text and its changes remain part
-of the insertion's undo record. Interrupted conversion releases owners
-and restores undo recording. It cannot roll back arbitrary hook edits.
+A Lisp coding probe on an empty destination can still inspect, edit
+and narrow a temporary unibyte sample. On macOS the sample can share
+complete mapping pages until a write. Capture probe edits before
+discarding the sample, including same-length changes. Unwinding no
+longer moves the gap to recover contiguous input. A file has a fixed
+extent when detection starts. Only process input may defer selection
+for a split UTF-8 signature.
+
+General conversion writes privately and commits directly to the target,
+including charset and composition intervals. The previous intermediate
+conversion buffer, negative source offsets and tail insertion API have
+been removed. The decoder checks the destination, point and text revision
+across callbacks. A watcher moving point during the final mark update
+or editing during decoder binding now aborts publication. Lisp code
+should use before-change or post-read hooks for intentional edits.
+Watchers of `inhibit-modification-hooks` can see the actual target.
+The ordinary file APIs and Scheme service offsets are unchanged.
+
+Load `test/core/transaction-benchmark.el` in Terminal batch mode. These
+are arm64 macOS medians of three alternating process medians against
+1c91116c59c, with seven samples for empty targets and five for insertions.
+
+| Call | Before ms | After ms |
+|---|---:|---:|
+| `(core-benchmark-decoder-input 4096)` | 1.212 | 1.248 |
+| `(core-benchmark-decoder-input 4096 t)` | 11.851 | 11.458 |
+| `(core-benchmark-probe-read 4096)` | 1.207 | 1.261 |
+| `(core-benchmark-file-decode 4 'device)` | 0.170 | 0.168 |
+| `(core-benchmark-file-decode 4 nil 'japanese-shift-jis)` | 0.042 | 0.046 |
+
+Both insertion benchmarks recorded zero destination materializations.
+The probe and direct UTF-8 samples slowed slightly. Peak space can
+still include a whole input, an editable probe or converted output.
+Stream conversion in bounded blocks and the remaining legacy encoder
+work buffer are open issues. The change does not roll back arbitrary
+Lisp side effects.
+
+#### Earlier ownership measurements
 
 Load `test/core/transaction-benchmark.el` in Terminal batch mode.
 These ARM64 macOS times are medians of three process medians against
@@ -5909,8 +5929,7 @@ post-read hook. The optional `t` forces general conversion.
 | `(core-benchmark-decoder-input 4096 t)` | 9.918 | 10.362 |
 
 The forced 4 MiB case slowed by about 4.5%. Direct publication avoids
-that cost for eligible UTF-8. Other encodings still need work to limit
-the peak allocation and remove the remaining initial gap staging.
+that cost for eligible UTF-8. The measurements above predate the removal of initial gap staging.
 
 ### Reclaiming space after deletion
 
@@ -6089,7 +6108,7 @@ whitespace checker also treats a standalone CR as a break.
    interior deletion can now reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in display invalidation, input decoding and input methods.
+   access in display invalidation, legacy encoders and input methods.
    Remove the gap mirror only after editor transactions, rollback and
    text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

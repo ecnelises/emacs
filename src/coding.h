@@ -692,7 +692,6 @@ extern size_t coding_encode_storage_block (const struct emacs_rope *, size_t *, 
                                            struct emacs_unicode_output *,
                                            unsigned, unsigned char *, size_t);
 extern bool coding_take_storage_output (struct coding_system *, struct emacs_unicode_output *);
-extern bool coding_can_stage_file (void);
 extern bool coding_can_read_utf8 (struct coding_system *);
 extern bool coding_can_read_utf16 (struct coding_system *);
 extern bool coding_resolve_utf16_file (struct coding_system *,
@@ -719,7 +718,14 @@ extern Lisp_Object coding_inherit_eol_type (Lisp_Object, Lisp_Object);
 extern Lisp_Object complement_process_encoding_system (Lisp_Object);
 extern Lisp_Object make_string_from_utf8 (const char *, ptrdiff_t);
 
-extern Lisp_Object decode_coding_gap (struct coding_system *, ptrdiff_t);
+/* Private file input.  A successful Rope adoption clears both fields.  */
+struct file_decode_input
+{
+  unsigned char *data;
+  size_t mapped;
+};
+extern Lisp_Object decode_file_input (struct coding_system *,
+                                      struct file_decode_input *, ptrdiff_t);
 extern void coding_post_read_file (struct coding_system *, Lisp_Object);
 extern void decode_coding_object (struct coding_system *,
                                   Lisp_Object, ptrdiff_t, ptrdiff_t,

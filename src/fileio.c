@@ -4064,7 +4064,7 @@ decide_coding_unwind (Lisp_Object unwind_data)
   if (Z != BEG)
     buffer_view_address (current_buffer);
 
-  /* We're about to "delete" the text by moving it back into the gap.
+  /* We are about to discard the temporary sample.
      So move markers that set-auto-coding might have created to BEG,
      just in case.  */
   adjust_markers_for_delete (BEG, BEG_BYTE, Z, Z_BYTE);
@@ -4081,29 +4081,49 @@ decide_coding_unwind (Lisp_Object unwind_data)
         where the coding-system is `raw-text-unix`).
      Here we choose 2.  */
 
-  /* Probing normally leaves the gap at one end.  A callback can edit
-     the input, so restore a contiguous span at the nearer end.  */
-  bool at_tail = GPT_BYTE - BEG_BYTE < Z_BYTE - GPT_BYTE;
-  if (at_tail)
-    move_gap_both (BEG, BEG_BYTE);
-  else
-    move_gap_both (Z, Z_BYTE);
-  ptrdiff_t inserted = Z_BYTE - BEG_BYTE;
-  GAP_SIZE += inserted;
-  ZV = Z = GPT = BEG;
-  ZV_BYTE = Z_BYTE = GPT_BYTE = BEG_BYTE;
-
-  /* Return both the length and the placement of the input.  */
-  XSETCAR (unwind_data, make_fixnum (inserted));
-  XSETCDR (unwind_data, at_tail ? Qt : Qnil);
+  /* The caller retained the sample, including any probe edits.
+     No bytes need to survive this reset, even on a nonlocal exit.  */
+  reset_coding_sample ();
 
   /* Now we are safe to change the buffer's multibyteness directly.  */
   bset_enable_multibyte_characters (current_buffer, multibyte);
   bset_undo_list (current_buffer, undo_list);
 }
 
-/* Read from a non-regular file, keeping the result across a quit.  */
+/* Keep external bytes independent of editor layouts and Lisp callbacks.
+   The enclosing insert-file-contents frame owns the allocation.  */
+static void
+release_file_input (void *arg)
+{
+  struct file_decode_input *input = arg;
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (input->mapped)
+    resize_editor_mapping (&input->mapped, input->data, 0, 0);
+  else
+#endif
+    xfree (input->data);
+  *input = (struct file_decode_input) {0};
+}
 
+static void
+reserve_file_input (struct file_decode_input *input, ptrdiff_t used,
+                    ptrdiff_t capacity)
+{
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+  if (capacity >= BUFFER_VIEW_DEFER_THRESHOLD)
+    {
+      unsigned char *data = resize_editor_mapping (&input->mapped, input->data,
+                                                   used, capacity);
+      if (!data)
+        memory_full (capacity);
+      input->data = data;
+      return;
+    }
+#endif
+  input->data = xrealloc (input->data, capacity);
+}
+
+/* Read from a non-regular file, keeping the result across a quit.  */
 union read_non_regular
 {
   struct
@@ -4111,10 +4131,7 @@ union read_non_regular
     /* File descriptor to read from.  */
     emacs_fd fd;
 
-    /* If BUF is non-null, read into BUF; otherwise, read into
-       gap + INSERTED (done this way because the gap can relocate).  */
     char *buf;
-    ptrdiff_t inserted;
 
     /* Number of bytes to try to read.  */
     ptrdiff_t bufsize;
@@ -4129,11 +4146,7 @@ read_non_regular (Lisp_Object state)
 {
   union read_non_regular *data = XFIXNUMPTR (state);
   intmax_t nbytes
-    = emacs_fd_read (data->s.fd,
-		     (data->s.buf ? data->s.buf
-		      : ((char *) BEG_ADDR + PT_BYTE - BEG_BYTE
-			 + data->s.inserted)),
-		     data->s.bufsize);
+    = emacs_fd_read (data->s.fd, data->s.buf, data->s.bufsize);
   data->s.result = nbytes < 0 ? -errno : nbytes;
   /* A restarted read may return bytes or EOF with a quit pending.
      Catch it here, before decoder setup can discard the prefix.  */
@@ -4574,14 +4587,10 @@ by calling `format-decode', which see.  */)
   Lisp_Object handler, val, insval, orig_filename, old_undo;
   Lisp_Object p;
   off_t total = 0;
-  bool at_tail = false;
+  struct file_decode_input input = {0};
+  ptrdiff_t capacity = 0;
 #ifdef EMACS_CORE
   Lisp_Object fragment = Qnil;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  Lisp_Object decode_work = Qnil, target = Qnil;
-  specpdl_ref work_depth = SPECPDL_INDEX ();
-  modiff_count target_version = 0;
-#endif
 #endif
   bool regular;
   int save_errno = 0;
@@ -4664,6 +4673,7 @@ by calling `format-decode', which see.  */)
   filename = ENCODE_FILE (filename);
 
   jank_scope (JANK_READ);
+  record_unwind_protect_ptr (release_file_input, &input);
   fd = emacs_fd_open (SSDATA (filename), O_RDONLY, 0);
   if (!emacs_fd_valid_p (fd))
     {
@@ -5394,6 +5404,12 @@ by calling `format-decode', which see.  */)
   if (BASE_EQ (replace, Qunbound))
     del_range (BEGV, ZV);
 
+  /* A variable watcher can run between reading and publication.  Neither
+     a private allocation nor a detached root pins the destination.  */
+  Lisp_Object read_target = Fcurrent_buffer ();
+  modiff_count read_version = CHARS_MODIFF;
+  ptrdiff_t read_point = PT;
+  bool read_multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters));
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Decode into independent Unicode leaves.  The destination may
@@ -5440,111 +5456,54 @@ by calling `format-decode', which see.  */)
             }
         }
     }
-
-  /* Keep the raw input and decoder growth off a rooted document.
-     Streams can grow the private gap across partial reads.  Preserve
-     the short input on quit and publish it before resuming the quit.  */
-  if ((NILP (visit) || !NILP (replace)) && total > 0
-      && !NILP (coding_system) && buffer_storage_rope (current_buffer)
-      && coding_can_stage_file ())
-    {
-      target = Fcurrent_buffer ();
-      target_version = CHARS_MODIFF;
-      work_depth = SPECPDL_INDEX ();
-      decode_work = code_conversion_save (true, true);
-      set_buffer_internal (XBUFFER (decode_work));
-    }
 #endif
-  /* Leave an extra byte for the anchor when staging decoder input.  */
-  ptrdiff_t needed = 0;
-  if (GAP_SIZE <= inserted_estimate)
-    {
-      if (ckd_add (&needed, inserted_estimate, 1))
-        buffer_overflow ();
-    }
-  /* Once input is staged, further growth must preserve the raw gap.  */
-  prepare_insert_space (needed);
-
-  /* Total bytes inserted.  */
+  /* A stat size is only a hint.  Grow private storage for short reads,
+     streams and files that change after the before-change hook.  */
   inserted = 0;
-
-  /* Here, we don't do code conversion in the loop.  It is done by
-     decode_coding_gap after all data are read into the buffer.  */
   {
-    ptrdiff_t gap_size = GAP_SIZE;
     Lisp_Object quit_handler = regular ? Qnil : list1 (Qquit);
 #ifdef EMACS_CORE
     specpdl_ref read_depth = SPECPDL_INDEX ();
     if (!regular)
       record_gc_roots (&quit_handler, 1);
 #endif
-
-    /* With a bounded regular file, read straight into the decoder's
-       input span.  Keep the gap anchor intact.  Streams can grow the
-       gap during reads and must accumulate from its beginning.  */
-    at_tail = regular && 0 < total && total < gap_size
-      && !NILP (BVAR (current_buffer, enable_multibyte_characters));
     while (inserted < total)
       {
-	char *buf;
-	ptrdiff_t bufsize, this;
-	if (gap_size < total - inserted && gap_size < sizeof read_buf)
-	  {
-	    buf = read_buf;
-	    bufsize = sizeof read_buf;
-	  }
-	else
-	  {
-	    buf = (char *) (at_tail ? GAP_END_ADDR - total : GPT_ADDR);
-	    buf += inserted;
-	    bufsize = min (gap_size, INSERT_READ_SIZE_MAX);
-	  }
-	bufsize = min (bufsize, total - inserted);
-
-	if (!regular)
-	  {
-            union read_non_regular data
-              = {{fd, buf == read_buf ? buf : NULL, inserted, bufsize, 0}};
+        if (inserted == capacity)
+          {
+            ptrdiff_t limit = min (total, BUF_BYTES_MAX - Z_BYTE);
+            if (limit <= inserted)
+              buffer_overflow ();
+            ptrdiff_t grow = capacity ? max (capacity / 2, sizeof read_buf)
+              : max (inserted_estimate, (off_t) sizeof read_buf);
+            capacity += min (grow, limit - capacity);
+            reserve_file_input (&input, inserted, capacity);
+          }
+        char *buf = (char *) input.data + inserted;
+        ptrdiff_t bufsize = min (capacity - inserted, INSERT_READ_SIZE_MAX);
+        ptrdiff_t bytes;
+        if (!regular)
+          {
+            union read_non_regular data = {{fd, buf, bufsize, 0}};
             if (NILP (internal_condition_case_1
                       (read_non_regular, make_pointer_integer (&data),
                        quit_handler, read_non_regular_quit)))
               read_quit = -1;
-            this = data.s.result;
-	  }
-	else
-	  /* Allow quitting out of the actual I/O.  We don't make text
-	     part of the buffer until all the reading is done, so a
-	     C-g here doesn't do any harm: though the data read are discarded,
-	     the original data is still in the input file.  */
-	  {
-	    this = emacs_fd_read (fd, buf, bufsize);
-	    if (this < 0)
-	      this = -errno;
-	  }
-
-	if (this <= 0)
-	  {
-            if (this < 0)
-              read_quit = -this;
-	    break;
-	  }
-
-	if (buf == read_buf)
-	  {
-	    if (gap_size < this)
-	      {
-		/* Size estimate was low.  Make the gap at least 50% larger,
-		   and big enough so that the next loop iteration will
-		   use the gap directly instead of copying via read_buf.  */
-		make_gap (max (GAP_SIZE >> 1,
-			       this - gap_size + sizeof read_buf));
-		gap_size = GAP_SIZE - inserted;
-	      }
-	    memcpy (BEG_ADDR + PT_BYTE - BEG_BYTE + inserted,
-		    read_buf, this);
-	  }
-	gap_size -= this;
-	inserted += this;
+            bytes = data.s.result;
+          }
+        else
+          {
+            bytes = emacs_fd_read (fd, buf, bufsize);
+            if (bytes < 0)
+              bytes = -errno;
+          }
+        if (bytes <= 0)
+          {
+            if (bytes < 0)
+              read_quit = -bytes;
+            break;
+          }
+        inserted += bytes;
         if (read_quit)
           break;
       }
@@ -5554,16 +5513,10 @@ by calling `format-decode', which see.  */)
 #endif
   }
 
-  /* EOF can arrive early if the file shrank after stat.  */
-  if (at_tail && inserted && inserted < total && !read_quit)
-    memmove (GAP_END_ADDR - inserted, GAP_END_ADDR - total, inserted);
-
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (!NILP (decode_work))
-    set_buffer_internal (XBUFFER (target));
  input_read:
 #endif
-  /* Reading into the gap or Rope has finished.  If nothing was
+  /* Reading the input has finished.  If nothing was
      read, undo marking the buffer modified.  */
 
   if (inserted == 0)
@@ -5580,6 +5533,10 @@ by calling `format-decode', which see.  */)
 
   if (0 < read_quit)
     report_file_errno ("Read error", orig_filename, read_quit);
+  if (!EQ (read_target, Fcurrent_buffer ()) || read_version != CHARS_MODIFF
+      || read_point != PT
+      || read_multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    error ("Destination changed while reading file");
 
  notfound:
 
@@ -5613,8 +5570,10 @@ by calling `format-decode', which see.  */)
 	  bset_undo_list (current_buffer, Qt);
 	  record_unwind_protect (decide_coding_unwind, unwind_data);
 
-          /* Make the text read part of the buffer.  */
-          insert_from_gap_1 (inserted, inserted, at_tail);
+          /* Only Lisp detection needs an editable unibyte sample.  */
+          if (inserted)
+            expose_coding_sample (input.data, inserted);
+          modiff_count probe_version = CHARS_MODIFF;
 
 	  if (inserted > 0 && ! NILP (Vset_auto_coding_function))
 	    {
@@ -5635,12 +5594,18 @@ by calling `format-decode', which see.  */)
 	      if (CONSP (coding_system))
 		coding_system = XCAR (coding_system);
 	    }
-          /* Move the text back to the gap.  */
-	  unbind_to (count1, Qnil);
-          if (!EQ (destination, Fcurrent_buffer ()))
+          if (NILP (Fbuffer_live_p (destination)))
             error ("Buffer killed during file coding detection");
-          inserted = XFIXNUM (XCAR (unwind_data));
-          at_tail = !NILP (XCDR (unwind_data));
+          set_buffer_internal (XBUFFER (destination));
+          if (probe_version != CHARS_MODIFF || inserted != Z_BYTE - BEG_BYTE
+              || !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+            {
+              inserted = Z_BYTE - BEG_BYTE;
+              if (inserted > capacity)
+                reserve_file_input (&input, 0, inserted);
+              buffer_copy_bytes (current_buffer, BEG_BYTE, Z_BYTE, input.data);
+            }
+          unbind_to (count1, Qnil);
         }
 
       if (NILP (coding_system))
@@ -5682,49 +5647,23 @@ by calling `format-decode', which see.  */)
       inserted = XSNAPSHOT (fragment)->characters;
       goto decoded_input;
     }
-  if (!NILP (decode_work))
-    set_buffer_internal (XBUFFER (decode_work));
 #endif
-  eassert (PT == GPT);
   Lisp_Object post_read = Qnil;
-
   coding.dst_multibyte
     = !NILP (BVAR (current_buffer, enable_multibyte_characters));
   if (CODING_MAY_REQUIRE_DECODING (&coding)
       && (inserted > 0 || CODING_REQUIRE_FLUSHING (&coding)))
     {
-      if (!at_tail && inserted)
-        memmove (GAP_END_ADDR - inserted, GPT_ADDR, inserted);
-      post_read = decode_coding_gap (&coding, inserted);
+      post_read = decode_file_input (&coding, &input, inserted);
       inserted = coding.produced_char;
       coding_system = CODING_ID_NAME (coding.id);
     }
   else if (inserted > 0)
     {
-      /* Make the text read part of the buffer.  */
-      eassert (NILP (BVAR (current_buffer, enable_multibyte_characters)));
-      insert_from_gap (inserted, inserted, at_tail, false);
+      eassert (!coding.dst_multibyte);
+      insert_decoded_bytes (input.data, inserted, inserted, false);
     }
-
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (!NILP (decode_work))
-    {
-      eassert (inserted == Z - BEG);
-      if (!NILP (post_read))
-        record_gc_roots (&post_read, 1);
-      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
-      if (NILP (Fbuffer_live_p (target)))
-        error ("Buffer killed while decoding file");
-      set_buffer_internal (XBUFFER (target));
-      if (CHARS_MODIFF != target_version || !buffer_storage_rope (current_buffer))
-        error ("Buffer changed while decoding file");
-      coding.dst_pos = PT;
-      coding.dst_pos_byte = PT_BYTE;
-      insert_decoded_output (XBUFFER (decode_work), output,
-                             coding.insert_before_markers);
-      post_read = unbind_to (work_depth, post_read);
-    }
-#endif
+  release_file_input (&input);
   if (!NILP (post_read))
     {
       coding_post_read_file (&coding, post_read);
