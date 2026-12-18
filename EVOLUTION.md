@@ -7880,6 +7880,51 @@ The extra rectangles may increase blit counts. These measurements
 cover replay eligibility and pixels only. The source surface still
 validates ink, and long mixed lines can fall back to surface copies.
 
+### Atlas coverage for composed text and default cells
+
+The mac-ct producer now records automatically composed monochrome
+glyphs at their existing positions. It skips main-thread raster reuse
+for compositions, since base glyphs and marks may come from separate
+draws. The render queue checks the resulting masks and colors against
+the final surface. Synthetic styling and overlapping ink remain subject
+to the existing exclusions. Normal cells also carry their background
+bounds even when they use the default face color. This lets the atlas
+own blank cells and solid margins within its existing pixel budget.
+Public Elisp and Scheme interfaces are unchanged.
+
+For a control at 9c28524eb3f use the same updated cocoa-metal.el,
+cocoa-scroll.el and cocoa-smoke.el. Run the following in both builds.
+
+```sh
+cmake --build out/cocoa --target bench-cocoa-input
+cmake --build out/cocoa --target bench-cocoa-scroll
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+The benchmarks report deltas for completed frames. A candidate is a
+recorded run. Accepted glyph counts include spaces and repeated draws.
+
+| Workload | Candidates | Accepted runs before → after | Glyphs before → after | Additional background pixels |
+|---|---:|---:|---:|---:|
+| 60 mixed-script keys | 272 | 78 → 181 | 81 → 184 | 55,246 |
+| 120 one-line steps at 60 Hz | 1,775 | 622 → 735 | 659 → 772 | 293,582 |
+| 120 one-line steps at 120 Hz | 1,775 | 622 → 735 | 659 → 772 | 293,582 |
+
+These are coverage measurements on macOS arm64 with a 597 × 508
+point window. In this single pair of runs, scroll encode P95 at 60
+and 120 requests per second was 0.365/0.312 ms before and 0.426/0.284
+ms after. GPU P95 was 0.312/0.334 and 0.239/0.244 ms respectively.
+No visible presentation samples were available. Additional validation
+can cost encode time and these runs cannot establish a frame rate win.
+
+The composition test changes the foreground of 24 decomposed accented
+letters after draining setup. In isolation the control reported two
+candidate runs and zero accepted glyphs. Verification now reports 27
+candidates and 25 accepted glyphs with no readback errors. The totals
+can include adjacent redraws. The test requires an actual two-character
+composition and at least 20 accepted glyphs. Complex shaping, multiple
+overlapping marks and arbitrary ligatures still require broader testing.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

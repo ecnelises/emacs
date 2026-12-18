@@ -3342,24 +3342,26 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
       bool color = macfont_info->color_bitmap_p;
       double recording_scale = color ? fabs (CGContextGetCTM (context).a) : scale;
       if (recording_scale > 0 && s->hl == DRAW_NORMAL_TEXT && !s->padding_p
-          && (!automatic || color) && !macfont_info->synthetic_italic_p
+          && !macfont_info->synthetic_italic_p
           && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
         {
           EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
           EmacsMetalRecorder *runs = [layer glyphRunsForContext:context];
           if (runs)
             {
-              /* Overlap draws can have a two-rectangle clip.  */
-              EmacsMetalPresenter *presenter = (color || s->for_overlaps) ? nil
+              /* Compositions may draw marks in separate calls and
+                 overlap draws can have a two-rectangle clip.  Leave
+                 both to native rasterization, then validate the atlas
+                 against the complete frame on the render queue.  */
+              EmacsMetalPresenter *presenter = (color || automatic || s->for_overlaps) ? nil
                 : [layer metalPresenter];
               uint64_t ink = (uint32_t) NS_FACE_FOREGROUND (face)
                 | ((uint64_t) ns_use_srgb_colorspace << 32);
-              /* Selection overlays have already been merged into the face.
-                 Preserve the full run, including leading and trailing space.  */
+              /* Blank glyphs have no ink bounds.  Offer the full cell
+                 even on the default background.  The atlas checks
+                 margins against the final pixels before reserving them.  */
               CGRect backdrop = CGRectZero;
-              struct face *base = FRAME_DEFAULT_FACE (f);
-              if ((color || (base && face->background != base->background))
-                  && !s->for_overlaps && !s->stippled_p)
+              if (!s->for_overlaps && !s->stippled_p)
                 backdrop = CGRectMake (s->x, s->y, s->width, s->height);
               drawn = emacs_metal_record (runs, presenter, context, ink,
                                           macfont_info->macfont, recording_scale,

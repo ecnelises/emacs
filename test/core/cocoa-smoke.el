@@ -1175,6 +1175,34 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-metal-composition ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil mode-line-format nil)
+      (redisplay t)
+      (core-cocoa-drain-atlas)
+      (insert (propertize (apply #'concat (make-list 24 "e\u0301"))
+                          'face '(:family "Menlo" :height 125 :background "white" :foreground "red")))
+      (goto-char 1)
+      (redraw-frame)
+      (redisplay t)
+      (core-cocoa-drain-atlas)
+      ;; Repaint just the composed text after draining the initial frame.
+      (put-text-property 1 (point-max) 'face
+                         '(:family "Menlo" :height 125 :background "white" :foreground "black"))
+      (let ((before (core-cocoa-metal-probe)))
+        (force-window-update (selected-window))
+        (redisplay t)
+        (let ((after (core-cocoa-drain-atlas before)))
+          (core-metal-report-glyphs "Composition" before after)
+          (should (= (cadr (find-composition 1)) 3))
+          (should (zerop (core-metal-errors after)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after))))
+          (should (>= (- (core-metal-glyphs after) (core-metal-glyphs before)) 20)))))))
+
 (ert-deftest core-cocoa-mixed-window-atlas ()
   (save-window-excursion
     (delete-other-windows)
@@ -2258,6 +2286,7 @@
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
+                            core-cocoa-metal-composition
                             core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
                             core-cocoa-metal-wave-changes

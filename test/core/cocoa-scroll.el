@@ -144,6 +144,7 @@
     (core-scroll-breakdown events)
     (when before
       (let ((after (core-cocoa-metal-probe)))
+        (core-metal-report-glyphs "Scroll" before after)
         (princ (format "Scroll partial-repeats=%d unchanged=%d errors=%d\n"
                        (- (core-metal-partial-repeats after) (core-metal-partial-repeats before))
                        (- (core-metal-unchanged after) (core-metal-unchanged before))
@@ -257,7 +258,7 @@
   "Dispatch synthetic mixed-script keys and measure first display."
   (condition-case err
       (let ((keys (apply #'concat (make-list 15 "文a𠀀한")))
-            cursor events started (visible 0) (index 0) slow layouts)
+            before cursor events started (visible 0) (index 0) slow layouts)
         (delete-other-windows)
         (switch-to-buffer (get-buffer-create "*input*"))
         (setq-local mode-line-format nil)
@@ -269,7 +270,8 @@
         (core-cocoa-metal-probe 'scroll-setup)
         (core-scroll-wait 0.5)
         (jank-profiler-reset)
-        (setq cursor (aref (jank-profiler-read) 0))
+        (setq before (core-cocoa-metal-probe)
+              cursor (aref (jank-profiler-read) 0))
         (dotimes (i (length keys))
           (setq started (current-time))
           (execute-kbd-macro (vector (aref keys i)))
@@ -300,6 +302,7 @@
               (when (and frame (= (aref e 0) (plist-get frame :input)))
                 (setq slow index))))
           (core-cocoa-check-input-session summary)
+          (core-metal-report-glyphs "Input" before (core-cocoa-metal-probe))
           (princ (format "Input first four layout self ms=%S\n"
                          (seq-take (nreverse layouts) 4))
                  'external-debugging-output)
