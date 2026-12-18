@@ -2061,7 +2061,7 @@ snapshot API never returns the private root itself.
 ### Unicode windows in mixed storage
 
 `emacs_rope_unicode_range` checks half-open character offsets without
-allocating a slice. The index compares escaped-leaf prefix counts across
+allocating a slice. The index compares escaped-octet prefix counts across
 whole interior leaves and checks only the selected bytes in clipped
 mixed leaves. An intermediate transaction routes the query through the
 original prefix and the edited suffix at their respective character
@@ -6077,10 +6077,9 @@ storage. Undo uses `to` for this escaped representation, so adjacent
 bytes C3 A9 stay two characters even though they spell a valid scalar.
 
 Mixed roots with both Unicode and escaped bytes also encode directly
-into the final binary allocation. A temporary table stores the output
-position every 256 characters. Point, markers, property intervals and
-overlays across all views use that table and a bounded suffix of the
-old root. Active view anchors alias the current positions and must
+into binary Rope leaves. Point, markers, property intervals and
+overlays across all views query the escape counts in the old root.
+Active view anchors alias the current positions and must
 only move once. On undo-enabled buffers a bit per binary byte records
 which bytes were escaped. This preserves the difference between an
 actual é and two adjacent escaped bytes spelling é. Elisp should keep
@@ -7244,7 +7243,7 @@ The previous directory assigned an absolute origin to every page.
 Splitting a leaf near the beginning could therefore rebuild thousands
 of directory entries. Sealed pages now hold at most 32 leaf entries with
 relative ends. An immutable AVL tree over these pages aggregates bytes,
-characters, UTF-16 units, line statistics, escaped leaves and slot counts.
+characters, UTF-16 units, line statistics, escaped octets and slot counts.
 Descent accumulates skipped left subtrees to recover the requested page's
 origins. Lookups take logarithmic tree depth plus bounded page work.
 Sequential copies visit successor pages in order after the first seek.
@@ -7326,8 +7325,9 @@ the timed section.
 
 The C++ writer exports a mixed root into a binary Rope. It shares
 unchanged runs of strict UTF-8 leaves and emits each escaped octet
-once. It records zero-based output offsets every 256 characters for
-point, markers, overlays and properties. If undo is enabled, one bit
+once. The original implementation recorded zero-based output offsets
+every 256 characters for point, markers, overlays and properties.
+The current implementation queries the index. If undo is enabled, one bit
 per output byte identifies escaped octets, even when adjacent escapes
 would form valid UTF-8. The editor adds its one-based origin only
 when looking up a position. Elisp and Scheme calls are unchanged.
@@ -7373,12 +7373,43 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 131,072 mixed records with markers and undo, five switches | 0.714 | 0.778 |
 
 All 21 sparse conversions kept the binary text in Rope storage, up
-from zero. Dense input regressed by about 9%. Every mixed leaf still
-needs conversion. Counting escapes again for exact allocation and
-building a new directory add work. The position table and optional
-undo mask still scale with input size. A future index could retain
-escape counts to avoid repeated sizing. The editor tests check the
-binary root after conversion and redo across 200 randomized inputs.
+from zero. Dense input regressed by about 9% in that revision. The
+editor tests check the binary root after conversion and redo across
+200 randomized inputs.
+
+### Indexed escape counts
+
+Validation counts C0 and C1 escape heads in both scalar and NEON code.
+Each 1,024-byte checkpoint gains a two-byte count. Leaves, directory
+nodes and transaction seams aggregate exact counts. A position query
+descends the directory and counts the remaining escapes from one
+checkpoint. Subtracting this count from the internal byte position
+gives the binary offset. UTF-16 output with an astral replacement
+adds one code unit per escape. Both queries handle clipped leaves.
+
+The exporter shares entire unchanged subtrees that contain no escapes.
+Each mixed leaf allocates its exact output size and writes once. The
+private C function `emacs_rope_storage_export_binary` no longer takes
+prefix storage or its capacity. Use `emacs_rope_storage_encoded_size`
+with LF and no signature for binary positions. Public Elisp and Scheme
+interfaces are unchanged.
+
+Repeat the preceding commands against `c9d8ac57508` and this revision.
+For the 256 MiB row run only `(core-benchmark-sparse-switch 256)`.
+Both comparisons used ABBAAB on macOS arm64. Times are medians of
+three process medians in milliseconds and exclude input construction.
+
+| Input | Temporary position table | Indexed counts |
+| --- | ---: | ---: |
+| 64 MiB with one escaped FF | 0.029 | 0.005 |
+| 256 MiB with one escaped FF | 0.123 | 0.007 |
+| 131,072 mixed records with markers and undo | 0.804 | 0.452 |
+
+The 256 MiB switch avoids an 8 MiB scratch table on a 64-bit host.
+The optional undo mask still needs one bit per output byte. Promotion
+from binary to mixed text still constructs a scalar-start table.
+The `core.snapshot` test checks 8,192 ranges across a 2.4 MB document,
+both sides of transaction seams and all offsets in a smaller example.
 
 ## Shared transaction payloads
 

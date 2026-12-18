@@ -2728,13 +2728,11 @@ results, see Info node `(elisp)Swapping Text'.  */)
   return Qnil;
 }
 
-/* Each conversion borrows one scratch table.  Demotion uses output
-   prefixes and the old Rope.  Promotion counts scalar starts in the
+/* Demotion queries the old Rope directly.  Promotion counts scalar starts in the
    binary input, including positions inside a newly decoded scalar.  */
 struct binary_position_map
 {
   const struct emacs_rope *root;
-  size_t *prefix;
   struct emacs_decode_rank *ranks;
   ptrdiff_t binary_end;
 };
@@ -2753,11 +2751,7 @@ ptrdiff_t
 buffer_binary_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
   if (map)
-    {
-      ptrdiff_t offset = pos - BEG, slot = offset / EMACS_BINARY_STRIDE;
-      return BEG_BYTE + map->prefix[slot]
-        + binary_width (map->root, slot * EMACS_BINARY_STRIDE, offset);
-    }
+    return BEG_BYTE + binary_width (map->root, 0, pos - BEG);
   return CHAR_TO_BYTE (pos);
 }
 
@@ -3271,7 +3265,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           if (emacs_rope_has_byte8 (root))
             {
               ptrdiff_t n = binary_width (root, 0, Z - BEG);
-              size_t capacity = 0;
               if (n == Z - BEG)
                 inverse = Qto;
               else
@@ -3282,8 +3275,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
                   map = &positions;
                   map->root = root;
                   map->binary_end = BEG_BYTE + n;
-                  capacity = (Z - BEG) / EMACS_BINARY_STRIDE + 1;
-                  SAFE_NALLOCA (map->prefix, 1, capacity);
                 }
               struct Lisp_Snapshot *s
                 = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
@@ -3291,7 +3282,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
                 ? bool_vector_uchar_data (inverse) : NULL;
               size_t allocated;
               s->rope = emacs_rope_storage_export_binary (
-                root, n, positions.prefix, capacity, bits,
+                root, n, bits,
                 bits ? (n + 7) / 8 : 0, &allocated);
               if (!s->rope)
                 {

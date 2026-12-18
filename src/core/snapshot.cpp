@@ -49,7 +49,7 @@ struct LeafScan
   const unsigned char *base;
   Lines<uint16_t> lines {};
   size_t start = 0, pairs = 0;
-  bool byte8 = false;
+  uint16_t escapes = 0;
 
   void newlines (const unsigned char *lf, size_t count)
   {
@@ -73,7 +73,8 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
                  LeafScan *scan)
 {
   const auto zero = vdupq_n_u8 (0);
-  auto previous = zero, errors = zero, escapes = zero;
+  auto previous = zero, errors = zero;
+  size_t escapes = 0;
   size_t chars = bytes.size (), pairs = 0;
   auto check = [&] (uint8x16_t v, const unsigned char *at) {
     // The previous block may end in an unfinished UTF-8 sequence.
@@ -93,7 +94,7 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
         auto below_90 = vcltq_u8 (v, vdupq_n_u8 (0x90));
         auto raw = vceqq_u8 (vshrq_n_u8 (v, 1), vdupq_n_u8 (0x60));
         if constexpr (allow_byte8)
-          escapes |= raw;
+          escapes += vaddvq_u8 (vshrq_n_u8 (raw, 7));
         else
           errors |= raw;
         errors |= vcgtq_u8 (v, vdupq_n_u8 (0xf4))
@@ -141,7 +142,7 @@ consume_vectors (std::span<const unsigned char> bytes, size_t &remaining,
     {
       scan->pairs += pairs;
       if constexpr (allow_byte8)
-        scan->byte8 |= vmaxvq_u8 (escapes) != 0;
+        scan->escapes += escapes;
     }
   return true;
 }
@@ -194,7 +195,7 @@ consume (std::span<const unsigned char> bytes, size_t &remaining, LeafScan *scan
       if (lead < (allow_byte8 ? 0xc0 : 0xc2) || lead > 0xf4)
         return false;
       if (allow_byte8 && lead < 0xc2 && scan)
-        scan->byte8 = true;
+        ++scan->escapes;
       if (scan && lead >= 0xf0)
         ++scan->pairs;
       size_t count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
@@ -476,7 +477,7 @@ constexpr size_t stride = 1024;
 static_assert (block <= UINT16_MAX);
 struct Prefix
 {
-  uint16_t byte, character, line_feeds, units;
+  uint16_t byte, character, line_feeds, units, escapes;
 };
 
 // Only a successful claim can write beyond the published end.  Every
@@ -524,7 +525,7 @@ struct Leaf
   size_t size, characters;
   Lines<uint16_t> lines;
   uint32_t units;
-  bool byte8 = false;
+  uint16_t escapes = 0;
   Bytes bytes () const { return {data.get (), size}; }
 
   // Equality at the UTF-8 width bounds proves uniformity.  With no
@@ -644,7 +645,7 @@ class Index
   {
     Tree left, right;
     Page page;
-    size_t slots = 0, bytes = 0, chars = 0, units = 0, mixed = 0;
+    size_t slots = 0, bytes = 0, chars = 0, units = 0, escapes = 0;
     Lines<size_t> lines;
     size_t count = 1;
     int height = 1;
@@ -655,7 +656,7 @@ class Index
   {
     const Page *page = nullptr;
     size_t first = 0, byte = 0, character = 0, line_start = 0;
-    size_t units = 0, mixed_before = 0;
+    size_t units = 0, escapes_before_slot = 0;
 
     void skip (const Directory &tree)
     {
@@ -664,7 +665,7 @@ class Index
       character += tree.chars;
       line_start += tree.lines.feeds;
       units += tree.units;
-      mixed_before += tree.mixed;
+      escapes_before_slot += tree.escapes;
     }
   };
   std::vector<Tree> draft;
@@ -736,7 +737,7 @@ class Index
 
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
   Lines<size_t> lines;
-  size_t mixed_leaves = 0;
+  size_t escape_count = 0;
 
   void seal ()
   {
@@ -757,7 +758,7 @@ class Index
     node->bytes = a->bytes + b->bytes;
     node->chars = a->chars + b->chars;
     node->units = a->units + b->units;
-    node->mixed = a->mixed + b->mixed;
+    node->escapes = a->escapes + b->escapes;
     node->lines = a->lines;
     node->lines.append (b->lines);
     node->count = a->count + b->count;
@@ -846,18 +847,18 @@ class Index
     return scan_pages (*node.right, origin, slot, fn);
   }
 
-  // Joins use sealed, unjoined inputs. Count whole escaped leaves
+  // Joins use sealed, unjoined inputs. Count escapes in whole leaves
   // before SLOT, consulting overrides in the one partial page.
-  size_t mixed_before (size_t slot) const
+  size_t escapes_before_slot (size_t slot) const
   {
-    if (!slot || !mixed_leaves)
+    if (!slot || !escape_count)
       return 0;
     if (slot == slots)
-      return mixed_leaves;
+      return escape_count;
     const auto &ref = page_for (slot);
-    size_t n = ref.mixed_before;
+    size_t n = ref.escapes_before_slot;
     for (size_t i = 0; i < slot - ref.first; ++i)
-      n += entry_at (ref, i).leaf.byte8;
+      n += entry_at (ref, i).leaf.escapes;
     return n;
   }
 
@@ -870,12 +871,12 @@ public:
     std::weak_ptr<const Override[]> entry;
     size_t count, slots, length, chars, units;
     Lines<size_t> lines;
-    size_t mixed_leaves;
+    size_t escape_count;
 
     explicit Saved (const Index &index)
       : directory (index.pages), entry (index.changed), count (index.change_count),
         slots (index.slots), length (index.length), chars (index.chars),
-        units (index.units), lines (index.lines), mixed_leaves (index.mixed_leaves)
+        units (index.units), lines (index.lines), escape_count (index.escape_count)
     {}
 
     bool matches (const Index &index) const
@@ -899,7 +900,7 @@ public:
       result.chars = chars;
       result.units = units;
       result.lines = lines;
-      result.mixed_leaves = mixed_leaves;
+      result.escape_count = escape_count;
       return true;
     }
   };
@@ -910,7 +911,39 @@ public:
     size_t end, character_end;
   };
 
-  bool mixed () const { return mixed_leaves != 0; }
+  bool mixed () const { return escape_count != 0; }
+  // A range endpoint needs at most one partial checkpoint.  Joined
+  // versions keep both original coordinates at the transaction seam.
+  size_t escapes_before (size_t position) const
+  {
+    if (!position || !escape_count)
+      return 0;
+    if (position == chars)
+      return escape_count;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        if (position <= a.character)
+          return a.index->escapes_before (position);
+        size_t from = b.character + (position - a.character);
+        return escape_count - (b.index->escape_count - b.index->escapes_before (from));
+      }
+    size_t slot = locate (position, true);
+    auto entry = (*this)[slot];
+    const auto &leaf = entry.leaf;
+    size_t count = escapes_before_slot (slot);
+    size_t local = position - (entry.character_end - leaf.characters);
+    if (!leaf.escapes || !local)
+      return count;
+    if (leaf.escapes == leaf.characters)
+      return count + local;
+    auto base = leaf.prefix (local, &Prefix::character);
+    const auto *p = leaf.data.get ();
+    return count + base.escapes
+      + std::count_if (p + base.byte, p + leaf.byte_at (local),
+                       [] (unsigned char c) { return (c & 0xfe) == 0xc0; });
+  }
+
   bool joined () const { return bool (seam); }
 
   bool can_patch_interior (size_t slot) const
@@ -926,7 +959,7 @@ public:
   {
     if (start > end || end > chars)
       return false;
-    if (!mixed_leaves || start == end)
+    if (!escape_count || start == end)
       return true;
     if (seam)
       {
@@ -942,11 +975,11 @@ public:
       }
 
     size_t first = locate (start, true), last = locate (end - 1, true);
-    if (first + 1 < last && mixed_before (last) != mixed_before (first + 1))
+    if (first + 1 < last && escapes_before_slot (last) != escapes_before_slot (first + 1))
       return false;
     auto clean = [&] (size_t slot) {
       auto [leaf, byte_end, char_end] = (*this)[slot];
-      if (!leaf.byte8)
+      if (!leaf.escapes)
         return true;
       size_t origin = char_end - leaf.characters;
       if (start <= origin && end >= char_end)
@@ -1006,9 +1039,9 @@ public:
     lines.feeds = a.feeds + (result.lines.feeds - b.feeds);
     // Only retained portions count. A clipped edge can exclude the
     // last escape even when both source leaves contain escaped bytes.
-    mixed_leaves = original.mixed_before (a.slot - (a.edge.size != 0))
-      + a.edge.byte8 + b.edge.byte8
-      + (result.mixed_leaves - result.mixed_before (b.slot + (b.edge.size != 0)));
+    escape_count = original.escapes_before_slot (a.slot - (a.edge.size != 0))
+      + a.edge.escapes + b.edge.escapes
+      + (result.escape_count - result.escapes_before_slot (b.slot + (b.edge.size != 0)));
     shared = a.index->shared + b.index->shared;
     owned = sizeof (Seam) + 2 * sizeof (Index);
     seam = std::move (split);
@@ -1022,6 +1055,7 @@ public:
 
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
+  size_t binary_bytes () const { return length - escape_count; }
   size_t characters () const { return chars; }
   size_t utf16_units () const { return units; }
   size_t line_feeds () const { return lines.feeds; }
@@ -1033,7 +1067,7 @@ public:
         // sides.  Ordinary line queries use the two existing indexes.
         Lines<size_t> total;
         auto add = [&] (const auto &entry) { total.append (entry.lines); };
-        auto page = [&] (const Tree &t) { add (*t); };
+        auto page = [&] (const Tree &t) { add (*t); return true; };
         visit (0, slots, page, add);
         return {total.feeds + (total.last != 0), total.longest, length - total.feeds};
       }
@@ -1068,7 +1102,7 @@ public:
     length = source.length;
     chars = source.chars;
     units = source.units;
-    mixed_leaves = source.mixed_leaves;
+    escape_count = source.escape_count;
     lines = source.lines;
   }
 
@@ -1079,7 +1113,7 @@ public:
     length += leaf.size - previous.size;
     chars += leaf.characters - previous.characters;
     units += leaf.units - previous.units;
-    mixed_leaves += leaf.byte8 && !previous.byte8;
+    escape_count += leaf.escapes - previous.escapes;
     lines.append (suffix);
     const auto ref = page_for (slots - 1);
     change_count = 1;
@@ -1109,14 +1143,14 @@ public:
         sides->original_units = base.leaf.units;
         sides->original_feeds = base.leaf.lines.feeds;
         auto before = [&] (const auto &item) { sides->before.append (item.lines); };
-        auto prefix = [&] (const Tree &t) { before (*t); };
+        auto prefix = [&] (const Tree &t) { before (*t); return true; };
         source.visit (first, edit.slot, prefix, before);
         if (edit.context)
           sides->after = edit.context->after;
         else if (i + 1 == edits.size ())
           {
             auto after = [&] (const auto &item) { sides->after.append (item.lines); };
-            auto suffix = [&] (const Tree &t) { after (*t); };
+            auto suffix = [&] (const Tree &t) { after (*t); return true; };
             source.visit (edit.slot + 1, slots, suffix, after);
           }
         edit.context = std::move (sides);
@@ -1131,7 +1165,7 @@ public:
       ++at;
     bool insert = at == source.change_count || source.changed[at].slot != slot;
     if (source.seam || (insert && source.change_count == max_changes)
-        || original.byte8 != leaf.byte8)
+        || original.escapes != leaf.escapes)
       {
         retain (source, 0, slot);
         append (leaf);
@@ -1469,13 +1503,13 @@ public:
     length += leaf.size;
     chars += leaf.characters;
     units += leaf.units;
-    mixed_leaves += leaf.byte8;
+    escape_count += leaf.escapes;
     lines.append (leaf.lines);
     ++slots;
     tail->bytes += leaf.size;
     tail->chars += leaf.characters;
     tail->units += leaf.units;
-    tail->mixed += leaf.byte8;
+    tail->escapes += leaf.escapes;
     tail->lines.append (leaf.lines);
     ++tail->slots;
     tail->page.push_back ({leaf, tail->bytes, tail->chars});
@@ -1549,22 +1583,46 @@ public:
 
   void retain (const Index &source, size_t first, size_t last)
   {
-    auto page = [&] (const Tree &tree) {
-      seal ();
-      draft.push_back (tree);
-      mixed_leaves += tree->mixed;
-      units += tree->units;
-      lines.append (tree->lines);
-      shared += tree->count;
-      slots += tree->slots;
-      length += tree->bytes;
-      chars += tree->chars;
-    };
+    auto page = [&] (const Tree &tree) { append_tree (tree); return true; };
     auto leaf = [&] (const Leaf &entry) { append (entry); };
     source.visit (first, last, page, leaf);
   }
 
+  // Descend only into pages with escaped octets. The destination's
+  // current length gives the output origin for the optional undo mask.
+  template<typename Convert>
+  void export_binary (const Index &source, Convert convert)
+  {
+    auto page = [&] (const Tree &tree) {
+      if (tree->escapes)
+        return false;
+      append_tree (tree);
+      return true;
+    };
+    auto leaf = [&] (const Leaf &entry) {
+      if (entry.escapes)
+        convert (entry, length);
+      else
+        append (entry);
+    };
+    source.visit (0, source.slots, page, leaf);
+  }
+
 private:
+  void append_tree (const Tree &tree)
+  {
+    seal ();
+    draft.push_back (tree);
+    escape_count += tree->escapes;
+    units += tree->units;
+    lines.append (tree->lines);
+    shared += tree->count;
+    slots += tree->slots;
+    length += tree->bytes;
+    chars += tree->chars;
+  }
+
+  // A page callback returns false to request its children instead.
   // Deliver complete reusable pages and individual boundary leaves.
   // Both retention and aggregate statistics must honor clipped edges,
   // overridden entries and extensions of the final leaf.
@@ -1602,11 +1660,8 @@ private:
   {
     size_t end = base + tree->slots;
     if (first <= base && end <= last && tree->slots >= width / 4
-        && !modified (base, end))
-      {
-        page (tree);
-        return;
-      }
+        && !modified (base, end) && page (tree))
+      return;
     if (tree->left)
       {
         size_t split = base + tree->left->slots;
@@ -1745,7 +1800,7 @@ struct emacs_rope
         unused -= previous->characters;
         scan.start = begin;
         scan.pairs = previous->units - previous->characters;
-        scan.byte8 = previous->byte8;
+        scan.escapes = previous->escapes;
         checkpoints = (begin - 1) / stride;
         if (count)
           prefixes = {owner, extension->prefixes};
@@ -1767,7 +1822,7 @@ struct emacs_rope
         if (i < count)
           prefixes[i] = {uint16_t (stop), uint16_t (n - unused),
                          uint16_t (lines.feeds + (previous ? previous->lines.feeds : 0)),
-                         uint16_t (n - unused + scan.pairs)};
+                         uint16_t (n - unused + scan.pairs), scan.escapes};
         begin = stop;
       }
     lines.last = n - scan.start;
@@ -1781,7 +1836,7 @@ struct emacs_rope
         total.append (lines);
       }
     Leaf leaf {std::move (owner), std::move (prefixes), n, n - unused, total,
-               uint32_t (n - unused + scan.pairs), scan.byte8};
+               uint32_t (n - unused + scan.pairs), scan.escapes};
     if (out)
       *out = std::move (leaf);
     else if (base)
@@ -3322,7 +3377,7 @@ try
             result->copied += leaf.size;
             if (preserve && *from < 128 && *to < 128)
               result->append ({std::move (data), leaf.prefixes, leaf.size,
-                               leaf.characters, leaf.lines, leaf.units, leaf.byte8});
+                               leaf.characters, leaf.lines, leaf.units, leaf.escapes});
             else
               append_binary_leaf (*result, std::move (data), leaf.size);
             continue;
@@ -3354,7 +3409,7 @@ try
         result->copied += leaf.size;
         if (preserve)
           result->append ({std::move (data), leaf.prefixes, leaf.size,
-                           leaf.characters, leaf.lines, leaf.units, leaf.byte8});
+                           leaf.characters, leaf.lines, leaf.units, leaf.escapes});
         else if (!result->index_leaf (std::move (data), leaf.size))
           return nullptr;
       }
@@ -3931,28 +3986,10 @@ emacs_rope_storage_encoded_size (const emacs_rope *rope, size_t start, size_t en
     return SIZE_MAX;
   size_t extra = format.eol == EMACS_UTF8_CRLF
     ? rope->index.line_at (end) - rope->index.line_at (start) : 0;
-  // The index counts an escape as two internal bytes and one UTF-16
-  // unit.  Only flagged leaves can need a correction.  C0 and C1
-  // occur exclusively as escape leads, never as continuation bytes.
+  // Each escape occupies two internal bytes and one UTF-16 unit.
   if (rope->index.mixed () && start < end && (!format.utf16 || replacement > 0xffff))
     {
-      size_t escapes = 0;
-      const auto &index = rope->index;
-      for (size_t slot = index.locate (start, true); start < end; ++slot)
-        {
-          auto entry = index[slot];
-          const auto &leaf = entry.leaf;
-          size_t stop = std::min (entry.character_end, end);
-          if (leaf.byte8)
-            {
-              size_t origin = entry.character_end - leaf.characters;
-              auto p = leaf.data.get ();
-              escapes += std::count_if (p + leaf.byte_at (start - origin),
-                                        p + leaf.byte_at (stop - origin),
-                                        [] (unsigned char c) { return (c & 0xfe) == 0xc0; });
-            }
-          start = stop;
-        }
+      size_t escapes = rope->index.escapes_before (end) - rope->index.escapes_before (start);
       if (format.utf16)
         {
           if (escapes > SIZE_MAX - extra)
@@ -3993,7 +4030,7 @@ encode_content (const emacs_rope *rope, size_t *offset, size_t end,
       Bytes input = leaf.bytes ().subspan (*offset - (entry.end - leaf.size),
                                            std::min (entry.end, end) - *offset);
       size_t used;
-      if (leaf.byte8 && format.utf16)
+      if (leaf.escapes && format.utf16)
         {
           auto encode = format.little_endian ? encode_utf16_storage<true, true>
                                              : encode_utf16_storage<false, true>;
@@ -4003,7 +4040,7 @@ encode_content (const emacs_rope *rope, size_t *offset, size_t end,
         {
           auto encode = format.utf16
             ? (format.little_endian ? encode_utf16_run<true> : encode_utf16_run<false>)
-            : (leaf.byte8 ? encode_mixed_utf8 : encode_utf8_run);
+            : (leaf.escapes ? encode_mixed_utf8 : encode_utf8_run);
           n += encode (input, out + n, room - n, format.eol, used);
         }
       *offset += used;
@@ -4223,66 +4260,39 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size,
       for (size_t i = 0; i < count; ++i)
         {
           uint16_t at = (i + 1) * stride, pos = at / 2;
-          prefixes[i] = {at, pos, 0, pos};
+          prefixes[i] = {at, pos, 0, pos, pos};
         }
     }
   auto n = static_cast<uint16_t> (size);
   result.append ({std::move (data), std::move (prefixes), size, input.size (),
-                   {0, n, n, n}, uint32_t (input.size ()), true});
+                   {0, n, n, n}, uint32_t (input.size ()), uint16_t (input.size ())});
   return true;
 }
 
 emacs_rope *
 emacs_rope_storage_export_binary (const emacs_rope *rope,
-                                  size_t size, size_t *prefix, size_t capacity,
+                                  size_t size,
                                   unsigned char *raw, size_t raw_size,
                                   size_t *allocated)
 try
 {
   *allocated = 0;
-  if (!rope || rope->binary_only || size > rope->index.bytes ()
-      || (prefix && capacity <= rope->index.characters () / EMACS_BINARY_STRIDE)
+  if (!rope || rope->binary_only || size != rope->index.binary_bytes ()
       || raw_size != (raw ? size / 8 + (size % 8 != 0) : 0))
     return nullptr;
   if (raw)
     std::memset (raw, 0, raw_size);
-  if (prefix)
-    prefix[0] = 0;
   auto result = std::make_unique<emacs_rope> ();
   result->local = true;
   result->binary_only = rope->index.mixed ();
-  size_t written = 0, retained = 0;
-  for (size_t slot = 0; slot < rope->index.size (); ++slot)
+  result->index.export_binary (rope->index, [&] (const Leaf &leaf, size_t written)
     {
-      auto entry = rope->index[slot];
-      const auto &leaf = entry.leaf;
       const auto *p = leaf.data.get ();
-      size_t first = entry.character_end - leaf.characters;
-      if (!leaf.byte8)
-        {
-          if (leaf.size > size - written)
-            return nullptr;
-          if (prefix)
-            for (size_t i = first / EMACS_BINARY_STRIDE + 1;
-                 i <= entry.character_end / EMACS_BINARY_STRIDE; ++i)
-              prefix[i] = written + leaf.byte_at (i * EMACS_BINARY_STRIDE - first);
-          written += leaf.size;
-          continue;
-        }
-      if (retained < slot)
-        result->index.retain (rope->index, retained, slot);
-      retained = slot + 1;
-      // A C0/C1 lead is always an escape.  Count first to allocate
-      // just the retained bytes, even for leaves made entirely of escapes.
-      size_t n = leaf.size - std::count_if (p, p + leaf.size, [] (unsigned char c) {
-        return (c & 0xfe) == 0xc0;
-      });
-      if (n > size - written)
-        return nullptr;
+      size_t n = leaf.size - leaf.escapes;
       auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
       auto *out = data.get ();
       auto offset = [&] { return written + size_t (out - data.get ()); };
-      for (size_t pos = first; pos < entry.character_end; )
+      while (p < leaf.data.get () + leaf.size)
         {
           unsigned char c = *p++;
           if ((c & 0xfe) == 0xc0)
@@ -4304,18 +4314,10 @@ try
               if (c >= 0xf0)
                 *out++ = *p++;
             }
-          ++pos;
-          if (prefix && pos % EMACS_BINARY_STRIDE == 0)
-            prefix[pos / EMACS_BINARY_STRIDE] = offset ();
         }
-      written += n;
       append_binary_leaf (*result, std::move (data), n);
       result->copied += n;
-    }
-  if (written != size)
-    return nullptr;
-  if (retained < rope->index.size ())
-    result->index.retain (rope->index, retained, rope->index.size ());
+    });
   *allocated = result->allocation ();
   return result.release ();
 }

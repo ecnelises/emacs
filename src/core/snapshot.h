@@ -195,12 +195,9 @@ struct emacs_rope *emacs_rope_storage_slice (const struct emacs_rope *,
 struct emacs_rope *emacs_rope_storage_decode_crlf (const struct emacs_rope *,
                                                   size_t *allocated);
 /* Share strict leaves and collapse escaped octets into new binary leaves.
-   Optional PREFIX holds zero-based
-   output offsets at each character stride including aligned EOF.
    Optional RAW records escaped octets for lossless undo, low bit first.  */
-enum { EMACS_BINARY_STRIDE = 256 };
 struct emacs_rope *emacs_rope_storage_export_binary (
-  const struct emacs_rope *, size_t size, size_t *prefix, size_t capacity,
+  const struct emacs_rope *, size_t size,
   unsigned char *raw, size_t raw_size, size_t *allocated);
 
 /* One scratch entry per 64 input bytes plus an entry at EOF when
