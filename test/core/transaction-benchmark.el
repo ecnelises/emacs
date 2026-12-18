@@ -2172,6 +2172,40 @@ MIXED includes ASCII, LF and non-BMP text."
                      (cond ((eq move 'fresh) "fresh") (move "vary") (t "repeat"))
                      (nth 2 (sort cuts #'<)) (nth 2 (sort restores #'<)))))))
 
+(defun core-benchmark-redo-branch (mib)
+  "Time replay of a styled MIB MiB insertion through the redo log."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (undo-outer-limit nil)
+        (inhibit-message t)
+        (last-command nil) (this-command nil)
+        pending-undo-list undo-in-region
+        (text (make-string (ash mib 18) ?𠀀))
+        samples)
+    (put-text-property 12 32 'face 'bold text)
+    (dotimes (_ 9)
+      (garbage-collect)
+      (with-temp-buffer
+        (buffer-enable-undo)
+        (insert text)
+        (internal--buffer-snapshot)
+        (undo-boundary)
+        (undo-only)
+        (undo-boundary)
+        (let ((start (current-time)))
+          (if (fboundp 'undo-redo-branch)
+              (undo-redo-branch (car (undo-redo-branches)))
+            (undo-redo))
+          (push (* 1e6 (float-time (time-since start))) samples))
+        (unless (and (= (length text) (buffer-size))
+                     (eq (get-text-property 13 'face) 'bold)
+                     (= (char-before (point-max)) ?𠀀)
+                     (internal--buffer-view-deferred-p))
+          (error "Incorrect replay %S" (list (buffer-size) (length text)
+                                             (get-text-property 13 'face)
+                                             (char-before (point-max))
+                                             (internal--buffer-view-deferred-p))))))
+    (princ (format "%d MiB median %.3f us\n" mib (nth 4 (sort samples #'<))))))
+
 (defun core-benchmark-deletion-undo (&optional mib styled extract)
   "Delete and restore MIB MiB with a full root and optional STYLED text.
 With EXTRACT, request the deleted text as a mutable string."

@@ -152,6 +152,48 @@ The remaining live string bytes are consistent with one small undo
 payload per removed character. This change does not unify the editor's
 hook-aware rollback with the standalone writer's history.
 
+### Local redo branches
+
+Use `M-x undo-redo-branch` after undoing alternate edits at the same
+position in history. The picker shows character counts and positions
+without extracting the edited text. Elisp can save a token from
+`(undo-redo-branches)` and pass it to `(undo-redo-branch token)` at
+that fork. Compare tokens with `eq`. Tokens are opaque and local to
+the live undo log. They expire when records are collected. No changes
+are needed for existing `undo-redo` callers or Scheme clients.
+
+The editor follows `undo-equiv-table` from the newest redo group
+toward older siblings. A weak table on the base buffer associates a
+replayed inverse with its original destination. Indirect views see the
+same choices. A second weak table gives equivalent records the same
+token, so repeated visits do not duplicate menu entries. These tables
+are allocated on demand. Ordinary edits and undo do no extra indexing.
+
+Each selection uses `primitive-undo` inside an atomic change group and
+keeps its generated inverse. Shared Rope fragments, text properties and
+marker adjustments therefore use the same restoration code as linear
+undo. Replay respects narrowing and rejects stale choices. Region-only
+undo records are excluded. Arbitrary custom undo functions remain
+responsible for their own external side effects. The log is governed
+by the editor's undo limits, independently of the C++ writer's edge
+budget. Enumerating alternatives costs time proportional to records
+visited. There is no separate persistent branch database.
+
+`core-snapshot-undo-branch-walk` compares 1,800 deterministic actions
+with a flat-string tree including 327 branch selections. Run the probe
+below with the same benchmark file on each Terminal build.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-redo-branch 16)'
+```
+
+On macOS arm64 ordinary redo at 3e997a4cd0d took a median 6 µs for
+a styled 16 MiB insertion over nine trials. Listing the single choice
+and replaying it with a retained inverse took 7, 8 and 7 µs across
+three runs of nine. Both paths kept the raw view deferred. This
+probe excludes the interactive picker and deep history traversal.
+
 ### Branches and replay
 
 `Buffer branch (source.snapshot ())` creates a separate writer at revision
@@ -190,8 +232,7 @@ of the per-process means at 02d32ceffb5 and with bounded branching
 was 6.57/6.87 µs per edit, 0.057/0.039 µs per undo and 0.027/0.029 µs
 per default redo. Both copied 42 bytes per insertion on average with
 203.4 MiB median peak RSS. These measurements cover the standalone
-writer. Local Elisp undo still needs integration with branch selection
-and restoration of text properties.
+writer. The local editor uses the hook-aware replay path below.
 
 `core.snapshot-readers` runs two concurrent branches against a retained
 version while the writer performs 1,200 seeded edits around a leaf

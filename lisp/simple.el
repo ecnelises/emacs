@@ -3603,9 +3603,120 @@ Contrary to `undo', this will not redo a previous undo."
   (interactive "*p")
   (let ((undo-no-redo t)) (undo arg)))
 
+(defvar-local undo--branch-tokens nil
+  "Weak map from retained history positions to opaque branch names.")
+(defvar-local undo--branch-origins nil
+  "Weak links from replayed inverses to the original history positions.")
+
+(defun undo--branch-head (list)
+  (while (and (consp list) (null (car list)))
+    (setq list (cdr list)))
+  (and (consp list) list))
+
+(defun undo--branch-token (child)
+  "Identify CHILD across replay and consecutive undo records."
+  (unless undo--branch-tokens
+    (setq undo--branch-tokens (make-hash-table :test #'eq :weakness 'key)))
+  ;; Replay links and undo equivalences point back in the same log.
+  ;; Keep the most recent record for replay, but name its original state.
+  (let (next path token)
+    (while (and (not (setq token (gethash child undo--branch-tokens)))
+                (consp (setq next (or (and undo--branch-origins
+                                           (gethash child undo--branch-origins))
+                                      (gethash child undo-equiv-table)))))
+      (push child path)
+      (setq child next))
+    (unless token
+      (setq token (puthash child (make-symbol "redo") undo--branch-tokens)))
+    (dolist (record path) (puthash record token undo--branch-tokens))
+    token))
+
+(defun undo--branch-choices ()
+  "Return (TOKEN RECORD CHILD) triples at the current undo position."
+  (let ((head (undo--branch-head buffer-undo-list))
+        (seen (make-hash-table :test #'eq))
+        choices)
+    ;; Indirect buffers share the log.  Keep metadata on its owner and
+    ;; never let a token or a replay link retain a truncated undo group.
+    (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+      (while (and head (not (gethash head seen)))
+        (puthash head t seen)
+        (let ((parent (gethash head undo-equiv-table)))
+          (cond
+           ((or (consp parent) (eq parent t))
+            ;; The group following a redo record is its destination.
+            ;; Follow equivalences to find older siblings at this fork.
+            (let ((child (undo--branch-head (cdr (memq nil head)))))
+              (when child
+                (let ((token (undo--branch-token child)))
+                  (unless (gethash token seen)
+                    (puthash token t seen)
+                    (push (list token head child) choices)))))
+            (setq head (undo--branch-head parent)))
+           (t (setq head (and undo--branch-origins
+                              (gethash head undo--branch-origins))))))))
+    (nreverse choices)))
+
+(defun undo-redo-branches ()
+  "Return opaque tokens for redo choices here, most recent first.
+Pass a token to `undo-redo-branch' while at the same fork.  Tokens do
+not hold undo text alive.  Selective region undos are excluded."
+  (mapcar #'car (undo--branch-choices)))
+
+(defun undo--read-branch ()
+  (let ((index 0) options)
+    (dolist (choice (undo--branch-choices))
+      (let ((entries (cadr choice)) (added 0) (removed 0) pos)
+        (while (car entries)
+          (let* ((entry (pop entries))
+                 (delta (undo-delta entry)))
+            (when (and (consp entry) (null (car entry)))
+              (setq pos (or pos (nth 3 entry))))
+            (when (> (car delta) 0) (setq pos (or pos (car delta))))
+            (setq added (+ added (max 0 (cdr delta)))
+                  removed (- removed (min 0 (cdr delta))))))
+        (push (cons (format "%d. %s (+%d -%d)" (setq index (1+ index))
+                            (if pos (format "Position %d" pos) "Other changes")
+                            added removed)
+                    (car choice))
+              options)))
+    (unless options (user-error "No redo branches here"))
+    (setq options (nreverse options))
+    (cdr (assoc (completing-read "Redo branch: " options nil t nil nil
+                                 (caar options))
+                options))))
+
+(defun undo-redo-branch (branch)
+  "Replay BRANCH from `undo-redo-branches' as one undoable change.
+Interactively choose a branch by location and character counts.
+Undo this change to return to the fork.  Use this command again
+to follow a child of the selected branch."
+  (interactive (progn (barf-if-buffer-read-only) (list (undo--read-branch))))
+  (barf-if-buffer-read-only)
+  (let ((choice (assq branch (undo--branch-choices))))
+    (unless choice (user-error "Redo branch is no longer available here"))
+    (undo-boundary)
+    ;; Keep the new inverse on the log, including marker adjustments
+    ;; and interval runs.  A failed replay rolls back partial changes.
+    (let ((undo-in-progress t)
+          (before buffer-undo-list))
+      (atomic-change-group
+        (primitive-undo 1 (cadr choice))
+        (when (eq before buffer-undo-list)
+          (user-error "Branch produced no inverse change"))))
+    (let ((inverse (undo--branch-head buffer-undo-list)))
+      (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+        (unless undo--branch-origins
+          (setq undo--branch-origins (make-hash-table :test #'eq :weakness t)))
+        (puthash inverse (nth 2 choice) undo--branch-origins)))
+    (setq pending-undo-list nil undo-in-region nil
+          this-command 'undo-redo-branch)
+    (undo-boundary)))
+
 (defun undo-redo (&optional arg)
   "Undo the last ARG undos, i.e., redo the last ARG changes.
-Interactively, ARG is the prefix numeric argument and defaults to 1."
+Interactively, ARG is the prefix numeric argument and defaults to 1.
+To select an older alternative, use `undo-redo-branch'."
   (interactive "*p")
   (cond
    ((not (undo--last-change-was-undo-p buffer-undo-list))
