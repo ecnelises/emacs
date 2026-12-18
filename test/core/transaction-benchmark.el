@@ -2740,12 +2740,18 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
       (princ (format "%d MiB, 1000 switches and reads median %.4f ms\n"
                      mib (nth 2 (sort times #'<)))))))
 
-(defun core-benchmark-sliding-snapshot (mib width)
-  "Move a WIDTH-character restriction through MIB MiB and read its first scalar."
+(defun core-benchmark-sliding-snapshot (mib width &optional mixed)
+  "Move a WIDTH-character restriction through MIB MiB and read its first scalar.
+With MIXED, include raw bytes beyond both ends of the sliding region."
   (with-temp-buffer
     (let ((block (apply #'concat (make-list 4096 (concat (make-string 252 ?a) "漢\n")))))
       (dotimes (_ mib) (insert block)))
-    (internal--buffer-snapshot)
+    (when mixed
+      (insert (unibyte-string 255))
+      (goto-char 1)
+      (insert (unibyte-string 128)))
+    (unless (eq (null (internal--buffer-snapshot)) (and mixed t))
+      (error "Wrong initial storage"))
     (let ((gc-cons-threshold most-positive-fixnum) times)
       (dotimes (_ 5)
         (garbage-collect)

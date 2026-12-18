@@ -132,6 +132,10 @@ rewrite_branches ()
     auto intermediate = own (emacs_rope_storage_batch_step (
       mixed.get (), at + keep, mixed.get (), at + 8, &bytes));
     check (emacs_rope_has_byte8 (intermediate.get ()) == (keep != 0));
+    check (emacs_rope_unicode_range (intermediate.get (), 0, at));
+    check (emacs_rope_unicode_range (intermediate.get (), at, at + 1) == !keep);
+    check (emacs_rope_unicode_range (intermediate.get (), at + keep / 2,
+                                     text.size () + keep / 2));
     check (copy (intermediate) == copy (mixed).substr (0, at + keep) + text.substr (at));
     auto rejoined = own (emacs_rope_storage_batch_step (
       intermediate.get (), at, extra.get (), at, &bytes));

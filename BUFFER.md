@@ -1601,9 +1601,53 @@ syntax, composition, indentation and redisplay. Regexp and indentation
 can pin the private owner during callbacks. Character, byte, UTF-16
 and line queries use the same directory. Each escaped byte counts as
 one character, two storage bytes and one UTF-16 unit. A restricted
-Unicode snapshot shares a validated slice. Its cache belongs to this
-revision. A restriction containing any escape yields nil. The full
-private root never enters the snapshot API.
+Unicode snapshot exposes only a validated range. Its cache belongs to
+this revision. A restriction containing any escape yields nil. The
+snapshot API never returns the private root itself.
+
+### Unicode windows in mixed storage
+
+`emacs_rope_unicode_range` checks half-open character offsets without
+allocating a slice. The index compares escaped-leaf prefix counts across
+whole interior leaves and checks only the selected bytes in clipped
+mixed leaves. An intermediate transaction routes the query through the
+original prefix and the edited suffix at their respective character
+offsets. The check costs logarithmic directory lookups plus at most two
+boundary leaf scans per side.
+
+The editor uses the same bounded windows as Unicode documents. A cached
+view proves that the overlap is clean only at its own revision. Growing
+the view checks the newly exposed parts, and a hidden escape in a proposed
+margin cancels that margin. A broad view can trace the private index.
+Its byte, line and UTF-16 reads stay clipped to the checked range. A
+branch or process requiring an exact index gets a strict Unicode slice.
+Distant small captures and the first export of a borrowed range can
+still require building an index. Elisp and Scheme interfaces are unchanged.
+
+Run the current benchmark file on the Terminal build at `5288e62fbc7`
+and on this change. The document has a raw byte at each end. Values are
+median milliseconds over three macOS arm64 processes, each reporting
+the median of five batches of 1,000 shifts, captures and scalar checks.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (width '(64 4096 65536 1048576 12582912)) (core-benchmark-sliding-snapshot 16 width t))"
+```
+
+| Characters in range | Previous ms | Shared index ms |
+| ---: | ---: | ---: |
+| 64 | 1.225 | 0.929 |
+| 4,096 | 1.480 | 1.186 |
+| 65,536 | 3.405 | 1.197 |
+| 1,048,576 | 4.219 | 1.238 |
+| 12,582,912 | 4.031 | 1.292 |
+
+The differential test moves an escape 60 times and checks 720 ranges
+against a flat string. The integration test checks hidden bytes on both
+edges, failed captures, batch edits, undo and a retained branch after
+the source buffer dies.
+
+### Mixed storage readers
 
 All buffer run readers now start with `storage_reader_for`. A resumed
 live read also checks for a newly published private version. The old

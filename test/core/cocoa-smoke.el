@@ -1826,6 +1826,7 @@
                           core-snapshot-file-probe
                           core-snapshot-decoded-file
                           core-cocoa-mixed-storage core-snapshot-mixed-storage
+                          core-snapshot-mixed-windows
                           core-snapshot-live-ordinary-edits
                           core-snapshot-live-substrings
                           core-snapshot-root-lifetime core-snapshot-indexed-line-motion

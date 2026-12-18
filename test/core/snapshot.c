@@ -84,6 +84,13 @@ mixed_stream (void)
   struct emacs_rope_edit_range edit = {1, 1, raw, 2, 2};
   struct emacs_rope *root = emacs_rope_storage_edit (base, &edit, true, &allocated);
   CHECK (root && emacs_rope_has_byte8 (root));
+  CHECK (!emacs_rope_unicode_range (NULL, 0, 0));
+  CHECK (!emacs_rope_unicode_range (base, 0, SIZE_MAX));
+  CHECK (emacs_rope_unicode_range (base, 0, 3));
+  for (size_t a = 0; a <= 6; ++a)
+    for (size_t b = 0; b <= 6; ++b)
+      CHECK (emacs_rope_unicode_range (root, a, b)
+             == (a <= b && b <= 5 && (a == b || b <= 1 || a >= 3)));
   emacs_rope_release (base);
   const unsigned char utf8[] = {0xef, 0xbb, 0xbf, 'A', 128, 255, 0xf0, 0xa0, 0x80, 0x80, 13, 10};
   const unsigned char utf16[] = {0xfe, 0xff, 0, 'A', 0xd8, 0x3d, 0xde, 0,
@@ -186,6 +193,10 @@ mixed_storage (void)
   CHECK (emacs_rope_encoded_size (mixed, 0, size, (struct emacs_unicode_output) {0})
          == SIZE_MAX);
   size_t at = 17 * EMACS_ROPE_BLOCK_BYTES + 1;
+  CHECK (!emacs_rope_unicode_range (mixed, 0, size + 1));
+  CHECK (emacs_rope_unicode_range (mixed, 0, at));
+  CHECK (emacs_rope_unicode_range (mixed, at + 1, size + 1));
+  CHECK (!emacs_rope_unicode_range (mixed, at, at + 1));
   /* Internal escapes can exactly match malformed input.  Neither a
      retained full leaf nor a clipped edge may certify those bytes.  */
   unsigned char *disk = malloc (size + 2);
@@ -206,6 +217,11 @@ mixed_storage (void)
         CHECK (emacs_rope_end (step).byte == a + (size + 2 - b));
         CHECK (emacs_rope_end (step).character
                == a + (size + 2 - b) - (a > at) - (b <= at));
+        size_t seam = a - (a > at), end = emacs_rope_end (step).character;
+        CHECK (emacs_rope_unicode_range (step, 0, seam) == (a <= at));
+        CHECK (emacs_rope_unicode_range (step, seam, end) == (b > at));
+        CHECK (emacs_rope_unicode_range (step, 0, end) == (a <= at && b > at));
+        CHECK (emacs_rope_unicode_range (step, seam, seam));
         /* A second join flattens the previous seam, retaining just
            its prefix, even if that discards the only remaining escape.  */
         struct emacs_rope *again = emacs_rope_storage_batch_step (

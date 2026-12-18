@@ -1906,27 +1906,12 @@ snapshot_exact_rope (Lisp_Object storage)
   return s->rope;
 }
 
-DEFUN ("internal--snapshot-restrict", Finternal__snapshot_restrict,
-       Sinternal__snapshot_restrict, 1, 1, 0,
-       doc: /* Capture the accessible range from a current enclosing STORAGE.
-Return nil if STORAGE cannot supply the range.  Leave the wider view's
-edit history intact so a subsequent full capture can replay changes.  */)
-  (Lisp_Object storage)
+/* The caller has checked the revision and enclosing bounds.  Private
+   storage may back a checked view but must never be returned directly.  */
+static Lisp_Object
+restrict_snapshot (Lisp_Object storage, struct buffer *owner, bool published)
 {
-  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
-      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    return Qnil;
   const struct Lisp_Snapshot *old = XSNAPSHOT (storage);
-  if (!EQ (old->source, snapshot_owner ()) || old->version != CHARS_MODIFF
-      || BEGV < old->begin || ZV - old->begin > old->characters)
-    return Qnil;
-  if (BEGV == old->begin && ZV - BEGV == old->characters)
-    return old->bytes == ZV_BYTE - BEGV_BYTE ? storage : Qnil;
-
-  /* Only memoize slices of the published root.  A caller can supply
-     another slice as STORAGE, which must not form a retention chain.  */
-  struct buffer *owner = XBUFFER (old->source);
-  bool published = EQ (storage, BVAR (owner, snapshot_root));
   Lisp_Object cached = BVAR (owner, snapshot_restriction);
   /* Flatten nested views.  In particular, a small exact slice can
      support narrower captures without pinning the entire document.  */
@@ -1950,6 +1935,26 @@ edit history intact so a subsequent full capture can replay changes.  */)
       overlap = view->begin < ZV && BEGV < view->begin + view->characters;
     }
 
+  /* A cached Unicode view certifies only its own range.  Its enclosing
+     index can still contain escapes.  Check any newly exposed edges
+     before either retaining a view or creating a local index.  */
+  bool mixed = emacs_rope_has_byte8 (index->rope);
+  if (mixed)
+    {
+      ptrdiff_t left = ZV, right = ZV;
+      if (overlap)
+        {
+          const struct Lisp_Snapshot *view = XSNAPSHOT (cached);
+          left = max (BEGV, view->begin);
+          right = min (ZV, view->begin + view->characters);
+        }
+      if ((BEGV < left && !emacs_rope_unicode_range (
+            index->rope, BEGV - index->begin, left - index->begin))
+          || (right < ZV && !emacs_rope_unicode_range (
+            index->rope, right - index->begin, ZV - index->begin)))
+        return Qnil;
+    }
+
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&backing, 1);
   struct Lisp_Snapshot *s
@@ -1966,6 +1971,17 @@ edit history intact so a subsequent full capture can replay changes.  */)
         ? min (4096, bytes / 8) : 0;
       ptrdiff_t first = max (index->begin, BEGV - margin);
       ptrdiff_t last = ZV + min (margin, index->begin + index->characters - ZV);
+      /* A hidden escape must not invalidate an otherwise clean view.
+         Drop only the margin containing it.  */
+      if (mixed && margin)
+        {
+          if (!emacs_rope_unicode_range (index->rope, first - index->begin,
+                                         BEGV - index->begin))
+            first = BEGV;
+          if (!emacs_rope_unicode_range (index->rope, ZV - index->begin,
+                                         last - index->begin))
+            last = ZV;
+        }
       size_t start = first - index->begin, end = last - index->begin;
       s->rope = emacs_rope_slice (index->rope, start, end, &allocated);
       if (!s->rope)
@@ -1979,7 +1995,7 @@ edit history intact so a subsequent full capture can replay changes.  */)
           size_t offset;
           if (!emacs_rope_byte_offset (index->rope, start, &offset))
             emacs_abort ();
-          s->source = index->source;
+          XSETBUFFER (s->source, owner);
           s->version = index->version;
           s->begin = first;
           s->begin_byte = index->begin_byte + offset;
@@ -1998,6 +2014,27 @@ edit history intact so a subsequent full capture can replay changes.  */)
   if (published)
     owner->snapshot_restriction_ = result;
   return unbind_to (roots, result);
+}
+
+DEFUN ("internal--snapshot-restrict", Finternal__snapshot_restrict,
+       Sinternal__snapshot_restrict, 1, 1, 0,
+       doc: /* Capture the accessible range from a current enclosing STORAGE.
+Return nil if STORAGE cannot supply the range.  Leave the wider view's
+edit history intact so a subsequent full capture can replay changes.  */)
+  (Lisp_Object storage)
+{
+  if (!PSEUDOVECTORP (storage, PVEC_SNAPSHOT)
+      || NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    return Qnil;
+  const struct Lisp_Snapshot *old = XSNAPSHOT (storage);
+  if (!EQ (old->source, snapshot_owner ()) || old->version != CHARS_MODIFF
+      || BEGV < old->begin || ZV - old->begin > old->characters)
+    return Qnil;
+  if (BEGV == old->begin && ZV - BEGV == old->characters)
+    return old->bytes == ZV_BYTE - BEGV_BYTE ? storage : Qnil;
+
+  struct buffer *owner = XBUFFER (old->source);
+  return restrict_snapshot (storage, owner, EQ (storage, BVAR (owner, snapshot_root)));
 }
 
 /* Indirect buffers can publish different restrictions at the same tick.
@@ -2022,37 +2059,19 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
     return Qnil;
 
-  /* A restriction can exclude every raw byte.  Validate the two
-     clipped edges and the escape flags of shared pages.  Never
-     replace the full private version with the accessible subset.  */
   struct buffer *owner = XBUFFER (snapshot_owner ());
-  if (!NILP (BVAR (owner, snapshot_mixed)))
+  Lisp_Object mixed = BVAR (owner, snapshot_mixed);
+  if (!NILP (mixed))
     {
-      const struct emacs_rope *root = buffer_storage_rope (current_buffer);
-      if (!root || (BEGV == BEG && ZV == Z))
+      if (!buffer_storage_rope (current_buffer) || (BEGV == BEG && ZV == Z))
         return Qnil;
-      Lisp_Object cached = BVAR (owner, snapshot_restriction);
-      if (!NILP (cached) && XSNAPSHOT (cached)->version == CHARS_MODIFF
-          && XSNAPSHOT (cached)->begin == BEGV
-          && XSNAPSHOT (cached)->characters == ZV - BEGV)
-        return cached;
-      struct Lisp_Snapshot *part
-        = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-      size_t allocated;
-      part->rope = emacs_rope_slice (root, BEGV - BEG, ZV - BEG, &allocated);
-      if (!part->rope)
-        {
-          if (allocated == SIZE_MAX)
-            memory_full (ZV_BYTE - BEGV_BYTE);
-          return Qnil;
-        }
-      return owner->snapshot_restriction_ = bind_snapshot (part, allocated);
+      return restrict_snapshot (mixed, owner, true);
     }
 
   /* A restricted read must not replace the shared full root.  Keep
      an explicit matching view, then prefer the published version over
      a stale caller baseline.  */
-  Lisp_Object published = BVAR (XBUFFER (snapshot_owner ()), snapshot_root);
+  Lisp_Object published = BVAR (owner, snapshot_root);
   if (NILP (storage))
     storage = published;
   Lisp_Object view = Finternal__snapshot_restrict (storage);

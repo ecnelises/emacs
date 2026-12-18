@@ -432,6 +432,9 @@ struct emacs_rope *emacs_rope_edit (const struct emacs_rope *source,
    access and position lookups.  For UNIBYTE input, escape each high
    byte while building leaves.  EDIT then counts external bytes.  */
 bool emacs_rope_has_byte8 (const struct emacs_rope *);
+/* True for a valid half-open character range containing no escapes.
+   Does not allocate or export the enclosing root.  */
+bool emacs_rope_unicode_range (const struct emacs_rope *, size_t start, size_t end);
 struct emacs_rope *emacs_rope_storage_edit (const struct emacs_rope *,
                                            const struct emacs_rope_edit_range *,
                                            bool unibyte, size_t *allocated);

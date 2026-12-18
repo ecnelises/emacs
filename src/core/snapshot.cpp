@@ -587,6 +587,47 @@ public:
   bool mixed () const { return mixed_leaves != 0; }
   bool joined () const { return bool (seam); }
 
+  // Validate a character range without constructing a slice.  A join
+  // routes at most once because its two sides are sealed indexes.
+  bool unicode_range (size_t start, size_t end) const
+  {
+    if (start > end || end > chars)
+      return false;
+    if (!mixed_leaves || start == end)
+      return true;
+    if (seam)
+      {
+        const auto &[a, b] = *seam;
+        if (start < a.character
+            && !a.index->unicode_range (start, std::min (end, a.character)))
+          return false;
+        if (end <= a.character)
+          return true;
+        size_t offset = start > a.character ? start - a.character : 0;
+        return b.index->unicode_range (b.character + offset,
+                                       b.character + (end - a.character));
+      }
+
+    size_t first = locate (start, true), last = locate (end - 1, true);
+    if (first + 1 < last && mixed_before (last) != mixed_before (first + 1))
+      return false;
+    auto clean = [&] (size_t slot) {
+      auto [leaf, byte_end, char_end] = (*this)[slot];
+      if (!leaf.byte8)
+        return true;
+      size_t origin = char_end - leaf.characters;
+      if (start <= origin && end >= char_end)
+        return false;
+      size_t from = start <= origin ? 0 : leaf.byte_at (start - origin);
+      size_t to = end >= char_end ? leaf.size : leaf.byte_at (end - origin);
+      const auto *data = leaf.data.get () + from;
+      // C0 and C1 only occur as escape heads in indexed storage.
+      return !std::memchr (data, 0xc0, to - from)
+        && !std::memchr (data, 0xc1, to - from);
+    };
+    return clean (first) && (first == last || clean (last));
+  }
+
   template<typename Clip>
   bool join (const Index &original, size_t prefix, const Index &result,
              size_t suffix, Clip clip)
@@ -3881,6 +3922,12 @@ bool
 emacs_rope_has_byte8 (const emacs_rope *rope)
 {
   return rope && rope->index.mixed ();
+}
+
+bool
+emacs_rope_unicode_range (const emacs_rope *rope, size_t start, size_t end)
+{
+  return rope && rope->index.unicode_range (start, end);
 }
 
 emacs_rope *
