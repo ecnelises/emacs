@@ -4401,9 +4401,10 @@ read_unicode_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
           break;
         }
       if (utf16)
-        part->rope = emacs_rope_reload_utf16 (
+        part->rope = emacs_rope_reload_utf16_range (
           read_unicode_block, &input, length, little, &format, &allocated,
-          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE, &retry);
+          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE,
+          ZV_BYTE - BEG_BYTE, estimate, &retry);
       else
         part->rope = emacs_rope_reload_range (
           read_unicode_block, &input, length, &format, &allocated,

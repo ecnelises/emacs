@@ -4744,7 +4744,34 @@ done
 
 The file is still read synchronously. Concurrent changes in length,
 changes to the CRLF count and multiple disjoint edits can reduce
-sharing. UTF-16 retains the existing local search.
+sharing.
+
+### Sharing a displaced UTF-16 suffix
+
+The UTF-16 reader now uses the same check in code units. Its output
+index already counts supplementary characters twice. Subtract the
+units emitted before the current block, one for a stripped signature
+and one per estimated CRLF pair from the file size in units. The
+remaining distance is relative to the old accessible end. Convert
+through the Rope's UTF-16 and character indexes to get the internal
+byte offset. Decoder read-ahead and partial UTF-8 output never enter
+the calculation. An odd estimate or an offset inside a surrogate pair
+disables that probe. Every candidate still requires an exact comparison.
+
+The portable test uses both byte orders, a clipped old range, a signature,
+CRLF and a supplementary character at the start of the first reusable
+block. It checks pointer identity in the suffix, a one-block copy bound
+and correct output with estimates short by one and two bytes. The
+editor test covers mixed private storage, undo and a suffix marker.
+
+Repeat the preceding command with `utf-16le-dos` in place of `utf-8-unix`.
+The 100 MiB fixture still shifts 125 internal bytes. The complete file
+is transcoded even when the suffix is shared.
+
+| ARM64 macOS Terminal | Reload ms, three processes | Median peak RSS MiB |
+| --- | --- | ---: |
+| 3d33566f2a1 | 175.295, 172.658, 171.261 | 197.3 |
+| UTF-16 end alignment | 167.049, 168.378, 167.781 | 146.2 |
 
 ### Mixed line endings during reload
 

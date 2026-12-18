@@ -533,6 +533,67 @@ read_until_cancel (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+reader_utf16_suffix (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 10 * block;
+  const size_t change = block + 79, shift = 125, head = 4;
+  unsigned char *text = malloc (size), *old = malloc (head + size + shift + 3);
+  CHECK (text && old);
+  for (size_t i = 0; i < size; ++i)
+    text[i] = 'a' + i % 23;
+  memcpy (text, "漢😀\n", 8);
+  /* The stripped signature and CRLF consume four extra UTF-8 bytes
+     in the first two blocks.  The third begins with a surrogate pair.  */
+  memcpy (text + 2 * block - 4, "😀後", 7);
+  memcpy (text + size - 7, "尾𠀀", 7);
+  memcpy (old, "𠀀", head);
+  memcpy (old + head, text, change);
+  memset (old + head + change, '!', shift);
+  memcpy (old + head + change + shift, text + change, size - change);
+  memcpy (old + head + size + shift, "外", 3);
+
+  size_t allocated, n;
+  struct emacs_rope *base = emacs_rope_from_utf8 (old, head + size + shift + 3, &allocated);
+  struct emacs_rope *expected = emacs_rope_from_utf8 (text, size, &allocated);
+  CHECK (base && expected);
+  for (int little = 0; little <= 1; ++little)
+    {
+      struct emacs_unicode_output output = {EMACS_UTF8_CRLF, true, little, true};
+      size_t length = emacs_rope_encoded_size (expected, 0,
+                                               emacs_rope_end (expected).character, output);
+      CHECK (length != SIZE_MAX);
+      unsigned char *disk = malloc (length);
+      CHECK (disk && emacs_rope_encode_exact (expected, 0, size, output, disk, length));
+      for (size_t error = 0; error <= 2; ++error)
+        {
+          /* Odd estimates and positions inside surrogate pairs cannot
+             authorize a match.  The read limit is independent.  */
+          struct emacs_utf8_chunk chunk = {disk, length};
+          struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
+          enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
+          struct emacs_rope *r = emacs_rope_reload_utf16_range (
+            read_chunk, &chunk, SIZE_MAX, little, &format, &allocated, base,
+            head, head + size + shift, length - error, &retry);
+          CHECK (r && !retry && !chunk.size && format.eol == EMACS_UTF8_CRLF);
+          CHECK (matches (r, text, size));
+          if (!error)
+            {
+              CHECK (emacs_rope_copied (r) <= block);
+              CHECK (emacs_rope_span (base, head + size + shift - 1, &n)
+                     == emacs_rope_span (r, size - 1, &n));
+            }
+          emacs_rope_release (r);
+        }
+      free (disk);
+    }
+  emacs_rope_release (expected);
+  emacs_rope_release (base);
+  free (old);
+  free (text);
+  return 0;
+}
+
+static int
 reader_utf16_stream (void)
 {
   const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 6 * block;
@@ -2134,6 +2195,9 @@ main (void)
   if (failure)
     return failure;
   failure = reader_utf16 ();
+  if (failure)
+    return failure;
+  failure = reader_utf16_suffix ();
   if (failure)
     return failure;
   failure = reader_utf16_stream ();

@@ -95,6 +95,12 @@ struct emacs_rope *emacs_rope_reload_utf16 (
   emacs_utf8_reader read, void *context, size_t limit, bool little_endian,
   struct emacs_utf8_format *format, size_t *allocated, const struct emacs_rope *base,
   size_t offset, enum emacs_utf8_eol *retry);
+/* OFFSET and END are internal byte coordinates.  DISK_BYTES estimates
+   the UTF-16 input including any signature and CRLF expansion.  */
+struct emacs_rope *emacs_rope_reload_utf16_range (
+  emacs_utf8_reader read, void *context, size_t limit, bool little_endian,
+  struct emacs_utf8_format *format, size_t *allocated, const struct emacs_rope *base,
+  size_t offset, size_t end, size_t disk_bytes, enum emacs_utf8_eol *retry);
 /* Validate raw UTF-8 and count characters while building the index.  */
 struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);

@@ -703,7 +703,9 @@
            (original (concat before escapes after))
            (decoded (concat before "漢" after))
            (jank-profiler-enabled t))
-      (dolist (coding '(utf-8-unix utf-8-dos utf-8-with-signature-dos))
+      (dolist (coding '(utf-8-unix utf-8-dos utf-8-with-signature-dos
+                        utf-16le-unix utf-16be-dos utf-16le-with-signature-dos
+                        utf-16be-with-signature-unix))
         (let ((coding-system-for-write coding) (coding-system-for-read coding))
           (write-region decoded nil path nil 'silent)
           (with-temp-buffer

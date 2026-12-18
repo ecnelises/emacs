@@ -634,6 +634,7 @@ public:
   size_t size () const { return slots; }
   size_t bytes () const { return length; }
   size_t characters () const { return chars; }
+  size_t utf16_units () const { return units; }
   size_t line_feeds () const { return lines.feeds; }
   emacs_line_statistics statistics () const
   {
@@ -1407,12 +1408,56 @@ matches_run (const emacs_rope &base, size_t pos, Bytes bytes)
   return true;
 }
 
+// A file size is only a hint for locating a displaced suffix.  Use
+// decoded units on both sides, independent of decoder read-ahead.
+struct ReloadRange
+{
+  size_t end = 0, disk_bytes = SIZE_MAX;
+  bool utf16 = false;
+  size_t crlf_extra = SIZE_MAX, end_units = SIZE_MAX;
+
+  bool candidate (const emacs_rope &base, size_t begin, const Index &output,
+                  bool stripped, emacs_utf8_eol ending, size_t &pos)
+  {
+    size_t extra = stripped ? (utf16 ? 1 : 3) : 0;
+    if (ending == EMACS_UTF8_CRLF)
+      {
+        if (crlf_extra == SIZE_MAX)
+          crlf_extra = base.index.line_at (end, false)
+            - base.index.line_at (begin, false);
+        extra += crlf_extra;
+      }
+    size_t total = utf16 ? disk_bytes / 2 : disk_bytes;
+    size_t produced = utf16 ? output.utf16_units () : output.bytes ();
+    if (extra > total || produced > total - extra)
+      return false;
+    size_t left = total - extra - produced;
+    if (!utf16)
+      {
+        if (left > end - begin)
+          return false;
+        pos = end - left;
+        return true;
+      }
+
+    size_t character;
+    if (end_units == SIZE_MAX
+        && (!emacs_rope_character_at_byte (&base, end, &character)
+            || !emacs_rope_utf16_offset (&base, character, &end_units)))
+      return false;
+    // If the estimate lands between surrogates there is no candidate.
+    return left <= end_units
+      && emacs_rope_utf16_character (&base, end_units - left, &character)
+      && emacs_rope_byte_offset (&base, character, &pos)
+      && pos >= begin && pos <= end;
+  }
+};
+
 emacs_rope *
 read_rope (emacs_utf8_reader read, void *context, size_t limit,
            emacs_utf8_format *format, size_t *allocated,
            const emacs_rope *base, size_t offset, emacs_utf8_eol *retry,
-           size_t estimate = SIZE_MAX, size_t base_end = 0,
-           size_t disk_bytes = SIZE_MAX)
+           size_t estimate = SIZE_MAX, ReloadRange range = {})
 try
   {
     *allocated = 0;
@@ -1435,12 +1480,10 @@ try
     // changed block transfers its allocation to the new version.
     size_t matched = 0;
     bool shifted = false;
-    // A stat result is only a candidate alignment.  Never use it to
-    // truncate the stream or skip validation of the matching bytes.
-    bool align_end = base && offset <= base_end && base_end <= base->index.bytes ()
-      && disk_bytes != SIZE_MAX;
+    const bool align_end = base && offset <= range.end && range.end <= base->index.bytes ()
+      && range.disk_bytes != SIZE_MAX && (!range.utf16 || range.disk_bytes % 2 == 0);
     const size_t begin = offset;
-    size_t signature = 0, crlf_extra = SIZE_MAX;
+    bool stripped = false;
     std::shared_ptr<unsigned char[]> scratch;
     auto retain = [&] {
       if (!matched)
@@ -1464,32 +1507,15 @@ try
         {
           Bytes bytes {leaf.bytes.get (), used};
           bool equal = matches_run (*base, offset + matched, bytes);
-          // A large insertion or deletion can displace an entire suffix.
-          // Try its distance from the end, allowing for a stripped BOM
-          // and assuming the old newline count for CRLF input.  A miss
-          // (including a stale size hint) leaves normal matching intact.
-          if (!equal && shifted && align_end)
+          // After a mismatch all preceding blocks have been indexed.
+          size_t candidate;
+          if (!equal && shifted && align_end
+              && range.candidate (*base, begin, result->index, stripped, ending, candidate)
+              && candidate != offset && used <= range.end - candidate
+              && matches_run (*base, candidate, bytes))
             {
-              size_t extra = signature;
-              if (ending == EMACS_UTF8_CRLF)
-                {
-                  if (crlf_extra == SIZE_MAX)
-                    crlf_extra = base->index.line_at (base_end, false)
-                      - base->index.line_at (begin, false);
-                  extra += crlf_extra;
-                }
-              size_t produced = result->index.bytes ();
-              if (extra <= disk_bytes && produced <= disk_bytes - extra)
-                {
-                  size_t left = disk_bytes - extra - produced;
-                  if (left <= base_end - begin && left >= used
-                      && base_end - left != offset
-                      && matches_run (*base, base_end - left, bytes))
-                    {
-                      offset = base_end - left;
-                      equal = true;
-                    }
-                }
+              offset = candidate;
+              equal = true;
             }
           // One changed scalar can shift the rest by up to four bytes.
           // Probe only after a mismatch.  Every candidate must match
@@ -1523,7 +1549,7 @@ try
           if (offset > base->index.bytes () || used > base->index.bytes () - offset)
             {
               if (align_end)
-                offset = base_end;
+                offset = range.end;
               else
                 base = nullptr;
             }
@@ -1597,7 +1623,7 @@ try
             strip = false;
             if (n >= 3 && !std::memcmp (data.get (), "\xef\xbb\xbf", 3))
               {
-                signature = 3;
+                stripped = true;
                 n -= 3;
                 if (!n)
                   break;
@@ -1723,6 +1749,19 @@ emacs_rope_reload_utf16 (emacs_utf8_reader read, void *context, size_t limit,
 }
 
 emacs_rope *
+emacs_rope_reload_utf16_range (emacs_utf8_reader read, void *context, size_t limit,
+                               bool little_endian, emacs_utf8_format *format,
+                               size_t *allocated, const emacs_rope *base,
+                               size_t offset, size_t end, size_t disk_bytes,
+                               emacs_utf8_eol *retry)
+{
+  Utf16Input input {read, context, limit, little_endian, false, {}, 0, 0, {}};
+  return read_rope (read ? Utf16Input::deliver : nullptr, &input, SIZE_MAX,
+                    format, allocated, base, offset, retry, SIZE_MAX,
+                    {end, disk_bytes, true});
+}
+
+emacs_rope *
 emacs_rope_from_sized_reader (emacs_utf8_reader read, void *context, size_t limit,
                               size_t estimate, emacs_utf8_format *format,
                               size_t *allocated)
@@ -1746,7 +1785,7 @@ emacs_rope_reload_range (emacs_utf8_reader read, void *context, size_t limit,
                          size_t disk_bytes, emacs_utf8_eol *retry)
 {
   return read_rope (read, context, limit, format, allocated, base, offset,
-                    retry, SIZE_MAX, end, disk_bytes);
+                    retry, SIZE_MAX, {end, disk_bytes, false});
 }
 
 emacs_rope *

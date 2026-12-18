@@ -1131,14 +1131,17 @@ pending at comparison time, malformed input, translation tables and
 other conversions can require a full conversion buffer. See the
 [reload benchmark](BUFFER.md#reloading-utf-8-into-shared-leaves).
 
-For decoded UTF-8 reloads, `emacs_rope_reload_range` takes the end
-of the accessible range and an estimate of the file bytes to read.
+For decoded reloads, `emacs_rope_reload_range` and
+`emacs_rope_reload_utf16_range` take the end of the accessible range
+and an estimate of the file bytes to read.
 After a changed block it can resume sharing from a displaced suffix.
 The C++ reader checks complete candidate blocks, scalar boundaries and
 the retained leaves' escape flags. Only the read limit and actual EOF
 bound the input. A stale estimate affects sharing only. Existing
-`emacs_rope_reload`, Elisp and Scheme callers need no changes.
-See [the displaced suffix benchmark](BUFFER.md#sharing-a-displaced-utf-8-suffix).
+`emacs_rope_reload`, `emacs_rope_reload_utf16`, Elisp and Scheme callers
+need no changes. See the displaced suffix measurements for
+[UTF-8](BUFFER.md#sharing-a-displaced-utf-8-suffix) and
+[UTF-16](BUFFER.md#sharing-a-displaced-utf-16-suffix).
 
 GC can discard a large unpinned layout using the full Rope. On macOS,
 raw views reaching 1 MiB switch to anonymous mappings. Their allocation
