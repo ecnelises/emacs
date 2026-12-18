@@ -109,6 +109,21 @@ rewrite_branches ()
     check (emacs_rope_line_at (extra.get (), 60 * block, &origin) && origin == 3);
     auto expected = text;
     size_t bytes;
+    // Independent branches shift later pages by different byte, scalar,
+    // line and UTF-16 deltas while retaining the same sealed directory.
+    std::string payload = value == 'd' ? "😀\n" : "中";
+    emacs_rope_edit_range grow {at + 4, at + 4,
+      reinterpret_cast<const unsigned char *> (payload.data ()), payload.size (),
+      value == 'd' ? 2u : 1u};
+    auto resized = own (emacs_rope_storage_edit (forked.get (), &grow, false, &bytes));
+    check (bytes < 2048 && copy (resized) == copy (forked).insert (at + 4, payload));
+    size_t shifted = 60 * block + grow.characters;
+    check (emacs_rope_byte_offset (resized.get (), shifted, &origin)
+           && origin == 60 * block + payload.size ());
+    check (emacs_rope_utf16_offset (resized.get (), shifted, &origin)
+           && origin == shifted + (value == 'd'));
+    check (emacs_rope_line_at (resized.get (), shifted, &origin)
+           && origin == (value == 'd' ? 5u : 3u));
     // Concurrent inverses must recover the exact overridden leaf,
     // including its line summaries, even with the same page directory.
     emacs_rope_edit_range key {at, at, &value, 1, 1};

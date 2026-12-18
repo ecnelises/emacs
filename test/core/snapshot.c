@@ -2069,6 +2069,79 @@ mapping (void)
 }
 
 static int
+interior_directory (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 99 * block;
+  size_t at = block * 33 + 19, tail = 90 * block + 7;
+  unsigned char *text = malloc (size + 64), *copy = malloc (size + 64);
+  CHECK (text && copy);
+  memset (text, 'x', size);
+  text[at + 11] = text[tail] = '\n';
+  size_t alloc;
+  struct emacs_rope *root = emacs_rope_from_utf8 (text, size, &alloc);
+  CHECK (root);
+  /* Create the small cursor leaf, then grow and shrink it across the
+     directory's original extent.  The second LF is in a later page.  */
+  static const struct { const char *s; size_t chars, units, feeds; } edits[] = {
+    {"1234567", 7, 7, 0}, {"中\n😀\nxyz", 7, 8, 2}, {"", 0, 0, 0},
+    {"😀", 1, 2, 0}, {"\n\n", 2, 2, 2}, {"ab中𠀀\n", 5, 6, 1}
+  };
+  size_t old_bytes = 0, old_chars = 0;
+  for (size_t i = 0; i < sizeof edits / sizeof *edits; ++i)
+    {
+      size_t bytes = strlen (edits[i].s), chars = edits[i].chars;
+      const unsigned char *s = (const unsigned char *) edits[i].s;
+      struct emacs_rope_edit_range edit = {at, at + old_chars, s, bytes, chars};
+      struct emacs_rope_delta delta;
+      struct emacs_rope *next = emacs_rope_edit (root, &edit, 1, &delta, &alloc);
+      CHECK (next && (!i || alloc < 2048));
+      CHECK (delta.first_byte == at && delta.last_byte == at + old_bytes
+             && delta.offset == at && delta.bytes == bytes);
+      CHECK (matches (root, text, size + old_bytes));
+      memmove (text + at + bytes, text + at + old_bytes, size - at);
+      memcpy (text + at, s, bytes);
+      CHECK (matches (next, text, size + bytes));
+      CHECK (emacs_rope_copy (next, 0, size + bytes, copy));
+      CHECK (!memcmp (copy, text, size + bytes));
+      const size_t offsets[] = {at, at + 12, 34 * block, 64 * block, tail + 1, size};
+      for (size_t j = 0; j < sizeof offsets / sizeof *offsets; ++j)
+        {
+          size_t pos = offsets[j], value;
+          CHECK (emacs_rope_byte_offset (next, pos + chars, &value)
+                 && value == pos + bytes);
+          CHECK (emacs_rope_character_at_byte (next, pos + bytes, &value)
+                 && value == pos + chars);
+          CHECK (emacs_rope_utf16_offset (next, pos + chars, &value)
+                 && value == pos + edits[i].units);
+          CHECK (emacs_rope_utf16_character (next, pos + edits[i].units, &value)
+                 && value == pos + chars);
+          CHECK (emacs_rope_line_at (next, pos + chars, &value)
+                 && value == edits[i].feeds + (pos > at + 11) + (pos > tail));
+        }
+      struct emacs_rope_range range;
+      CHECK (emacs_rope_line_range (next, edits[i].feeds + 1, &range));
+      CHECK (range.start.byte == at + bytes + 12 && range.start.character == at + chars + 12);
+      CHECK (emacs_rope_line_range (next, edits[i].feeds + 2, &range));
+      CHECK (range.start.byte == tail + bytes + 1 && range.start.character == tail + chars + 1);
+      emacs_rope_release (root);
+      root = next;
+      old_bytes = bytes;
+      old_chars = chars;
+    }
+  /* Fold the override into an ordinary page when editing elsewhere.  */
+  struct emacs_rope_edit_range last = {tail + old_chars, tail + old_chars + 1,
+                                       (const unsigned char *) "!", 1, 1};
+  struct emacs_rope *folded = emacs_rope_storage_edit (root, &last, false, &alloc);
+  text[tail + old_bytes] = '!';
+  CHECK (folded && matches (folded, text, size + old_bytes));
+  emacs_rope_release (root);
+  emacs_rope_release (folded);
+  free (text);
+  free (copy);
+  return 0;
+}
+
+static int
 observable_substitution (void)
 {
   const size_t block = EMACS_ROPE_BLOCK_BYTES, size = 70 * block;
@@ -2549,6 +2622,7 @@ int
 main (void)
 {
   CHECK (!exchange_bytes ());
+  CHECK (!interior_directory ());
   int failure = batch_steps ();
   if (failure)
     return failure;

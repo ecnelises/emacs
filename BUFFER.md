@@ -1784,8 +1784,9 @@ nonempty root moves that allocation into a shared immutable directory.
 Whole-range slices and replacements retain one directory reference and
 copy the fixed-size totals for bytes, scalars, UTF-16 units and lines.
 Each handle keeps independent provenance and allocation counters. No
-handle points back to the previous handle. A new partial splice still
-builds its own directory, sharing unaffected pages. Sealing a nonempty
+handle points back to the previous handle. A general partial splice
+builds a directory sharing unaffected pages. A single small interior
+edit can reuse the directory as described below. Sealing a nonempty
 directory adds a shared ownership allocation to that path.
 
 The same rule covers a single complete fragment loaded into an empty
@@ -6864,6 +6865,41 @@ was 3.713 and 3.651 ms with two collections each. This probe measures
 logical document size and does not model a cold file read or count
 index allocations in the payload statistic.
 
+### Repeated interior edits
+
+A short edit that fits in one small interior leaf of a multi-page
+directory can keep the directory and replace one entry. The first
+change to the leaf's dimensions builds summaries of both sides.
+Later versions share those summaries and hold one replacement leaf,
+without a chain of previous handles. The delta is always relative to
+the sealed directory. Byte and scalar lookups map suffix positions
+back to that directory before binary search. The UTF-16 and LF searches
+adjust page origins. Copies, leaf views and line starts apply the same
+shift within a page and across later pages.
+
+This path packs at most 1024 bytes, including unchanged text in that
+leaf. Emptying the leaf, crossing its bounds, changing escape membership
+or moving to another leaf can rebuild the directory. The first split
+of a large leaf and the first summary scan still depend on the number
+of pages. The general splice, EOF append and joined transaction paths
+remain available.
+
+Repeat the two indexed probes above in ABBA order using d9a2fc4f134
+and the rebuilt Terminal executable. Each sample times insertion,
+replacement, deletion and the corresponding snapshot captures with
+undo enabled. Times below are milliseconds for 21 samples per run.
+
+| Shared document | Previous P50 | New P50 | Previous P95 | New P95 |
+| --- | --- | --- | --- | --- |
+| 128 MiB | 0.012, 0.012 | 0.002, 0.002 | 0.026, 0.027 | 0.006, 0.010 |
+| 1 GiB | 0.056, 0.051 | 0.002, 0.002 | 3.933, 3.786 | 0.003, 0.003 |
+
+Each 1 GiB run went from two collections to zero. Payload allocation
+still peaked at 47 bytes per version. P95 excludes the slowest cycle,
+which can include the initial split. These measurements cover repeated
+edits at the same position in batch mode and exclude redisplay. No
+Elisp or Scheme migration is needed.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -6872,8 +6908,8 @@ index allocations in the payload statistic.
    individual undo entries and publishes against its own tick. A matching
    interior deletion or typing group can reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
-2. Bound index allocation during repeated interior edits. Audit
-   encoding switches, raw view recovery and initial capture costs.
+2. Bound directory rebuilds for edits that move between leaves.
+   Audit encoding switches, raw view recovery and initial capture costs.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

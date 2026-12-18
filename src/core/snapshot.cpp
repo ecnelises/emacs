@@ -652,15 +652,16 @@ class Index
   Directory draft;
   std::shared_ptr<const Directory> pages;
   std::shared_ptr<Page> tail;
-  // EOF growth or a width-preserving rewrite can share the directory.
+  // EOF growth and edits confined to one leaf can share the directory.
   // Keep at most one changed entry per version, never a chain of deltas.
   size_t changed_slot = SIZE_MAX;
-  // Repeated LF edits at one slot share the immutable summaries on
+  // Repeated edits at one slot share the immutable summaries on
   // either side.  No prior root or page pointer is needed for lookup.
   struct Surroundings
   {
     Lines<size_t> before, after;
-    size_t original_feeds;
+    size_t byte, character;
+    size_t original_bytes, original_chars, original_units, original_feeds;
   };
   struct Override : Entry
   {
@@ -780,6 +781,12 @@ public:
 
   bool mixed () const { return mixed_leaves != 0; }
   bool joined () const { return bool (seam); }
+
+  bool can_patch_interior (size_t slot) const
+  {
+    return pages && pages->size () > 1 && slot + 1 < slots
+      && (!changed || slot == changed_slot);
+  }
 
   // Validate a character range without constructing a slice.  A join
   // routes at most once because its two sides are sealed indexes.
@@ -939,11 +946,13 @@ public:
     owned += sizeof (Override);
   }
 
-  // Byte, scalar and UTF-16 coordinates stay fixed.  Moving to
-  // another slot first folds the old override into a page.
-  void rewrite (const Index &source, size_t slot, Leaf leaf)
+  // All suffix offsets are relative to the original directory.  Repeated
+  // edits replace the same entry and share the two immutable summaries.
+  // Changing slots folds the old override into an ordinary page.
+  void rewrite (const Index &source, size_t slot, const Leaf &original, Leaf leaf)
   {
-    if (source.seam || (source.changed && slot != source.changed_slot))
+    if (source.seam || (source.changed && slot != source.changed_slot)
+        || original.byte8 != leaf.byte8)
       {
         retain (source, 0, slot);
         append (leaf);
@@ -956,11 +965,19 @@ public:
     std::shared_ptr<const Surroundings> context;
     if (source.changed)
       context = source.changed->context;
-    if (leaf.lines.feeds != old.leaf.lines.feeds)
+    if (leaf.size != old.leaf.size || leaf.characters != old.leaf.characters
+        || leaf.units != old.leaf.units || leaf.lines.feeds != old.leaf.lines.feeds
+        || leaf.lines.first != old.leaf.lines.first || leaf.lines.last != old.leaf.lines.last
+        || leaf.lines.longest != old.leaf.lines.longest)
       {
         if (!context)
           {
             auto sides = std::make_shared<Surroundings> ();
+            sides->byte = ref.byte + old.end - old.leaf.size;
+            sides->character = ref.character + old.character_end - old.leaf.characters;
+            sides->original_bytes = old.leaf.size;
+            sides->original_chars = old.leaf.characters;
+            sides->original_units = old.leaf.units;
             sides->original_feeds = old.leaf.lines.feeds;
             auto before = [&] (const auto &item) { sides->before.append (item.lines); };
             auto after = [&] (const auto &item) { sides->after.append (item.lines); };
@@ -973,10 +990,28 @@ public:
         lines.append (leaf.lines);
         lines.append (context->after);
       }
+    length = length - old.leaf.size + leaf.size;
+    chars = chars - old.leaf.characters + leaf.characters;
+    units = units - old.leaf.units + leaf.units;
+    size_t end = old.end - old.leaf.size + leaf.size;
+    size_t char_end = old.character_end - old.leaf.characters + leaf.characters;
     changed_slot = slot;
     changed = std::make_shared<const Override> (
-      Override {{std::move (leaf), old.end, old.character_end}, std::move (context)});
+      Override {{std::move (leaf), end, char_end}, std::move (context)});
     owned += sizeof (Override);
+  }
+
+  // Translate an original absolute position in a later slot.  Page
+  // ownership, slot numbers and the prefix of the edited leaf stay fixed.
+  size_t adjusted (size_t slot, size_t pos, bool scalar) const
+  {
+    if (slot > changed_slot && changed->context)
+      {
+        const auto &c = *changed->context;
+        return scalar ? pos - c.original_chars + changed->leaf.characters
+                      : pos - c.original_bytes + changed->leaf.size;
+      }
+    return pos;
   }
 
   View operator[] (size_t slot) const
@@ -997,7 +1032,8 @@ public:
       }
     const auto &ref = page_for (slot);
     const auto &e = entry_at (ref, slot - ref.first);
-    return {e.leaf, ref.byte + e.end, ref.character + e.character_end};
+    return {e.leaf, adjusted (slot, ref.byte + e.end, false),
+            adjusted (slot, ref.character + e.character_end, true)};
   }
 
   // Return the leaf containing POS or size() at EOF.
@@ -1013,6 +1049,18 @@ public:
           return a.index->locate (pos, by_character);
         size_t offset = pos - cut + (by_character ? b.character : b.byte);
         return a.slot + (b.index->locate (offset, by_character) - b.slot);
+      }
+    if (changed && changed->context)
+      {
+        const auto &c = *changed->context;
+        size_t begin = by_character ? c.character : c.byte;
+        if (pos >= begin)
+          {
+            size_t span = by_character ? changed->leaf.characters : changed->leaf.size;
+            if (pos - begin < span)
+              return changed_slot;
+            pos = pos - span + (by_character ? c.original_chars : c.original_bytes);
+          }
       }
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [=] (size_t p, const Ref &r) {
@@ -1062,9 +1110,10 @@ public:
           }
         auto base = leaf.prefix (line - 1, &Prefix::line_feeds);
         line -= base.line_feeds;
-        size_t byte = ref.byte + entry.end - leaf.size + base.byte;
-        size_t character = ref.character + entry.character_end - leaf.characters
-          + base.character;
+        size_t byte = adjusted (ref.first + i, ref.byte + entry.end, false)
+          - leaf.size + base.byte;
+        size_t character = adjusted (ref.first + i, ref.character + entry.character_end, true)
+          - leaf.characters + base.character;
         for (unsigned char c : leaf.bytes ().subspan (base.byte))
           {
             ++byte;
@@ -1093,20 +1142,21 @@ public:
       }
     const auto &ref = page_for (locate (offset, scalar));
     size_t line = line_origin (ref);
-    offset -= scalar ? ref.character : ref.byte;
+    offset -= adjusted (ref.first, scalar ? ref.character : ref.byte, scalar);
     for (size_t i = 0; i < ref.page->size (); ++i)
       {
         const auto &entry = entry_at (ref, i);
         const auto &leaf = entry.leaf;
-        size_t end = scalar ? entry.character_end : entry.end;
-        if (offset >= end)
+        size_t span = scalar ? leaf.characters : leaf.size;
+        if (offset >= span)
           {
+            offset -= span;
             line += leaf.lines.feeds;
             continue;
           }
         if (!leaf.lines.feeds)
           break;
-        size_t remaining = offset - (end - (scalar ? leaf.characters : leaf.size));
+        size_t remaining = offset;
         auto base = leaf.prefix (remaining, scalar ? &Prefix::character : &Prefix::byte);
         line += base.line_feeds;
         remaining -= scalar ? base.character : base.byte;
@@ -1148,13 +1198,20 @@ public:
         result = (reverse ? a.character : a.units) + (out - (reverse ? b.character : b.units));
         return true;
       }
+    auto origin = [this] (const Ref &ref, bool utf16) {
+      if (!utf16)
+        return adjusted (ref.first, ref.character, true);
+      if (ref.first > changed_slot && changed->context)
+        return ref.units - changed->context->original_units + changed->leaf.units;
+      return ref.units;
+    };
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
-                                  [] (size_t n, const Ref &ref) {
-                                    return n < (reverse ? ref.units : ref.character);
+                                  [&] (size_t n, const Ref &ref) {
+                                    return n < origin (ref, reverse);
                                   });
     const auto &ref = next[-1];
-    pos -= reverse ? ref.units : ref.character;
-    size_t out = reverse ? ref.character : ref.units;
+    pos -= origin (ref, reverse);
+    size_t out = origin (ref, !reverse);
     for (size_t i = 0; i < ref.page->size (); ++i)
       {
         const auto &entry = entry_at (ref, i);
@@ -1241,7 +1298,7 @@ public:
         for (size_t i = slot - ref->first; i < page.size () && start < end; ++i)
           {
             const auto &entry = entry_at (*ref, i);
-            size_t limit = ref->byte + entry.end;
+            size_t limit = adjusted (slot, ref->byte + entry.end, false);
             size_t offset = entry.leaf.size - (limit - start);
             size_t n = std::min (limit, end) - start;
             auto source = entry.leaf.data.get () + offset;
@@ -2680,14 +2737,7 @@ rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
       else if (!result.index_leaf (std::move (data), leaf.size, nullptr, nullptr,
                                    &changed))
         return false;
-      if (changed.byte8 == leaf.byte8)
-        result.index.rewrite (source, slot, std::move (changed));
-      else
-        {
-          result.index.retain (source, 0, slot);
-          result.append (changed);
-          result.index.retain (source, slot + 1, source.size ());
-        }
+      result.index.rewrite (source, slot, leaf, std::move (changed));
       return true;
     }
   result.index.retain (source, 0, slot);
@@ -4004,6 +4054,32 @@ struct Editor
     return true;
   }
 
+  // Keep the sealed directory for repeated edits in one small leaf.
+  // Validate all new bytes before exposing this version to readers.
+  bool patch_leaf (const emacs_rope_edit_range &edit, emacs_rope_delta *output,
+                   size_t at, Index::View entry, size_t begin, size_t stop, size_t n)
+  {
+    const auto &leaf = entry.leaf;
+    auto data = std::make_shared_for_overwrite<unsigned char[]> (n);
+    std::memcpy (data.get (), leaf.data.get (), begin);
+    if (edit.bytes)
+      std::memcpy (data.get () + begin, edit.text, edit.bytes);
+    std::memcpy (data.get () + begin + edit.bytes,
+                 leaf.data.get () + stop, leaf.size - stop);
+    Leaf updated;
+    if (!result.index_leaf (std::move (data), n, nullptr, nullptr, &updated))
+      return false;
+    if (output)
+      {
+        size_t start = entry.end - leaf.size;
+        *output = {edit.start, edit.end, start + begin, start + stop,
+                   edit.characters, edit.bytes, start + begin};
+      }
+    result.copied += n;
+    result.index.rewrite (source.index, at, leaf, std::move (updated));
+    return true;
+  }
+
   // For a single cursor edit, keep large edges as slices of their
   // existing allocation.  Pack short adjacent runs with the replacement
   // so typing does not make one new leaf per key.
@@ -4031,12 +4107,26 @@ struct Editor
                                       &leaf, source.extension ? &index : nullptr);
           }
       }
-    result.index.reserve (reserve);
     size_t first = index.locate (edit.start, true);
     size_t last = index.locate (edit.end, true);
     if (first && index[first - 1].character_end == edit.start
         && index[first - 1].leaf.size < stride)
       --first;
+    if (!unibyte && edit.bytes <= stride && index.can_patch_interior (first))
+      {
+        auto entry = index[first];
+        const auto &leaf = entry.leaf;
+        if (leaf.size < stride && edit.end <= entry.character_end)
+          {
+            size_t origin = entry.character_end - leaf.characters;
+            size_t begin = leaf.byte_at (edit.start - origin);
+            size_t stop = leaf.byte_at (edit.end - origin);
+            size_t n = begin + edit.bytes + (leaf.size - stop);
+            if (n && n <= stride)
+              return patch_leaf (edit, output, first, entry, begin, stop, n);
+          }
+      }
+    result.index.reserve (reserve);
     result.index.retain (index, 0, first);
     if (first < index.size ())
       {
