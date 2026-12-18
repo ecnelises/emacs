@@ -74,6 +74,48 @@ read_tracked (void *context, unsigned char *out, size_t capacity)
 }
 
 static int
+typing_undo (void)
+{
+  const unsigned char text[] = "a界\n𠀀b";
+  size_t n;
+  struct emacs_rope *base = emacs_rope_from_utf8 (text, sizeof text - 1, &n);
+  const unsigned char raw[] = {255};
+  struct emacs_rope_edit_range first = {2, 2, raw, 1, 1};
+  struct emacs_rope *a = emacs_rope_storage_edit_grouped (base, &first, true, 2, &n);
+  CHECK (a && emacs_rope_has_byte8 (a));
+  struct emacs_rope_edit_range second = {3, 3, (const unsigned char *) "🙂", 4, 1};
+  struct emacs_rope *b = emacs_rope_storage_edit_grouped (a, &second, false, 2, &n);
+  CHECK (b);
+  // Same coordinates but a new undo group must restore the mixed base.
+  struct emacs_rope *split = emacs_rope_storage_edit_grouped (a, &second, false, 3, &n);
+  struct emacs_rope_edit_range last = {3, 4, NULL, 0, 0};
+  struct emacs_rope *prior = emacs_rope_storage_edit (split, &last, false, &n);
+  CHECK (prior && emacs_rope_shared_pages (prior) == 1 && emacs_rope_has_byte8 (prior));
+  emacs_rope_release (prior);
+  emacs_rope_release (split);
+  emacs_rope_release (a);
+  struct emacs_rope_edit_range erase = {2, 4, NULL, 0, 0};
+  struct emacs_rope *undo = emacs_rope_storage_edit (b, &erase, false, &n);
+  CHECK (undo && emacs_rope_shared_pages (undo) == 1);
+  CHECK (!emacs_rope_has_byte8 (undo) && matches (undo, text, sizeof text - 1));
+  // A sibling replacement outside the typed span invalidates the proof.
+  struct emacs_rope_edit_range change = {0, 1, (const unsigned char *) "z", 1, 1};
+  struct emacs_rope *branch = emacs_rope_storage_edit (b, &change, false, &n);
+  struct emacs_rope *other = emacs_rope_storage_edit (branch, &erase, false, &n);
+  CHECK (other && matches (other, (const unsigned char *) "z界\n𠀀b", sizeof text - 1));
+  emacs_rope_release (other);
+  emacs_rope_release (branch);
+  emacs_rope_release (undo);
+  emacs_rope_release (base);
+  // The weak record must not require the original pages to stay alive.
+  undo = emacs_rope_storage_edit (b, &erase, false, &n);
+  CHECK (undo && matches (undo, text, sizeof text - 1));
+  emacs_rope_release (undo);
+  emacs_rope_release (b);
+  return 0;
+}
+
+static int
 mixed_stream (void)
 {
   size_t allocated;
@@ -2457,6 +2499,9 @@ main (void)
   if (failure)
     return failure;
   failure = append_versions ();
+  if (failure)
+    return failure;
+  failure = typing_undo ();
   if (failure)
     return failure;
   failure = mixed_stream ();

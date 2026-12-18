@@ -1211,6 +1211,16 @@ struct emacs_rope
   Index index;
   std::shared_ptr<const Cut> cut;
 
+  // Consecutive keystrokes share one weak baseline.  The inserted
+  // interval has length index.characters () - before.chars.  Never
+  // carry this proof across a replacement or an unrelated insertion.
+  struct Typing
+  {
+    size_t at;
+    Index::Saved before;
+  };
+  std::shared_ptr<const Typing> typing;
+
   // Save only whole, undo-sized insertions.  The editor records smaller
   // deletions as strings and never requests a paired cut for them.
   size_t remember_insertion (size_t at, const Index &base, const Index &part)
@@ -3988,6 +3998,13 @@ emacs_rope_unicode_range (const emacs_rope *rope, size_t start, size_t end)
 emacs_rope *
 emacs_rope_storage_edit (const emacs_rope *source, const emacs_rope_edit_range *edit,
                          bool unibyte, size_t *allocated)
+{
+  return emacs_rope_storage_edit_grouped (source, edit, unibyte, SIZE_MAX, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_edit_grouped (const emacs_rope *source, const emacs_rope_edit_range *edit,
+                                 bool unibyte, size_t group, size_t *allocated)
 try
   {
     *allocated = 0;
@@ -4006,12 +4023,33 @@ try
     auto result = std::make_unique<emacs_rope> ();
     result->allow_byte8 = true;
     result->local = true;
+    const auto &run = source->typing;
+    if (run && !edit->bytes && edit->start == run->at
+        && plan.characters == run->before.chars
+        && run->before.restore (result->index))
+      {
+        *allocated = sizeof *result;
+        return result.release ();
+      }
     Editor editor {*source, *result, 0, 0, 0, {}};
     size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);
     if (!editor.single (*edit, nullptr, reserve, unibyte)
         || result->index.characters () != plan.characters)
       return nullptr;
     *allocated = result->allocation ();
+    if (edit->start == edit->end && edit->characters && original
+        && !source->index.joined () && edit->bytes < block)
+      {
+        if (run && group == run->at && edit->start >= run->at
+            && edit->start - run->at == original - run->before.chars)
+          result->typing = run;
+        else if (group == edit->start)
+          {
+            result->typing = std::make_shared<const emacs_rope::Typing> (
+              edit->start, Index::Saved (source->index));
+            *allocated += sizeof (emacs_rope::Typing);
+          }
+      }
     return result.release ();
   }
 catch (...)

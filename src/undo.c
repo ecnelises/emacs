@@ -83,6 +83,22 @@ record_point (ptrdiff_t beg)
 			   BVAR (current_buffer, undo_list)));
 }
 
+/* The storage builder uses this only as a hint.  Recheck the entry
+   after recording point and any first-change boundary.  */
+Lisp_Object
+pending_insert_record (ptrdiff_t beg)
+{
+  Lisp_Object list = BVAR (current_buffer, undo_list);
+  if (CONSP (list))
+    {
+      Lisp_Object elt = XCAR (list);
+      if (CONSP (elt) && FIXNUMP (XCAR (elt)) && FIXNUMP (XCDR (elt))
+          && XFIXNUM (XCDR (elt)) == beg)
+        return elt;
+    }
+  return Qnil;
+}
+
 /* Record an insertion that just happened or is about to happen,
    for LENGTH characters at position BEG.
    (It is possible to record an insertion before or after the fact
@@ -102,18 +118,11 @@ record_insert (ptrdiff_t beg, ptrdiff_t length)
 
   /* If this is following another insertion and consecutive with it
      in the buffer, combine the two.  */
-  if (CONSP (BVAR (current_buffer, undo_list)))
+  Lisp_Object elt = pending_insert_record (beg);
+  if (!NILP (elt))
     {
-      Lisp_Object elt;
-      elt = XCAR (BVAR (current_buffer, undo_list));
-      if (CONSP (elt)
-	  && FIXNUMP (XCAR (elt))
-	  && FIXNUMP (XCDR (elt))
-	  && XFIXNUM (XCDR (elt)) == beg)
-	{
-	  XSETCDR (elt, make_fixnum (beg + length));
-	  return;
-	}
+      XSETCDR (elt, make_fixnum (beg + length));
+      return;
     }
 
   XSETFASTINT (lbeg, beg);

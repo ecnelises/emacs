@@ -994,6 +994,11 @@ old proposals. Elisp undo helpers and Scheme offsets are unchanged.
 See [interior deletion and restoration](BUFFER.md#interior-deletion-and-restoration)
 for the benchmark, including the extra cost of first-time mixed cuts.
 
+Small consecutive insertions can also reuse the index from before a
+[typing group](BUFFER.md#typing-groups). The undo list supplies a grouping
+hint. The immutable version proves contiguity and exact inverse bounds.
+No undo format or Scheme API change is needed.
+
 ### Whole-document restore
 
 A full-range slice, replacement of the entire destination with another

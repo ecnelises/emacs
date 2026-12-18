@@ -1412,6 +1412,37 @@ path allocated a deletion string. The new timings measure immediate
 exclude GC, redisplay and property reconstruction. After collection,
 replay may need to assemble a new index from retained leaves.
 
+### Typing groups
+
+The editor and storage adapter use `pending_insert_record` to recognize
+an adjacent insertion in the current undo group. For small insertions
+into nonempty indexed text, the first version records the insertion
+position and weak references to the prior directory and override.
+Consecutive insertions share this one record only if the previous run
+ends at the new position and the undo entry still starts at the same
+position. Disabling undo suppresses new records. No version retains
+another handle. A saved entry cannot pin the old text.
+
+An exact deletion starting at the saved offset and returning to the old
+character count can restore that index directly. The edit still creates
+a new revision and runs ordinary interval, marker and hook processing.
+An expired index, an intervening replacement or a partial inverse uses
+the usual edit builder. The optimization covers the current group only.
+Undoing earlier groups and replaying strings for redo may rebuild pages.
+
+Run the Terminal editor with `-Q --batch -l test/core/transaction-benchmark.el
+--eval '(core-benchmark-typing-undo 128 8)'`, also using 1 instead of 8.
+The fixture holds the initial snapshot of mixed UTF-8 text, defers GC
+and checks the final contents. Each process times 201 distributed
+insertions of one or eight CJK characters, followed by grouped undo.
+These macOS ARM64 medians use microsecond clock resolution. Processes
+ran in old/new/new/old order. They exclude redisplay and command dispatch.
+
+| Keys | 35cf26e204d insert / undo µs | Shared baseline insert / undo µs |
+|---|---|---|
+| 1 | 9 / 4, 9 / 4 | 8 / 1, 8 / 1 |
+| 8 | 33 / 4, 34 / 4 | 27 / 1, 27 / 1 |
+
 ### Interior deletion and restoration
 
 For a partial deletion with a full multibyte root and at least 32 KiB of
@@ -1436,8 +1467,8 @@ processes markers, restrictions, interval changes and hooks.
 Whole Rope insertions of at least 32 KiB into nonempty buffers now
 record the inverse cut at publication. The first undo can recover both
 live indexes, including a single overridden entry. This costs one fixed
-weak record per eligible insertion, even with undo disabled. Smaller
-edits and partial inputs keep the ordinary path. No Lisp or Scheme
+weak record per eligible insertion, even with undo disabled. Small string edits use the typing path above. Partial Rope inputs
+keep the ordinary path. No Lisp or Scheme
 change is required.
 
 Run the Terminal executable with `-Q --batch -l test/core/transaction-benchmark.el
@@ -6547,7 +6578,7 @@ whitespace checker also treats a standalone CR as a break.
    writer. Both consume the same splice records. The standalone writer
    restores a prior root directly, while the editor still replays
    individual undo entries and publishes against its own tick. A matching
-   interior deletion can now reuse the live original index. Preserve
+   interior deletion or typing group can reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Reduce the remaining private layout users in buffer management,
    case conversion, legacy encoding edits and raw snapshot capture.

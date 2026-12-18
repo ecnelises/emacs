@@ -109,6 +109,16 @@ rewrite_branches ()
     check (emacs_rope_line_at (extra.get (), 60 * block, &origin) && origin == 3);
     auto expected = text;
     size_t bytes;
+    // Concurrent inverses must recover the exact overridden leaf,
+    // including its line summaries, even with the same page directory.
+    emacs_rope_edit_range key {at, at, &value, 1, 1};
+    auto typed = own (emacs_rope_storage_edit_grouped (
+      forked.get (), &key, false, at, &bytes));
+    emacs_rope_edit_range back {at, at + 1, nullptr, 0, 0};
+    auto prior = own (emacs_rope_storage_edit (typed.get (), &back, false, &bytes));
+    check (copy (prior) == copy (forked));
+    check (emacs_rope_line_at (prior.get (), 60 * block, &origin)
+           && origin == (value == 'd' ? 4u : 3u));
     auto current = own (emacs_rope_replace_range (rest.get (), at, at,
                                                   part.get (), 0, block, &bytes));
     check (copy (current) == text);

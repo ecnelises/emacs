@@ -615,8 +615,16 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
                                             false, chars, bytes, &allocated);
     }
   else
-    next->rope = emacs_rope_storage_edit (buffer_storage_rope (current_buffer),
-                                          &edit, unibyte, &allocated);
+    {
+      size_t group = SIZE_MAX;
+      if (from == to && chars && !EQ (BVAR (current_buffer, undo_list), Qt))
+        {
+          Lisp_Object prior = MODIFF > SAVE_MODIFF ? pending_insert_record (from) : Qnil;
+          group = NILP (prior) ? from - BEG : XFIXNUM (XCAR (prior)) - BEG;
+        }
+      next->rope = emacs_rope_storage_edit_grouped (buffer_storage_rope (current_buffer),
+                                                   &edit, unibyte, group, &allocated);
+    }
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)

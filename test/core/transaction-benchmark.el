@@ -2983,4 +2983,31 @@ Run from the repository root with Chez available."
                          (ash 1 doublings) (nth 3 (sort samples #'<)))))
       (kill-buffer source))))
 
+(defun core-benchmark-typing-undo (mib count)
+  "Time COUNT consecutive insertions and their grouped undo in MIB MiB."
+  (with-temp-buffer
+    (let ((row (concat "界🙂" (make-string 56 ?a) "\n")))
+      (dotimes (_ 14) (setq row (concat row row)))
+      (dotimes (_ mib) (insert row)))
+    (let ((base (internal--buffer-snapshot))
+          (gc-cons-threshold most-positive-fixnum)
+          (length (buffer-size))
+          edits undos)
+      (buffer-enable-undo)
+      (dotimes (i 201)
+        (goto-char (+ 1000 (mod (* 71993 i) (- length 2000))))
+        (setq buffer-undo-list nil)
+        (let ((start (current-time)))
+          (dotimes (_ count) (insert "漢"))
+          (push (float-time (time-since start)) edits))
+        (let ((start (current-time)))
+          (primitive-undo 1 buffer-undo-list)
+          (push (float-time (time-since start)) undos))
+        (unless (= (buffer-size) length) (error "Undo changed length")))
+      (unless (equal (internal--snapshot-copy-text base 0 length) (buffer-string))
+        (error "Undo changed content"))
+      (princ (format "%d MiB x%d insert/undo median %.2f/%.2f us\n"
+                     mib count (* 1e6 (nth 100 (sort edits #'<)))
+                     (* 1e6 (nth 100 (sort undos #'<))))))))
+
 ;;; transaction-benchmark.el ends here
