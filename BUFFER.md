@@ -7073,13 +7073,62 @@ exercise rewritten pages and swapped fragments. Editor tests retain the
 intermediates across forced collections and replace an inverse string
 with a different scalar of equal width.
 
+## Dispatching replacement history
+
+`primitive-undo` hands a consecutive run of native replacement entries
+to `internal--undo-replacements`. One pair of boundary markers covers
+the run and detaches on unwind. Before each splice the reader validates
+the declared change in length and the accessible range. Afterward it
+checks the buffer and actual marker positions. Hooks can run and collect
+between entries. The reader roots the popped tail before invoking them
+and returns that tail if the hook severs the old list.
+
+Stop at a boundary, a different kind of entry or a redefinition of the
+single replacement function. Lisp retains control of custom apply
+functions, selective undo, branch selection and change group rollback.
+The record format and Elisp and Scheme APIs are unchanged. Each range
+still has its own notification and publication. Tests count native calls
+in both directions, redefine the function in a hook, collect after
+truncation and roll back a bad second range or length delta.
+
+To isolate dispatch costs, run the old and new bytecode in one updated
+Terminal process on macOS arm64. Each sample is the median of 31 cycles
+over 64 replacements in 100 MiB with both versions retained.
+
+```sh
+prior=$(mktemp)
+{
+  echo ';;; -*- lexical-binding: t; -*-'
+  git show 337ad6884b9:lisp/simple.el | sed -n '/^(defun primitive-undo /,/^;; Deep copy/p'
+} > "$prior"
+PRIOR="$prior" out/terminal/editor/src/emacs -Q --batch \
+  -l test/core/transaction-benchmark.el --eval '
+  (let ((current (symbol-function (quote primitive-undo))))
+    (load (getenv "PRIOR") nil t t)
+    (let ((prior (byte-compile (symbol-function (quote primitive-undo)))))
+      (dolist (fn (list prior current current prior prior current current prior))
+        (fset (quote primitive-undo) fn)
+        (princ (if (eq fn current) "current " "prior "))
+        (core-benchmark-retained-history 100 64))))'
+```
+
+| Milliseconds | Previous | Native run |
+| --- | --- | --- |
+| Undo | 0.136, 0.126, 0.131, 0.127 | 0.117, 0.121, 0.120, 0.117 |
+| Redo | 0.153, 0.141, 0.145, 0.141 | 0.133, 0.134, 0.131, 0.135 |
+
+Separate process runs overlapped (undo 0.122–0.130 versus 0.126–0.132 ms).
+The reliable structural change is one native call and two temporary
+markers per run instead of per replacement.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
    writer. Both consume the same splice records. The standalone writer
    restores a prior root directly. The editor can now restore retained
-   transaction endpoints, but still dispatches each Lisp undo entry and
-   publishes against its own tick. Short deletions, interior cuts and
+   transaction endpoints and dispatch consecutive replacements together.
+   Mixed histories still require Lisp dispatch and the editor publishes
+   against its own tick. Short deletions, interior cuts and
    typing groups can also reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Bound directory rebuilds for new leaf splits and larger working sets.

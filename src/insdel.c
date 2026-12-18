@@ -1463,7 +1463,18 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 }
 
-DEFUN ("internal--undo-replacement", Finternal__undo_replacement, Sinternal__undo_replacement, 3, 3, 0,
+static ptrdiff_t
+undo_replacement_length (Lisp_Object text)
+{
+  if (STRINGP (text))
+    return SCHARS (text);
+  if (PSEUDOVECTORP (text, PVEC_SNAPSHOT) || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
+    return XTEXT_STORAGE (text)->characters;
+  return 0;
+}
+
+DEFUN ("internal--undo-replacement", Finternal__undo_replacement,
+       Sinternal__undo_replacement, 3, 3, 0,
        doc: /* Restore the entire replacement range [BEG, END) with TEXT.  */)
   (Lisp_Object beg, Lisp_Object end, Lisp_Object text)
 {
@@ -1472,13 +1483,78 @@ DEFUN ("internal--undo-replacement", Finternal__undo_replacement, Sinternal__und
   ptrdiff_t from = XFIXNUM (beg), to = XFIXNUM (end);
   if (from < BEGV || to > ZV || from >= to
       || NILP (BVAR (current_buffer, enable_multibyte_characters))
-      || !(STRINGP (text) ? SCHARS (text) > 0
-           : ((PSEUDOVECTORP (text, PVEC_SNAPSHOT)
-               || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
-              && XTEXT_STORAGE (text)->characters > 0)))
+      || undo_replacement_length (text) <= 0)
     error ("Invalid replacement undo range or text");
   replace_range_1 (from, to, text, true, false, false, NULL, REPLACEMENT_REPLAY, NULL);
   return Qnil;
+}
+
+DEFUN ("internal--undo-replacements", Finternal__undo_replacements,
+       Sinternal__undo_replacements, 1, 1, 0,
+       doc: /* Replay leading native replacements in HISTORY.
+Return the unconsumed tail.  Leave boundaries and other entries to
+`primitive-undo', including calls to a redefined replacement function.  */)
+  (Lisp_Object history)
+{
+  specpdl_ref depth = SPECPDL_INDEX ();
+  Lisp_Object source = Fcurrent_buffer (), left = Qnil, right = Qnil, rest = Qnil;
+  Lisp_Object fields[8] = {Qnil};
+  record_gc_roots (&source, 1);
+  record_gc_roots (&history, 1);
+  record_gc_roots (&rest, 1);
+  record_gc_roots (fields, ARRAYELTS (fields));
+  FOR_EACH_TAIL (history)
+    {
+      Lisp_Object entry = XCAR (history);
+      size_t i = 0;
+      while (i < ARRAYELTS (fields) && CONSP (entry))
+        {
+          fields[i++] = XCAR (entry);
+          entry = XCDR (entry);
+        }
+      if (i != ARRAYELTS (fields) || !NILP (entry) || !EQ (fields[0], Qapply)
+          || !EQ (fields[4], Qinternal__undo_replacement)
+          || !FIXNUMP (fields[1]) || !FIXNUMP (fields[2]) || !FIXNUMP (fields[3])
+          || !EQ (fields[2], fields[5]) || !EQ (fields[3], fields[6]))
+        break;
+      /* Hooks can advise the next call or change the restriction.  */
+      Lisp_Object fn = Fsymbol_function (Qinternal__undo_replacement);
+      if (!SUBRP (fn) || XSUBR (fn) != &Sinternal__undo_replacement.s)
+        break;
+      Lisp_Object start = fields[2], end = fields[3], text = fields[7];
+      ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
+      if (from < BEGV || to > ZV)
+        error ("Changes to be undone are outside visible portion of buffer");
+      if (from >= to || undo_replacement_length (text) - (to - from) != XFIXNUM (fields[1]))
+        error ("Invalid replacement undo delta");
+      /* Match primitive-undo's pop before calling any Lisp.  A hook can
+         truncate the old list, collect, or rewrite the next entry.  */
+      rest = XCDR (history);
+      if (NILP (left))
+        {
+          left = Fcopy_marker (start, Qnil);
+          record_unwind_protect (detach_marker, left);
+          right = Fcopy_marker (end, Qt);
+          record_unwind_protect (detach_marker, right);
+        }
+      else
+        {
+          Fset_marker (left, start, source);
+          Fset_marker (right, end, source);
+        }
+      Finternal__undo_replacement (start, end, text);
+      if (!EQ (source, Fcurrent_buffer ()))
+        error ("Undo function switched buffer");
+      if (marker_position (left) != from
+          || marker_position (right) - to != XFIXNUM (fields[1]))
+        error ("Changes undone by function are different from the announced ones");
+      if (!EQ (rest, XCDR (history)))
+        {
+          history = rest;
+          break;
+        }
+    }
+  return unbind_to (depth, history);
 }
 
 void
@@ -2521,6 +2597,7 @@ syms_of_insdel (void)
 {
   defsubr (&Sinternal__undo_insert);
   defsubr (&Sinternal__undo_replacement);
+  defsubr (&Sinternal__undo_replacements);
   defsubr (&Sinternal__undo_translation);
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);

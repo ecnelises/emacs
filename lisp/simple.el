@@ -3814,9 +3814,10 @@ Return what remains of the list."
         ;; We use oldlist only to check for EQ.  ++kfs
         (oldlist buffer-undo-list)
         (did-apply nil)
+        tail remaining
         (next nil))
     (while (> arg 0)
-      (while (setq next (pop list))     ;Exit inner loop at undo boundary.
+      (while (setq tail list next (pop list)) ;Stop at an undo boundary.
         ;; Handle an integer by setting point to that value.
         (pcase next
           ((pred integerp) (goto-char next))
@@ -3855,6 +3856,13 @@ Return what remains of the list."
            ;; does not send point back to where it is now.
            (goto-char beg)
            (delete-region beg end))
+          ;; Consume a contiguous run without crossing a boundary.  A
+          ;; redefined replacement function still uses ordinary apply.
+          ((and `(apply ,_ ,_ ,_ internal--undo-replacement . ,_)
+                (guard (and (fboundp 'internal--undo-replacements)
+                            (not (eq tail (setq remaining
+                                                (internal--undo-replacements tail)))))))
+           (setq list remaining did-apply t))
           ;; Element (apply FUN . ARGS) means call FUN to undo.
           (`(apply . ,fun-args)
            (let ((currbuff (current-buffer)))

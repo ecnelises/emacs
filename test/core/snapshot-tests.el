@@ -8353,6 +8353,73 @@
         (widen)
         (should (equal (buffer-string) "<!ab漢字cdf>"))))))
 
+(ert-deftest core-snapshot-undo-native-run ()
+  (with-temp-buffer
+    (insert "abcd")
+    (buffer-enable-undo)
+    (cf-emacs-apply-edits (cf-emacs-buffer-snapshot)
+                          [[0 1 "字"] [1 2 "🙂"] [2 3 "漢"]])
+    (let ((run (symbol-function 'internal--undo-replacements))
+          (calls 0))
+      (cl-letf (((symbol-function 'internal--undo-replacements)
+                 (lambda (history) (cl-incf calls) (funcall run history))))
+        (undo-only 1)
+        (should (= calls 1))
+        (should (equal (buffer-string) "abcd"))
+        (undo-redo 1)
+        (should (= calls 2))
+        (should (equal (buffer-string) "字🙂漢d"))))))
+
+(ert-deftest core-snapshot-undo-native-tail ()
+  (with-temp-buffer
+    (insert "abcd")
+    (let* ((suffix (list nil 2))
+           (history (cons '(apply 0 1 2 internal--undo-replacement 1 2 "X")
+                          (cons '(apply 0 2 3 internal--undo-replacement 2 3 "Y")
+                                suffix)))
+           (after-change-functions
+            (list (lambda (&rest _)
+                    (setcdr history nil)
+                    (garbage-collect)))))
+      ;; A hook can sever the old list after Lisp has popped the entry.
+      (should (eq (primitive-undo 1 history) (cdr suffix)))
+      (should (equal (buffer-string) "XYcd")))
+    (let ((tail (list '(apply ignore) nil)))
+      (should (eq (internal--undo-replacements
+                   (cons '(apply 0 3 4 internal--undo-replacement 3 4 "Z") tail))
+                  tail))
+      (should (equal (buffer-string) "XYZd")))))
+
+(ert-deftest core-snapshot-undo-native-redefinition ()
+  (with-temp-buffer
+    (insert "abcd")
+    (let* ((single (symbol-function 'internal--undo-replacement))
+           (calls 0)
+           (after-change-functions
+            (list (lambda (&rest _)
+                    (fset 'internal--undo-replacement
+                          (lambda (&rest args) (cl-incf calls) (apply single args)))))))
+      (unwind-protect
+          (primitive-undo 1 '((apply 0 1 2 internal--undo-replacement 1 2 "X")
+                              (apply 0 2 3 internal--undo-replacement 2 3 "Y")))
+        (fset 'internal--undo-replacement single))
+      (should (= calls 1))
+      (should (equal (buffer-string) "XYcd")))))
+
+(ert-deftest core-snapshot-undo-native-rollback ()
+  (with-temp-buffer
+    (insert "abcd")
+    (buffer-enable-undo)
+    (dolist (bad '((apply 1 2 3 internal--undo-replacement 2 3 "Y")
+                   (apply 0 4 5 internal--undo-replacement 4 5 "Y")))
+      (save-restriction
+        (narrow-to-region 1 4)
+        (should-error
+         (atomic-change-group
+           (primitive-undo 1 (list '(apply 0 1 2 internal--undo-replacement 1 2 "X")
+                                   bad)))))
+      (should (equal (buffer-string) "abcd")))))
+
 (ert-deftest core-snapshot-undo-transaction-versions ()
   (with-temp-buffer
     (insert "<a界b🙂c漢d>")
