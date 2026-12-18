@@ -7120,6 +7120,16 @@ One submission must survive, with 11 coalesced traces, a matching final
 serial and successful pixel readback. Application Elisp and Scheme need
 no changes.
 
+In a sleeping-display run, the replacement layer completed both GPU
+commands and matched both readbacks while the acknowledged serial
+remained zero for six seconds. For an invisible window the test now
+drives up to three additional bursts, stopping once the original
+serial has feedback. Both the initial and replacement layer must drain,
+match every submitted readback and account for every offer. A visible
+window must also present through the requested serial. Skipped frames
+on an asleep display provide no evidence of visible latency. The extra
+draws are confined to the test.
+
 Use this revision's scroll driver for both builds. Run the following
 three times per build, alternating `9f8aad46005` and the new presenter.
 The first command exercises 60 and 120 requests per second. The second
