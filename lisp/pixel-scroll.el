@@ -574,7 +574,9 @@ the height of the current window."
     (let ((current-vscroll (window-vscroll nil t))
           (wanted-pos (window-start)))
       (setq delta (- delta current-vscroll))
-      (set-window-vscroll nil 0 t t)
+      ;; Keep the current rows valid when staying on the same line.
+      (when (>= delta 0)
+        (set-window-vscroll nil 0 t t))
       (when (> delta 0)
         (let* ((start (window-start))
                (dims (window-text-pixel-size nil (cons start (- delta))

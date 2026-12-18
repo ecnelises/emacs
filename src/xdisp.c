@@ -1176,6 +1176,7 @@ static bool cursor_row_fully_visible_p (struct window *, bool, bool, bool);
 static bool update_menu_bar (struct frame *, bool, bool, struct window *);
 static bool try_window_reusing_current_matrix (struct window *, bool);
 static int try_window_id (struct window *);
+static bool stage_pixel_rows (struct it *, unsigned int);
 static void maybe_produce_line_number (struct it *);
 static bool should_produce_line_number (struct it *);
 static bool display_line (struct it *, int);
@@ -21135,7 +21136,18 @@ redisplay_window (Lisp_Object window, bool just_this_one_p)
 	{
 	  IF_DEBUG (debug_method_add (w, "1"));
 	  clear_glyph_matrix (w->desired_matrix);
-	  if (try_window (window, startp, TRY_WINDOW_CHECK_MARGINS) < 0)
+          int flags = TRY_WINDOW_CHECK_MARGINS;
+          if (rows_current && w->start_only_change && w->vscroll
+              && w->preserve_vscroll_p && EQ (window, selected_window)
+              && NILP (Vwindow_scroll_functions) && !MINI_WINDOW_P (w)
+              && !w->hscroll && !margin && !windows_or_buffers_changed
+              && !FRAME_GARBAGED_P (f) && !f->cursor_type_changed
+              && !window_wants_header_line (w) && !window_wants_tab_line (w)
+              && w->last_mark < 0 && NILP (BVAR (current_buffer, mark_active))
+              && NILP (Vdisplay_line_numbers) && NILP (Vshow_trailing_whitespace)
+              && !overlay_arrow_in_current_buffer_p ())
+            flags |= TRY_WINDOW_PIXEL_SCROLL;
+          if (try_window (window, startp, flags) < 0)
 	    /* -1 means we need to scroll.
 	       0 means we need new matrices, but fonts_changed
 	       is set in that case, so we will detect it below.  */
@@ -21748,6 +21760,7 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
   struct glyph_row *last_text_row = NULL;
   struct frame *f = XFRAME (w->frame);
   int cursor_vpos = w->cursor.vpos;
+  unsigned int pass = redisplay_counter;
 
   /* Make POS the new window start.  */
   set_marker_both (w->start, Qnil, CHARPOS (pos), BYTEPOS (pos));
@@ -21777,6 +21790,15 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
 	       && last_row_scale == it.w->nrows_scale_factor
 	       && last_col_scale == it.w->ncols_scale_factor))
 	return 0;
+      if ((flags & TRY_WINDOW_PIXEL_SCROLL)
+          && (it.vpos == 1 || w->cursor.vpos >= 0))
+        {
+          /* Try at most once on either side of the cursor row.  */
+          if (w->cursor.vpos >= 0)
+            flags &= ~TRY_WINDOW_PIXEL_SCROLL;
+          if (stage_pixel_rows (&it, pass))
+            last_text_row = it.glyph_row - 1;
+        }
     }
 
   /* Don't let the cursor end in the scroll margins.  However, when
@@ -21900,6 +21922,67 @@ stage_scroll_rows (struct window *w, int from, int to, int count, int y, int bot
   jank_end (token);
   return true;
 #endif
+}
+
+/* Keep the newly laid out cursor and clipped top.  Reuse only the
+   unchanged interior and resume at a complete physical line so the
+   lower edge can expose new glyphs in either direction.  */
+static bool
+stage_pixel_rows (struct it *it, unsigned int pass)
+{
+  struct window *w = it->w;
+  struct glyph_matrix *m = w->current_matrix;
+  int first = it->vpos, bottom = it->last_visible_y;
+  bool before_cursor = w->cursor.vpos < 0;
+  if (pass != redisplay_counter || window_outdated (w) || it->f->fonts_changed
+      || m->buffer != current_buffer || m->begv != BEGV || m->zv != ZV
+      || current_buffer->clip_changed || windows_or_buffers_changed
+      || current_buffer->prevent_redisplay_optimizations_p
+      || first <= 0 || first >= m->nrows || it->current_y < 0
+      || it->current_y >= bottom || it->current.overlay_string_index >= 0
+      || it->current.dpvec_index >= 0 || it->method != GET_FROM_BUFFER
+      || !m->rows[0].enabled_p || m->rows[0].mode_line_p
+      || buffer_has_overlays ()
+      || (before_cursor ? w->last_point != PT || PT <= IT_CHARPOS (*it)
+                        : w->last_point >= IT_CHARPOS (*it))
+      || MATRIX_ROW_START_CHARPOS (m->rows) != marker_position (w->start))
+    return false;
+  struct glyph_row *row = m->rows + first;
+  if (!row->enabled_p || MATRIX_ROW_START_CHARPOS (row) != IT_CHARPOS (*it)
+      || MATRIX_ROW_START_BYTEPOS (row) != IT_BYTEPOS (*it))
+    return false;
+  int dy = it->current_y - row->y;
+  struct glyph_row *limit = MATRIX_BOTTOM_TEXT_ROW (m, w);
+  int resume = first;
+  for (; row < limit; ++row)
+    {
+      if (!row->enabled_p || !row->displays_text_p || row->mode_line_p
+          || row->continued_p || MATRIX_ROW_CONTINUATION_LINE_P (row)
+          || row->y != MATRIX_ROW_BOTTOM_Y (row - 1)
+          || row->reversed_p || row->start.dpvec_index >= 0
+          || row->start.overlay_string_index >= 0 || row->y + dy >= bottom
+          || row->start.pos.charpos != MATRIX_ROW_START_CHARPOS (row)
+          || MATRIX_ROW_START_BYTEPOS (row) <= BEGV_BYTE
+          || FETCH_BYTE (MATRIX_ROW_START_BYTEPOS (row) - 1) != '\n')
+        break;
+      resume = row - m->rows;
+      if ((before_cursor && MATRIX_ROW_END_CHARPOS (row) >= PT)
+          || MATRIX_ROW_BOTTOM_Y (row) + dy >= bottom
+          || row->height != row->visible_height)
+        break;
+    }
+  struct glyph_matrix *desired = w->desired_matrix;
+  if (resume - first < 3
+      || resume >= MATRIX_BOTTOM_TEXT_ROW (desired, w) - desired->rows
+      || !stage_scroll_rows (w, first, first, resume - first, it->current_y, bottom))
+    return false;
+  row = m->rows + resume;
+  int y = row->y + dy;
+  init_to_row_start (it, w, row);
+  it->vpos = resume;
+  it->current_y = y;
+  it->glyph_row = MATRIX_ROW (w->desired_matrix, resume);
+  return true;
 }
 
 /* Reject long backwards jumps before laying out the exposed prefix.

@@ -1958,6 +1958,7 @@ set by `set-window-vscroll' and by scrolling functions.  */)
 {
   register struct window *w = decode_live_window (window);
 
+  ptrdiff_t previous = marker_position (w->start);
   set_marker_restricted (w->start, pos, w->contents);
   /* This is not right, but much easier than doing what is right.  */
   w->start_at_line_beg = false;
@@ -1965,7 +1966,8 @@ set by `set-window-vscroll' and by scrolling functions.  */)
     w->force_start = true;
   /* Bug#15957.  The old end is immediately invalid for callers,
      even when redisplay can scroll the previous rows.  */
-  w->start_only_change = (NILP (noforce) && w->window_end_valid
+  w->start_only_change = ((NILP (noforce) || previous == marker_position (w->start))
+                          && w->window_end_valid
                           && !w->redisplay && FRAME_WINDOW_P (WINDOW_XFRAME (w)));
   w->window_end_valid = false;
   wset_update_mode_line (w);
@@ -8962,8 +8964,13 @@ vscroll if its start is "frozen" due to a resized mini-window.  */)
 	  if (w->vscroll < 0 && w->vscroll < old_dy)
 	    adjust_frame_glyphs (f);
 
-	  /* Prevent redisplay shortcuts.  */
-	  XBUFFER (w->contents)->prevent_redisplay_optimizations_p = true;
+          /* An unchanged, non-forced start already invalidated the end.
+             Keep the complete matrix for a preserved sub-line step.
+             Never clear an invalidation from another source.  */
+          if (!w->start_only_change || w->force_start || !w->vscroll
+              || NILP (preserve_vscroll_p) || XBUFFER (w->contents) != current_buffer
+              || w != XWINDOW (selected_window))
+            XBUFFER (w->contents)->prevent_redisplay_optimizations_p = true;
 
 	  /* Mark W for redisplay.  (bug#55299) */
 	  wset_redisplay (w);

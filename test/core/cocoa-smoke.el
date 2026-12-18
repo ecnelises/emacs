@@ -607,6 +607,61 @@
         (should (> (window-start) 1))
         (should (pos-visible-in-window-p))))))
 
+(ert-deftest core-cocoa-pixel-row-reuse ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil scroll-margin 0)
+      (dotimes (i 140)
+        (insert (if (zerop (% i 5)) (propertize "大" 'face '(:height 1.25)) "小")
+                (format "%04d 中文 日本語 한글 𠀀 👩‍💻\n" i)))
+      (goto-char 1)
+      (forward-line 3)
+      (set-window-start nil 1)
+      (redisplay t)
+      (let ((jank-profiler-enabled t))
+        (dolist (case '(4 3 -2 -3 deep 2 -2 edit hook overlay numbers))
+          (when (eq case 'numbers)
+            (remove-overlays)
+            (redisplay t))
+          (when (eq case 'deep)
+            (forward-line 6)
+            (redisplay t)
+            (setq case 1))
+          (let ((window-scroll-functions (and (eq case 'hook) (list #'ignore)))
+                (step (if (integerp case) case 1))
+                (offset (window-vscroll nil t)))
+            (if (< step 0)
+                (pixel-scroll-precision-scroll-up (- step))
+              (pixel-scroll-precision-scroll-down step))
+            (when (eq case 'edit)
+              (save-excursion (forward-line 2) (insert "changed ")))
+            (when (eq case 'overlay)
+              (overlay-put (make-overlay (point) (1+ (point))) 'face 'bold))
+            (when (eq case 'numbers) (setq-local display-line-numbers t))
+            (jank-profiler-reset)
+            (redisplay t)
+            (should (eq (integerp case)
+                        (and (seq-some (lambda (span)
+                                         (assq 'layout-reuse (plist-get span :self-ms)))
+                                       (jank-profiler-breakdown 'layout))
+                             t)))
+            (should (= (+ offset step) (window-vscroll nil t)))
+            (should (= 1 (window-start)))
+            (let ((pixels (secure-hash 'sha256 (core-cocoa-text-pixels t)))
+                  (end (window-end))
+                  (cursor (point))
+                  (xy (posn-x-y (posn-at-point))))
+              (redraw-frame)
+              (redisplay t)
+              (should (= 1 (window-start)))
+              (should (= (+ offset step) (window-vscroll nil t)))
+              (should (= cursor (point)))
+              (should (= end (window-end)))
+              (should (equal xy (posn-x-y (posn-at-point))))
+              (should (equal pixels (secure-hash 'sha256 (core-cocoa-text-pixels t)))))))))))
+
 (ert-deftest core-cocoa-forced-row-reuse ()
   (save-window-excursion
     (delete-other-windows)
@@ -2333,7 +2388,8 @@
                           core-cocoa-switch-frame)
                         (when (and (fboundp 'core-cocoa-layer-repair)
                                    (not (getenv "EMACS_COCOA_METAL")))
-                          '(core-cocoa-buffer-rotation core-cocoa-forced-row-reuse))
+                          '(core-cocoa-buffer-rotation core-cocoa-forced-row-reuse
+                            core-cocoa-pixel-row-reuse))
                         (when (and (fboundp 'core-cocoa-metal-probe)
                                    (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
@@ -2344,7 +2400,7 @@
                             core-cocoa-metal-wave-replay
                             core-cocoa-metal-waves-and-relief
                             core-cocoa-metal-patterns
-                            core-cocoa-forced-row-reuse
+                            core-cocoa-forced-row-reuse core-cocoa-pixel-row-reuse
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")

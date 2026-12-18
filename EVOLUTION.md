@@ -7991,6 +7991,55 @@ one glyph, 255 glyphs, 256 glyphs and a full blank run. Each nonblank
 run places ink in the final instance. The four runs require five draws.
 The test also checks that a new frame resets the counter.
 
+### Sub-line pixel scrolling
+
+When precision scrolling keeps the same window start, the selected GUI
+window can retain a complete source matrix even though its recorded end
+is invalid. A reverse step within that line no longer visits zero offset
+first. Existing redisplay invalidations still win. No public Elisp or
+Scheme changes are required.
+
+Redisplay lays out the clipped top, the cursor and the exposed bottom.
+On either side of the cursor it can copy a run of at least three complete
+physical lines into the desired matrix. The iterator must agree with the
+source in both bytes and characters and resume at a physical boundary.
+The current matrix stays intact for damage tracking. Overlay buffers,
+line numbers, scroll hooks, changed text, header rows and wrapped or
+reversed runs fall back to ordinary layout. The Cocoa and Metal tests
+compare text pixels, cursor coordinates, point, window start, pixel
+offset and end against a forced redraw.
+
+Run the current benchmark script with each build's own executable,
+dump, input probe and compiled Lisp. Omit EMACS_BENCH_SCROLL_LINES.
+The signed pixel step accepts 1 through 16 in either direction.
+
+```sh
+for step in 4 -4; do
+  EMACS_BENCH_SCROLL_PIXELS=$step EMACS_BENCH_SCROLL_HZ=120 EMACS_COCOA_METAL=atlas \
+    out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+    -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+    -l "$PWD/test/core/cocoa-scroll.el" -f core-cocoa-scroll-and-exit
+done
+```
+
+The macOS ARM64 window measured 597 × 508 pixels. Each row compares
+one 120-request run at 0636347c501 with one after the change. Times
+are milliseconds. Reuse counts runs of rows, up to two per request.
+
+| Pixels | Layout self P50 | Main P50 | Main P95 | Reused runs |
+| --- | --- | --- | --- | --- |
+| +4 | 0.909 / 0.489 | 2.121 / 1.849 | 3.033 / 2.581 | 0 / 96 |
+| −4 | 0.742 / 0.526 | 2.430 / 2.666 | 2.896 / 3.322 | 0 / 117 |
+
+Both builds drew 2702 glyphs forward and 2808 backward. Repeated
+runs varied. A separate comparison with a relocated old bundle drew
+fewer glyphs there and was excluded from this table. Layout self time
+fell in both directions. The reverse main-thread tail worsened, so
+there is no general end-to-end speedup claim. The final build also
+completed ±1 and ±16 pixel trials. All six trials had zero Rope
+materializations. The display was asleep and all offers were skipped.
+Visible presentation latency and sustained 120 Hz remain unverified.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

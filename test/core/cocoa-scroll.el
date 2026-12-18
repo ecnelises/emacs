@@ -24,6 +24,12 @@
   (set-window-start nil (point))
   (redisplay t))
 
+(defun core-scroll-pixel-step (pixels)
+  (if (< pixels 0)
+      (pixel-scroll-precision-scroll-up (- pixels))
+    (pixel-scroll-precision-scroll-down pixels))
+  (redisplay t))
+
 (defun core-scroll-breakdown (events)
   "Report the slowest five percent of the 120 timed scroll calls."
   (let* ((jank-profiler-enabled nil)
@@ -48,18 +54,20 @@
                                 (plist-get call :self-ms) ""))
              'external-debugging-output))))
 
-(defun core-scroll-sample (hz lines)
-  "Scroll LINES physical lines per request on a schedule of HZ requests per second."
+(defun core-scroll-sample (hz lines &optional pixels)
+  "Scroll LINES physical lines or PIXELS pixels at HZ requests per second."
   (let ((period (/ 1.0 hz))
         ;; Two ringfuls suffice for this fixture.  A full buffer signals
         ;; before overwriting any part of the history.
         (storage (and (fboundp 'jank-profiler-read-into)
                       (make-vector (* 8192 8) nil)))
         (count 0) alloc collections timings display-times phases gaps batches events
-        report offered
+        report offered previous-start previous-offset
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
-    (when (< lines 0) (forward-line (* -120 lines)))
+    (when (< (or pixels lines) 0)
+      (forward-line (if pixels 160 (* -120 lines))))
+    (set-window-vscroll nil 0 t)
     (set-window-start nil (point))
     (redisplay t)
     (core-scroll-wait 0.2)
@@ -70,18 +78,28 @@
     ;; Keep the preceding rate's reporting allocations out of this
     ;; measurement.  Automatic GC stays enabled throughout the trial.
     (garbage-collect)
-    (setq before (core-cocoa-metal-probe))
+    (setq before (core-cocoa-metal-probe)
+          previous-start (window-start)
+          previous-offset (window-vscroll nil t))
     (jank-profiler-reset)
     (setq cursor (aref (jank-profiler-read) 0)
           collections gcs-done alloc (memory-use-counts) started (current-time))
     (dotimes (i 120)
       (let ((start (current-time)))
         (when (= i 119) (setq elapsed (float-time (time-since started))))
-        (jank-profiler-call 'benchmark #'core-scroll-step lines)
+        (if pixels
+            (jank-profiler-call 'benchmark #'core-scroll-pixel-step pixels)
+          (jank-profiler-call 'benchmark #'core-scroll-step lines))
         (push (* 1000.0 (float-time (time-since start))) timings)
-        (unless (and (= (point) (window-start))
-                     (internal--buffer-view-deferred-p))
-          (error "Unexpected window or buffer state at step %d" i))
+        (let ((start (window-start)) (offset (window-vscroll nil t)))
+          (unless (and (internal--buffer-view-deferred-p)
+                       (cond ((not pixels) (= (point) start))
+                             ((= start previous-start) (= offset (+ previous-offset pixels)))
+                             ((< pixels 0) (< start previous-start))
+                             (t (> start previous-start))))
+            (error "Scroll step %d moved from %d+%d to %d+%d"
+                   i previous-start previous-offset start offset))
+          (setq previous-start start previous-offset offset))
         ;; Let AppKit deliver frame callbacks.  Leave the generation
         ;; intact between reads, including while draining the last frame.
         (if (= i 119)
@@ -114,7 +132,7 @@
       (princ (format "Scroll outcomes=%S\n" report) 'external-debugging-output)
       (dolist (event events)
         (let ((kind (aref event 3)))
-          (when (memq kind '(frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll
+          (when (memq kind '(layout-reuse frame-flush cocoa-prepare cocoa-repair cocoa-repair-scroll
                              cocoa-damage metal-handoff metal-queue metal-drawable metal-encode metal-submit
                              metal-gpu metal-coalesced metal-skipped metal-display metal-present
                              metal-draw-offer metal-draw-display metal-callback-delay))
@@ -127,8 +145,8 @@
     (while (cdr display-times)
       (push (/ (- (cadr display-times) (car display-times)) 1e6) gaps)
       (pop display-times))
-    (princ (format "Scroll backend=%s hz=%d lines=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S offered=%d unresolved=%d materializations=%d\n"
-                   (or (getenv "EMACS_COCOA_METAL") "cocoa") hz lines
+    (princ (format "Scroll backend=%s hz=%d lines=%d step-px=%d achieved=%.1f visible=%d pixels=%dx%d main=%S intervals=%S offered=%d unresolved=%d materializations=%d\n"
+                   (or (getenv "EMACS_COCOA_METAL") "cocoa") hz (if pixels 0 lines) (or pixels 0)
                    (/ 119.0 elapsed) visible (frame-pixel-width) (frame-pixel-height)
                    (core-scroll-percentiles timings) (core-scroll-percentiles gaps)
                    offered (plist-get report :unresolved) materialized)
@@ -184,7 +202,13 @@
         (delete-other-windows)
         (switch-to-buffer (get-buffer-create "*scroll*"))
         (setq-local truncate-lines t mode-line-format nil)
-        (let ((lines (string-to-number (or (getenv "EMACS_BENCH_SCROLL_LINES") "1"))))
+        (let* ((lines (string-to-number (or (getenv "EMACS_BENCH_SCROLL_LINES") "1")))
+               (raw (getenv "EMACS_BENCH_SCROLL_PIXELS"))
+               (pixels (and raw (string-to-number raw))))
+          (when (and pixels (or (getenv "EMACS_BENCH_SCROLL_LINES")
+                                (not (string-match-p "\\`-?[1-9][0-9]?\\'" raw))
+                                (> (abs pixels) 16)))
+            (error "Specify only one step, with 1 to 16 pixels in either direction"))
           (unless (and (integerp lines) (<= 1 (abs lines) 32))
             (error "Expected a nonzero step of up to 32 lines"))
           (dotimes (i (max 320 (+ 160 (* 120 (abs lines)))))
@@ -200,8 +224,8 @@
               (progn
                 (unless (string-match-p "\\`[1-9][0-9]\\{0,2\\}\\'" rate)
                   (error "Expected a scroll rate of 1 to 999 Hz"))
-                (core-scroll-sample (string-to-number rate) lines))
-            (dolist (hz '(60 120)) (core-scroll-sample hz lines))))
+                (core-scroll-sample (string-to-number rate) lines pixels))
+            (dolist (hz '(60 120)) (core-scroll-sample hz lines pixels))))
         (kill-emacs 0))
     (error
      (princ (format "Scroll failed %S\n" err) 'external-debugging-output)

@@ -3700,6 +3700,7 @@ extern void display_tty_menu_item (const char *, int, int, int, int, bool);
 /* Flags passed to try_window.  */
 #define TRY_WINDOW_CHECK_MARGINS	(1 << 0)
 #define TRY_WINDOW_IGNORE_FONTS_CHANGE	(1 << 1)
+#define TRY_WINDOW_PIXEL_SCROLL		(1 << 2)
 
 int lookup_fringe_bitmap (Lisp_Object);
 void draw_fringe_bitmap (struct window *, struct glyph_row *, int);
