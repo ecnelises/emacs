@@ -2049,12 +2049,13 @@ POS, ROWH is the visible height of that row, and VPOS is the row number
 /* Predict point visibility from a completed selected-window layout.
    A nil result sends Lisp through the normal hit test and point repair.  */
 DEFUN ("internal--pixel-scroll-offset", Finternal_pixel_scroll_offset,
-       Sinternal_pixel_scroll_offset, 1, 1, 0,
+       Sinternal_pixel_scroll_offset, 1, 2, 0,
        doc: /* Project DELTA from the current first row if point stays visible.
 Positive DELTA moves text up.  A negative result requires measuring
-preceding rows.  Return nil if the layout cannot predict the move.
-Do not change the window.  */)
-  (Lisp_Object delta)
+preceding rows.  With REPAIR non-nil, also allow (OFFSET . POSITION)
+when the cursor would be clipped below and the preceding row fits.
+Return nil if the layout cannot predict the move.  Leave the window unchanged.  */)
+  (Lisp_Object delta, Lisp_Object repair)
 {
 #ifdef HAVE_WINDOW_SYSTEM
   if (noninteractive || !FIXNUMP (delta) || !XFIXNUM (delta))
@@ -2089,10 +2090,32 @@ Do not change the window.  */)
       || cursor->y != w->cursor.y || w->cursor.x < 0
       || w->cursor.x >= window_box_width (w, TEXT_AREA)
       || PT < MATRIX_ROW_START_CHARPOS (cursor) || PT >= MATRIX_ROW_END_CHARPOS (cursor)
-      || cursor->y - XFIXNUM (delta) < 0
-      || MATRIX_ROW_BOTTOM_Y (cursor) - XFIXNUM (delta) > window_text_bottom_y (w))
+      || cursor->y - XFIXNUM (delta) < 0)
     return Qnil;
-  return make_fixnum (offset);
+  int bottom = window_text_bottom_y (w);
+  if (MATRIX_ROW_BOTTOM_Y (cursor) - XFIXNUM (delta) <= bottom)
+    return make_fixnum (offset);
+
+  /* The old hit test at bottom + delta must land in the cursor row.
+     Only then does moving up one visual line select the preceding
+     physical line.  Leave larger jumps and display strings to Lisp.  */
+  if (NILP (repair) || XFIXNUM (delta) >= 0 || w->cursor.vpos < 2
+      || cursor->y - XFIXNUM (delta) > bottom)
+    return Qnil;
+  struct glyph_row *prev = cursor - 1;
+  if (!prev->enabled_p || prev->mode_line_p || !prev->displays_text_p
+      || prev->height <= 0 || prev->visible_height != prev->height
+      || prev->continued_p || MATRIX_ROW_CONTINUATION_LINE_P (prev)
+      || prev->reversed_p || MATRIX_ROW_BOTTOM_Y (prev) != cursor->y
+      || MATRIX_ROW_END_CHARPOS (prev) != MATRIX_ROW_START_CHARPOS (cursor))
+    return Qnil;
+  for (struct glyph_row *row = prev; row <= cursor; ++row)
+    if (row->start.overlay_string_index >= 0 || row->start.dpvec_index >= 0
+        || row->start.pos.charpos != MATRIX_ROW_START_CHARPOS (row)
+        || MATRIX_ROW_START_BYTEPOS (row) <= BEGV_BYTE
+        || FETCH_BYTE (MATRIX_ROW_START_BYTEPOS (row) - 1) != '\n')
+      return Qnil;
+  return Fcons (make_fixnum (offset), make_fixnum (MATRIX_ROW_START_CHARPOS (prev)));
 #else
   return Qnil;
 #endif

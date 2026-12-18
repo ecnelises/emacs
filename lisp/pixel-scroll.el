@@ -570,11 +570,13 @@ equal to the text height of the current window in pixels."
   "Scroll the current window up by DELTA pixels.
 Note that this function doesn't work if DELTA is larger than
 the height of the current window."
-  (let* ((offset (internal--pixel-scroll-offset (- delta)))
+  (let* ((projection (internal--pixel-scroll-offset (- delta) t))
+         (offset (if (consp projection) (car projection) projection))
+         (repair (cdr-safe projection))
          (anchor (point))
          (tick (buffer-modified-tick))
-         ;; A fully visible cursor needs no replacement position.  The
-         ;; ordinary path must hit-test before changing the window.
+         ;; Hit-test before changing the window when the current rows
+         ;; cannot predict the cursor position.
          (fallback (unless offset
                      (let* ((edges (window-edges nil t nil t))
                             (height (- (nth 3 edges) (nth 1 edges)))
@@ -604,16 +606,17 @@ the height of the current window."
     ;; vscroll and the window start are now set.  Move point to a
     ;; position where redisplay will not recenter, if it is now
     ;; outside the window.
-    (unless (or (and offset (<= delta 0) (= anchor (point))
-                     (= tick (buffer-modified-tick)))
-                (pos-visible-in-window-p (point)))
-      (let ((up-pos (save-excursion
-                      (goto-char (or fallback anchor))
-                      (vertical-motion -1)
-                      (point))))
-        (if (pos-visible-in-window-p up-pos nil t)
-            (goto-char up-pos)
-          (goto-char (window-start)))))))
+    (if (and offset (<= delta 0) (= anchor (point))
+             (= tick (buffer-modified-tick)))
+        (when repair (goto-char repair))
+      (unless (pos-visible-in-window-p (point))
+        (let ((up-pos (save-excursion
+                        (goto-char (or fallback anchor))
+                        (vertical-motion -1)
+                        (point))))
+          (if (pos-visible-in-window-p up-pos nil t)
+              (goto-char up-pos)
+            (goto-char (window-start))))))))
 
 (defun pixel-scroll-precision-interpolate (delta &optional old-window factor)
   "Interpolate a scroll of DELTA pixels.

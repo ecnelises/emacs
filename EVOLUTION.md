@@ -8085,6 +8085,46 @@ rose from 1.208 to 1.614 ms. Profile the remaining point repairs and
 frame work separately before drawing conclusions about tail latency.
 The display was asleep and no physical presentation was measured.
 
+### Cursor repair at the lower edge
+
+A reverse pixel step can move the cursor row partly below the text
+area. When the old bottom hit test falls in that row, and its preceding
+row is complete, adjacent and starts at a physical line boundary, the
+previous matrix supplies the destination directly. The optional second
+argument to `internal--pixel-scroll-offset` requests this prediction.
+The one-argument form still returns only a number or nil. The two-argument
+form can also return a pair of offset and buffer position. Public Elisp
+and Scheme callers need no changes.
+
+Lisp still measures any newly exposed rows above the window. It applies
+the predicted point only if the buffer tick and point still match.
+Larger jumps and unsupported layouts retain hit testing and visual line
+motion. The Cocoa pixel comparison now moves point near the lower edge,
+requires a predicted repair, and checks the resulting window, cursor
+and pixels against the path with prediction disabled.
+
+Use the preceding benchmark procedure with `6f654991e82` as the old Lisp
+revision and steps −4 and −16. The optional repair result is never
+requested by that revision. Both versions run in the same current app.
+The benchmark matches completed request IDs in chronological order to
+point changes measured after redisplay. Point-moved timings include
+command self time only. Main-thread timings include redisplay.
+
+The table gives old / new milliseconds, taking the median of three
+runs per version. Each run issued 120 requests on the 120 Hz schedule.
+
+| Step | Point moves | Point-moved self P50 | Command self P99 | Main P50 | Main P95 | Main P99 |
+| --- | ---: | --- | --- | --- | --- | --- |
+| −4 | 2 | 1.509 / 0.092 | 1.509 / 0.145 | 2.067 / 2.215 | 3.178 / 3.225 | 3.741 / 3.757 |
+| −16 | 74 | 1.049 / 0.074 | 1.533 / 0.201 | 2.076 / 2.320 | 3.743 / 3.266 | 4.059 / 3.651 |
+
+Point counts and glyph counts matched across builds, with 2808 glyphs
+at −4 and 5675 at −16. All runs kept the Rope deferred. The −4 repair
+sample is small. The −16 main-thread tail improved, while the main
+median increased at both steps. This does not establish a general
+frame-time improvement. The display was asleep and presentation
+remains unmeasured.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

@@ -30,7 +30,7 @@
     (pixel-scroll-precision-scroll-down pixels))
   (redisplay t))
 
-(defun core-scroll-breakdown (events)
+(defun core-scroll-breakdown (events point-moves)
   "Report the slowest five percent of the 120 timed scroll calls."
   (let* ((jank-profiler-enabled nil)
          (calls (jank-profiler-breakdown 'benchmark events)))
@@ -40,6 +40,21 @@
                                      (assq 'frame-flush (plist-get c :self-ms))))
                               calls))
       (error "Incomplete scroll timing history"))
+    ;; Breakdown ranks by time.  Restore request order before joining
+    ;; each measurement to the point movement observed after redisplay.
+    (when point-moves
+      (let ((ordered (sort (copy-sequence calls)
+                           (lambda (a b) (< (plist-get a :id) (plist-get b :id)))))
+            (i 0) repairs steady)
+        (dolist (call ordered)
+          (let ((ms (alist-get 'benchmark (plist-get call :self-ms) 0.0)))
+            (if (aref point-moves i)
+                (push ms repairs)
+              (push ms steady)))
+          (cl-incf i))
+        (princ (format "Scroll point-moved=%S stationary=%S\n"
+                       (core-scroll-percentiles repairs) (core-scroll-percentiles steady))
+               'external-debugging-output)))
     (dolist (kind '(benchmark frame-flush layout layout-reuse glyph cocoa-scroll
                     cocoa-prepare cocoa-repair cocoa-repair-scroll cocoa-damage metal-handoff))
       (let ((times (mapcar (lambda (call)
@@ -62,6 +77,7 @@
         (storage (and (fboundp 'jank-profiler-read-into)
                       (make-vector (* 8192 8) nil)))
         (count 0) alloc collections timings display-times phases gaps batches events
+        (point-moves (and pixels (make-vector 120 nil)))
         report offered previous-start previous-offset
         before cursor started elapsed (materialized 0) (visible 0))
     (goto-char (point-min))
@@ -85,12 +101,13 @@
     (setq cursor (aref (jank-profiler-read) 0)
           collections gcs-done alloc (memory-use-counts) started (current-time))
     (dotimes (i 120)
-      (let ((start (current-time)))
+      (let ((start (current-time)) (before-point (point)))
         (when (= i 119) (setq elapsed (float-time (time-since started))))
         (if pixels
             (jank-profiler-call 'benchmark #'core-scroll-pixel-step pixels)
           (jank-profiler-call 'benchmark #'core-scroll-step lines))
         (push (* 1000.0 (float-time (time-since start))) timings)
+        (when pixels (aset point-moves i (/= before-point (point))))
         (let ((start (window-start)) (offset (window-vscroll nil t)))
           (unless (and (internal--buffer-view-deferred-p)
                        (cond ((not pixels) (= (point) start))
@@ -159,7 +176,7 @@
                            kind (plist-get row :count) (plist-get row :ge8330us)
                            (plist-get row :ge16670us))
                    'external-debugging-output)))))
-    (core-scroll-breakdown events)
+    (core-scroll-breakdown events point-moves)
     (when before
       (let ((after (core-cocoa-metal-probe)))
         (core-metal-report-glyphs "Scroll" before after)
