@@ -143,6 +143,86 @@
       (treesit-parser-delete parser)
       (should-error (treesit-parser-prefetch parser) :type 'treesit-parser-deleted))))
 
+(defvar treesit-background-parse-minimum-size)
+
+(defun core-treesit-display-setup ()
+  (require 'treesit)
+  ;; Font Lock skips buffers whose names start with a space.
+  (rename-buffer "*treesit-display*" t)
+  (insert "[true]")
+  (goto-char 1)
+  (setq-local treesit-primary-parser (treesit-parser-create 'json)
+              treesit-font-lock-feature-list '((constant))
+              treesit-font-lock-settings
+              (treesit-font-lock-rules :language 'json :feature 'constant
+                                       '((true) @font-lock-constant-face)))
+  (treesit-major-mode-setup)
+  (if noninteractive
+      (progn (font-lock-set-defaults)
+             (jit-lock-register #'font-lock-fontify-region))
+    (font-lock-mode 1))
+  (core-treesit-wait treesit-primary-parser))
+
+(ert-deftest core-treesit-display ()
+  (skip-unless (and (fboundp 'treesit-parser-prefetch)
+                    (treesit-language-available-p 'json)))
+  (let ((treesit-background-parse-minimum-size 1))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (core-treesit-display-setup)
+        ;; Hold the ready notification back for exactly one display pass.
+        (cl-letf (((symbol-function 'treesit-parser-prefetch)
+                   (lambda (_parser poll) (should poll) 'pending)))
+          (if noninteractive
+              (progn (treesit--prepare-redisplay) (jit-lock-function 1))
+            (redisplay t))
+          (should-not (get-text-property 2 'fontified))
+          (should-not treesit--pre-redisplay-tick)
+          (let ((timer treesit--fontification-timer))
+            (should (timerp timer))
+            (treesit--prepare-redisplay)
+            (should (eq timer treesit--fontification-timer))))
+        (with-timeout (2 (ert-fail "Missing fontification retry"))
+          (while treesit--fontification-timer (sleep-for 0 1)))
+        (should-not jit-lock-redisplay-inhibited)
+        (if noninteractive
+            (progn (treesit--prepare-redisplay) (jit-lock-function 1))
+          (sit-for 0.05))
+        (should (eq 'font-lock-constant-face (get-text-property 2 'face)))
+        (should (= treesit--pre-redisplay-tick (buffer-chars-modified-tick)))))))
+
+(ert-deftest core-treesit-display-interrupted ()
+  (skip-unless (and (fboundp 'treesit-parser-prefetch)
+                    (treesit-language-available-p 'json)))
+  (let ((treesit-background-parse-minimum-size 1))
+    (dolist (action '(explicit edit delete mode kill))
+      ;; Unlike `with-temp-buffer', run the buffer's kill hooks.
+      (let ((buffer (generate-new-buffer " *treesit-display*")) timer)
+        (unwind-protect
+            (with-current-buffer buffer
+              (core-treesit-display-setup)
+              (treesit--defer-fontification)
+              (setq timer treesit--fontification-timer)
+              (pcase action
+                ('explicit
+                 (jit-lock-fontify-now 1 6)
+                 (should (eq 'font-lock-constant-face (get-text-property 2 'face)))
+                 (treesit--prepare-redisplay))
+                ('edit
+                 (erase-buffer)
+                 (insert "[null]")
+                 (treesit--prepare-redisplay)
+                 (should (= treesit--pre-redisplay-tick (buffer-chars-modified-tick))))
+                ('delete
+                 (treesit-parser-delete treesit-primary-parser)
+                 (treesit--prepare-redisplay))
+                ('mode (fundamental-mode)))
+              (unless (eq action 'kill)
+                (should-not jit-lock-redisplay-inhibited)))
+          (kill-buffer buffer))
+        (should-not (memq timer timer-list))))))
+
 (ert-deftest core-treesit-prefetch-cancel ()
   (skip-unless (and (fboundp 'treesit-parser-prefetch)
                     (treesit-language-available-p 'json)))

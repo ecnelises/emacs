@@ -63,6 +63,47 @@
           (error "Invalid JSON parse"))
         (princ (format "JSON %.3f ms\n" ms))))))
 
+(defvar treesit-background-parse-minimum-size)
+
+(defun core-benchmark-parser-redisplay ()
+  "Time the first redisplay hooks and eventual fontification of 4 MiB JSON."
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (let ((jank-profiler-enabled t)
+        (treesit-background-parse-minimum-size 1)
+        (text (concat "[true,\n\"" (make-string 1048576 ?𠀀) "\"]"))
+        first done)
+    (garbage-collect)
+    (jank-profiler-reset)
+    (dotimes (_ 20)
+      (with-temp-buffer
+        (insert text)
+        (setq-local treesit-primary-parser (treesit-parser-create 'json)
+                    treesit-font-lock-feature-list '((constant))
+                    treesit-font-lock-settings
+                    (treesit-font-lock-rules :language 'json :feature 'constant
+                                             '((true) @font-lock-constant-face)))
+        (let ((treesit-background-parse-minimum-size most-positive-fixnum))
+          (treesit-major-mode-setup))
+        (font-lock-set-defaults)
+        (jit-lock-register #'font-lock-fontify-region)
+        (let ((start (current-time)))
+          (treesit--prefetch-after-command)
+          (run-hook-with-args 'pre-redisplay-functions (selected-window))
+          (jit-lock-function 1)
+          (push (* 1000 (float-time (time-since start))) first)
+          (with-timeout (3 (error "Fontification timed out"))
+            (while (not (get-text-property 2 'fontified))
+              (sleep-for 0 1)
+              (run-hook-with-args 'pre-redisplay-functions (selected-window))
+              (jit-lock-function 1)))
+          (push (* 1000 (float-time (time-since start))) done)
+          (unless (eq 'font-lock-constant-face (get-text-property 2 'face))
+            (error "Incorrect face %S" (text-properties-at 2))))))
+    (princ (format "Median first %.3f ms, finished %.3f ms, %S\n"
+                   (nth 10 (sort first #'<)) (nth 10 (sort done #'<))
+                   (jank-profiler-treesit-session)))))
+
 (defun core-benchmark-parser-demand ()
   "Vary time before requesting the root of a freshly parsed 4 MiB JSON string."
   (require 'treesit)

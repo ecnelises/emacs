@@ -365,11 +365,16 @@ Only applies to the current buffer."
 
 ;;; On demand fontification.
 
+(defvar-local jit-lock-redisplay-inhibited nil
+  "When non-nil, skip on-demand fontification during redisplay.
+The caller must arrange another redisplay after clearing this flag.
+Explicit fontification through `jit-lock-fontify-now' remains available.")
+
 (defun jit-lock-function (start)
   "Fontify current buffer starting at position START.
 This function is added to `fontification-functions' when `jit-lock-mode'
 is active."
-  (when (and jit-lock-mode (not memory-full))
+  (when (and jit-lock-mode (not memory-full) (not jit-lock-redisplay-inhibited))
     (if (not (and jit-lock-defer-timer
                   (or (not (eq jit-lock-defer-time 0))
                       (input-pending-p))))

@@ -1187,6 +1187,43 @@ With a 12 ms delay all 20 results were used and main-thread work totaled
 0.328 ms. The delay is synthetic. Keep automatic requests opt-in while
 gathering real usage evidence.
 
+#### Redisplay during a background parse
+
+With `treesit-background-parse-minimum-size` set before major mode
+setup, Tree-sitter modes can show a frame with incomplete highlighting.
+The pre-redisplay hook checks the primary parser's current request.
+While it is pending, a buffer-local flag suppresses on-demand JIT work
+without marking text as fontified. One 8 ms timer per waiting buffer
+requests redisplay when the result becomes available. Hidden buffers
+stop polling. A new display pass can consume the result earlier.
+Buffer death and major mode changes cancel the timer.
+
+The editor thread still applies changed ranges and runs notifiers.
+Explicit fontification, syntax queries and indentation can still force
+a synchronous parse. Lisp callers that need faces immediately should
+call `font-lock-ensure` on the required range. No change is required
+for modes that leave speculative parsing disabled.
+
+Use the JSON grammar directory and editor from the demand probe above.
+Run the same benchmark file against the old and rebuilt editor dumps.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch \
+  --eval '(setq treesit-extra-load-path (list (getenv "GRAMMARS")))' \
+  -l test/core/line-motion-benchmark.el -f core-benchmark-parser-redisplay
+```
+
+Across 20 fresh 4 MiB JSON buffers on macOS arm64, median time for
+submission, the first pre-redisplay hook and one JIT request fell from
+7.096 to 0.012 ms. All 20 late parses became worker hits. Median time
+to the correct first constant face rose from 7.111 to 7.633 ms.
+The batch probe retries display every millisecond and excludes layout,
+drawing and presentation. The separate `core-treesit-display` ERT test
+also runs interactively in Cocoa to verify that a timer restores
+highlighting after the first frame without another edit. Actual
+key-to-frame latency and the cost of temporary stale highlighting
+still need measurement in daily editing.
+
 ### Local literal searches
 
 `search-forward`, `search-backward` and literal patterns recognized

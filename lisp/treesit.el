@@ -2325,6 +2325,7 @@ parser."
   "Minimum buffer size in characters for speculative Tree-sitter parsing.
 When set before major mode setup, prepare the primary parser after
 commands that change text.  A nil value disables automatic requests.
+Redisplay can show text before syntax highlighting is ready.
 Ordinary syntax queries can still parse synchronously when needed."
   :type '(choice (const :tag "Disabled" nil) natnum)
   :group 'treesit)
@@ -2353,6 +2354,50 @@ Ordinary syntax queries can still parse synchronously when needed."
           (treesit--font-lock-mark-ranges-to-fontify affected-ranges))))
 
     (setq treesit--pre-redisplay-tick (buffer-chars-modified-tick))))
+
+(defvar jit-lock-redisplay-inhibited)
+(defvar-local treesit--fontification-timer nil)
+
+(defun treesit--resume-fontification ()
+  "Release the display hold owned by this buffer's pending parse."
+  (when treesit--fontification-timer
+    (cancel-timer treesit--fontification-timer)
+    (setq treesit--fontification-timer nil
+          jit-lock-redisplay-inhibited nil)))
+
+(defun treesit--display-parse-pending-p ()
+  (and treesit-background-parse-minimum-size
+       (eql treesit--prefetch-tick (buffer-chars-modified-tick))
+       (not (eql treesit--pre-redisplay-tick treesit--prefetch-tick))
+       (memq treesit-primary-parser (treesit-parser-list nil nil t))
+       (eq 'pending (treesit-parser-prefetch treesit-primary-parser t))))
+
+(defun treesit--retry-fontification (buffer)
+  "Request a fresh display pass once BUFFER's worker finishes."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when treesit--fontification-timer
+        (treesit--resume-fontification)
+        (when (get-buffer-window buffer t)
+          (if (treesit--display-parse-pending-p)
+              (treesit--defer-fontification)
+            (force-window-update buffer)))))))
+
+(defun treesit--defer-fontification ()
+  ;; Keep the hold through the entire display pass, even when the worker
+  ;; completes between the pre-redisplay hook and the first JIT request.
+  (unless treesit--fontification-timer
+    (setq treesit--fontification-timer
+          (run-at-time 0.008 nil #'treesit--retry-fontification (current-buffer))
+          jit-lock-redisplay-inhibited t)))
+
+(defun treesit--prepare-redisplay (&rest _)
+  "Let redisplay proceed without waiting for a speculative parse."
+  (if (treesit--display-parse-pending-p)
+      (treesit--defer-fontification)
+    (treesit--resume-fontification)
+    (when (memq treesit-primary-parser (treesit-parser-list nil nil t))
+      (treesit--pre-redisplay))))
 
 (defun treesit--pre-syntax-ppss (start end)
   "Force reparse and consequently run all notifiers.
@@ -4745,7 +4790,13 @@ before calling this function."
                    (font-lock-fontify-syntactically-function
                     . treesit-font-lock-fontify-region)))
     (treesit-font-lock-recompute-features)
-    (add-hook 'pre-redisplay-functions #'treesit--pre-redisplay 0 t))
+    (if (and treesit-background-parse-minimum-size
+             (fboundp 'treesit-parser-prefetch))
+        (progn
+          (add-hook 'pre-redisplay-functions #'treesit--prepare-redisplay 0 t)
+          (add-hook 'kill-buffer-hook #'treesit--resume-fontification 0 t)
+          (add-hook 'change-major-mode-hook #'treesit--resume-fontification 0 t))
+      (add-hook 'pre-redisplay-functions #'treesit--pre-redisplay 0 t)))
   ;; Syntax
   (add-hook 'syntax-propertize-extend-region-functions
             #'treesit--pre-syntax-ppss 0 t)
