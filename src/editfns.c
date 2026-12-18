@@ -3620,6 +3620,40 @@ write_pinned_range (const struct emacs_rope *root, ptrdiff_t from, ptrdiff_t to)
     }
 }
 
+/* A pinned layout can only publish strict successors.  */
+static bool
+private_edit_allowed (void)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  return initialized && !current_buffer->text->inhibit_shrinking;
+#else
+  return false;
+#endif
+}
+
+static struct Lisp_Snapshot *
+begin_in_place_edit (bool inserting_escape)
+{
+  if (private_edit_allowed ())
+    return begin_storage_edit ();
+  return inserting_escape ? NULL : begin_buffer_edit ();
+}
+
+static void
+publish_in_place_edit (Lisp_Object candidate)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
+    {
+      eassert (private_edit_allowed ());
+      discard_buffer_view (current_buffer);
+      publish_buffer_splice (candidate, GPT, GPT_BYTE);
+      return;
+    }
+#endif
+  publish_buffer_edit (candidate);
+}
+
 /* The before-change hook has run.  Recompute matches in its resulting
    text and retain the old root until all undo entries have been made.
    A fontification callback can observe intermediate edits and therefore
@@ -3631,16 +3665,16 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
 {
   if (undo && !NILP (Vbuffer_access_fontify_functions))
     return false;
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*to));
   if (!next)
     return false;
-  const struct emacs_rope *source = current_buffer_rope ();
+  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t begin, limit, first, after, allocated;
   if (!emacs_rope_byte_offset (source, start - BEG, &begin)
       || !emacs_rope_byte_offset (source, end - BEG, &limit))
     emacs_abort ();
-  next->rope = emacs_rope_substitute (source, begin, limit, from, to, width,
-                                      &first, &after, &allocated);
+  next->rope = emacs_rope_storage_substitute (source, begin, limit, from, to,
+                                              width, &first, &after, &allocated);
   if (!next->rope)
     {
       if (allocated == SIZE_MAX)
@@ -3670,7 +3704,7 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
       write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);
     }
   note_prepared_change (start);
-  publish_buffer_edit (candidate);
+  publish_in_place_edit (candidate);
   unbind_to (refs, Qnil);
   return true;
 }
@@ -3687,21 +3721,21 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
   struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
 #endif
 #ifdef EMACS_CORE
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
   Lisp_Object candidate = Qnil;
   if (next && from)
     {
       size_t first, end, allocated;
-      next->rope = emacs_rope_substitute (current_buffer_rope (), byte - BEG_BYTE,
-                                          byte - BEG_BYTE + width, from, buf, width,
-                                          &first, &end, &allocated);
+      next->rope = emacs_rope_storage_substitute (
+        buffer_storage_rope (current_buffer), byte - BEG_BYTE,
+        byte - BEG_BYTE + width, from, buf, width, &first, &end, &allocated);
       if (!next->rope && allocated == SIZE_MAX)
         memory_full (width);
       if (!next->rope || first == end)
         emacs_abort ();
       candidate = detached_snapshot (next, allocated);
     }
-  else if (next)
+  else if (next && current_buffer_rope ())
     candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1);
   if (!NILP (candidate))
     write_pinned_range (next->rope, byte, byte + width);
@@ -3711,7 +3745,7 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
   note_in_place_change (pos);
 #ifdef EMACS_CORE
   if (!NILP (candidate))
-    publish_buffer_edit (candidate);
+    publish_in_place_edit (candidate);
 #endif
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
@@ -3806,9 +3840,9 @@ Both characters must have the same length of multi-byte form.  */)
     }
 
 #ifdef EMACS_CORE
-  if (!changed && current_buffer_rope ())
+  if (!changed && buffer_storage_rope (current_buffer))
     {
-      const struct emacs_rope *source = current_buffer_rope ();
+      const struct emacs_rope *source = buffer_storage_rope (current_buffer);
       size_t hit = emacs_rope_find_scalar (source, pos_byte - BEG_BYTE,
                                            end_byte - BEG_BYTE, fromstr, len);
       if (hit == end_byte - BEG_BYTE)
@@ -3888,14 +3922,15 @@ Both characters must have the same length of multi-byte form.  */)
      Each scalar reports its own Tree-sitter change, while Lisp receives
      the usual single after-change notification.  */
   if (NILP (noundo) && !NILP (Vbuffer_access_fontify_functions)
-      && current_buffer_rope () && toc <= MAX_UNICODE_CHAR
-      && !char_surrogate_p (toc))
+      && buffer_storage_rope (current_buffer)
+      && ((toc <= MAX_UNICODE_CHAR && !char_surrogate_p (toc))
+          || (private_edit_allowed () && CHAR_BYTE8_P (toc))))
     {
       size_t offset = CHAR_TO_BYTE (XFIXNUM (start)) - BEG_BYTE;
       size_t limit = CHAR_TO_BYTE (XFIXNUM (end)) - BEG_BYTE;
       while (offset < limit)
         {
-          const struct emacs_rope *root = current_buffer_rope ();
+          const struct emacs_rope *root = buffer_storage_rope (current_buffer);
           if (!root || XFIXNUM (start) < BEGV || XFIXNUM (end) > ZV)
             error ("Buffer changed during substitution");
           size_t hit = emacs_rope_find_scalar (root, offset, limit, fromstr, len);
@@ -3911,7 +3946,8 @@ Both characters must have the same length of multi-byte form.  */)
                 emacs_abort ();
               pos = BEG + index;
             }
-          bool reuse = adjacent && fromc != '\n' && toc != '\n';
+          bool reuse = emacs_rope_has_byte8 (root) || CHAR_BYTE8_P (toc)
+                       || (adjacent && fromc != '\n' && toc != '\n');
           replace_scalar (pos, BEG_BYTE + hit, tostr, len,
                           reuse ? fromstr : NULL);
           if (changed < 0)
@@ -6038,15 +6074,15 @@ ring.  */)
   specpdl_ref refs = SPECPDL_INDEX ();
 #ifdef EMACS_CORE
   Lisp_Object candidate = Qnil;
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (next)
     {
       struct emacs_transposition ranges = {
         start1 - BEG, end1 - BEG, start2 - BEG, end2 - BEG
       };
       size_t allocated;
-      next->rope = emacs_rope_transpose (current_buffer_rope (), ranges,
-                                         &allocated);
+      next->rope = emacs_rope_storage_transpose (buffer_storage_rope (current_buffer),
+                                                 ranges, &allocated);
       if (!next->rope)
         {
           if (allocated == SIZE_MAX)
@@ -6238,7 +6274,7 @@ ring.  */)
   note_in_place_change (start1);
 #ifdef EMACS_CORE
   if (next)
-    publish_buffer_edit (candidate);
+    publish_in_place_edit (candidate);
 #endif
   unbind_to (refs, Qnil);
 

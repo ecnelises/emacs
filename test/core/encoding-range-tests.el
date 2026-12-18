@@ -1,11 +1,87 @@
 ;;; encoding-range-tests.el --- Unicode selection differential test -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+(require 'cf-emacs-refactoring)
 (require 'cl-lib)
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 (require 'ert)
 (require 'ert-x)
+
+(defun core-mixed-exchange--run (gap fixed)
+  (with-temp-buffer
+    (when gap (core-test-use-gap))
+    (let* ((jank-profiler-enabled t)
+           (first (propertize (concat "漢" (byte-to-string 255)) 'face 'bold))
+           (middle (make-string 9000 ?𠀀))
+           (last (propertize "ab한" 'face 'italic))
+           (original (concat first middle last)))
+      (insert "[" original "]")
+      (narrow-to-region 2 (1- (point-max)))
+      (goto-char 5000)
+      (buffer-enable-undo)
+      (let ((markers (mapcar #'copy-marker '(2 3 4 601 9004 9006 9007))))
+        (jank-profiler-reset)
+        (transpose-regions 2 4 9004 9007 fixed)
+        (unless gap
+          (should (internal--buffer-view-deferred-p t))
+          (should-not (assq 'rope-materialize (jank-profiler-summary))))
+        (should (equal-including-properties
+                 (buffer-string) (concat last middle first)))
+        (prog1 (mapcar (lambda (m) (list (marker-position m) (position-bytes m)))
+                       (cons (point-marker) markers))
+          (primitive-undo 1 buffer-undo-list)
+          (should (equal-including-properties (buffer-string) original)))))))
+
+(ert-deftest core-mixed-exchange ()
+  (dolist (fixed '(nil t))
+    (should (equal (core-mixed-exchange--run t fixed)
+                   (core-mixed-exchange--run nil fixed)))))
+
+(ert-deftest core-mixed-substitution ()
+  (let ((raw (unibyte-char-to-multibyte 255))
+        (other (unibyte-char-to-multibyte 128)))
+    (dolist (pair (list (list raw other) (list raw ?é) (list ?é raw)))
+      (dolist (fontify '(nil t))
+        (with-temp-buffer
+          (let* ((jank-profiler-enabled t)
+                 (a (car pair)) (b (cadr pair))
+                 (original (string a a ?漢 a))
+                 seen)
+            (insert "[" original "]")
+            (narrow-to-region 2 6)
+            (buffer-enable-undo)
+            (jank-profiler-reset)
+            (let ((buffer-access-fontify-functions
+                   (when fontify
+                     (list (lambda (&rest _)
+                             (garbage-collect)
+                             (push (list (char-after 2) (char-after 3)) seen))))))
+              (subst-char-in-region 2 6 a b))
+            (should (internal--buffer-view-deferred-p t))
+            (should-not (assq 'rope-materialize (jank-profiler-summary)))
+            (when fontify
+              (should (equal (nreverse seen)
+                             (list (list a a) (list b a) (list b b)))))
+            (should (equal (buffer-string) (string b b ?漢 b)))
+            (save-restriction
+              (widen)
+              (should (eq (not (internal--buffer-snapshot)) (/= b ?é))))
+            (primitive-undo 1 buffer-undo-list)
+            (should (equal (buffer-string) original))))))))
+
+(ert-deftest core-mixed-substitution-lines ()
+  (with-temp-buffer
+    (insert "漢x" (byte-to-string 255) "xx")
+    (set-buffer-modified-p nil)
+    (let ((tick (buffer-chars-modified-tick)))
+      (subst-char-in-region 1 6 ?y ?z)
+      (should (= tick (buffer-chars-modified-tick))))
+    (subst-char-in-region 1 6 ?x ?\n t)
+    (should-not (buffer-modified-p))
+    (should (internal--buffer-view-deferred-p t))
+    (should (= 4 (line-number-at-pos (point-max))))
+    (should-not (internal--buffer-snapshot))))
 
 (defun core-mixed-undo--fragment ()
   (car (cl-find-if (lambda (entry) (undo-text-p (car-safe entry)))

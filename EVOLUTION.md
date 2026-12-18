@@ -35,6 +35,13 @@ unchanged Unicode runs even when the buffer contains escaped bytes.
 The REPLACE argument, hook order and Scheme interface are unchanged.
 See [reload measurements](BUFFER.md#reloading-over-escaped-bytes).
 
+`transpose-regions` and `subst-char-in-region` now operate directly on
+private storage, including replacements between an escaped byte and
+a two-byte Unicode character. Elisp arguments and Scheme bindings are
+unchanged. A public snapshot becomes available once the accessible text
+is Unicode. Pinned mixed layouts can still need a writable view. See
+[exchange and substitution measurements](BUFFER.md#exchanging-and-substituting-text-with-escaped-bytes).
+
 ### Live indirect views
 
 `make-indirect-buffer` now copies the current coordinates of the base

@@ -415,6 +415,47 @@ These are medians of three macOS arm64 Terminal trials per size against
 view deferred through endpoint verification. This earlier build
 still reserved the allocation. A subsequent raw address request can still copy all bytes.
 
+### Exchanging and substituting text with escaped bytes
+
+The editor can exchange two ranges of private storage by joining five
+source slices. Whole pages survive and only clipped edges need new
+indexes. Equal-width substitution scans leaf spans directly, including
+on a miss. A change to newline or byte-escape membership rebuilds
+the affected leaf index. Other replacements retain the coordinate
+checkpoints. Access fontifiers still see one replacement at a time.
+An unpinned successor containing escapes stays private. Removing the
+last escape publishes a Unicode root. The public transaction and
+substitution APIs continue to reject mixed inputs.
+
+On this Mac, each cell shows milliseconds before and after the change.
+Each number is the median of three fresh process medians, five trials
+per process, with profiling enabled and undo disabled. Each buffer
+contains 漢 and an escaped 255 at one end, supplementary Han in the
+middle, and ab한 at the other end. The two end ranges have equal byte
+lengths and different character counts. Point starts halfway through
+the middle and a marker starts one quarter of the way through.
+
+| Operation | 1 MiB | 100 MiB |
+| --- | ---: | ---: |
+| Exchange with markers following | 0.013 → 0.003 | 0.627 → 0.006 |
+| Exchange with fixed positions | 0.348 → 0.002 | 40.612 → 0.006 |
+| Replace one 漢 with 字 | 0.819 → 0.020 | 80.285 → 1.803 |
+| Search for absent 語 | 0.820 → 0.019 | 79.365 → 1.936 |
+
+All 120 baseline trials reported writable view materialization. No
+new trial did. Substitution still scans the selected bytes. Timings
+exclude construction, collection and result validation. Pinned mixed
+views and unsupported internal characters can still require raw edits.
+Run the same fixture on both binaries with this checkout's benchmark.
+
+```sh
+for trial in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(dolist (n '(1 100)) (dolist (op '(exchange fixed substitute miss))
+              (core-benchmark-mixed-edit n op)))"
+done
+```
+
 ## Synchronous process input
 
 `process-send-region` passes character bounds through connection setup,

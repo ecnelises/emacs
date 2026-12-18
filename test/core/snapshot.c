@@ -190,6 +190,32 @@ mixed_storage (void)
      retained full leaf nor a clipped edge may certify those bytes.  */
   unsigned char *disk = malloc (size + 2);
   CHECK (disk && emacs_rope_copy (mixed, 0, size + 2, disk));
+  struct emacs_transposition exchange = {0, 1, at, at + 1};
+  CHECK (!emacs_rope_transpose (mixed, exchange, &n));
+  struct emacs_rope *swapped = emacs_rope_storage_transpose (mixed, exchange, &n);
+  CHECK (swapped && emacs_rope_has_byte8 (swapped));
+  CHECK (emacs_rope_shared_pages (swapped) && !emacs_rope_copied (swapped));
+  CHECK (emacs_rope_find_scalar (swapped, 0, size + 2, disk + at, 2) == 0);
+  struct emacs_rope *back = emacs_rope_storage_transpose (swapped, exchange, &n);
+  CHECK (back && matches (back, disk, size + 2));
+  emacs_rope_release (swapped);
+  emacs_rope_release (back);
+
+  size_t first, after;
+  const unsigned char accent[] = "é";
+  CHECK (!emacs_rope_substitute (mixed, at, at + 2, disk + at, accent, 2,
+                                 &first, &after, &n));
+  struct emacs_rope *plain = emacs_rope_storage_substitute (
+    mixed, at, at + 2, disk + at, accent, 2, &first, &after, &n);
+  CHECK (plain && !emacs_rope_has_byte8 (plain) && first == at && after == at + 2);
+  CHECK (emacs_rope_shared_pages (plain));
+  CHECK (!emacs_rope_substitute (plain, at, at + 2, accent, disk + at, 2,
+                                 &first, &after, &n));
+  back = emacs_rope_storage_substitute (
+    plain, at, at + 2, accent, disk + at, 2, &first, &after, &n);
+  CHECK (back && emacs_rope_has_byte8 (back) && matches (back, disk, size + 2));
+  emacs_rope_release (plain);
+  emacs_rope_release (back);
   struct emacs_utf8_format format = {EMACS_UTF8_LF, false};
   enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
   struct emacs_utf8_chunk chunk = {disk, size + 2};

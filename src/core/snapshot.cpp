@@ -2139,7 +2139,7 @@ emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
 {
   size_t remaining = 1;
   if (!source || !from || !width || end > source->index.bytes ()
-      || !consume ({from, width}, remaining))
+      || !consume ({from, width}, remaining, nullptr, true))
     return end;
   while (start < end)
     {
@@ -2187,19 +2187,27 @@ rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
   return true;
 }
 
-emacs_rope *
-emacs_rope_substitute (const emacs_rope *source, size_t start, size_t end,
-                       const unsigned char *from, const unsigned char *to,
-                       size_t width, size_t *first, size_t *after, size_t *allocated)
+static emacs_rope *
+substitute (const emacs_rope *source, size_t start, size_t end,
+            const unsigned char *from, const unsigned char *to,
+            size_t width, size_t *first, size_t *after, size_t *allocated,
+            bool storage)
 try
   {
     *allocated = 0;
     size_t a = 1, b = 1;
-    if (!source || source->index.mixed () || start > end || end > source->index.bytes () || !width
-        || !from || !to || !consume ({from, width}, a) || !consume ({to, width}, b))
+    if (!source || (!storage && source->index.mixed ()) || start > end
+        || end > source->index.bytes () || !width || !from || !to
+        || !consume ({from, width}, a, nullptr, storage)
+        || !consume ({to, width}, b, nullptr, storage))
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = storage;
+    // Equal widths preserve scalar and UTF-16 offsets.  Reindex on
+    // changes to either line breaks or the presence of byte escapes.
+    bool preserve = (*from == '\n') == (*to == '\n')
+                    && ((*from & 0xfe) == 0xc0) == ((*to & 0xfe) == 0xc0);
     *first = *after = end;
     size_t retained = 0;
     for (size_t slot = index.locate (start); slot < index.size (); ++slot)
@@ -2216,7 +2224,7 @@ try
         size_t hit = next (std::max (start, base) - base);
         if (hit == limit)
           continue;
-        if (end - start == width && (*from == '\n') == (*to == '\n'))
+        if (end - start == width && preserve)
           {
             if (!rewrite_scalar (*result, index, slot, leaf, hit, {to, width}))
               return nullptr;
@@ -2257,11 +2265,9 @@ try
           default: return nullptr;
           }
         result->copied += leaf.size;
-        // Equal UTF-8 widths preserve all scalar and UTF-16 offsets.
-        // Only changing LF membership can invalidate the prefix index.
-        if ((*from == '\n') == (*to == '\n'))
+        if (preserve)
           result->append ({std::move (data), leaf.prefixes, leaf.size,
-                           leaf.characters, leaf.lines, leaf.units});
+                           leaf.characters, leaf.lines, leaf.units, leaf.byte8});
         else if (!result->index_leaf (std::move (data), leaf.size))
           return nullptr;
       }
@@ -2278,6 +2284,24 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_substitute (const emacs_rope *source, size_t start, size_t end,
+                       const unsigned char *from, const unsigned char *to,
+                       size_t width, size_t *first, size_t *after, size_t *allocated)
+{
+  return substitute (source, start, end, from, to, width, first, after,
+                     allocated, false);
+}
+
+emacs_rope *
+emacs_rope_storage_substitute (const emacs_rope *source, size_t start, size_t end,
+                               const unsigned char *from, const unsigned char *to,
+                               size_t width, size_t *first, size_t *after, size_t *allocated)
+{
+  return substitute (source, start, end, from, to, width, first, after,
+                     allocated, true);
+}
 
 emacs_rope *
 emacs_rope_decode_crlf (const emacs_rope *source, size_t *allocated)
@@ -2341,32 +2365,9 @@ catch (...)
     return nullptr;
   }
 
-emacs_rope *
-emacs_rope_transpose (const emacs_rope *source, emacs_transposition t,
-                      size_t *allocated)
-{
-  *allocated = 0;
-  if (!source || t.a > t.b || t.b > t.c || t.c > t.d
-      || t.d > source->index.characters ())
-    return nullptr;
-  const emacs_rope_piece pieces[] = {
-    {nullptr, 0, t.a}, {nullptr, t.c, t.d}, {nullptr, t.b, t.c},
-    {nullptr, t.a, t.b}, {nullptr, t.d, source->index.characters ()}
-  };
-  return emacs_rope_compose (source, pieces, std::size (pieces), allocated);
-}
-
-emacs_rope *
-emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
-                  size_t *allocated)
-{
-  const emacs_rope_piece piece {nullptr, start, end};
-  return emacs_rope_compose (source, &piece, 1, allocated);
-}
-
-emacs_rope *
-emacs_rope_compose (const emacs_rope *source, const emacs_rope_piece *pieces,
-                    size_t count, size_t *allocated)
+static emacs_rope *
+compose (const emacs_rope *source, const emacs_rope_piece *pieces,
+         size_t count, size_t *allocated, bool storage)
 try
   {
     *allocated = 0;
@@ -2374,8 +2375,10 @@ try
       return nullptr;
     if (count == 1 && !pieces[0].literal && !pieces[0].start
         && pieces[0].end == source->index.characters ())
-      return source->index.mixed () ? nullptr : share_version (*source, false, allocated);
+      return !storage && source->index.mixed () ? nullptr
+        : share_version (*source, false, allocated);
     auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = storage;
     for (size_t i = 0; i < count; ++i)
       {
         auto [literal, start, end] = pieces[i];
@@ -2389,7 +2392,7 @@ try
           }
         else if (end > source->index.characters ()
                  || !append_range (*result, *source, start, end)
-                 || result->index.mixed ())
+                 || (!storage && result->index.mixed ()))
           return nullptr;
       }
     *allocated = result->allocation ();
@@ -2400,6 +2403,46 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_compose (const emacs_rope *source, const emacs_rope_piece *pieces,
+                    size_t count, size_t *allocated)
+{
+  return compose (source, pieces, count, allocated, false);
+}
+
+emacs_rope *
+emacs_rope_transpose (const emacs_rope *source, emacs_transposition t,
+                      size_t *allocated)
+{
+  *allocated = 0;
+  return emacs_rope_has_byte8 (source) ? nullptr
+    : emacs_rope_storage_transpose (source, t, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_transpose (const emacs_rope *source, emacs_transposition t,
+                              size_t *allocated)
+{
+  *allocated = 0;
+  if (!source || t.a > t.b || t.b > t.c || t.c > t.d
+      || t.d > source->index.characters ())
+    return nullptr;
+  const emacs_rope_piece pieces[] = {
+    {nullptr, 0, t.a}, {nullptr, t.c, t.d}, {nullptr, t.b, t.c},
+    {nullptr, t.a, t.b}, {nullptr, t.d, source->index.characters ()}
+  };
+  return compose (source, pieces, std::size (pieces), allocated,
+                  source->index.mixed ());
+}
+
+emacs_rope *
+emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
+                  size_t *allocated)
+{
+  const emacs_rope_piece piece {nullptr, start, end};
+  return emacs_rope_compose (source, &piece, 1, allocated);
+}
 
 emacs_line_statistics
 emacs_rope_line_statistics (const emacs_rope *rope)

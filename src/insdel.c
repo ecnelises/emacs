@@ -979,19 +979,6 @@ remember_raw_baseline (void)
 }
 #endif
 
-/* Allocate the GC owner before borrowing Lisp string data.  */
-static struct Lisp_Snapshot *
-begin_storage_edit (void)
-{
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return buffer_storage_rope (current_buffer)
-    ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
-    : NULL;
-#else
-  return begin_buffer_edit ();
-#endif
-}
-
 #ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* Keep the private representation behind the storage boundary.  Leave
    non-Unicode Emacs characters other than byte escapes to raw writers.

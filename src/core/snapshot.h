@@ -143,6 +143,10 @@ struct emacs_rope_piece
 struct emacs_rope *emacs_rope_transpose (const struct emacs_rope *,
                                         struct emacs_transposition,
                                         size_t *allocated);
+/* Private buffer variant accepting escaped bytes.  */
+struct emacs_rope *emacs_rope_storage_transpose (const struct emacs_rope *,
+                                        struct emacs_transposition,
+                                        size_t *allocated);
 struct emacs_rope *emacs_rope_compose (const struct emacs_rope *source,
                                       const struct emacs_rope_piece *pieces,
                                       size_t count, size_t *allocated);
@@ -188,12 +192,20 @@ const unsigned char *emacs_rope_scalar (const struct emacs_rope *, size_t positi
                                        const unsigned char **begin,
                                        const unsigned char **end);
 /* Search [START, END) in byte coordinates.  Return END on a miss.
+   Storage searches also accept a single escaped byte.
    FROM and TO must each encode one UTF-8 scalar of WIDTH bytes.
    Substitution retains unchanged leaves and reports the first and
    past-last changed byte.  On a miss both offsets equal END.  */
 size_t emacs_rope_find_scalar (const struct emacs_rope *, size_t start,
                                size_t end, const unsigned char *from, size_t width);
 struct emacs_rope *emacs_rope_substitute (const struct emacs_rope *,
+                                          size_t start, size_t end,
+                                          const unsigned char *from,
+                                          const unsigned char *to, size_t width,
+                                          size_t *first, size_t *after,
+                                          size_t *allocated);
+/* Private buffer variant accepting escaped bytes.  */
+struct emacs_rope *emacs_rope_storage_substitute (const struct emacs_rope *,
                                           size_t start, size_t end,
                                           const unsigned char *from,
                                           const unsigned char *to, size_t width,
