@@ -4951,7 +4951,7 @@ the widths of previous screen lines.
 
 The inline planner in `src/core/scene.h` clips each terminal run to its
 glyph area and leaves room for a window separator where needed. A wide
-character has padding cells, a composition uses one slot, and stretch
+character or composition has padding cells, and stretch
 spaces and glyphless labels have individually addressable cells. Tabs
 and stretches now prepend a whole run with at most one move of the
 existing right-to-left row. Separate runs can still trigger separate
@@ -5019,9 +5019,9 @@ overlap before it. Advance the matched prefix past that overlap and
 let the terminal insert or delete the remaining columns once. Reject
 a split through a wide character before issuing the first write.
 
-One-column compositions use the same damage plan. Static compositions
+Positive-width compositions use the same damage plan. Static compositions
 initialize their slice bounds so that recycled matrix slots compare
-consistently. Compositions occupying multiple columns in a single slot,
+consistently. Zero-width composition payloads,
 menu updates and bottom-right wrap still use the previous writer.
 Elisp and Scheme callers need no changes.
 
@@ -5048,6 +5048,35 @@ roughly 5% across all four cases, including the single-column control
 which skips the planner. Remote latency and emulator painting remain
 unmeasured. The layout test also checks actual UTF-8 output for edits
 to two wide glyphs separated by unchanged ASCII.
+
+### Wide terminal compositions
+
+Each displayed column of a positive-width composition now occupies
+one matrix cell. The first cell emits the full static composition or
+automatic slice. Continuations carry the same identity and face with
+a padding flag. The encoder skips them before decoding either kind of
+glyph. Row lengths, movement, wrapping and the damage planner now use
+the same units. Prefix comparisons distinguish a composition ID from
+a character code and compare the slice origin. A packed composition
+ID equal to the space character cannot be trimmed as trailing blanks.
+
+Use the current `tty-damage-benchmark.el` driver with `c85e6a0ecd0` and
+the new build. The wide-composed case changes both ends of 18 rows,
+each containing 34 unchanged two-column Han characters with an acute
+accent. On an 80 × 24 xterm-256color PTY on macOS, 20 frames fell
+from 63,220 to 4,740 bytes. The median of five 100-frame trials in
+one process per build was 52.511 and 51.657 ms respectively. This
+demonstrates a reduction in transmitted bytes. The small elapsed-time
+difference needs more trials. The other seven cases retained their
+output sizes.
+
+`check-tty-layout` checks sparse updates in 80 and 1200 columns and
+the UTF-8 bytes of full and incremental writes. It switches between
+accented Han characters and a composed woman technologist emoji. Other
+cases cover tab stops, Hebrew, wrapping and scroll margins. The PTY
+cannot verify how a particular emulator shapes the bytes. Zero-width
+compositions still occupy one payload slot. Elisp and Scheme APIs are
+unchanged.
 
 ### Wide rows and changing row lengths
 
@@ -7182,8 +7211,8 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
 5. Build an ordered C++ display scene with fractional GUI metrics (including
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes and independent in-flight resources.
-   Handle terminal compositions whose display width spans multiple
-   columns in a single matrix slot and profile composition layout.
+   Profile terminal composition layout and check zero-width payloads
+   against real terminal emulators.
    Remove reference raster dependencies for antialiased waves, bevel
    corners and clipped decorations. Compare full redraws and
    latency with Cocoa before switching.

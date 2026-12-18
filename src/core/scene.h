@@ -14,9 +14,9 @@ enum emacs_run_kind
   EMACS_RUN_STRETCH, EMACS_RUN_IMAGE, EMACS_RUN_WIDGET
 };
 
-/* Terminal rows store a composition in one slot regardless of its
-   cell width.  Only wide text needs padding slots.  Keep this inline
-   so standalone C builds use the same bounds as the C++ core.  */
+/* Wide text and compositions occupy one slot per column.  Only their
+   leading slot emits bytes.  Preserve a zero-width composition's
+   payload in one slot for the terminal encoder.  */
 struct emacs_terminal_span
 {
   size_t offset, count, move_count;
@@ -33,7 +33,7 @@ emacs_plan_terminal_run (enum emacs_run_kind kind, int width,
   size_t available = capacity > used ? capacity - used : 0;
   size_t slots = 0;
   if (kind == EMACS_RUN_COMPOSITE)
-    slots = 1;
+    slots = width > 0 ? width : 1;
   else if (width > 0 && (kind == EMACS_RUN_TEXT || kind == EMACS_RUN_STRETCH
                          || kind == EMACS_RUN_GLYPHLESS))
     slots = width;
@@ -41,7 +41,7 @@ emacs_plan_terminal_run (enum emacs_run_kind kind, int width,
     slots = available;
   struct emacs_terminal_span span = {
     reversed ? 0 : used, slots, reversed && slots ? used : 0,
-    kind == EMACS_RUN_TEXT && slots > 1
+    (kind == EMACS_RUN_TEXT || kind == EMACS_RUN_COMPOSITE) && slots > 1
   };
   return span;
 }

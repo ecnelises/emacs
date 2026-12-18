@@ -643,6 +643,11 @@ encode_terminal_code (struct glyph *src, int src_len,
   nchars = 0;
   while (src < src_end)
     {
+      if (CHAR_GLYPH_PADDING_P (*src))
+        {
+          ++src;
+          continue;
+        }
       if (src->type == COMPOSITE_GLYPH)
 	{
 	  struct composition *cmp;
@@ -708,8 +713,7 @@ encode_terminal_code (struct glyph *src, int src_len,
 		nchars++;
 	      }
 	}
-      /* We must skip glyphs to be padded for a wide character.  */
-      else if (! CHAR_GLYPH_PADDING_P (*src))
+      else
 	{
 	  GLYPH g;
 	  int c UNINIT;
@@ -1642,9 +1646,8 @@ tty_emit_run (struct it *it, enum emacs_run_kind kind, int width,
   glyph->bidi_type = it->bidi_p ? it->bidi_it.type : UNKNOWN_BT;
   if (kind == EMACS_RUN_COMPOSITE)
     {
-      eassert (width <= SHRT_MAX);
       glyph->type = COMPOSITE_GLYPH;
-      glyph->pixel_width = width;
+      glyph->pixel_width = width > 0;
       glyph->u.cmp.id = it->cmp_it.id;
       glyph->u.cmp.automatic = it->cmp_it.ch >= 0;
       glyph->slice.cmp.from = glyph->slice.cmp.to = 0;
@@ -1659,13 +1662,13 @@ tty_emit_run (struct it *it, enum emacs_run_kind kind, int width,
       glyph->type = CHAR_GLYPH;
       glyph->pixel_width = 1;
       glyph->u.ch = str ? str[0] : it->char_to_display;
-      for (size_t i = 1; i < span.count; ++i)
-        {
-          glyph[i] = *glyph;
-          glyph[i].padding_p = span.padding;
-          if (str)
-            glyph[i].u.ch = str[i];
-        }
+    }
+  for (size_t i = 1; i < span.count; ++i)
+    {
+      glyph[i] = *glyph;
+      glyph[i].padding_p = span.padding;
+      if (str)
+        glyph[i].u.ch = str[i];
     }
   row->used[it->area] += span.count;
 }
@@ -1827,7 +1830,7 @@ produce_composite_glyph (struct it *it)
       it->pixel_width = composition_gstring_width (gstring, it->cmp_it.from,
 						   it->cmp_it.to, NULL);
     }
-  it->nglyphs = 1;
+  it->nglyphs = max (1, it->pixel_width);
   if (it->glyph_row)
     tty_emit_run (it, EMACS_RUN_COMPOSITE, it->pixel_width, it->face_id, NULL);
 }

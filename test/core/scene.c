@@ -97,7 +97,7 @@ main (void)
               bool border = flags & 1, rtl = flags & 2;
               struct emacs_terminal_span span
                 = emacs_plan_terminal_run (kind, width, used, cap, border, rtl);
-              size_t slots = kind == EMACS_RUN_COMPOSITE ? 1
+              size_t slots = kind == EMACS_RUN_COMPOSITE && width == 0 ? 1
                              : kind >= EMACS_RUN_IMAGE ? 0 : width;
               size_t count = 0;
               while (count < slots && used + count + border < cap)
@@ -105,7 +105,8 @@ main (void)
               CHECK (span.count == count);
               CHECK (span.offset == (rtl ? 0 : used));
               CHECK (span.move_count == (rtl && count ? used : 0));
-              CHECK (span.padding == (kind == EMACS_RUN_TEXT && count > 1));
+              CHECK (span.padding == ((kind == EMACS_RUN_TEXT
+                                       || kind == EMACS_RUN_COMPOSITE) && count > 1));
             }
 
   double remainder = 0;

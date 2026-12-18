@@ -5942,8 +5942,8 @@ count_match (struct glyph *str1, struct glyph *end1, struct glyph *str2, struct 
 
 
 #ifdef EMACS_CORE
-/* Wide characters have explicit padding slots.  A composition has
-   only one slot, so its column offset is usable here only at width 1.  */
+/* Wide characters and compositions have explicit padding slots.
+   Zero-width payloads cannot be addressed by column.  */
 static bool
 terminal_column_p (const struct glyph *g)
 {

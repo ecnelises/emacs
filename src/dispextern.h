@@ -633,7 +633,8 @@ struct glyph
 /* Is GLYPH a space in default face on frame FRAME?  */
 
 # define CHAR_GLYPH_SPACE_P(FRAME, GLYPH)	\
-  ((GLYPH).u.ch == SPACEGLYPH			\
+  ((GLYPH).type == CHAR_GLYPH			\
+   && (GLYPH).u.ch == SPACEGLYPH			\
    && (GLYPH).face_id == DEFAULT_FACE_ID	\
    && (GLYPH).frame == (FRAME))
 
@@ -669,10 +670,13 @@ struct glyph
       && (X)->voffset == (Y)->voffset				\
       && (X)->pixel_width == (Y)->pixel_width)
 
-/* Are character codes, faces, padding_ps of glyphs *X and *Y equal?  */
+/* Terminal prefix matches must distinguish a composition and its slice
+   from a character whose code happens to equal the packed composition ID.  */
 
 #define GLYPH_CHAR_AND_FACE_EQUAL_P(X, Y)	\
-  ((X)->u.ch == (Y)->u.ch			\
+  ((X)->type == (Y)->type			\
+   && (X)->u.val == (Y)->u.val			\
+   && GLYPH_SLICE_EQUAL_P (X, Y)		\
    && (X)->face_id == (Y)->face_id		\
    && (X)->frame == (Y)->frame			\
    && (X)->padding_p == (Y)->padding_p)

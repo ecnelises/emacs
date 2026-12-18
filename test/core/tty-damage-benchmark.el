@@ -38,6 +38,7 @@
   (erase-buffer)
   (let ((middle (pcase kind
                   ('composed (apply #'concat (make-list 68 (compose-string "e\u0301"))))
+                  ('wide-composed (apply #'concat (make-list 34 (compose-string "界\u0301"))))
                   ('shift (make-string 52 ?a))
                   ('wide (make-string 34 ?界))
                   ('dense (make-string 68 ?x))
@@ -79,7 +80,7 @@
                (switch-to-buffer (get-buffer-create "*tty-damage*"))
                (setq-local mode-line-format nil)
                (let ((report (mapconcat #'core-tty-damage-sample
-                                        '(shift composed resize sparse wide dense single) "")))
+                                           '(shift composed wide-composed resize sparse wide dense single) "")))
                  (with-temp-file (getenv "EMACS_TTY_REPORT") (insert report)))
                "ok")
            (error (error-message-string err)))))

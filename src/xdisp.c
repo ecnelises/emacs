@@ -11192,7 +11192,7 @@ move_it_to (struct it *it, ptrdiff_t to_charpos, int to_x, int to_y, int to_vpos
   if (!FRAME_WINDOW_P (it->f)
       && op & MOVE_TO_POS
       && IT_CHARPOS (*it) == to_charpos
-      && it->what == IT_CHARACTER
+      && (it->what == IT_CHARACTER || it->what == IT_COMPOSITION)
       && it->nglyphs > 1
       && it->line_wrap == WINDOW_WRAP
       && it->current_x == it->last_visible_x - 1
