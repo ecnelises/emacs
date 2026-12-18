@@ -5199,7 +5199,7 @@ by calling `format-decode', which see.  */)
             curpos = xlseek (fd, start, SEEK_SET, orig_filename);
         }
 #endif
-      conversion_buffer = code_conversion_save (1, multibyte);
+      conversion_buffer = make_conversion_buffer (multibyte);
       inserted = 0;		/* Bytes put into CONVERSION_BUFFER so far.  */
       unprocessed = 0;		/* Bytes not processed in previous loop.  */
 

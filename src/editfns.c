@@ -3539,7 +3539,7 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
   if (!b)
     {
       Lisp_Object workbuf
-	= code_conversion_save (true, STRING_MULTIBYTE (source));
+	= make_conversion_buffer (STRING_MULTIBYTE (source));
       b = XBUFFER (workbuf);
       set_buffer_internal (b);
       CALLN (Finsert, source);
@@ -3654,8 +3654,8 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
      compared middle and its properties stable until the last edit.  */
   if (!compare_only && size_b && a->text == b->text)
     {
-      source_buffer = code_conversion_save (
-        true, !NILP (BVAR (b, enable_multibyte_characters)));
+      source_buffer = make_conversion_buffer (
+        !NILP (BVAR (b, enable_multibyte_characters)));
       set_buffer_internal (XBUFFER (source_buffer));
       insert_from_buffer (b, ctx.beg_b, size_b, false);
       ctx.beg_b = BEG;

@@ -1414,35 +1414,6 @@ insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
   commit_decoded_run (bytes, bytes, DECODED_HEAD, before_markers, Qnil, true);
 }
 
-/* Raw byte escapes and unibyte output cannot be represented by a
-   Unicode snapshot.  The private encoder buffer has the same encoding
-   as the destination.  Its logical range survives layout changes.  */
-void
-insert_encoded_bytes (struct buffer *work, bool before_markers)
-{
-  ptrdiff_t bytes = BUF_Z_BYTE (work) - BEG_BYTE;
-  ptrdiff_t chars = BUF_Z (work) - BEG;
-  if (bytes > BUF_BYTES_MAX - Z_BYTE)
-    buffer_overflow ();
-  Lisp_Object candidate = Qnil;
-  specpdl_ref roots = SPECPDL_INDEX ();
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (bytes && !NILP (BVAR (work, enable_multibyte_characters)))
-    candidate = live_buffer_edit (begin_storage_edit (), PT, PT, work, BEG, chars,
-                                  BEG_BYTE, BUF_Z_BYTE (work), bytes);
-#endif
-  if (!NILP (candidate))
-    record_gc_roots (&candidate, 1);
-  else if (bytes > chars)
-    remember_raw_baseline ();
-  bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
-  if (!direct)
-    buffer_copy_bytes (work, BEG_BYTE, BUF_Z_BYTE (work), GPT_ADDR);
-  commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
-                      before_markers, candidate, true);
-  unbind_to (roots, Qnil);
-}
-
 /* Insert an already validated version at point without
    advancing point.  The caller owns preparation and change hooks.
    An empty destination can acquire its first root here, including
@@ -1502,14 +1473,6 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
 
 #endif
 
-/* Legacy encoders write a contiguous result into their work buffer.  */
-void
-commit_encoded_output (ptrdiff_t chars, ptrdiff_t bytes, bool before_markers)
-{
-  if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
-    chars = bytes;
-  commit_decoded_run (chars, bytes, DECODED_HEAD, before_markers, Qnil, false);
-}
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the
    current buffer.  If the text in BUF has properties, they are absorbed
@@ -2170,13 +2133,13 @@ replace_decoded_blocks (ptrdiff_t from, ptrdiff_t to,
   replace_range_1 (from, to, Qnil, false, false, false, NULL, true, blocks);
 }
 
-#ifdef EMACS_CORE
 void
 replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
 {
   replace_range_1 (from, to, input, false, false, false, NULL, true, NULL);
 }
 
+#ifdef EMACS_CORE
 void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)

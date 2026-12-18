@@ -683,7 +683,7 @@ struct coding_system
   (((val) & 0xFC00) == 0xDC00)
 
 /* Extern declarations.  */
-extern Lisp_Object code_conversion_save (bool, bool);
+extern Lisp_Object make_conversion_buffer (bool);
 #ifdef EMACS_CORE
 struct emacs_utf8_format;
 struct emacs_unicode_output;

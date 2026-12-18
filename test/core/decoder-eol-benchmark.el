@@ -100,3 +100,23 @@
                                               pos (+ pos (length text)))))
               (error "Incorrect %s insertion" codec)))))
       (princ (format "%s %.3f ms\n" codec (nth 3 (sort samples #'<)))))))
+
+(defun core-decoder-replacement-benchmark ()
+  "Compare in-place conversion with and without charset annotations."
+  (dolist (codec '(utf-8-dos iso-2022-jp-dos))
+    (let* ((text (concat (make-string 32764 ?a) "漢\n" (make-string 40000 ?b)))
+           (raw (encode-coding-string text codec))
+           (standard-translation-table-for-decode (make-translation-table '((?a . ?x))))
+           (expected (subst-char-in-string ?a ?x text))
+           samples)
+      (dotimes (_ 7)
+        (with-temp-buffer
+          (insert "前" raw "後")
+          (garbage-collect)
+          (let ((start (current-time)))
+            (decode-coding-region 2 (1- (point-max)) codec)
+            (push (* 1000 (float-time (time-since start))) samples))
+          (unless (and (equal expected (buffer-substring-no-properties 2 (1- (point-max))))
+                       (internal--buffer-view-deferred-p))
+            (error "Incorrect %s replacement" codec))))
+      (princ (format "%s replacement %.3f ms\n" codec (nth 3 (sort samples #'<)))))))

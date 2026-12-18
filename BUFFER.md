@@ -3157,8 +3157,9 @@ The encoder tracks character and byte positions separately, including
 during translation lookahead. It reads movable spans when no current
 root is available. For unibyte buffers, at most five bytes of scratch
 space bridge a sequence split by the gap. The general encoder still uses
-blocks of up to 8,388,608 characters. Legacy encoder output and editable unibyte
-coding samples still require writable views.
+blocks of up to 8,388,608 characters. General encoder output now uses
+a private byte array. Editable unibyte coding samples still require
+writable views.
 
 Run the following with a CMake Terminal build.
 
@@ -4156,8 +4157,8 @@ A final, nonempty region from a Unicode root supports these direct paths.
 All paths fix the source before separate destination hooks. A hook
 can kill the source and run GC. In-place preparation precedes format
 selection, so a hook can enable translation. Pre-write functions,
-character translations for Unicode codecs and other encoders retain
-the general conversion buffer.
+character translations for Unicode codecs and other encoders use
+the general byte writer.
 `editor.encoding-ranges` compares 4,000 seeded ranges against flat
 substring encoding for strings, unibyte and multibyte targets, including
 supplementary scalars, signatures, short tails and CRLF.
@@ -4305,15 +4306,22 @@ bytes in this workload and takes longer to index.
 
 ### Encoding into a separate buffer
 
-For conversions requiring staging without a pre-write function,
-the encoder consumes the source before the target's before-change hook.
-The private conversion buffer stays reserved during that hook. A nested conversion gets a separate buffer.
-The output root survives GC and source edits. Unibyte or non-Unicode
-output uses a checked copy from the work buffer. The insertion leaves
-point at the original boundary and honors marker bias. Pinned storage
-and conversions involving the internal reusable buffer retain the old
-path. The extra output buffer costs space proportional to the encoded
-selection, including when the target is unibyte.
+The general encoder consumes the source before the target's
+before-change hook. Each conversion writes external bytes to its own
+growable allocation. Charset loading cannot relocate that allocation.
+The caller of a native byte conversion owns the result. For Lisp
+destinations the unwind stack releases the current allocation on an
+error, quit or nested exit. The old writable output buffer and its gap
+growth and relocation callbacks are gone.
+
+For Unicode targets the editor builds a detached Rope with one editor
+character per external byte, escaping octets above 127. The rooted
+result survives GC, nested conversion and edits to the source. A
+unibyte insertion uses the finished bytes directly. In-place binary
+conversion uses the same prepared block replacement as decompression.
+The binary producer owns its blocks through undo recording. Plain
+encoding no longer binds `inhibit-modification-hooks` in a hidden output
+buffer. Use the destination's change hooks to observe publication.
 
 On ARM64 macOS Terminal, insert 64 KiB of UTF-8 Unix ASCII at the
 midpoint of a separate document. Each median covers five trials.
@@ -4331,14 +4339,54 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | 100 | 6.872 | 0.274 |
 | 500 | 42.512 | 0.253 |
 
+#### Independent encoder output measurements
+
+On arm64 macOS, compare the Terminal binary at `ff36e46aab6` with the
+independent byte writer. Load the same benchmark files into both
+binaries. The values below are medians of three alternating process
+medians in milliseconds. Each encoding case runs five times and each
+decoding case runs seven times. The last two cases force translation.
+
+```sh
+"$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+  -l test/core/decoder-eol-benchmark.el --eval \
+  "(progn
+     (dolist (mode '(unicode in-place binary))
+       (core-benchmark-encoded-buffer 1 'iso-2022-jp mode))
+     (dolist (mode '(escaped-in-place escaped-target))
+       (core-benchmark-encoded-buffer 1 'japanese-shift-jis mode))
+     (core-benchmark-encoded-selection 4 'big5 t)
+     (core-benchmark-pre-write 4 t)
+     (core-decoder-replacement-benchmark))"
+```
+
+| Case | Before ms | After ms |
+| --- | ---: | ---: |
+| ISO-2022-JP, separate Unicode | 5.012 | 4.653 |
+| ISO-2022-JP, in place | 5.113 | 4.678 |
+| ISO-2022-JP, binary | 6.648 | 6.302 |
+| Shift JIS, escaped in place | 4.389 | 4.276 |
+| Shift JIS, escaped separate | 4.362 | 4.229 |
+| Big5, 4 KiB selection | 0.022 | 0.021 |
+| Pre-write hook, 64 KiB selection | 0.268 | 0.222 |
+| UTF-8 CRLF decode in place | 0.300 | 0.281 |
+| ISO-2022-JP CRLF decode in place | 0.505 | 0.481 |
+
+Big5 and pre-write trials recorded zero full materializations on both
+builds. The Big5 difference is within one microsecond. The restricted
+ISO-2022-JP test also checks the final version's copied-byte counter.
+It catches loss of leaf sharing even when decoded characters match.
+General output still needs contiguous temporary space. These timings
+do not measure peak memory or interactive latency.
+
 ### In-place region encoding
 
-When direct encoding is unavailable, the encoder reads the selected
-Unicode runs into a private buffer before replacing the original range. It
-checks the document version after preparation and conversion. This
-keeps the input intact if encoding fails and avoids a temporary source
-string. Unicode output shares the work buffer's immutable leaves.
-Byte escapes can enter private mixed storage. Insertion before markers can still use the legacy path.
+When direct encoding is unavailable, the encoder reads only the selected
+runs before replacing the original range. It checks the document
+version after preparation and conversion. Unicode and private mixed
+output share the detached leaves. For general conversions the byte
+array and the final leaves can coexist, so peak space still scales
+with the encoded selection.
 
 The same 64 KiB ASCII region was encoded with UTF-8 Unix in place
 on macOS ARM64 Terminal. The timer excludes snapshot preparation.
@@ -4359,9 +4407,11 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 ### Pre-write conversion and callback migration
 
 For ordinary nonempty in-place encodings and separate buffer targets,
-the editor reserves an output buffer and gives the pre-write function a
-different temporary buffer containing just the selected text. Both
-lifetimes are protected by the Lisp unwind stack. A Unicode source
+the editor gives the pre-write function a temporary buffer containing
+just the selected text. Each invocation owns its buffer through the Lisp
+unwind stack. No conversion buffer is kept alive for reuse. Nested calls
+get independent buffers. Copy any data needed after the callback into
+a string or snapshot. A Unicode source
 buffer keeps its character mode even when the range contains only
 ASCII. The encoder consumes the converted text and checks the in-place
 target's revision and bounds before publishing one replacement. Errors
@@ -4381,9 +4431,8 @@ now runs a configured pre-write function. Recompile local copies of the
 UTF-7, Chinese HZ, VIQR and ISCII adapters with this editor. The bundled
 adapters have been migrated. Scheme coordinates are unchanged.
 
-The private buffers can grow with the selection and its encoded result.
-Raw output can still require a writable view. Process insertion before markers can still
-use the legacy conversion path.
+The private input can grow with the selection. A separate unibyte
+target can still require a writable view.
 String results and external byte streams retain their separate error
 handling.
 
@@ -4445,8 +4494,8 @@ escapes. A mixed root requires checking the selected bytes for C0 and
 C1. Escaped input goes through the byte decoder, including when the
 two bytes of an external UTF-16 code unit occupy different leaves.
 
-An indexed destination accepts a validated Unicode fragment or the
-Unicode text of a conversion buffer. The private splice retains the
+An indexed destination accepts validated fragments, including the
+text of a temporary buffer carrying conversion properties. The private splice retains the
 prefix and suffix with their escape flags. Removing the last escape
 publishes Unicode storage directly. A surviving escape keeps the new
 version private. The public replacement API still rejects mixed roots.
@@ -4491,16 +4540,17 @@ of existing Unicode characters.
 
 For a nonempty selection in a document with a full Unicode root, the
 editor splices an eligible UTF-8 fragment directly. The run decoders
-above pin the source after the before-change hook, decode into the
-private conversion buffer and freeze its Unicode output. The replacement
-shares the output leaves and grafts the conversion buffer's text
-properties. The original document stays intact during decoding. A
+above pin the source after the before-change hook and freeze the
+private decoded bytes as a detached version. The replacement shares its
+leaves. If the decoder emitted charset or composition annotations, it
+installs those leaves in a temporary buffer to graft the intervals.
+The enclosing replacement owns that buffer through publication.
+Unibyte results and text outside the storage alphabet use Lisp strings. The original document stays intact during decoding. A
 single edit publishes the result while preserving the deletion and
 insertion order for markers and undo.
 
 Detection and decoding share the pinned selection. A movable input requires a
-copy of the selection and a private work buffer can hold the entire
-decoded result. The decoder can publish a Unicode root immediately if
+copy of the selection and staging can hold the entire decoded result. The decoder can publish a Unicode root immediately if
 the result replaces the last escape in indexed storage. For a
 contiguous target, replacing the whole document or covering every
 exact change since the previous root can restore Unicode storage.
@@ -5777,8 +5827,8 @@ including Unix line endings and conversions normalized during translation.
 The decoder never positions the destination gap or inserts partial batches.
 It publishes at point once, followed by saved charset and composition
 records. A separate buffer destination no longer requires a second
-conversion buffer. In-place region replacement still uses a work buffer
-to preserve intervals and validate the original revision before replacement.
+conversion buffer. In-place region replacement checks the original
+revision before grafting any saved intervals.
 
 A request for a Lisp string without a post-read callback builds the string
 directly from staged bytes and applies zero-based property ranges. A
@@ -5786,9 +5836,8 @@ post-read callback still receives an editable buffer. Elisp and Scheme
 callers need no argument changes. A variable watcher should no longer
 expect a scratch buffer or a binding of `inhibit-modification-hooks` for
 a plain string result. Use the destination's after-change hook to observe
-a completed insertion. Compatibility file input and encoding still use
-gap reservations, and large general conversions still need private space
-proportional to the output.
+a completed insertion. Large general conversions still need private
+space proportional to the output.
 
 The test `core-snapshot-general-decoder-output` checks the string path,
 properties at a batch boundary, a single after-change notification,
@@ -5908,8 +5957,8 @@ are arm64 macOS medians of three alternating process medians against
 Both insertion benchmarks recorded zero destination materializations.
 The probe and direct UTF-8 samples slowed slightly. Peak space can
 still include a whole input, an editable probe or converted output.
-Stream conversion in bounded blocks and the remaining legacy encoder
-work buffer are open issues. The change does not roll back arbitrary
+Bounded streaming conversion and reducing peak private output
+allocation remain open issues. The change does not roll back arbitrary
 Lisp side effects.
 
 #### Earlier ownership measurements
@@ -6108,7 +6157,7 @@ whitespace checker also treats a standalone CR as a break.
    interior deletion can now reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Migrate local reads and writes in groups. Track remaining direct gap
-   access in display invalidation, legacy encoders and input methods.
+   access in display invalidation, compatibility writers and input methods.
    Remove the gap mirror only after editor transactions, rollback and
    text properties have equivalent coverage.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

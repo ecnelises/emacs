@@ -3067,6 +3067,59 @@
                     (should (equal (buffer-string) original))))
               (kill-buffer nested))))))))
 
+(ert-deftest core-snapshot-encoder-owned-output ()
+  ;; General codecs must finish the bytes before a target hook runs.
+  ;; No hidden output buffer should be bound, even in a nested encode.
+  (dolist (binary '(nil t))
+    (with-temp-buffer
+      (when binary (set-buffer-multibyte nil))
+      (insert "[]")
+      (goto-char 2)
+      (buffer-enable-undo)
+      (let* ((input (apply #'concat (make-list 8193 "x日本\0\n")))
+             (codec 'japanese-shift-jis-dos)
+             (expected (encode-coding-string input codec))
+             (target (current-buffer))
+             (nested (generate-new-buffer " *nested-output*"))
+             (watcher (lambda (_ _value _op _where)
+                        (unless (memq (current-buffer) (list target nested))
+                          (error "Unexpected encoder buffer"))))
+             (before-change-functions
+              (list (lambda (&rest _)
+                      (aset input 0 ?a)
+                      (encode-coding-string "漢" codec nil nested)
+                      (garbage-collect)))))
+        (unwind-protect
+            (progn
+              (add-variable-watcher 'inhibit-modification-hooks watcher)
+              (should (= (length expected)
+                         (encode-coding-string input codec nil target)))
+              (should (equal (buffer-substring 2 (1- (point-max)))
+                             (if binary expected (string-to-multibyte expected))))
+              (should (equal (with-current-buffer nested (buffer-string))
+                             (string-to-multibyte (encode-coding-string "漢" codec)))))
+          (remove-variable-watcher 'inhibit-modification-hooks watcher)
+          (kill-buffer nested))
+        (let ((before-change-functions nil))
+          (primitive-undo 1 buffer-undo-list))
+        (should (equal "[]" (buffer-string)))))))
+
+(ert-deftest core-snapshot-encoder-binary-replace ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let* ((body (make-string 65537 ?a))
+           (codec 'utf-16le-with-signature-dos)
+           (bytes (encode-coding-string body codec)))
+      (insert "[" body "]")
+      (buffer-enable-undo)
+      (goto-char (1- (point-max)))
+      (should (= (length bytes)
+                 (encode-coding-region 2 (point) codec)))
+      (should (= (point) (+ 2 (length bytes))))
+      (should (equal (buffer-string) (concat "[" bytes "]")))
+      (primitive-undo 1 buffer-undo-list)
+      (should (equal (buffer-string) (concat "[" body "]"))))))
+
 (ert-deftest core-snapshot-encode-killed-source ()
   (with-temp-buffer
     (let ((target (current-buffer)))
@@ -3214,6 +3267,23 @@
           (should (equal after (list (list 2 5 (if same (length text) 0)))))
           (primitive-undo 1 buffer-undo-list)
           (should (equal original (buffer-string))))))))
+
+(ert-deftest core-snapshot-conversion-buffer-lifetime ()
+  (let ((codec (core-snapshot--pre-write-codec)) outer inner)
+    (cl-letf (((symbol-function 'core-snapshot--convert)
+               (lambda (_beg _end)
+                 (if outer
+                     (progn
+                       (setq inner (current-buffer))
+                       (garbage-collect))
+                   (setq outer (current-buffer))
+                   (encode-coding-string "nested" codec)
+                   (goto-char (point-max))
+                   (insert "!")))))
+      (should (equal "abc!" (encode-coding-string "abc" codec)))
+      (should (and outer inner (not (eq outer inner))))
+      (should-not (buffer-live-p inner))
+      (should-not (buffer-live-p outer)))))
 
 (ert-deftest core-snapshot-encode-pre-write-exit ()
   (dolist (action '(signal throw switch edit))

@@ -262,15 +262,17 @@ This function can be called only in unibyte buffers.  */)
   if (inflateInit2 (stream, MAX_WBITS + 32) != Z_OK)
     return unbind_to (count, Qnil);
 
+  enum { block_size = 64 * 1024 };
   struct decoded_block *tail = NULL;
   ptrdiff_t produced = 0;
   int status;
   pos_byte = istart;
   do
     {
-      if (!tail || tail->used == sizeof tail->bytes)
+      if (!tail || tail->used == block_size)
         {
-          struct decoded_block *block = xmalloc (sizeof *block);
+          struct decoded_block *block = xmalloc (sizeof *block + block_size);
+          block->bytes = (unsigned char *) (block + 1);
           block->next = NULL;
           block->used = 0;
           if (tail)
@@ -285,15 +287,15 @@ This function can be called only in unibyte buffers.  */)
       const unsigned char *input = pos_byte < iend
         ? text_reader_at (&reader, pos_byte) : NULL;
       uInt available = input ? min (min (iend, reader.end) - pos_byte,
-                                    sizeof tail->bytes) : 0;
+                                    block_size) : 0;
       stream->next_in = (Bytef *) input;
       stream->avail_in = available;
       stream->next_out = tail->bytes + tail->used;
-      stream->avail_out = sizeof tail->bytes - tail->used;
+      stream->avail_out = block_size - tail->used;
       status = inflate (stream, Z_NO_FLUSH);
       stream->next_in = Z_NULL;
       pos_byte += available - stream->avail_in;
-      ptrdiff_t used = sizeof tail->bytes - stream->avail_out;
+      ptrdiff_t used = block_size - stream->avail_out;
       if (used - tail->used > BUF_BYTES_MAX - (Z_BYTE - (iend - istart)) - produced)
         buffer_overflow ();
       produced += used - tail->used;

@@ -211,34 +211,8 @@ detect_coding_XXX (struct coding_system *coding,
   the structure *CODING.  They also set the member result to one of
   CODING_RESULT_XXX indicating how the encoding finished.
 
-  DST_BYTES zero means that source area and destination area are
-  overlapped, which means that we can produce an encoded text until it
-  reaches at the head of not-yet-encoded source text.
-
-  Below is a template of these functions.  */
-#if 0
-static void
-encode_coding_XXX (struct coding_system *coding)
-{
-  bool multibytep = coding->dst_multibyte;
-  int *charbuf = coding->charbuf;
-  int *charbuf_end = charbuf->charbuf + coding->charbuf_used;
-  unsigned char *dst = coding->destination + coding->produced;
-  unsigned char *dst_end = coding->destination + coding->dst_bytes;
-  unsigned char *adjusted_dst_end = dst_end - _MAX_BYTES_PRODUCED_IN_LOOP_;
-  ptrdiff_t produced_chars = 0;
-
-  for (; charbuf < charbuf_end && dst < adjusted_dst_end; charbuf++)
-    {
-      int c = *charbuf;
-      /* Encode C into DST, and increment DST.  */
-    }
- label_no_more_destination:
-  /* How many chars and bytes we produced.  */
-  coding->produced_char += produced_chars;
-  coding->produced = dst - coding->destination;
-}
-#endif
+  The encoder always emits external bytes into independent storage.
+  Only publication to a multibyte document escapes high bytes.  */
 
 
 /*** 1. Preamble ***/
@@ -701,75 +675,9 @@ detection_pair (const struct detection_input *input, ptrdiff_t *src,
   return true;
 }
 
-/* Store a byte C in the place pointed by DST and increment DST to the
-   next free point, and increment PRODUCED_CHARS.  The caller should
-   assure that C is 0..127, and declare and set the variable `dst'
-   appropriately in advance.
-*/
-
-
-#define EMIT_ONE_ASCII_BYTE(c)	\
-  do {				\
-    produced_chars++;		\
-    *dst++ = (c);		\
-  } while (0)
-
-
-/* Like EMIT_ONE_ASCII_BYTE but store two bytes; C1 and C2.  */
-
-#define EMIT_TWO_ASCII_BYTES(c1, c2)	\
-  do {					\
-    produced_chars += 2;		\
-    *dst++ = (c1), *dst++ = (c2);	\
-  } while (0)
-
-
-/* Store a byte C in the place pointed by DST and increment DST to the
-   next free point, and increment PRODUCED_CHARS.  If MULTIBYTEP,
-   store in an appropriate multibyte form.  The caller should
-   declare and set the variables `dst' and `multibytep' appropriately
-   in advance.  */
-
-#define EMIT_ONE_BYTE(c)		\
-  do {					\
-    produced_chars++;			\
-    if (multibytep)			\
-      {					\
-	unsigned ch = (c);		\
-	if (ch >= 0x80)			\
-	  ch = BYTE8_TO_CHAR (ch);	\
-	dst += CHAR_STRING (ch, dst);	\
-      }					\
-    else				\
-      *dst++ = (c);			\
-  } while (0)
-
-
-/* Like EMIT_ONE_BYTE, but emit two bytes; C1 and C2.  */
-
-#define EMIT_TWO_BYTES(c1, c2)		\
-  do {					\
-    produced_chars += 2;		\
-    if (multibytep)			\
-      {					\
-	unsigned ch;			\
-					\
-	ch = (c1);			\
-	if (ch >= 0x80)			\
-	  ch = BYTE8_TO_CHAR (ch);	\
-	dst += CHAR_STRING (ch, dst);	\
-	ch = (c2);			\
-	if (ch >= 0x80)			\
-	  ch = BYTE8_TO_CHAR (ch);	\
-	dst += CHAR_STRING (ch, dst);	\
-      }					\
-    else				\
-      {					\
-	*dst++ = (c1);			\
-	*dst++ = (c2);			\
-      }					\
-  } while (0)
-
+/* All output addresses belong to this conversion or its C caller.  */
+#define EMIT_ONE_BYTE(c) (*dst++ = (c))
+#define EMIT_TWO_BYTES(c1, c2) do { *dst++ = (c1); *dst++ = (c2); } while (0)
 
 #define EMIT_THREE_BYTES(c1, c2, c3)	\
   do {					\
@@ -813,58 +721,10 @@ record_conversion_result (struct coding_system *coding,
     }
 }
 
-/* Preserve destination pointers across charset loading.  */
-#define CODING_ENCODE_CHAR(coding, dst, dst_end, charset, c, code)	\
-  do {									\
-    ptrdiff_t offset;							\
-									\
-    charset_map_loaded = 0;						\
-    code = ENCODE_CHAR (charset, c);					\
-    if (charset_map_loaded						\
-	&& (offset = coding_change_destination (coding)))		\
-      {									\
-	dst += offset;							\
-	dst_end += offset;						\
-      }									\
-  } while (0)
-
-#define CODING_CHAR_CHARSET(coding, dst, dst_end, c, charset_list, code_return, charset) \
-  do {									\
-    ptrdiff_t offset;							\
-									\
-    charset_map_loaded = 0;						\
-    charset = char_charset (c, charset_list, code_return);		\
-    if (charset_map_loaded						\
-	&& (offset = coding_change_destination (coding)))		\
-      {									\
-	dst += offset;							\
-	dst_end += offset;						\
-      }									\
-  } while (0)
-
-#define CODING_CHAR_CHARSET_P(coding, dst, dst_end, c, charset, result)	\
-  do {									\
-    ptrdiff_t offset;							\
-									\
-    charset_map_loaded = 0;						\
-    result = CHAR_CHARSET_P (c, charset);				\
-    if (charset_map_loaded						\
-	&& (offset = coding_change_destination (coding)))		\
-      {									\
-	dst += offset;							\
-	dst_end += offset;						\
-      }									\
-  } while (0)
-
-
-/* If there are at least BYTES length of room at dst, allocate memory
-   for coding->destination and update dst and dst_end.  We don't have
-   to take care of coding->source which will be relocated.  It is
-   handled by calling coding_set_source in encode_coding.  */
-
+/* Only explicit growth can relocate encoder output.  */
 #define ASSURE_DESTINATION(bytes)				\
   do {								\
-    if (dst + (bytes) >= dst_end)				\
+    if (dst_end - dst <= (bytes))				\
       {								\
 	ptrdiff_t more_bytes = charbuf_end - charbuf + (bytes);	\
 								\
@@ -888,59 +748,15 @@ record_conversion_result (struct coding_system *coding,
 
 #define STRING_CHAR_ADVANCE_NO_UNIFY(p) string_char_advance (&(p))
 
-/* Set coding->source from coding->src_object.  */
-
+/* Only Lisp string bytes can move.  Regions have a pinned reader or
+   an owned copy by the time a codec needs a contiguous address.  */
 static void
 coding_set_source (struct coding_system *coding)
 {
-  if (BUFFERP (coding->src_object))
-    {
-      struct buffer *buf = XBUFFER (coding->src_object);
-
-      coding->source = BUF_BYTE_ADDRESS (buf, coding->src_pos_byte);
-    }
-  else if (STRINGP (coding->src_object))
-    {
-      coding->source = SDATA (coding->src_object) + coding->src_pos_byte;
-    }
-  else
-    {
-      /* Otherwise, the source is C string and is never relocated
-	 automatically.  Thus we don't have to update anything.  */
-    }
+  eassert (!BUFFERP (coding->src_object));
+  if (STRINGP (coding->src_object))
+    coding->source = SDATA (coding->src_object) + coding->src_pos_byte;
 }
-
-
-/* Set coding->destination from coding->dst_object.  */
-
-static void
-coding_set_destination (struct coding_system *coding)
-{
-  if (BUFFERP (coding->dst_object))
-    {
-      struct buffer *buf = XBUFFER (coding->dst_object);
-      coding->destination = BUF_BEG_ADDR (buf) + coding->dst_pos_byte - BEG_BYTE;
-      coding->dst_bytes = BUF_GAP_END_ADDR (buf) - coding->destination;
-    }
-  else
-    {
-      /* Otherwise, the destination is C string and is never relocated
-	 automatically.  Thus we don't have to update anything.  */
-    }
-}
-
-
-/* Set coding->destination from coding->dst_object, and return how
-   many bytes coding->destination was changed.  */
-
-static ptrdiff_t
-coding_change_destination (struct coding_system *coding)
-{
-  const unsigned char *orig = coding->destination;
-  coding_set_destination (coding);
-  return coding->destination - orig;
-}
-
 
 static void
 coding_alloc_by_realloc (struct coding_system *coding, ptrdiff_t bytes)
@@ -958,12 +774,7 @@ alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
 		   unsigned char *dst)
 {
   ptrdiff_t offset = dst - coding->destination;
-
-  if (BUFFERP (coding->dst_object))
-    make_gap_1 (XBUFFER (coding->dst_object), nbytes);
-  else
-    coding_alloc_by_realloc (coding, nbytes);
-  coding_set_destination (coding);
+  coding_alloc_by_realloc (coding, max (nbytes, coding->dst_bytes / 2));
   dst = coding->destination + offset;
   return dst;
 }
@@ -1476,12 +1287,10 @@ decode_coding_utf_8 (struct coding_system *coding,
 bool
 encode_coding_utf_8 (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
-  ptrdiff_t produced_chars = 0;
   int c;
 
   if (CODING_UTF_8_BOM (coding) != utf_without_bom)
@@ -1491,46 +1300,16 @@ encode_coding_utf_8 (struct coding_system *coding)
       CODING_UTF_8_BOM (coding) = utf_without_bom;
     }
 
-  if (multibytep)
+  while (charbuf < charbuf_end)
     {
-      int safe_room = MAX_MULTIBYTE_LENGTH * 2;
-
-      while (charbuf < charbuf_end)
-	{
-	  unsigned char str[MAX_MULTIBYTE_LENGTH], *p, *pend = str;
-
-	  ASSURE_DESTINATION (safe_room);
-	  c = *charbuf++;
-	  if (CHAR_BYTE8_P (c))
-	    {
-	      c = CHAR_TO_BYTE8 (c);
-	      EMIT_ONE_BYTE (c);
-	    }
-	  else
-	    {
-	      CHAR_STRING_ADVANCE_NO_UNIFY (c, pend);
-	      for (p = str; p < pend; p++)
-		EMIT_ONE_BYTE (*p);
-	    }
-	}
-    }
-  else
-    {
-      int safe_room = MAX_MULTIBYTE_LENGTH;
-
-      while (charbuf < charbuf_end)
-	{
-	  ASSURE_DESTINATION (safe_room);
-	  c = *charbuf++;
-	  if (CHAR_BYTE8_P (c))
-	    *dst++ = CHAR_TO_BYTE8 (c);
-	  else
-	    CHAR_STRING_ADVANCE_NO_UNIFY (c, dst);
-	}
-      produced_chars = dst - (coding->destination + coding->produced);
+      ASSURE_DESTINATION (MAX_MULTIBYTE_LENGTH);
+      c = *charbuf++;
+      if (CHAR_BYTE8_P (c))
+        *dst++ = CHAR_TO_BYTE8 (c);
+      else
+        CHAR_STRING_ADVANCE_NO_UNIFY (c, dst);
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -1746,7 +1525,6 @@ decode_coding_utf_16 (struct coding_system *coding,
 static bool
 encode_coding_utf_16 (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
@@ -1754,7 +1532,6 @@ encode_coding_utf_16 (struct coding_system *coding)
   int safe_room = 8;
   enum utf_bom_type bom = CODING_UTF_16_BOM (coding);
   bool big_endian = CODING_UTF_16_ENDIAN (coding) == utf_16_big_endian;
-  ptrdiff_t produced_chars = 0;
   int c;
 
   if (bom != utf_without_bom)
@@ -1796,7 +1573,6 @@ encode_coding_utf_16 (struct coding_system *coding)
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
   coding->produced = dst - coding->destination;
-  coding->produced_char += produced_chars;
   return 0;
 }
 
@@ -2600,13 +2376,11 @@ decode_coding_emacs_mule (struct coding_system *coding,
 static bool
 encode_coding_emacs_mule (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   int safe_room = 8;
-  ptrdiff_t produced_chars = 0;
   Lisp_Object attrs, charset_list;
   int c;
   int preferred_charset_id = -1;
@@ -2646,7 +2420,7 @@ encode_coding_emacs_mule (struct coding_system *coding)
 	}
 
       if (ASCII_CHAR_P (c))
-	EMIT_ONE_ASCII_BYTE (c);
+	EMIT_ONE_BYTE (c);
       else if (CHAR_BYTE8_P (c))
 	{
 	  c = CHAR_TO_BYTE8 (c);
@@ -2665,26 +2439,23 @@ encode_coding_emacs_mule (struct coding_system *coding)
 	      bool result;
 
 	      charset = CHARSET_FROM_ID (preferred_charset_id);
-	      CODING_CHAR_CHARSET_P (coding, dst, dst_end, c, charset, result);
+	      result = CHAR_CHARSET_P (c, charset);
 	      if (result)
 		code = ENCODE_CHAR (charset, c);
 	      else
-		CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-				     &code, charset);
+		charset = char_charset (c, charset_list, &code);
 	    }
 	  else
-	    CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-				 &code, charset);
+	    charset = char_charset (c, charset_list, &code);
 	  if (! charset)
 	    {
 	      c = coding->default_char;
 	      if (ASCII_CHAR_P (c))
 		{
-		  EMIT_ONE_ASCII_BYTE (c);
+		  EMIT_ONE_BYTE (c);
 		  continue;
 		}
-	      CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-				   &code, charset);
+	      charset = char_charset (c, charset_list, &code);
 	    }
 	  dimension = CHARSET_DIMENSION (charset);
 	  emacs_mule_id = CHARSET_EMACS_MULE_ID (charset);
@@ -2703,7 +2474,6 @@ encode_coding_emacs_mule (struct coding_system *coding)
 	}
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -4048,10 +3818,10 @@ decode_coding_iso_2022 (struct coding_system *coding,
 									\
     if (revision >= 0)							\
       {									\
-	EMIT_TWO_ASCII_BYTES (ISO_CODE_ESC, '&');			\
+	EMIT_TWO_BYTES (ISO_CODE_ESC, '&');			\
 	EMIT_ONE_BYTE ('@' + revision);					\
       }									\
-    EMIT_ONE_ASCII_BYTE (ISO_CODE_ESC);					\
+    EMIT_ONE_BYTE (ISO_CODE_ESC);					\
     if (CHARSET_DIMENSION (charset) == 1)				\
       {									\
 	int b;								\
@@ -4059,22 +3829,22 @@ decode_coding_iso_2022 (struct coding_system *coding,
 	  b = intermediate_char_94[reg];				\
 	else								\
 	  b = intermediate_char_96[reg];				\
-	EMIT_ONE_ASCII_BYTE (b);					\
+	EMIT_ONE_BYTE (b);					\
       }									\
     else								\
       {									\
-	EMIT_ONE_ASCII_BYTE ('$');					\
+	EMIT_ONE_BYTE ('$');					\
 	if (! CHARSET_ISO_CHARS_96 (charset))				\
 	  {								\
 	    if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_LONG_FORM	\
 		|| reg != 0						\
 		|| final_char < '@' || final_char > 'B')		\
-	      EMIT_ONE_ASCII_BYTE (intermediate_char_94[reg]);		\
+	      EMIT_ONE_BYTE (intermediate_char_94[reg]);		\
 	  }								\
 	else								\
-	  EMIT_ONE_ASCII_BYTE (intermediate_char_96[reg]);		\
+	  EMIT_ONE_BYTE (intermediate_char_96[reg]);		\
       }									\
-    EMIT_ONE_ASCII_BYTE (final_char);					\
+    EMIT_ONE_BYTE (final_char);					\
 									\
     CODING_ISO_DESIGNATION (coding, reg) = CHARSET_ID (charset);	\
   } while (0)
@@ -4087,7 +3857,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
 #define ENCODE_SINGLE_SHIFT_2						\
   do {									\
     if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)		\
-      EMIT_TWO_ASCII_BYTES (ISO_CODE_ESC, 'N');				\
+      EMIT_TWO_BYTES (ISO_CODE_ESC, 'N');				\
     else								\
       EMIT_ONE_BYTE (ISO_CODE_SS2);					\
     CODING_ISO_SINGLE_SHIFTING (coding) = 1;				\
@@ -4097,7 +3867,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
 #define ENCODE_SINGLE_SHIFT_3						\
   do {									\
     if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)		\
-      EMIT_TWO_ASCII_BYTES (ISO_CODE_ESC, 'O');				\
+      EMIT_TWO_BYTES (ISO_CODE_ESC, 'O');				\
     else								\
       EMIT_ONE_BYTE (ISO_CODE_SS3);					\
     CODING_ISO_SINGLE_SHIFTING (coding) = 1;				\
@@ -4110,28 +3880,28 @@ decode_coding_iso_2022 (struct coding_system *coding,
 
 #define ENCODE_SHIFT_IN					\
   do {							\
-    EMIT_ONE_ASCII_BYTE (ISO_CODE_SI);			\
+    EMIT_ONE_BYTE (ISO_CODE_SI);			\
     CODING_ISO_INVOCATION (coding, 0) = 0;		\
   } while (0)
 
 
 #define ENCODE_SHIFT_OUT				\
   do {							\
-    EMIT_ONE_ASCII_BYTE (ISO_CODE_SO);			\
+    EMIT_ONE_BYTE (ISO_CODE_SO);			\
     CODING_ISO_INVOCATION (coding, 0) = 1;		\
   } while (0)
 
 
 #define ENCODE_LOCKING_SHIFT_2				\
   do {							\
-    EMIT_TWO_ASCII_BYTES (ISO_CODE_ESC, 'n');		\
+    EMIT_TWO_BYTES (ISO_CODE_ESC, 'n');		\
     CODING_ISO_INVOCATION (coding, 0) = 2;		\
   } while (0)
 
 
 #define ENCODE_LOCKING_SHIFT_3				\
   do {							\
-    EMIT_TWO_ASCII_BYTES (ISO_CODE_ESC, 'n');		\
+    EMIT_TWO_BYTES (ISO_CODE_ESC, 'n');		\
     CODING_ISO_INVOCATION (coding, 0) = 3;		\
   } while (0)
 
@@ -4154,7 +3924,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
     if (CODING_ISO_SINGLE_SHIFTING (coding))				\
       {									\
 	if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)	\
-	  EMIT_ONE_ASCII_BYTE (c1 & 0x7F);				\
+	  EMIT_ONE_BYTE (c1 & 0x7F);				\
 	else								\
 	  EMIT_ONE_BYTE (c1 | 0x80);					\
 	CODING_ISO_SINGLE_SHIFTING (coding) = 0;			\
@@ -4162,7 +3932,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
       }									\
     else if (id == CODING_ISO_INVOKED_CHARSET (coding, 0))		\
       {									\
-	EMIT_ONE_ASCII_BYTE (c1 & 0x7F);				\
+	EMIT_ONE_BYTE (c1 & 0x7F);				\
 	break;								\
       }									\
     else if (id == CODING_ISO_INVOKED_CHARSET (coding, 1))		\
@@ -4175,8 +3945,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
 	 must invoke it, or, at first, designate it to some graphic	\
 	 register.  Then repeat the loop to actually produce the	\
 	 character.  */							\
-      dst = encode_invocation_designation (charset, coding, dst,	\
-					   &produced_chars);		\
+      dst = encode_invocation_designation (charset, coding, dst);		\
   } while (1)
 
 
@@ -4198,7 +3967,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
     if (CODING_ISO_SINGLE_SHIFTING (coding))				\
       {									\
 	if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_SEVEN_BITS)	\
-	  EMIT_TWO_ASCII_BYTES ((c1) & 0x7F, (c2) & 0x7F);		\
+	  EMIT_TWO_BYTES ((c1) & 0x7F, (c2) & 0x7F);		\
 	else								\
 	  EMIT_TWO_BYTES ((c1) | 0x80, (c2) | 0x80);			\
 	CODING_ISO_SINGLE_SHIFTING (coding) = 0;			\
@@ -4206,7 +3975,7 @@ decode_coding_iso_2022 (struct coding_system *coding,
       }									\
     else if (id == CODING_ISO_INVOKED_CHARSET (coding, 0))		\
       {									\
-	EMIT_TWO_ASCII_BYTES ((c1) & 0x7F, (c2) & 0x7F);		\
+	EMIT_TWO_BYTES ((c1) & 0x7F, (c2) & 0x7F);		\
 	break;								\
       }									\
     else if (id == CODING_ISO_INVOKED_CHARSET (coding, 1))		\
@@ -4219,15 +3988,14 @@ decode_coding_iso_2022 (struct coding_system *coding,
 	 must invoke it, or, at first, designate it to some graphic	\
 	 register.  Then repeat the loop to actually produce the	\
 	 character.  */							\
-      dst = encode_invocation_designation (charset, coding, dst,	\
-					   &produced_chars);		\
+      dst = encode_invocation_designation (charset, coding, dst);		\
   } while (1)
 
 
 #define ENCODE_ISO_CHARACTER(charset, c)				   \
   do {									   \
     unsigned code;							   \
-    CODING_ENCODE_CHAR (coding, dst, dst_end, charset, c, code);	   \
+    code = ENCODE_CHAR (charset, c);	   \
 									   \
     if (CHARSET_DIMENSION (charset) == 1)				   \
       ENCODE_ISO_CHARACTER_DIMENSION1 (charset, code);		   \
@@ -4243,10 +4011,8 @@ decode_coding_iso_2022 (struct coding_system *coding,
 static unsigned char *
 encode_invocation_designation (struct charset *charset,
 			       struct coding_system *coding,
-			       unsigned char *dst, ptrdiff_t *p_nchars)
+			       unsigned char *dst)
 {
-  bool multibytep = coding->dst_multibyte;
-  ptrdiff_t produced_chars = *p_nchars;
   int reg;			/* graphic register number */
   int id = CHARSET_ID (charset);
 
@@ -4302,7 +4068,6 @@ encode_invocation_designation (struct charset *charset,
 	}
     }
 
-  *p_nchars = produced_chars;
   return dst;
 }
 
@@ -4345,8 +4110,6 @@ encode_designation_at_bol (struct coding_system *coding,
   /* Table of charsets to be designated to each graphic register.  */
   int r[4];
   int c, found = 0, reg;
-  MAYBE_UNUSED ptrdiff_t produced_chars = 0;
-  bool multibytep = coding->dst_multibyte;
   Lisp_Object attrs;
   Lisp_Object charset_list;
 
@@ -4391,7 +4154,6 @@ encode_designation_at_bol (struct coding_system *coding,
 static bool
 encode_coding_iso_2022 (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
@@ -4400,7 +4162,6 @@ encode_coding_iso_2022 (struct coding_system *coding)
   bool bol_designation
     = (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_DESIGNATE_AT_BOL
        && CODING_ISO_BOL (coding));
-  ptrdiff_t produced_chars = 0;
   Lisp_Object attrs, eol_type, charset_list;
   bool ascii_compatible;
   int c;
@@ -4430,21 +4191,10 @@ encode_coding_iso_2022 (struct coding_system *coding)
 	  /* We have to produce designation sequences if any now.  */
 	  unsigned char desig_buf[16];
 	  ptrdiff_t nbytes;
-	  ptrdiff_t offset;
-
-	  charset_map_loaded = 0;
-	  nbytes = encode_designation_at_bol (coding, charbuf, charbuf_end,
-					      desig_buf);
-	  if (charset_map_loaded
-	      && (offset = coding_change_destination (coding)))
-	    {
-	      dst += offset;
-	      dst_end += offset;
-	    }
+          nbytes = encode_designation_at_bol (coding, charbuf, charbuf_end,
+                                              desig_buf);
 	  memcpy (dst, desig_buf, nbytes);
 	  dst += nbytes;
-	  /* We are sure that designation sequences are all ASCII bytes.  */
-	  produced_chars += nbytes;
 	  bol_designation = 0;
 	  ASSURE_DESTINATION (safe_room);
 	}
@@ -4495,12 +4245,12 @@ encode_coding_iso_2022 (struct coding_system *coding)
 	    }
 	  else if (CODING_ISO_FLAGS (coding) & CODING_ISO_FLAG_RESET_AT_CNTL)
 	    ENCODE_RESET_PLANE_AND_REGISTER ();
-	  EMIT_ONE_ASCII_BYTE (c);
+	  EMIT_ONE_BYTE (c);
 	}
       else if (ASCII_CHAR_P (c))
 	{
 	  if (ascii_compatible)
-	    EMIT_ONE_ASCII_BYTE (c);
+	    EMIT_ONE_BYTE (c);
 	  else
 	    {
 	      struct charset *charset = CHARSET_FROM_ID (charset_ascii);
@@ -4521,14 +4271,12 @@ encode_coding_iso_2022 (struct coding_system *coding)
 	      bool result;
 
 	      charset = CHARSET_FROM_ID (preferred_charset_id);
-	      CODING_CHAR_CHARSET_P (coding, dst, dst_end, c, charset, result);
+	      result = CHAR_CHARSET_P (c, charset);
 	      if (! result)
-		CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-				     NULL, charset);
+		charset = char_charset (c, charset_list, NULL);
 	    }
 	  else
-	    CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-				 NULL, charset);
+	    charset = char_charset (c, charset_list, NULL);
 	  if (!charset)
 	    {
 	      if (coding->mode & CODING_MODE_SAFE_ENCODING)
@@ -4539,8 +4287,7 @@ encode_coding_iso_2022 (struct coding_system *coding)
 	      else
 		{
 		  c = coding->default_char;
-		  CODING_CHAR_CHARSET (coding, dst, dst_end, c,
-				       charset_list, NULL, charset);
+		  charset = char_charset (c, charset_list, NULL);
 		}
 	    }
 	  ENCODE_ISO_CHARACTER (charset, c);
@@ -4555,7 +4302,6 @@ encode_coding_iso_2022 (struct coding_system *coding)
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
   CODING_ISO_BOL (coding) = bol_designation;
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -4894,13 +4640,11 @@ decode_coding_big5 (struct coding_system *coding,
 static bool
 encode_coding_sjis (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   int safe_room = 4;
-  ptrdiff_t produced_chars = 0;
   Lisp_Object attrs, charset_list, val;
   bool ascii_compatible;
   struct charset *charset_kanji, *charset_kana;
@@ -4921,7 +4665,7 @@ encode_coding_sjis (struct coding_system *coding)
       c = *charbuf++;
       /* Now encode the character C.  */
       if (ASCII_CHAR_P (c) && ascii_compatible)
-	EMIT_ONE_ASCII_BYTE (c);
+	EMIT_ONE_BYTE (c);
       else if (CHAR_BYTE8_P (c))
 	{
 	  c = CHAR_TO_BYTE8 (c);
@@ -4931,8 +4675,7 @@ encode_coding_sjis (struct coding_system *coding)
 	{
 	  unsigned code;
 	  struct charset *charset;
-	  CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-			       &code, charset);
+	  charset = char_charset (c, charset_list, &code);
 
 	  if (!charset)
 	    {
@@ -4944,8 +4687,7 @@ encode_coding_sjis (struct coding_system *coding)
 	      else
 		{
 		  c = coding->default_char;
-		  CODING_CHAR_CHARSET (coding, dst, dst_end, c,
-				       charset_list, &code, charset);
+		  charset = char_charset (c, charset_list, &code);
 		}
 	    }
 	  if (code == CHARSET_INVALID_CODE (charset))
@@ -4973,14 +4715,13 @@ encode_coding_sjis (struct coding_system *coding)
 		  EMIT_TWO_BYTES (c1, c2);
 		}
 	      else
-		EMIT_ONE_ASCII_BYTE (code & 0x7F);
+		EMIT_ONE_BYTE (code & 0x7F);
 	    }
 	  else
-	    EMIT_ONE_ASCII_BYTE (code & 0x7F);
+	    EMIT_ONE_BYTE (code & 0x7F);
 	}
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -4988,13 +4729,11 @@ encode_coding_sjis (struct coding_system *coding)
 static bool
 encode_coding_big5 (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   int safe_room = 4;
-  ptrdiff_t produced_chars = 0;
   Lisp_Object attrs, charset_list, val;
   bool ascii_compatible;
   struct charset *charset_big5;
@@ -5011,7 +4750,7 @@ encode_coding_big5 (struct coding_system *coding)
       c = *charbuf++;
       /* Now encode the character C.  */
       if (ASCII_CHAR_P (c) && ascii_compatible)
-	EMIT_ONE_ASCII_BYTE (c);
+	EMIT_ONE_BYTE (c);
       else if (CHAR_BYTE8_P (c))
 	{
 	  c = CHAR_TO_BYTE8 (c);
@@ -5021,8 +4760,7 @@ encode_coding_big5 (struct coding_system *coding)
 	{
 	  unsigned code;
 	  struct charset *charset;
-	  CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-			       &code, charset);
+	  charset = char_charset (c, charset_list, &code);
 
 	  if (! charset)
 	    {
@@ -5034,8 +4772,7 @@ encode_coding_big5 (struct coding_system *coding)
 	      else
 		{
 		  c = coding->default_char;
-		  CODING_CHAR_CHARSET (coding, dst, dst_end, c,
-				       charset_list, &code, charset);
+		  charset = char_charset (c, charset_list, &code);
 		}
 	    }
 	  if (code == CHARSET_INVALID_CODE (charset))
@@ -5048,11 +4785,10 @@ encode_coding_big5 (struct coding_system *coding)
 	      EMIT_TWO_BYTES (c1, c2);
 	    }
 	  else
-	    EMIT_ONE_ASCII_BYTE (code & 0x7F);
+	    EMIT_ONE_BYTE (code & 0x7F);
 	}
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -5191,13 +4927,11 @@ static bool
 encode_coding_ccl (struct coding_system *coding)
 {
   struct ccl_program *ccl = &coding->spec.ccl->ccl;
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   int destination_charbuf[1024];
-  ptrdiff_t produced_chars = 0;
   int i;
   Lisp_Object attrs, charset_list;
 
@@ -5208,28 +4942,11 @@ encode_coding_ccl (struct coding_system *coding)
 
   do
     {
-      ptrdiff_t offset;
-
-      /* As ccl_driver calls DECODE_CHAR, buffer may be relocated.  */
-      charset_map_loaded = 0;
       ccl_driver (ccl, charbuf, destination_charbuf,
-		  charbuf_end - charbuf, 1024, charset_list);
-      if (charset_map_loaded
-	  && (offset = coding_change_destination (coding)))
-	dst += offset;
-      if (multibytep)
-	{
-	  ASSURE_DESTINATION (ccl->produced * 2);
-	  for (i = 0; i < ccl->produced; i++)
-	    EMIT_ONE_BYTE (destination_charbuf[i] & 0xFF);
-	}
-      else
-	{
-	  ASSURE_DESTINATION (ccl->produced);
-	  for (i = 0; i < ccl->produced; i++)
-	    *dst++ = destination_charbuf[i] & 0xFF;
-	  produced_chars += ccl->produced;
-	}
+                  charbuf_end - charbuf, 1024, charset_list);
+      ASSURE_DESTINATION (ccl->produced);
+      for (i = 0; i < ccl->produced; i++)
+        *dst++ = destination_charbuf[i] & 0xFF;
       charbuf += ccl->consumed;
       if (ccl->status == CCL_STAT_QUIT
 	  || ccl->status == CCL_STAT_INVALID_CMD)
@@ -5254,7 +4971,6 @@ encode_coding_ccl (struct coding_system *coding)
       break;
     }
 
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -5289,74 +5005,29 @@ decode_coding_raw_text (struct coding_system *coding,
 static bool
 encode_coding_raw_text (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = coding->charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
-  ptrdiff_t produced_chars = 0;
   int c;
 
-  if (multibytep)
-    {
-      int safe_room = MAX_MULTIBYTE_LENGTH * 2;
-
-      if (coding->src_multibyte)
-	while (charbuf < charbuf_end)
-	  {
-	    ASSURE_DESTINATION (safe_room);
-	    c = *charbuf++;
-	    if (ASCII_CHAR_P (c))
-	      EMIT_ONE_ASCII_BYTE (c);
-	    else if (CHAR_BYTE8_P (c))
-	      {
-		c = CHAR_TO_BYTE8 (c);
-		EMIT_ONE_BYTE (c);
-	      }
-	    else
-	      {
-		unsigned char str[MAX_MULTIBYTE_LENGTH];
-		int len = CHAR_STRING (c, str);
-		for (int i = 0; i < len; i++)
-		  EMIT_ONE_BYTE (str[i]);
-	      }
-	  }
-      else
-	while (charbuf < charbuf_end)
-	  {
-	    ASSURE_DESTINATION (safe_room);
-	    c = *charbuf++;
-	    EMIT_ONE_BYTE (c);
-	  }
-    }
+  if (coding->src_multibyte)
+    while (charbuf < charbuf_end)
+      {
+        ASSURE_DESTINATION (MAX_MULTIBYTE_LENGTH);
+        c = *charbuf++;
+        if (CHAR_BYTE8_P (c))
+          *dst++ = CHAR_TO_BYTE8 (c);
+        else
+          dst += CHAR_STRING (c, dst);
+      }
   else
     {
-      if (coding->src_multibyte)
-	{
-	  int safe_room = MAX_MULTIBYTE_LENGTH;
-
-	  while (charbuf < charbuf_end)
-	    {
-	      ASSURE_DESTINATION (safe_room);
-	      c = *charbuf++;
-	      if (ASCII_CHAR_P (c))
-		*dst++ = c;
-	      else if (CHAR_BYTE8_P (c))
-		*dst++ = CHAR_TO_BYTE8 (c);
-	      else
-		dst += CHAR_STRING (c, dst);
-	    }
-	}
-      else
-	{
-	  ASSURE_DESTINATION (charbuf_end - charbuf);
-	  while (charbuf < charbuf_end && dst < dst_end)
-	    *dst++ = *charbuf++;
-	}
-      produced_chars = dst - (coding->destination + coding->produced);
+      ASSURE_DESTINATION (charbuf_end - charbuf);
+      while (charbuf < charbuf_end)
+        *dst++ = *charbuf++;
     }
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -5578,13 +5249,11 @@ decode_coding_charset (struct coding_system *coding,
 static bool
 encode_coding_charset (struct coding_system *coding)
 {
-  bool multibytep = coding->dst_multibyte;
   int *charbuf = coding->charbuf;
   int *charbuf_end = charbuf + coding->charbuf_used;
   unsigned char *dst = coding->destination + coding->produced;
   unsigned char *dst_end = coding->destination + coding->dst_bytes;
   int safe_room = MAX_MULTIBYTE_LENGTH;
-  ptrdiff_t produced_chars = 0;
   Lisp_Object attrs, charset_list;
   bool ascii_compatible;
   int c;
@@ -5600,7 +5269,7 @@ encode_coding_charset (struct coding_system *coding)
       ASSURE_DESTINATION (safe_room);
       c = *charbuf++;
       if (ascii_compatible && ASCII_CHAR_P (c))
-	EMIT_ONE_ASCII_BYTE (c);
+	EMIT_ONE_BYTE (c);
       else if (CHAR_BYTE8_P (c))
 	{
 	  c = CHAR_TO_BYTE8 (c);
@@ -5608,8 +5277,7 @@ encode_coding_charset (struct coding_system *coding)
 	}
       else
 	{
-	  CODING_CHAR_CHARSET (coding, dst, dst_end, c, charset_list,
-			       &code, charset);
+	  charset = char_charset (c, charset_list, &code);
 
 	  if (charset)
 	    {
@@ -5635,7 +5303,6 @@ encode_coding_charset (struct coding_system *coding)
     }
 
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
-  coding->produced_char += produced_chars;
   coding->produced = dst - coding->destination;
   return 0;
 }
@@ -7460,40 +7127,55 @@ normalize_decoded_output (struct coding_system *coding, bool annotated)
   return map;
 }
 
-/* Freeze large batches into independently releasable Rope windows.
-   The stage keeps ownership on validation failure, including legacy
-   character codes outside the storage alphabet.  */
-static bool
-adopt_decoded_stage (struct coding_system *coding, struct decoded_stage *stage)
+static Lisp_Object conversion_buffer_for (bool, specpdl_ref);
+
+/* Regions can share the complete result, including small escaped runs.
+   Insertions only need a detached version for large mapped output.  */
+static Lisp_Object
+freeze_decoded_stage (struct coding_system *coding, struct decoded_stage *stage,
+                      bool region)
 {
+#ifdef EMACS_CORE
+  bool mapped = false;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-  if (stage->mapped && coding->produced >= BUFFER_VIEW_DEFER_THRESHOLD
-      && (Z == BEG || buffer_storage_rope (current_buffer)))
+  mapped = stage->mapped && coding->produced >= BUFFER_VIEW_DEFER_THRESHOLD;
+#endif
+  bool adopt = mapped && (Z == BEG || buffer_storage_rope (current_buffer));
+  if (coding->dst_multibyte && (region || adopt))
     {
       struct Lisp_Snapshot *part
         = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
       size_t allocated;
-      part->rope = emacs_rope_storage_take_mapping
-        (stage->bytes, stage->mapped, coding->produced, 0, 0,
-         coding->produced_char, &allocated);
-      if (part->rope)
+#ifdef HAVE_MAPPED_BUFFER_VIEW
+      if (mapped)
         {
-          stage->bytes = NULL;
-          stage->mapped = 0;
-          insert_decoded_snapshot (detached_snapshot (part, allocated),
-                                   coding->insert_before_markers);
-          return true;
+          part->rope = emacs_rope_storage_take_mapping
+            (stage->bytes, stage->mapped, coding->produced, 0, 0,
+             coding->produced_char, &allocated);
+          if (part->rope)
+            {
+              stage->bytes = NULL;
+              stage->mapped = 0;
+            }
         }
+      else
+#endif
+        part->rope = emacs_rope_storage_copy (
+          NULL, 0, 0, (struct emacs_utf8_chunk) { stage->bytes, coding->produced },
+          (struct emacs_utf8_chunk) {0}, false, coding->produced_char,
+          coding->produced, &allocated);
+      if (part->rope)
+        return detached_snapshot (part, allocated);
       if (allocated == SIZE_MAX)
         memory_full (coding->produced);
     }
 #endif
-  return false;
+  return Qnil;
 }
 
 static void
 publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage,
-                       bool final_pass)
+                       bool final_pass, const specpdl_ref *region)
 {
   bool string = EQ (coding->dst_object, Qt);
   if (!string && (!EQ (Fcurrent_buffer (), coding->dst_object)
@@ -7507,7 +7189,34 @@ publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage
     ? normalize_decoded_output (coding, stage->first != NULL) : NULL;
   coding->destination = NULL;
   coding->dst_bytes = 0;
-  if (string)
+  Lisp_Object fragment = Qnil;
+  if (coding->produced && (!string || region))
+    fragment = freeze_decoded_stage (coding, stage, region != NULL);
+  if (!NILP (fragment))
+    {
+      if (region && !stage->first)
+        {
+          coding->dst_object = fragment;
+          record_gc_roots (&coding->dst_object, 1);
+          return;
+        }
+      specpdl_ref roots = SPECPDL_INDEX ();
+      record_gc_roots (&fragment, 1);
+      if (region)
+        {
+          /* Only annotated runs need a buffer for interval grafting.
+             Its unwind entry belongs to the enclosing replacement.  */
+          coding->dst_object = conversion_buffer_for (true, *region);
+          set_buffer_internal (XBUFFER (coding->dst_object));
+          coding->dst_pos = BEG;
+          coding->dst_pos_byte = BEG_BYTE;
+        }
+#ifdef EMACS_CORE
+      insert_decoded_snapshot (fragment, coding->insert_before_markers);
+#endif
+      unbind_to (roots, Qnil);
+    }
+  else if (string)
     {
       const char *data = (const char *) stage->bytes;
       coding->dst_object = coding->dst_multibyte
@@ -7515,7 +7224,7 @@ publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage
         : make_unibyte_string (data, coding->produced);
       record_gc_roots (&coding->dst_object, 1);
     }
-  else if (coding->produced && !adopt_decoded_stage (coding, stage))
+  else if (coding->produced)
     insert_decoded_bytes (stage->bytes, coding->produced_char, coding->produced,
                           coding->insert_before_markers);
   /* Charset ranges can shrink.  Composition component counts refer to
@@ -7573,7 +7282,8 @@ restore_decoder_undo (Lisp_Object saved)
 */
 
 static void
-decode_coding (struct coding_system *coding, struct text_reader *reader)
+decode_coding (struct coding_system *coding, struct text_reader *reader,
+               const specpdl_ref *region)
 {
   Lisp_Object attrs;
   specpdl_ref restore_undo UNINIT;
@@ -7585,14 +7295,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   specpdl_ref count = SPECPDL_INDEX ();
 
   USE_SAFE_ALLOCA;
-
-#ifndef EMACS_CORE
-  if (BUFFERP (coding->src_object)
-      && coding->src_pos > 0
-      && coding->src_pos < GPT
-      && coding->src_pos + coding->src_chars > GPT)
-    move_gap_both (coding->src_pos, coding->src_pos_byte);
-#endif
 
   undo_list = Qt;
   if (BUFFERP (coding->dst_object))
@@ -7795,10 +7497,10 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
       ++coding->produced_char;
     }
   if (endings.stage)
-    publish_decoded_stage (coding, &stage, final_pass);
+    publish_decoded_stage (coding, &stage, final_pass, region);
   else if (final_pass)
     normalize_decoded_output (coding, false);
-  if (BUFFERP (coding->dst_object))
+  if (!region && BUFFERP (coding->dst_object))
     {
       bset_undo_list (current_buffer, undo_list);
       if (!EQ (undo_list, Qt))
@@ -7977,8 +7679,9 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
             || coding->encoder == encode_coding_ccl)
   };
   ptrdiff_t base = 0;
-  if (BUFFERP (coding->src_object) && coding->src_pos >= BEG)
+  if (BUFFERP (coding->src_object))
     {
+      eassert (coding->src_pos >= BEG);
       input.reader = storage_reader_for (XBUFFER (coding->src_object));
       base = coding->src_pos_byte;
     }
@@ -8096,21 +7799,8 @@ consume_chars (struct coding_system *coding, Lisp_Object translation_table,
 }
 
 
-/* Encode the text at CODING->src_object into CODING->dst_object.
-   CODING->src_object is a buffer or a string.
-   CODING->dst_object is a buffer or nil.
-
-   A buffer source uses positive positions.  In-place conversions
-   stage the source or the result before replacing the range.
-
-   If CODING->src_object is a string, CODING should not have
-   `pre-write-conversion'.
-
-   If CODING->dst_object is a buffer, the encoded data is inserted at
-   the current point of that buffer.
-
-   If CODING->dst_object is nil, the encoded data is placed at the
-   memory area specified by CODING->destination.  */
+/* Read the selected range before running destination hooks.  The caller
+   owns the growable byte array at CODING->destination.  */
 
 static void
 encode_coding (struct coding_system *coding)
@@ -8128,13 +7818,6 @@ encode_coding (struct coding_system *coding)
   else
     translation_table = get_translation_table (attrs, 1, &max_lookup);
 
-  if (BUFFERP (coding->dst_object))
-    {
-      set_buffer_internal (XBUFFER (coding->dst_object));
-      coding->dst_multibyte
-	= ! NILP (BVAR (current_buffer, enable_multibyte_characters));
-    }
-
   coding->consumed = coding->consumed_char = 0;
   coding->produced = coding->produced_char = 0;
   record_conversion_result (coding, CODING_RESULT_SUCCESS);
@@ -8148,7 +7831,6 @@ encode_coding (struct coding_system *coding)
     }
   do {
     consume_chars (coding, translation_table, max_lookup);
-    coding_set_destination (coding);
     /* The CODING_MODE_LAST_BLOCK flag should be set only for the last
        iteration of the encoding.  */
     unsigned saved_mode = coding->mode;
@@ -8158,100 +7840,46 @@ encode_coding (struct coding_system *coding)
     coding->mode = saved_mode;
   } while (coding->consumed_char < coding->src_chars);
 
-  if (BUFFERP (coding->dst_object) && coding->produced_char > 0)
-    commit_encoded_output (coding->produced_char, coding->produced,
-                           coding->insert_before_markers);
-
+  coding->produced_char = coding->produced;
   SAFE_FREE ();
 }
 
-/* Code-conversion operations use internal buffers.  There's a single
-   reusable buffer, which is created the first time it is needed, and
-   then never killed.  When this reusable buffer is being used, the
-   reused_workbuf_in_use flag is set.  If we need another conversion
-   buffer while the reusable one is in use (e.g., if code-conversion
-   is reentered when another code-conversion is in progress), we
-   create temporary buffers using the name of the reusable buffer as
-   the base name, see code_conversion_save below.  These temporary
-   buffers are killed when the code-conversion operations that use
-   them return, see code_conversion_restore below.  */
-
-/* A string that serves as name of the reusable work buffer, and as base
-   name of temporary work buffers used for code-conversion operations.  */
-static Lisp_Object Vcode_conversion_workbuf_name;
-
-/* The reusable working buffer, created once and never killed.  */
-static Lisp_Object Vcode_conversion_reused_workbuf;
-
-/* True iff Vcode_conversion_reused_workbuf is already in use.  */
-static bool reused_workbuf_in_use;
-
+/* Lisp callbacks and range comparison need an editable document.
+   Each invocation owns its temporary buffer, including nested calls.  */
 static void
-code_conversion_restore (Lisp_Object arg)
+release_conversion_buffer (Lisp_Object work)
 {
-  Lisp_Object current, workbuf;
+  if (!NILP (Fbuffer_live_p (work)))
+    Fkill_buffer (work);
+}
 
-  current = XCAR (arg);
-  workbuf = XCDR (arg);
-  if (! NILP (workbuf))
-    {
-      if (EQ (workbuf, Vcode_conversion_reused_workbuf))
-	reused_workbuf_in_use = false;
-      else
-	Fkill_buffer (workbuf);
-    }
-  if (!NILP (Fbuffer_live_p (current)))
-    set_buffer_internal (XBUFFER (current));
+static Lisp_Object
+conversion_buffer_for (bool multibyte, specpdl_ref cleanup)
+{
+  Lisp_Object original = Fcurrent_buffer ();
+  Lisp_Object name = Fgenerate_new_buffer_name
+    (build_string (" *code-conversion-work*"), Qnil);
+  Lisp_Object work = Fget_buffer_create (name, Qt);
+  set_unwind_protect (cleanup, release_conversion_buffer, work);
+  set_buffer_internal (XBUFFER (work));
+  bset_undo_list (current_buffer, Qt);
+  bset_enable_multibyte_characters (current_buffer, multibyte ? Qt : Qnil);
+  Fset (Fmake_local_variable (Qinhibit_modification_hooks), Qt);
+  if (!EQ (work, Fcurrent_buffer ()) || Z != BEG
+      || multibyte != !NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || NILP (Fbuffer_live_p (original)))
+    error ("Buffer changed while preparing code conversion");
+  set_buffer_internal (XBUFFER (original));
+  return work;
 }
 
 Lisp_Object
-code_conversion_save (bool with_work_buf, bool multibyte)
+make_conversion_buffer (bool multibyte)
 {
-  Lisp_Object workbuf = Qnil;
-
-  if (with_work_buf)
-    {
-      /* A conversion can target the reusable buffer itself, including
-         an indirect view.  Never erase its input to obtain scratch.  */
-      if (reused_workbuf_in_use
-          || (!NILP (Fbuffer_live_p (Vcode_conversion_reused_workbuf))
-              && current_buffer->text
-                 == XBUFFER (Vcode_conversion_reused_workbuf)->text))
-	{
-	  Lisp_Object name
-	    = Fgenerate_new_buffer_name (Vcode_conversion_workbuf_name, Qnil);
-	  workbuf = Fget_buffer_create (name, Qt);
-	}
-      else
-	{
-	  if (NILP (Fbuffer_live_p (Vcode_conversion_reused_workbuf)))
-	    Vcode_conversion_reused_workbuf
-	      = Fget_buffer_create (Fgenerate_new_buffer_name
-                                    (Vcode_conversion_workbuf_name, Qnil), Qt);
-	  workbuf = Vcode_conversion_reused_workbuf;
-	}
-    }
-  record_unwind_protect (code_conversion_restore,
-			 Fcons (Fcurrent_buffer (), workbuf));
-  if (!NILP (workbuf))
-    {
-      struct buffer *current = current_buffer;
-      set_buffer_internal (XBUFFER (workbuf));
-      /* We can't allow modification hooks to run in the work buffer.  For
-	 instance, directory_files_internal assumes that file decoding
-	 doesn't compile new regexps.  */
-      Fset (Fmake_local_variable (Qinhibit_modification_hooks), Qt);
-      Ferase_buffer ();
-      bset_undo_list (current_buffer, Qt);
-      bset_enable_multibyte_characters (current_buffer, multibyte ? Qt : Qnil);
-      if (EQ (workbuf, Vcode_conversion_reused_workbuf))
-	reused_workbuf_in_use = true;
-      /* FIXME: Maybe we should stay in the new workbuf, because we often
-	 switch right back to it anyway in order to initialize it further.  */
-      set_buffer_internal (current);
-    }
-
-  return workbuf;
+  record_unwind_current_buffer ();
+  specpdl_ref cleanup = SPECPDL_INDEX ();
+  record_unwind_protect_nothing ();
+  return conversion_buffer_for (multibyte, cleanup);
 }
 
 /* Keep the destination identity stable through nested conversions.
@@ -8440,11 +8068,11 @@ decode_file_input (struct coding_system *coding, struct file_decode_input *input
 	  return Qnil;
 	}
     }
-  code_conversion_save (0, 0);
+  record_unwind_current_buffer ();
 
   coding->mode |= CODING_MODE_LAST_BLOCK;
   begin_file_decode ();
-  decode_coding (coding, NULL);
+  decode_coding (coding, NULL, NULL);
   coding->source = NULL;
 
   return unbind_to (count, CODING_ATTR_POST_READ (attrs));
@@ -8481,7 +8109,7 @@ run_post_read (struct coding_system *coding, Lisp_Object function, bool safe)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object target = Fcurrent_buffer ();
-  code_conversion_save (0, 0);
+  record_unwind_current_buffer ();
   ptrdiff_t prev_Z = Z, prev_Z_BYTE = Z_BYTE;
   record_unwind_protect (restore_decode_undo,
                          CALLN (Fvector, target,
@@ -9070,6 +8698,8 @@ decode_raw_fragment (struct coding_system *coding)
   return fragment;
 }
 
+#endif
+
 /* Retain immutable leaves across conversion and destination hooks.
    A movable source needs a private copy of just the selected bytes.
    INPUT and OWNER belong to the caller until the conversion unwinds.  */
@@ -9108,27 +8738,6 @@ prepare_decode_source (struct coding_system *coding, struct text_reader *input,
     detect_coding (coding, NULL, false);
   return NULL;
 }
-
-/* Retain the work buffer for its charset and composition intervals
-   when grafting the result.  No input lives in the destination gap.  */
-static Lisp_Object
-decode_region_to_workbuf (struct coding_system *coding, struct text_reader *reader,
-                          bool multi)
-{
-  coding->dst_pos = BEG;
-  coding->dst_pos_byte = BEG_BYTE;
-  coding->dst_multibyte = multi;
-  Lisp_Object work = code_conversion_save (true, multi);
-  coding->dst_object = work;
-  decode_coding (coding, reader);
-  set_buffer_internal (XBUFFER (work));
-  if (multi)
-    Finternal__buffer_snapshot (Qnil);
-  coding->destination = NULL;
-  coding->dst_bytes = 0;
-  return work;
-}
-#endif
 
 /* Decode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
@@ -9180,10 +8789,8 @@ decode_coding_object (struct coding_system *coding,
   if (NILP (src_object))
     jank_scope (JANK_DECODE);
   struct text_reader *reader = NULL;
-#ifdef EMACS_CORE
   struct text_reader input;
   Lisp_Object source_root = Qnil;
-#endif
 
   old_deactivate_mark = Vdeactivate_mark;
 
@@ -9246,7 +8853,6 @@ decode_coding_object (struct coding_system *coding,
               || from < BEGV || to > ZV)
             error ("Buffer changed while preparing region decoding");
           TEMP_SET_PT_BOTH (from, from_byte);
-#ifdef EMACS_CORE
           /* Region conversions replace one range.  Only process
              insertion requests insertion before markers.  */
           eassert (!coding->insert_before_markers);
@@ -9255,16 +8861,28 @@ decode_coding_object (struct coding_system *coding,
               reader = prepare_decode_source (coding, &input, &source_root,
                                               from, from_byte);
               private_input = true;
+#ifdef EMACS_CORE
               if (multi)
                 {
                   fragment = decoded_region_slice (coding, reader, from, from_byte);
                   if (!NILP (fragment))
                     record_gc_roots (&fragment, 1);
                 }
+#endif
             }
+          record_unwind_current_buffer ();
           if (NILP (fragment))
             {
-              fragment = decode_region_to_workbuf (coding, reader, multi);
+              /* Reserve the lifetime of a possible interval carrier
+                 across the decoder's own unwind and the replacement.  */
+              specpdl_ref cleanup = SPECPDL_INDEX ();
+              record_unwind_protect_nothing ();
+              coding->dst_object = Qt;
+              coding->dst_multibyte = multi;
+              coding->dst_pos = coding->dst_pos_byte = 0;
+              decode_coding (coding, reader, &cleanup);
+              fragment = coding->dst_object;
+              record_gc_roots (&fragment, 1);
               if (NILP (Fbuffer_live_p (src_object)))
                 error ("Buffer killed while decoding region");
               set_buffer_internal (XBUFFER (src_object));
@@ -9273,8 +8891,6 @@ decode_coding_object (struct coding_system *coding,
                 error ("Buffer changed while decoding region");
               TEMP_SET_PT_BOTH (from, from_byte);
             }
-          else
-            code_conversion_save (0, 0);
           coding->dst_object = dst_object;
           coding->dst_pos = from;
           coding->dst_pos_byte = from_byte;
@@ -9284,35 +8900,13 @@ decode_coding_object (struct coding_system *coding,
             (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
           replace_converted_range (from, to, fragment);
           goto decoded;
-#else
-          if (from != GPT)
-            move_gap_both (from, from_byte);
-          need_marker_adjustment = emacs_markers_prepare_conversion
-            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-          unsigned char *copy = record_xmalloc (max (1, bytes));
-          buffer_copy_bytes (current_buffer, from_byte, to_byte, copy);
-          coding->source = copy;
-          coding->src_object = Qnil;
-          coding->src_pos = coding->src_pos_byte = 0;
-          del_range_2 (from, from_byte, to, to_byte, false);
-#endif
-	}
-      else
-	{
-          coding->src_pos = from;
-          coding->src_pos_byte = from_byte;
-#ifdef EMACS_CORE
-          if (NILP (fragment))
-            {
-              reader = prepare_decode_source (coding, &input, &source_root,
-                                              from, from_byte);
-              private_input = true;
-            }
-#else
-          if (from != GPT)
-            move_gap_both (from, from_byte);
-#endif
-	}
+        }
+      if (NILP (fragment))
+        {
+          reader = prepare_decode_source (coding, &input, &source_root,
+                                          from, from_byte);
+          private_input = true;
+        }
     }
 
   if (!private_input && NILP (fragment) && CODING_REQUIRE_DETECTION (coding))
@@ -9343,7 +8937,7 @@ decode_coding_object (struct coding_system *coding,
     {
       /* Return a string directly.  Only post-read Lisp needs an editable
          work buffer.  String annotations use zero-based positions.  */
-      code_conversion_save (false, false);
+      record_unwind_current_buffer ();
       coding->dst_object = Qt;
       coding->dst_multibyte = !CODING_FOR_UNIBYTE (coding);
       coding->dst_pos = coding->dst_pos_byte = 0;
@@ -9352,7 +8946,7 @@ decode_coding_object (struct coding_system *coding,
            || (!NILP (CODING_ATTR_POST_READ (attrs)) && NILP (dst_object)))
     {
       coding->dst_multibyte = !CODING_FOR_UNIBYTE (coding);
-      coding->dst_object = code_conversion_save (1, coding->dst_multibyte);
+      coding->dst_object = make_conversion_buffer (coding->dst_multibyte);
       coding->dst_pos = BEG;
       coding->dst_pos_byte = BEG_BYTE;
     }
@@ -9372,7 +8966,7 @@ decode_coding_object (struct coding_system *coding,
             error ("String byte length changed while preparing decoding");
           unbind_to (before, Qnil);
 	}
-      code_conversion_save (0, 0);
+      record_unwind_current_buffer ();
       coding->dst_object = dst_object;
       coding->dst_pos = BUF_PT (XBUFFER (dst_object));
       coding->dst_pos_byte = BUF_PT_BYTE (XBUFFER (dst_object));
@@ -9381,7 +8975,7 @@ decode_coding_object (struct coding_system *coding,
     }
   else
     {
-      code_conversion_save (0, 0);
+      record_unwind_current_buffer ();
       coding->dst_object = Qnil;
       /* Most callers presume this will return a multibyte result, and they
 	 won't use `binary' or `raw-text' anyway, so let's not worry about
@@ -9418,10 +9012,8 @@ decode_coding_object (struct coding_system *coding,
     }
   else
 #endif
-    decode_coding (coding, reader);
-#ifdef EMACS_CORE
+    decode_coding (coding, reader, NULL);
  decoded:
-#endif
 
   if (BUFFERP (coding->dst_object))
     {
@@ -9477,7 +9069,6 @@ decode_coding_object (struct coding_system *coding,
            ? coding->produced : coding->produced_char, coding->produced);
     }
 
-#ifdef EMACS_CORE
   if (private_input)
     {
       coding->source = NULL;
@@ -9485,13 +9076,11 @@ decode_coding_object (struct coding_system *coding,
       coding->src_pos = from;
       coding->src_pos_byte = from_byte;
     }
-#endif
   Vdeactivate_mark = old_deactivate_mark;
   unbind_to (count, coding->dst_object);
 }
 
 
-#ifdef EMACS_CORE
 static void
 prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
 {
@@ -9505,6 +9094,7 @@ prepare_encoded_output (struct coding_system *coding, Lisp_Object target)
   coding->dst_pos_byte = PT_BYTE;
 }
 
+#ifdef EMACS_CORE
 /* Keep the source pinned for a measured write or build an immutable
    output fragment.  In-place callers root the returned object through
    undo recording and marker adjustment.  */
@@ -9521,7 +9111,7 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
     return false;
 
   if (!BASE_EQ (target, coding->src_object))
-    code_conversion_save (false, false);
+    record_unwind_current_buffer ();
   specpdl_ref depth = SPECPDL_INDEX ();
   Lisp_Object owner;
   text_reader_pin (&reader, &owner);
@@ -9585,30 +9175,6 @@ encode_pinned_region (struct coding_system *coding, Lisp_Object target,
   return true;
 }
 
-/* Finish reading before a destination hook can edit or release the source.
-   A nested conversion gets its own work buffer.  */
-static void
-insert_encoded_output (struct coding_system *coding, Lisp_Object target,
-                       Lisp_Object work, Lisp_Object output)
-{
-  specpdl_ref depth = SPECPDL_INDEX ();
-  record_gc_roots (&output, 1);
-  modiff_count version = BUF_CHARS_MODIFF (XBUFFER (work));
-  prepare_encoded_output (coding, target);
-  if (coding->produced)
-    {
-      if (!NILP (output))
-        insert_decoded_snapshot (output, coding->insert_before_markers);
-      else
-        {
-          if (NILP (Fbuffer_live_p (work))
-              || BUF_CHARS_MODIFF (XBUFFER (work)) != version)
-            error ("Encoded output changed during destination hook");
-          insert_encoded_bytes (XBUFFER (work), coding->insert_before_markers);
-        }
-    }
-  unbind_to (depth, Qnil);
-}
 #endif
 
 /* Copy only the selected input.  The unwind stack owns this buffer
@@ -9623,7 +9189,7 @@ copy_pre_write_input (struct coding_system *coding, Lisp_Object source,
   bool multi = coding->src_multibyte
     || (BUFFERP (source) && !NILP (BVAR (XBUFFER (source), enable_multibyte_characters)))
     || (STRINGP (source) && (STRING_MULTIBYTE (source) || string_ascii_p (source)));
-  coding->src_object = code_conversion_save (true, multi);
+  coding->src_object = make_conversion_buffer (multi);
   set_buffer_internal (XBUFFER (coding->src_object));
   if (STRINGP (source))
     insert_from_string (source, from, from_byte, chars, bytes, 0);
@@ -9646,47 +9212,53 @@ use_pre_write_input (struct coding_system *coding)
   coding->src_multibyte = Z < Z_BYTE;
 }
 
-#ifdef EMACS_CORE
-static Lisp_Object
-stage_encoded_region (struct coding_system *coding, Lisp_Object src_object,
-                      Lisp_Object dst_object, ptrdiff_t from, ptrdiff_t from_byte,
-                      bool multi, bool same_buffer)
+/* Reallocation updates CODING directly.  Cleanup follows the current
+   address even on a charset load error or a nonlocal destination exit.  */
+static void
+free_encoded_output (void *arg)
 {
-  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
-  Lisp_Object work = code_conversion_save (1, multi);
-  if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
-    {
-      /* The output buffer is reserved, so the callback receives a
-         separate disposable input.  Do not publish a partial result
-         on error or adopt a buffer selected by the callback.  */
-      copy_pre_write_input (coding, src_object, from, from_byte);
-      calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
-      if (NILP (Fbuffer_live_p (dst_object))
-          || NILP (Fbuffer_live_p (work))
-          || BUF_Z (XBUFFER (work)) != BEG
-          || multi != !NILP (BVAR (XBUFFER (work), enable_multibyte_characters)))
-        error ("Encoding buffers changed during pre-write conversion");
-      use_pre_write_input (coding);
-    }
-  else
-    {
-      coding->src_pos = from;
-      coding->src_pos_byte = from_byte;
-    }
-  coding->dst_object = work;
-  coding->dst_pos = BEG;
-  coding->dst_pos_byte = BEG_BYTE;
-  encode_coding (coding);
-  Lisp_Object output = Finternal__buffer_snapshot (Qnil);
+  struct coding_system *coding = arg;
+  xfree (coding->destination);
   coding->destination = NULL;
   coding->dst_bytes = 0;
-  if (NILP (Fbuffer_live_p (dst_object)))
-    error ("Buffer killed while encoding region");
-  if (!same_buffer)
-    insert_encoded_output (coding, dst_object, work, output);
-  return work;
 }
+
+static void
+start_encoded_output (struct coding_system *coding)
+{
+  coding->destination = NULL;
+  coding->dst_bytes = 0;
+  record_unwind_protect_ptr (free_encoded_output, coding);
+  ptrdiff_t initial = max (64, coding->src_bytes);
+  coding->destination = xmalloc (initial);
+  coding->dst_bytes = initial;
+  coding->dst_object = Qnil;
+  coding->dst_multibyte = false;
+}
+
+/* Turn external bytes into editor characters exactly once.  The resulting
+   version is independent of both the input and the destination hooks.  */
+static Lisp_Object
+encoded_fragment (struct coding_system *coding)
+{
+#ifdef EMACS_CORE
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  size_t allocated;
+  part->rope = emacs_rope_storage_from_raw (coding->destination, coding->produced,
+                                            EMACS_UTF8_LF, &allocated);
+  if (!part->rope)
+    memory_full (coding->produced);
+  Lisp_Object result = detached_snapshot (part, allocated);
+  coding->produced = part->bytes;
+#else
+  Lisp_Object result = Fstring_to_multibyte
+    (make_unibyte_string ((char *) coding->destination, coding->produced));
+  coding->produced = SBYTES (result);
 #endif
+  free_encoded_output (coding);
+  return result;
+}
 
 /* Encode the text in the range FROM/FROM_BYTE and TO/TO_BYTE in
    SRC_OBJECT into DST_OBJECT by coding context CODING.
@@ -9748,8 +9320,8 @@ encode_coding_object (struct coding_system *coding,
   if (BUFFERP (dst_object) && NILP (Fbuffer_live_p (dst_object)))
     error ("Buffer killed before encoding");
   bool same_buffer = BUFFERP (src_object) && BASE_EQ (src_object, dst_object);
-#ifdef EMACS_CORE
   Lisp_Object replacement = Qnil;
+#ifdef EMACS_CORE
   if (BUFFERP (src_object) && EQ (dst_object, Qt) && bytes
       && !coding->raw_destination && (coding->mode & CODING_MODE_LAST_BLOCK))
     {
@@ -9761,178 +9333,129 @@ encode_coding_object (struct coding_system *coding,
         }
     }
 
-  /* Keep the source readable through the last encoder block.  Encoded
-     non-ASCII bytes may require the raw representation, so capture the
-     result before choosing storage for the replacement.  */
-  if (same_buffer
-      || (BUFFERP (dst_object) && (STRINGP (src_object) || BUFFERP (src_object))
-          && !BASE_EQ (src_object, Vcode_conversion_reused_workbuf)
-          && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)))
+#endif
+  bool buffer = BUFFERP (dst_object);
+  bool multi = buffer
+    && !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
+  modiff_count version = 0;
+  if (same_buffer)
     {
-      eassert (!same_buffer || (!coding->insert_before_markers
-                                && EQ (src_object, Fcurrent_buffer ())));
-      bool multi = !NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
-      modiff_count version = 0;
+      eassert (!coding->insert_before_markers && EQ (src_object, Fcurrent_buffer ()));
+      record_unwind_current_buffer ();
+      saved_pt = PT;
+      saved_pt_byte = PT_BYTE;
+      version = CHARS_MODIFF;
+      prepare_to_modify_buffer (from, to, NULL);
+      if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
+          || from < BEGV || to > ZV
+          || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Buffer changed while preparing region encoding");
+    }
+
+  /* The pinned writer either completes a separate insertion or returns
+     a detached replacement.  All other codecs emit external bytes.  */
+#ifdef EMACS_CORE
+  bool pinned = buffer && (!same_buffer || multi) && BUFFERP (src_object)
+    && encode_pinned_region (coding, dst_object, from, from_byte, to, to_byte,
+                             multi, &replacement);
+#else
+  bool pinned = false;
+#endif
+  if (!pinned)
+    {
+      if (!NILP (CODING_ATTR_PRE_WRITE (attrs)))
+        {
+          copy_pre_write_input (coding, src_object, from, from_byte);
+          if (buffer)
+            calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
+          else
+            safe_calln (CODING_ATTR_PRE_WRITE (attrs), make_fixnum (BEG), make_fixnum (Z));
+          use_pre_write_input (coding);
+        }
+      else
+        {
+          if (!same_buffer)
+            record_unwind_current_buffer ();
+          coding->src_pos = from;
+          coding->src_pos_byte = from_byte;
+        }
+
+      specpdl_ref output_depth = SPECPDL_INDEX ();
+      if (!NILP (dst_object))
+        start_encoded_output (coding);
+      else
+        {
+          coding->dst_object = Qnil;
+          coding->dst_multibyte = false;
+        }
+      encode_coding (coding);
+      if (EQ (dst_object, Qt))
+        {
+          if (coding->raw_destination)
+            clear_unwind_protect (output_depth);
+          else
+            coding->dst_object = make_unibyte_string ((char *) coding->destination,
+                                                       coding->produced);
+        }
+      else if (buffer)
+        {
+          if (NILP (Fbuffer_live_p (dst_object)))
+            error ("Buffer killed while encoding region");
+          coding->dst_multibyte = multi;
+          if (multi)
+            replacement = encoded_fragment (coding);
+        }
+    }
+
+  if (buffer)
+    {
+      record_gc_roots (&replacement, 1);
       if (same_buffer)
         {
-          record_unwind_current_buffer ();
           set_buffer_internal (XBUFFER (src_object));
-          saved_pt = PT;
-          saved_pt_byte = PT_BYTE;
-          version = CHARS_MODIFF;
-          prepare_to_modify_buffer (from, to, NULL);
-          if (!EQ (src_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
-              || from < BEGV || to > ZV
+          if (CHARS_MODIFF != version || from < BEGV || to > ZV
               || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
-            error ("Buffer changed while preparing region encoding");
+            error ("Buffer changed while encoding region");
+          coding->dst_object = dst_object;
+          coding->dst_pos = from;
+          coding->dst_pos_byte = from_byte;
+          need_marker_adjustment = emacs_markers_prepare_conversion
+            (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
+          if (PT > from && PT <= to)
+            TEMP_SET_PT_BOTH (from, from_byte);
+          if (multi)
+            replace_converted_range (from, to, replacement);
+          else
+            {
+              struct decoded_block block = {
+                .used = coding->produced, .bytes = coding->destination
+              };
+              replace_decoded_blocks (from, to, &block);
+            }
         }
-      if (!BUFFERP (src_object)
-          || !encode_pinned_region (coding, dst_object, from, from_byte, to,
-                                    to_byte, multi, &replacement))
-        replacement = stage_encoded_region (coding, src_object, dst_object,
-                                             from, from_byte, multi, same_buffer);
-      if (!same_buffer)
-        goto encoded;
-      record_gc_roots (&replacement, 1);
-      set_buffer_internal (XBUFFER (src_object));
-      if (CHARS_MODIFF != version || from < BEGV || to > ZV
-          || multi != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
-        error ("Buffer changed while encoding region");
-      coding->dst_object = dst_object;
-      coding->dst_pos = from;
-      coding->dst_pos_byte = from_byte;
-      need_marker_adjustment = emacs_markers_prepare_conversion
-        (BUF_MARKERS (current_buffer), &current_buffer->view, from, to);
-      /* The deletion used to leave point at FROM for the change hook,
-         including when it was at the old right boundary.  */
-      if (PT > from && PT <= to)
-        TEMP_SET_PT_BOTH (from, from_byte);
-      replace_converted_range (from, to, replacement);
-      goto encoded;
-    }
-#endif
-  if (same_buffer)
-    need_marker_adjustment = emacs_markers_prepare_conversion
-      (BUF_MARKERS (XBUFFER (src_object)), &XBUFFER (src_object)->view, from, to);
-
-  if (! NILP (CODING_ATTR_PRE_WRITE (attrs)))
-    {
-      copy_pre_write_input (coding, src_object, from, from_byte);
-
-      if (same_buffer)
-	{
-	  set_buffer_internal (XBUFFER (src_object));
-	  saved_pt = PT, saved_pt_byte = PT_BYTE;
-	  del_range_both (from, from_byte, to, to_byte, 1);
-	  set_buffer_internal (XBUFFER (coding->src_object));
-	}
-
-      safe_calln (CODING_ATTR_PRE_WRITE (attrs),
-		  make_fixnum (BEG), make_fixnum (Z));
-      use_pre_write_input (coding);
-    }
-  else if (STRINGP (src_object))
-    {
-      code_conversion_save (0, 0);
-      coding->src_pos = from;
-      coding->src_pos_byte = from_byte;
-    }
-  else if (BUFFERP (src_object))
-    {
-      code_conversion_save (0, 0);
-      set_buffer_internal (XBUFFER (src_object));
-      if (same_buffer)
-	{
-	  saved_pt = PT, saved_pt_byte = PT_BYTE;
-	  /* Run 'prepare_to_modify_buffer' by hand because we don't want
-	     to run the after-change hooks yet.  */
-	  prepare_to_modify_buffer (from, to, &from);
-	  coding->src_object = del_range_2 (from, CHAR_TO_BYTE (from),
-					    to, CHAR_TO_BYTE (to),
-					    true);
-	  coding->src_pos = 0;
-	  coding->src_pos_byte = 0;
-	}
-      else
-	{
-	  coding->src_pos = from;
-	  coding->src_pos_byte = from_byte;
-	}
-    }
-  else
-    {
-      code_conversion_save (0, 0);
-      coding->src_pos = from;
-      coding->src_pos_byte = from_byte;
-    }
-
-  if (BUFFERP (dst_object))
-    {
-      coding->dst_object = dst_object;
-      if (BASE_EQ (src_object, dst_object))
-	{
-	  coding->dst_pos = from;
-	  coding->dst_pos_byte = from_byte;
-	}
-      else
-	{
-	  struct buffer *current = current_buffer;
-
-	  set_buffer_internal (XBUFFER (dst_object));
-	  prepare_to_modify_buffer (PT, PT, NULL);
-	  coding->dst_pos = PT;
-	  coding->dst_pos_byte = PT_BYTE;
-	  move_gap_both (coding->dst_pos, coding->dst_pos_byte);
-	  set_buffer_internal (current);
-	}
-      coding->dst_multibyte
-	= ! NILP (BVAR (XBUFFER (dst_object), enable_multibyte_characters));
-    }
-  else if (EQ (dst_object, Qt))
-    {
-      ptrdiff_t dst_bytes = max (1, coding->src_chars);
-      coding->dst_object = Qnil;
-      coding->destination = xmalloc (dst_bytes);
-      coding->dst_bytes = dst_bytes;
-      coding->dst_multibyte = 0;
-    }
-  else
-    {
-      coding->dst_object = Qnil;
-      coding->dst_multibyte = 0;
-    }
-
-  encode_coding (coding);
+      else if (!pinned)
+        {
+          prepare_encoded_output (coding, dst_object);
+          if (coding->produced)
+            {
 #ifdef EMACS_CORE
- encoded:
+              if (multi)
+                insert_decoded_snapshot (replacement, coding->insert_before_markers);
+              else
+                insert_decoded_bytes (coding->destination, coding->produced,
+                                      coding->produced, coding->insert_before_markers);
+#else
+              const unsigned char *data = multi ? SDATA (replacement) : coding->destination;
+              insert_decoded_bytes (data, coding->produced_char, coding->produced,
+                                    coding->insert_before_markers);
 #endif
-
-  if (EQ (dst_object, Qt))
-    {
-      if (BUFFERP (coding->dst_object))
-	coding->dst_object = Fbuffer_string ();
-      else if (coding->raw_destination)
-	/* This is used to avoid creating huge Lisp string.
-	   NOTE: caller who sets `raw_destination' is also
-	   responsible for freeing `destination' buffer.  */
-	coding->dst_object = Qnil;
-      else
-	{
-	  coding->dst_object
-	    = make_unibyte_string ((char *) coding->destination,
-				   coding->produced);
-	  xfree (coding->destination);
-	}
-    }
-  else if (BUFFERP (coding->dst_object))
-    {
-      struct buffer *current = current_buffer;
+            }
+        }
       set_buffer_internal (XBUFFER (dst_object));
       signal_after_change (coding->dst_pos, same_buffer ? to - from : 0,
-			   coding->produced_char);
+                           coding->produced_char);
       update_compositions (coding->dst_pos,
-			   coding->dst_pos + coding->produced_char, CHECK_ALL);
-      set_buffer_internal (current);
+                           coding->dst_pos + coding->produced_char, CHECK_ALL);
     }
 
   if (saved_pt >= 0)
@@ -9961,7 +9484,7 @@ encode_coding_object (struct coding_system *coding,
     }
 
   Vdeactivate_mark = old_deactivate_mark;
-  unbind_to (count, Qnil);
+  unbind_to (count, coding->dst_object);
 }
 
 
@@ -12396,15 +11919,6 @@ syms_of_coding (void)
 
   staticpro (&Vbig5_coding_system);
   Vbig5_coding_system = Qnil;
-
-  staticpro (&Vcode_conversion_reused_workbuf);
-  Vcode_conversion_reused_workbuf = Qnil;
-
-  staticpro (&Vcode_conversion_workbuf_name);
-  Vcode_conversion_workbuf_name = build_string (" *code-conversion-work*");
-
-  reused_workbuf_in_use = false;
-  PDUMPER_REMEMBER_SCALAR (reused_workbuf_in_use);
 
   DEFSYM (Qcharset, "charset");
   DEFSYM (Qtarget_idx, "target-idx");
