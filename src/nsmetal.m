@@ -126,6 +126,7 @@ static NSUInteger repairErrors;
   struct emacs_scroll_steps steps;
   NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested, retainedTiles;
   struct emacs_fill_stats solid;
+  NSUInteger surfaceRects, surfacePixels, drawablePixels, surfaceBlits, surfaceDraws;
   id latest;
   EmacsMetalScene *latestScene;
   id targetSpace;
@@ -387,7 +388,9 @@ static NSUInteger repairErrors;
            @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles),
            @(seedBytes), @(paintTiles), @(changedTiles), @(surfaceTiles),
            @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil), @(glyphDraws),
-           @(solid.batches), @(solid.style_slots), @(solid.style_reuses)];
+           @(solid.batches), @(solid.style_slots), @(solid.style_reuses),
+           @(surfaceRects), @(surfacePixels), @(drawablePixels),
+           @(surfaceBlits), @(surfaceDraws)];
 }
 
 static struct emacs_surface_layout
@@ -821,6 +824,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   MTLTextureDescriptor *desc = [MTLTextureDescriptor
     texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
     width:IOSurfaceGetWidth (surface) height:IOSurfaceGetHeight (surface) mipmapped:NO];
+  desc.usage = MTLTextureUsageShaderRead;
   id<MTLTexture> texture = [commands.device newTextureWithDescriptor:desc
                            iosurface:surface plane:0];
   if (texture)
@@ -889,6 +893,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   if (hasScene && !atlas)
     atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device
                                        colorSpace:(__bridge CGColorSpaceRef)targetSpace];
+  id<MTLRenderCommandEncoder> encoder = nil;
   if (hasScene && atlas
       && IOSurfaceLock (surface, kIOSurfaceLockReadOnly, NULL) == kIOReturnSuccess)
     {
@@ -896,7 +901,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       pass.colorAttachments[0].texture = drawable.texture;
       pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
       pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-      id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+      encoder = [command renderCommandEncoderWithDescriptor:pass];
       if (!encoder)
         {
           IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
@@ -951,7 +956,6 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       draws = atlas.glyphDraws;
       colors = atlas.colorGlyphs;
       margins = atlas.backdropPixels;
-      [encoder endEncoding];
       IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
     }
 
@@ -962,16 +966,32 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   if (count == SIZE_MAX)
     {
       if (verify)
-        return NO;
+        {
+          [encoder endEncoding];
+          return NO;
+        }
       copies[0] = (struct emacs_pixel_rect){0, 0, width, height};
       count = 1;
       accepted = 0;
       n = glyphCount = mixed = margins = colors = 0;
       fills = (struct emacs_fill_stats){0};
     }
-  id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
-  if (!blit)
-    return NO;
+  /* A fresh drawable has no usable previous contents.  Copy the
+     unclaimed pixels in the same pass as the scene, without touching
+     the scroll destinations reserved for the history blit.  */
+  NSUInteger surfaceBatches = 0;
+  if (encoder && count > 1)
+    surfaceBatches = [atlas drawSurface:texture rectangles:copies count:count
+                                encoder:encoder];
+  [encoder endEncoding];
+  NSUInteger blitCount = surfaceBatches ? 0 : count;
+  id<MTLBlitCommandEncoder> blit = nil;
+  if (blitCount || accepted || readback || !seedAttempted)
+    {
+      blit = [command blitCommandEncoder];
+      if (!blit)
+        return NO;
+    }
   /* On the first submission only, prepare a second writer on the
      GPU.  The editor never waits for this optional copy.  Keep the
      texture out of the cache until the surface has been adopted.  */
@@ -1012,10 +1032,13 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           destinationOrigin:MTLOriginMake (r.x, r.to, 0)];
       copied += (NSUInteger)r.width * r.height;
     }
+  NSUInteger referencePixels = 0;
   for (size_t i = 0; i < count; i++)
     {
       struct emacs_pixel_rect r = copies[i];
-      copy_region (blit, texture, drawable.texture, r.x, r.y, r.width, r.height);
+      referencePixels += (NSUInteger)r.width * r.height;
+      if (!surfaceBatches)
+        copy_region (blit, texture, drawable.texture, r.x, r.y, r.width, r.height);
     }
   MTLOrigin origin = MTLOriginMake (0, 0, 0);
   if (readback)
@@ -1086,6 +1109,11 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->textureHits += hits;
           self->scrollCopies += accepted;
           self->scrollPixels += copied;
+          self->surfaceRects += count;
+          self->surfacePixels += referencePixels;
+          self->drawablePixels += width * height;
+          self->surfaceBlits += blitCount;
+          self->surfaceDraws += surfaceBatches;
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;

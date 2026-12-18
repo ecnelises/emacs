@@ -15,6 +15,15 @@ struct quad
 static NSString *const shader =
   @"#include <metal_stdlib>\n"
   "using namespace metal;\n"
+  "struct SurfaceVertex { float4 position [[position]]; };\n"
+  "vertex SurfaceVertex surface_vertex(uint i [[vertex_id]], uint j [[instance_id]],"
+  " constant uint4 *rects [[buffer(0)]], constant float2 &size [[buffer(1)]]) {"
+  " uint4 r = rects[j];"
+  " float2 p = float2(r.xy + uint2(i & 1, i >> 1) * r.zw) / size;"
+  " return {float4(p.x*2-1, 1-p.y*2, 0, 1)}; }\n"
+  "fragment float4 surface_fragment(SurfaceVertex v [[stage_in]],"
+  " texture2d<float, access::read> src [[texture(0)]]) {"
+  " return src.read(uint2(v.position.xy)); }\n"
   "struct Quad { int2 origin; uint offset; ushort2 extent; };\n"
   "struct V { float4 position [[position]]; float2 uv; uint base [[flat]]; };\n"
   "vertex V glyph_vertex(uint i [[vertex_id]], uint j [[instance_id]],"
@@ -70,6 +79,7 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
 @implementation EmacsGlyphAtlas
 {
   id<MTLRenderPipelineState> pipeline, solidPipeline, patternPipeline, colorPipeline;
+  id<MTLRenderPipelineState> surfacePipeline;
   id colorSpace;
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
@@ -128,6 +138,9 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
   solidPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   desc.fragmentFunction = [library newFunctionWithName:@"pattern_fragment"];
   patternPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+  desc.vertexFunction = [library newFunctionWithName:@"surface_vertex"];
+  desc.fragmentFunction = [library newFunctionWithName:@"surface_fragment"];
+  surfacePipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   pool = [NSMutableArray arrayWithCapacity:pageLimit];
   return self;
 }
@@ -554,6 +567,37 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   if (total > capacity)
     [self encode:instances + capacity count:1 color:indexed size:size encoder:encoder];
   return YES;
+}
+
+/* Use backing coordinates throughout.  Integer texel reads with no
+   filtering or blending preserve all four channels, including alpha.
+   Metal copies each inline rectangle array before this method returns.  */
+- (NSUInteger)drawSurface:(id<MTLTexture>)texture
+               rectangles:(const struct emacs_pixel_rect *)rects
+                    count:(NSUInteger)count
+                  encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  _Static_assert (sizeof *rects == sizeof (vector_uint4), "Metal rectangle layout");
+  if (!surfacePipeline || !encoder || !rects || !count || count > EMACS_MAX_COPIES
+      || texture.pixelFormat != MTLPixelFormatBGRA8Unorm)
+    return 0;
+  vector_float2 extent = {texture.width, texture.height};
+  [encoder setRenderPipelineState:surfacePipeline];
+  [encoder setScissorRect:(MTLScissorRect){0, 0, texture.width, texture.height}];
+  [encoder setFragmentTexture:texture atIndex:0];
+  [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+  NSUInteger draws = 0;
+  while (count)
+    {
+      NSUInteger n = MIN (count, 4096 / sizeof *rects);
+      [encoder setVertexBytes:rects length:sizeof *rects * n atIndex:0];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
+                  vertexCount:4 instanceCount:n];
+      ++draws;
+      rects += n;
+      count -= n;
+    }
+  return draws;
 }
 
 /* The glyph pipeline also uses fragment index zero.  Rebind a retained

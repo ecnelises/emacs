@@ -1065,6 +1065,7 @@
             (redisplay t)
             (push (* 1000 (float-time (time-since start))) times))
           (setq after (core-cocoa-drain-atlas after)))
+        (core-metal-report-surface "Wave" before after)
         (princ (format "Wave redraw median %.3f ms, %d GPU decorations\n"
                        (nth 10 (sort times #'<))
                        (- (core-metal-decorations after) (core-metal-decorations before)))
@@ -1084,6 +1085,13 @@
 (ert-deftest core-cocoa-metal-wave-replay ()
   (pcase-let ((`(,before ,after) (core-cocoa-measure-wave-replay)))
     (should (> (core-metal-wave-replays after) (core-metal-wave-replays before)))
+    ;; Each frame has several separate decoration and background holes.
+    ;; Verify actual editor use in addition to the offscreen shader test.
+    (let ((rects (- (core-metal-surface-rects after) (core-metal-surface-rects before)))
+          (blits (- (core-metal-surface-blits after) (core-metal-surface-blits before)))
+          (draws (- (core-metal-surface-draws after) (core-metal-surface-draws before))))
+      (should (> draws 0))
+      (should (< (+ draws blits) rects)))
     (should (zerop (core-metal-errors after)))
     (when (equal (getenv "EMACS_COCOA_METAL") "verify")
       (should (= (core-metal-checked after) (core-metal-completed after))))))
@@ -1492,6 +1500,7 @@
                    (full (- (core-metal-full-paints after) (core-metal-full-paints before)))
                    (repairs (- (core-metal-full-repairs after) (core-metal-full-repairs before)))
                    (seed (- (core-metal-seed-bytes after) (core-metal-seed-bytes before))))
+              (core-metal-report-surface "Input" before after)
               (princ (format "Input %d clips %d changed %d total %d full %d repairs %d seed %d copied %d spare %d offered %d\n"
                              i paint change area full repairs seed
                              (- (core-metal-copied after) (core-metal-copied before))

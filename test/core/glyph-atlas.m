@@ -9,6 +9,128 @@ enum { width = 256, height = 144 };
 static unsigned char reference[height][width], pixels[height][width][4];
 
 static int
+compare_times (const void *a, const void *b)
+{
+  double x = *(const double *)a, y = *(const double *)b;
+  return (x > y) - (x < y);
+}
+
+/* Compare a pass followed by individual blits with completing the same
+   pass using texel reads.  The clear represents previously drawn ink.
+   Read back in a separate command so it is outside the GPU timing.  */
+static int
+surface_regions (void)
+{
+  enum { w = 1200, h = 1000, bytes = w * h * 4, samples = 31 };
+  id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
+  EmacsGlyphAtlas *atlas = [[EmacsGlyphAtlas alloc] initWithDevice:device colorSpace:NULL];
+  id<MTLCommandQueue> queue = [device newCommandQueue];
+  MTLTextureDescriptor *desc = [MTLTextureDescriptor
+    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+    width:w height:h mipmapped:NO];
+  desc.usage = MTLTextureUsageShaderRead;
+  id<MTLTexture> source = [device newTextureWithDescriptor:desc];
+  desc.usage = MTLTextureUsageRenderTarget;
+  desc.storageMode = MTLStorageModePrivate;
+  id<MTLTexture> target = [device newTextureWithDescriptor:desc];
+  id<MTLBuffer> result = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+  CHECK (atlas && queue && source && target && result);
+  NSMutableData *image = [NSMutableData dataWithLength:bytes];
+  unsigned char *data = image.mutableBytes;
+  for (size_t i = 0; i < bytes; ++i)
+    data[i] = (i * 73 + i / 11 + i / 257) & 255;
+  [source replaceRegion:MTLRegionMake2D (0, 0, w, h) mipmapLevel:0
+              withBytes:data bytesPerRow:w * 4];
+  MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+  pass.colorAttachments[0].texture = target;
+  pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+  pass.colorAttachments[0].clearColor = MTLClearColorMake (0, 0, 0, 0);
+  pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+  BOOL measure = getenv ("EMACS_METAL_SURFACE_BENCH") != NULL;
+  const unsigned holes[] = {1, 7, 35, EMACS_MAX_REGIONS};
+  for (unsigned k = 0; k < sizeof holes / sizeof *holes; ++k)
+    {
+      struct emacs_regions plan = {.width = w, .height = h};
+      NSMutableData *expected = [image mutableCopy];
+      for (unsigned i = 0; i < holes[k]; ++i)
+        {
+          struct emacs_pixel_rect r = {1 + i * 103 % 1024, 1 + i * 7, 157, 5};
+          CHECK (emacs_regions_add (&plan, r));
+          for (unsigned y = r.y; y < r.y + r.height; ++y)
+            memset ((unsigned char *)expected.mutableBytes + (y * w + r.x) * 4, 0, r.width * 4);
+        }
+      struct emacs_pixel_rect rects[EMACS_MAX_COPIES];
+      size_t count = emacs_regions_copies (&plan, rects);
+      CHECK (count == 3 * holes[k] + 1);
+      double cpu[2][samples] = {}, gpu[2][samples] = {};
+      for (unsigned round = 0; round < (measure ? samples + 1 : 1); ++round)
+        for (unsigned trial = 0; trial < 2; ++trial)
+          @autoreleasepool
+            {
+              unsigned draw = trial ^ (round & 1);
+              id<MTLCommandBuffer> cmd = [queue commandBuffer];
+              id<MTLRenderCommandEncoder> encoder = [cmd renderCommandEncoderWithDescriptor:pass];
+              CHECK (encoder);
+              [encoder setScissorRect:(MTLScissorRect){7, 10, 1, 1}];
+              CFAbsoluteTime start = CFAbsoluteTimeGetCurrent ();
+              if (draw)
+                {
+                  NSUInteger batches = [atlas drawSurface:source rectangles:rects
+                                                     count:count encoder:encoder];
+                  CHECK (batches == (count + 255) / 256);
+                }
+              [encoder endEncoding];
+              if (!draw)
+                {
+                  id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+                  for (size_t i = 0; i < count; ++i)
+                    {
+                      struct emacs_pixel_rect r = rects[i];
+                      MTLOrigin origin = MTLOriginMake (r.x, r.y, 0);
+                      [blit copyFromTexture:source sourceSlice:0 sourceLevel:0 sourceOrigin:origin
+                                 sourceSize:MTLSizeMake (r.width, r.height, 1)
+                                  toTexture:target destinationSlice:0 destinationLevel:0
+                          destinationOrigin:origin];
+                    }
+                  [blit endEncoding];
+                }
+              double elapsed = 1e6 * (CFAbsoluteTimeGetCurrent () - start);
+              [cmd commit];
+              [cmd waitUntilCompleted];
+              CHECK (cmd.status == MTLCommandBufferStatusCompleted);
+              if (round)
+                {
+                  cpu[draw][round - 1] = elapsed;
+                  if (@available (macOS 10.15, *))
+                    gpu[draw][round - 1] = 1e6 * (cmd.GPUEndTime - cmd.GPUStartTime);
+                  continue;
+                }
+              id<MTLCommandBuffer> read = [queue commandBuffer];
+              id<MTLBlitCommandEncoder> copy = [read blitCommandEncoder];
+              [copy copyFromTexture:target sourceSlice:0 sourceLevel:0
+                       sourceOrigin:MTLOriginMake (0, 0, 0) sourceSize:MTLSizeMake (w, h, 1)
+                           toBuffer:result destinationOffset:0 destinationBytesPerRow:w * 4
+                  destinationBytesPerImage:bytes];
+              [copy endEncoding];
+              [read commit];
+              [read waitUntilCompleted];
+              CHECK (read.status == MTLCommandBufferStatusCompleted);
+              CHECK (!memcmp (expected.bytes, result.contents, bytes));
+            }
+      if (measure)
+        for (unsigned mode = 0; mode < 2; ++mode)
+          {
+            qsort (cpu[mode], samples, sizeof (double), compare_times);
+            qsort (gpu[mode], samples, sizeof (double), compare_times);
+            printf ("Surface %zu %s CPU %.2f/%.2f GPU %.2f/%.2f us P50/P95\n",
+                    count, mode ? "draw" : "blit", cpu[mode][15], cpu[mode][29],
+                    gpu[mode][15], gpu[mode][29]);
+          }
+    }
+  return 0;
+}
+
+static int
 color_glyphs (void)
 {
   id<MTLDevice> device = MTLCreateSystemDefaultDevice ();
@@ -551,6 +673,6 @@ main (void)
 {
   @autoreleasepool
     {
-      return exercise () || color_glyphs ();
+      return exercise () || color_glyphs () || surface_regions ();
     }
 }

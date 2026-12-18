@@ -43,6 +43,12 @@ struct emacs_fill_stats
      count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
       size:(MTLSize)size regions:(struct emacs_regions *)regions
    encoder:(id<MTLRenderCommandEncoder>)encoder;
+/* Finish an existing render pass with the disjoint complement of the
+   scene and scroll regions.  Zero draws means the caller must blit.  */
+- (NSUInteger)drawSurface:(id<MTLTexture>)texture
+               rectangles:(const struct emacs_pixel_rect *)rects
+                    count:(NSUInteger)count
+                  encoder:(id<MTLRenderCommandEncoder>)encoder;
 /* Encoded glyph and cell background draws in the current frame.  */
 @property (readonly) NSUInteger glyphDraws;
 @property (readonly) NSUInteger backdropPixels;

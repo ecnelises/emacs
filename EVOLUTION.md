@@ -8107,6 +8107,72 @@ one glyph, 255 glyphs, 256 glyphs and a full blank run. Each nonblank
 run places ink in the final instance. The four runs require five draws.
 The test also checks that a new frame resets the counter.
 
+### Completing a Metal drawable in the scene pass
+
+A new drawable cannot rely on the preceding frame's contents. The
+region planner excludes disjoint glyph, fill and scroll destinations
+from the current writer's coverage. When that leaves several rectangles
+and a scene pass is open, the atlas now draws their exact complement
+using the writer's IOSurface texture. Each instance reads the texel
+at the fragment's integer backing coordinate. There is no filtering,
+blending or color-space transformation. The existing pass stores the
+result once. Reserved scroll destinations still receive GPU blits from
+the previous writer.
+
+A 4 KiB inline vertex upload holds 256 rectangles. Even the worst
+385-rectangle complement takes only two draws. Single copies, missing
+render passes and unavailable surface pipelines retain the blit path.
+A malformed plan fails verification or uses the full reference fallback.
+The presenter skips the blit encoder when no scrolling, reference blit,
+first-writer seed or verification readback needs it.
+
+The private test probe adds five totals before visibility, in order
+of reference rectangles, reference pixels, drawable pixels, reference
+blits and reference draws. Use the corresponding accessors from
+`test/core/cocoa-metal.el`. Scroll copies, spare initialization and
+verification are separate. Public Elisp and Scheme APIs are unchanged.
+
+Run both paths in the same offscreen benchmark on macOS arm64.
+
+```sh
+cmake --build out/cocoa --target glyph_atlas_test
+EMACS_METAL_SURFACE_BENCH=1 out/cocoa/glyph_atlas_test
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+A 1200 by 1000 BGRA texture contains varying values in all four channels.
+The target starts clear, with one to 128 nonoverlapping holes left clear.
+For each path the first submission is read back in a separate command
+and compared byte for byte, including the holes. The next 31 pairs
+alternate order. CPU time covers encoding from the open pass through
+the last encoder end. GPU time covers the command buffer, including the
+clear. The table shows P50 / P95 microseconds without API validation.
+
+| Rectangles | CPU blits | CPU instanced | GPU blits | GPU instanced |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 7.99 / 13.95 | 1.07 / 2.03 | 91.12 / 96.33 | 50.00 / 50.88 |
+| 22 | 23.96 / 30.99 | 0.95 / 2.03 | 255.12 / 265.83 | 54.75 / 57.83 |
+| 106 | 105.02 / 149.01 | 1.91 / 3.10 | 1091.87 / 1116.00 | 57.88 / 59.08 |
+| 385 | 440.00 / 513.08 | 2.03 / 4.05 | 1788.12 / 4004.08 | 22.96 / 71.87 |
+
+For an editor control use `a44b390cd03` with only the five status
+counters and the matching Lisp reporting code, or leave
+`surfaceBatches` at zero in the new presenter. Run
+`core-cocoa-metal-local-input` in verify mode. In isolation the final
+five keys at both border widths needed 17, 26, 19, 22 and 22 blits
+before and one draw each after. The coverage stayed the same. For
+example, the second key at zero border still sourced 1,178,234 of
+1,195,488 pixels from the current writer.
+
+The [wave redraw workload](#reusing-wave-strokes) in atlas mode used
+2,247 blits before and 21 blits plus 21 draws after. The sampled
+full-height pixel hashes matched. In old / new / new / old / new / old
+order, 21-redraw main-thread medians were 6.051 / 5.675 / 5.362 /
+5.433 / 4.745 / 4.977 ms. The small difference between groups and
+variation across processes do not establish a frame latency improvement.
+Ordinary input still reads most of the reference texture on the GPU.
+Visible 60 and 120 Hz presentation remains unverified.
+
 ### Sub-line pixel scrolling
 
 When precision scrolling keeps the same window start, the selected GUI

@@ -11,7 +11,8 @@
   backgrounds decorations cursors backdrop-pixels scroll-written scroll-requested color-glyphs
   compared-tiles band-tiles partial-repeats texture-creates texture-hits async-flushes wave-replays retained-tiles
   seed-bytes paint-tiles changed-tiles surface-tiles full-paints full-repairs spare-uses spare-ready glyph-draws
-  fill-batches style-slots style-reuses visible)
+  fill-batches style-slots style-reuses
+  surface-rects surface-pixels drawable-pixels surface-blits surface-draws visible)
 
 (defun core-metal-report-glyphs (label before after)
   "Report completed scene work between BEFORE and AFTER."
@@ -26,6 +27,20 @@
                    (- (core-metal-glyph-draws after) (core-metal-glyph-draws before))
                    (- (core-metal-errors after) (core-metal-errors before)))
            'external-debugging-output)))
+
+(defun core-metal-report-surface (label before after)
+  "Report drawable pixels sourced from the current writer."
+  (let ((rects (- (core-metal-surface-rects after) (core-metal-surface-rects before)))
+        (pixels (- (core-metal-surface-pixels after) (core-metal-surface-pixels before)))
+        (total (- (core-metal-drawable-pixels after) (core-metal-drawable-pixels before)))
+        (blits (- (core-metal-surface-blits after) (core-metal-surface-blits before)))
+        (draws (- (core-metal-surface-draws after) (core-metal-surface-draws before))))
+    (princ (format "%s surface %d/%d pixels %d rectangles %d blits %d draws\n"
+                   label pixels total rects blits draws)
+           'external-debugging-output)
+    (unless (and (<= 0 pixels total) (<= 0 (+ blits draws) rects)
+                 (eq (zerop rects) (zerop (+ blits draws))))
+      (error "Invalid Metal surface counters"))))
 
 (provide 'cocoa-metal)
 ;;; cocoa-metal.el ends here
