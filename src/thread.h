@@ -87,6 +87,9 @@ struct thread_state
   /* A preallocated pending_funcalls cell, rooted until thread exit.  */
   Lisp_Object exit_call;
 
+  /* Main loop callbacks waiting for parser jobs.  */
+  Lisp_Object treesit_waits;
+
   /* If we are waiting for some event, this holds the object we are
      waiting on.  */
   Lisp_Object event_object;
@@ -331,6 +334,7 @@ extern void maybe_reacquire_global_lock (void);
 
 extern void init_threads (void);
 extern void syms_of_threads (void);
+extern int main_thread_wakeup_fd (void);
 extern void check_buffer_writer (void);
 extern bool main_thread_p (const void *);
 extern bool in_current_thread (void);

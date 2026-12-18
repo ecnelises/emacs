@@ -4,6 +4,8 @@
 #ifdef EMACS_TREESIT_WORKER
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <unistd.h>
 #include <memory>
 #include <thread>
 #include <pthread.h>
@@ -18,7 +20,10 @@ struct treesit_job
   treesit_timing timing {};
   intmax_t revision;
   size_t first, last;
-  std::atomic<bool> cancelled {false}, done {false};
+  std::atomic<bool> cancelled {false};
+  // Publish the result and take the listener in a single operation.
+  static constexpr int unwatched = -1, finished = -2;
+  std::atomic<int> notification {unwatched};
   // Destruction joins before releasing any data used by the callback.
   std::jthread worker;
 
@@ -48,7 +53,11 @@ struct treesit_job
     previous.reset ();
     parser.reset ();
     root.reset ();
-    done.store (true, std::memory_order_release);
+    int fd = notification.exchange (finished, std::memory_order_acq_rel);
+    // A full pipe already has a wakeup pending.
+    if (fd >= 0)
+      while (::write (fd, "", 1) < 0 && errno == EINTR)
+        continue;
   }
 };
 
@@ -107,9 +116,18 @@ treesit_matches (const treesit_job *job, intmax_t revision, size_t first, size_t
 }
 
 bool
+treesit_watch (treesit_job *job, int fd)
+{
+  int expected = treesit_job::unwatched;
+  return job && fd >= 0
+    && (job->notification.compare_exchange_strong (expected, fd)
+        || expected == fd);
+}
+
+bool
 treesit_finished (const treesit_job *job)
 {
-  return job->done.load (std::memory_order_acquire);
+  return job->notification.load (std::memory_order_acquire) == treesit_job::finished;
 }
 
 bool

@@ -1285,10 +1285,37 @@ With `treesit-background-parse-minimum-size` set before major mode
 setup, Tree-sitter modes can show a frame with incomplete highlighting.
 The pre-redisplay hook checks the primary parser's current request.
 While it is pending, a buffer-local flag suppresses on-demand JIT work
-without marking text as fontified. One 8 ms timer per waiting buffer
-requests redisplay when the result becomes available. Hidden buffers
-stop polling. A new display pass can consume the result earlier.
-Buffer death and major mode changes cancel the timer.
+without marking text as fontified. Each waiting buffer owns one dormant
+timer. The parser job atomically exchanges its borrowed notification
+descriptor for a finished state when publishing its result. Registration
+either sees completion immediately or arranges a byte on the shared
+nonblocking thread wakeup pipe. The native thread holds no Lisp objects.
+
+The main loop checks registered parsers after draining the pipe. It
+follows a replacement job if necessary and transfers completed calls
+from the main thread's GC roots to `pending_funcalls`. Only the main
+loop arms timers. Buffer death and major mode changes cancel the wait.
+A hidden buffer releases its hold without requesting display. Hosts
+without a selectable pipe retain the 8 ms retry. Rebuild the editor,
+dump and `treesit.elc` together. Public Elisp and Scheme calls are unchanged.
+
+Run the command below with `-f core-benchmark-parser-notification` to
+measure submission through JIT hold release. The batch driver services
+events in 1 ms sleeps, then checks the adopted root. Each run covers 21
+fresh buffers per size. With the rebuilt Terminal executable, load
+byte-compiled `treesit.el` from 6fa67445b3c and this revision in ABBA
+order before loading the benchmark. The two runs per version gave
+these ranges in milliseconds.
+
+| JSON | Polling P50 | Wakeup P50 | Polling P95 | Wakeup P95 |
+| --- | --- | --- | --- | --- |
+| 1 MiB | 8.130–8.136 | 1.747–1.966 | 8.144–8.248 | 1.960–2.119 |
+| 4 MiB | 8.129–8.137 | 7.256–7.288 | 8.134–16.253 | 7.849–7.905 |
+| 8 MiB | 16.267–16.278 | 14.818–15.342 | 16.289–16.312 | 15.484–15.828 |
+
+All 252 results were adopted without synchronous parsing. Large inputs
+still spend most of this time parsing. The measurement ends before
+fontification, drawing and presentation.
 
 The editor thread still applies changed ranges and runs notifiers.
 Explicit fontification, syntax queries and indentation can still force

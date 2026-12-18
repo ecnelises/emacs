@@ -245,6 +245,7 @@ extern void treesit_record_change (ptrdiff_t, ptrdiff_t, ptrdiff_t,
 extern bool treesit_node_uptodate_p (Lisp_Object);
 extern bool treesit_node_buffer_live_p (Lisp_Object);
 
+extern void treesit_dispatch_ready (void);
 extern void treesit_delete_parser (struct Lisp_TS_Parser *);
 extern void treesit_delete_query (struct Lisp_TS_Query *);
 extern bool treesit_named_node_p (TSNode);

@@ -22,6 +22,9 @@ struct treesit_job *treesit_launch (const TSParser *, const TSTree *,
                                     const struct emacs_rope *, intmax_t,
                                     size_t, size_t, struct jank_request);
 bool treesit_matches (const struct treesit_job *, intmax_t, size_t, size_t);
+/* FD must stay open through disposal.  False means already finished
+   or no job.  Repeated requests for the same FD coalesce.  */
+bool treesit_watch (struct treesit_job *, int fd);
 bool treesit_finished (const struct treesit_job *);
 bool treesit_ready (const struct treesit_job *);
 /* Only the first retirement returns the original timing ticket.  */

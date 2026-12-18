@@ -1875,6 +1875,76 @@ treesit_retire_job (struct Lisp_TS_Parser *p, enum jank_kind outcome)
 }
 #endif
 
+/* With TIMER nil, transfer completed waits to the ordinary callback
+   queue without allocating or calling Lisp in the fd handler.  A new
+   job may already have replaced the one which woke us.  */
+static void
+treesit_update_waits (Lisp_Object timer)
+{
+#ifdef EMACS_TREESIT_WORKER
+  Lisp_Object prev = Qnil;
+  for (Lisp_Object tail = current_thread->treesit_waits, next;
+       CONSP (tail); tail = next)
+    {
+      next = XCDR (tail);
+      Lisp_Object args = XCDR (XCAR (tail));
+      if (NILP (timer)
+          ? treesit_watch (XTS_PARSER (XCAR (args))->job,
+                           current_thread->completion_write_fd)
+          : !EQ (timer, XCAR (XCDR (args))))
+        {
+          prev = tail;
+          continue;
+        }
+      if (NILP (prev))
+        current_thread->treesit_waits = next;
+      else
+        XSETCDR (prev, next);
+      if (NILP (timer))
+        {
+          XSETCDR (tail, pending_funcalls);
+          pending_funcalls = tail;
+        }
+      else
+        break;
+    }
+#endif
+}
+
+void
+treesit_dispatch_ready (void)
+{
+  treesit_update_waits (Qnil);
+}
+
+DEFUN ("internal--treesit-on-ready", Finternal__treesit_on_ready,
+       Sinternal__treesit_on_ready, 2, 2, 0,
+       doc: /* Arm TIMER on the main loop when PARSER finishes.
+Return pending if registered, ready if finished, nil for polling.
+With PARSER nil, remove the wait for TIMER.  */)
+  (Lisp_Object parser, Lisp_Object timer)
+{
+#ifdef EMACS_TREESIT_WORKER
+  if (NILP (timer))
+    return Qnil;
+  if (NILP (parser))
+    treesit_update_waits (timer);
+  else
+    {
+      treesit_check_parser (parser);
+      int fd = main_thread_wakeup_fd ();
+      if (fd < 0)
+        return Qnil;
+      if (!treesit_watch (XTS_PARSER (parser)->job, fd))
+        return Qtreesit_ready;
+      Lisp_Object call = list3 (Qtreesit__arm_fontification, parser, timer);
+      current_thread->treesit_waits = Fcons (call, current_thread->treesit_waits);
+      return Qtreesit_pending;
+    }
+#endif
+  return Qnil;
+}
+
 DEFUN ("treesit-parser-prefetch", Ftreesit_parser_prefetch,
        Streesit_parser_prefetch, 1, 3, 0,
        doc: /* Prepare PARSER's next syntax tree on an immutable buffer revision.
@@ -5550,6 +5620,8 @@ depending on customization of `treesit-enabled-modes'.  */);
   DEFSYM (Qtreesit_pending, "pending");
   DEFSYM (Qtreesit_busy, "busy");
   DEFSYM (Qtreesit_ready, "ready");
+  DEFSYM (Qtreesit__arm_fontification, "treesit--arm-fontification");
+  defsubr (&Sinternal__treesit_on_ready);
   defsubr (&Streesit_parser_prefetch);
   defsubr (&Streesit_parser_root_node);
   defsubr (&Streesit_parse_string);

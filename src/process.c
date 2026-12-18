@@ -100,6 +100,7 @@ static struct rlimit nofile_limit;
 #include "window.h"
 #include "character.h"
 #include "buffer.h"
+#include "treesit.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
 #endif
@@ -520,6 +521,9 @@ drain_thread_wakeups (int fd, void *unused)
   char bytes[256];
   while (emacs_read (fd, bytes, sizeof bytes) > 0)
     continue;
+#ifdef HAVE_TREE_SITTER
+  treesit_dispatch_ready ();
+#endif
 }
 #endif
 

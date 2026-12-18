@@ -58,6 +58,7 @@ static union aligned_thread_state main_thread
       .result = LISPSYM_INITIALLY (Qnil),
       .error_symbol = LISPSYM_INITIALLY (Qnil),
       .error_data = LISPSYM_INITIALLY (Qnil),
+      .treesit_waits = LISPSYM_INITIALLY (Qnil),
       .exit_call = LISPSYM_INITIALLY (Qnil),
       .event_object = LISPSYM_INITIALLY (Qnil),
       .completion_write_fd = -1,
@@ -971,6 +972,17 @@ will be signaled.  */)
   return result;
 }
 
+/* Borrowed, nonblocking, valid for the lifetime of the editor.  */
+int
+main_thread_wakeup_fd (void)
+{
+  if (!main_thread_p (current_thread))
+    return -1;
+  if (main_thread.s.completion_write_fd < 0)
+    main_thread.s.completion_write_fd = open_thread_wakeup_pipe ();
+  return main_thread.s.completion_write_fd;
+}
+
 DEFUN ("internal--thread-on-exit", Finternal__thread_on_exit,
        Sinternal__thread_on_exit, 2, 2, 0,
        doc: /* Queue FUNCTION without arguments on the main loop when THREAD exits.
@@ -983,12 +995,8 @@ Only the main thread can register a callback.  */)
   struct thread_state *worker = XTHREAD (thread);
   if (main_thread_p (worker) || !NILP (worker->exit_call))
     error ("Expected a worker without an exit callback");
-  if (main_thread.s.completion_write_fd < 0)
-    {
-      main_thread.s.completion_write_fd = open_thread_wakeup_pipe ();
-      if (main_thread.s.completion_write_fd < 0)
-        return Qnil;
-    }
+  if (main_thread_wakeup_fd () < 0)
+    return Qnil;
   Lisp_Object cell = list1 (list1 (function));
   if (thread_live_p (worker))
     worker->exit_call = cell;

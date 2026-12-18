@@ -233,6 +233,37 @@
     (python-indent-guess-indent-offset)
     (should (= python-indent-offset 2))))
 
+(ert-deftest core-treesit-display-notification ()
+  "One display pass is enough even if the user stops typing."
+  (skip-unless (and (fboundp 'internal--treesit-on-ready)
+                    (treesit-language-available-p 'json)))
+  (require 'treesit)
+  (let ((treesit-background-parse-minimum-size 1)
+        (watch (symbol-function 'internal--treesit-on-ready)))
+    (dolist (fallback '(nil t))
+      (save-window-excursion
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (insert "\"" (make-string 1048576 ?中) "\"")
+          (setq-local treesit-primary-parser (treesit-parser-create 'json))
+          (treesit--prefetch-after-command)
+          (let (status)
+            (cl-letf (((symbol-function 'internal--treesit-on-ready)
+                       (lambda (parser timer)
+                         (unless fallback
+                           (setq status (funcall watch parser timer))))))
+              (treesit--defer-fontification)
+              (let ((timer treesit--fontification-timer))
+                (unless (or fallback (eq system-type 'windows-nt))
+                  (should (memq status '(pending ready))))
+                (should (eq (timer--triggered timer) (eq status 'pending)))
+                (garbage-collect)
+                (with-timeout (3 (ert-fail "Parser did not release JIT"))
+                  (while treesit--fontification-timer (sleep-for 0 5)))
+                (should-not (memq timer timer-list))
+                (should-not jit-lock-redisplay-inhibited)
+                (should (eq 'ready (treesit-parser-prefetch treesit-primary-parser t)))))))))))
+
 (ert-deftest core-treesit-display-auto ()
   "Only the interactive, large, supported view starts a worker."
   (skip-unless (and (fboundp 'treesit-parser-prefetch)

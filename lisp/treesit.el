@@ -56,6 +56,7 @@
 
 (eval-when-compile (require 'subr-x)) ; For `string-join'.
 (require 'cl-lib)
+(require 'timer)
 (require 'font-lock)
 (require 'seq)
 (require 'prog-mode) ; For `prog--text-at-point-p'.
@@ -95,6 +96,7 @@ in a Emacs not built with tree-sitter library."
      (declare-function treesit-parser-changed-regions "treesit.c")
 
      (declare-function treesit-parser-root-node "treesit.c")
+     (declare-function internal--treesit-on-ready "treesit.c" (parser timer))
      (declare-function treesit-parser-prefetch "treesit.c")
      (declare-function treesit-parse-string "treesit.c")
 
@@ -2387,6 +2389,7 @@ before highlighting is ready.  Syntax queries can still parse synchronously."
 (defun treesit--resume-fontification ()
   "Release the display hold owned by this buffer's pending parse."
   (when treesit--fontification-timer
+    (internal--treesit-on-ready nil treesit--fontification-timer)
     (cancel-timer treesit--fontification-timer)
     (setq treesit--fontification-timer nil
           jit-lock-redisplay-inhibited nil)))
@@ -2413,13 +2416,25 @@ before highlighting is ready.  Syntax queries can still parse synchronously."
               (treesit--defer-fontification)
             (force-window-update buffer)))))))
 
+(defun treesit--arm-fontification (_parser timer)
+  ;; Cancellation removes TIMER from the queue, even if already notified.
+  (setf (timer--triggered timer) nil))
+
 (defun treesit--defer-fontification ()
   ;; Keep the hold through the entire display pass, even when the worker
   ;; completes between the pre-redisplay hook and the first JIT request.
   (unless treesit--fontification-timer
-    (setq treesit--fontification-timer
-          (run-at-time 0.008 nil #'treesit--retry-fontification (current-buffer))
-          jit-lock-redisplay-inhibited t)))
+    (let ((timer (timer-create)))
+      (timer-set-time timer (current-time))
+      (timer-set-function timer #'treesit--retry-fontification
+                          (list (current-buffer)))
+      (pcase (internal--treesit-on-ready treesit-primary-parser timer)
+        ('pending (timer-activate timer t))
+        ('ready (timer-activate timer))
+        (_ (timer-set-time timer (time-add nil 0.008))
+           (timer-activate timer)))
+      (setq treesit--fontification-timer timer
+            jit-lock-redisplay-inhibited t))))
 
 (defun treesit--prepare-redisplay (&rest _)
   "Let redisplay proceed without waiting for a speculative parse."

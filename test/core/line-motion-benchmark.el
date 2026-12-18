@@ -65,6 +65,45 @@
 
 (defvar treesit-background-parse-minimum-size)
 
+(defun core-benchmark-parser-notification ()
+  "Time a visible JSON buffer from submission to display hold release."
+  (require 'treesit)
+  (require 'cf-emacs-refactoring)
+  (let ((treesit-background-parse-minimum-size 1)
+        (jank-profiler-enabled t))
+    (dolist (mib '(1 4 8))
+      (let ((text (concat "[true,\"" (make-string (ash mib 18) ?𠀀) "\"]"))
+            times)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (dotimes (_ 21)
+          (save-window-excursion
+            (with-temp-buffer
+              (switch-to-buffer (current-buffer))
+              (insert text)
+              (setq-local treesit-primary-parser (treesit-parser-create 'json))
+              (let ((start (current-time)) elapsed)
+                (treesit--prefetch-after-command)
+                (treesit--prepare-redisplay)
+                (unless treesit--fontification-timer (error "No display hold"))
+                (let ((original (symbol-function 'treesit--resume-fontification)))
+                  (cl-letf (((symbol-function 'treesit--resume-fontification)
+                             (lambda ()
+                               (funcall original)
+                               (setq elapsed (* 1000 (float-time (time-since start)))))))
+                    (with-timeout (3 (error "Missing completion"))
+                      (while treesit--fontification-timer (sleep-for 0 1)))))
+                (unless elapsed (error "Missing display release"))
+                (push elapsed times)
+                (treesit--prepare-redisplay)
+                (unless (= (point-max) (treesit-node-end
+                                       (treesit-parser-root-node treesit-primary-parser)))
+                  (error "Wrong tree"))))))
+        (setq times (sort times #'<))
+        (princ (format "%d MiB P50 %.3f P95 %.3f ms %S\n"
+                       mib (nth 10 times) (nth 19 times)
+                       (jank-profiler-treesit-session)))))))
+
 (defun core-benchmark-parser-redisplay (&optional burst)
   "Time first display and eventual fontification of 4 MiB JSON.
 With BURST, edit again immediately after starting the first parse."

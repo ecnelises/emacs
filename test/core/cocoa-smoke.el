@@ -1929,6 +1929,11 @@
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
                             cf-chez-stream-lines cf-chez-stream-boundaries
                             cf-chez-stream-output cf-chez-response-buffer))
+                        (when (and (fboundp 'internal--treesit-on-ready)
+                                   (treesit-language-available-p 'json))
+                          '(core-treesit-display-notification core-treesit-display
+                            core-treesit-display-auto core-treesit-display-retry
+                            core-treesit-display-burst core-treesit-display-interrupted))
                         (when (executable-find "clangd") '(cf-eglot-review-clangd))
                         '(cf-eglot-rename-workspace cf-eglot-rename-rollback cf-eglot-rename-undo
                           cf-review-pages cf-review-pages-check cf-review-long-fields

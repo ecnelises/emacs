@@ -11,6 +11,9 @@
 #include <dlfcn.h>
 #include <string>
 #include <thread>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
 
 #ifdef EMACS_TREESIT_WORKER
 static void
@@ -162,6 +165,10 @@ main (int argc, char **argv)
     dlsym (library, "tree_sitter_json"));
   assert (grammar);
   std::string text = "xx[\"" + std::string (1 << 20, 'a') + "\"]xx";
+  int wake[2];
+  assert (pipe (wake) == 0);
+  for (int fd : wake)
+    assert (fcntl (fd, F_SETFL, O_NONBLOCK) == 0);
   for (int i = 0; i < 48; ++i)
     {
       size_t bytes;
@@ -173,6 +180,9 @@ main (int argc, char **argv)
       auto request = i % 2 ? jank_request_start () : jank_request {};
       auto job = treesit_launch (parser, nullptr, root, i, 2, end, request);
       assert (job && treesit_matches (job, i, 2, end));
+      bool watched = treesit_watch (job, wake[1]);
+      if (!treesit_watch (job, wake[1]))
+        assert (treesit_finished (job));
       assert (!treesit_matches (job, i + 1, 2, end));
       assert (!treesit_matches (job, i, 1, end));
       assert (!treesit_matches (job, i, 2, end - 1));
@@ -200,12 +210,18 @@ main (int argc, char **argv)
           ts_tree_delete (tree);
         }
       auto timing = treesit_dispose (job);
+      char byte;
+      if (watched)
+        assert (read (wake[0], &byte, 1) == 1);
+      assert (read (wake[0], &byte, 1) == -1 && errno == EAGAIN);
       assert (timing.request.start == request.start);
       if (request.start)
         assert (request.start <= timing.start && timing.start <= timing.end);
       else
         assert (!timing.start && !timing.end);
     }
+  close (wake[0]);
+  close (wake[1]);
   dlclose (library);
 #else
   return 77;
