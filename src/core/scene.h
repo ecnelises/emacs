@@ -123,6 +123,27 @@ struct emacs_terminal_scroll
 struct emacs_terminal_scroll emacs_plan_terminal_scroll (
   const unsigned *before, const unsigned *after, const int *draw, int rows);
 
+/* The caller supplies ROWS + 1 entries.  Read the result backwards
+   from STEPS[ROWS], following PREV to zero.  For a nonzero SHIFT move
+   [PREV, current) within itself.  Negative draw costs protect a row.  */
+struct emacs_terminal_step
+{
+  int prev, shift;
+  int64_t gain;
+  /* Private planner scratch, indexed by prefix, distance or bucket.  */
+  int64_t total, changed;
+  int recent[2], last[2], start[2];
+};
+struct emacs_terminal_move_cost
+{
+  int64_t first, next;
+};
+void emacs_plan_terminal_moves (const unsigned *before, const unsigned *after,
+                                const int *draw, int rows,
+                                struct emacs_terminal_move_cost insert,
+                                struct emacs_terminal_move_cost remove,
+                                struct emacs_terminal_step *steps);
+
 /* Append consecutive cells to a zero-initialized plan.  A cluster may
    straddle calls.  Merge gaps costing at most MOTION columns.  */
 void emacs_extend_terminal_damage (struct emacs_terminal_damage *plan,

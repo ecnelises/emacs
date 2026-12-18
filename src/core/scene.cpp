@@ -66,6 +66,90 @@ emacs_plan_terminal_scroll (const unsigned *before, const unsigned *after,
   return {};
 }
 
+// Score disjoint scroll regions in one forward pass.  A candidate
+// ending at bottom reuses the best prefix ending above its entire
+// source AND destination.  Keeping the original row is always free.
+void
+emacs_plan_terminal_moves (const unsigned *before, const unsigned *after,
+                           const int *draw, int rows,
+                           emacs_terminal_move_cost insert,
+                           emacs_terminal_move_cost remove,
+                           emacs_terminal_step *steps)
+{
+  if (rows < 0)
+    return;
+  std::fill_n (steps, size_t (rows) + 1, emacs_terminal_step {});
+  int barrier = 0;
+  int continuing[2] = {};
+  for (int i = 0; i < rows; ++i)
+    {
+      int bottom = i + 1;
+      auto &step = steps[bottom];
+      step.prev = i;
+      step.gain = steps[i].gain;
+      step.total = steps[i].total;
+      step.changed = steps[i].changed;
+      if (draw[i] < 0)
+        {
+          barrier = bottom;
+          continue;
+        }
+      step.total += draw[i];
+      if (before[i] != after[i])
+        step.changed += draw[i];
+
+      for (int down : {0, 1})
+        {
+          auto cost = down ? insert : remove;
+          auto match = down ? before : after;
+          unsigned target = down ? after[i] : before[i];
+          auto consider = [&] (int distance) {
+            int source = i - distance;
+            if (distance <= 0 || source < barrier || match[source] != target)
+              return;
+
+            // Extend the diagonal only if the preceding pair matched.
+            auto &run = steps[distance];
+            if (run.last[down] != i)
+              run.start[down] = source;
+            run.last[down] = bottom;
+            int top = run.start[down];
+            int edge = down ? top : bottom - distance;
+            int64_t exposed = steps[edge + distance].total - steps[edge].total;
+            int64_t saved = step.changed - steps[top].changed - exposed;
+            int64_t gain = steps[top].gain + saved - cost.first
+              - (distance - 1) * cost.next;
+            if (gain > step.gain)
+              {
+                step.prev = top;
+                step.shift = down ? distance : -distance;
+                step.gain = gain;
+              }
+          };
+
+          for (int distance = 1; distance <= std::min (8, i - barrier); ++distance)
+            consider (distance);
+
+          // Probe one earlier row for longer jumps and keep following
+          // a matching diagonal through repeated lines.  A collision
+          // can miss an opportunity, never authorize a move on its own.
+          auto recent = [&] (unsigned h) -> int & {
+            return steps[(h * 2654435761u) % unsigned (rows)].recent[down];
+          };
+          int distance = bottom - recent (target);
+          int prior = continuing[down];
+          if (prior > 8)
+            consider (prior);
+          if (distance > 8 && distance != prior && distance <= i - barrier)
+            consider (distance);
+          if (distance > 8 && distance <= i - barrier
+              && steps[distance].last[down] == bottom)
+            continuing[down] = distance;
+          recent (match[i]) = bottom;
+        }
+    }
+}
+
 void
 emacs_extend_terminal_damage (emacs_terminal_damage *plan, const uint8_t *cells,
                               size_t columns, size_t motion)

@@ -58,9 +58,93 @@ relief (int left, int top, int right, int bottom, bool raised)
   return true;
 }
 
+/* Replay the selected regions against old row identities, independently
+   charging the exposed rows and checking protected rows.  */
+static bool
+check_moves (const unsigned *old, const unsigned *fresh, const int *draw, int rows,
+             int expected)
+{
+  struct emacs_terminal_step steps[129];
+  struct emacs_terminal_move_cost insert = {17, 2}, remove = {13, 1};
+  emacs_plan_terminal_moves (old, fresh, draw, rows, insert, remove, steps);
+  int moves = 0;
+  int64_t saved = 0;
+  for (int end = rows; end > 0; end = steps[end].prev)
+    {
+      int start = steps[end].prev, shift = steps[end].shift;
+      if (start < 0 || start >= end)
+        return false;
+      if (!shift)
+        {
+          if (start != end - 1)
+            return false;
+          continue;
+        }
+      ++moves;
+      int distance = shift > 0 ? shift : -shift;
+      if (distance >= end - start)
+        return false;
+      struct emacs_terminal_move_cost cost = shift > 0 ? insert : remove;
+      saved -= cost.first + (distance - 1) * cost.next;
+      for (int i = start; i < end; ++i)
+        {
+          if (draw[i] < 0)
+            return false;
+          if (old[i] != fresh[i])
+            saved += draw[i];
+          int from = i - shift;
+          if (from < start || from >= end)
+            saved -= draw[i];
+          else if (old[from] != fresh[i])
+            return false;
+        }
+    }
+  return saved >= 0 && steps[rows].gain == saved
+    && (expected < 0 || moves == expected);
+}
+
+static bool
+multiple_scrolls (void)
+{
+  unsigned old[128], fresh[128];
+  int draw[128];
+  for (int i = 0; i < 128; ++i)
+    {
+      old[i] = 1000 + i;
+      draw[i] = 48;
+    }
+  for (int delta = 1; delta <= 32; ++delta)
+    {
+      for (int i = 0; i < 128; ++i)
+        fresh[i] = (i < 63 - delta ? old[i + delta]
+                    : i >= 65 + delta ? old[i - delta] : 2000 + i);
+      draw[64] = -1;
+      if (!check_moves (old, fresh, draw, 128, 2))
+        return false;
+    }
+
+  /* Small and repetitive rows, barriers and collisions in the index.  */
+  uint32_t state = 42;
+  for (int trial = 0; trial < 4096; ++trial)
+    {
+      int rows = trial % 129;
+      for (int i = 0; i < rows; ++i)
+        {
+          state = 1664525u * state + 1013904223u;
+          draw[i] = (state >> 28) == 0 ? -1 : (state >> 16) % 80;
+          old[i] = (state >> 8) % 5;
+          fresh[i] = (state >> 18) % 5;
+        }
+      if (!check_moves (old, fresh, draw, rows, -1))
+        return false;
+    }
+  return true;
+}
+
 int
 main (void)
 {
+  CHECK (multiple_scrolls ());
   /* Uniform translations with independently changing edge labels.  */
   unsigned old[64], fresh[64];
   int draw[64];

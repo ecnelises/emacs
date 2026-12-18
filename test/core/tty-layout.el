@@ -287,6 +287,65 @@
               (error "Unexpected redraw after reversing scroll"))))
       (delete-file trace))))
 
+(defun core-tty-split-scroll ()
+  "Shift two windows in opposite directions and check both exposed edges."
+  (save-window-excursion
+    (delete-other-windows)
+    (let ((trace (make-temp-file "tty-split-"))
+          (mode-line-format '("line %l  %p"))
+          (truncate-lines t))
+      (unwind-protect
+          (progn
+            (erase-buffer)
+            (dotimes (i (+ 20 (* 2 (frame-height))))
+              (insert (format "row %04d (defun 处理 (入力) 한글 👩‍💻)  value-%04d\n" i i)))
+            (goto-char 1)
+            (let* ((other (split-window-below))
+                   (base (frame-height))
+                   (line (lambda (n) (save-excursion (goto-char 1) (forward-line n) (point))))
+                   (show (lambda (upper lower)
+                           (goto-char (funcall line upper))
+                           (set-window-start nil (point))
+                           (set-window-point other (funcall line lower))
+                           (set-window-start other (window-point other))
+                           (force-mode-line-update t)
+                           (redisplay t))))
+              (dolist (distance '(1 4))
+                (funcall show 0 (+ base distance))
+                (dolist (up '(t nil))
+                  (open-termscript trace)
+                  (unwind-protect
+                      (if up (funcall show distance base)
+                        (funcall show 0 (+ base distance)))
+                    (open-termscript nil))
+                  (let ((top (if up (window-body-height) 0))
+                        (bottom (+ base (if up 0 (window-body-height other))))
+                        rows)
+                    (with-temp-buffer
+                      (insert-file-contents-literally trace)
+                      (goto-char 1)
+                      (while (re-search-forward "row \\([0-9]+\\)" nil t)
+                        (push (string-to-number (match-string 1)) rows)))
+                    (unless (equal (sort rows #'<)
+                                   (append (number-sequence top (+ top distance -1))
+                                           (number-sequence bottom (+ bottom distance -1))))
+                      (error "Split move %d %S wrote %S" distance up rows)))))
+              ;; The two retained rows must still address different windows.
+              (save-excursion
+                (dolist (n (list 2 (+ base 6)))
+                  (goto-char (funcall line n))
+                  (end-of-line)
+                  (insert (if (= n 2) "TOP" "BOTTOM"))))
+              (open-termscript trace)
+              (unwind-protect (redisplay t) (open-termscript nil))
+              (with-temp-buffer
+                (insert-file-contents-literally trace)
+                (unless (and (string-search "TOP" (buffer-string))
+                             (string-search "BOTTOM" (buffer-string))
+                             (not (string-search "value-" (buffer-string))))
+                  (error "Split scroll lost retained rows")))))
+        (delete-file trace)))))
+
 (defun core-tty-scroll-margins ()
   "Keep the last usable row visible and scroll on the next row."
   (let ((scroll-conservatively 8))
@@ -378,6 +437,7 @@
                (core-tty-wide-composition)
                (core-tty-emoji-layout)
                (core-tty-scroll-output)
+               (core-tty-split-scroll)
                (core-tty-scroll-margins)
                (core-tty-fill)
                "ok")

@@ -5130,11 +5130,8 @@ On a terminal with scroll regions, enabled rows and sufficient estimated
 savings, the editor performs one insert or delete, rotates the frame and
 window matrix storage together and marks newly exposed rows empty.
 The short-scroll path uses linear time and scratch space in the number
-of rows. It bypasses the general six-integer cost matrix with a side
-length of one plus the changed height. A disabled row, insufficient
-savings or an uncertain match leaves the general planner available.
-Only that planner needs costs for drawing discarded rows. Its one-based
-vectors now have a leading slot even for a change at the top of the frame.
+of rows. A disabled row, insufficient savings or an uncertain match
+passes control to the multi-region planner below.
 
 Run `core.scene` with CTest for direction, edge labels, incomplete
 matches and disjoint sets. `check-tty-layout` and `check-tty-sync`
@@ -5161,9 +5158,56 @@ in old/new/new/old order. Output was measured separately for 20 frames.
 | 255 | 1 | 152.494, 149.691 | 137.403, 135.835 | 3360 |
 | 255 | 4 | 149.430, 150.033 | 133.915, 131.133 | 7440 |
 
-The short-window timings overlap. Complex multi-region edits can
-still require quadratic planning, and short repetitive rows can make
-the chosen translation less efficient than a full cost search.
+The short-window timings overlap.
+
+### Independent terminal scroll regions
+
+In CMake editors, termcap frames with scroll regions now handle
+multiple moves in linear time and space for the planning step. Each
+prefix stores its best estimated saving and a predecessor. A candidate
+includes both the source and destination rows, so following predecessors
+backwards gives disjoint regions. A disabled row ends all runs that
+would cross it. Costs include the newly exposed rows, scroll region
+setup and line insertion or deletion. Both directions test the eight
+nearest offsets, a previous row selected by hash and a continuing
+longer move. Hash collisions and repeated rows can hide opportunities.
+Every enabled row still goes through the normal glyph comparison.
+
+The C++ planner uses caller-owned storage and returns before the first
+terminal operation. The editor sends the selected moves from bottom to
+top and mirrors one combined permutation into the window tree. This
+also preserves the rows between moves. For 255 changed rows the old
+direct planner alone allocated 256 × 256 × 24 = 1,572,864 bytes for
+the cost matrix. The replacement uses 256 × 56 = 14,336 bytes for its
+planning records on arm64. These figures exclude the row hashes, glyph
+storage and permutation. Terminals without scroll regions and builds
+without the C++ core retain a general insert/delete fallback, which can
+still allocate a quadratic matrix. No Elisp or Scheme changes are needed.
+
+Run `cmake --build --preset terminal --target bench-tty-split-scroll`
+or run both executables with the same new test files and
+`-Q --batch -l test/core/tty-scroll-benchmark.el -f core-tty-split-benchmark`.
+The two vertically stacked windows show different portions of a shared
+mixed-script buffer and scroll in opposite directions. Mode lines
+update on every move. The PTY sizes, sample counts and old/new/new/old
+order are the same as in the single-window benchmark above.
+
+| Frame rows | Lines per window | d894c098fb6 (ms) | Multi-region (ms) | Bytes in both builds |
+| ---: | ---: | --- | --- | ---: |
+| 23 | 1 | 15.742, 15.401 | 15.206, 15.118 | 5780 |
+| 23 | 4 | 15.598, 14.946 | 15.322, 15.214 | 13930 |
+| 95 | 1 | 55.709, 54.124 | 51.075, 50.240 | 5700 |
+| 95 | 4 | 55.942, 55.415 | 50.647, 51.136 | 14000 |
+| 255 | 1 | 152.628, 147.223 | 139.143, 133.611 | 5840 |
+| 255 | 4 | 149.052, 153.261 | 135.807, 134.477 | 14020 |
+
+`core.scene` independently replays the planned moves, validates the
+reported savings and checks protected rows across 4,096 generated cases
+and offsets through 32 rows. The standalone scene test passed ASan
+and UBSan. `core-tty-split-scroll` checks the exposed line numbers,
+then edits both retained regions. Both the Terminal and Cocoa executables
+passed that check under macOS kitty with `-nw`. The test observes the
+output stream. It does not verify screen pixels or network latency.
 
 ### Wide terminal compositions
 

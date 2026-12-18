@@ -3979,7 +3979,7 @@ extern void do_line_insertion_deletion_costs (struct frame *, const char *,
                                               const char *, const char *,
 					      const char *, const char *,
 					      const char *, int);
-void scrolling_1 (struct frame *, int, int, int, int *, int *, unsigned *,
+void scrolling_1 (struct frame *, int, int, int, int *, unsigned *,
                   unsigned *, int);
 
 /* Defined in frame.c */
