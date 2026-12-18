@@ -85,6 +85,7 @@ enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
   EmacsGlyphPage *current;
   NSUInteger allocations;
   size_t marginBudget, fillBudget;
+  struct emacs_background_cache backgrounds;
   struct emacs_wave_tile lastWave[2];
   /* Only a complete, byte-identical style is reusable across calls.
      A second use earns an immutable Metal buffer.  Bound new resource
@@ -662,6 +663,33 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
                   vertexCount:4 instanceCount:n];
     }
+}
+
+- (struct emacs_background_stats)drawBackgrounds:(const unsigned char *)pixels
+        stride:(size_t)stride serial:(uint64_t)serial changes:(const struct emacs_damage *)changes
+       regions:(struct emacs_regions *)regions encoder:(id<MTLRenderCommandEncoder>)encoder
+{
+  if (!solidPipeline || regions->width > UINT16_MAX || regions->height > UINT16_MAX)
+    return (struct emacs_background_stats){0};
+
+  uint32_t colors[EMACS_BACKGROUND_RUNS];
+  size_t first = regions->count;
+  struct emacs_background_stats stats = emacs_background_plan (
+    &backgrounds, serial, changes, encoder ? pixels : NULL, stride, 128 * 1024, regions, colors);
+  if (stats.count)
+    {
+      struct quad batch[EMACS_BACKGROUND_RUNS];
+      for (size_t i = 0; i < stats.count; ++i)
+        {
+          struct emacs_pixel_rect r = regions->drawn[first + i];
+          batch[i] = (struct quad){r.x, r.y, colors[i], r.width, r.height};
+        }
+      struct emacs_fill_stats fills = {0};
+      [self encodeFills:batch count:stats.count styles:NULL slots:0
+                   size:MTLSizeMake (regions->width, regions->height, 1)
+                encoder:encoder stats:&fills];
+    }
+  return stats;
 }
 
 /* Consecutive solid commands share one draw.  The pixel budget spans

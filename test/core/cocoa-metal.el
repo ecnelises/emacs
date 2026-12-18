@@ -12,7 +12,8 @@
   compared-tiles band-tiles partial-repeats texture-creates texture-hits async-flushes wave-replays retained-tiles
   seed-bytes paint-tiles changed-tiles surface-tiles full-paints full-repairs spare-uses spare-ready glyph-draws
   fill-batches style-slots style-reuses
-  surface-rects surface-pixels drawable-pixels surface-blits surface-draws visible)
+  surface-rects surface-pixels drawable-pixels surface-blits surface-draws
+  background-runs background-pixels background-scans visible)
 
 (defun core-metal-report-glyphs (label before after)
   "Report completed scene work between BEFORE and AFTER."
@@ -38,6 +39,13 @@
     (princ (format "%s surface %d/%d pixels %d rectangles %d blits %d draws\n"
                    label pixels total rects blits draws)
            'external-debugging-output)
+    (let ((runs (- (core-metal-background-runs after) (core-metal-background-runs before)))
+          (filled (- (core-metal-background-pixels after) (core-metal-background-pixels before)))
+          (scanned (- (core-metal-background-scans after) (core-metal-background-scans before))))
+      (princ (format "%s background %d pixels %d runs %d scanned\n" label filled runs scanned)
+             'external-debugging-output)
+      (unless (and (<= 0 filled (- total pixels)) (<= 0 scanned total))
+        (error "Invalid Metal background counters")))
     (unless (and (<= 0 pixels total) (<= 0 (+ blits draws) rects)
                  (eq (zerop rects) (zerop (+ blits draws))))
       (error "Invalid Metal surface counters"))))

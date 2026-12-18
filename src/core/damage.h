@@ -2,6 +2,7 @@
 #ifndef EMACS_CORE_DAMAGE_H
 #define EMACS_CORE_DAMAGE_H
 
+#include "regions.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -59,9 +60,30 @@ struct emacs_scroll_steps
   uint64_t dirty[EMACS_SCROLL_STRIPS];
 };
 
+/* Zero initialize per render queue.  A known zero color means mixed
+   or translucent pixels.  Never retains surface or scene pointers.  */
+struct emacs_background_cache
+{
+  uint64_t serial;
+  uint32_t width, height;
+  struct emacs_damage known;
+  uint32_t bgra[64][64];
+};
+enum { EMACS_BACKGROUND_RUNS = 16 };
+struct emacs_background_stats { size_t count, pixels, scanned; };
+
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Append disjoint opaque runs with matching COLORS.  CHANGES covers
+   every tile modified since SERIAL - 1 or is NULL for unknown damage.
+   BUDGET limits newly inspected pixels.  Keep serials nonzero.
+   Pass NULL pixels to invalidate without drawing or scanning.  */
+struct emacs_background_stats emacs_background_plan (
+  struct emacs_background_cache *, uint64_t serial, const struct emacs_damage *changes,
+  const void *pixels, size_t stride, size_t budget, struct emacs_regions *,
+  uint32_t colors[EMACS_BACKGROUND_RUNS]);
 
 /* Fold consecutive moves within one pending writer.  A result is a
    candidate only and must still be checked against final pixels.  */

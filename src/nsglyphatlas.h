@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-#include "core/regions.h"
+#include "core/damage.h"
 #import <CoreText/CoreText.h>
 #import <Metal/Metal.h>
 #import <simd/simd.h>
@@ -43,6 +43,10 @@ struct emacs_fill_stats
      count:(NSUInteger)count pixels:(const unsigned char *)pixels stride:(size_t)stride
       size:(MTLSize)size regions:(struct emacs_regions *)regions
    encoder:(id<MTLRenderCommandEncoder>)encoder;
+/* Reuse verified opaque areas after all scene and scroll reservations.  */
+- (struct emacs_background_stats)drawBackgrounds:(const unsigned char *)pixels
+        stride:(size_t)stride serial:(uint64_t)serial changes:(const struct emacs_damage *)changes
+       regions:(struct emacs_regions *)regions encoder:(id<MTLRenderCommandEncoder>)encoder;
 /* Finish an existing render pass with the disjoint complement of the
    scene and scroll regions.  Zero draws means the caller must blit.  */
 - (NSUInteger)drawSurface:(id<MTLTexture>)texture

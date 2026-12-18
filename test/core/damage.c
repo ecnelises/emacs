@@ -699,9 +699,103 @@ strip_edges (void)
   return 0;
 }
 
+static int
+background_runs (void)
+{
+  enum { w = 1021, h = 513, stride = 4 * w + 7 };
+  struct emacs_background_cache cache = {0};
+  struct emacs_damage changes = {0};
+  struct emacs_regions regions = {.width = w, .height = h};
+  uint32_t colors[EMACS_BACKGROUND_RUNS];
+  unsigned char *image = malloc (h * stride);
+  CHECK (image);
+  memset (image, 0xff, h * stride);
+  for (unsigned y = 0; y < h; ++y)
+    image[y * stride + 4 * w] = y;
+
+  // Unaligned rows and the partial last column can form one fill.
+  struct emacs_background_stats stats = emacs_background_plan (
+    &cache, 1, NULL, image, stride, SIZE_MAX, &regions, colors);
+  CHECK (stats.scanned == w * h && stats.pixels == w * h);
+  CHECK (stats.count == 1 && regions.count == 1 && colors[0] == UINT32_MAX);
+  regions.count = 0;
+  stats = emacs_background_plan (&cache, 2, &changes, image, stride, 0, &regions, colors);
+  CHECK (!stats.scanned && stats.count == 1 && stats.pixels == w * h);
+
+  // A blit-only offer invalidates its damage even without a pixel read.
+  regions.count = 0;
+  image[0] = 0;
+  changes.rows[0] = 1;
+  stats = emacs_background_plan (&cache, 3, &changes, NULL, stride, 0, &regions, colors);
+  CHECK (!stats.scanned && !stats.count && !regions.count);
+  changes.rows[0] = 0;
+  stats = emacs_background_plan (&cache, 4, &changes, image, stride, 0, &regions, colors);
+  CHECK (stats.pixels == w * h - 16 * 9 && !stats.scanned);
+  regions.count = 0;
+  stats = emacs_background_plan (&cache, 6, &changes, image, stride, 0, &regions, colors);
+  CHECK (!stats.pixels && !regions.count);
+  stats = emacs_background_plan (&cache, 7, &changes, image, stride, 143, &regions, colors);
+  CHECK (stats.scanned <= 143 && !stats.count);
+  stats = emacs_background_plan (&cache, 8, &changes, image, stride, SIZE_MAX, &regions, colors);
+  CHECK (stats.pixels == w * h - 16 * 9);
+  regions.count = 0;
+  stats = emacs_background_plan (&cache, 9, NULL, image, stride, 0, &regions, colors);
+  CHECK (!stats.pixels);
+
+  // Random damage, overdraw and missed offers.  Every claimed pixel
+  // must agree with the current image, even after a negative cache hit.
+  uint32_t seed = 71;
+  for (unsigned i = 0, serial = 10; i < 160; ++i)
+    {
+      serial += i % 13 == 0 ? 2 : 1;
+      memset (&changes, 0, sizeof changes);
+      for (unsigned j = 0; j < 7; ++j)
+        {
+          seed = seed * 1664525u + 1013904223u;
+          size_t x = seed % w, y = (seed >> 12) % h;
+          image[y * stride + x * 4 + j % 4] ^= 0x80;
+          emacs_damage_clip (&changes, w, emacs_damage_bands (h, y, y + 1), x, x + 1);
+        }
+      regions.count = 0;
+      struct emacs_pixel_rect occupied = {seed % (w - 32), (seed >> 8) % (h - 15), 32, 15};
+      CHECK (emacs_regions_add (&regions, occupied));
+      size_t budget = i % 5 ? 65536 : 0;
+      stats = emacs_background_plan (&cache, serial, &changes, image, stride,
+                                     budget, &regions, colors);
+      CHECK (stats.count <= EMACS_BACKGROUND_RUNS && stats.count + 1 == regions.count);
+      CHECK (stats.scanned <= budget);
+      size_t covered = 0;
+      for (size_t j = 0; j < stats.count; ++j)
+        {
+          struct emacs_pixel_rect r = regions.drawn[1 + j];
+          CHECK (colors[j] >> 24 == 255);
+          CHECK (r.x >= occupied.x + occupied.width || r.x + r.width <= occupied.x
+                 || r.y >= occupied.y + occupied.height || r.y + r.height <= occupied.y);
+          for (size_t y = r.y; y < r.y + r.height; ++y)
+            for (size_t x = r.x; x < r.x + r.width; ++x)
+              CHECK (!memcmp (image + stride * y + 4 * x, &colors[j], 4));
+          covered += r.width * r.height;
+        }
+      CHECK (covered == stats.pixels);
+      struct emacs_pixel_rect copies[EMACS_MAX_COPIES];
+      CHECK (emacs_regions_copies (&regions, copies) != SIZE_MAX);
+    }
+  // A new size cannot inherit coordinates from an older generation.
+  regions = (struct emacs_regions){.width = 1, .height = 1};
+  stats = emacs_background_plan (&cache, cache.serial + 1, &changes, image, 4, 0,
+                                 &regions, colors);
+  CHECK (!stats.count);
+  memset (image, 0x7f, 4);
+  stats = emacs_background_plan (&cache, cache.serial + 1, NULL, image, 4, 1, &regions, colors);
+  CHECK (!stats.count && stats.scanned == 1);
+  free (image);
+  return 0;
+}
+
 int
 main (void)
 {
+  CHECK (!background_runs ());
   struct emacs_damage clips = {0};
   emacs_damage_clip (&clips, 0, UINT64_MAX, 0, SIZE_MAX);
   emacs_damage_clip (&clips, 1024, 1, 32, 32);

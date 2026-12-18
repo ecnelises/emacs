@@ -94,6 +94,7 @@ copy_region (id<MTLBlitCommandEncoder> blit, id<MTLTexture> source,
   struct jank_frame trace;
   CFTimeInterval host;
   struct emacs_scroll_plan move;
+  struct emacs_damage changes;
 }
 @end
 @implementation EmacsMetalOffer
@@ -126,6 +127,7 @@ static NSUInteger repairErrors;
   struct emacs_scroll_steps steps;
   NSUInteger scrollCopies, scrollPixels, scrollWritten, scrollRequested, retainedTiles;
   struct emacs_fill_stats solid;
+  struct emacs_background_stats background;
   NSUInteger surfaceRects, surfacePixels, drawablePixels, surfaceBlits, surfaceDraws;
   id latest;
   EmacsMetalScene *latestScene;
@@ -390,7 +392,8 @@ static NSUInteger repairErrors;
            @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil), @(glyphDraws),
            @(solid.batches), @(solid.style_slots), @(solid.style_reuses),
            @(surfaceRects), @(surfacePixels), @(drawablePixels),
-           @(surfaceBlits), @(surfaceDraws)];
+           @(surfaceBlits), @(surfaceDraws),
+           @(background.count), @(background.pixels), @(background.scanned)];
 }
 
 static struct emacs_surface_layout
@@ -741,7 +744,12 @@ surface_layout (IOSurfaceRef surface)
             unchanged++;
         }
       else
-        [stale removeAllObjects];
+        {
+          [stale removeAllObjects];
+          /* Neither scroll retention nor cached colors can rely on
+             unchanged tiles when the previous surface was unreadable.  */
+          memset (&latestChanges, 0xff, sizeof latestChanges);
+        }
     }
   [stale setObject:[NSMutableData dataWithLength:sizeof (struct emacs_damage)]
             forKey:(__bridge id)writer];
@@ -889,6 +897,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   NSUInteger glyphCount = 0, draws = 0, mixed = 0, margins = 0, colors = 0, n = 0;
   MTLSize extent = MTLSizeMake (width, height, 1);
   struct emacs_fill_stats fills = {0};
+  struct emacs_background_stats reusedBackground = {0};
   BOOL hasScene = scene.count || scene.fillCount;
   if (hasScene && !atlas)
     atlas = [[EmacsGlyphAtlas alloc] initWithDevice:commands.device
@@ -956,8 +965,13 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       draws = atlas.glyphDraws;
       colors = atlas.colorGlyphs;
       margins = atlas.backdropPixels;
+      reusedBackground = [atlas drawBackgrounds:pixels stride:stride serial:serial
+                                         changes:&offer->changes regions:&regions encoder:encoder];
       IOSurfaceUnlock (surface, kIOSurfaceLockReadOnly, NULL);
     }
+  else if (atlas)
+    [atlas drawBackgrounds:NULL stride:stride serial:serial changes:&offer->changes
+                   regions:&regions encoder:nil];
 
   /* Rectangles may share rows and arrive in redisplay order.  A
      malformed plan falls back to the complete reference image.  */
@@ -975,6 +989,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
       accepted = 0;
       n = glyphCount = mixed = margins = colors = 0;
       fills = (struct emacs_fill_stats){0};
+      reusedBackground = (struct emacs_background_stats){0};
     }
   /* A fresh drawable has no usable previous contents.  Copy the
      unclaimed pixels in the same pass as the scene, without touching
@@ -1114,6 +1129,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->drawablePixels += width * height;
           self->surfaceBlits += blitCount;
           self->surfaceDraws += surfaceBatches;
+          self->background.count += reusedBackground.count;
+          self->background.pixels += reusedBackground.pixels;
+          self->background.scanned += reusedBackground.scanned;
           self->candidates += scene.count;
           self->drawnRuns += n;
           self->drawnGlyphs += glyphCount;
@@ -1165,6 +1183,7 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   packet->trace = latestTrace;
   packet->host = latestHost;
   packet->move = latestScroll;
+  packet->changes = latestChanges;
 
   EmacsMetalOffer *previous;
   BOOL room = busy.count < 2;

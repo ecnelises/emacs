@@ -621,6 +621,127 @@ emacs_damage_clip (emacs_damage *clips, size_t width, uint64_t bands,
     clips->rows[std::countr_zero (bands)] |= mask;
 }
 
+// A tile is reusable only if every backing pixel, including alpha,
+// matches the first.  Ignore row padding and accept unaligned surfaces.
+static uint32_t
+uniform_color (const unsigned char *p, size_t stride, size_t w, size_t h)
+{
+  uint32_t color;
+  std::memcpy (&color, p, 4);
+  if ((color >> 24) != 255 || std::memcmp (p, p + 4, (w - 1) * 4))
+    return 0;
+  for (size_t y = 1; y < h; ++y)
+    if (std::memcmp (p, p + y * stride, w * 4))
+      return 0;
+  return color;
+}
+
+emacs_background_stats
+emacs_background_plan (emacs_background_cache *cache, uint64_t serial,
+                       const emacs_damage *changes, const void *pixels,
+                       size_t stride, size_t budget, emacs_regions *regions,
+                       uint32_t colors[EMACS_BACKGROUND_RUNS])
+{
+  emacs_background_stats stats {};
+  const size_t width = regions->width, height = regions->height;
+  // A dropped offer breaks the chain of exact differences.  Forget
+  // even negative results since previously mixed tiles may now be solid.
+  const bool consecutive = changes && cache->serial && serial == cache->serial + 1
+    && width == cache->width && height == cache->height;
+  cache->width = width;
+  cache->height = height;
+  cache->serial = serial;
+  if (!consecutive)
+    cache->known = {};
+  else
+    for (size_t row = 0; row < 64; ++row)
+      cache->known.rows[row] &= ~changes->rows[row];
+
+  // An intervening frame with no render pass still invalidates changed
+  // tiles.  Its untouched neighbors need no new read on the next pass.
+  if (!pixels || !colors || !width || !height || stride / 4 < width
+      || stride > SIZE_MAX / height || regions->count >= EMACS_MAX_REGIONS)
+    return stats;
+
+  emacs_damage excluded {};
+  for (size_t i = 0; i < regions->count; ++i)
+    {
+      auto r = regions->drawn[i];
+      uint64_t bands = emacs_damage_bands (height, r.y, size_t (r.y) + r.height);
+      emacs_damage_clip (&excluded, width, bands, r.x, size_t (r.x) + r.width);
+    }
+
+  struct run { emacs_pixel_rect rect; uint32_t color; };
+  run candidates[64];
+  size_t count = 0;
+  const auto *src = static_cast<const unsigned char *> (pixels);
+  const grid g ({width, height, stride});
+  size_t step = g.tile_bytes / 4;
+  for (size_t y = 0, row = 0; y < height; y += g.tile_height, ++row)
+    {
+      size_t h = std::min (g.tile_height, height - y);
+      auto &known = cache->known.rows[row];
+      uint64_t dirty = consecutive ? changes->rows[row] : 0;
+      // Delay inspecting a newly changed tile until it survives a
+      // frame.  Continuous typing and scrolling should not rescan it.
+      uint64_t available = g.all & ~(excluded.rows[row] | dirty);
+      for (uint64_t todo = available & ~known; todo; todo &= todo - 1)
+        {
+          size_t col = std::countr_zero (todo), x = col * step;
+          size_t w = std::min (step, width - x);
+          if (w * h > budget)
+            break;
+          stats.scanned += w * h;
+          budget -= w * h;
+          cache->bgra[row][col] = uniform_color (src + y * stride + x * 4, stride, w, h);
+          known |= uint64_t (1) << col;
+        }
+
+      // One long run per band bounds the cost of fragmented text.
+      size_t left = 0, length = 0, start = 0, next = 0;
+      uint32_t color = 0, prev = 0;
+      for (uint64_t todo = available & known; todo; todo &= todo - 1)
+        {
+          size_t col = std::countr_zero (todo);
+          uint32_t c = cache->bgra[row][col];
+          if (c != prev || col != next)
+            start = col;
+          prev = c;
+          next = col + 1;
+          size_t span = std::min (width, (col + 1) * step) - start * step;
+          if (c && span > length)
+            left = start * step, length = span, color = c;
+        }
+      if (!length)
+        continue;
+      if (count)
+        {
+          auto &last = candidates[count - 1];
+          auto &r = last.rect;
+          if (last.color == color && r.x == left && r.width == length && r.y + r.height == y)
+            {
+              r.height += h;
+              continue;
+            }
+        }
+      candidates[count++] = {{uint32_t (left), uint32_t (y), uint32_t (length),
+                              uint32_t (h)}, color};
+    }
+
+  auto area = [] (const run &r) { return size_t (r.rect.width) * r.rect.height; };
+  std::sort (candidates, candidates + count,
+             [&] (const run &a, const run &b) { return area (a) > area (b); });
+  for (size_t i = 0; i < count && i < EMACS_BACKGROUND_RUNS; ++i)
+    {
+      const run &item = candidates[i];
+      if (!emacs_regions_add (regions, item.rect))
+        break;
+      colors[stats.count++] = item.color;
+      stats.pixels += area (item);
+    }
+  return stats;
+}
+
 uint64_t
 emacs_damage_take (emacs_damage *remaining, uint64_t *pending, uint64_t bands,
                    const emacs_damage *clips, emacs_damage *subset)

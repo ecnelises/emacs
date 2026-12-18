@@ -1085,6 +1085,11 @@
 (ert-deftest core-cocoa-metal-wave-replay ()
   (pcase-let ((`(,before ,after) (core-cocoa-measure-wave-replay)))
     (should (> (core-metal-wave-replays after) (core-metal-wave-replays before)))
+    ;; The untouched area below the decorated rows should amortize
+    ;; its classification over the repeated frames.
+    (let ((filled (- (core-metal-background-pixels after) (core-metal-background-pixels before)))
+          (scanned (- (core-metal-background-scans after) (core-metal-background-scans before))))
+      (should (> filled scanned)))
     ;; Each frame has several separate decoration and background holes.
     ;; Verify actual editor use in addition to the offscreen shader test.
     (let ((rects (- (core-metal-surface-rects after) (core-metal-surface-rects before)))
@@ -1465,7 +1470,7 @@
           (core-cocoa-measure-local-input))
       (set-frame-parameter nil 'internal-border-width border))))
 
-(defun core-cocoa-measure-local-input ()
+(defun core-cocoa-measure-local-input (&optional input)
   (save-window-excursion
     (delete-other-windows)
     (with-temp-buffer
@@ -1476,7 +1481,7 @@
       (goto-char 1)
       (forward-line 5)
       (forward-char 4)
-      (let ((start (point)) (keys "a中𠀀한文b"))
+      (let ((start (point)) (keys (or input "a中𠀀한文b")))
         (redisplay t)
         (core-cocoa-drain-atlas)
         (let ((before (core-cocoa-metal-probe)))

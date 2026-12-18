@@ -8173,6 +8173,39 @@ variation across processes do not establish a frame latency improvement.
 Ordinary input still reads most of the reference texture on the GPU.
 Visible 60 and 120 Hz presentation remains unverified.
 
+### Reusing opaque background tiles across Metal scenes
+
+Each drawable still needs complete coverage. The atlas remembers which
+tiles contain one opaque BGRA value and which contain mixed pixels. Each
+offer carries the damage since its predecessor. Even a copy-only pass
+invalidates changed tiles. A serial gap, missing damage or a size change
+discards all old classifications. An unreadable previous surface marks
+all tiles dirty.
+
+After glyph, decoration and scroll reservations, classify up to 131,072
+backing pixels per scene. Merge eligible tiles of the same color and
+reserve at most 16 rectangles for solid fills. The reference surface
+still supplies the complement. The private Cocoa probe adds
+`background-runs`, `background-pixels` and `background-scans` before
+`visible`. Public Elisp and Scheme interfaces are unchanged.
+
+Run the randomized tile checks and verify the drawable against the
+reference image with the following commands.
+
+```sh
+ctest --test-dir out/core -R '^core.damage$'
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+Compare `core-cocoa-metal-wave-replay` in isolation with the corresponding
+test at `6afdd5be319` using the same window size in verify mode. Across 21
+redraws, reference copies covered 32,791,080 of 50,950,368 pixels, down
+from 45,433,416. The new pass filled 12,642,336 pixels in 256 runs after
+classifying 493,552 pixels. Copy rectangles increased from 2,247 to
+2,782. Both runs produced identical pixel hashes and 336 wave replays.
+This measures copy coverage only. It does not establish a latency or
+total memory bandwidth improvement.
+
 ### Sub-line pixel scrolling
 
 When precision scrolling keeps the same window start, the selected GUI
