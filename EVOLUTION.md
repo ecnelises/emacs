@@ -997,7 +997,10 @@ for the benchmark, including the extra cost of first-time mixed cuts.
 Small consecutive insertions can also reuse the index from before a
 [typing group](BUFFER.md#typing-groups). The undo list supplies a grouping
 hint. The immutable version proves contiguity and exact inverse bounds.
-No undo format or Scheme API change is needed.
+Weak links let consecutive inverses restore earlier live indexes.
+Redo compares the inserted bytes with the candidate version before
+reusing it. Collection of an intermediate version can require ordinary
+page rebuilding again. No undo format or Scheme API change is needed.
 
 ### Whole-document restore
 

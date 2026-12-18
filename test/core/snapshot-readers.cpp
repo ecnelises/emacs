@@ -117,6 +117,12 @@ rewrite_branches ()
     emacs_rope_edit_range back {at, at + 1, nullptr, 0, 0};
     auto prior = own (emacs_rope_storage_edit (typed.get (), &back, false, &bytes));
     check (copy (prior) == copy (forked));
+    auto replay = own (emacs_rope_storage_edit (prior.get (), &key, false, &bytes));
+    check (copy (replay) == copy (typed));
+    unsigned char different = value + 1;
+    emacs_rope_edit_range alternate {at, at, &different, 1, 1};
+    auto sibling = own (emacs_rope_storage_edit (prior.get (), &alternate, false, &bytes));
+    check (copy (sibling) == copy (forked).insert (at, 1, different));
     check (emacs_rope_line_at (prior.get (), 60 * block, &origin)
            && origin == (value == 'd' ? 4u : 3u));
     auto current = own (emacs_rope_replace_range (rest.get (), at, at,

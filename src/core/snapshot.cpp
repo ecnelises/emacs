@@ -1218,8 +1218,20 @@ struct emacs_rope
   {
     size_t at;
     Index::Saved before;
+    std::weak_ptr<const Typing> prior;
   };
   std::shared_ptr<const Typing> typing;
+
+  // Only a successful inverse carries a forward candidate.  The group
+  // describes the exact insertion, but doesn't own its text.  Weak links
+  // in both directions prevent retaining a history of expired versions.
+  struct Replay
+  {
+    Index::Saved after;
+    std::shared_ptr<const Typing> group;
+    std::weak_ptr<const Replay> next;
+  };
+  std::shared_ptr<const Replay> replay;
 
   // Save only whole, undo-sized insertions.  The editor records smaller
   // deletions as strings and never requests a paired cut for them.
@@ -4028,8 +4040,33 @@ try
         && plan.characters == run->before.chars
         && run->before.restore (result->index))
       {
-        *allocated = sizeof *result;
+        result->typing = run->prior.lock ();
+        result->replay = std::make_shared<const emacs_rope::Replay> (
+          Index::Saved (source->index), run, source->replay);
+        *allocated = sizeof *result + sizeof (emacs_rope::Replay);
         return result.release ();
+      }
+
+    // An equal-sized branch may contain different bytes.  Compare the
+    // proposed insertion against the saved version before publishing it.
+    // External octets still go through the escaping builder below.
+    const auto &forward = source->replay;
+    if (forward && !unibyte && edit->start == edit->end
+        && edit->start == forward->group->at
+        && plan.characters == forward->after.chars
+        && edit->bytes == forward->after.length - source->index.bytes ()
+        && forward->after.restore (result->index))
+      {
+        size_t byte;
+        if (emacs_rope_byte_offset (result.get (), edit->start, &byte)
+            && matches_run (*result, byte, {edit->text, edit->bytes}))
+          {
+            result->typing = forward->group;
+            result->replay = forward->next.lock ();
+            *allocated = sizeof *result;
+            return result.release ();
+          }
+        result->index = Index {};
       }
     Editor editor {*source, *result, 0, 0, 0, {}};
     size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);
@@ -4046,7 +4083,7 @@ try
         else if (group == edit->start)
           {
             result->typing = std::make_shared<const emacs_rope::Typing> (
-              edit->start, Index::Saved (source->index));
+              edit->start, Index::Saved (source->index), run);
             *allocated += sizeof (emacs_rope::Typing);
           }
       }

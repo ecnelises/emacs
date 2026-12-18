@@ -91,9 +91,40 @@ typing_undo (void)
   struct emacs_rope_edit_range last = {3, 4, NULL, 0, 0};
   struct emacs_rope *prior = emacs_rope_storage_edit (split, &last, false, &n);
   CHECK (prior && emacs_rope_shared_pages (prior) == 1 && emacs_rope_has_byte8 (prior));
+  struct emacs_rope_edit_range initial = {2, 3, NULL, 0, 0};
+  struct emacs_rope *original = emacs_rope_storage_edit (prior, &initial, false, &n);
+  CHECK (original && emacs_rope_shared_pages (original) == 1);
+  CHECK (matches (original, text, sizeof text - 1));
+  // Replay the editor's encoded string, including an escaped octet.
+  const unsigned char encoded[] = {0xc1, 0xbf};
+  struct emacs_rope_edit_range replay = {2, 2, encoded, 2, 1};
+  struct emacs_rope *one = emacs_rope_storage_edit (original, &replay, false, &n);
+  CHECK (one && emacs_rope_shared_pages (one) == 1 && emacs_rope_has_byte8 (one));
+  struct emacs_rope *two = emacs_rope_storage_edit (one, &second, false, &n);
+  CHECK (two && emacs_rope_shared_pages (two) == 1);
+  const unsigned char full[] = "a界\301\277🙂\n𠀀b";
+  CHECK (matches (two, full, sizeof full - 1));
+  struct emacs_rope *again = emacs_rope_storage_edit (two, &last, false, &n);
+  CHECK (again && emacs_rope_shared_pages (again) == 1);
+  // The byte count, character count, offset and first three bytes match.
+  struct emacs_rope_edit_range sibling = {3, 3, (const unsigned char *) "🙃", 4, 1};
+  struct emacs_rope *forked = emacs_rope_storage_edit_grouped (one, &sibling, false, 3, &n);
+  CHECK (forked && matches (forked, (const unsigned char *) "a界\301\277🙃\n𠀀b",
+                           sizeof full - 1));
+  emacs_rope_release (forked);
+  emacs_rope_release (again);
+  emacs_rope_release (two);
+  emacs_rope_release (one);
   emacs_rope_release (prior);
   emacs_rope_release (split);
   emacs_rope_release (a);
+  // Both the forward target and intermediate record may now be gone.
+  one = emacs_rope_storage_edit (original, &replay, false, &n);
+  two = emacs_rope_storage_edit (one, &second, false, &n);
+  CHECK (two && matches (two, full, sizeof full - 1));
+  emacs_rope_release (two);
+  emacs_rope_release (one);
+  emacs_rope_release (original);
   struct emacs_rope_edit_range erase = {2, 4, NULL, 0, 0};
   struct emacs_rope *undo = emacs_rope_storage_edit (b, &erase, false, &n);
   CHECK (undo && emacs_rope_shared_pages (undo) == 1);

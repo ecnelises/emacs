@@ -1427,8 +1427,22 @@ An exact deletion starting at the saved offset and returning to the old
 character count can restore that index directly. The edit still creates
 a new revision and runs ordinary interval, marker and hook processing.
 An expired index, an intervening replacement or a partial inverse uses
-the usual edit builder. The optimization covers the current group only.
-Undoing earlier groups and replaying strings for redo may rebuild pages.
+the usual edit builder.
+
+Each typing record has a weak link to the prior group. A successful
+inverse recovers that group and records the later directory, its
+override and a link to the next redo candidate, all weak. The replay
+record owns the matching group metadata. Neither record owns text.
+Live intermediate versions allow repeated undo and redo to restore
+their indexes. Collection can break the sequence at any point.
+
+A redo candidate requires an insertion at the recorded character
+offset with the same scalar and byte counts. Before reuse the builder
+compares every proposed byte with the saved inserted range, even when
+a sibling branch differs only in the last byte. The comparison costs
+a lookup plus a scan of the insertion. Unibyte input requiring escape
+conversion follows the normal builder. Replaying a string still runs
+the editor's ordinary property restoration and hooks.
 
 Run the Terminal editor with `-Q --batch -l test/core/transaction-benchmark.el
 --eval '(core-benchmark-typing-undo 128 8)'`, also using 1 instead of 8.
@@ -1442,6 +1456,23 @@ ran in old/new/new/old order. They exclude redisplay and command dispatch.
 |---|---|---|
 | 1 | 9 / 4, 9 / 4 | 8 / 1, 8 / 1 |
 | 8 | 33 / 4, 34 / 4 | 27 / 1, 27 / 1 |
+
+For repeated undo and redo, run the same command with
+`(core-benchmark-typing-history 128 32)`. Each process measures 31
+trials with 32 separate two-character groups at distributed positions.
+Undo reverses all 32 groups and one inverse batch redoes them. The
+test compares the first redo and final undo against complete snapshots.
+Automatic GC is deferred. The table reports total median microseconds
+per batch in two processes per build, in old/new/new/old order.
+
+| Build | Undo µs | Redo µs |
+|---|---|---|
+| 1286f2d12ec | 179, 173 | 195, 193 |
+| Weak links and checked replay | 20, 20 | 25, 24 |
+
+These timings require live indexes and exclude redisplay. An editor
+regression separately forces GC before undo and redo to check text,
+properties, hooks, markers, revision advancement and narrowing.
 
 ### Interior deletion and restoration
 
