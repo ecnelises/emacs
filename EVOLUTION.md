@@ -5303,7 +5303,42 @@ opaque rectangles per frame alongside glyph runs. It converts the color
 to target BGRA and seals the backing-pixel bounds and role in the C++23
 scene. No NSColor or graphics context crosses the queue boundary.
 Candidates include cleared areas, stretch backgrounds, bar cursors,
-solid underlines, overlines and strike-throughs.
+solid underlines, overlines, strike-throughs, dotted and dashed
+underlines, simple face boxes and hollow cursors.
+
+The recorder splits outlines into disjoint strips, assigning corners to
+the horizontal edges. A patterned underline uses one rectangle regardless
+of length. The validation pass checks alternating runs in absolute backing
+coordinates, including partial first and last runs. Each dot spans one
+line thickness and each dash spans three. Gaps must share one opaque
+color. When at least one pattern passes, a fragment shader selects ink
+or gap by backing x and handles solid instances in the same draw. An
+opaque BGRA word has its high byte set to 255, leaving small integers
+available as indices into the per-batch style table. Solid-only batches
+keep the original pipeline. No Elisp or Scheme migration is required.
+
+On macOS arm64, compare `19785d7f9d4` with this change using the same
+new test file and each build's matching probe. The old renderer prints
+its counters before failing the new coverage assertions.
+
+```sh
+EMACS_COCOA_METAL=verify out/cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs \
+  -Q --no-splash -l "$PWD/out/cocoa/libcocoa_input_probe.so" \
+  -l "$PWD/test/core/cocoa-smoke.el" \
+  --eval "(let ((s (ert-run-tests-batch 'core-cocoa-metal-patterns))) (kill-emacs (ert-stats-completed-unexpected s)))"
+EMACS_BENCH_SCROLL_LINES=3 cmake --build out/cocoa --target bench-cocoa-scroll
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+Eleven forced redraws changed from zero accepted decorations and cursor
+edges to 66 decorations and 44 cursor edges. Median main-thread redraw
+time excluding the wait for readback was 5.419 vs 3.238 ms in the isolated
+test. The validation-layer suite checked 277 frames with no mismatches.
+The display was asleep and skipped all presentations. Three-line atlas
+scrolling (120 steps, 597 × 508) had mixed main-thread results. At 60 Hz
+P50/P95 went from 2.091/3.442 to 2.597/3.555 ms and at 120 Hz from
+1.153/2.019 to 1.094/1.412 ms. These single runs establish coverage,
+with insufficient evidence for a general speedup or visible latency gain.
 
 The renderer checks up to 262,144 pixels per frame, with at most 65,536
 per candidate. Every pixel must agree with the final Cocoa raster.
@@ -6389,7 +6424,7 @@ There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
    half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
    damage based on actual writes and independent in-flight resources.
    Extend sparse terminal writes to composed cells and shifted suffixes.
-   Extend native Metal drawing to decorations while preserving the order
+   Extend native Metal drawing to wavy underlines and relief while preserving the order
    of fills and glyphs. Compare full redraws and
    latency with Cocoa before switching.
 6. Test reviewed saves, draft recovery and idle notifications over SSH

@@ -35,6 +35,12 @@ bool emacs_regions_add_solid (struct emacs_regions *, struct emacs_pixel_rect,
                               uint32_t bgra, const unsigned char *pixels,
                               size_t stride);
 
+/* Validate alternating SEGMENT-wide runs.  Set GAP only on success.  */
+bool emacs_regions_add_pattern (struct emacs_regions *, struct emacs_pixel_rect,
+                                uint32_t ink, uint32_t segment,
+                                const unsigned char *pixels, size_t stride,
+                                uint32_t *gap);
+
 /* INK has already passed coverage validation.  Reserve OUTER only if
    its margins are solid.  Charge the scan even when a pixel differs.  */
 bool emacs_regions_add_backdrop (struct emacs_regions *, struct emacs_pixel_rect outer,

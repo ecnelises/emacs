@@ -76,6 +76,42 @@ emacs_regions_add_solid (emacs_regions *plan, emacs_pixel_rect r,
 }
 
 bool
+emacs_regions_add_pattern (emacs_regions *plan, emacs_pixel_rect r,
+                           uint32_t ink, uint32_t segment,
+                           const unsigned char *pixels, size_t stride,
+                           uint32_t *gap)
+{
+  if (!pixels || !gap || !segment || (ink >> 24) != 255 || !fits (*plan, r)
+      || stride / 4 < plan->width || stride > SIZE_MAX / plan->height
+      || plan->count >= EMACS_MAX_REGIONS)
+    return false;
+
+  /* Cocoa phases dashes by the glyph string's absolute x position.  */
+  uint32_t background = 0;
+  bool saw_ink = false;
+  for (uint32_t x = r.x, end = r.x + r.width; x < end; )
+    {
+      uint32_t length = std::min (end - x, segment - x % segment);
+      bool space = (x / segment) & 1;
+      if (space && !background)
+        {
+          std::memcpy (&background, pixels + size_t (r.y) * stride + size_t (x) * 4, 4);
+          if ((background >> 24) != 255)
+            return false;
+        }
+      if (!solid_pixels ({x, r.y, length, r.height}, space ? background : ink,
+                         pixels, stride))
+        return false;
+      saw_ink |= !space;
+      x += length;
+    }
+  if (!saw_ink || !background || !emacs_regions_add (plan, r))
+    return false;
+  *gap = background;
+  return true;
+}
+
+bool
 emacs_regions_add_backdrop (emacs_regions *plan, emacs_pixel_rect outer,
                             emacs_pixel_rect ink, uint32_t bgra,
                             const unsigned char *pixels, size_t stride, size_t *budget)

@@ -1160,7 +1160,7 @@ ns_note_write (struct frame *f, NSRect rect)
 
 #if defined EMACS_CORE && defined NS_IMPL_COCOA && MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
 static void
-ns_record_solid (struct frame *f, NSRect rect, NSColor *color,
+ns_record_fill (struct frame *f, NSRect rect, NSColor *color,
                  enum emacs_fill_kind kind)
 {
   EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
@@ -1170,8 +1170,32 @@ ns_record_solid (struct frame *f, NSRect rect, NSColor *color,
     [recorder fill:rect color:color.CGColor kind:kind
              scale:layer.contentsScale context:ctx];
 }
+
+/* Reserve corners once so the four sides can be replayed independently.  */
+static void
+ns_record_outline (struct frame *f, NSRect r, CGFloat h, CGFloat v,
+                   NSColor *color, bool left, bool right, bool cursor)
+{
+  EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
+  CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+  EmacsMetalRecorder *recorder = [layer glyphRunsForContext:ctx];
+  if (!recorder || !color || NSHeight (r) < 2 * h || NSWidth (r) < 2 * v)
+    return;
+  NSRect sides[4] = {
+    NSMakeRect (NSMinX (r), NSMinY (r), NSWidth (r), h),
+    NSMakeRect (NSMinX (r), NSMaxY (r) - h, NSWidth (r), h),
+    NSMakeRect (NSMinX (r), NSMinY (r) + h, v, NSHeight (r) - 2 * h),
+    NSMakeRect (NSMaxX (r) - v, NSMinY (r) + h, v, NSHeight (r) - 2 * h)
+  };
+  CGColorRef ink = color.CGColor;
+  enum emacs_fill_kind kind = cursor ? EMACS_FILL_CURSOR : EMACS_FILL_DECORATION;
+  for (int i = 0; i < 4; ++i)
+    if ((i != 2 || left) && (i != 3 || right) && !NSIsEmptyRect (sides[i]))
+      [recorder fill:sides[i] color:ink kind:kind scale:layer.contentsScale context:ctx];
+}
 #else
-# define ns_record_solid(...) ((void) 0)
+# define ns_record_outline(...) ((void) 0)
+# define ns_record_fill(...) ((void) 0)
 #endif
 
 static void
@@ -2813,7 +2837,7 @@ ns_clear_frame_area (struct frame *f, int x, int y, int width, int height)
   NSColor *background = [NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)];
   [background set];
   NSRectFill (r);
-  ns_record_solid (f, r, background, EMACS_FILL_BACKGROUND);
+  ns_record_fill (f, r, background, EMACS_FILL_BACKGROUND);
 
   ns_unfocus (f);
   return;
@@ -3410,12 +3434,13 @@ ns_draw_window_cursor (struct window *w, struct glyph_row *glyph_row,
     case HOLLOW_BOX_CURSOR:
       /* This works like it does in PostScript, not X Windows.  */
       [NSBezierPath strokeRect: NSInsetRect (r, 0.5, 0.5)];
+      ns_record_outline (f, r, 1, 1, FRAME_CURSOR_COLOR (f), true, true, true);
       [ctx restoreGraphicsState];
       break;
     case HBAR_CURSOR:
     case BAR_CURSOR:
       NSRectFill (r);
-      ns_record_solid (f, r, FRAME_CURSOR_COLOR (f), EMACS_FILL_CURSOR);
+      ns_record_fill (f, r, FRAME_CURSOR_COLOR (f), EMACS_FILL_CURSOR);
       [ctx restoreGraphicsState];
       break;
     }
@@ -3632,7 +3657,7 @@ ns_fill_underline (struct glyph_string *s, enum face_underline_type style,
     case FACE_UNDERLINE_DOUBLE_LINE:
       rect = NSMakeRect (s->x, s->ybase + position, s->width, thickness);
       NSRectFill (rect);
-      ns_record_solid (s->f, rect, color, EMACS_FILL_DECORATION);
+      ns_record_fill (s->f, rect, color, EMACS_FILL_DECORATION);
       break;
 
     case FACE_UNDERLINE_DOTS:
@@ -3641,6 +3666,9 @@ ns_fill_underline (struct glyph_string *s, enum face_underline_type style,
 
     case FACE_UNDERLINE_DASHES:
       ns_draw_dash (s, s->width, segment, position, thickness);
+      rect = NSMakeRect (s->x, s->ybase + position, s->width, thickness);
+      ns_record_fill (s->f, rect, color, style == FACE_UNDERLINE_DOTS
+                      ? EMACS_FILL_DOTS : EMACS_FILL_DASHES);
       break;
 
     case FACE_NO_UNDERLINE:
@@ -3784,7 +3812,7 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
         }
 
       NSRectFill (r);
-      ns_record_solid (s->f, r, color, EMACS_FILL_DECORATION);
+      ns_record_fill (s->f, r, color, EMACS_FILL_DECORATION);
     }
 
   /* Do strike-through.  We follow other terms for thickness and
@@ -3813,12 +3841,13 @@ ns_draw_text_decoration (struct glyph_string *s, struct face *face,
         }
 
       NSRectFill (r);
-      ns_record_solid (s->f, r, color, EMACS_FILL_DECORATION);
+      ns_record_fill (s->f, r, color, EMACS_FILL_DECORATION);
     }
 }
 
 static void
-ns_draw_box (NSRect r, CGFloat hthickness, CGFloat vthickness,
+ns_draw_box (struct frame *f, bool cursor, NSRect r,
+             CGFloat hthickness, CGFloat vthickness,
              NSColor *col, char left_p, char right_p)
 /* --------------------------------------------------------------------------
     Draw an unfilled rect inside r, optionally leaving left and/or right open.
@@ -3847,6 +3876,7 @@ ns_draw_box (NSRect r, CGFloat hthickness, CGFloat vthickness,
       s.origin.x += r.size.width - vthickness;
       NSRectFill (s);
     }
+  ns_record_outline (f, r, hthickness, vthickness, col, left_p, right_p, cursor);
 }
 
 /* Set up colors for the relief lines around glyph string S.  */
@@ -4087,7 +4117,7 @@ ns_dumpglyphs_box_or_relief (struct glyph_string *s)
   /* TODO: Sometimes box_color is 0 and this seems wrong; should investigate.  */
   if (s->face->box == FACE_SIMPLE_BOX && s->face->box_color)
     {
-      ns_draw_box (r, abs (hthickness), abs (vthickness),
+      ns_draw_box (s->f, false, r, abs (hthickness), abs (vthickness),
                    [NSColor colorWithUnsignedLong:face->box_color],
                    left_p, right_p);
     }
@@ -4398,7 +4428,7 @@ ns_dumpglyphs_image (struct glyph_string *s, NSRect r)
     {
       int thickness = abs (s->img->relief);
       if (thickness == 0) thickness = 1;
-      ns_draw_box (br, thickness, thickness,
+      ns_draw_box (s->f, true, br, thickness, thickness,
 		   FRAME_CURSOR_COLOR (s->f), 1, 1);
     }
 }
@@ -4542,7 +4572,7 @@ ns_draw_stretch_glyph_string (struct glyph_string *s, bool defer_decoration)
           [solid set];
           NSRectFill (area);
           if (solid)
-            ns_record_solid (s->f, area, solid,
+            ns_record_fill (s->f, area, solid,
                              s->hl == DRAW_CURSOR ? EMACS_FILL_CURSOR
                              : EMACS_FILL_BACKGROUND);
 	}
@@ -4618,7 +4648,7 @@ ns_draw_composite_glyph_string_foreground (struct glyph_string *s)
       if (s->cmp_from == 0)
         {
           NSRect r = NSMakeRect (s->x, s->y, s->width-1, s->height -1);
-          ns_draw_box (r, 1, 1, FRAME_CURSOR_COLOR (s->f), 1, 1);
+          ns_draw_box (s->f, false, r, 1, 1, FRAME_CURSOR_COLOR (s->f), 1, 1);
         }
     }
   else if (! s->first_glyph->u.cmp.automatic)
@@ -4751,7 +4781,7 @@ ns_draw_glyphless_glyph_string_foreground (struct glyph_string *s)
 				 false);
 	}
       if (glyph->u.glyphless.method != GLYPHLESS_DISPLAY_THIN_SPACE)
-        ns_draw_box (NSMakeRect (x, s->ybase - glyph->ascent,
+        ns_draw_box (s->f, false, NSMakeRect (x, s->ybase - glyph->ascent,
                                  glyph->pixel_width - 1,
                                  glyph->ascent + glyph->descent - 1),
                      1, 1,

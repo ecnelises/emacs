@@ -9,7 +9,9 @@
    eligible for independent replay only if final pixels still match.  */
 enum emacs_fill_kind
 {
-  EMACS_FILL_BACKGROUND, EMACS_FILL_DECORATION, EMACS_FILL_CURSOR
+  EMACS_FILL_BACKGROUND, EMACS_FILL_DECORATION, EMACS_FILL_CURSOR,
+  /* Alternating ink and background anchored at backing pixel x = 0.  */
+  EMACS_FILL_DOTS, EMACS_FILL_DASHES
 };
 
 struct emacs_scene_fill

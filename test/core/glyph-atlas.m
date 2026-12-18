@@ -160,7 +160,9 @@ exercise (void)
   struct emacs_scene_fill solids[] = {
     {{0, 0, 3, 11}, 0xff123456, EMACS_FILL_CURSOR},
     {{width - 13, height - 1, 13, 1}, 0xff9876ab, EMACS_FILL_DECORATION},
-    {{8, 4, 2, 1}, 0xff010203, EMACS_FILL_BACKGROUND}
+    {{8, 4, 2, 1}, 0xff010203, EMACS_FILL_BACKGROUND},
+    {{5, 14, 239, 2}, 0xffee8811, EMACS_FILL_DOTS},
+    {{9, 21, 240, 3}, 0xff2299dd, EMACS_FILL_DASHES}
   };
   uint32_t expected[height][width] = {0};
   for (int y = 0; y < 11; ++y)
@@ -169,6 +171,14 @@ exercise (void)
   for (int x = width - 13; x < width; ++x)
     expected[height - 1][x] = solids[1].bgra;
   expected[4][8] = solids[2].bgra;
+  for (int i = 3; i <= 4; ++i)
+    {
+      struct emacs_pixel_rect r = solids[i].rect;
+      unsigned segment = i == 3 ? 2 : 9;
+      for (unsigned y = r.y; y < r.y + r.height; ++y)
+        for (unsigned x = r.x; x < r.x + r.width; ++x)
+          expected[y][x] = x / segment % 2 ? 0xffe2d134 : solids[i].bgra;
+    }
   struct emacs_regions regions = {.width = width, .height = height};
   /* Unmatched backgrounds also cost validation work.  Separate batches
      must not restart the frame budget.  The cursor fits on the next frame.  */
@@ -182,11 +192,11 @@ exercise (void)
     size:size regions:&regions encoder:encoder];
   CHECK (!exhausted.cursors && !regions.count);
   [atlas beginFrame];
-  struct emacs_fill_stats stats = [atlas drawFills:solids count:3
+  struct emacs_fill_stats stats = [atlas drawFills:solids count:5
     pixels:(const unsigned char *)expected stride:sizeof expected[0]
     size:size regions:&regions encoder:encoder];
-  CHECK (stats.cursors == 1 && stats.decorations == 1 && !stats.backgrounds);
-  CHECK (regions.count == 2 && !atlas.pages);
+  CHECK (stats.cursors == 1 && stats.decorations == 3 && !stats.backgrounds);
+  CHECK (regions.count == 4 && !atlas.pages);
   [encoder endEncoding];
   id<MTLBuffer> result = [device newBufferWithLength:sizeof expected
                                             options:MTLResourceStorageModeShared];

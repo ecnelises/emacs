@@ -757,6 +757,35 @@
               (should (= (core-metal-checked restored)
                          (core-metal-completed restored))))))))))
 
+(ert-deftest core-cocoa-metal-patterns ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type 'hollow mode-line-format nil)
+      (insert "     \n")
+      (dolist (face '((:underline (:style dots :color "black"))
+                      (:underline (:style dashes :color "red"))
+                      (:box (:line-width 1 :color "blue"))))
+        (insert "   " (propertize "                    " 'face face) "\n"))
+      (goto-char 2)
+      (redisplay t)
+      (let ((before (core-cocoa-drain-atlas)) samples after)
+        (dotimes (_ 11)
+          (let ((start (float-time)))
+            (redraw-frame)
+            (redisplay t)
+            (push (* 1000 (- (float-time) start)) samples))
+          (setq after (core-cocoa-drain-atlas (or after before))))
+        (let ((lines (- (core-metal-decorations after) (core-metal-decorations before)))
+              (edges (- (core-metal-cursors after) (core-metal-cursors before))))
+          (princ (format "Metal patterns %d decorations, %d cursor edges, median %.3f ms\n"
+                         lines edges (nth 5 (sort samples #'<))) 'external-debugging-output)
+          (should (>= lines (* 11 6)))
+          (should (>= edges (* 11 4)))
+          (when (equal (getenv "EMACS_COCOA_METAL") "verify")
+            (should (= (core-metal-checked after) (core-metal-completed after)))))))))
+
 (ert-deftest core-cocoa-metal-solids ()
   (save-window-excursion
     (delete-other-windows)
@@ -1846,6 +1875,7 @@
                           '(core-cocoa-window-atlas core-cocoa-mixed-window-atlas
                             core-cocoa-color-atlas
                             core-cocoa-metal-region core-cocoa-metal-solids
+                            core-cocoa-metal-patterns
                             core-cocoa-forced-row-reuse
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))

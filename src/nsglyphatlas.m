@@ -24,6 +24,13 @@ static NSString *const shader =
   " return {float4(p.x*2-1, 1-p.y*2, 0, 1), uv, q[j].offset}; }\n"
   "fragment float4 solid_fragment(V v [[stage_in]]) {"
   " return float4(as_type<uchar4>(v.base).bgra) / 255.0f; }\n"
+  "fragment float4 pattern_fragment(V v [[stage_in]],"
+  " constant uint4 *styles [[buffer(0)]]) {"
+  " uint c = v.base;"
+  " if ((c >> 24) == 0) {"
+  "   uint4 p = styles[c];"
+  "   c = ((uint(v.position.x) / p.z) & 1u) ? p.y : p.x; }"
+  " return float4(as_type<uchar4>(c).bgra) / 255.0f; }\n"
   "fragment float4 color_fragment(V v [[stage_in]],"
   " device const uchar4 *page [[buffer(0)]], constant uint &side [[buffer(2)]]) {"
   " uint2 xy = uint2(v.uv);"
@@ -56,7 +63,7 @@ static NSString *const shader =
 
 @implementation EmacsGlyphAtlas
 {
-  id<MTLRenderPipelineState> pipeline, solidPipeline, colorPipeline;
+  id<MTLRenderPipelineState> pipeline, solidPipeline, patternPipeline, colorPipeline;
   id colorSpace;
   NSMutableArray<EmacsGlyphPage *> *pool;
   EmacsGlyphPage *current;
@@ -105,6 +112,8 @@ static NSString *const shader =
   desc.fragmentFunction = [library newFunctionWithName:@"solid_fragment"];
   target.blendingEnabled = NO;
   solidPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
+  desc.fragmentFunction = [library newFunctionWithName:@"pattern_fragment"];
+  patternPipeline = [device newRenderPipelineStateWithDescriptor:desc error:&error];
   pool = [NSMutableArray arrayWithCapacity:pageLimit];
   return self;
 }
@@ -536,7 +545,8 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   if (!solidPipeline || !encoder)
     return stats;
   struct quad batch[EMACS_MAX_REGIONS];
-  NSUInteger n = 0;
+  vector_uint4 styles[EMACS_MAX_REGIONS];
+  NSUInteger n = 0, patterns = 0;
   for (NSUInteger i = 0; i < count && regions->count < EMACS_MAX_REGIONS; ++i)
     {
       struct emacs_pixel_rect r = fills[i].rect;
@@ -544,12 +554,26 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
       if (area > fillBudget)
         continue;
       fillBudget -= area;
-      if (!emacs_regions_add_solid (regions, r, fills[i].bgra, pixels, stride))
+      uint32_t value = fills[i].bgra;
+      if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
+        {
+          uint32_t gap, segment = r.height * (fills[i].kind == EMACS_FILL_DOTS ? 1 : 3);
+          if (!patternPipeline
+              || !emacs_regions_add_pattern (regions, r, value, segment,
+                                              pixels, stride, &gap))
+            continue;
+          /* Opaque colors have alpha 255.  Indices have a zero high byte.  */
+          styles[patterns] = (vector_uint4){value, gap, segment, 0};
+          value = patterns++;
+        }
+      else if (!emacs_regions_add_solid (regions, r, value, pixels, stride))
         continue;
-      batch[n++] = (struct quad){r.x, r.y, fills[i].bgra, r.width, r.height};
+      batch[n++] = (struct quad){r.x, r.y, value, r.width, r.height};
       switch (fills[i].kind)
         {
         case EMACS_FILL_BACKGROUND: ++stats.backgrounds; break;
+        case EMACS_FILL_DOTS:
+        case EMACS_FILL_DASHES:
         case EMACS_FILL_DECORATION: ++stats.decorations; break;
         case EMACS_FILL_CURSOR: ++stats.cursors; break;
         }
@@ -557,7 +581,9 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   if (n)
     {
       vector_float2 extent = {size.width, size.height};
-      [encoder setRenderPipelineState:solidPipeline];
+      [encoder setRenderPipelineState:patterns ? patternPipeline : solidPipeline];
+      if (patterns)
+        [encoder setFragmentBytes:styles length:sizeof *styles * patterns atIndex:0];
       [encoder setScissorRect:(MTLScissorRect){0, 0, size.width, size.height}];
       [encoder setVertexBytes:batch length:sizeof *batch * n atIndex:0];
       [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];

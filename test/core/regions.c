@@ -37,6 +37,43 @@ next_value (void)
 int
 main (void)
 {
+  for (unsigned scale = 1; scale <= 3; ++scale)
+    for (unsigned segment = scale; segment <= 3 * scale; segment += 2 * scale)
+      {
+        struct emacs_regions plan = {.width = 48, .height = 5};
+        struct emacs_pixel_rect line = {5, 1, 41, scale};
+        uint32_t image[5][51] = {0}, ink = 0xffabcdef, gap = 0;
+        unsigned char *pixels = (unsigned char *)image;
+        size_t stride = sizeof image[0];
+        for (unsigned y = 1; y <= scale; ++y)
+          for (unsigned x = 5; x < 46; ++x)
+            image[y][x] = x / segment % 2 ? 0xff112233 : ink;
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, 0, pixels, stride, &gap));
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, 48, &gap));
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, SIZE_MAX, &gap));
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink + 1, segment, pixels, stride, &gap));
+        /* Corrupt the last visible space, then make every space translucent.  */
+        unsigned last = 45;
+        while (!(last / segment % 2))
+          --last;
+        image[scale][last]++;
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
+        image[scale][last]--;
+        CHECK (!gap && !plan.count);
+        CHECK (emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
+        CHECK (gap == 0xff112233 && plan.count == 1 && !check_cover (&plan));
+        gap = 0;
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
+        CHECK (!gap && plan.count == 1);
+        plan.count = 0;
+        for (unsigned y = 1; y <= scale; ++y)
+          for (unsigned x = 5; x < 46; ++x)
+            if (x / segment % 2)
+              image[y][x] = 0xaa112233;
+        CHECK (!emacs_regions_add_pattern (&plan, line, ink, segment, pixels, stride, &gap));
+        CHECK (!gap && !plan.count);
+      }
+
   struct emacs_regions solid = {.width = 4, .height = 3};
   const struct emacs_pixel_rect bar = {1, 1, 2, 2};
   uint32_t data[3][6] = {{0}, {0, 0xff123456, 0xff123456}, {0, 0xff123456, 0}};
