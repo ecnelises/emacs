@@ -1953,6 +1953,12 @@ substitution (void)
   const unsigned char a[] = "a", lf[] = "\n", bad[] = {0xff};
   struct emacs_rope *base = emacs_rope_capture (NULL, n, text, n, NULL, 0, &allocated);
   CHECK (base && emacs_rope_find_scalar (base, 2, n, a, 1) == n - 2);
+  CHECK (emacs_rope_find_scalar_run (base, 1, n, text + 2, 1, &after) == 2
+         && after == n - 2);
+  CHECK (emacs_rope_find_scalar_run (base, 1, n - 3, text + 2, 1, &after) == 2
+         && after == n - 3);
+  CHECK (emacs_rope_find_scalar_run (base, 2, n - 2, a, 1, &after) == n - 2
+         && after == n - 2);
   CHECK (!emacs_rope_substitute (base, 0, n, a, bad, 1, &first, &after, &allocated));
   CHECK (!emacs_rope_substitute (base, 0, n + 1, a, lf, 1, &first, &after, &allocated));
   struct emacs_rope *next = emacs_rope_substitute (base, 1, n - 1, a, lf, 1,

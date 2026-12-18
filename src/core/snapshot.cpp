@@ -2314,6 +2314,15 @@ size_t
 emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
                         const unsigned char *from, size_t width)
 {
+  return emacs_rope_find_scalar_run (source, start, end, from, width, nullptr);
+}
+
+size_t
+emacs_rope_find_scalar_run (const emacs_rope *source, size_t start, size_t end,
+                             const unsigned char *from, size_t width, size_t *after)
+{
+  if (after)
+    *after = end;
   size_t remaining = 1;
   if (!source || !from || !width || end > source->index.bytes ()
       || !consume ({from, width}, remaining, nullptr, true))
@@ -2325,7 +2334,27 @@ emacs_rope_find_scalar (const emacs_rope *source, size_t start, size_t end,
       n = std::min (n, end - start);
       size_t hit = find_scalar ({data, n}, 0, n, {from, width});
       if (hit < n)
-        return start + hit;
+        {
+          size_t first = start + hit;
+          if (!after)
+            return first;
+          // A run can span any number of complete leaves.  Stop at a
+          // clipped final scalar even if its leading bytes match.
+          size_t i = hit + width;
+          for (;;)
+            {
+              while (n - i >= width && !std::memcmp (data + i, from, width))
+                i += width;
+              start += i;
+              if (i != n || start == end)
+                break;
+              data = emacs_rope_span (source, start, &n);
+              n = std::min (n, end - start);
+              i = 0;
+            }
+          *after = start;
+          return first;
+        }
       start += n;
     }
   return end;

@@ -4,6 +4,8 @@
 
 #include "core/snapshot.h"
 
+extern void record_substitution_run (ptrdiff_t, ptrdiff_t, int, int);
+
 /* Editor thread only.  May allocate a range index for restricted input.  */
 extern const struct emacs_rope *snapshot_exact_rope (Lisp_Object);
 

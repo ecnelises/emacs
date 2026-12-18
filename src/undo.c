@@ -302,6 +302,21 @@ record_scalar_change (ptrdiff_t beg, ptrdiff_t byte, ptrdiff_t width)
 }
 
 #ifdef EMACS_CORE
+/* An equal-width substitution leaves markers and properties in place.
+   Replay its inverse over exactly the matches, never across intervening
+   text that already contained the replacement character.  */
+void
+record_substitution_run (ptrdiff_t beg, ptrdiff_t end, int from, int to)
+{
+  prepare_record ();
+  record_point (-1);
+  Lisp_Object start = make_fixnum (beg), stop = make_fixnum (end);
+  Lisp_Object entry = CALLN (Flist, Qapply, make_fixnum (0), start, stop,
+                             Qsubst_char_in_region, start, stop,
+                             make_fixnum (to), make_fixnum (from));
+  bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
+}
+
 /* Walk the two frozen versions in scalar lockstep.  A width change
    shifts subsequent byte offsets, even when the total size is unchanged.
    Keep replace_range's undo order for those edits and skip shared runs.
@@ -447,6 +462,14 @@ undo_entry_size (Lisp_Object elt)
       if (STRINGP (text))
         size += sizeof (struct Lisp_String) - 1 + SCHARS (text);
 #ifdef EMACS_CORE
+      else if (EQ (text, Qapply))
+        {
+          /* Count the fixed substitution record.  Bound the walk for
+             arbitrary user-supplied (possibly circular) argument lists.  */
+          Lisp_Object args = XCDR (elt);
+          for (int i = 0; i < 8 && CONSP (args); ++i, args = XCDR (args))
+            size += sizeof (struct Lisp_Cons);
+        }
       else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT)
                || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
         {
@@ -594,6 +617,7 @@ syms_of_undo (void)
 
   /* Marker for function call undo list elements.  */
   DEFSYM (Qapply, "apply");
+  DEFSYM (Qsubst_char_in_region, "subst-char-in-region");
 
   pending_boundary = Qnil;
   staticpro (&pending_boundary);

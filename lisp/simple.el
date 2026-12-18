@@ -3876,6 +3876,26 @@ are ignored.  If BEG and END are nil, all undo elements are used."
 ;; "ccaabad", as though the first "d" became detached from the
 ;; original "ddd" insertion.  This quirk is a FIXME.
 
+(defun undo--substitution-spans (beg end deltas)
+  "Return the surviving parts of [BEG, END) after skipped undo DELTAS.
+A later insertion can itself contain the replacement character.
+Exclude that new text even when it overlaps the selected region."
+  (let ((spans (list (cons beg end))))
+    (dolist (delta deltas spans)
+      (let ((pos (car delta)) (change (cdr delta)) next)
+        (dolist (span spans)
+          (let ((a (car span)) (b (cdr span)))
+            (cond
+             ((<= b pos) (push span next))
+             ((and (< change 0) (< a pos))
+              (push (cons a pos) next)
+              (push (cons (- pos change) (- b change)) next))
+             (t
+              (let ((left (if (< a pos) a (max pos (- a change))))
+                    (right (max pos (- b change))))
+                (when (< left right) (push (cons left right) next)))))))
+        (setq spans (nreverse next))))))
+
 (defun undo-make-selective-list (start end)
   "Return a list of undo elements for the region START to END.
 The elements come from `buffer-undo-list', but we keep only the
@@ -3907,6 +3927,16 @@ list can be applied to the current buffer."
        ;; on finding them after (TEXT . POS) elements
        ((markerp (car-safe undo-elt))
         nil)
+       ;; Each substitution is independently reversible.  Clip the
+       ;; declared bounds and the inverse arguments together.
+       ((pcase undo-elt
+          (`(apply 0 ,beg ,stop subst-char-in-region ,beg ,stop ,from ,to)
+           (dolist (span (undo--substitution-spans beg stop undo-deltas))
+             (let ((a (max start (car span))) (b (min end (cdr span))))
+               (when (< a b)
+                 (push `(apply 0 ,a ,b subst-char-in-region ,a ,b ,from ,to)
+                       selective-list))))
+           t)))
        (t
         (let ((adjusted-undo-elt (undo-adjust-elt undo-elt
                                                   undo-deltas)))

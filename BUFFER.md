@@ -842,8 +842,8 @@ The editor runs the before-change hook only after finding a match. It
 builds the successor from the post-hook root, records undo against that
 root and publishes without updating an unpinned writable layout.
 The logical gap stays at its old position. The new root is available to after-change
-hooks and later splices. Dense rewrites can still copy every leaf, and
-recording one undo entry per occurrence adds work for undo-enabled buffers.
+hooks and later splices. Dense rewrites can still copy every leaf.
+Sparse matches still record undo individually.
 
 The table gives median milliseconds over three fresh macOS ARM64 Terminal
 buffers. Each trial replaces two ASCII characters at opposite ends of a
@@ -864,6 +864,45 @@ payload bytes into the successor. Search time still grows with range size.
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-substitution size))"
 ```
+
+### Undo for contiguous substitutions
+
+Once the successor is ready, `emacs_rope_find_scalar_run` walks the
+unchanged source by byte position, including across leaf boundaries.
+Each match has the same width, so one index lookup locates the whole
+run in character coordinates. Runs of eight or more matches retain
+one long-form `apply` entry containing the exact range and inverse
+character pair. This amortizes the two temporary markers used by
+`primitive-undo` over the run. A preexisting target character splits
+the run. The inverse preserves interior markers, overlays and text
+properties. Undo and redo still rebuild the affected leaves. Access
+fontification keeps its observable per-character path.
+
+Selective undo adjusts both copies of the range in the entry. A skipped
+later insertion splits a run around the new text, even if it contains
+the target character. A skipped deletion clips surviving ranges.
+Only the intersection with the selected characters is replayed.
+Many skipped edits can increase the number of ranges to track.
+
+The macOS arm64 Terminal trial replaces 32,768 identical characters
+with undo enabled and immediately calls `primitive-undo`. Use the
+current harness with both executables. Each time is the median of
+three fresh buffers, excluding setup, GC and result checks.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-substitution-undo 32768 ?a ?b)
+                 (core-benchmark-substitution-undo 32768 ?漢 ?字))'
+```
+
+| Pair | Edit 49a5bfc31e2 (ms) | Edit grouped (ms) | Undo 49a5bfc31e2 (ms) | Undo grouped (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| a → b | 2.145 | 0.117 | 49.157 | 0.116 |
+| 漢 → 字 | 4.978 | 0.145 | 75.469 | 0.152 |
+
+The recorded list length fell from 65,536 to one in both cases.
+This trial measures a single uninterrupted run. Alternating matches
+and misses still allocate the short replacement records.
 
 ### Substitution with access fontification
 

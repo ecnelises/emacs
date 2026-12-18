@@ -3847,12 +3847,19 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
       *changed = BEG + pos;
       *last_changed = BEG + stop;
       if (undo && !EQ (BVAR (current_buffer, undo_list), Qt))
-        for (size_t hit = first; hit < after;
-             hit = emacs_rope_find_scalar (source, hit + width, after, from, width))
+        for (size_t cursor = first; cursor < after; )
           {
-            if (!emacs_rope_character_at_byte (source, hit, &pos))
+            size_t hit = emacs_rope_find_scalar_run (source, cursor, after,
+                                                     from, width, &cursor);
+            if (hit == after || !emacs_rope_character_at_byte (source, hit, &pos))
               emacs_abort ();
-            record_scalar_change (BEG + pos, BEG_BYTE + hit, width);
+            size_t count = (cursor - hit) / width;
+            if (count >= 8)
+              record_substitution_run (BEG + pos, BEG + pos + count,
+                                       STRING_CHAR (from), STRING_CHAR (to));
+            else
+              for (size_t i = 0; i < count; ++i)
+                record_scalar_change (BEG + pos + i, BEG_BYTE + hit + i * width, width);
           }
 
       write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);

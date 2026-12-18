@@ -745,9 +745,16 @@ modification ticks for equality and avoid relying on an increment
 per occurrence. The function still requires equal encoded byte widths.
 
 `NOUNDO` now preserves a clean buffer even for multi-character ranges,
-where the modification counter can advance by more than one. Ordinary
-undo keeps one change record per occurrence. When recording can invoke
-a fontification callback, the incremental writer publishes a Rope
+where the modification counter can advance by more than one. For
+eight or more adjacent matches on the batch path, undo records
+`(apply 0 BEG END subst-char-in-region BEG END TO FROM)`. The inverse
+keeps markers and properties in place. An undo hook sees a substitution
+per run. Elisp packages inspecting `buffer-undo-list` should accept
+long-form `apply` entries and use `undo-make-selective-list` for regional
+undo. Short runs retain per-character records. See
+[the undo measurements](BUFFER.md#undo-for-contiguous-substitutions).
+
+When recording can invoke a fontification callback, the incremental writer publishes a Rope
 root per match. A callback may read or retain the intermediate snapshot.
 Keep fontification changes limited to properties. A recursive text edit
 aborts the pending replacement, preserving earlier matches and the

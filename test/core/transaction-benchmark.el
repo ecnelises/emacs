@@ -1960,6 +1960,30 @@ With FONTIFY, enable undo and count buffer access callbacks."
                          (* 1000 (float-time (time-subtract finish start)))
                          (internal--snapshot-copied-bytes root))))))))
 
+(defun core-benchmark-substitution-undo (count from to)
+  "Time replacing COUNT adjacent copies of FROM with TO and undoing."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (original (make-string count from))
+        (mapped (make-string count to)))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (insert original)
+        (buffer-enable-undo)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (subst-char-in-region 1 (point-max) from to)
+          (let ((ms (* 1000 (float-time (time-since start))))
+                (entries (length buffer-undo-list)))
+            (unless (equal (buffer-string) mapped) (error "Incorrect substitution"))
+            (setq start (current-time))
+            (primitive-undo 1 buffer-undo-list)
+            (let ((undo-ms (* 1000 (float-time (time-since start)))))
+              (unless (and (equal (buffer-string) original)
+                           (internal--buffer-view-deferred-p t))
+                (error "Incorrect substitution undo"))
+              (princ (format "%d U+%04X edit %.3f ms undo %.3f ms entries %d\n"
+                             count from ms undo-ms entries)))))))))
+
 (defun core-benchmark-dense-fontified-substitution (&optional from to)
   "Measure 20000 adjacent replacements with a callback for each.
 FROM and TO default to ASCII a and b and must have equal UTF-8 widths."

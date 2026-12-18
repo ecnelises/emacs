@@ -213,6 +213,11 @@ const unsigned char *emacs_rope_scalar (const struct emacs_rope *, size_t positi
    past-last changed byte.  On a miss both offsets equal END.  */
 size_t emacs_rope_find_scalar (const struct emacs_rope *, size_t start,
                                size_t end, const unsigned char *from, size_t width);
+/* As above, also set AFTER to the end of the first contiguous run
+   of matches, or END on a miss.  Both offsets are in storage bytes.  */
+size_t emacs_rope_find_scalar_run (const struct emacs_rope *, size_t start,
+                                   size_t end, const unsigned char *, size_t width,
+                                   size_t *after);
 struct emacs_rope *emacs_rope_substitute (const struct emacs_rope *,
                                           size_t start, size_t end,
                                           const unsigned char *from,
