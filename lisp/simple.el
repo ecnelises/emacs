@@ -4081,6 +4081,23 @@ list can be applied to the current buffer."
                      selective-list))
               (t (setq ulist nil))))
            t)))
+       ;; A case expansion has no partial inverse.  Skipping it
+       ;; changes the coordinates of every earlier history entry.
+       ((pcase undo-elt
+          (`(apply ,delta ,beg ,stop internal--undo-case ,beg ,stop ,text)
+           (let* ((spans (undo--mapped-spans beg stop undo-deltas))
+                  (left (caar spans))
+                  (right (cadr (car (last spans)))))
+             (cond
+              ((and spans (null (cdr spans)) (= (- right left) (- stop beg))
+                    (<= start left right end))
+               (push `(apply ,delta ,left ,right internal--undo-case ,left ,right ,text)
+                     selective-list)
+               (setq end (+ end delta)))
+              ((or (null spans) (<= right start) (<= end left))
+               (push (cons beg delta) undo-deltas))
+              (t (setq ulist nil))))
+           t)))
        ;; Clip the declared bounds and the inverse arguments together.
        ((pcase undo-elt
           (`(apply 0 ,beg ,stop ,(and op (or 'subst-char-in-region

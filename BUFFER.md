@@ -1029,9 +1029,9 @@ and uses the new index to repair marker byte positions. A
 successor can discard the writable copy. Missing roots and
 unsupported custom mappings still use the scalar writer.
 
-Expansions in buffers with properties or other views can require another
+Expansions with markers, overlays, properties or other views can require another
 pass over the pinned source to locate interior boundaries. Temporary
-metadata scales with the number of views. Large indexed undo records share
+metadata scales with the number of markers. Large indexed undo records share
 the old leaves. When undo is disabled and no fontifier is installed,
 the writer skips extracting the deleted range.
 
@@ -1059,7 +1059,7 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
 ```
 
-### Undo for one-to-one case changes
+### Undo for case changes
 
 With undo enabled, the run mapper records up to 64 exact changed spans.
 After that, fewer than 4096 intervening unchanged characters are included
@@ -1067,8 +1067,38 @@ in the preceding span when the next change arrives. Larger gaps always
 split the record. The caller reserves space for 64 spans plus one per
 4096 input characters before entering the mapper. It records the old
 text after mapping succeeds and before publishing the new version.
-A no-op needs no text record. Expansions, active access fontifiers and
+A no-op needs no text record. Active access fontifiers and
 the scalar fallback retain the full deletion and insertion pair.
+
+For expansions the mapper tracks the cumulative character delta and
+each span's own growth. It records runs right to left in source
+coordinates. Undo restores the leftmost run first, so the next record
+already has the correct position. Redo reverses that order. The
+replacement writer captures its inverse before publishing and restores
+property runs from detached text. Boundaries outside a changed run
+survive both directions. Positions inside a dense replacement still
+follow ordinary replacement semantics. Exact inverse mapping of every
+interior position remains open.
+
+On macOS ARM64 Terminal, uppercase ß and b around an unchanged ASCII
+interior, then undo. Medians in ms over three fresh buffers per size
+compared with fa377bf71e9. The middle marker previously collapsed to
+position 1 and now returns to its original position in each trial.
+Payload counts are logical characters, not physical memory consumption.
+
+| Interior | Edit before / after | Undo before / after | History before / after |
+| --- | ---: | ---: | ---: |
+| 1 MiB | 5.446 / 5.499 | 0.003 / 0.008 | 1,048,578 / 2 |
+| 16 MiB | 86.443 / 89.608 | 0.008 / 0.011 | 16,777,218 / 2 |
+| 100 MiB | 537.544 / 549.532 | 0.008 / 0.014 | 104,857,602 / 2 |
+
+The scan remains linear. These runs show slightly higher edit and
+replay costs. Use the updated benchmark with both executables.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(dolist (n '(1 16 100)) (core-benchmark-case-undo n t))"
+```
 
 Translation fragments of up to 64 characters copy into independent
 storage so a small undo or redo cannot pin a large source allocation.

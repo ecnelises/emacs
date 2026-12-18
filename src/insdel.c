@@ -1250,28 +1250,28 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
    If ADJUST_MATCH_DATA, then adjust the match data before calling
    signal_after_change.  */
 
-/* Note that this does not yet handle markers quite right.
-   Also it needs to record a single undo-entry that does a replacement
-   rather than a separate delete and insert.
-   That way, undo will also handle markers properly.  */
+enum replacement_kind { ORDINARY_REPLACEMENT, CONVERSION, CASE_REPLAY };
 
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
-                 const struct snapshot_span *span, bool conversion,
+                 const struct snapshot_span *span, enum replacement_kind kind,
                  const struct decoded_block *blocks)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
-  bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
+  bool conversion = kind == CONVERSION;
+  bool replay = kind == CASE_REPLAY;
+  bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT)
+    || (replay && PSEUDOVECTORP (new, PVEC_UNDO_FRAGMENT));
   bool replacement_fragment = fragment && !span
-    && (conversion || (run_mod_hooks && adjust_match_data));
+    && (conversion || replay || (run_mod_hooks && adjust_match_data));
   if (fragment)
     {
       /* The caller roots NEW across hooks.  A hook can change the
          destination mode or disable undo before we get here.  */
-      if (!NILP (XSNAPSHOT (new)->source)
+      if (!NILP (XTEXT_STORAGE (new)->source)
           || NILP (BVAR (current_buffer, enable_multibyte_characters))
           || (!replacement_fragment
               && ((!span && from != to) || run_mod_hooks
@@ -1279,7 +1279,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         error ("Invalid snapshot insertion target");
       insbuf = NULL;
       insbeg = 0;
-      inschars = span ? (ptrdiff_t) span->edit->characters : XSNAPSHOT (new)->characters;
+      inschars = span ? (ptrdiff_t) span->edit->characters : XTEXT_STORAGE (new)->characters;
     }
   else if (blocks)
     {
@@ -1326,7 +1326,13 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (run_mod_hooks)
     {
       ptrdiff_t range_length = to - from;
+      struct buffer *target = current_buffer;
+      modiff_count tick = CHARS_MODIFF;
       prepare_to_modify_buffer (from, to, &from);
+      if (replay && (target != current_buffer || tick != CHARS_MODIFF
+                     || from < BEGV || from + range_length > ZV
+                     || NILP (BVAR (current_buffer, enable_multibyte_characters))))
+        error ("Case undo target changed during preparation");
       to = from + range_length;
     }
 
@@ -1370,7 +1376,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (fragment)
     {
       new_is_multibyte = true;
-      insbytes = span ? (ptrdiff_t) span->edit->bytes : XSNAPSHOT (new)->bytes;
+      insbytes = span ? (ptrdiff_t) span->edit->bytes : XTEXT_STORAGE (new)->bytes;
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Buffer encoding changed during replacement");
     }
@@ -1427,11 +1433,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     error ("Source changed while recording undo");
   Lisp_Object candidate = Qnil;
   /* Keep a private destination when unrelated escapes remain.  */
-  if (!span && fragment
+  if (replay && fragment)
+    candidate = buffer_range_edit (begin_storage_edit (), from, to,
+                                   XTEXT_STORAGE (new)->rope, BEG, inschars);
+  else if (!span && fragment
       && !current_buffer_rope ()
       && buffer_storage_rope (current_buffer))
     candidate = buffer_range_edit (begin_storage_edit (), from, to,
-                                   XSNAPSHOT (new)->rope, BEG, inschars);
+                                   XTEXT_STORAGE (new)->rope, BEG, inschars);
   /* Descending edits expose intermediate text to Lisp.  Share each
      replacement from the frozen result, then install that result itself
      on the last edit.  The original proposal may have changed in a hook.  */
@@ -1463,7 +1472,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
              its Unicode range into the complete private version even
              if an escape on either side prevents public capture.  */
           struct Lisp_Snapshot *next = begin_storage_edit ();
-          const struct emacs_rope *result = XSNAPSHOT (new)->rope;
+          const struct emacs_rope *result = XTEXT_STORAGE (new)->rope;
           size_t start;
           if (!emacs_rope_character_at_byte (result, span->edit->offset, &start))
             emacs_abort ();
@@ -1483,7 +1492,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else if (replacement_fragment)
     candidate = buffer_range_edit (begin_buffer_edit (), from, to,
-                                   XSNAPSHOT (new)->rope, BEG, inschars);
+                                   XTEXT_STORAGE (new)->rope, BEG, inschars);
   if (NILP (candidate) && STRINGP (new) && target_multi)
     {
       struct Lisp_Snapshot *next = begin_storage_edit ();
@@ -1515,7 +1524,9 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   /* Conversion keeps delete-then-insert marker bias and undo order
      even though readers see a single replacement.  Ordinary replacement
      undoes the deletion first to keep the boundaries separate.  */
-  if (conversion && !NILP (deletion))
+  if (replay && !NILP (deletion))
+    record_case_replacement (from, inschars, deletion);
+  else if (conversion && !NILP (deletion))
     {
       record_delete (from, deletion, true);
       if (inschars)
@@ -1540,7 +1551,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       if (fragment)
         {
           size_t offset = span ? span->edit->offset : 0;
-          if (!emacs_rope_materialize (XSNAPSHOT (new)->rope, offset,
+          if (!emacs_rope_materialize (XTEXT_STORAGE (new)->rope, offset,
                                        offset + insbytes, GPT_ADDR))
             emacs_abort ();
         }
@@ -1587,7 +1598,10 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
      not including the combined-before bytes.  */
   INTERVAL intervals = (alias ? saved : insbuf
                         ? copy_intervals (buffer_intervals (insbuf), insbeg, inschars)
-                        : STRINGP (new) ? string_intervals (new) : NULL);
+                        : STRINGP (new) ? string_intervals (new)
+                        : replay ? restore_undo_intervals (XTEXT_STORAGE (new)->undo_runs,
+                                                           0, inschars)
+                        : NULL);
 
   /* Insert those intervals.  */
   graft_intervals_into_buffer (intervals, from, inschars,
@@ -1617,12 +1631,30 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 }
 
+DEFUN ("internal--undo-case", Finternal__undo_case, Sinternal__undo_case, 3, 3, 0,
+       doc: /* Replace the entire case expansion [BEG, END) with TEXT.  */)
+  (Lisp_Object beg, Lisp_Object end, Lisp_Object text)
+{
+  CHECK_FIXNUM (beg);
+  CHECK_FIXNUM (end);
+  ptrdiff_t from = XFIXNUM (beg), to = XFIXNUM (end);
+  if (from < BEGV || to > ZV || from >= to
+      || NILP (BVAR (current_buffer, enable_multibyte_characters))
+      || !(STRINGP (text) ? SCHARS (text) > 0
+           : ((PSEUDOVECTORP (text, PVEC_SNAPSHOT)
+               || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
+              && XTEXT_STORAGE (text)->characters > 0)))
+    error ("Invalid case undo range or text");
+  replace_range_1 (from, to, text, true, false, false, NULL, CASE_REPLAY, NULL);
+  return Qnil;
+}
+
 void
 replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                bool run_mod_hooks, bool inherit, bool adjust_match_data)
 {
   replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data,
-                   NULL, false, NULL);
+                   NULL, ORDINARY_REPLACEMENT, NULL);
 }
 
 /* The decoder has validated the whole stream and owns both change hooks.
@@ -1632,20 +1664,20 @@ replace_decoded_blocks (ptrdiff_t from, ptrdiff_t to,
                         const struct decoded_block *blocks)
 {
   eassert (blocks);
-  replace_range_1 (from, to, Qnil, false, false, false, NULL, true, blocks);
+  replace_range_1 (from, to, Qnil, false, false, false, NULL, CONVERSION, blocks);
 }
 
 void
 replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
 {
-  replace_range_1 (from, to, input, false, false, false, NULL, true, NULL);
+  replace_range_1 (from, to, input, false, false, false, NULL, CONVERSION, NULL);
 }
 
 void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)
 {
-  replace_range_1 (from, to, candidate, false, false, false, span, false, NULL);
+  replace_range_1 (from, to, candidate, false, false, false, span, ORDINARY_REPLACEMENT, NULL);
 }
 
 /* Install a width-changing scalar map.  CANDIDATE supplies the
@@ -1711,8 +1743,12 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
         emacs_abort ();
       TEMP_SET_PT_BOTH (new_point, BEG_BYTE + offset);
     }
-  adjust_markers_bytepos (from, from_byte, from + inschars,
-                          from_byte + insbytes, true);
+  if (NILP (candidate) && inschars != nchars_del)
+    adjust_markers_for_replace (from, from_byte, nchars_del, nbytes_del,
+                                inschars, insbytes);
+  else
+    adjust_markers_bytepos (from, from_byte, from + inschars,
+                            from_byte + insbytes, true);
   if (NILP (candidate))
     offset_intervals (current_buffer, from, inschars - nchars_del);
   check_markers ();
@@ -2660,6 +2696,7 @@ void
 syms_of_insdel (void)
 {
   defsubr (&Sinternal__undo_insert);
+  defsubr (&Sinternal__undo_case);
   defsubr (&Sinternal__undo_translation);
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);

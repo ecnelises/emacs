@@ -342,6 +342,22 @@ record_substitution_run (ptrdiff_t beg, ptrdiff_t end, int from, int to)
 }
 
 #ifdef EMACS_CORE
+/* Keep an expanding run indivisible during selective undo.  Replaying
+   a single replacement also keeps its two marker boundaries distinct.  */
+void
+record_case_replacement (ptrdiff_t from, ptrdiff_t length, Lisp_Object text)
+{
+  if (EQ (BVAR (current_buffer, undo_list), Qt))
+    return;
+  ptrdiff_t original = STRINGP (text) ? SCHARS (text) : XTEXT_STORAGE (text)->characters;
+  prepare_record ();
+  record_point (-1);
+  Lisp_Object start = make_fixnum (from), stop = make_fixnum (from + length);
+  Lisp_Object entry = CALLN (Flist, Qapply, make_fixnum (original - length),
+                             start, stop, Qinternal__undo_case, start, stop, text);
+  bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
+}
+
 /* Preserve just the input text.  A scalar map does not change the
    interval tree, so replay leaves current properties in place too.  */
 void
@@ -610,8 +626,17 @@ undo_entry_size (Lisp_Object elt)
           for (int i = 0; i < 9 && CONSP (args); ++i, args = XCDR (args))
             {
               size += sizeof (struct Lisp_Cons);
-              if (PSEUDOVECTORP (XCAR (args), PVEC_UNDO_FRAGMENT))
-                size += sizeof (struct Lisp_Snapshot) + XTEXT_STORAGE (XCAR (args))->bytes;
+              Lisp_Object arg = XCAR (args);
+              if (PSEUDOVECTORP (arg, PVEC_UNDO_FRAGMENT)
+                  || PSEUDOVECTORP (arg, PVEC_SNAPSHOT))
+                {
+                  size += sizeof (struct Lisp_Snapshot) + XTEXT_STORAGE (arg)->bytes;
+                  Lisp_Object runs = XTEXT_STORAGE (arg)->undo_runs;
+                  if (!NILP (runs))
+                    size += sizeof (union vectorlike_header) + ASIZE (runs) * sizeof (Lisp_Object);
+                }
+              else if (STRINGP (arg))
+                size += sizeof (struct Lisp_String) - 1 + SBYTES (arg);
             }
         }
       else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT)
@@ -763,6 +788,7 @@ syms_of_undo (void)
   DEFSYM (Qapply, "apply");
   DEFSYM (Qtranspose_regions, "transpose-regions");
   DEFSYM (Qsubst_char_in_region, "subst-char-in-region");
+  DEFSYM (Qinternal__undo_case, "internal--undo-case");
   DEFSYM (Qinternal__undo_translation, "internal--undo-translation");
 
   pending_boundary = Qnil;

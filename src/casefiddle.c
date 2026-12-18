@@ -490,13 +490,13 @@ record_case_input (ptrdiff_t start, ptrdiff_t end)
 /* Avoid one allocation per word on large prose selections.  Retain
    exact runs on sparse input, then split only at large gaps.  */
 enum { CASE_EXACT_RUNS = 64, CASE_UNDO_GAP = 4096 };
-struct case_span { ptrdiff_t start, end; };
+struct case_span { ptrdiff_t start, end, extra; };
 
 struct case_run
 {
   struct casing_context ctx;
   unsigned char *scratch;
-  ptrdiff_t pos, point, first, last;
+  ptrdiff_t pos, point, first, last, extra;
   struct case_span *spans;
   ptrdiff_t count;
   bool resized;
@@ -526,16 +526,19 @@ map_case_run (void *data, struct emacs_utf8_chunk input,
          writer handles the individual adjustments for that case.  */
       if (!buf.len_chars)
         return (struct emacs_utf8_chunk) {NULL, 1};
-      if (run->spans && buf.len_chars == 1)
+      if (run->spans)
         {
           ptrdiff_t gap = run->pos - run->last;
           if (!run->count || gap >= CASE_UNDO_GAP
               || (gap && run->count < CASE_EXACT_RUNS))
-            run->spans[run->count++].start = run->pos;
-          run->spans[run->count - 1].end = run->pos + 1;
+            run->spans[run->count++] = (struct case_span) {
+              .start = run->pos - run->extra
+            };
+          struct case_span *span = &run->spans[run->count - 1];
+          span->end = run->pos - run->extra + 1;
+          span->extra += buf.len_chars - 1;
+          run->extra += buf.len_chars - 1;
         }
-      else
-        run->spans = NULL;
       if (run->first < 0)
         run->first = run->pos;
       if (run->point > run->pos)
@@ -566,10 +569,9 @@ compare_case_markers (const void *a, const void *b)
   return (x > y) - (x < y);
 }
 
-/* Ordinary case markers keep their character positions.  Saved points
-   and restrictions in other views must instead follow the same input
-   boundaries as the active view.  Revisit the pinned input only for
-   interior boundaries or sticky properties, without a per-scalar log.  */
+/* Map all original boundaries through expansions.  The active view
+   already moved during publication.  Revisit pinned input only for
+   interior boundaries or intervals, without a per-scalar log.  */
 static void
 expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
                       ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t end,
@@ -578,27 +580,28 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
   USE_SAFE_ALLOCA;
   struct emacs_marker **marks = NULL;
   ptrdiff_t count = 0, index = 0;
-  if (current_buffer->indirections)
+  ptrdiff_t capacity = 0;
+  for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+    if (!emacs_marker_active (m, &current_buffer->view)
+        && emacs_marker_at (m)->charpos > pos)
+      ++capacity;
+  if (capacity)
     {
-      struct buffer *base = current_buffer->base_buffer;
-      if (!base)
-        base = current_buffer;
-      SAFE_NALLOCA (marks, 3, base->indirections);
+      SAFE_NALLOCA (marks, 1, capacity);
       for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
-        {
-          if (m->anchor != EMACS_LOCAL && m->view != &current_buffer->view
-              && emacs_marker_at (m)->charpos > pos)
-            marks[count++] = m;
-        }
+        if (!emacs_marker_active (m, &current_buffer->view)
+            && emacs_marker_at (m)->charpos > pos)
+          marks[count++] = m;
       qsort (marks, count, sizeof *marks, compare_case_markers);
     }
   const struct emacs_rope *root = buffer_storage_rope (current_buffer);
   ptrdiff_t added = 0;
   bool properties = buffer_intervals (current_buffer) != NULL;
-  while (index < count || (properties && added < total))
+  bool overlays = buffer_has_overlays () || current_buffer->indirections;
+  while (index < count || ((properties || overlays) && added < total))
     {
       if (index < count && (emacs_marker_at (marks[index])->charpos <= pos || added == total
-                            || (!properties && emacs_marker_at (marks[index])->charpos >= end)))
+                            || (!properties && !overlays && emacs_marker_at (marks[index])->charpos >= end)))
         {
           struct emacs_marker *m = marks[index++];
           emacs_marker_at (m)->charpos += emacs_marker_at (m)->charpos >= end ? total : added;
@@ -616,6 +619,8 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
         {
           if (properties)
             offset_intervals (current_buffer, pos - 1 + added, buf.len_chars - 1);
+          if (overlays)
+            adjust_overlays_for_insert (pos + added, buf.len_chars - 1, true);
           added += buf.len_chars - 1;
         }
     }
@@ -624,7 +629,7 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
 
 static bool
 casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
-             ptrdiff_t *added, bool *whole_undo)
+             ptrdiff_t *added, bool whole_undo)
 {
   struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (!next)
@@ -637,7 +642,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
   };
   /* The mapper cannot allocate or call Lisp.  Every span beyond the
      initial set requires a distinct gap of at least CASE_UNDO_GAP.  */
-  if (!*whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
+  if (!whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
     SAFE_NALLOCA (run.spans, 1, CASE_EXACT_RUNS + (*end - *start) / CASE_UNDO_GAP);
   const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t allocated;
@@ -656,21 +661,29 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
   record_gc_roots (&candidate, 1);
   if (run.spans)
     {
+      /* Use original coordinates.  Undo the leftmost expansion first
+         so each later span is back at its original position by then.
+         Preserve the usual record order for one-to-one mappings.  */
       for (ptrdiff_t i = 0; i < run.count; ++i)
-        record_translation_fragment (run.spans[i].start, run.spans[i].end);
-    }
-  else if (!*whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))
-    {
-      /* Expansions move property and view boundaries.  Retain the
-         original deletion and insertion pair for those changes.  */
-      record_case_input (*start, *end);
-      *whole_undo = true;
+        {
+          struct case_span span = run.spans[*added ? run.count - 1 - i : i];
+          if (span.extra)
+            {
+              Lisp_Object text = make_undo_text (span.start, CHAR_TO_BYTE (span.start),
+                                                 span.end, CHAR_TO_BYTE (span.end), NULL);
+              record_case_replacement (span.start, span.end - span.start + span.extra,
+                                       text);
+            }
+          else
+            record_translation_fragment (span.start, span.end);
+        }
     }
   if (run.resized)
     {
       struct text_reader input = storage_reader_for (current_buffer);
       bool metadata = *added && (buffer_intervals (current_buffer)
-                                 || current_buffer->indirections);
+                                 || BUF_MARKERS (current_buffer)
+                                 || buffer_has_overlays () || current_buffer->indirections);
       if (metadata)
         text_reader_pin (&input, &owner);
       ptrdiff_t begin = CHAR_TO_BYTE (*start);
@@ -794,7 +807,7 @@ casify_region (enum case_action flag, Lisp_Object b, Lisp_Object e)
   if (whole_undo)
     record_case_input (start, end);
 #ifdef EMACS_CORE
-  if (!casify_rope (&ctx, &start, &end, &added, &whole_undo))
+  if (!casify_rope (&ctx, &start, &end, &added, whole_undo))
 #endif
     {
       if (!whole_undo && !EQ (BVAR (current_buffer, undo_list), Qt))

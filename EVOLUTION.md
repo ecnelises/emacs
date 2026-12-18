@@ -830,19 +830,23 @@ property changes, or schedule text edits after the current command.
 Converting ß to SS through an indirect buffer previously left the base
 buffer's visible end one character short. Other views now track the
 original boundaries of their point and narrowing through expansions.
-Ordinary markers keep their numeric character positions and receive
-updated byte offsets. No Elisp signature or Scheme offset changes are
-needed. Packages inspecting large plain deletion records should use
-the undo text accessors described below.
+Markers and overlay endpoints now follow the original character
+boundaries too. For example, a marker immediately after ß moves past
+both letters of SS. Code that needs the original numeric offset can
+save it with `marker-position` before converting.
 
 One-to-one case changes can now produce multiple
 `(apply 0 BEG END internal--undo-translation BEG END FRAGMENT OFFSET)`
 entries within one undo boundary. Undo hooks may run once per span.
 Use `undo-text-string` on FRAGMENT and take END minus BEG characters
 starting at the zero-based character OFFSET when inspecting an entry.
-Use `undo-make-selective-list` to clip history. Expect whole-region
-deletion and insertion records for expansions or active access
-fontifiers. Ordinary callers and Scheme bindings need no changes.
+Use `undo-make-selective-list` to clip history. An expanding run uses
+`(apply DELTA BEG END internal--undo-case BEG END TEXT)`. Preserve
+the whole record and inspect TEXT with `undo-text-length` or
+`undo-text-string`. Selecting only part of an expansion stops replay
+at that record. Access fontifiers and the scalar fallback still use
+whole-region deletion and insertion records. Ordinary callers and
+Scheme bindings need no changes.
 
 The regression suite checks sigma across leaf boundaries, CJK mixed
 with Latin expansions, multiple narrowed views, sticky properties,

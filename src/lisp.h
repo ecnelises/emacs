@@ -5301,6 +5301,7 @@ extern Lisp_Object make_delete_undo_text (ptrdiff_t, ptrdiff_t, ptrdiff_t,
 extern void record_delete (ptrdiff_t, Lisp_Object, bool);
 extern void record_first_change (void);
 extern void record_transposition (ptrdiff_t, ptrdiff_t, ptrdiff_t, ptrdiff_t, bool);
+extern void record_case_replacement (ptrdiff_t, ptrdiff_t, Lisp_Object);
 extern void record_translation_fragment (ptrdiff_t, ptrdiff_t);
 extern void record_translation_changes (Lisp_Object, ptrdiff_t, ptrdiff_t);
 extern void record_substitution_run (ptrdiff_t, ptrdiff_t, int, int);

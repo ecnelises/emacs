@@ -2417,14 +2417,14 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
               (princ (format "%s %d bytes %.3f ms materialized=%s\n"
                              kind (string-bytes text) ms (and copy t))))))))))
 
-(defun core-benchmark-case-undo (mib)
-  "Uppercase two letters around MIB MiB of unchanged ASCII, then undo."
+(defun core-benchmark-case-undo (mib &optional expand)
+  "Uppercase around MIB MiB of unchanged ASCII, expanding ß if EXPAND."
   (let ((body (make-string (ash mib 20) ?X))
         (gc-cons-threshold most-positive-fixnum)
         (undo-outer-limit nil))
     (dotimes (_ 3)
       (with-temp-buffer
-        (insert "a" body "b")
+        (insert (if expand "ß" "a") body "b")
         (buffer-enable-undo)
         (garbage-collect)
         (let ((m (copy-marker (ash (buffer-size) -1)))
@@ -2437,12 +2437,12 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                      (cl-incf retained (undo-text-length (car entry))))
                     ((eq (car-safe entry) 'apply)
                      (cl-incf retained (undo-text-length (nth 7 entry))))))
-            (unless (and (= (char-after 1) ?A) (= (char-before (point-max)) ?B))
+            (unless (and (if expand (equal (buffer-substring 1 3) "SS") (= (char-after 1) ?A)) (= (char-before (point-max)) ?B))
               (error "Incorrect case conversion"))
             (setq start (current-time))
             (primitive-undo 1 buffer-undo-list)
             (let ((ms (* 1000 (float-time (time-since start)))))
-              (unless (and (= (char-after 1) ?a) (= (char-before (point-max)) ?b)
+              (unless (and (= (char-after 1) (if expand ?ß ?a)) (= (char-before (point-max)) ?b)
                            (equal (buffer-substring 2 (1- (point-max))) body)
                            (internal--buffer-view-deferred-p))
                 (error "Incorrect case undo"))
