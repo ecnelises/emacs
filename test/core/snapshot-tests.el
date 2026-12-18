@@ -4265,6 +4265,50 @@
             (let ((inhibit-eol-conversion t))
               (should (equal text (decode-coding-region 2 (point-max) coding t))))))))))
 
+(ert-deftest core-snapshot-general-decoder-output ()
+  ;; Force the general decoder, including a final CR after two batches.
+  ;; String results must never bind hooks in a conversion buffer.
+  (let* ((standard-translation-table-for-decode (make-translation-table '((?a . ?b))))
+         (prefix (make-string 32766 ?x))
+         (source (concat prefix "a\r\n\e0ab\e1\e$B4A\e(B\r"))
+         (expected (concat prefix "b\nbb漢\r"))
+         (codec 'iso-2022-7bit-dos)
+         (watcher (lambda (_ value op _where)
+                    (when (and value (eq op 'let))
+                      (error "Unexpected scratch buffer"))))
+         result)
+    (decode-coding-string source codec)
+    (unwind-protect
+        (progn
+          (add-variable-watcher 'inhibit-modification-hooks watcher)
+          (setq result (decode-coding-string source codec)))
+      (remove-variable-watcher 'inhibit-modification-hooks watcher))
+    (should (equal result expected))
+    (should (equal (find-composition 32768 nil result) '(32768 32770 t)))
+    (should (eq (get-text-property 32770 'charset result) 'japanese-jisx0208))
+    (with-temp-buffer
+      (insert "前後")
+      (goto-char 2)
+      (buffer-enable-undo)
+      (let ((old (internal--buffer-snapshot))
+            (left (copy-marker 2))
+            (right (copy-marker 2 t))
+            changes)
+        (let ((after-change-functions
+               (list (lambda (beg end deleted)
+                       (push (list beg end deleted) changes)
+                       (garbage-collect)
+                       (should (equal-including-properties
+                                result (buffer-substring beg end)))))))
+          (should (= (length expected)
+                     (decode-coding-string source codec nil (current-buffer)))))
+        (should (equal changes (list (list 2 (+ 2 (length expected)) 0))))
+        (should (= 2 left))
+        (should (= (+ 2 (length expected)) right))
+        (should (internal--buffer-view-deferred-p))
+        (primitive-undo 1 buffer-undo-list)
+        (should (equal (buffer-string) (internal--snapshot-copy-text old)))))))
+
 (ert-deftest core-snapshot-decoder-mapped-output ()
   ;; Begin below 1 MiB and grow past it while expanding two-byte
   ;; Shift-JIS characters.  A CRLF every 257 characters uses sparse ranks.

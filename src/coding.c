@@ -574,16 +574,6 @@ inhibit_flag (int encoded_flag, bool var)
     (charset_list) = CODING_ATTR_CHARSET_LIST (attrs);	\
   } while (false)
 
-/* True if CODING's destination can be grown.  */
-
-static bool
-growable_destination (struct coding_system *coding)
-{
-  return (STRINGP (coding->dst_object)
-	  || BUFFERP (coding->dst_object)
-	  || NILP (coding->dst_object));
-}
-
 /* Detectors and decoders use offsets so lookahead and ISO-2022
    backtracking can cross leaves.  A buffer run ends on a character
    boundary.  Raw input can split an external encoding at any byte.  */
@@ -1010,7 +1000,7 @@ alloc_destination (struct coding_system *coding, ptrdiff_t nbytes,
 
    If ANNOTATION_MASK is 0, this annotation is just a space holder to
    recover from an invalid annotation, and should be skipped by
-   produce_annotation.  */
+   save_decoded_tags.  */
 
 /* Maximum length of the header of annotation data.  */
 #define MAX_ANNOTATION_LENGTH 5
@@ -6909,9 +6899,8 @@ get_translation (Lisp_Object trans, int *buf, int *buf_end, ptrdiff_t *nchars)
   return Qnil;
 }
 
-/* Only decoders that still need a final EOL decision or property
-   remapping stage the full output.  Keep the allocation independent
-   of the destination and release it on nonlocal exits.  */
+/* The general decoder owns its output until publication.  No decoder
+   batch borrows a destination address or modifies a live buffer.  */
 struct decoded_tags
 {
   struct decoded_tags *next;
@@ -7125,7 +7114,7 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 
 	      if ((dst_end - dst) / MAX_MULTIBYTE_LENGTH < to_nchars)
 		{
-		  eassert (growable_destination (coding));
+		  eassert (endings->stage || NILP (coding->dst_object));
 		  ptrdiff_t dst_size;
 		  if (ckd_mul (&dst_size, to_nchars, MAX_MULTIBYTE_LENGTH)
 		      || ckd_add (&dst_size, dst_size, buf_end - buf))
@@ -7220,11 +7209,8 @@ produce_chars (struct coding_system *coding, Lisp_Object translation_table,
 #endif
   /* Every byte is a buffer position in a unibyte destination.  Use
      the same units for annotations, undo and the after-change range.  */
-  if (BUFFERP (coding->dst_object) && !coding->dst_multibyte)
+  if (endings->stage && !coding->dst_multibyte)
     produced_chars = produced;
-  if (!endings->stage && BUFFERP (coding->dst_object) && produced_chars > 0)
-    insert_from_gap (produced_chars, produced, 0,
-		     coding->insert_before_markers);
   coding->produced += produced;
   coding->produced_char += produced_chars;
   return carryover;
@@ -7303,40 +7289,6 @@ produce_charset (struct coding_system *coding, int *charbuf, ptrdiff_t pos)
     coding->charbuf = SAFE_ALLOCA ((units + (extra)) * sizeof (int));	\
     coding->charbuf_size = units;				\
   } while (0)
-
-static void
-produce_annotation (struct coding_system *coding, ptrdiff_t pos)
-{
-  int *charbuf = coding->charbuf;
-  int *charbuf_end = charbuf + coding->charbuf_used;
-
-  if (NILP (coding->dst_object))
-    return;
-
-  while (charbuf < charbuf_end)
-    {
-      if (*charbuf >= 0)
-	pos++, charbuf++;
-      else
-	{
-	  int len = -*charbuf;
-
-	  if (len > 2)
-	    switch (charbuf[1])
-	      {
-	      case CODING_ANNOTATE_COMPOSITION_MASK:
-		produce_composition (coding, charbuf, pos);
-		break;
-	      case CODING_ANNOTATE_CHARSET_MASK:
-		produce_charset (coding, charbuf, pos);
-		break;
-	      default:
-		break;
-	      }
-	  charbuf += len;
-	}
-    }
-}
 
 /* Copy only annotations, never pointers into the reusable character
    array.  Each tag carries its scalar offset within this batch.  */
@@ -7521,19 +7473,30 @@ adopt_decoded_stage (struct coding_system *coding, struct decoded_stage *stage)
 }
 
 static void
-publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage)
+publish_decoded_stage (struct coding_system *coding, struct decoded_stage *stage,
+                       bool final_pass)
 {
-  if (!EQ (Fcurrent_buffer (), coding->dst_object)
-      || CHARS_MODIFF != stage->version || PT != coding->dst_pos
-      || PT_BYTE != coding->dst_pos_byte
-      || coding->dst_multibyte
-         != !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+  bool string = EQ (coding->dst_object, Qt);
+  if (!string && (!EQ (Fcurrent_buffer (), coding->dst_object)
+                  || CHARS_MODIFF != stage->version || PT != coding->dst_pos
+                  || PT_BYTE != coding->dst_pos_byte
+                  || coding->dst_multibyte
+                     != !NILP (BVAR (current_buffer, enable_multibyte_characters))))
     error ("Destination changed during decoding");
   ptrdiff_t original = coding->produced_char;
-  struct removed_crs *map = normalize_decoded_output (coding, stage->first != NULL);
+  struct removed_crs *map = final_pass
+    ? normalize_decoded_output (coding, stage->first != NULL) : NULL;
   coding->destination = NULL;
   coding->dst_bytes = 0;
-  if (coding->produced && !adopt_decoded_stage (coding, stage))
+  if (string)
+    {
+      const char *data = (const char *) stage->bytes;
+      coding->dst_object = coding->dst_multibyte
+        ? make_multibyte_string (data, coding->produced_char, coding->produced)
+        : make_unibyte_string (data, coding->produced);
+      record_gc_roots (&coding->dst_object, 1);
+    }
+  else if (coding->produced && !adopt_decoded_stage (coding, stage))
     insert_decoded_bytes (stage->bytes, coding->produced_char, coding->produced,
                           coding->insert_before_markers);
   /* Charset ranges can shrink.  Composition component counts refer to
@@ -7573,7 +7536,7 @@ restore_decoder_undo (Lisp_Object saved)
 
 /* Decode the data at CODING->src_object into CODING->dst_object.
    CODING->src_object is a buffer, a string, or nil.
-   CODING->dst_object is a buffer.
+   CODING->dst_object is a buffer, Qt for a string or nil for C output.
 
    Input is independent of the output layout.  READER traverses a
    pinned version.  A file conversion owns the staged byte range until
@@ -7632,8 +7595,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
                                  Fcons (coding->dst_object, undo_list));
           bset_undo_list (current_buffer, Qt);
         }
-      /* Avoid running nested *-change-functions via 'produce_annotation'.
-         Our callers run *-change-functions over the whole region anyway.  */
+      /* The caller signals one change for text and annotations together.  */
       modiff_count version = CHARS_MODIFF;
       specbind (Qinhibit_modification_hooks, Qt);
       if (!EQ (coding->dst_object, Fcurrent_buffer ()) || CHARS_MODIFF != version
@@ -7687,15 +7649,14 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
   struct decoded_stage stage = {.coding = coding};
   bool final_pass = !normalized && !inhibit_eol_conversion
     && !EQ (CODING_ID_EOL_TYPE (coding->id), Qunix);
-  if (final_pass && BUFFERP (coding->dst_object))
+  if (!NILP (coding->dst_object))
     {
-      stage.version = CHARS_MODIFF;
+      if (BUFFERP (coding->dst_object))
+        stage.version = CHARS_MODIFF;
       record_unwind_protect_ptr (free_decoded_stage, &stage);
       reserve_decoded_output (&stage, 0, max (64, coding->src_bytes));
       endings.stage = &stage;
     }
-  else if (BUFFERP (coding->dst_object) && GPT != PT)
-    move_gap_both (PT, PT_BYTE);
 
   carryover = 0;
   if (coding->decoder == decode_coding_ccl)
@@ -7705,7 +7666,7 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     }
   do
     {
-      ptrdiff_t pos = coding->dst_pos + coding->produced_char;
+      ptrdiff_t pos = coding->produced_char;
 
       coding_set_source (coding);
       coding->annotated = 0;
@@ -7724,21 +7685,14 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
         coding->charbuf_size -= carryover;
       int held = compact_lines ? compact_charset_lines (coding, pending) : 0;
 #endif
-      if (!endings.stage)
-        coding_set_destination (coding);
       carryover = produce_chars (coding, translation_table, 0, &input, &endings);
       /* Raw text consumes the block in one pass.  Conversion to unibyte
          can report invalid input, masking a pending CR at the end.
          Never replay the prefix.  Leave the CR for carryover below.  */
       if (coding->chars_at_source)
         break;
-      if (coding->annotated)
-        {
-          if (endings.stage)
-            save_decoded_tags (&stage, coding, pos - coding->dst_pos);
-          else
-            produce_annotation (coding, pos);
-        }
+      if (coding->annotated && endings.stage)
+        save_decoded_tags (&stage, coding, pos);
       for (i = 0; i < carryover; i++)
 	coding->charbuf[i]
 	  = coding->charbuf[coding->charbuf_used - carryover + i];
@@ -7755,8 +7709,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 
   if (carryover > 0)
     {
-      if (!endings.stage)
-        coding_set_destination (coding);
       coding->charbuf_used = carryover;
       produce_chars (coding, translation_table, 1, NULL, &endings);
     }
@@ -7766,8 +7718,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
     {
       ptrdiff_t nbytes = coding->src_bytes - coding->consumed;
       coding_set_source (coding);
-      if (!endings.stage)
-        coding_set_destination (coding);
       struct detection_input tail = {
         .reader = reader, .start = reader ? coding->src_pos_byte : 0,
         .data = coding->source, .multibyte = coding->src_multibyte
@@ -7806,8 +7756,6 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
                 {
                   coding_set_source (coding);
                   tail.data = coding->source;
-                  if (!endings.stage)
-                    coding_set_destination (coding);
                 }
             }
         }
@@ -7823,16 +7771,12 @@ decode_coding (struct coding_system *coding, struct text_reader *reader)
 
   if (endings.pending_cr)
     {
-      if (!endings.stage)
-        coding_set_destination (coding);
       eassert (coding->produced < coding->dst_bytes);
       coding->destination[coding->produced++] = '\r';
       ++coding->produced_char;
-      if (BUFFERP (coding->dst_object))
-        insert_from_gap (1, 1, false, coding->insert_before_markers);
     }
   if (endings.stage)
-    publish_decoded_stage (coding, &stage);
+    publish_decoded_stage (coding, &stage, final_pass);
   else if (final_pass)
     normalize_decoded_output (coding, false);
   if (BUFFERP (coding->dst_object))
@@ -9351,9 +9295,17 @@ decode_coding_object (struct coding_system *coding,
         }
     }
 #endif
-  if (EQ (dst_object, Qt)
-      || (! NILP (CODING_ATTR_POST_READ (attrs))
-	  && NILP (dst_object)))
+  if (EQ (dst_object, Qt) && NILP (CODING_ATTR_POST_READ (attrs)))
+    {
+      /* Return a string directly.  Only post-read Lisp needs an editable
+         work buffer.  String annotations use zero-based positions.  */
+      code_conversion_save (false, false);
+      coding->dst_object = Qt;
+      coding->dst_multibyte = !CODING_FOR_UNIBYTE (coding);
+      coding->dst_pos = coding->dst_pos_byte = 0;
+    }
+  else if (EQ (dst_object, Qt)
+           || (!NILP (CODING_ATTR_POST_READ (attrs)) && NILP (dst_object)))
     {
       coding->dst_multibyte = !CODING_FOR_UNIBYTE (coding);
       coding->dst_object = code_conversion_save (1, coding->dst_multibyte);
@@ -9394,10 +9346,6 @@ decode_coding_object (struct coding_system *coding,
     }
 
 #ifdef EMACS_CORE
-  bool stage_output = BUFFERP (dst_object) && !BASE_EQ (src_object, dst_object)
-    && !BASE_EQ (dst_object, Vcode_conversion_reused_workbuf)
-    && (NILP (src_object) || !BASE_EQ (src_object, Vcode_conversion_reused_workbuf))
-    && buffer_storage_rope (XBUFFER (dst_object));
   /* Use the pinned version across destination hooks.  Borrow movable
      string bytes only now, after hooks that can mutate them or run GC.  */
   if (reader && BUFFERP (dst_object) && coding->dst_multibyte)
@@ -9408,7 +9356,8 @@ decode_coding_object (struct coding_system *coding,
     }
   else if ((STRINGP (src_object) && BUFFERP (dst_object)
             && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
-           || (NILP (src_object) && stage_output))
+           || (NILP (src_object) && BUFFERP (dst_object)
+               && buffer_storage_rope (XBUFFER (dst_object))))
     {
       fragment = raw_text_coding_system_p (coding)
         ? decode_raw_fragment (coding)
@@ -9422,32 +9371,6 @@ decode_coding_object (struct coding_system *coding,
       if (!coding->dst_multibyte)
         error ("Destination encoding changed while preparing region decoding");
       insert_decoded_snapshot (fragment, coding->insert_before_markers);
-    }
-  else if (stage_output)
-    {
-      /* Destination hooks have finished.  A nil source denotes a
-         caller-owned block (including process output).  Keep decoder
-         state and carryover in CODING across successive blocks.  */
-      specpdl_ref depth = SPECPDL_INDEX ();
-      modiff_count version = BUF_CHARS_MODIFF (XBUFFER (dst_object));
-      Lisp_Object work = code_conversion_save (true, true);
-      coding->dst_object = work;
-      coding->dst_pos = BEG;
-      coding->dst_pos_byte = BEG_BYTE;
-      decode_coding (coding, reader);
-      Lisp_Object output = Finternal__buffer_snapshot (Qnil);
-      if (NILP (Fbuffer_live_p (dst_object)))
-        error ("Buffer killed while decoding");
-      set_buffer_internal (XBUFFER (dst_object));
-      if (version != CHARS_MODIFF || !buffer_storage_rope (current_buffer))
-        error ("Destination changed while decoding");
-      coding->dst_object = dst_object;
-      coding->dst_pos = PT;
-      coding->dst_pos_byte = PT_BYTE;
-      coding->destination = NULL;
-      coding->dst_bytes = 0;
-      insert_decoded_output (XBUFFER (work), output, coding->insert_before_markers);
-      unbind_to (depth, Qnil);
     }
   else
 #endif
@@ -9469,7 +9392,7 @@ decode_coding_object (struct coding_system *coding,
   if (! NILP (CODING_ATTR_POST_READ (attrs)))
     run_post_read (coding, CODING_ATTR_POST_READ (attrs), true);
 
-  if (EQ (dst_object, Qt))
+  if (EQ (dst_object, Qt) && BUFFERP (coding->dst_object))
     coding->dst_object = Fbuffer_string ();
   else if (NILP (dst_object) && BUFFERP (coding->dst_object))
     {

@@ -5779,6 +5779,56 @@ Emacs Mule was about 4% slower here. Median peak process RSS for the
 implementation copying the complete output peaked at 145,162,240 bytes.
 These observations include allocator and process overhead.
 
+### General decoder publication
+
+All buffer results from the general decoder now use private output,
+including Unix line endings and conversions normalized during translation.
+The decoder never positions the destination gap or inserts partial batches.
+It publishes at point once, followed by saved charset and composition
+records. A separate buffer destination no longer requires a second
+conversion buffer. In-place region replacement still uses a work buffer
+to preserve intervals and validate the original revision before replacement.
+
+A request for a Lisp string without a post-read callback builds the string
+directly from staged bytes and applies zero-based property ranges. A
+post-read callback still receives an editable buffer. Elisp and Scheme
+callers need no argument changes. A variable watcher should no longer
+expect a scratch buffer or a binding of `inhibit-modification-hooks` for
+a plain string result. Use the destination's after-change hook to observe
+a completed insertion. Compatibility file input and encoding still use
+gap reservations, and large general conversions still need private space
+proportional to the output.
+
+The test `core-snapshot-general-decoder-output` checks the string path,
+properties at a batch boundary, a single after-change notification,
+collection during the callback, marker bias and undo. A differential run
+matched text and property runs for 210 mixed inputs against e5e6538259e.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/decoder-eol-benchmark.el -f core-decoder-splice-benchmark -f core-decoder-eol-benchmark -f core-charset-eol-benchmark
+```
+
+The first fixture inserts translated text in the middle of a 4 MiB
+document while retaining its snapshot. The other fixtures decode strings.
+The macOS Terminal measurements below use the median across three
+alternating process pairs in milliseconds. Each insertion process uses
+seven samples per codec and each string process uses five.
+
+| Input | e5e6538259e | Single publication |
+| --- | ---: | ---: |
+| Insert UTF-8 LF | 1.211 | 1.196 |
+| Insert UTF-16LE LF | 1.535 | 1.489 |
+| Insert Shift-JIS LF | 1.868 | 1.824 |
+| Insert ISO-2022-JP LF | 2.378 | 2.341 |
+| String UTF-8 CRLF | 2.459 | 2.458 |
+| String UTF-16LE CRLF | 2.651 | 2.577 |
+| String Shift-JIS CRLF | 1.237 | 1.259 |
+| String Big5 CRLF | 1.231 | 1.265 |
+| String Latin-1 CRLF | 0.885 | 0.909 |
+
+Differences are small, including regressions of up to 3% for the charset
+strings. The main change is isolation of writes during conversion.
+
 ### Independent file decoder input
 
 File detection can examine staged bytes at the end of the gap.

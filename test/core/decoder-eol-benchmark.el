@@ -76,3 +76,27 @@
                    (= (char-after 1) ?界) (= (char-after 2) ?b)
                    (= (char-before (point-max)) ?\n))
         (error "Incorrect decoded buffer")))))
+
+(defun core-decoder-splice-benchmark ()
+  "Decode into the middle of a persistent document with saved versions."
+  (dolist (base '(utf-8 utf-16le japanese-shift-jis iso-2022-jp))
+    (let* ((codec (coding-system-change-eol-conversion base 0))
+           (text (apply #'concat (make-list 16384 "a界abcdefghijklm\n")))
+           (raw (encode-coding-string text codec))
+           (standard-translation-table-for-decode (make-translation-table '((?a . ?b))))
+           (expected (subst-char-in-string ?a ?b text))
+           samples)
+      (dotimes (_ 7)
+        (with-temp-buffer
+          (insert (make-string (* 4 1024 1024) ?x))
+          (goto-char (1+ (/ (buffer-size) 2)))
+          (let ((old (internal--buffer-snapshot))
+                (pos (point)))
+            (garbage-collect)
+            (let ((start (current-time)))
+              (decode-coding-string raw codec nil (current-buffer))
+              (push (* 1000 (float-time (time-since start))) samples))
+            (unless (and old (equal expected (buffer-substring-no-properties
+                                              pos (+ pos (length text)))))
+              (error "Incorrect %s insertion" codec)))))
+      (princ (format "%s %.3f ms\n" codec (nth 3 (sort samples #'<)))))))
