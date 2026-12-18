@@ -8353,6 +8353,55 @@
         (widen)
         (should (equal (buffer-string) "<!ab漢字cdf>"))))))
 
+(ert-deftest core-snapshot-undo-transaction-versions ()
+  (with-temp-buffer
+    (insert "<a界b🙂c漢d>")
+    (buffer-enable-undo)
+    (let* ((base (internal--buffer-snapshot))
+           (after (atomic-change-group
+                    (internal--snapshot-commit
+                     base '([6 7 "終!"] [4 5 "x"] [2 3 "かな"]))))
+           (history buffer-undo-list)
+           versions)
+      (setq buffer-undo-list nil)
+      (let ((after-change-functions
+             (list (lambda (&rest _)
+                     (push (internal--buffer-snapshot) versions)
+                     (garbage-collect)))))
+        (primitive-undo 1 history)
+        (should (equal (buffer-string) "<a界b🙂c漢d>"))
+        (primitive-undo 1 buffer-undo-list))
+      (should (equal (buffer-string) "<aかなbxc終!d>"))
+      (should (equal (mapcar (lambda (s)
+                               (should (zerop (internal--snapshot-copied-bytes s)))
+                               (internal--snapshot-copy-text s 0 (internal--snapshot-length s)))
+                             (nreverse versions))
+                     '("<a界bxc終!d>" "<a界b🙂c終!d>" "<a界b🙂c漢d>"
+                       "<a界b🙂c終!d>" "<a界bxc終!d>" "<aかなbxc終!d>")))
+      (should (equal (internal--snapshot-copy-text base 0 9) "<a界b🙂c漢d>"))
+      (should (equal (internal--snapshot-copy-text after 0 11) (buffer-string))))))
+
+(ert-deftest core-snapshot-undo-transaction-divergence ()
+  (dolist (expire '(nil t))
+    (with-temp-buffer
+      (insert "a界b🙂c")
+      (buffer-enable-undo)
+      (let* ((base (internal--buffer-snapshot))
+             (after (atomic-change-group
+                      (internal--snapshot-commit base '([3 4 "x"] [1 2 "y"]))))
+             (history buffer-undo-list))
+        (if expire
+            (progn (setq base nil) (garbage-collect))
+          ;; Change only the second inverse, preserving its byte length.
+          (let ((entry (seq-find (lambda (x) (and (eq (car-safe x) 'apply)
+                                                  (equal (nth 7 x) "🙂")))
+                                 history)))
+            (setcar (nthcdr 7 entry) "🙃")))
+        (primitive-undo 1 history)
+        (should (equal (buffer-string) (if expire "a界b🙂c" "a界b🙃c")))
+        (when base (should (equal (internal--snapshot-copy-text base 0 5) "a界b🙂c")))
+        (should (equal (internal--snapshot-copy-text after 0 5) "aybxc"))))))
+
 (ert-deftest core-snapshot-undo-transaction-selective ()
   (with-temp-buffer
     (insert "<a中b🙂c>")

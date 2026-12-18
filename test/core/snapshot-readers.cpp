@@ -86,6 +86,20 @@ rewrite_branches ()
   auto distant = change (extra, far, 'z');
   auto pair = change (change (distant, far + 1, '\n'), at + 3, '\n');
   auto pair_text = copy (pair);
+  const unsigned char emoji[] = "🙂", cjk[] = "字";
+  const emacs_rope_edit_range edits[] = {
+    {at, at + 2, emoji, 4, 1}, {at + 5, at + 5, nullptr, 0, 0},
+    {far, far + 2, cjk, 3, 1}
+  };
+  emacs_rope_delta changes[3];
+  bool large;
+  auto batch = own (emacs_rope_transaction (pair.get (), edits, 3, changes,
+                                             SIZE_MAX, SIZE_MAX, &large, &allocated));
+  auto edited = pair_text;
+  edited.replace (far, 2, "字").replace (at, 2, "🙂");
+  check (!large && copy (batch) == edited);
+  auto original_piece = own (emacs_rope_undo_slice (pair.get (), far, far + 2,
+                                                    batch.get (), &allocated));
   check (emacs_rope_shared_pages (saved.get ()) >= 2 && copy (base) == text);
   text[at] = 'b';
   text[at + 1] = 'c';
@@ -104,6 +118,25 @@ rewrite_branches ()
   std::barrier start (2);
   auto branch = [&] (unsigned char value) {
     start.arrive_and_wait ();
+    size_t cost;
+    emacs_rope_edit_range inverse {at, at + 1,
+      reinterpret_cast<const unsigned char *> ("bc"), 2, 2};
+    auto middle = own (emacs_rope_storage_edit (batch.get (), &inverse, false, &cost));
+    auto partial_text = pair_text;
+    partial_text.replace (far, 2, "字");
+    check (copy (middle) == partial_text && !emacs_rope_copied (middle.get ()));
+    auto original = own (emacs_rope_storage_replace_range (
+      middle.get (), far, far + 1, original_piece.get (), 0, 2, &cost));
+    check (copy (original) == pair_text && emacs_rope_shared_pages (original.get ()) >= 2);
+    auto forward = own (emacs_rope_storage_edit (original.get (), edits + 2, false, &cost));
+    auto final = own (emacs_rope_storage_edit (forward.get (), edits, false, &cost));
+    check (copy (final) == edited && !emacs_rope_copied (final.get ()));
+    // Same byte and character lengths, different edit and fragment.
+    auto wrong = own (emacs_rope_undo_slice (pair.get (), at, at + 2, batch.get (), &cost));
+    auto sibling_text = own (emacs_rope_storage_replace_range (
+      middle.get (), far, far + 1, wrong.get (), 0, 2, &cost));
+    partial_text.replace (far, 3, "bc");
+    check (copy (sibling_text) == partial_text && copy (middle) != partial_text);
     // Both branches share the surrounding line summaries.  Only one
     // adds a second LF, moving the line origin of all later pages.
     auto forked = change (extra, at + 3, value == 'd' ? '\n' : value);

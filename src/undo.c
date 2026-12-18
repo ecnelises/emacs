@@ -205,7 +205,10 @@ undo_text (ptrdiff_t from, ptrdiff_t from_byte, ptrdiff_t to, ptrdiff_t to_byte,
         part->rope = emacs_rope_storage_replace_range (
           source, 0, emacs_rope_end (source).character, source, first, last, &allocated);
       else
-        part->rope = emacs_rope_slice (source, first, last, &allocated);
+        part->rope = emacs_rope_undo_slice (
+          source, first, last,
+          span && !NILP (span->result) ? XSNAPSHOT (span->result)->rope : NULL,
+          &allocated);
       if (part->rope)
         {
           Lisp_Object text = detached_snapshot (part, allocated);

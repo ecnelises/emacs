@@ -2297,9 +2297,9 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   else
     {
       bool too_large;
-      s->rope = emacs_rope_edit_bounded (previous, edits, count, changes,
-                                         STRING_BYTES_BOUND, step_limit,
-                                         &too_large, &allocated);
+      s->rope = (full ? emacs_rope_transaction : emacs_rope_edit_bounded)
+        (previous, edits, count, changes, STRING_BYTES_BOUND, step_limit,
+         &too_large, &allocated);
       if (too_large)
         buffer_overflow ();
     }

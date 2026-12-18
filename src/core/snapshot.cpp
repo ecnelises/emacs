@@ -1457,6 +1457,22 @@ private:
 
 struct emacs_rope
 {
+  // Every replay state is a prefix of BEFORE and a suffix of AFTER.
+  // Only immutable coordinates survive collection of either endpoint.
+  struct Batch
+  {
+    Index::Saved before, after;
+    std::vector<emacs_rope_delta> edits;
+    // Only independently allocated checkpoints, never text or aliases
+    // into an append block.  Uniform clips already cost constant time.
+    struct Edges { Leaf left {}, right {}; };
+    std::vector<Edges> edges;
+  };
+  enum class Role { version, removed, inserted };
+  std::shared_ptr<const Batch> batch;
+  size_t cursor = 0; // Number undone, or the edit owning this fragment.
+  Role role = Role::version;
+
   // A fragment and its restored version can share one cut record.
   // Never retain a previous handle or chain records across edits.
   struct Cut
@@ -2622,7 +2638,28 @@ try
       }
     else
       {
+        const emacs_rope::Batch::Edges *saved = nullptr;
+        const auto &batch = result->batch;
+        if (batch && !batch->edges.empty () && batch->before.matches (original->index)
+            && batch->after.matches (result->index))
+          {
+            const auto &edits = batch->edits;
+            auto it = std::lower_bound (edits.begin (), edits.end (), std::pair {prefix, suffix},
+              [] (const auto &e, auto key) { return std::pair {e.first_byte, e.offset} < key; });
+            if (it != edits.end () && it->first_byte == prefix && it->offset == suffix)
+              saved = &batch->edges[it - edits.begin ()];
+          }
         auto clip = [&] (const Leaf &leaf, size_t at, size_t bytes, Leaf *edge) {
+          if (saved)
+            {
+              const auto &cached = at ? saved->right : saved->left;
+              if (cached.size)
+                {
+                  *edge = cached;
+                  edge->data = {leaf.data, leaf.data.get () + at};
+                  return true;
+                }
+            }
           return root->retain_edge (leaf, at, bytes, edge);
         };
         if (!root->index.join (original->index, prefix, result->index, suffix, clip))
@@ -4308,6 +4345,156 @@ emacs_rope_unicode_range (const emacs_rope *rope, size_t start, size_t end)
 }
 
 emacs_rope *
+emacs_rope_transaction (const emacs_rope *source, const emacs_rope_edit_range *edits,
+                        size_t count, emacs_rope_delta *output, size_t final_limit,
+                        size_t step_limit, bool *too_large, size_t *allocated)
+try
+  {
+    std::unique_ptr<emacs_rope> result (emacs_rope_edit_bounded (
+      source, edits, count, output, final_limit, step_limit, too_large, allocated));
+    if (!result || !output || count < 2 || source->index.joined ()
+        || result->index.joined ())
+      return result.release ();
+    auto batch = std::make_shared<emacs_rope::Batch> (emacs_rope::Batch {
+      Index::Saved (source->index), Index::Saved (result->index), {}, {}});
+    batch->edits.reserve (count);
+    for (const auto &e : std::span (output, count))
+      if (e.start != e.end || e.characters)
+        batch->edits.push_back (e);
+    if (batch->edits.size () > 1)
+      {
+        // Bound checkpoint storage even for generated edit scripts.
+        // The same cut separates adjacent states in both directions.
+        if (batch->edits.size () <= 1024)
+          {
+            batch->edges.resize (batch->edits.size ());
+            emacs_rope scratch;
+            auto prepare = [&] (const Index &index, size_t pos, bool left, Leaf &edge) {
+              size_t slot = index.locate (pos);
+              if (slot == index.size ())
+                return true;
+              auto entry = index[slot];
+              const auto &leaf = entry.leaf;
+              size_t offset = pos - (entry.end - leaf.size);
+              if (!offset || (leaf.uniform_width () && !leaf.lines.feeds))
+                return true;
+              if (!scratch.retain_edge (leaf, left ? 0 : offset,
+                                        left ? offset : leaf.size - offset, &edge))
+                return false;
+              edge.data.reset ();
+              return true;
+            };
+            for (size_t i = 1; i < batch->edits.size (); ++i)
+              {
+                const auto &e = batch->edits[i];
+                auto &edges = batch->edges[i];
+                if (!prepare (source->index, e.first_byte, true, edges.left)
+                    || !prepare (result->index, e.offset, false, edges.right))
+                  return nullptr;
+              }
+            *allocated += scratch.extra_bytes
+              + batch->edges.capacity () * sizeof (emacs_rope::Batch::Edges);
+          }
+        *allocated += sizeof *batch + batch->edits.capacity () * sizeof *output;
+        result->batch = std::move (batch);
+      }
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
+
+emacs_rope *
+emacs_rope_undo_slice (const emacs_rope *source, size_t first, size_t last,
+                       const emacs_rope *result, size_t *allocated)
+{
+  auto part = emacs_rope_slice (source, first, last, allocated);
+  const auto *version = result ? result : source;
+  using Role = emacs_rope::Role;
+  if (!part || !version->batch || version->role != Role::version || first == last)
+    return part;
+  // Bind an immutable fragment to one exact edit.  The Lisp undo list
+  // may be reordered or rewritten, so length and position alone cannot
+  // authorize publishing a different root.
+  const auto &edits = version->batch->edits;
+  size_t i = version->cursor;
+  if (result)
+    {
+      if (!version->batch->before.matches (source->index))
+        return part;
+      auto it = std::lower_bound (edits.begin (), edits.end (), last,
+                                  [] (const auto &e, size_t n) { return e.end < n; });
+      if (it == edits.end () || it->start != first || it->end != last)
+        return part;
+      i = it - edits.begin ();
+      part->role = Role::removed;
+    }
+  else if (i < edits.size () && first == edits[i].start
+           && last - first == edits[i].characters)
+    part->role = Role::inserted;
+  else if (i && first == edits[i - 1].start && last == edits[i - 1].end)
+    {
+      --i;
+      part->role = Role::removed;
+    }
+  else
+    return part;
+  part->batch = version->batch;
+  part->cursor = i;
+  return part;
+}
+
+// Undo walks left to right, redo right to left.  At each boundary
+// the next edit starts at its original character position.  No
+// intermediate index is built from a preceding intermediate.
+static emacs_rope *
+replay_batch (const emacs_rope &source, const emacs_rope_edit_range &edit,
+              const emacs_rope *part, size_t *allocated)
+{
+  using Role = emacs_rope::Role;
+  const auto &batch = source.batch;
+  if (!batch || source.role != Role::version)
+    return nullptr;
+  const auto &edits = batch->edits;
+  for (bool undo : {true, false})
+    {
+      if (undo ? source.cursor == edits.size () : !source.cursor)
+        continue;
+      size_t i = undo ? source.cursor : source.cursor - 1;
+      const auto &e = edits[i];
+      if (edit.start != e.start || edit.end != (undo ? e.start + e.characters : e.end)
+          || edit.characters != (undo ? e.end - e.start : e.characters)
+          || edit.bytes != (undo ? e.last_byte - e.first_byte : e.bytes))
+        continue;
+      if (part && (part->batch != batch || part->cursor != i
+                   || part->role != (undo ? Role::removed : Role::inserted)))
+        continue;
+      emacs_rope before, after;
+      if (!batch->before.restore (before.index) || !batch->after.restore (after.index))
+        return nullptr;
+      if (!part && edit.bytes
+          && !matches_run (undo ? before : after, undo ? e.first_byte : e.offset,
+                           {edit.text, edit.bytes}))
+        continue;
+      size_t cursor = undo ? i + 1 : i;
+      after.batch = batch;
+      auto next = cursor == 0 || cursor == edits.size ()
+        ? share_version (cursor ? before : after, true, allocated)
+        : emacs_rope_storage_batch_step (&before, edits[cursor].first_byte,
+                                         &after, edits[cursor].offset, allocated);
+      if (next)
+        {
+          next->batch = batch;
+          next->cursor = cursor;
+        }
+      return next;
+    }
+  return nullptr;
+}
+
+emacs_rope *
 emacs_rope_storage_edit (const emacs_rope *source, const emacs_rope_edit_range *edit,
                          bool unibyte, size_t *allocated)
 {
@@ -4330,6 +4517,9 @@ try
         || edit->bytes > 4 * edit->characters)
       return nullptr;
 
+    if (source->batch && !unibyte)
+      if (auto next = replay_batch (*source, *edit, nullptr, allocated))
+        return next;
     // Shared pages carry their own escape flags.  Only clipped edges
     // and inserted bytes need reindexing, even on a large deletion.
     auto result = std::make_unique<emacs_rope> ();
@@ -4554,6 +4744,23 @@ try
     *allocated = 0;
     if (!source || first >= last || last > source->index.characters ())
       return nullptr;
+    if (source->batch)
+      {
+        emacs_rope_edit_range erase {first, last, nullptr, 0, 0};
+        std::unique_ptr<emacs_rope> rest (replay_batch (*source, erase, nullptr, allocated));
+        if (rest)
+          {
+            size_t bytes;
+            *fragment = emacs_rope_undo_slice (source, first, last, nullptr, &bytes);
+            if (!*fragment)
+              {
+                *allocated = bytes;
+                return nullptr;
+              }
+            *allocated += bytes;
+            return rest.release ();
+          }
+      }
     const auto &cut = source->cut;
     if (cut && first == cut->at && last - first == cut->removed.chars
         && cut->before.matches (source->index))
@@ -4632,6 +4839,12 @@ try
         || first > last || last > base->index.characters ()
         || start > end || end > input->index.characters ())
       return nullptr;
+    if (base->batch && !start && end == input->index.characters ())
+      {
+        emacs_rope_edit_range edit {first, last, nullptr, input->index.bytes (), end};
+        if (auto next = replay_batch (*base, edit, input, allocated))
+          return next;
+      }
     if (!first && last == base->index.characters () && !start
         && end == input->index.characters ())
       return share_version (*input, true, allocated);

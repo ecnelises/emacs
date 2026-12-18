@@ -7004,8 +7004,7 @@ requires a whole replacement. See EVOLUTION.md for the Elisp record
 change. Tests exercise restricted mixed operations, exact hook snapshots,
 marker restoration, property round trips, partial selections, GC and
 rollback. A multi-range transaction still publishes one inverse per
-range. The editor needs a shared transaction history that can restore
-an entire retained version while respecting those observation points.
+range to preserve these observation points.
 
 Run on Terminal at `97d7692387a` and the updated build with the same driver
 on macOS arm64. Eight adjacent replacements retain eight detached slices
@@ -7021,13 +7020,67 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
 | Commit | 0.039, 0.027, 0.030 | 0.037, 0.017, 0.019 |
 | Undo | 0.041, 0.035, 0.033 | 0.020, 0.015, 0.020 |
 
+## Restoring retained transaction versions
+
+For a full indexed Unicode document, including a narrowed view of one,
+`emacs_rope_transaction` builds the same bounded result as the standalone
+writer. A batch with at least two effective edits shares a table of
+deltas and weak index identities for the two endpoints. Each published
+version carries its own immutable count of undone edits. A count of zero
+selects the result and a count equal to the table length selects the
+original. Both endpoints reuse the complete directory and overrides
+through a fresh handle so old Lisp snapshots keep their own revisions.
+
+For intermediate count K, join the original prefix before edit K to
+the result suffix starting at the output offset of K (zero-based).
+This also works for adjacent edits and unchanged gaps. Each intermediate
+owns its two component indexes. A reader retaining that intermediate
+can outlive the editor. Undo and redo use the same joins as the original
+descending commit. The table stores clipped mixed-text checkpoints for
+at most 1024 edits per batch. Larger batches recompute them. The cache
+holds no text. Uniform single-line clips already share their checkpoints
+directly. Rebuilding mixed edges on every step took 0.329–0.355 ms for
+the 64-position undo below and prompted the bounded cache.
+
+Check source state, direction, range and lengths before replay. Compare
+string bytes at the expected endpoint. Immutable undo fragments carry
+the identity of their batch, side and edit to avoid reading large ranges
+again. A substituted string, unrelated fragment, missing endpoint or
+unmatched step falls back to normal splice construction. Detached edits,
+private mixed roots and transactions starting on a joined index retain
+the ordinary bounded writer. Elisp and Scheme require no changes.
+
+Use the updated driver with Terminal at `2a3f3f4d655` and with this change
+on macOS arm64. Three processes per build ran the following command.
+The eight adjacent replacements retained eight slices and zero string
+bytes. Their times are medians across nine trials. The distributed test
+keeps both versions live and reports the median of 31 cycles per process.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-batch-undo 100) (core-benchmark-retained-history 100 64))'
+```
+
+| 100 MiB, milliseconds | Previous | Current |
+| --- | --- | --- |
+| Eight adjacent, commit | 0.029 | 0.033 |
+| Eight adjacent, undo | 0.020 | 0.010 |
+| Distributed, undo | 0.175, 0.176, 0.180 | 0.138, 0.138, 0.138 |
+| Distributed, redo | 0.178, 0.174, 0.175 | 0.154, 0.154, 0.153 |
+
+The table adds commit work and O(edit count) metadata. Concurrent readers
+exercise rewritten pages and swapped fragments. Editor tests retain the
+intermediates across forced collections and replace an inverse string
+with a different scalar of equal width.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
    writer. Both consume the same splice records. The standalone writer
-   restores a prior root directly, while the editor still replays
-   individual undo entries and publishes against its own tick. Matching
-   short deletions, interior cuts and typing groups can reuse live indexes. Preserve
+   restores a prior root directly. The editor can now restore retained
+   transaction endpoints, but still dispatches each Lisp undo entry and
+   publishes against its own tick. Short deletions, interior cuts and
+   typing groups can also reuse live indexes. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
 2. Bound directory rebuilds for new leaf splits and larger working sets.
    Audit encoding switches, raw view recovery and initial capture costs.

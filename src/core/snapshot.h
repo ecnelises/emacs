@@ -472,6 +472,17 @@ struct emacs_rope *emacs_rope_edit_bounded (
   const struct emacs_rope *source, const struct emacs_rope_edit_range *edits,
   size_t count, struct emacs_rope_delta *output, size_t final_limit,
   size_t step_limit, bool *too_large, size_t *allocated);
+/* Build a full editor version with weak endpoints for undo and redo.  */
+struct emacs_rope *emacs_rope_transaction (
+  const struct emacs_rope *source, const struct emacs_rope_edit_range *edits,
+  size_t count, struct emacs_rope_delta *output, size_t final_limit,
+  size_t step_limit, bool *too_large, size_t *allocated);
+/* Slice the original during commit (RESULT supplied), or the current
+   intermediate during replay (RESULT null).  */
+struct emacs_rope *emacs_rope_undo_slice (const struct emacs_rope *source,
+                                        size_t first, size_t last,
+                                        const struct emacs_rope *result,
+                                        size_t *allocated);
 /* Delete [FIRST, LAST) and return both owned roots.  ALLOCATED includes
    both handles.  On failure FRAGMENT is null.  Reinserting the entire
    fragment at FIRST into the result may share SOURCE's live directory.  */
