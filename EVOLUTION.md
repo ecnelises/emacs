@@ -2845,6 +2845,53 @@ profiler switch use built-in symbols,
 so binding a private `obarray` neither breaks service dispatch nor
 interns event names in that table. Use quoted symbols for service kinds.
 
+##### Receive boundary and recording cost
+
+Core builds create the seven-slot pending vector and stamp asynchronous
+calls in the same native operation. Taking a call removes its table
+entry and consumes the ticket before timer cleanup or callbacks. Lisp
+retains control of deferral, synchronous requests, callback order and
+message conversion. The public receive function delegates to a native
+entry point that registers the dispatch scope on the Lisp unwind stack.
+Builds without the recorder use the ordinary Lisp implementation.
+
+Reply and error durations now end at the start of the innermost
+matching dispatch, before endpoint conversion and logging. Earlier
+versions included part of that local processing in the elapsed time.
+If no dispatch is active or it predates the request, completion uses
+the current clock. Timeouts, cancellations and disconnects continue to
+use cleanup time. Open synchronous scopes store their ID, input, start,
+child duration and kind. Closing a scope obtains its parent from the
+stack and constructs the public event once. The eight event fields,
+session counters and export format are unchanged.
+
+Rebuild the dump and service bytecode together. Call the public
+`jsonrpc-connection-receive` in Elisp. Private code constructing timed
+calls should use `jsonrpc--new-pending` with the synchronous flag as its
+fifth argument. Do not start its ticket twice. Scheme needs no changes.
+The `editor.jsonrpc-process` test uses a local Python pipe server to check
+successful replies, synchronous calls and connection loss.
+
+Run `test/core/jank-bench.el` and `test/core/jank-rpc-bench.el` with
+`-Q --batch -l` on Terminal from `6b62dba7f1e` and the new build, each
+with its matching compiled service libraries. Order was AB BA AB on
+ARM64 macOS. Each row reports medians across three fresh processes.
+The paired ratio is computed within each process before taking its
+median. Keyboard times are milliseconds per 20,000 commands and RPC
+times are microseconds per immediate in-memory request and reply.
+
+| Workload | Off before / after | On before / after | Paired overhead before / after |
+| --- | ---: | ---: | ---: |
+| Keyboard macro | 165.627 / 165.923 | 166.164 / 167.666 | 0.209% / 0.580% |
+| JSON-RPC | 3.818 / 3.773 | 3.905 / 3.828 | 2.37% / 1.33% |
+
+Keyboard results overlap substantially across builds. New RPC paired
+overheads ranged from 0.99% to 1.35%. The median remains above 1%.
+The synthetic runs cannot establish the overhead of recording a full
+day of editing, including rendering, process output and garbage collection.
+
+##### Indexed continuation measurements
+
 Run the current `test/core/jank-rpc-bench.el` script with each build's
 matching executable, dump and compiled jsonrpc.el. The burst test sends
 all requests before returning replies in send order. It times both phases

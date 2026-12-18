@@ -274,6 +274,12 @@ if(BUILD_TESTING)
   add_test(NAME editor.services COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${service_tests}"
     --eval "(ert-run-tests-batch-and-exit '(not \"^cf-chez-\"))")
+  add_test(NAME editor.jsonrpc-process COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/lisp/jsonrpc-tests.el"
+    --eval "(ert-run-tests-batch-and-exit 'jsonrpc-jank-async-process)")
+  set_tests_properties(editor.jsonrpc-process PROPERTIES TIMEOUT 15
+    ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
+    SKIP_REGULAR_EXPRESSION "SKIPPED +jsonrpc-jank-async-process")
   add_test(NAME editor.chez COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${service_tests}" -f cf-test-run-chez)
   set_tests_properties(editor.services editor.chez PROPERTIES TIMEOUT 20)

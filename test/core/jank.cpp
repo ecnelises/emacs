@@ -213,8 +213,35 @@ static void session_totals ()
   check (!jank_session_get (JANK_BENCHMARK).count && !jank_session_get (JANK_GPU).count);
 }
 
+static void
+dispatch_boundaries ()
+{
+  jank_clear ();
+  auto request = jank_request_start ();
+  auto outer = jank_open_at (JANK_DISPATCH, request.start + 5);
+  auto inner = jank_open_at (JANK_DISPATCH, request.start + 10);
+  jank_request_end (request, JANK_ERROR);
+  jank_close_at (inner, request.start + 20);
+  jank_close_at (outer, request.start + 30);
+  auto reply = jank_get (0);
+  check (reply.kind == JANK_ERROR && reply.duration == 10 && !reply.parent);
+  check (jank_get (1).parent == outer && jank_get (1).exclusive == 10);
+  check (jank_get (2).exclusive == 15);
+
+  // An earlier enclosing dispatch cannot end a later request.
+  jank_clear ();
+  outer = jank_open_at (JANK_DISPATCH, 1);
+  request = jank_request_start ();
+  jank_request_end (request, JANK_REPLY);
+  jank_close (outer);
+  check (jank_size () == 2 && jank_get (0).kind == JANK_REPLY);
+  check (jank_get (0).start == request.start);
+  jank_clear ();
+}
+
 int main ()
 {
+  dispatch_boundaries ();
   input_session ();
   session_totals ();
   frame_budgets ();

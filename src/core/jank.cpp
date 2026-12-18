@@ -159,7 +159,13 @@ struct InputHistory
 struct Recorder
 {
   static constexpr int capacity = 4096, max_depth = 128;
-  struct Frame { jank_event event; uint64_t children; };
+  // Parent identity follows from stack order. Complete the record only
+  // on close so an open scope needs no ring slot or output-only fields.
+  struct Frame
+  {
+    uint64_t id, input, start, children;
+    jank_kind kind;
+  };
   Distribution session[JANK_COUNT];
   InputHistory inputs;
   uint64_t depth_drops;
@@ -194,7 +200,7 @@ uint64_t
 jank_post (uint64_t command, uint64_t start)
 {
   auto &r = editor;
-  return r.depth && r.stack[r.depth - 1].event.id == command
+  return r.depth && r.stack[r.depth - 1].id == command
     ? jank_open_at (JANK_POST, start) : 0;
 }
 
@@ -212,7 +218,7 @@ jank_input_from (uint64_t origin)
   r.input = ++r.serial;
   r.inputs.dispatch = dispatch;
   r.inputs.origin = origin >= r.reset_time && origin <= dispatch ? origin : 0;
-  append ({r.input, r.depth ? r.stack[r.depth - 1].event.id : 0,
+  append ({r.input, r.depth ? r.stack[r.depth - 1].id : 0,
            r.input, dispatch, 0, 0, 0, JANK_KEY});
   // Native queueing overlaps earlier commands and never changes self time.
   if (r.inputs.origin)
@@ -230,8 +236,7 @@ jank_open_at (jank_kind kind, uint64_t start)
       return 0;
     }
   auto id = ++r.serial;
-  auto parent = r.depth ? r.stack[r.depth - 1].event.id : 0;
-  r.stack[r.depth++] = {{id, parent, r.input, start, 0, 0, 0, kind}, 0};
+  r.stack[r.depth++] = {id, r.input, start, 0, kind};
   return id;
 }
 
@@ -245,15 +250,15 @@ void
 jank_close_at (uint64_t id, uint64_t end)
 {
   auto &r = editor;
-  if (!r.depth || r.stack[r.depth - 1].event.id != id)
+  if (!r.depth || r.stack[r.depth - 1].id != id)
     return; // Overflow or an unwind from before reset.
   auto &frame = r.stack[--r.depth];
-  auto &e = frame.event;
-  e.duration = end - e.start;
-  e.exclusive = e.duration - frame.children;
-  if (r.depth)
-    r.stack[r.depth - 1].children += e.duration;
-  append (e);
+  auto duration = end - frame.start;
+  auto *parent = r.depth ? &r.stack[r.depth - 1] : nullptr;
+  if (parent)
+    parent->children += duration;
+  append ({id, parent ? parent->id : 0, frame.input, frame.start,
+           duration, duration - frame.children, 0, frame.kind});
 }
 
 void
@@ -334,7 +339,17 @@ jank_request_end (jank_request request, jank_kind kind)
 {
   if ((kind >= JANK_REPLY && kind <= JANK_DISCONNECT)
       || (kind >= JANK_TS_USED && kind <= JANK_TS_ABANDONED))
-    detached (request, kind, request.start, now ());
+    {
+      // A reply has arrived when dispatch begins. Conversion, logging
+      // and callbacks belong to dispatch, not the remote round trip.
+      if ((kind == JANK_REPLY || kind == JANK_ERROR) && editor.depth)
+        {
+          const auto &frame = editor.stack[editor.depth - 1];
+          if (frame.kind == JANK_DISPATCH && frame.start >= request.start)
+            return detached (request, kind, request.start, frame.start);
+        }
+      detached (request, kind, request.start, now ());
+    }
 }
 
 void
@@ -439,8 +454,8 @@ jank_unwind_command (intmax_t token)
 {
   auto &r = editor;
   auto id = static_cast<uint64_t> (token);
-  if (r.depth >= 2 && r.stack[r.depth - 2].event.id == id)
-    jank_close (r.stack[r.depth - 1].event.id);
-  if (r.depth && r.stack[r.depth - 1].event.id == id)
+  if (r.depth >= 2 && r.stack[r.depth - 2].id == id)
+    jank_close (r.stack[r.depth - 1].id);
+  if (r.depth && r.stack[r.depth - 1].id == id)
     jank_close (id);
 }

@@ -45,9 +45,10 @@
 (require 'pcase)
 
 (defvar jank-profiler-enabled nil)
-(declare-function internal--jank-request-start "keyboard.c" (pending))
+(declare-function internal--jsonrpc-pending "keyboard.c" (id method success failure sync))
+(declare-function internal--jsonrpc-take "keyboard.c" (id table outcome))
 (declare-function internal--jank-request-end "keyboard.c" (pending outcome))
-(declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
+(declare-function internal--jsonrpc-receive "keyboard.c" (conn foreign-message))
 
 
 ;;; Public API
@@ -264,6 +265,11 @@ JSONRPC message."
   (when (jsonrpc--pending-origin pending)
     (internal--jank-request-end pending outcome)))
 
+(defsubst jsonrpc--new-pending (id method success failure sync)
+  (static-if (fboundp 'internal--jsonrpc-pending)
+      (internal--jsonrpc-pending id method success failure sync)
+    (jsonrpc--pending id method success failure)))
+
 (defun jsonrpc--drain (connection outcome)
   "Detach pending calls and stop their timers before invoking any callbacks."
   (let ((table (jsonrpc--continuations connection))
@@ -294,13 +300,13 @@ error and replying to the endpoint with an JSONRPC-error.  This
 variable can be set around calls like `jsonrpc-request' to
 circumvent that.")
 
-(defun jsonrpc-connection-receive (conn foreign-message)
+(defalias 'jsonrpc-connection-receive
+  (static-if (fboundp 'internal--jsonrpc-receive)
+      #'internal--jsonrpc-receive
+    #'jsonrpc--receive)
   "Process FOREIGN-MESSAGE just received from CONN.
-This function will destructure MESSAGE and call the appropriate
-dispatcher in CONN."
-  (if jank-profiler-enabled
-      (jank-profiler-call 'jsonrpc-dispatch #'jsonrpc--receive conn foreign-message)
-    (jsonrpc--receive conn foreign-message)))
+This function will destructure the message and call the appropriate
+dispatcher in CONN.")
 
 (defun jsonrpc--receive (conn foreign-message)
   (cl-destructuring-bind (&rest whole &key method id error params result _jsonrpc)
@@ -940,10 +946,10 @@ Record OUTCOME for an asynchronous request, defaulting to cancellation.
 Return the removed `jsonrpc--pending' vector or nil."
   (when deferred-spec (remhash deferred-spec (jsonrpc--deferred-actions conn)))
   (let* ((table (jsonrpc--continuations conn))
-         (call (gethash id table)))
+         (call (static-if (fboundp 'internal--jsonrpc-take)
+                   (internal--jsonrpc-take id table (or outcome 'jsonrpc-cancel))
+                 (prog1 (gethash id table) (remhash id table)))))
     (when call
-      (remhash id table)
-      (jsonrpc--finish-request call (or outcome 'jsonrpc-cancel))
       (when-let* ((timer (jsonrpc--pending-timer call))) (cancel-timer timer))
       call)))
 
@@ -1039,7 +1045,7 @@ TIMEOUT is nil)."
     ;; Really send it thru the wire
     ;;
     (let ((call
-           (jsonrpc--pending
+           (jsonrpc--new-pending
             id method
             (or success-fn
                 (lambda (&rest _ignored)
@@ -1053,9 +1059,8 @@ TIMEOUT is nil)."
                    connection 'internal
                    :log-text (format "error %s ignored: %s ignored"
                                      code message)
-                   :id id))))))
-      (when (and (not sync-request) jank-profiler-enabled)
-        (internal--jank-request-start call))
+                   :id id)))
+            sync-request)))
       (apply #'jsonrpc-connection-send connection
              :id id
              :method method

@@ -1583,6 +1583,34 @@ check_request_slots (Lisp_Object pending)
     error ("Invalid JSON-RPC continuation size");
 }
 
+static void
+start_request_timer (Lisp_Object pending)
+{
+  if (jank_profiler_enabled && main_thread_p (current_thread))
+    {
+      struct jank_request r = jank_request_start ();
+      ASET (pending, request_origin, make_uint (r.origin));
+      ASET (pending, request_start, make_uint (r.start));
+    }
+}
+
+DEFUN ("internal--jsonrpc-pending", Finternal__jsonrpc_pending,
+       Sinternal__jsonrpc_pending, 5, 5, 0,
+       doc: /* Create a pending call for ID, METHOD, SUCCESS and FAILURE.
+When SYNC is nil, start the asynchronous timer if recording is active.  */)
+  (Lisp_Object id, Lisp_Object method, Lisp_Object success, Lisp_Object failure,
+   Lisp_Object sync)
+{
+  Lisp_Object pending = make_nil_vector (request_slots);
+  ASET (pending, 0, id);
+  ASET (pending, 1, method);
+  ASET (pending, 2, success);
+  ASET (pending, 3, failure);
+  if (NILP (sync))
+    start_request_timer (pending);
+  return pending;
+}
+
 DEFUN ("internal--jank-request-start", Finternal__jank_request_start,
        Sinternal__jank_request_start, 1, 1, 0,
        doc: /* Store numeric timing fields in a fresh JSON-RPC continuation PENDING.
@@ -1590,12 +1618,7 @@ Leave both fields nil when profiling is off or outside the main thread.  */)
   (Lisp_Object pending)
 {
   check_request_slots (pending);
-  if (jank_profiler_enabled && main_thread_p (current_thread))
-    {
-      struct jank_request r = jank_request_start ();
-      ASET (pending, request_origin, make_uint (r.origin));
-      ASET (pending, request_start, make_uint (r.start));
-    }
+  start_request_timer (pending);
   return Qnil;
 }
 
@@ -1625,6 +1648,31 @@ A profiler reset invalidates outstanding requests.  */)
         return Qnil;
       }
   error ("Unknown request outcome");
+}
+
+DEFUN ("internal--jsonrpc-take", Finternal__jsonrpc_take,
+       Sinternal__jsonrpc_take, 3, 3, 0,
+       doc: /* Detach ID from TABLE and account for OUTCOME before callbacks.
+Return the pending call, or nil for an unknown or already completed ID.  */)
+  (Lisp_Object id, Lisp_Object table, Lisp_Object outcome)
+{
+  Lisp_Object pending = Fgethash (id, table, Qnil);
+  if (!NILP (pending))
+    {
+      Fremhash (id, table);
+      Finternal__jank_request_end (pending, outcome);
+    }
+  return pending;
+}
+
+DEFUN ("internal--jsonrpc-receive", Finternal__jsonrpc_receive,
+       Sinternal__jsonrpc_receive, 2, 2, 0,
+       doc: /* Dispatch FOREIGN-MESSAGE on CONN with an unwind-safe timing scope.  */)
+  (Lisp_Object conn, Lisp_Object foreign_message)
+{
+  specpdl_ref depth = SPECPDL_INDEX ();
+  jank_scope (JANK_DISPATCH);
+  return unbind_to (depth, calln (Qjsonrpc__receive, conn, foreign_message));
 }
 
 DEFUN ("jank-profiler-call", Fjank_profiler_call, Sjank_profiler_call,
@@ -14240,6 +14288,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qjsonrpc_cancel, "jsonrpc-cancel");
   DEFSYM (Qjsonrpc_disconnect, "jsonrpc-disconnect");
   DEFSYM (Qjsonrpc_dispatch, "jsonrpc-dispatch");
+  DEFSYM (Qjsonrpc__receive, "jsonrpc--receive");
   DEFSYM (Qlsp, "lsp");
   DEFSYM (Qeglot, "eglot");
   DEFSYM (Qmagit, "magit");
@@ -14265,6 +14314,9 @@ This is effective only in `noninteractive' sessions.  */);
   defsubr (&Sjank_profiler_call);
   defsubr (&Sinternal__jank_request_start);
   defsubr (&Sinternal__jank_request_end);
+  defsubr (&Sinternal__jsonrpc_pending);
+  defsubr (&Sinternal__jsonrpc_take);
+  defsubr (&Sinternal__jsonrpc_receive);
 #endif
   DEFVAR_INT ("command-jank-threshold", command_jank_threshold,
               doc: /* Minimum elapsed milliseconds for `command-jank-samples'.
