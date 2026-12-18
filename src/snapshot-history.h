@@ -68,6 +68,32 @@ begin_in_place_edit (bool inserting_escape)
   return inserting_escape ? NULL : begin_buffer_edit ();
 }
 
+/* Splice coordinates are logical.  Reserve while the old version is
+   intact.  Destructive replacement staging follows undo recording.
+   No client borrows the destination or observes an intermediate deletion.  */
+struct buffer_splice
+{
+  ptrdiff_t from, from_byte, to, to_byte;
+  ptrdiff_t chars, bytes;
+};
+
+extern void detach_dumped_text (void);
+extern void reserve_unindexed_splice (struct buffer_splice);
+extern void stage_splice_bytes (struct buffer_splice, const void *);
+extern void stage_splice_text (struct buffer_splice, const unsigned char *,
+                               ptrdiff_t, bool);
+extern void stage_splice_rope (struct buffer_splice, const struct emacs_rope *,
+                               size_t);
+extern void stage_splice_blocks (struct buffer_splice, const struct decoded_block *);
+extern void stage_splice_buffer (struct buffer_splice, struct buffer *,
+                                 ptrdiff_t, ptrdiff_t);
+extern void stage_coding_sample (struct buffer_splice, const unsigned char *);
+extern void stage_encoded_splice (struct buffer_splice, const struct emacs_rope *,
+                                  size_t, size_t, struct emacs_unicode_output,
+                                  unsigned);
+extern ptrdiff_t multibyte_range_size (struct buffer *, ptrdiff_t, ptrdiff_t);
+extern void publish_unindexed_splice (struct buffer_splice);
+
 extern Lisp_Object install_buffer_snapshot (Lisp_Object, ptrdiff_t);
 extern struct emacs_rope *capture_unindexed_buffer (const struct emacs_rope *,
                                                      size_t, bool, size_t *);

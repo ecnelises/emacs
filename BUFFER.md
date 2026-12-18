@@ -1842,8 +1842,7 @@ The public editor header no longer exposes split positions, writable
 addresses, pointer subtraction or gap growth. Native readers should
 use `buffer_read_at` for one scalar, `text_reader` for runs, and
 `buffer_copy_bytes` for an independent range. Reacquire pointers after
-callbacks. Only buffer management and insertion/deletion
-include `buffer-layout.h`. The unindexed reader borrows an
+callbacks. Only `buffer.c` includes `buffer-layout.h`. The unindexed reader borrows an
 existing allocation. It cannot trigger materialization. No Elisp or
 Scheme changes are required.
 
@@ -6776,7 +6775,7 @@ Elisp and Scheme interfaces are unchanged.
 
 ## Logical editing and private storage
 
-Only `buffer.c` and `insdel.c` include the layout header. The editor
+The editor
 resolves versions, restrictions and change history before asking the
 storage layer for an initial capture. A capture borrows up to two
 read-only runs. A complete capture can adopt a private mapping.
@@ -6823,6 +6822,48 @@ copied zero payload bytes in both versions. Three-trial medians were
 20.650 and 20.622 ms before, 21.088 and 20.569 ms after. Initial indexing
 still scales with input size.
 
+## Publishing a logical splice
+
+`insdel.c` passes the original character and byte bounds and the new
+character and byte counts in a `buffer_splice`. A complete indexed
+successor publishes its root directly. For binary and unindexed
+text, storage reserves capacity while the old offsets are valid.
+Replacement writers stage bytes after undo recording. Publication
+applies the net size change once. The editor retains responsibility
+for modification hooks, intervals, marker affinity, undo and revision
+accounting. Only `buffer.c` includes the private layout header. Its
+address and capacity helpers now have internal linkage.
+
+For a shared source and destination the two physical input runs are
+resolved after reservation. On a rightward move, consume the right
+run first. Otherwise consume the left run first. Each move permits
+overlap. The operation still saves text properties separately, and
+undo can retain deleted text. No input-sized Lisp string is needed
+for the source. Public Elisp and Scheme interfaces are unchanged.
+
+Use the same benchmark file with Terminal builds from 10f153b4620
+and this revision.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-indexed-local-splices 7)' \
+  --eval '(core-benchmark-indexed-local-splices 10)' \
+  --eval '(core-benchmark-overlapping-replacement 32)'
+```
+
+Seven-trial medians for a 32 MiB binary replacement within one buffer
+went from 2.031 to 1.542 ms moving left and from 2.222 to 1.751 ms
+moving right. The string character counter fell from 33,554,432 to
+zero in both directions. The probe checks the full output after timing.
+
+The Unicode probe doubles a shared 1 MiB block, retains the original
+snapshot and makes 21 midpoint insert, replace and delete cycles with
+undo enabled. Both 128 MiB and 1 GiB versions stayed deferred with
+at most 47 new payload bytes per root in both builds. The 1 GiB P95
+was 3.713 and 3.651 ms with two collections each. This probe measures
+logical document size and does not model a cold file read or count
+index allocations in the payload statistic.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -6831,8 +6872,8 @@ still scales with input size.
    individual undo entries and publishes against its own tick. A matching
    interior deletion or typing group can reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
-2. Consolidate the raw splice fallbacks in `insdel.c` with buffer
-   management. Audit encoding switches and initial raw capture costs.
+2. Bound index allocation during repeated interior edits. Audit
+   encoding switches, raw view recovery and initial capture costs.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit
    contract. The current Chez worker is external. Before switching engines,

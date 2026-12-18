@@ -153,7 +153,6 @@ BUF_TEMP_SET_PT (struct buffer *buffer, ptrdiff_t position)
 #ifdef EMACS_CORE
 # if defined __APPLE__ || defined __linux__
 #  define HAVE_MAPPED_BUFFER_VIEW 1
-extern void copy_editor_mapping (unsigned char *, const unsigned char *, size_t);
 extern unsigned char *resize_editor_mapping (size_t *, unsigned char *,
                                              size_t, size_t);
 # endif

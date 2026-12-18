@@ -7362,6 +7362,60 @@
               (primitive-undo 1 buffer-undo-list))
             (core-snapshot--published "前old後")))))))
 
+(ert-deftest core-snapshot-overlap-differential ()
+  "Shared source and target must behave like an independent source copy."
+  (let ((state (cl-make-random-state 831732)))
+    (dolist (kind '(binary raw indexed))
+      (dotimes (trial 200)
+        (with-temp-buffer
+          (pcase kind
+            ('binary (set-buffer-multibyte nil))
+            ('raw (core-test-use-gap)))
+          (let* ((unit (if (eq kind 'binary) (unibyte-string 255 0 127 65 192)
+                         "a中𠀀é\n"))
+                 (input (apply #'concat (make-list (if (< trial 100) 37 1193) unit)))
+                 (n (length input))
+                 (a (cl-random (1+ n) state))
+                 (b (+ a (cl-random (1+ (- n a)) state)))
+                 (c (cl-random (1+ n) state))
+                 (d (+ c (cl-random (1+ (- n c)) state)))
+                 (expected (concat (substring input 0 a) (substring input c d)
+                                   (substring input b)))
+                 (base (current-buffer)))
+            (insert input)
+            (goto-char (1+ (cl-random (1+ n) state)))
+            (insert "!")
+            (delete-char -1)
+            (let ((view (if (zerop (% trial 2)) base
+                          (make-indirect-buffer base (generate-new-buffer-name " *alias*")))))
+              (unwind-protect
+                  (ert-info ((format "%S trial %d [%d,%d) from [%d,%d)"
+                                     kind trial a b c d))
+                    (when (zerop (% trial 3)) (buffer-enable-undo))
+                    (replace-region-contents (1+ a) (1+ b)
+                                             (vector view (1+ c) (1+ d)) 0)
+                    (should (equal expected (buffer-string)))
+                    (should (= (position-bytes (point-max)) (1+ (string-bytes expected))))
+                    (when (and (not (eq buffer-undo-list t)) buffer-undo-list)
+                      (undo-boundary)
+                      (primitive-undo 1 (cdr buffer-undo-list))
+                      (should (equal input (buffer-string)))))
+                (unless (eq base view) (kill-buffer view))))))))))
+
+(ert-deftest core-snapshot-overlap-string-allocation ()
+  "Moving a large aliased binary slice must not allocate a payload string."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((a (make-string 65536 ?a)) (b (make-string 65536 ?b)))
+      (insert a b a b)
+      (goto-char 120000)
+      (insert "!")
+      (delete-char -1)
+      (let ((before (nth 4 (memory-use-counts))))
+        (replace-region-contents 65537 (point-max) (vector (current-buffer) 1 196609) 0)
+        (should (< (- (nth 4 (memory-use-counts)) before) 65536)))
+      (should (equal (buffer-string) (concat a a b a))))))
+
 (ert-deftest core-snapshot-replace-range-alias ()
   (dolist (live '(nil t))
     (with-temp-buffer
