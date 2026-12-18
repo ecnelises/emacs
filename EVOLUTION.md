@@ -3959,6 +3959,17 @@ new files, coding detection, remote paths and file name handlers.
 
 ### Cocoa file selection
 
+On Cocoa, Command-O and Shift-Command-S start Open and Save As sheets.
+The File menu follows these commands when `use-dialog-box` and
+`use-file-dialog` are enabled. These commands return before selection.
+Use `find-file` or `write-file` with an explicit path in scripts that
+need the result immediately. The standard visit and write still run
+synchronously after selection, including coding detection and hooks.
+If the selected window or its buffer changes, Open visits the file
+without selecting it. Save As writes the original buffer and cancels
+if that buffer dies, changes its visited file or advances its modification
+tick while the panel is open.
+
 After loading `cf-emacs-refactoring`, use `M-x cf-emacs-open-file-panel`
 on a visible top-level Cocoa frame. It starts a single-file sheet in
 the local default directory, then uses the UTF-8 visit described below.
@@ -3967,7 +3978,9 @@ command from selecting the result. The original frame is unavailable
 for editing while its sheet is attached. Other frames remain usable.
 
 Elisp callers that only need a path can supply a callback and an optional
-local directory. A canceled selection or a deleted frame delivers nil.
+local directory. Pass a basename as the optional third argument to
+`cf-emacs-read-file-panel-async` for Save As. A canceled selection or
+a deleted frame delivers nil.
 
 ```elisp
 (require 'cf-emacs-refactoring)
@@ -3990,8 +4003,10 @@ The graphical suite uses real sheets for timer progress, duplicate
 requests, dismissal and frame deletion. It supplies a temporary path
 in place of an accepted selection to exercise the reader and window
 policy. Manual confirmation of a file in the system picker remains
-untested. Save dialogs, `ns-read-file-name`, existing key bindings and
-the Chez protocol are unchanged.
+untested. The tests check the suggested Unicode name in a real Save As
+sheet and simulate selection to verify the destination, save hooks and
+stale buffer handling. The synchronous `ns-read-file-name` primitive
+and the Chez protocol are unchanged.
 
 ### Asynchronous replacement from a file
 

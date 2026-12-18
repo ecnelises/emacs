@@ -696,11 +696,19 @@ static emacs_value
 sheet_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
 {
   for (NSWindow *window in [NSApp windows])
-    if ([[window attachedSheet] isKindOfClass:[NSOpenPanel class]])
+    if ([[window attachedSheet] isKindOfClass:[NSSavePanel class]])
       {
+        NSSavePanel *panel = (NSSavePanel *)[window attachedSheet];
+        emacs_value result = env->intern (env, "t");
+        if (![panel isKindOfClass:[NSOpenPanel class]])
+          {
+            NSString *name = [panel nameFieldStringValue];
+            result = env->make_string (env, [name UTF8String],
+                                       [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+          }
         if (nargs)
-          [(NSOpenPanel *)[window attachedSheet] cancel:nil];
-        return env->intern (env, "t");
+          [panel cancel:nil];
+        return result;
       }
   return env->intern (env, "nil");
 }
@@ -957,7 +965,7 @@ emacs_module_init (struct emacs_runtime *runtime)
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-sheet-probe");
   args[1] = env->make_function (env, 0, 1, sheet_probe,
-                                "Detect or cancel an attached open panel.", NULL);
+                                "Return t for Open or the Save As name.  An argument cancels.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-zoom-probe");
   args[1] = env->make_function (env, 0, 1, zoom_probe,

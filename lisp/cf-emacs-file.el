@@ -508,7 +508,7 @@ Interactive use selects the result if the original window is unchanged."
                                     (cf-emacs--read-coding state)))
        deliver))))
 
-(declare-function ns--open-file-sheet "nsfns.m" (action))
+(declare-function ns--open-file-sheet "nsfns.m" (action &optional save-name))
 
 (defvar cf-emacs--panel-timer nil)
 
@@ -518,8 +518,9 @@ Interactive use selects the result if the original window is unchanged."
   (when cf-emacs--panel-timer
     (ns--open-file-sheet t)))
 
-(defun cf-emacs-read-file-panel-async (callback &optional directory)
+(defun cf-emacs-read-file-panel-async (callback &optional directory save-name)
   "Choose one existing file on Cocoa, starting in DIRECTORY.
+With a non-nil SAVE-NAME, suggest that basename in a Save As sheet.
 Call CALLBACK with the path, or nil if canceled or the frame dies.
 Only one panel may be pending.  Use `cf-emacs-cancel-file-panel'
 to dismiss it before a selection is made."
@@ -530,7 +531,14 @@ to dismiss it before a selection is made."
   (let ((frame (selected-frame))
         (dir (cf-emacs--local-read-path (or directory default-directory)))
         (inhibit-quit t))
-    (ns--open-file-sheet dir)
+    (if save-name
+        (progn
+          (unless (and (stringp save-name)
+                       (not (string-search "/" save-name))
+                       (not (string-search "\0" save-name)))
+            (user-error "Expected a file basename"))
+          (ns--open-file-sheet dir save-name))
+      (ns--open-file-sheet dir))
     (unwind-protect
         (setq cf-emacs--panel-timer
               (run-at-time

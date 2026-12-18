@@ -502,22 +502,54 @@ Lines are highlighted according to `ns-input-line'."
   "SKIP: real doc in xfns.c."
   (ns-read-file-name prompt dir mustmatch default-filename only-dir-p))
 
+(declare-function cf-emacs-read-file-panel-async "cf-emacs-file"
+                  (callback &optional directory save-name))
+
+(defun ns--file-sheet-directory ()
+  "Start native file sheets in a local directory."
+  (if (or (file-remote-p default-directory)
+          (find-file-name-handler default-directory 'insert-file-contents))
+      (expand-file-name "~/")
+    default-directory))
+
 (defun ns-open-file-using-panel ()
-  "Pop up open-file panel, and load the result in a buffer."
+  "Choose a file and open it after the native panel closes."
   (interactive)
-  ;; Prompt dir defaultName isLoad initial.
-  (setq ns-input-file (ns-read-file-name "Select File to Load" nil t nil))
-  (if ns-input-file
-      (and (setq ns-input-file (list ns-input-file)) (ns-find-file))))
+  (if (not (fboundp 'ns--open-file-sheet))
+      (let ((ns-input-file (list (ns-read-file-name "Select File to Load" nil t nil))))
+        (when (car ns-input-file) (ns-find-file)))
+    (require 'cf-emacs-file)
+    (let ((window (selected-window))
+          (origin (current-buffer)))
+      (cf-emacs-read-file-panel-async
+       (lambda (path)
+         (when path
+           (if (and (eq window (selected-window))
+                    (eq origin (window-buffer window)))
+               (let ((ns-input-file (list path))) (ns-find-file))
+             (message "Opened %s" (buffer-name (find-file-noselect path))))))
+       (ns--file-sheet-directory)))))
 
 (defun ns-write-file-using-panel ()
-  "Pop up save-file panel, and save buffer in resulting name."
+  "Choose a name and write the originating buffer if still unchanged."
   (interactive)
-  (let (ns-output-file)
-    ;; Prompt dir defaultName isLoad initial.
-    (setq ns-output-file (ns-read-file-name "Save As" nil nil nil))
-    (message ns-output-file)
-    (if ns-output-file (write-file ns-output-file))))
+  (if (not (fboundp 'ns--open-file-sheet))
+      (when-let* ((file (ns-read-file-name "Save As" nil nil nil)))
+        (write-file file))
+    (require 'cf-emacs-file)
+    (let ((origin (current-buffer))
+          (file buffer-file-name)
+          (tick (buffer-modified-tick)))
+      (cf-emacs-read-file-panel-async
+       (lambda (path)
+         (when (and path (buffer-live-p origin))
+           (with-current-buffer origin
+             (if (and (equal file buffer-file-name)
+                      (= tick (buffer-modified-tick)))
+                 (write-file path)
+               (message "Save As canceled because the source buffer changed")))))
+       (ns--file-sheet-directory)
+       (file-name-nondirectory (or file (buffer-name)))))))
 
 (defcustom ns-pop-up-frames 'fresh
   "Non-nil means open files upon request from the Workspace in a new frame.

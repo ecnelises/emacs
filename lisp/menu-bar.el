@@ -87,6 +87,15 @@ in the tool bar will close the current window where possible."
   :group 'menu
   :version "30.1")
 
+(defun menu-bar--file-sheet-command (command)
+  "Use a nonblocking Cocoa sheet for native file menu commands."
+  (if (and (eq window-system 'ns) (fboundp 'ns--open-file-sheet)
+           use-dialog-box use-file-dialog)
+      (if (eq command 'write-file)
+          'ns-write-file-using-panel
+        'ns-open-file-using-panel)
+    command))
+
 (defvar menu-bar-file-menu
   (let ((menu (make-sparse-keymap "File")))
 
@@ -205,6 +214,7 @@ in the tool bar will close the current window where possible."
         :help "Re-read current buffer from its file"))
     (define-key menu [write-file]
       '(menu-item "Save As..." write-file
+                  :filter menu-bar--file-sheet-command
                   :enable (and (menu-bar-menu-frame-live-and-visible-p)
                                (menu-bar-non-minibuffer-window-p))
                   :help "Write current buffer to another file"))
@@ -241,6 +251,7 @@ in the tool bar will close the current window where possible."
                   :help "Read existing file that belongs to current project into an Emacs buffer"))
     (define-key menu [open-file]
       '(menu-item "Open File..." menu-find-file-existing
+                  :filter menu-bar--file-sheet-command
                   :enable (menu-bar-non-minibuffer-window-p)
                   :help "Read an existing file into an Emacs buffer"))
     (define-key menu [new-file]

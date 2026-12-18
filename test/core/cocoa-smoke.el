@@ -6,13 +6,14 @@
 
 (ert-deftest core-cocoa-file-panel ()
   (should (cf-emacs-capability-p 'async-file-panel))
-  (dolist (mode '(native cancel delete))
+  (dolist (mode '(native cancel delete save save-delete))
     (let ((frame (make-frame)) results tick)
       (unwind-protect
           (with-selected-frame frame
             (redisplay t)
             (cf-emacs-read-file-panel-async
-             (lambda (path) (push path results)) temporary-file-directory)
+             (lambda (path) (push path results)) temporary-file-directory
+             (and (memq mode '(save save-delete)) "草稿.txt"))
             (should-error (cf-emacs-read-file-panel-async #'ignore) :type 'user-error)
             (garbage-collect)
             (run-at-time 0.05 nil (lambda () (setq tick t)))
@@ -23,7 +24,8 @@
             (pcase mode
               ('native (should (core-cocoa-sheet-probe t)))
               ('cancel (cf-emacs-cancel-file-panel))
-              ('delete (delete-frame frame t)))
+              ('save (should (equal (core-cocoa-sheet-probe t) "草稿.txt")))
+              ((or 'delete 'save-delete) (delete-frame frame t)))
             (with-timeout (4 (ert-fail "Sheet did not close"))
               (while (or (null results) (core-cocoa-sheet-probe))
                 (accept-process-output nil 0.02)))
@@ -31,6 +33,56 @@
             (should (equal results '(nil))))
         (cf-emacs-cancel-file-panel)
         (when (frame-live-p frame) (delete-frame frame t))))))
+
+(ert-deftest core-cocoa-file-panel-commands ()
+  (let ((use-dialog-box t) (use-file-dialog t))
+    (should (eq (lookup-key menu-bar-file-menu [open-file]) 'ns-open-file-using-panel))
+    (should (eq (lookup-key menu-bar-file-menu [write-file]) 'ns-write-file-using-panel))
+    (let ((use-file-dialog nil))
+      (should (eq (lookup-key menu-bar-file-menu [write-file]) 'write-file))))
+  (let* ((dir (file-name-as-directory (make-temp-file "panel" t)))
+         (target (expand-file-name "副本.txt" dir))
+         (source (generate-new-buffer "draft"))
+         (other (current-buffer))
+         callback suggested saved)
+    (unwind-protect
+        (save-window-excursion
+          (cl-letf (((symbol-function 'cf-emacs-read-file-panel-async)
+                     (lambda (fn _dir &optional name)
+                       (setq callback fn suggested name)))
+                    ((symbol-function 'ns-read-file-name)
+                     (lambda (&rest _) (ert-fail "Blocking panel"))))
+            (switch-to-buffer source)
+            (setq-local default-directory dir buffer-file-coding-system 'utf-8-unix)
+            (call-interactively (lookup-key global-map [?\s-S]))
+            (should (equal suggested (buffer-name)))
+            (insert "测试\n")
+            (funcall callback target)
+            (should-not (file-exists-p target))
+            (ns-write-file-using-panel)
+            (funcall callback nil)
+            (should-not buffer-file-name)
+            (ns-write-file-using-panel)
+            (switch-to-buffer other)
+            ;; Visiting a .txt file can reset buffer-local hooks.
+            (let ((after-save-hook (list (lambda () (setq saved (current-buffer))))))
+              (funcall callback target))
+            (should (eq saved source))
+            (should (eq (current-buffer) other))
+            (should-not (buffer-modified-p source))
+            (with-temp-buffer
+              (insert-file-contents target)
+              (should (equal (buffer-string) "测试\n")))
+            (switch-to-buffer source)
+            (call-interactively (lookup-key global-map [?\s-o]))
+            (should-not suggested)
+            (switch-to-buffer other)
+            (funcall callback target)
+            (should (eq (current-buffer) other))))
+      (when (buffer-live-p source)
+        (with-current-buffer source (set-buffer-modified-p nil))
+        (kill-buffer source))
+      (delete-directory dir t))))
 
 (ert-deftest core-cocoa-toolbar ()
   (let* ((frame (selected-frame))
@@ -2301,7 +2353,7 @@
                             core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll
                             core-cocoa-precision-default core-cocoa-precision-tiny-window
-                            core-cocoa-file-panel))
+                            core-cocoa-file-panel core-cocoa-file-panel-commands))
                         (when (cf-emacs-capability-p 'chez-snapshot)
                           '(cf-chez-backpressure cf-chez-lines cf-chez-lines-bounds
                             cf-chez-stream-lines cf-chez-stream-boundaries
