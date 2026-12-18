@@ -4706,6 +4706,46 @@ Reload still reads the file synchronously. Widespread mismatches and
 large shifts can require new leaves throughout the decoded version.
 Malformed files may require a full temporary conversion buffer.
 
+### Sharing a displaced UTF-8 suffix
+
+After a mismatch, the reader used to probe only the next four bytes
+in either direction. A longer local edit could force new allocations
+for the entire remaining file. UTF-8 reloads now also predict the
+corresponding block in the previous accessible range by its distance
+from the end. This uses the size from stat, the selected file offsets,
+the signature actually stripped and, for CRLF, the old number of line
+feeds. The last value is computed once on demand. Each candidate must
+match in full. The reader retains the old root as a source even after
+a long insertion exhausts the old forward position.
+
+The portable test checks both signs of a 125-byte shift with a BOM,
+automatic CRLF detection and a nonzero start. It verifies pointer
+sharing at the final byte, deliberately supplies incorrect estimates,
+and checks reuse after inserting more than the old file length.
+The editor fixture also checks narrowing, undo, suffix marker positions
+and the absence of a writable destination view.
+
+Run the updated driver on both builds. At the midpoint of 100 MiB it
+replaces a Han character with 64 byte escapes in the editor and then
+reloads the original file. The internal suffix moves by 125 bytes.
+Each process reports the median of five reloads. Peak RSS includes setup.
+
+```sh
+for trial in 1 2 3; do
+  /usr/bin/time -l "$EMACS" -Q --batch -l test/core/transaction-benchmark.el \
+    --eval "(core-benchmark-reload-sharing 100 'utf-8-unix 'shifted)"
+done
+```
+
+| ARM64 macOS Terminal | Reload ms, three processes | Median peak RSS MiB |
+| --- | --- | ---: |
+| 0143a700362 | 17.819, 16.835, 16.052 | 189.9 |
+| End alignment | 10.960, 10.494, 10.505 | 139.1 |
+
+The file is still read synchronously. Concurrent changes in length,
+changes to the CRLF count and multiple disjoint edits can reduce
+sharing. UTF-16 retains the existing local search.
+
 ### Mixed line endings during reload
 
 Automatic UTF-8 detection can encounter CR, then CRLF, then a bare LF.

@@ -4405,9 +4405,10 @@ read_unicode_range (emacs_fd fd, ptrdiff_t length, off_t *curpos,
           read_unicode_block, &input, length, little, &format, &allocated,
           buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE, &retry);
       else
-        part->rope = emacs_rope_reload (
+        part->rope = emacs_rope_reload_range (
           read_unicode_block, &input, length, &format, &allocated,
-          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE, &retry);
+          buffer_storage_rope (current_buffer), BEGV_BYTE - BEG_BYTE,
+          ZV_BYTE - BEG_BYTE, estimate, &retry);
       if (retry == EMACS_UTF8_AUTO)
         break;
       xlseek (fd, *curpos, SEEK_SET, filename);
@@ -5220,7 +5221,8 @@ by calling `format-decode', which see.  */)
           off_t start = curpos, wanted = end_offset - start;
           ptrdiff_t length = min (wanted, STRING_BYTES_BOUND);
           fragment = read_unicode_range (fd, length, &curpos, orig_filename,
-                                         &coding, true, length);
+                                         &coding, true, likely_end > start
+                                         ? min (likely_end - start, length) : length);
           if (!NILP (fragment))
             {
               if (curpos - start == length && wanted > length)

@@ -83,6 +83,12 @@ struct emacs_rope *emacs_rope_reload (emacs_utf8_reader read, void *context,
                                      size_t limit, struct emacs_utf8_format *format,
                                      size_t *allocated, const struct emacs_rope *base,
                                      size_t offset, enum emacs_utf8_eol *retry);
+/* As above, also probe equal suffixes of BASE[OFFSET,END) using the
+   estimated UTF-8 input size DISK_BYTES.  LIMIT remains authoritative.  */
+struct emacs_rope *emacs_rope_reload_range (
+  emacs_utf8_reader read, void *context, size_t limit,
+  struct emacs_utf8_format *format, size_t *allocated, const struct emacs_rope *base,
+  size_t offset, size_t end, size_t disk_bytes, enum emacs_utf8_eol *retry);
 /* The same reload contract with a UTF-16 input byte limit.  BASE
    and OFFSET refer to the decoded UTF-8 text.  */
 struct emacs_rope *emacs_rope_reload_utf16 (

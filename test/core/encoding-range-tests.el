@@ -694,6 +694,34 @@
                   (should (equal (buffer-string) (concat head original "尾")))
                   (should-not (internal--buffer-snapshot)))))))))))
 
+(ert-deftest core-mixed-reload-shifted-suffix ()
+  (require 'cf-emacs-refactoring)
+  (ert-with-temp-file path
+    (let* ((before (concat (make-string 32766 ?a) "𠀀\n"))
+           (after (apply #'concat (make-list 16000 "後続😀\n")))
+           (escapes (make-string 64 (unibyte-char-to-multibyte 255)))
+           (original (concat before escapes after))
+           (decoded (concat before "漢" after))
+           (jank-profiler-enabled t))
+      (dolist (coding '(utf-8-unix utf-8-dos utf-8-with-signature-dos))
+        (let ((coding-system-for-write coding) (coding-system-for-read coding))
+          (write-region decoded nil path nil 'silent)
+          (with-temp-buffer
+            (insert "頭" original "尾")
+            (narrow-to-region 2 (1- (point-max)))
+            (buffer-enable-undo)
+            (let ((suffix (copy-marker (- (point-max) 9))))
+              (jank-profiler-reset)
+              (should (= 1 (cadr (insert-file-contents path nil nil nil t))))
+              (should-not (assq 'rope-materialize (jank-profiler-summary)))
+              (should (internal--buffer-view-deferred-p))
+              (should (= suffix (- (point-max) 9)))
+              (should (equal decoded (buffer-string)))
+              (primitive-undo 1 buffer-undo-list)
+              (should (internal--buffer-view-deferred-p t))
+              (widen)
+              (should (equal (buffer-string) (concat "頭" original "尾"))))))))))
+
 (ert-deftest core-mixed-reload-escape-lookalike ()
   ;; C1 BF encodes one byte8 escape internally but two invalid bytes on disk.
   (ert-with-temp-file path

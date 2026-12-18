@@ -681,7 +681,7 @@ reader_sharing (void)
 {
   const size_t block = EMACS_ROPE_BLOCK_BYTES, size = block * 20;
   size_t allocated, n;
-  unsigned char *text = malloc (size + 8), *disk = malloc (size + 16);
+  unsigned char *text = malloc (size + 8), *disk = malloc (size + 256);
   CHECK (text && disk);
   for (size_t i = 0; i < size; ++i)
     text[i] = 'a' + i % 23;
@@ -690,10 +690,12 @@ reader_sharing (void)
   size_t at = size / 2;
   struct emacs_rope *base = emacs_rope_from_utf8 (text, size, &allocated);
   CHECK (base);
-  for (int shift = -4; shift <= 4; ++shift)
+  const int shifts[] = {-125, -4, -3, -2, -1, 0, 1, 2, 3, 4, 125};
+  for (size_t i = 0; i < sizeof shifts / sizeof *shifts; ++i)
     {
-      /* Read a narrowed region with BOM and CRLF.  Add or remove
-         up to four bytes in the middle of otherwise equal runs.  */
+      int shift = shifts[i];
+      /* Read a narrowed region with BOM and CRLF.  Larger changes
+         require alignment from the end of the old selection.  */
       memcpy (disk, "\xef\xbb\xbf", 3);
       memcpy (disk + 3, text + 3, at - 3);
       disk[block - 1] = '\r';
@@ -705,21 +707,59 @@ reader_sharing (void)
       struct emacs_utf8_chunk chunk = {disk, size + shift + 1};
       struct emacs_utf8_format format = {EMACS_UTF8_AUTO, true};
       enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
-      struct emacs_rope *rope = emacs_rope_reload (read_chunk, &chunk,
-                                                  chunk.size, &format, &allocated,
-                                                  base, 3, &retry);
+      bool wide = shift < -4 || shift > 4;
+      struct emacs_rope *rope = wide
+        ? emacs_rope_reload_range (read_chunk, &chunk, SIZE_MAX, &format, &allocated,
+                                   base, 3, size, chunk.size, &retry)
+        : emacs_rope_reload (read_chunk, &chunk, chunk.size, &format, &allocated,
+                             base, 3, &retry);
       CHECK (rope && !retry && format.eol == EMACS_UTF8_CRLF);
       CHECK (emacs_rope_copied (rope) <= (shift ? block : 0));
       CHECK (allocated < 2 * block);
       CHECK (emacs_rope_span (base, size - 1, &n)
              == emacs_rope_span (rope, size + shift - 4, &n));
+      struct emacs_rope *stale = NULL;
+      if (wide)
+        {
+          /* Stat raced a file change.  A wrong hint cannot change the
+             length, output or encoding, even for repeated content.  */
+          format = (struct emacs_utf8_format) {EMACS_UTF8_AUTO, true};
+          chunk = (struct emacs_utf8_chunk) {disk, size + shift + 1};
+          stale = emacs_rope_reload_range (read_chunk, &chunk, SIZE_MAX,
+                                           &format, &allocated, base, 3, size,
+                                           size - shift, &retry);
+          CHECK (stale && !retry && format.eol == EMACS_UTF8_CRLF);
+        }
       memmove (disk + block - 1, disk + block, size + shift + 1 - block);
       CHECK (matches (rope, disk + 3, size + shift - 3));
+      if (stale)
+        {
+          CHECK (matches (stale, disk + 3, size + shift - 3));
+          emacs_rope_release (stale);
+        }
       emacs_rope_release (rope);
     }
   struct emacs_utf8_format format = {EMACS_UTF8_AUTO, false};
   enum emacs_utf8_eol retry = EMACS_UTF8_AUTO;
-  struct emacs_utf8_chunk chunk = {text, 2};
+  /* An insertion longer than the old document exhausts the forward
+     cursor.  Keep the old version available for the matching suffix.  */
+  size_t inserted = size + block;
+  unsigned char *large = malloc (inserted + size);
+  CHECK (large);
+  memset (large, '!', inserted);
+  memcpy (large + inserted, text, size);
+  struct emacs_utf8_chunk chunk = {large, inserted + size};
+  struct emacs_rope *grown = emacs_rope_reload_range (
+    read_chunk, &chunk, chunk.size, &format, &allocated, base, 0, size,
+    chunk.size, &retry);
+  CHECK (grown && !retry && matches (grown, large, inserted + size));
+  CHECK (emacs_rope_copied (grown) == inserted);
+  CHECK (emacs_rope_span (base, 0, &n) == emacs_rope_span (grown, inserted, &n));
+  emacs_rope_release (grown);
+  free (large);
+
+  format = (struct emacs_utf8_format) {EMACS_UTF8_AUTO, false};
+  chunk = (struct emacs_utf8_chunk) {text, 2};
   CHECK (!emacs_rope_reload (read_chunk, &chunk, 2, &format, &allocated,
                              base, 0, &retry));
   CHECK (!retry && !allocated);

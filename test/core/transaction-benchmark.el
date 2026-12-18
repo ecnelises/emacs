@@ -1168,11 +1168,12 @@ Use UTF-8 encoding when ENCODE is set and raw text decoding otherwise."
                    mib (if empty "empty" "reload") (nth 2 (sort samples #'<)) events))))
 
 (defun core-benchmark-reload-sharing (mib coding &optional mixed)
-  "Time a one-byte reload of MIB decoded MiB with CODING.
+  "Time a local replacement in MIB decoded MiB with CODING.
 With MIXED t, preserve CRLF and end with a bare LF.
 With MIXED `escaped', repair one raw byte using CODING.
+With MIXED `shifted', replace 64 raw bytes by a three-byte Han scalar.
 Run once per process under /usr/bin/time -l for peak memory."
-  (let* ((escaped (eq mixed 'escaped))
+  (let* ((escaped (memq mixed '(escaped shifted)))
          (line (if (eq mixed t) (concat (make-string 251 ?a) "漢\r\n")
                  (concat (make-string 252 ?a) "漢\n")))
          (block (apply #'concat (make-list 4096 line)))
@@ -1190,13 +1191,15 @@ Run once per process under /usr/bin/time -l for peak memory."
                           nil file t 'silent))
           (let ((coding-system-for-read coding-system-for-write))
             (insert-file-contents file))
-          (let ((at (1+ (/ (buffer-size) 2))))
+          (let ((at (+ 1 (/ (buffer-size) 2) (if (eq mixed 'shifted) 252 0))))
             (dotimes (_ 5)
               (if escaped
                   (progn
                     (goto-char at)
                     (delete-char 1)
-                    (insert (byte-to-string 255))
+                    (insert (if (eq mixed 'shifted)
+                                (make-string 64 (unibyte-char-to-multibyte 255))
+                              (byte-to-string 255)))
                     (unless (and (internal--buffer-view-deferred-p t)
                                  (not (internal--buffer-snapshot)))
                       (error "Expected mixed storage")))
@@ -1206,7 +1209,7 @@ Run once per process under /usr/bin/time -l for peak memory."
                      (n (cadr (insert-file-contents file nil nil nil t))))
                 (push (* 1000 (float-time (time-since start))) samples)
                 (unless (and (or (not escaped) (internal--buffer-view-deferred-p))
-                             (= n 1) (= (char-after at) ?a)
+                             (= n 1) (= (char-after at) (if (eq mixed 'shifted) ?漢 ?a))
                              (= (buffer-size) (* mib (length block)))
                              (eq last-coding-system-used coding-system-for-write))
                   (error "Invalid reload %s" n))))))
