@@ -1082,11 +1082,14 @@ See Bug#21722."
     (goto-char (point-min))
     (setq buffer-undo-list nil)
     (downcase-word 1)
-    (should (= (length (delq nil (undo-make-selective-list 1 9))) 2))
-    ;; FIXME: These should give 0, but currently give 1.
-    ;;(should (= (length (delq nil (undo-make-selective-list 4 9))) 0))
-    ;;(should (= (length (delq nil (undo-make-selective-list 5 9))) 0))
-    (should (= (length (delq nil (undo-make-selective-list 6 9))) 0))))
+    ;; Only the capital T changed.  A selective inverse must leave
+    ;; the rest of the word out of history.
+    (let ((entries (delq nil (undo-make-selective-list 1 9))))
+      (should (= (length entries) 1))
+      (dolist (start '(2 4 5 6))
+        (should-not (delq nil (undo-make-selective-list start 9))))
+      (primitive-undo 1 entries)
+      (should (equal (buffer-string) "This is a test\n")))))
 
 (ert-deftest test-yank-in-context ()
   (should
