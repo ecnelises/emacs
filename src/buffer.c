@@ -2777,7 +2777,7 @@ promote_utf8_buffer (void)
   if (current_buffer->text->mapped_bytes
       && !current_buffer->text->inhibit_shrinking
       && left + right >= BUFFER_VIEW_DEFER_THRESHOLD)
-    s->rope = take_buffer_mapping (left, GAP_SIZE, right, SIZE_MAX, &allocated);
+    s->rope = take_buffer_mapping (left, GAP_SIZE, right, SIZE_MAX, &allocated, false);
   else
 #endif
     {
@@ -2807,6 +2807,70 @@ promote_utf8_buffer (void)
   GPT = BEG + split;
   TEMP_SET_PT_BOTH (BEG + point, byte);
   return true;
+}
+#endif
+
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+/* Each original byte is one character, even when several bytes together
+   spell valid UTF-8.  Build the result before changing any view state.  */
+static Lisp_Object
+escape_binary_buffer (void)
+{
+  struct Lisp_Snapshot *s
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
+  struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
+  ptrdiff_t a = count_size_as_multibyte (left.data, left.size);
+  ptrdiff_t b = count_size_as_multibyte (right.data, right.size);
+  if (a > BUF_BYTES_MAX - BEG_BYTE - b)
+    buffer_overflow ();
+  size_t allocated;
+  s->rope = emacs_rope_storage_copy (NULL, 0, 0, left, right, true,
+                                     Z - BEG, a + b, &allocated);
+  if (!s->rope)
+    memory_full (a + b);
+  return detached_snapshot (s, allocated);
+}
+
+/* CHAR_TO_BYTE consults point before the index.  Point and every
+   indirect view still have their old byte coordinates here.  */
+static ptrdiff_t
+switched_byte_position (const struct emacs_rope *root, ptrdiff_t pos)
+{
+  if (!root)
+    return pos;
+  size_t offset;
+  if (!emacs_rope_byte_offset (root, pos - BEG, &offset))
+    emacs_abort ();
+  return BEG_BYTE + offset;
+}
+
+/* A byte-preserving switch changes no character positions.  In
+   particular, overlays, properties and saved restrictions already use
+   the right coordinates.  Recompute only the cached byte positions.  */
+static void
+switch_byte_storage (Lisp_Object escaped, unsigned char *binary)
+{
+  const struct emacs_rope *root = NILP (escaped) ? NULL : XSNAPSHOT (escaped)->rope;
+  ptrdiff_t point = PT, split = GPT;
+  discard_buffer_view (current_buffer);
+  bset_enable_multibyte_characters (current_buffer, root ? Qt : Qnil);
+  if (root)
+    publish_buffer_splice (escaped, split, switched_byte_position (root, split));
+  else
+    {
+      current_buffer->text->beg = binary;
+      Z_BYTE = Z;
+      GPT_BYTE = GPT;
+      GAP_SIZE = 0;
+    }
+  ZV_BYTE = Z_BYTE;
+  for (struct emacs_marker *m = BUF_MARKERS (current_buffer); m; m = m->next)
+    {
+      struct emacs_location *at = emacs_marker_at (m);
+      at->bytepos = switched_byte_position (root, at->charpos);
+    }
+  TEMP_SET_PT_BOTH (point, switched_byte_position (root, point));
 }
 #endif
 
@@ -2847,7 +2911,39 @@ If undo is enabled, the change is recorded in the current buffer.  */)
 #ifdef EMACS_CORE
   unicode = current_buffer_rope () != NULL;
 #endif
-  if (Z != BEG)
+  Lisp_Object inverse = NILP (flag) ? Qt : Qnil;
+  bool byte_switch = false;
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  Lisp_Object escaped = Qnil;
+  unsigned char *binary = NULL;
+  if (initialized && Z != BEG && !current_buffer->text->inhibit_shrinking)
+    {
+      if (!NILP (flag) && !EQ (flag, Qt))
+        {
+          escaped = escape_binary_buffer ();
+          byte_switch = true;
+        }
+      else if (NILP (flag) && !unicode)
+        {
+          const struct emacs_rope *root = buffer_storage_rope (current_buffer);
+          struct emacs_unicode_output format = {.eol = EMACS_UTF8_LF};
+          /* Every Unicode scalar emits at least one byte.  Equality
+             means the root contains only ASCII and escaped bytes.  */
+          if (root && emacs_rope_storage_encoded_size (root, 0, Z - BEG,
+                                                       format, 0) == Z - BEG)
+            {
+              binary = xmalloc (Z - BEG + 1);
+              if (!emacs_rope_storage_encode_exact (root, 0, Z_BYTE - BEG_BYTE,
+                                                     format, 0, binary, Z - BEG))
+                emacs_abort ();
+              binary[Z - BEG] = 0;
+              byte_switch = true;
+              inverse = Qto;
+            }
+        }
+    }
+#endif
+  if (!byte_switch && Z != BEG)
     (void) BEG_ADDR;
   /* Don't record these buffer changes.  We will put a special undo entry
      instead.  */
@@ -2864,7 +2960,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
-  if (NILP (flag))
+  if (NILP (flag) && !byte_switch)
     {
       /* Use the current index before changing its version.  */
       set_intervals_multibyte (false);
@@ -2883,6 +2979,10 @@ If undo is enabled, the change is recorded in the current buffer.  */)
      or disturb input that a decoder may have staged in the layout.  */
   if (Z == BEG)
     bset_enable_multibyte_characters (current_buffer, NILP (flag) ? Qnil : Qt);
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  else if (byte_switch)
+    switch_byte_storage (escaped, binary);
+#endif
   else if (NILP (flag))
     {
       ptrdiff_t pos, stop;
@@ -3090,8 +3190,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
       /* Represent all the above changes by a special undo entry.  */
       bset_undo_list (current_buffer,
 		      Fcons (list3 (Qapply,
-				    Qset_buffer_multibyte,
-				    NILP (flag) ? Qt : Qnil),
+				    Qset_buffer_multibyte, inverse),
 			     old_undo));
     }
 
@@ -3122,7 +3221,7 @@ If undo is enabled, the change is recorded in the current buffer.  */)
       = current_buffer->snapshot_mixed_ = Qnil;
   else if (initialized && Z == BEG)
     initialize_empty_snapshot (current_buffer);
-  else if (initialized && !current_buffer_rope ())
+  else if (initialized && !buffer_storage_rope (current_buffer))
     Finternal__buffer_snapshot (Qnil);
 #endif
 
@@ -6476,5 +6575,6 @@ There is no reason to change that value except for debugging purposes.  */);
   DEFSYM (Quniquify__rename_buffer_advice, "uniquify--rename-buffer-advice");
   DEFSYM (Qdelete_auto_save_file_if_necessary, "delete-auto-save-file-if-necessary");
   DEFSYM (Qinitial_major_mode, "initial-major-mode");
+  DEFSYM (Qto, "to");
   DEFSYM (Qset_buffer_multibyte, "set-buffer-multibyte");
 }

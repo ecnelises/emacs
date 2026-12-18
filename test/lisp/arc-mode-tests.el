@@ -20,9 +20,37 @@
 ;;; Code:
 (require 'ert)
 (require 'arc-mode)
+(require 'cl-lib)
 
 (defvar arc-mode-tests-data-directory
   (expand-file-name "test/data/decompress" source-directory))
+
+(ert-deftest arc-mode-test-ar-extract-preserves-source ()
+  (with-temp-buffer
+    (let ((src (current-buffer))
+          (bytes (unibyte-string 195 169 0 255)))
+      (insert "摘要\n")
+      (let ((start (point)))
+        (insert "!<arch>\n"
+                (format "%-16s%-12d%-6d%-6d%-8s%-10d`\n"
+                        "a/" 0 0 0 "644" (length bytes))
+                bytes)
+        (narrow-to-region 1 start)
+        (goto-char start)
+        (let ((tick (buffer-chars-modified-tick)))
+          (cl-letf (((symbol-function 'find-file-noselect)
+                     (lambda (&rest _) src)))
+            (with-temp-buffer
+              (set-buffer-multibyte nil)
+              (should (archive-ar-extract "sample.a" "a"))
+              (should (equal bytes (buffer-string)))
+              (let ((buffer-read-only t))
+                (should-error (archive-ar-extract "sample.a" "a")
+                              :type 'buffer-read-only))))
+          (should (= tick (buffer-chars-modified-tick)))
+          (should enable-multibyte-characters)
+          (should (= start (point) (point-max)))
+          (should (equal (buffer-string) "摘要\n")))))))
 
 (ert-deftest arc-mode-test-archive-int-to-mode ()
   (let ((alist (list (cons 448 "-rwx------")

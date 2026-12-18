@@ -5382,6 +5382,58 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(mapc #'core-benchmark-mode-switch '(1 16 100))"
 ```
 
+### Preserving arbitrary bytes in editor storage
+
+Use `(set-buffer-multibyte 'to)` to keep one character per input byte.
+Use `t` to decode UTF-8. The byte-preserving switch builds a private
+Rope from the two binary runs. Point and markers receive byte offsets
+from the new index. Properties and overlays retain character coordinates.
+For ASCII plus escaped bytes, switching back writes directly to binary
+storage. Undo uses `to` for this escaped representation, so adjacent
+bytes C3 A9 stay two characters even though they spell a valid scalar.
+Text containing both non-ASCII Unicode scalars and escaped bytes still
+uses the layout converter on return to binary. Pinned layouts and
+startup also retain the old conversion path.
+
+A full unpinned snapshot request can index an editor layout containing
+escapes, including by taking ownership of an eligible mapping. Public
+Unicode capture still returns nil for mixed text. Repeated whole-buffer
+requests then check the private root in constant time. Clean restricted
+ranges can be shared and deleting the last escape restores public access.
+The strict mapping API continues to reject escapes without taking ownership.
+
+Elisp code reading a byte-preserving archive can copy a member directly
+with `insert-buffer-substring` into a unibyte destination. The ar reader
+now does this, leaving the source revision untouched even on a failed
+insert. No Scheme API changes are needed.
+
+ARM64 macOS Terminal medians in milliseconds over three runs against
+`7e43d53d214`. Binary input alternates ASCII and FF. The mixed workload
+includes the initial index build and nine further requests. The clean
+control copied zero text bytes in both builds.
+
+| Operation | MiB | Before | After |
+| --- | ---: | ---: | ---: |
+| Escape bytes | 1 | 16.369 | 0.892 |
+| Restore binary | 1 | 14.283 | 1.206 |
+| Escape bytes | 16 | 253.957 | 14.200 |
+| Restore binary | 16 | 232.208 | 17.683 |
+| Ten mixed captures | 16 | 39.672 | 7.143 |
+| First clean capture | 16 | 7.651 | 7.700 |
+
+The ar test holds the new executable fixed and changes only the loaded
+version of `arc-mode.el`. Extracting four bytes alongside a 16 MiB member
+took 21.487 ms before and 0.016 ms after. The archive is already open.
+Run the same benchmark file with both executables and load each reader
+source explicitly for the ar comparison.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval "(progn (core-benchmark-gap-capture 16) (core-benchmark-mixed-recapture 16) (mapc #'core-benchmark-byte-switch '(1024 16384)))"
+out/terminal/editor/src/emacs -Q --batch -l lisp/arc-mode.el \
+  -l test/core/transaction-benchmark.el -f core-benchmark-ar-member
+```
+
 ### Taking both sides of a gap
 
 A full capture of at least 1 MiB in the default macOS and Linux editor

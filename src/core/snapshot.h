@@ -113,6 +113,11 @@ struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
 struct emacs_rope *emacs_rope_take_mapping (unsigned char *base, size_t size,
                                            size_t left, size_t gap, size_t right,
                                            size_t characters, size_t *allocated);
+/* Internal editor bytes may also contain byte8 escapes.  Never use
+   this variant to validate an external file or a public snapshot.  */
+struct emacs_rope *emacs_rope_storage_take_mapping (
+  unsigned char *base, size_t size, size_t left, size_t gap, size_t right,
+  size_t characters, size_t *allocated);
 #endif
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
@@ -449,7 +454,8 @@ struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,
 struct emacs_rope *emacs_rope_storage_replace_range (
   const struct emacs_rope *base, size_t first, size_t last,
   const struct emacs_rope *input, size_t start, size_t end, size_t *allocated);
-/* Copy two borrowed runs into private storage.  For binary sources
+/* Copy two borrowed runs into private storage.  A null BASE denotes
+   an empty destination with FIRST and LAST both zero.  For binary sources
    expand high bytes to escapes.  CHARS and BYTES describe the output.  */
 struct emacs_rope *emacs_rope_storage_copy (
   const struct emacs_rope *base, size_t first, size_t last,

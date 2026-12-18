@@ -1513,7 +1513,7 @@ freeze_gap_input (ptrdiff_t bytes, size_t characters)
     {
       eassert (Z == BEG && GPT == BEG);
       next->rope = take_buffer_mapping (0, data - text->beg, bytes,
-                                        characters, &allocated);
+                                        characters, &allocated, false);
     }
   else
 #endif

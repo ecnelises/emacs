@@ -1796,10 +1796,9 @@ emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated
 }
 
 #if defined __APPLE__ || defined __linux__
-emacs_rope *
-emacs_rope_take_mapping (unsigned char *base, size_t size, size_t left,
-                         size_t gap, size_t right, size_t characters,
-                         size_t *allocated)
+static emacs_rope *
+take_mapping (unsigned char *base, size_t size, size_t left, size_t gap,
+              size_t right, size_t characters, size_t *allocated, bool storage)
 try
   {
     *allocated = 0;
@@ -1816,6 +1815,7 @@ try
     Mapping prefix {{{base, left}, {}}, windows, 0};
     Mapping suffix {{{base + left + gap, right}, {}}, windows, left + gap};
     auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = storage;
     if (!result->fill (prefix, 0, left) || !result->fill (suffix, 0, right)
         || (characters != SIZE_MAX && characters != result->index.characters ()))
       return nullptr;
@@ -1839,6 +1839,22 @@ catch (...)
     *allocated = SIZE_MAX;
     return nullptr;
   }
+
+emacs_rope *
+emacs_rope_take_mapping (unsigned char *base, size_t size, size_t left,
+                         size_t gap, size_t right, size_t characters,
+                         size_t *allocated)
+{
+  return take_mapping (base, size, left, gap, right, characters, allocated, false);
+}
+
+emacs_rope *
+emacs_rope_storage_take_mapping (unsigned char *base, size_t size, size_t left,
+                                 size_t gap, size_t right, size_t characters,
+                                 size_t *allocated)
+{
+  return take_mapping (base, size, left, gap, right, characters, allocated, true);
+}
 #endif
 
 emacs_rope *
@@ -3316,15 +3332,16 @@ emacs_rope_storage_copy (const emacs_rope *base, size_t first, size_t last,
 try
   {
     *allocated = 0;
-    if (!base || first > last || last > base->index.characters ()
+    size_t existing = base ? base->index.characters () : 0;
+    if (first > last || last > existing
         || (left.size && !left.data) || (right.size && !right.data)
         || left.size > SIZE_MAX - right.size || chars > bytes
         || (binary ? chars : bytes) != left.size + right.size
-        || bytes > SIZE_MAX - base->index.bytes ())
+        || (base && bytes > SIZE_MAX - base->index.bytes ()))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
     result->local = result->allow_byte8 = true;
-    if (!append_range (*result, *base, 0, first))
+    if (first && !append_range (*result, *base, 0, first))
       return nullptr;
     size_t prefix = result->index.bytes ();
     Gap runs {{left.data, left.size}, {right.data, right.size}};
@@ -3347,7 +3364,7 @@ try
           }
     if (result->index.bytes () - prefix != bytes
         || result->index.characters () - first != chars
-        || !append_range (*result, *base, last, base->index.characters ()))
+        || (last < existing && !append_range (*result, *base, last, existing)))
       return nullptr;
     *allocated = result->allocation ();
     return result.release ();

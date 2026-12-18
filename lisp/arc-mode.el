@@ -2426,11 +2426,11 @@ NAME is expected to be the 16-bytes part of an ar record."
                 (forward-char size)
                 (if (eq ?\n (char-after)) (forward-char 1)))))
           (when from
-            (set-buffer-multibyte nil)
+            ;; Archive mode preserves one character per byte.  Let the
+            ;; destination convert just the member, even with a Unicode
+            ;; summary preceding the archive.
             (with-current-buffer destbuf
-              ;; Do it within the `widen'.
               (insert-buffer-substring archivebuf from (+ from size)))
-            (set-buffer-multibyte 'to)
             ;; Inform the caller that the call succeeded.
             t))))))
 

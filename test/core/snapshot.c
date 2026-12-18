@@ -301,6 +301,11 @@ mixed_storage (void)
       CHECK (copy && emacs_rope_has_byte8 (copy));
       CHECK (matches (copy, escaped, sizeof escaped));
       emacs_rope_release (copy);
+      copy = emacs_rope_storage_copy (NULL, 0, 0, left, right, true, 5, 9, &n);
+      CHECK (copy && emacs_rope_has_byte8 (copy));
+      CHECK (matches (copy, escaped + 1, sizeof escaped - 1));
+      emacs_rope_release (copy);
+      CHECK (!emacs_rope_storage_copy (NULL, 0, 1, left, right, true, 5, 9, &n));
       CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, true, 5, 8, &n));
       CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, false, 5, 5, &n));
     }
@@ -1787,6 +1792,22 @@ staging (void)
          && available == 1);
   CHECK (emacs_rope_span (joined, cross, &available) == split + gap + cross);
   emacs_rope_release (joined);
+
+  unsigned char *raw = mmap (NULL, size, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (raw != MAP_FAILED);
+  raw[0] = 'x';
+  raw[4] = 0xc1;
+  raw[5] = 0xbf;
+  CHECK (!emacs_rope_take_mapping (raw, size, 1, 3, 2, 2, &allocated)
+         && !allocated);
+  CHECK (!emacs_rope_storage_take_mapping (raw, size, 1, 3, 2, 3, &allocated)
+         && !allocated);
+  struct emacs_rope *mixed
+    = emacs_rope_storage_take_mapping (raw, size, 1, 3, 2, 2, &allocated);
+  CHECK (mixed && emacs_rope_has_byte8 (mixed) && !emacs_rope_copied (mixed));
+  CHECK (!emacs_rope_slice (mixed, 0, 2, &allocated));
+  emacs_rope_release (mixed);
 #else
   struct emacs_rope *root = emacs_rope_from_utf8 (expected, n, &allocated);
   CHECK (root);

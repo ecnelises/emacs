@@ -2,6 +2,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
+(require 'cl-lib)
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
@@ -50,6 +51,28 @@
               (princ (format "mixed %d MiB %.3f ms deferred=%S materialized=%S\n"
                              mib (* 1000 elapsed) (internal--buffer-view-deferred-p t)
                              (and (assq 'rope-materialize (jank-profiler-summary)) t))))))))))
+
+(defun core-benchmark-mixed-recapture (mib)
+  "Request a full snapshot ten times after a non-Unicode raw write."
+  (let ((block (make-string (ash 1 18) ?𠀀)))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (core-test-use-gap)
+        (dotimes (_ mib) (insert block))
+        (insert (byte-to-string 255))
+        (goto-char (1+ (/ (buffer-size) 2)))
+        (insert "x")
+        (delete-char -1)
+        (garbage-collect)
+        (let ((start (current-time)))
+          (dotimes (_ 10)
+            (when (internal--buffer-snapshot) (error "Exposed mixed text")))
+          (let ((ms (* 1000 (float-time (time-since start)))))
+            (unless (and (= (char-before (point-max)) (unibyte-char-to-multibyte 255))
+                         (= (char-after) ?𠀀))
+              (error "Mixed capture changed the text"))
+            (princ (format "%d MiB 10 captures %.3f ms private=%S\n"
+                           mib ms (internal--buffer-view-deferred-p t)))))))))
 
 (defun core-benchmark-gap-capture (mib)
   "Time the first full snapshot of MIB MiB of raw text split at midpoint."
@@ -360,6 +383,58 @@
               (when replace (goto-char pos) (insert "a")))))))
     (princ (format "%d MiB %s median %.3f ms\n"
                    mib (if replace "replace" "insert") (nth 2 (sort samples #'<))))))
+
+(defun core-benchmark-ar-member ()
+  "Extract four bytes with a 16 MiB sibling in the same archive."
+  (require 'arc-mode)
+  (with-temp-buffer
+    (let ((src (current-buffer))
+          (bytes (unibyte-string 195 169 0 255))
+          (gc-cons-threshold most-positive-fixnum)
+          (header "%-16s%-12d%-6d%-6d%-8s%-10d`\n"))
+      (set-buffer-multibyte nil)
+      (insert "!<arch>\n" (format header "a/" 0 0 0 "644" 4) bytes
+              (format header "b/" 0 0 0 "644" 16777216)
+              (make-string 16777216 255 nil))
+      (set-buffer-multibyte 'to)
+      (goto-char 1)
+      (cl-letf (((symbol-function 'find-file-noselect) (lambda (&rest _) src)))
+        (dotimes (_ 3)
+          (with-temp-buffer
+            (set-buffer-multibyte nil)
+            (garbage-collect)
+            (let ((start (current-time)))
+              (archive-ar-extract "sample.a" "a")
+              (unless (equal (buffer-string) bytes) (error "Bad member"))
+              (princ (format "ar %.3f ms\n"
+                             (* 1000 (float-time (time-since start))))))))))))
+
+(defun core-benchmark-byte-switch (kib)
+  "Round-trip KIB KiB of binary data with every other byte high."
+  (let* ((block (apply #'concat (make-list 512 (unibyte-string 65 255))))
+         (bytes (apply #'concat (make-list kib block)))
+         (middle (1+ (/ (length bytes) 2)))
+         (gc-cons-threshold most-positive-fixnum))
+    (dotimes (_ 3)
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert bytes)
+        (goto-char middle)
+        (insert "x")
+        (delete-char -1)
+        (garbage-collect)
+        (let* ((start (current-time))
+               (_up (set-buffer-multibyte 'to))
+               (up (* 1000 (float-time (time-since start))))
+               (deferred (internal--buffer-view-deferred-p t))
+               (size (buffer-size))
+               (back (current-time)))
+          (set-buffer-multibyte nil)
+          (let ((down (* 1000 (float-time (time-since back)))))
+            (unless (and (= size (length bytes)) (equal (buffer-string) bytes))
+              (error "Incorrect binary round trip"))
+            (princ (format "%d KiB up %.3f ms down %.3f ms deferred=%S\n"
+                           kib up down deferred))))))))
 
 (defun core-benchmark-mode-switch (mib)
   "Toggle MIB MiB of UTF-8 with a marker inside a supplementary scalar."

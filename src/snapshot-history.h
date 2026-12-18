@@ -39,13 +39,13 @@ current_buffer_rope (void)
    Callers must publish the returned root before requesting raw bytes.  */
 static inline struct emacs_rope *
 take_buffer_mapping (size_t left, size_t gap, size_t right,
-                     size_t characters, size_t *allocated)
+                     size_t characters, size_t *allocated, bool storage)
 {
   struct buffer_text *text = current_buffer->text;
   eassert (text->mapped_bytes && !text->inhibit_shrinking);
-  struct emacs_rope *root = emacs_rope_take_mapping (text->beg, text->mapped_bytes,
-                                                     left, gap, right, characters,
-                                                     allocated);
+  struct emacs_rope *root
+    = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
+      (text->beg, text->mapped_bytes, left, gap, right, characters, allocated);
   if (root)
     {
       text->beg = NULL;

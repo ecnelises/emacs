@@ -2104,7 +2104,7 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
   /* Allocate the GC owner before entering C++.  No Lisp allocation or
      nonlocal exit can intervene before the new root is attached.  */
   struct Lisp_Snapshot *s
-    = ALLOCATE_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
   size_t allocated;
   const unsigned char *left = BYTE_POS_ADDR (BEGV_BYTE);
@@ -2119,22 +2119,45 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       if (!s->rope && allocated == SIZE_MAX)
         memory_full (bytes);
     }
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  /* Only a complete unpinned capture may replace the private layout.
+     A failed public request can still index all the editor bytes.  */
+  bool full = initialized && BEGV == BEG && ZV == Z
+    && !current_buffer->text->inhibit_shrinking;
+#else
+  bool full = false;
+#endif
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-  /* A verified splice already shares unchanged leaves.  Otherwise
-     take both physical runs without comparing them to a stale version.
-     A restricted capture must preserve inaccessible bytes.  */
-  bool whole = BEGV == BEG && ZV == Z && bytes >= BUFFER_VIEW_DEFER_THRESHOLD;
-  if (!s->rope && whole && current_buffer->text->mapped_bytes
-      && !current_buffer->text->inhibit_shrinking)
+  if (!s->rope && full && bytes >= BUFFER_VIEW_DEFER_THRESHOLD
+      && current_buffer->text->mapped_bytes)
     s->rope = take_buffer_mapping (left_size, GAP_SIZE, right_size, chars,
-                                   &allocated);
+                                   &allocated, true);
   else
 #endif
-    if (!s->rope)
-      s->rope = emacs_rope_recapture (previous, chars, left, left_size,
-                                     right, right_size,
-                                     change_count ? history->changes : NULL,
-                                     change_count, &allocated);
+  if (!s->rope)
+    {
+      allocated = 0;
+      if (previous || !full)
+        s->rope = emacs_rope_recapture (previous, chars, left, left_size,
+                                        right, right_size,
+                                        change_count ? history->changes : NULL,
+                                        change_count, &allocated);
+      if (!s->rope && full && allocated != SIZE_MAX)
+        s->rope = emacs_rope_storage_copy (
+          NULL, 0, 0, (struct emacs_utf8_chunk) {left, left_size},
+          (struct emacs_utf8_chunk) {right, right_size}, false, chars, bytes,
+          &allocated);
+    }
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  if (s->rope && emacs_rope_has_byte8 (s->rope))
+    {
+      eassert (full);
+      Lisp_Object private_root = detached_snapshot (s, allocated);
+      discard_buffer_view (owner);
+      publish_buffer_splice (private_root, GPT, GPT_BYTE);
+      return unbind_to (roots, Qnil);
+    }
+#endif
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
