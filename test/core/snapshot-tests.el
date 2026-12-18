@@ -1732,6 +1732,31 @@
     (should (= (char-after) ?a))
     (core-snapshot--published "中ab")))
 
+(ert-deftest core-snapshot-transpose-byte-split ()
+  ;; The same physical byte boundary has a different character position
+  ;; after exchanging four ASCII bytes with one supplementary character.
+  (with-temp-buffer
+    (core-test-use-gap)
+    (insert "𠀀xyabcd")
+    (goto-char 3)
+    (insert "!")
+    (delete-char -1)
+    (buffer-enable-undo)
+    (let ((middle (copy-marker 3)))
+      (should (= 3 (car (internal--buffer-raw-layout))))
+      (transpose-regions 1 2 4 8)
+      (should (equal (buffer-string) "abcdxy𠀀"))
+      (should (= 6 (marker-position middle)
+                 (car (internal--buffer-raw-layout))))
+      (save-restriction
+        (narrow-to-region 1 3)
+        (should (= 6 (car (internal--buffer-raw-layout)))))
+      (undo-boundary)
+      (undo-only 1)
+      (should (equal (buffer-string) "𠀀xyabcd"))
+      (should (= 3 (marker-position middle)
+                 (car (internal--buffer-raw-layout)))))))
+
 (ert-deftest core-snapshot-transpose-unindexed ()
   ;; The empty trailing range is on the near side of the physical split.
   (dolist (binary '(nil t))

@@ -8,15 +8,13 @@
    text_reader instead.  */
 enum { GAP_BYTES_DFL = 2000, GAP_BYTES_MIN = 20 };
 static void grow_buffer_gap (struct buffer *, ptrdiff_t);
-static void move_buffer_split (struct buffer *, ptrdiff_t, ptrdiff_t);
+static void move_buffer_split (struct buffer *, ptrdiff_t);
 static void discard_buffer_view (struct buffer *);
-static void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t, ptrdiff_t);
+static void resize_buffer_view (struct buffer *, ptrdiff_t, ptrdiff_t);
 static void materialize_buffer_view (struct buffer *);
 
-#define BUF_GPT(b) ((b)->text->gpt)
 #define BUF_GPT_BYTE(b) ((b)->text->gpt_byte)
 #define BUF_GAP_SIZE(b) ((b)->text->gap_size)
-#define GPT BUF_GPT (current_buffer)
 #define GPT_BYTE BUF_GPT_BYTE (current_buffer)
 #define GAP_SIZE BUF_GAP_SIZE (current_buffer)
 

@@ -6122,7 +6122,7 @@ ring.  */)
   struct emacs_transposition chars = {start1, end1, start2, end2};
   struct emacs_transposition bytes = {start1_byte, end1_byte, start2_byte, end2_byte};
   if (!next)
-    prepare_unindexed_transposition (chars, bytes);
+    prepare_unindexed_transposition (bytes);
 
   mark_text_modified (start1, end2);
   record_transposition (start1, end1, start2, end2, !NILP (leave_markers));

@@ -188,7 +188,6 @@ struct buffer_text
     size_t mapped_bytes;
 #endif
 
-    ptrdiff_t gpt;		/* Char pos of gap in buffer.  */
     ptrdiff_t z;		/* Char pos of end of buffer.  */
     ptrdiff_t gpt_byte;		/* Byte pos of gap in buffer.  */
     ptrdiff_t z_byte;		/* Byte pos of end of buffer.  */

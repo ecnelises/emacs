@@ -2827,7 +2827,6 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       out->own_text.mapped_bytes = 0;
 #endif
       /* Cold text contains only logical bytes and one end sentinel.  */
-      out->own_text.gpt = buffer->own_text.z;
       out->own_text.gpt_byte = buffer->own_text.z_byte;
       out->own_text.gap_size = 0;
       DUMP_FIELD_COPY (out, buffer, own_text.z);

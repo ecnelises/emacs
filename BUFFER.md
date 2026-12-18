@@ -7440,3 +7440,25 @@ editor. No production process API changed.
    contract. The current Chez worker is external. Before switching engines,
    test startup, command dispatch, hooks, errors and object lifetime in
    addition to the existing snapshot, cancellation and undo tests.
+
+## Byte positions in raw storage
+
+The raw writer no longer stores a character position for its split.
+Reservation, movement and transposition use byte boundaries. Point,
+markers and interval updates still use logical character coordinates.
+The storage diagnostic `internal--buffer-raw-layout` derives the
+character position on demand and returns the same pair as before.
+Elisp and Scheme callers need no changes. Rebuild the editor and its
+portable dump together because the layout of `buffer_text` changed.
+
+In `core-snapshot-transpose-byte-split`, exchanging the first scalar of
+`𠀀xyabcd` with the final four ASCII characters leaves the split between
+x and y. The previous character-count check moved it to an outer edge.
+The split can now stay at byte position 6 while its character position
+changes from 3 to 6 and back on undo. Run the test with
+`ctest --test-dir out/terminal -R '^editor.snapshot-edits$'`.
+
+Binary and unindexed writers still use two physical runs separated by
+reserved space. Converting a deferred Unicode root to writable binary
+text still requires a full byte view. Removing the character field does
+not change that cost.

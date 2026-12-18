@@ -101,8 +101,7 @@ extern void publish_unindexed_splice (struct buffer_splice);
 extern Lisp_Object install_buffer_snapshot (Lisp_Object, ptrdiff_t);
 extern struct emacs_rope *capture_unindexed_buffer (const struct emacs_rope *,
                                                      size_t, bool, size_t *);
-extern void prepare_unindexed_transposition (struct emacs_transposition,
-                                              struct emacs_transposition);
+extern void prepare_unindexed_transposition (struct emacs_transposition);
 extern void transpose_unindexed_bytes (struct emacs_transposition);
 extern void fill_unindexed_bytes (ptrdiff_t, ptrdiff_t, const unsigned char *, int);
 extern Lisp_Object make_empty_buffer_root (void);
