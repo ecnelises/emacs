@@ -5970,8 +5970,15 @@ ns_flush_display (struct frame *f)
     {
       EmacsView *view = FRAME_NS_VIEW (f);
       EmacsLayer *layer = (EmacsLayer *)[view layer];
-      if ([[view window] isKeyWindow] && ![view inLiveResize]
-          && [layer isKindOfClass:[EmacsLayer class]] && [layer consumeSubmittedFrame])
+      NSWindow *window = [view window];
+      /* An inactive application can have no key window.  Its selected
+         editor still submits independently on the render queue.  Leave
+         activation transitions and other key windows to the event pump.  */
+      if (([window isKeyWindow]
+           || (![NSApp isActive] && ![NSApp keyWindow] && [window isVisible]
+               && ![window isMiniaturized] && ![window attachedSheet]))
+          && ![view inLiveResize] && [layer isKindOfClass:[EmacsLayer class]]
+          && [layer consumeSubmittedFrame])
         return;
     }
 #endif

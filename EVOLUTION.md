@@ -7445,6 +7445,51 @@ flush and visible latency before changing the default backend. The
 display was asleep in all 24 processes. No repair errors or Rope
 materializations were recorded.
 
+### Flushing Metal submissions while inactive
+
+A selected window can submit a Metal frame when AppKit has no key
+window. Previously the subsequent flush always posted a private
+event and reentered the native application loop in this state. The
+selected editor now consumes the same single-use submission serial
+as a key window if the application is inactive, no other window is
+key, and the editor is ordered in with no attached sheet or
+miniaturization. Occlusion does not change surface ownership.
+
+The guard still requires a closed drawing context, one submitted
+writer and no pending offer. A second flush without a distinct
+submission runs the native pump. Live resize, editor events on hold,
+pending file and service requests, modal windows and changes in
+fullscreen preference also preserve the event path. The normal input
+loop continues to run. No application Elisp or Scheme migration is
+needed. Rebuild the Cocoa test probe for its new keyless query.
+
+The async flush test posts keys before redisplay and between flushes,
+then sends a burst without draining the render queue between edits.
+It checks key delivery, consumption per submission and writer repair.
+
+Build separate bundles with matching dumps for 2253cc6c1c1 (A) and
+this revision (B). Repeat the preceding scroll command in B A A B B A
+order with identical resources. Each process runs 120 three- or
+single-line scroll steps in a 597 × 508 window on macOS ARM64.
+The table gives the median of three P95 samples per direction, in
+milliseconds. Flush measures exclusive time inside the main-thread
+frame flush.
+
+| Lines | Flush A / B | Main A / B |
+|---:|---:|---:|
+| 1 | 0.1128 / 0.0050 | 1.7100 / 1.6370 |
+| -1 | 0.1191 / 0.0047 | 1.7040 / 1.4500 |
+| 3 | 0.1087 / 0.0057 | 1.9490 / 1.9120 |
+| -3 | 0.4258 / 0.0051 | 2.1750 / 1.9170 |
+
+All 1,440 new offers used the asynchronous flush path, compared
+with zero on the previous build. There were no unresolved offers,
+repair errors or Rope materializations. The screen was asleep, the
+application inactive and the window occluded. All presentations were
+skipped. No conclusion about visible frame latency follows from this
+measurement. The earlier +3 line main-thread P95 regression was not
+reproduced at its previous magnitude even in the control.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

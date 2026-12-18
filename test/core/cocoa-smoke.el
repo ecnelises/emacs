@@ -1214,15 +1214,31 @@
       (redisplay t)
       (core-cocoa-metal-probe 'scroll-setup)
       (let ((before (core-cocoa-drain-atlas)))
-        ;; Exercise the normal event loop between asynchronous offers.
-        ;; Each posted key must remain readable through the next flush.
-        (dotimes (_ 6)
+        ;; Alternate a queued key before an offer with a key arriving
+        ;; between flushes.  Input must survive either dispatch path.
+        (dotimes (i 6)
           (insert "中")
+          (when (zerop (% i 2)) (should (core-cocoa-post-key)))
           (redisplay t)
-          (should (core-cocoa-post-key))
-          (redisplay t)
+          (when (= 1 (% i 2))
+            (should (core-cocoa-post-key))
+            (let ((first (core-cocoa-metal-probe)))
+              (redisplay t)
+              (let ((second (core-cocoa-metal-probe)))
+                ;; A second flush needs a distinct submission.
+                (should (<= (- (core-metal-async-flushes second)
+                               (core-metal-async-flushes first))
+                            (- (core-metal-submitted second)
+                               (core-metal-submitted first)))))))
           (should (eq (read-event nil nil 2) ?a))
           (core-cocoa-drain-atlas))
+        ;; Do not explicitly drain between these submissions.  Ensure
+        ;; the normal event loop still delivers every pending key.
+        (dotimes (_ 6)
+          (should (core-cocoa-post-key))
+          (insert "文")
+          (redisplay t))
+        (dotimes (_ 6) (should (eq (read-event nil nil 2) ?a)))
         (let* ((after (core-cocoa-drain-atlas before))
                (flushes (- (core-metal-async-flushes after)
                            (core-metal-async-flushes before)))
@@ -1232,7 +1248,8 @@
                          flushes frames (core-cocoa-metal-probe 'display-state))
                  'external-debugging-output)
           (should (<= flushes frames))
-          (when (= 1 (nth 1 (core-cocoa-metal-probe 'display-state)))
+          (when (or (= 1 (nth 1 (core-cocoa-metal-probe 'display-state)))
+                    (core-cocoa-metal-probe 'keyless))
             (should (> flushes 0)))
           (should (zerop (core-metal-errors after)))
           (should (internal--buffer-view-deferred-p)))))))

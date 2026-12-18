@@ -361,6 +361,9 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
                   }
             return env->make_integer (env, 0);
           }
+        if (nargs && env->eq (env, args[0], env->intern (env, "keyless")))
+          return env->intern (env, !NSApp.active && !NSApp.keyWindow
+                              && !window.miniaturized && !window.attachedSheet ? "t" : "nil");
         if (nargs && env->eq (env, args[0], env->intern (env, "display-state")))
           {
             NSScreen *screen = [window screen];
