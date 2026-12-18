@@ -142,7 +142,12 @@ static NSUInteger repairErrors;
   NSUInteger replayed, validated, waveReplays;
   NSMapTable<id, NSMutableData *> *stale;
   NSUInteger reused, copiedBytes, fullBytes, unchanged, partialRepeats;
-  NSUInteger comparedTiles, bandTiles; /* Verification only.  */
+  id spare;
+  NSUInteger seedBytes, spareUses;
+  /* Verification only.  Count each drawing pass, including unchanged
+     ones, independently from the final tile differences.  */
+  NSUInteger comparedTiles, bandTiles, paintTiles, changedTiles, surfaceTiles;
+  NSUInteger fullPaints, fullRepairs, repairStart;
   BOOL pending, failed, verify, cacheEnabled;
   struct jank_frame latestTrace;
   struct jank_frames traces;
@@ -308,6 +313,16 @@ static NSUInteger repairErrors;
   emacs_raster_destroy (samples);
 }
 
+- (IOSurfaceRef)takeSpareSurface
+{
+  if (!spare || failed || IOSurfaceIsInUse ((__bridge IOSurfaceRef)spare))
+    return NULL;
+  IOSurfaceRef surface = (__bridge_retained IOSurfaceRef)spare;
+  spare = nil;
+  ++spareUses;
+  return surface;
+}
+
 - (IOSurfaceRef)scrollBaseSurface
 {
   return failed ? NULL : (__bridge IOSurfaceRef)scrollBase;
@@ -348,6 +363,7 @@ static NSUInteger repairErrors;
   pending = NO;
   latest = nil;
   scrollBase = nil;
+  spare = nil;
   pendingReader = nil;
   latestScene = nil;
   emacs_raster_destroy (samples);
@@ -367,7 +383,9 @@ static NSUInteger repairErrors;
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
            @(comparedTiles), @(bandTiles), @(partialRepeats),
-           @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles)];
+           @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles),
+           @(seedBytes), @(paintTiles), @(changedTiles), @(surfaceTiles),
+           @(fullPaints), @(fullRepairs), @(spareUses)];
 }
 
 static struct emacs_surface_layout
@@ -379,7 +397,8 @@ surface_layout (IOSurfaceRef surface)
   };
 }
 
-/* A new writer always gets a complete copy.  Transfer the read lock
+/* Untracked writers need a complete copy.  GPU-seeded writers already
+   have a damage mask.  Transfer the read lock
    for a verified single step or cached upward steps.  Deferring
    repair for a batch moving pixels down increased main-thread P95
    in both grouped and interleaved scroll measurements.
@@ -389,10 +408,11 @@ surface_layout (IOSurfaceRef surface)
   id key = (__bridge id)writer;
   NSMutableData *mask = [stale objectForKey:key];
   struct emacs_surface_layout layout = surface_layout (writer);
+  repairStart = copiedBytes;
   if (!mask)
     {
-      emacs_surface_repair (layout, IOSurfaceGetBaseAddress (self.latestSurface),
-                            IOSurfaceGetBaseAddress (writer), NULL);
+      seedBytes += emacs_surface_repair (layout, IOSurfaceGetBaseAddress (self.latestSurface),
+                                         IOSurfaceGetBaseAddress (writer), NULL);
       return NO;
     }
   [stale removeObjectForKey:key];
@@ -635,6 +655,25 @@ surface_layout (IOSurfaceRef surface)
                scroll:(struct emacs_scroll_plan *)move
                 trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after
 {
+  if (verify && latest)
+    {
+      const struct emacs_surface_layout layout = surface_layout (writer);
+      uint64_t all = emacs_damage_bands (layout.height, 0, layout.height);
+      struct emacs_damage frame = {0};
+      emacs_damage_clip (&frame, layout.width, all, 0, layout.width);
+      NSUInteger painted = 0, total = 0;
+      for (uint64_t todo = all; todo; todo &= todo - 1)
+        {
+          unsigned row = __builtin_ctzll (todo);
+          uint64_t mask = frame.rows[row];
+          total += __builtin_popcountll (mask);
+          if ((bands >> row) & 1)
+            painted += __builtin_popcountll (clips ? mask & clips->rows[row] : mask);
+        }
+      paintTiles += painted;
+      surfaceTiles += total;
+      fullPaints += painted == total;
+    }
   if (repairReader)
     {
       if (!move->count && [self recycleUnchanged:writer bands:bands clips:clips])
@@ -670,10 +709,13 @@ surface_layout (IOSurfaceRef surface)
                       bandTiles += __builtin_popcountll (fullWidth.rows[row]);
                     }
                 }
+              fullRepairs += copiedBytes - repairStart >= layout.width * layout.height * 4;
               struct emacs_damage all;
               struct emacs_scroll_plan reference = proposed;
               BOOL full = emacs_surface_finish (layout, old, now, UINT64_MAX, NULL,
                                                 NULL, 0, &all, &reference);
+              for (unsigned row = 0; row < 64; ++row)
+                changedTiles += __builtin_popcountll (all.rows[row]);
               if (changed != full || memcmp (&changes, &all, sizeof all)
                   || move->count != reference.count
                   || memcmp (move->moves, reference.moves, reference.count * sizeof *move->moves))
@@ -924,6 +966,33 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
   id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
   if (!blit)
     return NO;
+  /* On the first submission only, prepare a second writer on the
+     GPU.  The editor never waits for this optional copy.  Keep the
+     texture out of the cache until the surface has been adopted.  */
+  id seed = nil;
+  if (serial == 1)
+    {
+      IOSurfaceRef target = IOSurfaceCreate ((__bridge CFDictionaryRef)@{
+        (__bridge id)kIOSurfaceWidth: @(width),
+        (__bridge id)kIOSurfaceHeight: @(height),
+        (__bridge id)kIOSurfaceBytesPerRow: @(stride),
+        (__bridge id)kIOSurfaceBytesPerElement: @4,
+        (__bridge id)kIOSurfacePixelFormat: @(IOSurfaceGetPixelFormat (surface))});
+      if (target)
+        {
+          MTLTextureDescriptor *desc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+            width:width height:height mipmapped:NO];
+          id<MTLTexture> dest = [commands.device newTextureWithDescriptor:desc
+                                  iosurface:target plane:0];
+          if (dest && IOSurfaceGetBytesPerRow (target) == stride)
+            {
+              copy_region (blit, texture, dest, 0, 0, width, height);
+              seed = (__bridge id)target;
+            }
+          CFRelease (target);
+        }
+    }
   NSUInteger copied = 0;
   for (unsigned i = 0; i < accepted; ++i)
     {
@@ -988,12 +1057,22 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           gpuEnd = trace_time (trace, host, result.GPUEndTime);
         }
     BOOL ok = result.status == MTLCommandBufferStatusCompleted
-      && (!readback || matches_source (readback, (__bridge IOSurfaceRef)source));
+      && (!readback || (matches_source (readback, (__bridge IOSurfaceRef)source)
+                        && (!seed || matches_source (readback, (__bridge IOSurfaceRef)seed))));
     dispatch_async (dispatch_get_main_queue (), ^{
       if (ok)
         {
           if (gpuStart && gpuEnd)
             jank_publish (trace, JANK_GPU, gpuStart, gpuEnd);
+          /* A newer offer or a detached layer supersedes
+             this copy.  Never publish a stale seed as a clean writer.  */
+          if (seed && self->parent && !self->failed
+              && self->offered == serial && self->latest == source)
+            {
+              self->spare = seed;
+              [self->stale setObject:[NSMutableData dataWithLength:sizeof (struct emacs_damage)]
+                              forKey:seed];
+            }
           self->textureCreates += creates;
           self->textureHits += hits;
           self->scrollCopies += accepted;

@@ -74,6 +74,8 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 /* Main-thread hint only.  Check cache membership and ownership before use.  */
 - (IOSurfaceRef)scrollBaseSurface;
 - (IOSurfaceRef)latestSurface;
+/* Transfer an idle, GPU-initialized writer to the layer cache.  */
+- (IOSurfaceRef)takeSpareSurface CF_RETURNS_RETAINED;
 - (void)detach;
 - (NSArray *)status;
 @end

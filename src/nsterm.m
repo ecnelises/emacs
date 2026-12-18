@@ -2941,14 +2941,18 @@ ns_clear_under_internal_border (struct frame *f)
         return;
 
       ns_focus (f, NULL, 1);
-      ns_note_write (f, NSMakeRect (0, 0, width, height));
+      NSRect edges[] = {
+        NSMakeRect (0, margin, width, border),
+        NSMakeRect (0, 0, border, height),
+        NSMakeRect (width - border, 0, border, height),
+        NSMakeRect (0, height - bottom_margin - border, width, border)
+      };
       [[NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)] set];
-      NSRectFill (NSMakeRect (0, margin, width, border));
-      NSRectFill (NSMakeRect (0, 0, border, height));
-      NSRectFill (NSMakeRect (0, margin, width, border));
-      NSRectFill (NSMakeRect (width - border, 0, border, height));
-      NSRectFill (NSMakeRect (0, height - bottom_margin - border,
-			      width, border));
+      for (size_t i = 0; i < ARRAYELTS (edges); ++i)
+        {
+          ns_note_write (f, edges[i]);
+          NSRectFill (edges[i]);
+        }
       ns_unfocus (f);
     }
 }
@@ -2991,13 +2995,12 @@ ns_after_update_window_line (struct window *w, struct glyph_row *desired_row)
       block_input ();
       if (face)
         {
-          NSRect r = NSMakeRect (0, y, FRAME_PIXEL_WIDTH (f), height);
-          ns_focus (f, &r, 1);
-
+          NSRect edges[] = {NSMakeRect (0, y, width, height),
+                            NSMakeRect (FRAME_PIXEL_WIDTH (f) - width, y, width, height)};
+          ns_focus (f, edges, 2);
           [[NSColor colorWithUnsignedLong:NS_FACE_BACKGROUND (face)] set];
-          NSRectFill (NSMakeRect (0, y, width, height));
-          NSRectFill (NSMakeRect (FRAME_PIXEL_WIDTH (f) - width,
-                                  y, width, height));
+          NSRectFill (edges[0]);
+          NSRectFill (edges[1]);
 
           ns_unfocus (f);
         }
@@ -12018,6 +12021,10 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
           }
       if (surface)
         [cache removeObjectIdenticalTo:(id)surface];
+#ifdef EMACS_CORE
+      else if (presenter)
+        surface = [presenter takeSpareSurface];
+#endif
 
       if (!surface
 #ifdef EMACS_CORE

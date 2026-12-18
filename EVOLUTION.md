@@ -7490,6 +7490,50 @@ skipped. No conclusion about visible frame latency follows from this
 measurement. The earlier +3 line main-thread P95 regression was not
 reproduced at its previous magnitude even in the control.
 
+### Local input and the first Metal writer
+
+Cocoa records the four internal border rectangles separately. Line updates
+clip to the two side strips. In Metal verification mode the presenter
+counts conservative tile coverage for each drawing pass, including
+unchanged passes, and counts actual differences using the full reference
+scan. The CPU counters distinguish initializing an untracked surface from
+repairing a tracked one. These are tile and byte counts, not latency.
+
+On the first submission of a presenter generation the GPU can blit the
+source into one spare IOSurface. Completion installs a clean damage mask
+on the main thread only while the source and offer are still current and
+the layer is attached and healthy. Later edits accumulate damage against
+that mask until a cache miss consumes the spare. Verification also checks
+the spare against drawable readback. No editor wait is required. This
+costs up to one extra surface and a full GPU copy per generation. Resize
+churn can waste that work. Early startup, rapid input before completion
+and allocation failures can still require a CPU copy.
+
+Run `MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal`.
+For an isolated comparison load the same probe and cocoa-smoke.el in
+verify mode and run only `core-cocoa-metal-local-input`. For the control
+use 4d60cb37072 with the status counters and logging fixture alone,
+omitting the new regression assertions. The fixture drains after setup
+and after each of six mixed-script keys per border width.
+
+| First key, border (pt) | Covered / available tiles before → after | Changed | CPU initialization bytes before → after | CPU repair bytes before → after |
+|---|---|---:|---:|---:|
+| 0 | 2946/7182 → 2946/7182 | 309 | 4781952 → 0 | 290816 → 667648 |
+| 6 | 2318/2318 → 599/2318 | 112 | 4994880 → 0 | 0 → 0 |
+
+The zero-border sample includes three passes. Setup still initialized
+4,781,952 bytes on the CPU in that case. The following five keys per
+width needed no new CPU initialization in either isolated build. In the
+full suite the first key also produced two submissions in one trial.
+Both surfaces were busy and a third required 4,781,952 bytes of CPU
+initialization despite one spare hit. The test requires zero CPU
+initialization for a single submission and logs it for bursts. Every
+drained edit is checked for full coverage, full repair, pixel errors
+and Rope materialization. Visible presentation latency and
+sustained memory use during resizing remain to be measured. Rebuild the
+private Cocoa probe with its Lisp status reader. Public Elisp and Scheme
+interfaces are unchanged.
+
 ## Remaining stages
 
 Develop on `qcf/evolution-31`. Implement features independently here.

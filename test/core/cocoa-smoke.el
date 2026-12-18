@@ -1204,6 +1204,68 @@
           (when (equal (getenv "EMACS_COCOA_METAL") "verify")
             (should (= (core-metal-checked after) (core-metal-completed after)))))))))
 
+(ert-deftest core-cocoa-metal-local-input ()
+  (let ((border (or (frame-parameter nil 'internal-border-width) 0)))
+    (unwind-protect
+        (dolist (width '(0 6))
+          (set-frame-parameter nil 'internal-border-width width)
+          (core-cocoa-measure-local-input))
+      (set-frame-parameter nil 'internal-border-width border))))
+
+(defun core-cocoa-measure-local-input ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local mode-line-format nil truncate-lines t)
+      (dotimes (i 100)
+        (insert (format "%03d  (defun 处理文本 (输入) 日本語 한글 𠀀)\n" i)))
+      (goto-char 1)
+      (forward-line 5)
+      (forward-char 4)
+      (let ((start (point)) (keys "a中𠀀한文b"))
+        (redisplay t)
+        (core-cocoa-drain-atlas)
+        (let ((before (core-cocoa-metal-probe)))
+          (redisplay t)
+          (princ (format "Setup border %d no-op full %d seeded %d used %d offered %d\n"
+                         (frame-parameter nil 'internal-border-width)
+                         (- (core-metal-full-paints (core-cocoa-drain-atlas))
+                            (core-metal-full-paints before))
+                         (core-metal-seed-bytes before)
+                         (core-metal-spare-uses before)
+                         (core-metal-offered before))
+                 'external-debugging-output))
+        (dotimes (i (length keys))
+          (let ((before (core-cocoa-metal-probe)))
+            (execute-kbd-macro (vector (aref keys i)))
+            (redisplay t)
+            (let* ((after (core-cocoa-drain-atlas before))
+                   (paint (- (core-metal-paint-tiles after) (core-metal-paint-tiles before)))
+                   (change (- (core-metal-changed-tiles after) (core-metal-changed-tiles before)))
+                   (area (- (core-metal-surface-tiles after) (core-metal-surface-tiles before)))
+                   (full (- (core-metal-full-paints after) (core-metal-full-paints before)))
+                   (repairs (- (core-metal-full-repairs after) (core-metal-full-repairs before)))
+                   (seed (- (core-metal-seed-bytes after) (core-metal-seed-bytes before))))
+              (princ (format "Input %d clips %d changed %d total %d full %d repairs %d seed %d copied %d spare %d offered %d\n"
+                             i paint change area full repairs seed
+                             (- (core-metal-copied after) (core-metal-copied before))
+                             (core-metal-spare-uses after) (core-metal-offered after))
+                     'external-debugging-output)
+              (should (zerop (core-metal-errors after)))
+              (should (= (core-metal-checked after) (core-metal-completed after)))
+              (should (< 0 change))
+              (should (<= change paint))
+              (should (< paint area))
+              (should (zerop full))
+              (should (zerop repairs))
+              ;; A second submission before completion can need a third
+              ;; writer while both earlier surfaces still have readers.
+              (when (= 1 (- (core-metal-offered after) (core-metal-offered before)))
+                (should (zerop seed)))
+              (should (internal--buffer-view-deferred-p)))))
+        (should (equal keys (buffer-substring-no-properties start (point))))))))
+
 (ert-deftest core-cocoa-metal-async-flush ()
   (save-window-excursion
     (delete-other-windows)
@@ -2164,7 +2226,7 @@
                             core-cocoa-metal-scroll-blit core-cocoa-metal-split-scroll
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
-                          '(core-cocoa-jank-frame core-cocoa-metal))))
+                          '(core-cocoa-metal-local-input core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)
             (let* ((test (ert-get-test name))

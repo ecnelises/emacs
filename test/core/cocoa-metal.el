@@ -9,7 +9,8 @@
   presented skipped attached acknowledged reused copied full unchanged errors candidates runs glyphs
   replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels
   backgrounds decorations cursors backdrop-pixels scroll-written scroll-requested color-glyphs
-  compared-tiles band-tiles partial-repeats texture-creates texture-hits async-flushes wave-replays retained-tiles visible)
+  compared-tiles band-tiles partial-repeats texture-creates texture-hits async-flushes wave-replays retained-tiles
+  seed-bytes paint-tiles changed-tiles surface-tiles full-paints full-repairs spare-uses visible)
 
 (provide 'cocoa-metal)
 ;;; cocoa-metal.el ends here
