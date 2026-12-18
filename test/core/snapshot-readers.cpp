@@ -82,6 +82,10 @@ rewrite_branches ()
   auto split = change (base, at, 'b');
   auto saved = change (split, at + 1, 'c');
   auto extra = change (saved, at + 2, '\n');
+  constexpr size_t far = 50 * block + 21;
+  auto distant = change (extra, far, 'z');
+  auto pair = change (change (distant, far + 1, '\n'), at + 3, '\n');
+  auto pair_text = copy (pair);
   check (emacs_rope_shared_pages (saved.get ()) >= 2 && copy (base) == text);
   text[at] = 'b';
   text[at + 1] = 'c';
@@ -124,6 +128,21 @@ rewrite_branches ()
            && origin == shifted + (value == 'd'));
     check (emacs_rope_line_at (resized.get (), shifted, &origin)
            && origin == (value == 'd' ? 5u : 3u));
+    // Two simultaneous writers on independent branches revisit the
+    // same two overridden leaves in opposite orders.
+    auto local = pair;
+    auto model = pair_text;
+    for (size_t i = 0; i < 2; ++i)
+      {
+        bool left = (i == 0) == (value == 'd');
+        size_t pos = left ? at + 5 : far + 2;
+        grow.start = grow.end = pos + (!left && i ? grow.characters : 0);
+        model.insert (pos + (!left && i ? payload.size () : 0), payload);
+        local = own (emacs_rope_storage_edit (local.get (), &grow, false, &bytes));
+        check (bytes < 2048 && copy (local) == model && copy (pair) == pair_text);
+      }
+    check (emacs_rope_line_at (local.get (), 60 * block, &origin)
+           && origin == (value == 'd' ? 7u : 5u));
     // Concurrent inverses must recover the exact overridden leaf,
     // including its line summaries, even with the same page directory.
     emacs_rope_edit_range key {at, at, &value, 1, 1};

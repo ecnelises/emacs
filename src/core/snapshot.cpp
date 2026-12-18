@@ -652,11 +652,10 @@ class Index
   Directory draft;
   std::shared_ptr<const Directory> pages;
   std::shared_ptr<Page> tail;
-  // EOF growth and edits confined to one leaf can share the directory.
-  // Keep at most one changed entry per version, never a chain of deltas.
-  size_t changed_slot = SIZE_MAX;
-  // Repeated edits at one slot share the immutable summaries on
-  // either side.  No prior root or page pointer is needed for lookup.
+  // A bounded sorted set of cursor leaves shares one sealed directory.
+  // Each replacement is relative to the sealed entry, never a prior root.
+  static constexpr size_t max_changes = 8;
+  size_t change_count = 0;
   struct Surroundings
   {
     Lines<size_t> before, after;
@@ -665,16 +664,35 @@ class Index
   };
   struct Override : Entry
   {
+    size_t slot;
     std::shared_ptr<const Surroundings> context;
   };
-  std::shared_ptr<const Override> changed;
+  std::shared_ptr<const Override[]> changed;
+
+  std::span<const Override> changes () const
+  {
+    return {changed.get (), change_count};
+  }
+
+  bool modified (size_t first, size_t last) const
+  {
+    for (const auto &edit : changes ())
+      {
+        if (edit.slot >= last)
+          break;
+        if (edit.slot >= first)
+          return true;
+      }
+    return false;
+  }
 
   size_t line_origin (const Ref &ref) const
   {
-    if (ref.first > changed_slot && changed->context)
-      return ref.line_start - changed->context->original_feeds
-             + changed->leaf.lines.feeds;
-    return ref.line_start;
+    size_t line = ref.line_start;
+    for (const auto &edit : changes ())
+      if (ref.first > edit.slot && edit.context)
+        line = line - edit.context->original_feeds + edit.leaf.lines.feeds;
+    return line;
   }
 
   // A descending transaction has only one moving boundary.  Both
@@ -692,7 +710,10 @@ class Index
 
   const Entry &entry_at (const Ref &ref, size_t i) const
   {
-    return ref.first + i == changed_slot ? *changed : (*ref.page)[i];
+    for (const auto &edit : changes ())
+      if (edit.slot == ref.first + i)
+        return edit;
+    return (*ref.page)[i];
   }
 
   size_t slots = 0, length = 0, chars = 0, shared = 0, owned = 0, units = 0;
@@ -732,17 +753,17 @@ class Index
 
 public:
   // Retain scalar summaries but no text.  Directory identity alone
-  // cannot distinguish versions with a single overridden entry.
+  // cannot distinguish versions with different overrides.
   struct Saved
   {
     std::weak_ptr<const Directory> directory;
-    std::weak_ptr<const Override> entry;
-    size_t slot, slots, length, chars, units;
+    std::weak_ptr<const Override[]> entry;
+    size_t count, slots, length, chars, units;
     Lines<size_t> lines;
     size_t mixed_leaves;
 
     explicit Saved (const Index &index)
-      : directory (index.pages), entry (index.changed), slot (index.changed_slot),
+      : directory (index.pages), entry (index.changed), count (index.change_count),
         slots (index.slots), length (index.length), chars (index.chars),
         units (index.units), lines (index.lines), mixed_leaves (index.mixed_leaves)
     {}
@@ -750,18 +771,18 @@ public:
     bool matches (const Index &index) const
     {
       return index.pages && directory.lock () == index.pages
-        && slot == index.changed_slot && entry.lock () == index.changed;
+        && count == index.change_count && entry.lock () == index.changed;
     }
 
     bool restore (Index &result) const
     {
       auto pages = directory.lock ();
       auto changed = entry.lock ();
-      if (!pages || (slot != SIZE_MAX && !changed))
+      if (!pages || (count && !changed))
         return false;
       result.pages = std::move (pages);
       result.changed = std::move (changed);
-      result.changed_slot = slot;
+      result.change_count = count;
       result.shared = result.pages->size ();
       result.slots = slots;
       result.length = length;
@@ -785,7 +806,7 @@ public:
   bool can_patch_interior (size_t slot) const
   {
     return pages && pages->size () > 1 && slot + 1 < slots
-      && (!changed || slot == changed_slot);
+      && (change_count < max_changes || modified (slot, slot + 1));
   }
 
   // Validate a character range without constructing a slice.  A join
@@ -919,7 +940,7 @@ public:
   {
     seam = source.seam;
     pages = source.pages;
-    changed_slot = source.changed_slot;
+    change_count = source.change_count;
     changed = source.changed;
     shared = seam ? source.shared : pages ? pages->size () : 0;
     slots = source.slots;
@@ -940,18 +961,53 @@ public:
     mixed_leaves += leaf.byte8 && !previous.byte8;
     lines.append (suffix);
     const auto &ref = pages->back ();
-    changed_slot = slots - 1;
-    changed = std::make_shared<const Override> (
-      Override {{std::move (leaf), length - ref.byte, chars - ref.character}, {}});
+    change_count = 1;
+    auto edits = std::make_shared<Override[]> (1);
+    edits[0] = {{std::move (leaf), length - ref.byte, chars - ref.character}, slots - 1, {}};
+    changed = std::move (edits);
     owned += sizeof (Override);
   }
 
-  // All suffix offsets are relative to the original directory.  Repeated
-  // edits replace the same entry and share the two immutable summaries.
-  // Changing slots folds the old override into an ordinary page.
+  // Each cursor owns the gap on its left. Only the final cursor also
+  // contributes a suffix. Adding a cursor splits one existing gap.
+  void summarize (const Index &source, std::span<Override> edits, size_t at)
+  {
+    for (size_t i = 0; i < edits.size (); ++i)
+      {
+        auto &edit = edits[i];
+        if (edit.context && i != at + 1)
+          continue;
+        size_t first = i ? edits[i - 1].slot + 1 : 0;
+        const auto &ref = page_for (edit.slot);
+        const auto &base = (*ref.page)[edit.slot - ref.first];
+        auto sides = std::make_shared<Surroundings> ();
+        sides->byte = ref.byte + base.end - base.leaf.size;
+        sides->character = ref.character + base.character_end - base.leaf.characters;
+        sides->original_bytes = base.leaf.size;
+        sides->original_chars = base.leaf.characters;
+        sides->original_units = base.leaf.units;
+        sides->original_feeds = base.leaf.lines.feeds;
+        auto before = [&] (const auto &item) { sides->before.append (item.lines); };
+        source.visit (first, edit.slot, before, before);
+        if (edit.context)
+          sides->after = edit.context->after;
+        else if (i + 1 == edits.size ())
+          {
+            auto after = [&] (const auto &item) { sides->after.append (item.lines); };
+            source.visit (edit.slot + 1, slots, after, after);
+          }
+        edit.context = std::move (sides);
+        owned += sizeof (Surroundings);
+      }
+  }
+
   void rewrite (const Index &source, size_t slot, const Leaf &original, Leaf leaf)
   {
-    if (source.seam || (source.changed && slot != source.changed_slot)
+    size_t at = 0;
+    while (at < source.change_count && source.changed[at].slot < slot)
+      ++at;
+    bool insert = at == source.change_count || source.changed[at].slot != slot;
+    if (source.seam || (insert && source.change_count == max_changes)
         || original.byte8 != leaf.byte8)
       {
         retain (source, 0, slot);
@@ -962,54 +1018,49 @@ public:
     share (source);
     const auto &ref = page_for (slot);
     const auto &old = source.entry_at (ref, slot - ref.first);
-    std::shared_ptr<const Surroundings> context;
-    if (source.changed)
-      context = source.changed->context;
-    if (leaf.size != old.leaf.size || leaf.characters != old.leaf.characters
-        || leaf.units != old.leaf.units || leaf.lines.feeds != old.leaf.lines.feeds
-        || leaf.lines.first != old.leaf.lines.first || leaf.lines.last != old.leaf.lines.last
-        || leaf.lines.longest != old.leaf.lines.longest)
-      {
-        if (!context)
-          {
-            auto sides = std::make_shared<Surroundings> ();
-            sides->byte = ref.byte + old.end - old.leaf.size;
-            sides->character = ref.character + old.character_end - old.leaf.characters;
-            sides->original_bytes = old.leaf.size;
-            sides->original_chars = old.leaf.characters;
-            sides->original_units = old.leaf.units;
-            sides->original_feeds = old.leaf.lines.feeds;
-            auto before = [&] (const auto &item) { sides->before.append (item.lines); };
-            auto after = [&] (const auto &item) { sides->after.append (item.lines); };
-            source.visit (0, slot, before, before);
-            source.visit (slot + 1, slots, after, after);
-            context = std::move (sides);
-            owned += sizeof (Surroundings);
-          }
-        lines = context->before;
-        lines.append (leaf.lines);
-        lines.append (context->after);
-      }
     length = length - old.leaf.size + leaf.size;
     chars = chars - old.leaf.characters + leaf.characters;
     units = units - old.leaf.units + leaf.units;
     size_t end = old.end - old.leaf.size + leaf.size;
     size_t char_end = old.character_end - old.leaf.characters + leaf.characters;
-    changed_slot = slot;
-    changed = std::make_shared<const Override> (
-      Override {{std::move (leaf), end, char_end}, std::move (context)});
-    owned += sizeof (Override);
+    change_count += insert;
+    auto edits = std::make_shared_for_overwrite<Override[]> (change_count);
+    for (size_t i = 0; i < change_count; ++i)
+      if (i != at)
+        edits[i] = source.changed[i - (insert && i > at)];
+    edits[at] = {{std::move (leaf), end, char_end}, slot,
+                 insert ? nullptr : source.changed[at].context};
+    const auto &next = edits[at].leaf;
+    if ((insert && change_count > 1)
+        || next.size != old.leaf.size || next.characters != old.leaf.characters
+        || next.units != old.leaf.units || next.lines.feeds != old.leaf.lines.feeds
+        || next.lines.first != old.leaf.lines.first || next.lines.last != old.leaf.lines.last
+        || next.lines.longest != old.leaf.lines.longest)
+      {
+        if (!edits[at].context)
+          summarize (source, {edits.get (), change_count}, at);
+        lines = {};
+        for (size_t i = 0; i < change_count; ++i)
+          {
+            lines.append (edits[i].context->before);
+            lines.append (edits[i].leaf.lines);
+          }
+        lines.append (edits[change_count - 1].context->after);
+      }
+    changed = std::move (edits);
+    owned += change_count * sizeof (Override);
   }
 
-  // Translate an original absolute position in a later slot.  Page
-  // ownership, slot numbers and the prefix of the edited leaf stay fixed.
+  // The entry itself includes its new extent.  Apply only earlier deltas.
   size_t adjusted (size_t slot, size_t pos, bool scalar) const
   {
-    if (slot > changed_slot && changed->context)
+    for (const auto &edit : changes ())
       {
-        const auto &c = *changed->context;
-        return scalar ? pos - c.original_chars + changed->leaf.characters
-                      : pos - c.original_bytes + changed->leaf.size;
+        if (edit.slot >= slot)
+          break;
+        if (edit.context)
+          pos = scalar ? pos - edit.context->original_chars + edit.leaf.characters
+                       : pos - edit.context->original_bytes + edit.leaf.size;
       }
     return pos;
   }
@@ -1050,17 +1101,19 @@ public:
         size_t offset = pos - cut + (by_character ? b.character : b.byte);
         return a.slot + (b.index->locate (offset, by_character) - b.slot);
       }
-    if (changed && changed->context)
+    // Undo each preceding shift before comparing the next sealed origin.
+    for (const auto &edit : changes ())
       {
-        const auto &c = *changed->context;
+        if (!edit.context)
+          continue;
+        const auto &c = *edit.context;
         size_t begin = by_character ? c.character : c.byte;
-        if (pos >= begin)
-          {
-            size_t span = by_character ? changed->leaf.characters : changed->leaf.size;
-            if (pos - begin < span)
-              return changed_slot;
-            pos = pos - span + (by_character ? c.original_chars : c.original_bytes);
-          }
+        if (pos < begin)
+          break;
+        size_t span = by_character ? edit.leaf.characters : edit.leaf.size;
+        if (pos - begin < span)
+          return edit.slot;
+        pos = pos - span + (by_character ? c.original_chars : c.original_bytes);
       }
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [=] (size_t p, const Ref &r) {
@@ -1201,9 +1254,11 @@ public:
     auto origin = [this] (const Ref &ref, bool utf16) {
       if (!utf16)
         return adjusted (ref.first, ref.character, true);
-      if (ref.first > changed_slot && changed->context)
-        return ref.units - changed->context->original_units + changed->leaf.units;
-      return ref.units;
+      size_t units = ref.units;
+      for (const auto &edit : changes ())
+        if (ref.first > edit.slot && edit.context)
+          units = units - edit.context->original_units + edit.leaf.units;
+      return units;
     };
     auto next = std::upper_bound (pages->begin (), pages->end (), pos,
                                   [&] (size_t n, const Ref &ref) {
@@ -1389,7 +1444,7 @@ private:
         size_t n = std::min (last - first, ref.page->size () - start);
         // Repack small pages to bound fragmentation across many versions.
         if (n == ref.page->size () && n >= width / 4
-            && !(first <= changed_slot && changed_slot < first + n))
+            && !modified (first, first + n))
           page (ref);
         else
           for (size_t i = 0; i < n; ++i)
@@ -4135,7 +4190,18 @@ struct Editor
         size_t bytes = leaf.byte_at (edit.start - (entry.character_end - leaf.characters));
         if (bytes >= stride)
           {
-            if (!result.retain_edge (leaf, 0, bytes))
+            // Keep one scalar with a short insertion so deleting it
+            // leaves a reusable cursor leaf even far from block edges.
+            size_t prefix = bytes;
+            if (!unibyte && edit.start == edit.end && edit.bytes < stride - 4
+                && index.can_patch_interior (first))
+              {
+                --prefix;
+                while ((leaf.data[prefix] & 0xc0) == 0x80)
+                  --prefix;
+              }
+            if (!result.retain_edge (leaf, 0, prefix)
+                || !write (leaf.bytes ().subspan (prefix, bytes - prefix)))
               return false;
           }
         else if (!write (leaf.bytes ().first (bytes)))

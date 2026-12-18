@@ -6867,8 +6867,8 @@ index allocations in the payload statistic.
 
 ### Repeated interior edits
 
-A short edit that fits in one small interior leaf of a multi-page
-directory can keep the directory and replace one entry. The first
+In `9f8aad46005` a short edit that fit in one small interior leaf of a
+multi-page directory could keep the directory and replace one entry. The first
 change to the leaf's dimensions builds summaries of both sides.
 Later versions share those summaries and hold one replacement leaf,
 without a chain of previous handles. The delta is always relative to
@@ -6900,6 +6900,56 @@ which can include the initial split. These measurements cover repeated
 edits at the same position in batch mode and exclude redisplay. No
 Elisp or Scheme migration is needed.
 
+### Alternating interior edits
+
+A version now shares the sealed directory across up to eight modified
+leaf slots. Its sorted array holds the replacement entries and shared
+summaries of the intervening text. Each entry owns the summary to its
+left and the last one supplies the suffix. Adding a slot splits a gap.
+Once those summaries exist, revisiting a slot only copies the bounded
+array and combines its line summaries. No older version is needed.
+Saved undo identities include the override array as well as the directory.
+
+All replacement origins refer to the sealed text. Byte and scalar
+searches undo earlier shifts in slot order before binary search.
+Line and UTF-16 queries translate page origins and inspect at most
+one page of leaves. Whole-page reuse excludes every overridden slot.
+Short insertions inside a large leaf can keep one preceding scalar
+with the inserted text. Deleting the insertion leaves that scalar
+available for the next edit at the same position.
+
+Run the same driver with Terminal from `6d55d0f3e59` and this build in
+ABBA order. Each probe cycles through roughly evenly spaced positions
+in a shared 1 GiB Unicode document. It checks retained snapshots and
+deferred storage. Timing includes 21 insert, replace and delete cycles
+with undo and snapshot capture. Moving point and redisplay are excluded.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(dolist (n (quote (1 2 4 8))) (core-benchmark-indexed-local-splices 10 n))'
+```
+
+| Positions | Previous P95 ms | New P95 ms | Previous / new GC per run |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.005, 0.004 | 0.004, 0.005 | 0 / 0 |
+| 2 | 3.327, 3.230 | 0.021, 0.024 | 2 / 0 |
+| 4 | 3.292, 3.140 | 0.019, 0.017 | 2 / 0 |
+| 8 | 3.257, 3.145 | 0.022, 0.023 | 2 / 0 |
+
+The extra scalar increased peak copied payload from 7 to 11 bytes
+in the alternating runs. The midpoint case stayed at 47 bytes. The
+first split and initial gap scan can still scale with directory size.
+A ninth distinct slot, edits across leaf boundaries and changes to
+byte escape membership can still repack pages. The cap bounds both
+lookup work and the metadata copied on each edit. Elisp and Scheme
+callers require no changes.
+
+The native differential test covers nine sites, mixed-width scalars,
+line ranges and folding the overrides back into ordinary pages. Two
+concurrent branches edit the same pair of slots in opposite orders.
+The editor test checks markers, overlays, undo and retained snapshots
+inside a narrowed buffer.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
@@ -6908,7 +6958,7 @@ Elisp or Scheme migration is needed.
    individual undo entries and publishes against its own tick. A matching
    interior deletion or typing group can reuse the live original index. Preserve
    point motion hooks, labeled restrictions and per-view write checks.
-2. Bound directory rebuilds for edits that move between leaves.
+2. Bound directory rebuilds for new leaf splits and larger working sets.
    Audit encoding switches, raw view recovery and initial capture costs.
    Keep byte-preserving binary edits and narrowed views covered.
 3. Keep Elisp and Chez adapters on the same character offsets and edit

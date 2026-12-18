@@ -2128,7 +2128,7 @@ interior_directory (void)
       old_bytes = bytes;
       old_chars = chars;
     }
-  /* Fold the override into an ordinary page when editing elsewhere.  */
+  /* Editing a large leaf must preserve the earlier override.  */
   struct emacs_rope_edit_range last = {tail + old_chars, tail + old_chars + 1,
                                        (const unsigned char *) "!", 1, 1};
   struct emacs_rope *folded = emacs_rope_storage_edit (root, &last, false, &alloc);
@@ -2138,6 +2138,85 @@ interior_directory (void)
   emacs_rope_release (folded);
   free (text);
   free (copy);
+  return 0;
+}
+
+/* Keep simultaneous edits in one page and across page boundaries.
+   Visit slots out of order, then force the ninth slot to repack.  */
+static int
+cursor_directory (void)
+{
+  const size_t block = EMACS_ROPE_BLOCK_BYTES, n = 76 * block;
+  const size_t blocks[] = {1, 2, 3, 30, 31, 32, 33, 60, 72};
+  const unsigned order[] = {5, 1, 3, 6, 2, 0, 7, 4, 8};
+  unsigned char *text = malloc (n + 128), *copy = malloc (n + 128);
+  CHECK (text && copy);
+  memset (text, 'x', n);
+  size_t alloc, length = n;
+  struct emacs_rope *root = emacs_rope_from_utf8 (text, n, &alloc);
+  CHECK (root);
+  /* Split the large leaves away from their edges.  */
+  for (size_t i = 9; i-- > 0; )
+    {
+      size_t at = blocks[i] * block + 2049;
+      struct emacs_rope_edit_range edit = {at, at, (const unsigned char *) "a", 1, 1};
+      struct emacs_rope *next = emacs_rope_edit (root, &edit, 1, NULL, &alloc);
+      CHECK (next && emacs_rope_copied (next) <= 2);
+      memmove (text + at + 1, text + at, length++ - at);
+      text[at] = 'a';
+      emacs_rope_release (root);
+      root = next;
+    }
+  const unsigned char payload[] = "中\n😀";
+  bool wide[9] = {false};
+  for (size_t step = 0; step < 36; ++step)
+    {
+      size_t i = order[step % 9], earlier = 0;
+      for (size_t j = 0; j < i; ++j)
+        earlier += wide[j];
+      size_t at = blocks[i] * block + 2049 + i;
+      size_t pos = at + earlier * 2, byte = at + earlier * 7;
+      size_t old = wide[i] ? 8 : 1, bytes = wide[i] ? 1 : 8;
+      struct emacs_rope_edit_range edit = {
+        pos, pos + (wide[i] ? 3 : 1), wide[i] ? (const unsigned char *) "a" : payload,
+        bytes, wide[i] ? 1 : 3
+      };
+      struct emacs_rope_delta delta;
+      struct emacs_rope *next = emacs_rope_edit (root, &edit, 1, &delta, &alloc);
+      CHECK (next && delta.first_byte == byte && delta.last_byte == byte + old);
+      if (step < 8)
+        CHECK (alloc < 4096 && emacs_rope_shared_pages (next) >= 3);
+      CHECK (matches (root, text, length));
+      memmove (text + byte + bytes, text + byte + old, length - byte - old);
+      memcpy (text + byte, edit.text, bytes);
+      length = length - old + bytes;
+      wide[i] = !wide[i];
+      CHECK (matches (next, text, length));
+      CHECK (emacs_rope_copy (next, 0, length, copy) && !memcmp (text, copy, length));
+      size_t feeds = 0;
+      for (size_t j = 0; j < 9; ++j)
+        {
+          size_t original = blocks[j] * block + 2049 + j, value;
+          size_t scalar = original + feeds * 2, offset = original + feeds * 7;
+          CHECK (emacs_rope_byte_offset (next, scalar, &value) && value == offset);
+          CHECK (emacs_rope_character_at_byte (next, offset, &value) && value == scalar);
+          CHECK (emacs_rope_utf16_offset (next, scalar, &value) && value == scalar + feeds);
+          CHECK (emacs_rope_utf16_character (next, scalar + feeds, &value) && value == scalar);
+          CHECK (emacs_rope_line_at (next, scalar, &value) && value == feeds);
+          if (wide[j])
+            {
+              struct emacs_rope_range range;
+              ++feeds;
+              CHECK (emacs_rope_line_range (next, feeds, &range));
+              CHECK (range.start.byte == offset + 4 && range.start.character == scalar + 2);
+            }
+        }
+      emacs_rope_release (root);
+      root = next;
+    }
+  emacs_rope_release (root);
+  free (copy);
+  free (text);
   return 0;
 }
 
@@ -2623,6 +2702,7 @@ main (void)
 {
   CHECK (!exchange_bytes ());
   CHECK (!interior_directory ());
+  CHECK (!cursor_directory ());
   int failure = batch_steps ();
   if (failure)
     return failure;

@@ -1064,13 +1064,15 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                 (princ (format "%d MiB edit %.3f undo %.3f ms text %d marker %d\n"
                                mib edit undo chars (marker-position m)))))))))))
 
-(defun core-benchmark-indexed-local-splices (doublings)
-  "Time midpoint edits on a shared 2^DOUBLINGS MiB Unicode document."
+(defun core-benchmark-indexed-local-splices (doublings &optional sites)
+  "Cycle over SITES edit positions on a shared 2^DOUBLINGS MiB document.
+Default to one position near the midpoint."
   (require 'cf-emacs-refactoring)
   (with-temp-buffer
     (insert (make-string (ash 1 18) ?𠀀))
     (dotimes (_ doublings) (insert-buffer-substring (current-buffer)))
     (let* ((n (ash 1 (+ 18 doublings)))
+           (sites (or sites 1))
            (mid (+ (/ n 2) 11))
            (base (internal--buffer-snapshot))
            (jank-profiler-enabled t)
@@ -1082,7 +1084,9 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
       (garbage-collect)
       (setq collections gcs-done)
       (jank-profiler-reset)
-      (dotimes (_ 21)
+      (dotimes (i 21)
+        (setq mid (+ (* (1+ (% i sites)) (/ n (1+ sites))) 11))
+        (goto-char mid)
         (let ((start (current-time)))
           (insert "中a")
           (let ((version (internal--buffer-snapshot)))
@@ -1104,8 +1108,8 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                    (not (assq 'rope-materialize (jank-profiler-summary))))
         (error "Original changed or text materialized"))
       (setq samples (sort samples #'<))
-      (princ (format "%d MiB P50 %.3f P95 %.3f ms peak copied %d bytes GC %d\n"
-                     (ash 1 doublings) (nth 10 samples) (nth 19 samples) peak (- gcs-done collections))))))
+      (princ (format "%d MiB %d sites P50 %.3f P95 %.3f ms peak copied %d bytes GC %d\n"
+                     (ash 1 doublings) sites (nth 10 samples) (nth 19 samples) peak (- gcs-done collections))))))
 
 (defun core-benchmark-overlapping-replacement (mib)
   "Replace MIB MiB from the same binary buffer across the split."
