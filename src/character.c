@@ -38,6 +38,9 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "dispextern.h"
 #include "composite.h"
 #include "disptab.h"
+#ifdef EMACS_CORE
+# include "core/ttyemoji.h"
+#endif
 
 /* Char-table of information about which character to unify to which
    Unicode character.  Mainly used by the macro MAYBE_UNIFY_CHAR.  */
@@ -371,7 +374,8 @@ lisp_string_width (Lisp_Object string, ptrdiff_t from, ptrdiff_t to,
       ptrdiff_t cmp_id;
       ptrdiff_t ignore, end;
 
-      if (find_composition (i, -1, &ignore, &end, &val, string)
+      if (string_intervals (string)
+          && find_composition (i, -1, &ignore, &end, &val, string)
 	  && ((cmp_id = get_composition_id (i, i_byte, end - i, val, string))
 	      >= 0))
 	{
@@ -437,6 +441,22 @@ lisp_string_width (Lisp_Object string, ptrdiff_t from, ptrdiff_t to,
 	    c = str[i_byte], bytes = 1;
 	  chars = 1;
 	  thiswidth = char_width (c, dp);
+#ifdef EMACS_CORE
+          /* Skip ordinary ASCII and CJK runs.  The generated table
+             checks the base ranges and minimum second scalar.  */
+          if (auto_comp && multibyte && i + 1 < to
+              && SREF (string, i_byte + bytes) >= 0xe2
+              && emacs_tty_emoji_base (c))
+            {
+              unsigned length = tty_emoji_string_length (string, i, i_byte,
+                                                         to, &bytes);
+              if (length)
+                {
+                  chars = length;
+                  thiswidth = 2;
+                }
+            }
+#endif
 	}
 
       if (0 < precision && precision - width < thiswidth)

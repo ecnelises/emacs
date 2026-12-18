@@ -32,6 +32,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "buffer.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+# include "core/ttyemoji.h"
 #endif
 #include "text-reader.h"
 #include "coding.h"
@@ -926,6 +927,39 @@ fill_gstring_body (Lisp_Object gstring)
 }
 
 
+#ifdef EMACS_CORE
+static bool
+utf8_terminal_p (struct frame *f)
+{
+  return FRAME_TERMCAP_P (f) && FRAME_TERMINAL_CODING (f)
+    && FRAME_TERMINAL_CODING (f)->encoder == encode_coding_utf_8;
+}
+
+/* Keep every scalar for the terminal encoder, but expose a single
+   two-cell cluster to motion, wrapping and the damage planner.  */
+static bool
+shape_tty_emoji (Lisp_Object gstring)
+{
+  ptrdiff_t n = LGSTRING_CHAR_LEN (gstring);
+  if (n < 2 || n > EMACS_TTY_EMOJI_MAX)
+    return false;
+  unsigned text[EMACS_TTY_EMOJI_MAX];
+  for (int i = 0; i < n; ++i)
+    text[i] = XFIXNAT (LGSTRING_CHAR (gstring, i));
+  if (emacs_tty_emoji_length (text, n) != n)
+    return false;
+  for (int i = 0; i < n; ++i)
+    {
+      Lisp_Object glyph = LGSTRING_GLYPH (gstring, i);
+      LGLYPH_SET_FROM (glyph, 0);
+      LGLYPH_SET_TO (glyph, n - 1);
+      LGLYPH_SET_WIDTH (glyph, i ? 0 : 2);
+      LGLYPH_SET_RBEARING (glyph, i ? 0 : 2);
+    }
+  return true;
+}
+#endif
+
 /* Try to compose the characters at CHARPOS according to composition
    rule RULE ([PATTERN PREV-CHARS FUNC]).  LIMIT limits the characters
    to compose.  STRING, if not nil, is a target string.  WIN is a
@@ -980,6 +1014,10 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 				       string);
   if (NILP (LGSTRING_ID (lgstring)))
     {
+#ifdef EMACS_CORE
+      if (utf8_terminal_p (XFRAME (win->frame)) && shape_tty_emoji (lgstring))
+        return unbind_to (count, lgstring);
+#endif
       /* Save point as marker before calling out to lisp.  */
       if (NILP (string))
 	record_unwind_protect (restore_point_unwind,
@@ -1028,6 +1066,35 @@ inhibit_auto_composition (void)
 
   return false;
 }
+
+#ifdef EMACS_CORE
+/* A bounded prefix lookup also works in undisplayed buffers.  Do not
+   run composition hooks or read beyond the requested substring.  */
+unsigned
+tty_emoji_string_length (Lisp_Object string, ptrdiff_t pos, ptrdiff_t byte,
+                         ptrdiff_t end, ptrdiff_t *bytes)
+{
+  if (end - pos < 2 || !FRAMEP (selected_frame)
+      || !FRAME_LIVE_P (XFRAME (selected_frame))
+      || !utf8_terminal_p (XFRAME (selected_frame))
+      || inhibit_auto_composition ())
+    return 0;
+  unsigned text[EMACS_TTY_EMOJI_MAX];
+  ptrdiff_t offsets[EMACS_TTY_EMOJI_MAX];
+  ptrdiff_t start = byte;
+  text[0] = fetch_string_char_advance (string, &pos, &byte);
+  int n = min (end - pos + 1, emacs_tty_emoji_limit (text[0]));
+  for (int i = 1; i < n; ++i)
+    {
+      text[i] = fetch_string_char_advance (string, &pos, &byte);
+      offsets[i] = byte - start;
+    }
+  unsigned length = emacs_tty_emoji_length (text, n);
+  if (length)
+    *bytes = offsets[length - 1];
+  return length;
+}
+#endif
 
 /* Positions, including saved lookbehind positions, contain no pointers
    into a buffer or movable string.  A scalar never straddles two runs.  */
@@ -1540,6 +1607,11 @@ composition_update_it (struct composition_it *cmp_it, ptrdiff_t charpos, ptrdiff
 	  cmp_it->nbytes += CHAR_BYTES (c);
 	  cmp_it->width += CHARACTER_WIDTH (c);
 	}
+#ifdef EMACS_CORE
+      if (SYMBOLP (LGSTRING_FONT (gstring)) && cmp_it->nchars > 1)
+        cmp_it->width = composition_gstring_width (gstring, cmp_it->from,
+                                                  cmp_it->to, NULL);
+#endif
     }
   return c;
 }

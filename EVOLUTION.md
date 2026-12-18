@@ -5144,6 +5144,67 @@ cannot verify how a particular emulator shapes the bytes. Zero-width
 compositions still occupy one payload slot. Elisp and Scheme APIs are
 unchanged.
 
+### Emoji cell layout on UTF-8 terminals
+
+The CMake build derives 2,924 distinct multi-scalar emoji sequences
+from the bundled Unicode sequence, ZWJ and variation files. A read-only
+C++23 index groups sorted sequences by base and bounds lookahead by
+the longest suffix for that base. The matcher keeps the longest complete
+prefix within a substring. Its ten-scalar limit and fast rejection
+ranges are checked at build time. Regenerate with an ordinary CMake
+build after changing Unicode data.
+
+On UTF-8 terminals a matching automatic composition keeps all its glyph
+characters for encoding. The first glyph advances two cells and all
+others share its source range with zero advance. The existing scene
+and matrix therefore reserve two cells. Column motion uses terminal
+glyph metrics for automatic multi-character clusters. Static compositions
+keep their own metrics. Graphic frames continue to use their font shaper.
+The string width path can match a bounded prefix without a displayed
+buffer and skips property lookup when the string has no intervals.
+
+Elisp code aligning columns should use `string-width` on intact clusters
+instead of summing `char-width`. Avoid inserting manual compensation
+spaces after emoji. A matching terminal sequence can now be shaped
+before a custom auto-composition callback runs. No Scheme API changed.
+A terminal with older Unicode data or different width rules may disagree.
+This does not address general zero-width clusters or font appearance.
+
+Run `core.ttyemoji` with CTest and `check-tty-layout` with CMake. The
+latter covers substring limits, tab stops, wrapping, and full and sparse
+writes when replacing clusters without explicit composition properties.
+Inside an idle kitty terminal run the following for each build. Avoid
+typing during the measurement because the test reads cursor reports.
+
+```sh
+report=$(mktemp)
+EMACS_TTY_OUTPUT="$report" out/terminal/editor/src/emacs -Q -nw --no-splash \
+  -l test/core/tty-layout.el -f core-tty-live-layout
+head "$report"
+```
+
+The test independently reads the Unicode files and adds 13 controls
+including Latin, CJK, Hangul Jamo and combining accents. For each input
+it writes the original bytes starting at column one and requests the
+terminal's cursor location. It compares that advance against the
+position of a trailing X in redisplay, `current-column` and `string-width`.
+With the same test file and macOS kitty, the Terminal build at
+ced20602498 had 2,493 mismatches in 2,937 samples. Both rebuilt editors
+running with `-nw` had zero. This checks cells, not rasterized glyphs.
+
+Replace the entry point with `core-tty-bench-width` for the timing
+probe. Each row measures 100 calls on an unpropertized string with
+2,000 repetitions of the indicated unit. Fresh Terminal processes
+ran in old/new/new/old order. Values are milliseconds per 100 calls.
+
+| Unit | ced20602498 | Indexed clusters and interval check |
+| --- | --- | --- |
+| 编写中文和日本語 | 13.77, 13.67 | 8.12, 9.69 |
+| abcdef界 plus a space | 7.81, 7.69 | 4.14, 3.95 |
+| 👩‍💻❤️👍🏽1️⃣ | 21.71, 19.96 | 17.71, 17.19 |
+
+These are width queries only. The timings exclude output and redisplay.
+
 ### Wide rows and changing row lengths
 
 Run the same command with the updated benchmark script for both

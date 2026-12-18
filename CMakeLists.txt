@@ -5,13 +5,23 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
   message(FATAL_ERROR "Use an out-of-tree build, e.g. cmake -S . -B out")
 endif()
 
-add_library(emacs_core STATIC src/core/jank.cpp src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
+set(emoji_data "${CMAKE_CURRENT_SOURCE_DIR}/admin/unidata")
+set(tty_emoji "${CMAKE_CURRENT_BINARY_DIR}/ttyemoji.inc")
+add_custom_command(OUTPUT "${tty_emoji}"
+  COMMAND "${CMAKE_COMMAND}" "-DDATA=${emoji_data}" "-DOUTPUT=${tty_emoji}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/TTYEmoji.cmake"
+  DEPENDS cmake/TTYEmoji.cmake "${emoji_data}/emoji-sequences.txt"
+          "${emoji_data}/emoji-zwj-sequences.txt" "${emoji_data}/emoji-variation-sequences.txt"
+  VERBATIM)
+
+add_library(emacs_core STATIC "${tty_emoji}" src/core/ttyemoji.cpp
+                              src/core/jank.cpp src/core/blake3.cpp src/core/newline.cpp src/core/utf16.cpp
                               src/core/snapshot.cpp src/core/buffer.cpp src/core/scene.cpp
                               src/core/damage.cpp src/core/raster.cpp src/core/markers.cpp
                               src/core/regions.cpp src/core/ttykey.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
 set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
-target_include_directories(emacs_core PUBLIC src/core)
+target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
@@ -65,6 +75,10 @@ if(BUILD_TESTING)
   add_test(NAME core.damage COMMAND damage_test)
   add_executable(damage_bench EXCLUDE_FROM_ALL test/core/damage-bench.cpp)
   target_link_libraries(damage_bench PRIVATE emacs_core)
+
+  add_executable(ttyemoji_test test/core/ttyemoji.c)
+  target_link_libraries(ttyemoji_test PRIVATE emacs_core)
+  add_test(NAME core.ttyemoji COMMAND ttyemoji_test)
 
   add_executable(ttykey_test test/core/ttykey.c)
   target_link_libraries(ttykey_test PRIVATE emacs_core)

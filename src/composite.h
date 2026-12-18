@@ -197,6 +197,10 @@ extern bool find_composition (ptrdiff_t, ptrdiff_t, ptrdiff_t *, ptrdiff_t *,
 			      Lisp_Object *, Lisp_Object);
 extern void update_compositions (ptrdiff_t, ptrdiff_t, int);
 extern void make_composition_value_copy (Lisp_Object);
+#ifdef EMACS_CORE
+extern unsigned tty_emoji_string_length (Lisp_Object, ptrdiff_t, ptrdiff_t,
+                                         ptrdiff_t, ptrdiff_t *);
+#endif
 extern void syms_of_composite (void);
 extern void mark_composite (void);
 extern void compose_text (ptrdiff_t, ptrdiff_t, Lisp_Object, Lisp_Object,
