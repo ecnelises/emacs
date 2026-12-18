@@ -25,6 +25,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "lisp.h"
 #include "buffer.h"
 #include "composite.h"
+#ifdef EMACS_CORE
+# include "snapshot-history.h"
+#endif
+#include "text-reader.h"
 #include "md5.h"
 
 #ifdef WINDOWSNT
@@ -168,35 +172,24 @@ md5_gz_stream (FILE *source, void *resblock)
 
 
 
-struct decompress_unwind_data
+struct inflate_output
 {
-  ptrdiff_t old_point, orig, start, nbytes;
-  z_stream *stream;
+  z_stream stream;
+  struct decoded_block *first;
 };
 
 static void
-unwind_decompress (void *ddata)
+unwind_decompress (void *arg)
 {
-  struct decompress_unwind_data *data = ddata;
-  inflateEnd (data->stream);
-
-  /* Delete any uncompressed data already inserted on error, but
-     without calling the change hooks.  */
-  if (data->start)
+  struct inflate_output *output = arg;
+  if (output->stream.state)
+    inflateEnd (&output->stream);
+  while (output->first)
     {
-      del_range_2 (data->start, data->start, /* byte, char offsets the same */
-                   data->start + data->nbytes, data->start + data->nbytes,
-                   0);
-      update_compositions (data->start, data->start, CHECK_HEAD);
-      /* "Balance" the before-change-functions call, which would
-         otherwise be left "hanging".  */
-      signal_after_change (data->orig, data->start - data->orig,
-                           data->start - data->orig);
+      struct decoded_block *block = output->first;
+      output->first = block->next;
+      xfree (block);
     }
-  /* Put point where it was, or if the buffer has shrunk because the
-     compressed data is bigger than the uncompressed, at
-     point-max.  */
-  SET_PT (min (data->old_point, ZV));
 }
 
 DEFUN ("zlib-available-p", Fzlib_available_p, Szlib_available_p, 0, 0, 0,
@@ -232,13 +225,12 @@ the number of bytes that were not decompressed and replace the region
 text by whatever data was successfully decompressed (similar to gzip).
 If decompression is completely successful return t.
 
+Rejected input without ALLOW-PARTIAL leaves undo history and the
+modified flag unchanged and does not run change hooks.
 This function can be called only in unibyte buffers.  */)
   (Lisp_Object start, Lisp_Object end, Lisp_Object allow_partial)
 {
   ptrdiff_t istart, iend, pos_byte;
-  z_stream stream;
-  int inflate_status;
-  struct decompress_unwind_data unwind_data;
   specpdl_ref count = SPECPDL_INDEX ();
 
   validate_region (&start, &end);
@@ -261,78 +253,77 @@ This function can be called only in unibyte buffers.  */)
   istart = XFIXNUM (start);
   iend = XFIXNUM (end);
 
-  /* Do the following before manipulating the gap.  */
-  modify_text (istart, iend);
+  struct buffer *target = current_buffer;
+  modiff_count version = CHARS_MODIFF;
+  struct inflate_output output = {0};
+  record_unwind_protect_ptr (unwind_decompress, &output);
+  z_stream *stream = &output.stream;
+  /* Accept both gzip and zlib streams.  */
+  if (inflateInit2 (stream, MAX_WBITS + 32) != Z_OK)
+    return unbind_to (count, Qnil);
 
-  move_gap_both (iend, iend);
-
-  stream.zalloc = Z_NULL;
-  stream.zfree = Z_NULL;
-  stream.opaque = Z_NULL;
-  stream.avail_in = 0;
-  stream.next_in = Z_NULL;
-
-  /* The magic number 32 apparently means "autodetect both the gzip and
-     zlib formats" according to zlib.h.  */
-  if (inflateInit2 (&stream, MAX_WBITS + 32) != Z_OK)
-    return Qnil;
-
-  unwind_data.orig = istart;
-  unwind_data.start = iend;
-  unwind_data.stream = &stream;
-  unwind_data.old_point = PT;
-  unwind_data.nbytes = 0;
-  record_unwind_protect_ptr (unwind_decompress, &unwind_data);
-
-  /* Insert the decompressed data at the end of the compressed data.  */
-  SET_PT (iend);
-
+  struct decoded_block *tail = NULL;
+  ptrdiff_t produced = 0;
+  int status;
   pos_byte = istart;
-
-  /* Keep calling 'inflate' until it reports an error or end-of-input.  */
   do
     {
-      /* Maximum number of bytes that one 'inflate' call should read and write.
-	 Do not make avail_out too large, as that might unduly delay C-g.
-	 zlib requires that avail_in and avail_out not exceed UINT_MAX.  */
-      ptrdiff_t avail_in = min (iend - pos_byte, UINT_MAX);
-      int avail_out = 16 * 1024;
-      int decompressed;
+      if (!tail || tail->used == sizeof tail->bytes)
+        {
+          struct decoded_block *block = xmalloc (sizeof *block);
+          block->next = NULL;
+          block->used = 0;
+          if (tail)
+            tail->next = block;
+          else
+            output.first = block;
+          tail = block;
+        }
 
-      if (GAP_SIZE < avail_out)
-	make_gap (avail_out - GAP_SIZE);
-      stream.next_in = BYTE_POS_ADDR (pos_byte);
-      stream.avail_in = avail_in;
-      stream.next_out = GPT_ADDR;
-      stream.avail_out = avail_out;
-      inflate_status = inflate (&stream, Z_NO_FLUSH);
-      pos_byte += avail_in - stream.avail_in;
-      decompressed = avail_out - stream.avail_out;
-      insert_from_gap (decompressed, decompressed, 0, false);
-      unwind_data.nbytes += decompressed;
+      /* Never keep borrowed input across a quit or a layout change.  */
+      struct text_reader reader = storage_reader_for (target);
+      const unsigned char *input = pos_byte < iend
+        ? text_reader_at (&reader, pos_byte) : NULL;
+      uInt available = input ? min (min (iend, reader.end) - pos_byte,
+                                    sizeof tail->bytes) : 0;
+      stream->next_in = (Bytef *) input;
+      stream->avail_in = available;
+      stream->next_out = tail->bytes + tail->used;
+      stream->avail_out = sizeof tail->bytes - tail->used;
+      status = inflate (stream, Z_NO_FLUSH);
+      stream->next_in = Z_NULL;
+      pos_byte += available - stream->avail_in;
+      ptrdiff_t used = sizeof tail->bytes - stream->avail_out;
+      if (used - tail->used > BUF_BYTES_MAX - (Z_BYTE - (iend - istart)) - produced)
+        buffer_overflow ();
+      produced += used - tail->used;
+      tail->used = used;
       maybe_quit ();
+      if (target != current_buffer || version != CHARS_MODIFF
+          || !NILP (BVAR (target, enable_multibyte_characters))
+          || istart < BEGV || iend > ZV)
+        error ("Decompression target changed during decoding");
     }
-  while (inflate_status == Z_OK);
+  while (status == Z_OK);
 
-  Lisp_Object ret = Qt;
-  if (inflate_status != Z_STREAM_END)
-    {
-      if (!NILP (allow_partial))
-        ret = make_int (iend - pos_byte);
-      else
-        return unbind_to (count, Qnil);
-    }
+  if (status != Z_STREAM_END && NILP (allow_partial))
+    return unbind_to (count, Qnil);
+  Lisp_Object ret = status == Z_STREAM_END ? Qt : make_int (iend - pos_byte);
 
-  unwind_data.start = 0;
-
-  /* Delete the compressed data.  */
-  del_range_2 (istart, istart, /* byte and char offsets are the same */
-               iend, iend, 0);
-
-  signal_after_change (istart, iend - istart, unwind_data.nbytes);
+  /* A rejected stream has no visible edits, hooks or undo entries.  */
+  prepare_to_modify_buffer (istart, iend, NULL);
+  if (target != current_buffer || version != CHARS_MODIFF
+      || !NILP (BVAR (target, enable_multibyte_characters))
+      || istart < BEGV || iend > ZV)
+    error ("Decompression target changed during preparation");
+  ptrdiff_t old_point = PT;
+  replace_decoded_blocks (istart, iend, output.first);
+  unbind_to (count, Qnil);
+  TEMP_SET_PT_BOTH (min (old_point, ZV), min (old_point, ZV));
+  signal_after_change (istart, iend - istart, produced);
   update_compositions (istart, istart, CHECK_HEAD);
 
-  return unbind_to (count, ret);
+  return ret;
 }
 
 

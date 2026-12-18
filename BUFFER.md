@@ -4705,6 +4705,42 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 16 100)) (dolist (c '(raw-text-unix raw-text-dos raw-text)) (core-benchmark-raw-region m c)))"
 ```
 
+### Validating binary decompression before replacement
+
+`zlib-decompress-region` reads logical runs, including across a split
+inside a DEFLATE block. It releases the borrowed input before each
+quit check. A private chain of 64 KiB blocks owns the output until
+the normal range replacement code records undo, adjusts markers and
+updates the text revision once. A changed target invalidates the
+pending replacement. The decoder and its blocks unwind together.
+Binary destinations still require contiguous storage. Peak live
+storage can include both the complete decompressed output and its
+destination. Large expansions need a future paged binary writer.
+
+Elisp callers still use a unibyte buffer and the same return values.
+Without ALLOW-PARTIAL a corrupt stream now returns nil without marking
+the buffer modified, recording undo or running either change hook.
+Callers tracking failed attempts should check the return value.
+Explicit partial recovery still installs the decoded prefix and
+returns the unconsumed input length. The built-in zlib fallback for
+Auto Compression mode signals `compression-error` on rejection. Custom
+decoders keep their previous return conventions. No Scheme interface changed.
+
+On ARM64 macOS Terminal, compare e7ab66975c5 and this revision in
+old/new/new/old order, five fresh undo-enabled buffers per invocation.
+Median time for a 32 MiB repeating payload fell from 20.50 to 7.11 ms.
+Flipping the final gzip size byte took 22.10 and 5.33 ms respectively.
+These measurements cover the primitive only, excluding file reads and
+fixture checks. The previous failure path left three undo entries.
+
+```sh
+fixture=$(mktemp)
+python3 -c 'import gzip,sys; sys.stdout.buffer.write(gzip.compress(b"abcdefgh" * (4*1024*1024), mtime=0))' > "$fixture"
+ZFILE="$fixture" out/terminal/editor/src/emacs -Q --batch \
+  -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-inflate (getenv "ZFILE"))'
+```
+
 ### Private raw-text decoding
 
 A multibyte raw-text region can contain both Unicode scalars and

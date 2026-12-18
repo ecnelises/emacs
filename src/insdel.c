@@ -1833,7 +1833,8 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  bool run_mod_hooks, bool inherit, bool adjust_match_data,
-                 const struct snapshot_span *span, bool conversion)
+                 const struct snapshot_span *span, bool conversion,
+                 const struct decoded_block *blocks)
 {
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
@@ -1858,7 +1859,17 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else
 #endif
-  if (STRINGP (new))
+  if (blocks)
+    {
+      if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        error ("Binary output requires a unibyte target");
+      insbuf = NULL;
+      insbeg = 0;
+      inschars = 0;
+      for (const struct decoded_block *b = blocks; b; b = b->next)
+        inschars += b->used;
+    }
+  else if (STRINGP (new))
     {
       insbuf = NULL;
       insbeg = 0;
@@ -1946,7 +1957,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
   else
 #endif
-  if (!insbuf)
+  if (blocks)
+    {
+      new_is_multibyte = false;
+      insbytes = inschars;
+    }
+  else if (!insbuf)
     {
       new_is_multibyte = STRING_MULTIBYTE (new);
       insbytes = SBYTES (new);
@@ -1984,6 +2000,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       deletion = make_undo_text (from, from_byte, to, to_byte, span);
       if (target != current_buffer || tick != CHARS_MODIFF
           || begin != BEGV || limit != ZV
+          || (blocks && !NILP (BVAR (target, enable_multibyte_characters)))
           || (!STRINGP (new) && EQ (BVAR (current_buffer, undo_list), Qt)))
         error ("Buffer changed while recording snapshot undo");
     }
@@ -2129,7 +2146,17 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         }
       else
 #endif
-      if (insbuf && !alias)
+      if (blocks)
+        {
+          unsigned char *out = GPT_ADDR;
+          for (const struct decoded_block *b = blocks; b; b = b->next)
+            {
+              memcpy (out, b->bytes, b->used);
+              out += b->used;
+            }
+          eassert (out == GPT_ADDR + outgoing_insbytes);
+        }
+      else if (insbuf && !alias)
         {
           ptrdiff_t written = buffer_range_bytes (insbuf, insbeg_bytes, insend_bytes,
                                                   GPT_ADDR, target_multi);
@@ -2210,21 +2237,31 @@ replace_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                bool run_mod_hooks, bool inherit, bool adjust_match_data)
 {
   replace_range_1 (from, to, new, run_mod_hooks, inherit, adjust_match_data,
-                   NULL, false);
+                   NULL, false, NULL);
+}
+
+/* The decoder has validated the whole stream and owns both change hooks.
+   Record undo before exposing any output, including on fontifier errors.  */
+void
+replace_decoded_blocks (ptrdiff_t from, ptrdiff_t to,
+                        const struct decoded_block *blocks)
+{
+  eassert (blocks);
+  replace_range_1 (from, to, Qnil, false, false, false, NULL, true, blocks);
 }
 
 #ifdef EMACS_CORE
 void
 replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
 {
-  replace_range_1 (from, to, input, false, false, false, NULL, true);
+  replace_range_1 (from, to, input, false, false, false, NULL, true, NULL);
 }
 
 void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)
 {
-  replace_range_1 (from, to, candidate, false, false, false, span, false);
+  replace_range_1 (from, to, candidate, false, false, false, span, false, NULL);
 }
 #endif
 

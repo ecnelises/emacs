@@ -2532,4 +2532,29 @@ Run from the repository root with Chez available."
               (when (process-live-p job) (delete-process job))
               (when (buffer-live-p review) (kill-buffer review)))))))))
 
+(defun core-benchmark-inflate (path)
+  "Time successful and corrupt input from the same compressed PATH."
+  (let ((data (with-temp-buffer
+                (set-buffer-multibyte nil)
+                (insert-file-contents-literally path)
+                (buffer-string))))
+    (dolist (bad '(nil t))
+      (when bad (aset data (1- (length data)) (logxor 1 (aref data (1- (length data))))))
+      (dotimes (_ 5)
+        (with-temp-buffer
+          (set-buffer-multibyte nil)
+          (insert data)
+          (buffer-enable-undo)
+          (set-buffer-modified-p nil)
+          (garbage-collect)
+          (let* ((t0 (current-time))
+                 (ok (zlib-decompress-region 1 (point-max)))
+                 (ms (* 1000 (float-time (time-since t0)))))
+            (unless (if bad (and (not ok) (equal data (buffer-string)))
+                      (and ok (= (buffer-size) (* 32 1024 1024))))
+              (error "Incorrect inflate result"))
+            (princ (format "%s %.3f ms modified=%S undo=%d\n"
+                           (if bad "bad" "good") ms (buffer-modified-p)
+                           (length buffer-undo-list)))))))))
+
 ;;; transaction-benchmark.el ends here

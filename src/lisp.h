@@ -4354,6 +4354,16 @@ extern void insert (const char *, ptrdiff_t);
 extern void insert_and_inherit (const char *, ptrdiff_t);
 extern void insert_1_both (const char *, ptrdiff_t, ptrdiff_t,
 			   bool, bool, bool);
+/* Private binary decoder output.  The producer owns the chain until
+   the prepared replacement returns or unwinds.  */
+struct decoded_block
+{
+  struct decoded_block *next;
+  ptrdiff_t used;
+  unsigned char bytes[64 * 1024];
+};
+extern void replace_decoded_blocks (ptrdiff_t, ptrdiff_t,
+                                    const struct decoded_block *);
 extern void insert_from_gap_1 (ptrdiff_t, ptrdiff_t, bool);
 extern void insert_from_gap (ptrdiff_t, ptrdiff_t, bool, bool);
 #ifdef EMACS_CORE

@@ -426,7 +426,14 @@ There should be no more than seven characters after the final `/'."
                     (with-temp-buffer
                       (set-buffer-multibyte nil)
                       (insert-file-contents-literally file)
-                      (funcall uncompress-function (point-min) (point-max))
+                      ;; Only zlib defines nil as rejection.  Custom
+                      ;; decoders may return nil after successful edits.
+                      (when (and (not (funcall uncompress-function
+                                               (point-min) (point-max)))
+                                 (eq uncompress-function 'zlib-decompress-region))
+                        (signal 'compression-error
+                                (list "Opening input file"
+                                      "Cannot decompress file" filename)))
                       (when end
                         (delete-region end (point-max)))
                       (when beg
