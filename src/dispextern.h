@@ -3809,13 +3809,12 @@ extern struct image_cache *share_image_cache (struct frame *f);
 void init_frame_faces (struct frame *);
 void free_frame_faces (struct frame *);
 void recompute_basic_faces (struct frame *);
-int face_at_buffer_position (struct window *, ptrdiff_t, ptrdiff_t *,
-                             ptrdiff_t, bool, int, enum lface_attribute_index);
-int face_for_overlay_string (struct window *, ptrdiff_t, ptrdiff_t *, ptrdiff_t,
-                             bool, Lisp_Object, enum lface_attribute_index);
-int face_at_string_position (struct window *, Lisp_Object, ptrdiff_t, ptrdiff_t,
-                             ptrdiff_t *, enum face_id, bool,
+int face_at_buffer_position (struct window *, ptrdiff_t, bool, int,
                              enum lface_attribute_index);
+int face_for_overlay_string (struct window *, ptrdiff_t,
+                             enum lface_attribute_index);
+int face_at_string_position (struct window *, Lisp_Object, ptrdiff_t,
+                             enum face_id, bool, enum lface_attribute_index);
 int merge_faces (struct window *, Lisp_Object, int, int);
 int compute_char_face (struct frame *, int, Lisp_Object);
 void free_all_realized_faces (Lisp_Object);

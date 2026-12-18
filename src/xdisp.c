@@ -4813,22 +4813,14 @@ handle_fontified_prop (struct it *it)
 static int
 face_at_pos (const struct it *it, enum lface_attribute_index attr_filter)
 {
-  ptrdiff_t next_stop;
-
   if (!STRINGP (it->string))
     {
-      return face_at_buffer_position (it->w,
-                                      IT_CHARPOS (*it),
-                                      &next_stop,
-                                      (IT_CHARPOS (*it)
-				       + TEXT_PROP_DISTANCE_LIMIT),
-                                      false, it->base_face_id,
-                                      attr_filter);
+      return face_at_buffer_position (it->w, IT_CHARPOS (*it), false,
+                                      it->base_face_id, attr_filter);
     }
   else
     {
       int base_face_id;
-      ptrdiff_t bufpos;
       int i;
       Lisp_Object from_overlay
 	= (it->current.overlay_string_index >= 0
@@ -4858,22 +4850,13 @@ face_at_pos (const struct it *it, enum lface_attribute_index attr_filter)
 
       if (! NILP (from_overlay))
 	{
-	  bufpos = IT_CHARPOS (*it);
 	  /* For a string from an overlay, the base face depends
 	     only on text properties and ignores overlays.  */
 	  base_face_id
-	    = face_for_overlay_string (it->w,
-	                               IT_CHARPOS (*it),
-	                               &next_stop,
-	                               (IT_CHARPOS (*it)
-				        + TEXT_PROP_DISTANCE_LIMIT),
-	                               false,
-	                               from_overlay, attr_filter);
+	    = face_for_overlay_string (it->w, IT_CHARPOS (*it), attr_filter);
 	}
       else
 	{
-	  bufpos = 0;
-
 	  /* For strings from a `display' property, use the face at
 	     IT's current buffer position as the base face to merge
 	     with, so that overlay strings appear in the same face as
@@ -4908,13 +4891,9 @@ face_at_pos (const struct it *it, enum lface_attribute_index attr_filter)
 	  && it->w)
 	base_face_id = lookup_basic_face (it->w, it->f, MARGIN_FACE_ID);
 
-      return face_at_string_position (it->w,
-                                      it->string,
-                                      IT_STRING_CHARPOS (*it),
-                                      bufpos,
-                                      &next_stop,
-                                      base_face_id, false,
-                                      attr_filter);
+      return face_at_string_position (it->w, it->string,
+                                      IT_STRING_CHARPOS (*it), base_face_id,
+                                      false, attr_filter);
     } /* !STRINGP (it->string) */
 }
 
@@ -5003,8 +4982,7 @@ underlying_face_id (const struct it *it)
 static int
 face_before_or_after_it_pos (struct it *it, bool before_p)
 {
-  int face_id, limit;
-  ptrdiff_t next_check_charpos;
+  int face_id;
   struct it it_copy;
   void *it_copy_data = NULL;
 
@@ -5012,7 +4990,7 @@ face_before_or_after_it_pos (struct it *it, bool before_p)
 
   if (STRINGP (it->string))
     {
-      ptrdiff_t bufpos, charpos;
+      ptrdiff_t charpos;
       int base_face_id;
 
       /* No face change past the end of the string (for the case we
@@ -5085,16 +5063,10 @@ face_before_or_after_it_pos (struct it *it, bool before_p)
 	}
       eassert (0 <= charpos && charpos <= SCHARS (it->string));
 
-      if (it->current.overlay_string_index >= 0)
-	bufpos = IT_CHARPOS (*it);
-      else
-	bufpos = 0;
-
       base_face_id = underlying_face_id (it);
 
       /* Get the face for ASCII, or unibyte.  */
       face_id = face_at_string_position (it->w, it->string, charpos,
-                                         bufpos, &next_check_charpos,
                                          base_face_id, false, 0);
 
       /* Correct the face for charsets different from ASCII.  Do it
@@ -5117,7 +5089,6 @@ face_before_or_after_it_pos (struct it *it, bool before_p)
 	  || (IT_CHARPOS (*it) <= BEGV && before_p))
 	return it->face_id;
 
-      limit = IT_CHARPOS (*it) + TEXT_PROP_DISTANCE_LIMIT;
       pos = it->current.pos;
 
       if (!it->bidi_p)
@@ -5189,10 +5160,7 @@ face_before_or_after_it_pos (struct it *it, bool before_p)
       eassert (BEGV <= CHARPOS (pos) && CHARPOS (pos) <= ZV);
 
       /* Determine face for CHARSET_ASCII, or unibyte.  */
-      face_id = face_at_buffer_position (it->w,
-					 CHARPOS (pos),
-					 &next_check_charpos,
-                                         limit, false, -1, 0);
+      face_id = face_at_buffer_position (it->w, CHARPOS (pos), false, -1, 0);
 
       /* Correct the face for charsets different from ASCII.  Do it
 	 for the multibyte case only.  The face returned above is
@@ -8787,7 +8755,6 @@ get_next_display_element (struct it *it)
 			   /* A string from display property.  */
 			   || it->from_disp_prop_p))
 		{
-		  ptrdiff_t ignore;
 		  int next_face_id;
 		  bool text_from_string = false;
 		  /* Normally, the next buffer location is stored in
@@ -8839,9 +8806,8 @@ get_next_display_element (struct it *it)
 			{
 			  next_face_id
 			    = face_at_string_position (it->w, base_string,
-						       CHARPOS (pos), 0,
-						       &ignore, face_id,
-			                               false, 0);
+                                                       CHARPOS (pos), face_id,
+                                                       false, 0);
 			  if (FACE_FROM_ID (it->f, next_face_id)->box
 			      == FACE_NO_BOX)
 			    it->end_of_box_run_p = true;
@@ -8852,11 +8818,8 @@ get_next_display_element (struct it *it)
 		  else
 		    {
 		      next_face_id =
-			face_at_buffer_position (it->w, CHARPOS (pos),
-			                         &ignore,
-						 CHARPOS (pos)
-						 + TEXT_PROP_DISTANCE_LIMIT,
-			                         false, -1, 0);
+			face_at_buffer_position (it->w, CHARPOS (pos), false,
+                                                 -1, 0);
 		      if (FACE_FROM_ID (it->f, next_face_id)->box
 			  == FACE_NO_BOX)
 			it->end_of_box_run_p = true;
@@ -11640,6 +11603,10 @@ move_it_by_lines (struct it *it, ptrdiff_t dvpos)
 int
 partial_line_height (struct it *it_origin)
 {
+  /* Terminal rows and the viewport both use whole cell heights.  */
+  if (!FRAME_WINDOW_P (it_origin->f))
+    return 0;
+
   /* In a buffer with very long and truncated lines, we ignore the
      possibly-partial height of the last line in the window: it is too
      expensive to compute that (since in most cases that involves
@@ -21793,9 +21760,12 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
   start_display (&it, w, pos);
   it.glyph_row->reversed_p = false;
 
-  /* Display all lines of W.  */
+  /* Keep the last row origin for the scroll margin check, including
+     a trailing empty row and rows taller than the entire window.  */
+  int last_row_y = it.last_visible_y;
   while (it.current_y < it.last_visible_y)
     {
+      last_row_y = it.current_y;
       int last_row_scale = it.w->nrows_scale_factor;
       int last_col_scale = it.w->ncols_scale_factor;
       if (display_line (&it, cursor_vpos))
@@ -21808,10 +21778,6 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
 	       && last_col_scale == it.w->ncols_scale_factor))
 	return 0;
     }
-
-  /* Save the character position of 'it' before we call
-     'start_display' again.  */
-  ptrdiff_t it_charpos = IT_CHARPOS (it);
 
   /* Don't let the cursor end in the scroll margins.  However, when
      the window is vscrolled, we leave it to vscroll to handle the
@@ -21826,7 +21792,14 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
 	top_scroll_margin += CURRENT_HEADER_LINE_HEIGHT (w);
       if (window_wants_tab_line (w))
 	top_scroll_margin += CURRENT_TAB_LINE_HEIGHT (w);
-      start_display (&it, w, pos);
+      /* The completed layout already determines the last fully
+         visible boundary.  Preserve the long-line truncation policy
+         used by partial_line_height for callers without a layout.  */
+      int bottom = it.last_visible_y;
+      if (it.current_y > bottom
+          && !(XBUFFER (w->contents)->long_line_optimizations_p
+               && it.line_wrap == TRUNCATE))
+        bottom = last_row_y;
 
       if ((w->cursor.y >= 0
 	   && w->cursor.y < top_scroll_margin
@@ -21835,8 +21808,7 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
 	     seems to give wrong results.  We don't want to recenter
 	     when the last line is partly visible, we want to allow
 	     that case to be handled in the usual way.  */
-	  || w->cursor.y > (it.last_visible_y - partial_line_height (&it)
-			    - bot_scroll_margin - 1))
+	  || w->cursor.y >= bottom - bot_scroll_margin)
 	{
 	  w->cursor.vpos = -1;
 	  clear_glyph_matrix (w->desired_matrix);
@@ -21845,7 +21817,7 @@ try_window (Lisp_Object window, struct text_pos pos, int flags)
     }
 
   /* If bottom moved off end of frame, change mode line percentage.  */
-  if (w->window_end_pos <= 0 && Z != it_charpos)
+  if (w->window_end_pos <= 0 && Z != IT_CHARPOS (it))
     w->update_mode_line = true;
 
   /* Set window_end_pos to the offset of the last character displayed
@@ -30150,12 +30122,11 @@ display_string (const char *string, Lisp_Object lisp_string, Lisp_Object face_st
      FACE_STRING, if that's given.  */
   if (STRINGP (face_string))
     {
-      ptrdiff_t endptr;
       struct face *face;
 
       it->face_id
 	= face_at_string_position (it->w, face_string, face_string_pos,
-	                           0, &endptr, it->base_face_id, false, 0);
+                                   it->base_face_id, false, 0);
       face = FACE_FROM_ID (it->f, it->face_id);
       it->face_box_p = face->box != FACE_NO_BOX;
 
@@ -35963,7 +35934,7 @@ mouse_face_from_buffer_pos (Lisp_Object window,
   struct glyph_row *first = MATRIX_FIRST_TEXT_ROW (w->current_matrix);
   struct glyph_row *r1, *r2;
   struct glyph *glyph, *end;
-  ptrdiff_t ignore, pos;
+  ptrdiff_t pos;
   int x;
 
   eassert (NILP (disp_string) || STRINGP (disp_string));
@@ -36266,9 +36237,8 @@ mouse_face_from_buffer_pos (Lisp_Object window,
 
   hlinfo->mouse_face_window = window;
   hlinfo->mouse_face_face_id
-    = face_at_buffer_position (w, mouse_charpos, &ignore,
-			       mouse_charpos + 1,
-                               !hlinfo->mouse_face_hidden, -1, 0);
+    = face_at_buffer_position (w, mouse_charpos, !hlinfo->mouse_face_hidden, -1,
+                               0);
   show_mouse_face (hlinfo, DRAW_MOUSE_FACE, true);
 }
 
@@ -36874,7 +36844,7 @@ note_line_or_margin_highlight (Lisp_Object window, int x, int y,
 	  int gpos;
 	  int gseq_length;
 	  int total_pixel_width;
-	  ptrdiff_t begpos, endpos, ignore;
+	  ptrdiff_t begpos, endpos;
 
 	  int vpos, hpos;
 
@@ -36981,8 +36951,8 @@ note_line_or_margin_highlight (Lisp_Object window, int x, int y,
 	  hlinfo->mouse_face_window   = window;
 
 	  hlinfo->mouse_face_face_id =
-	    face_at_string_position (w, string, charpos, 0, &ignore,
-	                             glyph->face_id, true, 0);
+	    face_at_string_position (w, string, charpos, glyph->face_id, true,
+                                     0);
 
 	  show_mouse_face (hlinfo, DRAW_MOUSE_FACE, true);
 	  mouse_face_shown = true;
@@ -37506,7 +37476,6 @@ note_mouse_highlight (struct frame *f, int x, int y)
 	      /* The mouse-highlighting comes from a display string
 		 with a mouse-face.  */
 	      Lisp_Object s, e;
-	      ptrdiff_t ignore;
 
 	      s = Fprevious_single_property_change
 		(make_fixnum (pos + 1), Qmouse_face, object, Qnil);
@@ -37521,8 +37490,8 @@ note_mouse_highlight (struct frame *f, int x, int y)
 	      hlinfo->mouse_face_past_end = false;
 	      hlinfo->mouse_face_window = window;
 	      hlinfo->mouse_face_face_id
-		= face_at_string_position (w, object, pos, 0, &ignore,
-		                           glyph->face_id, true, 0);
+		= face_at_string_position (w, object, pos, glyph->face_id, true,
+                                           0);
 	      show_mouse_face (hlinfo, DRAW_MOUSE_FACE, true);
 	      cursor = No_Cursor;
 	    }

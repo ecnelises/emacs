@@ -6857,14 +6857,9 @@ compute_char_face (struct frame *f, int ch, Lisp_Object prop)
 }
 
 /* Return the face ID associated with buffer position POS for
-   displaying ASCII characters.  Return in *ENDPTR the position at
-   which a different face is needed, as far as text properties and
-   overlays are concerned.  W is a window displaying current_buffer.
+   displaying ASCII characters.  W is a window displaying current_buffer.
 
    ATTR_FILTER is passed merge_face_ref.
-
-   LIMIT is a position not to scan beyond.  That is to limit the time
-   this function can take.
 
    If MOUSE, use the character's mouse-face, not its face, and only
    consider the highest-priority source of mouse-face at POS,
@@ -6872,16 +6867,10 @@ compute_char_face (struct frame *f, int ch, Lisp_Object prop)
    source specifies it.
 
    BASE_FACE_ID, if non-negative, specifies a base face ID to use
-   instead of DEFAULT_FACE_ID.
-
-   Set *ENDPTR to the next position where to check for face or
-   mouse-face.
-
-   The face returned is suitable for displaying ASCII characters.  */
+   instead of DEFAULT_FACE_ID.  */
 
 int
 face_at_buffer_position (struct window *w, ptrdiff_t pos,
-			 ptrdiff_t *endptr, ptrdiff_t limit,
                          bool mouse, int base_face_id,
                          enum lface_attribute_index attr_filter)
 {
@@ -6890,9 +6879,7 @@ face_at_buffer_position (struct window *w, ptrdiff_t pos,
   Lisp_Object prop, position;
   ptrdiff_t i, noverlays;
   Lisp_Object *overlay_vec;
-  ptrdiff_t endpos;
   Lisp_Object propname = mouse ? Qmouse_face : Qface;
-  Lisp_Object limit1, end;
   struct face *default_face;
 
   /* W must display the current buffer.  We could write this function
@@ -6901,30 +6888,10 @@ face_at_buffer_position (struct window *w, ptrdiff_t pos,
 
   XSETFASTINT (position, pos);
 
-  endpos = ZV;
-
-  /* Get the `face' or `mouse_face' text property at POS, and
-     determine the next position at which the property changes.  */
   prop = Fget_text_property (position, propname, w->contents);
-  XSETFASTINT (limit1, min (limit, endpos));
-  end = Fnext_single_property_change (position, propname, w->contents, limit1);
-  if (FIXNUMP (end))
-    endpos = XFIXNUM (end);
-
   /* Look at properties from overlays.  */
   USE_SAFE_ALLOCA;
-  {
-    ptrdiff_t next_overlay;
-    GET_OVERLAYS_AT (pos, overlay_vec, noverlays, &next_overlay);
-    /* overlays_at can return next_overlay beyond the end of the current
-       narrowing.  We don't want that to leak into the display code.  */
-    if (next_overlay > ZV)
-      next_overlay = ZV;
-    if (next_overlay < endpos)
-      endpos = next_overlay;
-  }
-
-  *endptr = endpos;
+  GET_OVERLAYS_AT (pos, overlay_vec, noverlays, NULL);
 
   {
     int face_id;
@@ -6972,8 +6939,6 @@ face_at_buffer_position (struct window *w, ptrdiff_t pos,
     {
       for (prop = Qnil, i = noverlays - 1; i >= 0 && NILP (prop); --i)
 	{
-	  ptrdiff_t oendpos;
-
 	  prop = Foverlay_get (overlay_vec[i], propname);
 	  if (!NILP (prop))
 	    {
@@ -6983,30 +6948,18 @@ face_at_buffer_position (struct window *w, ptrdiff_t pos,
 	      memcpy (attrs, default_face->lface, sizeof attrs);
 	      merge_face_ref (w, f, prop, attrs, true, NULL, attr_filter);
 	    }
-
-	  oendpos = OVERLAY_END (overlay_vec[i]);
-	  if (oendpos < endpos)
-	    endpos = oendpos;
 	}
     }
   else
     {
       for (i = 0; i < noverlays; i++)
 	{
-	  ptrdiff_t oendpos;
-
 	  prop = Foverlay_get (overlay_vec[i], propname);
 
 	  if (!NILP (prop))
 	    merge_face_ref (w, f, prop, attrs, true, NULL, attr_filter);
-
-          oendpos = OVERLAY_END (overlay_vec[i]);
-          if (oendpos < endpos)
-            endpos = oendpos;
         }
     }
-
-  *endptr = endpos;
 
   SAFE_FREE ();
 
@@ -7016,23 +6969,17 @@ face_at_buffer_position (struct window *w, ptrdiff_t pos,
 }
 
 /* Return the face ID at buffer position POS for displaying ASCII
-   characters associated with overlay strings for overlay OVERLAY.
+   characters in an overlay string.
 
-   Like face_at_buffer_position except for OVERLAY.  Currently it
-   simply disregards the `face' properties of all overlays.  */
+   Ignore overlay faces when computing the base for overlay text.  */
 
 int
 face_for_overlay_string (struct window *w, ptrdiff_t pos,
-			 ptrdiff_t *endptr, ptrdiff_t limit,
-			 bool mouse, Lisp_Object overlay,
 			 enum lface_attribute_index attr_filter)
 {
   struct frame *f = XFRAME (w->frame);
   Lisp_Object attrs[LFACE_VECTOR_SIZE];
   Lisp_Object prop, position;
-  ptrdiff_t endpos;
-  Lisp_Object propname = mouse ? Qmouse_face : Qface;
-  Lisp_Object limit1, end;
   struct face *default_face;
 
   /* W must display the current buffer.  We could write this function
@@ -7041,17 +6988,7 @@ face_for_overlay_string (struct window *w, ptrdiff_t pos,
 
   XSETFASTINT (position, pos);
 
-  endpos = ZV;
-
-  /* Get the `face' or `mouse_face' text property at POS, and
-     determine the next position at which the property changes.  */
-  prop = Fget_text_property (position, propname, w->contents);
-  XSETFASTINT (limit1, min (limit, endpos));
-  end = Fnext_single_property_change (position, propname, w->contents, limit1);
-  if (FIXNUMP (end))
-    endpos = XFIXNUM (end);
-
-  *endptr = endpos;
+  prop = Fget_text_property (position, Qface, w->contents);
 
   /* Optimize common case where we can use the default face.  */
   if (NILP (prop)
@@ -7066,8 +7003,6 @@ face_for_overlay_string (struct window *w, ptrdiff_t pos,
   if (!NILP (prop))
     merge_face_ref (w, f, prop, attrs, true, NULL, attr_filter);
 
-  *endptr = endpos;
-
   /* Look up a realized face with the given face attributes,
      or realize a new one for ASCII characters.  */
   return lookup_face (f, attrs);
@@ -7077,30 +7012,22 @@ face_for_overlay_string (struct window *w, ptrdiff_t pos,
 /* Compute the face at character position POS in Lisp string STRING on
    window W, for ASCII characters.
 
-   If STRING is an overlay string, it comes from position BUFPOS in
-   current_buffer, otherwise BUFPOS is zero to indicate that STRING is
-   not an overlay string.  W must display the current buffer.
-
    BASE_FACE_ID is the id of a face to merge with.  For strings coming
-   from overlays or the `display' property it is the face at BUFPOS.
+   from overlays or display properties the caller supplies the underlying face.
 
    If MOUSE_P, use the character's mouse-face, not its face.
-
-   Set *ENDPTR to the next position where to check for faces in
-   STRING; -1 if the face is constant from POS to the end of the
-   string.
 
    Value is the id of the face to use.  The face returned is suitable
    for displaying ASCII characters.  */
 
 int
 face_at_string_position (struct window *w, Lisp_Object string,
-                         ptrdiff_t pos, ptrdiff_t bufpos,
-                         ptrdiff_t *endptr, enum face_id base_face_id,
+                         ptrdiff_t pos,
+                         enum face_id base_face_id,
                          bool mouse_p,
                          enum lface_attribute_index attr_filter)
 {
-  Lisp_Object prop, position, end, limit;
+  Lisp_Object prop, position;
   struct frame *f = XFRAME (WINDOW_FRAME (w));
   Lisp_Object attrs[LFACE_VECTOR_SIZE];
   struct face *base_face;
@@ -7111,19 +7038,6 @@ face_at_string_position (struct window *w, Lisp_Object string,
      STRING.  Value is nil if there is no face property.  */
   XSETFASTINT (position, pos);
   prop = Fget_text_property (position, prop_name, string);
-
-  /* Get the next position at which to check for faces.  Value of end
-     is nil if face is constant all the way to the end of the string.
-     Otherwise it is a string position where to check faces next.
-     Limit is the maximum position up to which to check for property
-     changes in Fnext_single_property_change.  Strings are usually
-     short, so set the limit to the end of the string.  */
-  XSETFASTINT (limit, SCHARS (string));
-  end = Fnext_single_property_change (position, prop_name, string, limit);
-  if (FIXNUMP (end))
-    *endptr = XFIXNAT (end);
-  else
-    *endptr = -1;
 
   base_face = FACE_FROM_ID_OR_NULL (f, base_face_id);
   if (!base_face)

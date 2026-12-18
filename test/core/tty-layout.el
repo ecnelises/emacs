@@ -111,6 +111,27 @@
                 (error "Unexpected sparse update %S" (buffer-string))))))
       (delete-file trace))))
 
+(defun core-tty-scroll-margins ()
+  "Keep the last usable row visible and scroll on the next row."
+  (let ((scroll-conservatively 8))
+    (erase-buffer)
+    (dotimes (i (* 3 (window-height)))
+      (insert (format "%02d " i) (compose-string "e\u0301") " 界\n"))
+    (dolist (scroll-margin '(0 2))
+      (goto-char 1)
+      (set-window-start nil 1)
+      (redisplay t)
+      (forward-line (- (window-body-height) scroll-margin 1))
+      (force-window-update)
+      (redisplay t)
+      (unless (and (= 1 (window-start)) (pos-visible-in-window-p))
+        (error "Scrolled early with margin %d" scroll-margin))
+      (forward-line 1)
+      (force-window-update)
+      (redisplay t)
+      (unless (and (> (window-start) 1) (pos-visible-in-window-p))
+        (error "Missed scroll with margin %d" scroll-margin)))))
+
 (defun core-tty-fill ()
   "Exercise reversed row padding, split-window borders and margin fills."
   (setq-local display-fill-column-indicator-character ?%
@@ -171,6 +192,7 @@
                (core-tty-case (concat (make-string 77 ?x) "\tZ") '(79 . 2)
                               '((77 . 0) (1 . 1) (2 . 1)))
                (core-tty-damage)
+               (core-tty-scroll-margins)
                (core-tty-fill)
                "ok")
            (error (error-message-string err)))))

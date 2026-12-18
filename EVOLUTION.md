@@ -4862,6 +4862,42 @@ property lookup and interval search. ASCII sparse rows in this pair
 took 19.780 and 21.566 ms, respectively. They bypass mixed-width
 seeks and showed no speedup.
 
+### Face lookup and scroll margins
+
+The display iterator determines where to recheck properties. Face
+resolution now reads only the requested position, including for
+overlay strings, font selection and mouse highlighting. All callers
+discarded the second traversal that searched for a later face change.
+The internal C helpers no longer accept the scan limit or return a
+next position. Elisp and Scheme interfaces are unchanged.
+
+After building a window matrix, `try_window` knows the origin and
+bottom of the last row, including empty rows after the buffer ends.
+If the row extends below the viewport, its origin is the lower boundary
+for the scroll margin. An exact fit uses the viewport bottom. This
+removes a second layout walk and keeps the existing exception for
+truncated long lines. Calls without a completed layout still measure
+partial rows on graphical displays. Terminal rows always fit whole
+cells.
+
+Run the same `tty-damage-benchmark.el` command as above. Two runs
+per build in old/new/new/old order on an 80 by 24 macOS ARM64 PTY
+gave the following five-trial medians in ms per 100 edits and
+redisplays. All output sizes matched between builds.
+
+| Case | 3e77208a270 | Single layout pass |
+|---|---:|---:|
+| Composed middle | 285.888, 279.952 | 113.703, 114.906 |
+| Sparse ASCII | 21.048, 21.062 | 13.129, 12.997 |
+| Wide middle | 17.134, 17.278 | 11.355, 10.968 |
+| Dense ASCII | 21.408, 21.262 | 13.073, 12.859 |
+
+The terminal layout tests exercise zero and two rows of margin.
+The Cocoa tests check scrolling onto a partially clipped row with
+mixed font heights. The Metal verification run checked 178 frames
+with zero visible presentations. Visible scrolling latency and
+interval searches in the remaining layout pass still need measurement.
+
 ### Terminal colors
 
 Each Unix tty remembers its own detected color commands and its own

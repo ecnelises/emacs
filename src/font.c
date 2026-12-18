@@ -3929,14 +3929,12 @@ font_at (int c, ptrdiff_t pos, struct face *face, struct window *w,
   if (! face)
     {
       int face_id;
-      ptrdiff_t endptr;
 
       if (STRINGP (string))
-	face_id = face_at_string_position (w, string, pos, 0, &endptr,
-	                                   DEFAULT_FACE_ID, false, 0);
+	face_id = face_at_string_position (w, string, pos, DEFAULT_FACE_ID,
+                                           false, 0);
       else
-	face_id = face_at_buffer_position (w, pos, &endptr,
-	                                   pos + 100, false, -1, 0);
+	face_id = face_at_buffer_position (w, pos, false, -1, 0);
       face = FACE_FROM_ID (f, face_id);
     }
   if (multibyte)
@@ -3990,7 +3988,6 @@ font_range (ptrdiff_t pos, ptrdiff_t pos_byte, ptrdiff_t *limit,
 	    struct window *w, struct face *face, Lisp_Object string,
 	    int ch)
 {
-  ptrdiff_t ignore;
   int c;
   Lisp_Object font_object = Qnil;
   struct frame *f = XFRAME (w->frame);
@@ -4000,8 +3997,7 @@ font_range (ptrdiff_t pos, ptrdiff_t pos_byte, ptrdiff_t *limit,
       int face_id;
 
       if (NILP (string))
-	  face_id = face_at_buffer_position (w, pos, &ignore, *limit,
-	                                     false, -1, 0);
+	  face_id = face_at_buffer_position (w, pos, false, -1, 0);
       else
 	{
 	  face_id =
@@ -4009,8 +4005,7 @@ font_range (ptrdiff_t pos, ptrdiff_t pos_byte, ptrdiff_t *limit,
 	    ? DEFAULT_FACE_ID
 	    : lookup_basic_face (w, f, DEFAULT_FACE_ID);
 
-	  face_id = face_at_string_position (w, string, pos, 0, &ignore,
-	                                     face_id, false, 0);
+	  face_id = face_at_string_position (w, string, pos, face_id, false, 0);
 	}
       face = FACE_FROM_ID (f, face_id);
     }
@@ -4826,7 +4821,7 @@ DEFUN ("internal-char-font", Finternal_char_font, Sinternal_char_font, 1, 2, 0,
        doc: /* For internal use only.  */)
   (Lisp_Object position, Lisp_Object ch)
 {
-  ptrdiff_t pos, pos_byte, dummy;
+  ptrdiff_t pos, pos_byte;
   int face_id;
   int c;
   struct frame *f;
@@ -4861,8 +4856,7 @@ DEFUN ("internal-char-font", Finternal_char_font, Sinternal_char_font, 1, 2, 0,
 	return Qnil;
       w = XWINDOW (window);
       f = XFRAME (w->frame);
-      face_id = face_at_buffer_position (w, pos, &dummy,
-                                         pos + 100, false, -1, 0);
+      face_id = face_at_buffer_position (w, pos, false, -1, 0);
     }
   if (! CHAR_VALID_P (c))
     return Qnil;

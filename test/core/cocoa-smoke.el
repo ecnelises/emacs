@@ -502,6 +502,42 @@
                                      (core-metal-offered previous)))))))
     status))
 
+(ert-deftest core-cocoa-clipped-scroll-margin ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local truncate-lines t mode-line-format nil scroll-margin 0
+                  scroll-conservatively 8)
+      (dotimes (i (* 3 (window-height)))
+        (insert (propertize "中" 'face (if (zerop (% i 3)) '(:height 1.6) 'bold))
+                (format " e\u0301 %d\n" i)))
+      (goto-char 1)
+      (let (clipped)
+        ;; Vary spacing so a viewport with an exact fit also exercises
+        ;; the partially visible bottom row.
+        (dolist (gap '(0 1 2 3 4))
+          (unless clipped
+            (setq-local line-spacing gap)
+            (set-window-start nil 1)
+            (redisplay t)
+            (let ((last (pos-visible-in-window-p t nil t)))
+              (when (> (or (nth 3 last) 0) 0)
+                (setq clipped (nth 5 last))))))
+        (should (and clipped (> clipped 1)))
+        (forward-line (1- clipped))
+        (should (pos-visible-in-window-p))
+        (force-window-update)
+        (redisplay t)
+        (should (= (window-start) 1))
+        (forward-line 1)
+        (should-not (pos-visible-in-window-p))
+        (should (pos-visible-in-window-p nil nil t))
+        (force-window-update)
+        (redisplay t)
+        (should (> (window-start) 1))
+        (should (pos-visible-in-window-p))))))
+
 (ert-deftest core-cocoa-forced-row-reuse ()
   (save-window-excursion
     (delete-other-windows)
@@ -1870,6 +1906,7 @@
                           core-cocoa-swapped-text core-cocoa-input-substrings
                           core-cocoa-deferred-input
                           core-cocoa-private-input
+                          core-cocoa-clipped-scroll-margin
                           core-cocoa-text-ranges test-line-spacing
                           xdisp-test-format-mode-line core-window-restore-callback
                           core-cocoa-tip-reentry core-cocoa-delete-popup-frame
