@@ -171,6 +171,49 @@ branch_history ()
 }
 
 static void
+shared_transactions ()
+{
+  Buffer doc ("<ab中>");
+  auto view = doc.view ();
+  view.narrow (1, 4);
+  auto mark = doc.track (4, EMACS_POSITION_AFTER);
+  auto old = doc.snapshot ();
+  Transaction tx (old);
+  std::string payload (3 * EMACS_ROPE_BLOCK_BYTES, 'x');
+  payload += "𠀀";
+  {
+    Buffer donor (payload);
+    auto part = donor.snapshot ();
+    tx.replace (1, 2, part.text ());
+    tx.replace (2, 3, "語");
+    tx.replace (3, 4, part.text ());
+  }
+  auto expected = "<" + payload + "語" + payload + ">";
+  check (view.commit (tx, expected.size () - 1) == Result::too_large);
+  check (doc.snapshot ().revision () == old.revision () && !doc.undo ());
+  check (view.commit (tx, expected.size ()) == Result::committed);
+  auto next = doc.snapshot ();
+  verify (next, expected);
+  check (next.text ().span (1).data ()
+         == next.text ().span (1 + payload.size () + 3).data ());
+  check (next.text ().copied () < 128 && mark->byte_position () == expected.size () - 1);
+  check (doc.undo () && mark->byte_position () == 6);
+  check (view.commit (tx) == Result::stale);
+  verify (doc.snapshot (), "<ab中>");
+  check (doc.redo ());
+  verify (doc.snapshot (), expected);
+  Transaction restricted (doc.snapshot ());
+  restricted.replace (0, 1, old.text ());
+  check (view.commit (restricted) == Result::invalid);
+  Transaction single (doc.snapshot ());
+  single.replace (0, next.text ().characters (), old.text ());
+  check (doc.commit (single) == Result::committed);
+  verify (doc.snapshot (), "<ab中>");
+  check (doc.undo ());
+  verify (doc.snapshot (), expected);
+}
+
+static void
 bounded_transactions ()
 {
   Buffer doc ("𠀀字a");
@@ -500,6 +543,7 @@ main ()
 {
   random_history ();
   branch_history ();
+  shared_transactions ();
   bounded_transactions ();
   replay_anchors ();
   writing_view ();

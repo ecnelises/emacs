@@ -10,6 +10,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace emacs::text {
@@ -58,7 +59,7 @@ class Transaction
 {
   friend class Buffer;
   friend class View;
-  struct Change { size_t start, end; std::string replacement; };
+  struct Change { size_t start, end; std::variant<std::string, TextStorage> replacement; };
   Snapshot base;
   std::vector<Change> changes;
   std::optional<emacs_transposition> exchange;
@@ -68,8 +69,9 @@ public:
   // A transposition is a complete transaction, with its own marker map.
   void transpose (size_t a, size_t b, size_t c, size_t d);
   void replace (size_t start, size_t end, std::string_view text);
+  void replace (size_t start, size_t end, const TextStorage &fragment);
   void insert (size_t at, std::string_view text) { replace (at, at, text); }
-  void erase (size_t start, size_t end) { replace (start, end, {}); }
+  void erase (size_t start, size_t end) { replace (start, end, std::string_view {}); }
 };
 
 enum class Result { committed, stale, invalid, too_large };

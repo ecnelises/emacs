@@ -7265,10 +7265,52 @@ within each row.
 The explicit conversion still allocates the full binary destination.
 Sizing still scans mixed leaves. Ordinary edits do not use this export.
 
+## Shared transaction payloads
+
+The standalone writer and the editor both call `emacs_rope_transaction`.
+A batch can interleave UTF-8 strings and immutable Unicode roots.
+The builder validates lengths, original coordinates, overlap and byte
+budgets before constructing a successor. A full editor commit requests
+weak checkpoints for observable intermediate versions. Detached branches
+and the standalone writer publish only the final root. C callers pass
+a parallel fragment array (or NULL) and a checkpoint flag before the
+edit count. Borrowed pointers expire when the builder returns.
+
+C++ callers pass a `TextStorage` to `Transaction::replace`. The transaction
+owns a shared handle even after the donor buffer dies. In Elisp, an
+existing string edit needs no change. To reuse an accessible range,
+capture it while narrowed and obtain a detached replacement.
+
+```elisp
+(let ((part (cf-emacs-snapshot-fragment donor)))
+  (cf-emacs-apply-edits target
+                        (vector (vector 0 1 part) [1 2 "字"] (vector 2 3 part))))
+```
+
+Here donor and target are snapshots and target contains at least three
+characters. The same edit vector works for branches, worker results
+and edit reviews. Queued requests freeze mutable strings and retain
+fragment handles. Review overviews read only the sampled ends of long
+fields. The explicit detail command still renders the whole field.
+No change to the external Scheme protocol is required. Native handles
+stay in the editor process.
+
+For a comparison use the same driver with both Terminal executables
+and the rebuilt service Lisp on the load path. Run
+`-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-fragment-batch 16 nil)'`
+at 5e83d0e7715 and replace nil with t for shared fragments. In ABBA
+order the two string medians were 19.438 and 19.478 ms. The two shared
+medians were 0.006 and 0.006 ms on macOS arm64. Each process ran seven
+trials, obtaining one replacement from an existing 16 MiB snapshot,
+reusing it twice and replacing the middle scalar in one transaction.
+The timer excludes initial capture, verification, undo and redisplay.
+The standalone test also checks that both inserted ranges point at
+the same payload after destroying the donor.
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone
-   writer. Both consume the same splice records. The standalone writer
+   writer beyond the shared transaction builder. The standalone writer
    restores a prior root directly. The editor can now restore retained
    transaction endpoints and dispatch mixed text edits together. Each
    observable splice still publishes against the editor's own tick.

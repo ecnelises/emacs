@@ -1062,6 +1062,38 @@
           (when (and (buffer-live-p preview) (not (eq preview source))) (kill-buffer preview))
           (when (buffer-live-p review) (kill-buffer review)))))))
 
+(ert-deftest cf-review-shared-fragments ()
+  (require 'cf-emacs-review)
+  (with-temp-buffer
+    (insert "abc")
+    (buffer-enable-undo)
+    (let* ((part (with-temp-buffer
+                   (insert (make-string 100000 ?漢))
+                   (cf-emacs-snapshot-fragment (cf-emacs-buffer-snapshot))))
+           (review (cf-emacs-review-edits
+                    (cf-emacs-buffer-snapshot)
+                    (vector (vector 0 1 part) [1 2 "!"] (vector 2 3 part))))
+           preview)
+      (unwind-protect
+          (progn
+            (with-current-buffer review
+              (should (< (buffer-size) 1200))
+              (should (search-forward "chars omitted"))
+              (cf-emacs-review-next)
+              (cl-letf (((symbol-function 'pop-to-buffer-same-window) #'identity))
+                (setq preview (cf-emacs-review-preview)))
+              (with-current-buffer preview
+                (should (= (point) 100001))
+                (should (= (char-after) ?!)))
+              (cf-emacs-review-toggle)
+              (should (= 2 (cf-emacs-review-apply))))
+            (should (= (buffer-size) 200001))
+            (should (= (char-after 100001) ?b))
+            (undo-only 1)
+            (should (equal (buffer-string) "abc")))
+        (when (buffer-live-p review) (kill-buffer review))
+        (when (buffer-live-p preview) (kill-buffer preview))))))
+
 (ert-deftest cf-review-independent-selections ()
   (require 'cf-emacs-review)
   (should (cf-emacs-capability-p 'edit-review))

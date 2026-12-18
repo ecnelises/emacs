@@ -84,6 +84,14 @@ lines and further branches.  It has no source buffer to commit to."
   (cf-emacs--branch-batch
    snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot) t)))
 
+(defun cf-emacs-snapshot-fragment (snapshot)
+  "Return immutable replacement text sharing the contents of SNAPSHOT.
+Use this value in an edit vector for `cf-emacs-apply-edits' or
+`cf-emacs-snapshot-branch'.  The fragment retains no source buffer."
+  (if (cf-emacs--snapshot-buffer snapshot)
+      (cf-emacs--snapshot-storage (cf-emacs-snapshot-branch snapshot []))
+    (cf-emacs--snapshot-storage snapshot)))
+
 (defun cf-emacs-snapshot-line-count (snapshot)
   "Count logical lines in SNAPSHOT, including an empty final line.
 An empty snapshot has one line.  Only LF starts a new line."
@@ -211,6 +219,7 @@ past the line end.  Do not round or spill into the next line."
 (defun cf-emacs-apply-edits (snapshot edits)
   "Apply EDITS to the source of SNAPSHOT and return the edit count.
 EDITS is a vector of [START END TEXT] vectors in ascending order.
+TEXT can be a Unicode string or a `cf-emacs-snapshot-fragment' value.
 Offsets count characters from zero, excluding END.  Reject stale
 snapshots and overlapping ranges.  Commit as a single undo step."
   (cf-emacs--apply-batch

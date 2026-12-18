@@ -2739,6 +2739,30 @@ bounded_edits (void)
   CHECK (result && !large && matches (result, (const unsigned char *) "字aé", 6));
   CHECK (deltas[0].last_byte == 4 && deltas[1].first_byte == 8 && deltas[1].offset == 4);
   emacs_rope_release (result);
+  struct emacs_rope *part = emacs_rope_from_utf8 (end, 2, &allocated);
+  const struct emacs_rope *parts[] = {NULL, part};
+  CHECK (part);
+  /* Reject ambiguous payloads, inconsistent lengths and oversized
+     intermediate versions before publishing any fragment.  */
+  CHECK (!emacs_rope_transaction (base, edits, parts, true, 2, deltas,
+                                  6, 10, &large, &allocated));
+  CHECK (!large && !allocated);
+  edits[1].text = NULL;
+  edits[1].bytes = 1;
+  CHECK (!emacs_rope_transaction (base, edits, parts, true, 2, deltas,
+                                  6, 10, &large, &allocated));
+  CHECK (!large && !allocated);
+  edits[1].bytes = 2;
+  CHECK (!emacs_rope_transaction (base, edits, parts, true, 2, deltas,
+                                  6, 9, &large, &allocated));
+  CHECK (large && !allocated);
+  result = emacs_rope_transaction (base, edits, parts, true, 2, deltas,
+                                   6, 10, &large, &allocated);
+  emacs_rope_release (part);
+  CHECK (result && !large && matches (result, (const unsigned char *) "字aé", 6));
+  CHECK (deltas[0].last_byte == 4 && deltas[1].first_byte == 8 && deltas[1].offset == 4);
+  emacs_rope_release (result);
+  edits[1].text = end;
   /* An initially oversized document can shrink into the allowed size.  */
   result = emacs_rope_edit_bounded (base, edits, 1, NULL, 4, 4, &large, &allocated);
   CHECK (result && !large && matches (result, old + 4, 4));

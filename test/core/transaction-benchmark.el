@@ -6,6 +6,35 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-fragment-batch (mib shared)
+  "Insert the same MIB MiB snapshot twice, using fragments if SHARED."
+  (let* ((chars (ash mib 18))
+         (donor (with-temp-buffer
+                  (insert (make-string chars ?𠀀))
+                  (cf-emacs-buffer-snapshot)))
+         (gc-cons-threshold most-positive-fixnum)
+         times)
+    (dotimes (_ 7)
+      (with-temp-buffer
+        (insert "a中b")
+        (buffer-enable-undo)
+        (let ((base (cf-emacs-buffer-snapshot)))
+          (garbage-collect)
+          (let* ((start (current-time))
+                 (part (if shared (cf-emacs-snapshot-fragment donor)
+                         (cf-emacs-snapshot-text donor))))
+            (cf-emacs-apply-edits
+             base (vector (vector 0 1 part) [1 2 "字"] (vector 2 3 part)))
+            (push (* 1000 (float-time (time-since start))) times))
+          (unless (and (= (buffer-size) (1+ (* chars 2)))
+                       (= (char-after 1) ?𠀀) (= (char-after (1+ chars)) ?字)
+                       (= (char-before (point-max)) ?𠀀))
+            (error "Unexpected transaction output"))
+          (let ((inhibit-message t)) (undo-only 1))
+          (unless (equal (buffer-string) "a中b") (error "Transaction undo")))))
+    (princ (format "%d MiB shared=%s median %.3f ms\n"
+                   mib shared (nth 3 (sort times #'<))))))
+
 (defun core-benchmark-marker-promotion ()
   "Time UTF-8 promotion with markers at boundaries and interior bytes."
   (let* ((row (encode-coding-string "a漢🙂\n" 'utf-8-unix))

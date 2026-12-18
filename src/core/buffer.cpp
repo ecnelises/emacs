@@ -93,6 +93,12 @@ Transaction::replace (size_t start, size_t end, std::string_view text)
   changes.push_back ({start, end, std::string (text)});
 }
 
+void
+Transaction::replace (size_t start, size_t end, const TextStorage &fragment)
+{
+  changes.push_back ({start, end, fragment});
+}
+
 TextStorage
 Buffer::capture (std::string_view text)
 {
@@ -151,8 +157,18 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
     return Result::invalid;
   std::vector<emacs_rope_edit_range> edits;
   edits.reserve (tx.changes.size ());
-  for (const auto &[a, b, s] : tx.changes)
+  std::vector<const emacs_rope *> fragments;
+  for (const auto &[a, b, payload] : tx.changes)
     {
+      if (auto part = std::get_if<TextStorage> (&payload))
+        {
+          if (fragments.empty ())
+            fragments.resize (tx.changes.size ());
+          fragments[edits.size ()] = part->root.get ();
+          edits.push_back ({a, b, nullptr, part->bytes (), part->characters ()});
+          continue;
+        }
+      const auto &s = std::get<std::string> (payload);
       auto data = reinterpret_cast<const unsigned char *> (s.data ());
       size_t chars = std::count_if (s.begin (), s.end (),
                                    [] (unsigned char c) { return (c & 0xc0) != 0x80; });
@@ -163,9 +179,11 @@ Buffer::commit_from (emacs_view *writer, const Transaction &tx, size_t limit)
   bool too_large = false;
   auto root = tx.exchange
     ? emacs_rope_transpose (head.storage.root.get (), *tx.exchange, &allocated)
-    : emacs_rope_edit_bounded (head.storage.root.get (), edits.data (), edits.size (),
-                               changes.empty () ? nullptr : changes.data (),
-                               limit, SIZE_MAX, &too_large, &allocated);
+    : emacs_rope_transaction (head.storage.root.get (), edits.data (),
+                              fragments.empty () ? nullptr : fragments.data (),
+                              false, edits.size (),
+                              changes.empty () ? nullptr : changes.data (),
+                              limit, SIZE_MAX, &too_large, &allocated);
   if (!root)
     {
       if (allocated == SIZE_MAX)

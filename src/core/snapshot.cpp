@@ -4551,15 +4551,30 @@ emacs_rope_unicode_range (const emacs_rope *rope, size_t start, size_t end)
   return rope && rope->index.unicode_range (start, end);
 }
 
+emacs_edit_status
+emacs_plan_fragment (emacs_edit_plan *plan, size_t start, size_t end,
+                     const emacs_rope *fragment, size_t limit)
+{
+  if (!fragment || fragment->index.mixed ())
+    return EMACS_EDIT_ENCODING;
+  return plan_edit_bounds (plan, start, end, fragment->index.characters (), limit);
+}
+
+static emacs_rope *build_transaction (
+  const emacs_rope *, const emacs_rope_edit_range *, const emacs_rope *const *,
+  size_t, emacs_rope_delta *, size_t, size_t, bool *, size_t *);
+
 emacs_rope *
 emacs_rope_transaction (const emacs_rope *source, const emacs_rope_edit_range *edits,
+                        const emacs_rope *const *fragments, bool checkpoints,
                         size_t count, emacs_rope_delta *output, size_t final_limit,
                         size_t step_limit, bool *too_large, size_t *allocated)
 try
   {
-    std::unique_ptr<emacs_rope> result (emacs_rope_edit_bounded (
-      source, edits, count, output, final_limit, step_limit, too_large, allocated));
-    if (!result || !output || count < 2 || source->index.joined ()
+    std::unique_ptr<emacs_rope> result (build_transaction (
+      source, edits, fragments, count, output, final_limit, step_limit, too_large,
+      allocated));
+    if (!checkpoints || !result || !output || count < 2 || source->index.joined ()
         || result->index.joined ())
       return result.release ();
     auto batch = std::make_shared<emacs_rope::Batch> (emacs_rope::Batch {
@@ -4818,6 +4833,16 @@ emacs_rope *
 emacs_rope_edit_bounded (const emacs_rope *source, const emacs_rope_edit_range *edits,
                          size_t count, emacs_rope_delta *output, size_t final_limit,
                          size_t step_limit, bool *too_large, size_t *allocated)
+{
+  return build_transaction (source, edits, nullptr, count, output, final_limit,
+                            step_limit, too_large, allocated);
+}
+
+static emacs_rope *
+build_transaction (const emacs_rope *source, const emacs_rope_edit_range *edits,
+                   const emacs_rope *const *fragments, size_t count,
+                   emacs_rope_delta *output, size_t final_limit,
+                   size_t step_limit, bool *too_large, size_t *allocated)
 try
   {
     *allocated = 0;
@@ -4848,7 +4873,16 @@ try
           check_bytes = true;
         else
           room -= e.bytes;
-        if (count == 1 && !check_bytes)
+        if (fragments && fragments[i - 1])
+          {
+            const auto *part = fragments[i - 1];
+            if (e.text || part->index.bytes () != e.bytes
+                || part->index.characters () != e.characters
+                || emacs_plan_fragment (&plan, e.start, e.end, part, SIZE_MAX / 4)
+                     != EMACS_EDIT_OK)
+              return nullptr;
+          }
+        else if (count == 1 && !check_bytes)
           {
             if (plan_edit_bounds (&plan, e.start, e.end, e.characters, SIZE_MAX / 4)
                 != EMACS_EDIT_OK || (e.bytes && !e.text)
@@ -4889,6 +4923,20 @@ try
             return nullptr;
           }
       }
+    if (count == 1 && fragments && fragments[0])
+      {
+        const auto &e = edits[0];
+        if (output)
+          {
+            size_t a, b;
+            if (!emacs_rope_byte_offset (source, e.start, &a)
+                || !emacs_rope_byte_offset (source, e.end, &b))
+              return nullptr;
+            *output = {e.start, e.end, a, b, e.characters, e.bytes, a};
+          }
+        return emacs_rope_replace_range (source, e.start, e.end, fragments[0],
+                                         0, e.characters, allocated);
+      }
     auto root = std::make_unique<emacs_rope> ();
     root->local = true;
     size_t reserve = std::min (source->index.size (), plan.characters / (block / 4) + 1);
@@ -4912,7 +4960,13 @@ try
             if (output)
               output[i] = {e.start, e.end, first, editor.source_byte (),
                            e.characters, e.bytes, root->index.bytes () + editor.pending.size ()};
-            if (!editor.write ({e.text, e.bytes}))
+            if (fragments && fragments[i])
+              {
+                if (!editor.flush ()
+                    || !append_range (*root, *fragments[i], 0, e.characters))
+                  return nullptr;
+              }
+            else if (!editor.write ({e.text, e.bytes}))
               return nullptr;
           }
         if (!editor.advance (original, true) || !editor.flush ())

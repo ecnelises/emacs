@@ -484,9 +484,12 @@ struct emacs_rope *emacs_rope_edit_bounded (
   const struct emacs_rope *source, const struct emacs_rope_edit_range *edits,
   size_t count, struct emacs_rope_delta *output, size_t final_limit,
   size_t step_limit, bool *too_large, size_t *allocated);
-/* Build a full editor version with weak endpoints for undo and redo.  */
+/* FRAGMENTS is null or a parallel array of borrowed Unicode roots.
+   Each non-null root replaces TEXT (which must be null) and must match
+   the declared sizes.  CHECKPOINTS retains weak undo/redo endpoints.  */
 struct emacs_rope *emacs_rope_transaction (
   const struct emacs_rope *source, const struct emacs_rope_edit_range *edits,
+  const struct emacs_rope *const *fragments, bool checkpoints,
   size_t count, struct emacs_rope_delta *output, size_t final_limit,
   size_t step_limit, bool *too_large, size_t *allocated);
 /* Slice the original during commit (RESULT supplied), or the current
@@ -548,6 +551,9 @@ enum emacs_edit_status
 };
 
 /* On failure leave PLAN unchanged.  No memory is retained.  */
+enum emacs_edit_status emacs_plan_fragment (
+  struct emacs_edit_plan *, size_t start, size_t end,
+  const struct emacs_rope *fragment, size_t limit);
 enum emacs_edit_status emacs_plan_edit (struct emacs_edit_plan *plan,
                                        size_t start, size_t end,
                                        const unsigned char *text,

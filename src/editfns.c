@@ -2221,6 +2221,8 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   record_gc_roots (&batch, 1);
   ptrdiff_t count = XFIXNAT (Flength (batch));
   USE_SAFE_ALLOCA;
+  const struct emacs_rope **fragments;
+  SAFE_NALLOCA (fragments, 1, count);
   struct emacs_rope_edit_range *edits;
   SAFE_NALLOCA (edits, 1, count);
   struct emacs_rope_delta *changes = NULL;
@@ -2231,7 +2233,6 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
   /* Borrow string data only after all allocations.  The editor commits
      right to left, while the rope builder streams in source order.  */
   Lisp_Object tail = batch;
-  const struct emacs_rope *fragment = NULL;
   for (ptrdiff_t i = count; i > 0; --i)
     {
       /* Immediate requests use the original ascending vector.  Queued
@@ -2245,18 +2246,19 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       if (XFIXNAT (AREF (edit, 0)) > size || XFIXNAT (AREF (edit, 1)) > size)
         error ("Edit outside snapshot");
       Lisp_Object text = AREF (edit, 2);
-      if (!immediate && count == 1 && PSEUDOVECTORP (text, PVEC_SNAPSHOT))
+      if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
         {
-          if (!NILP (XSNAPSHOT (text)->source))
+          struct Lisp_Snapshot *part = XSNAPSHOT (text);
+          if (!NILP (part->source) || !part->rope)
             error ("Expected detached fragment");
-          fragment = XSNAPSHOT (text)->rope;
-          size_t at = XFIXNAT (AREF (edit, 0)) + shift;
-          edits[0] = (struct emacs_rope_edit_range) {
-            at, XFIXNAT (AREF (edit, 1)) + shift, NULL,
-            XSNAPSHOT (text)->bytes, XSNAPSHOT (text)->characters
+          fragments[i - 1] = part->rope;
+          edits[i - 1] = (struct emacs_rope_edit_range) {
+            XFIXNAT (AREF (edit, 0)) + shift, XFIXNAT (AREF (edit, 1)) + shift,
+            NULL, part->bytes, part->characters
           };
-          break;
+          continue;
         }
+      fragments[i - 1] = NULL;
       CHECK_STRING (text);
       edits[i - 1] = (struct emacs_rope_edit_range) {
         XFIXNAT (AREF (edit, 0)) + shift, XFIXNAT (AREF (edit, 1)) + shift,
@@ -2275,34 +2277,12 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
         buffer_overflow ();
       step_limit = BUF_BYTES_MAX - BEG_BYTE - outside;
     }
-  if (fragment)
-    {
-      size_t byte, end_byte;
-      if (edits[0].start > edits[0].end
-          || !emacs_rope_byte_offset (previous, edits[0].start, &byte)
-          || !emacs_rope_byte_offset (previous, edits[0].end, &end_byte))
-        error ("Invalid snapshot edits");
-      size_t kept = emacs_rope_end (previous).byte - (end_byte - byte);
-      size_t limit = min (step_limit, (size_t) STRING_BYTES_BOUND);
-      if (kept > limit || edits[0].bytes > limit - kept)
-        buffer_overflow ();
-      s->rope = emacs_rope_replace_range (previous, edits[0].start, edits[0].end,
-                                          fragment, 0, edits[0].characters, &allocated);
-      if (!detached)
-        changes[0] = (struct emacs_rope_delta) {
-          edits[0].start, edits[0].end, byte, end_byte,
-          edits[0].characters, edits[0].bytes, byte
-        };
-    }
-  else
-    {
-      bool too_large;
-      s->rope = (full ? emacs_rope_transaction : emacs_rope_edit_bounded)
-        (previous, edits, count, changes, STRING_BYTES_BOUND, step_limit,
-         &too_large, &allocated);
-      if (too_large)
-        buffer_overflow ();
-    }
+  bool too_large;
+  s->rope = emacs_rope_transaction (previous, edits, fragments, full, count,
+                                     changes, STRING_BYTES_BOUND, step_limit,
+                                     &too_large, &allocated);
+  if (too_large)
+    buffer_overflow ();
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2657,13 +2637,20 @@ Offsets count Unicode characters from zero.  No buffer is modified.  */)
     {
       Lisp_Object edit = AREF (edits, i - 1);
       if (!VECTORP (edit) || ASIZE (edit) != 3
-          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1))
-          || !STRINGP (AREF (edit, 2)))
+          || !FIXNATP (AREF (edit, 0)) || !FIXNATP (AREF (edit, 1)))
         error ("Invalid edit");
       Lisp_Object a = AREF (edit, 0), b = AREF (edit, 1);
       Lisp_Object text = AREF (edit, 2);
-      switch (emacs_plan_edit (&plan, XFIXNAT (a), XFIXNAT (b), SDATA (text),
-                               SBYTES (text), SCHARS (text), BUF_BYTES_MAX))
+      enum emacs_edit_status status;
+      if (STRINGP (text))
+        status = emacs_plan_edit (&plan, XFIXNAT (a), XFIXNAT (b), SDATA (text),
+                                  SBYTES (text), SCHARS (text), BUF_BYTES_MAX);
+      else if (PSEUDOVECTORP (text, PVEC_SNAPSHOT) && NILP (XSNAPSHOT (text)->source))
+        status = emacs_plan_fragment (&plan, XFIXNAT (a), XFIXNAT (b),
+                                      XSNAPSHOT (text)->rope, BUF_BYTES_MAX);
+      else
+        error ("Expected replacement string or detached fragment");
+      switch (status)
         {
         case EMACS_EDIT_RANGE:
           error ("Overlapping or out-of-range edits");
@@ -2676,7 +2663,8 @@ Offsets count Unicode characters from zero.  No buffer is modified.  */)
         }
       if (NILP (immediate))
         {
-          Lisp_Object copy = Fsubstring_no_properties (text, Qnil, Qnil);
+          Lisp_Object copy = STRINGP (text)
+            ? Fsubstring_no_properties (text, Qnil, Qnil) : text;
           batch = Fcons (CALLN (Fvector, a, b, copy), batch);
         }
     }

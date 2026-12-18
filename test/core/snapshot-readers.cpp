@@ -93,7 +93,8 @@ rewrite_branches ()
   };
   emacs_rope_delta changes[3];
   bool large;
-  auto batch = own (emacs_rope_transaction (pair.get (), edits, 3, changes,
+  auto batch = own (emacs_rope_transaction (pair.get (), edits, nullptr, true,
+                                             3, changes,
                                              SIZE_MAX, SIZE_MAX, &large, &allocated));
   auto edited = pair_text;
   edited.replace (far, 2, "字").replace (at, 2, "🙂");

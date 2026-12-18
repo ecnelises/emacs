@@ -10163,6 +10163,88 @@
       (should (equal (cf-emacs-snapshot-text (cf-emacs-buffer-snapshot)) "xbc"))
       (should (equal (internal--snapshot-copy-text old) "abc")))))
 
+(ert-deftest core-snapshot-fragment-batch ()
+  (let* ((payload (make-string 100000 ?𠀀))
+         (part (with-temp-buffer
+                 (insert "!" payload "?")
+                 (narrow-to-region 2 (1- (point-max)))
+                 (cf-emacs-snapshot-fragment (cf-emacs-buffer-snapshot))))
+         (expected (concat payload "字" payload))
+         (edits (vector (vector 0 1 part) [1 2 "字"] (vector 2 3 part))))
+    (with-temp-buffer
+      (insert "<a中b>")
+      (narrow-to-region 2 5)
+      (buffer-enable-undo)
+      (let* ((base (cf-emacs-buffer-snapshot))
+             (branch (cf-emacs-snapshot-branch base edits))
+             (frozen (internal--snapshot-prepare-edits edits 3))
+             (mark (copy-marker 5 t))
+             (calls 0))
+        (should (equal (cf-emacs-snapshot-text branch) expected))
+        (should-error (cf-emacs-apply-edits base (vector (vector 0 1 part)
+                                                        (vector 0 2 part))))
+        (should-error (internal--snapshot-prepare-edits
+                       (vector (vector 0 1 (cf-emacs--snapshot-storage base))) 3))
+        (let ((before-change-functions
+               (list (lambda (&rest _)
+                       (cl-incf calls)
+                       (aset (aref edits 0) 2 "changed")
+                       (garbage-collect))))
+              (before (nth 4 (memory-use-counts))))
+          (should (= (cf-emacs-apply-edits base edits) 3))
+          (should (< (- (nth 4 (memory-use-counts)) before) (length payload))))
+        (should (= calls 3))
+        (should (= mark (point-max)))
+        (should (equal (buffer-string) expected))
+        (should-error (cf-emacs--apply-batch base frozen))
+        (undo-only 1)
+        (should (equal (buffer-string) "a中b"))
+        (should (= mark 5))
+        (undo-redo 1)
+        (should (equal (buffer-string) expected))
+        (widen)
+        (should (equal (buffer-string) (concat "<" expected ">")))
+        (with-temp-buffer
+          (insert "a中b")
+          (buffer-enable-undo)
+          (cf-emacs--apply-batch (cf-emacs-buffer-snapshot) frozen)
+          (should (equal (buffer-string) expected)))))))
+
+(ert-deftest core-snapshot-fragment-rollback ()
+  (with-temp-buffer
+    (insert "a中b")
+    (buffer-enable-undo)
+    (set-buffer-modified-p nil)
+    (let* ((base (cf-emacs-buffer-snapshot))
+           (part (cf-emacs-snapshot-fragment base))
+           (calls 0)
+           (after-change-functions
+            (list (lambda (&rest _)
+                    (when (= 2 (cl-incf calls)) (error "Interrupted"))))))
+      (should-error (cf-emacs-apply-edits
+                     base (vector (vector 0 1 part) (vector 2 3 part))))
+      (should (= calls 2))
+      (should (equal (buffer-string) "a中b"))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest core-snapshot-worker-fragment-batch ()
+  (skip-unless (featurep 'threads))
+  (with-temp-buffer
+    (insert "a中")
+    (buffer-enable-undo)
+    (let (result)
+      (cf-emacs-edit-async
+       (cf-emacs-buffer-snapshot)
+       (lambda (input)
+         (let ((part (cf-emacs-snapshot-fragment input)))
+           (vector (vector 0 1 part) [1 1 "!"] (vector 1 2 part))))
+       (lambda (count err) (setq result (list count err))))
+      (core-snapshot--await-worker (lambda () result))
+      (should (equal result '(3 nil)))
+      (should (equal (buffer-string) "a中!a中"))
+      (undo-only 1)
+      (should (equal (buffer-string) "a中")))))
+
 (ert-deftest core-snapshot-direct-fragment ()
   ;; Force a gap expansion, a shared page and GC in both callbacks.
   (with-temp-buffer
