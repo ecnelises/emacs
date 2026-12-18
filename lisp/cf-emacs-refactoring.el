@@ -116,6 +116,7 @@
 
 (defvar jank-profiler-enabled)
 (declare-function jank-profiler-events "keyboard.c" ())
+(declare-function internal--jank-session "keyboard.c" ())
 (declare-function jank-profiler-call "keyboard.c" (kind function &rest args))
 
 (defun jank-profiler--distribution (samples)
@@ -142,6 +143,33 @@ Percentiles use nearest ranks.  Threshold counts are cumulative."
                (push (cons kind (jank-profiler--distribution samples)) result))
              groups)
     (sort result (lambda (a b) (string< (car a) (car b))))))
+
+(defun jank-profiler-session ()
+  "Summarize completed events since startup or the last profiler reset.
+:retained counts details still in the ring.  :evicted counts older
+completions included in these totals.  :depth-drops counts scopes that
+could not be opened because the nesting stack was full.
+:by-kind ranks phases by cumulative main-thread self time.  Durations
+are in milliseconds.  Percentiles bound the nearest rank from above
+with less than 6.25 percent relative error.  Threshold counts and
+peaks are exact.  Peak IDs may refer to events no longer retained."
+  (let ((jank-profiler-enabled nil)
+        (completed 0) rows)
+    (pcase-let ((`[,retained ,dropped ,stats] (internal--jank-session)))
+      (pcase-dolist (`[,kind ,count ,main ,peak ,id ,input ,a ,b ,c ,d ,p50 ,p95 ,p99]
+                     stats)
+        (cl-incf completed count)
+        (push (list kind :count count :main-self-ms (/ main 1e6)
+                    :peak-ms (/ peak 1e6) :peak-id id :peak-input input
+                    :ge8 a :ge16 b :ge33 c :ge100 d
+                    :p50-upper (/ p50 1e6) :p95-upper (/ p95 1e6)
+                    :p99-upper (/ p99 1e6))
+              rows))
+      (list :completed completed :retained retained :evicted (- completed retained)
+            :depth-drops dropped
+            :by-kind (sort rows (lambda (a b)
+                                  (> (plist-get (cdr a) :main-self-ms)
+                                     (plist-get (cdr b) :main-self-ms))))))))
 
 (defun jank-profiler-breakdown (kind &optional events)
   "Rank completed synchronous KIND calls in EVENTS by total duration.
@@ -396,6 +424,28 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
             (insert (format "  %.3f ms missing from history\n" (plist-get slow :missing-ms))))))
       (insert "\n"))))
 
+(defun cf-emacs--insert-jank-session (session)
+  "Rank main-thread costs since reset in SESSION, including evicted details."
+  (when (> (plist-get session :completed) 0)
+    (insert (format "Since reset    %d events    %d evicted    %d depth drops\n"
+                    (plist-get session :completed) (plist-get session :evicted)
+                    (plist-get session :depth-drops))
+            "Top phases by main-thread self time in ms.  P95 and P99 are upper bounds.\n"
+            (format "%-20s %9s %11s %9s %9s %9s\n"
+                    "Phase" "Count" "Self" "P95" "P99" "Peak"))
+    (cl-flet ((ms (v) (if (< 0 v 0.001) "<0.001" (format "%.3f" v))))
+      (pcase-dolist (`(,kind . ,row) (seq-take (plist-get session :by-kind) 10))
+        (when (> (plist-get row :main-self-ms) 0)
+          (insert (format "%-20s %9d %11s %9s %9s %9s\n"
+                          kind (plist-get row :count) (ms (plist-get row :main-self-ms))
+                          (ms (plist-get row :p95-upper)) (ms (plist-get row :p99-upper))
+                          (ms (plist-get row :peak-ms))))
+          (when (> (plist-get row :ge8) 0)
+            (insert (format "  ≥8 ms %d    ≥16 ms %d    ≥33 ms %d    ≥100 ms %d\n"
+                            (plist-get row :ge8) (plist-get row :ge16)
+                            (plist-get row :ge33) (plist-get row :ge100)))))))
+    (insert "\n")))
+
 (defun cf-emacs--refresh-jank (&rest _ignored)
   "Refresh the current latency report."
   (let ((inhibit-read-only t)
@@ -432,7 +482,9 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
             (dolist (phase (seq-take (plist-get frame :self-ms) 5))
               (insert (format "  %-20s %8.3f ms self\n" (car phase) (cdr phase)))))
           (insert "\n"))
-        (cf-emacs--insert-rpc-latency events)))
+        (cf-emacs--insert-rpc-latency events)
+        (when (fboundp 'internal--jank-session)
+          (cf-emacs--insert-jank-session (jank-profiler-session)))))
     (insert "Slow commands in milliseconds, newest first.  g refreshes, q quits.\n"
             "Times include nested input waits and exclude the next redisplay.\n\n")
     (insert (format "%10s %9s %9s %9s %4s  %s\n"

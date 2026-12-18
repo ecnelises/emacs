@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jank.h"
+#include <algorithm>
+#include <bit>
 #include <chrono>
 #include <iterator>
 
@@ -10,12 +12,68 @@ uint64_t now ()
   return duration_cast<nanoseconds> (steady_clock::now ().time_since_epoch ()).count ();
 }
 
+// Keep five significant bits of each duration. Values below 32 ns
+// are exact. Each later power of two contributes 16 bins, so a bin
+// spans less than 1/16 of its lower endpoint even for UINT64_MAX.
+struct Distribution
+{
+  jank_session_row row;
+  uint64_t bins[32 + 59 * 16];
+
+  void record (const jank_event &e)
+  {
+    auto d = e.duration;
+    unsigned shift = std::bit_width (d | 31) - 5;
+    ++bins[shift * 16 + (d >> shift)];
+    ++row.count;
+    if (!e.frame)
+      row.main_ns += e.exclusive;
+    if (d > row.peak || row.count == 1)
+      {
+        row.peak = d;
+        row.peak_id = e.id;
+        row.peak_input = e.input;
+      }
+    if (d >= 8000000)
+      {
+        ++row.ge8;
+        row.ge16 += d >= 16000000;
+        row.ge33 += d >= 33000000;
+        row.ge100 += d >= 100000000;
+      }
+  }
+
+  jank_session_row summary () const
+  {
+    auto result = row;
+    if (!row.count)
+      return result;
+    size_t bin = 0;
+    uint64_t seen = 0;
+    auto percentile = [&] (unsigned p) {
+      auto rank = row.count / 100 * p + (row.count % 100 * p + 99) / 100;
+      while (seen < rank)
+        seen += bins[bin++];
+      auto i = bin - 1;
+      unsigned shift = i < 32 ? 0 : i / 16 - 1;
+      uint64_t low = uint64_t (i - shift * 16) << shift;
+      return std::min (row.peak, low | ((uint64_t {1} << shift) - 1));
+    };
+    result.p50 = percentile (50);
+    result.p95 = percentile (95);
+    result.p99 = percentile (99);
+    return result;
+  }
+};
+
 // One writer and reader, both on the editor's main thread.  An open
 // event is independent of ring wrap, including its direct child sum.
 struct Recorder
 {
   static constexpr int capacity = 4096, max_depth = 128;
   struct Frame { jank_event event; uint64_t children; };
+  Distribution session[JANK_COUNT];
+  uint64_t depth_drops;
   Frame stack[max_depth];
   jank_event ring[capacity];
   uint64_t serial, input, generation, completed, reset_time;
@@ -26,6 +84,8 @@ constinit Recorder editor {};
 void append (jank_event e)
 {
   auto &r = editor;
+  if (static_cast<unsigned> (e.kind) < JANK_COUNT)
+    r.session[e.kind].record (e);
   r.ring[r.completed++ % r.capacity] = e;
   if (r.size < r.capacity)
     ++r.size;
@@ -74,7 +134,10 @@ jank_open_at (jank_kind kind, uint64_t start)
 {
   auto &r = editor;
   if (r.depth == r.max_depth)
-    return 0;
+    {
+      ++r.depth_drops;
+      return 0;
+    }
   auto id = ++r.serial;
   auto parent = r.depth ? r.stack[r.depth - 1].event.id : 0;
   r.stack[r.depth++] = {{id, parent, r.input, start, 0, 0, 0, kind}, 0};
@@ -106,6 +169,10 @@ void
 jank_clear ()
 {
   editor.depth = editor.size = 0;
+  editor.depth_drops = 0;
+  for (auto &dist : editor.session)
+    if (dist.row.count)
+      dist = {};
   editor.input = 0;
   editor.reset_time = now ();
   // Reserve a serial for the reset itself.  It is also the lower bound
@@ -116,6 +183,15 @@ jank_clear ()
 // Event IDs follow open order.  A completion cursor also covers parents
 // that close after a read, and survives resets so clients can detect loss.
 uint64_t jank_cursor () { return editor.completed; }
+uint64_t jank_depth_drops () { return editor.depth_drops; }
+
+jank_session_row
+jank_session_get (jank_kind kind)
+{
+  if (static_cast<unsigned> (kind) >= JANK_COUNT)
+    return {};
+  return editor.session[kind].summary ();
+}
 
 int jank_size () { return editor.size; }
 

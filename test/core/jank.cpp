@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "jank.h"
+#include <algorithm>
+#include <array>
 #include <cstdlib>
 
 static void check (bool ok) { if (!ok) std::abort (); }
@@ -43,8 +45,75 @@ static void frame_outcomes ()
   jank_clear ();
 }
 
+static void session_totals ()
+{
+  jank_clear ();
+  auto span = [] (uint64_t d) {
+    auto token = jank_open_at (JANK_BENCHMARK, 0);
+    jank_close_at (token, d);
+    return token;
+  };
+  auto empty = jank_session_get (JANK_BENCHMARK);
+  check (!empty.count && !empty.p99 && !empty.peak_id);
+  auto zero = span (0);
+  check (jank_session_get (JANK_BENCHMARK).peak_id == zero);
+  for (uint64_t start : {8000000, 16000000, 33000000, 100000000})
+    {
+      span (start - 1);
+      span (start);
+    }
+  auto r = jank_session_get (JANK_BENCHMARK);
+  check (r.count == 9 && r.ge8 == 7 && r.ge16 == 5 && r.ge33 == 3 && r.ge100 == 1);
+  check (r.p50 >= 16000000 && r.p50 < 17000000 && r.p95 == 100000000);
+  check (r.main_ns == 2 * (8000000 + 16000000 + 33000000 + 100000000) - 4);
+
+  // Compare nearest ranks with sorted durations across all bit widths,
+  // including the exact bins and the final bin ending at UINT64_MAX.
+  for (unsigned bit = 0; bit < 64; ++bit)
+    {
+      jank_clear ();
+      std::array<uint64_t, 103> samples;
+      uint64_t base = uint64_t {1} << bit;
+      for (size_t i = 0; i < samples.size (); ++i)
+        {
+          samples[i] = base + (base / 103) * ((i * 17) % 103);
+          span (samples[i]);
+        }
+      std::sort (samples.begin (), samples.end ());
+      auto stats = jank_session_get (JANK_BENCHMARK);
+      auto bound = [&] (unsigned p, uint64_t upper) {
+        uint64_t exact = samples[(samples.size () * p - 1) / 100];
+        check (upper >= exact && upper - exact <= (exact - 1) / 16);
+        check (upper <= stats.peak);
+      };
+      bound (50, stats.p50);
+      bound (95, stats.p95);
+      bound (99, stats.p99);
+    }
+  jank_clear ();
+  span (UINT64_MAX);
+  check (jank_session_get (JANK_BENCHMARK).p50 == UINT64_MAX);
+  jank_clear ();
+  jank_input ();
+  auto key = jank_last_input ();
+  auto peak = span (123456789);
+  jank_input ();
+  for (int i = 0; i < 10000; ++i)
+    span (1);
+  r = jank_session_get (JANK_BENCHMARK);
+  check (r.count == 10001 && r.ge100 == 1 && r.p99 == 1);
+  check (r.peak_input == key && r.peak_id == peak && jank_get (0).id > peak);
+  auto frame = jank_frame_start ();
+  jank_publish (frame, JANK_GPU, 10, 100);
+  auto gpu = jank_session_get (JANK_GPU);
+  check (gpu.peak == 90 && !gpu.main_ns);
+  jank_clear ();
+  check (!jank_session_get (JANK_BENCHMARK).count && !jank_session_get (JANK_GPU).count);
+}
+
 int main ()
 {
+  session_totals ();
   frame_outcomes ();
   jank_input ();
   auto key = jank_get (0);
@@ -118,6 +187,7 @@ int main ()
   for (auto &id : ids)
     check ((id = jank_open (JANK_WAIT)) != 0);
   check (!jank_open (JANK_WAIT));
+  check (jank_depth_drops () == 1);
   jank_close (0);
   for (int i = 127; i >= 0; --i)
     jank_close (ids[i]);
@@ -128,4 +198,8 @@ int main ()
   jank_close (outer);
   check (jank_size () == 4096 && jank_get (0).id == outer + 906);
   check (jank_get (4095).id == outer && !jank_get (4095).parent);
+  check (jank_session_get (JANK_COMMAND).main_ns == jank_get (4095).exclusive);
+  check (jank_session_get (JANK_TIMER).count == 5000);
+  jank_clear ();
+  check (!jank_depth_drops ());
 }

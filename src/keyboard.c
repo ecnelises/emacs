@@ -1407,13 +1407,44 @@ jank_scope (enum jank_kind kind)
 }
 
 DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
-       0, 0, "", doc: /* Discard recorded and in-flight latency events.  */)
+       0, 0, "", doc: /* Discard recorded and in-flight latency events and session totals.  */)
   (void)
 {
   if (!main_thread_p (current_thread))
     error ("Profiler requires the main thread");
   jank_clear ();
   return Qnil;
+}
+
+DEFUN ("internal--jank-session", Finternal__jank_session, Sinternal__jank_session,
+       0, 0, 0,
+       doc: /* Return [RETAINED DEPTH-DROPS ROWS] since the last profiler reset.
+Each row holds kind, count, main-thread self time, peak, peak event and
+input IDs, four threshold counts and three percentile upper bounds.
+All durations are in nanoseconds.  */)
+  (void)
+{
+  if (!main_thread_p (current_thread))
+    error ("Profiler requires the main thread");
+  specpdl_ref depth = SPECPDL_INDEX ();
+  specbind (Qjank_profiler_enabled, Qnil);
+  Lisp_Object rows = Qnil;
+  for (int k = JANK_COUNT; k-- > 0; )
+    {
+      struct jank_session_row r = jank_session_get (k);
+      if (!r.count)
+        continue;
+      Lisp_Object row = CALLN (Fvector, jank_symbol (k), make_uint (r.count),
+                               make_uint (r.main_ns), make_uint (r.peak),
+                               make_uint (r.peak_id), make_uint (r.peak_input),
+                               make_uint (r.ge8), make_uint (r.ge16),
+                               make_uint (r.ge33), make_uint (r.ge100),
+                               make_uint (r.p50), make_uint (r.p95), make_uint (r.p99));
+      rows = Fcons (row, rows);
+    }
+  Lisp_Object result = CALLN (Fvector, make_fixnum (jank_size ()),
+                              make_uint (jank_depth_drops ()), rows);
+  return unbind_to (depth, result);
 }
 
 static Lisp_Object
@@ -14176,6 +14207,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qbenchmark, "benchmark");
   defsubr (&Sjank_profiler_events);
   defsubr (&Sjank_profiler_read);
+  defsubr (&Sinternal__jank_session);
   defsubr (&Sjank_profiler_read_into);
   defsubr (&Sjank_profiler_reset);
   defsubr (&Sjank_profiler_call);

@@ -1851,6 +1851,7 @@ paths or arguments enter the new ring.
   (jank-profiler-reset))
 ;; Edit normally, then evaluate these separately.
 (jank-profiler-summary)
+(jank-profiler-session)
 (jank-profiler-input-summary)
 (jank-profiler-display-summary)
 (jank-profiler-frame)
@@ -1868,6 +1869,63 @@ out of the ring. Missing links can also indicate an unfinished parent.
 Reset invalidates open spans and queued Metal callbacks. The C++ core
 holds numeric values only. Lisp calls close via specpdl on normal and
 nonlocal exits. No C++ frame stays live across Lisp execution.
+
+Use `M-x cf-emacs-jank-report` during normal editing. The session
+section ranks up to ten phases by cumulative main-thread self time.
+It reports inclusive duration percentiles and peak for those phases,
+plus cumulative threshold counts for any phase reaching 8 ms. A wait
+can include idle time. High cumulative time alone does not establish
+that a phase delayed typing. Detached frame and RPC measurements
+contribute no main-thread self time.
+
+`(jank-profiler-session)` returns a fresh plist. Its `:by-kind` alist
+includes every observed event kind. For example, inspect command stalls
+after a long session with the following expression.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(alist-get 'command (plist-get (jank-profiler-session) :by-kind))
+```
+
+The session lasts from startup or `jank-profiler-reset` to the next
+reset or process exit. Only enabled periods contribute. Counts, peaks,
+main-thread self totals and the four inclusive thresholds are exact for
+completed events. `:completed` equals `:retained` plus `:evicted`. The latter
+counts overwritten details still represented in the totals. `:depth-drops`
+counts attempts to open scopes beyond the nesting limit. `:peak-id` and
+`:peak-input` identify the first maximum even after its details expire.
+The event reader, cursor and NDJSON export still cover retained details.
+No history file, background timer or per-event allocation is required
+by the accumulator. Elisp and Scheme consumers can keep their current
+interfaces.
+
+The C++ recorder adds one fixed histogram per kind. Durations below
+32 ns have exact bins. Each succeeding power of two has 16 subdivisions,
+for 976 unsigned 64-bit counters plus 12 summary fields per kind.
+Readout scans the bins once, reporting the high end of each nearest-rank
+bin capped at the observed maximum. `:p50-upper`, `:p95-upper` and
+`:p99-upper` are in milliseconds with less than 6.25% relative error
+for positive durations. Zero stays exact. For exact retained percentiles
+use `jank-profiler-summary`.
+
+Terminal on ARM64 macOS, median paired overhead across three fresh
+processes for each workload. Use the same commands on both revisions.
+
+```sh
+for i in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
+done
+```
+
+| Workload | 01fd7c57b48 | With session totals | New range |
+| --- | ---: | ---: | ---: |
+| Keyboard macro, 20 pairs of 20,000 commands | 0.258% | 0.703% | −0.604 to 1.105% |
+| In-memory RPC, 21 pairs of 10,000 requests | 1.46% | 2.07% | 1.82 to 2.29% |
+
+Both workloads show noise and the RPC result remains above target.
+The tests use synthetic traffic. A representative editing session
+is still needed to measure daily overhead and prioritize actual stalls.
 
 For continuous in-process monitoring, use `(jank-profiler-read)` to get
 `[NEXT LOST EVENTS]`. Keep NEXT per reader and pass it to the next call

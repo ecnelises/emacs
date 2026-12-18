@@ -73,6 +73,15 @@ uint64_t jank_post (uint64_t, uint64_t);
 void jank_unwind_command (intmax_t);
 void jank_close (uint64_t);
 void jank_clear (void);
+/* Numeric totals since clear. Percentiles are upper bounds, capped
+   at the observed peak. MAIN excludes detached frame measurements.  */
+struct jank_session_row
+{
+  uint64_t count, main_ns, peak, peak_id, peak_input;
+  uint64_t ge8, ge16, ge33, ge100, p50, p95, p99;
+};
+struct jank_session_row jank_session_get (enum jank_kind);
+uint64_t jank_depth_drops (void);
 uint64_t jank_cursor (void);
 int jank_size (void);
 struct jank_event jank_get (int);
