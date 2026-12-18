@@ -48,6 +48,11 @@ can use `unibyte-char-to-multibyte` for a raw byte in a translation
 table. Scheme and public UTF-8 snapshots retain their existing contracts.
 See [translation timings](BUFFER.md#translating-text-containing-byte-escapes).
 
+Case commands also work on mixed Rope storage. The existing Elisp and
+Scheme interfaces are unchanged. A case expansion such as ß to SS can
+still move saved points and restrictions in other views. See
+[case conversion measurements](BUFFER.md#case-conversion-with-byte-escapes).
+
 ### Live indirect views
 
 `make-indirect-buffer` now copies the current coordinates of the base

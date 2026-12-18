@@ -72,6 +72,26 @@ begin_storage_edit (void)
 #endif
 }
 
+/* A pinned layout can only publish strict successors.  */
+static inline bool
+private_edit_allowed (void)
+{
+#ifdef HAVE_DEFERRED_BUFFER_VIEW
+  return initialized && !current_buffer->text->inhibit_shrinking;
+#else
+  return false;
+#endif
+}
+
+static inline struct Lisp_Snapshot *
+begin_in_place_edit (bool inserting_escape)
+{
+  if (private_edit_allowed ())
+    return begin_storage_edit ();
+  return inserting_escape ? NULL : begin_buffer_edit ();
+}
+
+extern void publish_in_place_edit (Lisp_Object);
 extern void initialize_empty_snapshot (struct buffer *);
 extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
                                       ptrdiff_t, const unsigned char *,

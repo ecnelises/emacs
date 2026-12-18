@@ -1834,6 +1834,34 @@ FROM and TO default to ASCII a and b and must have equal UTF-8 widths."
                            (* 1000 (float-time (time-subtract captured start)))
                            (* 1000 (float-time (time-subtract finish begin)))))))))))
 
+(defun core-benchmark-mixed-case (mib)
+  "Time sparse uppercasing and expansion with a byte escape and undo."
+  (require 'cf-emacs-refactoring)
+  (dolist (kind '(sparse expansion))
+    (let* ((half (if (eq kind 'sparse)
+                     (make-string (ash mib 19) ?X)
+                   (make-string 6000 ?ß)))
+           (raw (string (unibyte-char-to-multibyte 255)))
+           (text (concat "a" half raw half "b"))
+           (expected (upcase text))
+           (gc-cons-threshold most-positive-fixnum)
+           (jank-profiler-enabled t)
+           (undo-outer-limit nil))
+      (dotimes (_ 3)
+        (garbage-collect)
+        (with-temp-buffer
+          (insert text)
+          (buffer-enable-undo)
+          (unless (internal--buffer-view-deferred-p t) (error "Expected Rope"))
+          (jank-profiler-reset)
+          (let ((start (current-time)))
+            (upcase-region 1 (point-max))
+            (let ((ms (* 1000 (float-time (time-since start))))
+                  (copy (assq 'rope-materialize (jank-profiler-summary))))
+              (unless (equal (buffer-string) expected) (error "Incorrect case"))
+              (princ (format "%s %d bytes %.3f ms materialized=%s\n"
+                             kind (string-bytes text) ms (and copy t))))))))))
+
 (defun core-benchmark-case (mib)
   "Measure a sparse case edit and a dense expansion with undo enabled."
   (dolist (kind '(sparse expansion))

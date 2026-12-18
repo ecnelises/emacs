@@ -675,8 +675,9 @@ area bounded by six bytes per character in a 32 KiB block. A sigma at
 the end of a leaf can inspect the following letter. Equal-width changes
 refresh only modified spans in the writable view. For changed widths,
 the writer installs the range from the first through the last change
-and uses the new index to repair marker byte positions. The gap still
-holds a writable copy. Raw bytes and missing roots use the scalar writer.
+and uses the new index to repair marker byte positions. An unpinned
+successor can discard the writable copy. Missing roots, pinned mixed
+input and unsupported custom mappings still use the scalar writer.
 
 Expansions in buffers with properties or other views can require another
 pass over the pinned source to locate interior boundaries. Temporary
@@ -707,6 +708,36 @@ Across the same four runs, converting 12,000 copies of ß to SS took
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (size '(1 16 100 500)) (core-benchmark-case size))"
 ```
+
+### Case conversion with byte escapes
+
+The case adapter now uses the private run mapper for unpinned mixed
+input. It pins the original version when expanding a character in text
+with properties or indirect views. The second pass computes the new
+property boundaries from the old characters, then resolves saved view
+positions against the new storage index. No mixed root is exported.
+
+On this Mac, three fresh buffers per row were timed with undo and
+profiling enabled. Each buffer had one escaped 255 in the middle and
+lowercase a and b at its ends. The sparse interior was 16 MiB of X.
+The expansion interior consisted of 12,000 copies of ß. All six old
+trials materialized a writable view and none of the new trials did.
+The table reports median command time excluding result validation.
+
+| Interior | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Sparse | 100.366 | 84.000 |
+| Expansion | 0.336 | 0.174 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-mixed-case 16)'
+```
+
+The `core-mixed-edit-differential` test compares 1,500 seeded operations
+against the explicit raw layout. It checks text, point, marker positions
+and byte coordinates after uppercasing, lowercasing, translation,
+substitution and range exchange.
 
 ## Streaming JSON across text runs
 

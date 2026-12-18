@@ -3620,26 +3620,7 @@ write_pinned_range (const struct emacs_rope *root, ptrdiff_t from, ptrdiff_t to)
     }
 }
 
-/* A pinned layout can only publish strict successors.  */
-static bool
-private_edit_allowed (void)
-{
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return initialized && !current_buffer->text->inhibit_shrinking;
-#else
-  return false;
-#endif
-}
-
-static struct Lisp_Snapshot *
-begin_in_place_edit (bool inserting_escape)
-{
-  if (private_edit_allowed ())
-    return begin_storage_edit ();
-  return inserting_escape ? NULL : begin_buffer_edit ();
-}
-
-static void
+void
 publish_in_place_edit (Lisp_Object candidate)
 {
 #ifdef HAVE_DEFERRED_BUFFER_VIEW

@@ -560,7 +560,7 @@ expand_case_metadata (struct casing_context *ctx, struct text_reader *input,
         }
       qsort (marks, count, sizeof *marks, compare_case_markers);
     }
-  const struct emacs_rope *root = current_buffer_rope ();
+  const struct emacs_rope *root = buffer_storage_rope (current_buffer);
   ptrdiff_t added = 0;
   bool properties = buffer_intervals (current_buffer) != NULL;
   while (index < count || (properties && added < total))
@@ -594,7 +594,7 @@ static bool
 casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
              ptrdiff_t *added)
 {
-  struct Lisp_Snapshot *next = begin_buffer_edit ();
+  struct Lisp_Snapshot *next = begin_in_place_edit (false);
   if (!next)
     return false;
   USE_SAFE_ALLOCA;
@@ -603,10 +603,10 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
     .ctx = *ctx, .pos = *start, .point = PT, .first = -1,
     .scratch = SAFE_ALLOCA (capacity * sizeof ((struct casing_str_buf *) 0)->data)
   };
-  const struct emacs_rope *source = current_buffer_rope ();
+  const struct emacs_rope *source = buffer_storage_rope (current_buffer);
   size_t allocated;
-  next->rope = emacs_rope_map (source, *start - BEG, *end - BEG,
-                               map_case_run, &run, &allocated);
+  next->rope = (private_edit_allowed () ? emacs_rope_storage_map : emacs_rope_map)
+    (source, *start - BEG, *end - BEG, map_case_run, &run, &allocated);
   SAFE_FREE ();
   if (!next->rope)
     {
@@ -620,7 +620,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
   record_gc_roots (&candidate, 1);
   if (run.resized)
     {
-      struct text_reader input = text_reader_for (current_buffer);
+      struct text_reader input = storage_reader_for (current_buffer);
       bool metadata = *added && (buffer_intervals (current_buffer)
                                  || current_buffer->indirections);
       if (metadata)
@@ -640,7 +640,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
         write_pinned_range (next->rope, CHAR_TO_BYTE (run.first),
                             CHAR_TO_BYTE (run.last));
       note_prepared_change (*start);
-      publish_buffer_edit (candidate);
+      publish_in_place_edit (candidate);
     }
   unbind_to (refs, Qnil);
   *start = run.first;
