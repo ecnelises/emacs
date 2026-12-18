@@ -4839,6 +4839,29 @@ composed rows remains expensive. The `check-tty-layout` and
 text and character insertion/deletion escapes. The layout test
 also exercises 1200 columns across several planner chunks.
 
+### Mixed-width redisplay cost
+
+CPU sampling of the composed case above found repeated character to
+byte conversions under display iteration and cursor motion. The
+[leaf seek implementation](BUFFER.md#mixed-width-character-and-byte-seeks)
+now skips groups of UTF-8 starts in both directions. Run the updated
+`tty-damage-benchmark.el` with both executables. The total is the
+median of five 100-frame trials. The separate phase probe times an
+additional 100 frames, so its values need not sum to the total.
+
+| Composed rows on macOS ARM64 | 491bbb26dd7 | With grouped seeks |
+|---|---:|---:|
+| Edit and redisplay, ms | 476.900 | 276.920 |
+| Edit probe, ms | 14.639 | 15.008 |
+| Redisplay probe, ms | 455.109 | 265.064 |
+| Bytes per 20 frames | 4740 | 4740 |
+
+These are local PTY measurements. No frame presentation or Cocoa
+latency is inferred. The highest remaining sampled costs were text
+property lookup and interval search. ASCII sparse rows in this pair
+took 19.780 and 21.566 ms, respectively. They bypass mixed-width
+seeks and showed no speedup.
+
 ### Terminal colors
 
 Each Unix tty remembers its own detected color commands and its own

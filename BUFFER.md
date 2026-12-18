@@ -290,6 +290,29 @@ For `buffer_bench 1 10000`, restricting weak local marker saves to
 touched intervals reduced mean undo from 74.55 to 42.58 µs. The
 earlier run performed a single undo per edit without the redo check.
 
+### Mixed-width character and byte seeks
+
+After locating the leaf and checkpoint, the immutable reader counts
+scalar starts in 64-byte and then 16-byte groups. A continuation is
+any byte with high bits 10, including inside an internal byte escape.
+Little-endian ARM64 sums signed comparison masks with NEON. The
+portable path uses unaligned-safe word copies and population counts.
+No new index memory or shared cursor is required.
+
+A forward seek consumes a group only if all its starts precede the
+target. After the last group, skip any remaining continuation bytes
+before stepping through the short tail. The inverse seek rounds down
+to the lead byte before counting. Both directions stay within the
+published leaf length even while another writer extends an append block.
+
+On macOS ARM64, running `-Q --batch -l test/core/marker-benchmark.el`
+with each Terminal executable gave 20.353 ms at 491bbb26dd7 and
+14.929 ms after this change for 20,000 mixed-script coordinate pairs
+(median of three processes, each reporting seven-trial medians).
+See [terminal redisplay](EVOLUTION.md#mixed-width-redisplay-cost)
+for the corresponding editing measurement. Elisp and Scheme APIs
+are unchanged.
+
 ### UTF-8 validation and indexing on ARM64
 
 Little-endian AArch64 builds with NEON check 16 bytes at a time for

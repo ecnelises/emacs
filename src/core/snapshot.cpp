@@ -346,6 +346,33 @@ struct AppendBlock
   unsigned char data[capacity];
 };
 
+// Count scalar starts in a validated span.  Its ends can split a
+// scalar, including an escaped byte.  Never read beyond the span.
+template<size_t N>
+static inline size_t
+scalar_starts (const unsigned char *p)
+{
+  static_assert (N == 16 || N == 64);
+#if defined __aarch64__ && defined __ARM_NEON && defined __AARCH64EL__
+  // Continuations are exactly the signed bytes below -64.  Each
+  // matching lane contributes -1 to the horizontal sum.
+  uint8x16_t sum = vdupq_n_u8 (0);
+  for (size_t i = 0; i < N; i += 16)
+    sum = vaddq_u8 (sum, vcltq_s8 (vreinterpretq_s8_u8 (vld1q_u8 (p + i)),
+                                   vdupq_n_s8 (-64)));
+  return N + vaddvq_s8 (vreinterpretq_s8_u8 (sum));
+#else
+  size_t count = N;
+  for (size_t i = 0; i < N; i += 8)
+    {
+      uint64_t word;
+      std::memcpy (&word, p + i, sizeof word);
+      count -= std::popcount (word & ~(word << 1) & 0x8080808080808080ULL);
+    }
+  return count;
+#endif
+}
+
 struct Leaf
 {
   std::shared_ptr<const unsigned char[]> data;
@@ -368,6 +395,20 @@ struct Leaf
     return size == 4 * characters ? 4 : 0;
   }
 
+  template<size_t N>
+  void skip_groups (size_t target, size_t &character, size_t &byte) const
+  {
+    // Every N bytes contain at least N / 4 scalar starts.
+    while (target - character >= N / 4 && size - byte >= N)
+      {
+        size_t starts = scalar_starts<N> (data.get () + byte);
+        if (starts > target - character)
+          break;
+        byte += N;
+        character += starts;
+      }
+  }
+
   // Start near the target for random seeks.  Dense edits can instead
   // supply their most recent scalar and byte positions in this leaf.
   size_t byte_at (size_t target, size_t character = 0, size_t byte = 0) const
@@ -382,6 +423,15 @@ struct Leaf
             byte = base.byte;
             character = base.character;
           }
+      }
+    if (target - character >= 16)
+      {
+        // Skip whole groups of starts, then finish any split scalar
+        // once before advancing the remaining short distance.
+        skip_groups<64> (target, character, byte);
+        skip_groups<16> (target, character, byte);
+        while (byte < size && (data[byte] & 0xc0) == 0x80)
+          ++byte;
       }
     for (; character < target; ++character)
       {
@@ -2828,8 +2878,13 @@ emacs_rope_character_at_byte (const emacs_rope *rope, size_t byte, size_t *chara
           auto data = leaf.data.get ();
           while ((data[offset] & 0xc0) == 0x80)
             --offset;
-          *character = first + base.character
-            + std::count_if (data + base.byte, data + offset,
+          size_t at = base.byte, starts = base.character;
+          for (; offset - at >= 64; at += 64)
+            starts += scalar_starts<64> (data + at);
+          for (; offset - at >= 16; at += 16)
+            starts += scalar_starts<16> (data + at);
+          *character = first + starts
+            + std::count_if (data + at, data + offset,
                              [] (unsigned char c) { return (c & 0xc0) != 0x80; });
         }
     }

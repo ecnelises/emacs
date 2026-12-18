@@ -4,7 +4,7 @@
 (defconst core-tty-damage-source (expand-file-name load-file-name))
 (load (expand-file-name "tty-layout.el" (file-name-directory load-file-name)) nil t)
 
-(defun core-tty-damage-step (kind from to)
+(defun core-tty-damage-edit (kind from to)
   (subst-char-in-region 1 (point-max) from to t)
   (when (memq kind '(resize shift))
     (save-excursion
@@ -13,8 +13,26 @@
         (end-of-line)
         (when (eq kind 'shift) (backward-char 16))
         (if (= to ?y) (insert "y") (delete-char -1))
-        (forward-line 1))))
+        (forward-line 1)))))
+
+(defun core-tty-damage-step (kind from to)
+  (core-tty-damage-edit kind from to)
   (redisplay t))
+
+(defun core-tty-damage-phases (kind)
+  "Measure editing and redisplay separately for 100 frames."
+  (garbage-collect)
+  (let ((edit 0.0) (paint 0.0))
+    (dotimes (i 100)
+      (let ((start (current-time)))
+        (if (zerop (% i 2))
+            (core-tty-damage-edit kind ?x ?y)
+          (core-tty-damage-edit kind ?y ?x))
+        (let ((middle (current-time)))
+          (redisplay t)
+          (setq edit (+ edit (float-time (time-subtract middle start)))
+                paint (+ paint (float-time (time-since middle)))))))
+    (format "edit %.3f ms redisplay %.3f ms" (* 1000 edit) (* 1000 paint))))
 
 (defun core-tty-damage-sample (kind)
   (erase-buffer)
@@ -49,8 +67,9 @@
                 (core-tty-damage-step kind ?x ?y)
                 (core-tty-damage-step kind ?y ?x))
               (push (* 1000 (float-time (time-since start))) samples)))
-          (format "%s %d bytes/20 frames %.3f ms/100 frames\n"
-                  kind bytes (nth 2 (sort samples #'<))))
+          (format "%s %d bytes/20 frames %.3f ms/100 frames, %s\n"
+                  kind bytes (nth 2 (sort samples #'<))
+                  (core-tty-damage-phases kind)))
       (delete-file trace))))
 
 (defun core-tty-damage-child ()

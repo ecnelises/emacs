@@ -306,6 +306,28 @@ mixed_storage (void)
       CHECK (emacs_rope_character_at_byte (dense, pos, &character) && character == i);
       CHECK (emacs_rope_character_at_byte (dense, pos + 1, &character) && character == i);
     }
+  /* Shift two-byte escapes through every lane of the seek groups.
+     Include a short final group and both sides of a KiB checkpoint.  */
+  for (size_t pad = 0; pad < 64; ++pad)
+    {
+      unsigned char bytes[650];
+      memset (bytes, 'x', pad);
+      memset (bytes + pad, 255, sizeof bytes - pad);
+      struct emacs_utf8_chunk raw = {bytes, sizeof bytes};
+      struct emacs_rope *r = emacs_rope_storage_copy (
+        NULL, 0, 0, raw, (struct emacs_utf8_chunk) {0}, true,
+        sizeof bytes, 2 * sizeof bytes - pad, &n);
+      CHECK (r);
+      for (size_t i = 0; i <= sizeof bytes; ++i)
+        {
+          size_t byte, pos, at = i <= pad ? i : 2 * i - pad;
+          CHECK (emacs_rope_byte_offset (r, i, &byte) && byte == at);
+          CHECK (emacs_rope_character_at_byte (r, at, &pos) && pos == i);
+          if (i >= pad && i < sizeof bytes)
+            CHECK (emacs_rope_character_at_byte (r, at + 1, &pos) && pos == i);
+        }
+      emacs_rope_release (r);
+    }
   unsigned char binary[] = {128, 255, 0, 191, 192};
   unsigned char escaped[] = {'a', 192, 128, 193, 191, 0, 192, 191, 193, 128};
   for (size_t split = 0; split <= sizeof binary; ++split)
