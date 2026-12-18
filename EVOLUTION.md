@@ -1018,6 +1018,13 @@ so the last floating-point digits may differ. `buffer-hash` still computes
 the same raw SHA-1 over all runs. Elisp and Scheme calls are unchanged.
 See [whole-buffer statistics](BUFFER.md#whole-buffer-statistics).
 
+Line statistics, hashing, Base64, JSON and the libxml2 parsers also
+read buffers containing escaped bytes directly. A byte outside the
+selected range no longer forces a full writable copy. JSON still raises
+`json-utf8-decode-error` on an escaped byte in a string. Decode the
+input first if it represents text in another encoding. No Elisp or
+Scheme API changes are required.
+
 Base64 strings and regions share the codec. A region consumes the
 current Rope or the two physical spans before invoking edit hooks.
 A rejected conversion leaves the gap in place. Elisp and Scheme

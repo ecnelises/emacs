@@ -232,7 +232,7 @@ parse_region (Lisp_Object start, Lisp_Object end, Lisp_Object base_url,
     }
 
   struct xml_region region = {
-    .reader = text_reader_for (current_buffer),
+    .reader = storage_reader_for (current_buffer),
     .pos = CHAR_TO_BYTE (XFIXNUM (start)),
     .end = CHAR_TO_BYTE (XFIXNUM (end))
   };

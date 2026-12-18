@@ -1711,7 +1711,7 @@ static ptrdiff_t
 buffer_byte_to_line (Lisp_Object obj, ptrdiff_t byte)
 {
   /* Line from start of the parse (for compatibility). */
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   ptrdiff_t lines = 0, end = PT_BYTE + byte;
 #ifdef EMACS_CORE
   size_t stop_byte;
@@ -1770,7 +1770,7 @@ usage: (json-parse-buffer &rest args) */)
   json_parse_args (nargs, args, &conf, true);
 
   struct json_parser p;
-  struct text_reader reader = text_reader_for (current_buffer);
+  struct text_reader reader = storage_reader_for (current_buffer);
   static const unsigned char empty;
   json_parser_init (&p, conf, &empty, &empty, &reader,
                     buffer_byte_to_pos, buffer_byte_to_line, Qnil);

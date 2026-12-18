@@ -2510,7 +2510,7 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
     {
       /* An unindexed source can alias the destination.  Consume both
          physical runs before the old layout is released.  */
-      struct text_reader reader = text_reader_for (input.buffer);
+      struct text_reader reader = storage_reader_for (input.buffer);
       const unsigned char *left = text_reader_at (&reader, input.byte);
       ptrdiff_t n = min (reader.end - input.byte, input.bytes);
       const unsigned char *right = n == input.bytes ? NULL

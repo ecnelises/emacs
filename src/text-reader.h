@@ -15,27 +15,18 @@ struct text_reader
   const unsigned char *data;
 };
 
+/* Buffer runs contain internal Emacs bytes, including byte8 escapes.
+   Callers needing Unicode must validate their input or obtain a strict
+   snapshot.  Merely requesting a run must not expand a private root.  */
 static inline struct text_reader
-text_reader_for (struct buffer *b)
+storage_reader_for (struct buffer *b)
 {
   return (struct text_reader) {
     .buffer = b,
 #ifdef EMACS_CORE
-    .root = buffer_text_rope (b),
+    .root = buffer_storage_rope (b),
 #endif
   };
-}
-
-/* For consumers of internal Emacs characters only.  Encoders and
-   Unicode services must keep using the strict text_reader_for.  */
-static inline struct text_reader
-storage_reader_for (struct buffer *b)
-{
-#ifdef EMACS_CORE
-  return (struct text_reader) { .buffer = b, .root = buffer_storage_rope (b) };
-#else
-  return text_reader_for (b);
-#endif
 }
 
 static inline const unsigned char *
@@ -96,7 +87,7 @@ text_reader_resume (struct text_reader *r, ptrdiff_t byte)
 #ifdef EMACS_CORE
   if (r->root)
     return text_reader_at (r, byte);
-  struct Lisp_Snapshot *s = buffer_text_snapshot (r->buffer);
+  struct Lisp_Snapshot *s = buffer_storage_snapshot (r->buffer);
   if (s)
     {
       if (byte < s->leaf_start || byte >= s->leaf_end)

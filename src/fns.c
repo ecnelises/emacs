@@ -4078,7 +4078,7 @@ static struct base64_input
 base64_region_input (ptrdiff_t start, ptrdiff_t end)
 {
   return (struct base64_input) {
-    .reader = text_reader_for (current_buffer), .resume = start, .end = end
+    .reader = storage_reader_for (current_buffer), .resume = start, .end = end
   };
 }
 
@@ -6490,7 +6490,7 @@ It should not be used for anything security-related.  See
   b = XBUFFER (buffer);
   sha1_init_ctx (&ctx);
 
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   for (ptrdiff_t pos = BEG_BYTE; pos < BUF_Z_BYTE (b); pos = reader.end)
     {
       const unsigned char *data = text_reader_at (&reader, pos);
@@ -6517,7 +6517,7 @@ characters.  */ )
     nsberror (buffer_or_name);
 
   struct buffer *b = XBUFFER (buffer);
-  struct text_reader reader = text_reader_for (b);
+  struct text_reader reader = storage_reader_for (b);
   size_t lines, longest, content;
 #ifdef EMACS_CORE
   if (reader.root)

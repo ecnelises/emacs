@@ -1321,13 +1321,46 @@ Unicode snapshot shares a validated slice. Its cache belongs to this
 revision. A restriction containing any escape yields nil. The full
 private root never enters the snapshot API.
 
-`text_reader_for` remains strict for consumers requiring Unicode.
-Character encoders, decoders and coding detectors can use
-`storage_reader_for` to interpret byte escapes. A writable address request expands the
-private version and drops its handle. Pinned conversions, unindexed
-sources and some buffer-to-buffer operations can still take that path. `internal--buffer-view-deferred-p` continues
+All buffer run readers now start with `storage_reader_for`. A resumed
+live read also checks for a newly published private version. The old
+`text_reader_for` could expand a private version while returning exactly
+the same internal bytes. A run carries no guarantee of valid UTF-8.
+Unicode services must request a strict snapshot or validate their input.
+JSON still checks string encoding and counts error lines from point.
+XML and HTML receive the same bounded byte stream through libxml2.
+Base64 maps escapes back to octets. Hashing counts the original bytes
+and line statistics use the complete storage index.
+
+A writable address request expands the private version and drops its
+handle. Pinned conversions, unindexed sources and some buffer-to-buffer
+operations can still take that path. `internal--buffer-view-deferred-p` continues
 to test for a current Unicode root without a writable view. Its nil
 result does not imply that a raw address is already available.
+
+The following Terminal benchmark uses a fresh buffer for each trial.
+A small accessible prefix precedes LF, 100 MiB of supplementary Han
+and one escaped byte. The line and hash queries ignore narrowing.
+The other three commands process only the prefix. Use the current
+harness with both builds and libxml2 enabled.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-mixed-readers 100)'
+```
+
+| Operation | 54edb715f54 median (ms) | Storage reader median (ms) |
+| --- | ---: | ---: |
+| Line statistics | 6.660 | 0.002 |
+| Buffer hash | 75.685 | 71.894 |
+| JSON array | 0.797 | 0.004 |
+| XML element | 0.822 | 0.022 |
+| Base64 encode | 16.901 | 0.013 |
+
+On macOS arm64 all 15 original trials recorded writable materialization.
+None of the new trials did. Each median covers three calls excluding
+setup and GC. Hashing still reads the whole document. The short parser
+and codec trials measure the cost of accessing a small range, with
+Base64 also replacing that range.
 
 On macOS ARM64 Terminal, insert byte 255 at the midpoint of a buffer
 of U+20000, check both neighbors and delete the byte. Record the

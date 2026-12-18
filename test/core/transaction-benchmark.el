@@ -804,6 +804,44 @@ With BINARY-SOURCE use ASCII runs and a unibyte input."
                          (* 1000 (float-time (time-subtract restored done)))
                          shared copied)))))))
 
+(defun core-benchmark-mixed-readers (mib)
+  "Measure readers with an escaped byte and MIB MiB outside the selection."
+  (require 'cf-emacs-refactoring)
+  (let ((chunk (make-string (ash 1 18) ?𠀀))
+        (jank-profiler-enabled t))
+    (dolist (op '(lines hash json xml base64))
+      (let ((text (pcase op ('json "[42]") ('xml "<p>x</p>") (_ "abc")))
+            (copies 0) samples)
+        (dotimes (_ 3)
+          (with-temp-buffer
+            (insert text "\n")
+            (dotimes (_ mib) (insert chunk))
+            (insert (byte-to-string 255))
+            (narrow-to-region 1 (1+ (length text)))
+            (goto-char 1)
+            (garbage-collect)
+            (unless (internal--buffer-view-deferred-p t) (error "Missing private root"))
+            (jank-profiler-reset)
+            (let* ((start (current-time))
+                   (value (pcase op
+                            ('lines (buffer-line-statistics))
+                            ('hash (buffer-hash))
+                            ('json (json-parse-buffer))
+                            ('xml (libxml-parse-xml-region 1 (point-max)))
+                            ('base64 (base64-encode-region 1 (point-max) t)))))
+              (push (* 1000 (float-time (time-since start))) samples)
+              (when (assq 'rope-materialize (jank-profiler-summary))
+                (setq copies (1+ copies)))
+              (unless (pcase op
+                        ('lines (equal (car value) 2))
+                        ('hash (= (length value) 40))
+                        ('json (equal value [42]))
+                        ('xml (equal value '(p nil "x")))
+                        ('base64 (equal (buffer-string) "YWJj")))
+                (error "Unexpected %s result" op)))))
+        (princ (format "%s %d MiB %.3f ms materializations=%d/3\n"
+                       op mib (cadr (sort samples #'<)) copies))))))
+
 (defun core-benchmark-buffer-swap (mib &optional mixed)
   "Swap MIB MiB of supplementary Han with an empty indexed buffer.
 With MIXED append one escaped byte to the source."
