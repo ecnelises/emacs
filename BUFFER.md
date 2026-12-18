@@ -1405,7 +1405,7 @@ the change adds or removes a newline.
 The editor runs the before-change hook only after finding a match. It
 builds the successor from the post-hook root, records undo against that
 root and publishes without updating the writable layout.
-The logical gap stays at its old position. The new root is available to after-change
+The published version has no split. The new root is available to after-change
 hooks and later splices. Dense rewrites can still copy every leaf.
 Sparse matches still record undo individually.
 
@@ -6630,7 +6630,8 @@ that cost for eligible UTF-8. The measurements above predate the removal of init
 Direct splices remove the reservation immediately. For remaining
 large layouts, GC checks the base buffer once for all indirect views.
 With a current full Unicode root, it can drop the allocation entirely.
-Point, gap position, markers and the modification tick stay unchanged.
+Point, markers and the modification tick stay unchanged. A surviving
+raw allocation keeps its split position.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
 byte length. The default target is 10% of the end byte position clamped
@@ -7462,3 +7463,41 @@ Binary and unindexed writers still use two physical runs separated by
 reserved space. Converting a deferred Unicode root to writable binary
 text still requires a full byte view. Removing the character field does
 not change that cost.
+
+## Raw allocation lifetime
+
+The shared text owns a single `buffer_raw_view`. Its pointer, mapping
+size, byte split and spare capacity are cleared together on release or
+transfer to a Rope. Publishing a full Unicode snapshot drops the old
+layout even on the first capture. Partial captures keep inaccessible
+text intact. An empty buffer may still hold staged decoder input.
+
+Ordinary restoration builds one contiguous run. A raw splice requests
+the split and capacity at allocation time so it can write directly into
+the reserved space. The allocator publishes the bounds only after
+copying the old bytes and setting the sentinels. Binary writes and
+unindexed input still require a mutable view.
+
+Rebuild the editor and dump together. Internal Elisp tests that need
+the old split must call `internal--buffer-raw-layout` before capture.
+A deferred view reports the unrestricted end and zero spare bytes.
+Use `internal--buffer-view-deferred-p` to distinguish this from a live
+contiguous allocation. Public Elisp and Scheme APIs are unchanged.
+
+Run the same benchmark script against both Terminal binaries.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-gap-capture 16)'
+```
+
+On macOS the 16 MiB midpoint capture copied zero payload bytes in
+all trials. At `9d9a9a2d26b`, the diagnostic reported (2097153 . 2000).
+The new result is (4194305 . 0). Median capture time over three trials
+was 6.624 ms before and 6.625 ms after. Median explicit restoration was
+0.063 ms before and 0.058 ms after. A version without page padding
+took 0.437 ms to restore. Large raw multibyte growth on macOS now
+rounds the spare space after the edit to a page boundary when possible.
+This lets both mapped runs use page copies after the split disappears.
+Later changes can still break alignment. The benchmark verifies the
+entire restored string outside the timed interval.

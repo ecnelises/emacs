@@ -301,13 +301,21 @@
                (root (internal--buffer-snapshot))
                (ms (* 1000 (float-time (time-since start)))))
           (unless (and (= (buffer-size) (ash mib 18))
-                       (= split (point) (car (internal--buffer-raw-layout)))
+                       (= split (point))
+                       (internal--buffer-view-deferred-p)
                        (equal (internal--snapshot-copy-text root (- split 2) split)
                               "𠀀𠀀"))
             (error "Invalid split capture"))
-          (princ (format "capture %d MiB %.3f ms copied=%d deferred=%S\n"
-                         mib ms (internal--snapshot-copied-bytes root)
-                         (internal--buffer-view-deferred-p))))))))
+          (let* ((layout (internal--buffer-raw-layout))
+                 (restore (current-time)))
+            (internal--materialize-buffer-view)
+            (let ((elapsed (* 1000 (float-time (time-since restore)))))
+              (unless (and (equal layout (internal--buffer-raw-layout))
+                           (equal (buffer-string) (internal--snapshot-copy-text root)))
+                (error "Invalid restored text"))
+              (princ (format "capture %d MiB %.3f ms copied=%d layout=%S restore=%.3f ms\n"
+                             mib ms (internal--snapshot-copied-bytes root)
+                             layout elapsed)))))))))
 
 (defun core-benchmark-new-buffers (count action)
   "Create COUNT temporary buffers and measure initial capacity and ACTION."

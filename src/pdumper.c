@@ -2813,22 +2813,16 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
     {
       eassert (base_offset == ctx->obj_offset);
 
+      /* Cold text contains only logical bytes and one end sentinel.  */
+      out->own_text.raw = (struct buffer_raw_view) {0};
       if (BUFFER_LIVE_P (buffer) && BUF_Z_BYTE (buffer) != BEG_BYTE)
         {
-          dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.beg);
-	  dump_remember_cold_op (ctx, COLD_OP_BUFFER,
-				 make_lisp_ptr ((void *) in_buffer,
-						Lisp_Vectorlike));
+          out->own_text.raw.split_byte = buffer->own_text.z_byte;
+          dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.raw.beg);
+          dump_remember_cold_op (ctx, COLD_OP_BUFFER,
+                                 make_lisp_ptr ((void *) in_buffer,
+                                                Lisp_Vectorlike));
         }
-      else
-        out->own_text.beg = NULL;
-
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-      out->own_text.mapped_bytes = 0;
-#endif
-      /* Cold text contains only logical bytes and one end sentinel.  */
-      out->own_text.gpt_byte = buffer->own_text.z_byte;
-      out->own_text.gap_size = 0;
       DUMP_FIELD_COPY (out, buffer, own_text.z);
       DUMP_FIELD_COPY (out, buffer, own_text.z_byte);
       DUMP_FIELD_COPY (out, buffer, own_text.modiff);
@@ -3465,7 +3459,7 @@ dump_cold_buffer (struct dump_context *ctx, Lisp_Object data)
     error ("buffer too large");
   dump_remember_fixup_ptr_raw
     (ctx,
-     buffer_offset + dump_offsetof (struct buffer, own_text.beg),
+     buffer_offset + dump_offsetof (struct buffer, own_text.raw.beg),
      ctx->offset);
   /* Do not mutate the source or expand a deferred root for dumping.  */
   unsigned char block[8192];

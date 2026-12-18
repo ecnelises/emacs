@@ -175,23 +175,25 @@ struct ts_linecol
   ptrdiff_t col;
 };
 
-/* This data structure describes the actual text contents of a buffer.
-   It is shared between indirect buffers and their base buffer.  */
-
-struct buffer_text
+/* Only a live raw allocation has a split or spare bytes.  A zero
+   initializer represents the absence of a writable view.  */
+struct buffer_raw_view
   {
-    /* NULL before the first raw address request in an empty buffer,
-       or while the entire nonempty text is owned by the Rope.  */
     unsigned char *beg;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
     /* Page-rounded allocation size, zero for malloc and dumped text.  */
     size_t mapped_bytes;
 #endif
+    ptrdiff_t split_byte;
+    ptrdiff_t spare;
+  };
 
-    ptrdiff_t z;		/* Char pos of end of buffer.  */
-    ptrdiff_t gpt_byte;		/* Byte pos of gap in buffer.  */
-    ptrdiff_t z_byte;		/* Byte pos of end of buffer.  */
-    ptrdiff_t gap_size;		/* Size of buffer's gap.  */
+/* Shared between indirect buffers and their base buffer.  */
+struct buffer_text
+  {
+    struct buffer_raw_view raw;
+    ptrdiff_t z;                 /* Character position of buffer end.  */
+    ptrdiff_t z_byte;            /* Byte position of buffer end.  */
     modiff_count modiff;	/* This counts buffer-modification events
 				   for this buffer.  It is increased
 				   logarithmically to the extent of the
