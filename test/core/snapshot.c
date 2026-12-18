@@ -1980,6 +1980,38 @@ substitution (void)
 }
 
 static int
+raw_decode (void)
+{
+  size_t n = EMACS_ROPE_BLOCK_BYTES / 2, allocated;
+  unsigned char *data = malloc (n + 4);
+  CHECK (data);
+  memset (data, 255, n - 1);
+  memcpy (data + n - 1, "\r\n\200\r\n", 5);
+  struct emacs_rope *raw = emacs_rope_storage_from_raw (
+    data, n + 4, EMACS_UTF8_LF, &allocated);
+  struct emacs_rope *dos = emacs_rope_storage_from_raw (
+    data, n + 4, EMACS_UTF8_CRLF, &allocated);
+  free (data);
+  CHECK (raw && dos && emacs_rope_has_byte8 (dos));
+  CHECK (!emacs_rope_decode_crlf (raw, &allocated));
+  CHECK (!emacs_rope_slice (raw, 0, n + 4, &allocated));
+  struct emacs_rope *slice = emacs_rope_storage_slice (raw, 1, n + 4, &allocated);
+  emacs_rope_release (raw);
+  CHECK (slice);
+  struct emacs_rope *decoded = emacs_rope_storage_decode_crlf (slice, &allocated);
+  emacs_rope_release (slice);
+  CHECK (decoded && emacs_rope_end (decoded).character == n + 1);
+  CHECK (emacs_rope_end (dos).character == n + 2);
+  CHECK (emacs_rope_common_edge (dos, 1, decoded, 0, n + 1, false) == n + 1);
+  unsigned char tail[6];
+  CHECK (emacs_rope_materialize (decoded, 2 * n - 6, 2 * n, tail));
+  CHECK (!memcmp (tail, "\301\277\n\300\200\n", 6));
+  emacs_rope_release (dos);
+  emacs_rope_release (decoded);
+  return 0;
+}
+
+static int
 decode_crlf (void)
 {
   const size_t block = EMACS_ROPE_BLOCK_BYTES;
@@ -2293,6 +2325,8 @@ main (void)
   failure = encode_ascii ();
   if (failure)
     return failure;
+  failure = raw_decode ();
+  if (failure) return failure;
   failure = decode_crlf ();
   if (failure)
     return failure;

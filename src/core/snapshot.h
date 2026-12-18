@@ -166,6 +166,16 @@ struct emacs_rope *emacs_rope_compose (const struct emacs_rope *source,
    resulting root survives release of SOURCE, including partial leaves.  */
 struct emacs_rope *emacs_rope_slice (const struct emacs_rope *source,
                                     size_t start, size_t end, size_t *allocated);
+/* Editor-only slices and newline conversion preserve byte escapes.
+   External raw input maps each high byte to a single escaped scalar.
+   The caller resolves automatic line endings before conversion.  */
+struct emacs_rope *emacs_rope_storage_slice (const struct emacs_rope *,
+                                            size_t, size_t, size_t *allocated);
+struct emacs_rope *emacs_rope_storage_decode_crlf (const struct emacs_rope *,
+                                                  size_t *allocated);
+struct emacs_rope *emacs_rope_storage_from_raw (const unsigned char *, size_t,
+                                               enum emacs_utf8_eol,
+                                               size_t *allocated);
 /* New owner for a whole storage index, preserving byte escapes.  */
 struct emacs_rope *emacs_rope_storage_share (const struct emacs_rope *,
                                             size_t *allocated);

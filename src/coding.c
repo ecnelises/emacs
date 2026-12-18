@@ -8589,12 +8589,12 @@ normalize_utf8_rope (struct Lisp_Snapshot *part, int eol)
       struct emacs_rope *old = part->rope;
       size_t extra;
       if (eol == EOL_SEEN_CRLF)
-        part->rope = emacs_rope_decode_crlf (old, &extra);
+        part->rope = emacs_rope_storage_decode_crlf (old, &extra);
       else
         {
           const unsigned char cr = '\r', lf = '\n';
           size_t first, after;
-          part->rope = emacs_rope_substitute (old, 0, emacs_rope_end (old).byte,
+          part->rope = emacs_rope_storage_substitute (old, 0, emacs_rope_end (old).byte,
                                               &cr, &lf, 1, &first, &after, &extra);
         }
       emacs_rope_release (old);
@@ -8704,7 +8704,7 @@ decoded_region_slice (struct coding_system *coding, struct text_reader *reader,
   Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
   if (!NILP (CODING_ATTR_POST_READ (attrs))
       || !NILP (get_translation_table (attrs, false, NULL))
-      || (coding->src_multibyte
+      || (coding->src_multibyte && coding->decoder != decode_coding_raw_text
           && !detection_has_only_characters (&input, coding->src_bytes))
       || !preserves_unicode_region (coding, &input))
     return Qnil;
@@ -8715,8 +8715,10 @@ decoded_region_slice (struct coding_system *coding, struct text_reader *reader,
   struct Lisp_Snapshot *part
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   size_t allocated;
-  part->rope = emacs_rope_slice (reader->root, from - BEG,
-                                 from - BEG + coding->src_chars, &allocated);
+  /* Raw text already has its final byte escapes.  Preserve those
+     without exporting the slice as a public Unicode version.  */
+  part->rope = emacs_rope_storage_slice (reader->root, from - BEG,
+                                         from - BEG + coding->src_chars, &allocated);
   if (!part->rope)
     memory_full (coding->src_bytes);
   allocated += normalize_utf8_rope (part, eol);
@@ -8833,6 +8835,50 @@ decode_unicode_fragment (struct coding_system *coding, ptrdiff_t from,
     }
   record_conversion_result (coding, r.decoded_text
                             ? CODING_RESULT_INVALID_SRC : CODING_RESULT_SUCCESS);
+  return fragment;
+}
+
+/* Convert external bytes directly into private leaves.  Borrow string
+   storage only after destination hooks and allocation have finished.  */
+static Lisp_Object
+decode_raw_fragment (struct coding_system *coding)
+{
+  Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
+  if (!coding->src_bytes || coding->src_multibyte || !coding->dst_multibyte
+      || !NILP (CODING_ATTR_POST_READ (attrs))
+      || !NILP (get_translation_table (attrs, false, NULL)))
+    return Qnil;
+  struct Lisp_Snapshot *part
+    = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
+  coding_set_source (coding);
+  ptrdiff_t n = coding->src_bytes;
+  enum emacs_utf8_eol format = region_eol_format (coding);
+  bool hold = format == EMACS_UTF8_CRLF && !(coding->mode & CODING_MODE_LAST_BLOCK)
+    && coding->source[n - 1] == '\r';
+  n -= hold;
+  if (format == EMACS_UTF8_AUTO)
+    {
+      struct detection_input input = { .data = coding->source };
+      int seen = detect_eol (&input, n, coding_category_raw_text, true);
+      if (seen != EOL_SEEN_NONE)
+        adjust_coding_eol_type (coding, seen);
+      format = seen == EOL_SEEN_CRLF ? EMACS_UTF8_CRLF
+        : seen == EOL_SEEN_CR ? EMACS_UTF8_CR : EMACS_UTF8_LF;
+    }
+  size_t allocated;
+  part->rope = emacs_rope_storage_from_raw (coding->source, n, format, &allocated);
+  if (!part->rope)
+    memory_full (n);
+  Lisp_Object fragment = detached_snapshot (part, allocated);
+  coding->produced_char = part->characters;
+  coding->produced = part->bytes;
+  coding->consumed = coding->src_bytes;
+  coding->consumed_char = n;
+  coding->carryover_bytes = hold;
+  if (hold)
+    coding->carryover[0] = '\r';
+  record_conversion_result (coding, hold ? CODING_RESULT_INSUFFICIENT_SRC
+                                         : CODING_RESULT_SUCCESS);
   return fragment;
 }
 
@@ -9170,8 +9216,9 @@ decode_coding_object (struct coding_system *coding,
             && !STRING_MULTIBYTE (src_object) && to_byte <= SBYTES (src_object))
            || (NILP (src_object) && stage_output))
     {
-      fragment = decode_unicode_fragment (coding, from, from_byte, to, to_byte,
-                                          dst_object);
+      fragment = raw_text_coding_system_p (coding)
+        ? decode_raw_fragment (coding)
+        : decode_unicode_fragment (coding, from, from_byte, to, to_byte, dst_object);
       if (!NILP (fragment))
         record_gc_roots (&fragment, 1);
     }

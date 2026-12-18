@@ -2521,13 +2521,22 @@ emacs_rope_storage_substitute (const emacs_rope *source, size_t start, size_t en
 
 emacs_rope *
 emacs_rope_decode_crlf (const emacs_rope *source, size_t *allocated)
+{
+  *allocated = 0;
+  return emacs_rope_has_byte8 (source) ? nullptr
+    : emacs_rope_storage_decode_crlf (source, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_decode_crlf (const emacs_rope *source, size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!source || source->index.mixed ())
+    if (!source)
       return nullptr;
     const auto &index = source->index;
     auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = index.mixed ();
     size_t retained = 0;
     for (size_t slot = 0; slot < index.size (); ++slot)
       {
@@ -2658,6 +2667,14 @@ emacs_rope_slice (const emacs_rope *source, size_t start, size_t end,
 {
   const emacs_rope_piece piece {nullptr, start, end};
   return emacs_rope_compose (source, &piece, 1, allocated);
+}
+
+emacs_rope *
+emacs_rope_storage_slice (const emacs_rope *source, size_t start, size_t end,
+                          size_t *allocated)
+{
+  const emacs_rope_piece piece {nullptr, start, end};
+  return compose (source, &piece, 1, allocated, true);
 }
 
 emacs_rope *
@@ -3191,13 +3208,17 @@ escape_block (unsigned char *out, Bytes bytes, size_t size)
 // SIZE includes one extra byte per high input byte.  Callers
 // bound the external run to half a leaf before measuring it.
 static bool
-append_escaped_block (emacs_rope &result, Bytes input, size_t size)
+append_escaped_block (emacs_rope &result, Bytes input, size_t size,
+                      emacs_utf8_eol eol = EMACS_UTF8_LF)
 {
   auto data = std::make_shared_for_overwrite<unsigned char[]> (size);
   escape_block (data.get (), input, size);
   result.copied += size;
   if (size != 2 * input.size ())
-    return result.index_leaf (std::move (data), size);
+    {
+      size_t used = normalize_endings (data.get (), size, eol);
+      return result.index_leaf (std::move (data), used);
+    }
 
   // All bytes were escaped, so every character occupies two bytes
   // and no newline is possible.  No second scan is needed.
@@ -3219,6 +3240,39 @@ append_escaped_block (emacs_rope &result, Bytes input, size_t size)
                    {0, n, n, n}, uint32_t (input.size ()), true});
   return true;
 }
+
+emacs_rope *
+emacs_rope_storage_from_raw (const unsigned char *data, size_t bytes,
+                             emacs_utf8_eol eol, size_t *allocated)
+try
+  {
+    *allocated = 0;
+    if ((!data && bytes) || bytes > SIZE_MAX / 2 || eol == EMACS_UTF8_AUTO)
+      return nullptr;
+    auto result = std::make_unique<emacs_rope> ();
+    result->allow_byte8 = result->local = true;
+    while (bytes)
+      {
+        size_t n = std::min (bytes, block / 2);
+        // Keep the pair together but leave a final lone CR untouched.
+        if (eol == EMACS_UTF8_CRLF && n < bytes && data[n - 1] == '\r'
+            && data[n] == '\n')
+          --n;
+        size_t high = std::count_if (data, data + n,
+                                     [] (unsigned char c) { return c >= 0x80; });
+        if (!append_escaped_block (*result, {data, n}, n + high, eol))
+          return nullptr;
+        data += n;
+        bytes -= n;
+      }
+    *allocated = result->allocation ();
+    return result.release ();
+  }
+catch (...)
+  {
+    *allocated = SIZE_MAX;
+    return nullptr;
+  }
 
 emacs_rope *
 emacs_rope_storage_encode_fragment (const emacs_rope *source, size_t start, size_t end,

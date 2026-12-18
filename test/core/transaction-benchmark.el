@@ -1153,6 +1153,42 @@ With MIXED append one escaped byte to the source."
             (princ (format "%d MiB %s median %.3f ms materialized=%d/5\n"
                            mib fn (nth 2 (sort samples #'<)) events))))))))
 
+(defun core-benchmark-mixed-raw-decode (mib)
+  "Decode MIB MiB with escaped bytes and one CRLF per MiB."
+  (let* ((raw (unibyte-char-to-multibyte 255))
+         (unit (ash 1 20))
+         (gc-cons-threshold most-positive-fixnum))
+    (dolist (kind '(region string))
+      (let* ((block (if (eq kind 'region)
+                        (concat (string raw) (make-string 262143 ?𠀀) "\r\n")
+                      (concat (unibyte-string 255) (make-string (- unit 3) ?x)
+                              "\r\n")))
+             (bytes (when (eq kind 'string)
+                      (apply #'concat (make-list mib block))))
+             (size (* mib (1- (length block))))
+             samples)
+        (with-temp-buffer
+          (unless bytes (dotimes (_ mib) (insert block)))
+          (let ((source (current-buffer)))
+            (dotimes (_ 3)
+              (with-temp-buffer
+                (insert "[]")
+                (goto-char 2)
+                (garbage-collect)
+                (let* ((target (current-buffer))
+                       (start (current-time))
+                       (result (if bytes
+                                   (decode-coding-string bytes 'raw-text-dos nil target)
+                                 (with-current-buffer source
+                                   (decode-coding-region 1 (point-max) 'raw-text-dos target)))))
+                  (push (* 1000 (float-time (time-since start))) samples)
+                  (unless (and (= size result (- (buffer-size) 2))
+                               (= (char-after 2) raw)
+                               (= (char-before (1- (point-max))) ?\n)
+                               (internal--buffer-view-deferred-p t))
+                    (error "Incorrect %s decode %S" kind result)))))))
+        (princ (format "%s %d MiB %.3f ms\n" kind mib (nth 1 (sort samples #'<))))))))
+
 (defun core-benchmark-raw-region (mib codec)
   "Decode MIB MiB of Unicode with one CRLF per MiB using CODEC."
   (let* ((block (concat (make-string 262143 ?𠀀) "ab\r\n"))

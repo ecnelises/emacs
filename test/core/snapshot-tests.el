@@ -3161,6 +3161,31 @@
             (should (= 4 (decode-coding-region 1 (point-max) 'raw-text-dos target)))))
         (should (equal text (buffer-string)))))))
 
+(ert-deftest core-snapshot-raw-mixed-slice ()
+  (dolist (codec '(raw-text raw-text-unix raw-text-mac raw-text-dos no-conversion))
+    (let* ((bytes (concat (unibyte-string 255 0) (make-string 16381 ?a)
+                          "\r\n" (unibyte-string 128) "\r\r\n\r"))
+           (body (string-to-multibyte bytes))
+           (expected (string-to-multibyte (decode-coding-string bytes codec))))
+      (dolist (region '(nil t))
+        (with-temp-buffer
+          (insert "前" (if region (propertize body 'old t) "") "\n後")
+          (narrow-to-region 2 (- (point-max) 2))
+          (goto-char 2)
+          (buffer-enable-undo)
+          (let* ((m (copy-marker 2 t))
+                 (size (if region
+                           (decode-coding-region 2 (point-max) codec)
+                         (decode-coding-string bytes codec nil (current-buffer)))))
+            (should (= size (length expected)))
+            (should (equal-including-properties expected (buffer-string)))
+            (should (internal--buffer-view-deferred-p t))
+            (should-not (internal--buffer-snapshot))
+            (unless region (should (= m (point-max))))
+            (primitive-undo 1 buffer-undo-list)
+            (should (equal (buffer-string) (if region body "")))
+            (when region (should (get-text-property 2 'old)))))))))
+
 (ert-deftest core-snapshot-raw-slice ()
   ;; Split CRLF at a leaf boundary.  The final CR is followed by an LF
   ;; outside the accessible range and must be treated independently.

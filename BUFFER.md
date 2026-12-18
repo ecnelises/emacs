@@ -4705,6 +4705,34 @@ out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   --eval "(dolist (m '(1 16 100)) (dolist (c '(raw-text-unix raw-text-dos raw-text)) (core-benchmark-raw-region m c)))"
 ```
 
+### Private raw-text decoding
+
+A multibyte raw-text region can contain both Unicode scalars and
+escaped bytes. Keep a private slice of the pinned version across
+destination hooks. CRLF conversion trims or rebuilds only affected
+leaves. CR substitution accepts escapes too. Strict snapshot operations
+continue to reject mixed output. Unibyte strings and external process
+blocks instead expand high bytes directly into private leaves, keeping
+CRLF together at the 16 KiB input boundary. A nonfinal DOS block
+retains a trailing CR in the decoder for the next delivery. Custom
+post-read conversion, unindexed sources and unibyte destinations can
+still require the work buffer. The Elisp and Scheme APIs are unchanged.
+
+On macOS ARM64 Terminal, median ms of three fresh destinations, comparing
+the a5f12343088 executable with private raw decoding. Each MiB contains
+one escaped 255 and CRLF surrounded by supplementary Han in a region
+or ASCII in an external byte string. These are sparse EOL workloads.
+
+| MiB | Region before / after | String before / after |
+| ---: | ---: | ---: |
+| 1 | 0.655 / 0.028 | 1.293 / 0.151 |
+| 16 | 13.958 / 0.353 | 23.852 / 2.859 |
+| 100 | 92.460 / 2.300 | 140.659 / 17.649 |
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el --eval "(mapc #'core-benchmark-mixed-raw-decode '(1 16 100))"
+```
+
 ### UTF-8 region decoding
 
 For `utf-8-unix` the editor can take a detached slice of the current
