@@ -10,7 +10,8 @@
   replayed validated sample-bytes mixed-switches scroll-copies scroll-pixels
   backgrounds decorations cursors backdrop-pixels scroll-written scroll-requested color-glyphs
   compared-tiles band-tiles partial-repeats texture-creates texture-hits async-flushes wave-replays retained-tiles
-  seed-bytes paint-tiles changed-tiles surface-tiles full-paints full-repairs spare-uses spare-ready glyph-draws visible)
+  seed-bytes paint-tiles changed-tiles surface-tiles full-paints full-repairs spare-uses spare-ready glyph-draws
+  fill-batches style-slots style-reuses visible)
 
 (defun core-metal-report-glyphs (label before after)
   "Report completed scene work between BEFORE and AFTER."

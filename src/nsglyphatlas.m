@@ -65,6 +65,8 @@ static NSString *const shader =
 @implementation EmacsGlyphPage
 @end
 
+enum { waveKeys = 8, waveSlots = 1 + 8 * 6 / 4 };
+
 @implementation EmacsGlyphAtlas
 {
   id<MTLRenderPipelineState> pipeline, solidPipeline, patternPipeline, colorPipeline;
@@ -73,14 +75,22 @@ static NSString *const shader =
   EmacsGlyphPage *current;
   NSUInteger allocations;
   size_t marginBudget, fillBudget;
+  struct emacs_wave_tile lastWave[2];
+  /* Only a complete, byte-identical style is reusable across calls.
+     A second use earns an immutable Metal buffer.  Bound new resource
+     creation separately from the frame's glyph page budget.  */
+  vector_uint4 waveStyles[waveKeys][waveSlots];
+  NSUInteger waveSizes[waveKeys], waveNext, waveAllocations;
+  id<MTLBuffer> waveBuffers[waveKeys];
   NSMutableData *scratch;
 }
 
 - (void)beginFrame
 {
-  allocations = 0;
+  allocations = waveAllocations = 0;
   _glyphDraws = _backdropPixels = _colorGlyphs = 0;
   marginBudget = fillBudget = 256 * 1024;
+  lastWave[0].period = lastWave[1].period = 0;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device colorSpace:(CGColorSpaceRef)space
@@ -546,6 +556,70 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
   return YES;
 }
 
+/* The glyph pipeline also uses fragment index zero.  Rebind a retained
+   table when an intervening glyph run separates matching underlines.  */
+- (id<MTLBuffer>)waveBuffer:(const vector_uint4 *)styles slots:(NSUInteger)count
+                      stats:(struct emacs_fill_stats *)stats
+{
+  if (!styles[0].w || count > waveSlots || 1 + styles[0].z * styles[0].w / 4 != count)
+    return nil;
+  size_t bytes = count * sizeof *styles;
+  for (NSUInteger i = 0; i < waveKeys; ++i)
+    if (waveSizes[i] == count && !memcmp (waveStyles[i], styles, bytes))
+      {
+        if (waveBuffers[i])
+          {
+            ++stats->style_reuses;
+            return waveBuffers[i];
+          }
+        if (waveAllocations >= 2)
+          return nil;
+        ++waveAllocations;
+        waveBuffers[i] = [pipeline.device newBufferWithBytes:styles length:bytes
+                                                     options:MTLResourceStorageModeShared];
+        return waveBuffers[i];
+      }
+  // The command buffer retains any evicted resource it still needs.
+  NSUInteger slot = waveNext++ % waveKeys;
+  waveBuffers[slot] = nil;
+  waveSizes[slot] = count;
+  memcpy (waveStyles[slot], styles, bytes);
+  return nil;
+}
+
+/* Metal copies inline bytes at encoding time.  A subsequent batch can
+   reuse both arrays without touching any in-flight command.  */
+- (void)encodeFills:(const struct quad *)batch count:(NSUInteger)n
+             styles:(const vector_uint4 *)styles slots:(NSUInteger)patterns
+               size:(MTLSize)size encoder:(id<MTLRenderCommandEncoder>)encoder
+              stats:(struct emacs_fill_stats *)stats
+{
+  _Static_assert (EMACS_MAX_REGIONS * sizeof *styles <= 4096, "inline style limit");
+  _Static_assert (EMACS_MAX_REGIONS * sizeof *batch <= 4096, "inline quad limit");
+  if (n)
+    {
+      ++stats->batches;
+      vector_float2 extent = {size.width, size.height};
+      [encoder setRenderPipelineState:patterns ? patternPipeline : solidPipeline];
+      if (patterns)
+        {
+          size_t hits = stats->style_reuses;
+          id<MTLBuffer> buffer = [self waveBuffer:styles slots:patterns stats:stats];
+          if (stats->style_reuses == hits)
+            stats->style_slots += patterns;
+          if (buffer)
+            [encoder setFragmentBuffer:buffer offset:0 atIndex:0];
+          else
+            [encoder setFragmentBytes:styles length:sizeof *styles * patterns atIndex:0];
+        }
+      [encoder setScissorRect:(MTLScissorRect){0, 0, size.width, size.height}];
+      [encoder setVertexBytes:batch length:sizeof *batch * n atIndex:0];
+      [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
+                  vertexCount:4 instanceCount:n];
+    }
+}
+
 /* Consecutive solid commands share one draw.  The pixel budget spans
    all batches in a frame, including those separated by glyphs.  */
 - (struct emacs_fill_stats)drawFills:(const struct emacs_scene_fill *)fills
@@ -567,24 +641,37 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
         continue;
       fillBudget -= area;
       uint32_t value = fills[i].bgra;
-      if (fills[i].kind == EMACS_FILL_WAVE)
+      struct emacs_wave_tile tile;
+      vector_uint4 style;
+      size_t slots = 0;
+      BOOL wave = fills[i].kind == EMACS_FILL_WAVE;
+      BOOL dashed = fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES;
+      if (wave)
         {
-          struct emacs_wave_tile tile;
           uint32_t period = fills[i].period;
-          size_t slots = (size_t)period * r.height / 4;
-          if (!patternPipeline || patterns + 1 + slots > EMACS_MAX_REGIONS
-              || !emacs_regions_add_wave (regions, r, period, pixels, stride, &tile))
+          struct emacs_wave_tile *previous = &lastWave[period / 4 - 1];
+          if (!patternPipeline)
             continue;
-          value = patterns++;
-          styles[value] = (vector_uint4){patterns, 0, period, r.height};
-          memcpy (styles + patterns, tile.pixels, slots * sizeof *styles);
-          patterns += slots;
+          if (r.width < 2 * period)
+            {
+              if (!emacs_regions_add_wave_crop (regions, r, period, pixels, stride,
+                                                 previous, &tile))
+                continue;
+            }
+          else
+            {
+              if (!emacs_regions_add_wave (regions, r, period, pixels, stride, &tile))
+                continue;
+              *previous = tile;
+            }
+          style = (vector_uint4){0, 0, period, r.height};
+          slots = (size_t)period * r.height / 4;
         }
-      else if (fills[i].kind == EMACS_FILL_DOTS || fills[i].kind == EMACS_FILL_DASHES)
+      else if (dashed)
         {
           size_t first = regions->count;
           uint32_t gap, segment = fills[i].period / 2;
-          if (!patternPipeline || patterns >= EMACS_MAX_REGIONS
+          if (!patternPipeline
               || !emacs_regions_add_pattern (regions, r, value, segment,
                                               pixels, stride, &gap))
             continue;
@@ -600,12 +687,44 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
               ++stats.decorations;
               continue;
             }
-          /* Opaque colors have alpha 255.  Indices have a zero high byte.  */
-          styles[patterns] = (vector_uint4){value, gap, segment, 0};
-          value = patterns++;
+          style = (vector_uint4){value, gap, segment, 0};
         }
       else if (!emacs_regions_add_solid (regions, r, value, pixels, stride))
         continue;
+
+      if (wave || dashed)
+        {
+          /* Skip tile payloads when comparing headers.  Wave offsets
+             are local to this upload, so compare the actual pixels.  */
+          size_t index = 0;
+          while (index < patterns)
+            {
+              vector_uint4 old = styles[index];
+              if (old.z == style.z && old.w == style.w
+                  && (wave ? !memcmp (styles + index + 1, tile.pixels,
+                                       slots * sizeof *styles)
+                           : old.x == style.x && old.y == style.y))
+                break;
+              index += 1 + old.z * old.w / 4;
+            }
+          if (index == patterns)
+            {
+              if (patterns + 1 + slots > EMACS_MAX_REGIONS)
+                {
+                  [self encodeFills:batch count:n styles:styles slots:patterns
+                               size:size encoder:encoder stats:&stats];
+                  n = patterns = index = 0;
+                }
+              if (wave)
+                {
+                  style.x = index + 1;
+                  memcpy (styles + index + 1, tile.pixels, slots * sizeof *styles);
+                }
+              styles[index] = style;
+              patterns += 1 + slots;
+            }
+          value = index;
+        }
       batch[n++] = (struct quad){r.x, r.y, value, r.width, r.height};
       switch (fills[i].kind)
         {
@@ -617,18 +736,8 @@ rasterize_color (CTFontRef font, CGFloat scale, CGGlyph glyph, unsigned phase,
         case EMACS_FILL_CURSOR: ++stats.cursors; break;
         }
     }
-  if (n)
-    {
-      vector_float2 extent = {size.width, size.height};
-      [encoder setRenderPipelineState:patterns ? patternPipeline : solidPipeline];
-      if (patterns)
-        [encoder setFragmentBytes:styles length:sizeof *styles * patterns atIndex:0];
-      [encoder setScissorRect:(MTLScissorRect){0, 0, size.width, size.height}];
-      [encoder setVertexBytes:batch length:sizeof *batch * n atIndex:0];
-      [encoder setVertexBytes:&extent length:sizeof extent atIndex:1];
-      [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0
-                  vertexCount:4 instanceCount:n];
-    }
+  [self encodeFills:batch count:n styles:styles slots:patterns
+               size:size encoder:encoder stats:&stats];
   return stats;
 }
 @end

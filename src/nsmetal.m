@@ -386,7 +386,8 @@ static NSUInteger repairErrors;
            @(comparedTiles), @(bandTiles), @(partialRepeats),
            @(textureCreates), @(textureHits), @(asyncFlushes), @(waveReplays), @(retainedTiles),
            @(seedBytes), @(paintTiles), @(changedTiles), @(surfaceTiles),
-           @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil), @(glyphDraws)];
+           @(fullPaints), @(fullRepairs), @(spareUses), @(spare != nil), @(glyphDraws),
+           @(solid.batches), @(solid.style_slots), @(solid.style_reuses)];
 }
 
 static struct emacs_surface_layout
@@ -924,6 +925,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
               fills.backgrounds += batch.backgrounds;
               fills.decorations += batch.decorations;
               fills.cursors += batch.cursors;
+              fills.batches += batch.batches;
+              fills.style_slots += batch.style_slots;
+              fills.style_reuses += batch.style_reuses;
               firstFill = stop;
             }
           if (i == length || regions.count == EMACS_MAX_REGIONS)
@@ -1092,6 +1096,9 @@ trace_time (struct jank_frame trace, CFTimeInterval host, CFTimeInterval time)
           self->solid.backgrounds += fills.backgrounds;
           self->solid.decorations += fills.decorations;
           self->solid.cursors += fills.cursors;
+          self->solid.batches += fills.batches;
+          self->solid.style_slots += fills.style_slots;
+          self->solid.style_reuses += fills.style_reuses;
         }
       if (ok && trace.id && !feedback)
         jank_finish_frame (&self->traces, trace.id, JANK_METAL_ABANDONED, jank_clock (), 0);

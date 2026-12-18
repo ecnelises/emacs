@@ -7944,6 +7944,86 @@ The extra rectangles may increase blit counts. These measurements
 cover replay eligibility and pixels only. The source surface still
 validates ink, and long mixed lines can fall back to surface copies.
 
+### Metal underline styles and short wave crops
+
+Each ordered group of fills now shares identical pattern styles. A
+wave key includes the period, row count and every sampled BGRA value.
+A dash or dot key includes its two colors and segment length. When the
+128-slot inline table fills, the atlas encodes the current instances
+before reusing the arrays. Reservations and the pixel budget remain
+frame-wide. The 128-region limit is unchanged.
+
+A wave shorter than two periods can reuse the last verified long tile
+at the same scale in the current frame. The region planner checks every
+visible pixel against a single horizontal phase and vertical offset.
+It rejects transparency, mismatches and overlaps. A short crop cannot
+seed another match. The crop source resets at each frame boundary.
+Cocoa still supplies the reference pixels and the unclaimed surface.
+Independent Metal generation of antialiased coverage remains open.
+
+A glyph run changes the fragment buffer binding between fills. For a
+single wave style the atlas keeps eight recent byte keys across draws.
+On a second occurrence it can allocate an immutable shared Metal buffer,
+up to two allocations per frame. Later hits rebind the exact bytes. The
+command buffer retains evicted buffers until completion. A failed or
+over-budget allocation uses inline bytes. The GPU resource cache never
+authorizes a crop or skips validation against the current pixels.
+
+The private test probe appends fill batch, uploaded style slot and
+reused style buffer counts after glyph draws and before visibility.
+Use the matching `test/core/cocoa-metal.el` accessors. Rebuild native
+clients of `emacs_wave_tile` and `emacs_fill_stats` with their headers.
+No public Elisp or Scheme changes are required.
+
+Run the current fixture with Metal API validation. It compares the
+complete offscreen BGRA readback including untouched pixels, changes a
+single pixel per period and evicts a buffer before command submission.
+The core test covers 2,688 short crops at 1x and 2x with padded strides,
+including every phase, height and vertical offset. Each case also
+checks a collision and a corrupted final pixel.
+
+```sh
+ctest --test-dir out/core -R '^core\.regions$'
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-atlas
+MTL_DEBUG_LAYER=1 cmake --build out/cocoa --target check-cocoa-metal
+```
+
+For the old atlas, compile the same fixture with the current core and
+add only the two counters to the old draw call. The new coverage
+assertion fails as expected after the old command buffer completes.
+
+```sh
+d=$(mktemp -d)
+git show 1f9e7661e97:src/nsglyphatlas.m |
+  sed '/setRenderPipelineState:patterns/i\
+      ++stats.batches; stats.style_slots += patterns;
+' > "$d/before.m"
+clang -O3 -DNDEBUG -Isrc -Isrc/core -fobjc-arc "$d/before.m" test/core/glyph-atlas.m \
+  out/cocoa/libemacs_core.a -lc++ -framework Cocoa -framework CoreText \
+  -framework Metal -o "$d/before"
+MTL_DEBUG_LAYER=1 "$d/before"
+```
+
+| Offscreen case | Accepted before / after | Uploaded 16-byte slots before / after | Draws before / after |
+| --- | ---: | ---: | ---: |
+| Ten identical waves and twelve dots | 20 / 22 | 128 / 14 | 1 / 1 |
+| Twenty-four distinct waves | 9 / 24 | 117 / 312 | 1 / 3 |
+| Thirteen-pixel crop of a 2x wave | 0 / 1 | 0 / 7 | 0 / 1 |
+
+For the editor experiment use the [wave redraw command](#reusing-wave-strokes)
+with `(message nil)` before the measurement. The full-height strip
+includes the echo area, so startup messages containing different
+build paths otherwise change its hash. Compare with a build that
+always uses inline bytes in `encodeFills` by replacing the call to
+`waveBuffer:slots:stats:` with `nil`. Both variants use the new batching.
+In inline / cached / cached / inline order the main-thread medians
+were 5.399 / 5.565 / 5.677 / 5.472 ms on macOS arm64. All four runs
+produced the same strip hash, 336 decorations and 693 fill batches
+over 21 redraws. Uploaded slots fell from 4,368 to 26 with 334 buffer
+reuses. This measures payload passed to Metal, excluding allocation
+padding and driver traffic. The cached runs were slightly slower on
+the main thread. Visible frame latency and presentation remain unverified.
+
 ### Atlas coverage for composed text and default cells
 
 The mac-ct producer now records automatically composed monochrome

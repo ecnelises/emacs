@@ -45,11 +45,22 @@ bool emacs_regions_add_pattern (struct emacs_regions *, struct emacs_pixel_rect,
 
 /* One four-point wave period at 1x or 2x.  The first column is
    anchored at the candidate's left edge.  Only visible rows are stored.  */
-struct emacs_wave_tile { uint32_t pixels[8 * 6]; };
+struct emacs_wave_tile
+{
+  uint32_t pixels[8 * 6];
+  uint32_t period, height;
+};
 bool emacs_regions_add_wave (struct emacs_regions *, struct emacs_pixel_rect,
                              uint32_t period,
                              const unsigned char *pixels, size_t stride,
                              struct emacs_wave_tile *tile);
+
+/* Match a short crop against an earlier verified period.  Rebase its
+   rows and phase to the crop.  Failure leaves TILE and PLAN unchanged.  */
+bool emacs_regions_add_wave_crop (struct emacs_regions *, struct emacs_pixel_rect,
+                                  uint32_t period, const unsigned char *pixels,
+                                  size_t stride, const struct emacs_wave_tile *source,
+                                  struct emacs_wave_tile *tile);
 
 /* INK has already passed coverage validation.  Reserve OUTER only if
    its margins are solid.  Charge the scan even when a pixel differs.  */

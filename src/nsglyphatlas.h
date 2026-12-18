@@ -9,7 +9,11 @@
 #include "core/glyph-scene.h"
 _Static_assert (sizeof (struct emacs_scene_glyph) == 12, "geometry keys must have no padding");
 
-struct emacs_fill_stats { size_t backgrounds, decorations, cursors; };
+struct emacs_fill_stats
+{
+  size_t backgrounds, decorations, cursors;
+  size_t batches, style_slots, style_reuses;
+};
 
 @interface EmacsGlyphAtlas : NSObject
 /* One immutable target space per layer.  NULL uses device RGB.  */

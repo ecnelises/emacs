@@ -1041,6 +1041,9 @@
 
 (defun core-cocoa-measure-wave-replay ()
   "Measure forced redraws of long decorated runs in an atlas window."
+  ;; The full-height sample includes the echo area.  Clear load messages
+  ;; that may contain different build paths before the first redraw.
+  (message nil)
   (save-window-excursion
     (delete-other-windows)
     (with-temp-buffer
@@ -1065,6 +1068,11 @@
         (princ (format "Wave redraw median %.3f ms, %d GPU decorations\n"
                        (nth 10 (sort times #'<))
                        (- (core-metal-decorations after) (core-metal-decorations before)))
+               'external-debugging-output)
+        (princ (format "Wave frame fills %d batches %d style slots %d reuses\n"
+                       (- (core-metal-fill-batches after) (core-metal-fill-batches before))
+                       (- (core-metal-style-slots after) (core-metal-style-slots before))
+                       (- (core-metal-style-reuses after) (core-metal-style-reuses before)))
                'external-debugging-output)
         (princ (format "Wave replays %d errors %d pixels %s\n"
                        (- (core-metal-wave-replays after) (core-metal-wave-replays before))

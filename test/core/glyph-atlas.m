@@ -293,8 +293,7 @@ exercise (void)
                    stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
   CHECK (stats.decorations == 4 && regions.count == 10);
 
-  /* Nine 2x tiles use 117 style slots.  The tenth cannot fit, but
-     eleven more dots still can.  Solids use no style slots.  */
+  /* Repeated waves and dots should need only two styles.  */
   struct emacs_scene_fill full[23];
   for (unsigned i = 0; i < 10; ++i)
     {
@@ -313,10 +312,58 @@ exercise (void)
   expected[112][0] = full[22].bgra;
   stats = [atlas drawFills:full count:23 pixels:(const unsigned char *)expected
                    stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
-  CHECK (stats.decorations == 20 && stats.cursors == 1 && regions.count == 31);
-  for (unsigned y = 94; y < 100; ++y)
-    memset (expected[y], 0, 16 * sizeof (uint32_t));
-  expected[111][0] = expected[111][1] = 0;
+  size_t repeated = stats.decorations, cursors = stats.cursors;
+  size_t repeated_slots = stats.style_slots, repeated_batches = stats.batches;
+
+  /* Distinct styles require several inline uploads in the same pass.
+     The last tile also seeds a narrow crop in another draw call.  */
+  struct emacs_scene_fill unique[24];
+  for (unsigned i = 0; i < 24; ++i)
+    {
+      unsigned left = 24 + i % 12 * 18, top = 40 + i / 12 * 6;
+      unique[i] = (struct emacs_scene_fill){{left, top, 16, 6}, 0xff000000, EMACS_FILL_WAVE, 8};
+      for (unsigned y = 0; y < 6; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+          expected[top + y][left + x] = 0xff010000 + i * 256 + 16 * y + x % 8;
+    }
+  stats = [atlas drawFills:unique count:24 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  size_t distinct = stats.decorations;
+  size_t distinct_slots = stats.style_slots, distinct_batches = stats.batches;
+  struct emacs_scene_fill narrow = {{31, 60, 13, 3}, 0xff000000, EMACS_FILL_WAVE, 8};
+  for (unsigned y = 0; y < 3; ++y)
+    for (unsigned x = 0; x < 13; ++x)
+      expected[60 + y][31 + x] = 0xff010000 + 23 * 256 + 16 * (y + 2) + (x + 3) % 8;
+  stats = [atlas drawFills:&narrow count:1 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+  printf ("Wave coverage repeated=%zu distinct=%zu narrow=%zu regions=%zu\n",
+          repeated, distinct, stats.decorations, regions.count);
+  size_t short_count = stats.decorations;
+  printf ("Wave uploads repeated=%zu/%zu distinct=%zu/%zu slots/batches\n",
+          repeated_slots, repeated_batches, distinct_slots, distinct_batches);
+  [atlas beginFrame];
+  struct emacs_regions empty = {.width = width, .height = height};
+  stats = [atlas drawFills:&narrow count:1 pixels:(const unsigned char *)expected
+                   stride:sizeof expected[0] size:size regions:&empty encoder:encoder];
+  size_t stale = stats.decorations + empty.count;
+  /* The third occurrence rebinds the second's immutable buffer.  A
+     one-pixel change per period must miss.  Evict the original before
+     committing to check the lifetime of the encoded resource.  */
+  size_t reused = 0, uploaded = 0;
+  for (unsigned i = 0; i < 12; ++i)
+    {
+      unsigned left = 24 + 18 * i;
+      struct emacs_scene_fill line = {{left, 70, 16, 6}, 0xff000000, EMACS_FILL_WAVE, 8};
+      for (unsigned y = 0; y < 6; ++y)
+        for (unsigned x = 0; x < 16; ++x)
+          expected[70 + y][left + x] = 0xff550000 + 16 * y + x % 8
+            + (i >= 3 && y == 5 && x % 8 == 7 ? i * 256 : 0);
+      stats = [atlas drawFills:&line count:1 pixels:(const unsigned char *)expected
+                       stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
+      reused += stats.style_reuses;
+      uploaded += stats.style_slots;
+    }
+  size_t beforeMixed = regions.count;
   /* Gaps include both already drawn pixels and transparent holes.
      The first and last ink runs are cropped in backing coordinates.  */
   struct emacs_scene_fill mixed[] = {
@@ -338,7 +385,7 @@ exercise (void)
     }
   stats = [atlas drawFills:mixed count:5 pixels:(const unsigned char *)expected
                    stride:sizeof expected[0] size:size regions:&regions encoder:encoder];
-  printf ("Mixed gaps %zu decorations, %zu rectangles\n", stats.decorations, regions.count - 31);
+  printf ("Mixed gaps %zu decorations, %zu rectangles\n", stats.decorations, regions.count - beforeMixed);
   [encoder endEncoding];
   id<MTLBuffer> result = [device newBufferWithLength:sizeof expected
                                             options:MTLResourceStorageModeShared];
@@ -352,7 +399,10 @@ exercise (void)
   [command waitUntilCompleted];
   CHECK (command.status == MTLCommandBufferStatusCompleted);
   CHECK (stats.decorations == 3 && stats.cursors == 1 && stats.backgrounds == 1);
-  CHECK (regions.count == 40);
+  CHECK (!stale && short_count == 1 && regions.count == 79);
+  CHECK (reused == 1 && uploaded == 11 * 13);
+  CHECK (repeated == 22 && cursors == 1 && repeated_slots == 14 && repeated_batches == 1);
+  CHECK (distinct == 24 && distinct_slots == 312 && distinct_batches == 3);
 
   expected[4][8] = 0;
   CHECK (!memcmp (expected, result.contents, sizeof expected));

@@ -171,8 +171,59 @@ emacs_regions_add_wave (emacs_regions *plan, emacs_pixel_rect r, uint32_t period
     }
   if (!varied || !emacs_regions_add (plan, r))
     return false;
+  sample.period = period;
+  sample.height = r.height;
   *tile = sample;
   return true;
+}
+
+bool
+emacs_regions_add_wave_crop (emacs_regions *plan, emacs_pixel_rect r, uint32_t period,
+                             const unsigned char *pixels, size_t stride,
+                             const emacs_wave_tile *source, emacs_wave_tile *tile)
+{
+  if (!source || !tile || !pixels || (period != 4 && period != 8)
+      || source->period != period || source->height > period / 4 * 3
+      || r.height > source->height || r.width >= 2 * period
+      || !fits (*plan, r) || stride / 4 < plan->width
+      || stride > SIZE_MAX / plan->height || plan->count >= EMACS_MAX_REGIONS)
+    return false;
+
+  // A window edge can remove either slope and any number of rows.
+  // Match a single phase for the entire crop, including partial cycles.
+  // No new style can be inferred from this short sample alone.
+  const auto *base = pixels + size_t (r.y) * stride + size_t (r.x) * 4;
+  auto matches = [&] (size_t top, size_t phase) {
+    for (size_t y = 0; y < r.height; ++y)
+      {
+        const auto *row = source->pixels + (top + y) * period;
+        for (size_t x = 0; x < r.width; ++x)
+          {
+            uint32_t value;
+            std::memcpy (&value, base + y * stride + x * 4, 4);
+            if ((value >> 24) != 255 || value != row[(phase + x) % period])
+              return false;
+          }
+      }
+    return true;
+  };
+  for (size_t top = 0; top + r.height <= source->height; ++top)
+    for (size_t phase = 0; phase < period; ++phase)
+      if (matches (top, phase))
+        {
+          if (!emacs_regions_add (plan, r))
+            return false;
+          emacs_wave_tile crop {};
+          crop.period = period;
+          crop.height = r.height;
+          for (size_t y = 0; y < r.height; ++y)
+            for (size_t x = 0; x < period; ++x)
+              crop.pixels[y * period + x]
+                = source->pixels[(top + y) * period + (phase + x) % period];
+          *tile = crop;
+          return true;
+        }
+  return false;
 }
 
 bool

@@ -106,6 +106,39 @@ main (void)
           CHECK (tile.pixels[y * period + x] == image[2 + y][3 + x]);
       CHECK (!emacs_regions_add_wave (&plan, wave, period, pixels, stride, &tile));
       CHECK (plan.count == 1 && !check_cover (&plan));
+      CHECK (tile.period == period && tile.height == wave.height);
+      struct emacs_wave_tile short_tile = {0};
+      for (unsigned top = 0; top < wave.height; ++top)
+        for (unsigned h = 1; top + h <= wave.height; ++h)
+          for (unsigned phase = 0; phase < period; ++phase)
+            for (unsigned w = 1; w < 2 * period; ++w)
+              {
+                plan.count = 0;
+                struct emacs_pixel_rect part = {3 + phase, 2 + top, w, h};
+                CHECK (emacs_regions_add_wave_crop (&plan, part, period, pixels, stride,
+                                                    &tile, &short_tile));
+                CHECK (short_tile.period == period && short_tile.height == h);
+                for (unsigned y = 0; y < h; ++y)
+                  for (unsigned x = 0; x < period; ++x)
+                    CHECK (short_tile.pixels[y * period + x]
+                           == image[part.y + y][part.x + x]);
+                CHECK (!emacs_regions_add_wave_crop (&plan, part, period, pixels, stride,
+                                                     &tile, &short_tile));
+                CHECK (plan.count == 1 && !check_cover (&plan));
+                plan.count = 0;
+                image[part.y + h - 1][part.x + w - 1] ^= 0x10000;
+                short_tile.height = 0;
+                CHECK (!emacs_regions_add_wave_crop (&plan, part, period, pixels, stride,
+                                                     &tile, &short_tile));
+                CHECK (!plan.count && !short_tile.height);
+                image[part.y + h - 1][part.x + w - 1] ^= 0x10000;
+              }
+      struct emacs_pixel_rect narrow = {3, 2, 3, 2};
+      CHECK (!emacs_regions_add_wave_crop (&plan, narrow, 12, pixels, stride, &tile, &short_tile));
+      CHECK (!emacs_regions_add_wave_crop (&plan, narrow, period, pixels, 0, &tile, &short_tile));
+      CHECK (!emacs_regions_add_wave_crop (&plan, narrow, period, pixels, stride, NULL, &short_tile));
+      CHECK (!emacs_regions_add_wave_crop (&plan, wave, period, pixels, stride, &tile, &short_tile));
+      CHECK (!plan.count);
       for (unsigned h = 1; h < wave.height; ++h)
         {
           plan.count = 0;
