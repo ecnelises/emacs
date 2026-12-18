@@ -53,6 +53,9 @@ BOOL emacs_metal_record (EmacsMetalRecorder *runs, EmacsMetalPresenter *presente
 - (BOOL)scroll:(IOSurfaceRef)writer move:(struct emacs_scroll_blit)move
         writes:(uint64_t)bands stepWrites:(uint64_t)stepWrites another:(BOOL)another
          trace:(struct emacs_scroll_trace *)trace;
+/* Resolve any outstanding read lock.  Only YES yields a complete
+   writer for submission.  NO may return a partially repaired writer
+   to the cache with its remaining stale tiles recorded.  */
 - (BOOL)recordChanges:(IOSurfaceRef)writer bands:(uint64_t)bands
                 clips:(const struct emacs_damage *)clips
                scroll:(struct emacs_scroll_plan *)move

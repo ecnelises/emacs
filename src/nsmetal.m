@@ -116,7 +116,7 @@ static NSUInteger repairErrors;
   struct emacs_raster_cache *samples;
   NSUInteger replayed, validated;
   NSMapTable<id, NSMutableData *> *stale;
-  NSUInteger reused, copiedBytes, fullBytes, unchanged;
+  NSUInteger reused, copiedBytes, fullBytes, unchanged, partialRepeats;
   NSUInteger comparedTiles, bandTiles; /* Verification only.  */
   BOOL pending, failed, verify, cacheEnabled;
   struct jank_frame latestTrace;
@@ -277,7 +277,7 @@ static NSUInteger repairErrors;
            @(mixedSwitches), @(scrollCopies), @(scrollPixels),
            @(solid.backgrounds), @(solid.decorations), @(solid.cursors), @(backdropPixels),
            @(scrollWritten), @(scrollRequested), @(colorGlyphs),
-           @(comparedTiles), @(bandTiles)];
+           @(comparedTiles), @(bandTiles), @(partialRepeats)];
 }
 
 static struct emacs_surface_layout
@@ -478,6 +478,44 @@ surface_layout (IOSurfaceRef surface)
   return NO;
 }
 
+/* Input polling often redraws just the cursor after a scroll.  Compare
+   the repaired clips while the previous surface is still locked.  A
+   writer with identical output can go back to the pool as-is, provided
+   its unvisited tiles stay marked stale for the next acquisition.  */
+- (BOOL)recycleUnchanged:(IOSurfaceRef)writer bands:(uint64_t)bands
+                   clips:(const struct emacs_damage *)clips
+{
+  if (!repairReader || repairReader != latest || failed || !clips
+      || (bands & pendingBands))
+    return NO;
+
+  struct emacs_surface_layout layout = surface_layout (writer);
+  const void *previous = IOSurfaceGetBaseAddress (self.latestSurface);
+  const void *pixels = IOSurfaceGetBaseAddress (writer);
+  struct emacs_damage diff;
+  if (emacs_surface_diff_tiles (layout, previous, pixels, bands, clips, &diff))
+    return NO;
+
+  if (verify)
+    {
+      /* A full comparison may differ only in tiles still due for
+         repair.  This catches missed clips and incomplete stale masks.  */
+      emacs_surface_diff (layout, previous, pixels, UINT64_MAX, &diff);
+      for (unsigned i = 0; i < 64; ++i)
+        if (diff.rows[i] & ~remaining.rows[i])
+          {
+            repairErrors++;
+            return NO;
+          }
+    }
+  [stale setObject:[NSMutableData dataWithBytes:&remaining length:sizeof remaining]
+            forKey:(__bridge id)writer];
+  [self discardRepair];
+  unchanged++;
+  partialRepeats++;
+  return YES;
+}
+
 /* Compare final pixels instead of inferring writes from redisplay
    requests.  Every older surface accumulates the changes, even for
    frames coalesced before they reach the render queue.  */
@@ -486,6 +524,12 @@ surface_layout (IOSurfaceRef surface)
                scroll:(struct emacs_scroll_plan *)move
                 trace:(const struct emacs_scroll_trace *)trace after:(uint64_t)after
 {
+  if (repairReader)
+    {
+      if (!move->count && [self recycleUnchanged:writer bands:bands clips:clips])
+        return NO;
+      [self repairBands:UINT64_MAX writer:writer];
+    }
   struct emacs_scroll_plan proposed = *move;
   *move = (struct emacs_scroll_plan){0};
   IOSurfaceRef previous = self.latestSurface;

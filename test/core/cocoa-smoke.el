@@ -577,13 +577,28 @@
             (redisplay t)
             ;; Each changed viewport must reach the presenter before
             ;; the next event wait, even when the window is occluded.
+            (should (= (1+ offered) (core-metal-offered (core-cocoa-metal-probe))))
+            ;; Redraw the same cursor without waiting for a GPU completion.
+            ;; The next scroll must still see the latest complete frame.
+            (redisplay t)
             (should (= (1+ offered) (core-metal-offered (core-cocoa-metal-probe)))))
           (read-event nil nil 0.02))
         (let* ((after (core-cocoa-drain-atlas before))
                (copies (- (core-metal-scroll-copies after) (core-metal-scroll-copies before)))
                (pixels (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))))
-          (princ (format "Metal scroll %d copies, %d pixels\n" copies pixels)
-                 'external-debugging-output)
+          (let ((partial (- (core-metal-partial-repeats after)
+                            (core-metal-partial-repeats before))))
+            (princ (format "Metal scroll %d copies, %d pixels, %d partial repeats\n"
+                           copies pixels partial)
+                   'external-debugging-output)
+            (should (> partial 0)))
+          ;; Raw access must resolve all remaining stale tiles.  In
+          ;; verification mode this compares every row against the source.
+          (let ((raw (core-cocoa-metal-probe 'repeat)))
+            (should (= (core-metal-offered after) (core-metal-offered raw)))
+            (should (= (core-metal-partial-repeats after) (core-metal-partial-repeats raw)))
+            (should (= (1+ (core-metal-unchanged after)) (core-metal-unchanged raw)))
+            (should (zerop (core-metal-errors raw))))
           (should (> copies 0))
           (should (> pixels 0))
           (let ((written (- (core-metal-scroll-written after)

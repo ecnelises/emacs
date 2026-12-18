@@ -5421,6 +5421,48 @@ average and their median rose from 488.9 to 666.8 µs. This synthetic
 control excludes all painting between scrolls. It does not measure
 interactive latency.
 
+### Recycling a partially repaired surface after a cursor redraw
+
+Input polling can draw the cursor again just after a completed scroll.
+The editor still paints it, since other work might have erased part of
+the cursor. When the presenter holds the latest surface locked and the
+new drawing has precise clips, no scroll and no pending repairs in any
+touched band, it compares the painted tiles before restoring other bands.
+If they match, the writer returns to the cache with a copy of its
+remaining stale mask. Later edits merge damage into that mask until the
+writer is acquired again. The presenter releases the read lock and keeps
+the previous complete image and any pending submission. A changed clip,
+untracked writer or scroll follows the complete repair path.
+
+Verification also compares the entire writer with the previous image
+and checks that every difference belongs to an outstanding tile.
+The scroll test redraws a stationary cursor between forward and backward
+steps and then requests raw access. In verification mode the fixture
+observed 13 partial repeats and six GPU scroll copies. The private
+Cocoa test probe adds `partial-repeats` before visibility. Elisp and
+Scheme applications need no migration.
+
+Run `cmake --build out/cocoa --target bench-cocoa-scroll` on 855f8fe9026
+and twice with this change. Each Atlas trial requested 120 one-line
+scrolls at 597 × 508 points. All trials offered 120 frames, executed
+120 scroll blits and avoided buffer materialization. Repair bytes count
+only stale pixels copied on reuse. Repair P95 measures individual
+`cocoa-repair` spans, excluding combined repair and scroll.
+
+| Hz | Build | Repair bytes | Repair P95 µs | Main P95 ms | Draw to offer P95 ms |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 60 | Before | 48,488,448 | 90.875 | 1.923 | 0.932 |
+| 60 | After 1 | 16,406,528 | 7.709 | 3.685 | 0.978 |
+| 60 | After 2 | 13,072,384 | 7.917 | 1.881 | 0.897 |
+| 120 | Before | 50,692,096 | 93.375 | 3.237 | 0.878 |
+| 120 | After 1 | 15,792,128 | 8.209 | 2.923 | 0.779 |
+| 120 | After 2 | 15,136,768 | 7.375 | 3.079 | 0.827 |
+
+Both runs recycled 119 of 120 unchanged writers at 60 Hz and all 120
+at 120 Hz. Main-thread times varied, especially at 60 Hz. The display
+was asleep, so these results establish lower repair traffic only.
+Context acquisition, drawing and comparison still occur on each redraw.
+
 ### Combining writer repair with the first scroll
 
 A cached Metal writer can miss exactly the pixels about to be replaced
@@ -5428,9 +5470,10 @@ by a scroll. In atlas and verification modes the presenter can take
 ownership of the latest surface's read lock after a verified move
 matching the most recent single step. No pixel pointer is retained.
 Before painting a clip the layer restores all stale tiles in each
-intersecting band. Raw context access, an unsupported copy and the end
-of drawing require completing all remaining repairs. Failed context
-creation and generation teardown drop the lock without publishing.
+intersecting band. Raw context access, an unsupported copy and publication
+require completing all remaining repairs. A verified unchanged redraw
+can return to the cache with outstanding tiles. Failed context creation
+and generation teardown drop the lock without publishing.
 
 For a compatible first scroll, the C++ core omits a tile repair only
 if the scroll will overwrite the entire tile on every row. A destination

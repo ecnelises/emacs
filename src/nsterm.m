@@ -11942,7 +11942,6 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
   if (displaying && presenter)
     {
-      [self finishRepair];
       changed = [presenter recordChanges:currentSurface
                        bands:scanBands ? scanBands : UINT64_MAX
                        clips:scanBands && !rawWriter && !wholeBands ? &scanTiles : NULL

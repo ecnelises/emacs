@@ -144,6 +144,11 @@
     (core-scroll-breakdown events)
     (when before
       (let ((after (core-cocoa-metal-probe)))
+        (princ (format "Scroll partial-repeats=%d unchanged=%d errors=%d\n"
+                       (- (core-metal-partial-repeats after) (core-metal-partial-repeats before))
+                       (- (core-metal-unchanged after) (core-metal-unchanged before))
+                       (- (core-metal-errors after) (core-metal-errors before)))
+               'external-debugging-output)
         (princ (format "Scroll blits=%d pixels=%d repair=%d total=%d moved=%d requested=%d\n"
                        (- (core-metal-scroll-copies after) (core-metal-scroll-copies before))
                        (- (core-metal-scroll-pixels after) (core-metal-scroll-pixels before))
