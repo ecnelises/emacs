@@ -654,11 +654,15 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
             (princ (format "shared GiB diff %.3f ms\n" ms))))
       (kill-buffer source))))
 
-(defun core-benchmark-region-diff (mib mixed)
-  "Compare independent MIB MiB buffers differing at their midpoint."
+(defun core-benchmark-region-diff (mib mixed &optional binary-source)
+  "Compare independent MIB MiB buffers differing at their midpoint.
+With BINARY-SOURCE use ASCII runs and a unibyte input."
   (require 'cf-emacs-refactoring)
-  (let* ((chunk (make-string (ash 1 17) ?𠀀))
-         (edge (if mixed (string (unibyte-char-to-multibyte 255)) "前"))
+  (let* ((chunk (if binary-source (make-string (ash 1 19) ?x)
+                  (make-string (ash 1 17) ?𠀀)))
+         (edge (cond (binary-source (if mixed (byte-to-string 255) "!"))
+                     (mixed (string (unibyte-char-to-multibyte 255)))
+                     (t "前")))
          (mid (+ 2 (* mib (length chunk))))
          (jank-profiler-enabled t)
          (gc-cons-threshold most-positive-fixnum))
@@ -668,12 +672,17 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
             (with-temp-buffer
               (dolist (buf (list source (current-buffer)))
                 (with-current-buffer buf
+                  (when (and binary-source (eq buf source))
+                    (set-buffer-multibyte nil))
                   (insert edge)
                   (dotimes (_ mib) (insert chunk))
-                  (insert (if (eq buf source) "語a" "漢"))
+                  (insert (if binary-source
+                              (if (eq buf source) "ya" "z")
+                            (if (eq buf source) "語a" "漢")))
                   (dotimes (_ mib) (insert chunk))
                   (insert edge)
-                  (unless (internal--buffer-view-deferred-p t)
+                  (unless (or (and binary-source (eq buf source))
+                              (internal--buffer-view-deferred-p t))
                     (error "Expected Rope"))))
               (buffer-enable-undo)
               (let ((marker (copy-marker (+ mid 11))))
@@ -684,11 +693,12 @@ MIXED includes LF and variable-width scalars.  ONCE omits undo for RSS runs."
                        (ms (* 1000 (float-time (time-since start))))
                        (copy (assq 'rope-materialize (jank-profiler-summary))))
                   (unless (and ok (= marker (+ mid 12))
-                               (equal (buffer-substring mid (+ mid 2)) "語a")
+                               (equal (buffer-substring mid (+ mid 2))
+                                      (if binary-source "ya" "語a"))
                                (= (point-max) (with-current-buffer source (point-max))))
                     (error "Incorrect diff"))
-                  (princ (format "%d MiB mixed=%s %.3f ms materialized=%s\n"
-                                 mib mixed ms (and copy t))))))
+                  (princ (format "%d MiB mixed=%s binary-source=%s %.3f ms materialized=%s\n"
+                                 mib mixed binary-source ms (and copy t))))))
           (kill-buffer source))))))
 
 (defun core-benchmark-mixed-edit (mib op)

@@ -1234,7 +1234,9 @@ See [cross-buffer conversion measurements](BUFFER.md#copying-into-a-buffer-witho
 
 `replace-buffer-contents` and `replace-region-contents` can now compare
 live Unicode and escaped-byte versions directly. They skip equal
-prefixes and suffixes before allocating the diff workspace. If a timed
+prefixes and suffixes before allocating the diff workspace, including
+when either input is unibyte or lacks an index. A unibyte 255 matches
+an escaped byte 255. Decode Latin-1 first to match Unicode ÿ. If a timed
 comparison expires, a vector source now contributes only its specified
 range. Pass the buffer itself to request all accessible text. See
 [diff timings and memory](BUFFER.md#comparing-and-replacing-live-ranges).

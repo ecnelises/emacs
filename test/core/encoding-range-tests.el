@@ -118,6 +118,48 @@
               (should (equal (buffer-string) old)))))
       (kill-buffer source))))
 
+(ert-deftest core-rope-diff-binary-edges ()
+  (let* ((edge (concat (byte-to-string 255) (make-string 65545 ?a)
+                       (byte-to-string 128)))
+         (new (concat edge "yz" edge)))
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (insert "XXX" new "YYY")
+      (goto-char 40001)
+      (insert "!")
+      (delete-char -1)
+      (let ((source (current-buffer)))
+        (dolist (kind '(binary raw indexed))
+          (with-temp-buffer
+            (pcase kind
+              ('binary (set-buffer-multibyte nil))
+              ('raw (core-test-use-gap)))
+            (insert "[" edge "x" edge "]")
+            (goto-char 90000)
+            (insert "!")
+            (delete-char -1)
+            (narrow-to-region 2 (1- (point-max)))
+            (put-text-property 2 3 'face 'bold)
+            (buffer-enable-undo)
+            (let ((old (buffer-string))
+                  (mark (copy-marker 90000))
+                  (expected (if enable-multibyte-characters
+                                (string-to-multibyte new) new)))
+              (should (replace-region-contents
+                       2 (point-max) (vector source 4 (+ 4 (length new)))))
+              (should (equal (buffer-string) expected))
+              (should (eq (get-text-property 2 'face) 'bold))
+              (should (= mark 90001))
+              (primitive-undo 1 buffer-undo-list)
+              (should (equal (buffer-string) old)))))))))
+
+(ert-deftest core-rope-diff-byte8-is-not-latin1 ()
+  (let ((binary (unibyte-string 255)))
+    (with-temp-buffer
+      (insert "ÿabcdefghÿ")
+      (should (equal (internal--region-changes (concat binary "abcdefgh" binary))
+                     '([0 1 0 1] [9 10 9 10]))))))
+
 (ert-deftest core-rope-diff-timeout-vector ()
   (let ((source (generate-new-buffer " *diff-timeout*"))
         (prefix (make-string 65539 ?漢)))

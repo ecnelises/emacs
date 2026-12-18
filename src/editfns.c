@@ -3242,20 +3242,89 @@ copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, in
 }
 
 #ifdef EMACS_CORE
+/* Compare unindexed input using the same byte8 mapping as
+   diff_character.  Advance logical bytes independently on each side.  */
+static int
+diff_edge_char (struct text_reader *reader, ptrdiff_t *byte, bool backward)
+{
+  bool binary = NILP (BVAR (reader->buffer, enable_multibyte_characters));
+  if (backward)
+    {
+      const unsigned char *p = text_reader_previous (reader, byte);
+      return binary ? UNIBYTE_TO_CHAR (*p) : STRING_CHAR (p);
+    }
+  ptrdiff_t pos = 0;
+  int c = text_reader_next (reader, &pos, byte);
+  return binary ? UNIBYTE_TO_CHAR (c) : c;
+}
+
+static ptrdiff_t
+diff_reader_edge (struct context *ctx, ptrdiff_t *a, ptrdiff_t *b,
+                  ptrdiff_t length, bool backward)
+{
+  struct text_reader ra = storage_reader_for (ctx->a.buffer);
+  struct text_reader rb = storage_reader_for (ctx->b.buffer);
+  bool single = ctx->a.single_byte && ctx->b.single_byte;
+  ptrdiff_t matched = 0;
+  while (matched < length)
+    {
+      const unsigned char *pa = text_reader_at (&ra, *a - backward);
+      const unsigned char *pb = text_reader_at (&rb, *b - backward);
+      ptrdiff_t n = min (length - matched,
+                         min (backward ? *a - ra.start : ra.end - *a,
+                              backward ? *b - rb.start : rb.end - *b));
+      if (backward)
+        pa++, pb++;
+      ptrdiff_t i = 0;
+      /* Equal non-ASCII bytes can encode different characters when
+         just one side is binary.  Only skip whole ASCII words then.  */
+      while (n - i >= 8)
+        {
+          ptrdiff_t offset = backward ? -i - 8 : i;
+          uint64_t x, y;
+          memcpy (&x, pa + offset, sizeof x);
+          memcpy (&y, pb + offset, sizeof y);
+          if (x != y || (!single && (x & UINT64_C (0x8080808080808080))))
+            break;
+          i += 8;
+        }
+      *a += backward ? -i : i;
+      *b += backward ? -i : i;
+      matched += i;
+      if (i < n)
+        {
+          if (diff_edge_char (&ra, a, backward)
+              != diff_edge_char (&rb, b, backward))
+            break;
+          ++matched;
+        }
+    }
+  return matched;
+}
+
 /* Match the same initial diagonals as compareseq before sizing its
    workspace.  Return to C for interrupts and deadlines between runs.  */
 static ptrdiff_t
 diff_common_edge (struct context *ctx, ptrdiff_t a, ptrdiff_t b,
                   ptrdiff_t length, bool backward)
 {
+  bool indexed = ctx->a.root && ctx->b.root;
+  ptrdiff_t ba = 0, bb = 0;
+  if (!indexed && length)
+    {
+      ptrdiff_t end = backward ? length : 0;
+      ba = buf_charpos_to_bytepos (ctx->a.buffer, a + end);
+      bb = buf_charpos_to_bytepos (ctx->b.buffer, b + end);
+    }
   ptrdiff_t matched = 0;
   while (matched < length)
     {
       ptrdiff_t n = min (length - matched, 65536);
       ptrdiff_t offset = backward ? length - matched - n : matched;
-      ptrdiff_t step = emacs_rope_common_edge (
-        ctx->a.root, a - BEG + offset, ctx->b.root, b - BEG + offset,
-        n, backward);
+      ptrdiff_t step = indexed
+        ? emacs_rope_common_edge (ctx->a.root, a - BEG + offset,
+                                  ctx->b.root, b - BEG + offset, n, backward)
+        : diff_reader_edge (ctx, &ba, &bb, n, backward);
       matched += step;
       maybe_quit ();
       if (compareseq_early_abort (ctx))
@@ -3484,24 +3553,23 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
   ptrdiff_t total_a = size_a, total_b = size_b;
   bool expired = false;
 #ifdef EMACS_CORE
-  if (ctx.a.root && ctx.b.root)
-    {
-      ptrdiff_t prefix = diff_common_edge (&ctx, min_a, min_b,
-                                            min (size_a, size_b), false);
-      ptrdiff_t n = prefix < 0 ? 0 : min (size_a, size_b) - prefix;
-      ptrdiff_t suffix = diff_common_edge (&ctx, min_a + size_a - n,
-                                           min_b + size_b - n, n, true);
-      expired = prefix < 0 || suffix < 0;
-      if (expired)
-        size_a = size_b = 0;
-      else
-        {
-          size_a -= prefix + suffix;
-          size_b -= prefix + suffix;
-          ctx.beg_a += prefix;
-          ctx.beg_b += prefix;
-        }
-    }
+  {
+    ptrdiff_t prefix = diff_common_edge (&ctx, min_a, min_b,
+                                          min (size_a, size_b), false);
+    ptrdiff_t n = prefix < 0 ? 0 : min (size_a, size_b) - prefix;
+    ptrdiff_t suffix = diff_common_edge (&ctx, min_a + size_a - n,
+                                         min_b + size_b - n, n, true);
+    expired = prefix < 0 || suffix < 0;
+    if (expired)
+      size_a = size_b = 0;
+    else
+      {
+        size_a -= prefix + suffix;
+        size_b -= prefix + suffix;
+        ctx.beg_a += prefix;
+        ctx.beg_b += prefix;
+      }
+  }
 #endif
 
   ptrdiff_t diags = size_a + size_b + 3;

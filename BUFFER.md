@@ -2167,15 +2167,23 @@ with zero payload bytes copied into the published root.
 
 ## Comparing and replacing live ranges
 
-When both buffers have current storage roots, the editor first removes
+The editor first removes
 the common prefix and then the nonoverlapping common suffix from the
 comparison. This follows the same order as the first two loops of
-`compareseq`. The C++ reader skips identical spans by address and
+`compareseq`. With two roots the C++ reader skips identical spans by address and
 compares independent leaf spans by bytes. A mismatch inside a scalar
 excludes the whole character on either side, including a byte escape.
 Every 65,536 characters or sooner the C caller can quit or enforce the
 deadline. A timeout replaces the original destination range with exactly
 the requested source range, including vector bounds.
+
+If either root is missing, two storage readers walk the same edges by
+logical byte position. Each reader borrows only its current span until
+the next interrupt check. Equal eight-byte words count as eight
+characters when both sides are single-byte or the word is ASCII.
+Otherwise the readers decode individual characters, mapping high
+unibyte values to escaped bytes. The suffix starts at each range's
+own end, so the byte counts can differ even for identical characters.
 
 Only the remaining middle needs diagonals and change bitmaps. A bounded
 draft comparison can predecode that middle. For other comparisons the
@@ -2185,7 +2193,7 @@ When both accessible prefixes are ASCII, the cursor indexes bytes from
 the leaf origin. Draft results are relative to the original inputs.
 Before and after hooks still receive the original full replacement bounds.
 The working set can still scale with both input lengths when changes
-span the entire document or either root is missing.
+span the entire document. Independent equal inputs still need a linear scan.
 
 After the before-change hooks return, the editor checks both text
 revisions and verifies that the original ranges remain accessible.
@@ -2217,6 +2225,19 @@ not measured resident memory.
 | 1 MiB | Escaped | 10.744 | 0.030 |
 | 100 MiB | Unicode | 184.258 | 3.238 |
 | 100 MiB | Escaped | 2256.629 | 3.259 |
+
+With a unibyte source and 16 MiB of ASCII around a change from `z` to
+`ya`, the median of three runs
+fell from 107.709 ms at `0b62fc59011` to 1.761 ms. With byte 255 on
+both outer edges it fell from 108.781 ms to 1.520 ms. Neither run
+materialized a writable view. The requested diff workspace fell from
+about 516 MiB to 98 bytes. To compare, load the updated benchmark
+file with both Terminal executables.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(progn (core-benchmark-region-diff 16 nil t) (core-benchmark-region-diff 16 t t))'
+```
 
 A separate shared-storage trial doubled a single MiB ten times and
 compared two logical GiB documents with the same midpoint change. The
