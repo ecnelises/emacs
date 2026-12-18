@@ -6,6 +6,66 @@
 #include <cmath>
 #include <climits>
 
+emacs_terminal_scroll
+emacs_plan_terminal_scroll (const unsigned *before, const unsigned *after,
+                            const int *draw, int rows)
+{
+  if (rows < 2)
+    return {};
+
+  // A short uniform scroll retains at least half the region.  Check
+  // both directions before trying another distance.  Hashes guide the
+  // move only.  The editor still compares every resulting glyph row.
+  for (int distance = 1; distance <= std::min (8, rows / 2); ++distance)
+    for (int shift : {-distance, distance})
+      {
+        int start = std::max (shift, 0);
+        int end = rows + std::min (shift, 0);
+        // Allow changing headers and mode lines outside the scroll.
+        int top = 0, bottom = rows;
+        while (top < 2 && start < end && after[start] != before[start - shift])
+          ++start, ++top;
+        while (bottom > rows - 2 && start < end
+               && after[end - 1] != before[end - 1 - shift])
+          --end, --bottom;
+        if (end - start < rows / 2
+            || !std::equal (after + start, after + end, before + (start - shift)))
+          continue;
+
+        int64_t saved = 0;
+        for (int i = top; i < bottom; ++i)
+          {
+            if (before[i] != after[i])
+              saved += draw[i];
+            if (i < start || i >= end)
+              saved -= draw[i];
+          }
+        if (saved > 0)
+          return {shift, top, bottom - top, saved, false};
+      }
+
+  // A negative membership test is definitive even with collisions.
+  // Small regions are cheap enough for the general planner.
+  if (rows >= 32)
+    {
+      uint64_t seen[64] = {};
+      auto bucket = [] (unsigned h) { return (h ^ (h >> 12) ^ (h >> 24)) & 4095u; };
+      for (int i = 0; i < rows; ++i)
+        {
+          unsigned bit = bucket (before[i]);
+          seen[bit / 64] |= uint64_t {1} << (bit % 64);
+        }
+      for (int i = 0; i < rows; ++i)
+        {
+          unsigned bit = bucket (after[i]);
+          if (seen[bit / 64] & (uint64_t {1} << (bit % 64)))
+            return {};
+        }
+      return {0, 0, 0, 0, true};
+    }
+  return {};
+}
+
 void
 emacs_extend_terminal_damage (emacs_terminal_damage *plan, const uint8_t *cells,
                               size_t columns, size_t motion)

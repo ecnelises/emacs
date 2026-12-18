@@ -242,6 +242,51 @@
       (dolist (failure (reverse errors)) (insert (format "%S\n" failure))))
     (kill-emacs (if (or errors (< checked 2900)) 1 0))))
 
+(defun core-tty-scroll-output ()
+  "Scroll mixed-script rows past a changing mode line, then edit a retained row."
+  (let ((trace (make-temp-file "tty-shift-"))
+        (mode-line-format '("line %l  %p"))
+        (truncate-lines t))
+    (unwind-protect
+        (progn
+          (erase-buffer)
+          (dotimes (i (* 2 (frame-height)))
+            (insert (format "row %04d (defun 处理 (入力) 한글 👩‍💻)  value-%04d\n" i i)))
+          (goto-char 1)
+          (set-window-start nil 1)
+          (redraw-frame)
+          (redisplay t)
+          (dolist (distance '(1 -1 4 -4 8 -8))
+            (let* ((height (window-body-height))
+                   (count (abs distance))
+                   (first (if (> distance 0) height 0)))
+              (forward-line distance)
+              (set-window-start nil (point))
+              (force-mode-line-update)
+              (open-termscript trace)
+              (unwind-protect (redisplay t) (open-termscript nil))
+              (with-temp-buffer
+                (insert-file-contents-literally trace)
+                (goto-char 1)
+                (let (rows)
+                  (while (re-search-forward "row \\([0-9]+\\)" nil t)
+                    (push (string-to-number (match-string 1)) rows))
+                  (unless (equal (sort rows #'<) (number-sequence first (+ first count -1)))
+                    (error "Move %d wrote rows %S at height %d" distance rows height))))))
+          ;; An unchanged middle row must now refer to its original text.
+          (save-excursion
+            (forward-line 9)
+            (end-of-line)
+            (insert "EDIT"))
+          (open-termscript trace)
+          (unwind-protect (redisplay t) (open-termscript nil))
+          (with-temp-buffer
+            (insert-file-contents-literally trace)
+            (unless (and (string-search "EDIT" (buffer-string))
+                         (not (string-search "value-" (buffer-string))))
+              (error "Unexpected redraw after reversing scroll"))))
+      (delete-file trace))))
+
 (defun core-tty-scroll-margins ()
   "Keep the last usable row visible and scroll on the next row."
   (let ((scroll-conservatively 8))
@@ -332,6 +377,7 @@
                (core-tty-damage)
                (core-tty-wide-composition)
                (core-tty-emoji-layout)
+               (core-tty-scroll-output)
                (core-tty-scroll-margins)
                (core-tty-fill)
                "ok")
@@ -339,7 +385,7 @@
     (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
     (kill-emacs (if (equal result "ok") 0 1))))
 
-(defun core-tty-run (source entry &optional type columns)
+(defun core-tty-run (source entry &optional type columns rows)
   "Run the same executable interactively under a PTY with a bounded wait."
   (let ((process-environment (copy-sequence process-environment))
         (process-connection-type t)
@@ -352,10 +398,10 @@
           (setenv "LC_ALL" "en_US.UTF-8")
           (setenv "EMACS_TTY_OUTPUT" file)
           (setenv "COLUMNS" (number-to-string (or columns 80)))
-          (setenv "LINES" "24")
+          (setenv "LINES" (number-to-string (or rows 24)))
           (setq child (start-process "layout" nil exe "-Q" "-nw" "--no-splash"
                                      "-l" source "-f" entry))
-          (set-process-window-size child 24 (or columns 80))
+          (set-process-window-size child (or rows 24) (or columns 80))
           (let ((deadline (+ 15 (float-time))))
             (while (and (process-live-p child) (< (float-time) deadline))
               (accept-process-output nil 0.1)))

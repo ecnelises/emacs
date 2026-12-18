@@ -109,6 +109,20 @@ struct emacs_terminal_damage
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* A positive shift inserts blank rows at TOP.  ROWS includes the
+   newly exposed lines but excludes changing edge labels.  Saved is the net
+   number of columns avoided before paying terminal control costs.
+   Disjoint proves no row can be reused.  Otherwise zero shift requests
+   general planning.  */
+struct emacs_terminal_scroll
+{
+  int shift, top, rows;
+  int64_t saved;
+  bool disjoint;
+};
+struct emacs_terminal_scroll emacs_plan_terminal_scroll (
+  const unsigned *before, const unsigned *after, const int *draw, int rows);
+
 /* Append consecutive cells to a zero-initialized plan.  A cluster may
    straddle calls.  Merge gaps costing at most MOTION columns.  */
 void emacs_extend_terminal_damage (struct emacs_terminal_damage *plan,

@@ -5796,6 +5796,57 @@ write_matrix (struct frame *f, bool inhibit_id_p, bool updating_menu_p)
 	write_row (f, i, updating_menu_p);
 }
 
+#if defined EMACS_CORE && !defined HAVE_ANDROID
+/* Handle a single vertical translation before allocating the general
+   edit matrix.  Return true if no further scroll planning is needed.  */
+static bool
+try_terminal_scroll (struct frame *f, int top, int rows,
+                     const unsigned *before, const unsigned *after,
+                     const int *draw)
+{
+  for (int i = 0; i < rows; ++i)
+    if (draw[i] == SCROLL_INFINITY)
+      return false;  /* A disabled row must stay where it is.  */
+
+  struct emacs_terminal_scroll plan
+    = emacs_plan_terminal_scroll (before, after, draw, rows);
+  if (!plan.shift)
+    return plan.disjoint;
+
+  top += plan.top;
+  rows = plan.rows;
+  int index = FRAME_TOTAL_LINES (f) - rows;
+  int first = (plan.shift > 0 ? FRAME_INSERT_COST (f) : FRAME_DELETE_COST (f))[index];
+  int next = (plan.shift > 0 ? FRAME_INSERTN_COST (f) : FRAME_DELETEN_COST (f))[index];
+  int64_t overhead = 2LL * FRAME_SCROLL_REGION_COST (f) + first
+    + (eabs (plan.shift) - 1LL) * next;
+  if (plan.saved <= overhead)
+    return false;
+
+  USE_SAFE_ALLOCA;
+  int *source;
+  SAFE_NALLOCA (source, 1, rows);
+  char *retained = SAFE_ALLOCA (rows);
+  for (int dest = 0; dest < rows; ++dest)
+    {
+      /* Recycle displaced storage for the exposed blank lines.  */
+      int from = dest - plan.shift;
+      bool keep = 0 <= from && from < rows;
+      if (!keep)
+        from += from < 0 ? rows : -rows;
+      source[dest] = from;
+      retained[from] = keep;
+    }
+
+  set_terminal_window (f, top + rows);
+  ins_del_lines (f, top, plan.shift);
+  mirrored_line_dance (f, top, rows, source, retained);
+  set_terminal_window (f, 0);
+  SAFE_FREE ();
+  return true;
+}
+#endif
+
 /* Do line insertions/deletions on frame F for frame-based redisplay.  */
 
 static void
@@ -5817,10 +5868,14 @@ scrolling (struct frame *frame)
   static_assert (alignof (unsigned) % alignof (int) == 0);
   unsigned *old_hash;
   USE_SAFE_ALLOCA;
-  SAFE_NALLOCA (old_hash, 4, height);
-  unsigned *new_hash = old_hash + height;
-  int *draw_cost = (int *) (new_hash + height);
-  int *old_draw_cost = draw_cost + height;
+  /* The general planner uses one-based vectors, including when the
+     changed range begins at row zero.  Reserve a real leading slot.  */
+  ptrdiff_t stride = (ptrdiff_t) height + 1;
+  SAFE_NALLOCA (old_hash, 4, stride);
+  ++old_hash;
+  unsigned *new_hash = old_hash + stride;
+  int *draw_cost = (int *) (new_hash + stride);
+  int *old_draw_cost = draw_cost + stride;
   eassert (current_matrix);
 
   /* Compute hash codes of all the lines.  Also calculate number of
@@ -5857,7 +5912,6 @@ scrolling (struct frame *frame)
 	}
       else if (i == unchanged_at_top)
 	unchanged_at_top++;
-      old_draw_cost[i] = line_draw_cost (frame, current_matrix, i);
     }
 
   /* If changed lines are few, don't allow preemption, don't scroll.  */
@@ -5877,6 +5931,18 @@ scrolling (struct frame *frame)
   else if (FRAME_MEMORY_BELOW_FRAME (frame))
     free_at_end_vpos = -1;
 
+#ifdef EMACS_CORE
+  if (FRAME_TERMCAP_P (frame) && FRAME_SCROLL_REGION_OK (frame)
+      && try_terminal_scroll (frame, unchanged_at_top, window_size,
+                              old_hash + unchanged_at_top,
+                              new_hash + unchanged_at_top,
+                              draw_cost + unchanged_at_top))
+    {
+      SAFE_FREE ();
+      return;
+    }
+#endif
+
   /* Do id/calc only if small window, or slow terminal, or many lines
      in common between current frame and desired frame.  But the
      window size must be at least 2.  */
@@ -5887,12 +5953,18 @@ scrolling (struct frame *frame)
 					     height - unchanged_at_bottom,
 					     old_hash, new_hash, draw_cost)))
       && 2 <= window_size)
-    scrolling_1 (frame, window_size, unchanged_at_top, unchanged_at_bottom,
-		 draw_cost + unchanged_at_top - 1,
-		 old_draw_cost + unchanged_at_top - 1,
-		 old_hash + unchanged_at_top - 1,
-		 new_hash + unchanged_at_top - 1,
-		 free_at_end_vpos - unchanged_at_top);
+    {
+      /* Only the general direct planner prices discarded old rows.  */
+      if (FRAME_SCROLL_REGION_OK (frame))
+        for (i = unchanged_at_top; i < height - unchanged_at_bottom; ++i)
+          old_draw_cost[i] = line_draw_cost (frame, current_matrix, i);
+      scrolling_1 (frame, window_size, unchanged_at_top, unchanged_at_bottom,
+                   draw_cost + unchanged_at_top - 1,
+                   old_draw_cost + unchanged_at_top - 1,
+                   old_hash + unchanged_at_top - 1,
+                   new_hash + unchanged_at_top - 1,
+                   free_at_end_vpos - unchanged_at_top);
+    }
 
   SAFE_FREE ();
 #endif

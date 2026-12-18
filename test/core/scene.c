@@ -61,6 +61,36 @@ relief (int left, int top, int right, int bottom, bool raised)
 int
 main (void)
 {
+  /* Uniform translations with independently changing edge labels.  */
+  unsigned old[64], fresh[64];
+  int draw[64];
+  for (int i = 0; i < 64; ++i)
+    old[i] = 100 + i, draw[i] = 40;
+  for (int shift = -8; shift <= 8; ++shift)
+    for (int top = 0; top <= 2; ++top)
+      for (int bottom = 62; bottom <= 64; ++bottom)
+        {
+          for (int i = 0; i < 64; ++i)
+            fresh[i] = i >= top && i < bottom && i - shift >= top && i - shift < bottom
+              ? old[i - shift] : 500 + i;
+          struct emacs_terminal_scroll plan
+            = emacs_plan_terminal_scroll (old, fresh, draw, 64);
+          CHECK (plan.shift == shift && !plan.disjoint);
+          if (shift)
+            {
+              CHECK (plan.top == top && plan.rows == bottom - top);
+              CHECK (plan.saved == 40 * (plan.rows - (shift > 0 ? shift : -shift)));
+              fresh[32] = 0;
+              plan = emacs_plan_terminal_scroll (old, fresh, draw, 64);
+              CHECK (!plan.shift && !plan.disjoint);
+            }
+        }
+  for (int i = 0; i < 64; ++i)
+    fresh[i] = 900 + i;
+  CHECK (emacs_plan_terminal_scroll (old, fresh, draw, 64).disjoint);
+  fresh[61] = old[18];
+  CHECK (!emacs_plan_terminal_scroll (old, fresh, draw, 64).disjoint);
+
   for (int i = 0; i < 512; ++i)
     CHECK (relief (i & 3, (i >> 2) & 3, (i >> 4) & 3, (i >> 6) & 3, i & 256));
   CHECK (!emacs_plan_relief ((struct emacs_rect){0, 0, 2, 2},

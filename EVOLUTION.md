@@ -5115,6 +5115,56 @@ which skips the planner. Remote latency and emulator painting remain
 unmeasured. The layout test also checks actual UTF-8 output for edits
 to two wide glyphs separated by unchanged ASCII.
 
+### Vertical terminal updates
+
+The C++ scene planner reads row hashes and draw costs from borrowed
+arrays during a single call. It tests translations of one through
+eight lines in both directions. At least half the region must match
+under the shift (rounded down). Up to two changing rows at either
+edge, such as a header or mode line, can stay outside the move. A
+512-byte membership filter can also rule out any reusable rows for
+large unrelated updates. Collisions can force extra work. They cannot
+make the editor skip the final glyph comparisons.
+
+On a terminal with scroll regions, enabled rows and sufficient estimated
+savings, the editor performs one insert or delete, rotates the frame and
+window matrix storage together and marks newly exposed rows empty.
+The short-scroll path uses linear time and scratch space in the number
+of rows. It bypasses the general six-integer cost matrix with a side
+length of one plus the changed height. A disabled row, insufficient
+savings or an uncertain match leaves the general planner available.
+Only that planner needs costs for drawing discarded rows. Its one-based
+vectors now have a leading slot even for a change at the top of the frame.
+
+Run `core.scene` with CTest for direction, edge labels, incomplete
+matches and disjoint sets. `check-tty-layout` and `check-tty-sync`
+also check the precise row numbers emitted on each move of one, four
+and eight lines, then edit a retained row after reversing direction.
+In macOS kitty both editors running with `-nw` passed
+`core-tty-scroll-output` in a fresh buffer. This checks output bytes,
+not display latency. No public Elisp or Scheme API changed.
+
+For timing use `cmake --build --preset terminal --target bench-tty-scroll`.
+Use the same new test files for the old executable at 57886c0aedd
+with `-Q --batch -l test/core/tty-scroll-benchmark.el -f core-tty-scroll-benchmark`.
+Each 80-column xterm-256color PTY alternates direction over mixed
+CJK and emoji text with a changing mode line. Heights exclude the
+menu bar. Values below are medians of five 100-frame trials per process
+in old/new/new/old order. Output was measured separately for 20 frames.
+
+| Frame rows | Lines per move | Before (ms) | After (ms) | Bytes in both builds |
+| ---: | ---: | --- | --- | ---: |
+| 23 | 1 | 15.077, 14.393 | 14.480, 14.608 | 3290 |
+| 23 | 4 | 14.144, 14.637 | 15.034, 14.587 | 7370 |
+| 95 | 1 | 53.287, 50.817 | 48.976, 48.621 | 3290 |
+| 95 | 4 | 52.713, 51.486 | 48.671, 48.419 | 7370 |
+| 255 | 1 | 152.494, 149.691 | 137.403, 135.835 | 3360 |
+| 255 | 4 | 149.430, 150.033 | 133.915, 131.133 | 7440 |
+
+The short-window timings overlap. Complex multi-region edits can
+still require quadratic planning, and short repetitive rows can make
+the chosen translation less efficient than a full cost search.
+
 ### Wide terminal compositions
 
 Each displayed column of a positive-width composition now occupies
