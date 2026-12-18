@@ -2341,12 +2341,55 @@ Do not add asynchronous elapsed time to local dispatch or treat two
 events with the same input as a unique request pair. The report works
 from the existing ring on refresh and records no additional fields.
 
-Public Elisp calls and Scheme adapters need no changes. Code destructuring
-private `jsonrpc--continuations` entries should accept a sixth, internal
-ticket field or use `nth` for the original fields. Treat the ticket as
-opaque. Event kinds and the profiler switch now use built-in symbols,
+Each connection now indexes pending calls by numeric request ID in an
+`eql` hash table. A call owns its callbacks, timer, input origin and
+start time. The last two fields are cleared before recording an outcome.
+Failed sends leave no entry. Replies and disconnects detach calls before
+invoking callbacks. Forgetting sent asynchronous requests in JSON-RPC
+or Eglot cancels their timers. A blocking synchronous caller keeps its
+continuation so that a reply or timeout can still release the wait.
+Unsent deferred actions have a separate lifecycle.
+
+Rebuild the executable, dump and bundled Lisp together and restart active
+connections. Public request signatures and Scheme adapters are unchanged.
+Use `jsonrpc-continuation-count` for the number of outstanding calls.
+Replace private `assq` searches in `jsonrpc--continuations` with `gethash`
+and use `jsonrpc--pending-method` and the other struct accessors in place
+of `nth`. The private start and end primitives now take the pending vector
+instead of returning and consuming a separate cons. Event kinds and the
+profiler switch use built-in symbols,
 so binding a private `obarray` neither breaks service dispatch nor
 interns event names in that table. Use quoted symbols for service kinds.
+
+Run the current `test/core/jank-rpc-bench.el` script with each build's
+matching executable, dump and compiled jsonrpc.el. The burst test sends
+all requests before returning replies in send order. It times both phases
+with recording on, taking the median of seven trials. The immediate reply
+case uses 21 alternating pairs of 10,000 requests with and without
+recording. Ratios use paired times. The table gives medians across three
+processes on macOS arm64 in old/new, new/old, new/old order.
+
+| Workload | 19dde4c4737 | Indexed calls |
+| --- | ---: | ---: |
+| 128 pending, ms | 0.620 | 0.489 |
+| 1,024 pending, ms | 7.915 | 3.994 |
+| 4,096 pending, ms | 103.739 | 15.981 |
+| Immediate reply, recording off, µs | 4.349 | 3.850 |
+| Immediate reply, recording on, µs | 4.491 | 3.884 |
+| Paired overhead | 2.56% | 2.11% |
+| Paired overhead after a keyboard macro | 2.26% | 2.25% |
+
+The allocation probe for 100,000 starts went from 100,007 to seven
+conses including counter overhead, with zero additional vector cells.
+It reuses existing request storage and excludes creating the call itself.
+The test excludes transport, serialization and GC. Large bursts benefit
+from avoiding a list scan for each response. Recording overhead still
+exceeds 1% in this synthetic test. Daily overhead remains unverified.
+
+Run `out/terminal/editor/src/emacs -Q --batch -l test/lisp/jsonrpc-tests.el -f ert-run-tests-batch-and-exit`
+with Python 3 for process, timeout, disconnect and nested request tests.
+
+##### Earlier JSON-RPC measurements
 
 Run `out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el`
 to measure local overhead. For 21 alternating pairs of 10,000 requests

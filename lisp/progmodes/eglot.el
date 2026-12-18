@@ -1768,7 +1768,7 @@ Use current server's or first available Eglot events buffer."
   (display-buffer (jsonrpc-stderr-buffer server)))
 
 (defun eglot-forget-pending-continuations (server)
-  "Forget pending requests for SERVER."
+  "Forget outstanding asynchronous requests for SERVER and stop their timers."
   (interactive (list (eglot--current-server-or-lose)))
   (jsonrpc-forget-pending-continuations server))
 

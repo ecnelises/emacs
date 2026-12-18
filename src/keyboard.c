@@ -1531,28 +1531,49 @@ A vector of 32768 slots can hold an entire ring at offset zero.  */)
   return jank_events_since (cursor, true, vector, offset);
 }
 
-DEFUN ("internal--jank-request-start", Finternal__jank_request_start,
-       Sinternal__jank_request_start, 0, 0, 0,
-       doc: /* Return a numeric ticket for an asynchronous JSON-RPC request.
-Return nil when profiling is off or outside the main thread.  */)
-  (void)
+/* The final slots of jsonrpc--pending belong to the recorder.  Never
+   retain the continuation or any of its Lisp fields in the ring.  */
+enum { request_origin = 5, request_start, request_slots };
+
+static void
+check_request_slots (Lisp_Object pending)
 {
-  if (!jank_profiler_enabled || !main_thread_p (current_thread))
-    return Qnil;
-  struct jank_request r = jank_request_start ();
-  return Fcons (make_uint (r.origin), make_uint (r.start));
+  CHECK_VECTOR (pending);
+  if (ASIZE (pending) != request_slots)
+    error ("Invalid JSON-RPC continuation size");
+}
+
+DEFUN ("internal--jank-request-start", Finternal__jank_request_start,
+       Sinternal__jank_request_start, 1, 1, 0,
+       doc: /* Store numeric timing fields in a fresh JSON-RPC continuation PENDING.
+Leave both fields nil when profiling is off or outside the main thread.  */)
+  (Lisp_Object pending)
+{
+  check_request_slots (pending);
+  if (jank_profiler_enabled && main_thread_p (current_thread))
+    {
+      struct jank_request r = jank_request_start ();
+      ASET (pending, request_origin, make_uint (r.origin));
+      ASET (pending, request_start, make_uint (r.start));
+    }
+  return Qnil;
 }
 
 DEFUN ("internal--jank-request-end", Finternal__jank_request_end,
        Sinternal__jank_request_end, 2, 2, 0,
-       doc: /* Record elapsed time for TICKET with JSON-RPC OUTCOME.
-A profiler reset invalidates outstanding tickets.  */)
-  (Lisp_Object ticket, Lisp_Object outcome)
+       doc: /* Consume PENDING's timing fields once and record JSON-RPC OUTCOME.
+A profiler reset invalidates outstanding requests.  */)
+  (Lisp_Object pending, Lisp_Object outcome)
 {
-  if (!jank_profiler_enabled || !main_thread_p (current_thread) || NILP (ticket))
+  check_request_slots (pending);
+  Lisp_Object origin = AREF (pending, request_origin);
+  if (NILP (origin))
     return Qnil;
-  CHECK_CONS (ticket);
-  Lisp_Object origin = XCAR (ticket), start = XCDR (ticket);
+  Lisp_Object start = AREF (pending, request_start);
+  ASET (pending, request_origin, Qnil);
+  ASET (pending, request_start, Qnil);
+  if (!jank_profiler_enabled || !main_thread_p (current_thread))
+    return Qnil;
   struct jank_request r = {
     FIXNATP (origin) ? XFIXNAT (origin) : check_uinteger_max (origin, UINT64_MAX),
     FIXNATP (start) ? XFIXNAT (start) : check_uinteger_max (start, UINT64_MAX)
