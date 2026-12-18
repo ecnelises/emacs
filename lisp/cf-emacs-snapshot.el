@@ -8,8 +8,10 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'timer)
 
 (declare-function internal--check-buffer-writer "thread.c" ())
+(declare-function internal--thread-on-exit "thread.c" (thread function))
 
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
@@ -250,26 +252,43 @@ to discard the result and callback.  Cancellation leaves COMPUTE running."
                             edits (cf-emacs--snapshot-size input) nil)))
                ((error quit) (cons nil err))))
            "snapshot edits" 'silently))
-         timer)
-    ;; Schedule on the owner before returning to its event loop.  A
-    ;; worker completing during a long select cannot strand the result.
-    (setq timer
-          (run-at-time
-           0.01 0.01
-           (lambda ()
-             (unless (thread-live-p worker)
-               (cancel-timer timer)
-               (let (count failure)
-                 (condition-case err
-                     (let ((result (thread-join worker)))
-                       (cond
-                        ((null result) (error "Snapshot worker terminated"))
-                        ((car result)
-                         (cf-emacs--apply-batch snapshot (cdr result))
-                         (setq count (length (cdr result))))
-                        (t (setq failure (cdr result)))))
-                   ((error quit) (setq failure err)))
-                 (funcall callback count failure))))))))
+         (timer (timer-create))
+         (deliver
+          (lambda ()
+            ;; Timer diagnostics retain the last few dispatched timers.
+            ;; Release the closure holding the source and worker result.
+            (timer-set-function timer #'ignore)
+            (let (count failure)
+              (condition-case err
+                  (let ((result (thread-join worker)))
+                    (cond
+                     ((null result) (error "Snapshot worker terminated"))
+                     ((car result)
+                      (cf-emacs--apply-batch snapshot (cdr result))
+                      (setq count (length (cdr result))))
+                     (t (setq failure (cdr result)))))
+                ((error quit) (setq failure err)))
+              (funcall callback count failure)))))
+    ;; Keep a dormant one-shot timer in the ordinary queue so that
+    ;; cancellation, profiling and redisplay use normal timer semantics.
+    (timer-set-time timer (current-time))
+    (timer-set-function timer deliver)
+    (timer-activate timer t)
+    (let (registered)
+      (unwind-protect
+          (setq registered
+                (internal--thread-on-exit
+                 worker (lambda () (setf (timer--triggered timer) nil))))
+        (unless registered (cancel-timer timer)))
+      (unless registered
+        ;; Hosts without selectable pipes still check only live tasks.
+        (setq timer
+              (run-at-time 0.01 0.01
+                           (lambda ()
+                             (unless (thread-live-p worker)
+                               (cancel-timer timer)
+                               (funcall deliver))))))
+      timer)))
 
 (defun cf-emacs--apply-workspace (proposals)
   "Commit validated (SNAPSHOT . BATCH) pairs together, one undo per buffer.

@@ -313,6 +313,7 @@ typedef void (*fd_callback) (int fd, void *data);
 
 extern void add_read_fd (int fd, fd_callback func, void *data);
 extern void add_non_keyboard_read_fd (int fd, fd_callback func, void *data);
+extern int open_thread_wakeup_pipe (void);
 extern void delete_read_fd (int fd);
 extern void add_write_fd (int fd, fd_callback func, void *data);
 extern void delete_write_fd (int fd);

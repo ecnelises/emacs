@@ -84,6 +84,9 @@ struct thread_state
   /* Decides whether the thread's current buffer can be killed.  */
   Lisp_Object buffer_disposition;
 
+  /* A preallocated pending_funcalls cell, rooted until thread exit.  */
+  Lisp_Object exit_call;
+
   /* If we are waiting for some event, this holds the object we are
      waiting on.  */
   Lisp_Object event_object;
@@ -186,6 +189,9 @@ struct thread_state
      quit_throw_to_read_char crash due to using a wrong stack.  */
   sys_jmp_buf m_getcjmp;
 #define getcjmp (current_thread->m_getcjmp)
+
+  /* Only the main thread owns the process-lifetime event pipe.  */
+  int completion_write_fd;
 
   /* The OS identifier for this thread.  */
   sys_thread_t thread_id;

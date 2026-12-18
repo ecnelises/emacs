@@ -511,6 +511,46 @@ add_non_keyboard_read_fd (int fd, fd_callback func, void *data)
   fd_callback_info[fd].flags &= ~KEYBOARD_FD;
 }
 
+#ifndef WINDOWSNT
+/* The actual calls are rooted in pending_funcalls.  The pipe only
+   interrupts the main loop's wait and can coalesce many completions.  */
+static void
+drain_thread_wakeups (int fd, void *unused)
+{
+  char bytes[256];
+  while (emacs_read (fd, bytes, sizeof bytes) > 0)
+    continue;
+}
+#endif
+
+/* Called under the interpreter lock, once on first use.  As with the
+   child signal pipe, both ends stay open until the process exits.
+   Fall back to Lisp scheduling if this host lacks a selectable pipe.  */
+int
+open_thread_wakeup_pipe (void)
+{
+#ifndef WINDOWSNT
+  int fds[2];
+  eassert (main_thread_p (current_thread));
+  if (emacs_pipe (fds) < 0)
+    return -1;
+  if (fds[0] >= FD_SETSIZE
+      || fcntl (fds[0], F_SETFL, O_NONBLOCK) < 0
+      || fcntl (fds[1], F_SETFL, O_NONBLOCK) < 0)
+    {
+      emacs_close (fds[0]);
+      emacs_close (fds[1]);
+      return -1;
+    }
+  add_non_keyboard_read_fd (fds[0], drain_thread_wakeups, NULL);
+  /* A worker waiting in select must never steal the notification.  */
+  fd_callback_info[fds[0]].thread = current_thread;
+  return fds[1];
+#else
+  return -1;
+#endif
+}
+
 static void
 add_process_read_fd (int fd)
 {

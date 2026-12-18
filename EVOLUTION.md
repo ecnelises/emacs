@@ -2935,6 +2935,10 @@ buffer with undo enabled. It inserts a heading at the accessible start.
 
 The function returns a timer. Use `cancel-timer` before delivery to
 discard a pending edit and callback. The worker finishes independently.
+On hosts with selectable pipes, thread exit wakes the main loop and
+activates a single delivery. Windows and systems unable to allocate a
+selectable pipe retain the 10 ms check. No Elisp or Scheme migration
+is required for this scheduling change. See [worker delivery measurements](BUFFER.md#live-editor-writer-ownership).
 The completion receives a count or a condition, including errors from
 validation and stale revisions. It runs in the event loop's current
 buffer, so explicitly select the target if the callback needs it.

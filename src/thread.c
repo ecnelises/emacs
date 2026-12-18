@@ -58,7 +58,9 @@ static union aligned_thread_state main_thread
       .result = LISPSYM_INITIALLY (Qnil),
       .error_symbol = LISPSYM_INITIALLY (Qnil),
       .error_data = LISPSYM_INITIALLY (Qnil),
+      .exit_call = LISPSYM_INITIALLY (Qnil),
       .event_object = LISPSYM_INITIALLY (Qnil),
+      .completion_write_fd = -1,
     }};
 
 struct thread_state *current_thread = &main_thread.s;
@@ -757,6 +759,18 @@ record_thread_error (Lisp_Object error_form)
   return error_form;
 }
 
+/* A call may be registered after the worker has already exited, even
+   inside another timer.  Wake the loop in either case so it revisits
+   timers added after the current timer list was copied.  */
+static void
+queue_thread_exit_call (Lisp_Object cell)
+{
+  XSETCDR (cell, pending_funcalls);
+  pending_funcalls = cell;
+  /* A full nonblocking pipe already guarantees a wakeup.  */
+  emacs_write (main_thread.s.completion_write_fd, "", 1);
+}
+
 static void *
 run_thread (void *state)
 {
@@ -818,6 +832,14 @@ run_thread (void *state)
   internal_condition_case (invoke_thread_function, Qt, record_thread_error);
 
   update_processes_for_thread_death (Fcurrent_thread ());
+
+  /* Still under the interpreter lock.  Link the preallocated cell
+     without allocating, invoking Lisp or exposing a half-exited thread.  */
+  if (CONSP (self->exit_call))
+    {
+      queue_thread_exit_call (self->exit_call);
+      self->exit_call = Qnil;
+    }
 
   xfree (self->m_specpdl - 1);
   self->m_specpdl = NULL;
@@ -947,6 +969,32 @@ will be signaled.  */)
   Lisp_Object result;
   XSETTHREAD (result, new_thread);
   return result;
+}
+
+DEFUN ("internal--thread-on-exit", Finternal__thread_on_exit,
+       Sinternal__thread_on_exit, 2, 2, 0,
+       doc: /* Queue FUNCTION without arguments on the main loop when THREAD exits.
+Return t on registration, nil if this host needs a polling fallback.
+Only the main thread can register a callback.  */)
+  (Lisp_Object thread, Lisp_Object function)
+{
+  check_buffer_writer ();
+  CHECK_THREAD (thread);
+  struct thread_state *worker = XTHREAD (thread);
+  if (main_thread_p (worker) || !NILP (worker->exit_call))
+    error ("Expected a worker without an exit callback");
+  if (main_thread.s.completion_write_fd < 0)
+    {
+      main_thread.s.completion_write_fd = open_thread_wakeup_pipe ();
+      if (main_thread.s.completion_write_fd < 0)
+        return Qnil;
+    }
+  Lisp_Object cell = list1 (list1 (function));
+  if (thread_live_p (worker))
+    worker->exit_call = cell;
+  else
+    queue_thread_exit_call (cell);
+  return Qt;
 }
 
 DEFUN ("current-thread", Fcurrent_thread, Scurrent_thread, 0, 0, 0,
@@ -1285,6 +1333,7 @@ syms_of_threads (void)
     {
       defsubr (&Sthread_yield);
       defsubr (&Smake_thread);
+      defsubr (&Sinternal__thread_on_exit);
       defsubr (&Scurrent_thread);
       defsubr (&Sthread_name);
       defsubr (&Sthread_signal);

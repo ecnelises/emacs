@@ -66,6 +66,59 @@
       (sleep-for 0.01))
     (should (funcall done))))
 
+(ert-deftest core-snapshot-worker-notification ()
+  (skip-unless (and (featurep 'threads) (not (eq system-type 'windows-nt))))
+  (let ((worker (make-thread #'ignore)) seen)
+    (thread-join worker)
+    ;; Register after exit, while the main loop holds an older timer list.
+    (run-at-time 0 nil
+                 (lambda ()
+                   (internal--thread-on-exit
+                    worker (lambda () (push (current-thread) seen)))))
+    (sleep-for 0.1)
+    (should (equal seen (list main-thread))))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let* (ready release result
+           (timer (cf-emacs-edit-async
+                   (cf-emacs-buffer-snapshot)
+                   (lambda (_)
+                     (setq ready t)
+                     (while (not release) (thread-yield))
+                     [[0 0 "初"]])
+                   (lambda (count err) (push (list count err) result)))))
+      (unwind-protect
+          (progn
+            (core-snapshot--await-worker (lambda () ready))
+            (should (timer--triggered timer))
+            (should-not (timer--repeat-delay timer))
+            (should-not result)
+            (garbage-collect))
+        (setq release t))
+      (core-snapshot--await-worker (lambda () result))
+      (should (equal result '((1 nil))))
+      (should (equal (buffer-string) "初"))
+      (should-not (memq timer timer-list))
+      (should (eq (timer--function timer) #'ignore)))))
+
+(ert-deftest core-snapshot-worker-notification-fallback ()
+  (skip-unless (featurep 'threads))
+  (with-temp-buffer
+    (buffer-enable-undo)
+    (let (result timer)
+      (cl-letf (((symbol-function 'internal--thread-on-exit)
+                 (lambda (_worker _function) nil)))
+        (setq timer (cf-emacs-edit-async
+                     (cf-emacs-buffer-snapshot)
+                     (lambda (_) [[0 0 "ok"]])
+                     (lambda (count err) (push (list count err) result)))))
+      (should (timer--repeat-delay timer))
+      (core-snapshot--await-worker (lambda () result))
+      (should (equal result '((1 nil))))
+      (should (equal (buffer-string) "ok"))
+      (should-not (memq timer timer-list))
+      (should (eq (timer--function timer) #'ignore)))))
+
 (ert-deftest core-snapshot-worker-commit ()
   (skip-unless (featurep 'threads))
   (should (cf-emacs-capability-p 'snapshot-worker))

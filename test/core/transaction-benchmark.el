@@ -6,6 +6,32 @@
 (require 'core-gap-fixture
          (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
 
+(defun core-benchmark-worker-delivery ()
+  "Measure worker return to main-thread completion during an idle wait."
+  (let ((gc-cons-threshold most-positive-fixnum) samples)
+    (with-temp-buffer
+      (insert "a")
+      (buffer-enable-undo)
+      (dotimes (_ 41)
+        (let (ready elapsed failure)
+          (cf-emacs-edit-async
+           (cf-emacs-buffer-snapshot)
+           (lambda (_)
+             (sleep-for 0.002)
+             (setq ready (current-time))
+             [[1 1 "中"]])
+           (lambda (count err)
+             (setq elapsed (* 1000 (float-time (time-since ready))))
+             (unless (equal count 1) (setq failure err))))
+          (sleep-for 0.04)
+          (unless (and elapsed (not failure))
+            (error "Worker did not commit during idle wait: %S" failure))
+          (push elapsed samples)))
+      (unless (= (buffer-size) 42) (error "Unexpected edit count")))
+    (setq samples (sort samples #'<))
+    (princ (format "41 deliveries p50 %.3f p95 %.3f max %.3f ms\n"
+                   (nth 20 samples) (nth 38 samples) (nth 40 samples)))))
+
 (defun core-benchmark-snapshot-workers ()
   "Race 32 worker proposals against one large source revision."
   (require 'cf-emacs-refactoring)

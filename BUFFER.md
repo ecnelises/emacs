@@ -68,12 +68,38 @@ should operate on immutable inputs and private results.
 `cf-emacs-edit-async` branches the captured storage without source
 access for the compute callback. The worker validates the proposal and
 copies its strings to a private descending batch. It returns a tagged
-result with its own error data. A main-loop timer checks for completion
-every 10 ms, cancels itself before delivery and only joins an exited
-thread. Commit reuses the existing revision, narrowing, undo, hook
-and rollback checks. No new global task registry is involved.
-A future event-driven wakeup could avoid polling for long-lived
-workers. Cancellation currently suppresses delivery only.
+result with its own error data. Commit reuses the existing revision,
+narrowing, undo, hook and rollback checks.
+
+The main thread registers a dormant one-shot timer and allocates a
+deferred call cell in the worker's traced fields. At exit, while still
+holding the interpreter lock, the worker links the cell into
+`pending_funcalls` without allocating or executing Lisp. Registration
+after exit queues the same notification immediately. Both paths write
+one byte to a nonblocking pipe. The main thread opens one pipe lazily
+for the process lifetime. Only its wait mask includes the read end.
+A full pipe already guarantees a wakeup. The bytes carry no Lisp
+objects, identifiers or counts. Draining them cannot drop a callback.
+
+The deferred call arms the one-shot timer in the normal main loop.
+Timer dispatch handles profiling, redisplay and cancellation, and only
+joins a finished worker. Delivery clears the timer function so the
+recent timer history cannot retain the worker and its input snapshot.
+Windows and systems without a selectable pipe keep the 10 ms polling
+fallback. Cancellation suppresses delivery and leaves computation
+running. Lisp execution still shares the interpreter lock.
+
+Using the updated benchmark file on macOS ARM64, each worker waited
+2 ms before recording a timestamp and returning a single insertion.
+The editor waited in `sleep-for` for 40 ms per sample. Elapsed time
+ends at callback entry, including validation, scheduling and commit.
+The 41 samples exclude initial thread creation and screen presentation.
+
+| Batch host | P50 ms | P95 ms | Max ms |
+| --- | ---: | ---: | ---: |
+| Terminal c95ae4089bc | 10.006 | 10.102 | 11.833 |
+| Terminal with notification | 0.108 | 0.167 | 1.843 |
+| Cocoa with notification | 0.098 | 0.194 | 1.118 |
 
 On macOS ARM64 Terminal, 32 workers read the final character of a
 100 MiB ASCII body followed by one Han character and proposed different
@@ -85,7 +111,7 @@ readers have separate core tests.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval '(core-benchmark-snapshot-workers)'
+  -f core-benchmark-worker-delivery -f core-benchmark-snapshot-workers
 ```
 
 ### Publishing a complete edit
