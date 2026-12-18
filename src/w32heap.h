@@ -32,10 +32,6 @@ extern unsigned char *get_data_start (void);
 extern unsigned char *get_data_end (void);
 extern size_t         reserved_heap_size;
 
-extern void *mmap_realloc (void **, size_t);
-extern void  mmap_free (void **);
-extern void *mmap_alloc (void **, size_t);
-
 extern void report_temacs_memory_usage (void);
 
 /* Emulation of Unix sbrk().  */

@@ -52,10 +52,8 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "systime.h"
 #include "character.h"
 #include "buffer.h"
-#ifdef EMACS_CORE
 #include "snapshot-history.h"
 #include "core/blake3.h"
-#endif
 #include "text-reader.h"
 #include "core/position.h"
 #include "window.h"
@@ -956,13 +954,11 @@ If BYTEPOS is out of range, the value is nil.  */)
   pos_byte = XFIXNUM (bytepos);
   if (pos_byte < BEG_BYTE || pos_byte > Z_BYTE)
     return Qnil;
-#ifdef EMACS_CORE
   size_t character;
   if (Z != Z_BYTE
       && emacs_rope_character_at_byte (current_buffer_rope (), pos_byte - BEG_BYTE,
                                        &character))
     return make_fixnum (BEG + character);
-#endif
   if (Z != Z_BYTE)
     /* There are multibyte characters in the buffer.
        The argument of BYTE_TO_CHAR must be a byte position at
@@ -1545,7 +1541,6 @@ from adjoining text, if those properties are sticky.  */)
 Lisp_Object
 make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
 {
-#ifdef EMACS_CORE
   /* Resolve distant bounds without walking the mutable text or
      installing temporary markers in the editor's position cache.  */
   const struct emacs_rope *rope = current_buffer_rope ();
@@ -1558,7 +1553,6 @@ make_buffer_string (ptrdiff_t start, ptrdiff_t end, bool props)
       return make_buffer_string_both (start, BEG_BYTE + first,
                                       end, BEG_BYTE + last, props, NULL);
     }
-#endif
   ptrdiff_t start_byte = CHAR_TO_BYTE (start);
   ptrdiff_t end_byte = CHAR_TO_BYTE (end);
 
@@ -1594,7 +1588,6 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
   /* Resolve storage after allocation.  Neither source pointer may
      survive a call to a fontification hook.  */
   unsigned char *dest = SDATA (result);
-#ifdef EMACS_CORE
   /* During a descending batch only the unedited prefix still matches
      the original root.  SPAN identifies exactly the range being saved.  */
   if (span)
@@ -1604,7 +1597,6 @@ make_buffer_string_both (ptrdiff_t start, ptrdiff_t start_byte,
         emacs_abort ();
     }
   else
-#endif
     buffer_copy_bytes (current_buffer, start_byte, end_byte, dest);
 
   /* If desired, update and copy the text properties.  */
@@ -1670,7 +1662,6 @@ use `buffer-substring-no-properties' instead.  */)
   return make_buffer_string (b, e, 1);
 }
 
-#ifdef EMACS_CORE
 /* Storage belongs to the shared text.  The Lisp snapshot keeps the
    originating view for restrictions, write permission and hooks.  */
 static Lisp_Object
@@ -1711,7 +1702,6 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
   owner->snapshot_restriction_ = Qnil;
   owner->snapshot_mixed_ = Qnil;
   owner->snapshot_root_ = result;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Once the complete root is visible, readers can reconstruct a raw
      layout from it.  An empty buffer can still hold staged input.  */
   if (complete)
@@ -1721,7 +1711,6 @@ install_snapshot (Lisp_Object result, ptrdiff_t origin)
       if (!owner->text->beg)
         BUF_GAP_SIZE (owner) = min (BUF_GAP_SIZE (owner), GAP_BYTES_DFL);
     }
-#endif
   struct snapshot_history *history = owner->text->snapshot_history;
   if (history)
     {
@@ -1754,7 +1743,6 @@ install_full_root (struct buffer *owner, Lisp_Object root,
   install_snapshot (root, BEG_BYTE);
 }
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* The immutable successor owns both document dimensions.  The split
    hint is used only if a later consumer requests a contiguous view.  */
 void
@@ -1770,7 +1758,6 @@ publish_buffer_splice (Lisp_Object root, ptrdiff_t hint, ptrdiff_t hint_byte)
   eassert (hint <= Z && hint_byte <= Z_BYTE);
   install_full_root (XBUFFER (snapshot_owner ()), root, end);
 }
-#endif
 
 /* Bind a fresh full version without switching buffers.  An unindexed
    incoming layout has no reusable baseline in its new owner.  */
@@ -1858,12 +1845,6 @@ publish_edit (Lisp_Object candidate, ptrdiff_t begin, ptrdiff_t origin)
   install_snapshot (candidate, origin);
 }
 
-void
-publish_buffer_edit (Lisp_Object candidate)
-{
-  publish_buffer_root (XBUFFER (snapshot_owner ()), candidate);
-}
-
 DEFUN ("internal--materialize-buffer-view", Finternal__materialize_buffer_view,
        Sinternal__materialize_buffer_view, 0, 1, 0,
        doc: /* Populate the current buffer's raw view for storage tests.
@@ -1885,13 +1866,9 @@ DEFUN ("internal--buffer-view-deferred-p", Finternal__buffer_view_deferred_p,
 With MIXED non-nil, also accept private storage containing escaped bytes.  */)
   (Lisp_Object mixed)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   const struct emacs_rope *root = NILP (mixed) ? current_buffer_rope ()
                                               : buffer_storage_rope (current_buffer);
   return !current_buffer->text->beg && root ? Qt : Qnil;
-#else
-  return Qnil;
-#endif
 }
 
 DEFUN ("internal--snapshot-root", Finternal__snapshot_root,
@@ -2122,13 +2099,9 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       if (!s->rope && allocated == SIZE_MAX)
         memory_full (bytes);
     }
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Only a complete capture may replace the private layout.
      A failed public request can still index all the editor bytes.  */
   bool full = initialized && BEGV == BEG && ZV == Z;
-#else
-  bool full = false;
-#endif
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (!s->rope && full && bytes >= BUFFER_VIEW_DEFER_THRESHOLD
       && current_buffer->text->mapped_bytes)
@@ -2150,7 +2123,6 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
           (struct emacs_utf8_chunk) {right, right_size}, false, chars, bytes,
           &allocated);
     }
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (s->rope && emacs_rope_has_byte8 (s->rope))
     {
       eassert (full);
@@ -2159,7 +2131,6 @@ Return nil for unibyte buffers or characters outside Unicode.  */)
       publish_buffer_splice (private_root, GPT, GPT_BYTE);
       return unbind_to (roots, Qnil);
     }
-#endif
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
@@ -2487,7 +2458,6 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
      Preserve them once for the whole batch.  Both complete versions
      must survive hooks replacing the live storage or collecting Lisp.  */
   Lisp_Object versions[2] = {full ? storage : Qnil, full ? candidate : Qnil};
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (!full && count - last > 1 && private_edit_allowed ()
       && buffer_storage_rope (current_buffer)
       && !NILP (BVAR (XBUFFER (snapshot_owner ()), snapshot_mixed)))
@@ -2507,7 +2477,6 @@ derive_snapshot (Lisp_Object storage, Lisp_Object batch, bool detached)
       consing_until_gc -= (ptrdiff_t) allocated;
       XSETPSEUDOVECTOR (versions[1], next, PVEC_SNAPSHOT);
     }
-#endif
   for (ptrdiff_t i = count; i-- > last; )
     {
       const struct emacs_rope_delta *e = &changes[i];
@@ -2844,7 +2813,6 @@ Offsets count Unicode characters from zero.  No buffer is modified.  */)
     return unbind_to (roots, ASIZE (edits) ? edits : Qnil);
   return unbind_to (roots, Fnreverse (batch));
 }
-#endif
 
 static void
 check_snapshot_target (Lisp_Object source, modiff_count version,
@@ -2869,11 +2837,9 @@ apply_snapshot_edit (ptrdiff_t from, ptrdiff_t to, Lisp_Object text,
   /* A before-change callback can invalidate even the cache bounds.  */
   check_snapshot_target (source, version, begin, limit);
   invalidate_buffer_caches (current_buffer, from, to);
-#ifdef EMACS_CORE
   if (span)
     replace_snapshot_span (from, to, text, span);
   else
-#endif
     replace_range (from, to, text, false, false, false);
   version = CHARS_MODIFF;
   limit = limit - (to - from) + length;
@@ -2895,7 +2861,6 @@ Reject intervening character or restriction changes made by hooks.  */)
   CHECK_FIXNUM (end);
   ptrdiff_t from = XFIXNUM (start), to = XFIXNUM (end);
   ptrdiff_t begin = BEGV, limit = ZV, length;
-#ifdef EMACS_CORE
   if (PSEUDOVECTORP (text, PVEC_SNAPSHOT))
     {
       if (from != to || !NILP (XSNAPSHOT (text)->source)
@@ -2904,7 +2869,6 @@ Reject intervening character or restriction changes made by hooks.  */)
       length = XSNAPSHOT (text)->characters;
     }
   else
-#endif
     {
       CHECK_STRING (text);
       length = SCHARS (text);
@@ -3133,11 +3097,9 @@ struct diff_cursor
 {
   struct buffer *buffer;
   bool single_byte;
-#ifdef EMACS_CORE
   const struct emacs_rope *root;
   ptrdiff_t position;
   const unsigned char *begin, *current, *end;
-#endif
 };
 
 static struct diff_cursor
@@ -3146,13 +3108,10 @@ diff_cursor_for (struct buffer *b)
   return (struct diff_cursor) {
     .buffer = b,
     .single_byte = BUF_ZV (b) == BUF_ZV_BYTE (b),
-#ifdef EMACS_CORE
     .root = buffer_storage_rope (b),
-#endif
   };
 }
 
-#ifdef EMACS_CORE
 /* Every accessible character in this root is one ASCII byte.  Cache
    the leaf origin so both forward and reverse probes are direct.  */
 static inline int
@@ -3168,12 +3127,10 @@ diff_ascii (struct diff_cursor *cursor, ptrdiff_t pos)
   cursor->position = pos - (p - cursor->begin);
   return *p;
 }
-#endif
 
 static inline int
 diff_character (struct diff_cursor *cursor, ptrdiff_t pos)
 {
-#ifdef EMACS_CORE
   if (cursor->root)
     {
       const unsigned char *p = cursor->current;
@@ -3200,7 +3157,6 @@ diff_character (struct diff_cursor *cursor, ptrdiff_t pos)
       cursor->position = pos;
       return STRING_CHAR (p);
     }
-#endif
   struct buffer *b = cursor->buffer;
   if (cursor->single_byte)
     return UNIBYTE_TO_CHAR (BUF_FETCH_BYTE (b, pos));
@@ -3238,14 +3194,12 @@ static bool compareseq_early_abort (struct context *);
 static void
 copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, int *out)
 {
-#ifdef EMACS_CORE
   if (cursor->root)
     {
       for (ptrdiff_t i = 0; i < size; ++i)
         out[i] = diff_character (cursor, start + i);
       return;
     }
-#endif
   struct buffer *buf = cursor->buffer;
   ptrdiff_t pos = buf_charpos_to_bytepos (buf, start);
   bool multi = !NILP (BVAR (buf, enable_multibyte_characters));
@@ -3256,7 +3210,6 @@ copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, in
     }
 }
 
-#ifdef EMACS_CORE
 /* Compare unindexed input using the same byte8 mapping as
    diff_character.  Advance logical bytes independently on each side.  */
 static int
@@ -3349,7 +3302,6 @@ diff_common_edge (struct context *ctx, ptrdiff_t a, ptrdiff_t b,
     }
   return matched;
 }
-#endif
 
 static bool
 diff_compare (struct context *ctx, ptrdiff_t size_a, ptrdiff_t size_b)
@@ -3362,7 +3314,6 @@ diff_compare (struct context *ctx, ptrdiff_t size_a, ptrdiff_t size_b)
 static Lisp_Object replace_region_1 (Lisp_Object, Lisp_Object, Lisp_Object,
                                      Lisp_Object, Lisp_Object, Lisp_Object, bool);
 
-#ifdef EMACS_CORE
 DEFUN ("internal--region-changes", Finternal__region_changes,
        Sinternal__region_changes, 1, 1, 0,
        doc: /* Compare accessible text with string SOURCE without editing.
@@ -3376,7 +3327,6 @@ characters, or t when the time or change count budget is exceeded.  */)
   return replace_region_1 (make_fixnum (BEGV), make_fixnum (ZV), source,
                            make_float (0.05), make_fixnum (4096), Qnil, true);
 }
-#endif
 
 DEFUN ("replace-region-contents", Freplace_region_contents,
        Sreplace_region_contents, 3, 6,
@@ -3567,7 +3517,6 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
 
   ptrdiff_t total_a = size_a, total_b = size_b;
   bool expired = false;
-#ifdef EMACS_CORE
   {
     ptrdiff_t prefix = diff_common_edge (&ctx, min_a, min_b,
                                           min (size_a, size_b), false);
@@ -3585,7 +3534,6 @@ replace_region_1 (Lisp_Object beg, Lisp_Object end, Lisp_Object source,
         ctx.beg_b += prefix;
       }
   }
-#endif
 
   ptrdiff_t diags = size_a + size_b + 3;
   ptrdiff_t del_bytes = size_a / CHAR_BIT + 1;
@@ -3775,11 +3723,9 @@ buffer_chars_equal (struct context *ctx,
   if (ctx->chars_a)
     return ctx->chars_a[pos_a] == ctx->chars_b[pos_b];
 
-#ifdef EMACS_CORE
   if (ctx->a.single_byte && ctx->b.single_byte && ctx->a.root && ctx->b.root)
     return diff_ascii (&ctx->a, ctx->beg_a + pos_a)
       == diff_ascii (&ctx->b, ctx->beg_b + pos_b);
-#endif
   return diff_character (&ctx->a, ctx->beg_a + pos_a)
     == diff_character (&ctx->b, ctx->beg_b + pos_b);
 }
@@ -3793,28 +3739,9 @@ compareseq_early_abort (struct context *ctx)
 }
 
 
-#ifdef EMACS_CORE
-/* Only non-deferable layouts survive full publication.
-   GPT_BYTE already names the split in the new version.  */
-void
-write_pinned_range (const struct emacs_rope *root, ptrdiff_t from, ptrdiff_t to)
-{
-  if (!buffer_edit_needs_copy ())
-    return;
-  while (from < to)
-    {
-      ptrdiff_t stop = from < GPT_BYTE ? min (to, GPT_BYTE) : to;
-      if (!emacs_rope_materialize (root, from - BEG_BYTE, stop - BEG_BYTE,
-                                   BYTE_POS_ADDR (from)))
-        emacs_abort ();
-      from = stop;
-    }
-}
-
 void
 publish_in_place_edit (Lisp_Object candidate)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
     {
       eassert (private_edit_allowed ());
@@ -3822,8 +3749,7 @@ publish_in_place_edit (Lisp_Object candidate)
       publish_buffer_splice (candidate, GPT, GPT_BYTE);
       return;
     }
-#endif
-  publish_buffer_edit (candidate);
+  publish_buffer_root (XBUFFER (snapshot_owner ()), candidate);
 }
 
 /* Dense short matches can share a slice of the original version.
@@ -3917,15 +3843,12 @@ substitute_rope (ptrdiff_t start, ptrdiff_t end, const unsigned char *from,
       *last_changed = BEG + stop;
       if (undo && !EQ (BVAR (current_buffer, undo_list), Qt))
         record_substitutions (source, first, after, from, to, width, candidate);
-
-      write_pinned_range (next->rope, BEG_BYTE + first, BEG_BYTE + after);
     }
   note_prepared_change (start);
   publish_in_place_edit (candidate);
   unbind_to (refs, Qnil);
   return true;
 }
-#endif
 
 static void
 replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
@@ -3937,7 +3860,6 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
                                                    BUF_TS_LINECOL_POINT (current_buffer));
   struct ts_linecol last = treesit_linecol_maybe (pos + 1, byte + width, first);
 #endif
-#ifdef EMACS_CORE
   struct Lisp_Snapshot *next = begin_in_place_edit (CHAR_BYTE8_HEAD_P (*buf));
   Lisp_Object candidate = Qnil;
   if (next && from)
@@ -3954,16 +3876,11 @@ replace_scalar (ptrdiff_t pos, ptrdiff_t byte, unsigned char *buf, int width,
     }
   else if (next && current_buffer_rope ())
     candidate = build_buffer_edit (next, pos, pos + 1, buf, width, 1);
-  if (!NILP (candidate))
-    write_pinned_range (next->rope, byte, byte + width);
-  else
-#endif
+  if (NILP (candidate))
     memcpy (BYTE_POS_ADDR (byte), buf, width);
   note_in_place_change (pos);
-#ifdef EMACS_CORE
   if (!NILP (candidate))
     publish_in_place_edit (candidate);
-#endif
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (byte, byte + width, byte + width, first, last, pos + 1);
 #endif
@@ -3987,7 +3904,6 @@ substitution_match (struct emacs_location *cursor, ptrdiff_t limit,
                     int from, const unsigned char *encoded, int width, bool run)
 {
   struct text_reader input = storage_reader_for (current_buffer);
-#ifdef EMACS_CORE
   if (input.root)
     {
       size_t after, index;
@@ -4006,7 +3922,6 @@ substitution_match (struct emacs_location *cursor, ptrdiff_t limit,
         }
       return BEG + index;
     }
-#endif
   ptrdiff_t first = 0;
   while (cursor->bytepos < limit)
     {
@@ -4124,10 +4039,8 @@ matching range before any of the replacements become visible.  */)
       if (BUF_AUTOSAVE_MODIFF (current_buffer) == previous)
         BUF_AUTOSAVE_MODIFF (current_buffer) = m;
     }
-#ifdef EMACS_CORE
   if (!multibyte_p || !substitute_rope (begin, limit, fromstr, tostr, len,
                                         NILP (noundo), &changed, &last_changed))
-#endif
     {
       /* Unibyte and non-Unicode encodings still need writable storage.
          Acquire it before invalidating the old root.  */
@@ -4204,7 +4117,6 @@ translation_value (Lisp_Object table, int ch, bool multibyte)
                       ? BYTE8_TO_CHAR (byte) : byte);
 }
 
-#ifdef EMACS_CORE
 struct translation_run
 {
   Lisp_Object table;
@@ -4337,7 +4249,6 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
         record_translation_fragment (run.first, run.after);
       else
         record_translation_changes (candidate, from, to);
-      write_pinned_range (next->rope, from, to);
       note_prepared_change (start);
       publish_in_place_edit (candidate);
     }
@@ -4350,7 +4261,6 @@ translate_rope (Lisp_Object table, ptrdiff_t start, ptrdiff_t end)
   update_compositions (run.first, run.after, CHECK_ALL);
   return run.count;
 }
-#endif
 
 static void
 translate_scalar (ptrdiff_t pos, ptrdiff_t byte, int ch, int replacement,
@@ -4358,7 +4268,6 @@ translate_scalar (ptrdiff_t pos, ptrdiff_t byte, int ch, int replacement,
 {
   struct buffer *target = current_buffer;
   const unsigned char *from = NULL;
-#ifdef EMACS_CORE
   unsigned char original[MAX_MULTIBYTE_LENGTH];
   if (private_edit_allowed () && buffer_storage_rope (target)
       && (!current_buffer_rope () || CHAR_BYTE8_P (replacement))
@@ -4368,7 +4277,6 @@ translate_scalar (ptrdiff_t pos, ptrdiff_t byte, int ch, int replacement,
       CHAR_STRING (ch, original);
       from = original;
     }
-#endif
   replace_scalar (pos, byte, buf, width, from);
   signal_after_change (pos, 1, 1);
   if (target == current_buffer && pos >= BEGV && pos < ZV)
@@ -4402,14 +4310,12 @@ It returns the number of characters changed.  */)
       || multibyte != !NILP (BVAR (target, enable_multibyte_characters)))
     error ("Buffer changed during translation");
   mark_text_modified (pos, limit);
-#ifdef EMACS_CORE
   if (multibyte && pos < limit)
     {
       ptrdiff_t n = translate_rope (table, pos, limit);
       if (n >= 0)
         return make_fixnum (n);
     }
-#endif
   ptrdiff_t changed = 0, byte = CHAR_TO_BYTE (pos);
   struct text_reader reader = storage_reader_for (target);
   while (pos < limit)
@@ -6273,16 +6179,13 @@ ring.  */)
   specpdl_ref refs = SPECPDL_INDEX ();
   modiff_count version = CHARS_MODIFF;
   ptrdiff_t old_end = Z;
-#ifdef EMACS_CORE
   struct text_reader before = storage_reader_for (current_buffer);
   Lisp_Object owner = Qnil;
   text_reader_pin (&before, &owner);
-#endif
   prepare_to_modify_buffer (start1, end2, NULL);
   if (current_buffer != XBUFFER (buf) || old_end != Z
       || start1 < BEGV || end2 > ZV)
     error ("Transposition target changed during preparation");
-#ifdef EMACS_CORE
   /* A hook may temporarily insert and remove text (bug#76124).
      Verify the original range if its revision changed.  */
   if (version != CHARS_MODIFF && before.root)
@@ -6313,7 +6216,6 @@ ring.  */)
       candidate = detached_snapshot (next, allocated);
       record_gc_roots (&candidate, 1);
     }
-#endif
 
   start1_byte = CHAR_TO_BYTE (start1);
   end2_byte = CHAR_TO_BYTE (end2);
@@ -6331,31 +6233,6 @@ ring.  */)
   end1_byte = CHAR_TO_BYTE (end1);
   len1_byte = end1_byte - start1_byte;
   len2_byte = end2_byte - start2_byte;
-
-#ifdef BYTE_COMBINING_DEBUG
-  if (end1 == start2)
-    {
-      if (count_combining_before (BYTE_POS_ADDR (start2_byte),
-				  len2_byte, start1, start1_byte)
-	  || count_combining_before (BYTE_POS_ADDR (start1_byte),
-				     len1_byte, end2, start2_byte + len2_byte)
-	  || count_combining_after (BYTE_POS_ADDR (start1_byte),
-				    len1_byte, end2, start2_byte + len2_byte))
-	emacs_abort ();
-    }
-  else
-    {
-      if (count_combining_before (BYTE_POS_ADDR (start2_byte),
-				  len2_byte, start1, start1_byte)
-	  || count_combining_before (BYTE_POS_ADDR (start1_byte),
-				     len1_byte, start2, start2_byte)
-	  || count_combining_after (BYTE_POS_ADDR (start2_byte),
-				    len2_byte, end1, start1_byte + len1_byte)
-	  || count_combining_after (BYTE_POS_ADDR (start1_byte),
-				    len1_byte, end2, start2_byte + len2_byte))
-	emacs_abort ();
-    }
-#endif
 
   /* Fontify the original ranges before the inverse enters history.
      No text or property payload is needed for a permutation.  */
@@ -6376,16 +6253,13 @@ ring.  */)
 
   /* Moving the compatibility gap can quit.  Do it before clearing
      properties, after any fontification that might move it again.  */
-#ifdef EMACS_CORE
-  if (!next)
-#endif
-    if (start1 < GPT && GPT < end2)
-      {
-        if (GPT - start1 < end2 - GPT)
-          move_gap_both (start1, start1_byte);
-        else
-          move_gap_both (end2, end2_byte);
-      }
+  if (!next && start1 < GPT && GPT < end2)
+    {
+      if (GPT - start1 < end2 - GPT)
+        move_gap_both (start1, start1_byte);
+      else
+        move_gap_both (end2, end2_byte);
+    }
 
   mark_text_modified (start1, end2);
   record_transposition (start1, end1, start2, end2, !NILP (leave_markers));
@@ -6418,29 +6292,17 @@ ring.  */)
 	set_text_properties_1 (startr1, endr2, Qnil, Qnil, tmp_interval3);
     }
 
-#ifdef EMACS_CORE
   if (next)
     {
-      bool separate = len1 == len2 && len1_byte == len2_byte;
       if (start1 < GPT && GPT < end2)
         {
           size_t offset;
           if (!emacs_rope_byte_offset (next->rope, GPT - BEG, &offset))
             emacs_abort ();
           GPT_BYTE = BEG_BYTE + offset;
-          if (GAP_SIZE && buffer_edit_needs_copy ())
-            current_buffer->text->beg[offset] = 0;
         }
-      if (separate)
-        {
-          write_pinned_range (next->rope, start1_byte, end1_byte);
-          write_pinned_range (next->rope, start2_byte, end2_byte);
-        }
-      else
-        write_pinned_range (next->rope, start1_byte, end2_byte);
     }
   else
-#endif
     {
       USE_SAFE_ALLOCA;
       if (len1_byte == len2_byte)
@@ -6478,10 +6340,8 @@ ring.  */)
       SAFE_FREE ();
     }
   note_in_place_change (start1);
-#ifdef EMACS_CORE
   if (next)
     publish_in_place_edit (candidate);
-#endif
   unbind_to (refs, Qnil);
 
   if (NILP (leave_markers))
@@ -6591,7 +6451,6 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Schar_to_string);
   defsubr (&Sbyte_to_string);
   defsubr (&Sbuffer_substring);
-#ifdef EMACS_CORE
   defsubr (&Sinternal__buffer_snapshot);
   defsubr (&Sinternal__materialize_buffer_view);
   defsubr (&Sinternal__buffer_view_deferred_p);
@@ -6614,7 +6473,6 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Sinternal__snapshot_copied_bytes);
   defsubr (&Sinternal__snapshot_local_p);
   defsubr (&Sinternal__snapshot_prepare_edits);
-#endif
   defsubr (&Sinternal__snapshot_replace);
   defsubr (&Sbuffer_substring_no_properties);
   defsubr (&Sbuffer_string);
@@ -6693,9 +6551,7 @@ know how to get the kernel version on the underlying OS.  */);
 
   defsubr (&Sinsert_buffer_substring);
   defsubr (&Scompare_buffer_substrings);
-#ifdef EMACS_CORE
   defsubr (&Sinternal__region_changes);
-#endif
   defsubr (&Sreplace_region_contents);
   defsubr (&Ssubst_char_in_region);
   defsubr (&Stranslate_region_internal);

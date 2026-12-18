@@ -84,7 +84,6 @@ HAVE_PROCFS     The /proc filesystem is supported.
 
 ** Compile-time options **
 
-REL_ALLOC	Compile in the relocatable memory allocator ralloc.c.
 SYSTEM_MALLOC	Use the system library's malloc.
 DEBUG_LISP_OBJECT_TYPE Define it in lisp.h enable compile time checks
                        on Lisp_Object use.

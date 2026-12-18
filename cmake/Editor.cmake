@@ -16,7 +16,10 @@ endif()
 set(editor_dir "${CMAKE_CURRENT_BINARY_DIR}/editor")
 file(MAKE_DIRECTORY "${editor_dir}")
 include("${CMAKE_CURRENT_LIST_DIR}/SharedGeneration.cmake")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${PROJECT_SOURCE_DIR}/configure.ac")
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/configure" OR
+   "${PROJECT_SOURCE_DIR}/configure.ac" IS_NEWER_THAN "${PROJECT_SOURCE_DIR}/configure" OR
    NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/config.in")
   execute_process(COMMAND ./autogen.sh autoconf
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

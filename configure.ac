@@ -3375,31 +3375,9 @@ if test "$doug_lea_malloc" = "yes"; then
   AC_DEFINE([DOUG_LEA_MALLOC], [1],
     [Define to 1 if the system memory allocator is Doug Lea style,
      with malloc hooks.])
-
-  ## Use mmap directly for allocating larger buffers.
-  ## FIXME this comes from src/s/{gnu,gnu-linux}.h:
-  ## #ifdef DOUG_LEA_MALLOC; #undef REL_ALLOC; #endif
-  ## Does the AC_FUNC_MMAP test below make this check unnecessary?
-  case "$opsys" in
-    mingw32|gnu*) REL_ALLOC=no ;;
-  esac
 fi
-
-if test x"${REL_ALLOC}" = x; then
-  REL_ALLOC=${GNU_MALLOC}
-fi
-
-use_mmap_for_buffers=no
-case "$opsys" in
-  mingw32) use_mmap_for_buffers=yes ;;
-esac
 
 AC_FUNC_MMAP
-if test $use_mmap_for_buffers = yes; then
-  AC_DEFINE([USE_MMAP_FOR_BUFFERS], [1],
-    [Define to use mmap to allocate buffer text.])
-  REL_ALLOC=no
-fi
 
 LIBS="$LIBS_SYSTEM $LIBS"
 
@@ -7340,16 +7318,6 @@ if test "${GNU_MALLOC}" = "yes" ; then
 	    [Define to 1 if you want to use the GNU memory allocator.])
 fi
 
-RALLOC_OBJ=
-if test "${REL_ALLOC}" = "yes" ; then
-  AC_DEFINE([REL_ALLOC], [1],
-	    [Define REL_ALLOC if you want to use the relocating allocator for
-	     buffer space.])
-
-  test "$system_malloc" != "yes" && RALLOC_OBJ=ralloc.o
-fi
-AC_SUBST([RALLOC_OBJ])
-
 if test "$opsys" = "cygwin"; then
   CYGWIN_OBJ="cygw32.o"
 else
@@ -7619,8 +7587,6 @@ Configured for '${canonical}'.
   Where should the build process find the source code?    ${srcdir}
   What compiler should emacs be built with?               ${CC} ${CFLAGS}
   Should Emacs use the GNU version of malloc?             ${GNU_MALLOC}${GNU_MALLOC_reason}
-  Should Emacs use a relocating allocator for buffers?    ${REL_ALLOC}
-  Should Emacs use mmap(2) for buffer allocation?         $use_mmap_for_buffers
   What window system should Emacs use?                    ${window_system}
   What toolkit should Emacs use?                          ${USE_X_TOOLKIT}
   Where do we find X Windows header files?                ${x_includes:-$emacs_standard_dirs}

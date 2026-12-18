@@ -4346,10 +4346,6 @@ extern void make_gap (ptrdiff_t);
 extern void make_gap_1 (struct buffer *, ptrdiff_t);
 extern ptrdiff_t copy_text (const unsigned char *, unsigned char *,
 			    ptrdiff_t, bool, bool);
-extern int count_combining_before (const unsigned char *,
-				   ptrdiff_t, ptrdiff_t, ptrdiff_t);
-extern int count_combining_after (const unsigned char *,
-				  ptrdiff_t, ptrdiff_t, ptrdiff_t);
 extern void insert (const char *, ptrdiff_t);
 extern void insert_and_inherit (const char *, ptrdiff_t);
 extern void insert_1_both (const char *, ptrdiff_t, ptrdiff_t,
@@ -4486,13 +4482,9 @@ extern void parse_str_as_multibyte (const unsigned char *, ptrdiff_t,
 extern intptr_t garbage_collection_inhibited;
 extern void malloc_warning (const char *);
 extern AVOID memory_full (size_t);
-extern AVOID buffer_memory_full (ptrdiff_t);
 extern bool survives_gc_p (Lisp_Object);
 extern void mark_object (Lisp_Object);
 extern void mark_objects (Lisp_Object *, ptrdiff_t);
-#if defined REL_ALLOC && !defined SYSTEM_MALLOC
-extern void refill_memory_reserve (void);
-#endif
 extern void mark_c_stack (char const *, char const *);
 extern void flush_stack_call_func1 (void (*func) (void *arg), void *arg);
 extern void mark_memory (void const *start, void const *end);
@@ -4727,14 +4719,6 @@ extern void *aligned_alloc (size_t, size_t) ATTRIBUTE_MALLOC_SIZE ((2));
 #endif
 extern void malloc_enable_thread (void);
 
-#ifdef REL_ALLOC
-/* Defined in ralloc.c.  */
-extern void *r_alloc (void **, size_t) ATTRIBUTE_ALLOC_SIZE ((2));
-extern void r_alloc_free (void **);
-extern void *r_re_alloc (void **, size_t) ATTRIBUTE_ALLOC_SIZE ((2));
-extern void r_alloc_reset_variable (void **, void **);
-extern void r_alloc_inhibit_buffer_relocation (int);
-#endif
 
 /* Defined in chartab.c.  */
 extern Lisp_Object copy_char_table (Lisp_Object);

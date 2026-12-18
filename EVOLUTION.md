@@ -16,6 +16,22 @@ identities and garbage collection. Keep GUI, TUI, Elisp and external Chez workin
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
+### One editor storage configuration
+
+Build editor targets through CMake. The editor requires the C++23
+snapshot implementation for buffer edits, file input and text
+primitives. The old relocating allocator, the separate Windows and
+Unix buffer mapping allocators and the byte-combining debug mode are
+gone. Remove `REL_ALLOC`, `USE_MMAP_FOR_BUFFERS` and
+`BYTE_COMBINING_DEBUG` from custom build flags. Large raw views on
+macOS and Linux still use private mappings. This does not change
+the portable core preset or provide a native Windows editor build.
+
+Reconfigure existing builds and rebuild the dump. The editor presets
+now regenerate configure when configure.ac changes. No new Lisp or
+Scheme migration is needed for this storage change. A native extension
+must reacquire raw addresses after edits. See [storage ownership](BUFFER.md#ownership-and-coordinates).
+
 ### Logical buffer sizes
 
 Rebuild the executable and dump together and recompile Lisp. Remove
@@ -142,8 +158,9 @@ editor uses Rope storage, a compatibility gap, Elisp and conservative
 GC. The C++ handle tests simulate relocation. The collector does not
 relocate objects.
 
-Keep the original Autotools build in a separate directory as a comparison.
-Do not reuse its config.status or generated objects in a CMake build.
+For an Autotools comparison use a separate upstream checkout. The
+fork uses Autoconf to detect host facilities and CMake to link the
+editor with its core. Do not reuse generated objects across builds.
 
 ## Build and test
 
@@ -535,7 +552,7 @@ The encoder builds the complete fragment before destination hooks. A
 seven-bit UTF-16 result keeps Unicode storage. Indexed multibyte targets
 can keep escaped output in private Rope leaves, sharing untouched text
 even when the destination already contains byte escapes. Binary and
-unindexed targets, pinned writable views and staged legacy conversions
+unindexed targets and staged legacy conversions
 still use contiguous storage. Whole-selection peak RSS and mixed UTF-16
 throughput remain costs to address. The return value counts external bytes.
 Elisp and Scheme interfaces are unchanged. See
@@ -1012,9 +1029,9 @@ and retains its own undo history. A failure in the second range leaves
 no undo record for the first range.
 
 The editor now computes the gap's byte offset in the new root without
-requesting the old byte array. On the default backend the same publication
+requesting the old byte array. The same publication
 rule applies to exchanges, translations, substitutions, case conversions
-and splices. A complete nonempty version replaces any unpinned writable
+and splices. A complete nonempty version replaces any writable
 layout regardless of edit size. Native code must also reacquire raw
 addresses after a full snapshot capture, even if the modification tick
 stays unchanged. Elisp and Scheme calls are unchanged. See the

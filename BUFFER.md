@@ -10,6 +10,29 @@ the C++ buffer use the same leaf, index and edit implementation in
 
 ## Ownership and coordinates
 
+The editor has one publication rule for splices. A complete candidate
+supplies its own lengths and replaces the previous raw view. With no
+candidate, the writer stages bytes in a raw view. In both cases the
+editor updates point, markers, undo and change hooks. Decoders insert
+at the view's point and leave it before the inserted text. Case maps,
+translations, substitutions and transpositions have no second copy
+step. Reacquire native pointers after publishing a version.
+
+The private mapped allocator for large raw views is independent of
+Rope ownership. Binary text, non-Unicode Emacs characters and unindexed
+input still need raw writers. A request for a legacy address can still
+materialize the whole buffer. The editor no longer selects a different
+publication path based on its allocator or byte-combining debug flags.
+
+For a regression check run the Terminal editor with
+`-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-direct-splice 100)'`.
+Three alternating macOS arm64 processes per build each measured the
+median of seven trials of 200 distant insert/delete pairs. At
+`b1b866de1ab` they took 2.141, 2.097 and 2.047 ms. With the single
+publication path they took 2.087, 2.062 and 2.076 ms. Both builds
+kept the 100 MiB document deferred and recorded no materialization.
+The timings overlap.
+
 * A single writer owns a `Buffer`. It publishes a new immutable root and
   a monotonically increasing revision after each commit, undo, redo or reset.
   The owner must serialize calls to the buffer, including acquisition of
@@ -590,7 +613,7 @@ and 128 KiB per operation. Unchanged runs retain their leaves. The
 writer compares unshared spans of the two versions in character order,
 tracking separate source and output byte offsets. Expanding and shrinking
 scalars can cancel in the total size while shifting interior positions.
-Only non-deferable layouts need the changed bytes written back.
+Publishing the map releases any populated view.
 No matches leave the original root current.
 
 Properties, overlays, fontifiers and active or pending after-change
@@ -2014,7 +2037,7 @@ join flattens its selected ranges into a conventional directory, bounding
 the lookup depth. Ordinary edits on these versions retain shared pages
 and clipped leaves. The last effective edit still publishes the prepared
 final root. Without a complete original root the editor retains the
-per-splice fallback. Pinned writable views still require updates.
+per-splice fallback.
 
 Run with both Terminal binaries on macOS arm64, using the same benchmark
 source. The change hook retains every intermediate snapshot. Each edit
@@ -6004,8 +6027,7 @@ Point, gap position, markers and the modification tick stay unchanged.
 
 Excess capacity must be at least 512 KiB and at least half the remaining
 byte length. The target gap is 10% of the end byte position clamped to
-20 through 2000 bytes. The legacy relocating and mmap allocators keep
-their existing shrink policy.
+20 through 2000 bytes.
 
 The following historical comparison predates logical split movement.
 It used page-aligned suffix restoration on macOS.

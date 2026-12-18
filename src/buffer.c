@@ -43,9 +43,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "commands.h"
 #include "character.h"
 #include "buffer.h"
-#ifdef EMACS_CORE
-# include "snapshot-history.h"
-#endif
+#include "snapshot-history.h"
 #include "region-cache.h"
 #include "indent.h"
 #include "blockinput.h"
@@ -55,10 +53,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "xwidget.h"
 #include "itree.h"
 #include "pdumper.h"
-
-#ifdef WINDOWSNT
-#include "w32heap.h"		/* for mmap_* */
-#endif
 
 #ifdef HAVE_TREE_SITTER
 #include "treesit.h"
@@ -618,17 +612,15 @@ even if it is dead.  The return value is never nil.  */)
 
   /* A runtime buffer starts without a writable layout.  Bootstrap
      buffers still supply their bytes to the portable dumper.  */
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (initialized)
     {
       b->text->beg = NULL;
       BUF_GAP_SIZE (b) = 0;
-# ifdef HAVE_MAPPED_BUFFER_VIEW
+#ifdef HAVE_MAPPED_BUFFER_VIEW
       b->text->mapped_bytes = 0;
-# endif
+#endif
     }
   else
-#endif
     {
       BUF_GAP_SIZE (b) = GAP_BYTES_MIN;
       alloc_buffer_text (b, GAP_BYTES_MIN + 1);
@@ -696,12 +688,10 @@ even if it is dead.  The return value is never nil.  */)
   XSETBUFFER (buffer, b);
   Vbuffer_alist = nconc2 (Vbuffer_alist, list1 (Fcons (name, buffer)));
 
-#ifdef EMACS_CORE
   /* Hook suppression does not change storage.  Publish before the
      first write, including writes from buffer-list hooks.  */
   if (initialized)
     initialize_empty_snapshot (b);
-#endif
   run_buffer_list_update_hook (b);
 
   return buffer;
@@ -1864,7 +1854,6 @@ compact_buffer_gap (struct buffer *b)
   ptrdiff_t remove = BUF_GAP_SIZE (b) - keep;
   if (remove <= 0)
     return;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
   /* A raw reader may have left a large populated view behind.  */
   if (remove < 512 * 1024 || remove < bytes / 2 || !buffer_text_rope (b))
@@ -1876,9 +1865,6 @@ compact_buffer_gap (struct buffer *b)
     }
 
   resize_buffer_view (b, -remove, BUF_GPT (b), BUF_GPT_BYTE (b));
-#else
-  make_gap_1 (b, -remove);
-#endif
 }
 
 /* Truncate undo list and shrink the gap of BUFFER.  */
@@ -2361,10 +2347,6 @@ DEFUN ("current-buffer", Fcurrent_buffer, Scurrent_buffer, 0, 0, 0,
 void
 set_buffer_internal_1 (register struct buffer *b)
 {
-#ifdef USE_MMAP_FOR_BUFFERS
-  if (b->text->beg == NULL)
-    enlarge_buffer_text (b, 0);
-#endif /* USE_MMAP_FOR_BUFFERS */
 
   if (current_buffer == b)
     return;
@@ -2566,7 +2548,6 @@ swap_buffer_overlays (struct buffer *buffer, struct buffer *other)
   other->overlays = tmp;
 }
 
-#ifdef EMACS_CORE
 /* Old snapshots must keep their original source and tick.  A whole
    slice shares the immutable directory, even for a narrowed buffer.  */
 static Lisp_Object
@@ -2587,7 +2568,6 @@ snapshot_for_swap (struct buffer *from)
     memory_full (BUF_Z_BYTE (from) - BEG_BYTE);
   return detached_snapshot (s, allocated);
 }
-#endif
 
 DEFUN ("buffer-swap-text", Fbuffer_swap_text, Sbuffer_swap_text,
        1, 1, 0,
@@ -2640,7 +2620,6 @@ results, see Info node `(elisp)Swapping Text'.  */)
     bset_##field (current_buffer, tmp##field);			\
   } while (0)
 
-#ifdef EMACS_CORE
   /* Prepare both versions before mutating either buffer.  */
   specpdl_ref refs = SPECPDL_INDEX ();
   Lisp_Object incoming[2] = {Qnil, Qnil};
@@ -2648,16 +2627,9 @@ results, see Info node `(elisp)Swapping Text'.  */)
   incoming[0] = snapshot_for_swap (other_buffer);
   if (other_buffer != current_buffer)
     incoming[1] = snapshot_for_swap (current_buffer);
-#endif
   swapfield (own_text, struct buffer_text);
   eassert (current_buffer->text == &current_buffer->own_text);
   eassert (other_buffer->text == &other_buffer->own_text);
-#ifdef REL_ALLOC
-  r_alloc_reset_variable ((void **) &current_buffer->own_text.beg,
-			  (void **) &other_buffer->own_text.beg);
-  r_alloc_reset_variable ((void **) &other_buffer->own_text.beg,
-			  (void **) &current_buffer->own_text.beg);
-#endif /* REL_ALLOC */
 
   swapfield (view, struct emacs_view);
   eassert (!current_buffer->base_buffer);
@@ -2699,13 +2671,11 @@ results, see Info node `(elisp)Swapping Text'.  */)
   modiff_incr (&version, 1);
   MODIFF = CHARS_MODIFF = version;
   BUF_MODIFF (other_buffer) = BUF_CHARS_MODIFF (other_buffer) = version;
-#ifdef EMACS_CORE
   /* Window marker repair below can already read the incoming text.  */
   publish_buffer_root (current_buffer, incoming[0]);
   if (other_buffer != current_buffer)
     publish_buffer_root (other_buffer, incoming[1]);
   unbind_to (refs, Qnil);
-#endif
   modiff_incr (&current_buffer->text->overlay_modiff, 1);
   modiff_incr (&other_buffer->text->overlay_modiff, 1);
   /* Neither incoming text shares a display baseline with its new owner.  */
@@ -2788,7 +2758,6 @@ struct binary_position_map
   ptrdiff_t binary_end;
 };
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 enum { BINARY_STRIDE = 256 };
 
 static ptrdiff_t
@@ -2800,34 +2769,26 @@ binary_width (const struct emacs_rope *root, ptrdiff_t start, ptrdiff_t end)
     emacs_abort ();
   return n;
 }
-#endif
 
 ptrdiff_t
 buffer_binary_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (map)
     {
       ptrdiff_t offset = pos - BEG, slot = offset / BINARY_STRIDE;
       return map->prefix[slot] + binary_width (map->root, slot * BINARY_STRIDE,
                                                offset);
     }
-#endif
   return CHAR_TO_BYTE (pos);
 }
 
 ptrdiff_t
 buffer_decoded_position (const struct binary_position_map *map, ptrdiff_t pos)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   eassert (map && map->ranks && BEG <= pos && pos <= map->binary_end);
   return BEG + emacs_decode_position (map->ranks, pos - BEG);
-#else
-  emacs_abort ();
-#endif
 }
 
-#ifdef EMACS_CORE
 /* Strict decoding can adopt a mapping.  On failure both input runs
    remain available for the lossless decoder.  */
 static Lisp_Object
@@ -2873,9 +2834,7 @@ promote_utf8_buffer (Lisp_Object root)
   GPT = BEG + split;
   TEMP_SET_PT_BOTH (BEG + point, byte);
 }
-#endif
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* Index an unversioned layout before changing any view state.  When
    escaping binary input each original byte is one character, even
    when several bytes together spell valid UTF-8.  */
@@ -2965,7 +2924,6 @@ switch_byte_storage (Lisp_Object escaped, unsigned char *binary,
       set_overlays_multibyte (true, map);
     }
 }
-#endif
 
 static Lisp_Object set_buffer_multibyte_1 (Lisp_Object, Lisp_Object);
 
@@ -3021,14 +2979,10 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   if (narrowed)
     error ("Changing multibyteness in a narrowed buffer");
 
-  bool unicode = false;
-#ifdef EMACS_CORE
-  unicode = current_buffer_rope () != NULL;
-#endif
+  bool unicode = current_buffer_rope () != NULL;
   Lisp_Object inverse = NILP (flag) ? Qt : Qnil;
   bool byte_switch = false;
   struct binary_position_map *map = NULL;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   USE_SAFE_ALLOCA;
   struct binary_position_map positions = {0};
   Lisp_Object escaped = Qnil;
@@ -3098,7 +3052,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
             }
         }
     }
-#endif
   if (!byte_switch && Z != BEG)
     (void) BEG_ADDR;
   /* If the cached position is for this buffer, clear it out.  */
@@ -3107,20 +3060,15 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
   invalidate_buffer_caches (current_buffer, BEGV, ZV);
   current_buffer->text->utf16_start = 0;
 
-#ifdef EMACS_CORE
   Lisp_Object strict = Qnil;
-#endif
   if (EQ (flag, Qt) && Z != BEG)
     {
       /* Only a retained physical layout needs an aligned split.
          Both copying decoders accept scalars spanning the two runs.  */
-      bool align = true;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-      align = false;
+      bool align = false;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-      align |= NILP (raw) && current_buffer->text->mapped_bytes
+      align = NILP (raw) && current_buffer->text->mapped_bytes
         && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD;
-#endif
 #endif
       if (align && GPT_BYTE > BEG_BYTE && GPT_BYTE < Z_BYTE
           && !CHAR_HEAD_P (*GAP_END_ADDR))
@@ -3136,10 +3084,8 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
             }
         }
 
-#ifdef EMACS_CORE
       if (NILP (raw))
         strict = prepare_utf8_buffer ();
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
       if (NILP (strict))
         {
           struct Lisp_Snapshot *s
@@ -3158,8 +3104,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
           escaped = detached_snapshot (s, allocated);
           byte_switch = true;
         }
-#endif
-#endif
     }
 
   /* Don't record these buffer changes.  We will put a special undo entry
@@ -3185,13 +3129,11 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
      or disturb input that a decoder may have staged in the layout.  */
   if (Z == BEG)
     bset_enable_multibyte_characters (current_buffer, NILP (flag) ? Qnil : Qt);
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   else if (byte_switch)
     {
       switch_byte_storage (escaped, binary, map);
       unbind_to (sa_count, Qnil);
     }
-#endif
   else if (NILP (flag))
     {
       /* The binary layout already contains exactly the output bytes.  */
@@ -3205,144 +3147,10 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 
       for (tail = BUF_MARKERS (current_buffer); tail; tail = tail->next)
 	emacs_marker_at (tail)->charpos = emacs_marker_at (tail)->bytepos;
-
-#ifndef HAVE_DEFERRED_BUFFER_VIEW
-      ptrdiff_t pos = BEG, stop = GPT;
-      unsigned char *p = BEG_ADDR;
-      while (!unicode)
-	{
-	  if (pos == stop)
-	    {
-	      if (pos == Z)
-		break;
-	      p = GAP_END_ADDR;
-	      stop = Z;
-	    }
-	  if (ASCII_CHAR_P (*p))
-	    p++, pos++;
-	  else if (CHAR_BYTE8_HEAD_P (*p))
-	    {
-	      int bytes, c = string_char_and_length (p, &bytes);
-	      /* Delete all bytes for this 8-bit character but the
-		 last one, and change the last one to the character
-		 code.  */
-	      bytes--;
-	      del_range_2 (pos, pos, pos + bytes, pos + bytes, 0);
-	      p = GAP_END_ADDR;
-	      *p++ = c;
-	      pos++;
-	      stop = Z;
-	    }
-	  else
-	    {
-	      int bytes = BYTES_BY_CHAR_HEAD (*p);
-	      p += bytes, pos += bytes;
-	    }
-	}
-#endif
     }
   else
     {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
       promote_utf8_buffer (strict);
-#else
-#ifdef EMACS_CORE
-      if (!NILP (strict))
-        {
-          promote_utf8_buffer (strict);
-          goto remap_markers;
-        }
-#endif
-      ptrdiff_t pt = PT;
-      ptrdiff_t pos, stop;
-      unsigned char *p, *pend;
-      ptrdiff_t expanded = 0;
-      /* Make the buffer contents valid as multibyte by converting
-	 8-bit characters to multibyte form.  */
-      pos = BEG;
-      stop = GPT;
-      p = BEG_ADDR;
-      pend = GPT_ADDR;
-      while (1)
-	{
-	  int bytes;
-
-	  if (pos == stop)
-	    {
-	      if (pos == Z)
-		break;
-	      p = GAP_END_ADDR;
-	      pend = Z_ADDR;
-	      stop = Z;
-	    }
-
-	  if (ASCII_CHAR_P (*p))
-	    p++, pos++;
-	  else if (EQ (flag, Qt)
-                   && (NILP (raw) || !bool_vector_bitref (raw, pos - BEG - expanded))
-		   && 0 < (bytes = multibyte_length (p, pend, true, false)))
-	    p += bytes, pos += bytes;
-	  else
-	    {
-	      unsigned char tmp[MAX_MULTIBYTE_LENGTH];
-	      int c;
-
-	      c = BYTE8_TO_CHAR (*p);
-	      bytes = CHAR_STRING (c, tmp);
-	      *p = tmp[0];
-	      TEMP_SET_PT_BOTH (pos + 1, pos + 1);
-	      bytes--;
-	      expanded += bytes;
-              insert_1_both ((char *) tmp + 1, bytes, bytes, 1, 0, 0);
-	      /* Now the gap is after the just inserted data.  */
-	      pos = GPT;
-	      p = GAP_END_ADDR;
-	      if (pos <= pt)
-		pt += bytes;
-	      pend = Z_ADDR;
-	      stop = Z;
-	    }
-	}
-
-      if (pt != PT)
-	TEMP_SET_PT (pt);
-
-      /* Do this first, so that chars_in_text asks the right question.
-	 set_intervals_multibyte needs it too.  */
-      bset_enable_multibyte_characters (current_buffer, Qt);
-
-      GPT_BYTE = advance_to_char_boundary (GPT_BYTE);
-      GPT = chars_in_text (BEG_ADDR, GPT_BYTE - BEG_BYTE) + BEG;
-
-      Z = chars_in_text (GAP_END_ADDR, Z_BYTE - GPT_BYTE) + GPT;
-
-      BEGV_BYTE = advance_to_char_boundary (BEGV_BYTE);
-      if (BEGV_BYTE > GPT_BYTE)
-	BEGV = chars_in_text (GAP_END_ADDR, BEGV_BYTE - GPT_BYTE) + GPT;
-      else
-	BEGV = chars_in_text (BEG_ADDR, BEGV_BYTE - BEG_BYTE) + BEG;
-
-      ZV_BYTE = advance_to_char_boundary (ZV_BYTE);
-      if (ZV_BYTE > GPT_BYTE)
-	ZV = chars_in_text (GAP_END_ADDR, ZV_BYTE - GPT_BYTE) + GPT;
-      else
-	ZV = chars_in_text (BEG_ADDR, ZV_BYTE - BEG_BYTE) + BEG;
-
-      {
-	ptrdiff_t byte = advance_to_char_boundary (PT_BYTE);
-	ptrdiff_t position;
-
-	if (byte > GPT_BYTE)
-	  position = chars_in_text (GAP_END_ADDR, byte - GPT_BYTE) + GPT;
-	else
-	  position = chars_in_text (BEG_ADDR, byte - BEG_BYTE) + BEG;
-	TEMP_SET_PT_BOTH (position, byte);
-      }
-
-#ifdef EMACS_CORE
-    remap_markers:
-#endif
-#endif /* !HAVE_DEFERRED_BUFFER_VIEW */
       tail = markers = BUF_MARKERS (current_buffer);
 
       /* This prevents BYTE_TO_CHAR (that is, buf_bytepos_to_charpos) from
@@ -3394,7 +3202,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 	}
     }
 
-#ifdef EMACS_CORE
   /* Binary edits have no Unicode root.  The fallback converter can
      attempt capture once all views agree on character boundaries.  */
   if (NILP (flag))
@@ -3404,7 +3211,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
     initialize_empty_snapshot (current_buffer);
   else if (initialized && !buffer_storage_rope (current_buffer))
     Finternal__buffer_snapshot (Qnil);
-#endif
 
   /* Restore the modifiedness of the buffer.  */
   if (!modified_p && !NILP (Fbuffer_modified_p (Qnil)))
@@ -4639,364 +4445,6 @@ call_overlay_mod_hooks (Lisp_Object list, Lisp_Object overlay, bool after,
     }
 }
 
-/***********************************************************************
-			 Allocation with mmap
- ***********************************************************************/
-
-/* Note: WINDOWSNT implements this stuff on w32heap.c.  */
-#if defined USE_MMAP_FOR_BUFFERS && !defined WINDOWSNT
-
-#include <sys/mman.h>
-
-#ifndef MAP_ANON
-#ifdef MAP_ANONYMOUS
-#define MAP_ANON MAP_ANONYMOUS
-#else
-#define MAP_ANON 0
-#endif
-#endif
-
-#ifndef MAP_FAILED
-#define MAP_FAILED ((void *) -1)
-#endif
-
-#if MAP_ANON == 0
-#include <fcntl.h>
-#endif
-
-
-/* Memory is allocated in regions which are mapped using mmap(2).
-   The current implementation lets the system select mapped
-   addresses;  we're not using MAP_FIXED in general, except when
-   trying to enlarge regions.
-
-   Each mapped region starts with a mmap_region structure, the user
-   area starts after that structure, aligned to MEM_ALIGN.
-
-	+-----------------------+
-	| struct mmap_info +	|
-	| padding		|
-	+-----------------------+
-	| user data		|
-	|			|
-	|			|
-	+-----------------------+  */
-
-struct mmap_region
-{
-  /* User-specified size.  */
-  size_t nbytes_specified;
-
-  /* Number of bytes mapped */
-  size_t nbytes_mapped;
-
-  /* Pointer to the location holding the address of the memory
-     allocated with the mmap'd block.  The variable actually points
-     after this structure.  */
-  void **var;
-
-  /* Next and previous in list of all mmap'd regions.  */
-  struct mmap_region *next, *prev;
-};
-
-/* Doubly-linked list of mmap'd regions.  */
-
-static struct mmap_region *mmap_regions;
-
-/* File descriptor for mmap.  If we don't have anonymous mapping,
-   /dev/zero will be opened on it.  */
-
-static int mmap_fd;
-
-/* Page size on this system.  */
-
-static int mmap_page_size;
-
-/* 1 means mmap has been initialized.  */
-
-static bool mmap_initialized_p;
-
-/* Value is X rounded up to the next multiple of N.  */
-
-#define ROUND(X, N)	(((X) + (N) - 1) / (N) * (N))
-
-/* Size of mmap_region structure plus padding.  */
-
-#define MMAP_REGION_STRUCT_SIZE	\
-     ROUND (sizeof (struct mmap_region), MEM_ALIGN)
-
-/* Given a pointer P to the start of the user-visible part of a mapped
-   region, return a pointer to the start of the region.  */
-
-#define MMAP_REGION(P) \
-     ((struct mmap_region *) ((char *) (P) - MMAP_REGION_STRUCT_SIZE))
-
-/* Given a pointer P to the start of a mapped region, return a pointer
-   to the start of the user-visible part of the region.  */
-
-#define MMAP_USER_AREA(P) \
-     ((void *) ((char *) (P) + MMAP_REGION_STRUCT_SIZE))
-
-#define MEM_ALIGN	sizeof (double)
-
-/* Predicate returning true if part of the address range [START .. END]
-   is currently mapped.  Used to prevent overwriting an existing
-   memory mapping.
-
-   Default is to conservatively assume the address range is occupied by
-   something else.  This can be overridden by system configuration
-   files if system-specific means to determine this exists.  */
-
-#ifndef MMAP_ALLOCATED_P
-#define MMAP_ALLOCATED_P(start, end) 1
-#endif
-
-/* Perform necessary initializations for the use of mmap.  */
-
-static void
-mmap_init (void)
-{
-#if MAP_ANON == 0
-  /* The value of mmap_fd is initially 0 in temacs, and -1
-     in a dumped Emacs.  */
-  if (mmap_fd <= 0)
-    {
-      /* No anonymous mmap -- we need the file descriptor.  */
-      mmap_fd = emacs_open_noquit ("/dev/zero", O_RDONLY, 0);
-      if (mmap_fd == -1)
-	fatal ("Cannot open /dev/zero: %s", emacs_strerror (errno));
-    }
-#endif /* MAP_ANON == 0 */
-
-  if (mmap_initialized_p)
-    return;
-  mmap_initialized_p = 1;
-
-#if MAP_ANON != 0
-  mmap_fd = -1;
-#endif
-
-  mmap_page_size = getpagesize ();
-}
-
-/* Unmap a region.  P is a pointer to the start of the user-araa of
-   the region.  */
-
-static void
-mmap_free_1 (struct mmap_region *r)
-{
-  if (r->next)
-    r->next->prev = r->prev;
-  if (r->prev)
-    r->prev->next = r->next;
-  else
-    mmap_regions = r->next;
-
-  if (munmap (r, r->nbytes_mapped) == -1)
-    fprintf (stderr, "munmap: %s\n", emacs_strerror (errno));
-}
-
-
-/* Enlarge region R by NPAGES pages.  NPAGES < 0 means shrink R.
-   Value is true if successful.  */
-
-static bool
-mmap_enlarge (struct mmap_region *r, int npages)
-{
-  char *region_end = (char *) r + r->nbytes_mapped;
-  size_t nbytes;
-  bool success = 0;
-
-  if (npages < 0)
-    {
-      /* Unmap pages at the end of the region.  */
-      nbytes = - npages * mmap_page_size;
-      if (munmap (region_end - nbytes, nbytes) == -1)
-	fprintf (stderr, "munmap: %s\n", emacs_strerror (errno));
-      else
-	{
-	  r->nbytes_mapped -= nbytes;
-	  success = 1;
-	}
-    }
-  else if (npages > 0)
-    {
-      nbytes = npages * mmap_page_size;
-
-      /* Try to map additional pages at the end of the region.  We
-	 cannot do this if the address range is already occupied by
-	 something else because mmap deletes any previous mapping.
-	 I'm not sure this is worth doing, let's see.  */
-      if (!MMAP_ALLOCATED_P (region_end, region_end + nbytes))
-	{
-	  void *p;
-
-	  p = mmap (region_end, nbytes, PROT_READ | PROT_WRITE,
-		    MAP_ANON | MAP_PRIVATE | MAP_FIXED, mmap_fd, 0);
-	  if (p == MAP_FAILED)
-	    ; /* fprintf (stderr, "mmap: %s\n", emacs_strerror (errno)); */
-	  else if (p != region_end)
-	    {
-	      /* Kernels are free to choose a different address.  In
-		 that case, unmap what we've mapped above; we have
-		 no use for it.  */
-	      if (munmap (p, nbytes) == -1)
-		fprintf (stderr, "munmap: %s\n", emacs_strerror (errno));
-	    }
-	  else
-	    {
-	      r->nbytes_mapped += nbytes;
-	      success = 1;
-	    }
-	}
-    }
-
-  return success;
-}
-
-
-/* Allocate a block of storage large enough to hold NBYTES bytes of
-   data.  A pointer to the data is returned in *VAR.  VAR is thus the
-   address of some variable which will use the data area.
-
-   The allocation of 0 bytes is valid.
-
-   If we can't allocate the necessary memory, set *VAR to null, and
-   return null.  */
-
-static void *
-mmap_alloc (void **var, size_t nbytes)
-{
-  void *p;
-  size_t map;
-
-  mmap_init ();
-
-  map = ROUND (nbytes + MMAP_REGION_STRUCT_SIZE, mmap_page_size);
-  p = mmap (NULL, map, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE,
-	    mmap_fd, 0);
-
-  if (p == MAP_FAILED)
-    {
-      if (errno != ENOMEM)
-	fprintf (stderr, "mmap: %s\n", emacs_strerror (errno));
-      p = NULL;
-    }
-  else
-    {
-      struct mmap_region *r = p;
-
-      r->nbytes_specified = nbytes;
-      r->nbytes_mapped = map;
-      r->var = var;
-      r->prev = NULL;
-      r->next = mmap_regions;
-      if (r->next)
-	r->next->prev = r;
-      mmap_regions = r;
-
-      p = MMAP_USER_AREA (p);
-    }
-
-  return *var = p;
-}
-
-
-/* Free a block of relocatable storage whose data is pointed to by
-   PTR.  Store 0 in *PTR to show there's no block allocated.  */
-
-static void
-mmap_free (void **var)
-{
-  mmap_init ();
-
-  if (*var)
-    {
-      mmap_free_1 (MMAP_REGION (*var));
-      *var = NULL;
-    }
-}
-
-
-/* Given a pointer at address VAR to data allocated with mmap_alloc,
-   resize it to size NBYTES.  Change *VAR to reflect the new block,
-   and return this value.  If more memory cannot be allocated, then
-   leave *VAR unchanged, and return null.  */
-
-static void *
-mmap_realloc (void **var, size_t nbytes)
-{
-  void *result;
-
-  mmap_init ();
-
-  if (*var == NULL)
-    result = mmap_alloc (var, nbytes);
-  else if (nbytes == 0)
-    {
-      mmap_free (var);
-      result = mmap_alloc (var, nbytes);
-    }
-  else
-    {
-      struct mmap_region *r = MMAP_REGION (*var);
-      size_t room = r->nbytes_mapped - MMAP_REGION_STRUCT_SIZE;
-
-      if (room < nbytes)
-	{
-	  /* Must enlarge.  */
-	  void *old_ptr = *var;
-
-	  /* Try to map additional pages at the end of the region.
-	     If that fails, allocate a new region,  copy data
-	     from the old region, then free it.  */
-	  if (mmap_enlarge (r, (ROUND (nbytes - room, mmap_page_size)
-				/ mmap_page_size)))
-	    {
-	      r->nbytes_specified = nbytes;
-	      *var = result = old_ptr;
-	    }
-	  else if (mmap_alloc (var, nbytes))
-	    {
-	      memcpy (*var, old_ptr, r->nbytes_specified);
-	      mmap_free_1 (MMAP_REGION (old_ptr));
-	      result = *var;
-	      r = MMAP_REGION (result);
-	      r->nbytes_specified = nbytes;
-	    }
-	  else
-	    {
-	      *var = old_ptr;
-	      result = NULL;
-	    }
-	}
-      else if (room - nbytes >= mmap_page_size)
-	{
-	  /* Shrinking by at least a page.  Let's give some
-	     memory back to the system.
-
-	     The extra parens are to make the division happens first,
-	     on positive values, so we know it will round towards
-	     zero.  */
-	  mmap_enlarge (r, - ((room - nbytes) / mmap_page_size));
-	  result = *var;
-	  r->nbytes_specified = nbytes;
-	}
-      else
-	{
-	  /* Leave it alone.  */
-	  result = *var;
-	  r->nbytes_specified = nbytes;
-	}
-    }
-
-  return result;
-}
-
-
-#endif /* USE_MMAP_FOR_BUFFERS */
-
-
 
 /***********************************************************************
 			    Buffer-text Allocation
@@ -5010,13 +4458,7 @@ alloc_buffer_text (struct buffer *b, ptrdiff_t nbytes)
   void *p;
 
   block_input ();
-#if defined USE_MMAP_FOR_BUFFERS
-  p = mmap_alloc ((void **) &b->text->beg, nbytes);
-#elif defined REL_ALLOC
-  p = r_alloc ((void **) &b->text->beg, nbytes);
-#else
   p = xmalloc (nbytes);
-#endif
 
   if (p == NULL)
     {
@@ -5106,7 +4548,6 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
   eassert (BEG_BYTE <= first && first <= last && last <= BUF_Z_BYTE (b));
   if (first == last)
     return;
-#ifdef EMACS_CORE
   const struct emacs_rope *root = buffer_storage_rope (b);
   if (root)
     {
@@ -5114,7 +4555,6 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
         emacs_abort ();
       return;
     }
-#endif
   ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
   if (first < split)
     memcpy (dest, BUF_BYTE_ADDRESS (b, first), split - first);
@@ -5123,7 +4563,6 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
             BUF_BYTE_ADDRESS (b, split), last - split);
 }
 
-#ifdef EMACS_CORE
 /* Cache only on the immutable version that owns the returned bytes.
    Different views can safely reuse the same one-based byte range.  */
 void
@@ -5136,9 +4575,7 @@ buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
   s->leaf_start = BEG_BYTE + first;
   s->leaf_end = BEG_BYTE + last;
 }
-#endif
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* Recreate a writable layout only for an actual pointer request.
    Empty text has no payload and needs only the two anchors.  */
 void
@@ -5157,16 +4594,16 @@ materialize_buffer_view (struct buffer *b)
     emacs_abort ();
   ptrdiff_t size = bytes + gap + 1;
   unsigned char *beg;
-# ifdef HAVE_MAPPED_BUFFER_VIEW
+#ifdef HAVE_MAPPED_BUFFER_VIEW
   if (size >= BUFFER_VIEW_DEFER_THRESHOLD)
     beg = resize_editor_mapping (&b->text->mapped_bytes, NULL, 0, size);
   else
-# endif
+#endif
     beg = xmalloc (size);
   if (!beg)
     {
       unblock_input ();
-      buffer_memory_full (size);
+      memory_full (size);
     }
   if (bytes)
     {
@@ -5187,7 +4624,6 @@ materialize_buffer_view (struct buffer *b)
   owner->snapshot_mixed_ = Qnil;
   unblock_input ();
 }
-#endif
 
 /* Raw callers may have staged input anywhere in the gap.  */
 void
@@ -5206,19 +4642,13 @@ enlarge_buffer_text (struct buffer *b, ptrdiff_t delta)
   else
     old_beg = NULL;
 
-#if defined USE_MMAP_FOR_BUFFERS
-  p = mmap_realloc ((void **) &b->text->beg, new_nbytes);
-#elif defined REL_ALLOC
-  p = r_re_alloc ((void **) &b->text->beg, new_nbytes);
-#else
-# ifdef HAVE_MAPPED_BUFFER_VIEW
+#ifdef HAVE_MAPPED_BUFFER_VIEW
   if (b->text->mapped_bytes || new_nbytes >= BUFFER_VIEW_DEFER_THRESHOLD)
     p = resize_editor_mapping (&b->text->mapped_bytes, b->text->beg,
                                keep, new_nbytes);
   else
-# endif
-    p = xrealloc (b->text->beg, new_nbytes);
 #endif
+    p = xrealloc (b->text->beg, new_nbytes);
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (!b->text->mapped_bytes)
 #endif
@@ -5247,12 +4677,7 @@ release_buffer_layout (struct buffer *b)
 {
   if (b->text->beg && !pdumper_object_p (b->text->beg))
     {
-#if defined USE_MMAP_FOR_BUFFERS
-      mmap_free ((void **) &b->text->beg);
-#elif defined REL_ALLOC
-      r_alloc_free ((void **) &b->text->beg);
-#else
-# ifdef HAVE_MAPPED_BUFFER_VIEW
+#ifdef HAVE_MAPPED_BUFFER_VIEW
       if (b->text->mapped_bytes)
         {
           if (munmap (b->text->beg, b->text->mapped_bytes) != 0)
@@ -5260,15 +4685,13 @@ release_buffer_layout (struct buffer *b)
           b->text->mapped_bytes = 0;
         }
       else
-# endif
-        xfree (b->text->beg);
 #endif
+        xfree (b->text->beg);
     }
 
   b->text->beg = NULL;
 }
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 void
 discard_buffer_view (struct buffer *b)
 {
@@ -5294,7 +4717,6 @@ resize_buffer_view (struct buffer *b, ptrdiff_t delta,
   BUF_GPT_BYTE (b) = byte;
   unblock_input ();
 }
-#endif
 
 static void
 free_buffer_text (struct buffer *b)
@@ -5565,11 +4987,9 @@ init_buffer (void)
   if (NILP (BVAR (&buffer_defaults, enable_multibyte_characters)))
     Fset_buffer_multibyte (Qnil);
 
-#ifdef EMACS_CORE
   /* The portable dump deliberately omits native roots.  */
   if (initialized && BEG == Z && NILP (BVAR (current_buffer, snapshot_root)))
     initialize_empty_snapshot (current_buffer);
-#endif
 
   char const *pwd = emacs_wd;
 

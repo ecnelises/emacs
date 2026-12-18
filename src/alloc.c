@@ -389,9 +389,7 @@ static void mark_terminals (void);
 static void gc_sweep (void);
 static void mark_buffer (struct buffer *);
 
-#if !defined REL_ALLOC || defined SYSTEM_MALLOC
 static void refill_memory_reserve (void);
-#endif
 static void compact_small_strings (void);
 static void free_large_strings (void);
 extern Lisp_Object which_symbols (Lisp_Object, EMACS_INT) EXTERNALLY_VISIBLE;
@@ -587,27 +585,6 @@ display_malloc_warning (void)
   pending_malloc_warning = 0;
 }
 
-/* Called if we can't allocate relocatable space for a buffer.  */
-
-void
-buffer_memory_full (ptrdiff_t nbytes)
-{
-  /* If buffers use the relocating allocator, no need to free
-     spare_memory, because we may have plenty of malloc space left
-     that we could get, and if we don't, the malloc that fails will
-     itself cause spare_memory to be freed.  If buffers don't use the
-     relocating allocator, treat this like any other failing
-     malloc.  */
-
-#ifndef REL_ALLOC
-  memory_full (nbytes);
-#else
-  /* This used to call error, but if we've run out of memory, we could
-     get infinite recursion trying to build the string.  */
-  xsignal (Qnil, Vmemory_signal_data);
-#endif
-}
-
 /* A common multiple of the positive integers A and B.  Ideally this
    would be the least common multiple, but there's no way to do that
    as a constant expression in C, so do the best that we can easily do.  */
@@ -692,8 +669,6 @@ xfree (void *block)
   if (pdumper_object_p (block))
     return;
   free (block);
-  /* We don't call refill_memory_reserve here
-     because in practice the call in r_alloc_free seems to suffice.  */
 }
 
 
@@ -4145,12 +4120,9 @@ memory_full (size_t nbytes)
 
 /* If we released our reserve (due to running out of memory),
    and we have a fair amount free once again,
-   try to set aside another reserve in case we run out once more.
+   try to set aside another reserve in case we run out once more.  */
 
-   This is called when a relocatable block is freed in ralloc.c,
-   and also directly from this file, in case we're not using ralloc.c.  */
-
-void
+static void
 refill_memory_reserve (void)
 {
 #if !defined SYSTEM_MALLOC

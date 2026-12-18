@@ -97,14 +97,12 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <filename.h>
 #include <fsusage.h>
 #include <stat-time.h>
-#ifdef EMACS_CORE
-# include "core/file-version.h"
-# if defined __linux__ && defined CLOCK_REALTIME_COARSE
-#  include <sys/inotify.h>
-#  define FILE_TICK_WATCH 1
-# endif
-# include "snapshot-history.h"
+#include "core/file-version.h"
+#if defined __linux__ && defined CLOCK_REALTIME_COARSE
+# include <sys/inotify.h>
+# define FILE_TICK_WATCH 1
 #endif
+#include "snapshot-history.h"
 #include "text-reader.h"
 #include <tempname.h>
 
@@ -2694,7 +2692,6 @@ is case-insensitive.  */)
     }
 }
 
-#ifdef EMACS_CORE
 #ifdef FILE_TICK_WATCH
 /* Some Linux filesystems assign ctime from the current coarse clock
    tick.  Rewriting the same number of bytes and restoring mtime during
@@ -2921,7 +2918,6 @@ Signal an error on conflict.  Record the staged file's own modtime.  */)
   current_buffer->modtime_size = pending.st_size;
   return unbind_to (roots, Qt);
 }
-#endif
 
 DEFUN ("rename-file", Frename_file, Srename_file, 2, 3,
        "fRename file: \nGRename %s to file: \np",
@@ -4258,7 +4254,6 @@ xlseek (emacs_fd fd, off_t pos, int whence, Lisp_Object filename)
   return newpos;
 }
 
-#ifdef EMACS_CORE
 struct unicode_file_input
 {
   int fd, error;
@@ -4418,7 +4413,6 @@ slice_file_change (Lisp_Object decoded, ptrdiff_t start, ptrdiff_t bytes)
     emacs_abort ();
   return detached_snapshot (part, allocated);
 }
-#endif
 
 /* Match up to LIMIT bytes of buffer text against a file block or the
    decoded buffer.  AT is a buffer byte position, OFFSET a zero-based
@@ -4589,9 +4583,7 @@ by calling `format-decode', which see.  */)
   off_t total = 0;
   struct file_decode_input input = {0};
   ptrdiff_t capacity = 0;
-#ifdef EMACS_CORE
   Lisp_Object fragment = Qnil;
-#endif
   bool regular;
   int save_errno = 0;
   char read_buf[min (+MAX_ALLOCA, +INSERT_READ_SIZE_MAX)];
@@ -4897,11 +4889,8 @@ by calling `format-decode', which see.  */)
      root also proves that matching scalar-aligned UTF-8 ranges need no
      conversion.  Stage the mismatch before any modification hooks.  */
   bool replacing = !NILP (replace) && !BASE_EQ (replace, Qunbound) && BEGV < ZV;
-  bool direct_utf8 = false;
-#ifdef EMACS_CORE
-  direct_utf8 = (replacing && regular && !NILP (coding_system)
-                 && current_buffer_rope () && coding_reads_utf8_verbatim (&coding));
-#endif
+  bool direct_utf8 = (replacing && regular && !NILP (coding_system)
+                      && current_buffer_rope () && coding_reads_utf8_verbatim (&coding));
   if (replacing && (direct_utf8 || NILP (coding_system)
                     || !CODING_REQUIRE_DECODING (&coding)))
     {
@@ -5087,7 +5076,6 @@ by calling `format-decode', which see.  */)
           struct text_reader text = storage_reader_for (current_buffer);
           same_at_end = file_change_boundary (&text, same_at_end, 1);
           same_at_end_charpos = BYTE_TO_CHAR (same_at_end);
-#ifdef EMACS_CORE
           if (direct_utf8)
             {
               off_t first = beg_offset + (same_at_start - BEGV_BYTE);
@@ -5101,7 +5089,6 @@ by calling `format-decode', which see.  */)
                                                  last - first);
                 }
             }
-#endif
         }
 
       if (!giveup_match_end && !direct_utf8)
@@ -5149,7 +5136,6 @@ by calling `format-decode', which see.  */)
       bool multibyte
         = !NILP (BVAR (current_buffer, enable_multibyte_characters));
       Lisp_Object conversion_buffer = Qnil;
-#ifdef EMACS_CORE
       if (!NILP (fragment))
         {
           record_gc_roots (&fragment, 1);
@@ -5158,7 +5144,6 @@ by calling `format-decode', which see.  */)
           maybe_quit ();
           goto apply_replacement;
         }
-#endif
 
       if (beg_offset != curpos)
 	{
@@ -5171,7 +5156,6 @@ by calling `format-decode', which see.  */)
 	    }
 	}
 
-#ifdef EMACS_CORE
       /* EOL and signature conversion change source offsets.  Decode the
          entire selection before matching either end.  Mixed roots
          also need this validation for verbatim UTF-8, since matching
@@ -5198,7 +5182,6 @@ by calling `format-decode', which see.  */)
           if (curpos != start)
             curpos = xlseek (fd, start, SEEK_SET, orig_filename);
         }
-#endif
       conversion_buffer = make_conversion_buffer (multibyte);
       inserted = 0;		/* Bytes put into CONVERSION_BUFFER so far.  */
       unprocessed = 0;		/* Bytes not processed in previous loop.  */
@@ -5223,7 +5206,6 @@ by calling `format-decode', which see.  */)
              Keep a trailing CR with the next block or the EOF flush.  */
           ptrdiff_t bytes = unprocessed + this;
           bool hold_cr = false;
-#ifdef EMACS_CORE
           hold_cr = (regular && read_buf[bytes - 1] == '\r'
                      && coding_can_read_utf8 (&coding));
           if (hold_cr && bytes == 1)
@@ -5231,7 +5213,6 @@ by calling `format-decode', which see.  */)
               unprocessed = 1;
               continue;
             }
-#endif
           decode_coding_c_string (&coding, (unsigned char *) read_buf,
                                   bytes - hold_cr, conversion_buffer);
           unprocessed = coding.carryover_bytes;
@@ -5254,21 +5235,17 @@ by calling `format-decode', which see.  */)
 	  coding.mode &= ~CODING_MODE_LAST_BLOCK;
 	}
 
-#ifdef EMACS_CORE
     compare_decoded:
-#endif
       coding_system = CODING_ID_NAME (coding.id);
       set_coding_system = true;
       struct text_reader text = storage_reader_for (current_buffer);
       struct text_reader decoded;
-#ifdef EMACS_CORE
       if (!NILP (fragment))
         {
           decoded = (struct text_reader) { .root = XSNAPSHOT (fragment)->rope };
           inserted = XSNAPSHOT (fragment)->bytes;
         }
       else
-#endif
         {
           decoded = storage_reader_for (XBUFFER (conversion_buffer));
           inserted = BUF_Z_BYTE (decoded.buffer) - BEG_BYTE;
@@ -5313,12 +5290,10 @@ by calling `format-decode', which see.  */)
 
       inserted -= (ZV_BYTE - same_at_end) + (same_at_start - BEGV_BYTE);
 
-#ifdef EMACS_CORE
       if (!NILP (fragment))
         fragment = slice_file_change (fragment, same_at_start - BEGV_BYTE,
                                       inserted);
     apply_replacement:
-#endif
       /* If display currently starts at beginning of line,
 	 keep it that way.  */
       if (XBUFFER (XWINDOW (selected_window)->contents) == current_buffer)
@@ -5333,7 +5308,6 @@ by calling `format-decode', which see.  */)
       temp = delete_file_change (&same_at_start, same_at_end);
       /* Insert from the file at the proper position.  */
       SET_PT_BOTH (temp, same_at_start);
-#ifdef EMACS_CORE
       if (!NILP (fragment))
         {
           if (XSNAPSHOT (fragment)->characters)
@@ -5347,7 +5321,6 @@ by calling `format-decode', which see.  */)
             }
         }
       else
-#endif
         {
           struct buffer *source = XBUFFER (conversion_buffer);
           ptrdiff_t start = buf_bytepos_to_charpos (source, source_first);
@@ -5411,7 +5384,6 @@ by calling `format-decode', which see.  */)
   ptrdiff_t read_point = PT;
   bool read_multibyte = !NILP (BVAR (current_buffer, enable_multibyte_characters));
   off_t inserted_estimate = min (likely_end, end_offset) - beg_offset;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Decode into independent Unicode leaves.  The destination may
      contain escaped bytes since only the splice sees its storage.
      Use stat only as a sizing hint.  A regular file may grow or
@@ -5456,17 +5428,14 @@ by calling `format-decode', which see.  */)
             }
         }
     }
-#endif
   /* A stat size is only a hint.  Grow private storage for short reads,
      streams and files that change after the before-change hook.  */
   inserted = 0;
   {
     Lisp_Object quit_handler = regular ? Qnil : list1 (Qquit);
-#ifdef EMACS_CORE
     specpdl_ref read_depth = SPECPDL_INDEX ();
     if (!regular)
       record_gc_roots (&quit_handler, 1);
-#endif
     while (inserted < total)
       {
         if (inserted == capacity)
@@ -5507,15 +5476,11 @@ by calling `format-decode', which see.  */)
         if (read_quit)
           break;
       }
-#ifdef EMACS_CORE
     if (!regular)
       unbind_to (read_depth, Qnil);
-#endif
   }
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
  input_read:
-#endif
   /* Reading the input has finished.  If nothing was
      read, undo marking the buffer modified.  */
 
@@ -5639,7 +5604,6 @@ by calling `format-decode', which see.  */)
 	}
     }
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (!NILP (fragment))
     {
       if (inserted)
@@ -5647,7 +5611,6 @@ by calling `format-decode', which see.  */)
       inserted = XSNAPSHOT (fragment)->characters;
       goto decoded_input;
     }
-#endif
   Lisp_Object post_read = Qnil;
   coding.dst_multibyte
     = !NILP (BVAR (current_buffer, enable_multibyte_characters));
@@ -5669,17 +5632,13 @@ by calling `format-decode', which see.  */)
       coding_post_read_file (&coding, post_read);
       inserted = coding.produced_char;
     }
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
  decoded_input:
-#endif
-#ifdef EMACS_CORE
   /* Streamed decoders can write many chunks before the text settles.
      Publish once, before readers in the change hooks can observe it.  */
   if (BEGV == BEG && ZV == Z && !buffer_storage_rope (current_buffer)
       && !NILP (BVAR (current_buffer, enable_multibyte_characters))
       && (!NILP (visit) || !NILP (BVAR (current_buffer, snapshot_root))))
     Finternal__buffer_snapshot (Qnil);
-#endif
 
   /* Call after-change hooks for the inserted text, aside from the case
      of normal visiting (not with REPLACE), which is done in a new buffer
@@ -6594,7 +6553,6 @@ write_text_runs (int desc, ptrdiff_t byte, ptrdiff_t end)
   return byte == end;
 }
 
-#ifdef EMACS_CORE
 /* Encode one pinned interval.  Only C owns the scratch allocation and
    handles interruptible writes.  The C++ encoder cannot call Lisp.  */
 static bool
@@ -6632,7 +6590,6 @@ write_storage_runs (int desc, size_t offset, size_t end,
   errno = saved_errno;
   return ok;
 }
-#endif
 
 /* Write text in the range START and END into descriptor DESC,
    encoding them with coding system CODING.  If STRING is nil, START
@@ -6659,7 +6616,6 @@ e_write (int desc, Lisp_Object string, ptrdiff_t start, ptrdiff_t end,
       ptrdiff_t end_byte = from_string ? SBYTES (string) : CHAR_TO_BYTE (end);
       coding->src_multibyte = end - start < end_byte - start_byte;
       bool direct = !CODING_REQUIRE_ENCODING (coding);
-#ifdef EMACS_CORE
       if (!direct && !from_string && buffer_storage_rope (current_buffer))
         {
           struct emacs_unicode_output format;
@@ -6672,7 +6628,6 @@ e_write (int desc, Lisp_Object string, ptrdiff_t start, ptrdiff_t end,
               direct = true;
             }
         }
-#endif
       if (direct)
         {
           if (!from_string)
@@ -7603,13 +7558,11 @@ This includes interactive calls to `delete-file' and
   defsubr (&Sdelete_directory_internal);
   defsubr (&Sdelete_file_internal);
   defsubr (&Sfile_name_case_insensitive_p);
-#ifdef EMACS_CORE
 #ifdef FILE_TICK_WATCH
   defsubr (&Sinternal__file_tick_watch);
   defsubr (&Sinternal__file_tick_clean_p);
 #endif
   defsubr (&Sinternal__commit_staged_file);
-#endif
   defsubr (&Srename_file);
   defsubr (&Sadd_name_to_file);
   defsubr (&Smake_symbolic_link);

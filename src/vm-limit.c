@@ -58,11 +58,6 @@ extern void *(*__morecore) (ptrdiff_t);
 extern void (*__MALLOC_HOOK_VOLATILE __after_morecore_hook) (void);
 #endif
 
-/* From ralloc.c.  */
-#ifdef REL_ALLOC
-extern void *(*real_morecore) (ptrdiff_t);
-#endif
-
 /*
   Level number of warnings already issued.
   0 -- no warnings issued.
@@ -122,10 +117,6 @@ get_lim_data (void)
 static void
 check_memory_limits (void)
 {
-#ifndef REL_ALLOC
-  void *(*real_morecore) (ptrdiff_t) = 0;
-#endif
-
   char *cp;
   size_t five_percent;
   size_t data_size;
@@ -136,7 +127,7 @@ check_memory_limits (void)
   five_percent = lim_data / 20;
 
   /* Find current end of memory and issue warning if getting near max */
-  cp = (real_morecore ? real_morecore : __morecore) (0);
+  cp = __morecore (0);
   data_size = cp - data_space_start;
 
   if (!warn_function)

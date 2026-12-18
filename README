@@ -18,10 +18,10 @@ Lisp bytecode and dump when upgrading.  Windows support and DOS
 line endings remain separate from the retired port.
 
 The C++23 Buffer API owns the versioned text of remote page drafts.
-Local Unicode buffers can keep their text solely in the same persistent
-Rope implementation.  They still track a logical gap.  Legacy callers
-that need writable addresses can materialize a gap buffer, and binary
-buffers still use one.  See BUFFER.md for ownership, transaction rules
+The same persistent Rope owns indexed Unicode text in the editor.
+Every complete splice publishes its successor directly.  A split hint
+allows legacy callers to request a writable view.  Binary buffers
+still use a gap.  See BUFFER.md for ownership, transaction rules
 and performance measurements.  On Unix, run the
 standalone benchmark with enough space for a 500 MiB temporary file.
 
@@ -441,7 +441,7 @@ macOS test this reduced peak memory from 1034 MiB to 532 MiB.
 
 On the default macOS and Linux builds, a full Unicode Rope can hold
 the only copy of a buffer's text.  Publishing any full nonempty root
-releases the unpinned writable layout, including after small captures,
+releases the writable layout, including after small captures,
 case conversion, translation, substitution and transposition.  Four
 copies of a 500 MiB document can share the leaves and edit independently
 without reserving four more 500 MiB address ranges.  See BUFFER.md for
@@ -449,8 +449,8 @@ virtual and resident memory measurements.
 
 The first legacy address request can allocate and fill a complete
 writable copy.  The next rooted edit can then pay the cost of freeing
-that copy.  Raw bytes, pinned decoder storage and buffers without
-a full root still use the gap.  Elisp packages should use buffer-size for
+that copy.  Unibyte buffers and text without a full root still use
+the gap.  Elisp packages should use buffer-size for
 characters and buffer-byte-size for internal text bytes.  The public
 gap-position and gap-size primitives have been removed.
 

@@ -31,11 +31,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "character.h"
 #include "buffer.h"
 #include "core/position.h"
-#ifdef EMACS_CORE
-# include "snapshot-history.h"
-#else
-# define begin_buffer_edit() NULL
-#endif
+#include "snapshot-history.h"
 #include "text-reader.h"
 #include "window.h"
 #include "region-cache.h"
@@ -45,14 +41,12 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "treesit.h"
 #endif
 
-#ifdef EMACS_CORE
 static Lisp_Object live_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t, ptrdiff_t,
                                      struct buffer *, ptrdiff_t, ptrdiff_t,
                                      ptrdiff_t, ptrdiff_t, ptrdiff_t);
 static Lisp_Object buffer_range_edit (struct Lisp_Snapshot *, ptrdiff_t, ptrdiff_t,
                                      const struct emacs_rope *, ptrdiff_t,
                                      ptrdiff_t);
-#endif
 static void insert_from_text (Lisp_Object, ptrdiff_t, ptrdiff_t, ptrdiff_t,
 			      ptrdiff_t, bool, bool);
 static void insert_from_buffer_1 (struct buffer *, ptrdiff_t, ptrdiff_t, bool);
@@ -313,7 +307,6 @@ count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos)
   eassert (BEG_BYTE <= bytepos && bytepos <= Z_BYTE
 	   && BEG <= endpos && endpos <= Z);
 
-#ifdef EMACS_CORE
   const struct emacs_rope *root = buffer_storage_rope (current_buffer);
   if (root)
     {
@@ -322,7 +315,6 @@ count_bytes (ptrdiff_t pos, ptrdiff_t bytepos, ptrdiff_t endpos)
         emacs_abort ();
       return BEG_BYTE + offset;
     }
-#endif
   if (pos <= endpos)
     for ( ; pos < endpos; pos++)
       bytepos += next_char_len (bytepos);
@@ -436,7 +428,7 @@ make_gap_larger (ptrdiff_t nbytes_added)
   Vinhibit_quit = tem;
 }
 
-#if defined USE_MMAP_FOR_BUFFERS || defined REL_ALLOC || defined DOUG_LEA_MALLOC
+#ifdef DOUG_LEA_MALLOC
 
 /* Make the gap NBYTES_REMOVED bytes shorter.  */
 
@@ -494,7 +486,7 @@ make_gap_smaller (ptrdiff_t nbytes_removed)
   Vinhibit_quit = tem;
 }
 
-#endif /* USE_MMAP_FOR_BUFFERS || REL_ALLOC || DOUG_LEA_MALLOC */
+#endif /* DOUG_LEA_MALLOC */
 
 void
 make_gap (ptrdiff_t nbytes_added)
@@ -516,7 +508,7 @@ make_gap (ptrdiff_t nbytes_added)
      * We chose /64 because it already brings almost the best performance while
      * limiting the potential wasted memory to 1.5%.  */
     make_gap_larger (nbytes_added);
-#if defined USE_MMAP_FOR_BUFFERS || defined REL_ALLOC || defined DOUG_LEA_MALLOC
+#ifdef DOUG_LEA_MALLOC
   else
     make_gap_smaller (-nbytes_added);
 #endif
@@ -530,7 +522,6 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
                     ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
   ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* A full root makes the split purely logical.  Check for quit
      while the old version is still intact.  */
   if (current_buffer_rope ()
@@ -561,7 +552,6 @@ prepare_edit_space (ptrdiff_t from, ptrdiff_t from_byte,
       resize_buffer_view (current_buffer, growth, from, from_byte);
       return;
     }
-#endif
   (void) BEG_ADDR;
   if (GPT < from)
     move_gap_both (from, from_byte);
@@ -744,116 +734,6 @@ insert_before_markers_and_inherit (const char *string,
     }
 }
 
-#ifdef BYTE_COMBINING_DEBUG
-
-/* See if the bytes before POS/POS_BYTE combine with bytes
-   at the start of STRING to form a single character.
-   If so, return the number of bytes at the start of STRING
-   which combine in this way.  Otherwise, return 0.  */
-
-int
-count_combining_before (const unsigned char *string, ptrdiff_t length,
-			ptrdiff_t pos, ptrdiff_t pos_byte)
-{
-  int len, combining_bytes;
-  const unsigned char *p;
-
-  if (NILP (current_buffer->enable_multibyte_characters))
-    return 0;
-
-  /* At first, we can exclude the following cases:
-	(1) STRING[0] can't be a following byte of multibyte sequence.
-	(2) POS is the start of the current buffer.
-	(3) A character before POS is not a multibyte character.  */
-  if (length == 0 || CHAR_HEAD_P (*string)) /* case (1) */
-    return 0;
-  if (pos_byte == BEG_BYTE)	/* case (2) */
-    return 0;
-  len = 1;
-  p = BYTE_POS_ADDR (pos_byte - 1);
-  while (! CHAR_HEAD_P (*p)) p--, len++;
-  if (! LEADING_CODE_P (*p)) /* case (3) */
-    return 0;
-
-  combining_bytes = BYTES_BY_CHAR_HEAD (*p) - len;
-  if (combining_bytes <= 0)
-    /* The character preceding POS is, complete and no room for
-       combining bytes (combining_bytes == 0), or an independent 8-bit
-       character (combining_bytes < 0).  */
-    return 0;
-
-  /* We have a combination situation.  Count the bytes at STRING that
-     may combine.  */
-  p = string + 1;
-  while (!CHAR_HEAD_P (*p) && p < string + length)
-    p++;
-
-  return min (combining_bytes, p - string);
-}
-
-/* See if the bytes after POS/POS_BYTE combine with bytes
-   at the end of STRING to form a single character.
-   If so, return the number of bytes after POS/POS_BYTE
-   which combine in this way.  Otherwise, return 0.  */
-
-int
-count_combining_after (const unsigned char *string,
-		       ptrdiff_t length, ptrdiff_t pos, ptrdiff_t pos_byte)
-{
-  ptrdiff_t opos_byte = pos_byte;
-  ptrdiff_t i;
-  ptrdiff_t bytes;
-  unsigned char *bufp;
-
-  if (NILP (current_buffer->enable_multibyte_characters))
-    return 0;
-
-  /* At first, we can exclude the following cases:
-	(1) The last byte of STRING is an ASCII.
-	(2) POS is the last of the current buffer.
-	(3) A character at POS can't be a following byte of multibyte
-	    character.  */
-  if (length > 0 && ASCII_CHAR_P (string[length - 1])) /* case (1) */
-    return 0;
-  if (pos_byte == Z_BYTE)	/* case (2) */
-    return 0;
-  bufp = BYTE_POS_ADDR (pos_byte);
-  if (CHAR_HEAD_P (*bufp))	/* case (3) */
-    return 0;
-
-  i = length - 1;
-  while (i >= 0 && ! CHAR_HEAD_P (string[i]))
-    {
-      i--;
-    }
-  if (i < 0)
-    {
-      /* All characters in STRING are not character head.  We must
-	 check also preceding bytes at POS.  We are sure that the gap
-	 is at POS.  */
-      unsigned char *p = BEG_ADDR;
-      i = pos_byte - 2;
-      while (i >= 0 && ! CHAR_HEAD_P (p[i]))
-	i--;
-      if (i < 0 || !LEADING_CODE_P (p[i]))
-	return 0;
-
-      bytes = BYTES_BY_CHAR_HEAD (p[i]);
-      return (bytes <= pos_byte - 1 - i + length
-	      ? 0
-	      : bytes - (pos_byte - 1 - i + length));
-    }
-  if (!LEADING_CODE_P (string[i]))
-    return 0;
-
-  bytes = BYTES_BY_CHAR_HEAD (string[i]) - (length - i);
-  bufp++, pos_byte++;
-  while (!CHAR_HEAD_P (*bufp)) bufp++, pos_byte++;
-
-  return min (bytes, pos_byte - opos_byte);
-}
-
-#endif
 
 
 /* Some internal edits omit prepare_to_modify_buffer.  Invalidate the
@@ -862,10 +742,8 @@ static void
 note_text_change (ptrdiff_t first, ptrdiff_t byte, ptrdiff_t removed,
                   ptrdiff_t inserted, bool exact)
 {
-#ifdef EMACS_CORE
   record_snapshot_change (current_buffer->text->snapshot_history, byte,
                           removed, inserted, exact);
-#endif
   CHARS_MODIFF = MODIFF;
   if (first < current_buffer->text->utf16_end)
     current_buffer->text->utf16_start = 0;
@@ -882,20 +760,17 @@ note_in_place_change (ptrdiff_t start)
 }
 
 /* Choose the storage path only after the successor has been validated.  */
-static bool
+static void
 prepare_splice (Lisp_Object candidate, ptrdiff_t from, ptrdiff_t from_byte,
                 ptrdiff_t to, ptrdiff_t to_byte, ptrdiff_t bytes)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (!NILP (candidate))
+    maybe_quit ();
+  else
     {
-      maybe_quit ();
-      return true;
+      prepare_edit_space (from, from_byte, to, to_byte, bytes);
+      (void) BEG_ADDR;
     }
-#endif
-  prepare_edit_space (from, from_byte, to, to_byte, bytes);
-  (void) BEG_ADDR;
-  return false;
 }
 
 /* A logical gap has no address to anchor.  Materialization installs
@@ -924,12 +799,11 @@ remove_raw_range (ptrdiff_t from, ptrdiff_t from_byte,
 /* Publish after updating the view and modification tick.  A raw
    insertion has already staged the payload at the start of the gap.  */
 static void
-commit_splice (Lisp_Object candidate, bool direct,
+commit_splice (Lisp_Object candidate,
                ptrdiff_t from, ptrdiff_t from_byte,
                ptrdiff_t chars, ptrdiff_t bytes)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  if (direct)
+  if (!NILP (candidate))
     {
       /* An old root cannot reconstruct raw input.  Keep that layout
          through undo recording, then publish the complete successor.  */
@@ -937,7 +811,6 @@ commit_splice (Lisp_Object candidate, bool direct,
       publish_buffer_splice (candidate, from + chars, from_byte + bytes);
       return;
     }
-#endif
   eassert (GPT == from && GPT_BYTE == from_byte && GAP_SIZE >= bytes);
   if (bytes)
     {
@@ -948,13 +821,8 @@ commit_splice (Lisp_Object candidate, bool direct,
       Z_BYTE += bytes;
       anchor_edit_gap ();
     }
-#ifdef EMACS_CORE
-  if (!NILP (candidate))
-    publish_buffer_edit (candidate);
-#endif
 }
 
-#ifdef EMACS_CORE
 /* Preserve the last full root as a baseline when an exact edit has
    to leave Unicode storage.  Ordinary Rope edits need no journal.  */
 static void
@@ -972,9 +840,7 @@ remember_raw_baseline (void)
   h->base_bytes = old->bytes;
   current_buffer->text->snapshot_history = h;
 }
-#endif
 
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 /* Keep the private representation behind the storage boundary.  Leave
    non-Unicode Emacs characters other than byte escapes to raw writers.
    NEXT may be reused after a failed strict UTF-8 validation.  */
@@ -1002,39 +868,21 @@ storage_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
     remember_raw_baseline ();
   return result;
 }
-#endif
 
 /* Publish the prepared text before exposing its new intervals to hooks.
    Staged conversions already occupy the writable view.  */
 static void
-commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
+commit_insertion (Lisp_Object candidate, ptrdiff_t nchars,
                   ptrdiff_t nbytes, bool before_markers)
 {
-#ifdef EMACS_CORE
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
-    record_gc_roots (&candidate, 1);
+    {
+      record_gc_roots (&candidate, 1);
+      maybe_quit ();
+    }
   else
     remember_raw_baseline ();
-#endif
-  bool direct = !staged && prepare_splice (candidate, PT, PT_BYTE,
-                                           PT, PT_BYTE, nbytes);
-#ifdef EMACS_CORE
-  if (!direct && !staged)
-    {
-      size_t start = PT_BYTE - BEG_BYTE;
-      eassert (!NILP (candidate));
-      if (!emacs_rope_materialize (XSNAPSHOT (candidate)->rope,
-                                   start, start + nbytes, GPT_ADDR))
-        emacs_abort ();
-    }
-#endif
-
-#ifdef BYTE_COMBINING_DEBUG
-  if (count_combining_before (GPT_ADDR, nbytes, PT, PT_BYTE)
-      || count_combining_after (GPT_ADDR, nbytes, PT, PT_BYTE))
-    emacs_abort ();
-#endif
 
   BUF_COMPUTE_UNCHANGED (current_buffer, PT, PT);
   record_insert (PT, nchars);
@@ -1043,11 +891,9 @@ commit_insertion (Lisp_Object candidate, bool staged, ptrdiff_t nchars,
 
   struct emacs_location start = current_buffer->view.point;
   edit_view (PT, PT_BYTE, PT, PT_BYTE, nchars, nbytes, EMACS_POSITION_POINT);
-  commit_splice (candidate, direct, start.charpos, start.bytepos, nchars, nbytes);
-#ifdef EMACS_CORE
+  commit_splice (candidate, start.charpos, start.bytepos, nchars, nbytes);
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
-#endif
 
   adjust_markers_for_insert (start.charpos, start.bytepos, PT, PT_BYTE,
                              before_markers);
@@ -1060,24 +906,17 @@ static void
 finish_insertion (struct Lisp_Snapshot *next, const unsigned char *data,
                   ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers)
 {
-#ifdef EMACS_CORE
   Lisp_Object candidate = next
     ? build_buffer_edit (next, PT, PT, data ? data : GPT_ADDR, nbytes, nchars)
     : Qnil;
-#else
-  Lisp_Object candidate = Qnil;
-#endif
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (NILP (candidate) && data)
     candidate = storage_edit (next, PT, PT, data, nbytes, nchars, false);
-#endif
   if (NILP (candidate) && data)
     {
       prepare_insert_space (nbytes);
       memcpy (GPT_ADDR, data, nbytes);
     }
-  commit_insertion (candidate, !data || NILP (candidate),
-                    nchars, nbytes, before_markers);
+  commit_insertion (candidate, nchars, nbytes, before_markers);
 }
 
 /* Insert a sequence of NCHARS chars which occupy NBYTES bytes
@@ -1164,7 +1003,6 @@ insert_from_string_before_markers (Lisp_Object string,
 		    inherit, true);
 }
 
-#ifdef EMACS_CORE
 DEFUN ("internal--undo-insert", Finternal__undo_insert,
        Sinternal__undo_insert, 1, 1, 0,
        doc: /* Insert a detached undo fragment TEXT at point.  */)
@@ -1189,7 +1027,6 @@ insert_snapshot_text (Lisp_Object text)
   if (s->characters)
     insert_from_text (text, 0, 0, s->characters, s->bytes, false, false);
 }
-#endif
 
 /* Subroutine of the insertion functions above.  */
 
@@ -1224,7 +1061,6 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
   struct emacs_location start = current_buffer->view.point;
 
   struct Lisp_Snapshot *next = begin_storage_edit ();
-#ifdef EMACS_CORE
   if (!STRINGP (text))
     {
       const struct emacs_rope *source = XTEXT_STORAGE (text)->rope;
@@ -1235,21 +1071,17 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
           if (!emacs_rope_materialize (source, 0, nbytes, GPT_ADDR))
             emacs_abort ();
         }
-      commit_insertion (candidate, NILP (candidate), nchars, nbytes, false);
+      commit_insertion (candidate, nchars, nbytes, false);
       intervals = restore_undo_intervals (XTEXT_STORAGE (text)->undo_runs, pos, nchars);
     }
   else
-#endif
     {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
       Lisp_Object mixed = Qnil;
       if (outgoing_nbytes > nbytes)
         mixed = storage_edit (next, PT, PT, SDATA (text) + pos_byte, nbytes, nchars, true);
       if (!NILP (mixed))
-        commit_insertion (mixed, false, nchars, outgoing_nbytes, before_markers);
-      else
-#endif
-      if (outgoing_nbytes != nbytes)
+        commit_insertion (mixed, nchars, outgoing_nbytes, before_markers);
+      else if (outgoing_nbytes != nbytes)
         {
           prepare_insert_space (outgoing_nbytes);
           copy_text (SDATA (text) + pos_byte, GPT_ADDR, nbytes,
@@ -1278,13 +1110,10 @@ insert_from_text (Lisp_Object text, ptrdiff_t pos, ptrdiff_t pos_byte,
   update_compositions (opoint, PT, CHECK_BORDER);
 }
 
-/* Decoded text leaves point before the insertion.  A complete Rope
-   uses the view coordinates.  Only staged input uses a gap coordinate.  */
-enum decoded_storage { DECODED_ROPE, DECODED_HEAD };
-
+/* Decoded text is inserted at point without advancing it.  */
 static void
 finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
-                    enum decoded_storage storage, Lisp_Object candidate)
+                    Lisp_Object candidate)
 {
   eassert (NILP (BVAR (current_buffer, enable_multibyte_characters))
            ? chars == bytes : chars <= bytes);
@@ -1294,8 +1123,7 @@ finish_decoded_run (struct emacs_location at, ptrdiff_t chars, ptrdiff_t bytes,
 #endif
   edit_view (at.charpos, at.bytepos, at.charpos, at.bytepos,
              chars, bytes, EMACS_POSITION_BEFORE);
-  commit_splice (candidate, storage == DECODED_ROPE,
-                 at.charpos, at.bytepos, chars, bytes);
+  commit_splice (candidate, at.charpos, at.bytepos, chars, bytes);
 
 #ifdef HAVE_TREE_SITTER
   treesit_record_change (at.bytepos, at.bytepos, at.bytepos + bytes,
@@ -1317,8 +1145,7 @@ expose_coding_sample (const unsigned char *data, ptrdiff_t bytes)
   else
 #endif
     memcpy (dest, data, bytes);
-  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes,
-                      DECODED_HEAD, Qnil);
+  finish_decoded_run ((struct emacs_location) {BEG, BEG_BYTE}, bytes, bytes, Qnil);
 }
 
 void
@@ -1331,29 +1158,24 @@ reset_coding_sample (void)
 }
 
 static void
-commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, enum decoded_storage storage,
-                    bool before_markers, Lisp_Object candidate, bool exact)
+commit_decoded_run (ptrdiff_t nchars, ptrdiff_t nbytes, bool before_markers,
+                    Lisp_Object candidate, bool exact)
 {
-  struct emacs_location at = storage == DECODED_ROPE
-    ? current_buffer->view.point : (struct emacs_location) {GPT, GPT_BYTE};
+  struct emacs_location at = current_buffer->view.point;
   ptrdiff_t ins_charpos = at.charpos, ins_bytepos = at.bytepos;
 
-#ifdef EMACS_CORE
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
-#endif
   invalidate_buffer_caches (current_buffer, ins_charpos, ins_charpos);
   BUF_COMPUTE_UNCHANGED (current_buffer, ins_charpos, ins_charpos);
   record_insert (ins_charpos, nchars);
   modiff_incr (&MODIFF, nchars);
   note_text_change (ins_charpos, ins_bytepos, 0, nbytes, exact);
 
-  finish_decoded_run (at, nchars, nbytes, storage, candidate);
-#ifdef EMACS_CORE
+  finish_decoded_run (at, nchars, nbytes, candidate);
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
-#endif
 
   adjust_markers_for_insert (ins_charpos, ins_bytepos,
 			     ins_charpos + nchars, ins_bytepos + nbytes,
@@ -1378,22 +1200,18 @@ insert_decoded_bytes (const unsigned char *data, ptrdiff_t chars,
     buffer_overflow ();
   specpdl_ref roots = SPECPDL_INDEX ();
   Lisp_Object candidate = Qnil;
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
     candidate = storage_edit (begin_storage_edit (), PT, PT,
                               data, bytes, chars, false);
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
-#endif
-  bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
-  if (!direct)
+  prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
+  if (NILP (candidate))
     memcpy (GPT_ADDR, data, bytes);
-  commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
-                      before_markers, candidate, true);
+  commit_decoded_run (chars, bytes, before_markers, candidate, true);
   unbind_to (roots, Qnil);
 }
 
-#ifdef EMACS_CORE
 /* Only a unibyte destination needs a contiguous reservation.  The
    rooted input has already been measured before the change hooks.  */
 void
@@ -1411,7 +1229,7 @@ insert_encoded_unibyte (Lisp_Object owner, size_t start, size_t end,
       anchor_edit_gap ();
       error ("Inconsistent encoded region size");
     }
-  commit_decoded_run (bytes, bytes, DECODED_HEAD, before_markers, Qnil, true);
+  commit_decoded_run (bytes, bytes, before_markers, Qnil, true);
 }
 
 /* Insert an already validated version at point without
@@ -1445,33 +1263,29 @@ insert_decoded_snapshot (Lisp_Object fragment, bool before_markers)
       XSETPSEUDOVECTOR (candidate, next, PVEC_SNAPSHOT);
       record_gc_roots (&candidate, 1);
     }
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   else if (bytes)
     {
       candidate = buffer_range_edit (begin_storage_edit (), PT, PT, input, BEG, chars);
       if (!NILP (candidate))
         record_gc_roots (&candidate, 1);
     }
-#endif
   if (bytes)
     {
       if (NILP (candidate) && emacs_rope_has_byte8 (input))
         remember_raw_baseline ();
-      bool direct = prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
-      if (!direct && !emacs_rope_materialize (input, 0, bytes, GPT_ADDR))
+      prepare_splice (candidate, PT, PT_BYTE, PT, PT_BYTE, bytes);
+      if (NILP (candidate) && !emacs_rope_materialize (input, 0, bytes, GPT_ADDR))
         emacs_abort ();
-      commit_decoded_run (chars, bytes, direct ? DECODED_ROPE : DECODED_HEAD,
-                          before_markers, candidate, emacs_rope_has_byte8 (input));
+      commit_decoded_run (chars, bytes, before_markers, candidate, emacs_rope_has_byte8 (input));
     }
   else if (!NILP (candidate))
-    publish_buffer_edit (candidate);
+    publish_in_place_edit (candidate);
   /* A private mixed version belongs only to the buffer.  */
   if (!NILP (candidate) && emacs_rope_has_byte8 (XSNAPSHOT (candidate)->rope))
     candidate = Qnil;
   return unbind_to (refs, candidate);
 }
 
-#endif
 
 
 /* Insert text from BUF, NCHARS characters starting at CHARPOS, into the
@@ -1529,18 +1343,15 @@ buffer_range_bytes (struct buffer *buf, ptrdiff_t start, ptrdiff_t limit,
   return written;
 }
 
-#ifdef EMACS_CORE
 /* Mixed roots must only be published by a direct splice.  */
 static Lisp_Object
 finish_buffer_copy (struct Lisp_Snapshot *next, size_t allocated)
 {
   if (emacs_rope_has_byte8 (next->rope))
     {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
       if (initialized)
         remember_raw_baseline ();
       else
-#endif
         {
           emacs_rope_release (next->rope);
           next->rope = NULL;
@@ -1616,7 +1427,6 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
     }
   return finish_buffer_copy (next, allocated);
 }
-#endif
 
 /* NOTE: If we ever make insert_from_buffer_1 public, make sure to
    move the call to treesit_record_change into it.  */
@@ -1655,13 +1465,11 @@ insert_from_buffer_1 (struct buffer *buf,
   bool alias = buf->text == current_buffer->text;
   intervals = alias ? copy_intervals (buffer_intervals (buf), from, nchars) : NULL;
   struct Lisp_Snapshot *next = begin_storage_edit ();
-#ifdef EMACS_CORE
   Lisp_Object candidate = live_buffer_edit (next, PT, PT, buf, from, nchars,
                                             from_byte, to_byte, outgoing_nbytes);
   if (!NILP (candidate))
-    commit_insertion (candidate, false, nchars, outgoing_nbytes, false);
+    commit_insertion (candidate, nchars, outgoing_nbytes, false);
   else
-#endif
     {
       prepare_insert_space (outgoing_nbytes);
       ptrdiff_t written = buffer_range_bytes (buf, from_byte, to_byte,
@@ -1682,7 +1490,6 @@ insert_from_buffer_1 (struct buffer *buf,
                                current_buffer, inherit);
 }
 
-#ifdef EMACS_CORE
 /* Source coordinates resolved after modification hooks.  A zero
    initializer describes deletion.  Used only during the splice.  */
 struct recovery_input
@@ -1694,7 +1501,6 @@ struct recovery_input
 
 static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
                                            ptrdiff_t, struct recovery_input);
-#endif
 
 /* Replace the text from character positions FROM to TO with the
    replacement text NEW.  NEW could either be a string, a buffer, or
@@ -1723,7 +1529,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t inschars;
   ptrdiff_t insbeg;
   struct buffer *insbuf;
-#ifdef EMACS_CORE
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT);
   bool replacement_fragment = fragment && !span
     && (conversion || (run_mod_hooks && adjust_match_data));
@@ -1741,9 +1546,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       insbeg = 0;
       inschars = span ? (ptrdiff_t) span->edit->characters : XSNAPSHOT (new)->characters;
     }
-  else
-#endif
-  if (blocks)
+  else if (blocks)
     {
       if (!NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Binary output requires a unibyte target");
@@ -1798,14 +1601,12 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   if (to > ZV)
     to = ZV;
 
-#ifdef EMACS_CORE
   if (span)
     {
       from_byte = span->origin + span->edit->first_byte;
       to_byte = span->origin + span->edit->last_byte;
     }
   else
-#endif
     {
       from_byte = CHAR_TO_BYTE (from);
       to_byte = CHAR_TO_BYTE (to);
@@ -1831,7 +1632,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   modiff_count source_tick = 0;
   ptrdiff_t insbytes;
   bool new_is_multibyte;
-#ifdef EMACS_CORE
   if (fragment)
     {
       new_is_multibyte = true;
@@ -1839,9 +1639,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       if (NILP (BVAR (current_buffer, enable_multibyte_characters)))
         error ("Buffer encoding changed during replacement");
     }
-  else
-#endif
-  if (blocks)
+  else if (blocks)
     {
       new_is_multibyte = false;
       insbytes = inschars;
@@ -1893,8 +1691,6 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                  || source_tick != BUF_CHARS_MODIFF (insbuf)))
     error ("Source changed while recording undo");
   Lisp_Object candidate = Qnil;
-#ifdef EMACS_CORE
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   /* Keep a private destination when unrelated escapes remain.  */
   if (!span && fragment
       && !current_buffer_rope ()
@@ -1940,9 +1736,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
                                          BEG + start, inschars);
         }
     }
-  else
-#endif
-  if (insbuf && buffer_storage_rope (current_buffer))
+  else if (insbuf && buffer_storage_rope (current_buffer))
     candidate = live_buffer_edit (begin_storage_edit (), from, to, insbuf, insbeg,
                                   inschars, insbeg_bytes, insend_bytes, outgoing_insbytes);
   else if (!span && target_multi && from < to && insbytes == outgoing_insbytes
@@ -1961,20 +1755,17 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       if (next)
         candidate = build_buffer_edit (next, from, to, SDATA (new), insbytes, inschars);
     }
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   if (NILP (candidate) && STRINGP (new) && target_multi)
     {
       struct Lisp_Snapshot *next = begin_storage_edit ();
       candidate = storage_edit (next, from, to, SDATA (new), insbytes, inschars,
                                 outgoing_insbytes > insbytes);
     }
-#endif
   specpdl_ref roots = SPECPDL_INDEX ();
   if (!NILP (candidate))
     record_gc_roots (&candidate, 1);
   else
     remember_raw_baseline ();
-#endif
 
   /* Aliased fallback input must survive deletion and reallocation.  */
   bool alias = insbuf && insbuf->text == current_buffer->text;
@@ -1989,8 +1780,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       new_is_multibyte = target_multi;
     }
 
-  bool direct = prepare_splice (candidate, from, from_byte, to, to_byte,
-                                outgoing_insbytes);
+  prepare_splice (candidate, from, from_byte, to, to_byte,
+                  outgoing_insbytes);
 
   /* Conversion keeps delete-then-insert marker bias and undo order
      even though readers see a single replacement.  Ordinary replacement
@@ -2010,26 +1801,21 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
   if (conversion)
     adjust_markers_for_delete (from, from_byte, to, to_byte);
-  if (!direct)
+  if (NILP (candidate))
     {
       remove_raw_range (from, from_byte, nchars_del, nbytes_del);
       eassert (GAP_SIZE >= outgoing_insbytes);
 
       /* A validated fragment is already in the destination encoding.
          Write all leaves before exposing any of them to the editor.  */
-#ifdef EMACS_CORE
-      if (fragment || !NILP (candidate))
+      if (fragment)
         {
-          Lisp_Object input = fragment ? new : candidate;
-          size_t offset = fragment ? (span ? span->edit->offset : 0)
-                                   : from_byte - BEG_BYTE;
-          if (!emacs_rope_materialize (XSNAPSHOT (input)->rope, offset,
-                                      offset + insbytes, GPT_ADDR))
+          size_t offset = span ? span->edit->offset : 0;
+          if (!emacs_rope_materialize (XSNAPSHOT (new)->rope, offset,
+                                       offset + insbytes, GPT_ADDR))
             emacs_abort ();
         }
-      else
-#endif
-      if (blocks)
+      else if (blocks)
         {
           unsigned char *out = GPT_ADDR;
           for (const struct decoded_block *b = blocks; b; b = b->next)
@@ -2047,24 +1833,13 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
         }
       else
         copy_text (SDATA (new), GPT_ADDR, insbytes, new_is_multibyte, target_multi);
-
-#ifdef BYTE_COMBINING_DEBUG
-      /* We have copied text into the gap, but we have not marked
-         it as part of the buffer.  So we can use the old FROM and FROM_BYTE
-         here, for both the previous text and the following text.
-         Meanwhile, GPT_ADDR does point to
-         the text that has been stored by copy_text.  */
-      if (count_combining_before (GPT_ADDR, outgoing_insbytes, from, from_byte)
-          || count_combining_after (GPT_ADDR, outgoing_insbytes, from, from_byte))
-        emacs_abort ();
-#endif
     }
 
   edit_view (from, from_byte, to, to_byte, inschars, outgoing_insbytes,
              EMACS_POSITION_POINT);
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, outgoing_insbytes, true);
-  commit_splice (candidate, direct, from, from_byte, inschars, outgoing_insbytes);
+  commit_splice (candidate, from, from_byte, inschars, outgoing_insbytes);
 
   /* Adjust markers for the deletion and the insertion.  */
   if (conversion)
@@ -2100,10 +1875,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
 
   check_markers ();
 
-#ifdef EMACS_CORE
   if (!NILP (candidate))
     unbind_to (roots, Qnil);
-#endif
 
   if (adjust_match_data)
     update_search_regs (from, to, from + inschars);
@@ -2139,14 +1912,12 @@ replace_converted_range (ptrdiff_t from, ptrdiff_t to, Lisp_Object input)
   replace_range_1 (from, to, input, false, false, false, NULL, true, NULL);
 }
 
-#ifdef EMACS_CORE
 void
 replace_snapshot_span (ptrdiff_t from, ptrdiff_t to, Lisp_Object candidate,
                        const struct snapshot_span *span)
 {
   replace_range_1 (from, to, candidate, false, false, false, span, false, NULL);
 }
-#endif
 
 /* Install a width-changing scalar map.  CANDIDATE supplies the
    complete successor or INS supplies one legacy scalar replacement.
@@ -2170,9 +1941,8 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   if (nbytes_del <= 0 && insbytes == 0)
     return;
 
-  bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, insbytes);
+  prepare_splice (candidate, from, from_byte, to, to_byte, insbytes);
 
-#ifdef EMACS_CORE
   if (undo == MAPPED_UNDO_CHECKED)
     record_checked_translation (from, to, candidate);
   else if (undo == MAPPED_UNDO_FRAGMENT && NILP (candidate))
@@ -2191,42 +1961,19 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
     record_translation_fragment (from, to);
   else if (undo == MAPPED_UNDO_RUNS)
     record_translation_changes (candidate, from_byte, to_byte);
-#endif
 
   BUF_COMPUTE_UNCHANGED (current_buffer, from, to);
-  if (!direct)
+  if (NILP (candidate))
     {
       remove_raw_range (from, from_byte, nchars_del, nbytes_del);
-#ifdef EMACS_CORE
-      if (!NILP (candidate))
-        {
-          size_t offset = from_byte - BEG_BYTE;
-          if (!emacs_rope_materialize (XSNAPSHOT (candidate)->rope, offset,
-                                      offset + insbytes, GPT_ADDR))
-            emacs_abort ();
-        }
-      else
-#endif
-        memcpy (GPT_ADDR, ins, insbytes);
-
-#ifdef BYTE_COMBINING_DEBUG
-      /* We have copied text into the gap, but we have not marked
-         it as part of the buffer.  So we can use the old FROM and FROM_BYTE
-         here, for both the previous text and the following text.
-         Meanwhile, GPT_ADDR does point to
-         the text that has been stored by copy_text.  */
-      if (count_combining_before (GPT_ADDR, insbytes, from, from_byte)
-          || count_combining_after (GPT_ADDR, insbytes, from, from_byte))
-        emacs_abort ();
-#endif
+      memcpy (GPT_ADDR, ins, insbytes);
     }
 
   edit_view (from, from_byte, to, to_byte, inschars, insbytes,
              EMACS_POSITION_BEFORE);
   modiff_incr (&MODIFF, nchars_del + inschars);
   note_text_change (from, from_byte, nbytes_del, insbytes, false);
-  commit_splice (candidate, direct, from, from_byte, inschars, insbytes);
-#ifdef EMACS_CORE
+  commit_splice (candidate, from, from_byte, inschars, insbytes);
   if (!NILP (candidate))
     {
       size_t offset;
@@ -2235,7 +1982,6 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
         emacs_abort ();
       TEMP_SET_PT_BOTH (new_point, BEG_BYTE + offset);
     }
-#endif
   adjust_markers_bytepos (from, from_byte, from + inschars,
                           from_byte + insbytes, true);
   if (NILP (candidate))
@@ -2243,7 +1989,6 @@ replace_mapped_range (ptrdiff_t from, ptrdiff_t from_byte,
   check_markers ();
 }
 
-#ifdef EMACS_CORE
 /* Verify the selected slice before undoing across short unchanged gaps.
    An intervening edit may have discarded the destination index.  */
 static bool
@@ -2346,7 +2091,6 @@ Optional EXPECTED must match the current range at the same OFFSET.  */)
     update_compositions (from, to, CHECK_ALL);
   return Qnil;
 }
-#endif
 
 /* Delete characters in current buffer
    from FROM up to (but not including) TO.
@@ -2425,17 +2169,13 @@ del_range_1 (ptrdiff_t from, ptrdiff_t to, bool prepare, bool ret_string)
   to_byte = CHAR_TO_BYTE (to);
 
   deletion = del_range_2 (from, from_byte, to, to_byte, ret_string);
-#ifdef EMACS_CORE
   specpdl_ref roots = SPECPDL_INDEX ();
   if (ret_string)
     record_gc_roots (&deletion, 1);
-#endif
   signal_after_change (from, to - from, 0);
   update_compositions (from, from, CHECK_HEAD);
-#ifdef EMACS_CORE
   if (ret_string)
     return unbind_to (roots, deletion);
-#endif
   return deletion;
 }
 
@@ -2496,7 +2236,6 @@ del_range_both (ptrdiff_t from, ptrdiff_t from_byte,
   update_compositions (from, from, CHECK_HEAD);
 }
 
-#ifdef EMACS_CORE
 /* Keep the original prefix and suffix only when the exact journal
    proves that neither was touched.  The interior can contain arbitrary
    raw bytes.  A complete replacement needs no historical root.  */
@@ -2592,7 +2331,6 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
            == Z - BEG - (to - from) + input.chars);
   return finish_buffer_copy (next, allocated);
 }
-#endif
 
 /* Delete a range of text, specified both as character positions
    and byte positions.  FROM and TO are character positions,
@@ -2620,19 +2358,12 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 			     BUF_TS_LINECOL_POINT (current_buffer));
 #endif
 
-#ifdef BYTE_COMBINING_DEBUG
-  if (count_combining_before (BUF_BYTE_ADDRESS (current_buffer, to_byte),
-			      Z_BYTE - to_byte, from, from_byte))
-    emacs_abort ();
-#endif
 
   modiff_count tick = CHARS_MODIFF;
   struct buffer *target = current_buffer;
   Lisp_Object candidate = Qnil;
-#ifdef EMACS_CORE
   specpdl_ref roots = SPECPDL_INDEX ();
   record_gc_roots (&candidate, 1);
-#endif
   if (!EQ (BVAR (current_buffer, undo_list), Qt))
     deletion = make_delete_undo_text (from, from_byte, to, to_byte, &candidate);
   else if (ret_string)
@@ -2643,7 +2374,6 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
     error ("Buffer changed while recording deletion");
 
   Lisp_Object result = deletion;
-#ifdef EMACS_CORE
   if (ret_string)
     {
       /* Return mutable text without exposing the undo payload.  Both
@@ -2662,13 +2392,10 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
         ? build_buffer_edit (next, from, to, NULL, 0, 0)
         : recover_replaced_range (from, from_byte, to, to_byte,
                                   (struct recovery_input) {0});
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
       if (NILP (candidate))
         candidate = storage_edit (begin_storage_edit (), from, to, NULL, 0, 0, false);
-#endif
     }
-#endif
-  bool direct = prepare_splice (candidate, from, from_byte, to, to_byte, 0);
+  prepare_splice (candidate, from, from_byte, to, to_byte, 0);
 
   /* Record marker adjustments, and text deletion into undo
      history.  */
@@ -2684,9 +2411,9 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 
   offset_intervals (current_buffer, from, - nchars_del);
 
-  if (!direct)
+  if (NILP (candidate))
     remove_raw_range (from, from_byte, nchars_del, nbytes_del);
-  commit_splice (candidate, direct, from, from_byte, 0, 0);
+  commit_splice (candidate, from, from_byte, 0, 0);
 
   check_markers ();
 
@@ -2697,11 +2424,7 @@ del_range_2 (ptrdiff_t from, ptrdiff_t from_byte,
 			 start_linecol, old_end_linecol, from);
 #endif
 
-#ifdef EMACS_CORE
   return unbind_to (roots, result);
-#else
-  return result;
-#endif
 }
 
 /* Call this if you're about to change the text of current buffer
@@ -3208,10 +2931,8 @@ DEFUN ("combine-after-change-execute", Fcombine_after_change_execute,
 void
 syms_of_insdel (void)
 {
-#ifdef EMACS_CORE
   defsubr (&Sinternal__undo_insert);
   defsubr (&Sinternal__undo_translation);
-#endif
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);
   combine_after_change_list = Qnil;

@@ -515,9 +515,6 @@ struct dump_context
   Lisp_Object old_post_gc_hook;
   Lisp_Object old_process_environment;
 
-#ifdef REL_ALLOC
-  bool blocked_ralloc;
-#endif
 
   /* File descriptor for dumpfile; < 0 if closed.  */
   int fd;
@@ -3712,10 +3709,6 @@ dump_unwind_cleanup (void *data)
   struct dump_context *ctx = data;
   if (ctx->fd >= 0)
     emacs_close (ctx->fd);
-#ifdef REL_ALLOC
-  if (ctx->blocked_ralloc)
-    r_alloc_inhibit_buffer_relocation (0);
-#endif
   Vpurify_flag = ctx->old_purify_flag;
   Vpost_gc_hook = ctx->old_post_gc_hook;
   Vprocess_environment = ctx->old_process_environment;
@@ -4205,10 +4198,6 @@ types.  */)
   record_unwind_protect_ptr (dump_unwind_cleanup, ctx);
   block_input ();
 
-#ifdef REL_ALLOC
-  r_alloc_inhibit_buffer_relocation (1);
-  ctx->blocked_ralloc = true;
-#endif
 
   ctx->old_purify_flag = Vpurify_flag;
   Vpurify_flag = Qnil;

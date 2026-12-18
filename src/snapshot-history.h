@@ -69,24 +69,16 @@ begin_buffer_edit (void)
 static inline struct Lisp_Snapshot *
 begin_storage_edit (void)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   return buffer_storage_rope (current_buffer)
     ? ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT)
     : NULL;
-#else
-  return begin_buffer_edit ();
-#endif
 }
 
 /* Private roots require publication without a writable layout.  */
 static inline bool
 private_edit_allowed (void)
 {
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
   return initialized;
-#else
-  return false;
-#endif
 }
 
 static inline struct Lisp_Snapshot *
@@ -105,27 +97,12 @@ extern Lisp_Object build_buffer_edit (struct Lisp_Snapshot *, ptrdiff_t,
 extern Lisp_Object compose_buffer_fragment (const struct emacs_rope_piece *,
                                             size_t);
 extern Lisp_Object detached_snapshot (struct Lisp_Snapshot *, size_t);
-/* A complete successor replaces every writable layout.  */
-static inline bool
-buffer_edit_needs_copy (void)
-{
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
-  return false;
-#else
-  return true;
-#endif
-}
-
-extern void write_pinned_range (const struct emacs_rope *, ptrdiff_t, ptrdiff_t);
 extern void insert_snapshot_text (Lisp_Object);
 extern void insert_encoded_unibyte (Lisp_Object, size_t, size_t,
                                      struct emacs_unicode_output, unsigned,
                                      ptrdiff_t, bool);
 extern Lisp_Object insert_decoded_snapshot (Lisp_Object, bool);
-extern void publish_buffer_edit (Lisp_Object);
-#ifdef HAVE_DEFERRED_BUFFER_VIEW
 extern void publish_buffer_splice (Lisp_Object, ptrdiff_t, ptrdiff_t);
-#endif
 extern void publish_buffer_root (struct buffer *, Lisp_Object);
 
 /* Owned by buffer_text so indirect buffers see the same byte shifts.
