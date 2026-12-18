@@ -1864,8 +1864,8 @@ See Info node `(elisp) Integer Basics'."
          sequencep stringp subrp symbol-with-pos-p symbolp
          threadp type-of user-ptrp vector-or-char-table-p vectorp
          ;; editfns.c
-         bobp bolp buffer-size buffer-string current-message emacs-pid
-         eobp eolp following-char gap-position gap-size group-gid
+         bobp bolp buffer-byte-size buffer-size buffer-string current-message emacs-pid
+         eobp eolp following-char group-gid
          group-real-gid mark-marker point point-marker point-max point-min
          position-bytes preceding-char system-name
          user-real-login-name user-real-uid user-uid

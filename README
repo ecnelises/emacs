@@ -450,8 +450,9 @@ virtual and resident memory measurements.
 The first legacy address request can allocate and fill a complete
 writable copy.  The next rooted edit can then pay the cost of freeing
 that copy.  Raw bytes, pinned decoder storage and buffers without
-a full root still use the gap.  Elisp packages should treat gap-size
-as a logical size that can shrink immediately after deletion.
+a full root still use the gap.  Elisp packages should use buffer-size for
+characters and buffer-byte-size for internal text bytes.  The public
+gap-position and gap-size primitives have been removed.
 
 When reloading a file, insert-file-contents with REPLACE compares runs
 from both ends and preserves markers in the unchanged suffix even when

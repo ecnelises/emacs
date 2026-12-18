@@ -1066,7 +1066,7 @@ Buffers
 * Indirect Buffers::        An indirect buffer shares text with some
                               other buffer.
 * Swapping Text::           Swapping text between two buffers.
-* Buffer Gap::              The gap in the buffer.
+* Buffer Storage::          Logical text and shared storage.
 
 Windows
 

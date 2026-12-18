@@ -124,6 +124,15 @@ size of @var{buffer}.
 @end example
 @end defun
 
+@defun buffer-byte-size &optional buffer
+Return the number of bytes in the internal representation of the
+entire text of @var{buffer}, defaulting to the current buffer.  This
+ignores narrowing and excludes storage overhead.  File encoding and
+line ending conversion can change the byte count when saving.
+For the accessible portion, use
+@code{(- (position-bytes (point-max)) (position-bytes (point-min))}.
+@end defun
+
 @node Motion
 @section Motion
 @cindex motion by chars, words, lines, lists

@@ -2229,20 +2229,20 @@ Here are some of the fields in @code{struct buffer_text}:
 
 @table @code
 @item beg
-The address of the buffer contents.  The buffer contents is a linear C
-array of @code{char}, with the gap somewhere in its midst.
+The address of a raw text view, which may be absent for a rope.
+@xref{Buffer Storage}.
 
 @item gpt
 @itemx gpt_byte
-The character and byte positions of the buffer gap.  @xref{Buffer
-Gap}.
+The character and byte positions of the raw view split, or hints
+for a future view.
 
 @item z
 @itemx z_byte
 The character and byte positions of the end of the buffer text.
 
 @item gap_size
-The size of buffer's gap.  @xref{Buffer Gap}.
+The number of spare bytes in the raw view.  @xref{Buffer Storage}.
 
 @item modiff
 @itemx save_modiff

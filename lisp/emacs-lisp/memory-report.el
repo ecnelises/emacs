@@ -292,7 +292,7 @@ by counted more than once."
   (with-current-buffer buffer
     (apply
      #'message
-     "Buffer text: %s; variables: %s; text properties: %s; overlays: %s"
+     "Logical text bytes: %s; variables: %s; text properties: %s; overlays: %s"
      (mapcar #'string-trim (mapcar #'memory-report--format
                                    (memory-report--buffer-data buffer))))))
 
@@ -301,11 +301,7 @@ by counted more than once."
 
 (defun memory-report--buffer-data (buffer)
   (with-current-buffer buffer
-    (list (save-restriction
-            (widen)
-            (+ (position-bytes (point-max))
-	       (- (position-bytes (point-min)))
-	       (gap-size)))
+    (list (buffer-byte-size)
           (seq-reduce #'+ (mapcar (lambda (elem)
                                     (if (and (consp elem) (cdr elem))
                                         (memory-report--object-size

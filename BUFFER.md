@@ -1418,7 +1418,7 @@ Bootstrap buffers and allocators without deferred views
 still allocate the initial gap.
 
 Elisp code should use `buffer-size` to check for empty text. A new
-buffer can report zero from `gap-size`. The internal diagnostic
+buffer can have zero reserved bytes. The internal diagnostic
 `internal--buffer-view-deferred-p` now includes empty Unicode roots
 without a writable allocation, including after a direct erase.
 A zero gap alone does not prove the absence of an allocation.
@@ -5654,8 +5654,8 @@ count. A deletion rejects stale coordinates if recording the old text
 invoked a fontification callback that changed it.
 
 The old root describes the entire document until publication.
-`gap-size` is zero immediately after a direct edit. `gap-position` is a
-compatibility hint for the next materialization. Editable coding samples, raw
+A direct edit leaves zero spare bytes and a split hint for the
+next materialization. Editable coding samples, raw
 edits and buffers lacking a full root still require
 writable storage. Their allocations can scale with document size.
 

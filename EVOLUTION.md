@@ -16,6 +16,22 @@ identities and garbage collection. Keep GUI, TUI, Elisp and external Chez workin
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
+### Logical buffer sizes
+
+Rebuild the executable and dump together and recompile Lisp. Remove
+calls to `gap-position` and `gap-size`. Use change hook arguments to
+locate edits, `buffer-size` for characters and `(buffer-byte-size BUFFER)`
+for all internal text bytes including hidden ranges. Omit BUFFER for
+the current buffer. For narrowed text use
+`(- (position-bytes (point-max)) (position-bytes (point-min)))`.
+Scheme offsets have not changed.
+
+Memory reports now count logical text bytes without widening. Shared
+pages may contribute to several buffers and spare raw capacity is
+excluded. This remains an estimate of ownership. Only storage tests
+and benchmarks inspect the split and spare capacity together through
+`internal--buffer-raw-layout`. Native raw views still exist.
+
 ### Retiring the MS-DOS host
 
 The editor no longer builds for DJGPP. The direct VGA terminal, DOS
@@ -916,8 +932,7 @@ without reserving space in a gap. Its indexes determine both buffer
 lengths. A raw address request may still allocate and fill a complete
 view on demand and can fail under memory pressure.
 
-After a direct splice, `gap-size` returns zero and `gap-position` is
-a hint for a future raw view. Elisp callers should use `buffer-size`
+A direct splice leaves only a split hint for a future raw view. Elisp callers should use `buffer-size`
 for character counts, `position-bytes` for byte coordinates and change
 hook arguments for edit lengths. Scheme offsets are unchanged. Buffer
 access fontification that modifies text while preparing a deletion
@@ -1196,7 +1211,7 @@ pinned raw readers still need real bytes. See the
 [midpoint insertion comparison](BUFFER.md#distant-edits-with-a-live-rope).
 
 Rebuild the editor and portable dump together. Elisp packages should
-use buffer positions and avoid depending on a particular `gap-size`
+use buffer positions and avoid depending on raw storage capacity
 after file input, growth or GC. Scheme coordinates are unchanged.
 If a fontification hook changes the target text or restriction while
 recording undo, even a string replacement now signals an error.
@@ -1249,7 +1264,7 @@ GC can discard a large unpinned layout using the full Rope. On macOS,
 raw views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.
 Rebuild the editor and its dump together. Elisp code should compute
-text lengths from buffer positions and treat `gap-size` as transient
+text lengths from buffer positions and treat raw capacity as transient
 even when the modification tick stays constant. Scheme snapshot
 coordinates and transaction APIs are unchanged. See [the compaction
 benchmark](BUFFER.md#reclaiming-space-after-deletion) for the GC cost

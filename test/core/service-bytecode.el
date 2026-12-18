@@ -34,5 +34,12 @@
         (should (file-equal-p (find-library-name name) source))
         (require feature)
         (should (file-equal-p (feature-file feature) output))))
+    (require 'memory-report)
+    (with-temp-buffer
+      (memory-report-object-size nil)
+      (insert "漢𠀀")
+      (narrow-to-region 1 2)
+      (should (= 7 (car (memory-report--buffer-data (current-buffer)))))
+      (should (= (point-max) 2)))
     (dolist (command '(eglot-format-review eglot-rename-review eglot-rename-undo))
       (should (byte-code-function-p (symbol-function command))))))

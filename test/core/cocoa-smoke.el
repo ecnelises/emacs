@@ -1412,7 +1412,7 @@
             (redisplay t)
             (when (>= i 20)
               (push (* 1e6 (float-time (time-since start))) samples))))
-        (unless (and (= (gap-position) (point-max)) (= (char-after) ?中))
+        (unless (and (= (car (internal--buffer-raw-layout)) (point-max)) (= (char-after) ?中))
           (error "Unexpected text or gap movement"))
         (setq samples (sort samples #'<))
         (princ (format "Logical redisplay p50 %.1f p95 %.1f us\n"
@@ -1450,10 +1450,10 @@
                             actual)))
               (goto-char here)
               (redisplay t)
-              (let ((previous (pixels)) (gap (gap-position)))
+              (let ((previous (pixels)) (gap (car (internal--buffer-raw-layout))))
                 ;; Change the visible line with the gap far offscreen.
                 (subst-char-in-region here (1+ here) ?中 ?新)
-                (should (= gap (gap-position)))
+                (should (= gap (car (internal--buffer-raw-layout))))
                 (setq previous (check previous))
                 ;; Accumulate disjoint edits across views before painting.
                 (with-current-buffer view

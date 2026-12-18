@@ -108,12 +108,12 @@
         (insert "x")
         (delete-char -1)
         (garbage-collect)
-        (let* ((split (gap-position))
+        (let* ((split (car (internal--buffer-raw-layout)))
                (start (current-time))
                (root (internal--buffer-snapshot))
                (ms (* 1000 (float-time (time-since start)))))
           (unless (and (= (buffer-size) (ash mib 18))
-                       (= split (point) (gap-position))
+                       (= split (point) (car (internal--buffer-raw-layout)))
                        (equal (internal--snapshot-copy-text root (- split 2) split)
                               "𠀀𠀀"))
             (error "Invalid split capture"))
@@ -131,7 +131,7 @@
       (let ((start (current-time)))
         (dotimes (_ count)
           (with-temp-buffer
-            (cl-incf capacity (gap-size))
+            (cl-incf capacity (cdr (internal--buffer-raw-layout)))
             (pcase action
               ('empty nil)
               ('edit (insert "漢😀") (delete-char -2))
@@ -2041,7 +2041,7 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
         (buffer-enable-undo)
         (goto-char (1+ (/ (buffer-size) 2)))
         (unless (and (internal--buffer-view-deferred-p)
-                     (< (gap-size) (string-bytes body)))
+                     (< (cdr (internal--buffer-raw-layout)) (string-bytes body)))
           (error "Expected deferred text with a small gap"))
         (let* ((start (current-time))
                (_insert (insert body))
@@ -2558,7 +2558,7 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
                (proc (make-process :name "count" :command '("wc" "-c")
                                    :coding (cons 'utf-8-unix coding) :connection-type 'pipe
                                    :buffer output :sentinel #'ignore :noquery t))
-               (gap (gap-position))
+               (gap (car (internal--buffer-raw-layout)))
                (start (current-time)))
           (unwind-protect
               (progn
@@ -2572,7 +2572,7 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
                                     (string-to-number (string-trim (buffer-string))))))
                     (error "Incomplete transfer"))
                   (princ (format "%d MiB %.3f ms moved %s\n"
-                                 mib (* 1000 elapsed) (/= gap (gap-position))))))
+                                 mib (* 1000 elapsed) (/= gap (car (internal--buffer-raw-layout)))))))
             (delete-process proc)
             (kill-buffer output)))))))
 
@@ -2591,7 +2591,7 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
           (insert "x")
           (delete-char -1)
           (garbage-collect)
-          (let* ((gap (gap-position))
+          (let* ((gap (car (internal--buffer-raw-layout)))
                  (start (current-time))
                  (result (detect-coding-region 1 (point-max) t))
                  (elapsed (float-time (time-since start))))
@@ -2599,7 +2599,7 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
                          (eq result 'undecided-dos))
               (error "Detection failed %S" result))
             (princ (format "%d MiB %.3f ms moved %s\n"
-                           mib (* 1000 elapsed) (/= gap (gap-position))))))))))
+                           mib (* 1000 elapsed) (/= gap (car (internal--buffer-raw-layout)))))))))))
 
 (defun core-benchmark-detect-mixed ()
   "Compare indexed text, a gap buffer and raw UTF-8 near 16 MiB."

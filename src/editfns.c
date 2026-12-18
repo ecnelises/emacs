@@ -910,24 +910,28 @@ is in effect, in which case it is less.  */)
   return build_marker (current_buffer, ZV, ZV_BYTE);
 }
 
-DEFUN ("gap-position", Fgap_position, Sgap_position, 0, 0, 0,
-       doc: /* Return the physical split or the next raw layout hint in this buffer.
-See also `gap-size'.  */)
-  (void)
+DEFUN ("buffer-byte-size", Fbuffer_byte_size, Sbuffer_byte_size, 0, 1, 0,
+       doc: /* Return the number of internal text bytes in BUFFER or the current buffer.
+Ignore narrowing, like `buffer-size'.  This excludes storage overhead
+and does not measure the size of an encoded file.  */)
+  (Lisp_Object buffer)
 {
-  Lisp_Object temp;
-  XSETFASTINT (temp, GPT);
-  return temp;
+  struct buffer *b = current_buffer;
+  if (!NILP (buffer))
+    {
+      CHECK_BUFFER (buffer);
+      b = XBUFFER (buffer);
+    }
+  return make_fixnum (BUF_Z_BYTE (b) - BUF_BEG_BYTE (b));
 }
 
-DEFUN ("gap-size", Fgap_size, Sgap_size, 0, 0, 0,
-       doc: /* Return the reserved gap size, zero for a new Rope or after a direct splice.
-See also `gap-position'.  */)
+DEFUN ("internal--buffer-raw-layout", Finternal_buffer_raw_layout,
+       Sinternal_buffer_raw_layout, 0, 0, 0,
+       doc: /* Return (SPLIT . RESERVED-BYTES) for storage diagnostics.
+SPLIT may be a hint for a deferred view.  Do not materialize it.  */)
   (void)
 {
-  Lisp_Object temp;
-  XSETFASTINT (temp, GAP_SIZE);
-  return temp;
+  return Fcons (make_fixnum (GPT), make_fixnum (GAP_SIZE));
 }
 
 DEFUN ("position-bytes", Fposition_bytes, Sposition_bytes, 1, 1, 0,
@@ -6648,8 +6652,8 @@ know how to get the kernel version on the underlying OS.  */);
   defsubr (&Spoint_min);
   defsubr (&Spoint_min_marker);
   defsubr (&Spoint_max_marker);
-  defsubr (&Sgap_position);
-  defsubr (&Sgap_size);
+  defsubr (&Sbuffer_byte_size);
+  defsubr (&Sinternal_buffer_raw_layout);
   defsubr (&Sposition_bytes);
   defsubr (&Sbyte_to_position);
 

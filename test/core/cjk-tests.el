@@ -16,7 +16,7 @@
         (goto-char at)
         (insert "x")
         (delete-char -1)
-        (let ((gap (gap-position))
+        (let ((gap (car (internal--buffer-raw-layout)))
               (root (internal--snapshot-root)))
           (should root)
           (should (equal expected (find-charset-region 4 2 table)))
@@ -25,7 +25,7 @@
           (should (equal (find-charset-string "漢")
                          (find-charset-string (buffer-substring 2 3) table)))
           (should (eq root (internal--snapshot-root)))
-          (should (= gap (gap-position))))))))
+          (should (= gap (car (internal--buffer-raw-layout)))))))))
 
 (ert-deftest core-cjk-charset-runs ()
   (let ((text (concat (make-string 70000 ?中) "か한"
