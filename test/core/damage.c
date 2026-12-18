@@ -124,6 +124,25 @@ scroll_writer (unsigned width)
             memcpy (ref + (move.to + i) * stride + 4 * x,
                     now + (move.from + i) * stride + 4 * x, 4 * count);
           struct emacs_scroll_trace trace = {.move = move};
+          CHECK (emacs_scroll_copy (layout, work, move, writes, &trace)
+                 == 4 * count * move.height);
+          CHECK (!memcmp (work, ref, bytes));
+          CHECK (trace.move.height == move.height && trace.before == writes);
+          struct emacs_damage clips = trace.copied, exact, limited;
+          emacs_damage_clip (&clips, width, writes, x + count - 1, x + count);
+          // A cursor after the copy can shorten the verified GPU move.
+          work[move.to * stride + 4 * x] ^= 113;
+          uint64_t touched = emacs_damage_bands (height, move.to, move.to + 1);
+          struct emacs_scroll_plan direct = {1, {move}};
+          struct emacs_scroll_plan check = direct;
+          CHECK (emacs_surface_finish (layout, old, work, UINT64_MAX, NULL,
+                                       NULL, 0, &exact, &check));
+          CHECK (emacs_surface_finish (layout, old, work, UINT64_MAX, &clips,
+                                       &trace, touched, &limited, &direct));
+          CHECK (!memcmp (&exact, &limited, sizeof exact));
+          CHECK (direct.count == check.count && direct.count == 1);
+          CHECK (!memcmp (&direct.moves[0], &check.moves[0], sizeof move));
+          memcpy (work, now, bytes);
           CHECK (emacs_scroll_surface (layout, work, move, match, &changes,
                                        UINT64_MAX, &trace) == SIZE_MAX);
           CHECK (!trace.move.height);
@@ -173,7 +192,7 @@ scroll_writer (unsigned width)
           struct emacs_damage full, tracked;
           struct emacs_scroll_plan plan = {2, {other, move}};
           CHECK (emacs_surface_diff (layout, old, work, UINT64_MAX, &full));
-          CHECK (emacs_surface_finish (layout, old, work, bands, &trace, after,
+          CHECK (emacs_surface_finish (layout, old, work, bands, NULL, &trace, after,
                                        &tracked, &plan));
           CHECK (!memcmp (&tracked, &full, sizeof full));
           struct emacs_scroll_blit a = emacs_match_scroll (layout, old, work, other);
@@ -236,13 +255,22 @@ unchanged_scroll (void)
   unsigned char *old = calloc (layout.height, layout.stride);
   unsigned char *now = calloc (layout.height, layout.stride);
   CHECK (old && now);
+  struct emacs_scroll_blit bad = move;
+  bad.x = 1;
+  trace.move = move;
+  CHECK (emacs_scroll_copy (layout, now, bad, 0, &trace) == SIZE_MAX);
+  CHECK (!trace.move.height && !memcmp (now, old, layout.stride * layout.height));
+  bad = move;
+  bad.to = UINT32_MAX;
+  CHECK (emacs_scroll_copy (layout, now, bad, 0, NULL) == SIZE_MAX);
+  CHECK (emacs_scroll_copy (layout, NULL, move, 0, NULL) == SIZE_MAX);
   CHECK (emacs_scroll_surface (layout, now, move, move, &changes, 0, &trace) == 0);
-  CHECK (!emacs_surface_finish (layout, old, now, UINT64_MAX, &trace, 0, &result, &plan));
+  CHECK (!emacs_surface_finish (layout, old, now, UINT64_MAX, NULL, &trace, 0, &result, &plan));
   CHECK (!plan.count && !memcmp (&changes, &result, sizeof result));
   // Raw access after the move invalidates all destination proofs.
   now[layout.stride * 512 - 1] = 1;
   plan = (struct emacs_scroll_plan){1, {move}};
-  CHECK (emacs_surface_finish (layout, old, now, UINT64_MAX, &trace, UINT64_MAX,
+  CHECK (emacs_surface_finish (layout, old, now, UINT64_MAX, NULL, &trace, UINT64_MAX,
                                &result, &plan));
   CHECK (result.rows[63] == (UINT64_C (1) << 63));
   CHECK (plan.count == 1 && plan.moves[0].height == 503);
@@ -312,6 +340,7 @@ repeated_scroll (unsigned width, unsigned height, unsigned trials)
   CHECK (work && ref && prior);
   struct emacs_scroll_trace trace = {0};
   struct emacs_scroll_plan plan = {0};
+  struct emacs_damage clips = {0};
   uint64_t frame = 0;
   for (unsigned i = 0; i < trials; ++i)
     {
@@ -322,6 +351,7 @@ repeated_scroll (unsigned width, unsigned height, unsigned trials)
           trace.move.height = 0;
           plan.count = 0;
           frame = 0;
+          memset (&clips, 0, sizeof clips);
           memcpy (prior, work, bytes);
         }
       unsigned step = (height + 127) / 128 + (i / 16 * 17) % 36;
@@ -336,7 +366,10 @@ repeated_scroll (unsigned width, unsigned height, unsigned trials)
           unsigned y = (i * 59 + j * 61) % height;
           size_t pos = y * stride + (i * 101 + j * 31) % (width * 4);
           work[pos] = ref[pos] ^= 255;
-          writes |= emacs_damage_bands (height, y, y + 1);
+          uint64_t band = emacs_damage_bands (height, y, y + 1);
+          writes |= band;
+          size_t col = pos % stride / 4;
+          emacs_damage_clip (&clips, width, band, col, col + 1);
         }
       if (!(i % 23))
         writes = UINT64_MAX;
@@ -377,8 +410,9 @@ repeated_scroll (unsigned width, unsigned height, unsigned trials)
       struct emacs_scroll_plan result = plan;
       struct emacs_damage full, tracked;
       bool changed = emacs_surface_diff (layout, prior, ref, UINT64_MAX, &full);
-      CHECK (changed == emacs_surface_finish (layout, prior, work, frame, &trace, 0,
-                                              &tracked, &result));
+      emacs_damage_merge (&clips, &trace.copied);
+      CHECK (changed == emacs_surface_finish (layout, prior, work, frame, &clips,
+                                              &trace, 0, &tracked, &result));
       CHECK (!memcmp (&tracked, &full, sizeof full));
       unsigned matches = 0;
       for (unsigned j = 0; changed && j < plan.count; ++j)

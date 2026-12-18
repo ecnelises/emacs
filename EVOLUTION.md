@@ -4556,6 +4556,46 @@ checks final image equality. Median microseconds on the same Mac over
 | 1920 | 125.9 | 5.5 | 113.0 | 106.7 |
 | 3840 | 402.9 | 30.2 | 483.2 | 440.1 |
 
+### First scroll and independent panes
+
+When no previous translation applies, the Metal presenter first
+finishes pending repairs. The C++ writer copies the requested rows
+in overlap-safe order, recording the destination tiles and all bands
+touched before the move. The GPU planner can trust the translation
+on rows whose source was untouched before the copy and whose destination
+remained untouched afterwards. Other rows still require pixel comparison.
+This proof applies to the latest matching translation only. The frame
+retains a separate union of stores from every pane, including earlier
+moves that no longer have a matching trace. A new cursor or selection
+adds its own tiles. A change of backing scale forces full inspection.
+Fractional destinations still use whole bands.
+
+The `damage_bench` target times a first upward scroll of 32 pixels.
+Only the leftmost 64 pixels vary between rows. The split case moves
+the left half minus three pixels. Each trial resets the writer before
+timing the copy, damage comparison and GPU rectangle verification.
+The three paths rotate through all six orders. Each process checks
+the masks and accepted heights and measures 102 trials after 12 warmups.
+Values below are medians across three processes on this Mac, in
+microseconds. The band and tile controls both use the previous row
+copy. The tracked path uses the new copy and tile mask.
+
+| Surface | Band P50 / P95 | Tile P50 / P95 | Tracked P50 / P95 |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 full | 457.8 / 491.7 | 458.4 / 500.2 | 300.8 / 319.6 |
+| 1920 × 1080 split | 426.4 / 444.5 | 326.4 / 351.2 | 221.9 / 246.0 |
+| 3840 × 2160 full | 1716.7 / 1745.8 | 1715.2 / 1735.4 | 1110.4 / 1124.5 |
+| 3840 × 2160 split | 1942.1 / 2132.5 | 1340.2 / 1447.9 | 905.4 / 1000.9 |
+
+`check-cocoa-metal` passed 212 cases and verified 98 submitted
+surfaces. Six left-only scrolls selected 2,197 of 13,680 candidate
+tiles. Moving both panes in opposite directions yielded 12 GPU copies.
+Verification still checks the full surface independently. The window
+was occluded and no visible frame rate was measured. The CPU reference
+still performs the first copy. Elisp and Scheme callers need no changes.
+Native callers of `emacs_surface_finish` pass the frame tile mask after
+the band mask, or NULL if complete store coverage is unavailable.
+
 ### Several scroll steps per CPU frame
 
 At higher input rates AppKit can combine several one-line scrolls into
@@ -4886,10 +4926,10 @@ outwards in backing pixels. After Core Graphics flushes, the editor
 compares visible BGRA pixels in the selected tiles with the latest
 image. It still repairs whole stale bands before drawing so a later
 clip cannot overwrite an earlier edit. A raw context or an update
-without recorded bounds requests a full scan. A scroll, including a
-fallback copy, leaves horizontal filtering to the scroll trace.
-The presenter merges changed tiles into every older surface's mask,
-including surfaces still in flight. Identical
+without recorded bounds requests a full scan. Each tracked scroll
+adds its destination stores to the same mask before a later translation
+can replace the trace. The presenter merges changed tiles into every
+older surface's mask, including surfaces still in flight. Identical
 updates leave any pending submission intact. A new writer gets a full
 copy. A returning writer copies adjacent stale tiles in spans, ignoring
 row padding. A failed comparison lock discards the masks so subsequent

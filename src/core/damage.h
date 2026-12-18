@@ -67,6 +67,14 @@ struct emacs_scroll_blit emacs_compose_scroll (struct emacs_scroll_blit,
                                                struct emacs_scroll_blit);
 void emacs_record_scroll (struct emacs_scroll_plan *, struct emacs_scroll_blit);
 
+/* Copy a vertical translation within a fully repaired writer.  No
+   history is required.  Record all destination stores and which source
+   bands were touched before the move.  Return SIZE_MAX without writing
+   for invalid geometry.  */
+size_t emacs_scroll_copy (struct emacs_surface_layout, void *pixels,
+                          struct emacs_scroll_blit move, uint64_t writes,
+                          struct emacs_scroll_trace *trace);
+
 /* Scroll a repaired writer using a verified translation from the last
    frame and its change mask.  WRITES covers all bands already touched
    in this writer.  Return bytes copied, or SIZE_MAX without modification
@@ -140,9 +148,12 @@ bool emacs_surface_diff (struct emacs_surface_layout layout,
 /* Compare final pixels and replace PLAN with verified moves.  Supply
    TRACE only for the last successful tracked scroll on this writer
    and AFTER for all drawing since then.  Null requests ordinary scans.
-   BANDS covers all changes since repair, including scroll destinations.  */
+   BANDS covers all changes since repair, including scroll destinations.
+   Optional CLIPS must include every drawing clip and stores from ALL
+   scrolls in this writer, even if a later move replaced TRACE.  */
 bool emacs_surface_finish (struct emacs_surface_layout, const void *previous,
                            const void *current, uint64_t bands,
+                           const struct emacs_damage *clips,
                            const struct emacs_scroll_trace *trace, uint64_t after,
                            struct emacs_damage *out, struct emacs_scroll_plan *plan);
 void emacs_damage_merge (struct emacs_damage *stale,

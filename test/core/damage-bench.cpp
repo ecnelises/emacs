@@ -101,7 +101,7 @@ scroll (unsigned width, bool dense, bool compare)
       duration<double, std::micro> elapsed = steady_clock::now () - start;
       emacs_scroll_plan plan {1, {move}};
       const auto submitted = steady_clock::now ();
-      emacs_surface_finish (layout, last.data (), pixels.data (), UINT64_MAX,
+      emacs_surface_finish (layout, last.data (), pixels.data (), UINT64_MAX, nullptr,
                             compare ? &trace : nullptr, 0, &changes, &plan);
       duration<double, std::micro> scanned = steady_clock::now () - submitted;
       verified = plan.count ? plan.moves[0] : emacs_scroll_blit {};
@@ -161,7 +161,7 @@ repair_scroll (unsigned width, bool dense, bool fused)
         }
       duration<double, std::micro> elapsed = steady_clock::now () - start;
       emacs_scroll_plan plan {1, {move}};
-      emacs_surface_finish (layout, latest.data (), writer.data (), UINT64_MAX,
+      emacs_surface_finish (layout, latest.data (), writer.data (), UINT64_MAX, nullptr,
                             i ? &trace : nullptr, 0, &stale, &plan);
       if (copied == SIZE_MAX || plan.count != 1)
         std::abort ();
@@ -243,9 +243,74 @@ paired (unsigned width, bool dense, bool fused)
   return latest;
 }
 
+// First scroll in a pane, before a matching translation is cached.
+// Rotate the original row copy, clipped comparison and tracked copy
+// through all six orders on identical input pixels.
+static void
+pane_scroll (unsigned width, bool split)
+{
+  using namespace std::chrono;
+  const unsigned height = width * 9 / 16;
+  const emacs_surface_layout layout {width, height, width * 4};
+  std::vector<unsigned char> old (layout.stride * height);
+  for (size_t y = 0; y < height; ++y)
+    std::memset (old.data () + y * layout.stride, y, 256);
+  auto now = old;
+  const emacs_scroll_blit move {0, 32, 0, split ? width / 2 - 3 : width, height - 32};
+  uint64_t bands = emacs_damage_bands (height, 0, move.height);
+  std::vector<double> samples[3];
+  for (unsigned i = 0; i < 114; ++i)
+    {
+      emacs_damage changes[3];
+      for (unsigned j = 0; j < 3; ++j)
+        {
+          unsigned mode = (i + (i % 2 ? 2 : 1) * j) % 3;
+          now = old;
+          emacs_scroll_plan plan {1, {move}};
+          auto start = steady_clock::now ();
+          emacs_scroll_trace trace {};
+          emacs_damage clips {};
+          if (mode == 2)
+            {
+              if (emacs_scroll_copy (layout, now.data (), move, 0, &trace) == SIZE_MAX)
+                std::abort ();
+              emacs_damage_merge (&clips, &trace.copied);
+            }
+          else
+            {
+              for (size_t y = 0; y < move.height; ++y)
+                std::memmove (now.data () + y * layout.stride,
+                              now.data () + (y + 32) * layout.stride, move.width * 4);
+              if (mode == 1)
+                emacs_damage_clip (&clips, width, bands, 0, move.width);
+            }
+          bool changed = emacs_surface_finish (layout, old.data (), now.data (), bands,
+                                               mode ? &clips : nullptr,
+                                               mode == 2 ? &trace : nullptr, 0,
+                                               &changes[mode], &plan);
+          duration<double, std::micro> elapsed = steady_clock::now () - start;
+          if (!changed || plan.count != 1 || plan.moves[0].height != move.height)
+            std::abort ();
+          if (i >= 12)
+            samples[mode].push_back (elapsed.count ());
+        }
+      for (unsigned mode : {1, 2})
+        if (std::memcmp (&changes[0], &changes[mode], sizeof changes[0]))
+          std::abort ();
+    }
+  for (auto &v : samples)
+    std::sort (v.begin (), v.end ());
+  std::printf ("%u %s first scroll bands %.1f/%.1f tiles %.1f/%.1f tracked %.1f/%.1f us\n",
+               width, split ? "split" : "full", samples[0][50], samples[0][96],
+               samples[1][50], samples[1][96], samples[2][50], samples[2][96]);
+}
+
 int
 main ()
 {
+  for (unsigned width : {1920, 3840})
+    for (bool split : {false, true})
+      pane_scroll (width, split);
   for (size_t width : {1920, 3840})
     for (bool full : {false, true})
       {

@@ -115,6 +115,38 @@ valid_scroll (emacs_surface_layout layout, emacs_scroll_blit move)
 }
 
 size_t
+emacs_scroll_copy (emacs_surface_layout layout, void *pixels,
+                   emacs_scroll_blit move, uint64_t writes,
+                   emacs_scroll_trace *trace)
+{
+  if (!pixels || !valid_scroll (layout, move))
+    {
+      if (trace)
+        trace->move.height = 0;
+      return SIZE_MAX;
+    }
+  auto base = static_cast<unsigned char *> (pixels) + size_t (move.x) * 4;
+  const size_t bytes = size_t (move.width) * 4;
+  // Rows are distinct.  Copy from the outgoing edge to preserve any
+  // source rows that are also destinations of this translation.
+  for (size_t i = 0; i < move.height; ++i)
+    {
+      const size_t row = move.to > move.from ? move.height - 1 - i : i;
+      std::memcpy (base + (move.to + row) * layout.stride,
+                   base + (move.from + row) * layout.stride, bytes);
+    }
+  if (trace)
+    {
+      *trace = {move, writes, 0, {}};
+      uint64_t bands = emacs_damage_bands (layout.height, move.to,
+                                           size_t (move.to) + move.height);
+      emacs_damage_clip (&trace->copied, layout.width, bands, move.x,
+                         size_t (move.x) + move.width);
+    }
+  return bytes * move.height;
+}
+
+size_t
 emacs_scroll_surface (emacs_surface_layout layout, void *pixels, emacs_scroll_blit move,
                       emacs_scroll_blit verified, const emacs_damage *changes, uint64_t writes,
                       emacs_scroll_trace *trace)
@@ -545,6 +577,7 @@ emacs_surface_diff (emacs_surface_layout layout, const void *previous,
 bool
 emacs_surface_finish (emacs_surface_layout layout, const void *previous,
                       const void *current, uint64_t bands,
+                      const emacs_damage *clips,
                       const emacs_scroll_trace *trace, uint64_t after,
                       emacs_damage *out, emacs_scroll_plan *plan)
 {
@@ -552,7 +585,7 @@ emacs_surface_finish (emacs_surface_layout layout, const void *previous,
     trace = nullptr;
   const unsigned count = plan->count;
   plan->count = 0;
-  if (!surface_diff (layout, previous, current, bands, out, trace, after, nullptr))
+  if (!surface_diff (layout, previous, current, bands, out, trace, after, clips))
     return false;
   for (unsigned i = 0; i < count; ++i)
     {

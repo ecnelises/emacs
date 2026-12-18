@@ -400,7 +400,7 @@ surface_layout (IOSurfaceRef surface)
   const struct emacs_scroll_blit last = steps.move;
   BOOL repeat = last.x == move.x && last.width == move.width
     && last.from == move.from && last.to == move.to && last.height == move.height;
-  if (verify && !reference && (latestScroll.count || repeat))
+  if (verify && !reference)
     {
       expected = [NSMutableData dataWithLength:width * move.height];
       for (size_t i = 0; i < move.height; ++i)
@@ -438,6 +438,8 @@ surface_layout (IOSurfaceRef surface)
     }
   if (written == SIZE_MAX && repeat)
     written = emacs_scroll_repeated (layout, data, move, stepWrites, &steps, bands, trace);
+  if (written == SIZE_MAX)
+    written = emacs_scroll_copy (layout, data, move, bands, trace);
   if (written != SIZE_MAX)
     {
       scrollWritten += written;
@@ -497,27 +499,26 @@ surface_layout (IOSurfaceRef surface)
           const void *old = IOSurfaceGetBaseAddress (previous);
           const void *now = IOSurfaceGetBaseAddress (writer);
           *move = proposed;
-          changed = clips && !move->count
-            ? emacs_surface_diff_tiles (layout, old, now, bands, clips, &changes)
-            : emacs_surface_finish (layout, old, now, bands, trace, after,
-                                    &changes, move);
+          changed = emacs_surface_finish (layout, old, now, bands, clips,
+                                          trace, after, &changes, move);
           if (verify)
             {
-              if (clips && !proposed.count)
+              if (clips)
                 {
                   struct emacs_damage fullWidth = {0};
                   emacs_damage_clip (&fullWidth, layout.width, bands, 0, layout.width);
                   for (uint64_t todo = bands; todo; todo &= todo - 1)
                     {
                       unsigned row = __builtin_ctzll (todo);
-                      comparedTiles += __builtin_popcountll (clips->rows[row]);
+                      comparedTiles += __builtin_popcountll (clips->rows[row]
+                                                             & fullWidth.rows[row]);
                       bandTiles += __builtin_popcountll (fullWidth.rows[row]);
                     }
                 }
               struct emacs_damage all;
               struct emacs_scroll_plan reference = proposed;
-              BOOL full = emacs_surface_finish (layout, old, now, UINT64_MAX, NULL, 0,
-                                                &all, &reference);
+              BOOL full = emacs_surface_finish (layout, old, now, UINT64_MAX, NULL,
+                                                NULL, 0, &all, &reference);
               if (changed != full || memcmp (&changes, &all, sizeof all)
                   || move->count != reference.count
                   || memcmp (move->moves, reference.moves, reference.count * sizeof *move->moves))

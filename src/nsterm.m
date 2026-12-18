@@ -11713,12 +11713,16 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
    destination afterward, including when the caller must copy it.  */
 - (BOOL)scrollSurface:(NSRect)source to:(NSPoint)dest
 {
-  /* Even a fallback scroll can write outside the current graphics clip.
-     Leave horizontal filtering to the verified scroll trace.  */
-  wholeBands = YES;
-  if (!metalRuns || !presenter || !currentSurface || dest.x != source.origin.x
-      || self.contentsScale != [[(NSView *)self.delegate window] backingScaleFactor])
+  if (!currentSurface)
     return NO;
+  if (self.contentsScale != [[(NSView *)self.delegate window] backingScaleFactor])
+    {
+      /* The fallback uses the window scale.  Its caller completes
+         pending repairs before copying from the raw context.  */
+      rawWriter = YES;
+      scanBands = stepWrites = UINT64_MAX;
+      return NO;
+    }
   CGFloat scale = self.contentsScale;
   CGFloat x = dest.x * scale, from = source.origin.y * scale, to = dest.y * scale;
   CGFloat w = source.size.width * scale, h = source.size.height * scale;
@@ -11727,19 +11731,29 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
       && floor (x) == x && floor (from) == from && floor (to) == to
       && floor (w) == w && floor (h) == h)
     {
+      /* An ordinary row copy will announce this exact destination
+         through noteWrite: if no cached translation is available.  */
+      if (!metalRuns || !presenter || dest.x != source.origin.x)
+        return NO;
       struct emacs_scroll_blit move = {x, from, to, w, h};
       BOOL another = scrollPlan.count != 0;
       emacs_record_scroll (&scrollPlan, move);
       if ([presenter scroll:currentSurface move:move writes:scanBands
                  stepWrites:stepWrites another:another trace:&scrollTrace])
         {
-          /* This translation is already reflected in the step cache.
-             The frame comparison still needs the destination bands.  */
+          /* Preserve stores before the next split or direction change
+             replaces the trace.  Repeated steps can report a union.  */
+          if (scrollTrace.move.height)
+            emacs_damage_merge (&scanTiles, &scrollTrace.copied);
+          else
+            wholeBands = YES;
           scanBands |= emacs_damage_bands (IOSurfaceGetHeight (currentSurface), to, to + h);
           stepWrites = rawWriter ? UINT64_MAX : 0;
           return YES;
         }
     }
+  else
+    wholeBands = YES;
   return NO;
 }
 
