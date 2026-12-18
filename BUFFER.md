@@ -6986,6 +6986,41 @@ allocations. The native test checks page sharing in both directions,
 same-length divergent bytes and loss of the original root. The editor
 test exercises a narrowed deletion with text properties and a marker.
 
+## Transaction undo by splice
+
+Each native snapshot replacement with two nonempty sides now records
+one inverse splice using the same primitive as an expanding case map.
+Undo and redo each publish the replacement once. Previously hooks saw
+both the restored text and its outgoing replacement before the second
+operation removed the latter. Pure insertions record only the inserted
+range. Pure deletions record the old text with marker adjustments,
+including markers inside the deleted range. Clearing properties inherited
+by newly inserted text belongs to the splice. Recording this cleanup
+separately exposed transient formatting to hooks and could leave explicit
+nil properties on redo. Independent property edits still record undo.
+
+Selective undo maps both copies of the range in the apply entry and
+requires a whole replacement. See EVOLUTION.md for the Elisp record
+change. Tests exercise restricted mixed operations, exact hook snapshots,
+marker restoration, property round trips, partial selections, GC and
+rollback. A multi-range transaction still publishes one inverse per
+range. The editor needs a shared transaction history that can restore
+an entire retained version while respecting those observation points.
+
+Run on Terminal at `97d7692387a` and the updated build with the same driver
+on macOS arm64. Eight adjacent replacements retain eight detached slices
+and zero string bytes in both builds. Three trials in milliseconds follow.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
+  --eval '(core-benchmark-batch-undo 100)'
+```
+
+| 100 MiB | Previous | Current |
+| --- | --- | --- |
+| Commit | 0.039, 0.027, 0.030 | 0.037, 0.017, 0.019 |
+| Undo | 0.041, 0.035, 0.033 | 0.020, 0.015, 0.020 |
+
 ## Next boundaries
 
 1. Consolidate editor transaction publication with the standalone

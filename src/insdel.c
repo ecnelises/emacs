@@ -1107,7 +1107,7 @@ static Lisp_Object recover_replaced_range (ptrdiff_t, ptrdiff_t, ptrdiff_t,
    If ADJUST_MATCH_DATA, then adjust the match data before calling
    signal_after_change.  */
 
-enum replacement_kind { ORDINARY_REPLACEMENT, CONVERSION, CASE_REPLAY };
+enum replacement_kind { ORDINARY_REPLACEMENT, CONVERSION, REPLACEMENT_REPLAY };
 
 static void
 replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
@@ -1120,7 +1120,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   ptrdiff_t insbeg;
   struct buffer *insbuf;
   bool conversion = kind == CONVERSION;
-  bool replay = kind == CASE_REPLAY;
+  bool replay = kind == REPLACEMENT_REPLAY;
   bool fragment = PSEUDOVECTORP (new, PVEC_SNAPSHOT)
     || (replay && PSEUDOVECTORP (new, PVEC_UNDO_FRAGMENT));
   bool replacement_fragment = fragment && !span
@@ -1190,7 +1190,7 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
       if (replay && (target != current_buffer || tick != CHARS_MODIFF
                      || from < BEGV || from + range_length > ZV
                      || NILP (BVAR (current_buffer, enable_multibyte_characters))))
-        error ("Case undo target changed during preparation");
+        error ("Replacement undo target changed during preparation");
       to = from + range_length;
     }
 
@@ -1371,10 +1371,14 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
   prepare_splice (candidate, edit);
 
   /* Conversion keeps delete-then-insert marker bias and undo order
-     even though readers see a single replacement.  Ordinary replacement
-     undoes the deletion first to keep the boundaries separate.  */
-  if (replay && !NILP (deletion))
-    record_case_replacement (from, inschars, deletion);
+     even though readers see a single replacement.  A snapshot replacement
+     and its inverse each publish one splice, including during rollback.  */
+  if (span && !nchars_del)
+    record_insert (from, inschars);
+  else if (span && !inschars && !NILP (deletion))
+    record_delete (from, deletion, true);
+  else if ((replay || span) && !NILP (deletion))
+    record_undo_replacement (from, inschars, deletion);
   else if (conversion && !NILP (deletion))
     {
       record_delete (from, deletion, true);
@@ -1459,8 +1463,8 @@ replace_range_1 (ptrdiff_t from, ptrdiff_t to, Lisp_Object new,
     }
 }
 
-DEFUN ("internal--undo-case", Finternal__undo_case, Sinternal__undo_case, 3, 3, 0,
-       doc: /* Replace the entire case expansion [BEG, END) with TEXT.  */)
+DEFUN ("internal--undo-replacement", Finternal__undo_replacement, Sinternal__undo_replacement, 3, 3, 0,
+       doc: /* Restore the entire replacement range [BEG, END) with TEXT.  */)
   (Lisp_Object beg, Lisp_Object end, Lisp_Object text)
 {
   CHECK_FIXNUM (beg);
@@ -1472,8 +1476,8 @@ DEFUN ("internal--undo-case", Finternal__undo_case, Sinternal__undo_case, 3, 3, 
            : ((PSEUDOVECTORP (text, PVEC_SNAPSHOT)
                || PSEUDOVECTORP (text, PVEC_UNDO_FRAGMENT))
               && XTEXT_STORAGE (text)->characters > 0)))
-    error ("Invalid case undo range or text");
-  replace_range_1 (from, to, text, true, false, false, NULL, CASE_REPLAY, NULL);
+    error ("Invalid replacement undo range or text");
+  replace_range_1 (from, to, text, true, false, false, NULL, REPLACEMENT_REPLAY, NULL);
   return Qnil;
 }
 
@@ -2516,7 +2520,7 @@ void
 syms_of_insdel (void)
 {
   defsubr (&Sinternal__undo_insert);
-  defsubr (&Sinternal__undo_case);
+  defsubr (&Sinternal__undo_replacement);
   defsubr (&Sinternal__undo_translation);
   staticpro (&combine_after_change_list);
   staticpro (&combine_after_change_buffer);

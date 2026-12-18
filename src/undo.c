@@ -342,10 +342,10 @@ record_substitution_run (ptrdiff_t beg, ptrdiff_t end, int from, int to)
 }
 
 #ifdef EMACS_CORE
-/* Keep an expanding run indivisible during selective undo.  Replaying
+/* Keep a replacement indivisible during selective undo.  Replaying
    a single replacement also keeps its two marker boundaries distinct.  */
 void
-record_case_replacement (ptrdiff_t from, ptrdiff_t length, Lisp_Object text)
+record_undo_replacement (ptrdiff_t from, ptrdiff_t length, Lisp_Object text)
 {
   if (EQ (BVAR (current_buffer, undo_list), Qt))
     return;
@@ -354,7 +354,7 @@ record_case_replacement (ptrdiff_t from, ptrdiff_t length, Lisp_Object text)
   record_point (-1);
   Lisp_Object start = make_fixnum (from), stop = make_fixnum (from + length);
   Lisp_Object entry = CALLN (Flist, Qapply, make_fixnum (original - length),
-                             start, stop, Qinternal__undo_case, start, stop, text);
+                             start, stop, Qinternal__undo_replacement, start, stop, text);
   bset_undo_list (current_buffer, Fcons (entry, BVAR (current_buffer, undo_list)));
 }
 
@@ -789,7 +789,7 @@ syms_of_undo (void)
   DEFSYM (Qapply, "apply");
   DEFSYM (Qtranspose_regions, "transpose-regions");
   DEFSYM (Qsubst_char_in_region, "subst-char-in-region");
-  DEFSYM (Qinternal__undo_case, "internal--undo-case");
+  DEFSYM (Qinternal__undo_replacement, "internal--undo-replacement");
   DEFSYM (Qinternal__undo_translation, "internal--undo-translation");
 
   pending_boundary = Qnil;

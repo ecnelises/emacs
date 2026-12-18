@@ -829,7 +829,7 @@ casify_rope (struct casing_context *ctx, ptrdiff_t *start, ptrdiff_t *end,
             {
               Lisp_Object text = make_undo_text (span.start, CHAR_TO_BYTE (span.start),
                                                  span.end, CHAR_TO_BYTE (span.end), NULL);
-              record_case_replacement (span.start, span.end - span.start + span.extra,
+              record_undo_replacement (span.start, span.end - span.start + span.extra,
                                        text);
             }
           else

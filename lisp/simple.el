@@ -4081,17 +4081,17 @@ list can be applied to the current buffer."
                      selective-list))
               (t (setq ulist nil))))
            t)))
-       ;; A case expansion has no partial inverse.  Skipping it
+       ;; A replacement has no partial inverse.  Skipping it
        ;; changes the coordinates of every earlier history entry.
        ((pcase undo-elt
-          (`(apply ,delta ,beg ,stop internal--undo-case ,beg ,stop ,text)
+          (`(apply ,delta ,beg ,stop internal--undo-replacement ,beg ,stop ,text)
            (let* ((spans (undo--mapped-spans beg stop undo-deltas))
                   (left (caar spans))
                   (right (cadr (car (last spans)))))
              (cond
               ((and spans (null (cdr spans)) (= (- right left) (- stop beg))
                     (<= start left right end))
-               (push `(apply ,delta ,left ,right internal--undo-case ,left ,right ,text)
+               (push `(apply ,delta ,left ,right internal--undo-replacement ,left ,right ,text)
                      selective-list)
                (setq end (+ end delta)))
               ((or (null spans) (<= right start) (<= end left))

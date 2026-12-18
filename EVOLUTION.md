@@ -844,12 +844,22 @@ entries within one undo boundary. Undo hooks may run once per span.
 Use `undo-text-string` on FRAGMENT and take END minus BEG characters
 starting at the zero-based character OFFSET when inspecting an entry.
 Use `undo-make-selective-list` to clip history. An expanding run uses
-`(apply DELTA BEG END internal--undo-case BEG END TEXT)`. Preserve
+`(apply DELTA BEG END internal--undo-replacement BEG END TEXT)`. Preserve
 the whole record and inspect TEXT with `undo-text-length` or
 `undo-text-string`. Selecting only part of an expansion stops replay
 at that record. Access fontifiers and the scalar fallback still use
 whole-region deletion and insertion records. Ordinary callers and
 Scheme bindings need no changes.
+
+Native snapshot transactions now use this same record for every
+nonempty-to-nonempty replacement. Elisp that inspects history should
+replace `internal--undo-case` with `internal--undo-replacement` and
+read TEXT at index seven. Do not pair adjacent deletion and insertion
+entries to infer a replacement. Recompile consumers of the old private
+symbol. Pure insertions and deletions keep their ordinary records.
+Hooks observing undo now receive one change per replacement. Selective
+undo requires the entire replacement to be selected. The public edit
+vector format and Scheme API are unchanged.
 
 Large upper- and lowercase conversions now map eligible ASCII blocks
 using tables derived from the buffer. Sparse expansions reuse a bounded

@@ -8318,6 +8318,50 @@
             (should (equal (buffer-string) (concat "外" (make-string 40000 ?漢) "内"))))
         (kill-buffer view)))))
 
+(defun core-snapshot--replacement-texts ()
+  (cl-loop for entry in buffer-undo-list
+           when (and (eq (car-safe entry) 'apply)
+                     (eq (nth 4 entry) 'internal--undo-replacement))
+           collect (nth 7 entry)))
+
+(ert-deftest core-snapshot-undo-transaction-splices ()
+  (with-temp-buffer
+    (insert "<ab中cd🙂ef>")
+    (narrow-to-region 2 10)
+    (put-text-property 4 5 'face 'bold)
+    (buffer-enable-undo)
+    (let ((inside (copy-marker 8))
+          (original (buffer-string))
+          seen)
+      (cf-emacs-apply-edits (cf-emacs-buffer-snapshot)
+                            [[0 0 "!"] [2 3 "漢字"] [5 7 ""]])
+      (should (equal (buffer-string) "!ab漢字cdf"))
+      (should (= (length (core-snapshot--replacement-texts)) 1))
+      (let ((after-change-functions
+             (list (lambda (a b old)
+                     (push (list a b old (buffer-string)) seen)
+                     (internal--buffer-snapshot)))))
+        (undo-only 1)
+        (should (equal-including-properties original (buffer-string)))
+        (should (= inside 8))
+        (should (equal (nreverse seen)
+                       '((2 2 1 "ab漢字cdf") (4 5 2 "ab中cdf") (7 9 0 "ab中cd🙂ef"))))
+        (setq seen nil)
+        (undo-redo 1)
+        (should (= (length seen) 3))
+        (should (equal-including-properties (buffer-string) "!ab漢字cdf"))
+        (widen)
+        (should (equal (buffer-string) "<!ab漢字cdf>"))))))
+
+(ert-deftest core-snapshot-undo-transaction-selective ()
+  (with-temp-buffer
+    (insert "<a中b🙂c>")
+    (buffer-enable-undo)
+    (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[2 3 "12"] [4 5 "xyz"]])
+    (should-not (cdr (undo-make-selective-list 6 7)))
+    (primitive-undo 1 (cdr (undo-make-selective-list 6 9)))
+    (should (equal (buffer-string) "<a12b🙂c>"))))
+
 (ert-deftest core-snapshot-undo-replace-and-rollback ()
   (with-temp-buffer
     (let ((original (concat "前" (make-string 40000 ?𠀀) "後")))
@@ -8331,7 +8375,7 @@
       (core-snapshot--published original)
       (cf-emacs-apply-edits (cf-emacs-buffer-snapshot) [[1 40001 "한"]])
       (should (equal (buffer-string) "前한後"))
-      (should (eq (type-of (car (core-snapshot--undo-deletion))) 'snapshot-storage))
+      (should (eq (type-of (car (core-snapshot--replacement-texts))) 'snapshot-storage))
       (undo-boundary)
       (undo-only 1)
       (should (equal (buffer-string) original))
@@ -8358,8 +8402,7 @@
                            (internal--snapshot-commit
                             base '([24000 36000 "末"] [12000 24000 "𠀀x"]
                                    [0 12000 "始"]))))
-                 (entries (seq-filter (lambda (x) (undo-text-p (car-safe x)))
-                                      buffer-undo-list)))
+                 (entries (core-snapshot--replacement-texts)))
             (if partial
                 (progn
                   (should (eq result (internal--buffer-snapshot)))
@@ -8373,11 +8416,11 @@
             (should (= (length entries) 3))
             (garbage-collect)
             (dolist (entry entries)
-              (should (eq (type-of (car entry)) 'snapshot-storage))
-              (should (zerop (internal--snapshot-copied-bytes (car entry)))))
+              (should (eq (type-of entry) 'snapshot-storage))
+              (should (zerop (internal--snapshot-copied-bytes entry))))
             (cl-mapc (lambda (entry original)
                        (should (equal-including-properties
-                                (undo-text-string (car entry)) original)))
+                                (undo-text-string entry) original)))
                      entries (list a b c))
             (undo-boundary)
             (undo-only 1)
@@ -8405,11 +8448,10 @@
       (should (eq 'bold (get-text-property 12002 'face)))
       (atomic-change-group
         (internal--snapshot-commit (internal--buffer-snapshot) edits))
-      (let ((entries (seq-filter (lambda (x) (undo-text-p (car-safe x)))
-                                 buffer-undo-list)))
-        (should (equal (mapcar (lambda (x) (type-of (car x))) entries)
+      (let ((entries (core-snapshot--replacement-texts)))
+        (should (equal (mapcar (lambda (x) (type-of x)) entries)
                        '(snapshot-storage string snapshot-storage)))
-        (should (eq 'bold (get-text-property 0 'face (car (nth 1 entries))))))
+        (should (eq 'bold (get-text-property 0 'face (nth 1 entries)))))
       (undo-boundary)
       (undo-only 1)
       (should (equal (buffer-string) text))

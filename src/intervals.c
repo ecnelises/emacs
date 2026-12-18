@@ -1577,13 +1577,13 @@ graft_intervals_into_buffer (INTERVAL source, ptrdiff_t position,
      of the newly inserted text.  */
   if (!source)
     {
-      Lisp_Object buf;
       if (!inherit && tree && length > 0)
 	{
-	  XSETBUFFER (buf, buffer);
+	  /* The splice already owns undo for the inserted range.
+	     Inherited properties were never part of the new text.  */
 	  set_text_properties_1 (make_fixnum (position),
 				 make_fixnum (position + length),
-				 Qnil, buf,
+				 Qnil, Qnil,
 				 find_interval (tree, position));
 	}
       /* Shouldn't be necessary.  --Stef  */
