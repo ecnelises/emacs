@@ -17,6 +17,25 @@ This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
 Lisp bytecode and dump when upgrading.  Windows support and DOS
 line endings remain separate from the retired port.
 
+Interactive editing defaults
+----------------------------
+
+Typing replaces the active selection in one undo step.  Opening
+delimiters can wrap the selection.  Undo keeps moving back after
+cursor motion.  Use M-x undo-redo to move forward or Edit > Redo
+Branch to choose a different edit.  On macOS use Command-Z and
+Command-Shift-Z.  The mode line shows the column.  Short movements
+past the window edge scroll just enough to show point.
+
+Indentation uses spaces unless the mode or project specifies tabs.
+Makefile mode uses tabs.  One space can end a sentence.  Interactive
+defaults apply before site and user init files, including under -Q.
+Batch processing keeps its existing settings.  See EVOLUTION.md for
+configuration examples and the migration from pending-delete-mode.
+
+Buffer storage
+--------------
+
 The C++23 Buffer API owns the versioned text of remote page drafts.
 The same persistent Rope owns indexed Unicode text in the editor.
 Every complete splice publishes its successor directly.  A split hint

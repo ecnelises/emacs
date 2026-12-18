@@ -300,6 +300,26 @@ Uses the `text-mode' syntax table if within a string or a comment."
              (funcall body-fun))
          (syntax-ppss-flush-cache string-or-comment)))))
 
+(defun electric-pair--candidate-p (char)
+  "Return non-nil if CHAR can participate in a pair in either context.
+Regexp openers can match arbitrary suffixes and always need the full
+lookup.  Check both syntax tables before asking for parse state."
+  (and (characterp char)
+       (or (memq (char-syntax char) '(?\" ?\( ?\) ?\$))
+           ;; Open, close, string or paired delimiter in comments.
+           (memq (syntax-class (aref electric-pair-text-syntax-table char))
+                 '(4 5 7 8))
+           (electric-pair--listed-p char electric-pair-pairs)
+           (electric-pair--listed-p char electric-pair-text-pairs))))
+
+(defun electric-pair--listed-p (char pairs)
+  (while (and pairs
+              (not (or (stringp (caar pairs))
+                       (eq char (caar pairs))
+                       (eq char (cdar pairs)))))
+    (setq pairs (cdr pairs)))
+  pairs)
+
 (defun electric-pair-syntax-info (command-event)
   "Calculate a list (SYNTAX PAIR UNCONDITIONAL STRING-OR-COMMENT-START).
 
@@ -625,10 +645,10 @@ The decision is taken by order of preference:
          (num (when pos (prefix-numeric-value current-prefix-arg)))
          (beg (when num (- pos num)))
          (skip-whitespace-info))
-    (pcase (electric-pair-syntax-info last-command-event)
+    (pcase (and pos (electric-pair--candidate-p last-command-event)
+                (electric-pair-syntax-info last-command-event))
       (`(,syntax ,pair ,unconditional ,space)
        (cond
-        ((null pos) nil)
         ((zerop num) nil)
         ;; Wrap a pair around the active region.
         ;;
@@ -721,6 +741,7 @@ This function is added to `post-self-insert-hook' when
 
 (defun electric-pair-will-use-region ()
   (and (use-region-p)
+       (electric-pair--candidate-p last-command-event)
        (memq (car (electric-pair-syntax-info last-command-event))
              '(?\( ?\) ?\" ?\$))))
 

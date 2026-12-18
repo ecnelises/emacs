@@ -1488,6 +1488,17 @@ please check its value")
 	  (setq xdg-dir (concat "~" init-file-user "/.config/emacs/"))
 	  (startup--xdg-or-homedot xdg-dir init-file-user)))
 
+  ;; Set interactive editing defaults before site, early and user init
+  ;; files so each can override them.  Batch jobs have no command loop.
+  (unless noninteractive
+    (setq-default indent-tabs-mode nil
+                  sentence-end-double-space nil
+                  scroll-conservatively 8
+                  undo-no-redo t)
+    (column-number-mode 1)
+    (delete-selection-mode 1)
+    (electric-pair-mode 1))
+
   ;; Run the site-start library if it exists.
   ;; This used to come after the early init file, but was moved here to
   ;; make it possible for sites to do early init things on behalf of

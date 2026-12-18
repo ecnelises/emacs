@@ -15,6 +15,24 @@
     (undo-only 1)
     (undo-boundary)))
 
+(ert-deftest core-snapshot-undo-branch-count ()
+  (let ((undo-no-redo t) last-command this-command pending-undo-list undo-in-region)
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "a")
+      (undo-boundary)
+      (insert "b")
+      (core-snapshot--branch-undo)
+      (insert "c")
+      (undo-boundary)
+      (undo 2)
+      (should (equal (buffer-string) ""))
+      (undo-boundary)
+      (should-error (undo) :type 'user-error)
+      (undo-redo 2)
+      (should (equal (buffer-string) "ac"))
+      (should-error (undo-redo) :type 'user-error))))
+
 (ert-deftest core-snapshot-undo-branches ()
   (let (pending-undo-list undo-in-region this-command)
     (with-temp-buffer

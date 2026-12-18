@@ -273,8 +273,9 @@ far enough to center point in the window.  If you set
 automatic scrolling never centers point, no matter how far point
 moves; Emacs always scrolls text just enough to bring point into view,
 either at the top or bottom of the window depending on the scroll
-direction.  By default, @code{scroll-conservatively} is@tie{}0, which
-means to always center point in the window.
+direction.  In interactive sessions, @code{scroll-conservatively}
+defaults to 8.  Set it to 0 to always center point when it leaves
+the window.
 This said, in minibuffer windows, scrolling is always conservative by
 default because @code{scroll-minibuffer-conservatively} is non-@code{nil},
 which takes precedence over @code{scroll-conservatively}.
@@ -1806,8 +1807,8 @@ indicate what it is.
 @cindex Column Number mode
 @cindex mode, Column Number
 @findex column-number-mode
-  Similarly, you can display the current column number by turning on
-Column Number mode with @kbd{M-x column-number-mode}.  The column
+  Interactive sessions also display the column number by default.
+Toggle Column Number mode with @kbd{M-x column-number-mode}.  The column
 number is indicated by the letter @samp{C}.  However, when both of
 these modes are enabled, the line and column numbers are displayed in
 parentheses, the line number first, rather than with @samp{L} and

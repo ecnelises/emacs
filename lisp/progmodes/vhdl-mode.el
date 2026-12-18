@@ -2972,12 +2972,9 @@ STRING are replaced by `-' and substrings are converted to lower case."
     map)
   "Keymap for minibuffer used in VHDL Mode.")
 
-;; set up electric character functions to work with
-;; `delete-selection-mode' (Emacs) and `pending-delete-mode' (XEmacs)
+;; Let electric commands replace the active selection.
 (mapc
- (lambda (sym)
-   (put sym 'delete-selection t)	; for `delete-selection-mode' (Emacs)
-   (put sym 'pending-delete t))	; for `pending-delete-mode' (XEmacs)
+ (lambda (sym) (put sym 'delete-selection t))
  '(vhdl-electric-space
    vhdl-electric-tab
    vhdl-electric-return

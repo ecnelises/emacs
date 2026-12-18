@@ -1964,7 +1964,18 @@ command_loop_1 (void)
       uint64_t command_id = trace ? jank_open_at (JANK_COMMAND, timing.start) : 0;
       if (command_id)
         record_unwind_protect_intmax (jank_unwind_command, command_id);
-      uint64_t pre_id = trace ? jank_open_at (JANK_PRE, timing.start) : 0;
+#endif
+      /* A pre-command hook can already edit the buffer.  Start the
+         unit before selection deletion so typing replaces it in one
+         undo step and the original point is available for replay.  */
+      if (!NILP (Vthis_command))
+        {
+          call0 (Qundo_auto__add_boundary);
+          point_before_last_command_or_undo = PT;
+          buffer_before_last_command_or_undo = current_buffer;
+        }
+#ifdef EMACS_CORE
+      uint64_t pre_id = trace ? jank_open_at (JANK_PRE, command_clock ()) : 0;
 #endif
       safe_run_hooks_maybe_narrowed (Qpre_command_hook,
 				     XWINDOW (selected_window));
@@ -1993,14 +2004,12 @@ command_loop_1 (void)
               }
 #endif
 
-            /* Ensure that we have added appropriate undo-boundaries as a
-               result of changes from the last command. */
-            call0 (Qundo_auto__add_boundary);
-
-            /* Record point and buffer, so we can put point into the undo
-               information if necessary. */
-            point_before_last_command_or_undo = PT;
-            buffer_before_last_command_or_undo = current_buffer;
+            /* A hook may have redirected the command to another view.  */
+            if (buffer_before_last_command_or_undo != current_buffer)
+              {
+                point_before_last_command_or_undo = PT;
+                buffer_before_last_command_or_undo = current_buffer;
+              }
 
 	    /* Restart our counting of redisplay ticks before
 	       executing the command, so that we don't blame the new

@@ -147,6 +147,7 @@ The properties returned may include `top', `left', `height', and `width'."
 (define-key global-map [?\s-x] 'kill-region)
 (define-key global-map [?\s-y] 'ns-paste-secondary)
 (define-key global-map [?\s-z] 'undo)
+(define-key global-map [?\s-Z] 'undo-redo)
 (define-key global-map [?\s-+] 'text-scale-adjust)
 (define-key global-map [?\s-=] 'text-scale-adjust)
 (define-key global-map [?\s--] 'text-scale-adjust)

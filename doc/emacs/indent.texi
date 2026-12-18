@@ -207,19 +207,15 @@ are always displayed as empty spaces extending to the next
 @node Just Spaces
 @section Tabs vs.@: Spaces
 
-  Normally, indentation commands insert (or remove) the shortest
-possible series of tab and space characters so as to align to the
-desired column.  Tab characters are displayed as a stretch of empty
-space extending to the next @dfn{display tab stop}.  By default, there
-is one display tab stop every @code{tab-width} columns (the default is
-8).  @xref{Text Display}.
-
 @vindex indent-tabs-mode
-  If you prefer, all indentation can be made from spaces only.  To
-request this, set the buffer-local variable @code{indent-tabs-mode} to
-@code{nil}.  @xref{Locals}, for information about setting buffer-local
-variables.  Note, however, that @kbd{C-q @key{TAB}} always inserts a
-tab character, regardless of the value of @code{indent-tabs-mode}.
+  Interactive sessions use spaces for indentation by default.
+Modes that require tabs, including Makefile mode, can override this.
+Set @code{indent-tabs-mode} to @code{t} to allow indentation commands
+to use tabs.  @kbd{C-q @key{TAB}} always inserts a tab character.
+
+  A tab extends to the next @dfn{display tab stop}.  The default
+distance between stops is 8 columns, controlled by @code{tab-width}.
+@xref{Text Display}.
 
   One reason to set @code{indent-tabs-mode} to @code{nil} is that not
 all editors display tab characters in the same way.  Emacs users, too,

@@ -3223,37 +3223,14 @@ sentence motion in or near comments and multiline strings."
      (c-keep-region-active)))))
 
 
-;; set up electric character functions to work with pending-del,
-;; (a.k.a. delsel) mode.  All symbols get the t value except
-;; the functions which delete, which gets 'supersede, and (from Emacs
-;; 25) `c-electric-brace' and `c-electric-paren' get special handling
-;; so as to work gracefully with `electric-pair-mode'.
-(mapc
- (function
-  (lambda (sym)
-    (put sym 'delete-selection t)	; for delsel (Emacs)
-    (put sym 'pending-delete t)))	; for pending-del (XEmacs)
- '(c-electric-pound
-   c-electric-slash
-   c-electric-star
-   c-electric-semi&comma
-   c-electric-lt-gt
-   c-electric-colon))
-(mapc
- (function
-  (lambda (sym)
-    (put sym 'delete-selection (if (fboundp 'delete-selection-uses-region-p)
-				   'delete-selection-uses-region-p
-				 t))
-    (put sym 'pending-delete t)))
- '(c-electric-brace
-   c-electric-paren))
-(put 'c-electric-delete    'delete-selection 'supersede) ; delsel
-(put 'c-electric-delete    'pending-delete   'supersede) ; pending-del
-(put 'c-electric-backspace 'delete-selection 'supersede) ; delsel
-(put 'c-electric-backspace 'pending-delete   'supersede) ; pending-del
-(put 'c-electric-delete-forward 'delete-selection 'supersede) ; delsel
-(put 'c-electric-delete-forward 'pending-delete   'supersede) ; pending-del
+;; Let electric delimiters wrap an active selection when pairing is on.
+(dolist (sym '(c-electric-pound c-electric-slash c-electric-star
+               c-electric-semi&comma c-electric-lt-gt c-electric-colon))
+  (put sym 'delete-selection t))
+(dolist (sym '(c-electric-brace c-electric-paren))
+  (put sym 'delete-selection 'delete-selection-uses-region-p))
+(dolist (sym '(c-electric-delete c-electric-backspace c-electric-delete-forward))
+  (put sym 'delete-selection 'supersede))
 
 
 ;; Inserting/indenting comments

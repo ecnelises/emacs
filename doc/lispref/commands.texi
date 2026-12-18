@@ -75,6 +75,8 @@ This normal hook is run by the editor command loop before it executes
 each command.  At that time, @code{this-command} contains the command
 that is about to run, and @code{last-command} describes the previous
 command.  @xref{Command Loop Info}.
+The command loop closes the preceding undo group before running this
+hook.  Changes made here normally share an undo step with the command.
 @end defvar
 
 @defvar post-command-hook

@@ -92,9 +92,6 @@ and shift-selection."
                  (const :tag "Replace region from mouse and shift-selection" selection)))
 
 ;;;###autoload
-(defalias 'pending-delete-mode 'delete-selection-mode)
-
-;;;###autoload
 (define-minor-mode delete-selection-mode
   "Toggle Delete Selection mode.
 

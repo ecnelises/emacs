@@ -70,6 +70,12 @@
                (let ((event (read-char nil t 2)))
                  (unless (eq event ?界)
                    (error "Expected 界 after filtered z, got %S" event)))
+               (load (expand-file-name "editing-defaults.el"
+                                       (file-name-directory core-keyboard-source)))
+               (let ((result (ert-run-test (ert-get-test 'core-interactive-defaults))))
+                 (unless (ert-test-passed-p result)
+                   (error "Interactive defaults failed %S"
+                          (ert-test-result-with-condition-condition result))))
                ;; Leave enabled to exercise terminal reset on exit.
                (tty-kitty-keyboard-mode 1)
                "ok")

@@ -594,6 +594,12 @@ in the tool bar will close the current window where possible."
     (if (featurep 'ns)
         (define-key menu [separator-undo] menu-bar-separator))
 
+    (define-key menu [undo-redo-branch]
+      '(menu-item "Redo Branch…" undo-redo-branch
+                  :enable (and (not buffer-read-only)
+                               (undo--branch-available-p))
+                  :help "Choose an alternative edit at this undo position"))
+
     (define-key menu [undo-redo]
       '(menu-item "Redo" undo-redo
                   :enable (and (not buffer-read-only)

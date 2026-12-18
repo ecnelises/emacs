@@ -16,6 +16,62 @@ identities and garbage collection. Keep GUI, TUI, Elisp and external Chez workin
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
+### Interactive editing defaults
+
+Both Terminal and Cocoa apply the interactive settings in
+`command-line` before site, early and regular init files. This also
+covers interactive `-Q` sessions. Batch processes skip this step.
+To restore individual previous settings, put the desired lines in
+your init file.
+
+```elisp
+(delete-selection-mode -1)
+(electric-pair-mode -1)
+(column-number-mode -1)
+(setq undo-no-redo nil
+      scroll-conservatively 0
+      sentence-end-double-space t)
+(setq-default indent-tabs-mode t)
+```
+
+The new scroll limit is eight lines, so distant jumps still recenter.
+Makefile mode keeps literal tabs. Existing files are not reindented.
+Backup policy, autosave and file confirmation prompts are unchanged.
+
+Replace calls to the removed `pending-delete-mode` alias with
+`delete-selection-mode`. Commands should set the `delete-selection`
+symbol property. CC and VHDL modes now use only this property.
+The command loop closes the previous undo group before running
+`pre-command-hook`. Extensions that delete a selection there can let
+the insertion share its undo group. Call `undo-boundary` explicitly
+if two separate history entries are required.
+
+Interactive undo skips redo records even after motion or across multiple
+forks. Redo stops at the first ordinary edit. Cocoa binds Command-Shift-Z
+to `undo-redo`. The Edit menu exposes `undo-redo-branch` on both hosts.
+The [editor history](BUFFER.md#local-redo-branches) describes token lifetime.
+
+Pairing checks both syntax tables and both configured pair lists before
+requesting syntax state. A regexp opener still requires a full check.
+The following probe runs inside an interactive terminal.
+
+```sh
+out/terminal/editor/src/emacs -Q -nw --no-splash \
+  -l test/core/editing-defaults.el -f core-editing-defaults-benchmark
+```
+
+Each process times seven keyboard macros of 2,000 ordinary characters
+in Emacs Lisp mode. On macOS arm64 the median of three process medians
+was 18.540 ms at c7bc506bab1, 45.909 ms after enabling the modes with
+unconditional pairing queries and 18.381 ms after filtering candidates.
+Turning off pairing alone in the intermediate build took 18.085 ms.
+Turning off selection replacement alone took 44.600 ms. The probe
+excludes startup and screen presentation. It does not establish the
+cost of pairing delimiters in large syntax-aware buffers.
+
+Run `check-tty-keyboard` and `check-cocoa-gui` to exercise the same
+interactive settings and one-step replacement in both command loops.
+
 ### One editor storage configuration
 
 Build editor targets through CMake. The editor requires the C++23

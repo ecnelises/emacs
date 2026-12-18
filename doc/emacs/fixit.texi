@@ -67,19 +67,16 @@ changes have already been undone, the undo command signals an error.
 @cindex redo
 @findex undo-only
 @findex undo-redo
-  Any command other than an undo command breaks the sequence of undo
-commands.  Starting from that moment, the entire sequence of undo
-commands that you have just performed are themselves placed into the
-undo record.  Therefore, to re-apply changes you have undone, type
-@kbd{C-f} or any other command that harmlessly breaks the sequence of
-undoing; then type @kbd{C-/} one or more times to undo some of the
-undo commands.
+@vindex undo-no-redo
+  Interactive sessions use separate undo and redo commands.
+After moving point, @kbd{C-/} continues undoing older edits.
+Use @kbd{M-x undo-redo} to reapply the most recently undone change.
+On macOS, @kbd{Command-z} undoes and @kbd{Command-Shift-z} redoes.
+A numeric argument to redo stops at the first ordinary edit.
 
-  Alternatively, if you want to resume undoing, without redoing
-previous undo commands, use @kbd{M-x undo-only}.  This is like
-@code{undo}, but will not redo changes you have just undone.  To
-complement it, @kbd{M-x undo-redo} will undo previous undo commands
-(and will not record itself as an undoable command).
+  Set @code{undo-no-redo} to @code{nil} if you want a motion followed
+by @kbd{C-/} to undo the preceding undo command.  With this setting,
+@kbd{M-x undo-only} still skips redo records.
 
 @findex undo-redo-branch
   To choose between alternate edits, use @kbd{M-x undo-redo-branch}.

@@ -1717,6 +1717,7 @@
           (error "No graphical Cocoa frame"))
         (load-file (expand-file-name "../src/buffer-tests.el" dir))
         (load-file (expand-file-name "window-roots-tests.el" dir))
+        (load-file (expand-file-name "editing-defaults.el" dir))
         (load-file (expand-file-name "snapshot-tests.el" dir))
         (load-file (expand-file-name "cjk-tests.el" dir))
         (load-file (expand-file-name "newline-tests.el" dir))
@@ -1863,6 +1864,7 @@
                           core-snapshot-process-region core-snapshot-process-reentrant
                           core-snapshot-pipe core-snapshot-pipe-range core-snapshot-pipe-cancel
                           core-cocoa-image-cache
+                          core-interactive-defaults
                           core-cocoa-toolbar-local core-cocoa-queued-text
                           core-cocoa-replacement-hooks
                           core-cocoa-swapped-text core-cocoa-input-substrings

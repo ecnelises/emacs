@@ -7204,7 +7204,6 @@ START and END delimit the corners of the text rectangle.
 
 ;;; Generated autoloads from delsel.el
 
-(defalias 'pending-delete-mode 'delete-selection-mode)
 (defvar delete-selection-mode nil
 "Non-nil if Delete-Selection mode is enabled.
 See the `delete-selection-mode' command

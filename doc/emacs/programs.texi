@@ -1074,10 +1074,9 @@ always highlighted.
 @cindex Electric Pair mode
 @cindex inserting matching parentheses
 @findex electric-pair-mode
-  Electric Pair mode is a minor mode that provides a way to easily
-insert pairs of matching delimiters: parentheses, braces, brackets,
-quotes, etc.@: (what counts as matching delimiters depends on the major
-mode).  To toggle Electric Pair mode globally, type @w{@kbd{M-x
+  Interactive sessions enable Electric Pair mode by default.
+It inserts matching parentheses, braces, brackets and quotes according
+to the current major mode.  To toggle Electric Pair mode globally, type @w{@kbd{M-x
 electric-pair-mode}}.  To toggle it only in the current buffer, type
 @w{@kbd{M-x electric-pair-local-mode}}.
 

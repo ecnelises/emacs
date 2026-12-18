@@ -3450,7 +3450,8 @@ undo record: if we undo from 4, `pending-undo-list' will be at 3,
   "Non-nil if `pending-undo-list' is not just a tail of `buffer-undo-list'.")
 
 (defcustom undo-no-redo nil
-  "If t, `undo' doesn't go through redo entries."
+  "If t, `undo' skips redo entries.
+Enabled at interactive startup.  Use `undo-redo' for explicit redo."
   :type 'boolean
   :group 'undo)
 
@@ -3462,6 +3463,15 @@ If t, we undid all the way to the end of it.")
   (while (and (consp undo-list) (eq (car undo-list) nil))
     (setq undo-list (cdr undo-list)))
   (gethash undo-list undo-equiv-table))
+
+(defun undo--skip-redo (tail)
+  "Find the older history position equivalent to TAIL."
+  (let (next)
+    (while (and (consp tail)
+                (or (consp (setq next (gethash tail undo-equiv-table)))
+                    (eq next t)))
+      (setq tail next))
+    tail))
 
 (defun undo (&optional arg)
   "Undo some previous changes.
@@ -3511,24 +3521,22 @@ as an argument limits undo to changes within the current region."
       (undo-more 1))
     ;; If we got this far, the next command should be a consecutive undo.
     (setq this-command 'undo)
-    ;; Check to see whether we're hitting a redo record, and if
-    ;; so, ask the user whether she wants to skip the redo/undo pair.
-    (let ((equiv (gethash pending-undo-list undo-equiv-table)))
-      (or (eq (selected-window) (minibuffer-window))
-	  (setq message (format "%s%s"
-                                (if (or undo-no-redo (not equiv))
-                                    "Undo" "Redo")
-                                (if undo-in-region " in region" ""))))
-      (when (and (consp equiv) undo-no-redo)
-	;; The equiv entry might point to another redo record if we have done
-	;; undo-redo-undo-redo-... so skip to the very last equiv.
-	(while (let ((next (gethash equiv undo-equiv-table)))
-		 (if next (setq equiv next))))
-	(setq pending-undo-list (if (consp equiv) equiv t))))
-    (undo-more
-     (if (numberp arg)
-	 (prefix-numeric-value arg)
-       1))
+    (unless (eq (selected-window) (minibuffer-window))
+      (setq message (concat (if (and (not undo-no-redo)
+                                     (gethash pending-undo-list undo-equiv-table))
+                                "Redo" "Undo")
+                            (if undo-in-region " in region" ""))))
+    (let ((count (if (numberp arg) (prefix-numeric-value arg) 1)))
+      (if (or (not undo-no-redo) undo-in-region (<= count 0))
+          (undo-more count)
+        ;; A prefix can cross several forks.  Skip replay records at
+        ;; every boundary, including a redo back to the initial state.
+        (setq pending-undo-list (undo--skip-redo pending-undo-list))
+        (undo-more 1)
+        (while (and (> (setq count (1- count)) 0)
+                    (consp (setq pending-undo-list
+                                 (undo--skip-redo pending-undo-list))))
+          (undo-more 1))))
     ;; Record the fact that the just-generated undo records come from an
     ;; undo operation--that is, they are redo records.
     ;; In the ordinary case (not within a region), map the redo
@@ -3657,6 +3665,15 @@ Contrary to `undo', this will not redo a previous undo."
                               (gethash head undo--branch-origins))))))))
     (nreverse choices)))
 
+(defun undo--branch-available-p ()
+  "Check for a possible redo choice without walking the whole log."
+  (let ((head (undo--branch-head buffer-undo-list)))
+    (with-current-buffer (or (buffer-base-buffer) (current-buffer))
+      (when (and head undo--branch-origins)
+        (setq head (or (gethash head undo--branch-origins) head)))
+      (let ((parent (gethash head undo-equiv-table)))
+        (or (consp parent) (eq parent t))))))
+
 (defun undo-redo-branches ()
   "Return opaque tokens for redo choices here, most recent first.
 Pass a token to `undo-redo-branch' while at the same fork.  Tokens do
@@ -3724,10 +3741,14 @@ To select an older alternative, use `undo-redo-branch'."
    (t
     (let* ((ul buffer-undo-list)
            (new-ul
-            (let ((undo-in-progress t))
-              (while (and (consp ul) (eq (car ul) nil))
-                (setq ul (cdr ul)))
-              (primitive-undo (or arg 1) ul)))
+            (let ((undo-in-progress t)
+                  (count (or arg 1)))
+              ;; A single undo command can have reversed several edits.
+              ;; Stop before the first ordinary edit, even with a prefix.
+              (while (and (> count 0) (undo--last-change-was-undo-p ul))
+                (setq ul (primitive-undo 1 (undo--branch-head ul))
+                      count (1- count)))
+              ul))
            (new-pul (undo--last-change-was-undo-p new-ul)))
       (message "Redo%s" (if undo-in-region " in region" ""))
       (setq this-command 'undo)
@@ -4020,8 +4041,8 @@ list can be applied to the current buffer."
         undo-elt)
     (while ulist
       (when undo-no-redo
-        (while (consp (gethash ulist undo-equiv-table))
-          (setq ulist (gethash ulist undo-equiv-table))))
+        (setq ulist (undo--skip-redo ulist))
+        (when (eq ulist t) (setq ulist nil)))
       (setq undo-elt (car ulist))
       (cond
        ((null undo-elt)

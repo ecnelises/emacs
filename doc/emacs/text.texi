@@ -219,25 +219,14 @@ it kills back to the beginning of the @var{n}th preceding sentence.
   The @kbd{C-x @key{DEL}} (@code{backward-kill-sentence}) kills back
 to the beginning of a sentence.
 
-  The sentence commands assume that you follow the American typist's
-convention of putting two spaces at the end of a sentence.  That is, a
-sentence ends wherever there is a @samp{.}, @samp{?} or @samp{!}
-followed by the end of a line or two spaces, with any number of
-@samp{)}, @samp{]}, @samp{'}, or @samp{"} characters allowed in
-between.  A sentence also begins or ends wherever a paragraph begins
-or ends.  It is useful to follow this convention, because it allows
-the Emacs sentence commands to distinguish between periods that end a
-sentence and periods that indicate abbreviations.
-
 @vindex sentence-end-double-space
-  If you want to use just one space between sentences, you can set the
-variable @code{sentence-end-double-space} to @code{nil} to make the
-sentence commands stop for single spaces.  However, this has a
-drawback: there is no way to distinguish between periods that end
-sentences and those that indicate abbreviations.  For convenient and
-reliable editing, we therefore recommend you follow the two-space
-convention.  The variable @code{sentence-end-double-space} also
-affects filling (@pxref{Fill Commands}).
+  In interactive sessions a single space or a newline after @samp{.},
+@samp{?} or @samp{!} can end a sentence.  Closing characters such as
+@samp{)}, @samp{]}, @samp{'}, or @samp{"} can appear between the
+punctuation and the space.  A paragraph boundary is also a sentence
+boundary.  To distinguish abbreviations followed by a single space,
+set @code{sentence-end-double-space} to @code{t} and use two spaces
+between sentences.  This option also affects filling (@pxref{Fill Commands}).
 
 @vindex sentence-end
   The variable @code{sentence-end} controls how to recognize the end
@@ -655,15 +644,10 @@ within the current fill column.  With an argument @var{n}, it centers
 made by Text mode and is available only in that and related modes
 (@pxref{Text Mode}).
 
-  By default, Emacs considers a period followed by two spaces or by a
-newline as the end of a sentence; a period followed by just one space
-indicates an abbreviation, not the end of a sentence.  Accordingly,
-the fill commands will not break a line after a period followed by
-just one space.  If you set the variable
-@code{sentence-end-double-space} to @code{nil}, the fill commands will
-break a line after a period followed by one space, and put just one
-space after each period.  @xref{Sentences}, for other effects and
-possible drawbacks of this.
+  Interactive filling can break a line after a period followed by
+one space.  Set @code{sentence-end-double-space} to @code{t} to use
+the two-space convention and keep a single space after an abbreviation
+from becoming a line break.  @xref{Sentences}.
 
 @vindex colon-double-space
   If the variable @code{colon-double-space} is non-@code{nil}, the
