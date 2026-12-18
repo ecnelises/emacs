@@ -415,8 +415,7 @@ This function runs the abnormal hook `move-frame-functions'."
   "Create an initial frame if necessary."
   ;; Are we actually running under a window system at all?
   (if (and initial-window-system
-	   (not noninteractive)
-	   (not (eq initial-window-system 'pc)))
+	   (not noninteractive))
       (progn
 	;; If there is no frame with a minibuffer besides the terminal
 	;; frame, then we need to create the opening frame.  Make sure
@@ -490,8 +489,6 @@ there (in decreasing order of priority)."
 	 nil
 	 (if initial-window-system
 	     parms
-	   ;; initial-frame-alist and default-frame-alist were already
-	   ;; applied in pc-win.el.
 	   (setq parms (append initial-frame-alist window-system-frame-alist
 			       default-frame-alist parms nil))
 	   ;; Don't enable tab-bar in daemon's initial frame.
@@ -499,7 +496,7 @@ there (in decreasing order of priority)."
 	   (when (and (daemonp) (eq (selected-frame) terminal-frame))
 	     (setq parms (delq (assq 'tab-bar-lines parms) parms)))
 	   parms))
-	(if (null initial-window-system) ;; MS-DOS does this differently in pc-win.el
+	(if (null initial-window-system)
 	    (let ((newparms (frame-parameters))
 		  (frame (selected-frame)))
 	      (tty-handle-reverse-video frame newparms)
@@ -2692,7 +2689,6 @@ Any other value means consider all frames."
 ;; https://lists.gnu.org/archive/html/bug-gnu-emacs/2019-04/msg00004.html
 ;; or in https://debbugs.gnu.org/cgi/bugreport.cgi?bug=35058#17.
 
-(declare-function msdos-mouse-p "dosfns.c")
 (declare-function android-detect-mouse "androidfns.c")
 
 (defun display-mouse-p (&optional display)
@@ -2701,8 +2697,6 @@ DISPLAY can be a display name, a frame, or nil (meaning the selected
 frame's display)."
   (let ((frame-type (framep-on-display display)))
     (cond
-     ((eq frame-type 'pc)
-      (msdos-mouse-p))
      ((eq frame-type 'w32)
       (with-no-warnings
        (> w32-num-mouse-buttons 0)))
@@ -2774,11 +2768,6 @@ DISPLAY can be a display name, a frame, or nil (meaning the selected
 frame's display)."
   (let ((frame-type (framep-on-display display)))
     (cond
-     ((eq frame-type 'pc)
-      ;; MS-DOS frames support selections when Emacs runs inside
-      ;; a Windows DOS Box.
-      (with-no-warnings
-       (not (null dos-windows-version))))
      ((memq frame-type '(x w32 ns pgtk))
       t)
      ((and tty-select-active-regions
@@ -2792,10 +2781,10 @@ frame's display)."
 This means that, for example, DISPLAY can differentiate between
 the keybinding RET and [return]."
   (let ((frame-type (framep-on-display display)))
-    (or (memq frame-type '(x w32 ns pc pgtk haiku android))
+    (or (memq frame-type '(x w32 ns pgtk haiku android))
         ;; MS-DOS and MS-Windows terminals have built-in support for
         ;; function (symbol) keys
-        (memq system-type '(ms-dos windows-nt)))))
+        (eq system-type 'windows-nt))))
 
 (declare-function x-display-screens "xfns.c" (&optional terminal))
 
@@ -2952,8 +2941,6 @@ If DISPLAY is omitted or nil, it defaults to the selected frame's display."
     (cond
      ((memq frame-type '(x w32 ns haiku pgtk android))
       (x-display-planes display))
-     ((eq frame-type 'pc)
-      4)
      (t
       (logb (max 2 (tty-display-color-cells display)))))))
 
@@ -2967,8 +2954,6 @@ If DISPLAY is omitted or nil, it defaults to the selected frame's display."
     (cond
      ((memq frame-type '(x w32 ns haiku pgtk android))
       (x-display-color-cells display))
-     ((eq frame-type 'pc)
-      16)
      (t
       (tty-display-color-cells display)))))
 
@@ -2984,7 +2969,7 @@ If DISPLAY is omitted or nil, it defaults to the selected frame's display."
     (cond
      ((memq frame-type '(x w32 ns haiku pgtk android))
       (x-display-visual-class display))
-     ((and (memq frame-type '(pc t))
+     ((and (eq frame-type t)
 	   (tty-display-color-p display))
       'static-color)
      (t
@@ -3636,8 +3621,7 @@ See also `blink-cursor-interval' and `blink-cursor-delay'.
 This command is effective only on graphical frames.  On text-only
 terminals, cursor blinking is controlled by the terminal."
   :init-value (not (or noninteractive
-		       no-blinking-cursor
-		       (eq system-type 'ms-dos)))
+		       no-blinking-cursor))
   :initialize #'custom-initialize-delay
   :group 'cursor
   :global t

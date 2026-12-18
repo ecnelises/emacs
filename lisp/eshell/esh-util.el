@@ -173,7 +173,7 @@ function `string-to-number'.")
 
 (defsubst eshell-under-windows-p ()
   "Return non-nil if we are running under MS-DOS/Windows."
-  (memq system-type '(ms-dos windows-nt)))
+  (eq system-type 'windows-nt))
 
 (defmacro eshell-condition-case (tag form &rest handlers)
   "If `eshell-handle-errors' is non-nil, this is `condition-case'.

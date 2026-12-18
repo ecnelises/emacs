@@ -45,10 +45,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "fontset.h"
 #endif
 #include "cm.h"
-#ifdef MSDOS
-#include "msdos.h"
-#include "dosfns.h"
-#endif
 #ifdef USE_X_TOOLKIT
 #include "widget.h"
 #endif
@@ -290,7 +286,6 @@ Value is:
  `x' for an Emacs frame that is really an X window,
  `w32' for an Emacs frame that is a window on MS-Windows display,
  `ns' for an Emacs frame on a GNUstep or Macintosh Cocoa display,
- `pc' for a direct-write MS-DOS frame,
  `pgtk' for an Emacs frame running on pure GTK.
  `haiku' for an Emacs frame running in Haiku.
  `android' for an Emacs frame running in Android.
@@ -308,8 +303,6 @@ See also `frame-live-p'.  */)
       return Qx;
     case output_w32:
       return Qw32;
-    case output_msdos_raw:
-      return Qpc;
     case output_ns:
       return Qns;
     case output_pgtk:
@@ -419,7 +412,6 @@ The value is a symbol:
  `x' for an Emacs frame that is really an X window,
  `w32' for an Emacs frame that is a window on MS-Windows display,
  `ns' for an Emacs frame on a GNUstep or Macintosh Cocoa display,
- `pc' for a direct-write MS-DOS frame.
  `pgtk' for an Emacs frame using pure GTK facilities.
  `haiku' for an Emacs frame running in Haiku.
  `android' for an Emacs frame running in Android.
@@ -1033,29 +1025,13 @@ adjust_frame_size (struct frame *f, int new_text_width, int new_text_height,
 
   block_input ();
 
-#ifdef MSDOS
-  if (!FRAME_PARENT_FRAME (f))
-    {
-      /* We only can set screen dimensions to certain values supported
-	 by our video hardware.  Try to find the smallest size greater
-	 or equal to the requested dimensions, while accounting for the
-	 fact that the menu-bar lines are not counted in the frame
-	 height.  */
-      int dos_new_text_lines = new_text_lines + FRAME_TOP_MARGIN (f);
-
-      dos_set_window_size (&dos_new_text_lines, &new_text_cols);
-      new_text_lines = dos_new_text_lines - FRAME_TOP_MARGIN (f);
-    }
-#endif
 
   if (new_inner_width != old_inner_width)
     {
       resize_frame_windows (f, new_inner_width, true);
 
-      /* MSDOS frames cannot PRETEND, as they change frame size by
-	 manipulating video hardware.  */
       if (is_tty_root_frame (f))
-	if ((FRAME_TERMCAP_P (f) && !pretend) || FRAME_MSDOS_P (f))
+	if (FRAME_TERMCAP_P (f) && !pretend)
 	  FrameCols (FRAME_TTY (f)) = new_text_cols;
 
 #if defined (HAVE_WINDOW_SYSTEM)
@@ -1088,10 +1064,8 @@ adjust_frame_size (struct frame *f, int new_text_width, int new_text_height,
     {
       resize_frame_windows (f, new_inner_height, false);
 
-      /* MSDOS frames cannot PRETEND, as they change frame size by
-	 manipulating video hardware. */
       if (is_tty_root_frame (f))
-	if ((FRAME_TERMCAP_P (f) && !pretend) || FRAME_MSDOS_P (f))
+	if (FRAME_TERMCAP_P (f) && !pretend)
 	  FrameRows (FRAME_TTY (f)) = new_text_lines + FRAME_TOP_MARGIN (f);
     }
   else if (new_text_lines != old_text_lines)
@@ -1572,21 +1546,10 @@ make_terminal_frame (struct terminal *terminal, Lisp_Object parent,
 
   f->terminal = terminal;
   f->terminal->reference_count++;
-#ifdef MSDOS
-  f->output_data.tty = &the_only_tty_output;
-  f->output_data.tty->display_info = &the_only_display_info;
-  if (!inhibit_window_system
-      && (!FRAMEP (selected_frame) || !FRAME_LIVE_P (XFRAME (selected_frame))
-	  || FRAME_MSDOS_P (XFRAME (selected_frame))))
-    f->output_method = output_msdos_raw;
-  else
-    f->output_method = output_termcap;
-#else /* not MSDOS */
   f->output_method = output_termcap;
   create_tty_output (f);
   FRAME_FOREGROUND_PIXEL (f) = FACE_TTY_DEFAULT_FG_COLOR;
   FRAME_BACKGROUND_PIXEL (f) = FACE_TTY_DEFAULT_BG_COLOR;
-#endif /* not MSDOS */
 
   struct tty_display_info *tty = terminal->display_info.tty;
 
@@ -1766,16 +1729,11 @@ affects all frames on the same terminal device.  */)
   struct terminal *t = NULL;
   struct frame *sf = SELECTED_FRAME ();
 
-#ifdef MSDOS
-  if (!is_tty_frame (sf))
-    emacs_abort ();
-#else /* not MSDOS */
 
 #ifdef WINDOWSNT                           /* This should work now! */
   if (!FRAME_TERMCAP_P (sf))
     error ("Not using an ASCII terminal now; cannot make a new ASCII frame");
 #endif
-#endif /* not MSDOS */
 
   {
     Lisp_Object terminal;
@@ -1786,13 +1744,6 @@ affects all frames on the same terminal device.  */)
         terminal = XCDR (terminal);
         t = decode_live_terminal (terminal);
       }
-#ifdef MSDOS
-    if (t && t != the_only_display_info.terminal)
-      /* msdos.c assumes a single tty_display_info object.  */
-      error ("Multiple terminals are not supported on this platform");
-    if (!t)
-      t = the_only_display_info.terminal;
-# endif
   }
 
   if (!t)
@@ -3461,13 +3412,6 @@ before calling this function on it, like this.
       frame_set_mouse_position (XFRAME (frame), xval, yval);
 #endif /* HAVE_WINDOW_SYSTEM */
     }
-#ifdef MSDOS
-  else if (FRAME_MSDOS_P (XFRAME (frame)))
-    {
-      Fselect_frame (frame, Qnil);
-      mouse_moveto (xval, yval);
-    }
-#endif /* MSDOS */
   else
     {
       Fselect_frame (frame, Qnil);
@@ -3506,13 +3450,6 @@ before calling this function on it, like this.
       frame_set_mouse_pixel_position (XFRAME (frame), xval, yval);
 #endif /* HAVE_WINDOW_SYSTEM */
     }
-#ifdef MSDOS
-  else if (FRAME_MSDOS_P (XFRAME (frame)))
-    {
-      Fselect_frame (frame, Qnil);
-      mouse_moveto (xval, yval);
-    }
-#endif /* MSDOS */
   else
     {
       Fselect_frame (frame, Qnil);
@@ -3860,7 +3797,7 @@ frame_name_fnn_p (char *str, ptrdiff_t len)
   return 0;
 }
 
-/* Set the name of the terminal frame.  Also used by MSDOS frames.
+/* Set the name of the terminal frame.
    Modeled after *_set_name which is used for WINDOW frames.  */
 
 static void
@@ -4152,10 +4089,7 @@ If FRAME is omitted or nil, return information on the currently selected frame. 
 	store_in_alist (&alist, Qbackground_color,
 			tty_color_name (f, FRAME_BACKGROUND_PIXEL (f)));
       store_in_alist (&alist, Qfont,
-		      build_string (FRAME_MSDOS_P (f)
-				    ? "ms-dos"
-				    : FRAME_W32_P (f) ? "w32term"
-				    :"tty"));
+		      build_string (FRAME_W32_P (f) ? "w32term" : "tty"));
     }
 
   store_in_alist (&alist, Qname, f->name);
@@ -4289,11 +4223,6 @@ list, but are otherwise ignored.  */)
 #ifdef HAVE_WINDOW_SYSTEM
   if (FRAME_WINDOW_P (f))
     gui_set_frame_parameters (f, alist);
-  else
-#endif
-#ifdef MSDOS
-  if (FRAME_MSDOS_P (f))
-    IT_set_frame_parameters (f, alist);
   else
 #endif
 
@@ -7281,7 +7210,6 @@ syms_of_frame (void)
   DEFSYM (Qparent_id, "parent-id");
   DEFSYM (Qx, "x");
   DEFSYM (Qw32, "w32");
-  DEFSYM (Qpc, "pc");
   DEFSYM (Qns, "ns");
   DEFSYM (Qpgtk, "pgtk");
   DEFSYM (Qhaiku, "haiku");

@@ -5951,9 +5951,8 @@ In posting styles use `(\"Expires\" (make-expires-date 30))'."
 	    (random base))))
   (let ((tm (time-convert nil 'integer)))
     (concat
-     (if (or (eq system-type 'ms-dos)
-	     ;; message-number-base36 doesn't handle bigints.
-	     (floatp (user-uid)))
+     ;; message-number-base36 doesn't handle bigints.
+     (if (floatp (user-uid))
 	 (let ((user (downcase (user-login-name))))
 	   (while (string-match "[^a-z0-9_]" user)
 	     (aset user (match-beginning 0) ?_))
@@ -7008,8 +7007,7 @@ are not included."
       ;; functionality of the Gnus drafts folder).
       (setq buffer-file-name (expand-file-name
 			      (concat
-			      (if (memq system-type
-					'(ms-dos windows-nt cygwin))
+			      (if (memq system-type '(windows-nt cygwin))
 				  "message"
 				"*message*")
 			       (format-time-string "-%Y%m%d-%H%M%S"))

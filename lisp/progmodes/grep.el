@@ -758,7 +758,7 @@ The value depends on `grep-command', `grep-template',
 	 ;; symbol be quoted if they use forward slashes as directory
 	 ;; separators.
          (quot-xargs-program
-          (if (and (memq system-type '(ms-dos windows-nt)) (not remote))
+          (if (and (eq system-type 'windows-nt) (not remote))
               (format "\"%s\"" xargs-program) xargs-program)))
     ;; There are different defaults on different hosts.  They must be
     ;; computed for every host once.
@@ -824,7 +824,7 @@ The value depends on `grep-command', `grep-template',
 	      (and (let ((case-fold-search nil))
                      (re-search-forward (rx "--color" (not (in "a-z"))) nil t))
 	           ;; Windows and DOS pipes fail `isatty' detection in Grep.
-		   (if (memq system-type '(windows-nt ms-dos))
+		   (if (eq system-type 'windows-nt)
 		       'always 'auto)))))
 
     (unless (and grep-command grep-find-command

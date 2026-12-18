@@ -2839,7 +2839,7 @@ Returns a list of strings."
   "Read any extra arguments for figlet."
   (interactive)
   (let* ((avail-fonts
-          (if (memq system-type '(windows-nt ms-dos))
+          (if (eq system-type 'windows-nt)
               (artist-figlet-get-font-list-windows)
             (artist-figlet-get-font-list)))
          (font (completing-read (format-prompt "Select font"

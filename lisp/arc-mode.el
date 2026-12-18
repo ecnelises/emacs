@@ -41,7 +41,6 @@
 ;;                changes will first take effect when the archive buffer
 ;;                is saved.  You will be warned about this.
 ;;
-;; * dos-fns.el:  You get automatic ^M^J <--> ^J conversion.
 ;;
 ;; arc-mode.el does not work well with crypt++.el; for the archives as
 ;; such this could be fixed (but wouldn't be useful) by declaring such
@@ -114,7 +113,7 @@
   ;; make-temp-name is safe here because we use this name
   ;; to create a directory.
   (make-temp-name
-   (expand-file-name (if (eq system-type 'ms-dos) "ar" "archive.tmp")
+   (expand-file-name "archive.tmp"
 		     temporary-file-directory))
   "Directory for temporary files made by `arc-mode.el'."
   :type 'directory)
@@ -300,9 +299,7 @@ Archive and member name will be added."
 		       :inline t
 		       (string :format "%v"))))
 
-(declare-function msdos-long-file-names "msdos.c")
-(defcustom archive-zip-case-fiddle (and (eq system-type 'ms-dos)
-                                        (not (msdos-long-file-names)))
+(defcustom archive-zip-case-fiddle nil
   "If non-nil, then all-caps names of zip file members will be down-cased.
 This case fiddling will only happen for members created by a system
 that uses caseless file names.
@@ -938,10 +935,7 @@ using `make-temp-file', and the generated name is returned."
 	(alien (string-match file-name-invalid-regexp fname))
 	(tmpfile
 	 (expand-file-name
-	  (if (if (fboundp 'msdos-long-file-names)
-		  (not (msdos-long-file-names)))
-	      "am"
-	    "arc-mode.")
+	  "arc-mode."
 	  dir)))
     (if (or alien (file-exists-p fullname))
 	(progn

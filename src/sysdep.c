@@ -92,9 +92,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include <sys/systeminfo.h>
 #endif
 
-#ifdef MSDOS	/* Demacs 1.1.2 91/10/20 Manabu Higashida, MW Aug 1993 */
-#include "msdos.h"
-#endif
 
 #include <sys/param.h>
 #include <sys/file.h>
@@ -366,10 +363,6 @@ discard_tty_input (void)
   if (noninteractive)
     return;
 
-#ifdef MSDOS    /* Demacs 1.1.1 91/10/16 HIRANO Satoshi */
-  while (dos_keyread () != -1)
-    ;
-#else /* not MSDOS */
   {
     struct tty_display_info *tty;
     for (tty = tty_list; tty; tty = tty->next)
@@ -383,7 +376,6 @@ discard_tty_input (void)
           }
       }
   }
-#endif /* not MSDOS */
 #endif /* not WINDOWSNT */
 }
 
@@ -421,15 +413,15 @@ init_baud_rate (int fd)
     emacs_ospeed = 0;
   else
     {
-#ifdef DOS_NT
+#ifdef WINDOWSNT
     emacs_ospeed = 15;
-#else  /* not DOS_NT */
+#else  /* not WINDOWSNT */
       struct termios sg;
 
       sg.c_cflag = B9600;
       tcgetattr (fd, &sg);
       emacs_ospeed = cfgetospeed (&sg);
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
     }
 
   baud_rate = (emacs_ospeed < ARRAYELTS (baud_convert)
@@ -440,7 +432,6 @@ init_baud_rate (int fd)
 
 
 
-#ifndef MSDOS
 
 /* Wait for the subprocess with process id CHILD to terminate or change status.
    CHILD must be a child process that has not been reaped.
@@ -612,7 +603,6 @@ child_setup_tty (int out)
   emacs_set_tty (out, &s, 0);
 #endif /* not WINDOWSNT */
 }
-#endif	/* not MSDOS */
 
 
 /* Record a signal code and the action for it.  */
@@ -630,7 +620,7 @@ static void restore_signal_handlers (struct save_signal *);
 void
 sys_suspend (void)
 {
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   kill (0, SIGTSTP);
 #else
 /* On a system where suspending is not implemented,
@@ -646,21 +636,16 @@ sys_suspend (void)
 void
 sys_subshell (void)
 {
-#ifdef DOS_NT	/* Demacs 1.1.2 91/10/20 Manabu Higashida */
-#ifdef MSDOS
-  int st;
-  char oldwd[MAXPATHLEN+1]; /* Fixed length is safe on MSDOS.  */
-#else
+#ifdef WINDOWSNT	/* Demacs 1.1.2 91/10/20 Manabu Higashida */
   char oldwd[MAX_UTF8_PATH];
-#endif	/* MSDOS */
-#else	/* !DOS_NT */
+#else	/* !WINDOWSNT */
   int status;
 #endif
   pid_t pid;
   struct save_signal saved_handlers[5];
   char *str = SSDATA (get_current_directory (true));
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   pid = 0;
 #else
   {
@@ -686,7 +671,7 @@ sys_subshell (void)
   saved_handlers[3].code = 0;
 #endif
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   save_signal_handlers (saved_handlers);
 #endif
 
@@ -694,7 +679,7 @@ sys_subshell (void)
     {
       const char *sh = 0;
 
-#ifdef DOS_NT    /* MW, Aug 1993 */
+#ifdef WINDOWSNT    /* MW, Aug 1993 */
       getcwd (oldwd, sizeof oldwd);
       if (sh == 0)
 	sh = egetenv ("SUSPEND");	/* KFS, 1994-12-14 */
@@ -707,29 +692,12 @@ sys_subshell (void)
       /* Use our buffer's default directory for the subshell.  */
       if (chdir (str) != 0)
 	{
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 	  emacs_perror (str);
 	  _exit (EXIT_CANCELED);
 #endif
 	}
 
-#ifdef MSDOS    /* Demacs 1.1.2 91/10/20 Manabu Higashida */
-      {
-	char *epwd = getenv ("PWD");
-	char old_pwd[MAXPATHLEN+1+4];
-
-	/* If PWD is set, pass it with corrected value.  */
-	if (epwd)
-	  {
-	    strcpy (old_pwd, epwd);
-	    setenv ("PWD", str, 1);
-	  }
-	st = system (sh);
-	chdir (oldwd);	/* FIXME: Do the right thing on chdir failure.  */
-	if (epwd)
-	  putenv (old_pwd);	/* restore previous value */
-      }
-#else /* not MSDOS */
 #ifdef  WINDOWSNT
       /* Waits for process completion */
       pid = _spawnlp (_P_WAIT, sh, sh, NULL);
@@ -741,15 +709,12 @@ sys_subshell (void)
       emacs_perror (sh);
       _exit (errno == ENOENT ? EXIT_ENOENT : EXIT_CANNOT_INVOKE);
 #endif  /* not WINDOWSNT */
-#endif /* not MSDOS */
     }
 
   /* Do this now if we did not do it before.  */
-#ifndef MSDOS
   save_signal_handlers (saved_handlers);
-#endif
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   wait_for_termination (pid, &status, 0);
 #endif
   restore_signal_handlers (saved_handlers);
@@ -792,7 +757,7 @@ init_sigio (int fd)
 }
 
 #ifndef HAVE_ANDROID
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 #ifdef F_SETOWN
 static void
 reset_sigio (int fd)
@@ -852,7 +817,6 @@ unrequest_sigio (void)
 #endif
 }
 
-#ifndef MSDOS
 /* Block SIGCHLD.  */
 
 void
@@ -873,7 +837,6 @@ unblock_child_signal (sigset_t const *oldset)
   pthread_sigmask (SIG_SETMASK, oldset, 0);
 }
 
-#endif	/* !MSDOS */
 
 /* Block SIGINT.  */
 void
@@ -998,7 +961,7 @@ emacs_get_tty (int fd, struct emacs_tty *settings)
 {
   /* Retrieve the primary parameters - baud rate, character size, etcetera.  */
   memset (&settings->main, 0, sizeof (settings->main));
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 #ifdef WINDOWSNT
   HANDLE h = (HANDLE)_get_osfhandle (fd);
   DWORD console_mode;
@@ -1010,7 +973,7 @@ emacs_get_tty (int fd, struct emacs_tty *settings)
     }
 #endif	/* WINDOWSNT */
   return -1;
-#else	/* !DOS_NT */
+#else	/* !WINDOWSNT */
   /* We have those nifty POSIX tcmumbleattr functions.  */
   return tcgetattr (fd, &settings->main);
 #endif
@@ -1025,7 +988,7 @@ int
 emacs_set_tty (int fd, struct emacs_tty *settings, bool flushp)
 {
   /* Set the primary parameters - baud rate, character size, etcetera.  */
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 #ifdef WINDOWSNT
   HANDLE h = (HANDLE)_get_osfhandle (fd);
 
@@ -1040,7 +1003,7 @@ emacs_set_tty (int fd, struct emacs_tty *settings, bool flushp)
       SetConsoleMode (h, new_mode);
     }
 #endif	/* WINDOWSNT */
-#else  /* !DOS_NT */
+#else  /* !WINDOWSNT */
   int i;
   /* We have those nifty POSIX tcmumbleattr functions.
      William J. Smith <wjs@wiis.wang.com> writes:
@@ -1107,7 +1070,7 @@ void
 init_sys_modes (struct tty_display_info *tty_out)
 {
   struct emacs_tty tty;
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   Lisp_Object terminal;
 #endif
 
@@ -1128,7 +1091,7 @@ init_sys_modes (struct tty_display_info *tty_out)
 
   tty = *tty_out->old_tty;
 
-#if !defined (DOS_NT)
+#if !defined (WINDOWSNT)
   XSETINT (Vtty_erase_char, tty.main.c_cc[VERASE]);
 
   tty.main.c_iflag |= (IGNBRK);	/* Ignore break condition */
@@ -1264,13 +1227,8 @@ init_sys_modes (struct tty_display_info *tty_out)
   tty.main.c_iflag &= ~IGNBRK;
   tty.main.c_iflag &= ~BRKINT;
 #endif
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
 
-#ifdef MSDOS	/* Demacs 1.1.2 91/10/20 Manabu Higashida, MW Aug 1993 */
-  if (!tty_out->term_initted)
-    internal_terminal_init ();
-  dos_ttraw (tty_out);
-#endif
 
   emacs_set_tty (fileno (tty_out->input), &tty, 0);
 
@@ -1287,7 +1245,7 @@ init_sys_modes (struct tty_display_info *tty_out)
   if (!tty_out->flow_control) ioctl (fileno (tty_out->input), TIOCSTART, 0);
 #endif
 
-#if !defined (DOS_NT)
+#if !defined (WINDOWSNT)
 #ifdef TCOON
   if (!tty_out->flow_control) tcflow (fileno (tty_out->input), TCOON);
 #endif
@@ -1361,15 +1319,15 @@ tabs_safe_p (int fd)
   struct emacs_tty etty;
 
   emacs_get_tty (fd, &etty);
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 #ifdef TABDLY
   return ((etty.main.c_oflag & TABDLY) != TAB3);
 #else /* not TABDLY */
   return 1;
 #endif /* not TABDLY */
-#else /* DOS_NT */
+#else /* WINDOWSNT */
   return 0;
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 }
 
 /* Discard echoing.  */
@@ -1380,7 +1338,7 @@ suppress_echo_on_tty (int fd)
   struct emacs_tty etty;
 
   emacs_get_tty (fd, &etty);
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* Set raw input mode.  */
   etty.main = 0;
 #else
@@ -1433,11 +1391,6 @@ get_tty_size (int fd, int *widthp, int *heightp)
     }
   else
     *widthp = *heightp = 0;
-
-#elif defined MSDOS
-
-  *widthp = ScreenCols ();
-  *heightp = ScreenRows ();
 
 #else /* system doesn't know size */
 
@@ -1538,7 +1491,7 @@ reset_sys_modes (struct tty_display_info *tty_out)
   while (tcdrain (fileno (tty_out->output)) != 0 && errno == EINTR)
     continue;
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 # ifdef F_SETOWN
   if (interrupt_input)
     {
@@ -1556,9 +1509,6 @@ reset_sys_modes (struct tty_display_info *tty_out)
                           tty_out->old_tty, 0) < 0 && errno == EINTR)
       ;
 
-#ifdef MSDOS	/* Demacs 1.1.2 91/10/20 Manabu Higashida */
-  dos_ttcooked ();
-#endif
 
   widen_foreground_group (fileno (tty_out->input));
 #endif
@@ -2567,11 +2517,7 @@ emacs_fopen (char const *file, char const *mode)
 int
 emacs_pipe (int fd[2])
 {
-#ifdef MSDOS
-  return pipe (fd);
-#else  /* !MSDOS */
   return pipe2 (fd, O_BINARY | O_CLOEXEC);
-#endif	/* !MSDOS */
 }
 
 /* Approximate posix_close and POSIX_CLOSE_RESTART well enough for Emacs.
@@ -2976,7 +2922,7 @@ close_output_streams (void)
 #endif /* __ANDROID__ */
 }
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 /* For make-serial-process  */
 int
 serial_open (Lisp_Object port)
@@ -3309,7 +3255,7 @@ serial_configure (struct Lisp_Process *p,
   childp2 = plist_put (childp2, QCsummary, build_string (summary));
   pset_childp (p, childp2);
 }
-#endif /* not DOS_NT  */
+#endif /* not WINDOWSNT  */
 
 /* System depended enumeration of and access to system processes a-la ps(1).  */
 
@@ -3393,9 +3339,8 @@ list_system_processes (void)
 }
 
 /* The WINDOWSNT implementation is in w32.c.
-   The MSDOS implementation is in dosfns.c.
    The Haiku implementation is in haiku.c.  */
-#elif !defined (WINDOWSNT) && !defined (MSDOS) && !defined (HAIKU)
+#elif !defined (WINDOWSNT) && !defined (HAIKU)
 
 Lisp_Object
 list_system_processes (void)
@@ -4463,9 +4408,8 @@ system_process_attributes (Lisp_Object pid)
 }
 
 /* The WINDOWSNT implementation is in w32.c.
-   The MSDOS implementation is in dosfns.c.
    The HAIKU implementation is in haiku.c.  */
-#elif !defined (WINDOWSNT) && !defined (MSDOS) && !defined (HAIKU)
+#elif !defined (WINDOWSNT) && !defined (HAIKU)
 
 Lisp_Object
 system_process_attributes (Lisp_Object pid)

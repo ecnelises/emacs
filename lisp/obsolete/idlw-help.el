@@ -65,7 +65,7 @@ is used in preference to the old `idlwave-html-help-location'."
   :type 'directory)
 
 (defcustom idlwave-html-help-location
-   (if (memq system-type '(ms-dos windows-nt))
+   (if (eq system-type 'windows-nt)
       nil
     "/usr/local/etc/")
   "The directory where the idl_html_help/ dir lives.
@@ -1221,7 +1221,7 @@ Useful when source code is displayed as help.  See the option
 ;; scripts, but instead only links directly to bin.x86.  As a result,
 ;; we must pass the -profile argument as well.
 (defvar idlwave-help-assistant-command
-  (if (memq system-type '(ms-dos windows-nt))
+  (if (eq system-type 'windows-nt)
       "bin/bin.x86/idl_assistant.exe"
     "bin/idl_assistant")
   "The command, rooted at `idlwave-system-directory', which invokes the
@@ -1246,7 +1246,7 @@ IDL assistant.")
 	   (command (idlwave-help-assistant-command))
 	   (extra-args
 	    (nconc
-	     (if (memq system-type '(ms-dos windows-nt))
+	     (if (eq system-type 'windows-nt)
 		 `("-profile" ,(expand-file-name "idl.adp" help-loc)))
 	     (if full-link `("-file" ,full-link))))
 	   port)

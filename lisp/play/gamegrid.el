@@ -524,7 +524,7 @@ On non-POSIX systems Emacs searches for FILE in the directory
 specified by the variable `temporary-file-directory'.  If necessary,
 FILE is created there."
   (pcase system-type
-    ((or 'ms-dos 'windows-nt)
+    ('windows-nt
      (gamegrid-add-score-insecure file score reverse))
     (_
      (gamegrid-add-score-with-update-game-score file score reverse))))

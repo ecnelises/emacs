@@ -31,7 +31,7 @@
 
 ;;;###autoload
 (defvar lpr-windows-system
-  (memq system-type '(ms-dos windows-nt))
+  (eq system-type 'windows-nt)
   "Non-nil if running on MS-DOS or MS Windows.")
 
 ;;;###autoload
@@ -45,7 +45,7 @@
 
 ;;;###autoload
 (defcustom printer-name
-  (and (eq system-type 'ms-dos) "PRN")
+  nil
   "The name of a local printer to which data is sent for printing.
 \(Note that PostScript files are sent to `ps-printer-name', which see.)
 
@@ -123,7 +123,7 @@ and print the result."
                  (repeat :tag "Multiple arguments" (string :tag "Argument"))))
 
 (defcustom print-region-function
-  (if (memq system-type '(ms-dos windows-nt))
+  (if (eq system-type 'windows-nt)
       (progn
         (declare-function w32-direct-print-region-function "dos-w32")
         #'w32-direct-print-region-function)

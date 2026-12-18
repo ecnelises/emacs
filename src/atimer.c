@@ -37,9 +37,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 # endif
 #endif
 
-#ifdef MSDOS
-#include "msdos.h"
-#endif
 
 /* Free-list of atimer structures.  */
 

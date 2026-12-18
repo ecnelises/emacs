@@ -46,9 +46,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "pdumper.h"
 #include <c-ctype.h>
 
-#ifdef MSDOS
-#include "msdos.h"
-#endif
 
 #ifdef HAVE_NS
 #include "nsterm.h"
@@ -1236,7 +1233,7 @@ Return t if the file exists and loads successfully.  */)
 	handler = Ffind_file_name_handler (found, Qload);
       if (! NILP (handler))
 	return calln (handler, Qload, found, noerror, nomessage, Qt);
-#ifdef DOS_NT
+#ifdef WINDOWSNT
       /* Tramp has to deal with semi-broken packages that prepend
 	 drive letters to remote files.  For that reason, Tramp
 	 catches file operations that test for file existence, which
@@ -5653,15 +5650,11 @@ to the specified file name if a suffix is allowed or required.  */);
   DEFVAR_LISP ("dynamic-library-suffixes", Vdynamic_library_suffixes,
 	       doc: /* A list of suffixes for loadable dynamic libraries.  */);
 
-#ifndef MSDOS
   Vdynamic_library_suffixes
     = Fcons (build_string (DYNAMIC_LIB_SECONDARY_SUFFIX), Qnil);
   Vdynamic_library_suffixes
     = Fcons (build_string (DYNAMIC_LIB_SUFFIX),
 	     Vdynamic_library_suffixes);
-#else
-  Vdynamic_library_suffixes = Qnil;
-#endif
 
   DEFVAR_LISP ("load-file-rep-suffixes", Vload_file_rep_suffixes,
 	       doc: /* List of suffixes that indicate representations of \

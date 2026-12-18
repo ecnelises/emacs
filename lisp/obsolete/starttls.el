@@ -282,7 +282,7 @@ GnuTLS requires a port number."
 
 (defun starttls-available-p ()
   "Say whether the STARTTLS programs are available."
-  (and (not (memq system-type '(windows-nt ms-dos)))
+  (and (not (eq system-type 'windows-nt))
        (executable-find (if starttls-use-gnutls
 			    starttls-gnutls-program
 			  starttls-program))))

@@ -47,9 +47,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "sysselect.h"
 #include "pdumper.h"
 
-#ifdef MSDOS
-#include "msdos.h"
-#endif
 
 #ifdef HAVE_XINPUT2
 #include <math.h>
@@ -142,7 +139,6 @@ menubar_id_to_frame (LWLIB_ID id)
 
 #endif
 
-#ifndef MSDOS
 
 #if defined USE_GTK || defined USE_MOTIF
 
@@ -303,7 +299,6 @@ x_menu_dispatch_event (XEvent *event)
   return 0;
 }
 #endif
-#endif /* ! MSDOS */
 
 
 #if defined (USE_X_TOOLKIT) || defined (USE_GTK)
@@ -2522,10 +2517,8 @@ pop_down_menu (void *arg)
 #endif
 
   block_input ();
-#ifndef MSDOS
   XUngrabPointer (FRAME_X_DISPLAY (f), CurrentTime);
   XUngrabKeyboard (FRAME_X_DISPLAY (f), CurrentTime);
-#endif
   XMenuDestroy (FRAME_X_DISPLAY (f), menu);
 
 #ifdef HAVE_X_WINDOWS
@@ -2576,7 +2569,7 @@ x_menu_show (struct frame *f, int x, int y, int menuflags,
   unsigned int dummy_uint;
   specpdl_ref specpdl_count = SPECPDL_INDEX ();
 
-  eassert (FRAME_X_P (f) || FRAME_MSDOS_P (f));
+  eassert (FRAME_X_P (f));
 
   *error_name = 0;
   if (menu_items_n_panes == 0)
@@ -2609,13 +2602,7 @@ x_menu_show (struct frame *f, int x, int y, int menuflags,
      contents of strings.  */
   inhibit_garbage_collection ();
 
-#ifdef HAVE_X_WINDOWS
   x_translate_coordinates_to_root (f, x, y, &x, &y);
-#else
-  /* MSDOS without X support.  */
-  x += f->left_pos;
-  y += f->top_pos;
-#endif
 
   /* Create all the necessary panes and their items.  */
   maxwidth = maxlines = lines = i = 0;
@@ -2765,7 +2752,6 @@ x_menu_show (struct frame *f, int x, int y, int menuflags,
   XMenuSetFreeze (menu, true);
   pane = selidx = 0;
 
-#ifndef MSDOS
   DEFER_SELECTIONS;
 
   XMenuActivateSetWaitFunction (x_menu_wait_for_event,
@@ -2777,7 +2763,6 @@ x_menu_show (struct frame *f, int x, int y, int menuflags,
      not normally understand.  */
 #ifdef HAVE_XINPUT2
   XMenuActivateSetTranslateFunction (x_menu_translate_generic_event);
-#endif
 #endif
 
   record_unwind_protect_ptr (pop_down_menu,
@@ -2878,16 +2863,13 @@ x_menu_show (struct frame *f, int x, int y, int menuflags,
 
 #endif /* not USE_X_TOOLKIT && not USE_GTK */
 
-#ifndef MSDOS
-/* Detect if a dialog or menu has been posted.  MSDOS has its own
-   implementation on msdos.c.  */
+/* Detect if a dialog or menu has been posted.  */
 
 int
 popup_activated (void)
 {
   return popup_activated_flag;
 }
-#endif	/* not MSDOS */
 
 /* The following is used by delayed window autoselection.  */
 

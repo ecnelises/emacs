@@ -671,7 +671,7 @@ DIR is assumed to be a directory, verified by the caller."
 	  (setq b (get-buffer-create " *du-tmp*"))
           (set-buffer b)
           (erase-buffer)
-          (if (and (memq system-type '(windows-nt ms-dos))
+          (if (and (eq system-type 'windows-nt)
                    (fboundp 'w32-shell-dos-semantics)
                    (w32-shell-dos-semantics))
               (progn

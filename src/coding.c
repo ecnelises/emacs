@@ -6096,7 +6096,7 @@ coding_inherit_eol_type (Lisp_Object coding_system, Lisp_Object parent)
 	 This has an effect only for external encoding (i.e., for output to
 	 file and process), not for in-buffer or Lisp string encoding.  */
       Lisp_Object system_eol_type = Qunix;
-      #ifdef DOS_NT
+      #ifdef WINDOWSNT
        system_eol_type = Qdos;
       #endif
 

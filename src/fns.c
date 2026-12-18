@@ -3219,12 +3219,10 @@ value_cmp (Lisp_Object a, Lisp_Object b, int maxdepth)
 		  return pa < pb ? -1 : pa > pb;
 		}
 
-#ifdef subprocesses
 	      case PVEC_PROCESS:
 		a = Fprocess_name (a);
 		b = Fprocess_name (b);
 		goto tail_recurse;
-#endif /* subprocesses */
 
 	      case PVEC_BUFFER:
 		{

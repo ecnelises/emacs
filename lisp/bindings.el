@@ -288,8 +288,7 @@ mnemonics of the following coding systems:
 (defun mode-line-frame-control ()
   "Compute mode line construct for frame identification.
 Value is used for `mode-line-frame-identification', which see."
-  (if (or (null window-system)
-	  (eq window-system 'pc))
+  (if (null window-system)
       " %F  "
     "  "))
 
@@ -978,7 +977,7 @@ okay.  See `mode-line-format'.")
 ;; making it more likely you will get a unique match.
 (setq completion-ignored-extensions
       (append
-       (cond ((memq system-type '(ms-dos windows-nt))
+       (cond ((eq system-type 'windows-nt)
               '(".o" "~" ".bin" ".bak" ".obj" ".map" ".ico" ".pif" ".lnk"
                 ".a" ".ln" ".blg" ".bbl" ".dll" ".drv" ".vxd" ".386"))
 	     (t
@@ -1018,7 +1017,7 @@ okay.  See `mode-line-format'.")
 ;; Suffixes used for executables.
 (setq exec-suffixes
       (cond
-       ((memq system-type '(ms-dos windows-nt))
+       ((eq system-type 'windows-nt)
 	'(".exe" ".com" ".bat" ".cmd" ".btm" ""))
        (t
 	'(""))))

@@ -347,7 +347,7 @@ CREATE-HOOK is a hook to run after creating a frame."
 	;; Run hooks (like reposition)
 	(run-hooks create-hook)
 	;; Frame name
-	(if (and (or (null window-system) (eq window-system 'pc))
+	(if (and (null window-system)
 		 (fboundp 'set-frame-name))
 	    (save-window-excursion
 	      (select-frame (symbol-value frame-var))
@@ -367,7 +367,7 @@ LOCATION can be one of `random', `left-right', `top-bottom', or
 a cons cell indicating a position of the form (LEFT . TOP)."
   ;; Position dframe.
   ;; Do no positioning if not on a windowing system,
-  (unless (or (not window-system) (eq window-system 'pc))
+  (unless (not window-system)
     (let* ((pfx (frame-parameter parent-frame 'left))
            (pfy (frame-parameter parent-frame 'top))
 	   (pfw (+ (tool-bar-pixel-width parent-frame)

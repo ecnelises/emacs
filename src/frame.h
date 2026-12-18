@@ -946,11 +946,6 @@ XFRAME (Lisp_Object p)
 #else
 #define FRAME_W32_P(f) ((f)->output_method == output_w32)
 #endif
-#ifndef MSDOS
-#define FRAME_MSDOS_P(f) false
-#else
-#define FRAME_MSDOS_P(f) ((f)->output_method == output_msdos_raw)
-#endif
 #ifndef HAVE_NS
 #define FRAME_NS_P(f) false
 #else
@@ -1504,7 +1499,7 @@ INLINE bool
 window_system_available (struct frame *f)
 {
 #ifdef HAVE_WINDOW_SYSTEM
-  return f ? FRAME_WINDOW_P (f) || FRAME_MSDOS_P (f) : display_available ();
+  return f ? FRAME_WINDOW_P (f) : display_available ();
 #else
   return false;
 #endif

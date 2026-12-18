@@ -76,7 +76,7 @@ present for backward compatibility."
 
   ;;; This regexp recognizes absolute filenames with only one component
   ;;; on Windows, for the sake of hostname completion.
-  (and (memq system-type '(ms-dos windows-nt))
+  (and (eq system-type 'windows-nt)
        (or (assoc "^[[:alpha:]]:/[^/:]*\\'" file-name-handler-alist)
 	   (setq file-name-handler-alist
 		 (cons '("^[:alpha:]]:/[^/:]*\\'" .

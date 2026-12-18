@@ -50,7 +50,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "w32common.h"
 #endif
 
-#ifndef MSDOS
 
 #ifdef HAVE_ANDROID
 #include "android.h" /* For `android_is_special_directory'.  */
@@ -657,7 +656,6 @@ unlock_file_handle_error (Lisp_Object err)
   return Qnil;
 }
 
-#endif	/* MSDOS */
 
 void
 unlock_all_files (void)
@@ -682,7 +680,6 @@ outside of the current Emacs session, and if so, asks the user
 whether to modify FILE.  */)
   (Lisp_Object file)
 {
-#ifndef MSDOS
   CHECK_STRING (file);
 
   /* If the file name has special constructs in it,
@@ -693,7 +690,6 @@ whether to modify FILE.  */)
     return calln (handler, Qlock_file, file);
 
   lock_file (file);
-#endif	/* MSDOS */
   return Qnil;
 }
 
@@ -701,7 +697,6 @@ DEFUN ("unlock-file", Funlock_file, Sunlock_file, 1, 1, 0,
        doc: /* Unlock FILE.  */)
   (Lisp_Object file)
 {
-#ifndef MSDOS
   CHECK_STRING (file);
 
   /* If the file name has special constructs in it,
@@ -718,7 +713,6 @@ DEFUN ("unlock-file", Funlock_file, Sunlock_file, 1, 1, 0,
 			     file,
 			     list1 (Qfile_error),
 			     unlock_file_handle_error);
-#endif	/* MSDOS */
   return Qnil;
 }
 
@@ -773,9 +767,6 @@ The value is nil if the FILENAME is not locked,
 t if it is locked by you, else a string saying which user has locked it.  */)
   (Lisp_Object filename)
 {
-#ifdef MSDOS
-  return Qnil;
-#else
   Lisp_Object ret;
   int owner;
   lock_info_type locker;
@@ -805,7 +796,6 @@ t if it is locked by you, else a string saying which user has locked it.  */)
     }
 
   return ret;
-#endif
 }
 
 void

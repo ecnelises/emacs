@@ -2181,9 +2181,14 @@ Removes smb prompt.  Returns nil if an error message has appeared."
 	(tramp-smb-shell-quote-localname vec 'share))))
 
 (defun tramp-smb-shell-quote-argument (s)
-  "Similar to `shell-quote-argument', but uses Windows cmd syntax."
-  (let ((system-type 'ms-dos))
-    (tramp-unquote-shell-quote-argument s)))
+  "Quote S for smbclient, removing any local file name prefix."
+  (let ((argument (file-name-unquote s 'top)))
+    ;; Preserve the old treatment of a lone final non-quote character.
+    (concat "\"" (if (and (string-match "[^\"]" argument)
+                         (= (match-end 0) (length argument)))
+                    argument
+                  (string-replace "\"" "\\\"" argument))
+            "\"")))
 
 (defun tramp-smb-shell-quote-localname (vec &optional share)
   "Call `tramp-smb-shell-quote-argument' on localname of VEC.

@@ -40,9 +40,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "buffer.h"
 #include "coding.h"
 
-#ifdef MSDOS
-#include "msdos.h"	/* for fstatat */
-#endif
 
 #if !(defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
 typedef DIR emacs_dir;
@@ -110,8 +107,8 @@ open_directory (Lisp_Object dirname, Lisp_Object encoded_dirname, int *fdp)
   emacs_dir *d;
   int fd, opendir_errno;
 
-#if defined DOS_NT || (defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
-  /* On DOS_NT, directories cannot be opened.  The emulation assumes
+#if defined WINDOWSNT || (defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
+  /* On WINDOWSNT, directories cannot be opened.  The emulation assumes
      that any file descriptor other than AT_FDCWD corresponds to the
      most recently opened directory.  This hack is good enough for
      Emacs.

@@ -598,7 +598,7 @@ Looks at `ffap-ftp-default-user', returns \"\" for \"localhost\"."
     (when (and (member (url-type obj) '("ftp" "file"))
 	       (member host `("" "localhost" ,(system-name))))
       ;; On Windows, "file:///C:/foo" should unwrap to "C:/foo"
-      (if (and (memq system-type '(ms-dos windows-nt cygwin))
+      (if (and (memq system-type '(windows-nt cygwin))
 	       (string-match "\\`/[a-zA-Z]:" filename))
 	  (substring filename 1)
 	filename))))
@@ -876,13 +876,13 @@ to extract substrings.")
   (delete-dups
    ;; We treat MS-Windows/MS-DOS specially, since there's no
    ;; widely-accepted canonical directory for C include files.
-   (let ((base (if (not (memq system-type '(windows-nt ms-dos)))
+   (let ((base (if (not (eq system-type 'windows-nt))
                    '("/usr/include" "/usr/local/include")))
          (call-clang-p (or (ffap--gcc-is-clang-p)
                            (and (executable-find "clang")
                                 (not (executable-find "gcc"))))))
      (cond ((or call-clang-p
-                (memq system-type '(windows-nt ms-dos)))
+                (eq system-type 'windows-nt))
             ;; This is either macOS, or MS-Windows/MS-DOS, or a system
             ;; with clang only.
             (with-temp-buffer

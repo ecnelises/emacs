@@ -11173,7 +11173,7 @@ call `normal-erase-is-backspace-mode' (which see) instead."
       (normal-erase-is-backspace-mode
        (if (if (eq normal-erase-is-backspace 'maybe)
                (and (not noninteractive)
-                    (or (memq system-type '(ms-dos windows-nt))
+                    (or (eq system-type 'windows-nt)
 			(memq window-system '(w32 ns pgtk haiku android))
                         (and (eq window-system 'x)
                              (fboundp 'x-backspace-delete-keys-p)

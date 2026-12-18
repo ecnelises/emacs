@@ -59,12 +59,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #ifdef HAVE_PTHREAD
 #include <pthread.h>
 #endif
-#ifdef MSDOS
-#include "msdos.h"
-#include <time.h>
-#else /* not MSDOS */
 #include <sys/ioctl.h>
-#endif /* not MSDOS */
 
 #if defined USABLE_FIONREAD && defined USG5_4
 # include <sys/filio.h>
@@ -2450,7 +2445,7 @@ static struct atimer *poll_timer;
 /* The poll period that constructed this timer.  */
 static Lisp_Object poll_timer_time;
 
-#if defined CYGWIN || defined DOS_NT
+#if defined CYGWIN || defined WINDOWSNT
 /* Poll for input, so that we catch a C-g if it comes in.  */
 void
 poll_for_input_1 (void)
@@ -2512,7 +2507,7 @@ start_polling (void)
 #endif
 }
 
-#if defined CYGWIN || defined DOS_NT
+#if defined CYGWIN || defined WINDOWSNT
 /* True if we are using polling to handle input asynchronously.  */
 
 bool
@@ -4196,7 +4191,6 @@ event_to_kboard (struct input_event *event)
     }
 }
 
-#ifdef subprocesses
 /* Return the number of slots occupied in kbd_buffer.  */
 
 static int
@@ -4205,7 +4199,6 @@ kbd_buffer_nr_stored (void)
   int n = kbd_store_ptr - kbd_fetch_ptr;
   return n + (n < 0 ? KBD_BUFFER_SIZE : 0);
 }
-#endif	/* Store an event obtained at interrupt level into kbd_buffer, fifo */
 
 void
 kbd_buffer_store_event (register struct input_event *event)
@@ -4311,7 +4304,6 @@ kbd_buffer_store_buffered_event (union buffered_input_event *event,
     {
       *kbd_store_ptr = *event;
       kbd_store_ptr = next_slot;
-#ifdef subprocesses
       if (kbd_buffer_nr_stored () > KBD_BUFFER_SIZE / 2
 	  && ! kbd_on_hold_p ())
         {
@@ -4321,7 +4313,6 @@ kbd_buffer_store_buffered_event (union buffered_input_event *event,
           unrequest_sigio ();
           stop_polling ();
         }
-#endif	/* subprocesses */
     }
 
   /* If we're inside while-no-input, and this event qualifies
@@ -4501,7 +4492,6 @@ kbd_buffer_get_event (KBOARD **kbp,
 
   *event_frame = NULL;
 
-#ifdef subprocesses
   if (kbd_on_hold_p () && kbd_buffer_nr_stored () < KBD_BUFFER_SIZE / 4)
     {
       /* Start reading input again because we have processed enough to
@@ -4510,7 +4500,6 @@ kbd_buffer_get_event (KBOARD **kbp,
       request_sigio ();
       start_polling ();
     }
-#endif	/* subprocesses */
 
 #if !defined HAVE_DBUS && !defined USE_FILE_NOTIFY && !defined THREADS_ENABLED
   if (noninteractive
@@ -8635,7 +8624,7 @@ gobble_input (void)
   return nread;
 }
 
-#if defined EMACS_CORE && !defined DOS_NT && !defined HAVE_ANDROID
+#if defined EMACS_CORE && !defined WINDOWSNT && !defined HAVE_ANDROID
 /* Translate before queuing, so encoded C-g can interrupt running Lisp.
    As in the xterm keymap, the terminal Alt key acts as Emacs Meta.  */
 static void
@@ -8690,18 +8679,15 @@ tty_read_avail_input (struct terminal *terminal,
   int i;
   struct tty_display_info *tty = terminal->display_info.tty;
   int nread = 0;
-#ifdef subprocesses
   int buffer_free = KBD_BUFFER_SIZE - kbd_buffer_nr_stored () - 1;
 
   if (kbd_on_hold_p () || buffer_free <= 0)
     return 0;
-#endif	/* subprocesses */
 
   if (!terminal->name)		/* Don't read from a dead terminal.  */
     return 0;
 
-  if (terminal->type != output_termcap
-      && terminal->type != output_msdos_raw)
+  if (terminal->type != output_termcap)
     emacs_abort ();
 
   /* XXX I think the following code should be moved to separate hook
@@ -8717,15 +8703,6 @@ tty_read_avail_input (struct terminal *terminal,
   if (! tty->input)
     return 0;                   /* The terminal is suspended.  */
 
-#ifdef MSDOS
-  n_to_read = dos_keysns ();
-  if (n_to_read == 0)
-    return 0;
-
-  cbuf[0] = dos_keyread ();
-  nread = 1;
-
-#else /* not MSDOS */
 #ifdef HAVE_GPM
   if (gpm_tty == tty)
   {
@@ -8774,9 +8751,7 @@ tty_read_avail_input (struct terminal *terminal,
      space for every retained byte in both cbuf and the event queue.  */
   int pending = tty->kitty_pending;
   n_to_read = min (n_to_read, (int) sizeof cbuf - pending);
-#ifdef subprocesses
   n_to_read = min (n_to_read, buffer_free - pending);
-#endif
   if (n_to_read <= 0)
     return 0;
 
@@ -8817,14 +8792,13 @@ tty_read_avail_input (struct terminal *terminal,
       nread += pending;
       tty->kitty_pending = 0;
     }
-#endif /* not MSDOS */
 #endif /* not WINDOWSNT */
 
   for (i = 0; i < nread; i++)
     {
       struct input_event buf;
       EVENT_INIT (buf);
-#if defined EMACS_CORE && !defined DOS_NT && !defined HAVE_ANDROID
+#if defined EMACS_CORE && !defined WINDOWSNT && !defined HAVE_ANDROID
       struct emacs_tty_key key = { .kind = EMACS_TTY_RAW };
       if (tty->kitty_active)
         {
@@ -8899,7 +8873,7 @@ handle_async_input (void)
   android_check_query_urgent ();
 #endif /* HAVE_ANDROID && !ANDROID_STUBIFY */
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   while (1)
     {
       int nread = gobble_input ();
@@ -13157,11 +13131,6 @@ handle_interrupt (bool in_signal_handler)
 		    " on this operating system;\n"
 		    "you can continue or abort.\n");
 #endif /* not SIGTSTP */
-#ifdef MSDOS
-      /* We must remain inside the screen area when the internal terminal
-	 is used.  Note that [Enter] is not echoed by dos.  */
-      cursor_to (SELECTED_FRAME (), 0, 0);
-#endif
 
       write_stdout ("Emacs is resuming after an emergency escape.\n");
 
@@ -13174,11 +13143,7 @@ handle_interrupt (bool in_signal_handler)
 	  if (c == 'y' || c == 'Y')
 	    {
 	      Fdo_auto_save (Qt, Qnil);
-#ifdef MSDOS
-	      write_stdout ("\r\nAuto-save done");
-#else
 	      write_stdout ("Auto-save done\n");
-#endif
 	    }
 	  while (c != '\n')
 	    c = read_stdin ();
@@ -13189,29 +13154,18 @@ handle_interrupt (bool in_signal_handler)
 	  Vinhibit_quit = Qnil;
 	  write_stdout
 	    (
-#ifdef MSDOS
-	     "\r\n"
-#endif
 	     "Garbage collection in progress; cannot auto-save now\r\n"
 	     "but will instead do a real quit"
 	     " after garbage collection ends\r\n");
 	}
 
-#ifdef MSDOS
-      write_stdout ("\r\nAbort?  (y or n) ");
-#else
       write_stdout ("Abort (and dump core)? (y or n) ");
-#endif
       c = read_stdin ();
       if (c == 'y' || c == 'Y')
 	emacs_abort ();
       while (c != '\n')
 	c = read_stdin ();
-#ifdef MSDOS
-      write_stdout ("\r\nContinuing...\r\n");
-#else /* not MSDOS */
       write_stdout ("Continuing...\n");
-#endif /* not MSDOS */
       init_all_sys_modes ();
     }
   else
@@ -13308,7 +13262,7 @@ See also `current-input-mode'.  */)
 #ifdef POLL_FOR_INPUT
       stop_polling ();
 #endif
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       /* this causes startup screen to be restored and messes with the mouse */
       reset_all_sys_modes ();
       interrupt_input = new_interrupt_input;
@@ -13345,14 +13299,14 @@ See also `current-input-mode'.  */)
 
   if (tty->flow_control != !NILP (flow))
     {
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       /* This causes startup screen to be restored and messes with the mouse.  */
       reset_sys_modes (tty);
 #endif
 
       tty->flow_control = !NILP (flow);
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       init_sys_modes (tty);
 #endif
     }
@@ -13401,14 +13355,14 @@ See also `current-input-mode'.  */)
 
   if (tty->meta_key != new_meta)
     {
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       /* this causes startup screen to be restored and messes with the mouse */
       reset_sys_modes (tty);
 #endif
 
       tty->meta_key = new_meta;
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       init_sys_modes (tty);
 #endif
     }
@@ -13435,7 +13389,7 @@ See also `current-input-mode'.  */)
   if (NILP (quit) || !FIXNUMP (quit) || XFIXNUM (quit) < 0 || XFIXNUM (quit) > 0400)
     error ("QUIT must be an ASCII character");
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   /* This causes startup screen to be restored and messes with the
      mouse.  */
   reset_sys_modes (tty);
@@ -13444,7 +13398,7 @@ See also `current-input-mode'.  */)
   /* Don't let this value be out of range.  */
   quit_char = XFIXNUM (quit) & (tty->meta_key == 0 ? 0177 : 0377);
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   init_sys_modes (tty);
 #endif
 
@@ -13751,11 +13705,11 @@ init_keyboard (void)
 
   if (!noninteractive)
     {
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       /* For systems with SysV TERMIO, C-g is set up for both SIGINT and
 	 SIGQUIT and we can't tell which one it will give us.  */
       sigaction (SIGQUIT, &action, 0);
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
     }
 #if defined (USABLE_SIGIO) || defined (USABLE_SIGPOLL)
   if (!noninteractive)

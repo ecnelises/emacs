@@ -248,7 +248,7 @@ Used by asynchronous saves to detect writes that restore mtime.")
   "Non-nil if visited file was read-only when visited.")
 
 (defcustom small-temporary-file-directory
-  (if (eq system-type 'ms-dos) (getenv "TMPDIR"))
+  nil
   "The directory for writing small temporary files.
 If non-nil, this directory is used instead of `temporary-file-directory'
 by programs that create small temporary files.  This is for systems that
@@ -260,22 +260,13 @@ have fast storage with limited space, such as a RAM disk."
 ;; The system null device. (Should reference NULL_DEVICE from C.)
 (defvar null-device "/dev/null" "The system null device.")
 
-(declare-function msdos-long-file-names "msdos.c")
 (declare-function w32-long-file-name "w32proc.c")
 (declare-function dired-get-filename "dired" (&optional localp no-error-if-not-filep))
 (declare-function dired-unmark "dired" (arg &optional interactive))
 (declare-function dired-do-flagged-delete "dired" (&optional nomessage))
-(declare-function dos-8+3-filename "dos-fns" (filename))
-(declare-function dosified-file-name "dos-fns" (file-name))
 
 (defvar file-name-invalid-regexp
-  (cond ((and (eq system-type 'ms-dos) (not (msdos-long-file-names)))
-	 (concat "^\\([^A-Z[-`a-z]\\|..+\\)?:\\|" ; colon except after drive
-		 "[+, ;=|<>\"?*]\\|\\[\\|\\]\\|"  ; invalid characters
-		 "[\000-\037]\\|"		  ; control characters
-		 "\\(/\\.\\.?[^/]\\)\\|"	  ; leading dots
-                 "\\(/[^/.]+\\.[^/.]*\\.\\)"))	  ; more than a single dot
-	((memq system-type '(ms-dos windows-nt cygwin))
+  (cond ((memq system-type '(windows-nt cygwin))
          (concat "^\\([^A-Z[-`a-z]\\|..+\\)?:\\|" ; colon except after drive
                  "[|<>\"?*\000-\037]"))		  ; invalid characters
         (t "[\000]"))
@@ -454,10 +445,7 @@ no further transforms are tried.
 
 The default value is set up to put the auto-save file into the
 temporary directory (see the variable `temporary-file-directory') for
-editing a remote file.
-
-On MS-DOS filesystems without long names this variable is always
-ignored."
+editing a remote file."
   :group 'auto-save
   :type `(repeat (list (regexp :tag "Regexp")
                        (string :tag "Replacement")
@@ -875,7 +863,6 @@ Runs the usual ange-ftp hook, but only for completion operations."
 	  (inhibit-file-name-operation op))
       (apply op args))))
 
-(declare-function dos-convert-standard-filename "dos-fns.el" (filename))
 (declare-function w32-convert-standard-filename "w32-fns.el" (filename))
 
 (defun convert-standard-filename (filename)
@@ -904,8 +891,6 @@ See Info node `(elisp)Standard File Names' for more details."
       name))
    ((eq system-type 'windows-nt)
     (w32-convert-standard-filename filename))
-   ((eq system-type 'ms-dos)
-    (dos-convert-standard-filename filename))
    (t filename)))
 
 (defun read-directory-name (prompt &optional dir default-dirname mustmatch initial predicate)
@@ -972,7 +957,7 @@ nil (meaning `default-directory') as the associated list element."
   (when (stringp search-path)
     (let ((spath (substitute-env-vars search-path))
           (double-slash-special-p
-           (memq system-type '(windows-nt cygwin ms-dos))))
+           (memq system-type '(windows-nt cygwin))))
       (mapcar (lambda (f)
                 (if (equal "" f) nil
                   (let ((dir (file-name-as-directory f)))
@@ -2367,9 +2352,9 @@ started Emacs, set `abbreviated-home-dir' to nil so it will be recalculated)."
                    ;; If the home dir is just /, don't change it.
                    (not (and (= (match-end 0) 1)
                              (= (aref filename 0) ?/)))
-                   ;; MS-DOS root directories can come with a drive letter;
+                   ;; Windows root directories can come with a drive letter;
                    ;; Novell Netware allows drive letters beyond `Z:'.
-                   (not (and (memq system-type '(ms-dos windows-nt cygwin))
+                   (not (and (memq system-type '(windows-nt cygwin))
                              (string-match "\\`[a-zA-`]:/\\'" filename)))
                    (equal (get 'abbreviated-home-dir 'home)
                           (expand-file-name "~")))
@@ -4830,9 +4815,7 @@ The returned list is sorted by increasing priority.  That is,
 values specified in the last file should take precedence over
 those in the first."
   (when (file-readable-p directory)
-    (let* ((file-1 (expand-file-name (if (eq system-type 'ms-dos)
-                                         (dosified-file-name dir-locals-file)
-                                       dir-locals-file)
+    (let* ((file-1 (expand-file-name dir-locals-file
                                      directory))
            (file-2 (when (string-match "\\.el\\'" file-1)
                      (replace-match "-2.el" t nil file-1)))
@@ -4880,7 +4863,7 @@ This function returns either:
     (dolist (elt dir-locals-directory-cache)
       (when (and (string-prefix-p (car elt) file
                                   (memq system-type
-                                        '(windows-nt cygwin ms-dos)))
+                                        '(windows-nt cygwin)))
                  (> (length (car elt)) (length (car dir-elt))))
         (setq dir-elt elt)))
     (if (and dir-elt
@@ -5729,10 +5712,7 @@ should contain a single element pairing \".\" with the appropriate
 directory name.
 
 If this variable is nil, or it fails to match a file name, the backup
-is made in the original file's directory.
-
-On MS-DOS filesystems without long names this variable is always
-ignored."
+is made in the original file's directory."
   :group 'backup
   :type '(repeat (cons (regexp :tag "Regexp matching filename")
 		       (directory :tag "Backup directory name"))))
@@ -5745,7 +5725,7 @@ Checks for files in `temporary-file-directory',
 	caseless)
     ;; On MS-Windows, file-truename will convert short 8+3 aliases to
     ;; their long file-name equivalents, so compare-strings does TRT.
-    (if (memq system-type '(ms-dos windows-nt))
+    (if (eq system-type 'windows-nt)
 	(setq temporary-file-directory (file-truename temporary-file-directory)
 	      name (file-truename name)
 	      caseless t))
@@ -5780,15 +5760,7 @@ with a single argument FILE."
 Normally this just returns FILE's name with `~' appended.
 It searches for a match for FILE in `backup-directory-alist'.
 If the directory for the backup doesn't exist, it is created."
-  (if (and (eq system-type 'ms-dos)
-           (not (msdos-long-file-names)))
-      (let ((fn (file-name-nondirectory file)))
-        (concat (file-name-directory file)
-                (or (and (string-match "\\`[^.]+\\'" fn)
-                         (concat (match-string 0 fn) ".~"))
-                    (and (string-match "\\`[^.]+\\.\\(..?\\)?" fn)
-                         (concat (match-string 0 fn) "~")))))
-    (concat (make-backup-file-name-1 file) "~")))
+  (concat (make-backup-file-name-1 file) "~"))
 
 (defun make-backup-file-name-1 (file)
   "Subroutine of `make-backup-file-name--default-function'.
@@ -5816,7 +5788,7 @@ The function `find-backup-file-name' also uses this."
 	file
       (if (file-name-absolute-p backup-directory)
 	  (progn
-	    (when (memq system-type '(windows-nt ms-dos cygwin))
+	    (when (memq system-type '(windows-nt cygwin))
 	      ;; Normalize DOSish file names: downcase the drive
 	      ;; letter, if any, and replace the leading "x:" with
 	      ;; "/drive_x".
@@ -5885,11 +5857,7 @@ Uses `backup-directory-alist' in the same way as
     ;; Run a handler for this function so that ange-ftp can refuse to do it.
     (if handler
 	(funcall handler 'find-backup-file-name fn)
-      (if (or (eq version-control 'never)
-	      ;; We don't support numbered backups on plain MS-DOS
-	      ;; when long file names are unavailable.
-	      (and (eq system-type 'ms-dos)
-		   (not (msdos-long-file-names))))
+      (if (eq version-control 'never)
 	  (list (make-backup-file-name fn))
 	(let* ((basic-name (make-backup-file-name-1 fn))
 	       (base-versions (concat (file-name-nondirectory basic-name)
@@ -5959,7 +5927,7 @@ on a DOS/Windows machine, it returns FILENAME in expanded form."
 	   ;; Test for different filesystems on DOS/Windows
 	   (and
 	    ;; Should `cygwin' really be included here?  --stef
-	    (memq system-type '(ms-dos cygwin windows-nt))
+	    (memq system-type '(windows-nt cygwin))
 	    (or
 	     ;; Test for different drive letters
 	     (not (eq t (compare-strings filename 0 2 directory 0 2 fold-case)))
@@ -6298,13 +6266,7 @@ Before and after saving the buffer, this function runs
 		  ;; for saving the buffer.
 		  (setq tempname
 			(make-temp-file
-                         ;; The MSDOS 8+3 restricted namespace cannot be
-                         ;; relied upon to produce a different file name
-                         ;; if we append ".tmp".
-	                 (if (and (eq system-type 'ms-dos)
-		                  (not (msdos-long-file-names)))
-                             (expand-file-name "tmp" dir)
-                           (concat buffer-file-name ".tmp"))))
+                         (concat buffer-file-name ".tmp")))
 		  ;; Pass in nil&nil rather than point-min&max
 		  ;; cause we're saving the whole buffer.
 		  ;; write-region-annotate-functions may use it.
@@ -7779,7 +7741,7 @@ See also `auto-save-file-name-p'."
 		      ((file-writable-p default-directory) default-directory)
 		      ((file-writable-p "/var/tmp/") "/var/tmp/")
 		      ("~/")))))
-	       (if (and (memq system-type '(ms-dos windows-nt cygwin))
+	       (if (and (memq system-type '(windows-nt cygwin))
 			;; Don't modify remote filenames
 			(not (file-remote-p fname)))
 		   ;; The call to convert-standard-filename is in case
@@ -7826,30 +7788,12 @@ the resulting file name, and SUFFIX is appended."
 		  (string-replace
                    "!" "!!" filename))))
 	       (t result))))
-      (setq result
-	    (if (and (eq system-type 'ms-dos)
-		     (not (msdos-long-file-names)))
-	        ;; We truncate the file name to DOS 8+3 limits before
-	        ;; doing anything else, because the regexp passed to
-	        ;; string-match below cannot handle extensions longer
-	        ;; than 3 characters, multiple dots, and other
-	        ;; atrocities.
-	        (let ((fn (dos-8+3-filename
-			   (file-name-nondirectory buffer-file-name))))
-		  (string-match
-		   "\\`\\([^.]+\\)\\(\\.\\(..?\\)?.?\\|\\)\\'"
-		   fn)
-		  (concat (file-name-directory buffer-file-name)
-			  prefix (match-string 1 fn)
-			  "." (match-string 3 fn) suffix))
-	      (concat (file-name-directory filename)
-		      prefix
-		      (file-name-nondirectory filename)
-		      suffix)))
+      (setq result (concat (file-name-directory filename)
+                           prefix (file-name-nondirectory filename) suffix))
       ;; Make sure auto-save file names don't contain characters
       ;; invalid for the underlying filesystem.
       (expand-file-name
-       (if (and (memq system-type '(ms-dos windows-nt cygwin))
+       (if (and (memq system-type '(windows-nt cygwin))
 	        ;; Don't modify remote filenames
                 (not (file-remote-p result)))
 	   (convert-standard-filename result)
@@ -8167,7 +8111,7 @@ on Windows), so PATTERN can use them to quote wildcard characters that
 need to be passed verbatim to shell commands."
   (save-match-data
     (cond
-     ((memq system-type '(ms-dos windows-nt cygwin))
+     ((memq system-type '(windows-nt cygwin))
       ;; DOS/Windows don't allow `"' in file names.  So if the
       ;; argument has quotes, we can safely assume it is already
       ;; quoted by the caller.
@@ -8472,7 +8416,7 @@ normally equivalent short `-D' option is just passed on to
 		(call-process
 		 shell-file-name nil (list t errfile) nil
 		 shell-command-switch
-		 (concat (if (memq system-type '(ms-dos windows-nt))
+		 (concat (if (eq system-type 'windows-nt)
 			     ""
 			   "\\") ; Disregard Unix shell aliases!
 			 insert-directory-program

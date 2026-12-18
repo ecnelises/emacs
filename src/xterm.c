@@ -263,11 +263,7 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
      AC_SUBST([XFIXES_CFLAGS])
      AC_SUBST([XFIXES_LIBS])
 
-  Then, make sure to adjust CFLAGS and LIBES in src/Makefile.in and
-  add the new XFIXES_CFLAGS and XFIXES_LIBS variables to
-  msdos/sed1v2.inp.  (The latter has to be adjusted for any new
-  variables that are included in CFLAGS and LIBES even if the
-  libraries are not used by the MS-DOS port.)
+  Then, adjust CFLAGS and LIBES in src/Makefile.in.
 
   Finally, add some fields in `struct x_display_info' which specify
   the major and minor versions of the extension, and whether or not to

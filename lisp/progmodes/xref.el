@@ -2045,7 +2045,7 @@ If DELIMITED is `symbol', only select matches that span full symbols."
 ;; But Grep seems to be stable. Even without --line-buffered.
 (defcustom xref-search-program-alist
   (let ((xargs-max-chars
-         (and (memq system-type '(windows-nt ms-dos))
+         (and (eq system-type 'windows-nt)
               "-s 10000 ")))
     `((grep
        .

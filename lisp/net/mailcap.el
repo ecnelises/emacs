@@ -345,7 +345,7 @@ nil means your home directory."
 		 directory))
 
 (defvar mailcap-poor-system-types
-  '(ms-dos windows-nt)
+  '(windows-nt)
   "Systems that don't have a Unix-like directory hierarchy.")
 
 ;;;

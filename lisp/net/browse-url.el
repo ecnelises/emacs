@@ -423,7 +423,7 @@ commands reverses the effect of this variable."
     ;; it in anonymous cases.  If it's not anonymous the next regexp
     ;; applies.
     ("^/\\([^:@/]+@\\)?\\([^:/]+\\):/*" . "ftp://\\1\\2/")
-    ,@(if (memq system-type '(windows-nt ms-dos))
+    ,@(if (eq system-type 'windows-nt)
           '(("^\\([a-zA-Z]:\\)[\\/]" . "file:///\\1/")
             ("^[\\/][\\/]+" . "file://")))
     ("^/+" . "file:///"))
@@ -1028,7 +1028,6 @@ click but point is not changed."
 
 ;; --- Default MS-Windows browser ---
 
-(defvar dos-windows-version)
 (declare-function w32-shell-execute "w32fns.c")    ;; Defined in C.
 
 (defun browse-url-default-windows-browser (url &optional _new-window)
@@ -1036,11 +1035,7 @@ click but point is not changed."
 The optional NEW-WINDOW argument is not used."
   (interactive (browse-url-interactive-arg "URL: "))
   (setq url (browse-url-encode-url url))
-  (cond ((eq system-type 'ms-dos)
-	 (if dos-windows-version
-	     (shell-command (concat "start " (shell-quote-argument url)))
-	   (error "Browsing URLs is not supported on this system")))
-	((eq system-type 'cygwin)
+  (cond ((eq system-type 'cygwin)
 	 (call-process "cygstart" nil nil nil url))
 	(t
          (w32-shell-execute "open"
@@ -1111,7 +1106,7 @@ When called non-interactively, optional second argument ARGS is used
 instead of `browse-url-new-window-flag'."
   (apply
    (cond
-    ((memq system-type '(windows-nt ms-dos cygwin))
+    ((memq system-type '(windows-nt cygwin))
      'browse-url-default-windows-browser)
     ((memq system-type '(darwin))
      'browse-url-default-macosx-browser)

@@ -2849,7 +2849,7 @@ Return t if the buffer had changes, nil otherwise."
     ;; Git always produces Unix EOLs in the parts that didn't come
     ;; from the file, and wants to see any CR characters when applying
     ;; patches.
-    (if (and (memq system-type '(windows-nt ms-dos))
+    (if (and (eq system-type 'windows-nt)
              (not (eq (car vc-fileset) 'Git)))
 	(setq coding-system-for-read
 	      (coding-system-change-eol-conversion coding-system-for-read

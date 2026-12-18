@@ -400,11 +400,7 @@ user@host, using `user-login-name' and `mail-host-address' (or `system-name')."
   :group 'mail)
 
 (defcustom auto-save-list-file-prefix
-  (cond ((eq system-type 'ms-dos)
-	 ;; MS-DOS cannot have initial dot, and allows only 8.3 names
-	 (concat user-emacs-directory "auto-save.list/_s"))
-	(t
-	 (concat user-emacs-directory "auto-save-list/.saves-")))
+  (concat user-emacs-directory "auto-save-list/.saves-")
   "Prefix for generating `auto-save-list-file-name'.
 This is used after reading your init file to initialize
 `auto-save-list-file-name', by appending Emacs's pid and the system name,
@@ -481,7 +477,7 @@ DIRS are relative."
 		;;Don't go all the way to the nil terminator.
 		(cdr tail)
 		(not (equal thisdir (car tail)))
-		(not (and (memq system-type '(ms-dos windows-nt))
+		(not (and (eq system-type 'windows-nt)
 			  (equal (downcase thisdir) (downcase (car tail))))))
       (setq tail (cdr tail)))
     ;;Splice the new section in.
@@ -498,10 +494,7 @@ DIRS are relative."
 ;; USER-NAME is nil or "", use the current user.  Prefer the XDG
 ;; location only if the .emacs.d location does not exist.
 (defun startup--xdg-or-homedot (xdg-dir user-name)
-  (let ((emacs-d-dir (concat "~" user-name
-                             (if (eq system-type 'ms-dos)
-                                 "/_emacs.d/"
-                               "/.emacs.d/"))))
+  (let ((emacs-d-dir (concat "~" user-name "/.emacs.d/")))
     (cond
      ((or (file-exists-p emacs-d-dir)
           (if (eq system-type 'windows-nt)
@@ -509,9 +502,7 @@ DIRS are relative."
                   (directory-files (concat "~" user-name) nil
                                    "\\`[._]emacs\\(\\.elc?\\)?\\'"))
             (file-exists-p (concat "~" init-file-user
-                                   (if (eq system-type 'ms-dos)
-                                       "/_emacs"
-                                     "/.emacs")))))
+                                   "/.emacs"))))
       emacs-d-dir)
      ((file-exists-p xdg-dir)
       xdg-dir)
@@ -641,7 +632,7 @@ It is the default value of the variable `top-level'."
     ;; done before calling set-locale-environment, as the latter might
     ;; use these mnemonics.
     (cond
-     ((memq system-type '(ms-dos windows-nt))
+     ((eq system-type 'windows-nt)
       (setq eol-mnemonic-unix "(Unix)"
 	    eol-mnemonic-mac  "(Mac)"))
      (t                                   ; this is for Unix/GNU/Linux systems
@@ -785,25 +776,9 @@ It is the default value of the variable `top-level'."
 	(or auto-save-list-file-name
 	    (and auto-save-list-file-prefix
 		 (setq auto-save-list-file-name
-		       ;; Under MS-DOS our PID is almost always reused between
-		       ;; Emacs invocations.  We need something more unique.
-		       (cond ((eq system-type 'ms-dos)
-			      ;; We are going to access the auto-save
-			      ;; directory, so make sure it exists.
-			      (make-directory
-			       (file-name-directory auto-save-list-file-prefix)
-			       t)
-			      (concat
-			       (make-temp-name
-				(expand-file-name
-				 auto-save-list-file-prefix))
-			       "~"))
-			     (t
-			      (expand-file-name
-			       (format "%s%d-%s~"
-				       auto-save-list-file-prefix
-				       (emacs-pid)
-				       (system-name))))))))
+		       (expand-file-name
+                        (format "%s%d-%s~" auto-save-list-file-prefix
+                                (emacs-pid) (system-name))))))
 	(unless inhibit-startup-hooks
 	  (run-hooks 'emacs-startup-hook 'term-setup-hook))
 
@@ -812,8 +787,7 @@ It is the default value of the variable `top-level'."
 	(when (or frame-initial-frame
 		  ;; If frame-initial-frame has no meaning, do this anyway.
 		  (not (and initial-window-system
-			    (not noninteractive)
-			    (not (eq initial-window-system 'pc)))))
+			    (not noninteractive))))
 
 	  ;; FIXME: The user's init file may change
 	  ;; face-font-rescale-alist.  However, the default face
@@ -1482,14 +1456,14 @@ please check its value")
                          :error)
       (if (file-directory-p (expand-file-name
                              ;; We don't support ~USER on MS-Windows
-                             ;; and MS-DOS except for the current
+                             ;; except for the current
                              ;; user, and always load .emacs from
                              ;; the current user's home directory
                              ;; (see below).  So always check "~",
                              ;; even if invoked with "-u USER", or
                              ;; if $USER or $LOGNAME are set to
                              ;; something different.
-                             (if (memq system-type '(windows-nt ms-dos))
+                             (if (eq system-type 'windows-nt)
                                  "~"
                                (concat "~" init-file-user))))
           nil
@@ -1627,11 +1601,7 @@ please check its value")
   ;; since users can connect to color-capable terminals and also
   ;; switch color support on or off in mid-session by setting the
   ;; tty-color-mode frame parameter.
-  ;; Exception: the `pc' ``window system'' has only 16 fixed colors,
-  ;; and they are already set at this point by a suitable method of
-  ;; window-system-initialization.
-  (or (eq initial-window-system 'pc)
-      (tty-register-default-colors))
+  (tty-register-default-colors)
 
   (let ((old-scalable-fonts-allowed scalable-fonts-allowed)
 	(old-face-ignored-fonts face-ignored-fonts))
@@ -1641,8 +1611,6 @@ please check its value")
      (lambda ()
        (cond
 	((eq startup-init-directory xdg-dir) nil)
-        ((eq system-type 'ms-dos)
-         (concat "~" init-file-user "/_emacs"))
         ((not (eq system-type 'windows-nt))
          (concat "~" init-file-user "/.emacs"))
         ;; Else deal with the Windows situation.
@@ -3153,12 +3121,12 @@ nil default-directory" name)
     ;; That is significant on some systems.
     ;; However, /// at the beginning is supposed to mean just /, not //.
     (if (string-match
-	 (if (memq system-type '(ms-dos windows-nt))
+	 (if (eq system-type 'windows-nt)
 	     "^\\([\\/][\\/][\\/]\\)+"
 	   "^///+")
 	 file)
 	(setq file (replace-match "/" t t file)))
-    (if (memq system-type '(ms-dos windows-nt))
+    (if (eq system-type 'windows-nt)
 	(while (string-match "\\([\\/][\\/]\\)+" file 1)
 	  (setq file (replace-match "/" t t file)))
       (while (string-match "//+" file 1)

@@ -164,7 +164,7 @@ be the name of a color to fill the rectangle."
          (found (executable-find crop-cmd)))
     (unless found
       (error "Couldn't find `%s' command to crop/cut the image" crop-cmd))
-    (if (and (memq system-type '(windows-nt ms-dos))
+    (if (and (eq system-type 'windows-nt)
              ;; MS-Windows has an incompatible convert.exe, used to
              ;; convert filesystems...
              (string-equal crop-cmd "convert")

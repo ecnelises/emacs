@@ -437,7 +437,7 @@ write_scores (const char *filename, mode_t mode,
   fd = mkostemp (tempfile, 0);
   if (fd < 0)
     return -1;
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   if (fchmod (fd, mode) != 0)
     return -1;
 #endif

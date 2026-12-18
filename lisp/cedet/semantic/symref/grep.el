@@ -111,7 +111,7 @@ PATTERN is the pattern used by Grep."
   (let* ((semantic-symref-grep-flags flags)
          (grep-expand-keywords semantic-symref-grep-expand-keywords)
 	 (cmd (grep-expand-template
-               (if (memq system-type '(windows-nt ms-dos))
+               (if (eq system-type 'windows-nt)
                    ;; FIXME: Is this still needed?
                    ;; grep-find uses '--color=always' on MS-Windows
                    ;; because it wants the colorized output, to show

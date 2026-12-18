@@ -50,7 +50,6 @@
                   (cond ((eq window-system 'w32) "w32")
                         ((eq window-system 'x) "X11")
                         (t "TTY"))))
-	 ((eq system-type 'ms-dos) "MS-DOS; 32bit")
 	 (t
 	  (pcase (or window-system 'tty)
 	    ('x "X11")

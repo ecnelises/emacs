@@ -551,7 +551,7 @@ type \\<minibuffer-local-completion-map>\\[next-history-element] \
 to pull the file attributes
 of the file at point into the minibuffer."
   (interactive "P" dired-mode)
-  (if (and (memq system-type '(ms-dos windows-nt))
+  (if (and (eq system-type 'windows-nt)
            (not (file-remote-p default-directory)))
       (error "chgrp not supported on this system"))
   (dired-do-chxxx "Group" "chgrp" 'chgrp arg))
@@ -564,7 +564,7 @@ type \\<minibuffer-local-completion-map>\\[next-history-element] \
 to pull the file attributes
 of the file at point into the minibuffer."
   (interactive "P" dired-mode)
-  (if (and (memq system-type '(ms-dos windows-nt))
+  (if (and (eq system-type 'windows-nt)
            (not (file-remote-p default-directory)))
       (error "chown not supported on this system"))
   (dired-do-chxxx "Owner" dired-chown-program 'chown arg))
@@ -945,7 +945,7 @@ Also see the `dired-confirm-shell-command' variable."
 		      (substring command 0 (match-beginning 0))
 		    command))
          (parallel-in-background
-          (and in-background (not sequentially) (not (eq system-type 'ms-dos))))
+          (and in-background (not sequentially)))
          (w32-shell (and (fboundp 'w32-shell-dos-semantics)
                          (w32-shell-dos-semantics)))
          (file-remote (file-remote-p default-directory))
@@ -1442,7 +1442,7 @@ This excludes `dired-guess-shell-alist-user' and
     "xdg-open")
    ((memq system-type '(gnu/linux darwin))
     "open")
-   ((memq system-type '(windows-nt ms-dos))
+   ((eq system-type 'windows-nt)
     "start")
    ((eq system-type 'cygwin)
     "cygstart")
@@ -1470,9 +1470,6 @@ appropriate for the file(s) according to the system conventions."
       (setq command "open"))
     (if command
         (cond
-         ((memq system-type '(ms-dos))
-          (dolist (file files)
-            (shell-command (concat command " " (shell-quote-argument file)))))
          ((memq system-type '(windows-nt))
           (dolist (file files)
             (w32-shell-execute command (convert-standard-filename file))))

@@ -3115,7 +3115,7 @@ if there was no valid completion, else t."
   (funcall completion-in-region-function start end collection predicate))
 
 (defcustom read-file-name-completion-ignore-case
-  (if (memq system-type '(ms-dos windows-nt darwin cygwin))
+  (if (memq system-type '(windows-nt darwin cygwin))
       t nil)
   "Non-nil means when reading a file name completion ignores case."
   :type 'boolean
@@ -3562,7 +3562,7 @@ displaying the *Completions* buffer exists."
 Useful to give the user default values that won't be substituted."
   (if (and (not (file-name-quoted-p filename))
            (file-name-absolute-p filename)
-           (string-match-p (if (memq system-type '(windows-nt ms-dos))
+           (string-match-p (if (eq system-type 'windows-nt)
                                "[/\\]~" "/~")
                            (file-local-name filename)))
       (file-name-quote filename)

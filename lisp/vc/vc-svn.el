@@ -121,7 +121,7 @@ A value of `default' means to use the value of `vc-resolve-conflicts'."
 ;; at dump time.
 ;; ;;;###autoload
 (defconst vc-svn-admin-directory
-  (cond ((and (memq system-type '(cygwin windows-nt ms-dos))
+  (cond ((and (memq system-type '(cygwin windows-nt))
 	      (getenv "SVN_ASP_DOT_NET_HACK"))
 	 "_svn")
 	(t ".svn"))
@@ -202,7 +202,7 @@ A value of `default' means to use the value of `vc-resolve-conflicts'."
     (while (re-search-forward re nil t)
       (let ((state (cdr (assq (aref (match-string 1) 0) state-map)))
             (propstat (cdr (assq (aref (match-string 2) 0) state-map)))
-            (filename (if (memq system-type '(windows-nt ms-dos))
+            (filename (if (eq system-type 'windows-nt)
                           (string-replace "\\" "/" (match-string 4))
                         (match-string 4))))
         (and (memq propstat '(conflict edited))

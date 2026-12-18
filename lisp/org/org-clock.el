@@ -1293,7 +1293,7 @@ If `only-dangling-p' is non-nil, only ask to resolve dangling
 (defvar org-x11idle-exists-p
   ;; Check that x11idle exists.  But don't do that on DOS/Windows,
   ;; since the command definitely does NOT exist there.
-  (and (null (memq system-type '(windows-nt ms-dos)))
+  (and (null (eq system-type 'windows-nt))
        (executable-find org-clock-x11idle-program-name)
        ;; Check that x11idle can retrieve the idle time
        (eq 0 (call-process org-clock-x11idle-program-name))))

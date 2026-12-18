@@ -1981,7 +1981,7 @@ see `dired-use-ls-dired' for more details.")
          ((eq dired-free-space 'first)
           (goto-char beg)
           (when (and (looking-at
-                      (if (memq system-type '(windows-nt ms-dos))
+                      (if (eq system-type 'windows-nt)
                           " *[A-Za-z]:/"
                         " */"))
                      (progn
@@ -2154,7 +2154,7 @@ mouse-2: visit this file in other window"
   (save-excursion
     (goto-char (point-min))
     (while (re-search-forward
-            (if (memq system-type '(windows-nt ms-dos))
+            (if (eq system-type 'windows-nt)
                 "^  \\([a-zA-Z]:/\\|//\\)"
               "^  /")
             nil t 1)
@@ -2667,14 +2667,10 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Hardlink..." dired-do-hardlink-regexp
      :help "Make hard links for files matching regexp"]
     ["Upcase" dired-upcase
-     :enable (or (not (fboundp 'msdos-long-file-names))
-                 (msdos-long-file-names))
      :help "Rename marked files to upper-case name"]
     ["Downcase" dired-downcase
      ;; When running on plain MS-DOS, there's only one
      ;; letter-case for file names.
-     :enable (or (not (fboundp 'msdos-long-file-names))
-                 (msdos-long-file-names))
      :help "Rename marked files to lower-case name"]
     "---"
     ["Mark From Image Tag..." image-dired-mark-tagged-files
@@ -2751,10 +2747,10 @@ Do so according to the former subdir alist OLD-SUBDIR-ALIST."
     ["Change Mode..." dired-do-chmod
      :help "Change mode (attributes) of marked files"]
     ["Change Group..." dired-do-chgrp
-     :visible (not (memq system-type '(ms-dos windows-nt)))
+     :visible (not (eq system-type 'windows-nt))
      :help "Change the group of marked files"]
     ["Change Owner..." dired-do-chown
-     :visible (not (memq system-type '(ms-dos windows-nt)))
+     :visible (not (eq system-type 'windows-nt))
      :help "Change the owner of marked files"]
     ["Isearch Files..." dired-do-isearch
      :help "Incrementally search marked files for string"]

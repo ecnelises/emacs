@@ -1738,7 +1738,7 @@ See `ps-lpr-command'."
   :group 'ps-print-printer)
 
 (defcustom ps-print-region-function
-  (if (memq system-type '(ms-dos windows-nt))
+  (if (eq system-type 'windows-nt)
       'w32-direct-ps-print-region-function
     #'call-process-region)
   "Specify a function to print the region on a PostScript printer.

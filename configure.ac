@@ -2372,7 +2372,7 @@ esac
 dnl Current possibilities handled by sed (aix4-2 -> aix,
 dnl gnu-linux -> gnu/linux, etc.):
 dnl gnu, gnu/linux, gnu/kfreebsd, aix, cygwin, darwin, hpux.
-dnl And special cases: berkeley-unix, usg-unix-v, ms-dos, windows-nt.
+dnl And special cases: berkeley-unix, usg-unix-v, windows-nt.
 SYSTEM_TYPE=`echo $opsys | sed -e 's/[[0-9]].*//' -e 's|-|/|'`
 
 case $opsys in
@@ -6142,7 +6142,7 @@ For example, a libncurses-dev(el) or similar package.])],
   [*], [LIBS_TERMCAP=])
 
 ## Use termcap instead of terminfo?
-## Only true for: freebsd < 40000, ms-w32, msdos, netbsd < 599002500.
+## Only true for: freebsd < 40000, ms-w32, netbsd < 599002500.
 TERMINFO=yes
 ## FIXME?  In the cases below where we unconditionally set
 ## LIBS_TERMCAP="-lncurses", this overrides LIBS_TERMCAP = -ltinfo,
@@ -6510,9 +6510,6 @@ dnl which breaks in-tree builds.  So we do this manually instead.
 dnl Note that we cannot rely on PATH_SEPARATOR, as that one will always
 dnl be computed as ':' in MSYS Bash.
 AC_SUBST([SEPCHAR])
-
-dnl Everybody supports this, except MS-DOS.
-AC_DEFINE([subprocesses], [1], [Define to enable asynchronous subprocesses.])
 
 AC_DEFINE([DIRECTORY_SEP], ['/'],
   [Character that separates directories in a file name.])
@@ -6980,8 +6977,6 @@ esac
 
 dnl Define symbols to identify the version of Unix this is.
 dnl Define all the symbols that apply correctly.
-AH_TEMPLATE([DOS_NT], [Define if the system is MS DOS or MS Windows.])
-AH_TEMPLATE([MSDOS], [Define if the system is MS DOS.])
 AH_TEMPLATE([USG], [Define if the system is compatible with System III.])
 AH_TEMPLATE([USG5_4],
   [Define if the system is compatible with System V Release 4.])
@@ -7020,7 +7015,6 @@ case $opsys in
     ;;
 
   mingw32)
-    AC_DEFINE([DOS_NT], [])
     AC_DEFINE([WINDOWSNT], [1], [Define if compiling for native MS Windows.])
     if test "x$ac_enable_checking" != "x" ; then
       AC_DEFINE([EMACSDEBUG], [1],

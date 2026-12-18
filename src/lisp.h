@@ -5255,7 +5255,7 @@ extern void syms_of_process (void);
 extern void setup_process_coding_systems (Lisp_Object);
 
 /* Defined in callproc.c.  */
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 # define CHILD_SETUP_ERROR_DESC "Spawning child process"
 #else
 # define CHILD_SETUP_ERROR_DESC "Doing vfork"
@@ -5530,10 +5530,10 @@ extern void syms_of_profiler (void);
 extern void mark_profiler (void);
 
 
-#ifdef DOS_NT
-/* Defined in msdos.c, w32.c.  */
+#ifdef WINDOWSNT
+/* Defined in w32.c.  */
 extern char *emacs_root_dir (void);
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 
 #ifdef HAVE_TEXT_CONVERSION
 /* Defined in textconv.c.  */

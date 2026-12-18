@@ -248,7 +248,7 @@ naming the shell."
    ;; On MSDOS and Windows, collapse $SHELL to lower-case and remove
    ;; the executable extension, so comparisons with the list of
    ;; known shells work.
-   (and (memq system-type '(ms-dos windows-nt))
+   (and (eq system-type 'windows-nt)
 	(let* ((shell (getenv "SHELL"))
 	       (shell-base
 		(and shell (file-name-nondirectory shell))))

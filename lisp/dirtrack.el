@@ -138,14 +138,14 @@ Second is a number, the regexp group to match."
   :type  'string)
 
 (defcustom dirtrack-directory-function
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       'dirtrack-windows-directory-function
     'file-name-as-directory)
   "Function to apply to the prompt directory for comparison purposes."
   :type  'function)
 
 (defcustom dirtrack-canonicalize-function
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       'downcase 'identity)
   "Function to apply to the default directory for comparison purposes."
   :type  'function)

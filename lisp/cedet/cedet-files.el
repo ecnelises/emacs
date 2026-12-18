@@ -40,7 +40,7 @@ to the file's truename, and dodging platform tricks."
     (when (file-directory-p file)
       (setq file (file-name-as-directory file)))
     ;; Handle Windows Special cases
-    (when (or (memq system-type '(windows-nt ms-dos)) testmode)
+    (when (or (eq system-type 'windows-nt) testmode)
       ;; Replace any invalid file-name characters (for the
       ;; case of backing up remote files).
       (when (not testmode)
@@ -74,7 +74,7 @@ specific conversions during tests."
     (setq file (string-replace "//" "!" file))
 
     ;; Handle Windows special cases
-    (when (or (memq system-type '(windows-nt ms-dos)) testmode)
+    (when (or (eq system-type 'windows-nt) testmode)
 
       ;; Handle drive letters from DOSish file names.
       (when (string-match "^/drive_\\([a-z]\\)/" file)

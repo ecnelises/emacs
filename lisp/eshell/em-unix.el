@@ -401,8 +401,7 @@ Remove the DIRECTORY(ies), if they are empty.")
 	    (eshell-error (format "%s: %s: omitting directory\n"
 				  command (car files)))))
        ((and attr-target
-	     (or (not (eshell-under-windows-p))
-		 (eq system-type 'ms-dos))
+	     (not (eshell-under-windows-p))
 	     (setq attr (eshell-file-attributes (car files)))
 	     (file-attribute-inode-number attr-target)
 	     (file-attribute-inode-number attr)

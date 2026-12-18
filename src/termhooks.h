@@ -59,7 +59,6 @@ enum output_method
   output_initial,
   output_termcap,
   output_x_window,
-  output_msdos_raw,
   output_w32,
   output_ns,
   output_pgtk,
@@ -938,7 +937,7 @@ extern struct terminal *terminal_list;
 
 /* Return true if the terminal device is not suspended.  */
 #define TERMINAL_ACTIVE_P(d)						\
-  (((d)->type != output_termcap && (d)->type != output_msdos_raw)	\
+  ((d)->type != output_termcap	\
    || (d)->display_info.tty->input)
 
 /* Return font cache data for the specified terminal.  The historical

@@ -321,7 +321,7 @@ initialized session."
                   (combine-and-quote-strings
                    (append (cdr cmd-split)
                            (when (member system-type
-                                         '(cygwin windows-nt ms-dos))
+                                         '(cygwin windows-nt))
                              (list "-i"))))))
             (run-python))
         (run-python))

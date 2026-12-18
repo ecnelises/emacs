@@ -16,6 +16,26 @@ identities and garbage collection. Keep GUI, TUI, Elisp and external Chez workin
 during the transition. The longer-term
 Chez engine migration also needs startup and extension compatibility tests.
 
+### Retiring the MS-DOS host
+
+The editor no longer builds for DJGPP. The direct VGA terminal, DOS
+keyboard and selection code, short-name rewriting and DOS bootstrap
+are gone. All hosts build the process implementation. The Windows
+backend still uses `WINDOWSNT`. Windows path handling, CRLF coding
+systems and remote DOS file formats remain available. SMB argument
+quoting now lives in TRAMP and does not rebind the host identity.
+
+Rebuild the executable and dump together because the terminal enum
+changed. Regenerate autoloads and recompile Lisp when reusing a build
+tree. Remove stale bytecode for `dos-fns`, `dos-vars`, `term/internal`
+and `term/pc-win`. Packages should drop requires for those libraries
+and remove branches for `system-type` value `ms-dos` and window system
+`pc`. Use `windows-nt` for Windows behavior and `display-graphic-p`
+for display capabilities. Remove calls to `msdos-long-file-names` and
+`gnus-long-file-names`. Native code can drop `subprocesses` guards
+and replace Windows uses of `DOS_NT` with `WINDOWSNT`. No Scheme API
+changed. Native Windows builds still need separate validation.
+
 ### Editing escaped bytes without expanding the document
 
 Inserting `(byte-to-string 255)` into a rooted multibyte buffer now

@@ -562,7 +562,7 @@ Otherwise, the value is whatever the function
   ;; It must be a Bourne-shell.  (Bug#75308, Bug#80212)
   (if (connection-local-p shell-file-name)
       (connection-local-value shell-file-name)
-    (if (memq system-type '(windows-nt ms-dos))
+    (if (eq system-type 'windows-nt)
         shell-file-name
       "/bin/sh")))
 

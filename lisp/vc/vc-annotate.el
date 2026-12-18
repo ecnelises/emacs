@@ -458,7 +458,7 @@ should be applied to the background or to the foreground."
         ;; which will show ^M characters in the Annotate buffer.  (One
         ;; known case in point is "svn annotate".)  Prevent that by
         ;; forcing DOS EOL decoding.
-        (if (memq system-type '(windows-nt ms-dos))
+        (if (eq system-type 'windows-nt)
             (setq coding-system-for-read
                   (coding-system-change-eol-conversion coding-system-for-read
                                                        'dos)))

@@ -61,10 +61,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "cygw32.h"
 #endif
 
-#ifdef MSDOS
-#include <binary-io.h>
-#include "dosfns.h"
-#endif
 
 #ifdef HAVE_LIBSYSTEMD
 # include <systemd/sd-daemon.h>
@@ -468,14 +464,12 @@ terminate_due_to_signal (int sig, int backtrace_limit)
   /* Signal the same code; this time it will really be fatal.
      Since we're in a signal handler, the signal is blocked, so we
      have to unblock it if we want to really receive it.  */
-#ifndef MSDOS
   {
     sigset_t unblocked;
     sigemptyset (&unblocked);
     sigaddset (&unblocked, sig);
     pthread_sigmask (SIG_UNBLOCK, &unblocked, 0);
   }
-#endif
 
   emacs_raise (sig);
 
@@ -581,15 +575,7 @@ init_cmdargs (int argc, char **argv, int skip_args, char const *original_pwd)
 	  tem = Fexpand_file_name (build_string ("lib-src"), dir);
 	  lib_src_exists = Ffile_exists_p (tem);
 
-#ifdef MSDOS
-	  /* MSDOS installations frequently remove lib-src, but we still
-	     must set installation-directory, or else info won't find
-	     its files (it uses the value of installation-directory).  */
-	  tem = Fexpand_file_name (build_string ("info"), dir);
-	  info_exists = Ffile_exists_p (tem);
-#else
 	  info_exists = Qnil;
-#endif
 
 	  if (!NILP (lib_src_exists) || !NILP (info_exists))
 	    {
@@ -607,13 +593,7 @@ init_cmdargs (int argc, char **argv, int skip_args, char const *original_pwd)
 	  lib_src_exists = Ffile_exists_p (tem);
 
 
-#ifdef MSDOS
-	  /* See the MSDOS commentary above.  */
-	  tem = Fexpand_file_name (build_string ("../info"), dir);
-	  info_exists = Ffile_exists_p (tem);
-#else
 	  info_exists = Qnil;
-#endif
 
 	  if (!NILP (lib_src_exists) || !NILP (info_exists))
 	    {
@@ -770,7 +750,7 @@ default_PATH (void)
 
       path = buf;
 
-#elif defined DOS_NT
+#elif defined WINDOWSNT
       /* This is not exactly what Windows does when there's no PATH (see
          documentation of CreateProcessW), but it's a good-enough
          approximation.  */
@@ -958,17 +938,13 @@ load_pdump (int argc, char **argv, char *dump_file)
   return argv[0];
 #else
 
-#ifdef MSDOS
-  const char *const suffix = ".dmp";
-#else /* !MSDOS */
   const char *const suffix = ".pdmp";
-#endif /* !MSDOS */
   int result;
   char *emacs_executable = argv[0];
   ptrdiff_t hexbuf_size;
   char *hexbuf;
   const char *strip_suffix =
-#if defined DOS_NT || defined CYGWIN
+#if defined WINDOWSNT || defined CYGWIN
     ".exe"
 #else
     NULL
@@ -1122,7 +1098,7 @@ load_pdump (int argc, char **argv, char *dump_file)
 	  xfree (dump_file);
 	  dump_file = xmalloc (needed);
 	}
-#ifdef DOS_NT
+#ifdef WINDOWSNT
       ptrdiff_t argv0_len = strlen (argv0_base);
       if (argv0_len >= 4
 	  && c_strcasecmp (argv0_base + argv0_len - 4, ".exe") == 0)
@@ -1636,11 +1612,6 @@ android_emacs_init (int argc, char **argv, char *dump_file)
 
 #endif	/* not SYSTEM_MALLOC */
 
-#ifdef MSDOS
-  set_binary_mode (STDIN_FILENO, O_BINARY);
-  fflush (stdout);
-  set_binary_mode (STDOUT_FILENO, O_BINARY);
-#endif /* MSDOS */
 
   /* Set locale, so that initial error messages are localized properly.
      However, skip this if LC_ALL is "C", as it's not needed in that case.  */
@@ -1762,7 +1733,7 @@ android_emacs_init (int argc, char **argv, char *dump_file)
 
   if (daemon_type > 0)
     {
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       if (daemon_type == 2)
         {
           /* Start as a background daemon: fork a new child process which
@@ -1931,10 +1902,10 @@ Using an Emacs configured with --with-x-toolkit=lucid does not have this problem
 		   w32_strerror (0));
           exit (1);
         }
-#else /* MSDOS */
+#else
       fputs ("This platform does not support daemon mode.\n", stderr);
       exit (1);
-#endif /* MSDOS */
+#endif
       if (dname_arg)
 	daemon_name = xstrdup (dname_arg);
     }
@@ -2147,15 +2118,6 @@ Using an Emacs configured with --with-x-toolkit=lucid does not have this problem
      except when building temacs
      because the -d argument has not been skipped in skip_args.  */
 
-#ifdef MSDOS
-  /* Call early 'cause init_environment needs it.  */
-  init_dosfns ();
-  /* Set defaults for several environment variables.  */
-  if (initialized)
-    init_environment (argc, argv, skip_args);
-  else
-    tzset ();
-#endif /* MSDOS */
 
 #ifdef HAVE_KQUEUE
   globals_of_kqueue ();
@@ -2411,12 +2373,6 @@ Using an Emacs configured with --with-x-toolkit=lucid does not have this problem
       syms_of_w32select ();
 #endif
 
-#ifdef MSDOS
-      syms_of_xmenu ();
-      syms_of_dosfns ();
-      syms_of_msdos ();
-      syms_of_win16select ();
-#endif	/* MSDOS */
 
 #ifdef HAVE_NS
       syms_of_nsterm ();
@@ -2621,15 +2577,6 @@ Using an Emacs configured with --with-x-toolkit=lucid does not have this problem
   safe_run_hooks (Qafter_pdump_load_hook);
 #endif
 
-#if defined HAVE_ANDROID && !defined ANDROID_STUBIFY && 0
-  /* This comes very late in the startup process because it requires
-     most of lisp/international to be loaded.  This approach doesn't
-     work because normal-top-level runs and creates the initial frame
-     before fonts are initialized.  So this is done in
-     normal-top-level instead.  */
-  Vtop_level = list3 (Qprogn, Vtop_level,
-		      list1 (Qandroid_enumerate_fonts));
-#endif
 
   /* Enter editor command loop.  This never returns.  */
   set_initial_minibuffer_mode ();
@@ -3110,7 +3057,7 @@ shut_down_emacs (int sig, Lisp_Object stuff)
   Vinhibit_redisplay = Qt;
 
   /* If we are controlling the terminal, reset terminal modes.  */
-#if !defined DOS_NT && !(defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
+#if !defined WINDOWSNT && !(defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
   pid_t tpgrp = tcgetpgrp (STDIN_FILENO);
   if (tpgrp != -1 && tpgrp == getpgrp ())
     {
@@ -3170,9 +3117,6 @@ shut_down_emacs (int sig, Lisp_Object stuff)
       check_message_stack ();
     }
 
-#ifdef MSDOS
-  dos_cleanup ();
-#endif
 
 #ifdef HAVE_NS
   ns_term_shutdown (sig);
@@ -3302,13 +3246,12 @@ decode_env_path (const char *evarname, const char *defalt, bool empty)
       defaulted = 1;
 #endif
     }
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* Ensure values from the environment use the proper directory separator.  */
   if (path)
     {
       char *path_copy;
 
-#ifdef WINDOWSNT
       char *path_utf8, *q, *d;
       int cnv_result;
 
@@ -3339,10 +3282,6 @@ decode_env_path (const char *evarname, const char *defalt, bool empty)
 	  d[-1] = '\0';	/* remove last semi-colon and null-terminate PATH */
       } while (q);
       path_copy = path_utf8;
-#else  /* MSDOS */
-      path_copy = alloca (strlen (path) + 1);
-      strcpy (path_copy, path);
-#endif
       dostounix_filename (path_copy);
       path = path_copy;
     }
@@ -3505,7 +3444,6 @@ Special values:
   `gnu/linux'    compiled for a GNU/Linux system.
   `gnu/kfreebsd' compiled for a GNU system with a FreeBSD kernel.
   `darwin'       compiled for Darwin (GNU-Darwin, macOS, ...).
-  `ms-dos'       compiled as an MS-DOS application.
   `windows-nt'   compiled as a native W32 application.
   `cygwin'       compiled using the Cygwin library.
   `haiku'        compiled for a Haiku system.
@@ -3565,7 +3503,7 @@ The value is nil if that directory's name is not known.  */);
   DEFVAR_LISP ("installation-directory", Vinstallation_directory,
 	       doc: /* A directory within which to look for the `lib-src' and `etc' directories.
 In an installed Emacs, this is normally nil.  It is non-nil if
-both `lib-src' (on MS-DOS, `info') and `etc' directories are found
+both `lib-src' and `etc' directories are found
 within the variable `invocation-directory' or its parent.  For example,
 this is the case when running an uninstalled Emacs executable from its
 build directory.  */);

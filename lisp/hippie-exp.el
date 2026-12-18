@@ -488,7 +488,7 @@ otherwise."
 	  t))))
 
 (defvar he-file-name-chars
-  (cond ((memq system-type '(ms-dos windows-nt cygwin))
+  (cond ((memq system-type '(windows-nt cygwin))
 	 "-a-zA-Z0-9_/.,~^#$+=:\\\\")
 	(t			    ;; More strange file formats ?
 	 "-a-zA-Z0-9_/.,~^#$+="))
@@ -505,16 +505,8 @@ otherwise."
 ;; Thanks go to David Hughes <ukchugd@ukpmr.cs.philips.nl> who
 ;; helped to make it work on PC.
 (defun he-concat-directory-file-name (dir-part name-part)
-  "Try to slam together two parts of a file specification, system dependently."
-  (cond ((null dir-part) name-part)
-	((eq system-type 'ms-dos)
-	 (if (and (string-search "\\" dir-part)
-		  (not (string-search "/" dir-part))
-		  (= (aref name-part (1- (length name-part))) ?/))
-	     (aset name-part (1- (length name-part)) ?\\))
-	 (concat dir-part name-part))
-	(t
-	 (concat dir-part name-part))))
+  "Join DIR-PART and NAME-PART, allowing a nil directory."
+  (concat dir-part name-part))
 
 (defun try-complete-lisp-symbol (old)
   "Try to complete word as an Emacs Lisp symbol.

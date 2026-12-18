@@ -482,25 +482,6 @@ or `Info-virtual-nodes'."
 
 
 (defvar Info-suffix-list
-  ;; The MS-DOS list should work both when long file names are
-  ;; supported (Windows 9X), and when only 8+3 file names are available.
-  (if (eq system-type 'ms-dos)
-      '( (".gz"       . "gunzip")
-	 (".z"        . "gunzip")
-	 (".bz2"      . ("bzip2" "-dc"))
-	 (".inz"      . "gunzip")
-	 (".igz"      . "gunzip")
-	 (".info.Z"   . "gunzip")
-	 (".info.gz"  . "gunzip")
-	 ("-info.Z"   . "gunzip")
-	 ("-info.gz"  . "gunzip")
-	 ("/index.gz" . "gunzip")
-	 ("/index.z"  . "gunzip")
-	 (".inf"      . nil)
-	 (".info"     . nil)
-	 ("-info"     . nil)
-	 ("/index"    . nil)
-	 (""          . nil))
     '( (".info.Z"    . "uncompress")
        (".info.Y"    . "unyabba")
        (".info.gz"   . "gunzip")
@@ -536,7 +517,7 @@ or `Info-virtual-nodes'."
        (".xz"        . "unxz")
        (".zst"       . ("zstd" "-dc"))
        (".lz"        . ("lzip" "-dc"))
-       (""           . nil)))
+       (""           . nil))
   "List of file name suffixes and associated decoding commands.
 Each entry should be (SUFFIX . STRING); the file is given to
 the command as standard input.
@@ -548,29 +529,6 @@ If STRING is nil, no decoding is done.
 Because the SUFFIXes are tried in order, the empty string should
 be last in the list.")
 
-;; Concatenate SUFFIX onto FILENAME.  SUFFIX should start with a dot.
-;; First, on MS-DOS with no long file names support, delete some of
-;; the extension in FILENAME to make room.
-(defun info-insert-file-contents-1 (filename suffix lfn)
-  (if lfn	; long file names are supported
-      (concat filename suffix)
-    (let* ((sans-exts (file-name-sans-extension filename))
-	   ;; How long is the extension in FILENAME (not counting the dot).
-	   (ext-len (max 0 (- (length filename) (length sans-exts) 1)))
-	   ext-left)
-      ;; SUFFIX starts with a dot.  If FILENAME already has one,
-      ;; get rid of the one in SUFFIX (unless suffix is empty).
-      (or (and (<= ext-len 0)
-	       (not (eq (aref filename (1- (length filename))) ?.)))
-	  (= (length suffix) 0)
-	  (setq suffix (substring suffix 1)))
-      ;; How many chars of that extension should we keep?
-      (setq ext-left (min ext-len (max 0 (- 3 (length suffix)))))
-      ;; Get rid of the rest of the extension, and add SUFFIX.
-      (concat (substring filename 0 (- (length filename)
-				       (- ext-len ext-left)))
-	      suffix))))
-
 (defun info-file-exists-p (filename)
   (and (file-exists-p filename)
        (not (file-directory-p filename))))
@@ -580,11 +538,6 @@ be last in the list.")
 Do the right thing if the file has been compressed or zipped."
   (let* ((tail Info-suffix-list)
 	 (jka-compr-verbose nil)
-	 (lfn (if (fboundp 'msdos-long-file-names)
-		  (msdos-long-file-names)
-		t))
-	 (check-short (and (fboundp 'msdos-long-file-names)
-			   lfn))
 	 fullname decoder done)
     (if (info-file-exists-p filename)
 	;; FILENAME exists--see if that name contains a suffix.
@@ -599,21 +552,12 @@ Do the right thing if the file has been compressed or zipped."
 		decoder (cdr (car tail))))
       ;; Try adding suffixes to FILENAME and see if we can find something.
       (while (and tail (not done))
-	(setq fullname (info-insert-file-contents-1 filename
-						    (car (car tail)) lfn))
+	(setq fullname (concat filename (caar tail)))
 	(if (info-file-exists-p fullname)
 	    (setq done t
 		  ;; If we found a file with a suffix, set DECODER
 		  ;; according to the suffix.
-		  decoder (cdr (car tail)))
-	  ;; When the MS-DOS port runs on Windows, we need to check
-	  ;; the short variant of a long file name as well.
-	  (when check-short
-	    (setq fullname (info-insert-file-contents-1 filename
-							(car (car tail)) nil))
-	    (if (info-file-exists-p fullname)
-		(setq done t
-		      decoder (cdr (car tail))))))
+		  decoder (cdr (car tail))))
 	(setq tail (cdr tail)))
       (or tail
 	  (error "Can't find %s or any compressed version of it" filename)))
@@ -984,25 +928,13 @@ find a node."
 	  (setq temp-downcase
 		(expand-file-name (downcase filename) (car dirs)))
 	  ;; Try several variants of specified name.
-	  (let ((suffix-list Info-suffix-list)
-		(lfn (if (fboundp 'msdos-long-file-names)
-			 (msdos-long-file-names)
-		       t)))
+	  (let ((suffix-list Info-suffix-list))
 	    (while (and suffix-list (not found))
-	      (cond ((info-file-exists-p
-		      (info-insert-file-contents-1
-		       temp (car (car suffix-list)) lfn))
-		     (setq found temp))
-		    ((info-file-exists-p
-		      (info-insert-file-contents-1
-		       temp-downcase (car (car suffix-list)) lfn))
-		     (setq found temp-downcase))
-		    ((and (fboundp 'msdos-long-file-names)
-			  lfn
-			  (info-file-exists-p
-			   (info-insert-file-contents-1
-			    temp (car (car suffix-list)) nil)))
-		     (setq found temp)))
+	      (let ((suffix (caar suffix-list)))
+		(cond ((info-file-exists-p (concat temp suffix))
+		       (setq found temp))
+		      ((info-file-exists-p (concat temp-downcase suffix))
+		       (setq found temp-downcase))))
 	      (setq suffix-list (cdr suffix-list))))
 	  (setq dirs (cdr dirs))))
       (if found

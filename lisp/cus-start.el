@@ -208,11 +208,11 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	     ;; simpler to just use #ifdefs in coding.c.
 	     (eol-mnemonic-unix mule string nil
 				:standard
-				(if (memq system-type '(ms-dos windows-nt))
+				(if (eq system-type 'windows-nt)
 				    "(Unix)" ":"))
 	     (eol-mnemonic-dos mule string nil
 			       :standard
-			       (if (memq system-type '(ms-dos windows-nt))
+			       (if (eq system-type 'windows-nt)
 				   "\\" "(DOS)"))
 	     (eol-mnemonic-mac mule string nil
 			       :standard "(Mac)")
@@ -250,12 +250,6 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
                                   (const :tag "\\='Straight\\=' quotes" straight)
                                   (const :tag "\\=`Grave\\=' quotes (no translation)" grave)))
 
-             ;; dosfns.c
-	     (dos-display-scancodes display boolean)
-	     (dos-hyper-key keyboard integer)
-	     (dos-super-key keyboard integer)
-	     (dos-keypad-mode keyboard integer)
-
 	     ;; editfns.c
 	     (user-full-name mail string)
 	     ;; emacs.c
@@ -289,7 +283,7 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	       ;; more robustly (cf set_local_socket in emacsclient.c).
 	       ;; It could be used elsewhere, eg Fcall_process_region,
 	       ;; server-socket-dir.  See bug#7135.
-	       (cond ((memq system-type '(ms-dos windows-nt))
+	       (cond ((eq system-type 'windows-nt)
 		      (or (getenv "TEMP") (getenv "TMPDIR") (getenv "TMP")
 			  "c:/temp"))
 		     ((eq system-type 'darwin)
@@ -472,8 +466,8 @@ Leaving \"Default\" unchecked is equivalent with specifying a default of
 	     (read-buffer-function minibuffer
 				   (choice (const nil)
 					   function))
-	     ;; msdos.c
-	     (dos-unsupported-char-glyph display integer)
+
+
 	     ;; nsterm.m
 	     (ns-control-modifier
 	      ns
@@ -902,16 +896,12 @@ since it could result in memory overflow and make Emacs crash."
 	       ;; irrelevant to this platform.
                (let ((sym-name (symbol-name symbol)))
 		 (cond
-		  ((string-prefix-p "dos-" sym-name)
-                   (eq system-type 'ms-dos))
 		  ((string-prefix-p "w32-" sym-name)
                    (eq system-type 'windows-nt))
 		  ((string-prefix-p "ns-" sym-name)
 		   (featurep 'ns))
                   ((string-prefix-p "haiku-" sym-name)
                    (featurep 'haiku))
-                  ((eq symbol 'process-error-pause-time)
-                   (not (eq system-type 'ms-dos)))
                   ((eq symbol 'x-gtk-use-native-input)
                    (and (featurep 'x)
                         (featurep 'gtk)))

@@ -46,7 +46,7 @@ Must produce output compatible with Unix's diff3 program."
 (fset 'ediff-set-actual-diff-options (lambda () nil))
 
 (defcustom ediff-shell
-  (cond ((memq system-type '(ms-dos windows-nt))
+  (cond ((eq system-type 'windows-nt)
 	 shell-file-name) ; no standard name on MS-DOS
 	(t  "sh")) ; UNIX
   "The shell used to run diff and patch.
@@ -73,7 +73,7 @@ are `-I REGEXP', to ignore changes whose lines match the REGEXP."
   (ediff-set-actual-diff-options))
 
 (defcustom ediff-diff-options
-  (if (memq system-type '(ms-dos windows-nt)) "--binary" "")
+  (if (eq system-type 'windows-nt) "--binary" "")
   "Options to pass to `ediff-diff-program'.
 If Unix diff is used as `ediff-diff-program',
 then a useful option is `-w', to ignore space.
@@ -1134,7 +1134,7 @@ The PROGRAM output is sent to BUFFER, which must be a live buffer
 object.
 
 The PROGRAM is executed asynchronously unless `system-type' is
-`windows-nt' or `ms-dos', or SYNCH is non-nil.
+`windows-nt', or SYNCH is non-nil.
 
 OPTIONS is a string of space-separated options to pass to PROGRAM.  It
 may be a blank string.
@@ -1171,7 +1171,7 @@ are ignored."
           ;; default-directory may be on some remote machine
           ;; (e.g. accessed via Tramp or url-handler) or a non-existing dir.
           (setq default-directory "/")
-          (if (or (memq system-type '(ms-dos windows-nt))
+          (if (or (eq system-type 'windows-nt)
                   synch)
               ;; In Windows do it synchronously, since Windows doesn't let us
               ;; delete files used by other processes. Thus, in ediff-buffers

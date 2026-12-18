@@ -2508,7 +2508,7 @@ mapped to mostly alphanumerics for safety."
                   ;; any Bcc).
 		  (when fcc
                     (let ((coding-system-for-write
-			   (if (and (memq system-type '(ms-dos windows-nt))
+			   (if (and (eq system-type 'windows-nt)
 				    feedmail-force-binary-write)
 			       'no-conversion
 			     coding-system-for-write)))

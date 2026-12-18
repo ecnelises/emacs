@@ -266,7 +266,7 @@ Otherwise, look for `movemail' in the directories in
 	  ;; https://lists.gnu.org/r/bug-gnu-emacs/2008-02/msg00087.html
 	  (let ((progname (expand-file-name
 			   (concat movemail-program-name
-				   (if (memq system-type '(ms-dos windows-nt))
+				   (if (eq system-type 'windows-nt)
 				       ".exe")) dir)))
 	    (when (and (not (file-directory-p progname))
 		       (file-executable-p progname))
@@ -1981,7 +1981,7 @@ Value is the size of the newly read mail after conversion."
 		    ;; in case of multiple inboxes that need moving.
 		    (concat ".newmail-"
 			    (file-name-nondirectory
-			     (if (memq system-type '(windows-nt cygwin ms-dos))
+			     (if (memq system-type '(windows-nt cygwin))
 				 ;; cannot have colons in file name
 				 (string-replace ":" "-" file)
 			       file)))

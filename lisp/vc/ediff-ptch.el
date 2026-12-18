@@ -55,8 +55,7 @@ case the default value for this variable should be changed."
 
 ;; the default backup extension
 (defconst ediff-default-backup-extension
-  (if (eq system-type 'ms-dos)
-      "_orig" ".orig"))
+  ".orig")
 
 
 (defcustom ediff-backup-extension ediff-default-backup-extension

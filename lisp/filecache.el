@@ -197,7 +197,7 @@ should be t."
   :type 'string)
 
 (defcustom file-cache-completion-ignore-case
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       t
      completion-ignore-case)
   "If non-nil, file-cache completion should ignore case.
@@ -205,7 +205,7 @@ Defaults to the value of `completion-ignore-case'."
   :type 'boolean)
 
 (defcustom file-cache-case-fold-search
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       t
     case-fold-search)
   "If non-nil, file-cache completion should ignore case.
@@ -213,7 +213,7 @@ Defaults to the value of `case-fold-search'."
   :type 'boolean)
 
 (defcustom file-cache-ignore-case
-  (not (not (memq system-type '(ms-dos windows-nt cygwin))))
+  (not (not (memq system-type '(windows-nt cygwin))))
   "Non-nil means ignore case when checking completions in the file cache.
 Defaults to nil on DOS and Windows, and t on other systems."
   :type 'boolean)

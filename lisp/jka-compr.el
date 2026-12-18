@@ -98,7 +98,7 @@ NOTE: Not used in MS-DOS and Windows systems."
   :group 'jka-compr)
 
 (defvar jka-compr-use-shell
-  (not (memq system-type '(ms-dos windows-nt))))
+  (not (eq system-type 'windows-nt)))
 
 (defvar-local jka-compr-really-do-compress nil
   "Non-nil in a buffer whose visited file was uncompressed on visiting it.

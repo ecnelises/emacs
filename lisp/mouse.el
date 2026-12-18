@@ -3799,8 +3799,7 @@ is copied instead of being cut."
 ;; By binding these to down-going events, we let the user use the up-going
 ;; event to make the selection, saving a click.
 (global-set-key [C-down-mouse-1] #'mouse-buffer-menu)
-(if (not (eq system-type 'ms-dos))
-    (global-set-key [S-down-mouse-1] #'mouse-appearance-menu))
+(global-set-key [S-down-mouse-1] #'mouse-appearance-menu)
 ;; C-down-mouse-2 is bound in facemenu.el.
 (global-set-key [C-down-mouse-3]
   `(menu-item "Menu Bar" ignore

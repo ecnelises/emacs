@@ -415,7 +415,7 @@ As a special case, if PATHS is nil then replace it by calling
   ;; Based on suggestions by Jari Aalto and Eli Zaretskii.
   ;; parse-colon-path returns nil for a null path component and
   ;; an empty substring of MANPATH denotes the default list.
-  (if (memq system-type '(windows-nt ms-dos))
+  (if (eq system-type 'windows-nt)
       (cond ((null paths)
 	     (mapcar #'woman-Cyg-to-Win (woman-parse-man.conf)))
 	    ((string-search ";" paths)
@@ -665,7 +665,7 @@ Microsoft platforms.  Its purpose is to avoid `cat?', `.', `..', etc."
   :group 'woman-interface)
 
 (defcustom woman-path
-  (if (eq system-type 'ms-dos) '("$DJDIR/info" "$DJDIR/man/cat[1-9onlp]"))
+  nil
   "List of SPECIFIC DIRECTORIES to search for UN*X manual files.
 For example
 
@@ -1382,7 +1382,7 @@ Any UN*X-style environment variables are evaluated first."
   ;; including `.' and `..', so remove any trailing / !!!
   (if (string= (substring dir -1) "/")
       (setq dir (substring dir 0 -1)))
-  (if (memq system-type '(windows-nt ms-dos cygwin)) ; what else?
+  (if (memq system-type '(windows-nt cygwin)) ; what else?
       ;; Match capitalization used by `file-name-directory':
       (setq dir (concat (file-name-directory dir)
 			(file-name-nondirectory dir))))

@@ -99,7 +99,7 @@ Use `$$' to insert a single dollar sign."
   (substitute-env-vars filename
                        ;; How 'bout we lookup other tables than the env?
                        ;; E.g. we could accept bookmark names as well!
-                       (if (memq system-type '(windows-nt ms-dos))
+                       (if (eq system-type 'windows-nt)
                            (lambda (var) (getenv (upcase var)))
                          t)))
 

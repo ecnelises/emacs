@@ -1772,8 +1772,6 @@ keymap.")
                   (define-key map vec1 #'self-insert-command)
                   (setq from (1+ from))))))
       (funcall f #o040 #o0177)
-      (when (eq system-type 'ms-dos)      ;FIXME: Why?
-        (funcall f #o0200 #o0240))
       (funcall f #o0240 #o0400))
 
     (define-key map "\C-a" #'beginning-of-line)
@@ -4692,21 +4690,6 @@ according to POSIX shell quoting rules, regardless of the
 system's shell."
   (declare (important-return-value t))
   (cond
-   ((and (not posix) (eq system-type 'ms-dos))
-    ;; Quote using double quotes, but escape any existing quotes in
-    ;; the argument with backslashes.
-    (let ((result "")
-          (start 0)
-          end)
-      (if (or (null (string-match "[^\"]" argument))
-              (< (match-end 0) (length argument)))
-          (while (string-match "[\"]" argument start)
-            (setq end (match-beginning 0)
-                  result (concat result (substring argument start end)
-                                 "\\" (substring argument end (1+ end)))
-                  start (1+ end))))
-      (concat "\"" result (substring argument start) "\"")))
-
    ((and (not posix) (eq system-type 'windows-nt) (w32-shell-dos-semantics))
 
     ;; First, quote argument so that CommandLineToArgvW will

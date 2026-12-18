@@ -167,7 +167,7 @@ are available (see Info node `(emacs)Document View')."
 
 (defcustom doc-view-ghostscript-program
   (cond
-   ((memq system-type '(windows-nt ms-dos))
+   ((eq system-type 'windows-nt)
     (cond
      ;; Windows Ghostscript
      ((executable-find "gswin64c") "gswin64c")

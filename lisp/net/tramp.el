@@ -6800,7 +6800,7 @@ If FILENAME is remote, a file name handler is called."
 		   #'tramp-crypt-file-name-handler #'tramp-file-name-handler)
 	       #'tramp-set-file-uid-gid filename uid gid)
     ;; On W32 systems, "chown" does not work.
-    (unless (memq system-type '(ms-dos windows-nt))
+    (unless (eq system-type 'windows-nt)
       (let ((uid (or (and (natnump uid) uid) (tramp-get-local-uid 'integer)))
 	    (gid (or (and (natnump gid) gid) (tramp-get-local-gid 'integer))))
 	(tramp-call-process

@@ -215,7 +215,7 @@ This function is called by `org-babel-execute-src-block'."
 		    "gnuplot \"%s\""
 		    (org-babel-process-file-name
 		     script-file
-		     (if (member system-type '(cygwin windows-nt ms-dos))
+		     (if (member system-type '(cygwin windows-nt))
 			 t nil))))))
         (with-temp-buffer
           (insert (concat body "\n"))

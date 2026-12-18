@@ -1024,7 +1024,7 @@ See `org-odt--build-date-styles' for implementation details."
     (let* ((--quote-file-name
 	    ;; This is shamelessly stolen from `archive-zip-extract'.
 	    (lambda (name)
-	      (if (or (not (memq system-type '(windows-nt ms-dos)))
+	      (if (or (not (eq system-type 'windows-nt))
 		      (and (boundp 'w32-quote-process-args)
 			   (null w32-quote-process-args)))
 		  (shell-quote-argument name)

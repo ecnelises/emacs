@@ -203,7 +203,7 @@ and %v which is replaced by the tag value."
 
 (defun image-dired--file-URI (file)
   ;; https://en.wikipedia.org/wiki/File_URI_scheme
-  (if (memq system-type '(windows-nt ms-dos))
+  (if (eq system-type 'windows-nt)
       (concat "/" file)
     file))
 
@@ -213,7 +213,7 @@ and %v which is replaced by the tag value."
    ;; MS-Windows has an incompatible 'convert' command.  Make sure this
    ;; is the one we expect, from ImageMagick.  FIXME: Should we do this
    ;; also on systems other than MS-Windows?
-   ((and (memq system-type '(windows-nt cygwin ms-dos))
+   ((and (memq system-type '(windows-nt cygwin))
          (member (downcase (file-name-nondirectory cmd))
                  '("convert" "convert.exe")))
     (with-temp-buffer

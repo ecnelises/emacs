@@ -46,10 +46,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "blockinput.h"
 #include "syssignal.h"
 #include "sysstdio.h"
-#ifdef MSDOS
-#include "msdos.h"
-static int been_here = -1;
-#endif
 
 #ifdef USE_X_TOOLKIT
 #include "../lwlib/lwlib.h"
@@ -177,7 +173,7 @@ tty_end_sync_output (Lisp_Object object)
 bool
 tty_sync_output_p (struct frame *f)
 {
-#if !defined DOS_NT && !defined HAVE_ANDROID
+#if !defined WINDOWSNT && !defined HAVE_ANDROID
   return (FRAME_TERMCAP_P (f) && FRAME_TTY (f)->output
           && !NILP (CDR_SAFE (assq_no_quit (Qtty_synchronized_output,
                                            FRAME_TERMINAL (f)->param_alist))));
@@ -896,7 +892,7 @@ tty_write_glyphs_1 (struct frame *f, struct glyph *string, int len)
   cmcheckmagic (tty);
 }
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 
 static void
 tty_write_glyphs_with_face (struct frame *f, struct glyph *string,
@@ -1366,7 +1362,7 @@ struct fkey_table
   const char *cap, *name;
 };
 
-#if !defined DOS_NT && !defined HAVE_ANDROID
+#if !defined WINDOWSNT && !defined HAVE_ANDROID
   /* Termcap capability names that correspond directly to X keysyms.
      Some of these (marked "terminfo") aren't supplied by old-style
      (Berkeley) termcap entries.  They're listed in X keysym order;
@@ -1594,7 +1590,7 @@ term_get_fkeys_1 (void)
 
   return Qnil;
 }
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
 
 
 
@@ -2141,7 +2137,7 @@ TERMINAL does not refer to a text terminal.  */)
   return make_fixnum (t ? t->display_info.tty->TN_max_colors : 0);
 }
 
-#if !defined MSDOS && !defined HAVE_ANDROID
+#if !defined HAVE_ANDROID
 
 /* Save the detected capabilities once, then use the terminal's own
    copies for both the initial mode and subsequent restores.  */
@@ -2168,7 +2164,7 @@ tty_save_colors (struct tty_display_info *tty)
   tty_restore_colors (tty);
 }
 
-#if defined TERMINFO && !defined DOS_NT
+#if defined TERMINFO && !defined WINDOWSNT
 static void
 tty_direct_colors (struct tty_display_info *tty)
 {
@@ -2218,7 +2214,7 @@ tty_setup_colors (struct tty_display_info *tty, int mode)
 	tty->TN_max_colors = 8;
 	tty->TN_no_color_video = 0;
 	break;
-#if defined TERMINFO && !defined DOS_NT
+#if defined TERMINFO && !defined WINDOWSNT
       case 256:
         tty->TS_orig_pair = "\033[39;49m";
         tty->TS_set_foreground = "\033[38;5;%p1%dm";
@@ -2287,7 +2283,7 @@ set_tty_color_mode (struct tty_display_info *tty, struct frame *f)
     }
 }
 
-#endif /* !MSDOS && !HAVE_ANDROID */
+#endif /* !HAVE_ANDROID */
 
 char *
 tty_type_name (Lisp_Object terminal)
@@ -2400,11 +2396,9 @@ A suspended tty may be resumed by calling `resume-tty' on it.  */)
       reset_sys_modes (t->display_info.tty);
       delete_keyboard_wait_descriptor (fileno (f));
 
-#ifndef MSDOS
       if (f != t->display_info.tty->output)
         emacs_fclose (t->display_info.tty->output);
       emacs_fclose (f);
-#endif /* !MSDOS */
 
       t->display_info.tty->input = 0;
       t->display_info.tty->output = 0;
@@ -2460,10 +2454,6 @@ frame's terminal). */)
       if (get_named_terminal (t->display_info.tty->name))
         error ("Cannot resume display while another display is active on the same device");
 
-#ifdef MSDOS
-      t->display_info.tty->output = stdout;
-      t->display_info.tty->input  = stdin;
-#else  /* !MSDOS */
       fd = emacs_open (t->display_info.tty->name, O_RDWR | O_NOCTTY, 0);
       t->display_info.tty->input = t->display_info.tty->output
 	= fd < 0 ? 0 : emacs_fdopen (fd, "w+");
@@ -2479,7 +2469,6 @@ frame's terminal). */)
 
       if (!O_IGNORE_CTTY && strcmp (t->display_info.tty->name, dev_tty) != 0)
         dissociate_if_controlling_tty (fd);
-#endif /* MSDOS */
 
       add_keyboard_wait_descriptor (fd);
 
@@ -2520,7 +2509,7 @@ frame's terminal). */)
 
 #ifndef HAVE_ANDROID
 
-#if defined EMACS_CORE && !defined DOS_NT
+#if defined EMACS_CORE && !defined WINDOWSNT
 DEFUN ("tty-kitty-keyboard-mode", Ftty_kitty_keyboard_mode,
        Stty_kitty_keyboard_mode, 0, 2, "P", doc: /* Toggle Kitty keyboard disambiguation on TTY.
 With a positive prefix argument ARG enable it, otherwise disable it.
@@ -2596,7 +2585,7 @@ A value of zero means TTY uses the system's default value.  */)
 			       Mouse
  ***********************************************************************/
 
-#if !defined DOS_NT && !defined HAVE_ANDROID
+#if !defined WINDOWSNT && !defined HAVE_ANDROID
 
 /* Implementation of draw_row_with_mouse_face for TTY/GPM and macOS.  */
 
@@ -3035,7 +3024,7 @@ DEFUN ("gpm-mouse-stop", Fgpm_mouse_stop, Sgpm_mouse_stop,
 			       Menus
  ***********************************************************************/
 
-#if !defined (MSDOS) && !defined HAVE_ANDROID
+#if !defined HAVE_ANDROID
 
 /* TTY menu implementation and main ideas are borrowed from msdos.c.
 
@@ -4152,11 +4141,11 @@ tty_menu_show (struct frame *f, int x, int y, int menuflags,
   return SAFE_FREE_UNBIND_TO (specpdl_count, entry);
 }
 
-#endif	/* !MSDOS && !defined HAVE_ANDROID */
+#endif	/* !defined HAVE_ANDROID */
 
 
 
-#if !defined MSDOS && !defined HAVE_ANDROID
+#if !defined HAVE_ANDROID
 
 /***********************************************************************
 			    Initialization
@@ -4187,21 +4176,6 @@ tty_free_frame_resources (struct frame *f)
   free_frame_faces (f);
   xfree (f->output_data.tty);
 
-  /* Deleting a child frame means we have to thoroughly redisplay its
-     root frame to make sure the child disappears from the display.  */
-  if (FRAME_PARENT_FRAME (f))
-    SET_FRAME_GARBAGED (root_frame (f));
-}
-
-#elif defined MSDOS
-
-/* Delete frame F's face cache.  */
-
-static void
-tty_free_frame_resources (struct frame *f)
-{
-  eassert (is_tty_frame (f));
-  free_frame_faces (f);
   /* Deleting a child frame means we have to thoroughly redisplay its
      root frame to make sure the child disappears from the display.  */
   if (FRAME_PARENT_FRAME (f))
@@ -4275,11 +4249,7 @@ set_tty_hooks (struct terminal *terminal)
   terminal->reset_terminal_modes_hook = &tty_reset_terminal_modes;
   terminal->set_terminal_modes_hook = &tty_set_terminal_modes;
   terminal->update_end_hook = &tty_update_end;
-#ifdef MSDOS
-  terminal->menu_show_hook = &x_menu_show;
-#else
   terminal->menu_show_hook = &tty_menu_show;
-#endif
   terminal->set_terminal_window_hook = &tty_set_terminal_window;
   terminal->defined_color_hook = &tty_defined_color; /* xfaces.c */
   terminal->read_socket_hook = &tty_read_avail_input; /* keyboard.c */
@@ -4340,7 +4310,7 @@ init_tty (const char *name, const char *terminal_type, bool must_succeed)
 #else
   struct tty_display_info *tty = NULL;
   struct terminal *terminal = NULL;
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   char *area;
   char **address = &area;
   int status;
@@ -4355,7 +4325,7 @@ init_tty (const char *name, const char *terminal_type, bool must_succeed)
 
   if (name == NULL)
     name = dev_tty;
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   if (!strcmp (name, dev_tty))
     ctty = 1;
 #endif
@@ -4370,15 +4340,7 @@ init_tty (const char *name, const char *terminal_type, bool must_succeed)
     return terminal;
 
   terminal = create_terminal (output_termcap, NULL);
-#ifdef MSDOS
-  if (been_here > 0)
-    maybe_fatal (0, 0, "Attempt to create another terminal %s", "",
-		 name, "");
-  been_here = 1;
-  tty = &the_only_display_info;
-#else
   tty = xzalloc (sizeof *tty);
-#endif
   tty->top_frame = Qnil;
   tty->next = tty_list;
   tty_list = tty;
@@ -4393,7 +4355,7 @@ init_tty (const char *name, const char *terminal_type, bool must_succeed)
   encode_terminal_dst_size = 0;
 
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   set_tty_hooks (terminal);
 
   {
@@ -4655,8 +4617,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
        Requires a single parameter, the color index.  */
     tty->TF_set_underline_color = "\x1b[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm";
 
-#else /* DOS_NT */
-#ifdef WINDOWSNT
+#else /* WINDOWSNT */
   {
     struct frame *f = XFRAME (selected_frame);
     int height, width;
@@ -4688,21 +4649,6 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
     tty->char_ins_del_ok = 1;
     baud_rate = 19200;
   }
-#else  /* MSDOS */
-  {
-    int height, width;
-    if (strcmp (terminal_type, "internal") == 0)
-      terminal->type = output_msdos_raw;
-    initialize_msdos_display (terminal);
-
-    get_tty_size (fileno (tty->input), &width, &height);
-    FrameCols (tty) = width;
-    FrameRows (tty) = height;
-    tty->char_ins_del_ok = 0;
-    tty->TN_max_colors = 16;  /* Must be non-zero for tty-display-color-p.  */
-    init_baud_rate (fileno (tty->input));
-  }
-#endif	/* MSDOS */
   tty->output = stdout;
   tty->input = stdin;
   /* The following two are inaccessible from w32console.c.  */
@@ -4725,7 +4671,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
      don't think we're losing anything by turning it off.  */
   tty->line_ins_del_ok = 0;
 
-#endif	/* DOS_NT */
+#endif	/* WINDOWSNT */
 
 #ifdef HAVE_GPM
   terminal->mouse_position_hook = term_mouse_position;
@@ -4739,7 +4685,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
      prompt in the mini-buffer.  */
   if (current_kboard == initial_kboard)
     current_kboard = terminal->kboard;
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   term_get_fkeys (address, terminal->kboard);
 
   /* Get frame size from system, or else from termcap.  */
@@ -4870,7 +4816,7 @@ use the Bourne shell command 'TERM=...; export TERM' (C-shell:\n\
 
   init_baud_rate (fileno (tty->input));
 
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
 
   /* Init system terminal modes (RAW or CBREAK, etc.).  */
   init_sys_modes (tty);
@@ -5135,7 +5081,6 @@ tty_display_dimension (Lisp_Object frame, int *width, int *height)
       *height = FrameRows (FRAME_TTY (f));
       break;
     case output_x_window:
-    case output_msdos_raw:
     case output_w32:
     case output_ns:
     case output_pgtk:
@@ -5226,7 +5171,7 @@ non-nil to enable this optimization.  */);
   defsubr (&Ssuspend_tty);
   defsubr (&Sresume_tty);
 #ifndef HAVE_ANDROID
-#if defined EMACS_CORE && !defined DOS_NT
+#if defined EMACS_CORE && !defined WINDOWSNT
   defsubr (&Stty_kitty_keyboard_mode);
 #endif
   defsubr (&Stty__set_output_buffer_size);
@@ -5256,7 +5201,6 @@ non-nil to enable this optimization.  */);
   DEFSYM (Qtty_mode_set_strings, "tty-mode-set-strings");
   DEFSYM (Qtty_mode_reset_strings, "tty-mode-reset-strings");
 
-#ifndef MSDOS
   DEFSYM (Qtty_menu_next_item, "tty-menu-next-item");
   DEFSYM (Qtty_menu_prev_item, "tty-menu-prev-item");
   DEFSYM (Qtty_menu_next_menu, "tty-menu-next-menu");
@@ -5266,7 +5210,6 @@ non-nil to enable this optimization.  */);
   DEFSYM (Qtty_menu_exit, "tty-menu-exit");
   DEFSYM (Qtty_menu_mouse_movement, "tty-menu-mouse-movement");
   DEFSYM (Qtty_menu_navigation_map, "tty-menu-navigation-map");
-#endif
   DEFSYM (Qf0, "f0");
   DEFSYM (Qf10, "f10");
   DEFSYM (Qtty_set_up_initial_frame_faces,

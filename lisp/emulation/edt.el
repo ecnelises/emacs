@@ -1930,15 +1930,11 @@ created."
 (defun edt-emulation-on ()
   "Turn on EDT Emulation."
   (interactive)
-  ;; If using pc window system (MS-DOS), set terminal type to pc.
-  ;; If not a window system, get terminal type.
-  (if (eq window-system 'pc)
-      (setq edt-term "pc")
-    (if (not window-system)
-	(setq edt-term (getenv "TERM"))))
+  (unless window-system
+    (setq edt-term (getenv "TERM")))
   ;; Look for a terminal configuration file for this terminal type.
   ;; Otherwise, load the user's custom configuration file.
-  (if (or (not window-system) (memq window-system '(pc tty)))
+  (if (or (not window-system) (eq window-system 'tty))
       (progn
 	;; Load terminal-specific configuration file, if it exists for this
 	;; terminal type.  Note: All DEC VT series terminals are supported

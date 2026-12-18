@@ -2742,12 +2742,6 @@ The form should return either t or nil."
 
       (setq gnus-newsrc-options-n out))))
 
-(eval-and-compile
-  (defalias 'gnus-long-file-names
-    (if (fboundp 'msdos-long-file-names)
-      'msdos-long-file-names
-      (lambda () t))))
-
 (defun gnus-save-newsrc-file (&optional force)
   "Save .newsrc file.
 Use the group string names in `gnus-group-list' to pull info
@@ -2826,10 +2820,7 @@ values from `gnus-newsrc-hashtb', and write a new value of
 		;; Generate the name of a non-existent file.
 		(while (progn (setq working-file
                                     (format
-                                     (if (and (eq system-type 'ms-dos)
-                                              (not (gnus-long-file-names)))
-					 "%s#%d.tm#" ; MSDOS limits files to 8+3
-				       "%s#tmp#%d")
+                                     "%s#tmp#%d"
                                      working-dir (setq i (1+ i))))
                               (file-exists-p working-file)))
 

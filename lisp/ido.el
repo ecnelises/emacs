@@ -1279,7 +1279,7 @@ Only used if `ido-use-virtual-buffers' is non-nil.")
   (setq dir (or dir ido-current-directory))
   (or
    (string-equal "/" dir)
-   (and (memq system-type '(windows-nt ms-dos))
+   (and (eq system-type 'windows-nt)
 	(string-match "\\`[a-zA-Z]:[/\\]\\'" dir))
    (if ido-enable-tramp-completion
        (ido-is-tramp-root dir)
@@ -1331,7 +1331,7 @@ Only used if `ido-use-virtual-buffers' is non-nil.")
   (cond
    ((and (ido-is-root-directory dir)
 	 (or ido-enable-tramp-completion
-	     (memq system-type '(windows-nt ms-dos))))
+	     (eq system-type 'windows-nt)))
     nil)
    ((ido-is-unc-host dir)
     (ido-cache-unc-valid))
@@ -2110,7 +2110,7 @@ If INITIAL is non-nil, it specifies the initial input string."
 		    done t)
 	    (setq ido-set-default-item t)))
 
-	 ((string-match (if (memq system-type '(windows-nt ms-dos))
+	 ((string-match (if (eq system-type 'windows-nt)
 			    "\\`[a-zA-Z]:\\|[/\\][^/\\]"
 			  "/[^/]")
 			ido-selected)
@@ -4550,13 +4550,13 @@ For details of keybindings, see `ido-find-file'."
 		(ido-set-current-directory (file-name-directory exp))
 		(setq ido-text-init (file-name-nondirectory exp))
 		(setq refresh t))))
-	   ((and (memq system-type '(windows-nt ms-dos))
+	   ((and (eq system-type 'windows-nt)
 		 (string-equal (substring contents 1) ":/"))
 	    (ido-set-current-directory (file-name-directory contents))
 	    (setq refresh t))
 	   ((string-equal (substring contents -2 -1) "/")
 	    (ido-set-current-directory
-	     (if (memq system-type '(windows-nt ms-dos))
+	     (if (eq system-type 'windows-nt)
 		 (expand-file-name "/" ido-current-directory)
 	       "/"))
 	    (setq refresh t))

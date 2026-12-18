@@ -13,6 +13,10 @@ still runs Emacs Lisp and uses the conservative garbage collector.
 The optional Clang plugin checks selected pointer lifetimes across
 Lisp calls.  See EVOLUTION.md for the checks and their limits.
 
+This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
+Lisp bytecode and dump when upgrading.  Windows support and DOS
+line endings remain separate from the retired port.
+
 The C++23 Buffer API owns the versioned text of remote page drafts.
 Local Unicode buffers can keep their text solely in the same persistent
 Rope implementation.  They still track a logical gap.  Legacy callers
@@ -746,7 +750,6 @@ There are several subdirectories:
 'doc/lispref'   holds the source code for the Emacs Lisp reference manual.
 'doc/lispintro' holds the source code for the Introduction to Programming
                 in Emacs Lisp manual.
-'msdos'     holds configuration files for compiling Emacs under MS-DOS.
 'nextstep'  holds instructions and some other files for compiling the
             Nextstep port of Emacs, for GNUstep and macOS Cocoa.
 'nt'        holds code and documentation for building Emacs on MS-Windows.

@@ -96,7 +96,7 @@
 ;; (defadvice dired-make-relative (before set-no-error activate)
 ;;   "For locate mode and Windows, don't return errors"
 ;;   (if (and (derived-mode-p 'locate-mode)
-;; 	   (memq system-type '(windows-nt ms-dos)))
+;; 	   (eq system-type 'windows-nt))
 ;;       (ad-set-arg 2 t)
 ;;     ))
 ;;

@@ -110,7 +110,7 @@ it up to them."
 		     (concat "/" (or user "anonymous") "@" site ":" file))
 		    ;; file: URL on Windows.
 		    ((and (string-match "\\`/[a-zA-Z]:/" file)
-			  (memq system-type '(ms-dos windows-nt)))
+			  (eq system-type 'windows-nt))
 		     (substring file 1))
 		    ;; file: URL with a file:/bar:/foo-like spec.
 		    ((and (not url-allow-non-local-files)

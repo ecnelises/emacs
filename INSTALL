@@ -17,7 +17,6 @@ configurations, we have additional specialized files:
   . nt/INSTALL if you build a native (non-Cygwin) Emacs for MS-Windows
   . nextstep/INSTALL if you build for GNUstep/macOS
   . java/INSTALL if you build for Android
-  . msdos/INSTALL if you build for MS-DOS
 
 
 BASIC INSTALLATION
@@ -301,7 +300,7 @@ DETAILED BUILDING AND INSTALLATION:
 (This is for a Unix or Unix-like system (including Cygwin on
 MS-Windows).  For GNUstep and macOS, see nextstep/INSTALL.  For building
 a native Windows Emacs for non-ancient versions of MS Windows, see the
-file nt/INSTALL.  For MS-DOS and MS Windows 3.X, see msdos/INSTALL.)
+file nt/INSTALL.)
 
 1) See BASIC INSTALLATION above for getting and configuring Emacs.
 

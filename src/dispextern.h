@@ -97,9 +97,6 @@ typedef struct android_gc_values Emacs_GC;
 
 #endif /* HAVE_X_WINDOWS */
 
-#ifdef MSDOS
-#include "msdos.h"
-#endif
 
 INLINE_HEADER_BEGIN
 
@@ -142,7 +139,6 @@ typedef HDC Emacs_Pix_Context;
 
 #ifdef HAVE_NS
 #include "nsgui.h"
-/* Following typedef needed to accommodate the MSDOS port, believe it or not.  */
 typedef struct ns_display_info Display_Info;
 typedef Emacs_Pixmap Emacs_Pix_Container;
 typedef Emacs_Pixmap Emacs_Pix_Context;
@@ -150,7 +146,6 @@ typedef Emacs_Pixmap Emacs_Pix_Context;
 
 #ifdef HAVE_PGTK
 #include "pgtkgui.h"
-/* Following typedef needed to accommodate the MSDOS port, believe it or not.  */
 typedef struct pgtk_display_info Display_Info;
 typedef Emacs_Pixmap XImagePtr;
 typedef XImagePtr XImagePtr_or_DC;
@@ -3797,10 +3792,6 @@ bool parse_color_spec (const char *,
 
 Lisp_Object tty_color_name (struct frame *, int);
 void clear_face_cache (bool);
-#ifdef MSDOS
-unsigned long load_color (struct frame *, struct face *, Lisp_Object,
-                          enum lface_attribute_index);
-#endif
 char *choose_face_font (struct frame *, Lisp_Object *, Lisp_Object,
                         int *);
 #ifdef HAVE_WINDOW_SYSTEM

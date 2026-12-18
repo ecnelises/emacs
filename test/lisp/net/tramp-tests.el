@@ -80,6 +80,7 @@
 (declare-function tramp-list-tramp-buffers "tramp-cmds")
 (declare-function tramp-method-out-of-band-p "tramp-sh")
 (declare-function tramp-smb-get-localname "tramp-smb")
+(declare-function tramp-smb-shell-quote-argument "tramp-smb" (s))
 (defvar ange-ftp-make-backup-files)
 (defvar auto-revert-notify-watch-descriptor)
 (defvar auto-revert-remote-files)
@@ -2333,6 +2334,16 @@ being the result.")
   ;; Default values in tramp-smb.el.
   (when (assoc "smb" tramp-methods)
     (should (string-equal (file-remote-p "/smb::" 'user) nil))))
+
+(ert-deftest tramp-test-smb-quote-argument ()
+  "Quote smbclient arguments independently of the host shell."
+  (require 'tramp-smb)
+  (dolist (pair '(("" . "\"\"")
+                  ("/:a b" . "\"a b\"")
+                  ("a\"b" . "\"a\\\"b\"")
+                  ("a\\b" . "\"a\\b\"")
+                  ("目录/a$" . "\"目录/a$\"")))
+    (should (equal (tramp-smb-shell-quote-argument (car pair)) (cdr pair)))))
 
 ;; The following test is inspired by Bug#30946.
 (ert-deftest tramp-test03-file-name-host-rules ()

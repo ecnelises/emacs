@@ -837,9 +837,7 @@ The name of the history file is given by environment variable GDBHISTFILE,
 falling back to \".gdb_history\" and \".gdbinit\"."
   (when (ring-empty-p comint-input-ring) ; cf shell-mode
     (let ((hfile (expand-file-name (or (getenv "GDBHISTFILE")
-				       (if (eq system-type 'ms-dos)
-					   "_gdb_history"
-					 ".gdb_history"))))
+				       ".gdb_history")))
 	  ;; gdb defaults to 256, but we'll default to comint-input-ring-size.
 	  (hsize (getenv "HISTSIZE")))
       (dolist (file (append '("~/.gdbinit")

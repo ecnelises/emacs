@@ -155,7 +155,7 @@ shell buffer.  The value may depend on the operating system or shell."
   :group 'shell)
 
 (defcustom shell-file-name-chars
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       "~/A-Za-z0-9_^$!#%&{}@`'.,:()-"
     "[]~/A-Za-z0-9+@:_.$#%,={}-")
   "String of characters valid in a file name.
@@ -165,7 +165,7 @@ shell buffer.  The value may depend on the operating system or shell."
   :group 'shell)
 
 (defcustom shell-file-name-quote-list
-  (if (memq system-type '(ms-dos windows-nt))
+  (if (eq system-type 'windows-nt)
       nil
     (append shell-delimiter-argument-list '(?\s ?$ ?\* ?\! ?\" ?\' ?\` ?\# ?\\)))
   "List of characters to quote when in a file name.
@@ -242,7 +242,7 @@ This mirrors the optional behavior of tcsh."
   :group 'shell-directories)
 
 (defcustom shell-chdrive-regexp
-  (if (memq system-type '(ms-dos windows-nt))
+  (if (eq system-type 'windows-nt)
       ; NetWare allows the five chars between upper and lower alphabetics.
       "[]a-zA-Z^_`[\\]:"
     nil)
@@ -446,7 +446,7 @@ can be determined, a default according to the shell type is used."
               "[\"']"
               "\\|\\$\\(?:\\([[:alpha:]][[:alnum:]]*\\)"
               "\\|{\\(?1:[^{}]+\\)}\\)"
-              (when (memq system-type '(ms-dos windows-nt))
+              (when (eq system-type 'windows-nt)
                 "\\|%\\(?1:[^\\/]*\\)%")
               (when comint-file-name-quote-list
                 "\\|\\\\\\(.\\)")))
@@ -1403,7 +1403,7 @@ Returns t if successful."
 	 (path-dirs
 	  ;; Ignore `exec-directory', the last entry in `exec-path'.
           (append (cdr (reverse (exec-path)))
-	          (if (and (memq system-type '(windows-nt ms-dos))
+	          (if (and (eq system-type 'windows-nt)
                            (not (file-remote-p default-directory)))
                       '("."))))
 	 (cwd (file-name-as-directory (expand-file-name default-directory)))

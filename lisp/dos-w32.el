@@ -1,4 +1,4 @@
-;;; dos-w32.el --- Functions shared among MS-DOS and W32 (NT/95) platforms  -*- lexical-binding: t; -*-
+;;; dos-w32.el --- Windows file and process defaults  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 1996, 2001-2026 Free Software Foundation, Inc.
 
@@ -23,13 +23,12 @@
 
 ;;; Commentary:
 
-;; Parts of this code are duplicated functions taken from dos-fns.el
-;; and winnt.el.
+;; Windows path, coding and process conventions.
 
 ;;; Code:
 
 ;; Use ";" instead of ":" as a path separator (from files.el).
-(when (memq system-type '(ms-dos windows-nt))
+(when (eq system-type 'windows-nt)
   (setq path-separator ";")
   (push 'file-name-history minibuffer-history-case-insensitive-variables)
   ;; Set the null device (for compile.el).
@@ -59,7 +58,6 @@ against the file name, and TYPE is nil for text, t for binary.
 
 This variable is deprecated, not used anywhere, and will soon be deleted."
   :type '(repeat (cons regexp boolean))
-  :group 'dos-fns
   :group 'w32)
 
 (make-obsolete-variable 'file-name-buffer-file-type-alist
@@ -193,7 +191,7 @@ the directory prefix corresponding to the filesystem.")
 (defun w32-untranslated-canonical-name (filename)
   "Return FILENAME in a canonicalized form for use with the functions
 dealing with untranslated filesystems."
-  (if (memq system-type '(ms-dos windows-nt cygwin))
+  (if (memq system-type '(windows-nt cygwin))
       ;; The canonical form for DOS/W32 is with A-Z downcased and all
       ;; directory separators changed to directory-sep-char.
       (let ((name
@@ -260,7 +258,6 @@ filesystem mounted on drive Z:, FILESYSTEM could be \"Z:\"."
 (defcustom w32-direct-print-region-use-command-dot-com t
   "If non-nil, use command.com to print on Windows 9x."
   :type 'boolean
-  :group 'dos-fns
   :group 'w32)
 
 (defvar w32-quote-process-args)
@@ -408,7 +405,7 @@ indicates a specific program should be invoked."
 ;; then requests to print page headers will be silently
 ;; ignored, and `print-buffer' and `print-region' produce
 ;; the same output as `lpr-buffer' and `lpr-region', accordingly.
-(when (memq system-type '(ms-dos windows-nt))
+(when (eq system-type 'windows-nt)
   (setq lpr-headers-switches "(page headers are not supported)"))
 
 (defvar ps-printer-name)

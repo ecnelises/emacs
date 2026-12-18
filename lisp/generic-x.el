@@ -236,7 +236,7 @@ This hook will be installed if the variable
 
 (defcustom generic-extras-enable-list
   (append generic-default-modes
-          (if (memq system-type '(windows-nt ms-dos))
+          (if (eq system-type 'windows-nt)
               generic-mswindows-modes
             generic-unix-modes)
 	  nil)

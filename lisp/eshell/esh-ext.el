@@ -58,7 +58,7 @@ loaded into memory, thus beginning a new process."
   :group 'eshell-ext)
 
 (defcustom eshell-force-execution
-  (not (null (memq system-type '(windows-nt ms-dos))))
+  (not (null (eq system-type 'windows-nt)))
   "If non-nil, try to execute files regardless of execute permissions.
 This can be useful on systems like Windows, where the operating system
 doesn't support the execution bit for shell scripts; or in cases where

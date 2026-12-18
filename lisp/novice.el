@@ -115,8 +115,7 @@ You can now type:
     (error "Invalid command name `%s'" command))
   (put command 'disabled disable)
   (let ((init-file user-init-file)
-	(default-init-file
-	  (if (eq system-type 'ms-dos) "~/_emacs" "~/.emacs")))
+	(default-init-file "~/.emacs"))
     (unless init-file
       (if (or (file-exists-p default-init-file)
 	      (and (eq system-type 'windows-nt)

@@ -32,7 +32,6 @@
 
 (eval-when-compile (require 'cl-lib))
 
-(defvar dos-codepage)
 (autoload 'widget-put "wid-edit")
 (autoload 'widget-value "wid-edit")
 
@@ -1865,8 +1864,7 @@ The default status is as follows:
 
   (set-default-coding-systems nil)
   (setq default-sendmail-coding-system 'utf-8)
-  (setq default-file-name-coding-system (if (memq system-type
-                                                  '(windows-nt ms-dos))
+  (setq default-file-name-coding-system (if (eq system-type 'windows-nt)
                                             'iso-latin-1-unix
                                           'utf-8-unix))
   ;; Preserve eol-type from existing default-process-coding-systems.
@@ -1885,9 +1883,9 @@ The default status is as follows:
 	 (condition-case nil
 	     (coding-system-change-text-conversion
 	      (cdr default-process-coding-system)
-	      (if (memq system-type '(windows-nt ms-dos)) 'iso-latin-1 'utf-8))
+	      (if (eq system-type 'windows-nt) 'iso-latin-1 'utf-8))
 	   (coding-system-error
-	    (if (memq system-type '(windows-nt ms-dos)) 'iso-latin-1 'utf-8)))))
+	    (if (eq system-type 'windows-nt) 'iso-latin-1 'utf-8)))))
     (setq default-process-coding-system
 	  (cons output-coding input-coding)))
 
@@ -2048,7 +2046,7 @@ See `set-language-info-alist' for use in programs."
 
 (defun standard-display-european-internal ()
   ;; Actually set up direct output of non-ASCII characters.
-  (standard-display-8bit (if (eq window-system 'pc) 128 160) 255)
+  (standard-display-8bit 160 255)
   ;; Most X fonts used to do the wrong thing for latin-1 code 160.
   (unless (and (eq window-system 'x)
 	       ;; XFree86 4 has fixed the fonts.
@@ -2086,7 +2084,7 @@ See `set-language-info-alist' for use in programs."
 	 (eol-type
           (coding-system-eol-type
            (or (default-value 'buffer-file-coding-system)
-               (if (memq system-type '(windows-nt ms-dos)) 'dos 'unix)))))
+               (if (eq system-type 'windows-nt) 'dos 'unix)))))
     (when priority
       (set-default-coding-systems
        (if (memq eol-type '(0 1 2 unix dos mac))
@@ -2105,11 +2103,7 @@ See `set-language-info-alist' for use in programs."
 
 (defun set-language-environment-nonascii-translation (language-name)
   "Do unibyte/multibyte translation setup for language environment LANGUAGE-NAME."
-  ;; Note: For DOS, we assumed that the charset cpXXX is already
-  ;; defined.
   (let ((nonascii (get-language-info language-name 'nonascii-translation)))
-    (if (eq window-system 'pc)
-	(setq nonascii (intern (format "cp%d" dos-codepage))))
     (or (and (charsetp nonascii)
 	     (get-charset-property nonascii :ascii-compatible-p))
 	(setq nonascii 'iso-8859-1))

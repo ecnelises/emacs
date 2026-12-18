@@ -392,7 +392,7 @@ FILE's modification time."
                   (when (and outfile
                              (not outbuf)
                              (not
-                              (if (memq system-type '(ms-dos windows-nt))
+                              (if (eq system-type 'windows-nt)
                                   (equal (downcase outfile)
                                          (downcase (autoload-generated-file
                                                     outfile)))

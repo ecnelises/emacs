@@ -334,17 +334,6 @@
         (load "ls-lisp")
         (load "dos-w32"))
       (load "touch-screen")))
-(if (eq system-type 'ms-dos)
-    (progn
-      (load "dos-w32")
-      (load "dos-fns")
-      (load "dos-vars")
-      ;; Don't load term/common-win: it isn't appropriate for the `pc'
-      ;; ``window system'', which generally behaves like a terminal.
-      (load "term/internal")
-      (load "term/pc-win")
-      (load "ls-lisp")
-      (load "disp-table"))) ; needed to setup ibm-pc char set, see internal.el
 (if (featurep 'ns)
     (progn
       (load "term/common-win")
@@ -442,12 +431,10 @@ lost after dumping")))
 
 ;; Determine which build number to use
 ;; based on the executables that now exist.
-(if (and (or
-          (and (equal dump-mode "dump")
-               (fboundp 'dump-emacs))
-          (and (equal dump-mode "pdump")
-               (fboundp 'dump-emacs-portable)))
-	 (not (eq system-type 'ms-dos)))
+(if (or (and (equal dump-mode "dump")
+             (fboundp 'dump-emacs))
+        (and (equal dump-mode "pdump")
+             (fboundp 'dump-emacs-portable)))
     (let* ((base (concat "emacs-" emacs-version "."))
 	   (exelen (if (eq system-type 'windows-nt) -4))
 	   (files (file-name-all-completions base default-directory))
@@ -598,10 +585,7 @@ directory got moved.  This is set to be a pair in the form of:
               (error nil))))))
   (if dump-mode
       (let ((output (cond ((equal dump-mode "pdump") "emacs.pdmp")
-                          ((equal dump-mode "pbootstrap")
-                           (if (eq system-type 'ms-dos)
-                               "b-emacs.pdmp"
-                             "bootstrap-emacs.pdmp"))
+                          ((equal dump-mode "pbootstrap") "bootstrap-emacs.pdmp")
                           (t (error "Unrecognized dump mode %s" dump-mode)))))
         (when (and (featurep 'native-compile)
                    (equal dump-mode "pdump"))
@@ -623,16 +607,13 @@ directory got moved.  This is set to be a pair in the form of:
                     (lexical-binding (default-toplevel-value 'lexical-binding)))
                 (if (member tmp-dump-mode '("pdump" "pbootstrap"))
                     (dump-emacs-portable (expand-file-name output invocation-directory))
-                  (dump-emacs output (if (eq system-type 'ms-dos)
-                                         "temacs.exe"
-                                       "temacs")))
+                  (dump-emacs output "temacs"))
                 (setq success t))
             (unless success
               (ignore-errors
                 (delete-file output)))))
         ;; Recompute NAME now, so that it isn't set when we dump.
-        (if (not (or (eq system-type 'ms-dos)
-                     (eq system-type 'haiku) ;; BFS doesn't support hard links
+        (if (not (or (eq system-type 'haiku) ;; BFS doesn't support hard links
                      ;; There's no point keeping old dumps around for
                      ;; the binary used to build Lisp on the build
                      ;; machine.

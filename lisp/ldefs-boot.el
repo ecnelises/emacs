@@ -8790,16 +8790,6 @@ is t or contains the mode name.")
 (register-definition-prefixes "dom" '("dom-"))
 
 
-;;; Generated autoloads from dos-fns.el
-
-(register-definition-prefixes "dos-fns" '("dos"))
-
-
-;;; Generated autoloads from dos-vars.el
-
-(register-definition-prefixes "dos-vars" '("dos-codepage-setup-hook" "msdos-shells"))
-
-
 ;;; Generated autoloads from dos-w32.el
 
 (register-definition-prefixes "dos-w32" '("file-name-buffer-file-type-alist" "find-" "w32-"))
@@ -20765,11 +20755,11 @@ penultimate step during initialization.
 
 ;;; Generated autoloads from lpr.el
 
-(defvar lpr-windows-system (memq system-type '(ms-dos windows-nt))
+(defvar lpr-windows-system (eq system-type 'windows-nt)
 "Non-nil if running on MS-DOS or MS Windows.")
 (defvar lpr-lp-system (memq system-type '(usg-unix-v hpux))
 "Non-nil if running on a system type that uses the \"lp\" command.")
-(defvar printer-name (and (eq system-type 'ms-dos) "PRN")
+(defvar printer-name nil
 "The name of a local printer to which data is sent for printing.
 (Note that PostScript files are sent to `ps-printer-name', which see.)
 
@@ -27280,7 +27270,7 @@ With prefix argument ARG, restart the Prolog process if running before.
 
 ;;; Generated autoloads from ps-bdf.el
 
-(defvar bdf-directory-list (if (memq system-type '(ms-dos windows-nt)) (list (expand-file-name "fonts/bdf" installation-directory)) '("/usr/local/share/emacs/fonts/bdf"))
+(defvar bdf-directory-list (if (eq system-type 'windows-nt) (list (expand-file-name "fonts/bdf" installation-directory)) '("/usr/local/share/emacs/fonts/bdf"))
 "List of directories to search for `BDF' font files.
 The default value is (\"/usr/local/share/emacs/fonts/bdf\").")
 (custom-autoload 'bdf-directory-list "ps-bdf" t)

@@ -594,7 +594,7 @@ Returns nil if unable to find this information."
 		     ;; look there for the version information.
 		     (when (re-search-forward "file://\\(.+\\)" nil t)
 		       (let ((l-c-parent-dir (match-string 1)))
-			 (when (and (memq system-type '(ms-dos windows-nt))
+			 (when (and (eq system-type 'windows-nt)
 				    (string-match-p "^/[[:alpha:]]:"
                                                     l-c-parent-dir))
 			   ;;; The non-Windows code takes a shortcut by using

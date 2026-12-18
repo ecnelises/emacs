@@ -77,17 +77,10 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "w32.h"
 #endif /* not WINDOWSNT */
 
-#ifdef MSDOS
-#include "msdos.h"
-#include <sys/param.h>
-#endif
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 /* On Windows, drive letters must be alphabetic - on DOS, the Netware
    redirector allows the six letters between 'Z' and 'a' as well.  */
-#ifdef MSDOS
-#define IS_DRIVE(x) ((x) >= 'A' && (x) <= 'z')
-#endif
 #ifdef WINDOWSNT
 #define IS_DRIVE(x) c_isalpha (x)
 #endif
@@ -236,17 +229,6 @@ selinux_enabled_p (const char *file)
 bool
 file_access_p (char const *file, int amode)
 {
-#ifdef MSDOS
-  if (amode & W_OK)
-    {
-      /* FIXME: The MS-DOS faccessat implementation should handle this.  */
-      struct stat st;
-      if (stat (file, &st) != 0)
-	return false;
-      errno = EPERM;
-      return st.st_mode & S_IWRITE || S_ISDIR (st.st_mode);
-    }
-#endif
 
   if (sys_faccessat (AT_FDCWD, file, amode, AT_EACCESS) == 0)
     return true;
@@ -448,7 +430,7 @@ file_name_directory (Lisp_Object filename)
   char const *p = beg + SBYTES (filename);
 
   while (p != beg && !IS_DIRECTORY_SEP (p[-1])
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	 /* only recognize drive specifier at the beginning */
 	 && !(p[-1] == ':'
 	      /* handle the "/:d:foo" and "/:foo" cases correctly  */
@@ -459,7 +441,7 @@ file_name_directory (Lisp_Object filename)
 
   if (p == beg)
     return Qnil;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* Expansion of "c:" to drive and default directory.  */
   Lisp_Object tem_fn;
   USE_SAFE_ALLOCA;
@@ -511,9 +493,9 @@ file_name_directory (Lisp_Object filename)
     }
   SAFE_FREE ();
   return tem_fn;
-#else  /* DOS_NT */
+#else  /* WINDOWSNT */
   return make_specified_string (beg, -1, p - beg, STRING_MULTIBYTE (filename));
-#endif	/* DOS_NT */
+#endif	/* WINDOWSNT */
 }
 
 DEFUN ("file-name-directory", Ffile_name_directory, Sfile_name_directory,
@@ -570,7 +552,7 @@ or the entire name if it contains no slash.  */)
   end = p = beg + SBYTES (filename);
 
   while (p != beg && !IS_DIRECTORY_SEP (p[-1])
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	 /* only recognize drive specifier at beginning */
 	 && !(p[-1] == ':'
 	      /* handle the "/:d:foo" case correctly  */
@@ -635,7 +617,7 @@ file_name_as_directory (char *dst, const char *src, ptrdiff_t srclen,
   if (!IS_DIRECTORY_SEP (dst[srclen - 1]))
     dst[srclen++] = DIRECTORY_SEP;
   dst[srclen] = 0;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   dostounix_filename (dst);
 #endif
   return srclen;
@@ -696,7 +678,7 @@ directory_file_name (char *dst, char *src, ptrdiff_t srclen, bool multibyte)
      and longer as if they were "/".  */
   if (! (srclen == 2 && IS_DIRECTORY_SEP (src[0])))
     while (srclen > 1
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	   && !(srclen > 2 && IS_DEVICE_SEP (src[srclen - 2]))
 #endif
 	   && IS_DIRECTORY_SEP (src[srclen - 1]))
@@ -704,7 +686,7 @@ directory_file_name (char *dst, char *src, ptrdiff_t srclen, bool multibyte)
 
   memcpy (dst, src, srclen);
   dst[srclen] = 0;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   dostounix_filename (dst);
 #endif
   return srclen;
@@ -1045,11 +1027,11 @@ the root directory.  */)
   char *target;
 
   ptrdiff_t tlen;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   int drive = 0;
   bool collapse_newdir = true;
   bool is_escaped = 0;
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
   ptrdiff_t length, nbytes;
   Lisp_Object handler, result, handled_name;
   bool multibyte;
@@ -1074,8 +1056,8 @@ the root directory.  */)
   /* As a last resort, we may have to use the root as
      default_directory below.  */
   Lisp_Object root;
-#ifdef DOS_NT
-      /* "/" is not considered a root directory on DOS_NT, so using it
+#ifdef WINDOWSNT
+      /* "/" is not considered a root directory on WINDOWSNT, so using it
 	 as default_directory causes an infinite recursion in, e.g.,
 	 the following:
 
@@ -1150,7 +1132,7 @@ the root directory.  */)
 	/* Save time in some common cases - as long as default_directory
 	   is not relative, it can be canonicalized with name below (if it
 	   is needed at all) without requiring it to be expanded now.  */
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	/* Detect MSDOS file names with drive specifiers.  */
 	&& ! (IS_DRIVE (o[0]) && IS_DEVICE_SEP (o[1])
 	      && IS_DIRECTORY_SEP (o[2]))
@@ -1163,11 +1145,11 @@ the root directory.  */)
 	/* Detect Windows file names in UNC format.  */
 	&& ! (IS_DIRECTORY_SEP (o[0]) && IS_DIRECTORY_SEP (o[1]))
 #endif
-#else /* not DOS_NT */
+#else /* not WINDOWSNT */
       /* Detect Unix absolute file names (/... alone is not absolute on
 	 DOS or Windows).  */
 	&& ! (IS_DIRECTORY_SEP (o[0]))
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
 	)
       {
 	default_directory = Fexpand_file_name (default_directory, Qnil);
@@ -1274,7 +1256,7 @@ the root directory.  */)
   SAFE_ALLOCA_STRING (nm, name);
   nmlim = nm + SBYTES (name);
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* Note if special escape prefix is present, but remove for now.  */
   if (nm[0] == '/' && nm[1] == ':')
     {
@@ -1303,16 +1285,13 @@ the root directory.  */)
       && !IS_DIRECTORY_SEP (nm[2]))
     drive = 0;
 #endif /* WINDOWSNT */
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 
   /* If nm is absolute, look for `/./' or `/../' or `//''sequences; if
      none are found, we can probably return right away.  We will avoid
      allocating a new string if name is already fully expanded.  */
   if (
       IS_DIRECTORY_SEP (nm[0])
-#ifdef MSDOS
-      && drive && !is_escaped
-#endif
 #ifdef WINDOWSNT
       && (drive || IS_DIRECTORY_SEP (nm[1])) && !is_escaped
 #endif
@@ -1349,7 +1328,7 @@ the root directory.  */)
 	}
       if (!lose)
 	{
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	  /* Make sure directories are all separated with /, but
 	     avoid allocation of a new string when not required. */
 	  dostounix_filename (nm);
@@ -1373,10 +1352,10 @@ the root directory.  */)
 	  if (!NILP (Vw32_downcase_file_names))
 	    name = Fdowncase (name);
 #endif
-#else /* not DOS_NT */
+#else /* not WINDOWSNT */
 	  if (strcmp (nm, SSDATA (name)) != 0)
 	    name = make_specified_string (nm, -1, nmlim - nm, multibyte);
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
 	  SAFE_FREE ();
 	  return name;
 	}
@@ -1401,7 +1380,7 @@ the root directory.  */)
   newdir = newdirlim = 0;
 
   if (nm[0] == '~'		/* prefix ~ */
-#ifdef DOS_NT
+#ifdef WINDOWSNT
     && !is_escaped		/* don't expand ~ in escaped file names */
 #endif
       )
@@ -1425,7 +1404,7 @@ the root directory.  */)
 	    }
 	  else if (!multibyte && STRING_MULTIBYTE (tem))
 	    multibyte = 1;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	  collapse_newdir = false;
 #endif
 	}
@@ -1447,7 +1426,7 @@ the root directory.  */)
 
 	      while (*++nm && !IS_DIRECTORY_SEP (*nm))
 		continue;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	      collapse_newdir = false;
 #endif
 	    }
@@ -1457,7 +1436,7 @@ the root directory.  */)
 	}
     }
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* On DOS and Windows, nm is absolute if a drive name was specified;
      use the drive's current directory as the prefix if needed.  */
   if (!newdir && drive)
@@ -1492,13 +1471,13 @@ the root directory.  */)
 	}
       newdir = adir;
     }
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 
   /* Finally, if no prefix has been specified and nm is not absolute,
      then it must be expanded relative to default_directory.  */
 
   if (1
-#ifndef DOS_NT
+#ifndef WINDOWSNT
       /* /... alone is not absolute on DOS and Windows.  */
       && !IS_DIRECTORY_SEP (nm[0])
 #endif
@@ -1510,7 +1489,7 @@ the root directory.  */)
     {
       newdir = SSDATA (default_directory);
       newdirlim = newdir + SBYTES (default_directory);
-#ifdef DOS_NT
+#ifdef WINDOWSNT
       /* Note if special escape prefix is present, but remove for now.  */
       if (newdir[0] == '/' && newdir[1] == ':')
 	{
@@ -1520,7 +1499,7 @@ the root directory.  */)
 #endif
     }
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   if (newdir)
     {
       /* First ensure newdir is an absolute name.  */
@@ -1614,7 +1593,7 @@ the root directory.  */)
 	    newdir = newdirlim = "";
 	}
     }
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 
   /* Ignore any slash at the end of newdir, unless newdir is
      just "/" or "//".  */
@@ -1626,15 +1605,15 @@ the root directory.  */)
   /* Now concatenate the directory and name to new space in the stack frame.  */
   tlen = length + file_name_as_directory_slop + (nmlim - nm) + 1;
   eassert (tlen >= file_name_as_directory_slop + 1);
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* Reserve space for drive specifier and escape prefix, since either
      or both may need to be inserted.  (The Microsoft x86 compiler
      produces incorrect code if the following two lines are combined.)  */
   target = SAFE_ALLOCA (tlen + 4);
   target += 4;
-#else  /* not DOS_NT */
+#else  /* not WINDOWSNT */
   target = SAFE_ALLOCA (tlen);
-#endif /* not DOS_NT */
+#endif /* not WINDOWSNT */
   *target = 0;
   nbytes = 0;
 
@@ -1642,7 +1621,7 @@ the root directory.  */)
     {
       if (nm[0] == 0 || IS_DIRECTORY_SEP (nm[0]))
 	{
-#ifdef DOS_NT
+#ifdef WINDOWSNT
 	  /* If newdir is effectively "C:/", then the drive letter will have
 	     been stripped and newdir will be "/".  Concatenating with an
 	     absolute directory in nm produces "//", which will then be
@@ -1687,13 +1666,13 @@ the root directory.  */)
 	  }
 	else if (p[1] == '.' && p[2] == '.'
 		 /* `/../' is the "superroot" on certain file systems.
-		    Turned off on DOS_NT systems because they have no
+		    Turned off on WINDOWSNT systems because they have no
 		    "superroot" and because this causes us to produce
 		    file names like "d:/../foo" which fail file-related
 		    functions of the underlying OS.  (To reproduce, try a
 		    long series of "../../" in default_directory, longer
 		    than the number of levels from the root.)  */
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 		 && o != target
 #endif
 		 && (IS_DIRECTORY_SEP (p[3]) || p[3] == 0))
@@ -1725,7 +1704,7 @@ the root directory.  */)
 	  }
       }
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
     /* At last, set drive name.  */
 #ifdef WINDOWSNT
     /* Except for network file name.  */
@@ -1750,9 +1729,9 @@ the root directory.  */)
     if (!NILP (Vw32_downcase_file_names))
       result = Fdowncase (result);
 #endif
-#else  /* !DOS_NT */
+#else  /* !WINDOWSNT */
     result = make_specified_string (target, -1, o - target, multibyte);
-#endif /* !DOS_NT */
+#endif /* !WINDOWSNT */
   }
 
   /* Again look to see if the file name has special constructs in it
@@ -1994,7 +1973,7 @@ get_homedir (void)
       if (!home)
 	return "";
     }
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* If home is a drive-relative directory, expand it.  */
   if (IS_DRIVE (*home)
       && IS_DEVICE_SEP (home[1])
@@ -2099,7 +2078,7 @@ is discarded.  */)
   USE_SAFE_ALLOCA;
   SAFE_ALLOCA_STRING (nm, filename);
 
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   dostounix_filename (nm);
   substituted = (memcmp (nm, SDATA (filename), SBYTES (filename)) != 0);
 #endif
@@ -2382,11 +2361,7 @@ permissions.  */)
     report_file_errno ("Non-regular file", file,
 		       S_ISDIR (st.st_mode) ? EISDIR : EINVAL);
 
-#ifndef MSDOS
   new_mask = st.st_mode & (!NILP (preserve_uid_gid) ? 0700 : 0777);
-#else
-  new_mask = S_IREAD | S_IWRITE;
-#endif
 
   ofd = emacs_open (SSDATA (encoded_newname), O_WRONLY | O_CREAT | O_EXCL,
 		    new_mask);
@@ -2420,7 +2395,6 @@ permissions.  */)
     {
       MAYBE_UNUSED off_t newsize = 0;
 
-#ifndef MSDOS
       if (emacs_fd_to_int (ifd) != -1)
 	{
 	  for (ssize_t copied; ; newsize += copied)
@@ -2436,7 +2410,6 @@ permissions.  */)
 	      maybe_quit ();
 	    }
 	}
-#endif /* MSDOS */
 
       /* Follow up with read+write regardless of any copy_file_range failure.
 	 Many copy_file_range implementations fail for no good reason,
@@ -2458,7 +2431,6 @@ permissions.  */)
 	}
     }
 
-#ifndef MSDOS
   /* Preserve the original file permissions, and if requested, also its
      owner and group.  */
   {
@@ -2504,7 +2476,6 @@ permissions.  */)
       case -1: report_file_error ("Copying permissions to", newname);
       }
   }
-#endif	/* not MSDOS */
 
 #if HAVE_LIBSELINUX
   if (conlength > 0)
@@ -2553,14 +2524,6 @@ permissions.  */)
      discarded at the end of this function.  */
   emacs_fd_close (ifd);
 
-#ifdef MSDOS
-  /* In DJGPP v2.0 and later, fstat usually returns true file mode bits,
-     and if it can't, it tells so.  Otherwise, under MSDOS we usually
-     get only the READ bit, which will make the copied file read-only,
-     so it's better not to chmod at all.  */
-  if ((_djstat_flags & _STFAIL_WRITEBIT) == 0)
-    chmod (SDATA (encoded_newname), st.st_mode & 07777);
-#endif /* MSDOS */
 #endif /* not WINDOWSNT */
 
   /* Discard the unwind protects.  */
@@ -2657,7 +2620,7 @@ static int
 file_name_case_insensitive_err (Lisp_Object file)
 {
   /* Filesystems are case-sensitive on all supported systems except
-     MS-Windows, MS-DOS, Cygwin, and macOS.  They are always
+     MS-Windows, Cygwin, and macOS.  They are always
      case-insensitive on the first two, but they may or may not be
      case-insensitive on Cygwin and macOS so do a runtime test on
      those two systems.  If the test is not conclusive, assume
@@ -2688,7 +2651,7 @@ file_name_case_insensitive_err (Lisp_Object file)
     return 1;
 #endif
 
-#if defined CYGWIN || defined DOS_NT
+#if defined CYGWIN || defined WINDOWSNT
   return -1;
 #else
   return 0;
@@ -2984,7 +2947,7 @@ This is what happens in interactive use with M-x.  */)
      not worry whether NEWNAME exists or whether it is a directory, as
      it is already another name for FILE.  */
   bool case_only_rename = false;
-#if defined CYGWIN || defined DOS_NT
+#if defined CYGWIN || defined WINDOWSNT
   if (!NILP (Ffile_name_case_insensitive_p (file)))
     {
       newname = Fexpand_file_name (newname, Qnil);
@@ -3299,9 +3262,6 @@ DEFUN ("file-writable-p", Ffile_writable_p, Sfile_writable_p, 1, 1, 0,
 
   dir = file_name_directory (absname);
   eassert (!NILP (dir));
-#ifdef MSDOS
-  dir = Fdirectory_file_name (dir);
-#endif /* MSDOS */
 
   encoded = ENCODE_FILE (dir);
 #ifdef WINDOWSNT
@@ -3450,12 +3410,12 @@ See `file-symlink-p' to distinguish symlinks.  */)
 bool
 file_directory_p (Lisp_Object file)
 {
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   /* This is cheaper than 'stat'.  */
   bool retval = sys_faccessat (AT_FDCWD, SSDATA (file),
 			       D_OK, AT_EACCESS) == 0;
   if (!retval && errno == EACCES)
-    errno = ENOTDIR;	/* like the non-DOS_NT branch below does */
+    errno = ENOTDIR;	/* like the non-WINDOWSNT branch below does */
   return retval;
 #else
 # if defined O_PATH && !(defined HAVE_ANDROID && !defined ANDROID_STUBIFY)
@@ -3542,8 +3502,7 @@ predicate must return true.  */)
 bool
 file_accessible_directory_p (Lisp_Object file)
 {
-#ifdef DOS_NT
-# ifdef WINDOWSNT
+#ifdef WINDOWSNT
   /* We need a special-purpose test because (a) NTFS security data is
      not reflected in Posix-style mode bits, and (b) the trick with
      accessing "DIR/.", used below on Posix hosts, doesn't work on
@@ -3551,10 +3510,7 @@ file_accessible_directory_p (Lisp_Object file)
      hitting the disk.  */
   return (SBYTES (file) == 0
 	  || w32_accessible_directory_p (SSDATA (file), SBYTES (file)));
-# else	/* MSDOS */
-  return file_directory_p (file);
-# endif	 /* MSDOS */
-#else	 /* !DOS_NT */
+#else	 /* !WINDOWSNT */
   /* On POSIXish platforms, use just one system call; this avoids a
      race and is typically faster.  */
   const char *data = SSDATA (file);
@@ -3592,7 +3548,7 @@ file_accessible_directory_p (Lisp_Object file)
   ok = file_access_p (dir, F_OK);
   SAFE_FREE ();
   return ok;
-#endif	/* !DOS_NT */
+#endif	/* !WINDOWSNT */
 }
 
 DEFUN ("file-regular-p", Ffile_regular_p, Sfile_regular_p, 1, 1, 0,
@@ -4007,11 +3963,6 @@ TIMESTAMP is in the format of `current-time'. */)
 
   if (utimensat (AT_FDCWD, SSDATA (encoded_absname), ts, nofollow) != 0)
     {
-#ifdef MSDOS
-      /* Setting times on a directory always fails.  */
-      if (file_directory_p (encoded_absname))
-	return Qnil;
-#endif
       report_file_error ("Setting file times", absname);
     }
 
@@ -6306,7 +6257,7 @@ write_region (Lisp_Object start, Lisp_Object end, Lisp_Object filename,
     offset = file_offset (append);
   else if (!NILP (append))
     open_flags |= O_APPEND;
-#ifdef DOS_NT
+#ifdef WINDOWSNT
   mode = S_IREAD | S_IWRITE;
 #else
   mode = auto_saving ? auto_save_mode_bits : 0666;
@@ -7287,7 +7238,7 @@ As a side effect, this function flushes any pending STREAM's data.
 Value is the previous value of STREAM's I/O mode, nil for text mode,
 non-nil for binary mode.
 
-On MS-Windows and MS-DOS, binary mode is needed to read or write
+On MS-Windows, binary mode is needed to read or write
 arbitrary binary data, and for disabling translation between CR-LF
 pairs and a single newline character.  Examples include generation
 of text files with Unix-style end-of-line format using `princ' in
@@ -7317,7 +7268,7 @@ effect except for flushing STREAM's data.  */)
   return (set_binary_mode (fileno (fp), binmode) == O_BINARY) ? Qt : Qnil;
 }
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
 
 #if defined STAT_STATFS2_BSIZE || defined STAT_STATFS2_FRSIZE	\
   || defined STAT_STATFS2_FSIZE || defined STAT_STATFS3_OSF1	\
@@ -7389,7 +7340,7 @@ If the underlying system call fails, value is nil.  */)
 #endif
 }
 
-#endif /* !DOS_NT */
+#endif /* !WINDOWSNT */
 
 void
 init_fileio (void)
@@ -7759,9 +7710,9 @@ This includes interactive calls to `delete-file' and
 
   defsubr (&Sset_binary_mode);
 
-#ifndef DOS_NT
+#ifndef WINDOWSNT
   defsubr (&Sfile_system_info);
-#endif /* DOS_NT */
+#endif /* WINDOWSNT */
 
 #ifdef HAVE_SYNC
   defsubr (&Sunix_sync);
