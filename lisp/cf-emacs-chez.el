@@ -49,9 +49,12 @@ A timeout stops the worker.  Idle workers have no deadline.")
                     (let ((base (cf-emacs-peer--base peer)))
                       (cons base (cf-emacs-peer--changes base (cf-emacs-peer--head peer)))))
                   (cf-emacs-rpc--channel-peers channel))))
-    (if (eq (car transaction) 'apply)
-        (cf-emacs-workspace--commit proposals)
-      (cf-emacs-workspace--review proposals (cdr transaction)))))
+    (pcase (car transaction)
+      ('apply (cf-emacs-workspace--commit proposals))
+      ;; Return detached edits to the command loop.  Never run editing
+      ;; hooks inside a process filter for synchronous commands.
+      ('defer (vector proposals (cdr transaction)))
+      (_ (cf-emacs-workspace--review proposals (cdr transaction))))))
 
 (defun cf-emacs-chez--read-buffers ()
   "Choose additional buffers in slot order, starting with the current one."
@@ -260,7 +263,14 @@ command symbols or an error.  Stopping the worker removes its bindings."
              (when (cf-emacs-rpc--channel-submitted channel)
                (error "Batch after final submission"))
              (cf-emacs-rpc--send process (cf-emacs-rpc--request channel frame)))
-            (`[,_ "done"]
+            ((or `[,_ "done"] `[,_ "done" ,_])
+             (let ((tx (cf-emacs-rpc--channel-transaction channel)))
+               (if (eq (car-safe tx) 'defer)
+                   (progn
+                     (unless (and (= 3 (length frame)) (vectorp (aref frame 2)))
+                       (error "Missing Scheme command result"))
+                     (setcdr tx (aref frame 2)))
+                 (unless (= 2 (length frame)) (error "Unexpected command result"))))
              (unless (cf-emacs-rpc--channel-submitted channel)
                (error "Incomplete Chez submission"))
              (setf (cf-emacs-chez--worker-sequence worker) (1+ id))
@@ -321,8 +331,12 @@ between calls.  Use `cf-emacs-chez-stop' to end the session."
 
 (defun cf-emacs-chez--send (process command channel)
   (condition-case err
-      (cf-emacs-rpc--send process (vector (cf-emacs-rpc--channel-sequence channel)
-                                          command (cf-emacs-rpc--views channel)))
+      (let ((call (vector (cf-emacs-rpc--channel-sequence channel)
+                          command (cf-emacs-rpc--views channel)))
+            (tx (cf-emacs-rpc--channel-transaction channel)))
+        (cf-emacs-rpc--send process (if (eq (car-safe tx) 'defer)
+                                        (vconcat call (vector (cdr tx)))
+                                      call)))
     ((error quit) (cf-emacs-chez--shutdown process err))))
 
 (defun cf-emacs-chez--read (process worker command channel file)
@@ -362,6 +376,24 @@ between calls.  Use `cf-emacs-chez-stop' to end the session."
           (cf-emacs-chez--read process worker command channel file)
         (cf-emacs-chez--send process command channel))
       process)))
+
+(defun cf-emacs-chez--invoke (process command buffers args)
+  "Return [PROPOSALS RESULT] without publishing any edits.
+ARGS is an invocation-local vector for a two-argument Scheme handler.
+On keyboard quit cancel only this call.  Never retry a mutation."
+  (unless (and (vectorp args) (< (string-bytes (json-serialize args)) 60000))
+    (user-error "Invalid or oversized Chez arguments"))
+  (let (reply pending)
+    (unwind-protect
+        (progn
+          (setq pending
+                (cf-emacs-chez--begin process command buffers
+                                      (lambda (value) (setq reply value))
+                                      nil nil (cons 'defer args)))
+          (while (not reply) (accept-process-output process 0.05))
+          (if (vectorp reply) reply (signal (car reply) (cdr reply))))
+      (when (and pending (not reply) (process-get process 'cf-chez-worker))
+        (cf-emacs-chez-stop process)))))
 
 (defun cf-emacs-chez-call-with-resource (process command input &optional callback)
   "Run COMMAND on PROCESS with the current buffer and one extra INPUT.
