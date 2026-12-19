@@ -12257,9 +12257,14 @@ nswindow_orderedIndex_sort (id w1, id w2, void *c)
 #ifdef EMACS_CORE
   if (displaying && presenter)
     {
+      /* A focus cycle can acquire a tracked context without drawing.
+         Preserve its empty damage mask so the presenter can recycle
+         the writer, including any deferred repairs.  Raw contexts and
+         unbounded scrolls still need a conservative comparison.  */
+      BOOL clipped = !rawWriter && !wholeBands && (scanBands || !scrollPlan.count);
       changed = [presenter recordChanges:currentSurface
-                       bands:scanBands ? scanBands : UINT64_MAX
-                       clips:scanBands && !rawWriter && !wholeBands ? &scanTiles : NULL
+                       bands:(scanBands || clipped) ? scanBands : UINT64_MAX
+                       clips:clipped ? &scanTiles : NULL
                        scroll:&scrollPlan
                        trace:rawWriter ? NULL : &scrollTrace after:stepWrites];
     }

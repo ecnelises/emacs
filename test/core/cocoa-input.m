@@ -398,6 +398,12 @@ metal_probe (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
             if ([layer getContext])
               [layer display];
           }
+        else if (nargs && env->eq (env, args[0], env->intern (env, "empty-focus")))
+          {
+            if (![layer getTrackedContext])
+              return env->intern (env, "nil");
+            [layer display];
+          }
         else if (nargs && env->eq (env, args[0], env->intern (env, "repeat-clips")))
           {
             /* Two disjoint cursor clips in the same bands, with no

@@ -1462,6 +1462,26 @@
       (core-cocoa-drain-atlas))))
 
 
+(ert-deftest core-cocoa-metal-empty-focus ()
+  (redisplay t)
+  (let ((before (core-cocoa-drain-atlas)))
+    ;; Acquiring a tracked context does not imply a write.  Repeat
+    ;; across surface rotations and check the independent pixel oracle.
+    (dotimes (_ 5)
+      (let ((after (core-cocoa-metal-probe 'empty-focus)))
+        (should (= (core-metal-offered after) (core-metal-offered before)))
+        (should (= (core-metal-unchanged after) (1+ (core-metal-unchanged before))))
+        (should (= (core-metal-paint-tiles after) (core-metal-paint-tiles before)))
+        (should (= (core-metal-full-paints after) (core-metal-full-paints before)))
+        (should (zerop (core-metal-errors after)))
+        (setq before after)))
+    ;; A raw context can modify any pixel, even with no announced clips.
+    (let ((raw (core-cocoa-metal-probe 'repeat)))
+      (should (= (core-metal-full-paints raw) (1+ (core-metal-full-paints before))))
+      (should (= (core-metal-unchanged raw) (1+ (core-metal-unchanged before))))
+      (should (= (core-metal-offered raw) (core-metal-offered before)))
+      (should (zerop (core-metal-errors raw))))))
+
 (ert-deftest core-cocoa-metal-local-input ()
   (let ((border (or (frame-parameter nil 'internal-border-width) 0)))
     (unwind-protect
@@ -2649,6 +2669,7 @@
                             core-cocoa-metal-scroll-batches core-cocoa-metal-async-flush))
                         (when (equal (getenv "EMACS_COCOA_METAL") "verify")
                           '(core-cocoa-metal-burst core-cocoa-metal-local-input
+                            core-cocoa-metal-empty-focus
                             core-cocoa-jank-frame core-cocoa-metal))))
                (stats (ert-run-tests-batch (cons 'member tests))))
           (dolist (name tests)

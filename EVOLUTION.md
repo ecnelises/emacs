@@ -8229,6 +8229,32 @@ sustained memory use during resizing remain to be measured. Rebuild the
 private Cocoa probe with its Lisp status reader. Public Elisp and Scheme
 interfaces are unchanged.
 
+### Empty Metal focus cycles
+
+A view may acquire and release a tracked context without writing any
+pixels. During a local input failure, five consecutive releases had
+zero dirty bands, no raw writer, no whole-band fallback and no scroll.
+The old fallback converted each empty mask into a full comparison.
+Together they accounted for 11,970 of the 12,166 tiles charged to one
+key. The remaining 196 were covered by the actual drawing pass.
+
+Keep the empty clip mask for a tracked writer with no scroll. The
+presenter can now return it to the pool without scanning the whole
+frame for changes. Deferred tiles retain their stale mask when the
+previous surface is still locked. Verification still compares against
+the independent pixel reference. A raw context continues to require
+full coverage, even if it leaves the pixels unchanged.
+
+Run `cmake --build --preset cocoa --target check-cocoa-metal` to rebuild
+the private probe. The new `core-cocoa-metal-empty-focus` check
+acquires and displays five empty tracked contexts, followed by one
+raw context. It checks the unchanged count, offers, covered tiles
+and pixel errors. The local input test retains its original full
+paint and repair assertions. Two consecutive macOS runs passed all
+236 checks each. Across both runs all 24 input steps at 0 and 6 pt
+borders recorded zero full paints and zero full repairs. This does
+not measure visible frame latency. No public Elisp or Scheme changes.
+
 ### Retaining the Metal spare across input bursts
 
 The first encoded frame now creates the spare even when an earlier
