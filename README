@@ -597,9 +597,11 @@ inspect the native size.  The :size property of an opened font is
 still integral.  In the CMake Cocoa build, fractional advances now
 accumulate across font changes, including Chinese fallback fonts,
 proportional text and simple combining accents.  Adjacent cells of a
-monospace font can differ by one logical pixel.  Cocoa places
-antialiased outline glyphs at quarter-pixel intervals on the backing
-surface.  Use posn-at-point for displayed cell coordinates and
+monospace font can differ by one logical pixel.  Default Cocoa passes
+outline glyph origins to Core Graphics in 1/256 point increments.
+The Metal atlas keeps four phases per backing pixel.  Scaled spaces
+carry fractional widths into the next character.  Use posn-at-point
+for displayed cell coordinates and
 window-text-pixel-size for buffer ranges.  Terminal rendering is
 unchanged.
 

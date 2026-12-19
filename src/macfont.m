@@ -1197,7 +1197,7 @@ struct macfont_metrics
   signed width_frac : WIDTH_FRAC_BITS, width_int : 16 - WIDTH_FRAC_BITS;
   /* Keep the original advance separate from the centering adjustment
      and the rounded metrics used for compositions.  */
-  float advance;
+  double advance;
 };
 
 #define METRICS_VALUE(metrics, member)                          \
@@ -3259,6 +3259,16 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
 
   double scale = 0;
 #ifdef EMACS_CORE
+  /* Only atlas replay needs a four-phase cache key.  Native Cocoa
+     can rasterize at the original logical origin, including when the
+     context has a non-integral device scale.  */
+  bool atlas = false;
+#if MAC_OS_X_VERSION_MIN_REQUIRED >= 101400
+  EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
+  EmacsMetalRecorder *runs = [layer isKindOfClass:[EmacsLayer class]]
+    ? [layer glyphRunsForContext:context] : nil;
+  atlas = runs != nil;
+#endif
   const struct glyph *cluster = s->first_glyph;
   bool automatic = (cluster->type == COMPOSITE_GLYPH
                     && cluster->u.cmp.automatic);
@@ -3302,9 +3312,14 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
               cluster = s->first_glyph + from + i;
             /* The old centering correction is for rounded advances.
                Each mark shares the origin correction of its base.  */
-            struct emacs_glyph_phase p
-              = emacs_glyph_phase_for (cluster->subpixel_x, scale);
-            positions[i].x = total_width + (p.pixel + p.phase * 0.25) / scale;
+            if (atlas)
+              {
+                struct emacs_glyph_phase p
+                  = emacs_glyph_phase_for (cluster->subpixel_x, scale);
+                positions[i].x = total_width + (p.pixel + p.phase * 0.25) / scale;
+              }
+            else
+              positions[i].x = total_width + cluster->subpixel_x / 256.0;
           }
 #endif
         positions[i].y = 0;
@@ -3345,8 +3360,6 @@ macfont_draw (struct glyph_string *s, int from, int to, int x, int y,
           && !macfont_info->synthetic_italic_p
           && !macfont_info->synthetic_bold_p && NILP (ns_use_thin_smoothing))
         {
-          EmacsLayer *layer = (EmacsLayer *)[FRAME_NS_VIEW (f) layer];
-          EmacsMetalRecorder *runs = [layer glyphRunsForContext:context];
           if (runs)
             {
               /* Compositions may draw marks in separate calls and

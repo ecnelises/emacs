@@ -1732,7 +1732,9 @@
       (redisplay t)
       (let ((origin (posn-x-y (posn-at-point 2)))
             (scale (core-cocoa-zoom-probe 'scale))
-            (samples (make-hash-table)))
+            (atlas (member (getenv "EMACS_COCOA_METAL") '("atlas" "verify")))
+            (samples (make-hash-table))
+            (quarters (make-hash-table)))
         (dolist (height (append (number-sequence 125 140) '(125)))
           (put-text-property 1 2 'face `(:family "Menlo" :height ,height))
           (redisplay t)
@@ -1741,17 +1743,64 @@
                  (advance (core-cocoa-glyph-advance
                            (font-get space :core-text-name)
                            (font-get space :core-text-size) ?\s))
-                 (quarter (floor (+ 0.5 (* 4 scale (- advance 8)))))
+                 (offset (round (* 256 (- advance 8))))
+                 (quarter (floor (+ 0.5 (/ (* scale offset) 64.0))))
+                 (key (if atlas quarter offset))
                  (update (secure-hash 'sha256 (core-cocoa-text-pixels))))
             (redraw-frame)
             (redisplay t)
             (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))
-            (when-let* ((old (gethash quarter samples)))
+            (when-let* ((old (gethash key samples)))
               (should (equal old update)))
-            (puthash quarter update samples)))
-        (should (>= (hash-table-count samples) 4))
-        (should (= (hash-table-count samples)
-                   (length (delete-dups (hash-table-values samples)))))))))
+            (puthash quarter t quarters)
+            (puthash key update samples)))
+        (let ((distinct (length (delete-dups (hash-table-values samples)))))
+          (should (>= distinct 4))
+          (if atlas
+              (should (= distinct (hash-table-count quarters)))
+            ;; Native rasterization should distinguish origins that
+            ;; previously shared an atlas phase on a Retina screen.
+            (when (= scale 2)
+              (should (> distinct (hash-table-count quarters))))))))))
+
+(ert-deftest core-cocoa-fractional-space-width ()
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (setq-local cursor-type nil)
+      (dolist (family '("Menlo" "Helvetica"))
+        (erase-buffer)
+        (insert (propertize (concat "W" (make-string 30 32) "iM")
+                            'face (list :family family :height 170)))
+        (put-text-property 2 32 'display (list 'space-width (/ 1.0 3)))
+        (goto-char 1)
+        (redisplay t)
+        (let* ((font (font-at 1))
+               (name (font-get font :core-text-name))
+               (size (font-get font :core-text-size))
+               (start (core-cocoa-glyph-advance name size ?W))
+               (unit (/ (core-cocoa-glyph-advance name size 32) 3.0))
+               (origin (car (posn-x-y (posn-at-point 1)))))
+          (dotimes (i 31)
+            (let ((xy (posn-x-y (posn-at-point (+ 2 i)))))
+              (should (= (car xy) (+ origin (floor (+ start (* i unit) 0.5)))))
+              (should (= (posn-point (posn-at-x-y (car xy) (+ 2 (cdr xy)))) (+ 2 i)))))
+          (should (= (car (window-text-pixel-size nil 1 33))
+                     (floor (+ 0.5 start (* 30 unit)
+                               (core-cocoa-glyph-advance name size ?i)))))
+          (add-face-text-property 8 15 '(:foreground "red"))
+          (redisplay t)
+          (let ((pixels (core-cocoa-text-pixels)))
+            (setq-local cursor-type 'box)
+            (goto-char 12)
+            (redisplay t)
+            (setq-local cursor-type nil)
+            (redisplay t)
+            (should (equal pixels (core-cocoa-text-pixels)))
+            (redraw-frame)
+            (redisplay t)
+            (should (equal pixels (core-cocoa-text-pixels)))))))))
 
 (ert-deftest core-cocoa-accent-advance ()
   (save-window-excursion
@@ -2372,6 +2421,7 @@
                             core-cocoa-font-catalog core-cocoa-supplementary-cascade
                             core-cocoa-default-size core-cocoa-font-size core-cocoa-family-override
                             core-cocoa-cell-advance core-cocoa-mixed-advances
+                            core-cocoa-fractional-space-width
                             core-cocoa-accent-advance core-cocoa-glyph-phases
                             core-cocoa-logical-changes core-cocoa-scene core-cocoa-scroll
                             core-cocoa-precision-default core-cocoa-precision-tiny-window

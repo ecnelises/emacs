@@ -5725,10 +5725,10 @@ positions and `window-text-pixel-size` to measure a buffer range.
 An automatic cluster with a single unadjusted advancing glyph uses
 that glyph's native advance. Marks keep their offsets within the
 cluster. Explicit compositions, multiple advancing glyphs, adjusted
-base glyphs and stretched spaces retain their original metrics and
-end the sequence. So do jumps in X and new rows. Screen fonts and
-synthetic monospace fonts use the integer path. Frame sizing still
-uses nominal columns.
+base glyphs and explicit `(space :align-to ...)` elements retain their
+original metrics and end the sequence. So do jumps in X and new rows.
+Screen fonts and synthetic monospace fonts use the integer path.
+Frame sizing still uses nominal columns.
 
 The C ABI test covers 10,000 cells and tab boundaries. The Cocoa
 `core-cocoa-cell-advance` test checks measured width, each position
@@ -5741,32 +5741,55 @@ CoreText and checks positions, hit testing and range width across
 Menlo, Chinese fallback and Helvetica. `core-cocoa-accent-advance`
 compares precomposed and decomposed accented text in Menlo.
 
-## Quarter-pixel positioning on Cocoa
+## Fractional rasterization on Cocoa
 
-The CMake build stores the horizontal difference between the native
-origin and the snapped cell edge in each character or composition glyph,
-in units of 1/256 logical pixel. A reversed row uses the reflected end
-boundary. The offset participates in glyph equality, so a partial
-redisplay can invalidate ink even if its character, face and integer
-width are unchanged. Overhang calculations allow for ink moving across
-a cell boundary. Cursor rectangles and mouse hits still use the cell.
+CoreText advances stay in double precision through the glyph cache and
+display iterator. An ordinary `(space-width FACTOR)` display property
+scales the native space advance before rounding when the result is at
+least one logical pixel and below SHRT_MAX in the text area. The scaled
+space contributes its remainder to the next glyph. Other widths retain
+the legacy conversion. Explicit `(space :width ...)` uses a separate path.
 
-At paint time `emacs_glyph_phase_for` uses the graphics context's
-horizontal scale. It returns a signed backing pixel displacement and
-one of four fractions (0, 1/4, 1/2, 3/4). A shift of -1/4 backing pixel
-therefore uses pixel -1 and phase 3. Combining marks share their base's
-shift. The Cocoa renderer supplies these positions to Core Graphics
-for antialiased outline text. Color bitmap fonts and non-antialiased
-drawing skip phase selection. No Elisp or Chez changes are required.
+The glyph matrix stores the signed distance from the rounded cell edge
+to the ink origin, rounded to the nearest 1/256 point. The iterator keeps
+the original remainder for subsequent positions. Reversed rows reflect
+the end boundary. The offset affects glyph comparison and overhangs.
+Default Cocoa passes it directly to Core Graphics for antialiased
+outlines. Hardware and the rasterizer determine actual coverage. Only
+atlas and verification recording quantize positions to four phases per
+backing pixel. Color bitmaps and non-antialiased glyphs skip this path.
 
-`core.scene` checks every stored offset from -128 to 128 at 1x, 2x
-and 3x. In the real test window, `core-cocoa-glyph-phases` varies a
-leading space's native advance while the following letter stays at
-the same integer coordinates. Direct CoreText measurements and the
-window scale predict which samples should have identical pixels.
-The test compares incremental and full redraws for each sample.
-This verifies the current window's backing scale. Cross-display
-moves and a GPU glyph atlas still require separate validation.
+To reproduce on a graphical frame with IBM Plex installed, run this
+on the previous release and the new build. Measure each line up to
+the M with `window-text-pixel-size`, excluding the M.
+
+```elisp
+(with-current-buffer (get-buffer-create "*Fractional spaces*")
+  (pop-to-buffer (current-buffer))
+  (erase-buffer)
+  (dolist (family '("IBM Plex Mono" "IBM Plex Sans"))
+    (let ((start (point)))
+      (insert (propertize (make-string 30 32)
+                          'face (list :family family :height 170)
+                          'display (list 'space-width (/ 1.0 3))))
+      (insert "M\n")
+      (message "%s %S" family (window-text-pixel-size nil start (+ start 30))))))
+```
+
+On macOS arm64 at 2×, the 30 spaces at 17 pt measured 90 → 102 pt
+for IBM Plex Mono and 30 → 40 pt for IBM Plex Sans. Native targets
+were 102 and 40.12 pt. In `core-cocoa-glyph-phases`, 16 leading
+space sizes with the same snapped cell boundary produced 8 distinct
+M bitmaps before and 16 after. The test compares each incremental
+update with a full redraw. `core-cocoa-fractional-space-width` checks
+Menlo and Helvetica hit positions, following ink and cursor cleanup.
+The scene test covers 30,000 advances of 31/3 and atlas scales from
+1× to 3× in steps of 0.25. Only 2× was measured on a real window.
+
+The glyph matrix, cursor, selection rectangles and hit testing retain
+integer cells. No change to the Elisp or Scheme interfaces is needed.
+Set the `variable-pitch` face family to select a proportional font
+independently of the default. This does not activate variable-pitch mode.
 
 ## Experimental Metal presentation
 

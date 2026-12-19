@@ -100,6 +100,11 @@ Both Metal modes retain a CPU reference image. The [terminal](EVOLUTION.md#termi
 has Unicode cells, incremental output, scrolling, RGB, opt-in Kitty
 disambiguation and synchronized output.
 
+The [fractional rasterization trial](EVOLUTION.md#fractional-rasterization-on-cocoa)
+uses native Cocoa ink positions and preserves scaled space widths.
+Next, test shared fractional edges for adjacent backgrounds, selections
+and decorations, including partial redraws and display scale changes.
+
 1. Separate snapshot layout, immutable scene and damage tracking.
    Share scene semantics across backends. Keep live Lisp objects off
    rendering workers. Measure invalidated rows and full redraws per key.

@@ -417,7 +417,7 @@ struct font_metrics
 {
   short lbearing, rbearing, width, ascent, descent;
   /* Native advance for a single glyph when cell_advance is enabled.  */
-  float advance;
+  double advance;
 };
 
 /* A shifted ink edge can cross into the adjacent logical pixel.

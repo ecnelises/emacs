@@ -238,12 +238,13 @@ main (void)
   CHECK (full.writes[full.count - 1].start == 2 * (full.count - 1));
   CHECK (full.writes[full.count - 1].end == sizeof alternating);
 
-  for (int scale = 1; scale <= 3; ++scale)
+  for (int quarters = 4; quarters <= 12; ++quarters)
     for (int offset = -128; offset <= 128; ++offset)
       {
+        double scale = quarters / 4.0;
         struct emacs_glyph_phase p = emacs_glyph_phase_for (offset, scale);
         CHECK (p.phase < 4);
-        int error = p.pixel * 256 + (int) p.phase * 64 - offset * scale;
+        double error = p.pixel * 256 + (int) p.phase * 64 - offset * scale;
         CHECK (error > -32 && error <= 32);
       }
   CHECK (emacs_glyph_phase_for (-32, 2).pixel == -1);
@@ -276,6 +277,15 @@ main (void)
   CHECK (emacs_tab_width (-9, 8, 1, &remainder) == 1);
   CHECK (emacs_tab_width (INT64_C (4294967298), 8, 1, &remainder) == 6);
   int x = 0;
+  /* One third is inexact even in double.  Snapping the accumulated
+     boundary must recover every complete group of three.  */
+  for (int i = 1; i <= 30000; ++i)
+    {
+      x += emacs_cell_width (31.0 / 3, &remainder);
+      CHECK (x == (31 * i + 1) / 3);
+    }
+  remainder = 0;
+  x = 0;
   for (int i = 1; i <= 10000; ++i)
     {
       x += emacs_cell_width (7.2, &remainder);

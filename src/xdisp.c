@@ -33789,7 +33789,7 @@ layout_native_glyph (struct it *it, struct font_metrics *metrics,
   if (!it->glyph_row)
     return 0;
   double shift = it->glyph_row->reversed_p ? -*remainder : start;
-  int offset = floor (256 * shift);
+  int offset = lround (256 * shift);
   font_include_subpixel_shift (metrics, offset);
   return offset;
 }
@@ -33955,7 +33955,21 @@ gui_produce_glyphs (struct it *it)
 	  bool stretched_p
 	    = it->char_to_display == ' ' && !NILP (it->space_width);
 	  if (stretched_p)
-	    it->pixel_width *= XFLOATINT (it->space_width);
+            {
+              double factor = XFLOATINT (it->space_width);
+#ifdef EMACS_CORE
+              /* Scale the native space before snapping.  Preserve the
+                 residual through both stretch glyphs and ordinary ink.  */
+              double advance = font->cell_advance * factor;
+              if (it->area == TEXT_AREA && advance >= 1 && advance < SHRT_MAX)
+                {
+                  it->pixel_width = emacs_cell_width (advance, &remainder);
+                  fractional = true;
+                }
+              else
+#endif
+                it->pixel_width *= factor;
+            }
 #ifdef EMACS_CORE
 	  else if (font->cell_advance && pcm && it->area == TEXT_AREA
 		   && pcm->advance >= 1 && pcm->advance < SHRT_MAX)
