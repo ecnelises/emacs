@@ -238,24 +238,29 @@ interactive argument specifications, key choices and selected preferences.
 needs its Lisp dump. The independent `chez_text` module supports direct
 Scheme command execution, shared rope branches and grouped history.
 The independent full-screen terminal (`tools/chez/run tty FILE`) now
-owns keyboard input, selection, viewport updates, save and quit. Both
-`core.chez-native` and `core.chez-tty` run with `EMACS_BUILD_EDITOR=OFF`.
+owns keyboard input, selection, viewport updates, save and quit.
+The independent Cocoa editor (`tools/chez/run gui FILE`) uses AppKit
+for input and display. It sends completed edits to the same Scheme
+workspace and applies scalar-aligned rope differences to NSTextStorage.
+`core.chez-native`, `core.chez-tty` and the opt-in macOS `check-chez-gui`
+target run with `EMACS_BUILD_EDITOR=OFF`.
 
 Keep the runtime available until all of these have a working replacement.
 
-1. Port Cocoa key events, composition and redisplay to a native loop.
+1. Verify real system IME composition and cancellation, keyboard
+   layouts, accessibility and long-session behavior on the new Cocoa
+   path. Compare equivalent keyboard and undo traces across front ends.
    The full Emacs builds still invoke `command-execute` and evaluate
-   `Vtop_level` in `src/keyboard.c`. Keep testing the independent
-   terminal against equivalent keyboard and undo traces.
+   `Vtop_level` in `src/keyboard.c`.
 2. Add split windows, narrowing, hooks and crash recovery to the
    independent host. Extend the current single-file save checks to
    cover metadata, concurrent writers and interrupted saves.
 3. Port or explicitly replace required major modes and Workbench services.
    The profile skips package activation, Org, Consult, Eglot, EAT and
    other personal integrations.
-4. Build and run both front ends without loadup, a portable dump or
-   the Elisp evaluator. Check startup through save and reopen, IME,
-   long sessions, process failures and input-to-display latency.
+4. Package and launch the independent editors without checkout-relative
+   dependencies. Check save and reopen, process failures, memory for
+   large buffers and input-to-display latency before changing defaults.
 
 ## 6 · P2 · Agent editing
 

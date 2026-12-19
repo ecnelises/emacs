@@ -69,6 +69,69 @@ ctest --test-dir out/chez-only -R '^core.chez-'
 tools/chez/run tty notes.txt second.txt
 ```
 
+### Independent Cocoa editor on macOS
+
+Use the same editor-off build directory as above. Add the AppKit module
+and pass one to sixteen local UTF-8 paths. A missing file starts empty.
+
+```sh
+cmake --build out/chez-only --target chez_text chez_cocoa
+tools/chez/run gui notes.txt second.txt
+```
+
+The **gui** entry starts Chez with two shared libraries. It uses one
+AppKit window, a scrolling plain-text view and a status line. There is
+no Emacs executable, Lisp evaluator or dump in this process. The **cocoa**
+entry still launches the full Emacs application with Scheme initialization.
+The independent window does not load Workbench, user Elisp or major modes.
+Use the command line to choose the files for a session.
+
+| Key | Action |
+| --- | --- |
+| ⌘] | Cycle through open buffers |
+| ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
+| ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
+| ⌘D | Duplicate the selection or current line |
+| ⌘/ | Toggle comments using a prompted line prefix |
+| ⌘L | Go to a one-based line number |
+| ⌘F | Select the next literal match, wrapping once |
+| ⌘R | Enter literal search and replacement text, then confirm applying to every buffer |
+| ⌘A / ⌘X / ⌘C / ⌘V | Select all, cut, copy or paste through AppKit |
+| ⌘W / ⌘Q | Close the whole session with a discard prompt if any buffer is dirty |
+
+The **Scheme** menu is populated from the declarations in `init.ss`.
+It also exposes moving lines, changing case, selecting a line, trimming
+and inserting text. Restart the independent editor to reload declarations.
+For a two-buffer check, open two files containing the same word, use ⌘R
+and confirm, inspect each with ⌘], then undo with ⌘Z. Save each changed
+buffer separately. The discard prompt never saves. No crash recovery,
+multi-window editing, live preview or syntax-aware commenting is provided.
+
+The Scheme loop receives completed AppKit edits and selection changes.
+Marked text stays in the view during composition. A committed replacement
+becomes a single workspace edit. AppKit's own undo manager is disabled.
+The core translates UTF-16 ranges to scalar positions and rejects split
+surrogates. Commands, undo and switches compare snapshots, then send
+the span between their unchanged prefix and suffix. Initial display and
+error recovery synchronize the whole buffer. NSTextView still maintains
+a full copy of the visible document.
+
+Run the opt-in test from a logged-in macOS desktop.
+
+```sh
+cmake --build out/chez-only --target check-chez-gui
+```
+
+This launches a temporary window and posts local AppKit key events.
+It exercises input after emoji, simulated marked text and commit, grouped
+undo and redo, duplication, selection replacement, save, switching,
+find, multi-buffer replacement, focus after prompts, external file
+conflict and cancellation of close. The test injects marked text directly
+through NSTextInputClient. It does not operate a system IME candidate
+window or measure physical keyboard latency. A local run logged an
+IMKCFRunLoopWakeUpReliable port warning during the simulation. Verify
+real input sources before relying on this for extended composition work.
+
 ### Full-screen terminal
 
 `tools/chez/run tty` starts the independent editor on a POSIX terminal.

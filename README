@@ -17,8 +17,9 @@ measurements and extension migration.
 
 Use tools/chez/run terminal or tools/chez/run cocoa for a Scheme
 user profile.  To edit without Emacs Lisp, use tools/chez/run tty FILE
-for the full-screen terminal or tools/chez/run native for line commands.
-Both run the same Scheme editing handlers directly on the C++ core.
+for the full-screen terminal or tools/chez/run gui FILE for AppKit.
+Both run the same Scheme handlers directly on the C++ text core.
+The tools/chez/run native entry accepts line commands.
 See tools/chez/DAILY.md for builds, migration and limitations.
 
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
