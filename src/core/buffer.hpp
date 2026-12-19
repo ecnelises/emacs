@@ -29,6 +29,10 @@ public:
   size_t characters () const { return emacs_rope_end (root.get ()).character; }
   emacs_line_statistics line_statistics () const
   { return emacs_rope_line_statistics (root.get ()); }
+  bool line_at (size_t at, size_t &line) const
+  { return emacs_rope_line_at (root.get (), at, &line); }
+  bool line_range (size_t line, emacs_rope_range &range) const
+  { return emacs_rope_line_range (root.get (), line, &range); }
   size_t copied () const { return emacs_rope_copied (root.get ()); }
   // Zero-based offsets, including EOF.  Interior UTF-8 bytes belong to
   // their enclosing scalar.  A split UTF-16 surrogate pair has no offset.

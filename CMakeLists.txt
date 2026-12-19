@@ -26,10 +26,12 @@ add_library(emacs_core STATIC "${vt_widths}" "${tty_emoji}" src/core/ttyemoji.cp
                               src/core/damage.cpp src/core/raster.cpp src/core/markers.cpp
                               src/core/regions.cpp src/core/ttykey.cpp src/core/vt.cpp)
 target_compile_features(emacs_core PUBLIC cxx_std_23)
-set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF)
+set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
+  add_library(chez_text MODULE src/core/chez-text.cpp)
+  target_link_libraries(chez_text PRIVATE emacs_core)
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
   target_link_libraries(emacs-remote PRIVATE emacs_core)
   target_compile_definitions(emacs-remote PRIVATE _FILE_OFFSET_BITS=64)
@@ -40,7 +42,14 @@ target_compile_features(hexl PRIVATE c_std_11)
 target_compile_definitions(hexl PRIVATE HEXL_STANDALONE)
 
 include(CTest)
+set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH "Optional path to Chez Scheme")
 if(BUILD_TESTING)
+  if(TARGET chez_text AND EMACS_CHEZ_EXECUTABLE)
+    add_test(NAME core.chez-native COMMAND "${EMACS_CHEZ_EXECUTABLE}" --script
+      "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
+      "${PROJECT_SOURCE_DIR}/tools/chez/init.ss")
+    set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
+  endif()
   if(TARGET emacs-remote)
     add_test(NAME tools.remote COMMAND "${CMAKE_COMMAND}"
       "-DREADER=$<TARGET_FILE:emacs-remote>" -P "${CMAKE_CURRENT_SOURCE_DIR}/test/core/remote.cmake")

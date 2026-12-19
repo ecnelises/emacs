@@ -1,7 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf peer)
   (export peer-connect peer-serve profile-serve editor-command peer-round peer-slot peer-revision peer-cursor
-          peer-size peer-value peer-error peer-same-session?)
+          peer-size peer-value peer-error peer-same-session?
+          profile-consumer (rename (make-peer make-local-peer)))
   (import (chezscheme) (only (cf snapshot) write-json-string))
 
   ;; Peer v2 frames contain arrays, strings, unsigned integers and null.
@@ -157,8 +158,11 @@
 
   ;; A profile is distinct from the legacy M-x installer.  Only the
   ;; explicit profile loader can publish its keys and preferences.
+  (define profile-consumer (make-parameter #f))
   (define (profile-serve settings bindings commands)
-    (serve (vector settings bindings) commands))
+    (if (profile-consumer)
+        ((profile-consumer) settings bindings commands)
+        (serve (vector settings bindings) commands)))
 
   (define (serve profile entries)
     (let ((commands entries)

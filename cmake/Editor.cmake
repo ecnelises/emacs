@@ -287,8 +287,6 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/eglot-review-tests.el"
     -f ert-run-tests-batch-and-exit)
   set_tests_properties(editor.eglot-review PROPERTIES TIMEOUT 45)
-  set(EMACS_CHEZ_EXECUTABLE "" CACHE FILEPATH
-      "Optional Chez executable for editor.chez, otherwise search PATH at test time")
   set(service_tests "${CMAKE_CURRENT_SOURCE_DIR}/test/core/services-tests.el")
   add_test(NAME editor.services COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${service_tests}"
@@ -306,6 +304,11 @@ if(BUILD_TESTING)
   set_tests_properties(editor.services editor.chez PROPERTIES TIMEOUT 20)
   set_tests_properties(editor.chez PROPERTIES SKIP_RETURN_CODE 77)
   if(EMACS_CHEZ_EXECUTABLE)
+    add_test(NAME editor.scheme-init COMMAND "${editor_dir}/src/emacs" --batch
+      "--scheme-init=${PROJECT_SOURCE_DIR}/tools/chez/init.ss"
+      -l "${PROJECT_SOURCE_DIR}/test/core/scheme-init.el")
+    set_tests_properties(editor.scheme-init PROPERTIES TIMEOUT 15
+      ENVIRONMENT "EMACS_CHEZ=${EMACS_CHEZ_EXECUTABLE}")
     set_tests_properties(editor.chez PROPERTIES
       ENVIRONMENT "EMACS_TEST_CHEZ=${EMACS_CHEZ_EXECUTABLE}")
   endif()

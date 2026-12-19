@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+out="$here/../../out"
+if [ -z "${EMACS_CHEZ:-}" ]; then
+    EMACS_CHEZ="$out/local/chezscheme/10.4.1/bin/chez"
+    if [ ! -x "$EMACS_CHEZ" ]; then
+        EMACS_CHEZ=$(command -v chez || command -v chezscheme || :)
+    fi
+fi
+if [ -z "$EMACS_CHEZ" ]; then
+    echo 'Set EMACS_CHEZ to a Chez Scheme executable.' >&2
+    exit 1
+fi
+export EMACS_CHEZ
+case "${1:-}" in
+    terminal) editor="$out/terminal/editor/src/emacs" ;;
+    cocoa) editor="$out/release-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" ;;
+    native)
+        shift
+        exec "$EMACS_CHEZ" --script "$here/native.ss" "$out/chez-only/libchez_text.so" "$@" ;;
+    *) echo 'Usage: tools/chez/run terminal|cocoa|native [FILE ...]' >&2; exit 2 ;;
+esac
+shift
+exec "$editor" --scheme-init="$here/init.ss" "$@"
