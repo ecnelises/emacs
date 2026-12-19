@@ -72,6 +72,7 @@ save = b"\x18\x13"
 quit_keys = b"\x18\x03"
 prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
+    os.environ.pop("CHEZ_EDITOR_PROFILE", None)
     os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
     a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
     a.write_bytes(b"red  \r\nend")
@@ -216,6 +217,36 @@ with tempfile.TemporaryDirectory() as tmp:
     with editor("--recover", missing) as tty:
         tty.send(quit_keys + b"yes\r")
     assert not missing.exists() and not drafts()
+
+    profile = Path(tmp, "profile.ss")
+    source = Path(sys.argv[-2]).with_name("init.ss").read_text()
+    profile.write_text(source)
+    os.environ["CHEZ_EDITOR_PROFILE"] = str(profile)
+    with editor(missing) as tty:
+        tty.send(b"a")
+        tty.expect(b"Chez *")
+        profile.write_text(source.replace("(text (vector-ref args 1))",
+                                          "(text (string-upcase (vector-ref args 1)))"))
+        tty.send(prefix + b"R")
+        tty.expect(b"Reloaded Scheme profile")
+        tty.send(b"b")
+        tty.expect(b"aB")
+        profile.write_text(source + '\n(error \'profile "late failure")\n')
+        tty.send(prefix + b"R")
+        tty.expect(b"late failure")
+        tty.send(b"c")
+        tty.expect(b"aBC")
+        tty.send(b"\x1f\x1f\x18r" + save + quit_keys)
+    assert missing.read_bytes() == b"aB"
+    profile.write_text(source.replace("(text (vector-ref args 1))",
+                                      "(text (string-upcase (vector-ref args 1)))"))
+    with editor(missing, crash=True) as tty:
+        tty.send(b"c")
+        wait_for_drafts([b"CaB"])
+    with editor("--recover", missing) as tty:
+        tty.send(save + quit_keys)
+    assert missing.read_bytes() == b"CaB"
+    del os.environ["CHEZ_EDITOR_PROFILE"]
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         for length in (16, 1000000):

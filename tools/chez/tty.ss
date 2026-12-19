@@ -7,7 +7,7 @@
 (import (cf native) (cf recovery) (cf panes) (cf tty) (cf daily) (cf peer) (cf editor))
 
 (define-values (paths original attach) (open-workspace (cddr (command-line))))
-(define handlers (load-profile (string-append root "/init.ss")))
+(define handlers (load-editor-profile root))
 (define erase
   (command "tty-erase" "Erase a scalar range." '#() '#("count" "count")
     (lambda (views args)
@@ -63,7 +63,7 @@
   (define pending "")
   (define clipboard #f)
   (define last-search "")
-  (define workspace (attach run text switch view))
+  (define workspace (attach text switch view))
   (define (dirty? i) (workspace 'dirty? i))
   (define (any-dirty?) (exists dirty? (iota (vector-length paths))))
   (define (content-end line count a b)
@@ -156,7 +156,12 @@
            (entry (find (lambda (h) (member label (vector->list (vector-ref (car h) 2))))
                         handlers)))
       (cond ((eqv? key #\z) (undo))
-            ((eqv? key #\h) (set! message "d duplicate  p/n move  g goto  l select  u/c case  / comment  r replace  t trim"))
+            ((eqv? key #\R)
+             (let ((next (load-editor-profile root)))
+               (view 'commands (cons erase next))
+               (set! handlers next)
+               (set! message "Reloaded Scheme profile")))
+            ((eqv? key #\h) (set! message "R reload  d duplicate  p/n move  g goto  l select  u/c case  / comment  r replace  t trim"))
             (entry
              (let* ((spec (car entry)) (name (vector-ref spec 0))
                     (args (vector->list (vector-ref spec 3)))

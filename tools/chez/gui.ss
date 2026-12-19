@@ -16,13 +16,14 @@
 (define ack (foreign-procedure "cf_gui_ack" () void))
 (define send-text (foreign-procedure "cf_gui_show" (u8* size_t int size_t size_t size_t size_t) int))
 (define status (foreign-procedure "cf_gui_status" (string string int) void))
+(define clear-menu (foreign-procedure "cf_gui_clear_commands" () void))
 (define menu (foreign-procedure "cf_gui_command" (string string int) void))
 (define ask (foreign-procedure "cf_gui_ask" (string int) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
 (define-values (paths original attach) (open-workspace (cddr (command-line))))
 (define count (vector-length paths))
-(define handlers (load-profile (string-append root "/init.ss")))
+(define handlers (load-editor-profile root))
 (define edit
   (command "gui-edit" "Commit text input." '#() '#("count" "count" #("string" ""))
     (lambda (views args)
@@ -36,6 +37,7 @@
     (utf8->string bytes)))
 
 (define (install-menu)
+  (clear-menu)
   (for-each
    (lambda (entry index)
      (let* ((spec (car entry)) (name (vector-ref spec 0))
@@ -73,7 +75,7 @@
     (make-panes (vector-length paths) (lambda (i) (switch i) (set! slot i))))
   (define fields (make-bytevector 40))
   (define (field i) (bytevector-u64-native-ref fields (* i 8)))
-  (define workspace (attach run text switch view))
+  (define workspace (attach text switch view))
   (define (dirty? i) (workspace 'dirty? i))
   (define (report message)
     (let*-values (((p mark) (selection))
@@ -118,6 +120,12 @@
     (case action
       ((2) (workspace 'save slot) (report "Saved"))
       ((12) (workspace 'idle))
+      ((13)
+       (let ((next (load-editor-profile root)))
+         (view 'commands (cons edit next))
+         (set! handlers next)
+         (install-menu)
+         (report "Reloaded Scheme profile")))
       ((6 7) (receive action) (report ""))
       ((3 8 9 10 11)
        (let ((old slot) (previous (version)))

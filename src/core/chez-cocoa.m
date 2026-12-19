@@ -163,6 +163,7 @@ cf_gui_open (void)
       NSMenu *file = submenu (@"File");
       command (file, @"Save", @"s", 2);
       command (file, @"Next Buffer", @"]", 3);
+      command (file, @"Reload Scheme Profile", @"R", 13);
       command (file, @"Close", @"w", 1);
       NSMenu *edit = submenu (@"Edit");
       command (edit, @"Undo", @"z", 4);
@@ -209,6 +210,12 @@ cf_gui_open (void)
       [NSApp activateIgnoringOtherApps:YES];
       return 1;
     }
+}
+
+void
+cf_gui_clear_commands (void)
+{
+  @autoreleasepool { [host.commands removeAllItems]; }
 }
 
 void
@@ -331,13 +338,17 @@ cf_gui_next (unsigned char *result)
                                             untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
                                                inMode:NSDefaultRunLoopMode dequeue:YES];
         // Some input sources report lower-case key equivalents even
-        // with Shift held. Dispatch the workspace history explicitly.
+        // with Shift held. Dispatch history and reload explicitly.
+        NSString *key = event.type == NSEventTypeKeyDown
+          ? event.charactersIgnoringModifiers.lowercaseString : nil;
         if (event.type == NSEventTypeKeyDown && event.window == host.window
             && host.window.firstResponder == v && !v.hasMarkedText
             && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
                                        | NSEventModifierFlagOption)) == NSEventModifierFlagCommand
-            && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"z"])
-          host.action = event.modifierFlags & NSEventModifierFlagShift ? 5 : 4;
+            && ([key isEqualToString:@"z"]
+                || ([key isEqualToString:@"r"] && (event.modifierFlags & NSEventModifierFlagShift))))
+          host.action = [key isEqualToString:@"r"] ? 13
+            : (event.modifierFlags & NSEventModifierFlagShift ? 5 : 4);
         else if (event)
           [NSApp sendEvent:event];
         [NSApp updateWindows];

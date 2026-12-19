@@ -96,13 +96,14 @@ Use the command line to choose the files for a session.
 | ⌘/ | Toggle comments using a prompted line prefix |
 | ⌘L | Go to a one-based line number |
 | ⌘F | Select the next literal match, wrapping once |
+| ⌘⇧R | Reload the Scheme profile and rebuild the Scheme menu |
 | ⌘R | Enter literal search and replacement text, then confirm applying to every buffer |
 | ⌘A / ⌘X / ⌘C / ⌘V | Select all, cut, copy or paste through AppKit |
 | ⌘W / ⌘Q | Close the whole session with a discard prompt if any buffer is dirty |
 
 The **Scheme** menu is populated from the declarations in `init.ss`.
 It also exposes moving lines, changing case, selecting a line, trimming
-and inserting text. Restart the independent editor to reload declarations.
+and inserting text. File → Reload Scheme Profile updates declarations.
 For a two-buffer check, open two files containing the same word, use ⌘R
 and confirm, inspect each with ⌘], then undo with ⌘Z. Save each changed
 buffer separately. The discard prompt never saves. The standalone editor has one window,
@@ -153,6 +154,7 @@ still starts full Emacs with a Scheme user profile.
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x b | Cycle to the next buffer |
 | C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
+| C-c , R | Reload the Scheme profile without losing edits |
 | C-c , h | Show the editing shortcuts |
 | C-c , r | Replace across all open buffers after typing yes |
 | C-x C-s | Save the current buffer |
@@ -176,7 +178,7 @@ four-column tabs. Complex emoji clusters, bidi and terminal-specific
 widths can still disagree with cursor placement. Vertical movement uses
 scalar columns. The terminal supports common ANSI sequences and ESC w
 for M-w. It has no graphical IME, system clipboard, mode
-hooks, live profile reload or review screen.
+hooks or review screen.
 The Scheme prefix uses single-character suffixes. The terminal supplies
 one copy for duplicate and prompts for a comment prefix.
 
@@ -192,10 +194,36 @@ With Python 3 available, `core.chez-tty` sends PTY input, verifies saved
 bytes and checks terminal restoration. Set `EMACS_CHEZ_TTY_BENCH=1` and
 run `ctest --test-dir out/chez-only -V -R '^core.chez-tty$'` to include
 the input benchmark. On Apple Silicon, after ten warmups, 100 single-byte
-appends measured 0.031 / 0.038 ms p50 / p95 on a 16-character line and
-0.033 / 0.047 ms on a million-character line. This measures the PTY write
+appends measured 0.025 / 0.035 ms p50 / p95 on a 16-character line and
+0.026 / 0.036 ms on a million-character line with reload support. The
+preceding draft checkpoint build measured 0.031 / 0.038 and 0.033 / 0.047 ms
+respectively. Runs vary with system load. This measures the PTY write
 through receipt of the final cursor-show sequence at 90 by 12 cells.
 These short bursts exclude draft writes, terminal rendering and display latency.
+
+### Reloading standalone commands
+
+The independent tty and gui hosts default to tools/chez/init.ss. To use a
+personal profile, copy that file and set CHEZ_EDITOR_PROFILE to its path.
+For example, after creating the copy, run
+
+```sh
+CHEZ_EDITOR_PROFILE="$HOME/.config/emacs/init.ss" tools/chez/run tty notes.txt
+```
+
+Keep insert-text and find-next with one string parameter each. The names
+gui-edit and tty-erase are reserved. Edit the command declarations passed
+to profile-serve. The hosts consume those commands and their key vectors.
+Full Emacs preferences and the separate bindings vector are ignored.
+The terminal uses single-character suffixes under C-c comma. R, h and z
+are built in. Cocoa maps simple s- keys and lists commands in its menu.
+
+Save the profile and use C-c , R or ⌘⇧R. The editor evaluates top-level
+definitions in a fresh environment and checks command names, signatures
+and argument declarations before replacing handlers. A load error keeps
+the previous commands. Buffers, undo, drafts and panes survive reload.
+Profiles run with your permissions. Side effects from trusted Scheme code
+cannot be rolled back. Restart to pick up changes in imported libraries.
 
 ### Recovering standalone sessions
 

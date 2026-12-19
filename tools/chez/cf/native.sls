@@ -1,8 +1,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
-  (export call-with-editor call-with-editor-view load-profile)
-  (import (chezscheme) (cf peer))
+  (export call-with-editor call-with-editor-view load-profile load-editor-profile)
+  (import (chezscheme) (cf peer) (cf editor))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
@@ -52,6 +52,45 @@
                          (set! handlers commands))))
         (load path))
       (or handlers (error 'profile "no commands"))))
+
+  ;; Evaluate trusted profile top-level definitions in a fresh environment.
+  ;; A failed load must not redefine globals used by the live handlers.
+  (define (load-editor-profile root)
+    (define (arg? a)
+      (or (member a '("review" "comment" "count"))
+          (and (vector? a) (= 2 (vector-length a))
+               (member (vector-ref a 0) '("number" "string" "selection"))
+               (string? (vector-ref a 1)))))
+    (define (valid? entry)
+      (and (pair? entry) (procedure? (cdr entry))
+           (bitwise-bit-set? (procedure-arity-mask (cdr entry)) 2)
+           (let ((spec (car entry)))
+             (and (vector? spec) (= 4 (vector-length spec))
+                  (string? (vector-ref spec 0)) (positive? (string-length (vector-ref spec 0)))
+                  (string? (vector-ref spec 1))
+                  (vector? (vector-ref spec 2)) (for-all string? (vector->list (vector-ref spec 2)))
+                  (vector? (vector-ref spec 3)) (for-all arg? (vector->list (vector-ref spec 3)))))))
+    (define path (or (getenv "CHEZ_EDITOR_PROFILE") (string-append root "/init.ss")))
+    (let ((entries
+           (parameterize ((interaction-environment (copy-environment (environment '(chezscheme)) #t))
+                          (library-directories (library-directories))
+                          (command-line (list path)))
+             (load-profile path))))
+      (unless (and (list? entries) (for-all valid? entries))
+        (error 'profile "Malformed Scheme command"))
+      (let loop ((rest entries) (seen '("gui-edit" "tty-erase")))
+        (if (null? rest)
+            (unless (and (member "insert-text" seen) (member "find-next" seen))
+              (error 'profile "Profile needs insert-text and find-next"))
+            (let* ((spec (caar rest)) (name (vector-ref spec 0)))
+              (when (member name seen) (error 'profile "Duplicate or reserved command" name))
+              (when (member name '("insert-text" "find-next"))
+                (let ((args (vector-ref spec 3)))
+                  (unless (and (= 1 (vector-length args)) (vector? (vector-ref args 0))
+                               (equal? (vector-ref (vector-ref args 0) 0) "string"))
+                    (error 'profile "Expected one string argument" name))))
+              (loop (cdr rest) (cons name seen)))))
+      entries))
 
   ;; A frame pairs native branches with the active selection anchor.
   (define (drop frame) (vector-for-each release (car frame)))
@@ -158,6 +197,17 @@
         (ready)
         (let ((d (vector-ref (car current) focus)))
           (case op
+            ;; Restore exact bytes even when the profile customizes typing.
+            ((restore)
+             (invoke
+               (cons '#("restore" "" #() #(#("string" "")))
+                     (lambda (views params)
+                       (let ((s (vector-ref params 1)))
+                         (editor-request (vector-ref views 0) 'submit
+                                         (vector (vector 0 (size d) s)))
+                         (vector (string-length s) '#() 0))))
+               args))
+            ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))
             ((size) (size d))
             ((to-utf16 from-utf16)
@@ -209,13 +259,15 @@
         (set! current (car future)) (set! future (cdr future)))
       (define (run name . params)
         (ready)
-        (let* ((entry (find (lambda (x) (equal? name (vector-ref (car x) 0))) handlers))
-               (args (and entry (vector-ref (car entry) 3)))
+        (let ((entry (find (lambda (x) (equal? name (vector-ref (car x) 0))) handlers)))
+          (unless entry (error 'native "unknown command" name))
+          (invoke entry params)))
+      (define (invoke entry params)
+        (let* ((args (vector-ref (car entry) 3))
                (multi (and args (member "review" (vector->list args))))
                (slots (if multi (list->vector (cons focus (remv focus (iota count))))
                           (vector focus)))
                (draft #f) (expired #f))
-          (unless entry (error 'native "unknown command" name))
           (validate-args! args params)
           (dynamic-wind
             (lambda () (when expired (error 'native "expired command")) (set! busy #t))

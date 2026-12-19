@@ -81,7 +81,7 @@
             indices)
           (when failure
             (error 'recovery (format "Draft write failed for buffer ~a" (+ 1 failure))))))
-      (define (attach run text switch view)
+      (define (attach text switch view)
         (define (checkpoint i)
           (let ((stamp (view 'stamp i)))
             (unless (= stamp (vector-ref written i))
@@ -96,8 +96,7 @@
             (let ((s (vector-ref drafts i)))
               (when s
                 (switch i)
-                (view 'seek (view 'size) 0)
-                (run "insert-text" s)
+                (view 'restore s)
                 (vector-set! written i (view 'stamp i)))))
           indices)
         (switch 0)
