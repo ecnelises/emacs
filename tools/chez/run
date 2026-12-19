@@ -17,10 +17,11 @@ export EMACS_CHEZ
 case "${1:-}" in
     terminal) editor="$out/terminal/editor/src/emacs" ;;
     cocoa) editor="$out/release-cocoa/editor/nextstep/Emacs.app/Contents/MacOS/Emacs" ;;
-    native)
+    native|tty)
+        script=$1
         shift
-        exec "$EMACS_CHEZ" --script "$here/native.ss" "$out/chez-only/libchez_text.so" "$@" ;;
-    *) echo 'Usage: tools/chez/run terminal|cocoa|native [FILE ...]' >&2; exit 2 ;;
+        exec "$EMACS_CHEZ" --script "$here/$script.ss" "$out/chez-only/libchez_text.so" "$@" ;;
+    *) echo 'Usage: tools/chez/run terminal|cocoa|native|tty [FILE ...]' >&2; exit 2 ;;
 esac
 shift
 exec "$editor" --scheme-init="$here/init.ss" "$@"

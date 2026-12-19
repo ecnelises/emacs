@@ -30,7 +30,7 @@ set_target_properties(emacs_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPEND
 target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 if(UNIX)
-  add_library(chez_text MODULE src/core/chez-text.cpp)
+  add_library(chez_text MODULE src/core/chez-text.cpp src/core/chez-tty.cpp)
   target_link_libraries(chez_text PRIVATE emacs_core)
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
   target_link_libraries(emacs-remote PRIVATE emacs_core)
@@ -49,6 +49,13 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/tools/chez/init.ss")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
+    find_program(CHEZ_TEST_PYTHON python3)
+    if(CHEZ_TEST_PYTHON)
+      add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
+        "${PROJECT_SOURCE_DIR}/test/core/chez-tty.py" "${EMACS_CHEZ_EXECUTABLE}"
+        --script "${PROJECT_SOURCE_DIR}/tools/chez/tty.ss" "$<TARGET_FILE:chez_text>")
+      set_tests_properties(core.chez-tty PROPERTIES TIMEOUT 20)
+    endif()
   endif()
   if(TARGET emacs-remote)
     add_test(NAME tools.remote COMMAND "${CMAKE_COMMAND}"

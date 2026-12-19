@@ -232,10 +232,7 @@ struct emacs_vt
   {
     auto &g = grid ();
     auto &c = g.cursor;
-    int width = ch < 0x300	     ? 1
-		: zero.contains (ch) ? 0
-		: wide.contains (ch) ? 2
-				     : 1;
+    int width = emacs_vt_scalar_width (ch);
     auto &r = g.at (c.y);
     int x = c.wrap ? c.x : c.x - 1;
     if (x > 0 && !r.cells[x].width)
@@ -861,4 +858,10 @@ emacs_vt_take_replies (emacs_vt *v, const char **bytes)
   size_t n = v->reply_size;
   v->reply_size = 0;
   return n;
+}
+
+int
+emacs_vt_scalar_width (unsigned ch)
+{
+  return ch < 0x300 ? 1 : zero.contains (ch) ? 0 : wide.contains (ch) ? 2 : 1;
 }

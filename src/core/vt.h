@@ -25,6 +25,7 @@ struct emacs_vt_info
   bool sgr_mouse;
 };
 struct emacs_vt;
+int emacs_vt_scalar_width (unsigned);
 struct emacs_vt *emacs_vt_new (int, int);
 void emacs_vt_free (void *);
 bool emacs_vt_resize (struct emacs_vt *, int, int);

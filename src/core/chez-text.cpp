@@ -3,19 +3,22 @@
 // Never retain pointers to Scheme bytevectors or unwind across the ABI.
 #include "buffer.hpp"
 #include <cstring>
+#include <atomic>
 
 using namespace emacs::text;
 
 namespace {
+std::atomic<uint64_t> serial {0};
 struct Draft
 {
+  uint64_t stamp = 0;
   Buffer buffer;
   View view;
   std::optional<Transaction> pending;
 
   explicit Draft (std::string_view s) : buffer (s, 0), view (buffer.view ()) {}
   explicit Draft (const Draft &base)
-    : buffer (base.buffer.snapshot (), 0), view (buffer.view ())
+    : stamp (base.stamp), buffer (base.buffer.snapshot (), 0), view (buffer.view ())
   { view.move (base.view.positions ().point.charpos); }
 
   Transaction &batch ()
@@ -39,6 +42,7 @@ try { return new Draft (*base); }
 catch (...) { return nullptr; }
 
 void cf_text_free (Draft *d) noexcept { delete d; }
+uint64_t cf_text_stamp (Draft *d) noexcept { return d->stamp; }
 size_t cf_text_size (Draft *d) noexcept { return d->buffer.snapshot ().text ().characters (); }
 size_t cf_text_point (Draft *d) noexcept { return d->view.positions ().point.charpos; }
 
@@ -96,6 +100,7 @@ try
   {
     if (!d->pending || d->view.commit (*d->pending) != Result::committed)
       return 0;
+    d->stamp = ++serial;
     d->pending.reset ();
     return 1;
   }

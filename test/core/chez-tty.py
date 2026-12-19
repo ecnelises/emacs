@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Drive the Scheme command loop with real PTY bytes, without Emacs."""
+import contextlib
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+
+class Screen:
+    def __init__(self, master):
+        self.master = master
+        self.pending = b""
+
+    def resize(self, rows, cols):
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+
+    def send(self, data):
+        while data:
+            data = data[os.write(self.master, data):]
+
+    def expect(self, marker):
+        deadline = time.monotonic() + 3
+        while marker not in self.pending:
+            if not select.select([self.master], [], [], max(0, deadline - time.monotonic()))[0]:
+                raise AssertionError((marker, self.pending[-800:]))
+            self.pending += os.read(self.master, 65536)
+        result, self.pending = self.pending.split(marker, 1)
+        return result
+
+
+@contextlib.contextmanager
+def editor(*paths):
+    master, slave = pty.openpty()
+    try:
+        tty = Screen(master)
+        tty.resize(12, 90)
+        original = termios.tcgetattr(slave)
+        with subprocess.Popen([*sys.argv[1:], *paths], stdin=slave, stdout=slave,
+                              stderr=slave) as child:
+            try:
+                tty.expect(b"C-x C-s save")
+                yield tty
+                tty.expect(b"\x1b[?1049l")
+                assert child.wait(timeout=2) == 0
+                restored = termios.tcgetattr(slave)
+                # The kernel may mark pending input for reprocessing on
+                # returning from raw mode to canonical mode.
+                for flags in (original, restored):
+                    flags[3] &= ~getattr(termios, "PENDIN", 0)
+                assert restored == original
+            finally:
+                if child.poll() is None:
+                    child.kill()
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+save = b"\x18\x13"
+quit_keys = b"\x18\x03"
+prefix = b"\x03,"
+with tempfile.TemporaryDirectory() as tmp:
+    a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
+    a.write_bytes(b"red  \r\nend")
+    a.chmod(0o640)
+    if sys.platform == "darwin":
+        subprocess.run(["/usr/bin/xattr", "-w", "org.gnu.emacs.test", "preserve", a], check=True)
+    b.write_bytes(b"red")
+    with editor(a, b) as tty:
+        tty.send(prefix + b"t" + prefix + b"d" + prefix + b"rred\rblue\ryes\r")
+        tty.expect(b"3 matches")
+        tty.send(b"\x1f\x18r" + save + b"\x18b" + save)
+        tty.expect(b"Saved")
+        tty.expect(b"Saved")
+        tty.send(quit_keys)
+    assert a.read_bytes() == b"blue\r\nblue\r\nend"
+    assert a.stat().st_mode & 0o777 == 0o640
+    if sys.platform == "darwin":
+        assert subprocess.check_output(["/usr/bin/xattr", "-p", "org.gnu.emacs.test", a]).strip() == b"preserve"
+    assert b.read_bytes() == b"blue"
+
+    new = Path(tmp, "draft.txt")
+    with editor(new) as tty:
+        tty.send(b"\xe4")
+        time.sleep(0.02)
+        tty.send(b"\xb8\xad")
+        tty.expect(b"\x1b[1;3H")
+        tty.send(b"\rabc\x01\x00\x1b[C\x1b[C")
+        tty.expect(b"\x1b[7mab\x1b[0m")
+        tty.send(b"Z\x05\x1b[200~\x18\x03\x1b[2J\x1b[20")
+        time.sleep(0.02)
+        tty.send(b"1~" + save)
+        assert b"\x1b[2J" not in tty.expect(b"Saved")
+        tty.resize(7, 36)
+        tty.expect(b"\x1b[6;1H")
+        tty.send(quit_keys)
+    assert new.read_bytes() == "中\nZc".encode() + quit_keys + b"\x1b[2J"
+
+    with editor(b) as tty:
+        b.write_bytes(b"external")
+        tty.send(b"X" + save)
+        tty.expect(b"file changed on disk")
+        tty.send(quit_keys + b"no\r" + quit_keys + b"yes\r")
+    assert b.read_bytes() == b"external"
+    assert not list(Path(tmp).glob("*.chez-*"))
+
+    with editor(new) as tty:
+        tty.send(prefix + b"g2\r\x05\x01\x7f" + save)
+        tty.expect(b"Saved")
+        tty.send(quit_keys)
+    assert new.read_bytes() == "中Zc".encode() + quit_keys + b"\x1b[2J"
+
+    symlink = Path(tmp, "link")
+    symlink.symlink_to(b)
+    with editor(symlink) as tty:
+        tty.send(b"X" + save)
+        tty.expect(b"regular file")
+        tty.send(b"\x1f" + quit_keys)
+    assert symlink.is_symlink() and b.read_bytes() == b"external"
+
+    # Editing a long line should not echo the entire document.
+    long_file = Path(tmp, "long")
+    long_file.write_bytes(b"a" * 1000000)
+    with editor(long_file) as tty:
+        tty.send(b"\x05" + "中文".encode() + save)
+        assert len(tty.expect(b"Saved")) < 4096
+        tty.send(quit_keys)
+    assert long_file.read_bytes() == b"a" * 1000000 + "中文".encode()

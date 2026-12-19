@@ -1,12 +1,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;; Load libchez_text before importing. All native handles stay private.
 (library (cf native)
-  (export call-with-editor load-profile)
+  (export call-with-editor call-with-editor-view load-profile)
   (import (chezscheme) (cf peer))
 
   (define new (foreign-procedure "cf_text_new" (u8* size_t) void*))
   (define branch (foreign-procedure "cf_text_branch" (void*) void*))
   (define release (foreign-procedure "cf_text_free" (void*) void))
+  (define stamp (foreign-procedure "cf_text_stamp" (void*) unsigned-64))
   (define size (foreign-procedure "cf_text_size" (void*) size_t))
   (define point (foreign-procedure "cf_text_point" (void*) size_t))
   (define move (foreign-procedure "cf_text_move" (void* size_t) int))
@@ -130,6 +131,11 @@
        specs params)))
 
   (define (call-with-editor handlers texts body)
+    (call-with-editor-view handlers texts
+      (lambda (run text selection undo redo switch view)
+        (body run text selection undo redo switch))))
+
+  (define (call-with-editor-view handlers texts body)
     (define (create text)
       (let ((data (string->utf8 text))) (new data (bytevector-length data))))
     (unless (and (vector? texts) (<= 1 (vector-length texts) 16))
@@ -144,6 +150,25 @@
       (define (selection)
         (ready)
         (values (point (vector-ref (car current) focus)) (vector-ref (cdr current) focus)))
+      ;; Look up the live draft on every query. Do not expose a foreign
+      ;; address to the front end, even across undo and buffer switches.
+      (define (view op . args)
+        (ready)
+        (let ((d (vector-ref (car current) focus)))
+          (case op
+            ((stamp) (stamp (vector-ref (car current) (car args))))
+            ((size) (size d))
+            ((read) (apply read-range d args))
+            ((line-at) (line-info d (car args) #t))
+            ((line-range) (line-info d (car args) #f))
+            ((seek)
+             (let ((p (car args)) (m (cadr args)))
+               (unless (and (fixnum? p) (<= 0 p (size d))
+                            (or (not m) (and (fixnum? m) (<= 0 m (size d)))))
+                 (error 'seek "outside buffer"))
+               (check (move d p))
+               (vector-set! (cdr current) focus m)))
+            (else (error 'view "unknown operation" op)))))
       (define (switch slot)
         (ready)
         (unless (and (fixnum? slot) (<= 0 slot) (< slot count))
@@ -213,7 +238,7 @@
         (lambda () (unless live (error 'native "expired session")))
         (lambda ()
           (set! current (cons (allocate texts create) (make-vector count #f)))
-          (body run text selection undo redo switch))
+          (body run text selection undo redo switch view))
         (lambda ()
           (set! live #f)
           (when current (drop current))
