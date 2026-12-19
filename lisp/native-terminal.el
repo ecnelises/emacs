@@ -1,0 +1,240 @@
+;;; native-terminal.el --- Local PTY with a native screen -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+;;; Commentary:
+;; M-x native-terminal starts one local shell.  C-c C-j freezes a
+;; searchable copy.  C-c C-k resumes.  C-c C-c sends an interrupt.
+
+;;; Code:
+
+(declare-function internal--vt-size "process.c" (screen cols rows))
+(declare-function internal--vt-feed "process.c" (screen bytes))
+(declare-function internal--vt-snapshot "process.c" (screen &optional full history))
+
+(defvar-local native-terminal--screen nil)
+(defvar-local native-terminal--owner nil)
+(defvar-local native-terminal--size nil)
+(defvar-local native-terminal--timer nil)
+(defvar-local native-terminal--application nil)
+(defvar-local native-terminal--paste nil)
+(defvar-local native-terminal--copy nil)
+
+(defconst native-terminal--colors
+  [nil "#24272e" "#d74e56" "#42a66c" "#c29132" "#4789da" "#ad66cc" "#259ba7" "#c9ced7"
+   "#747e8f" "#ff757d" "#6ad590" "#f8cf69" "#7cb5ff" "#df94f8" "#63dbe6" "#f6f7fa"])
+
+(defun native-terminal--face (style)
+  (let ((fg (aref native-terminal--colors (logand style 255)))
+        (bg (aref native-terminal--colors (logand (ash style -8) 255))))
+    (append (when fg (list :foreground fg))
+            (when bg (list :background bg))
+            (when (not (zerop (logand style 65536))) '(:weight bold))
+            (when (not (zerop (logand style 131072))) '(:underline t))
+            (when (not (zerop (logand style 262144))) '(:inverse-video t)))))
+
+(defun native-terminal--paint (&optional full)
+  (when native-terminal--timer
+    (cancel-timer native-terminal--timer)
+    (setq native-terminal--timer nil))
+  (let* ((state (internal--vt-snapshot native-terminal--screen full native-terminal--copy))
+         (rows (aref state 0))
+         (inhibit-read-only t)
+         (inhibit-modification-hooks t)
+         (target nil))
+    (with-silent-modifications
+      (when full (erase-buffer))
+      (goto-char (point-min))
+      (dotimes (i (length rows))
+        (let ((row (aref rows i)))
+          (when row
+            (unless full (delete-region (point) (line-end-position)))
+            (let ((text (car row)))
+              (dolist (span (cdr row))
+                (put-text-property (nth 0 span) (nth 1 span) 'face
+                                   (native-terminal--face (nth 2 span)) text))
+              (when (= i (aref state 1))
+                (setq target (+ (point) (aref state 2))))
+              (insert text)))
+          (if full (unless (= (1+ i) (length rows)) (insert "\n"))
+            (forward-line 1))))
+      (goto-char target))
+    (setq native-terminal--application (aref state 4)
+          native-terminal--paste (aref state 5)
+          cursor-type (and (or native-terminal--copy (aref state 3)) 'box))
+    (unless native-terminal--copy
+      (dolist (window (get-buffer-window-list (current-buffer) nil t))
+        (set-window-start window (point-min) t)
+        (set-window-point window target)))))
+
+(defun native-terminal--flush (buffer)
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (setq native-terminal--timer nil)
+      (when (and native-terminal--screen (not native-terminal--copy))
+        (native-terminal--paint)))))
+
+(defun native-terminal--filter (process bytes)
+  (when (buffer-live-p (process-buffer process))
+    (with-current-buffer (process-buffer process)
+      (when native-terminal--screen
+        (internal--vt-feed native-terminal--screen bytes)
+        (unless (or native-terminal--copy native-terminal--timer)
+          (setq native-terminal--timer
+                (run-at-time 0.01 nil #'native-terminal--flush (current-buffer))))))))
+
+(defun native-terminal--sentinel (process _event)
+  (when (and (buffer-live-p (process-buffer process)) (not (process-live-p process)))
+    (with-current-buffer (process-buffer process)
+      (when native-terminal--screen
+        (unless native-terminal--copy (native-terminal--paint))
+        (setq mode-line-process (format " [%s %d]" (process-status process)
+                                        (process-exit-status process)))
+        (force-mode-line-update)))))
+
+(defun native-terminal--dimensions (window)
+  ;; Reserve the wrap column for frames without a fringe.
+  (cons (max 2 (min 512 (1- (window-body-width window))))
+        (max 1 (min 256 (window-body-height window)))))
+
+(defun native-terminal--resize (_process windows)
+  (when (and native-terminal--screen windows)
+    (unless (memq native-terminal--owner windows)
+      (setq native-terminal--owner (car windows)))
+    (let ((size (native-terminal--dimensions native-terminal--owner)))
+      (unless (equal size native-terminal--size)
+        (internal--vt-size native-terminal--screen (car size) (cdr size))
+        (setq native-terminal--size size)
+        (unless native-terminal--copy (native-terminal--paint t)))
+      size)))
+
+(defun native-terminal--send (text)
+  (let ((process (get-buffer-process (current-buffer))))
+    (unless (and process (process-live-p process)) (user-error "Terminal has exited"))
+    (process-send-string process (encode-coding-string text 'utf-8-unix))))
+
+(defun native-terminal-send-key ()
+  "Send the committed character or terminal key to the foreground job."
+  (interactive)
+  (when native-terminal--timer (native-terminal--paint))
+  (let* ((key last-command-event)
+         (arrow (assq key '((up . "A") (down . "B") (right . "C") (left . "D"))))
+         (special (assq key '((backspace . "\177") (delete . "\e[3~")
+                              (home . "\e[H") (end . "\e[F") (prior . "\e[5~")
+                              (next . "\e[6~") (return . "\r") (tab . "\t")
+                              (escape . "\e")))))
+    (native-terminal--send
+     (cond (arrow (concat (if native-terminal--application "\eO" "\e[") (cdr arrow)))
+           (special (cdr special))
+           ((characterp key) (string key))
+           (t (user-error "Unsupported terminal key"))))))
+
+(defun native-terminal-interrupt ()
+  "Send C-c to the PTY."
+  (interactive)
+  (native-terminal--send "\C-c"))
+
+(defun native-terminal-paste ()
+  "Send the latest kill as text, honoring bracketed paste mode."
+  (interactive)
+  (when native-terminal--timer (native-terminal--paint))
+  (let ((text (substring-no-properties (current-kill 0 t))))
+    (when (string-match-p "\e" text) (user-error "Paste contains escape characters"))
+    (when (or native-terminal--paste (not (string-match-p "[\r\n]" text))
+              (yes-or-no-p "Send line breaks to the shell? "))
+      (native-terminal--send (if native-terminal--paste
+                                 (concat "\e[200~" text "\e[201~") text)))))
+
+(defvar-keymap native-terminal-copy-map
+  "C-c C-k" #'native-terminal-resume)
+
+(defun native-terminal-copy ()
+  "Freeze the screen and recent history for ordinary Emacs search and copy."
+  (interactive)
+  (setq native-terminal--copy t)
+  (use-local-map native-terminal-copy-map)
+  (setq mode-name "Terminal Copy")
+  (native-terminal--paint t)
+  (message "C-c C-k resumes the terminal"))
+
+(defvar native-terminal-mode-map)
+
+(defun native-terminal-resume ()
+  "Return to the current live screen."
+  (interactive)
+  (setq native-terminal--copy nil)
+  (use-local-map native-terminal-mode-map)
+  (setq mode-name "Terminal")
+  (native-terminal--paint t))
+
+(defvar native-terminal-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map [remap self-insert-command] #'native-terminal-send-key)
+    (dolist (key (append (number-sequence 0 31) '(127 up down left right home end
+                                                  prior next delete backspace return tab escape)))
+      ;; Keep Emacs prefixes, quit and help available.
+      (unless (memq key '(3 7 8 24 27))
+        (define-key map (vector key) #'native-terminal-send-key)))
+    (define-key map (kbd "C-c C-c") #'native-terminal-interrupt)
+    (define-key map (kbd "C-c C-y") #'native-terminal-paste)
+    (define-key map (kbd "C-c C-j") #'native-terminal-copy)
+    (define-key map (kbd "C-c ESC") #'native-terminal-send-key)
+    map))
+
+(define-derived-mode native-terminal-mode fundamental-mode "Terminal"
+  "Show a local PTY screen.  Use C-c C-j to enter copy mode."
+  (buffer-disable-undo)
+  (setq-local truncate-lines t
+              buffer-read-only t
+              scroll-margin 0
+              show-trailing-whitespace nil
+              display-line-numbers nil)
+  (add-hook 'kill-buffer-hook
+            (lambda () (when native-terminal--timer (cancel-timer native-terminal--timer)))
+            nil t))
+
+;;;###autoload
+(defun native-terminal (&optional program)
+  "Start a local PTY running PROGRAM, defaulting to the user's shell.
+With a prefix argument, prompt for the executable."
+  (interactive (list (when current-prefix-arg (read-file-name "Program: "))))
+  (unless (fboundp 'internal--vt-size) (user-error "Requires the CMake editor"))
+  (when (file-remote-p default-directory) (user-error "Local directories only"))
+  (let ((buffer (generate-new-buffer "*Native Terminal*"))
+        (program (or program shell-file-name))
+        (process-environment (copy-sequence process-environment)))
+    (condition-case err
+        (progn
+          (switch-to-buffer buffer)
+          (native-terminal-mode)
+          (setq native-terminal--owner (selected-window)
+                native-terminal--size (native-terminal--dimensions native-terminal--owner)
+                native-terminal--screen (internal--vt-size nil (car native-terminal--size)
+                                                          (cdr native-terminal--size)))
+          (native-terminal--paint t)
+          (setenv "TERM" "vt100")
+          (setenv "TERMINFO" nil)
+          (setenv "TERMCAP" nil)
+          (setenv "COLORTERM" nil)
+          ;; Emacs process PTYs start with echo and ONLCR disabled.
+          ;; Restore shell conventions before exec, passing the executable
+          ;; as an argument, never interpolating it into shell source.
+          (let* ((command (list "/bin/sh" "-c"
+                                (format "stty sane echo onlcr rows %d columns %d && exec \"$1\""
+                                        (cdr native-terminal--size) (car native-terminal--size))
+                                "native-terminal" program))
+                 (process (make-process :name "native-terminal" :buffer buffer
+                                       :command command :connection-type 'pty
+                                       :coding 'no-conversion
+                                       :filter #'native-terminal--filter
+                                       :sentinel #'native-terminal--sentinel)))
+            (unless (process-tty-name process)
+              (delete-process process)
+              (error "Could not allocate a PTY"))
+            (process-put process 'adjust-window-size-function #'native-terminal--resize)
+            (set-process-window-size process (cdr native-terminal--size)
+                                     (car native-terminal--size)))
+          buffer)
+      (error (kill-buffer buffer) (signal (car err) (cdr err))))))
+
+(provide 'native-terminal)
+;;; native-terminal.el ends here

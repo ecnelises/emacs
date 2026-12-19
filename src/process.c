@@ -103,6 +103,7 @@ static struct rlimit nofile_limit;
 #include "treesit.h"
 #ifdef EMACS_CORE
 # include "snapshot-history.h"
+# include "core/vt.h"
 #endif
 #include "text-reader.h"
 #include "coding.h"
@@ -9063,9 +9064,114 @@ init_process_emacs (int sockfd)
   kbd_is_on_hold = 0;
 }
 
+#ifdef EMACS_CORE
+static struct emacs_vt *
+native_screen (Lisp_Object token)
+{
+  if (!USER_PTRP (token) || XUSER_PTR (token)->finalizer != emacs_vt_free
+      || !XUSER_PTR (token)->p)
+    error ("Invalid terminal screen");
+  return XUSER_PTR (token)->p;
+}
+
+DEFUN ("internal--vt-size", Finternal__vt_size, Sinternal__vt_size, 3, 3, 0,
+       doc: /* Resize SCREEN to COLS by ROWS or create it if nil.  */)
+  (Lisp_Object screen, Lisp_Object cols, Lisp_Object rows)
+{
+  if (!RANGED_FIXNUMP (2, cols, 512))
+    args_out_of_range (cols, make_fixnum (512));
+  if (!RANGED_FIXNUMP (1, rows, 256))
+    args_out_of_range (rows, make_fixnum (256));
+  if (NILP (screen))
+    {
+      screen = make_user_ptr (emacs_vt_free, NULL);
+      XUSER_PTR (screen)->p = emacs_vt_new (XFIXNUM (cols), XFIXNUM (rows));
+      if (!XUSER_PTR (screen)->p)
+        memory_full (0);
+    }
+  else if (!emacs_vt_resize (native_screen (screen), XFIXNUM (cols), XFIXNUM (rows)))
+    memory_full (0);
+  return screen;
+}
+
+DEFUN ("internal--vt-feed", Finternal__vt_feed, Sinternal__vt_feed, 2, 2, 0,
+       doc: /* Parse unibyte PTY output BYTES into SCREEN.  */)
+  (Lisp_Object screen, Lisp_Object bytes)
+{
+  CHECK_STRING (bytes);
+  if (STRING_MULTIBYTE (bytes))
+    error ("Expected raw PTY bytes");
+  emacs_vt_feed (native_screen (screen), SDATA (bytes), SBYTES (bytes));
+  return Qnil;
+}
+
+/* Copy out owned strings and character-indexed style runs.  No native
+   allocation or borrowed row escapes into the display buffer.  */
+DEFUN ("internal--vt-snapshot", Finternal__vt_snapshot, Sinternal__vt_snapshot, 1, 3, 0,
+       doc: /* Return changed rows and cursor state for SCREEN.
+FULL includes clean rows.  HISTORY also includes retained lines.  */)
+  (Lisp_Object screen, Lisp_Object full, Lisp_Object history)
+{
+  struct emacs_vt *v = native_screen (screen);
+  struct emacs_vt_info s = emacs_vt_state (v);
+  int back = NILP (history) ? 0 : s.history;
+  Lisp_Object result = make_nil_vector (7);
+  Lisp_Object rows = make_nil_vector (back + s.rows);
+  ASET (result, 0, rows);
+  ASET (result, 1, make_fixnum (back + s.y));
+  ASET (result, 3, s.visible ? Qt : Qnil);
+  ASET (result, 4, s.application ? Qt : Qnil);
+  ASET (result, 5, s.paste ? Qt : Qnil);
+  ASET (result, 6, s.alternate ? Qt : Qnil);
+  unsigned char data[512 * 10 * 4];
+  for (int y = -back; y < s.rows; ++y)
+    {
+      const struct emacs_vt_cell *row
+        = emacs_vt_row (v, y, NILP (full) && !back && y != s.y);
+      if (!row)
+        continue;
+      int chars = 0, bytes = 0, start = 0;
+      unsigned style = 0;
+      Lisp_Object spans = Qnil;
+      for (int x = 0; x <= s.cols; ++x)
+        {
+          if (y == s.y && x == s.x)
+            ASET (result, 2, make_fixnum (chars));
+          if (x < s.cols && !row[x].width)
+            continue;
+          unsigned next = x == s.cols ? 0 : row[x].style;
+          if (next != style)
+            {
+              if (style)
+                spans = Fcons (list3i (start, chars, style), spans);
+              start = chars;
+              style = next;
+            }
+          if (x == s.cols)
+            break;
+          chars += row[x].count ? row[x].count : 1;
+          if (!row[x].count)
+            data[bytes++] = ' ';
+          for (int j = 0; j < row[x].count; ++j)
+            bytes += CHAR_STRING (row[x].text[j], data + bytes);
+        }
+      ASET (rows, back + y, Fcons (make_multibyte_string ((char *) data, chars, bytes),
+                                  spans));
+    }
+  if (NILP (history))
+    emacs_vt_ack (v);
+  return result;
+}
+#endif
+
 void
 syms_of_process (void)
 {
+#ifdef EMACS_CORE
+  defsubr (&Sinternal__vt_size);
+  defsubr (&Sinternal__vt_feed);
+  defsubr (&Sinternal__vt_snapshot);
+#endif
   DEFSYM (Qmake_process, "make-process");
   DEFSYM (Qlist_system_processes, "list-system-processes");
   DEFSYM (Qprocess_attributes, "process-attributes");

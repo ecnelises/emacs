@@ -270,6 +270,10 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/file-save-tests.el"
     -f ert-run-tests-batch-and-exit)
   set_tests_properties(editor.file-save PROPERTIES TIMEOUT 30)
+  add_test(NAME editor.native-terminal COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/native-terminal-tests.el"
+    -f ert-run-tests-batch-and-exit)
+  set_tests_properties(editor.native-terminal PROPERTIES TIMEOUT 25)
   add_test(NAME editor.cjk COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/cjk-tests.el"
     -f ert-run-tests-batch-and-exit)

@@ -37,7 +37,7 @@ cmake-compile-first:
 
 # The host rule only creates missing loaddefs.  A changed bootstrap
 # registry must also retire removed commands in existing editor dumps.
-$(lispsource)/loaddefs.el: $(lispsource)/ldefs-boot.el
+$(lispsource)/loaddefs.el: $(lispsource)/ldefs-boot.el $(lispsource)/native-terminal.el
 
 cmake-lisp.stamp: $(abs_top_builddir)/src/lisp.mk $(lisp) \
   $(lispsource)/international/charprop.el $(lispsource)/loaddefs.elc $(charsets)

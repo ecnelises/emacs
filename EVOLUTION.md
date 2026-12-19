@@ -5139,13 +5139,66 @@ process tests or reports a skip if Chez is absent from PATH. To select
 an executable at configure time, pass `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`.
 This CMake setting affects tests only. An invalid explicit path fails the test.
 
-### Native terminal mode proposal
+### Native terminal mode
 
-The existing TTY backend draws Emacs in an external terminal. An
-embedded emulator hosts a child program inside an Emacs window.
-Today `lisp/term.el` installs `term-emulate-terminal` as a process
-filter. The proposed `native-terminal-mode` is a separate opt-in
-mode. It has no implementation or configuration requirement yet.
+Run `M-x native-terminal` from a local directory in either CMake
+editor. Each invocation opens a new buffer running `shell-file-name`
+on its own PTY. Use `C-u M-x native-terminal` to choose a local
+executable. The existing TTY backend, `term`, EAT and user keymaps
+are unchanged. No Elisp or Scheme migration is required.
+
+| Keys | Action |
+| --- | --- |
+| Text, RET, TAB, arrows, DEL | Send input to the foreground program |
+| C-c C-c | Send Ctrl-C |
+| C-c ESC | Send Escape, including in Vim |
+| C-c C-y | Paste the current kill, using bracketed paste when requested |
+| C-c C-j | Freeze a searchable copy with recent primary history |
+| C-c C-k | Resume live output from copy mode |
+| C-x b, C-x 2, M-x | Keep using Emacs commands |
+
+The native screen consumes raw bytes synchronously. A buffer-local
+timer coalesces updates for 10 ms. The C bridge copies changed rows
+and the cursor row into Lisp strings with style runs. Copy mode pins
+the displayed text while the native state continues to advance.
+Only the owning window drives PTY size. If it disappears, another
+visible window takes over. The last screen remains after exit.
+
+The initial profile sets `TERM=vt100` and implements a subset of VT
+controls plus 16 colors, application cursor keys, alternate screen and
+bracketed paste. It ignores control strings including OSC clipboard
+and title requests. It has no mouse reporting, terminal query replies
+or full VT conformance. The grid is limited to 512 × 256, ten scalars
+per cell and at most 512 history rows or 65,536 history cells. Resize
+clips rather than reflows. History preserves physical lines. The
+renderer uses ordinary buffer text, so proportional fonts, fallback
+advances and complex emoji may misalign. Prefer a monospaced face.
+
+**Checks.** Run `core.vt` and `editor.native-terminal` with CTest.
+The replay covers every byte split in a mixed stream and 20,000
+deterministic screen operations. The PTY tests cover a local shell,
+exit status and styled UTF-8. The graphical test checks keyboard
+dispatch, split-window resizing and copy mode during process exit.
+A local Vim smoke test inserted mixed Latin and Han text, quit without
+saving and executed a command in the original shell.
+
+**Synthetic replay.** Load `test/core/native-terminal-benchmark.el`
+in a Terminal batch build with EAT on the load path. Run the following
+form in three fresh processes.
+
+```elisp
+(mapc #'core-native-terminal-replay '(native eat eat native native eat))
+```
+
+On macOS arm64 the median across nine trials per backend was 1.244 ms
+native and 25.686 ms EAT for 1,000 short colored lines in ten batches
+on an 80 × 24 grid. The first native run in each process took
+7.5–8.1 ms. Native history holds 512 physical rows here. EAT uses a
+12,800-character limit approximating the same workload. EAT receives
+decoded text, the native parser receives UTF-8. These times include
+buffer updates and exclude PTY transport and actual frame presentation.
+
+### Native terminal design and remaining work
 
 **Session ownership.** Reuse PTY creation, resizing and process
 lifecycle in `src/process.c`. Deliver raw byte chunks in order to a

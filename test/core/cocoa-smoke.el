@@ -2485,6 +2485,7 @@
         (load-file (expand-file-name "editing-defaults.el" dir))
         (load-file (expand-file-name "snapshot-tests.el" dir))
         (load-file (expand-file-name "cjk-tests.el" dir))
+        (load-file (expand-file-name "native-terminal-tests.el" dir))
         (load-file (expand-file-name "newline-tests.el" dir))
         (load-file (expand-file-name "file-async-tests.el" dir))
         (load-file (expand-file-name "file-save-tests.el" dir))
@@ -2558,6 +2559,8 @@
                           core-cjk-composition-syntax-progress
                           core-cjk-graphic-composition-alternating
                           core-cjk-graphic-composition-callback-boundary
+                          native-terminal-screen native-terminal-copy-and-resume
+                          native-terminal-local-pty native-terminal-window
                           core-cjk-composition-saves-match-data
                           core-cjk-redisplay-revisions
                           core-newline-absolute-display core-newline-message-spans

@@ -149,13 +149,14 @@ Keep batch and interactive measurements separate, including first-use costs.
 
 ### 2.4 · Native terminal mode
 
-Plan an [embedded terminal emulator](EVOLUTION.md#native-terminal-mode-proposal)
-alongside the existing TTY backend. The long-term goal is to run shells
-and full-screen programs inside Emacs without an EAT dependency.
+The [embedded terminal](EVOLUTION.md#native-terminal-mode) runs a local
+PTY in either CMake editor via `M-x native-terminal`. The C++23 screen,
+split-stream replay, changed-row buffer updates, copy mode and initial
+EAT comparison are in place. EAT remains available.
 
-1. Record an EAT baseline. Build a headless C++23 screen and replay
-   tests for split input, Unicode cells, scroll regions, alternate
-   screens and resize. Connect one local PTY to one session.
+1. Extend the VT subset with device replies and line drawing. Preserve
+   soft wraps on resize. Check recovery after malformed streams, input
+   backpressure and process exit during sustained output.
 2. Present immutable row updates through the display scene. Check
    fractional grids, IME input, mouse reporting, search, copy mode
    and sustained output while editing in another window.
