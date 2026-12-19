@@ -9118,7 +9118,7 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
   struct emacs_vt *v = native_screen (screen);
   struct emacs_vt_info s = emacs_vt_state (v);
   int back = NILP (history) ? 0 : s.history;
-  Lisp_Object result = make_nil_vector (8);
+  Lisp_Object result = make_nil_vector (12);
   Lisp_Object rows = make_nil_vector (back + s.rows);
   ASET (result, 0, rows);
   ASET (result, 1, make_fixnum (back + s.y));
@@ -9128,6 +9128,13 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
   ASET (result, 6, s.alternate ? Qt : Qnil);
   Lisp_Object joins = NILP (history) ? Qnil : make_nil_vector (back + s.rows);
   ASET (result, 7, joins);
+  ASET (result, 8, make_fixnum (NILP (full) && NILP (history) ? s.scroll : 0));
+  ASET (result, 9, s.mouse ? make_fixnum (s.mouse) : Qnil);
+  ASET (result, 10, s.sgr_mouse ? Qt : Qnil);
+  /* Only nontrivial cells need a map from scalar offsets to columns.
+     Bind this to the actual painted row, not a newer PTY revision.  */
+  Lisp_Object maps = s.mouse && NILP (history) ? make_nil_vector (s.rows) : Qnil;
+  ASET (result, 11, maps);
   unsigned char data[512 * 10 * 4];
   for (int y = -back; y < s.rows; ++y)
     {
@@ -9150,7 +9157,7 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
         }
       int chars = 0, bytes = 0, start = 0;
       unsigned style = 0;
-      Lisp_Object spans = Qnil;
+      Lisp_Object spans = Qnil, cells = Qnil;
       for (int x = 0; x <= end; ++x)
         {
           if (y == s.y && x == min (s.x, end))
@@ -9167,12 +9174,17 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
             }
           if (x == end)
             break;
+          if (!NILP (maps) && (row[x].width > 1 || row[x].count > 1))
+            cells = Fcons (list4i (chars, chars + row[x].count, x, row[x].width),
+                           cells);
           chars += row[x].count ? row[x].count : 1;
           if (!row[x].count)
             data[bytes++] = ' ';
           for (int j = 0; j < row[x].count; ++j)
             bytes += CHAR_STRING (row[x].text[j], data + bytes);
         }
+      if (!NILP (cells))
+        ASET (maps, y, cells);
       ASET (rows, back + y, Fcons (make_multibyte_string ((char *) data, chars, bytes),
                                   spans));
     }

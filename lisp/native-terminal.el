@@ -20,6 +20,8 @@
 (defvar-local native-terminal--application nil)
 (defvar-local native-terminal--paste nil)
 (defvar-local native-terminal--copy nil)
+(defvar-local native-terminal--mouse nil)
+(defvar-local native-terminal--sgr-mouse nil)
 
 (defconst native-terminal--colors
   [nil "#24272e" "#d74e56" "#42a66c" "#c29132" "#4789da" "#ad66cc" "#259ba7" "#c9ced7"
@@ -34,6 +36,109 @@
             (when (not (zerop (logand style 131072))) '(:underline t))
             (when (not (zerop (logand style 262144))) '(:inverse-video t)))))
 
+(defun native-terminal--shift (lines)
+  "Move existing screen lines by signed scroll count LINES."
+  (cond
+   ((> lines 0)
+    (goto-char (point-min))
+    (forward-line lines)
+    (delete-region (point-min) (point))
+    (goto-char (point-max))
+    (insert-char ?\n lines))
+   ((< lines 0)
+    (goto-char (point-max))
+    (forward-line (1+ lines))
+    (delete-region (1- (point)) (point-max))
+    (goto-char (point-min))
+    (insert-char ?\n (- lines)))))
+
+(defun native-terminal--cell (position)
+  "Convert a text POSITION on the painted screen to one-based PTY coordinates."
+  (let* ((window (posn-window position))
+         (pt (posn-point position)))
+    (when (and (window-live-p window) (eq (window-buffer window) (current-buffer))
+               (not (posn-area position)) (integerp pt)
+               (<= (point-min) pt) (< pt (point-max))
+               (not (eq (char-after pt) ?\n)))
+      (save-excursion
+        (goto-char pt)
+        (let* ((index (- pt (line-beginning-position)))
+               (cells (get-text-property pt 'native-terminal-cells))
+               ;; Stored in descending order.  Only the last complex
+               ;; cell at or before the hit affects the column.
+               (cell (seq-find (lambda (entry) (<= (car entry) index)) cells))
+               (dx (car-safe (posn-object-x-y position)))
+               (width (car-safe (posn-object-width-height position)))
+               (col (cond
+                     ((not cell) index)
+                     ((>= index (nth 1 cell))
+                      (+ (nth 2 cell) (nth 3 cell) (- index (nth 1 cell))))
+                     ((and (= (nth 3 cell) 2) dx width (> width 1)
+                           (>= (* 2 dx) width))
+                      (1+ (nth 2 cell)))
+                     (t (nth 2 cell)))))
+          (cons (1+ col) (line-number-at-pos)))))))
+
+(defun native-terminal--mouse-bytes (code cell release sgr)
+  "Encode CODE at CELL as an SGR or legacy mouse report."
+  (let ((x (car cell)) (y (cdr cell)))
+    (cond
+     (sgr (format "\e[<%d;%d;%d%c" code x y (if release ?m ?M)))
+     ;; The original protocol has one byte per coordinate.  Do not
+     ;; accidentally UTF-8 encode a high column or wrap it to zero.
+     ((and (<= x 223) (<= y 223))
+      (unibyte-string 27 ?\[ ?M (+ 32 (if release 3 code)) (+ 32 x) (+ 32 y))))))
+
+(defun native-terminal--report (process code cell release sgr)
+  (when (and cell (process-live-p process))
+    (when-let* ((bytes (native-terminal--mouse-bytes code cell release sgr)))
+      (process-send-string process bytes)
+      t)))
+
+(defun native-terminal-mouse (event)
+  "Forward a mouse EVENT to the requesting terminal, including held drags."
+  (interactive "e")
+  (let* ((start (event-start event))
+         (win (posn-window start))
+         (type (event-basic-type event))
+         (code (cdr (assq type '((mouse-1 . 0) (mouse-2 . 1) (mouse-3 . 2)
+                                 (wheel-up . 64) (mouse-4 . 64)
+                                 (wheel-down . 65) (mouse-5 . 65))))))
+    (when (and code (window-live-p win))
+      (when (< code 3) (select-window win))
+      (with-current-buffer (window-buffer win)
+        (let ((process (get-buffer-process (current-buffer)))
+              (cell (native-terminal--cell start))
+              (sgr native-terminal--sgr-mouse))
+          (when (and process native-terminal--mouse
+                     (native-terminal--report process code cell nil sgr)
+                     (< code 3))
+            (unwind-protect
+                (track-mouse
+                  (let (next)
+                    (while (mouse-movement-p (setq next (read-event)))
+                      (when-let* ((drag (and (eq native-terminal--mouse 1002)
+                                             (native-terminal--cell (event-end next)))))
+                        (unless (equal drag cell)
+                          (when (native-terminal--report process (+ 32 code) drag nil sgr)
+                            (setq cell drag)))))
+                    (if (eq (event-basic-type next) type)
+                        (when-let* ((end (native-terminal--cell (event-end next))))
+                          (when (native-terminal--mouse-bytes code end t sgr)
+                            (setq cell end)))
+                      (push next unread-command-events))))
+              (native-terminal--report process code cell t sgr))))))))
+
+(defvar native-terminal--mouse-map
+  (let ((map (make-sparse-keymap)))
+    (dolist (key '(down-mouse-1 down-mouse-2 down-mouse-3
+                   wheel-up wheel-down mouse-4 mouse-5))
+      (define-key map (vector key) #'native-terminal-mouse))
+    map))
+
+(defvar native-terminal--mouse-bindings
+  (list (cons 'native-terminal--mouse native-terminal--mouse-map)))
+
 (defun native-terminal--paint (&optional full)
   (when native-terminal--timer
     (cancel-timer native-terminal--timer)
@@ -42,29 +147,38 @@
          (rows (aref state 0))
          (inhibit-read-only t)
          (inhibit-modification-hooks t)
+         (previous 0)
          (target nil))
     (with-silent-modifications
-      (when full (erase-buffer))
+      (if full (erase-buffer) (native-terminal--shift (aref state 8)))
       (goto-char (point-min))
       (dotimes (i (length rows))
         (let ((row (aref rows i)))
           (when row
-            (unless full (delete-region (point) (line-end-position)))
+            (unless full
+              (forward-line (- i previous))
+              (setq previous i)
+              (delete-region (point) (line-end-position)))
             (let ((text (car row)))
+              (when-let* ((maps (aref state 11)) (cells (aref maps i)))
+                (put-text-property 0 (length text) 'native-terminal-cells cells text))
               (dolist (span (cdr row))
                 (put-text-property (nth 0 span) (nth 1 span) 'face
                                    (native-terminal--face (nth 2 span)) text))
               (when (= i (aref state 1))
                 (setq target (+ (point) (aref state 2))))
               (insert text)))
-          (if full
-              (unless (or (= (1+ i) (length rows))
-                          (and (aref state 7) (aref (aref state 7) i)))
-                (insert "\n"))
-            (forward-line 1))))
+          (when (and full (< (1+ i) (length rows))
+                     (not (and (aref state 7) (aref (aref state 7) i))))
+            (insert "\n"))))
       (goto-char target))
     (setq native-terminal--application (aref state 4)
           native-terminal--paste (aref state 5)
+          native-terminal--mouse (and (not native-terminal--copy)
+                                      (aref state 9)
+                                      (get-buffer-process (current-buffer))
+                                      (aref state 9))
+          native-terminal--sgr-mouse (aref state 10)
           cursor-type (and (or native-terminal--copy (aref state 3)) 'box))
     (unless native-terminal--copy
       (dolist (window (get-buffer-window-list (current-buffer) nil t))
@@ -94,7 +208,8 @@
     (with-current-buffer (process-buffer process)
       (when native-terminal--screen
         (unless native-terminal--copy (native-terminal--paint))
-        (setq mode-line-process (format " [%s %d]" (process-status process)
+        (setq native-terminal--mouse nil
+              mode-line-process (format " [%s %d]" (process-status process)
                                         (process-exit-status process)))
         (force-mode-line-update)))))
 
@@ -190,6 +305,9 @@
 (define-derived-mode native-terminal-mode fundamental-mode "Terminal"
   "Show a local PTY screen.  Use C-c C-j to enter copy mode."
   (buffer-disable-undo)
+  ;; Only override precision scrolling while a child requests tracking.
+  (setq-local emulation-mode-map-alists
+              (cons 'native-terminal--mouse-bindings emulation-mode-map-alists))
   (setq-local truncate-lines t
               buffer-read-only t
               scroll-margin 0

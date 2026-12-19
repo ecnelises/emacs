@@ -146,3 +146,86 @@
           (when (buffer-live-p buffer)
             (when-let* ((proc (get-buffer-process buffer))) (delete-process proc))
             (kill-buffer buffer)))))))
+
+(ert-deftest native-terminal-scroll-deltas ()
+  (with-temp-buffer
+    (native-terminal-mode)
+    (setq native-terminal--screen (internal--vt-size nil 12 6))
+    (native-terminal--paint t)
+    (let ((rng (cl-make-random-state 77))
+          (ops ["\e[S" "\e[T" "\e[2S" "\e[3T" "\e[9S" "\e[6H\r\n"
+                "\e[2;5r" "\e[r" "\e[H\eM" "\e[2L" "\e[M"
+                "\e[?1049h" "\e[?1049l" "\e[31m" "\e[0m" "界é" "🖐🏽"]))
+      (dotimes (i 250)
+        (dotimes (_ (1+ (% i 6)))
+          (internal--vt-feed native-terminal--screen
+                             (encode-coding-string (aref ops (cl-random (length ops) rng))
+                                                   'utf-8)))
+        (internal--vt-feed native-terminal--screen (number-to-string i))
+        (native-terminal--paint)
+        (let ((text (buffer-string)) (cursor (point)))
+          (native-terminal--paint t)
+          (should (equal-including-properties (buffer-string) text))
+          (should (= cursor (point))))))))
+
+(ert-deftest native-terminal-mouse-cells ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (native-terminal-mode)
+      (setq native-terminal--screen (internal--vt-size nil 12 3))
+      (internal--vt-feed native-terminal--screen
+                         (encode-coding-string "a界é👋🏽Z\r\nK" 'utf-8))
+      (native-terminal--paint t)
+      ;; Enabling tracking must publish maps for previously clean rows.
+      (internal--vt-feed native-terminal--screen "\e[?1002;1006h")
+      (native-terminal--paint)
+      (let ((at (lambda (p dx)
+                  (native-terminal--cell
+                   (list (selected-window) p '(0 . 0) 0 nil nil nil nil
+                         (cons dx 0) '(20 . 18))))))
+        (should (equal (funcall at 2 0) '(2 . 1)))
+        (should (equal (funcall at 2 15) '(3 . 1)))
+        (should (equal (funcall at 4 0) '(4 . 1)))
+        (should (equal (funcall at 5 12) '(6 . 1)))
+        (should (equal (funcall at 7 0) '(7 . 1)))
+        (should-not (funcall at 13 0)))
+      (should (equal (native-terminal--mouse-bytes 1 '(170 . 2) nil nil)
+                     (unibyte-string 27 91 77 33 202 34)))
+      (should (equal (native-terminal--mouse-bytes 1 '(170 . 2) t nil)
+                     (unibyte-string 27 91 77 35 202 34)))
+      (should-not (native-terminal--mouse-bytes 0 '(224 . 1) nil nil))
+      (should (equal (native-terminal--mouse-bytes 2 '(512 . 256) t t)
+                     "\e[<2;512;256m")))))
+
+(ert-deftest native-terminal-mouse-pty ()
+  (save-window-excursion
+    (let* ((buffer (native-terminal "/bin/sh"))
+           (proc (get-buffer-process buffer))
+           (expected "\e[<0;2;1M\e[<32;4;1M\e[<0;4;1m\e[<65;1;1M")
+           (first (list (selected-window) 2 '(10 . 0) 0))
+           (last (list (selected-window) 4 '(30 . 0) 0)))
+      (unwind-protect
+          (progn
+            (native-terminal--send
+             (format (concat "stty raw -echo; printf '\\033[2J\\033[H\\033[?1002;1006h'; "
+                             "a=$(dd bs=1 count=%d 2>/dev/null | od -An -tx1 | tr -d ' \\n'); "
+                             "stty sane; printf '\\033[?1002l\\033[?1006lREPORT=%%s\\n' \"$a\"\r")
+                     (length expected)))
+            (native-terminal-test--wait proc (lambda () (eq native-terminal--mouse 1002)))
+            (should (eq (key-binding [wheel-down]) 'native-terminal-mouse))
+            (native-terminal-copy)
+            (should-not (eq (key-binding [wheel-down]) 'native-terminal-mouse))
+            (native-terminal-resume)
+            (let ((unread-command-events
+                   (list (list 'mouse-movement last) (list 'mouse-movement last)
+                         (list 'drag-mouse-1 first last))))
+              (native-terminal-mouse (list 'down-mouse-1 first)))
+            (native-terminal-mouse (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0)))
+            (native-terminal-test--wait proc (lambda () (not native-terminal--mouse)))
+            (native-terminal-copy)
+            (should (string-match-p
+                     (concat "REPORT=" (mapconcat (lambda (b) (format "%02x" b)) expected))
+                     (buffer-string))))
+        (when (process-live-p proc) (delete-process proc))
+        (kill-buffer buffer)))))

@@ -20,6 +20,9 @@ struct emacs_vt_info
 {
   int cols, rows, x, y, history;
   bool alternate, application, paste, visible;
+  /* Signed whole-screen shift since ack.  Apply before dirty rows.  */
+  int scroll, mouse;
+  bool sgr_mouse;
 };
 struct emacs_vt;
 struct emacs_vt *emacs_vt_new (int, int);

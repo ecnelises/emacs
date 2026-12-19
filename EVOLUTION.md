@@ -5182,7 +5182,20 @@ alternate screen and bracketed paste. It answers primary device
 attributes, device status and cursor position queries even during
 copy mode. A 1 KiB reply buffer drops excess replies whole within
 each delivery. OSC clipboard and title requests remain ignored.
-Mouse reporting and full VT conformance are still pending.
+Applications can request ordinary mouse buttons and vertical wheel
+events with DEC mode 1000, held-button drags with 1002, and SGR
+coordinates with 1006. Legacy coordinates above 223 are omitted.
+Unbuttoned motion, pixel reports and modifier encoding are still
+pending. The terminal keeps `TERM=vt100`, so programs that rely on
+terminfo alone may not enable these extensions.
+
+Tracking overrides precision wheel scrolling only for the requesting
+terminal. Use `C-c C-j` to select and search locally while the program
+owns the mouse. Copy mode, disabling tracking and process exit release
+the override. The mouse handler uses buffer positions and the painted
+row's cell map to account for combining marks and wide glyphs. When
+the event provides pixel offsets, the right half of a wide glyph
+selects its second column.
 
 The grid is limited to 512 × 256, ten scalars per cell and at most
 512 history rows or 65,536 history cells. Resizing reflows retained
@@ -5222,6 +5235,40 @@ on an 80 × 24 grid. The first native run in each process took
 12,800-character limit approximating the same workload. EAT receives
 decoded text, the native parser receives UTF-8. These times include
 buffer updates and exclude PTY transport and actual frame presentation.
+
+### Native terminal scrolling
+
+Whole-screen scrolling advances a circular row index. The primary
+screen exchanges a departing row with the history ring. Dirty flags
+travel with the rows. The display buffer applies the net shift since
+the last snapshot before inserting changed rows and the cursor row.
+Partial scroll regions stay local. Switching screens invalidates the
+whole grid. Copy mode takes a full snapshot without acknowledging
+live changes.
+
+Compare the Terminal batch build at `aa0224c8434` with this change
+using the same updated `test/core/native-terminal-benchmark.el` and
+each build's matching `native-terminal.el`. Run both forms in order
+in each fresh process.
+
+```elisp
+(core-native-terminal-scroll 24 500)
+(core-native-terminal-scroll 96 500)
+```
+
+Median of three processes per version in ABBAAB order on macOS arm64.
+Each step appends one colored UTF-8 line and updates the buffer once.
+
+| Grid | 500 steps, ms | Collections | Conses |
+| --- | ---: | ---: | ---: |
+| 80 × 24 | 239.445 → 43.517 | 70 → 13 | 354,251 → 85,194 |
+| 80 × 96 | 715.140 → 51.774 | 200 → 14 | 1,391,721 → 222,535 |
+
+This measures parsing and buffer updates. It excludes PTY transport,
+timer coalescing, redisplay and presentation. The graphical checks use
+synthetic mouse events and a real PTY. A separate Cocoa check used
+the actual glyph position following Han text and a combining accent
+with precision scrolling enabled. No user keymap migration is needed.
 
 ### Native terminal design and remaining work
 

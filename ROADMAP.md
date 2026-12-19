@@ -153,7 +153,8 @@ The [embedded terminal](EVOLUTION.md#native-terminal-mode) runs a local
 PTY in either CMake editor via `M-x native-terminal`. The C++23 screen,
 split-stream replay, changed-row buffer updates, copy mode and initial
 EAT comparison are in place. Project sessions, primary screen reflow,
-search across soft wraps, DEC graphics and bounded device replies
+search across soft wraps, DEC graphics, bounded device replies,
+button and wheel reporting and [incremental scrolling](EVOLUTION.md#native-terminal-scrolling)
 are available. EAT remains available.
 
 1. Check recovery after malformed streams, input backpressure and
@@ -161,7 +162,7 @@ are available. EAT remains available.
    in another window during a flood and verify saved cursor behavior
    in applications that redraw on resize.
 2. Present immutable row updates through the display scene. Check
-   fractional grids, IME input, mouse reporting, search, copy mode
+   fractional grids, IME input, physical mouse and trackpad input, copy mode
    and sustained output while editing in another window.
 3. Compare real shells, Vim and tmux against EAT on Cocoa and TTY.
    Verify Metal separately. Publish results and keybinding migration

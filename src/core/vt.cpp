@@ -89,9 +89,18 @@ struct Grid
   Cursor cursor, saved;
   int top = 0, bottom;
   std::vector<Row> lines;
+  int origin = 0, shift = 0;
+  int slot (int y) const
+  {
+    int i = y + origin;
+    return i < int (lines.size ()) ? i : i - int (lines.size ());
+  }
+  Row &at (int y) { return lines[slot (y)]; }
+  const Row &at (int y) const { return lines[slot (y)]; }
   Grid (int w, int h) : bottom (h - 1), lines (h, Row (w)) {}
   void reset ()
   {
+    origin = shift = 0;
     cursor = saved = {};
     top = 0;
     bottom = int (lines.size ()) - 1;
@@ -127,6 +136,8 @@ struct emacs_vt
   std::array<int, 16> args{};
   int last = 0;
   bool priv = false;
+  int mouse = 0;
+  bool sgr_mouse = false;
   bool graphics[2] = {}, shifted = false;
   int designate = -1;
   // Only fixed protocol responses and numeric coordinates go back
@@ -153,35 +164,44 @@ struct emacs_vt
   {
     if (y < 0)
       return history[(head + history.size () + y) % history.size ()];
-    return (alt && !primary_only ? alternate : primary).lines[y];
+    return (alt && !primary_only ? alternate : primary).at (y);
   }
   void scroll (int top, int bottom, int n)
   {
-    auto &rows = grid ().lines;
+    auto &g = grid ();
     int count = std::min (std::abs (n), bottom - top + 1);
-    for (int k = 0; k < count; ++k)
+    if (!top && bottom == h - 1)
       {
-	if (n > 0)
+	// Dirty bits travel with their rows.  Only the newly exposed
+	// rows need repainting, even if the direction reverses.
+	for (int k = 0; k < count; ++k)
 	  {
-	    if (!alt && top == 0 && bottom == h - 1)
+	    if (n > 0 && !alt)
 	      {
-		std::swap (rows[top], history[head]);
+		std::swap (g.at (0), history[head]);
 		head = (head + 1) % history.size ();
 		used = std::min (used + 1, int (history.size ()));
 	      }
-	    std::rotate (rows.begin () + top, rows.begin () + top + 1,
-			 rows.begin () + bottom + 1);
-	    rows[bottom].clear ();
+	    g.origin = g.slot (n > 0 ? 1 : h - 1);
+	    g.at (n > 0 ? h - 1 : 0).clear ();
 	  }
-	else
-	  {
-	    std::rotate (rows.begin () + top, rows.begin () + bottom,
-			 rows.begin () + bottom + 1);
-	    rows[top].clear ();
-	  }
+	g.shift += n > 0 ? count : -count;
+	// No original row remains after a full screen of net motion.
+	if (std::abs (g.shift) >= h)
+	  g.shift = 0;
+	return;
       }
+    // Partial regions do not move the viewport or enter scrollback.
+    if (n > 0)
+      for (int i = top; i <= bottom - count; ++i)
+	std::swap (g.at (i), g.at (i + count));
+    if (n < 0)
+      for (int i = bottom; i >= top + count; --i)
+	std::swap (g.at (i), g.at (i - count));
+    for (int i = 0; i < count; ++i)
+      g.at (n > 0 ? bottom - i : top + i).clear ();
     for (int i = top; i <= bottom; ++i)
-      rows[i].dirty = true;
+      g.at (i).dirty = true;
   }
   void index (int delta)
   {
@@ -195,7 +215,7 @@ struct emacs_vt
   }
   void erase (int y, int start, int end)
   {
-    auto &r = grid ().lines[y];
+    auto &r = grid ().at (y);
     if (start && !r.cells[start].width)
       --start;
     if (end < w && !r.cells[end].width)
@@ -216,7 +236,7 @@ struct emacs_vt
 		: zero.contains (ch) ? 0
 		: wide.contains (ch) ? 2
 				     : 1;
-    auto &r = g.lines[c.y];
+    auto &r = g.at (c.y);
     int x = c.wrap ? c.x : c.x - 1;
     if (x > 0 && !r.cells[x].width)
       --x;
@@ -262,7 +282,7 @@ struct emacs_vt
 	  return;
       }
     erase (c.y, c.x, c.x + width);
-    auto &cells = g.lines[c.y].cells;
+    auto &cells = g.at (c.y).cells;
     cells[c.x] = Cell{
       { ch }, c.style, 1, static_cast<unsigned char> (width)
     };
@@ -333,6 +353,17 @@ struct emacs_vt
 	    case 25:
 	      visible = on;
 	      break;
+	    case 1000:
+	    case 1002:
+	      if (on && !mouse)
+		for (auto &r : grid ().lines)
+		  r.dirty = true;
+	      if (on || mouse == args[i])
+		mouse = on ? args[i] : 0;
+	      break;
+	    case 1006:
+	      sgr_mouse = on;
+	      break;
 	    case 2004:
 	      paste = on;
 	      break;
@@ -344,6 +375,7 @@ struct emacs_vt
 	      alt = on;
 	      if (on)
 		alternate.reset ();
+	      grid ().shift = 0;
 	      for (auto &r : grid ().lines)
 		r.dirty = true;
 	      break;
@@ -355,7 +387,7 @@ struct emacs_vt
 	sgr (c.style);
 	return;
       }
-    auto &row = g.lines[c.y];
+    auto &row = g.at (c.y);
     int count = std::min (w - c.x, n);
     switch (final)
       {
@@ -564,7 +596,8 @@ struct emacs_vt
 	    primary.reset ();
 	    alternate.reset ();
 	    graphics[0] = graphics[1] = shifted = false;
-	    alt = paste = application = false;
+	    mouse = 0;
+	    alt = paste = application = sgr_mouse = false;
 	    visible = autowrap = true;
 	    head = used = 0;
 	    break;
@@ -658,7 +691,7 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 	{
 	  int offset = std::max (0, src.cursor.y - h + 1);
 	  for (int i = 0; i < std::min (h, v->h - offset); ++i)
-	    copy (dst.lines[i], src.lines[i + offset]);
+	    copy (dst.lines[i], src.at (i + offset));
 	  auto fit = [&] (Cursor c)
 	    {
 	      c.x = std::min (w - 1, c.x);
@@ -697,8 +730,8 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 	  c.wrap = x == w && v->autowrap;
 	};
       int last = v->h - 1;
-      while (last > old.cursor.y && !old.lines[last].extent ()
-	     && !old.lines[last - 1].wrap)
+      while (last > old.cursor.y && !old.at (last).extent ()
+	     && !old.at (last - 1).wrap)
 	--last;
       for (int y = -v->used; y <= last; ++y)
 	{
@@ -788,10 +821,18 @@ emacs_vt_info
 emacs_vt_state (const emacs_vt *v)
 {
   auto &c = (v->alt ? v->alternate : v->primary).cursor;
-  return {
-    v->w,   v->h,	    c.x,      c.y,	 v->alt ? 0 : v->used,
-    v->alt, v->application, v->paste, v->visible
-  };
+  return { v->w,
+	   v->h,
+	   c.x,
+	   c.y,
+	   v->alt ? 0 : v->used,
+	   v->alt,
+	   v->application,
+	   v->paste,
+	   v->visible,
+	   (v->alt ? v->alternate : v->primary).shift,
+	   v->mouse,
+	   v->sgr_mouse };
 }
 const emacs_vt_cell *
 emacs_vt_row (const emacs_vt *v, int y, bool dirty)
@@ -811,6 +852,7 @@ emacs_vt_wrap (const emacs_vt *v, int y)
 void
 emacs_vt_ack (emacs_vt *v)
 {
+  v->grid ().shift = 0;
   for (auto &r : v->grid ().lines)
     r.dirty = false;
 }

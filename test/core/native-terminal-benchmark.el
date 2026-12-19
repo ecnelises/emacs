@@ -33,3 +33,23 @@
           (unless (re-search-backward "build OK +你 *好 0123456789" nil t)
             (error "Missing replay output"))
           (princ (format "%s %.3f ms %d GCs\n" backend ms (- gcs-done gc))))))))
+
+(defun core-native-terminal-scroll (rows steps)
+  "Time STEPS single-line scrolls on an 80-column screen with ROWS."
+  (with-temp-buffer
+    (native-terminal-mode)
+    (setq native-terminal--screen (internal--vt-size nil 80 rows))
+    (let ((bytes (encode-coding-string "build \e[32mOK\e[0m 你好 0123456789\r\n" 'utf-8)))
+      (dotimes (_ rows) (internal--vt-feed native-terminal--screen bytes))
+      (native-terminal--paint t)
+      (garbage-collect)
+      (let ((start (current-time)) (gc gcs-done) (conses (car (memory-use-counts))))
+        (dotimes (_ steps)
+          (internal--vt-feed native-terminal--screen bytes)
+          (native-terminal--paint))
+        (princ (format "%d rows %.3f ms %d GCs %d conses\n" rows
+                       (* 1000 (float-time (time-since start))) (- gcs-done gc)
+                       (- (car (memory-use-counts)) conses))))
+      (unless (and (= (line-number-at-pos) rows)
+                   (= (1- rows) (count-matches "build OK 你好" 1 (point-max))))
+        (error "Scroll replay changed the screen")))))

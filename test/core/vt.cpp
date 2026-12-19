@@ -82,6 +82,27 @@ main ()
       assert (line (v, 1) == U" xé ");
       assert (!emacs_vt_resize (v.get (), 0, 0));
     }
+  {
+    auto t = screen (4, 4);
+    feed (t, "A\r\nB\r\nC\r\nD");
+    emacs_vt_ack (t.get ());
+    feed (t, "\033[2S\033[T");
+    assert (emacs_vt_state (t.get ()).scroll == 1);
+    assert (line (t, -2)[0] == U'A' && line (t, -1)[0] == U'B');
+    assert (line (t, 1)[0] == U'C' && line (t, 2)[0] == U'D');
+    for (int y = 0; y < 4; ++y)
+      assert (bool (emacs_vt_row (t.get (), y, true)) == (y == 0 || y == 3));
+    emacs_vt_ack (t.get ());
+    assert (!emacs_vt_state (t.get ()).scroll);
+    feed (t, "\033[?1002;1006h\033[?1000l");
+    auto s = emacs_vt_state (t.get ());
+    assert (s.mouse == 1002 && s.sgr_mouse);
+    feed (t, "\033[?1002l\033[?1000h");
+    assert (emacs_vt_state (t.get ()).mouse == 1000);
+    feed (t, "\033c");
+    s = emacs_vt_state (t.get ());
+    assert (!s.mouse && !s.sgr_mouse && !s.scroll);
+  }
   auto v = screen (10, 3);
   feed (v, "\033[?1049h1234567890X");
   assert (line (v, 1)[0] == U'X');
