@@ -161,6 +161,7 @@ cf_gui_open (void)
       [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@"h"];
       command (app, @"Quit", @"q", 1);
       NSMenu *file = submenu (@"File");
+      command (file, @"Open Path…", @"o", 14);
       command (file, @"Save", @"s", 2);
       command (file, @"Next Buffer", @"]", 3);
       command (file, @"Reload Scheme Profile", @"R", 13);
@@ -176,7 +177,7 @@ cf_gui_open (void)
       [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
       NSMenu *panes = submenu (@"Window");
       command (panes, @"Split", @"2", 8);
-      command (panes, @"Other Pane", @"o", 9);
+      command (panes, @"Other Pane", @"0", 9);
       command (panes, @"Keep Only This Pane", @"1", 10);
       host.commands = submenu (@"Scheme");
       [NSApp finishLaunching];

@@ -23,14 +23,14 @@ cf_gui_test (const char *scratch)
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
-        // Find, replace from, replace to, approve, cancel close, discard.
-        unsigned n = prompts++;
+        // Open, find, replace from, replace to, approve, cancel close, discard.
+        int n = (int)prompts++ - 1;
         if (n < 3)
           {
             NSTextView *editor = (NSTextView *)panel.firstResponder;
             if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
               exit (4);
-            [editor insertText:n == 2 ? @"λ" : @"x" replacementRange:NSMakeRange (0, 0)];
+            [editor insertText:n < 0 ? path : (n == 2 ? @"λ" : @"x") replacementRange:NSMakeRange (0, 0)];
             [panel makeFirstResponder:nil];
           }
         if (n > 5)
@@ -44,6 +44,15 @@ cf_gui_test (const char *scratch)
         static NSTextView *first;
         static NSMenuItem *oldCommand;
         NSWindow *w = NSApp.keyWindow;
+        // A background test process may own a visible window without
+        // becoming the frontmost app. Address only our own editor window.
+        if (!w)
+          for (NSWindow *candidate in NSApp.windows)
+            if (candidate.visible && [candidate.firstResponder isKindOfClass:NSTextView.class])
+              {
+                w = candidate;
+                break;
+              }
         NSTextView *v = (NSTextView *)w.firstResponder;
         if (++attempts > 70)
           {
@@ -91,46 +100,52 @@ cf_gui_test (const char *scratch)
           case 9:
             CHECK (!w.documentEdited);
             first = v;
-            key (w, @"2", 19, cmd); break;
+            key (w, @"o", 31, cmd); break;
           case 10:
-            CHECK (first.enclosingScrollView.superview.subviews.count == 2);
-            key (w, @"o", 31, cmd);
-            break;
+            CHECK (prompts == 1 && [v.string isEqualToString:@"other"]);
+            key (w, @"]", 30, cmd); break;
           case 11:
+            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            key (w, @"2", 19, cmd); break;
+          case 12:
+            CHECK (first.enclosingScrollView.superview.subviews.count == 2);
+            key (w, @"0", 29, cmd);
+            break;
+          case 13:
             CHECK ([v.string isEqualToString:@"other"]);
             v.selectedRange = NSMakeRange (0, 5);
             break;
-          case 12: key (w, @"x", 7, 0); break;
-          case 13:
+          case 14: key (w, @"x", 7, 0); break;
+          case 15:
             CHECK ([v.string isEqualToString:@"x"]);
             key (w, @"s", 1, cmd); break;
-          case 14:
+          case 16:
             CHECK (!w.documentEdited);
             key (w, @"f", 3, cmd); break;
-          case 15:
-            CHECK (prompts == 1 && NSEqualRanges (v.selectedRange, NSMakeRange (0, 1)));
-            key (w, @"r", 15, cmd); break;
-          case 16:
-            CHECK (v != first && [first.string isEqualToString:@"😀λ你中\n😀λ你中"]);
-            CHECK (prompts == 4 && [v.string isEqualToString:@"λ"] && w.documentEdited);
-            key (w, @"]", 30, cmd); break;
           case 17:
-            CHECK ([v.string isEqualToString:@"😀λ你中\n😀λ你中"] && w.documentEdited);
-            key (w, @"z", 6, cmd); break;
+            CHECK (prompts == 2 && NSEqualRanges (v.selectedRange, NSMakeRange (0, 1)));
+            key (w, @"r", 15, cmd); break;
           case 18:
-            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"] && !w.documentEdited);
+            CHECK (v != first && [first.string isEqualToString:@"😀λ你中\n😀λ你中"]);
+            CHECK (prompts == 5 && [v.string isEqualToString:@"λ"] && w.documentEdited);
             key (w, @"]", 30, cmd); break;
           case 19:
+            CHECK ([v.string isEqualToString:@"😀λ你中\n😀λ你中"] && w.documentEdited);
+            key (w, @"z", 6, cmd); break;
+          case 20:
+            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"] && !w.documentEdited);
+            key (w, @"]", 30, cmd); break;
+          case 21:
             CHECK ([v.string isEqualToString:@"x"] && !w.documentEdited);
             key (w, @"1", 18, cmd);
             break;
-          case 20:
+          case 22:
             CHECK (v.enclosingScrollView.superview.subviews.count == 1 && v.editable);
             CHECK ([@"external" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
             [v insertText:@"local" replacementRange:NSMakeRange (0, 1)];
             break;
-          case 21: key (w, @"s", 1, cmd); break;
-          case 22:
+          case 23: key (w, @"s", 1, cmd); break;
+          case 24:
             CHECK (w.documentEdited && [v.string isEqualToString:@"local"]);
             {
               NSString *root = NSProcessInfo.processInfo.environment[@"CHEZ_EDITOR_STATE"];
@@ -150,8 +165,8 @@ cf_gui_test (const char *scratch)
                 }
             }
             key (w, @"w", 13, cmd); break;
-          case 23:
-            CHECK (prompts == 5 && w.documentEdited && [v.string isEqualToString:@"local"]);
+          case 25:
+            CHECK (prompts == 6 && w.documentEdited && [v.string isEqualToString:@"local"]);
             key (w, @"q", 12, cmd); break;
           }
       }];

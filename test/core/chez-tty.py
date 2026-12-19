@@ -166,6 +166,25 @@ with tempfile.TemporaryDirectory() as tmp:
     assert a.read_bytes() == b"left  right"
     assert b.read_bytes() == "中中!".encode()
 
+    open_key = b"\x18\x06"
+    late = Path(tmp, "later 中.txt")
+    late.write_bytes(b"\xff")
+    with editor(a) as tty:
+        tty.send(b"A" + open_key + b"\x07")
+        tty.expect(b"cancelled")
+        tty.send(open_key + bytes(late) + b"\r")
+        tty.expect(b"file is not UTF-8")
+        late.write_bytes(b"right")
+        tty.send(open_key + bytes(late) + b"\r")
+        tty.expect(b"Chez - 2/2")
+        tty.send(b"\x182" + open_key + os.fsencode(tmp) + b"/./a.txt\r")
+        tty.expect(b"Chez * 1/2")
+        tty.send(prefix + b"rright\rOK\ryes\r")
+        tty.expect(b"2 matches")
+        tty.send(b"\x1f\x18r" + save + b"\x18o" + save + quit_keys)
+    assert a.read_bytes() == b"Aleft  OK"
+    assert late.read_bytes() == b"OK"
+
     state = Path(os.environ["CHEZ_EDITOR_STATE"])
 
     def drafts():
@@ -211,8 +230,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert b.read_bytes() == b"" and not drafts()
 
     missing = Path(tmp, "not-created")
-    with editor(missing, crash=True) as tty:
-        tty.send(b"scratch")
+    with editor(a, crash=True) as tty:
+        tty.send(open_key + bytes(missing) + b"\rscratch")
         wait_for_drafts([b"scratch"])
     with editor("--recover", missing) as tty:
         tty.send(quit_keys + b"yes\r")

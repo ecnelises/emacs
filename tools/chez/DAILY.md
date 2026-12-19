@@ -84,11 +84,12 @@ AppKit window, one or two scrolling plain-text views and a status line. There is
 no Emacs executable, Lisp evaluator or dump in this process. The **cocoa**
 entry still launches the full Emacs application with Scheme initialization.
 The independent window does not load Workbench, user Elisp or major modes.
-Use the command line to choose the files for a session.
+Open additional files from the File menu or with ⌘O.
 
 | Key | Action |
 | --- | --- |
-| ⌘2 / ⌘O / ⌘1 | Split above and below / focus the other pane / keep only this pane |
+| ⌘O | Open a path or visit a new file |
+| ⌘2 / ⌘0 / ⌘1 | Split above and below / focus the other pane / keep only this pane |
 | ⌘] | Cycle through open buffers |
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
 | ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
@@ -151,6 +152,7 @@ still starts full Emacs with a Scheme user profile.
 | C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
 | C-x h | Select the entire buffer |
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from one shared internal clipboard |
+| C-x C-f | Open a path or visit a new file |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
 | C-x b | Cycle to the next buffer |
 | C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
@@ -160,7 +162,16 @@ still starts full Emacs with a Scheme user profile.
 | C-x C-s | Save the current buffer |
 | C-x C-c | Exit. Type yes to discard outstanding changes in any buffer. |
 
-Both front ends split between two distinct buffers. Start with at least
+Both hosts accept UTF-8 paths relative to the launch directory, absolute
+paths and ~/ paths. A new file is created only on save. Reopening a path
+focuses the existing buffer, including its unsaved edits. Directory aliases
+are resolved while the final filename is kept literal. Adding buffers
+preserves undo and redo. Subsequent workspace replacements include the
+new buffers. Open up to sixteen buffers. A pending draft still requires
+an explicit restart with --recover. Cocoa users migrating from the first
+split implementation should use ⌘0 for the other pane. ⌘O now opens files.
+
+Both front ends split between two distinct buffers. Open at least
 two paths. Cycling skips the other visible buffer when a third is available.
 With two buffers it changes focus. Closing a pane keeps the buffer open.
 Below five terminal rows only the focused pane is visible.

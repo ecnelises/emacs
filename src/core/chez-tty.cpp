@@ -71,10 +71,10 @@ cf_draft_digest (const unsigned char *data, size_t size, char *out)
   emacs_blake3_hex (data, size, out);
 }
 
-// Never follow a link at either private directory. Hold the per-document
-// directory lock until the standalone editor process exits, across renames.
+// Resolve directory aliases, retaining the final component because
+// guarded saves deliberately refuse to replace a symbolic link.
 int
-cf_draft_lock (const char *root, const char *path, char *key) noexcept
+cf_file_key (const char *path, char *key) noexcept
 try
   {
     std::string name (path);
@@ -88,30 +88,46 @@ try
     canonical += "/" + name.substr (slash + 1);
     cf_draft_digest (reinterpret_cast<const unsigned char *> (canonical.data ()),
                      canonical.size (), key);
-    auto private_dir = [] (int parent, const char *name) {
-      if (mkdirat (parent, name, 0700) && errno != EEXIST)
-        return -1;
-      int fd = openat (parent, name, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
-      struct stat st {};
-      if (fd >= 0 && (fstat (fd, &st) || st.st_uid != geteuid () || (st.st_mode & 077)))
-        {
-          close (fd);
-          return -1;
-        }
-      return fd;
-    };
-    File parent {private_dir (AT_FDCWD, root)};
-    if (parent.fd < 0)
-      return -1;
-    File lock {private_dir (parent.fd, key)};
-    if (lock.fd < 0)
-      return -1;
-    if (flock (lock.fd, LOCK_EX | LOCK_NB))
-      return 0;
-    lock.fd = -1;
     return 1;
   }
 catch (...) { return -1; }
+
+// Never follow a link at either private directory. A positive handle
+// holds the directory lock across file renames.
+int
+cf_draft_lock (const char *root, const char *key) noexcept
+{
+  auto private_dir = [] (int parent, const char *name) {
+    if (mkdirat (parent, name, 0700) && errno != EEXIST)
+      return -1;
+    int fd = openat (parent, name, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+    struct stat st {};
+    if (fd >= 0 && (fstat (fd, &st) || st.st_uid != geteuid () || (st.st_mode & 077)))
+      {
+        close (fd);
+        return -1;
+      }
+    return fd;
+  };
+  File parent {private_dir (AT_FDCWD, root)};
+  if (parent.fd < 0)
+    return -1;
+  File lock {private_dir (parent.fd, key)};
+  if (lock.fd < 0)
+    return -1;
+  if (flock (lock.fd, LOCK_EX | LOCK_NB))
+    return 0;
+  int handle = lock.fd + 1;
+  lock.fd = -1;
+  return handle;
+}
+
+void
+cf_draft_unlock (int handle)
+{
+  if (handle > 0)
+    close (handle - 1);
+}
 
 void
 cf_tty_end ()

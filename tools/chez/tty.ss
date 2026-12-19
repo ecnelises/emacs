@@ -6,7 +6,7 @@
 (load-shared-object (cadr (command-line)))
 (import (cf native) (cf recovery) (cf panes) (cf tty) (cf daily) (cf peer) (cf editor))
 
-(define-values (paths original attach) (open-workspace (cddr (command-line))))
+(define-values (initial attach) (open-workspace (cddr (command-line))))
 (define handlers (load-editor-profile root))
 (define erase
   (command "tty-erase" "Erase a scalar range." '#() '#("count" "count")
@@ -47,9 +47,10 @@
 
 (define (session run text selection undo redo switch view)
   (define slot 0)
+  (define workspace (attach text switch view))
   (define panes
-    (make-panes (vector-length paths) (lambda (i) (switch i) (set! slot i))))
-  (define tops (make-vector (vector-length paths) 0))
+    (make-panes workspace (lambda (i) (switch i) (set! slot i))))
+  (define tops (make-vector 16 0))
   (define goal #f)
   (define dimensions 0)
   (define rows '#())
@@ -59,13 +60,12 @@
         (printf "\x1b;[~a;1H\x1b;[2K" (+ 1 i))
         (display line)
         (vector-set! rows i line))))
-  (define message "C-x C-s save   C-x b next   C-c , h help   C-x C-c quit")
+  (define message "C-x C-s save   C-x C-f open   C-x b next   C-c , h help   C-x C-c quit")
   (define pending "")
   (define clipboard #f)
   (define last-search "")
-  (define workspace (attach text switch view))
   (define (dirty? i) (workspace 'dirty? i))
-  (define (any-dirty?) (exists dirty? (iota (vector-length paths))))
+  (define (any-dirty?) (exists dirty? (iota (workspace 'count))))
   (define (content-end line count a b)
     (cond ((= (+ line 1) count) b)
           ((and (>= (- b a) 2) (equal? (view 'read (- b 2) b) "\r\n")) (- b 2))
@@ -124,8 +124,8 @@
         (lambda ()
           (when active? (display "\x1b;[7m"))
           (render (format " Chez ~a ~a/~a  ~a:~a  ~a" (if (dirty? slot) "*" "-")
-                          (+ slot 1) (vector-length paths) (+ line 1) (+ 1 (- p start))
-                          (vector-ref paths slot)) width 0 0 0)
+                          (+ slot 1) (workspace 'count) (+ line 1) (+ 1 (- p start))
+                          (workspace 'path slot)) width 0 0 0)
           (display "\x1b;[0m")))
       (values (+ offset 1 (- line top)) (+ col 1))))
   (define (next)
@@ -239,6 +239,7 @@
            ((3) (when (eqv? (suffix) #\,) (profile-key)))
            ((24)
             (case (suffix)
+              ((6) (panes 'open (ask "Open file: ")))
               ((19) (workspace 'save slot) (set! message "Saved"))
               ((#\h) (view 'seek size 0))
               ((#\b) (panes 'next))
@@ -270,4 +271,4 @@
 
 (with-terminal
   (lambda ()
-    (call-with-editor-view (cons erase handlers) (vector-map (lambda (s) (or s "")) original) session)))
+    (call-with-editor-view (cons erase handlers) initial session)))
