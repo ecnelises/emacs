@@ -2,6 +2,7 @@
 // Synchronous Chez FFI. The caller scopes each draft to one workspace.
 // Never retain pointers to Scheme bytevectors or unwind across the ABI.
 #include "buffer.hpp"
+#include <algorithm>
 #include <cstring>
 #include <atomic>
 
@@ -45,6 +46,29 @@ void cf_text_free (Draft *d) noexcept { delete d; }
 uint64_t cf_text_stamp (Draft *d) noexcept { return d->stamp; }
 size_t cf_text_size (Draft *d) noexcept { return d->buffer.snapshot ().text ().characters (); }
 size_t cf_text_point (Draft *d) noexcept { return d->view.positions ().point.charpos; }
+
+// Describe one splice between snapshots. The old range addresses
+// NSTextStorage (UTF-16), the new range addresses TextStorage (scalars).
+int
+cf_text_splice (Draft *before, Draft *after, unsigned char *out) noexcept
+try
+  {
+    auto old = before->buffer.snapshot ();
+    auto now = after->buffer.snapshot ();
+    const auto &a = old.text ();
+    const auto &b = now.text ();
+    size_t n = std::min (a.characters (), b.characters ());
+    size_t left = a.common_edge (b, n, false);
+    size_t right = a.common_edge (b, n - left, true);
+    auto start = a.utf16_offset (left);
+    auto end = a.utf16_offset (a.characters () - right);
+    if (!start || !end)
+      return 0;
+    uint64_t fields[] = {*start, *end, left, b.characters () - right};
+    std::memcpy (out, fields, sizeof fields);
+    return 1;
+  }
+catch (...) { return 0; }
 
 // AppKit NSRange uses UTF-16 code units. Never round a split surrogate.
 ptrdiff_t

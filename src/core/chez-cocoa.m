@@ -183,21 +183,38 @@ cf_gui_status (const char *path, const char *status, int dirty)
     }
 }
 
-// Normal typing stays local. Resynchronize after commands or switches.
+// Replace only the changed span, preserving layout outside it. Full
+// reconciliation is reserved for initial display and error recovery.
 int
-cf_gui_show (const void *bytes, size_t length, NSUInteger a, NSUInteger b)
+cf_gui_show (const void *bytes, size_t length, int full, NSUInteger start,
+             NSUInteger end, NSUInteger a, NSUInteger b)
 {
   @autoreleasepool
     {
       NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-      if (!s || b < a || b > s.length)
+      NSUInteger n = host.view.string.length;
+      if (full)
+        {
+          start = 0;
+          end = n;
+        }
+      if (!s || end < start || end > n || b < a || b > n - (end - start) + s.length)
         return 0;
       host.syncing = YES;
-      if (![host.view.string isEqualToString:s])
-        host.view.string = s;
-      host.view.selectedRange = NSMakeRange (a, b - a);
-      [host.view scrollRangeToVisible:host.view.selectedRange];
-      host.syncing = NO;
+      @try
+        {
+          if (full)
+            host.view.string = s;
+          else if (end != start || s.length)
+            [host.view.textStorage replaceCharactersInRange:NSMakeRange (start, end - start)
+                                                withString:s];
+          host.view.selectedRange = NSMakeRange (a, b - a);
+          [host.view scrollRangeToVisible:host.view.selectedRange];
+        }
+      @finally
+        {
+          host.syncing = NO;
+        }
       [host acknowledge];
       return 1;
     }

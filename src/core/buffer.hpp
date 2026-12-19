@@ -33,6 +33,15 @@ public:
   { return emacs_rope_line_at (root.get (), at, &line); }
   bool line_range (size_t line, emacs_rope_range &range) const
   { return emacs_rope_line_range (root.get (), line, &range); }
+  // Compare scalar-aligned edges of two immutable storage versions.
+  size_t common_edge (const TextStorage &other, size_t count, bool suffix) const
+  {
+    if (count > characters () || count > other.characters ())
+      return 0;
+    return emacs_rope_common_edge (root.get (), suffix ? characters () - count : 0,
+                                   other.root.get (), suffix ? other.characters () - count : 0,
+                                   count, suffix);
+  }
   size_t copied () const { return emacs_rope_copied (root.get ()); }
   // Zero-based offsets, including EOF.  Interior UTF-8 bytes belong to
   // their enclosing scalar.  A split UTF-16 surrogate pair has no offset.

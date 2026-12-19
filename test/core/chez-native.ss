@@ -99,4 +99,22 @@
     (same (view 'from-utf16 5) 3)
     (undo)
     (same (view 'from-utf16 3) 2)))
+;; UTF-16 edit locations and scalar slicing must agree even when the
+;; changed scalars share bytes and the unchanged suffix spans many leaves.
+(let ((tail (make-string 1000000 #\a)))
+  (call-with-editor-view commands
+    (vector (string-append "😀🐱" tail) (string-append "😀🐶" tail) "")
+    (lambda (run text selection undo redo switch view)
+      (define (change thunk)
+        (cdr (call-with-values (lambda () (view 'with-splice thunk)) list)))
+      (same (change (lambda () (switch 1))) '(2 4 "🐶"))
+      (view 'seek 2 #f)
+      (same (change (lambda () (run "insert-text" "中"))) '(4 4 "中"))
+      (same (change undo) '(4 5 ""))
+      (same (change redo) '(4 4 "中"))
+      (same (change (lambda () (switch 2))) '(0 1000005 ""))
+      (same (change (lambda () (run "insert-text" "😀"))) '(0 0 "😀"))
+      (same (change (lambda () (view 'seek 0 #f))) '(2 2 ""))
+      (fails (lambda () (change (lambda () (run "goto-line" 8)))))
+      (same (change undo) '(0 2 "")))))
 (display "Native Chez text workflow passed\n")
