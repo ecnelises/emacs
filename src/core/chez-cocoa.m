@@ -165,7 +165,7 @@ cf_gui_open (void)
       command (file, @"Save", @"s", 2);
       command (file, @"Next Buffer", @"]", 3);
       command (file, @"Reload Scheme Profile", @"R", 13);
-      command (file, @"Close", @"w", 1);
+      command (file, @"Close Buffer", @"w", 15);
       NSMenu *edit = submenu (@"Edit");
       command (edit, @"Undo", @"z", 4);
       command (edit, @"Redo", @"z", 5);

@@ -23,7 +23,7 @@ cf_gui_test (const char *scratch)
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
-        // Open, find, replace from, replace to, approve, cancel close, discard.
+        // Open, find, replace from, replace to, approve, cancel close, discard buffer.
         int n = (int)prompts++ - 1;
         if (n < 3)
           {
@@ -167,6 +167,10 @@ cf_gui_test (const char *scratch)
             key (w, @"w", 13, cmd); break;
           case 25:
             CHECK (prompts == 6 && w.documentEdited && [v.string isEqualToString:@"local"]);
+            key (w, @"w", 13, cmd); break;
+          case 26:
+            CHECK (prompts == 7 && [v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            CHECK (!w.documentEdited);
             key (w, @"q", 12, cmd); break;
           }
       }];

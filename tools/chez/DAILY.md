@@ -100,7 +100,7 @@ Open additional files from the File menu or with ⌘O.
 | ⌘⇧R | Reload the Scheme profile and rebuild the Scheme menu |
 | ⌘R | Enter literal search and replacement text, then confirm applying to every buffer |
 | ⌘A / ⌘X / ⌘C / ⌘V | Select all, cut, copy or paste through AppKit |
-| ⌘W / ⌘Q | Close the whole session with a discard prompt if any buffer is dirty |
+| ⌘W / ⌘Q | Close the focused buffer / quit the session |
 
 The **Scheme** menu is populated from the declarations in `init.ss`.
 It also exposes moving lines, changing case, selecting a line, trimming
@@ -160,6 +160,7 @@ still starts full Emacs with a Scheme user profile.
 | C-c , h | Show the editing shortcuts |
 | C-c , r | Replace across all open buffers after typing yes |
 | C-x C-s | Save the current buffer |
+| C-x k | Close the focused buffer, except the last one |
 | C-x C-c | Exit. Type yes to discard outstanding changes in any buffer. |
 
 Both hosts accept UTF-8 paths relative to the launch directory, absolute
@@ -174,6 +175,11 @@ split implementation should use ⌘0 for the other pane. ⌘O now opens files.
 Both front ends split between two distinct buffers. Open at least
 two paths. Cycling skips the other visible buffer when a third is available.
 With two buffers it changes focus. Closing a pane keeps the buffer open.
+Closing a buffer releases its lock and asks before discarding unsaved
+edits. In a split this leaves the companion as the only pane. History
+retains edits to other buffers, including the surviving part of grouped
+edits. Undo never reopens a closed buffer. On Cocoa, ⌘W quits when only
+one buffer remains. Use ⌘Q to quit all buffers together.
 Below five terminal rows only the focused pane is visible.
 
 For example, search with C-s, type a word and press RET. Cut with C-w,

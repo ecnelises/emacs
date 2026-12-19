@@ -120,6 +120,14 @@
     (case action
       ((2) (workspace 'save slot) (report "Saved"))
       ((12) (workspace 'idle))
+      ((15)
+       (when (or (not (dirty? slot))
+                 (zero? (ask "Discard changes in this buffer?" 1)))
+         (panes 'close)
+         (layout 10)
+         (set! peer-version #f)
+         (show)
+         (report "Buffer closed")))
       ((13)
        (let ((next (load-editor-profile root)))
          (view 'commands (cons edit next))
@@ -168,7 +176,7 @@
                    (show)
                    (report (if (message-condition? c) (condition-message c) "Command failed"))
                    #t))
-          (cond ((= action 1)
+          (cond ((or (= action 1) (and (= action 15) (= 1 (workspace 'count))))
                  (if (and (exists dirty? (iota (workspace 'count)))
                           (not (zero? (ask "Discard all unsaved edits?" 1))))
                      #t

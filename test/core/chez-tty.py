@@ -201,6 +201,22 @@ with tempfile.TemporaryDirectory() as tmp:
         r = subprocess.run([*sys.argv[1:], *args], capture_output=True, timeout=3)
         assert r.returncode and marker in r.stderr, r.stderr
 
+    close_key = b"\x18k"
+    with editor(a, late) as tty:
+        tty.send(b"\x182A\x18oB")
+        wait_for_drafts([b"AAleft  OK", b"BOK"])
+        tty.send(close_key + b"no\r" + close_key + b"yes\r")
+        tty.expect(b"Buffer closed")
+        wait_for_drafts([b"AAleft  OK"])
+        with editor(late) as other:
+            other.send(quit_keys)
+        tty.send(b"\x1f" + open_key + bytes(late) + b"\r")
+        tty.expect(b"Chez - 2/2")
+        tty.send(close_key + close_key)
+        tty.expect(b"Last buffer")
+        tty.send(quit_keys)
+    assert late.read_bytes() == b"OK" and not drafts()
+
     a.write_bytes(b"abc")
     b.write_bytes(b"abc")
     with editor(a, b, crash=True) as tty:
