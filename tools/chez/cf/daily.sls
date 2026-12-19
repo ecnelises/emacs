@@ -91,30 +91,56 @@
                (loop (editor-request v 'edit (list->vector batch)) xs '() 0))
               (else (loop v (cdr xs) (cons (car xs) batch) (+ n 1)))))))
 
-  ;; KMP state survives RPC chunk boundaries.  Matches never overlap.
-  (define (replace-all views args)
-    (let* ((needle (vector-ref args 1)) (to (vector-ref args 2))
-           (len (string-length needle)) (table (make-vector len 0)) (hits 0))
+  ;; Compile the KMP prefix table once per invocation. Each scan keeps
+  ;; its own state across bounded reads, including matches across pages.
+  (define (literal-scanner needle)
+    (let* ((len (string-length needle)) (table (make-vector len 0)))
       (define (advance k ch)
         (cond ((char=? ch (string-ref needle k)) (+ k 1))
               ((zero? k) 0)
               (else (advance (vector-ref table (- k 1)) ch))))
-      (define (scan v)
-        (let ((k 0))
-          (define (step edits offset s)
-            (do ((i 0 (+ i 1))) ((= i (string-length s)) edits)
-              (set! k (advance k (string-ref s i)))
-              (when (= k len)
-                (let ((end (+ offset i 1)))
-                  (set! hits (+ hits 1))
-                  (unless (string=? needle to)
-                    (set! edits (cons (vector (- end len) end to) edits)))
-                  (set! k 0)))))
-          (publish v (buffer-fold-chunks v step '()) (string-length to))))
-      (when (zero? len) (error 'replace "empty search"))
+      (when (zero? len) (error 'search "empty search"))
       (do ((i 1 (+ i 1))) ((= i len))
         (vector-set! table i (advance (vector-ref table (- i 1)) (string-ref needle i))))
-      (vector-for-each scan views)
+      (lambda (v start stop visit)
+        (let ((k 0))
+          (let page ((offset start))
+            (when (< offset stop)
+              (let* ((limit (min stop (+ offset 8192)))
+                     (s (editor-query v 'read offset limit)))
+                (do ((i 0 (+ i 1))) ((= i (string-length s)))
+                  (set! k (advance k (string-ref s i)))
+                  (when (= k len)
+                    (let ((end (+ offset i 1)))
+                      (visit (- end len) end)
+                      (set! k 0))))
+                (page limit))))))))
+
+  (define (find-next v p m args)
+    (let* ((needle (vector-ref args 1)) (scan (literal-scanner needle))
+           (size (peer-size v)))
+      (let-values (((a b)
+                    (call/cc
+                     (lambda (found)
+                       (scan v p size found)
+                       ;; Include matches spanning the original cursor.
+                       (scan v 0 (min size (+ p (string-length needle) -1)) found)
+                       (error 'search "no match")))))
+        (finish v b a))))
+
+  (define (replace-all views args)
+    (let* ((needle (vector-ref args 1)) (to (vector-ref args 2))
+           (scan (literal-scanner needle)) (hits 0)
+           (change? (not (string=? needle to))))
+      (vector-for-each
+       (lambda (v)
+         (let ((edits '()))
+           (scan v 0 (peer-size v)
+                 (lambda (a b)
+                   (set! hits (+ hits 1))
+                   (when change? (set! edits (cons (vector a b to) edits)))))
+           (publish v edits (string-length to))))
+       views)
       (vector hits)))
 
   ;; Toggle a common line prefix at each nonblank line's indentation.
@@ -175,6 +201,8 @@
           (keys "d" "s-d") '#("count") duplicate)
      (one "goto-line" "Go to a one-based accessible line."
           (keys "g" "s-l") '#(#("number" "Line: ")) goto)
+     (one "find-next" "Select the next literal match, wrapping once."
+          (keys "s") '#(#("string" "Find: ")) find-next)
      (one "move-up" "Move the current or selected lines up."
           (keys "p") '#() (move-block #t))
      (one "move-down" "Move the current or selected lines down."

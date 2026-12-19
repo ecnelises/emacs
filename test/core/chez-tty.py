@@ -134,3 +134,35 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(tty.expect(b"Saved")) < 4096
         tty.send(quit_keys)
     assert long_file.read_bytes() == b"a" * 1000000 + "中文".encode()
+
+    # Find, cut, switch, yank, repeat search across wrap, copy and paste.
+    a.write_bytes("left 中 right".encode())
+    b.write_bytes(b"!")
+    with editor(a, b) as tty:
+        tty.send(b"\x13" + "中".encode() + b"\r\x17" + save + b"\x18b\x19")
+        tty.expect(b"Cut")
+        tty.send(b"\x13\r\x1bw\x19" + save)
+        tty.expect(b"Copied")
+        tty.expect(b"Saved")
+        tty.send(quit_keys)
+    assert a.read_bytes() == b"left  right"
+    assert b.read_bytes() == "中中!".encode()
+
+    if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
+        for length in (16, 1000000):
+            a.write_bytes(b"x" * length)
+            with editor(a) as tty:
+                tty.expect(b"\x1b[?25h")
+                tty.send(b"\x05")
+                tty.expect(b"\x1b[?25h")
+                samples = []
+                for i in range(110):
+                    start = time.perf_counter_ns()
+                    tty.send(b"a")
+                    tty.expect(b"\x1b[?25h")
+                    if i >= 10:
+                        samples.append((time.perf_counter_ns() - start) / 1e6)
+                samples.sort()
+                print(f"TTY {length} chars, n=100, p50 {samples[49]:.3f} ms,"
+                      f" p95 {samples[94]:.3f} ms")
+                tty.send(quit_keys + b"yes\r")

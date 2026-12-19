@@ -62,20 +62,22 @@
 
   (define (escape)
     (let ((b (byte 50)))
-      (if (not (memv b '(91 79))) 'cancel
-          (let loop ((s ""))
-            (let ((b (byte 100)))
-              (cond ((not (integer? b)) 'cancel)
-                    ((<= 64 b 126)
-                     (let ((key (string-append s (string (integer->char b)))))
-                       (cond ((equal? key "200~") (paste))
-                             ((equal? key "3~") 'delete)
-                             ((equal? key "A") 'up) ((equal? key "B") 'down)
-                             ((equal? key "C") 'right) ((equal? key "D") 'left)
-                             ((equal? key "H") 'home) ((equal? key "F") 'end)
-                             (else 'cancel))))
-                    (else (loop (if (< (string-length s) 16)
-                                    (string-append s (string (integer->char b))) s)))))))))
+      (cond ((eqv? b 119) 'copy)
+            ((not (memv b '(91 79))) 'cancel)
+            (else
+             (let loop ((s ""))
+               (let ((b (byte 100)))
+                 (cond ((not (integer? b)) 'cancel)
+                       ((<= 64 b 126)
+                        (let ((key (string-append s (string (integer->char b)))))
+                          (cond ((equal? key "200~") (paste))
+                                ((equal? key "3~") 'delete)
+                                ((equal? key "A") 'up) ((equal? key "B") 'down)
+                                ((equal? key "C") 'right) ((equal? key "D") 'left)
+                                ((equal? key "H") 'home) ((equal? key "F") 'end)
+                                (else 'cancel))))
+                       (else (loop (if (< (string-length s) 16)
+                                       (string-append s (string (integer->char b))) s))))))))))
 
   ;; Group printable input already queued in the same read. Finish an
   ;; incomplete UTF-8 scalar before handing the string to the editor.
