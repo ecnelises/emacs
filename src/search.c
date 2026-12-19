@@ -2724,10 +2724,45 @@ unwind_set_match_data (Lisp_Object list)
   Fset_match_data (list, Qt);
 }
 
+/* A single string match has no markers to move or Lisp objects to
+   root.  Keep its two nonnegative offsets in the unwind entry.  */
+static void
+unwind_string_match (intmax_t offsets)
+{
+  ptrdiff_t start = offsets >> 32;
+  ptrdiff_t end = offsets & UINT32_MAX;
+  if (running_asynch_code || !search_regs.num_regs)
+    {
+      /* Let set-match-data handle asynchronous register ownership.  */
+      Fset_match_data (list2 (make_fixnum (start), make_fixnum (end)), Qnil);
+      return;
+    }
+  last_thing_searched = Qt;
+  search_regs.start[0] = start;
+  search_regs.end[0] = end;
+  for (ptrdiff_t i = 1; i < search_regs.num_regs; ++i)
+    search_regs.start[i] = -1;
+}
+
 /* Called to unwind protect the match data.  */
 void
 record_unwind_save_match_data (void)
 {
+  if (EQ (last_thing_searched, Qt) && search_regs.num_regs
+      && 0 <= search_regs.start[0] && search_regs.start[0] <= INT32_MAX
+      && 0 <= search_regs.end[0] && search_regs.end[0] <= INT32_MAX)
+    {
+      ptrdiff_t i = 1;
+      while (i < search_regs.num_regs && search_regs.start[i] < 0)
+        ++i;
+      if (i == search_regs.num_regs)
+        {
+          intmax_t start = search_regs.start[0];
+          record_unwind_protect_intmax (unwind_string_match,
+                                       (start << 32) | search_regs.end[0]);
+          return;
+        }
+    }
   record_unwind_protect (unwind_set_match_data,
 			 Fmatch_data (Qnil, Qnil, Qnil));
 }

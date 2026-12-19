@@ -223,6 +223,33 @@
         (should (equal (take 2 (find-composition 130)) '(128 130)))
         (should (internal--buffer-view-deferred-p t))))))
 
+(ert-deftest core-cjk-composition-saves-match-data ()
+  (save-window-excursion
+    (save-match-data
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "界丁 text")
+        (let* ((auto-composition-mode t)
+               (composition-function-table (make-char-table nil))
+               (calls 0)
+               (auto-composition-function
+                (lambda (_ from to font string _direction)
+                  (cl-incf calls)
+                  (string-match "\\(a\\)\\(b\\)\\(c\\)" "abc")
+                  (composition-get-gstring from to font string))))
+          (aset composition-function-table ?界 (list ["界丁" 0 ignore]))
+          (dolist (data '((2 5) (0 0) (2 5 nil nil 3 4) (2147483648 2147483649)))
+            (when (<= (car data) most-positive-fixnum)
+              (set-match-data data)
+              (let ((before calls))
+                (find-composition 2)
+                (should (> calls before))
+                (should (equal (match-data) data)))))
+          (goto-char (point-min))
+          (re-search-forward "text")
+          (find-composition 2)
+          (should (equal (match-data t) (list 4 8 (current-buffer)))))))))
+
 (ert-deftest core-cjk-pair-callbacks ()
   (save-window-excursion
     (with-temp-buffer

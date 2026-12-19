@@ -7530,6 +7530,34 @@ Before and after results agreed for 18,560 batch queries, also checked
 under ASan, and 4,096 interactive PTY queries comparing bounds, first
 glyph and Lisp call counts. No Elisp or Scheme migration is required.
 
+### Saving string matches during composition
+
+Composition saves match data before calling a shaper. A single string
+match with both offsets in the nonnegative signed 32-bit range now fits
+in one integer unwind entry. Restoring the match clears any captures
+created by the callback. Asynchronous restoration or an empty register
+bank goes through `set-match-data`. Buffer matches retain moving markers.
+Participating subgroups and larger offsets keep the list path. The
+same unwind helper serves process callbacks, redisplay and loading.
+
+Use the updated driver with 917e348972d and this change. For Cocoa,
+run the same Lisp command in the development app without `--batch`.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+  -f core-benchmark-composition-queries
+```
+
+Each line repeats one sample 320 times. The probe counts shaping
+callbacks in a separate warmup query and times 100 point queries
+with a live string match. It checks match data and the deferred
+buffer view. For 中文é文字, both Cocoa and batch allocated 64,719 → 719
+conses. Cocoa took 11.494 → 10.914 ms, the median of three macOS arm64
+processes per version in ABBAAB order. For 中文👋🏽文字, Cocoa took
+17.239 → 16.699 ms. The unmatched 👋 control took 0.903 → 0.960 ms.
+The warmup ran one shaping callback for a matching sample on Cocoa
+and 320 in batch. No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

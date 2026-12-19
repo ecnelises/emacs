@@ -82,6 +82,39 @@
                   (error "Long-line macro changed buffer or rebuilt a raw view"))
                 (princ (format "%.3f ms %S\n" ms sample))))))))))
 
+(defun core-benchmark-composition-queries ()
+  "Measure point queries with a live string match and count shaping calls."
+  (require 'cl-lib)
+  (dolist (sample '("中文👋🏽文字" "中文é文字" "中文👋文字" "中文👍🏾文字" "中文👨‍👩‍👧文字"))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert (apply #'concat (make-list 320 sample)) "尾")
+        (internal--buffer-snapshot)
+        (let ((pos (1- (point-max)))
+              (gc-cons-threshold most-positive-fixnum)
+              (fn auto-composition-function)
+              (calls 0))
+          ;; Count callbacks once outside the timed loop.
+          (let ((auto-composition-function
+                 (lambda (&rest args)
+                   (setq calls (1+ calls))
+                   (apply fn args))))
+            (find-composition pos))
+          (garbage-collect)
+          (string-match "text" "a text")
+          (let ((start (current-time))
+                (before (car (memory-use-counts))))
+            (dotimes (_ 100) (find-composition pos))
+            (let ((elapsed (float-time (time-since start)))
+                  (conses (- (car (memory-use-counts)) before)))
+              (unless (and (equal (match-data) '(2 6))
+                           (internal--buffer-view-deferred-p t))
+                (error "Composition changed match data or materialized the buffer"))
+              (princ (format "Query %s %.3f ms %d conses %d warmup calls\n"
+                             sample (* 1000 elapsed) conses calls)
+                     'external-debugging-output))))))))
+
 (defconst core-composition-source (expand-file-name load-file-name))
 
 (defun core-composition--tty-child ()
