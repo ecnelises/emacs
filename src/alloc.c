@@ -2565,11 +2565,15 @@ static struct Lisp_Cons *cons_free_list;
 # define ASAN_UNPOISON_CONS(p) ((void) 0)
 #endif
 
+static void forget_watched_cons (struct Lisp_Cons *);
+
 /* Explicitly free a cons cell by putting it on the free-list.  */
 
 void
 free_cons (struct Lisp_Cons *ptr)
 {
+  if (gc_barrier_active)
+    forget_watched_cons (ptr);
   CONS_BLOCK (ptr)->run.count = 0;
   ptr->u.s.u.chain = cons_free_list;
   ptr->u.s.car = dead_object ();
@@ -2610,8 +2614,9 @@ DEFUN ("cons", Fcons, Scons, 2, 2, 0,
       cons_block_index++;
     }
 
-  XSETCAR (val, car);
-  XSETCDR (val, cdr);
+  /* A freshly allocated cell has no observers before publication.  */
+  *xcar_addr (val) = car;
+  *xcdr_addr (val) = cdr;
   eassert (!XCONS_MARKED_P (XCONS (val)));
   consing_until_gc -= sizeof (struct Lisp_Cons);
   cons_cells_consed++;
@@ -5754,6 +5759,283 @@ maybe_garbage_collect (void)
 
 static inline bool mark_stack_empty_p (void);
 
+/* Contiguous strong edges.  Only the tagged prefix of a pseudovector
+   belongs here.  External arrays have their own layout and weak tables
+   must stay on the weak fixed-point path.  */
+struct gc_edges
+{
+  Lisp_Object *slots;
+  ptrdiff_t count;
+};
+
+static inline struct gc_edges
+vector_edges (struct Lisp_Vector *v)
+{
+  ptrdiff_t n = v->header.size & ~ARRAY_MARK_FLAG;
+  if (n & PSEUDOVECTOR_FLAG)
+    n &= PSEUDOVECTOR_SIZE_MASK;
+  return (struct gc_edges) { v->contents, n };
+}
+
+static inline struct gc_edges
+strong_hash_edges (struct Lisp_Hash_Table *h)
+{
+  eassert (h->weakness == Weak_None);
+  /* Never use count as an upper bound: holes can precede live keys.
+     Trim the unused suffix once per mark after any number of removals.
+     Interior holes contain HASH_UNUSED_ENTRY_KEY, accepted by the marker.  */
+  ptrdiff_t end = h->count ? h->gc_limit : 0;
+  while (end > h->count && hash_unused_entry_key_p (HASH_KEY (h, end - 1)))
+    --end;
+  eassert (h->count <= end && end <= h->table_size);
+  h->gc_limit = end;
+  return (struct gc_edges) { h->key_and_value, 2 * end };
+}
+
+/* These fields are not a C array.  Copy values, never treat their
+   addresses as the start of a contiguous slot range.  */
+struct gc_pair_edges { Lisp_Object car, cdr; };
+struct gc_symbol_edges { Lisp_Object function, plist, value; };
+
+static inline struct gc_pair_edges
+pair_edges (struct Lisp_Cons *p)
+{
+  return (struct gc_pair_edges) { p->u.s.car, p->u.s.u.cdr };
+}
+
+static inline struct gc_symbol_edges
+symbol_edges (struct Lisp_Symbol *p)
+{
+  return (struct gc_symbol_edges) { p->u.s.function, p->u.s.plist,
+    p->u.s.redirect == SYMBOL_PLAINVAL ? SYMBOL_VAL (p) : Qunbound };
+}
+
+/* Optional write barrier verifier.  Like weak keys, owner handles are
+   valid until sweep.  Neither the handles nor the saved words are roots.
+   Compare only live owners, after weak closure.  Never dereference a
+   saved edge: its old target can already be dead.  */
+enum { WATCH_LIMIT = 1024, WATCH_BUCKETS = 2 * WATCH_LIMIT,
+       WATCH_WORDS = 65536 };
+
+struct gc_watch
+{
+  Lisp_Object object;
+  void const *address;
+  bool hash;
+  uintmax_t writes;
+  ptrdiff_t offset, length;
+};
+
+struct gc_watch_set
+{
+  int count;
+  int buckets[WATCH_BUCKETS]; /* One-based index, zero terminates probe.  */
+  struct gc_watch entries[WATCH_LIMIT];
+  Lisp_Object words[WATCH_WORDS];
+};
+
+static struct gc_watch_set *watches;
+bool gc_barrier_active;
+static struct barrier_report
+{
+  int watched, live, dirty, changed, missed, overflow;
+  uintmax_t writes;
+  ptrdiff_t slots;
+} last_barrier;
+
+static int *
+watch_bucket (struct gc_watch_set *set, void const *address)
+{
+  uintptr_t i = (uintptr_t) address / sizeof (Lisp_Object);
+  i ^= i >> 11;
+  for (;; i++)
+    {
+      int *bucket = &set->buckets[i % WATCH_BUCKETS];
+      if (!*bucket || set->entries[*bucket - 1].address == address)
+        return bucket;
+    }
+}
+
+void
+gc_record_write (void const *address)
+{
+  int index = *watch_bucket (watches, address);
+  if (index)
+    watches->entries[index - 1].writes++;
+}
+
+/* Explicit cons recycling can precede sweep.  Leave a tombstone in
+   the probe chain until the next collection rebuilds the index.  */
+static void
+forget_watched_cons (struct Lisp_Cons *p)
+{
+  int index = *watch_bucket (watches, p);
+  if (index)
+    watches->entries[index - 1].address = NULL;
+}
+
+static struct gc_edges
+watch_edges (struct gc_watch *w, Lisp_Object scratch[3])
+{
+  Lisp_Object obj = w->object;
+  if (CONSP (obj))
+    {
+      struct gc_pair_edges e = pair_edges (XCONS (obj));
+      scratch[0] = e.car;
+      scratch[1] = e.cdr;
+      return (struct gc_edges) { scratch, 2 };
+    }
+  if (BARE_SYMBOL_P (obj))
+    {
+      struct gc_symbol_edges e = symbol_edges (XBARE_SYMBOL (obj));
+      scratch[0] = e.function;
+      scratch[1] = e.plist;
+      scratch[2] = e.value;
+      return (struct gc_edges) { scratch, 3 };
+    }
+  if (w->hash)
+    {
+      /* Audit the entire backing array independently of the GC bound.  */
+      struct Lisp_Hash_Table *h = (struct Lisp_Hash_Table *) XVECTOR (obj);
+      return (struct gc_edges) { h->key_and_value, 2 * (ptrdiff_t) h->table_size };
+    }
+  return vector_edges (XVECTOR (obj));
+}
+
+/* Repack after comparison so a growing hash table cannot overwrite
+   another owner's baseline.  No allocation or callbacks during GC.  */
+static void
+snapshot_watches (struct gc_watch_set *set)
+{
+  ptrdiff_t used = 0;
+  for (int i = 0; i < set->count; i++)
+    {
+      struct gc_watch *w = &set->entries[i];
+      Lisp_Object scratch[3];
+      struct gc_edges e = watch_edges (w, scratch);
+      w->offset = used;
+      w->length = e.count;
+      if (e.count > WATCH_WORDS - used)
+        {
+          w->length = -1;
+          continue;
+        }
+      if (e.count)
+        memcpy (set->words + used, e.slots, e.count * sizeof *e.slots);
+      used += e.count;
+    }
+}
+
+static void
+verify_writes (void)
+{
+  struct gc_watch_set *set = watches;
+  struct barrier_report s = { .watched = set->count };
+  memset (set->buckets, 0, sizeof set->buckets);
+  for (int i = 0; i < set->count; i++)
+    {
+      struct gc_watch w = set->entries[i];
+      s.writes += w.writes;
+      if (!w.address || !survives_gc_p (w.object)
+          || (BARE_SYMBOL_P (w.object)
+              && XBARE_SYMBOL (w.object)->u.s.redirect != SYMBOL_PLAINVAL))
+        continue;
+      Lisp_Object scratch[3];
+      struct gc_edges e = watch_edges (&w, scratch);
+      s.dirty += w.writes != 0;
+      if (w.length < 0)
+        s.overflow++;
+      else
+        {
+          s.slots += e.count;
+          if (w.length != e.count
+              || (e.count && memcmp (set->words + w.offset, e.slots,
+                                     e.count * sizeof *e.slots)))
+            {
+              s.changed++;
+              s.missed += !w.writes;
+            }
+        }
+      w.writes = 0;
+      set->entries[s.live] = w;
+      *watch_bucket (set, w.address) = ++s.live;
+    }
+  set->count = s.live;
+  snapshot_watches (set);
+  last_barrier = s;
+  gc_barrier_active = s.live != 0;
+}
+
+DEFUN ("gc-barrier-watch", Fgc_barrier_watch, Sgc_barrier_watch, 1, 1, 0,
+       doc: /* Replace the process-wide GC write audit with OWNERS, or nil to stop.
+OWNERS is a vector of at most 1024 cons cells, plain vectors, plain
+unredirected symbols or strong hash tables.  Return the distinct count.
+The audit does not keep objects alive.  GC retires dead owners and symbols
+that acquire redirection.  Snapshots share a budget of 65536 slots.
+Use `gc-barrier-stats' after collection to check coverage.  */)
+  (Lisp_Object owners)
+{
+  ptrdiff_t n = 0;
+  if (!NILP (owners))
+    {
+      CHECK_VECTOR (owners);
+      n = ASIZE (owners);
+      if (n > WATCH_LIMIT)
+        error ("Too many GC barrier owners");
+      for (ptrdiff_t i = 0; i < n; i++)
+        {
+          Lisp_Object o = AREF (owners, i);
+          if (!(CONSP (o) || VECTORP (o)
+                || (BARE_SYMBOL_P (o)
+                    && XBARE_SYMBOL (o)->u.s.redirect == SYMBOL_PLAINVAL)
+                || (HASH_TABLE_P (o) && XHASH_TABLE (o)->weakness == Weak_None)))
+            error ("Unsupported GC barrier owner at index %td", i);
+        }
+    }
+  struct gc_watch_set *set = n ? xzalloc (sizeof *set) : NULL;
+  for (ptrdiff_t i = 0; i < n; i++)
+    {
+      Lisp_Object o = AREF (owners, i);
+      void const *p = CONSP (o) ? (void *) XCONS (o)
+        : BARE_SYMBOL_P (o) ? (void *) XBARE_SYMBOL (o) : (void *) XVECTOR (o);
+      int *bucket = watch_bucket (set, p);
+      if (!*bucket)
+        {
+          set->entries[set->count] = (struct gc_watch)
+            { .object = o, .address = p, .hash = HASH_TABLE_P (o) };
+          *bucket = ++set->count;
+        }
+    }
+  if (set)
+    snapshot_watches (set);
+  xfree (watches);
+  watches = set;
+  gc_barrier_active = set != NULL;
+  last_barrier = (struct barrier_report) { 0 };
+  return make_fixnum (set ? set->count : 0);
+}
+
+DEFUN ("gc-barrier-stats", Fgc_barrier_stats, Sgc_barrier_stats, 0, 0, 0,
+       doc: /* Return the last completed GC write audit as a plist.
+:watched and :live count owners before and after retirement.  :writes
+counts notifications including bulk writes and retired owners.  :dirty
+counts live notified owners.  :changed counts live owners with different
+slots or sizes, :missed those changed without notification.  :overflow
+counts live owners lacking a baseline, excluded from :changed and :slots.
+Transient changes and missed writes on otherwise dirty owners are invisible.  */)
+  (void)
+{
+  struct barrier_report s = last_barrier;
+  return CALLN (Flist, intern (":watched"), make_int (s.watched),
+                intern (":live"), make_int (s.live),
+                intern (":dirty"), make_int (s.dirty),
+                intern (":writes"), make_uint (s.writes),
+                intern (":changed"), make_int (s.changed),
+                intern (":missed"), make_int (s.missed),
+                intern (":overflow"), make_int (s.overflow),
+                intern (":slots"), make_int (s.slots));
+}
+
 /* Subroutine of Fgarbage_collect that does most of the work.  */
 void
 garbage_collect (void)
@@ -5924,6 +6206,8 @@ garbage_collect (void)
 
   eassert (mark_stack_empty_p ());
 
+  if (gc_barrier_active)
+    verify_writes ();
   jank_end (mark_token);
   intmax_t sweep_token = jank_begin (JANK_SWEEP);
   gc_sweep ();
@@ -6140,7 +6424,7 @@ static void
 mark_vectorlike (union vectorlike_header *header)
 {
   struct Lisp_Vector *ptr = (struct Lisp_Vector *) header;
-  ptrdiff_t size = ptr->header.size;
+  struct gc_edges edges = vector_edges (ptr);
 
   eassert (!vector_marked_p (ptr));
 
@@ -6148,14 +6432,7 @@ mark_vectorlike (union vectorlike_header *header)
   eassert (PSEUDOVECTOR_TYPE (ptr) != PVEC_BOOL_VECTOR);
 
   set_vector_marked (ptr); /* Else mark it.  */
-  if (size & PSEUDOVECTOR_FLAG)
-    size &= PSEUDOVECTOR_SIZE_MASK;
-
-  /* Note that this size is not the memory-footprint size, but only
-     the number of Lisp_Object fields that we should trace.
-     The distinction is used e.g. by Lisp_Process which places extra
-     non-Lisp_Object fields at the end of the structure...  */
-  mark_objects (ptr->contents, size);
+  mark_objects (edges.slots, edges.count);
 }
 
 /* Like mark_vectorlike but optimized for char-tables (and
@@ -6551,11 +6828,10 @@ process_mark_stack (ptrdiff_t base_sp)
 		  struct Lisp_Hash_Table *h = (struct Lisp_Hash_Table *)ptr;
 		  set_vector_marked (ptr);
 		  if (h->weakness == Weak_None)
-		    /* The values pushed here may include
-		       HASH_UNUSED_ENTRY_KEY, which this function must
-		       cope with.  */
-		    mark_stack_push_values (h->key_and_value,
-					    2 * h->table_size);
+		    {
+		      struct gc_edges e = strong_hash_edges (h);
+		      mark_stack_push_values (e.slots, e.count);
+		    }
 		  else
 		    {
 		      /* For weak tables, don't mark the
@@ -6616,11 +6892,9 @@ process_mark_stack (ptrdiff_t base_sp)
 		{
 		  /* A regular vector or pseudovector needing no special
 		     treatment.  */
-		  ptrdiff_t size = ptr->header.size;
-		  if (size & PSEUDOVECTOR_FLAG)
-		    size &= PSEUDOVECTOR_SIZE_MASK;
+		  struct gc_edges e = vector_edges (ptr);
 		  set_vector_marked (ptr);
-		  mark_stack_push_values (ptr->contents, size);
+		  mark_stack_push_values (e.slots, e.count);
 		}
 		break;
 	      }
@@ -6635,18 +6909,19 @@ process_mark_stack (ptrdiff_t base_sp)
 	      break;
 	    check_allocated_and_live_symbol (po, ptr);
 	    set_symbol_marked (ptr);
+	    struct gc_symbol_edges edges = symbol_edges (ptr);
 	    /* Attempt to catch bogus objects.  */
-	    eassert (valid_lisp_object_p (ptr->u.s.function));
+	    eassert (valid_lisp_object_p (edges.function));
 	    /* Both nil and unbound have their own built-in roots.  */
-	    if (!NILP (ptr->u.s.function))
-	      mark_stack_push_value (ptr->u.s.function);
-	    if (!NILP (ptr->u.s.plist))
-	      mark_stack_push_value (ptr->u.s.plist);
+	    if (!NILP (edges.function))
+	      mark_stack_push_value (edges.function);
+	    if (!NILP (edges.plist))
+	      mark_stack_push_value (edges.plist);
 	    switch (ptr->u.s.redirect)
 	      {
 	      case SYMBOL_PLAINVAL:
-		if (!EQ (SYMBOL_VAL (ptr), Qunbound))
-		  mark_stack_push_value (SYMBOL_VAL (ptr));
+		if (!EQ (edges.value, Qunbound))
+		  mark_stack_push_value (edges.value);
 		break;
 	      case SYMBOL_VARALIAS:
 		{
@@ -6696,19 +6971,20 @@ process_mark_stack (ptrdiff_t base_sp)
 	      break;
 	    check_allocated_and_live (live_cons_p, MEM_TYPE_CONS, po);
 	    set_cons_marked (ptr);
+	    struct gc_pair_edges edges = pair_edges (ptr);
 	    /* A scalar car needs no traversal.  Follow its cdr directly.  */
-	    if (FIXNUMP (ptr->u.s.car) && !GC_CDR_COUNT)
+	    if (FIXNUMP (edges.car) && !GC_CDR_COUNT)
 	      {
-		obj = ptr->u.s.u.cdr;
+		obj = edges.cdr;
 		if (NILP (obj))
 		  break;
 		goto mark_obj;
 	      }
 	    /* Avoid growing the stack if the cdr is nil.
 	       In any case, make sure the car is expanded first.  */
-	    if (!NILP (ptr->u.s.u.cdr))
+	    if (!NILP (edges.cdr))
 	      {
-		mark_stack_push_value (ptr->u.s.u.cdr);
+		mark_stack_push_value (edges.cdr);
 #if GC_CDR_COUNT
 		cdr_count++;
 		if (cdr_count == mark_object_loop_halt)
@@ -6716,7 +6992,7 @@ process_mark_stack (ptrdiff_t base_sp)
 #endif
 	      }
 	    /* Speedup hack for the common case (successive list elements).  */
-	    obj = ptr->u.s.car;
+	    obj = edges.car;
 	    goto mark_obj;
 	  }
 
@@ -7572,6 +7848,8 @@ N should be nonnegative.  */);
   defsubr (&Smake_symbol);
   defsubr (&Smake_marker);
   defsubr (&Smake_finalizer);
+  defsubr (&Sgc_barrier_watch);
+  defsubr (&Sgc_barrier_stats);
   defsubr (&Sgarbage_collect);
   defsubr (&Sgarbage_collect_maybe);
   defsubr (&Sgarbage_collect_heapsize);

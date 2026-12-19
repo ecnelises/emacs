@@ -201,9 +201,13 @@ on per-thread segmented stacks. Native C stacks and registers still
 require conservative scanning. Use `gc-thread-root-stats` after a
 collection to compare live VM slots, capacity and native stack spans.
 [Roots and handle tests](EVOLUTION.md#dynamic-roots) and Clang checks
-cover selected interfaces. Next, audit heap edges and overlapping root
-ranges, then check write barriers and lifetime across signals, QUIT,
-exceptions and nonlocal exits.
+cover selected interfaces. The [heap edge audit](EVOLUTION.md#heap-edges-and-write-barriers)
+checks owner notifications on conses, plain vectors, unredirected symbols
+and strong tables, including vector sort callbacks and throws. Strong
+table marking skips unused trailing capacity. Next, extend coverage to
+specialized pseudovectors, redirected bindings and overlapping ranges.
+Check lifetime across signals and QUIT before relying on barriers for
+incremental marking.
 [GC pause accounting](EVOLUTION.md#gc-pause-accounting-and-block-sweeping)
 now includes undo compaction and separates mark roots and sweep blocks.
 [Free-list reuse](EVOLUTION.md#reusing-free-lists-across-collections)

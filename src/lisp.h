@@ -1505,6 +1505,18 @@ INLINE Lisp_Object
   return lisp_h_XCDR (c);
 }
 
+/* Post-write barrier for mutable heap owners.  No allocation, Lisp
+   callbacks or safepoints between the store and this notification.  */
+extern bool gc_barrier_active;
+extern void gc_record_write (void const *);
+
+INLINE void
+gc_note_write (void const *owner)
+{
+  if (gc_barrier_active)
+    gc_record_write (owner);
+}
+
 /* Use these to set the fields of a cons cell.
 
    Note that both arguments may refer to the same object, so 'n'
@@ -1513,11 +1525,13 @@ INLINE void
 XSETCAR (Lisp_Object c, Lisp_Object n)
 {
   *xcar_addr (c) = n;
+  gc_note_write (XCONS (c));
 }
 INLINE void
 XSETCDR (Lisp_Object c, Lisp_Object n)
 {
   *xcdr_addr (c) = n;
+  gc_note_write (XCONS (c));
 }
 
 /* Take the car or cdr of something whose type is not known.  */
@@ -1982,6 +1996,7 @@ ASET (Lisp_Object array, ptrdiff_t idx, Lisp_Object val)
 {
   eassert (0 <= idx && idx < ASIZE (array));
   XVECTOR (array)->contents[idx] = val;
+  gc_note_write (XVECTOR (array));
 }
 
 INLINE void
@@ -1991,6 +2006,7 @@ gc_aset (Lisp_Object array, ptrdiff_t idx, Lisp_Object val)
      sweep_weak_table calls set_hash_key etc. while the table is marked.  */
   eassert (0 <= idx && idx < gc_asize (array));
   XVECTOR (array)->contents[idx] = val;
+  gc_note_write (XVECTOR (array));
 }
 
 /* True, since Qnil's representation is zero.  Every place in the code
@@ -2328,6 +2344,7 @@ SET_SYMBOL_VAL (struct Lisp_Symbol *sym, Lisp_Object v)
 {
   eassert (sym->u.s.redirect == SYMBOL_PLAINVAL);
   sym->u.s.val.value = v;
+  gc_note_write (sym);
 }
 
 INLINE void
@@ -2335,18 +2352,21 @@ SET_SYMBOL_ALIAS (struct Lisp_Symbol *sym, struct Lisp_Symbol *v)
 {
   eassume (sym->u.s.redirect == SYMBOL_VARALIAS && v);
   sym->u.s.val.alias = v;
+  gc_note_write (sym);
 }
 INLINE void
 SET_SYMBOL_BLV (struct Lisp_Symbol *sym, struct Lisp_Buffer_Local_Value *v)
 {
   eassume (sym->u.s.redirect == SYMBOL_LOCALIZED && v);
   sym->u.s.val.blv = v;
+  gc_note_write (sym);
 }
 INLINE void
 SET_SYMBOL_FWD (struct Lisp_Symbol *sym, lispfwd fwd)
 {
   eassume (sym->u.s.redirect == SYMBOL_FORWARDED && fwd);
   sym->u.s.val.fwd = fwd;
+  gc_note_write (sym);
 }
 
 INLINE Lisp_Object
@@ -2625,6 +2645,10 @@ struct Lisp_Hash_Table
 
   /* Index of first free entry in free list, or -1 if none.  */
   hash_idx_t next_free;
+
+  /* Exclusive upper bound on occupied slots.  Deletions leave holes
+     until strong marking trims the unused suffix.  */
+  hash_idx_t gc_limit;
 
   hash_idx_t table_size;   /* Size of the next and hash vectors.  */
 
@@ -3955,6 +3979,7 @@ vcopy (Lisp_Object v, ptrdiff_t offset, Lisp_Object const *args,
 {
   eassert (0 <= offset && 0 <= count && offset + count <= ASIZE (v));
   memcpy (xvector_contents_addr (v, offset), args, count * sizeof *args);
+  gc_note_write (XVECTOR (v));
 }
 
 /* Functions to modify hash tables.  */
@@ -3963,14 +3988,18 @@ INLINE void
 set_hash_key_slot (struct Lisp_Hash_Table *h, ptrdiff_t idx, Lisp_Object val)
 {
   eassert (idx >= 0 && idx < h->table_size);
+  if (idx >= h->gc_limit && !hash_unused_entry_key_p (val))
+    h->gc_limit = idx + 1;
   h->key_and_value[2 * idx] = val;
+  gc_note_write (h);
 }
 
 INLINE void
 set_hash_value_slot (struct Lisp_Hash_Table *h, ptrdiff_t idx, Lisp_Object val)
 {
   eassert (idx >= 0 && idx < h->table_size);
-  h->key_and_value[2 * idx + 1] = val;;
+  h->key_and_value[2 * idx + 1] = val;
+  gc_note_write (h);
 }
 
 /* Use these functions to set Lisp_Object
@@ -3980,12 +4009,14 @@ INLINE void
 set_symbol_function (Lisp_Object sym, Lisp_Object function)
 {
   XSYMBOL (sym)->u.s.function = function;
+  gc_note_write (XSYMBOL (sym));
 }
 
 INLINE void
 set_symbol_plist (Lisp_Object sym, Lisp_Object plist)
 {
   XSYMBOL (sym)->u.s.plist = plist;
+  gc_note_write (XSYMBOL (sym));
 }
 
 INLINE void

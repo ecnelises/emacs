@@ -155,4 +155,20 @@
           (push (* 1000 (float-time (time-since start))) times)))
       (princ (format "loop ms %.3f\n" (nth 3 (sort times #'<)))))))
 
+(defun core-benchmark-gc-hash (rounds)
+  "Compare mark costs for identical live entries at two capacities."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t))
+    (dolist (capacity '(1024 1048576))
+      (let ((h (make-hash-table :size capacity)))
+        (dotimes (i 1024) (puthash i (cons i h) h))
+        (dotimes (_ 5) (garbage-collect))
+        (jank-profiler-reset)
+        (dotimes (_ rounds) (garbage-collect))
+        (core-gc--report capacity rounds '(gc-mark))
+        (dotimes (i 1024)
+          (let ((p (gethash i h)))
+            (unless (and (eq (car p) i) (eq (cdr p) h))
+              (error "Lost hash entry %d" i))))))))
+
 ;;; gc-benchmark.el ends here

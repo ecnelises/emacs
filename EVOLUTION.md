@@ -1971,6 +1971,72 @@ Bytecode frames use [explicit ranges](#segmented-bytecode-stacks-and-precise-roo
 values. Interior pointers, overlapping root ranges, global module
 references and heap edges need separate treatment before relocation.
 
+### Heap edges and write barriers
+
+The nonmoving collector reads cons pairs, symbol fields and tagged
+vector prefixes through typed views. Redirected symbol bindings and
+weak tables retain their specialized traversal. Strong tables track an
+exclusive upper bound on occupied slots. Inserting a key raises the
+bound even when reusing a high free slot. Marking trims trailing holes
+and still visits interior holes. Clearing resets the bound and thawing a
+compact dump restores it from the count. Rebuild the editor and its dump
+together because the internal hash table layout changed. Existing Elisp
+and Scheme code needs no changes.
+
+Use the setters in lisp.h for mutations. A bulk store with no safepoint
+can call gc_note_write once on its owner after the last write. In-place
+vector sorting borrows a raw array across callbacks, so it publishes the
+owner at each root visit and on normal or exceptional unwind. Allocation
+initialization before publication needs no notification.
+
+The optional process-wide verifier records a baseline at installation.
+After weak closure and before sweep, it retires dead owners, compares
+surviving slots and establishes the next baseline. Its C storage roots
+neither owners nor old targets. It takes up to 1,024 inputs and shares
+65,536 snapshot words among distinct owners. Hash snapshots include the
+whole backing array independently of the optimized mark bound.
+
+```elisp
+(let ((p (cons nil nil)) (v (vector nil)))
+  (unwind-protect
+      (progn
+        (gc-barrier-watch (vector p v))
+        (setcar p v)
+        (aset v 0 p)
+        (garbage-collect)
+        (list (gc-barrier-stats) (eq (aref v 0) p)))
+    (gc-barrier-watch nil)))
+```
+
+Expect two dirty and changed owners with zero misses and overflow.
+A miss means a changed owner received no notification. A second write
+to a dirty owner or a change undone before GC can escape detection.
+Overflow counts owners without a baseline. Redirected symbols retire
+and weak tables cannot be watched. The audit is off by default. Full
+stop-the-world marking still determines liveness. CTest editor.gc-barrier
+covers bytecode, callbacks, throws, cycles, growth, free-list reuse and
+weak lifetimes.
+
+To compare sparse and full tables with the same 1,024 live cycles, run
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  --eval '(core-benchmark-gc-hash 100)'
+```
+
+Local terminal builds before (c4538cfc5fb) and after, audit disabled.
+Each cell gives the median of three process percentiles in milliseconds
+after five warmups per capacity. Process order was ABBAAB.
+
+| Table capacity | Mark P50 before / after | Pause P95 before / after |
+|---:|---:|---:|
+| 1,024 | 2.737 / 2.585 | 2.992 / 2.750 |
+| 1,048,576 | 3.465 / 2.683 | 3.758 / 2.895 |
+
+This isolates unused trailing capacity. Scattered high entries can
+still require a long scan. These numbers do not predict interactive
+latency or the cost of enabling the verifier.
+
 ### Segmented bytecode stacks and precise roots
 
 Each interpreter thread starts with no bytecode storage. The first

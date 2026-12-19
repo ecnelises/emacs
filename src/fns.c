@@ -2431,6 +2431,22 @@ sort_list (Lisp_Object list, Lisp_Object predicate, Lisp_Object keyfunc,
     }
 }
 
+/* TimSort writes through a borrowed array across Lisp callbacks.  Treat
+   each collection during the sort and the final unwind (even on throw)
+   as separate publications of the vector.  */
+static void
+publish_sorted_vector (void *arg)
+{
+  gc_note_write (XVECTOR (*(Lisp_Object *) arg));
+}
+
+static void
+visit_sort_vector (void *arg, gc_slot_visitor visit)
+{
+  visit (arg, 1);
+  publish_sorted_vector (arg);
+}
+
 /* Stably sort VECTOR in-place ordered by PREDICATE and KEYFUNC,
    optionally reversed.  */
 static Lisp_Object
@@ -2439,7 +2455,13 @@ sort_vector (Lisp_Object vector, Lisp_Object predicate, Lisp_Object keyfunc,
 {
   ptrdiff_t length = ASIZE (vector);
   if (length >= 2)
-    tim_sort (predicate, keyfunc, XVECTOR (vector)->contents, length, reverse);
+    {
+      specpdl_ref count = SPECPDL_INDEX ();
+      record_unwind_protect_ptr_roots (publish_sorted_vector, &vector,
+                                       visit_sort_vector);
+      tim_sort (predicate, keyfunc, XVECTOR (vector)->contents, length, reverse);
+      unbind_to (count, Qnil);
+    }
   return vector;
 }
 
@@ -3310,8 +3332,13 @@ ARRAY is a vector, string, char-table, or bool-vector.  */)
   register ptrdiff_t size, idx;
 
   if (VECTORP (array))
-    for (idx = 0, size = ASIZE (array); idx < size; idx++)
-      ASET (array, idx, item);
+    {
+      size = ASIZE (array);
+      for (idx = 0; idx < size; idx++)
+        XVECTOR (array)->contents[idx] = item;
+      if (size)
+        gc_note_write (XVECTOR (array));
+    }
   else if (CHAR_TABLE_P (array))
     {
       int i;
@@ -4891,6 +4918,7 @@ make_hash_table (const struct hash_table_test *test, EMACS_INT size,
   h->test = test;
   h->weakness = weak;
   h->count = 0;
+  h->gc_limit = 0;
   h->table_size = size;
 
   if (size == 0)
@@ -5067,6 +5095,7 @@ hash_table_thaw (Lisp_Object hash_table)
   h->test = hash_table_test_from_std (h->frozen_test);
   ptrdiff_t size = h->count;
   h->table_size = size;
+  h->gc_limit = size;
   h->next_free = -1;
 
   if (size == 0)
@@ -5229,8 +5258,8 @@ hash_clear (struct Lisp_Hash_Table *h)
       for (ptrdiff_t i = 0; i < size; i++)
 	{
 	  set_hash_next_slot (h, i, i < size - 1 ? i + 1 : -1);
-	  set_hash_key_slot (h, i, HASH_UNUSED_ENTRY_KEY);
-	  set_hash_value_slot (h, i, Qnil);
+	  h->key_and_value[2 * i] = HASH_UNUSED_ENTRY_KEY;
+	  h->key_and_value[2 * i + 1] = Qnil;
 	}
 
       ptrdiff_t index_size = hash_table_index_size (h);
@@ -5238,7 +5267,8 @@ hash_clear (struct Lisp_Hash_Table *h)
 	h->index[i] = -1;
 
       h->next_free = 0;
-      h->count = 0;
+      h->count = h->gc_limit = 0;
+      gc_note_write (h);
     }
 }
 
