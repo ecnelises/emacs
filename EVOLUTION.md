@@ -5168,6 +5168,112 @@ consume no text budget. Older v2 servers reject these operations.
 remaining reply fields. The service has no operations for enumerating
 windows, launching arbitrary editor processes or opening paths.
 
+#### Resident Chez commands
+
+A trusted script can load its libraries once and handle repeated
+commands in one external Chez process. Load `cf-emacs-refactoring`,
+run **M-x cf-emacs-chez-start** on `tools/chez/editor.ss`, then use
+**M-x cf-emacs-chez-call** in the source buffer. Choose `trim-line`
+or `duplicate-line`. Press `a` in the review to accept it. Run
+**M-x cf-emacs-chez-stop** to cancel a command or end the session.
+Each worker handles one command at a time. With several workers the
+interactive commands prompt for the process.
+
+To bind a key in an init file, replace the script path below. Set
+`cf-emacs-chez-program` to the local executable if needed. CMake's
+`EMACS_CHEZ_EXECUTABLE` selects the interpreter for tests only.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(defvar my-chez-worker nil)
+(when (cf-emacs-capability-p 'chez-worker)
+  (setq my-chez-worker
+        (cf-emacs-chez-start (expand-file-name "tools/chez/editor.ss" "~/src/emacs/")))
+  (keymap-global-set "C-c t"
+                     (lambda () (interactive)
+                       (cf-emacs-chez-call my-chez-worker "trim-line"))))
+```
+
+Startup is asynchronous. `(cf-emacs-chez-commands process)` returns
+nil during startup and a vector of command names afterwards. The
+optional startup callback receives `(process names-or-error)`. It can
+dispatch immediately. Pass the intended buffer explicitly when calling
+from a callback. The current buffer may have changed.
+
+`(cf-emacs-chez-call process name buffers callback resources)` uses
+the same optional arguments and result vector as `cf-emacs-chez-peer`.
+Busy workers and unknown names signal a user error before dispatch.
+Each call captures fresh snapshots, virtual cursors and optional
+[read-only resources](#read-only-peer-resources). A command can read
+unsaved accessible text in all its slots. The script runs with your
+account permissions and can remember anything it has already read.
+Use a separate process for each trust boundary. No code runs in Chez
+unless the host launches a script.
+
+A worker script imports `(cf peer)` and registers named handlers.
+Here is the complete example from `tools/chez/editor.ss`. Keep the
+`cf` directory next to the script.
+
+```scheme
+(import (chezscheme))
+(library-directories (cons (path-parent (car (command-line))) (library-directories)))
+(import (cf peer) (cf lines))
+
+(peer-serve (cons "trim-line" trim-lines)
+            (cons "duplicate-line" duplicate-lines))
+```
+
+A handler receives a vector of views with the same operations as
+[the v2 client](#chez-peer-client). Submit or discard every slot and
+return normally. The return value is ignored. Old views expire when
+the handler returns. `trim-line` pages backwards across long suffixes.
+`duplicate-line` accepts up to 8192 characters including the line ending.
+It preserves LF or CRLF and inserts LF before a copy of an unterminated
+last line. Longer lines raise a command error. Existing `peer-connect`
+scripts and snapshot scripts need no changes.
+
+The startup and command deadlines are each `cf-emacs-chez-timeout`
+seconds (default 15), enforced by the editor event loop. Idle workers
+have no deadline. A Scheme exception between rounds discards all pending
+proposals for the call and reports one error. The worker can serve the
+next call. Scheme state and external effects are not rolled back.
+Cancellation, exit before completion, a deadline or a protocol error
+closes the worker and releases its pending branches. No call is replayed.
+Reviews completed earlier remain available. Source freshness is checked
+separately for each submitted slot.
+
+The worker uses LF-terminated UTF-8 JSON arrays up to 65536 bytes
+including LF. Keep stdout for the protocol. The worker announces
+`[0,"ready",1,names]` with 1 to 128 distinct names of 1 to 64 ASCII
+letters, digits, underscores or hyphens. The host sends
+`[id,name,views]` with the initial v2 rows. The first id is 1. Each
+`[id,"batch",requests]` receives a v2 `[id,rows]` response and advances
+the id. A terminal `[id,"done"]` or `[id,"error",message]` consumes
+one more id without a reply. The next call continues the sequence.
+A submission only seals its slot. Only `done` publishes reviews.
+
+CTest `editor.chez` runs both single-use and resident scripts. To compare
+the same trim handler through both transports, run from the checkout
+root with Chez on PATH or set the executable as below.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/chez-benchmark.el \
+  --eval '(setq cf-emacs-chez-program (expand-file-name "out/local/chezscheme/10.4.1/bin/chez"))' \
+  --eval '(cf-chez-benchmark 50)'
+```
+
+On macOS with Chez 10.4.1, one terminal run measured 47.312 ms to
+start the worker. After one warmup per mode, 50 alternating pairs
+of calls on a short line containing CJK, emoji, spaces and CRLF gave
+the following dispatch-to-callback times. They include construction
+of the review. Each proposal was checked and closed outside the timed
+interval. This does not measure redisplay or user input latency.
+
+| Invocation | P50 (ms) | P95 (ms) |
+|---|---:|---:|
+| Fresh process per call | 40.831 | 42.563 |
+| Resident worker | 0.185 | 0.272 |
+
 #### Read-only peer resources
 
 Load `(require 'cf-emacs-peer)`. Pass a `cf-emacs-peer-resources` object

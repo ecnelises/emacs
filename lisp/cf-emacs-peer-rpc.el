@@ -82,6 +82,12 @@
                 (error (cf-emacs-rpc--reply peer slot ["error" "invalid"]))))))))
       requests))))
 
+(defun cf-emacs-rpc--views (channel)
+  "Return initial views in host slot order."
+  (let ((peers (cf-emacs-rpc--channel-peers channel)))
+    (cl-map 'vector (lambda (peer slot) (cf-emacs-rpc--reply peer slot :null))
+            peers (number-sequence 0 (1- (length peers))))))
+
 (defun cf-emacs-rpc--request (channel request)
   "Execute one REQUEST on CHANNEL and return a response vector."
   (let* ((peers (cf-emacs-rpc--channel-peers channel))
@@ -97,9 +103,7 @@
             (unless (equal request (vector 0 "hello" (if multi 2 1)))
               (error "Unexpected peer protocol version"))
             (if multi
-                (vector 0 (cl-map 'vector
-                                  (lambda (peer slot) (cf-emacs-rpc--reply peer slot :null))
-                                  peers (number-sequence 0 (1- (length peers)))))
+                (vector 0 (cf-emacs-rpc--views channel))
               (cf-emacs-rpc--reply (aref peers 0) 0 :null)))
            (multi
             (unless (and (= (length request) 3) (equal (aref request 1) "batch"))
@@ -111,13 +115,8 @@
     (cl-incf (cf-emacs-rpc--channel-sequence channel))
     reply))
 
-(defun cf-emacs-rpc--receive (channel process chunk)
-  "Accumulate raw bytes until one complete request arrives."
-  (when (cf-emacs-rpc--channel-submitted channel)
-    (error "Unexpected data after peer submission"))
-  (when (and (> (cf-emacs-rpc--channel-sequence channel) 0)
-             (not (internal--process-snapshot-sent-p process)))
-    (error "Peer sent a request before its reply was delivered"))
+(defun cf-emacs-rpc--frame (channel chunk)
+  "Return a complete request vector, or nil while awaiting more bytes."
   (when (> (cl-incf (cf-emacs-rpc--channel-bytes channel) (length chunk)) 65536)
     (error "Peer frame exceeds 65536 bytes"))
   (push chunk (cf-emacs-rpc--channel-chunks channel))
@@ -125,14 +124,27 @@
     (unless (= end (1- (length chunk))) (error "Pipelined peer requests"))
     ;; A UTF-8 scalar may span multiple chunks.  Parse only the full frame.
     (let* ((bytes (mapconcat #'identity (nreverse (cf-emacs-rpc--channel-chunks channel)) ""))
-           (request (json-parse-string bytes))
-           (reply (cf-emacs-rpc--request channel request)))
+           (request (json-parse-string bytes)))
+      (unless (vectorp request) (error "Expected a peer request vector"))
       (setf (cf-emacs-rpc--channel-bytes channel) 0
             (cf-emacs-rpc--channel-chunks channel) nil)
-      (internal--process-send-frame process (concat (json-serialize reply) "\n")))))
+      request)))
+
+(defun cf-emacs-rpc--send (process reply)
+  (internal--process-send-frame process (concat (json-serialize reply) "\n")))
+
+(defun cf-emacs-rpc--receive (channel process chunk)
+  "Accumulate raw bytes until one complete request arrives."
+  (when (cf-emacs-rpc--channel-submitted channel)
+    (error "Unexpected data after peer submission"))
+  (when (and (> (cf-emacs-rpc--channel-sequence channel) 0)
+             (not (internal--process-snapshot-sent-p process)))
+    (error "Peer sent a request before its reply was delivered"))
+  (when-let* ((request (cf-emacs-rpc--frame channel chunk)))
+    (cf-emacs-rpc--send process (cf-emacs-rpc--request channel request))))
 
 (defun cf-emacs-rpc--reviews (channel)
-  "Freeze each submitted slot independently after a clean transport exit."
+  "Freeze each submitted slot independently after successful completion."
   (let ((peers (cf-emacs-rpc--channel-peers channel))
         (review (cf-emacs-rpc--channel-reviewer channel)))
     (if (cf-emacs-rpc--channel-multi channel)
@@ -229,10 +241,8 @@ display a summary.  Return the process as in `cf-emacs-peer-run'."
                      (vector (current-buffer) (current-buffer))))
   (cf-emacs-rpc--start command buffers callback t nil resources))
 
-(defun cf-emacs-rpc--start (command buffers callback multi &optional reviewer resources)
-  "Run COMMAND for BUFFERS and send final reviews to CALLBACK.
-MULTI selects v2.  REVIEWER defaults to `cf-emacs-peer-review' and
-takes the same arguments.  Only the host chooses this function."
+(defun cf-emacs-rpc--open (name buffers callback multi reviewer resources)
+  "Open fresh branches for one invocation, releasing partial grants on error."
   (unless (and (vectorp buffers) (<= 1 (length buffers) 16)
                (seq-every-p #'buffer-live-p buffers))
     (user-error "Expected 1 to 16 live buffers"))
@@ -241,6 +251,26 @@ takes the same arguments.  Only the host chooses this function."
                    (seq-every-p (lambda (r) (or (null r) (cf-emacs-peer-resources-p r)))
                                 resources)))
     (user-error "Expected one resource entry per peer"))
+  (let ((peers (make-vector (length buffers) nil)) opened)
+    (unwind-protect
+        (progn
+          (dotimes (slot (length peers))
+            (aset peers slot
+                  (cf-emacs-peer-open
+                   (if multi (format "%s #%d" name slot) name) (aref buffers slot)
+                   (and resources (aref resources slot)))))
+          (setq opened
+                (cf-emacs-rpc--channel-create
+                 :peers peers :multi multi :callback callback
+                 :reviewer (or reviewer #'cf-emacs-peer-review)
+                 :sealed (make-vector (length buffers) nil))))
+      (unless opened
+        (mapc (lambda (peer) (when peer (cf-emacs-peer-close peer))) peers)))))
+
+(defun cf-emacs-rpc--start (command buffers callback multi &optional reviewer resources)
+  "Run COMMAND for BUFFERS and send final reviews to CALLBACK.
+MULTI selects v2.  REVIEWER defaults to `cf-emacs-peer-review' and
+takes the same arguments.  Only the host chooses this function."
   (unless (cf-emacs-capability-p 'peer-pipe) (user-error "Peer pipes unavailable"))
   (unless (and (consp command) (proper-list-p command) (seq-every-p #'stringp command)
                (not (string-empty-p (car command))))
@@ -248,17 +278,9 @@ takes the same arguments.  Only the host chooses this function."
   (when (or (file-remote-p default-directory) (file-remote-p (car command)))
     (user-error "Choose a local directory and program"))
   (when (and callback (not (functionp callback))) (user-error "Expected a callback"))
-  (let* ((name (file-name-nondirectory (car command)))
-         (peers (cl-map 'vector
-                        (lambda (buffer slot)
-                          (cf-emacs-peer-open
-                           (if multi (format "%s #%d" name slot) name) buffer
-                           (and resources (aref resources slot))))
-                        buffers (number-sequence 0 (1- (length buffers)))))
-         (channel (cf-emacs-rpc--channel-create
-                   :peers peers :multi multi :callback callback
-                   :reviewer (or reviewer #'cf-emacs-peer-review)
-                   :sealed (make-vector (length buffers) nil)))
+  (let* ((channel (cf-emacs-rpc--open (file-name-nondirectory (car command))
+                                      buffers callback multi reviewer resources))
+         (peers (cf-emacs-rpc--channel-peers channel))
          stderr started)
     (unwind-protect
         (progn

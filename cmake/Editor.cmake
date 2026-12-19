@@ -297,7 +297,8 @@ if(BUILD_TESTING)
     ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1"
     SKIP_REGULAR_EXPRESSION "SKIPPED +jsonrpc-jank-async-process")
   add_test(NAME editor.chez COMMAND "${editor_dir}/src/emacs" -Q --batch
-    -l "${service_tests}" -f cf-test-run-chez)
+    -l "${service_tests}" -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/chez-worker-tests.el"
+    -f cf-test-run-chez)
   set_tests_properties(editor.services editor.chez PROPERTIES TIMEOUT 20)
   set_tests_properties(editor.chez PROPERTIES SKIP_RETURN_CODE 77)
   if(EMACS_CHEZ_EXECUTABLE)

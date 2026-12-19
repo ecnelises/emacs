@@ -218,10 +218,14 @@ now includes undo compaction and separates mark roots and sweep blocks.
 reduced the median sweep for stable sparse blocks. Repeated allocation
 in the same holes still requires rebuilding. Compare allocation cost
 and live heap size in sustained sessions with frequent edits.
-The next runtime focus is [Chez](EVOLUTION.md#chez-scripts). Keep the
-interpreter external until Elisp and Scheme
-share buffer, window, process, filesystem and transaction contracts with
-tested startup, cancellation and error semantics. No LLVM compiler rewrite.
+
+[Resident Chez commands](EVOLUTION.md#resident-chez-commands) reuse an
+external process across reviewed edits. Each call gets fresh buffer
+branches and optional window, process and file snapshots. Startup,
+cancellation, handler errors and process death have integration tests.
+Keep Chez external. Next, extend the shared Elisp and Scheme contracts
+beyond read-only resources while preserving explicit host grants, stale
+checks and transaction boundaries. No LLVM compiler rewrite.
 
 ## 6 · P2 · Agent editing
 

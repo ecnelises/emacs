@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf peer)
-  (export peer-connect peer-round peer-slot peer-revision peer-cursor
+  (export peer-connect peer-serve peer-round peer-slot peer-revision peer-cursor
           peer-size peer-value peer-error)
   (import (chezscheme) (only (cf snapshot) write-json-string))
 
@@ -103,33 +103,93 @@
       (and (vector? v) (= 2 (vector-length v))
            (equal? (vector-ref v 0) "error") (vector-ref v 1))))
 
+  (define (send-frame output frame)
+    (let* ((text (with-output-to-string
+                   (lambda ()
+                     (write-field frame (current-output-port))
+                     (newline))))
+           (bytes (string->utf8 text)))
+      (when (> (bytevector-length bytes) 65536)
+        (error 'peer-round "request exceeds 65536 bytes"))
+      (put-bytevector output bytes)
+      (flush-output-port output)))
+
+  (define (views exchange rows)
+    (vector-map
+     (lambda (row)
+       (unless (and (vector? row) (= 5 (vector-length row)))
+         (error 'peer-round "invalid slot reply"))
+       (apply make-peer exchange (vector->list row)))
+     rows))
+
+  (define (round-trip input output buffer id op payload)
+    (send-frame output (vector id op payload))
+    (let ((reply (parse-reply (read-frame input buffer))))
+      (unless (and (vector? reply) (= 2 (vector-length reply))
+                   (eqv? id (vector-ref reply 0)) (vector? (vector-ref reply 1)))
+        (error 'peer-round "unexpected reply sequence"))
+      (vector-ref reply 1)))
+
   (define (peer-connect)
     (let ((input (standard-input-port))
           (output (standard-output-port))
           (buffer (make-bytevector 65536))
           (id 0))
       (define (exchange op payload)
-        (let* ((frame (with-output-to-string
-                        (lambda ()
-                          (write-field (vector id op payload) (current-output-port))
-                          (newline))))
-               (bytes (string->utf8 frame)))
-          (when (> (bytevector-length bytes) 65536)
-            (error 'peer-round "request exceeds 65536 bytes"))
-          (put-bytevector output bytes)
-          (flush-output-port output))
-        (let ((reply (parse-reply (read-frame input buffer))))
-          (unless (and (vector? reply) (= 2 (vector-length reply))
-                       (eqv? id (vector-ref reply 0)) (vector? (vector-ref reply 1)))
-            (error 'peer-round "unexpected reply sequence"))
+        (let ((rows (round-trip input output buffer id op payload)))
           (set! id (+ id 1))
-          (vector-map
-           (lambda (row)
-             (unless (and (vector? row) (= 5 (vector-length row)))
-               (error 'peer-round "invalid slot reply"))
-             (apply make-peer exchange (vector->list row)))
-           (vector-ref reply 1))))
+          (views exchange rows)))
       (exchange "hello" 2)))
+
+  ;; A resident handler may retain Scheme data but its views expire when
+  ;; it returns.  A single sequence spans calls, including failed ones.
+  (define (peer-serve first . more)
+    (let ((commands (cons first more))
+          (input (standard-input-port))
+          (output (standard-output-port))
+          (buffer (make-bytevector 65536))
+          (id 1))
+      (define (run handler rows)
+        (let ((active? #t) (pending? #f))
+          (define (exchange op payload)
+            (unless (and active? (not pending?))
+              (error 'peer-round "expired or busy peer view"))
+            (set! pending? #t)
+            (let ((reply (round-trip input output buffer id op payload)))
+              (set! id (+ id 1))
+              (set! pending? #f)
+              (views exchange reply)))
+          (dynamic-wind
+            (lambda ()
+              (unless active? (error 'peer-serve "expired command")))
+            (lambda ()
+              (guard (c (else
+                         ;; A broken exchange cannot be resynchronized.
+                         (when pending? (raise c))
+                         (let ((msg (with-output-to-string
+                                     (lambda () (display-condition c)))))
+                           (vector id "error" (substring msg 0 (min 512 (string-length msg)))))))
+                (handler (views exchange rows))
+                (when pending? (error 'peer-serve "incomplete exchange"))
+                (vector id "done")))
+            (lambda () (set! active? #f)))))
+      (for-each
+       (lambda (entry)
+         (unless (and (pair? entry) (string? (car entry)) (procedure? (cdr entry)))
+           (error 'peer-serve "expected (name . procedure)" entry)))
+       commands)
+      (send-frame output (vector 0 "ready" 1 (list->vector (map car commands))))
+      (let loop ()
+        (let ((call (parse-reply (read-frame input buffer))))
+          (unless (and (vector? call) (= 3 (vector-length call))
+                       (eqv? id (vector-ref call 0)) (string? (vector-ref call 1))
+                       (vector? (vector-ref call 2)))
+            (error 'peer-serve "invalid invocation"))
+          (let ((entry (assoc (vector-ref call 1) commands)))
+            (unless entry (error 'peer-serve "unknown command"))
+            (send-frame output (run (cdr entry) (vector-ref call 2))))
+          (set! id (+ id 1))
+          (loop)))))
 
   ;; Each request is #(view operation argument ...). One operation per
   ;; slot, with results in request order. The editor validates edits.

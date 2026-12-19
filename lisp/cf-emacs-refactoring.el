@@ -24,6 +24,11 @@
 (autoload 'cf-emacs-peer-run "cf-emacs-peer-rpc" nil t)
 (autoload 'cf-emacs-peer-run-many "cf-emacs-peer-rpc" nil t)
 
+(autoload 'cf-emacs-chez-start "cf-emacs-chez" nil t)
+(autoload 'cf-emacs-chez-call "cf-emacs-chez" nil t)
+(autoload 'cf-emacs-chez-stop "cf-emacs-chez" nil t)
+(autoload 'cf-emacs-chez-commands "cf-emacs-chez")
+
 (defvar cf-emacs-chez-program nil
   "Local Chez Scheme executable, or nil to discover chez or chezscheme.")
 (put 'cf-emacs-chez-program 'risky-local-variable t)
@@ -108,6 +113,8 @@
                        (cf-emacs-capability-p 'snapshot-branch)
                        (fboundp 'internal--snapshot-load)
                        (locate-library "cf-emacs-review") t))
+    ('chez-worker (and (cf-emacs-capability-p 'chez-peer)
+                       (locate-library "cf-emacs-chez") t))
     ('chez-peer (and (cf-emacs-capability-p 'chez-snapshot)
                      (cf-emacs-capability-p 'peer-multiplex)))
     ('chez-lines (and (cf-emacs-capability-p 'chez-snapshot)
