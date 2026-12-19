@@ -196,6 +196,33 @@
           (when (eq layout 'rope)
             (should (internal--buffer-view-deferred-p t))))))))
 
+(ert-deftest core-cjk-pair-trigger-filter ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((auto-composition-mode t)
+             (parent (make-char-table nil))
+             (composition-function-table (make-char-table nil))
+             (auto-composition-function
+              (lambda (_fn from to font string _direction)
+                (composition-get-gstring from to font string))))
+        (set-char-table-parent composition-function-table parent)
+        (dolist (suffix '("一" "丁" "丂" "七" "中" "x"))
+          (erase-buffer)
+          (insert (make-string 128 ?界) suffix "文本")
+          (internal--buffer-snapshot)
+          (aset parent ?界 (list ["\\(?:界[一丁-七]\\)" 0 ignore]))
+          ;; Only the last of the identical triggers can match.
+          (if (member suffix '("中" "x"))
+              (should-not (find-composition 130))
+            (should (equal (take 2 (find-composition 130)) '(128 130)))))
+        ;; A second rule or alternative must still be considered.
+        (aset parent ?界 (list ["\\(?:界[一丁-七]\\)" 0 ignore] ["界x" 0 ignore]))
+        (should (equal (take 2 (find-composition 130)) '(128 130)))
+        (aset parent ?界 (list ["\\(?:界[一丁-七]\\|界x\\)" 0 ignore]))
+        (should (equal (take 2 (find-composition 130)) '(128 130)))
+        (should (internal--buffer-view-deferred-p t))))))
+
 (ert-deftest core-cjk-bidi-line-boundaries ()
   (dolist (layout '(raw rope mixed))
     (with-temp-buffer

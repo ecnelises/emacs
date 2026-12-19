@@ -118,9 +118,11 @@ integer-size mixed-font line metrics. Verify scrolling across display
 scales and measure atlas misses on long mixed-script sessions.
 
 [Long-line point adjustment](EVOLUTION.md#long-line-point-adjustment)
-skips trigger-free prefixes during automatic composition. A trigger
-near the line start still leaves a long rewind. Keep the early-emoji
-case in future editing and display comparisons.
+skips trigger-free prefixes during automatic composition.
+[Pair filtering](EVOLUTION.md#filtering-unmatched-composition-pairs)
+also skips provably unmatched triggers. Profile real modifier pairs
+and unsupported rules that still force a long rewind. Keep mixed
+Chinese and Latin text as a control in future comparisons.
 
 1. Separate snapshot layout, immutable scene and damage tracking.
    Share scene semantics across backends. Keep live Lisp objects off

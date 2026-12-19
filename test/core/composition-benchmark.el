@@ -52,7 +52,8 @@
   (let ((gc-cons-threshold most-positive-fixnum)
         (jank-profiler-enabled t))
     (dolist (sample '("中" "天地玄黄宇宙洪荒" "这是一次混合文字输入。ABC 123 "
-                      "the quick brown fox jumps over the lazy dog " "Hello 👋 中文 "))
+                      "the quick brown fox jumps over the lazy dog " "Hello 👋 中文 "
+                      "中文👋文字" "中文👋🏽文字"))
       (save-window-excursion
         (with-temp-buffer
           (switch-to-buffer (current-buffer))

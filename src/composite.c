@@ -960,6 +960,27 @@ shape_tty_emoji (Lisp_Object gstring)
 }
 #endif
 
+/* A short match usually fits in the current leaf.  Count only its
+   bytes instead of converting the absolute end through the index.  */
+static ptrdiff_t
+composition_match_length (ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t bytes)
+{
+  if (bytes <= 64 && byte >= BEGV_BYTE && byte < ZV_BYTE
+      && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+    {
+      struct text_reader reader = storage_reader_for (current_buffer);
+      const unsigned char *p = text_reader_at (&reader, byte);
+      if (bytes == reader.end - byte
+          || (bytes < reader.end - byte && CHAR_HEAD_P (p[bytes])))
+        return multibyte_chars_in_text (p, bytes);
+    }
+  return BYTE_TO_CHAR (byte + bytes) - pos;
+}
+
+static Lisp_Object composition_get_gstring_at (Lisp_Object, Lisp_Object,
+                                               Lisp_Object, Lisp_Object,
+                                               ptrdiff_t);
+
 /* Try to compose the characters at CHARPOS according to composition
    rule RULE ([PATTERN PREV-CHARS FUNC]).  LIMIT limits the characters
    to compose.  STRING, if not nil, is a target string.  WIN is a
@@ -990,7 +1011,7 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 	   > 0)
     {
       if (NILP (string))
-	len = BYTE_TO_CHAR (bytepos + len) - charpos;
+	len = composition_match_length (charpos, bytepos, len);
       else
 	len = string_byte_to_char (string, bytepos + len) - charpos;
     }
@@ -1010,8 +1031,11 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 	return unbind_to (count, Qnil);
     }
 #endif
-  lgstring = Fcomposition_get_gstring (pos, make_fixnum (to), font_object,
-				       string);
+  /* Terminal shaping already has the exact start byte.  Font lookup
+     on graphical frames can call Lisp, so resolve the position again.  */
+  lgstring = composition_get_gstring_at (pos, make_fixnum (to), font_object,
+                                         string, FONT_OBJECT_P (font_object)
+                                         ? -1 : bytepos);
   if (NILP (LGSTRING_ID (lgstring)))
     {
 #ifdef EMACS_CORE
@@ -1622,6 +1646,51 @@ struct position_record
   ptrdiff_t pos, pos_byte;
 };
 
+/* A common regexp-opt rule is a literal followed by a positive
+   character class, wrapped in a shy group.  Prove a mismatch only
+   for non-ASCII literals and ranges, with no alternative, lookback,
+   escapes or optional parts.  Leave every possible match to the
+   normal regexp and shaping path.  */
+static bool
+composition_pair_mismatch (Lisp_Object rules, const unsigned char *p, int width)
+{
+  Lisp_Object rule = XCAR (rules);
+  if (width < 2 || !unicode_scalar_p (STRING_CHAR (p))
+      || !NILP (XCDR (rules)) || !VECTORP (rule)
+      || ASIZE (rule) != 3 || !EQ (AREF (rule, 1), make_fixnum (0)))
+    return false;
+  Lisp_Object re = AREF (rule, 0);
+  if (!STRINGP (re) || !STRING_MULTIBYTE (re) || SBYTES (re) < width + 10)
+    return false;
+  const unsigned char *s = SDATA (re), *end = s + SBYTES (re) - 3;
+  if (memcmp (s, "\\(?:", 4) || memcmp (s + 4, p, width)
+      || s[4 + width] != '[' || memcmp (end, "]\\)", 3))
+    return false;
+  int next = STRING_CHAR (p + width);
+  if (!unicode_scalar_p (next))
+    return false;
+  s += 5 + width;
+  while (s < end)
+    {
+      if (*s < 0x80)
+        return false;
+      int lo = STRING_CHAR (s), hi = lo;
+      s += BYTES_BY_CHAR_HEAD (*s);
+      if (s < end && *s == '-')
+        {
+          ++s;
+          if (s == end || *s < 0x80)
+            return false;
+          hi = STRING_CHAR (s);
+          s += BYTES_BY_CHAR_HEAD (*s);
+        }
+      if (!unicode_scalar_p (lo) || !unicode_scalar_p (hi) || hi < lo
+          || (lo <= next && next <= hi))
+        return false;
+    }
+  return s == end;
+}
+
 /* A point query need only rewind as far as the first possible trigger.
    Check the live table on every query, including inherited rules.
    No Lisp composition function runs here.  Bound comparisons to one
@@ -1639,9 +1708,17 @@ composition_first_trigger (struct text_reader *reader, ptrdiff_t head,
       while (p < limit)
         {
           int c = STRING_CHAR (p);
-          if (CONSP (CHAR_TABLE_REF (Vcomposition_function_table, c)))
-            return pos;
           int width = BYTES_BY_CHAR_HEAD (*p);
+          Lisp_Object rules = CHAR_TABLE_REF (Vcomposition_function_table, c);
+          if (CONSP (rules))
+            {
+              if (limit - p <= width || !composition_pair_mismatch (rules, p, width))
+                return pos;
+              /* Even identical triggers can have different successors.  */
+              p += width;
+              ++pos;
+              continue;
+            }
           /* Equal overlapping spans one scalar apart prove the whole
              block consists of the same trigger-free character.  */
           int chunk = 64 * width;
@@ -1868,6 +1945,8 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 		  for (check = cur; check_pos < check.pos; )
 		    composition_previous (&reader, string, &check.pos,
                                           &check.pos_byte);
+                  struct buffer *source = current_buffer;
+                  modiff_count tick = MODIFF;
 		  *gstring = autocmp_chars (elt, check.pos, check.pos_byte,
 					    tail, w, NULL, string, Qnil, c);
 		  reader = storage_reader_for (current_buffer);
@@ -1881,9 +1960,22 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 			  : *start <= pos && pos < *end)
 			/* This is the target composition. */
 			return 1;
-		      cur.pos = *end;
-                      cur.pos_byte = NILP (string) ? CHAR_TO_BYTE (cur.pos)
-                        : string_char_to_byte (string, cur.pos);
+                      /* Resume from the known start only if shaping did
+                         not change the buffer.  The reader was refreshed
+                         after the callback, including on unchanged text.  */
+                      if (NILP (string) && source == current_buffer && tick == MODIFF
+                          && *end <= ZV && *end - check.pos <= 8)
+                        {
+                          cur = check;
+                          while (cur.pos < *end)
+                            text_reader_next (&reader, &cur.pos, &cur.pos_byte);
+                        }
+                      else
+                        {
+                          cur.pos = *end;
+                          cur.pos_byte = NILP (string) ? CHAR_TO_BYTE (cur.pos)
+                            : string_char_to_byte (string, cur.pos);
+                        }
 		      break;
 		    }
 		}
@@ -1999,8 +2091,15 @@ If GLYPH is nil, the remaining elements of the glyph-string vector
 should be ignored.  */)
   (Lisp_Object from, Lisp_Object to, Lisp_Object font_object, Lisp_Object string)
 {
+  return composition_get_gstring_at (from, to, font_object, string, -1);
+}
+
+static Lisp_Object
+composition_get_gstring_at (Lisp_Object from, Lisp_Object to, Lisp_Object font_object,
+                            Lisp_Object string, ptrdiff_t frombyte)
+{
   Lisp_Object gstring, header;
-  ptrdiff_t frompos, frombyte, topos;
+  ptrdiff_t frompos, topos;
 
   if (! FONT_OBJECT_P (font_object))
     {
@@ -2020,7 +2119,9 @@ should be ignored.  */)
       validate_region (&from, &to);
       frompos = XFIXNAT (from);
       topos = XFIXNAT (to);
-      frombyte = CHAR_TO_BYTE (frompos);
+      if (frombyte < 0)
+        frombyte = CHAR_TO_BYTE (frompos);
+      eassert (frombyte == CHAR_TO_BYTE (frompos));
     }
   else
     {

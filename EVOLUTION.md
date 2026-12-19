@@ -7427,6 +7427,52 @@ lookback, narrowing, a long match and GC inside the composition
 callback on both raw and indexed buffers. No Elisp or Scheme changes
 are required.
 
+### Filtering unmatched composition pairs
+
+An early 👋 used to end the prefix scan even when the next character
+could never match its composition rule. The point query now recognizes
+a single zero-lookback rule consisting of a non-ASCII literal and a
+positive class of non-ASCII literals or ranges inside a shy group.
+It checks each occurrence separately against its own successor in
+the same storage run. Possible matches, run boundaries, alternatives
+and unsupported patterns still go through regular expression matching
+and shaping. The scan consults the live table, including parent rules.
+
+For an aligned buffer match of at most 64 bytes in one run, count
+characters locally. Terminal shaping reuses the known start byte.
+Graphical font lookup can run Lisp, so resolve the position again
+afterwards. Refresh the reader after shaping and advance locally for
+up to eight characters only in the same unchanged buffer.
+
+Compare 7914699c58c and this change using the updated driver on macOS
+arm64 Terminal. Each column gives the median of three processes in
+ABBAAB order. Each row times 100 repetitions of inserting 字 and 🙂 and
+deleting both at the middle of a 65,536-character line. The driver
+checks all 400 commands, final point and text, and absence of whole
+Rope materialization during editing.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+  -f core-benchmark-composition
+```
+
+| Repeated sample | Before ms | After ms |
+| --- | ---: | ---: |
+| 中 | 5.667 | 5.208 |
+| 天地玄黄宇宙洪荒 | 55.870 | 56.472 |
+| Chinese, Latin and digits | 43.553 | 46.094 |
+| English | 19.006 | 18.917 |
+| Hello 👋 中文 | 187.862 | 45.267 |
+| 中文👋文字 | 373.779 | 86.525 |
+| 中文👋🏽文字 | 1596.041 | 1283.202 |
+
+Real modifier pairs remain expensive. The mixed Chinese and Latin
+sample took 5.8% longer in this run. These batch results measure
+editing commands and do not establish visible input latency.
+The before and after executables and a checking build under ASan
+agreed on 18,560 composition queries covering edits, narrowing,
+inherited rules and lookback. No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper
