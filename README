@@ -16,8 +16,9 @@ criteria and remaining work.  EVOLUTION.md covers the implementation,
 measurements and extension migration.
 
 Use tools/chez/run terminal or tools/chez/run cocoa for a Scheme
-user profile.  The separate tools/chez/run native command runs the
-same editing handlers directly on the C++ core without Emacs Lisp.
+user profile.  To edit without Emacs Lisp, use tools/chez/run tty FILE
+for the full-screen terminal or tools/chez/run native for line commands.
+Both run the same Scheme editing handlers directly on the C++ core.
 See tools/chez/DAILY.md for builds, migration and limitations.
 
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,

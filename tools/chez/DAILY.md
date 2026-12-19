@@ -65,7 +65,71 @@ data. It does not bootstrap Emacs or load an Elisp evaluator or dump.
 cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF \
   -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
 cmake --build out/chez-only --target chez_text
-ctest --test-dir out/chez-only -R '^core.chez-native$'
+ctest --test-dir out/chez-only -R '^core.chez-'
+tools/chez/run tty notes.txt second.txt
+```
+
+### Full-screen terminal
+
+`tools/chez/run tty` starts the independent editor on a POSIX terminal.
+Give one to sixteen UTF-8 paths, including new files. It runs Chez with
+`libchez_text.so` and uses the editing handlers in `init.ss`. No personal
+Elisp, Emacs process or dump is involved. The separate `terminal` launcher
+still starts full Emacs with a Scheme user profile.
+
+| Keys | Operation |
+| --- | --- |
+| Arrows or C-b / C-f / C-p / C-n | Move by Unicode scalar or logical line |
+| C-a / C-e | Start or end of line |
+| C-SPC, then move | Extend a selection from the mark |
+| C-g / C-l | Cancel selection or prompt / repaint |
+| C-s, then RET | Select the next literal match, wrapping once. An empty query repeats. |
+| C-x h | Select the entire buffer |
+| M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from one shared internal clipboard |
+| C-x b | Cycle to the next buffer |
+| C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
+| C-c , h | Show the editing shortcuts |
+| C-c , r | Replace across all open buffers after typing yes |
+| C-x C-s | Save the current buffer |
+| C-x C-c | Exit. Type yes to discard outstanding changes in any buffer. |
+
+For example, search with C-s, type a word and press RET. Cut with C-w,
+switch buffers with C-x b and insert with C-y. Save each changed buffer
+separately. The asterisk marks a revision different from the last save.
+Bracketed paste inserts one undoable edit, including literal control bytes.
+Regular printable bytes arriving in a single read may also share one undo
+step. Undo and redo retain at most 64 groups.
+
+The viewport renders visible slices and updates changed rows. Long lines
+scroll horizontally at point. Widths use the core VT scalar tables and
+four-column tabs. Complex emoji clusters, bidi and terminal-specific
+widths can still disagree with cursor placement. Vertical movement uses
+scalar columns. The terminal supports common ANSI sequences and ESC w
+for M-w. It has no graphical IME, system clipboard, split windows, mode
+hooks, live profile reload, review screen, autosave or crash recovery.
+The Scheme prefix uses single-character suffixes. The terminal supplies
+one copy for duplicate and prompts for a comment prefix.
+
+Save writes a temporary sibling. New paths use exclusive creation. For
+existing paths the writer requires an owned, owner-writable regular file
+with one link. It checks the previously loaded bytes and path identity
+before renaming, preserves permissions and copies ACLs and extended
+attributes on macOS. Linux rejects extended attributes. Concurrent writers
+can still race between the final check and rename. Keep a separate backup
+for important files. A failed save leaves the in-memory changes available.
+
+With Python 3 available, `core.chez-tty` sends PTY input, verifies saved
+bytes and checks terminal restoration. Set `EMACS_CHEZ_TTY_BENCH=1` and
+run `ctest --test-dir out/chez-only -V -R '^core.chez-tty$'` to include
+the input benchmark. On Apple Silicon, after ten warmups, 100 single-byte
+appends measured 0.030 / 0.054 ms p50 / p95 on a 16-character line and
+0.033 / 0.045 ms on a million-character line. This measures the PTY write
+through receipt of the final cursor-show sequence at 90 by 12 cells.
+Terminal emulator rendering and physical display latency are excluded.
+
+### Line-oriented host
+
+```sh
 tools/chez/run native one.txt two.txt
 ```
 
@@ -141,6 +205,7 @@ again. To remove the setup, delete the load form and restart.
 | C-c e g | ⌘L | Read a one-based logical line number or use a numeric prefix. |
 | C-c e l | | Select this line including its terminator. |
 | C-c e u / C-c e c | | Uppercase / lowercase the selection or this line. |
+| C-c e s | | Select the next literal match, wrapping once. |
 | C-c e t | | Trim trailing whitespace throughout the accessible buffer. |
 | C-c e r | | Review a case-sensitive literal replacement. C-u applies immediately. |
 | C-c e z | | Reverse the last unchanged workspace group from a changed buffer. |
@@ -199,12 +264,13 @@ C-c e R reloads Scheme and resets its state.
 ## Verification on Apple Silicon
 
 The Terminal and Release Cocoa builds each passed CTest groups
-`core.buffer`, `core.snapshot`, `core.chez-native`, `editor.scheme-init`,
+`core.buffer`, `core.snapshot`, `core.vt`, `core.chez-native`, `core.chez-tty`,
+`editor.scheme-init`,
 `editor.bytecode`, `editor.snapshot`, `editor.snapshot-edits`,
 `editor.snapshot-io`, `editor.peer`, `editor.peer-pipe`, `editor.workspace`,
 `editor.services` and `editor.chez`. Set `EMACS_TEST_CHEZ` to the executable
 when running the legacy integration suite without a configured Chez.
-Configure `EMACS_CHEZ_EXECUTABLE` to register the two new Chez tests.
+Configure `EMACS_CHEZ_EXECUTABLE` to register the Chez tests.
 The daily ERT workflow
 uses real minibuffer input via keyboard macros, applies a two-buffer
 review, and reverses it.

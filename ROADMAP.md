@@ -237,17 +237,19 @@ interactive argument specifications, key choices and selected preferences.
 `--scheme-init` skips personal Lisp startup. The regular editor still
 needs its Lisp dump. The independent `chez_text` module supports direct
 Scheme command execution, shared rope branches and grouped history.
-`core.chez-native` runs even with `EMACS_BUILD_EDITOR=OFF`.
+The independent full-screen terminal (`tools/chez/run tty FILE`) now
+owns keyboard input, selection, viewport updates, save and quit. Both
+`core.chez-native` and `core.chez-tty` run with `EMACS_BUILD_EDITOR=OFF`.
 
 Keep the runtime available until all of these have a working replacement.
 
-1. Drive real terminal and Cocoa key events, input methods, minibuffer
-   prompts and redisplay from a native command loop. Today
-   `src/keyboard.c` still invokes `command-execute` and evaluates
-   `Vtop_level`. The independent host reads one command per line.
-2. Replace buffer and window identity, narrowing, hooks, file conflict
-   detection, atomic saves and crash recovery in the independent host.
-   Require equivalent failures and undo traces across both hosts.
+1. Port Cocoa key events, composition and redisplay to a native loop.
+   The full Emacs builds still invoke `command-execute` and evaluate
+   `Vtop_level` in `src/keyboard.c`. Keep testing the independent
+   terminal against equivalent keyboard and undo traces.
+2. Add split windows, narrowing, hooks and crash recovery to the
+   independent host. Extend the current single-file save checks to
+   cover metadata, concurrent writers and interrupted saves.
 3. Port or explicitly replace required major modes and Workbench services.
    The profile skips package activation, Org, Consult, Eglot, EAT and
    other personal integrations.
