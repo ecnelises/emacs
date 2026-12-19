@@ -5144,8 +5144,20 @@ This CMake setting affects tests only. An invalid explicit path fails the test.
 Run `M-x native-terminal` from a local directory in either CMake
 editor. Each invocation opens a new buffer running `shell-file-name`
 on its own PTY. Use `C-u M-x native-terminal` to choose a local
-executable. The existing TTY backend, `term`, EAT and user keymaps
-are unchanged. No Elisp or Scheme migration is required.
+executable. The existing TTY backend, `term` and EAT are unchanged.
+No Elisp or Scheme migration is required.
+
+`M-x native-terminal-project` returns to the most recently used live
+shell for the current project root. Outside a project the current
+directory is the key. A prefix argument opens another session.
+Buffers named `*terminal: NAME*` follow `display-buffer-alist`.
+Projects with the same basename are distinguished by canonical path.
+One optional binding for builds with the native screen is
+
+```elisp
+(when (and (fboundp 'internal--vt-size) (commandp 'native-terminal-project))
+  (global-set-key (kbd "C-c T") #'native-terminal-project))
+```
 
 | Keys | Action |
 | --- | --- |
@@ -5165,12 +5177,21 @@ Only the owning window drives PTY size. If it disappears, another
 visible window takes over. The last screen remains after exit.
 
 The initial profile sets `TERM=vt100` and implements a subset of VT
-controls plus 16 colors, application cursor keys, alternate screen and
-bracketed paste. It ignores control strings including OSC clipboard
-and title requests. It has no mouse reporting, terminal query replies
-or full VT conformance. The grid is limited to 512 × 256, ten scalars
-per cell and at most 512 history rows or 65,536 history cells. Resize
-clips rather than reflows. History preserves physical lines. The
+controls plus 16 colors, DEC line drawing, application cursor keys,
+alternate screen and bracketed paste. It answers primary device
+attributes, device status and cursor position queries even during
+copy mode. A 1 KiB reply buffer drops excess replies whole within
+each delivery. OSC clipboard and title requests remain ignored.
+Mouse reporting and full VT conformance are still pending.
+
+The grid is limited to 512 × 256, ten scalars per cell and at most
+512 history rows or 65,536 history cells. Resizing reflows retained
+primary rows together with scrollback. Soft wraps carry their used
+column count so wide characters move intact without padding the
+preceding line. Copy mode joins these rows for search and preserves
+explicit spaces and hard line breaks. The alternate screen stays
+on a fixed grid and clips on resize. The cursor takes priority if
+content below it no longer fits. The
 renderer uses ordinary buffer text, so proportional fonts, fallback
 advances and complex emoji may misalign. Prefer a monospaced face.
 
@@ -5180,7 +5201,11 @@ deterministic screen operations. The PTY tests cover a local shell,
 exit status and styled UTF-8. The graphical test checks keyboard
 dispatch, split-window resizing and copy mode during process exit.
 A local Vim smoke test inserted mixed Latin and Han text, quit without
-saving and executed a command in the original shell.
+saving and executed a command in the original shell. A local PTY
+returned the expected cursor position in raw mode. In a separate
+20,000-line shell run the last line and exit marker survived while
+another buffer received 41 insertions between process reads. This
+checks completion and isolation, not visible input latency.
 
 **Synthetic replay.** Load `test/core/native-terminal-benchmark.el`
 in a Terminal batch build with EAT on the load path. Run the following

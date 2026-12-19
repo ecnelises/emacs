@@ -2,6 +2,7 @@
 #include "vt.h"
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <vector>
 #include "ttyemoji.h"
@@ -49,9 +50,21 @@ struct Row
 {
   std::vector<Cell> cells;
   bool dirty = true;
+  // Number of columns joined to the following row.  A wide glyph
+  // may leave the last column unused before wrapping.
+  int wrap = 0;
+  int extent () const
+  {
+    int n = cells.size ();
+    while (n && cells[n - 1].width && !cells[n - 1].count
+	   && !cells[n - 1].style)
+      --n;
+    return n;
+  }
   explicit Row (int cols) : cells (cols, blank) {}
   void clear ()
   {
+    wrap = 0;
     std::fill (cells.begin (), cells.end (), blank);
     dirty = true;
   }
@@ -114,6 +127,19 @@ struct emacs_vt
   std::array<int, 16> args{};
   int last = 0;
   bool priv = false;
+  bool graphics[2] = {}, shifted = false;
+  int designate = -1;
+  // Only fixed protocol responses and numeric coordinates go back
+  // to the PTY.  A flood cannot grow the response queue.
+  char replies[1024];
+  size_t reply_size = 0;
+  void reply (const char *format, int y, int x)
+  {
+    size_t left = sizeof replies - reply_size;
+    int n = std::snprintf (replies + reply_size, left, format, y, x);
+    if (n > 0 && size_t (n) < left)
+      reply_size += n;
+  }
   unsigned scalar = 0, minimum = 0;
   int pending = 0;
 
@@ -123,6 +149,12 @@ struct emacs_vt
   {
   }
   Grid &grid () { return alt ? alternate : primary; }
+  const Row &row (int y, bool primary_only = false) const
+  {
+    if (y < 0)
+      return history[(head + history.size () + y) % history.size ()];
+    return (alt && !primary_only ? alternate : primary).lines[y];
+  }
   void scroll (int top, int bottom, int n)
   {
     auto &rows = grid ().lines;
@@ -168,6 +200,8 @@ struct emacs_vt
       --start;
     if (end < w && !r.cells[end].width)
       ++end;
+    if (end >= r.wrap)
+      r.wrap = 0;
     Cell space = blank;
     space.style = grid ().cursor.style & 0xff00;
     std::fill (r.cells.begin () + start, r.cells.begin () + end,
@@ -220,6 +254,7 @@ struct emacs_vt
       {
 	if (autowrap)
 	  {
+	    r.wrap = c.wrap ? w : c.x;
 	    c.x = 0;
 	    index (1);
 	  }
@@ -266,6 +301,20 @@ struct emacs_vt
     auto &g = grid ();
     auto &c = g.cursor;
     int n = std::max (1, args[0]);
+    if (final == 'n' && !last)
+      {
+	if (args[0] == 6)
+	  reply (priv ? "\033[?%d;%dR" : "\033[%d;%dR", c.y + 1,
+		 c.x + 1);
+	else if (!priv && args[0] == 5)
+	  reply ("\033[0n", 0, 0);
+	return;
+      }
+    if (!priv && !last && !args[0] && final == 'c')
+      {
+	reply ("\033[?1;0c", 0, 0);
+	return;
+      }
     if (priv)
       {
 	if (final != 'h' && final != 'l')
@@ -371,6 +420,7 @@ struct emacs_vt
 	      std::move (start + count, end, start);
 	      std::fill_n (end - count, count, blank);
 	    }
+	  row.wrap = 0;
 	  row.repair ();
 	  break;
 	}
@@ -450,6 +500,12 @@ struct emacs_vt
 	  case 12:
 	    index (1);
 	    break;
+	  case 14:
+	    shifted = true;
+	    break;
+	  case 15:
+	    shifted = false;
+	    break;
 	  case 13:
 	    c.x = 0;
 	    c.wrap = false;
@@ -477,8 +533,15 @@ struct emacs_vt
 	    break;
 	  case '(':
 	  case ')':
+	    designate = b == ')';
+	    state = charset;
+	    break;
+	  case 'Z':
+	    reply ("\033[?1;0c", 0, 0);
+	    break;
 	  case '#':
 	  case '%':
+	    designate = -1;
 	    state = charset;
 	    break;
 	  case '7':
@@ -500,6 +563,7 @@ struct emacs_vt
 	  case 'c':
 	    primary.reset ();
 	    alternate.reset ();
+	    graphics[0] = graphics[1] = shifted = false;
 	    alt = paste = application = false;
 	    visible = autowrap = true;
 	    head = used = 0;
@@ -509,6 +573,8 @@ struct emacs_vt
       }
     if (state == charset)
       {
+	if (designate >= 0)
+	  graphics[designate] = b == '0';
 	state = ground;
 	return;
       }
@@ -534,7 +600,12 @@ struct emacs_vt
 	return;
       }
     if (b < 128)
-      put (b);
+      {
+	static constexpr char32_t drawing[]
+	  = U"◆▒␉␌␍␊°±␤␋┘┐┌└┼⎺⎻─⎼⎽├┤┴┬│≤≥π≠£·";
+	static_assert (std::size (drawing) == 32);
+	put (graphics[shifted] && b >= 96 ? drawing[b - 96] : b);
+      }
     else if (b < 194 || b > 244)
       put (0xfffd);
     else
@@ -598,13 +669,101 @@ emacs_vt_resize (emacs_vt *v, int w, int h)
 	  dst.cursor = fit (src.cursor);
 	  dst.saved = fit (src.saved);
 	};
-      resize_grid (p, v->primary);
       resize_grid (a, v->alternate);
-      int kept = std::min (v->used, int (hist.size ()));
+      // Repack primary rows and scrollback together.  Write directly
+      // into the replacement grid and ring, bounding memory even when
+      // a very wide grid is reduced to two columns.
+      const int capacity = int (hist.size ()) + h;
+      auto output = [&] (int i) -> Row &
+	{
+	  i %= capacity;
+	  return i < h ? p.lines[i] : hist[i - h];
+	};
+      int line = 0, col = 0;
+      auto advance = [&] (bool soft)
+	{
+	  output (line).wrap = soft ? col : 0;
+	  output (++line).clear ();
+	  col = 0;
+	};
+      const auto &old = v->primary;
+      p.cursor = old.cursor;
+      p.saved = old.saved;
+      p.saved.x = std::min (w - 1, p.saved.x);
+      auto mark = [&] (Cursor &c, int x)
+	{
+	  c.y = line;
+	  c.x = std::min (x, w - 1);
+	  c.wrap = x == w && v->autowrap;
+	};
+      int last = v->h - 1;
+      while (last > old.cursor.y && !old.lines[last].extent ()
+	     && !old.lines[last - 1].wrap)
+	--last;
+      for (int y = -v->used; y <= last; ++y)
+	{
+	  const Row &src = v->row (y, true);
+	  int end = src.wrap ? src.wrap : src.extent ();
+	  if (y == old.cursor.y)
+	    end
+	      = std::max (end, old.cursor.x + int (old.cursor.wrap));
+	  for (int x = 0; x < end;)
+	    {
+	      const Cell &cell = src.cells[x];
+	      int width = std::max (1, int (cell.width));
+	      if (col + width > w)
+		{
+		  if ((y > old.cursor.y
+		       || (y == old.cursor.y && x > old.cursor.x))
+		      && line >= p.cursor.y + h - 1)
+		    break;
+		  advance (true);
+		}
+	      auto place = [&] (Cursor &dst, const Cursor &from)
+		{
+		  if (from.y == y && from.x >= x
+		      && from.x < x + width)
+		    mark (dst, col + from.x - x + int (from.wrap));
+		};
+	      place (p.cursor, old.cursor);
+	      place (p.saved, old.saved);
+	      std::copy_n (src.cells.begin () + x, width,
+			   output (line).cells.begin () + col);
+	      col += width;
+	      x += width;
+	    }
+	  if (y == old.cursor.y && old.cursor.x >= end)
+	    mark (p.cursor, col);
+	  if (y == old.saved.y && old.saved.x >= end)
+	    mark (p.saved, std::min (w - 1, col + old.saved.x - end));
+	  if (y == last
+	      || (y >= old.cursor.y && line >= p.cursor.y + h - 1))
+	    break;
+	  if (!src.wrap)
+	    advance (false);
+	}
+      // Rotate the ring into history followed by visible rows.  The
+      // cursor takes precedence over offscreen content below it.
+      int top = std::clamp (line + 1 - h, 0, p.cursor.y);
+      int kept = std::min (top, int (hist.size ()));
+      std::vector<Row> ordered;
+      ordered.reserve (kept + h);
+      for (int i = top - kept; i < top + h; ++i)
+	{
+	  if (i > line)
+	    output (i).clear ();
+	  ordered.push_back (std::move (output (i)));
+	}
       for (int i = 0; i < kept; ++i)
-	copy (hist[i],
-	      v->history[(v->head + v->history.size () - kept + i)
-			 % v->history.size ()]);
+	hist[i] = std::move (ordered[i]);
+      for (int i = 0; i < h; ++i)
+	p.lines[i] = std::move (ordered[kept + i]);
+      // Restore blank slots moved out of the unused part of the ring.
+      for (auto &r : hist)
+	if (r.cells.empty ())
+	  r = Row (w);
+      p.cursor.y -= top;
+      p.saved.y = std::clamp (p.saved.y - top, 0, h - 1);
       v->primary = std::move (p);
       v->alternate = std::move (a);
       v->history = std::move (hist);
@@ -637,23 +796,30 @@ emacs_vt_state (const emacs_vt *v)
 const emacs_vt_cell *
 emacs_vt_row (const emacs_vt *v, int y, bool dirty)
 {
-  if (y < 0)
-    {
-      if (v->alt || y < -v->used)
-	return nullptr;
-      return v
-	->history[(v->head + v->history.size () + y)
-		  % v->history.size ()]
-	.cells.data ();
-    }
-  if (y >= v->h)
+  if (y < -(v->alt ? 0 : v->used) || y >= v->h)
     return nullptr;
-  auto &row = (v->alt ? v->alternate : v->primary).lines[y];
+  auto &row = v->row (y);
   return dirty && !row.dirty ? nullptr : row.cells.data ();
+}
+int
+emacs_vt_wrap (const emacs_vt *v, int y)
+{
+  if (y < -(v->alt ? 0 : v->used) || y >= v->h)
+    return 0;
+  return v->row (y).wrap;
 }
 void
 emacs_vt_ack (emacs_vt *v)
 {
   for (auto &r : v->grid ().lines)
     r.dirty = false;
+}
+
+size_t
+emacs_vt_take_replies (emacs_vt *v, const char **bytes)
+{
+  *bytes = v->replies;
+  size_t n = v->reply_size;
+  v->reply_size = 0;
+  return n;
 }

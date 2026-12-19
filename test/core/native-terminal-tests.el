@@ -1,6 +1,7 @@
 ;;; native-terminal-tests.el --- Native screen and PTY -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
+(require 'project)
 (require 'native-terminal)
 
 (ert-deftest native-terminal-screen ()
@@ -97,3 +98,51 @@
             (should (string-match-p "LIVE-OK" (buffer-string))))
         (when (process-live-p proc) (delete-process proc))
         (kill-buffer buffer)))))
+
+(ert-deftest native-terminal-reflow ()
+  (with-temp-buffer
+    (native-terminal-mode)
+    (setq native-terminal--screen (internal--vt-size nil 6 2))
+    (internal--vt-feed native-terminal--screen
+                       (encode-coding-string "head  \r\nabcde界é👋🏽xyz\r\nnext" 'utf-8))
+    (dolist (w '(6 3 2 21 7 5 6))
+      (internal--vt-size native-terminal--screen w 2)
+      (native-terminal-copy)
+      (should (equal (buffer-string) "head  \nabcde界é👋🏽xyz\nnext"))
+      (native-terminal-resume))
+    (internal--vt-feed native-terminal--screen "!")
+    (native-terminal-copy)
+    (should (string-suffix-p "next!" (buffer-string)))))
+
+(ert-deftest native-terminal-replies ()
+  (let ((screen (internal--vt-size nil 10 3)))
+    (should-not (internal--vt-feed screen "\e]52;c;ignored\e\\\e[2;4H\e["))
+    (should (equal (internal--vt-feed screen "6n\e[5n\e[c") "\e[2;4R\e[0n\e[?1;0c"))
+    (should-not (internal--vt-feed screen "\e[2J\e[H\e(0lqk\e(Bq\e)0\016x\017x"))
+    (should (equal (car (aref (aref (internal--vt-snapshot screen) 0) 0))
+                   "┌─┐q│x    "))))
+
+(ert-deftest native-terminal-project-sessions ()
+  (save-window-excursion
+    (let* ((shell-file-name "/bin/sh")
+           (root (file-name-as-directory (file-truename temporary-file-directory)))
+           (project-find-functions (list (lambda (_) (cons 'transient root))))
+           (display-buffer-alist '(("^\\*terminal:" (display-buffer-reuse-window
+                                                     display-buffer-in-side-window)
+                                    (side . bottom))))
+           first second)
+      (unwind-protect
+          (progn
+            (setq first (native-terminal-project))
+            (should (eq (window-parameter nil 'window-side) 'bottom))
+            (should (equal (file-truename default-directory) root))
+            (should (eq first (native-terminal-project)))
+            (setq second (native-terminal-project t))
+            (should-not (eq first second))
+            (should (eq second (native-terminal-project)))
+            (delete-process (get-buffer-process second))
+            (should (eq first (native-terminal-project))))
+        (dolist (buffer (list first second))
+          (when (buffer-live-p buffer)
+            (when-let* ((proc (get-buffer-process buffer))) (delete-process proc))
+            (kill-buffer buffer)))))))

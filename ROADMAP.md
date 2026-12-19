@@ -152,11 +152,14 @@ Keep batch and interactive measurements separate, including first-use costs.
 The [embedded terminal](EVOLUTION.md#native-terminal-mode) runs a local
 PTY in either CMake editor via `M-x native-terminal`. The C++23 screen,
 split-stream replay, changed-row buffer updates, copy mode and initial
-EAT comparison are in place. EAT remains available.
+EAT comparison are in place. Project sessions, primary screen reflow,
+search across soft wraps, DEC graphics and bounded device replies
+are available. EAT remains available.
 
-1. Extend the VT subset with device replies and line drawing. Preserve
-   soft wraps on resize. Check recovery after malformed streams, input
-   backpressure and process exit during sustained output.
+1. Check recovery after malformed streams, input backpressure and
+   process exit during sustained output. Measure visible input latency
+   in another window during a flood and verify saved cursor behavior
+   in applications that redraw on resize.
 2. Present immutable row updates through the display scene. Check
    fractional grids, IME input, mouse reporting, search, copy mode
    and sustained output while editing in another window.

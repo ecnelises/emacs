@@ -26,9 +26,11 @@ struct emacs_vt *emacs_vt_new (int, int);
 void emacs_vt_free (void *);
 bool emacs_vt_resize (struct emacs_vt *, int, int);
 void emacs_vt_feed (struct emacs_vt *, const unsigned char *, size_t);
+size_t emacs_vt_take_replies (struct emacs_vt *, const char **);
 struct emacs_vt_info emacs_vt_state (const struct emacs_vt *);
 /* Borrow until next mutation.  Negative indexes select history.  */
 const struct emacs_vt_cell *emacs_vt_row (const struct emacs_vt *, int, bool);
+int emacs_vt_wrap (const struct emacs_vt *, int);
 void emacs_vt_ack (struct emacs_vt *);
 #ifdef __cplusplus
 }

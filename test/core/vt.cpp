@@ -53,12 +53,19 @@ main ()
   std::string input
     = "1\r\n2\r\n3\r\n4\033[2;3r\033[3H\n\033[2;1H"
       "\033[31;1m中é👋🏽\033[0m\033]52;c;ignored\033\\"
-      "\033[?1049hALT\033[?1049l\033[?1;2004h\033[?25l";
+      "\033[?1049hALT\033[6n\033[?1049l\033[?1;2004h\033[?25l"
+      "\033[5n\033[6n\033[c";
   for (size_t i = 0; i <= input.size (); ++i)
     {
       auto v = screen (8, 3);
+      const char *data;
       feed (v, std::string_view (input).substr (0, i));
+      auto size = emacs_vt_take_replies (v.get (), &data);
+      std::string replies (data, size);
       feed (v, std::string_view (input).substr (i));
+      size = emacs_vt_take_replies (v.get (), &data);
+      replies.append (data, size);
+      assert (replies == "\033[1;4R\033[0n\033[2;6R\033[?1;0c");
       auto s = emacs_vt_state (v.get ());
       assert (!s.alternate && s.application && s.paste && !s.visible);
       assert (s.x == 5 && s.y == 1 && s.history == 1);
@@ -84,6 +91,22 @@ main ()
   for (int i = 0; i < 600; ++i)
     feed (v, "\r\n");
   assert (emacs_vt_state (v.get ()).history == 512);
+  {
+    auto t = screen (512, 4);
+    feed (t, std::string (1800, 'a') + "BC");
+    assert (emacs_vt_resize (t.get (), 2, 2));
+    assert (emacs_vt_state (t.get ()).history == 512);
+    assert (line (t, -512) == U"aa" && line (t, 1) == U"BC");
+    assert (emacs_vt_resize (t.get (), 512, 4));
+    assert (line (t, 2).starts_with (U"aaBC"));
+    feed (t, "D");
+    assert (line (t, 2).starts_with (U"aaBCD"));
+    for (int i = 0; i < 500; ++i) feed (t, "\033[6n");
+    const char *data;
+    size_t n = emacs_vt_take_replies (t.get (), &data);
+    assert (n > 0 && n < 1024 && data[n-1] == 'R');
+    assert (!emacs_vt_take_replies (t.get (), &data));
+  }
   std::mt19937 rng (137);
   std::string_view ops[]
     = { "中",		"a",	     "\n",	    "\r",

@@ -9095,14 +9095,17 @@ DEFUN ("internal--vt-size", Finternal__vt_size, Sinternal__vt_size, 3, 3, 0,
 }
 
 DEFUN ("internal--vt-feed", Finternal__vt_feed, Sinternal__vt_feed, 2, 2, 0,
-       doc: /* Parse unibyte PTY output BYTES into SCREEN.  */)
+       doc: /* Parse unibyte PTY output BYTES into SCREEN and return replies or nil.  */)
   (Lisp_Object screen, Lisp_Object bytes)
 {
   CHECK_STRING (bytes);
   if (STRING_MULTIBYTE (bytes))
     error ("Expected raw PTY bytes");
-  emacs_vt_feed (native_screen (screen), SDATA (bytes), SBYTES (bytes));
-  return Qnil;
+  struct emacs_vt *v = native_screen (screen);
+  emacs_vt_feed (v, SDATA (bytes), SBYTES (bytes));
+  const char *reply;
+  size_t n = emacs_vt_take_replies (v, &reply);
+  return n ? make_unibyte_string (reply, n) : Qnil;
 }
 
 /* Copy out owned strings and character-indexed style runs.  No native
@@ -9115,7 +9118,7 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
   struct emacs_vt *v = native_screen (screen);
   struct emacs_vt_info s = emacs_vt_state (v);
   int back = NILP (history) ? 0 : s.history;
-  Lisp_Object result = make_nil_vector (7);
+  Lisp_Object result = make_nil_vector (8);
   Lisp_Object rows = make_nil_vector (back + s.rows);
   ASET (result, 0, rows);
   ASET (result, 1, make_fixnum (back + s.y));
@@ -9123,6 +9126,8 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
   ASET (result, 4, s.application ? Qt : Qnil);
   ASET (result, 5, s.paste ? Qt : Qnil);
   ASET (result, 6, s.alternate ? Qt : Qnil);
+  Lisp_Object joins = NILP (history) ? Qnil : make_nil_vector (back + s.rows);
+  ASET (result, 7, joins);
   unsigned char data[512 * 10 * 4];
   for (int y = -back; y < s.rows; ++y)
     {
@@ -9130,16 +9135,29 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
         = emacs_vt_row (v, y, NILP (full) && !back && y != s.y);
       if (!row)
         continue;
+      int end = s.cols;
+      if (!NILP (history))
+        {
+          int wrap = emacs_vt_wrap (v, y);
+          if (wrap)
+            {
+              end = wrap;
+              ASET (joins, back + y, Qt);
+            }
+          else
+            while (end && row[end - 1].width && !row[end - 1].count)
+              --end;
+        }
       int chars = 0, bytes = 0, start = 0;
       unsigned style = 0;
       Lisp_Object spans = Qnil;
-      for (int x = 0; x <= s.cols; ++x)
+      for (int x = 0; x <= end; ++x)
         {
-          if (y == s.y && x == s.x)
+          if (y == s.y && x == min (s.x, end))
             ASET (result, 2, make_fixnum (chars));
-          if (x < s.cols && !row[x].width)
+          if (x < end && !row[x].width)
             continue;
-          unsigned next = x == s.cols ? 0 : row[x].style;
+          unsigned next = x == end ? 0 : row[x].style;
           if (next != style)
             {
               if (style)
@@ -9147,7 +9165,7 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
               start = chars;
               style = next;
             }
-          if (x == s.cols)
+          if (x == end)
             break;
           chars += row[x].count ? row[x].count : 1;
           if (!row[x].count)

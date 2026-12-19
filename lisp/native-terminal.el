@@ -7,10 +7,12 @@
 
 ;;; Code:
 
+(declare-function project-root "project" (project))
 (declare-function internal--vt-size "process.c" (screen cols rows))
 (declare-function internal--vt-feed "process.c" (screen bytes))
 (declare-function internal--vt-snapshot "process.c" (screen &optional full history))
 
+(defvar-local native-terminal--root nil)
 (defvar-local native-terminal--screen nil)
 (defvar-local native-terminal--owner nil)
 (defvar-local native-terminal--size nil)
@@ -55,7 +57,10 @@
               (when (= i (aref state 1))
                 (setq target (+ (point) (aref state 2))))
               (insert text)))
-          (if full (unless (= (1+ i) (length rows)) (insert "\n"))
+          (if full
+              (unless (or (= (1+ i) (length rows))
+                          (and (aref state 7) (aref (aref state 7) i)))
+                (insert "\n"))
             (forward-line 1))))
       (goto-char target))
     (setq native-terminal--application (aref state 4)
@@ -77,7 +82,9 @@
   (when (buffer-live-p (process-buffer process))
     (with-current-buffer (process-buffer process)
       (when native-terminal--screen
-        (internal--vt-feed native-terminal--screen bytes)
+        (let ((reply (internal--vt-feed native-terminal--screen bytes)))
+          (when (and reply (process-live-p process))
+            (process-send-string process reply)))
         (unless (or native-terminal--copy native-terminal--timer)
           (setq native-terminal--timer
                 (run-at-time 0.01 nil #'native-terminal--flush (current-buffer))))))))
@@ -150,7 +157,7 @@
 (defun native-terminal-copy ()
   "Freeze the screen and recent history for ordinary Emacs search and copy."
   (interactive)
-  (setq native-terminal--copy t)
+  (setq native-terminal--copy t truncate-lines nil)
   (use-local-map native-terminal-copy-map)
   (setq mode-name "Terminal Copy")
   (native-terminal--paint t)
@@ -161,7 +168,7 @@
 (defun native-terminal-resume ()
   "Return to the current live screen."
   (interactive)
-  (setq native-terminal--copy nil)
+  (setq native-terminal--copy nil truncate-lines t)
   (use-local-map native-terminal-mode-map)
   (setq mode-name "Terminal")
   (native-terminal--paint t))
@@ -197,16 +204,49 @@
   "Start a local PTY running PROGRAM, defaulting to the user's shell.
 With a prefix argument, prompt for the executable."
   (interactive (list (when current-prefix-arg (read-file-name "Program: "))))
+  (native-terminal--start program "*Native Terminal*" nil))
+
+;;;###autoload
+(defun native-terminal-project (&optional new)
+  "Visit the last live native shell for this project, or start one.
+With prefix NEW, always start a separate session.  Outside a project
+use the current directory.  Respect the user's display rules."
+  (interactive "P")
+  (when (file-remote-p default-directory) (user-error "Local directories only"))
+  (require 'project)
+  (let* ((project (project-current nil))
+         (default-directory (file-name-as-directory
+                             (expand-file-name
+                              (if project (project-root project) default-directory)))))
+    (when (file-remote-p default-directory) (user-error "Local directories only"))
+    (let* ((root (file-truename default-directory))
+           (existing (unless new
+                       (catch 'found
+                         (dolist (buffer (buffer-list))
+                           (when (and (equal root (buffer-local-value
+                                                   'native-terminal--root buffer))
+                                      (get-buffer-process buffer)
+                                      (process-live-p (get-buffer-process buffer)))
+                             (throw 'found buffer)))))))
+      (if existing
+          (progn (pop-to-buffer existing) existing)
+        (native-terminal--start
+         nil (format "*terminal: %s*" (file-name-nondirectory
+                                       (directory-file-name default-directory)))
+         root)))))
+
+(defun native-terminal--start (program name root)
   (unless (fboundp 'internal--vt-size) (user-error "Requires the CMake editor"))
   (when (file-remote-p default-directory) (user-error "Local directories only"))
-  (let ((buffer (generate-new-buffer "*Native Terminal*"))
+  (let ((buffer (generate-new-buffer name))
         (program (or program shell-file-name))
         (process-environment (copy-sequence process-environment)))
     (condition-case err
         (progn
-          (switch-to-buffer buffer)
+          (if root (pop-to-buffer buffer) (switch-to-buffer buffer))
           (native-terminal-mode)
-          (setq native-terminal--owner (selected-window)
+          (setq native-terminal--root root
+                native-terminal--owner (selected-window)
                 native-terminal--size (native-terminal--dimensions native-terminal--owner)
                 native-terminal--screen (internal--vt-size nil (car native-terminal--size)
                                                           (cdr native-terminal--size)))
