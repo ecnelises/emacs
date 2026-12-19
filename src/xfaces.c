@@ -345,9 +345,10 @@ static int clear_font_table_count;
 
 bool face_change;
 
-/* A height function can return a different value for each lookup.
-   Count calls, including nested ones, so font selection can detect it.  */
-uintmax_t face_height_function_calls;
+/* Distinguish warm face and font lookups from paths that can run
+   Lisp or change the available fonts.  A height function can even
+   return a different value for each lookup.  */
+uintmax_t font_selection_generation;
 
 /* True means don't display bold text if a face's foreground
    and background colors are the inverse of the default colors of the
@@ -2269,7 +2270,7 @@ merge_face_heights (Lisp_Object from, Lisp_Object to, Lisp_Object invalid)
     {
       /* Call function with current height as argument.
 	 From is the new height.  */
-      ++face_height_function_calls;
+      ++font_selection_generation;
       result = safe_calln (from, to);
 
       /* Ensure that if TO was absolute, so is the result.  */
@@ -6201,6 +6202,7 @@ static struct face *
 realize_face (struct face_cache *cache, Lisp_Object attrs[LFACE_VECTOR_SIZE],
 	      int former_face_id)
 {
+  ++font_selection_generation;
   struct face *face;
 
   /* LFACE must be fully specified.  */

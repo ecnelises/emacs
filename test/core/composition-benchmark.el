@@ -87,7 +87,8 @@
 With BUFFER-MATCH save a live buffer match instead of string offsets.
 With STYLED t add overlapping text and overlay faces.
 Use `fragmented' for per-character metadata or `remapped' for a
-buffer-local default face scale."
+buffer-local default face scale.  Use `font-lock' for an Emacs Lisp
+comment or `alternating' to scale every other sample in that comment."
   (require 'cl-lib)
   (dolist (sample '("中文👋🏽文字" "中文é文字" "中文👋文字" "中文👍🏾文字" "中文👨‍👩‍👧文字"
                     "👋🏽文👋🏻字"))
@@ -96,6 +97,25 @@ buffer-local default face scale."
         (switch-to-buffer (current-buffer))
         (insert (apply #'concat (make-list 320 sample)) "尾")
         (cond
+         ((memq styled '(font-lock alternating))
+          (goto-char (point-min))
+          (insert ";; ")
+          (emacs-lisp-mode)
+          (when (eq styled 'alternating)
+            (font-lock-add-keywords
+             nil `((,(concat "\\(" (regexp-quote sample) "\\)"
+                             (regexp-quote sample))
+                    (1 '(:height 1.5) t))) 'append))
+          (font-lock-ensure)
+          (syntax-propertize (point-max))
+          (unless (and parse-sexp-lookup-properties
+                       (>= syntax-propertize--done (point-max))
+                       (eq (get-text-property (+ 4 (length sample)) 'face)
+                           'font-lock-comment-face)
+                       (or (eq styled 'font-lock)
+                           (equal (get-text-property 4 'face) '(:height 1.5))))
+            (error "Expected a fully fontified Lisp comment"))
+          (goto-char (point-max)))
          ((eq styled 'fragmented)
           (put-text-property 1 (point-max) 'face '(:height 1.25))
           (dotimes (i (- (point-max) 2))

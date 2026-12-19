@@ -129,8 +129,10 @@ reduce duplicate dispatch and terminal shaping.
 reuse short cached runs in plain buffers and
 [styled text](EVOLUTION.md#composition-across-styled-runs), including
 [fragmented properties and static remapping](EVOLUTION.md#fragmented-properties-and-face-remapping).
-Measure real font-lock runs with frequent face changes. Track unmatched
-triggers alongside repeated sequences and preserve dynamic height calls.
+[Fontified Lisp comments](EVOLUTION.md#composition-in-fontified-lisp-comments)
+cover completed syntax processing and alternating faces. Measure edits
+that invalidate syntax and trigger refontification, including unmatched
+triggers and dynamic height calls.
 Keep batch and interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.

@@ -422,6 +422,62 @@
           (should (>= calls 40)))
         (should (internal--buffer-view-deferred-p t))))))
 
+(ert-deftest core-cjk-composition-syntax-progress ()
+  (save-window-excursion
+    (save-match-data
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert "ababab")
+        (internal--buffer-snapshot)
+        (let ((auto-composition-mode t)
+              (auto-composition-function 'auto-compose-chars)
+              (composition-function-table (make-char-table nil))
+              (calls 0))
+          (aset composition-function-table ?a (list ["a\\sw" 0 font-shape-gstring]))
+          (setq-local parse-sexp-lookup-properties t
+                      syntax-propertize--done 1
+                      syntax-propertize-function
+                      (lambda (_start _end)
+                        (cl-incf calls)
+                        (string-match "x" "xyz")
+                        (put-text-property 6 7 'syntax-table (string-to-syntax "."))))
+          (search-backward "ab")
+          (should-not (find-composition 6))
+          (should (> calls 0))
+          (should (equal (match-data t) (list 5 7 (current-buffer))))
+          (should (equal (take 2 (find-composition 4)) '(3 5)))
+          (should-not (find-composition 6))
+          (should (equal (match-data t) (list 5 7 (current-buffer)))))))))
+
+(ert-deftest core-cjk-graphic-composition-alternating ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert ";; " (apply #'concat (make-list 32 "abac")))
+      (emacs-lisp-mode)
+      (font-lock-add-keywords nil '(("ac" (0 '(:height 1.5) t))) 'append)
+      (font-lock-ensure)
+      (syntax-propertize (point-max))
+      (internal--buffer-snapshot)
+      (let* ((auto-composition-mode t)
+             (auto-composition-function 'auto-compose-chars)
+             (composition-function-table (make-char-table nil))
+             (at (lambda (pos) (aref (nth 2 (find-composition pos)) 0))))
+        (aset composition-function-table ?a (list ["a[bc]" 0 font-shape-gstring]))
+        (let ((ab (funcall at 5)) (ac (funcall at 7)))
+          (should-not (eq (aref ab 0) (aref ac 0)))
+          (dotimes (i 32)
+            (should (equal (funcall at (+ 5 (* i 4))) ab))
+            (should (equal (funcall at (+ 7 (* i 4))) ac)))
+          (let ((overlay (make-overlay 120 128)))
+            (overlay-put overlay 'face '(:height 2.0))
+            (should-not (eq (aref (funcall at 125) 0) (aref ab 0)))
+            (should-not (eq (aref (funcall at 127) 0) (aref ac 0)))
+            (should (equal (funcall at 129) ab))
+            (should (equal (funcall at 131) ac)))
+          (should (internal--buffer-view-deferred-p t)))))))
+
 (ert-deftest core-cjk-graphic-composition-callback-boundary ()
   (skip-unless (display-graphic-p))
   (save-window-excursion

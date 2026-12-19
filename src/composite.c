@@ -1030,16 +1030,16 @@ default_terminal_shaper_p (void)
   return SUBRP (fn) && XSUBR (fn) == &Scompose_gstring_for_terminal.s;
 }
 
-/* Borrow one existing glyph-cache hit for the current forward scan.
-   It must be forgotten before calling a shaper or resolving another
-   font.  Never retain a mutable work string.  */
+/* Borrow at most two cached glyph strings for alternating faces in
+   one forward scan.  Drop both on a callback or cold font selection.
+   Never retain a mutable work string.  */
 struct composition_hit
 {
   Lisp_Object glyphs;
   int trigger;
   struct text_reader *reader;
   ptrdiff_t first, limit, overlay_limit, resume_byte;
-  Lisp_Object face, charset;
+  Lisp_Object face, charset, other_face, other_glyphs;
 };
 
 #ifdef HAVE_WINDOW_SYSTEM
@@ -1083,8 +1083,20 @@ composition_style_p (struct composition_hit *hit, ptrdiff_t pos,
           hit->charset = charset;
           initial = false;
         }
-      else if (!EQ (face, hit->face) || !EQ (charset, hit->charset))
+      else if (!EQ (charset, hit->charset))
         return false;
+      else if (!EQ (face, hit->face))
+        {
+          /* Only switch at the first interval, never mid-sequence.  */
+          if (i->position > pos || NILP (hit->other_glyphs)
+              || !EQ (face, hit->other_face))
+            return false;
+          hit->other_face = hit->face;
+          hit->face = face;
+          Lisp_Object glyphs = hit->glyphs;
+          hit->glyphs = hit->other_glyphs;
+          hit->other_glyphs = glyphs;
+        }
       ptrdiff_t next = i->position + LENGTH (i);
       if (next >= end)
         {
@@ -1163,15 +1175,16 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   Lisp_Object re, font_object, lgstring;
   ptrdiff_t len;
 
-  /* fast_looking_at itself preserves match data.  Syntax properties
-     can invoke Lisp during a regexp, so protect that case up front
-     and discard any borrowed result before running it.  */
-  bool protect_regexp = parse_sexp_lookup_properties && !matched_pair;
+  /* fast_looking_at itself preserves match data.  As in
+     parse_sexp_propertize, only unfinished buffer syntax can call
+     Lisp.  Recheck on each candidate since shaping can edit text.  */
+  bool protect_regexp = (parse_sexp_lookup_properties && !matched_pair
+                         && NILP (string) && syntax_propertize__done < ZV);
   if (hit)
     {
       hit->resume_byte = 0;
       if (protect_regexp)
-        hit->glyphs = Qnil;
+        hit->glyphs = hit->other_glyphs = Qnil;
     }
   if (protect_regexp)
     record_unwind_save_match_data ();
@@ -1193,11 +1206,23 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   if (len <= 0)
     return unbind_to (count, Qnil);
 #ifdef HAVE_WINDOW_SYSTEM
+  Lisp_Object previous = Qnil, previous_face = Qnil, previous_charset = Qnil;
   if (hit)
     {
       if (composition_hit_p (hit, ch, charpos, bytepos, len))
         return hit->glyphs;
-      hit->glyphs = Qnil;
+      /* Save only a compatible candidate within the same overlay
+         range.  Reinstall it only after a second warm lookup.  */
+      if (!NILP (hit->glyphs) && hit->trigger == ch
+          && LGSTRING_CHAR_LEN (hit->glyphs) == len
+          && charpos >= hit->first && charpos + len <= hit->overlay_limit
+          && buffer_intervals (current_buffer))
+        {
+          previous = hit->glyphs;
+          previous_face = hit->face;
+          previous_charset = hit->charset;
+        }
+      hit->glyphs = hit->other_glyphs = Qnil;
       if (len > 8 || protect_regexp || !composition_window_p (win))
         hit = NULL;
     }
@@ -1212,10 +1237,10 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
     {
       struct buffer *source = current_buffer;
       modiff_count tick = MODIFF, overlays = OVERLAY_MODIFF;
-      uintmax_t calls = face_height_function_calls;
+      uintmax_t generation = font_selection_generation;
       font_object = font_range (charpos, bytepos, &to, win, face, string, ch);
       if (hit && (source != current_buffer || tick != MODIFF || to != limit
-                  || calls != face_height_function_calls
+                  || generation != font_selection_generation
                   || overlays != OVERLAY_MODIFF || !composition_window_p (win)))
         hit = NULL;
       if (! FONT_OBJECT_P (font_object)
@@ -1236,6 +1261,12 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
     {
       hit->glyphs = lgstring;
       hit->trigger = ch;
+      if (!NILP (previous) && !EQ (hit->face, previous_face)
+          && EQ (hit->charset, previous_charset))
+        {
+          hit->other_face = previous_face;
+          hit->other_glyphs = previous;
+        }
     }
 #endif
   if (NILP (LGSTRING_ID (lgstring)))

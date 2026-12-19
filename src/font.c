@@ -3269,6 +3269,7 @@ font_select_entity (struct frame *f, Lisp_Object entities,
 Lisp_Object
 font_find_for_lface (struct frame *f, Lisp_Object *attrs, Lisp_Object spec, int c)
 {
+  ++font_selection_generation;
   Lisp_Object work;
   Lisp_Object entities, val;
   Lisp_Object foundry[3], *family, registry[3], adstyle[3];

@@ -2555,6 +2555,8 @@
                           core-cjk-graphic-composition-runs
                           core-cjk-graphic-composition-styles
                           core-cjk-graphic-composition-fragments
+                          core-cjk-composition-syntax-progress
+                          core-cjk-graphic-composition-alternating
                           core-cjk-graphic-composition-callback-boundary
                           core-cjk-composition-saves-match-data
                           core-cjk-redisplay-revisions

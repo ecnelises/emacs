@@ -2062,7 +2062,7 @@ GLYPH_CODE_P (Lisp_Object gc)
    redisplay.  Used in redisplay_internal.  */
 
 extern bool face_change;
-extern uintmax_t face_height_function_calls;
+extern uintmax_t font_selection_generation;
 
 /* For reordering of bidirectional text.  */
 

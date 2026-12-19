@@ -7740,6 +7740,49 @@ Alternating modifiers allocated 896,719 → 2,119 conses in both
 cases. Actual changes to the selected face or charset still require
 font lookup. These timings do not measure visible input latency.
 
+### Composition in fontified Lisp comments
+
+For each regexp, check whether syntax processing has reached the
+accessible buffer end. While syntax is unfinished, keep protecting
+match data before a regexp can invoke Lisp and discard borrowed
+glyphs. Once processing is complete, still match the regexp against
+syntax properties, but defer saving match data until font selection
+or shaping. A later edit can change this decision within a scan.
+
+A graphical point query can now alternate between two warm face
+results with the same trigger, length, charset and overlay coverage.
+Each candidate still has to pass the scalar checks. A face switch
+inside a sequence forces ordinary font selection. A dynamic height
+call, face realization or fresh font search during selection prevents
+reuse. Neither result survives a shaping callback or the query.
+
+Compare with `ffb917ac35b` using the Cocoa protocol above. Fontify an
+Emacs Lisp comment with `font-lock-ensure` before timing. The second
+case adds a font-lock rule that scales every other sample by 1.5.
+Both check the installed faces and retain a live buffer match.
+
+```elisp
+(core-benchmark-composition-queries t 'font-lock)
+(core-benchmark-composition-queries t 'alternating)
+```
+
+Median milliseconds per 100 warmed queries, three fresh macOS arm64
+processes per build in ABBAAB order.
+
+| Sample | Comment | Alternating faces |
+| --- | ---: | ---: |
+| 中文👋🏽文字 | 3.985 → 3.867 | 24.204 → 3.975 |
+| 中文👍🏾文字 | 2.921 → 2.954 | 23.972 → 4.190 |
+| 中文👨‍👩‍👧文字 | 27.617 → 9.707 | 30.900 → 11.142 |
+| 中文é文字 | 14.724 → 4.747 | 17.256 → 5.820 |
+| 👋🏽文👋🏻字 | 6.911 → 6.918 | 27.334 → 9.159 |
+| 中文👋文字 | 0.954 → 0.896 | 0.940 → 0.924 |
+
+For the alternating faces, matched samples allocated 256,719 → 2,319
+conses. Uniform comments with simple modifier pairs changed little.
+These results exclude fontification, initial shaping and presentation.
+No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

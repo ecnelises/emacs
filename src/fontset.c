@@ -582,6 +582,7 @@ fontset_find_font (Lisp_Object fontset, int c, struct face *face,
           if (!NILP (RFONT_DEF_OBJECT (rfont_def))
               && font_has_char (f, RFONT_DEF_OBJECT (rfont_def), c))
             return rfont_def;
+          ++font_selection_generation;
           Lisp_Object font = macfont_sip_font (f, face, c);
           if (EQ (font, Qt))
             {
