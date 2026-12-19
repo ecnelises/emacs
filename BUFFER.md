@@ -7990,6 +7990,43 @@ bytes. Permanent edits still fragment the tree. Their charges increased
 from 158,445,250 to 158,565,360 bytes. These counters do not measure
 RSS or retained undo memory.
 
+## Bounded binary overwrites
+
+For a one-byte literal replacement, strict ASCII-to-ASCII edits reuse
+the scalar writer's 256-byte window. A possible scalar split still goes
+through the general splice. On an opaque root a short leaf is replaced
+as a unit. A hit within 1,024 bytes of either edge of a long leaf copies
+that edge window so subsequent nearby edits can reuse its boundaries.
+A distant hit shares both sides and copies one byte. Larger replacements
+and shared Rope ranges use the existing splice.
+
+Run `out/core/buffer_bench 1 binary-sequential` for 20,000 consecutive
+overwrites starting halfway through the buffer. The dispersed cases use
+`binary-overwrite` as above. The same driver was linked against
+11acd7acf4b and the bounded writer in ABBAAB order. Each run checks the
+entire result. Times are medians of three processes per version.
+
+| Workload | Time (ms) | Final leaves | Cumulative allocation charges (bytes) |
+| --- | ---: | ---: | ---: |
+| 1 MiB sequential | 19.856 → 1.863 | 20,032 → 55 | 96,792,576 → 28,814,018 |
+| 1 MiB dispersed | 45.358 → 24.398 | 40,031 → 1,238 | 154,577,920 → 103,658,812 |
+| 16 MiB dispersed | 45.245 → 36.274 | 40,511 → 7,687 | 154,061,584 → 130,750,537 |
+| 100 MiB dispersed | 48.530 → 46.325 | 43,199 → 41,937 | 158,565,360 → 160,021,892 |
+
+The tradeoff is more payload copying. The sequential run copied
+20,266,754 bytes instead of 20,000. At 100 MiB the dispersed timings
+overlap and cumulative charges rose by about 0.9%. These measurements
+drop old roots immediately.
+
+For a separate retention test, run `/usr/bin/time -l out/core/buffer_bench
+1 binary-sequential-history` and repeat with `binary-overwrite-history`.
+The driver retains all 20,000 predecessor roots, checks the old byte
+at every edited position and verifies the entire final buffer. On macOS
+in the same ABBAAB order, median whole-process peak RSS fell from
+90.47 to 39.64 MiB sequentially and from 135.14 to 116.28 MiB for
+dispersed edits. This measures persistent core versions, excluding
+Lisp undo records and editor state.
+
 ## Binary transposition and substitution
 
 For a unibyte Rope, `transpose-regions` joins five byte ranges from

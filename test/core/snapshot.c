@@ -3037,6 +3037,64 @@ binary_output (void)
 }
 
 static int
+binary_overwrites (void)
+{
+  enum { n = 2 * EMACS_ROPE_BLOCK_BYTES };
+  unsigned char expected[n], actual[n];
+  memset (expected, 'a', n);
+  memcpy (expected + 257, "🙂", 4);
+  size_t allocated;
+  struct emacs_rope *seed = emacs_rope_from_utf8 (expected, n, &allocated);
+  CHECK (seed);
+  unsigned char lf = '\n';
+  struct emacs_rope *line = emacs_rope_binary_edit (
+    seed, 3, 4, &lf, 1, NULL, 0, &allocated);
+  CHECK (line && emacs_rope_binary_utf8_p (line) && matches (seed, expected, n));
+  expected[3] = lf;
+  CHECK (matches (line, expected, n));
+  /* Break a scalar, then repair it through the opaque path.  */
+  unsigned char bad = 255;
+  struct emacs_rope *broken = emacs_rope_binary_edit (
+    line, 259, 260, &bad, 1, NULL, 0, &allocated);
+  CHECK (broken && !emacs_rope_binary_as_utf8 (broken, &allocated));
+  struct emacs_rope *root = emacs_rope_binary_edit (
+    broken, 259, 260, expected + 259, 1, NULL, 0, &allocated);
+  CHECK (root);
+  struct emacs_rope *text = emacs_rope_binary_as_utf8 (root, &allocated);
+  CHECK (text && matches (text, expected, n));
+  emacs_rope_release (text);
+  emacs_rope_release (root);
+  root = emacs_rope_binary_sample (expected, n, &allocated);
+  CHECK (root);
+  for (size_t i = 0; i < 8192; ++i)
+    {
+      size_t pos = i < 4096 ? i : n - 1 - (i - 4096);
+      expected[pos] = (unsigned char) i;
+      struct emacs_rope *next = emacs_rope_binary_edit (
+        root, pos, pos + 1, expected + pos, 1, NULL, 0, &allocated);
+      CHECK (next && emacs_rope_copied (next) <= 1024);
+      emacs_rope_release (root);
+      root = next;
+    }
+  CHECK (emacs_rope_copy (root, 0, n, actual) && !memcmp (expected, actual, n));
+  size_t spans = 0;
+  for (size_t pos = 0; pos < n; ++spans)
+    {
+      size_t bytes;
+      CHECK (emacs_rope_span (root, pos, &bytes) && bytes && bytes <= n - pos);
+      pos += bytes;
+    }
+  CHECK (spans <= 10);
+  CHECK (emacs_rope_copy (broken, 259, 260, actual) && actual[0] == bad);
+  CHECK (emacs_rope_copy (line, 257, 261, actual) && !memcmp (actual, "🙂", 4));
+  emacs_rope_release (root);
+  emacs_rope_release (broken);
+  emacs_rope_release (line);
+  emacs_rope_release (seed);
+  return 0;
+}
+
+static int
 binary_edits (void)
 {
   size_t allocated;
@@ -3158,6 +3216,7 @@ int
 main (void)
 {
   CHECK (!binary_output ());
+  CHECK (!binary_overwrites ());
   CHECK (!binary_edits ());
   CHECK (!uniform_positions ());
   CHECK (!exchange_bytes ());

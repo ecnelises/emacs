@@ -3188,6 +3188,82 @@ catch (...)
     return nullptr;
   }
 
+// Consecutive observable edits target one scalar at a time.  Split a
+// bounded window once, then replace just its payload.  Rebuild its
+// summaries when LF or byte escape membership can change.
+static bool
+rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
+                const Leaf &leaf, size_t hit, Bytes replacement, bool preserve)
+{
+  constexpr size_t window = stride / 4;
+  size_t begin = leaf.size <= window ? 0 : hit;
+  size_t stop = std::min (leaf.size, begin + window);
+  while (stop < leaf.size && (leaf.data[stop] & 0xc0) == 0x80)
+    --stop;
+  auto data = std::make_shared_for_overwrite<unsigned char[]> (stop - begin);
+  std::memcpy (data.get (), leaf.data.get () + begin, stop - begin);
+  std::memcpy (data.get () + (hit - begin), replacement.data (), replacement.size ());
+  result.copied = stop - begin;
+  if (!begin && stop == leaf.size)
+    {
+      Leaf changed = leaf;
+      if (preserve)
+        changed.data = std::move (data);
+      else if (!result.index_leaf (std::move (data), leaf.size, nullptr, nullptr,
+                                   &changed))
+        return false;
+      result.index.rewrite (source, slot, leaf, std::move (changed));
+      return true;
+    }
+  result.index.retain (source, 0, slot);
+  if ((begin && !result.retain_edge (leaf, 0, begin))
+      || !result.index_leaf (std::move (data), stop - begin)
+      || (stop < leaf.size && !result.retain_edge (leaf, stop, leaf.size - stop)))
+    return false;
+  result.index.retain (source, slot + 1, source.size ());
+  return true;
+}
+
+// Keep scattered byte overwrites from splitting short leaves into
+// three pieces. Copy at most one checkpoint, sharing the longer side
+// when the edit is near an edge and both sides for a distant hit.
+static void
+overwrite_binary_byte (emacs_rope &result, const Index &index, size_t slot,
+                       const Leaf &leaf, size_t hit, unsigned char value)
+{
+  size_t n = std::min (leaf.size, stride);
+  size_t begin;
+  if (hit < n)
+    begin = 0;
+  else if (leaf.size - hit <= n)
+    begin = leaf.size - n;
+  else
+    {
+      begin = hit;
+      n = 1;
+    }
+  size_t end = begin + n;
+  auto bytes = std::make_shared_for_overwrite<unsigned char[]> (n);
+  if (n > 1)
+    std::memcpy (bytes.get (), leaf.data.get () + begin, n);
+  bytes[hit - begin] = value;
+  result.copied = n;
+  result.binary_only = true;
+  Leaf changed {std::move (bytes), {}, n, n, {}, uint32_t (n), 0, true};
+  if (n == leaf.size)
+    {
+      result.index.rewrite (index, slot, leaf, std::move (changed));
+      return;
+    }
+  result.index.retain (index, 0, slot);
+  if (begin)
+    append_binary_leaf (result, leaf.data, begin);
+  result.append (changed);
+  if (end < leaf.size)
+    append_binary_leaf (result, {leaf.data, leaf.data.get () + end}, leaf.size - end);
+  result.index.retain (index, slot + 1, index.size ());
+}
+
 emacs_rope *
 emacs_rope_binary_edit (const emacs_rope *base, size_t first, size_t last,
                         const unsigned char *data, size_t size,
@@ -3204,6 +3280,30 @@ try
 
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
+    if (data && size == 1 && last == first + 1)
+      {
+        const auto &index = base->index;
+        size_t slot = index.locate (first);
+        auto entry = index[slot];
+        const auto &leaf = entry.leaf;
+        size_t hit = first - (entry.end - leaf.size);
+        if (base->binary_only)
+          {
+            overwrite_binary_byte (*result, index, slot, leaf, hit, *data);
+            *allocated = result->allocation ();
+            return result.release ();
+          }
+        // An ASCII-to-ASCII overwrite preserves scalar boundaries.
+        // Leave possible UTF-8 splits to the byte splice below.
+        if (*data < 0x80 && leaf.data[hit] < 0x80)
+          {
+            bool preserve = (*data == '\n') == (leaf.data[hit] == '\n');
+            if (!rewrite_scalar (*result, index, slot, leaf, hit, {data, 1}, preserve))
+              return nullptr;
+            *allocated = result->allocation ();
+            return result.release ();
+          }
+      }
     size_t length = base->index.bytes ();
     const auto &run = base->binary_run;
     size_t cursor = run ? run->at + (length - run->before.bytes ()) : 0;
@@ -3506,42 +3606,6 @@ emacs_rope_find_byte_run (const emacs_rope *source, size_t start, size_t end,
                           unsigned char byte, size_t *after)
 {
   return find_run<true> (source, start, end, &byte, 1, after);
-}
-
-// Consecutive observable edits target one scalar at a time.  Split a
-// bounded window once, then replace just its payload.  Rebuild its
-// summaries when LF or byte escape membership can change.
-static bool
-rewrite_scalar (emacs_rope &result, const Index &source, size_t slot,
-                const Leaf &leaf, size_t hit, Bytes replacement, bool preserve)
-{
-  constexpr size_t window = stride / 4;
-  size_t begin = leaf.size <= window ? 0 : hit;
-  size_t stop = std::min (leaf.size, begin + window);
-  while (stop < leaf.size && (leaf.data[stop] & 0xc0) == 0x80)
-    --stop;
-  auto data = std::make_shared_for_overwrite<unsigned char[]> (stop - begin);
-  std::memcpy (data.get (), leaf.data.get () + begin, stop - begin);
-  std::memcpy (data.get () + (hit - begin), replacement.data (), replacement.size ());
-  result.copied = stop - begin;
-  if (!begin && stop == leaf.size)
-    {
-      Leaf changed = leaf;
-      if (preserve)
-        changed.data = std::move (data);
-      else if (!result.index_leaf (std::move (data), leaf.size, nullptr, nullptr,
-                                   &changed))
-        return false;
-      result.index.rewrite (source, slot, leaf, std::move (changed));
-      return true;
-    }
-  result.index.retain (source, 0, slot);
-  if ((begin && !result.retain_edge (leaf, 0, begin))
-      || !result.index_leaf (std::move (data), stop - begin)
-      || (stop < leaf.size && !result.retain_edge (leaf, stop, leaf.size - stop)))
-    return false;
-  result.index.retain (source, slot + 1, source.size ());
-  return true;
 }
 
 template<bool binary = false>

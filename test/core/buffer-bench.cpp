@@ -216,12 +216,19 @@ binary_typing_bench (size_t size)
   return 0;
 }
 
-// Distribute edits across the entire document, including leaf interiors.
+// Exercise dispersed writes and a contiguous run starting at mid-buffer.
 // A backspace pair restores the original bytes at every step.
 static int
-binary_scatter_bench (size_t size, bool erase)
+binary_overwrite_bench (size_t size, std::string_view mode)
 {
+  bool erase = mode == "binary-backspace";
+  bool sequential = mode.starts_with ("binary-sequential");
+  bool retain = mode.ends_with ("-history");
+  struct Version { RopeRef root; size_t pos; unsigned char before; };
+  std::vector<Version> history;
   constexpr size_t count = 20000;
+  if (retain)
+    history.reserve (count);
   std::vector<unsigned char> expected (size, 'a');
   size_t cost, charged = 0, copied = 0;
   RopeRef current (emacs_rope_from_utf8 (expected.data (), size, &cost));
@@ -230,7 +237,7 @@ binary_scatter_bench (size_t size, bool erase)
   auto start = Clock::now ();
   for (size_t i = 0; i < count; ++i)
     {
-      size_t pos = (i * 2654435761ULL + 17) % size;
+      size_t pos = sequential ? size / 2 + i : (i * 2654435761ULL + 17) % size;
       unsigned char value = i;
       RopeRef next (emacs_rope_binary_edit (current.get (), pos, pos + !erase,
                                             &value, 1, nullptr, 0, &cost));
@@ -238,6 +245,8 @@ binary_scatter_bench (size_t size, bool erase)
         return 1;
       charged += cost;
       copied += emacs_rope_copied (next.get ());
+      if (retain)
+        history.push_back ({std::move (current), pos, expected[pos]});
       current = std::move (next);
       if (erase)
         {
@@ -252,6 +261,12 @@ binary_scatter_bench (size_t size, bool erase)
         expected[pos] = value;
     }
   double edits = us (start);
+  for (const auto &v : history)
+    {
+      unsigned char byte;
+      if (!emacs_rope_copy (v.root.get (), v.pos, v.pos + 1, &byte) || byte != v.before)
+        return 1;
+    }
   if (emacs_rope_end (current.get ()).byte != size)
     return 1;
   size_t leaves = 0;
@@ -265,7 +280,7 @@ binary_scatter_bench (size_t size, bool erase)
       pos += n;
     }
   std::printf ("%zu MiB %s edits=%zu leaves=%zu copied=%zu charged=%zu ms=%.3f\n",
-               size >> 20, erase ? "backspace" : "overwrite", count, leaves,
+               size >> 20, mode.data (), count, leaves,
                copied, charged, edits / 1000);
   return 0;
 }
@@ -282,10 +297,14 @@ main (int argc, char **argv)
   if (count < 0 || count > 100000)
     return 2;
   size_t size = size_t (mib) << 20;
-  if (argc == 3 && std::string_view (argv[2]) == "binary-backspace")
-    return binary_scatter_bench (size, true);
-  if (argc == 3 && std::string_view (argv[2]) == "binary-overwrite")
-    return binary_scatter_bench (size, false);
+  if (argc == 3)
+    {
+      std::string_view mode (argv[2]);
+      if (mode == "binary-backspace" || mode == "binary-overwrite"
+          || mode == "binary-sequential" || mode == "binary-overwrite-history"
+          || mode == "binary-sequential-history")
+        return binary_overwrite_bench (size, mode);
+    }
   if (argc == 3 && std::string_view (argv[2]) == "binary-typing")
     return binary_typing_bench (size);
   if (argc == 3 && std::string_view (argv[2]) == "index")
