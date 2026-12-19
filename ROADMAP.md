@@ -120,9 +120,11 @@ scales and measure atlas misses on long mixed-script sessions.
 [Long-line point adjustment](EVOLUTION.md#long-line-point-adjustment)
 skips trigger-free prefixes during automatic composition.
 [Pair filtering](EVOLUTION.md#filtering-unmatched-composition-pairs)
-also skips provably unmatched triggers. Profile real modifier pairs
-and unsupported rules that still force a long rewind. Keep mixed
-Chinese and Latin text as a control in future comparisons.
+also skips provably unmatched triggers. The
+[interactive terminal probe](EVOLUTION.md#long-line-composition-in-an-interactive-terminal)
+covers native modifier pairs and varied Han text. Profile remaining
+Lisp callbacks and graphical shaping on long lines. Keep batch and
+interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.
    Share scene semantics across backends. Keep live Lisp objects off

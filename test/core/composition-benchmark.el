@@ -53,13 +53,20 @@
         (jank-profiler-enabled t))
     (dolist (sample '("中" "天地玄黄宇宙洪荒" "这是一次混合文字输入。ABC 123 "
                       "the quick brown fox jumps over the lazy dog " "Hello 👋 中文 "
-                      "中文👋文字" "中文👋🏽文字"))
+                      "中文👋文字" "中文👋🏽文字" varied))
       (save-window-excursion
         (with-temp-buffer
           (switch-to-buffer (current-buffer))
-          (let ((text (substring (apply #'concat
-                                       (make-list (1+ (/ 65536 (length sample))) sample))
-                                 0 65536)))
+          (let ((text (if (eq sample 'varied)
+                          (with-temp-buffer
+                            (dotimes (i 65536)
+                              (insert-char (if (< (% i 7) 2)
+                                               (+ ?a (% i 26))
+                                             (+ #x4e00 (% (* 7919 i) 20000)))))
+                            (buffer-string))
+                        (substring (apply #'concat
+                                          (make-list (1+ (/ 65536 (length sample))) sample))
+                                   0 65536))))
             (insert text)
             (goto-char 32769)
             (buffer-enable-undo)
@@ -74,5 +81,37 @@
                              (equal text (buffer-string)) (= (point) 32769))
                   (error "Long-line macro changed buffer or rebuilt a raw view"))
                 (princ (format "%.3f ms %S\n" ms sample))))))))))
+
+(defconst core-composition-source (expand-file-name load-file-name))
+
+(defun core-composition--tty-child ()
+  (let ((result
+         (condition-case err
+             (progn
+               (unless (and (not noninteractive) (null window-system)
+                            (eq (coding-system-base (terminal-coding-system)) 'utf-8))
+                 (error "Expected an interactive UTF-8 terminal"))
+               (with-temp-file (getenv "EMACS_TTY_REPORT")
+                 (let ((standard-output (current-buffer)))
+                   (core-benchmark-composition)))
+               "ok")
+           (error (error-message-string err)))))
+    (with-temp-file (getenv "EMACS_TTY_OUTPUT") (insert result))
+    (kill-emacs (if (equal result "ok") 0 1))))
+
+(defun core-benchmark-composition-tty ()
+  "Run the long-line macro with the interactive terminal shaper."
+  (load (expand-file-name "tty-layout.el" (file-name-directory core-composition-source))
+        nil t)
+  (let ((process-environment (copy-sequence process-environment))
+        (report (make-temp-file "tty-composition-")))
+    (unwind-protect
+        (progn
+          (setenv "EMACS_TTY_REPORT" report)
+          (core-tty-run core-composition-source "core-composition--tty-child")
+          (with-temp-buffer
+            (insert-file-contents report)
+            (princ (buffer-string))))
+      (delete-file report))))
 
 ;;; composition-benchmark.el ends here

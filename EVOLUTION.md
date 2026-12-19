@@ -7473,6 +7473,63 @@ The before and after executables and a checking build under ASan
 agreed on 18,560 composition queries covering edits, narrowing,
 inherited rules and lookback. No Elisp or Scheme migration is required.
 
+### Long-line composition in an interactive terminal
+
+Batch mode uses the initial frame. Even with UTF-8 terminal coding,
+it can run a Lisp shaper for each pair where the interactive terminal
+would use the native emoji table. Measure the two paths separately.
+The second command starts an 80 × 24 xterm-256color pseudo-terminal.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \\
+  -f core-benchmark-composition -f core-benchmark-composition-tty
+cmake --build --preset terminal --target check-tty-layout
+```
+
+The prefix scan records individual ASCII misses and checks non-ASCII
+pages of 128 characters for an absence of rules. Signed page tags
+distinguish empty pages from mixed ones and check the full page number
+on collisions. The 256 tags and 128 ASCII flags cost about 1.1 KiB of
+stack during the scan. Non-ASCII tables with a parent use ordinary
+lookup because the range API does not resolve inherited values.
+No cached answer survives a Lisp call, edit or subsequent query.
+
+The restricted pair matcher validates the entire class before accepting
+a hit. A known hit can bypass the first regexp match while retaining
+font selection, cache lookup and Lisp callbacks. Only an interactive
+UTF-8 terminal can skip shaping earlier pairs during the prefix scan.
+Both characters must be composable and the generated terminal table
+must recognize the pair. The reader can fetch the second scalar from
+the next run. Replaying the last pair preserves the preceding match
+that point queries can return. Unsupported rules still stop the scan.
+
+Compare e434ddd34b9 with this change on macOS arm64 using the same
+driver. Values are median milliseconds per 400 commands from three
+processes per version in ABBAAB order. The varied control interleaves
+Latin letters with Han characters drawn from a 20,000-character range.
+It caught a slowdown in an earlier per-character cache.
+
+| Line sample | Batch before → after | Interactive PTY before → after |
+| --- | ---: | ---: |
+| 中 | 5.122 → 4.511 | 8.126 → 11.872 |
+| 天地玄黄宇宙洪荒 | 56.454 → 26.889 | 62.648 → 34.823 |
+| Chinese, Latin and digits | 46.574 → 25.219 | 51.462 → 29.713 |
+| English | 18.508 → 17.067 | 22.831 → 20.528 |
+| Hello 👋 中文 | 45.198 → 42.635 | 50.288 → 46.978 |
+| 中文👋文字 | 83.252 → 70.993 | 87.320 → 75.457 |
+| 中文👋🏽文字 | 1256.011 → 1172.268 | 510.664 → 38.121 |
+| Varied Han and Latin | 45.285 → 24.601 | 49.937 → 28.387 |
+
+The first PTY sample slowed down. A separate run repeating only 中
+12 times per process gave a median of process medians of 8.117 → 7.277 ms
+over trials 2–12. The first-trial cost remains variable. These are
+command timings and do not measure visible latency. The scan remains
+linear. Batch shaping of modifier pairs still spends time in Lisp.
+
+Before and after results agreed for 18,560 batch queries, also checked
+under ASan, and 4,096 interactive PTY queries comparing bounds, first
+glyph and Lisp call counts. No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

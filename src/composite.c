@@ -987,12 +987,14 @@ static Lisp_Object composition_get_gstring_at (Lisp_Object, Lisp_Object,
    window where the characters are being displayed.  CH is the
    character that triggered the composition check.  If characters are
    successfully composed, return the composition as a glyph-string
-   object.  Otherwise return nil.  */
+   object.  Otherwise return nil.  MATCHED_PAIR means the caller has
+   already matched the entire regexp against two characters.  */
 
 static Lisp_Object
 autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 	       ptrdiff_t limit, struct window *win, struct face *face,
-	       Lisp_Object string, Lisp_Object direction, int ch)
+	       Lisp_Object string, Lisp_Object direction, int ch,
+               bool matched_pair)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object pos = make_fixnum (charpos);
@@ -1003,7 +1005,9 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 
   record_unwind_save_match_data ();
   re = AREF (rule, 0);
-  if (NILP (re))
+  if (matched_pair)
+    len = 2;
+  else if (NILP (re))
     len = 1;
   else if (! STRINGP (re))
     return unbind_to (count, Qnil);
@@ -1440,7 +1444,7 @@ composition_reseat_it (struct composition_it *cmp_it, ptrdiff_t charpos,
 	      if (XFIXNAT (AREF (elt, 1)) != cmp_it->lookback)
 		goto no_composition;
 	      lgstring = autocmp_chars (elt, charpos, bytepos, endpos,
-					w, face, string, direction, cmp_it->ch);
+					w, face, string, direction, cmp_it->ch, false);
 	      if (composition_gstring_p (lgstring))
 		break;
 	      lgstring = Qnil;
@@ -1488,7 +1492,7 @@ composition_reseat_it (struct composition_it *cmp_it, ptrdiff_t charpos,
 	  else
 	    direction = QR2L;
 	  lgstring = autocmp_chars (elt, cpos, bpos, charpos + 1, w, face,
-				    string, direction, cmp_it->ch);
+				    string, direction, cmp_it->ch, false);
 	  if (! composition_gstring_p (lgstring)
 	      || cpos + LGSTRING_CHAR_LEN (lgstring) - 1 != charpos)
 	    /* Composition failed or didn't cover the current
@@ -1647,59 +1651,132 @@ struct position_record
 };
 
 /* A common regexp-opt rule is a literal followed by a positive
-   character class, wrapped in a shy group.  Prove a mismatch only
+   character class, wrapped in a shy group.  Decide only
    for non-ASCII literals and ranges, with no alternative, lookback,
-   escapes or optional parts.  Leave every possible match to the
-   normal regexp and shaping path.  */
-static bool
-composition_pair_mismatch (Lisp_Object rules, const unsigned char *p, int width)
+   escapes or optional parts.  Reject the entire shortcut if
+   any part of the pattern is unsupported.  */
+enum pair_result { PAIR_UNKNOWN, PAIR_MISS, PAIR_MATCH };
+
+static enum pair_result
+composition_pair (Lisp_Object rules, const unsigned char *p, int width, int next)
 {
   Lisp_Object rule = XCAR (rules);
   if (width < 2 || !unicode_scalar_p (STRING_CHAR (p))
       || !NILP (XCDR (rules)) || !VECTORP (rule)
       || ASIZE (rule) != 3 || !EQ (AREF (rule, 1), make_fixnum (0)))
-    return false;
+    return PAIR_UNKNOWN;
   Lisp_Object re = AREF (rule, 0);
   if (!STRINGP (re) || !STRING_MULTIBYTE (re) || SBYTES (re) < width + 10)
-    return false;
+    return PAIR_UNKNOWN;
   const unsigned char *s = SDATA (re), *end = s + SBYTES (re) - 3;
   if (memcmp (s, "\\(?:", 4) || memcmp (s + 4, p, width)
       || s[4 + width] != '[' || memcmp (end, "]\\)", 3))
-    return false;
-  int next = STRING_CHAR (p + width);
+    return PAIR_UNKNOWN;
+  bool matches = false;
   if (!unicode_scalar_p (next))
-    return false;
+    return PAIR_UNKNOWN;
   s += 5 + width;
   while (s < end)
     {
       if (*s < 0x80)
-        return false;
+        return PAIR_UNKNOWN;
       int lo = STRING_CHAR (s), hi = lo;
       s += BYTES_BY_CHAR_HEAD (*s);
       if (s < end && *s == '-')
         {
           ++s;
           if (s == end || *s < 0x80)
-            return false;
+            return PAIR_UNKNOWN;
           hi = STRING_CHAR (s);
           s += BYTES_BY_CHAR_HEAD (*s);
         }
-      if (!unicode_scalar_p (lo) || !unicode_scalar_p (hi) || hi < lo
-          || (lo <= next && next <= hi))
-        return false;
+      if (!unicode_scalar_p (lo) || !unicode_scalar_p (hi) || hi < lo)
+        return PAIR_UNKNOWN;
+      matches |= lo <= next && next <= hi;
     }
-  return s == end;
+  return s != end ? PAIR_UNKNOWN : matches ? PAIR_MATCH : PAIR_MISS;
 }
 
-/* A point query need only rewind as far as the first possible trigger.
-   Check the live table on every query, including inherited rules.
-   No Lisp composition function runs here.  Bound comparisons to one
-   scalar-aligned buffer run at a time.  */
-static ptrdiff_t
-composition_first_trigger (struct text_reader *reader, ptrdiff_t head,
-                           ptrdiff_t end)
+/* The prefix scan runs no Lisp.  Remember one verified native pair
+   until the scan ends, including its exact rule list.  */
+struct native_pair
 {
-  ptrdiff_t pos = head;
+  int base, tail;
+  Lisp_Object rules;
+};
+
+static enum pair_result
+composition_prefix_pair (struct native_pair *cached, struct window *w,
+                         Lisp_Object rules, const unsigned char *p, int width,
+                         int c, int next)
+{
+#ifdef EMACS_CORE
+  if (c == cached->base && next == cached->tail && EQ (rules, cached->rules))
+    return PAIR_MATCH;
+#endif
+  enum pair_result result = composition_pair (rules, p, width, next);
+  if (result != PAIR_MATCH)
+    return result;
+#ifdef EMACS_CORE
+  unsigned pair[] = { c, next };
+  if (utf8_terminal_p (XFRAME (w->frame)) && char_composable_p (c)
+      && char_composable_p (next) && emacs_tty_emoji_length (pair, 2) == 2)
+    {
+      *cached = (struct native_pair) { c, next, rules };
+      return PAIR_MATCH;
+    }
+#endif
+  return PAIR_UNKNOWN;
+}
+
+/* Stack-local to a callback-free scan.  ASCII shares one dense page,
+   so remember individual misses there.  For other scalars, remember
+   pages with no rules, bounded to one char-table leaf per probe.  */
+struct composition_rules
+{
+  Lisp_Object table;
+  int pages[256];
+  bool ascii_absent[128];
+};
+
+static inline Lisp_Object
+composition_scan_rules (struct composition_rules *scan, int c)
+{
+  Lisp_Object table = scan->table;
+  if (ASCII_CHAR_P (c))
+    {
+      if (scan->ascii_absent[c])
+        return Qnil;
+      Lisp_Object rules = CHAR_TABLE_REF_ASCII (table, c);
+      scan->ascii_absent[c] = !CONSP (rules);
+      return rules;
+    }
+
+  enum { page_size = 1 << CHARTAB_SIZE_BITS_3 };
+  int page = c / page_size;
+  int *slot = &scan->pages[page % ARRAYELTS (scan->pages)];
+  /* Positive tags skip empty pages.  Negative tags avoid repeating
+     range probes on mixed pages.  Range lookup ignores parents.  */
+  if (*slot == page + 1)
+    return Qnil;
+  if (*slot == -page - 1 || !NILP (XCHAR_TABLE (table)->parent))
+    return char_table_ref (table, c);
+  int from = page * page_size, to = from + page_size - 1;
+  Lisp_Object rules = char_table_ref_and_range (table, c, &from, &to);
+  *slot = !CONSP (rules) && to - from == page_size - 1 ? page + 1 : -page - 1;
+  return rules;
+}
+
+/* Check the live table, including inherited rules, on each point query.
+   No Lisp runs during this scan.  Only native terminal pairs can be
+   consumed without calling the shaper.  A pair may straddle two runs.  */
+static ptrdiff_t
+composition_rewind_limit (struct text_reader *reader, ptrdiff_t head,
+                           ptrdiff_t end, struct window *w)
+{
+  ptrdiff_t pos = head, last_pair = -1;
+  struct composition_rules scan = { .table = Vcomposition_function_table };
+  struct native_pair cached = { -1, -1, Qnil };
   for (ptrdiff_t byte = CHAR_TO_BYTE (head); byte < end; )
     {
       const unsigned char *p = text_reader_at (reader, byte);
@@ -1709,11 +1786,35 @@ composition_first_trigger (struct text_reader *reader, ptrdiff_t head,
         {
           int c = STRING_CHAR (p);
           int width = BYTES_BY_CHAR_HEAD (*p);
-          Lisp_Object rules = CHAR_TABLE_REF (Vcomposition_function_table, c);
+          Lisp_Object rules = composition_scan_rules (&scan, c);
           if (CONSP (rules))
             {
-              if (limit - p <= width || !composition_pair_mismatch (rules, p, width))
-                return pos;
+              if (limit - p == width && stop == end)
+                return last_pair < 0 ? pos : last_pair;
+              const unsigned char *q = (limit - p == width
+                                        ? text_reader_at (reader, stop)
+                                        : p + width);
+              enum pair_result result
+                = composition_prefix_pair (&cached, w, rules, p, width,
+                                           c, STRING_CHAR (q));
+              if (result == PAIR_UNKNOWN)
+                return last_pair < 0 ? pos : last_pair;
+              if (result == PAIR_MATCH)
+                {
+                  /* The forward search can return its last successful
+                     composition even when it ends before point.  Replay
+                     that pair and everything after it normally.  */
+                  last_pair = pos;
+                  pos += 2;
+                  int suffix = BYTES_BY_CHAR_HEAD (*q);
+                  if (limit - p == width)
+                    {
+                      stop += suffix;
+                      break;
+                    }
+                  p += width + suffix;
+                  continue;
+                }
               /* Even identical triggers can have different successors.  */
               p += width;
               ++pos;
@@ -1729,7 +1830,7 @@ composition_first_trigger (struct text_reader *reader, ptrdiff_t head,
         }
       byte = stop;
     }
-  return pos;
+  return last_pair < 0 ? pos : last_pair;
 }
 
 /* Similar to find_composition, but find an automatic composition instead.
@@ -1898,11 +1999,11 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 	}
 
       /* HEAD still bounds lookback.  A rule may start before its
-         trigger, even in another leaf.  Only skip trigger-free text
-         for a point query, never for a directional search.  */
+         trigger, even in another leaf.  Only shorten the rewind for
+         a point query, never for a directional search.  */
       if (NILP (string) && limit == pos && cur.pos == pos && pos - head >= 64
           && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
-        rewind_limit = composition_first_trigger (&reader, head, cur.pos_byte);
+        rewind_limit = composition_rewind_limit (&reader, head, cur.pos_byte, w);
 
       /* Rewind back to the position where we can safely search
 	 forward for compositions.  It is assured that the character
@@ -1945,10 +2046,24 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 		  for (check = cur; check_pos < check.pos; )
 		    composition_previous (&reader, string, &check.pos,
                                           &check.pos_byte);
+                  /* An exact pair still needs the ordinary font, cache
+                     and Lisp decisions.  Only the regexp work is known.  */
+                  bool matched_pair = false;
+                  if (NILP (string) && check_pos == cur.pos && cur.pos + 1 < tail
+                      && c >= 0x80 && !NILP (BVAR (current_buffer,
+                                                   enable_multibyte_characters)))
+                    {
+                      const unsigned char *p = text_reader_at (&reader, cur.pos_byte);
+                      int width = BYTES_BY_CHAR_HEAD (*p);
+                      if (cur.pos_byte + width < reader.end)
+                        matched_pair = (composition_pair (val, p, width,
+                                                          STRING_CHAR (p + width))
+                                        == PAIR_MATCH);
+                    }
                   struct buffer *source = current_buffer;
                   modiff_count tick = MODIFF;
 		  *gstring = autocmp_chars (elt, check.pos, check.pos_byte,
-					    tail, w, NULL, string, Qnil, c);
+					    tail, w, NULL, string, Qnil, c, matched_pair);
 		  reader = storage_reader_for (current_buffer);
                   if (!NILP (*gstring))
                     {

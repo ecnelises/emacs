@@ -223,6 +223,49 @@
         (should (equal (take 2 (find-composition 130)) '(128 130)))
         (should (internal--buffer-view-deferred-p t))))))
 
+(ert-deftest core-cjk-pair-callbacks ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((auto-composition-mode t)
+             (composition-function-table (make-char-table nil))
+             (calls nil)
+             (auto-composition-function
+              (lambda (_fn from to font string _direction)
+                (push from calls)
+                (composition-get-gstring from to font string))))
+        (insert (make-string 70 ?甲) "界丁甲界七甲界一")
+        (internal--buffer-snapshot)
+        (aset composition-function-table ?界 (list ["\\(?:界[一丁-七]\\)" 0 ignore]))
+        (should (equal (take 2 (find-composition 78)) '(77 79)))
+        (should (equal calls '(77 74 71)))
+        ;; A previous negative lookup must not hide a new trigger.
+        (aset composition-function-table ?甲 (list ["甲界" 0 ignore]))
+        (should (equal (take 2 (find-composition 77)) '(76 78)))
+        (should (internal--buffer-view-deferred-p t))))))
+
+(ert-deftest core-cjk-composition-page-boundaries ()
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((auto-composition-mode t)
+            (composition-function-table (make-char-table nil))
+            (auto-composition-function
+             (lambda (_fn from to font string _direction)
+               (composition-get-gstring from to font string))))
+        ;; Pages 0x4e00 and 0xce00 share a cache slot.  An empty page
+        ;; must never hide a rule at the end of the other page.
+        (dolist (trigger '(#x4e00 #x4e7f #xce00 #xce7f))
+          (erase-buffer)
+          (insert (make-string 128 #x4e01) #xce01 #x4e01 trigger ?x)
+          (internal--buffer-snapshot)
+          (aset composition-function-table trigger
+                (list (vector (string trigger ?x) 0 'ignore)))
+          (should (equal (take 2 (find-composition 132)) '(131 133)))
+          (aset composition-function-table trigger nil)
+          (should-not (find-composition 132))
+          (should (internal--buffer-view-deferred-p t)))))))
+
 (ert-deftest core-cjk-bidi-line-boundaries ()
   (dolist (layout '(raw rope mixed))
     (with-temp-buffer
