@@ -9133,8 +9133,8 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
   ASET (result, 10, s.sgr_mouse ? Qt : Qnil);
   /* Only nontrivial cells need a map from scalar offsets to columns.
      Bind this to the actual painted row, not a newer PTY revision.  */
-  Lisp_Object maps = s.mouse && NILP (history) ? make_nil_vector (s.rows) : Qnil;
-  ASET (result, 11, maps);
+  Lisp_Object maps = Qnil;
+  int edges[512 * 10 + 1];
   unsigned char data[512 * 10 * 4];
   for (int y = -back; y < s.rows; ++y)
     {
@@ -9157,7 +9157,8 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
         }
       int chars = 0, bytes = 0, start = 0;
       unsigned style = 0;
-      Lisp_Object spans = Qnil, cells = Qnil;
+      Lisp_Object spans = Qnil;
+      bool complex_row = false;
       for (int x = 0; x <= end; ++x)
         {
           if (y == s.y && x == min (s.x, end))
@@ -9174,17 +9175,39 @@ FULL includes clean rows.  HISTORY also includes retained lines.  */)
             }
           if (x == end)
             break;
-          if (!NILP (maps) && (row[x].width > 1 || row[x].count > 1))
-            cells = Fcons (list4i (chars, chars + row[x].count, x, row[x].width),
-                           cells);
-          chars += row[x].count ? row[x].count : 1;
+          /* The base consumes the whole cell.  Marks end at the same
+             boundary even if shaping splits them across glyphs.  */
+          int count = max (1, row[x].count);
+          if (NILP (history) && (row[x].width > 1 || count > 1))
+            {
+              if (!complex_row)
+                for (int i = 0; i < chars; ++i)
+                  edges[i] = i;
+              complex_row = true;
+              edges[chars] = x;
+              for (int j = 1; j <= count; ++j)
+                edges[chars + j] = x + row[x].width;
+            }
+          else if (complex_row)
+            edges[chars + 1] = x + 1;
+          chars += count;
           if (!row[x].count)
             data[bytes++] = ' ';
           for (int j = 0; j < row[x].count; ++j)
             bytes += CHAR_STRING (row[x].text[j], data + bytes);
         }
-      if (!NILP (cells))
-        ASET (maps, y, cells);
+      if (complex_row)
+        {
+          if (NILP (maps))
+            {
+              maps = make_nil_vector (s.rows);
+              ASET (result, 11, maps);
+            }
+          Lisp_Object cells = make_nil_vector (chars + 1);
+          for (int i = 0; i <= chars; ++i)
+            ASET (cells, i, make_fixnum (edges[i]));
+          ASET (maps, y, cells);
+        }
       ASET (rows, back + y, Fcons (make_multibyte_string ((char *) data, chars, bytes),
                                   spans));
     }

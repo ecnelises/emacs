@@ -157,6 +157,8 @@ struct emacs_scene emacs_plan_run (const struct emacs_run *run);
    cells.  For a tab, X is relative to the logical line origin.
    ADVANCE is at least one logical pixel.  */
 int emacs_row_height (double height, int row);
+int emacs_grid_capacity (int pixels, double advance);
+int emacs_grid_span (double advance, int start, int end, int *offset);
 int emacs_cell_width (double advance, double *remainder);
 int emacs_tab_width (int64_t x, int columns, double advance, double *remainder);
 

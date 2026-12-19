@@ -281,6 +281,18 @@ main (void)
   CHECK (emacs_tab_width (-9, 8, 1, &remainder) == 1);
   CHECK (emacs_tab_width (INT64_C (4294967298), 8, 1, &remainder) == 6);
   int x = 0;
+  CHECK (emacs_grid_capacity (74, 7.45) == 9);
+  CHECK (emacs_grid_capacity (75, 7.45) == 10);
+  CHECK (emacs_grid_capacity (74, 7.44) == 10);
+  for (int i = 0; i < 510; ++i)
+    {
+      int offset, next;
+      int wide = emacs_grid_span (7.25, i, i + 2, &offset);
+      int first = emacs_grid_span (7.25, i, i + 1, &next);
+      CHECK (offset == next && offset >= -128 && offset <= 128);
+      CHECK (wide == first + emacs_grid_span (7.25, i + 1, i + 2, &next));
+      CHECK (emacs_grid_span (7.25, i, i, &next) == 0);
+    }
   /* One third is inexact even in double.  Snapping the accumulated
      boundary must recover every complete group of three.  */
   for (int i = 1; i <= 30000; ++i)

@@ -12,6 +12,8 @@
 (declare-function internal--vt-feed "process.c" (screen bytes))
 (declare-function internal--vt-snapshot "process.c" (screen &optional full history))
 
+(declare-function internal--vt-grid-size "xdisp.c" (window))
+(defvar native-terminal--grid)
 (defvar-local native-terminal--root nil)
 (defvar-local native-terminal--screen nil)
 (defvar-local native-terminal--owner nil)
@@ -64,19 +66,17 @@
         (goto-char pt)
         (let* ((index (- pt (line-beginning-position)))
                (cells (get-text-property pt 'native-terminal-cells))
-               ;; Stored in descending order.  Only the last complex
-               ;; cell at or before the hit affects the column.
-               (cell (seq-find (lambda (entry) (<= (car entry) index)) cells))
                (dx (car-safe (posn-object-x-y position)))
                (width (car-safe (posn-object-width-height position)))
-               (col (cond
-                     ((not cell) index)
-                     ((>= index (nth 1 cell))
-                      (+ (nth 2 cell) (nth 3 cell) (- index (nth 1 cell))))
-                     ((and (= (nth 3 cell) 2) dx width (> width 1)
-                           (>= (* 2 dx) width))
-                      (1+ (nth 2 cell)))
-                     (t (nth 2 cell)))))
+               (col index))
+          (when cells
+            (let ((end (aref cells (1+ index))))
+              (while (and (> index 0) (= (aref cells index) end))
+                (setq index (1- index)))
+              (setq col (aref cells index))
+              (when (and (= (- end col) 2) dx width (> width 1)
+                         (>= (* 2 dx) width))
+                (setq col (1+ col)))))
           (cons (1+ col) (line-number-at-pos)))))))
 
 (defun native-terminal--mouse-bytes (code cell release sgr)
@@ -215,8 +215,10 @@
 
 (defun native-terminal--dimensions (window)
   ;; Reserve the wrap column for frames without a fringe.
-  (cons (max 2 (min 512 (1- (window-body-width window))))
-        (max 1 (min 256 (window-body-height window)))))
+  (let ((grid (and (display-graphic-p (window-frame window))
+                   (internal--vt-grid-size window))))
+    (cons (max 2 (min 512 (1- (or (car grid) (window-body-width window)))))
+          (max 1 (min 256 (or (cdr grid) (window-body-height window)))))))
 
 (defun native-terminal--resize (_process windows)
   (when (and native-terminal--screen windows)
@@ -272,7 +274,8 @@
 (defun native-terminal-copy ()
   "Freeze the screen and recent history for ordinary Emacs search and copy."
   (interactive)
-  (setq native-terminal--copy t truncate-lines nil)
+  (setq native-terminal--copy t truncate-lines nil
+        native-terminal--grid nil bidi-display-reordering t)
   (use-local-map native-terminal-copy-map)
   (setq mode-name "Terminal Copy")
   (native-terminal--paint t)
@@ -283,7 +286,8 @@
 (defun native-terminal-resume ()
   "Return to the current live screen."
   (interactive)
-  (setq native-terminal--copy nil truncate-lines t)
+  (setq native-terminal--copy nil truncate-lines t
+        native-terminal--grid t bidi-display-reordering nil)
   (use-local-map native-terminal-mode-map)
   (setq mode-name "Terminal")
   (native-terminal--paint t))
@@ -308,7 +312,10 @@
   ;; Only override precision scrolling while a child requests tracking.
   (setq-local emulation-mode-map-alists
               (cons 'native-terminal--mouse-bindings emulation-mode-map-alists))
-  (setq-local truncate-lines t
+  (setq-local native-terminal--grid t
+              bidi-display-reordering nil
+              line-spacing nil
+              truncate-lines t
               buffer-read-only t
               scroll-margin 0
               show-trailing-whitespace nil

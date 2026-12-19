@@ -2850,6 +2850,9 @@ struct it
      Valid only when continuing from cell_end_x on the same row.  */
   double cell_remainder;
   int cell_end_x;
+  /* Live PTY grid.  Cache only positions, never a borrowed row.  */
+  bool terminal_grid;
+  ptrdiff_t grid_beg, grid_end;
 #endif
 
   /* Pixel position within a display line with a wrap prefix.  Updated

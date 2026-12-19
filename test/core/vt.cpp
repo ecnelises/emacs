@@ -97,6 +97,8 @@ main ()
     feed (t, "\033[?1002;1006h\033[?1000l");
     auto s = emacs_vt_state (t.get ());
     assert (s.mouse == 1002 && s.sgr_mouse);
+    for (int y = 0; y < 4; ++y)
+      assert (!emacs_vt_row (t.get (), y, true));
     feed (t, "\033[?1002l\033[?1000h");
     assert (emacs_vt_state (t.get ()).mouse == 1000);
     feed (t, "\033c");

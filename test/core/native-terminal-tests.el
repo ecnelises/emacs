@@ -55,6 +55,36 @@
       (accept-process-output process 0.05))
     (should (funcall predicate))))
 
+(defun native-terminal-test--exit (proc)
+  ;; SIGCHLD alone does not imply that the final filter has run.
+  (native-terminal-test--wait proc (lambda () (not (process-live-p proc))))
+  (while (accept-process-output proc 0.01)))
+
+(ert-deftest native-terminal-flood-exit ()
+  (save-window-excursion
+    (let* ((buffer (native-terminal "/bin/sh"))
+           (proc (get-buffer-process buffer))
+           (filter (process-filter proc))
+           chunks)
+      (unwind-protect
+          (progn
+            (set-process-filter proc (lambda (p bytes)
+                                       (push bytes chunks)
+                                       (funcall filter p bytes)))
+            (native-terminal--send
+             "awk 'BEGIN {for(i=0;i<10000;i++)print i,\"xyz\"}'; exit 7\r")
+            (native-terminal-test--exit proc)
+            (should (= (process-exit-status proc) 7))
+            (should (string-search
+                     (mapconcat (lambda (i) (format "%d xyz\r\n" i))
+                                (number-sequence 0 9999) "")
+                     (apply #'concat (nreverse chunks))))
+            ;; No explicit paint.  The sentinel must publish the final row.
+            (should-not native-terminal--timer)
+            (should (string-match-p "9999 xyz" (buffer-string))))
+        (when (process-live-p proc) (delete-process proc))
+        (kill-buffer buffer)))))
+
 (ert-deftest native-terminal-local-pty ()
   (save-window-excursion
     (let* ((buffer (native-terminal "/bin/sh"))
@@ -63,7 +93,7 @@
           (progn
             (should (process-tty-name proc))
             (native-terminal--send "printf '\\033[32mPTY-%s\\033[0m\\n' '中文'; stty size; exit 7\r")
-            (native-terminal-test--wait proc (lambda () (not (process-live-p proc))))
+            (native-terminal-test--exit proc)
             (should (= (process-exit-status proc) 7))
             (native-terminal--paint t)
             (goto-char 1)
@@ -92,7 +122,7 @@
             (execute-kbd-macro (kbd "C-c C-j"))
             (let ((frozen (buffer-string)))
               (native-terminal--send "printf 'LIVE-%s' OK; exit 0\r")
-              (native-terminal-test--wait proc (lambda () (not (process-live-p proc))))
+              (native-terminal-test--exit proc)
               (should (equal frozen (buffer-string))))
             (execute-kbd-macro (kbd "C-c C-k"))
             (should (string-match-p "LIVE-OK" (buffer-string))))
@@ -168,6 +198,52 @@
           (should (equal-including-properties (buffer-string) text))
           (should (= cursor (point))))))))
 
+(ert-deftest native-terminal-grid ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (native-terminal-mode)
+      (setq native-terminal--screen (internal--vt-size nil 36 5))
+      (internal--vt-feed native-terminal--screen
+                         (encode-coding-string
+                          "aaaaaaZ\r\na界é👋🏽Z\r\n\e[1mWWiiii\e[0mZ\r\n" 'utf-8))
+      (native-terminal--paint t)
+      (let ((inhibit-read-only t))
+        (add-face-text-property 75 81 '(:family "Helvetica" :height 165)))
+      (redraw-frame)
+      (redisplay t)
+      (let* ((xy (lambda (pos) (posn-x-y (posn-at-point pos))))
+             (x (car (funcall xy 7)))
+             (h (cdr (funcall xy 38))))
+        (should (> x 0))
+        (dolist (pos '(44 81))
+          (let ((hit (funcall xy pos)))
+            (should (= x (car hit)))
+            (should (= pos (posn-point (posn-at-x-y (1+ x) (+ 2 (cdr hit))))))))
+        (should (<= (abs (- (* 2 h) (cdr (funcall xy 75)))) 1))
+        (should (<= (abs (- (* 3 h) (cdr (funcall xy 112)))) 2))
+        ;; The parser may have already reused the row while a paint is pending.
+        (internal--vt-feed native-terminal--screen "\e[2;1H123456Z")
+        (garbage-collect)
+        (should (equal (native-terminal--cell (posn-at-point 44)) '(7 . 2)))
+        (should (= x (car (funcall xy 44))))
+        (native-terminal--paint)
+        (redisplay t)
+        (when (fboundp 'core-cocoa-text-pixels)
+          (let ((update (secure-hash 'sha256 (core-cocoa-text-pixels))))
+            (redraw-frame)
+            (redisplay t)
+            (should (equal update (secure-hash 'sha256 (core-cocoa-text-pixels))))))
+        (should-not (get-text-property 38 'native-terminal-cells))
+        (should (= x (car (funcall xy 44))))
+        (native-terminal-copy)
+        (should-not native-terminal--grid)
+        (native-terminal-resume)
+        (redisplay t)
+        (should (= x (car (funcall xy 44))))))))
+
 (ert-deftest native-terminal-mouse-cells ()
   (save-window-excursion
     (with-temp-buffer
@@ -177,7 +253,9 @@
       (internal--vt-feed native-terminal--screen
                          (encode-coding-string "a界é👋🏽Z\r\nK" 'utf-8))
       (native-terminal--paint t)
-      ;; Enabling tracking must publish maps for previously clean rows.
+      ;; Even before tracking starts the same map drives graphical layout.
+      (should (equal (get-text-property 1 'native-terminal-cells)
+                     [0 1 3 4 4 6 6 7 8 9 10 11 12]))
       (internal--vt-feed native-terminal--screen "\e[?1002;1006h")
       (native-terminal--paint)
       (let ((at (lambda (p dx)

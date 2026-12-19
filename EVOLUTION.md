@@ -5204,9 +5204,9 @@ column count so wide characters move intact without padding the
 preceding line. Copy mode joins these rows for search and preserves
 explicit spaces and hard line breaks. The alternate screen stays
 on a fixed grid and clips on resize. The cursor takes priority if
-content below it no longer fits. The
-renderer uses ordinary buffer text, so proportional fonts, fallback
-advances and complex emoji may misalign. Prefer a monospaced face.
+content below it no longer fits. The [graphical grid](#native-terminal-grid)
+uses fixed columns. Prefer a monospaced frame font to keep ink within
+those columns.
 
 **Checks.** Run `core.vt` and `editor.native-terminal` with CTest.
 The replay covers every byte split in a mixed stream and 20,000
@@ -5269,6 +5269,53 @@ timer coalescing, redisplay and presentation. The graphical checks use
 synthetic mouse events and a real PTY. A separate Cocoa check used
 the actual glyph position following Han text and a combining accent
 with precision scrolling enabled. No user keymap migration is needed.
+
+### Native terminal grid
+
+The live graphical view uses the frame font's space and line advances
+for both PTY capacity and redisplay. Display Scene computes each span
+from its absolute column edges, retaining the subpixel phase for ink.
+A fallback font can change the ink without moving later columns.
+The view preserves PTY order and disables extra line spacing. Copy mode
+restores ordinary text layout and bidirectional ordering.
+
+Changed rows carry owned scalar-to-column boundaries when they contain
+wide or multi-scalar cells. The base consumes the cell and subsequent
+marks have equal end boundaries. Plain rows use the identity mapping.
+Drawing and mouse hits use the same published row even when output has
+already advanced. Enabling mouse reports no longer dirties clean rows.
+The private snapshot slot 11 now contains optional per-row boundary
+vectors instead of lists of exceptional spans. Internal consumers should
+read column `i` with `(aref edges i)` for scalar offset `i`, using `i` when
+the row has no vector. Public commands and key bindings are unchanged.
+
+The graphical test compares mixed Han, combining, emoji, bold and
+proportional runs to an ASCII reference row. It checks hit testing,
+pending output across GC, incremental versus full redraw pixels and
+resuming from copy mode. Separate runs checked the default font and
+Menlo at 12.5 and 17. The view still materializes buffer text and uses
+the existing glyph matrix. Ink can overhang a cell and the child's
+emoji width policy can differ. TTY rendering uses the host terminal.
+
+**Concurrent output.** Load `test/core/native-terminal-benchmark.el` in
+a fresh graphical editor with `-Q`. Run `(core-native-terminal-flood)`
+five times per backend. The lower window runs a local shell printing
+100,000 mixed UTF-8 lines. The upper window warms up with one edit,
+then schedules an insertion every 8 ms. A missed slot is counted and
+skipped. Time runs from the scheduled deadline through redisplay return.
+Read remaining PTY output after child exit before checking the last line.
+A separate regression checks all 10,000 consecutive numbered lines at
+the filter and the last row published by the sentinel.
+
+| macOS arm64 | Median run P50 | Median run P95 | Worst sample | Missed slots across five runs |
+| --- | ---: | ---: | ---: | ---: |
+| Cocoa | 1.79 ms | 7.08 ms | 10.24 ms | 5 |
+| Metal requested (`EMACS_COCOA_METAL=1`) | 1.55 ms | 6.16 ms | 9.81 ms | 2 |
+
+Each run sampled 30–43 edits. An earlier cold Metal run reached 269 ms.
+The warm-up excludes first use and the source of that stall remains
+unresolved. These short samples do not establish backend rankings,
+physical input latency, visible presentation time or sustained 120 Hz.
 
 ### Native terminal design and remaining work
 

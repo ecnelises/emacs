@@ -355,9 +355,6 @@ struct emacs_vt
 	      break;
 	    case 1000:
 	    case 1002:
-	      if (on && !mouse)
-		for (auto &r : grid ().lines)
-		  r.dirty = true;
 	      if (on || mouse == args[i])
 		mouse = on ? args[i] : 0;
 	      break;

@@ -3326,6 +3326,9 @@ init_iterator (struct it *it, struct window *w,
   it->current.overlay_string_index = -1;
   it->current.dpvec_index = -1;
   it->base_face_id = remapped_base_face_id;
+#ifdef EMACS_CORE
+  it->terminal_grid = base_face_id == DEFAULT_FACE_ID && !NILP (Vnative_terminal_grid);
+#endif
   IT_STRING_CHARPOS (*it) = IT_STRING_BYTEPOS (*it) = -1;
   it->paragraph_embedding = L2R;
   it->bidi_it.w = w;
@@ -33807,6 +33810,73 @@ produce_glyphless_glyph (struct it *it, bool for_no_font, Lisp_Object acronym)
     } while (false)
 
 #ifdef EMACS_CORE
+static double
+terminal_grid_advance (struct font *font)
+{
+  return font->cell_advance >= 1 ? font->cell_advance : max (1, font->space_width);
+}
+
+static double
+terminal_grid_height (struct font *font)
+{
+  return font->line_advance >= 1 ? font->line_advance : max (1, font->height);
+}
+
+DEFUN ("internal--vt-grid-size", Finternal__vt_grid_size, Sinternal__vt_grid_size, 1, 1, 0,
+       doc: /* Return the graphical PTY capacity of WINDOW in columns and rows.  */)
+  (Lisp_Object window)
+{
+  struct window *w = decode_live_window (window);
+  struct frame *f = WINDOW_XFRAME (w);
+  if (!FRAME_WINDOW_P (f) || !FRAME_FONT (f))
+    return Qnil;
+  struct font *font = FRAME_FONT (f);
+  int cols = emacs_grid_capacity (window_body_width (w, WINDOW_BODY_IN_PIXELS),
+                                  terminal_grid_advance (font));
+  int rows = emacs_grid_capacity (window_body_height (w, WINDOW_BODY_IN_PIXELS),
+                                  terminal_grid_height (font));
+  return Fcons (make_fixnum (cols), make_fixnum (rows));
+}
+
+/* Keep ink metrics from the actual font, but use the published PTY row
+   for logical geometry.  Never consult the live process during redisplay.  */
+static bool
+layout_terminal_grid (struct it *it, int *offset)
+{
+  if (it->area != TEXT_AREA || !BUFFERP (it->object) || !FRAME_FONT (it->f))
+    return false;
+  ptrdiff_t pos = IT_CHARPOS (*it);
+  if (pos < BEGV || pos >= ZV)
+    return false;
+  if (pos < it->grid_beg || pos >= it->grid_end)
+    {
+      it->grid_beg = find_newline_no_quit (pos, -1, -1, NULL);
+      it->grid_end = find_newline_no_quit (pos, -1, 1, NULL);
+    }
+  ptrdiff_t start = pos - it->grid_beg;
+  ptrdiff_t end = start + (it->what == IT_COMPOSITION ? it->cmp_it.nchars : 1);
+  if (start < 0 || end <= start || end > 5120)
+    return false;
+  Lisp_Object cells = Fget_text_property (make_fixnum (pos), Qnative_terminal_cells,
+                                          it->object);
+  if (VECTORP (cells) && end < ASIZE (cells))
+    {
+      Lisp_Object a = AREF (cells, start), b = AREF (cells, end);
+      if (!RANGED_FIXNUMP (0, a, 512) || !RANGED_FIXNUMP (XFIXNUM (a), b, 512))
+        return false;
+      start = XFIXNUM (a);
+      end = XFIXNUM (b);
+    }
+  double advance = terminal_grid_advance (FRAME_FONT (it->f));
+  if (advance * (end - start) >= SHRT_MAX)
+    return false;
+  int width = emacs_grid_span (advance, start, end, offset);
+  if (it->glyph_row && width < it->pixel_width)
+    it->glyph_row->contains_overlapping_glyphs_p = true;
+  it->pixel_width = width;
+  return true;
+}
+
 /* A reversed row grows leftward.  The left edge of its new cell is
    the reflected end boundary, not the start boundary.  */
 static int
@@ -34002,6 +34072,14 @@ gui_produce_glyphs (struct it *it)
                 it->pixel_width *= factor;
             }
 #ifdef EMACS_CORE
+          else if (it->terminal_grid && layout_terminal_grid (it, &subpixel_x))
+            {
+              if (pcm)
+                {
+                  pcm->width = it->pixel_width;
+                  font_include_subpixel_shift (pcm, subpixel_x);
+                }
+            }
 	  else if (font->cell_advance && pcm && it->area == TEXT_AREA
 		   && pcm->advance >= 1 && pcm->advance < SHRT_MAX)
 	    {
@@ -34578,8 +34656,12 @@ gui_produce_glyphs (struct it *it)
       if (it->descent < 0)
 	it->descent = 0;
 
+#ifdef EMACS_CORE
+      if (it->terminal_grid)
+        layout_terminal_grid (it, &subpixel_x);
+#endif
       if (it->glyph_row && cmp->glyph_len > 0)
-	append_composite_glyph (it, 0);
+	append_composite_glyph (it, subpixel_x);
     }
   else if (it->what == IT_COMPOSITION)
     {
@@ -34634,6 +34716,10 @@ gui_produce_glyphs (struct it *it)
       if (it->descent < 0)
 	it->descent = 0;
 
+#ifdef EMACS_CORE
+      if (it->terminal_grid && layout_terminal_grid (it, &subpixel_x))
+        fractional = false;
+#endif
       if (it->glyph_row)
 	append_composite_glyph (it, subpixel_x);
     }
@@ -34677,6 +34763,16 @@ gui_produce_glyphs (struct it *it)
           if (height > it->ascent)
             it->descent = height - it->ascent;
         }
+    }
+#endif
+#ifdef EMACS_CORE
+  if (it->terminal_grid && it->area == TEXT_AREA && BUFFERP (it->object)
+      && FRAME_FONT (it->f))
+    {
+      struct font *base = FRAME_FONT (it->f);
+      int height = emacs_row_height (terminal_grid_height (base), it->vpos);
+      it->ascent = min (height, FONT_BASE (base));
+      it->descent = height - it->ascent;
     }
 #endif
   if (extra_line_spacing > 0)
@@ -38560,6 +38656,15 @@ gui_union_rectangles (const Emacs_Rectangle *a, const Emacs_Rectangle *b,
 void
 syms_of_xdisp (void)
 {
+#ifdef EMACS_CORE
+  DEFSYM (Qnative_terminal_cells, "native-terminal-cells");
+  DEFVAR_LISP ("native-terminal--grid", Vnative_terminal_grid,
+               doc: /* Non-nil in buffers displaying live PTY cells.  */);
+  Vnative_terminal_grid = Qnil;
+# ifdef HAVE_WINDOW_SYSTEM
+  defsubr (&Sinternal__vt_grid_size);
+# endif
+#endif
   Vwith_echo_area_save_vector = Qnil;
   staticpro (&Vwith_echo_area_save_vector);
 

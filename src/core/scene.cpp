@@ -242,7 +242,7 @@ emacs_glyph_phase
 emacs_glyph_phase_for (int offset, double scale)
 {
   double units = std::floor (offset * scale + 0.5);
-  int pixel = static_cast<int> (std::floor (units / EMACS_GLYPH_PHASES));
+  int pixel = static_cast<int> (std::floor (units / int (EMACS_GLYPH_PHASES)));
   return {pixel, static_cast<unsigned> (units - EMACS_GLYPH_PHASES * pixel)};
 }
 
@@ -255,6 +255,26 @@ emacs_row_height (double height, int row)
     return 0;
   double y = height * row;
   return static_cast<int> (std::floor (y + height + 0.5) - std::floor (y + 0.5));
+}
+
+// Use absolute edges so partial redisplay and measurement starting in
+// the middle of a terminal row never depend on earlier glyph runs.
+int
+emacs_grid_span (double advance, int start, int end, int *offset)
+{
+  double x = advance * start;
+  double left = std::floor (x + 0.5);
+  *offset = std::lround ((x - left) * 256);
+  return static_cast<int> (std::floor (advance * end + 0.5) - left);
+}
+
+int
+emacs_grid_capacity (int pixels, double advance)
+{
+  if (pixels <= 0 || !(advance >= 1))
+    return 0;
+  int count = static_cast<int> (pixels / advance);
+  return count + (std::floor ((count + 1.0) * advance + 0.5) <= pixels);
 }
 
 int

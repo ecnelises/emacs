@@ -53,3 +53,60 @@
       (unless (and (= (line-number-at-pos) rows)
                    (= (1- rows) (count-matches "build OK 你好" 1 (point-max))))
         (error "Scroll replay changed the screen")))))
+
+(defun core-native-terminal-flood ()
+  "Measure scheduled edit to redisplay return during 100000 PTY lines.
+Run in a fresh graphical editor.  This excludes physical input and scanout."
+  (unless (display-graphic-p) (error "Requires a graphical frame"))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((terminal (with-selected-window (split-window-below)
+                         (native-terminal "/bin/sh")))
+             (proc (get-buffer-process terminal))
+             (period 0.008) (missed 0) times)
+        (unwind-protect
+            (progn
+              (insert "edit中\n")
+              (redisplay t)
+              (erase-buffer)
+              (redisplay t)
+              (with-current-buffer terminal
+                (native-terminal--send
+                 (concat "awk 'BEGIN {for(i=0;i<100000;i++)"
+                         "print i,\"中0123456789abcdefghijklmnop\"}'; exit $?\r")))
+              (let* ((start (float-time)) (due (+ start period)))
+                (while (process-live-p proc)
+                  (when (> (- (float-time) start) 30) (error "PTY timeout"))
+                  (if (< (float-time) due)
+                      (accept-process-output proc (max 0.0001 (- due (float-time))))
+                    (insert "edit中\n")
+                    (redisplay t)
+                    (let* ((elapsed (- (float-time) due))
+                           (skips (floor elapsed period)))
+                      (push (* elapsed 1000) times)
+                      (setq missed (+ missed skips)
+                            due (+ due (* (1+ skips) period))))))
+                ;; SIGCHLD can arrive before the final filter and sentinel.
+                (while (accept-process-output proc 0.01))
+                (redisplay t)
+                (unless (and times (= (buffer-size) (* 6 (length times)))
+                             (eq (process-status proc) 'exit)
+                             (zerop (process-exit-status proc))
+                             (with-current-buffer terminal
+                               (string-match-p "99999 中0123456789" (buffer-string))))
+                  (error "PTY %s/%d edits %d size %d tail %S"
+                         (process-status proc) (process-exit-status proc)
+                         (length times) (buffer-size)
+                         (with-current-buffer terminal
+                           (buffer-substring-no-properties
+                            (max 1 (- (point-max) 250)) (point-max)))))
+                (setq times (sort times #'<))
+                (message "%.3f s, %d edits, %d missed slots, P50/P95/max %.2f/%.2f/%.2f ms"
+                         (- (float-time) start) (length times) missed
+                         (nth (/ (length times) 2) times)
+                         (nth (floor (* 0.95 (length times))) times)
+                         (car (last times)))))
+          (when (process-live-p proc) (delete-process proc))
+          (kill-buffer terminal))))))

@@ -155,15 +155,17 @@ split-stream replay, changed-row buffer updates, copy mode and initial
 EAT comparison are in place. Project sessions, primary screen reflow,
 search across soft wraps, DEC graphics, bounded device replies,
 button and wheel reporting and [incremental scrolling](EVOLUTION.md#native-terminal-scrolling)
-are available. EAT remains available.
+are available. The [graphical grid](EVOLUTION.md#native-terminal-grid)
+shares published column boundaries with mouse hits. Flood tests cover
+PTY exit and concurrent editing through redisplay return. EAT remains
+available.
 
-1. Check recovery after malformed streams, input backpressure and
-   process exit during sustained output. Measure visible input latency
-   in another window during a flood and verify saved cursor behavior
-   in applications that redraw on resize.
-2. Present immutable row updates through the display scene. Check
-   fractional grids, IME input, physical mouse and trackpad input, copy mode
-   and sustained output while editing in another window.
+1. Check malformed streams, input backpressure and saved cursor behavior
+   on resize. Investigate first-use stalls and measure input through
+   visible presentation during sustained output.
+2. Move beyond buffer-backed grid geometry to direct row presentation.
+   Check overhanging ink, IME input, physical mouse and trackpad events
+   and copy mode alongside the existing fractional grid checks.
 3. Compare real shells, Vim and tmux against EAT on Cocoa and TTY.
    Verify Metal separately. Publish results and keybinding migration
    before considering a default switch. Keep EAT available meanwhile.

@@ -2562,8 +2562,9 @@
                           native-terminal-screen native-terminal-copy-and-resume
                           native-terminal-reflow native-terminal-replies
                           native-terminal-scroll-deltas native-terminal-mouse-cells
-                          native-terminal-mouse-pty
+                          native-terminal-grid native-terminal-mouse-pty
                           native-terminal-project-sessions
+                          native-terminal-flood-exit
                           native-terminal-local-pty native-terminal-window
                           core-cjk-composition-saves-match-data
                           core-cjk-redisplay-revisions
