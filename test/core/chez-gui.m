@@ -126,6 +126,23 @@ cf_gui_test (const char *scratch)
           case 20: key (w, @"s", 1, cmd); break;
           case 21:
             CHECK (w.documentEdited && [v.string isEqualToString:@"local"]);
+            {
+              NSString *root = NSProcessInfo.processInfo.environment[@"CHEZ_EDITOR_STATE"];
+              BOOL found = NO;
+              for (NSString *entry in [NSFileManager.defaultManager enumeratorAtPath:root])
+                if ([entry.pathExtension isEqualToString:@"draft"])
+                  {
+                    NSString *draft = [root stringByAppendingPathComponent:entry];
+                    NSString *s = [NSString stringWithContentsOfFile:draft
+                                                            encoding:NSUTF8StringEncoding error:NULL];
+                    found |= [s isEqualToString:@"local"];
+                  }
+              if (!found)
+                {
+                  --step;
+                  break;
+                }
+            }
             key (w, @"w", 13, cmd); break;
           case 22:
             CHECK (prompts == 5 && w.documentEdited && [v.string isEqualToString:@"local"]);

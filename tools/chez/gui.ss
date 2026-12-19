@@ -6,7 +6,7 @@
 (library-directories (cons root (library-directories)))
 (load-shared-object (cadr (command-line)))
 (load-shared-object (string-append (path-parent (cadr (command-line))) "/libchez_cocoa.so"))
-(import (cf native) (cf files) (cf panes) (cf daily) (cf editor) (cf peer))
+(import (cf native) (cf recovery) (cf panes) (cf daily) (cf editor) (cf peer))
 
 (define open-gui (foreign-procedure "cf_gui_open" () int))
 (define close-gui (foreign-procedure "cf_gui_close" () void))
@@ -20,11 +20,8 @@
 (define ask (foreign-procedure "cf_gui_ask" (string int) int))
 (define copy-payload (foreign-procedure "cf_gui_payload" (u8* size_t) int))
 
-(define paths (list->vector (cddr (command-line))))
+(define-values (paths original attach) (open-workspace (cddr (command-line))))
 (define count (vector-length paths))
-(unless (<= 1 count 16) (error 'gui "give 1–16 file paths"))
-(define original (vector-map load-text paths))
-(define stamps (make-vector count 0))
 (define handlers (load-profile (string-append root "/init.ss")))
 (define edit
   (command "gui-edit" "Commit text input." '#() '#("count" "count" #("string" ""))
@@ -76,7 +73,8 @@
     (make-panes (vector-length paths) (lambda (i) (switch i) (set! slot i))))
   (define fields (make-bytevector 40))
   (define (field i) (bytevector-u64-native-ref fields (* i 8)))
-  (define (dirty? i) (not (= (view 'stamp i) (vector-ref stamps i))))
+  (define workspace (attach run text switch view))
+  (define (dirty? i) (workspace 'dirty? i))
   (define (report message)
     (let*-values (((p mark) (selection))
                   ((line total start end) (apply values (vector->list (view 'line-at p)))))
@@ -118,12 +116,8 @@
     (ack))
   (define (dispatch action)
     (case action
-      ((2)
-       (let ((s (text slot)))
-         (save-text (vector-ref paths slot) (vector-ref original slot) s)
-         (vector-set! original slot s)
-         (vector-set! stamps slot (view 'stamp slot))
-         (report "Saved")))
+      ((2) (workspace 'save slot) (report "Saved"))
+      ((12) (workspace 'idle))
       ((6 7) (receive action) (report ""))
       ((3 8 9 10 11)
        (let ((old slot) (previous (version)))
@@ -159,16 +153,18 @@
   (report "⌘] Next buffer    ⌘S Save    ⌘F Find")
   (let loop ()
     (let ((action (next-event fields)))
-      (if (= action 1)
-          (when (and (exists dirty? (iota count))
-                     (not (zero? (ask "Discard all unsaved edits?" 1))))
-            (loop))
-          (begin
-            (guard (c (else
-                       (show)
-                       (report (if (message-condition? c) (condition-message c) "Command failed"))))
-              (dispatch action))
-            (loop))))))
+      (when
+        (guard (c (else
+                   (show)
+                   (report (if (message-condition? c) (condition-message c) "Command failed"))
+                   #t))
+          (cond ((= action 1)
+                 (if (and (exists dirty? (iota count))
+                          (not (zero? (ask "Discard all unsaved edits?" 1))))
+                     #t
+                     (begin (workspace 'discard) #f)))
+                (else (dispatch action) (workspace 'tick) #t)))
+        (loop)))))
 
 (dynamic-wind
   (lambda () (when (zero? (open-gui)) (error 'gui "requires the AppKit main thread")))

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // POSIX services for the independent Scheme editor.
 #include "vt.h"
+#include "blake3.h"
+#include <sys/file.h>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -63,6 +65,54 @@ matches (int fd, const char *expected, size_t n)
 }
 
 extern "C" {
+void
+cf_draft_digest (const unsigned char *data, size_t size, char *out)
+{
+  emacs_blake3_hex (data, size, out);
+}
+
+// Never follow a link at either private directory. Hold the per-document
+// directory lock until the standalone editor process exits, across renames.
+int
+cf_draft_lock (const char *root, const char *path, char *key) noexcept
+try
+  {
+    std::string name (path);
+    auto slash = name.rfind ('/');
+    auto dir = slash == std::string::npos ? "." : name.substr (0, slash + 1);
+    char *resolved = realpath (dir.c_str (), nullptr);
+    if (!resolved)
+      return -1;
+    std::string canonical (resolved);
+    free (resolved);
+    canonical += "/" + name.substr (slash + 1);
+    cf_draft_digest (reinterpret_cast<const unsigned char *> (canonical.data ()),
+                     canonical.size (), key);
+    auto private_dir = [] (int parent, const char *name) {
+      if (mkdirat (parent, name, 0700) && errno != EEXIST)
+        return -1;
+      int fd = openat (parent, name, O_RDONLY | O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC);
+      struct stat st {};
+      if (fd >= 0 && (fstat (fd, &st) || st.st_uid != geteuid () || (st.st_mode & 077)))
+        {
+          close (fd);
+          return -1;
+        }
+      return fd;
+    };
+    File parent {private_dir (AT_FDCWD, root)};
+    if (parent.fd < 0)
+      return -1;
+    File lock {private_dir (parent.fd, key)};
+    if (lock.fd < 0)
+      return -1;
+    if (flock (lock.fd, LOCK_EX | LOCK_NB))
+      return 0;
+    lock.fd = -1;
+    return 1;
+  }
+catch (...) { return -1; }
+
 void
 cf_tty_end ()
 {

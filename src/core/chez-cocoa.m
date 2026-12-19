@@ -341,6 +341,8 @@ cf_gui_next (unsigned char *result)
         else if (event)
           [NSApp sendEvent:event];
         [NSApp updateWindows];
+        if (!event && !v.hasMarkedText && !host.action && host.prefix == NSNotFound)
+          return 12;
       }
 }
 

@@ -105,16 +105,16 @@ It also exposes moving lines, changing case, selecting a line, trimming
 and inserting text. Restart the independent editor to reload declarations.
 For a two-buffer check, open two files containing the same word, use ⌘R
 and confirm, inspect each with ⌘], then undo with ⌘Z. Save each changed
-buffer separately. The discard prompt never saves. No crash recovery,
-multi-window editing, live preview or syntax-aware commenting is provided.
+buffer separately. The discard prompt never saves. The standalone editor has one window,
+with no live preview or syntax-aware commenting.
 
 The Scheme loop receives completed AppKit edits and selection changes.
 Marked text stays in the view during composition. A committed replacement
 becomes a single workspace edit. AppKit's own undo manager is disabled.
 The core translates UTF-16 ranges to scalar positions and rejects split
-surrogates. Commands, undo and switches compare snapshots, then send
-the span between their unchanged prefix and suffix. Initial display and
-error recovery synchronize the whole buffer. NSTextView still maintains
+surrogates. Commands and undo compare snapshots, then send
+the span between their unchanged prefix and suffix. Initial display, cycling to an unseen buffer,
+peer updates and error recovery synchronize the whole buffer. NSTextView still maintains
 a full copy of the visible document.
 
 Run the opt-in test from a logged-in macOS desktop.
@@ -175,8 +175,8 @@ scroll horizontally at point. Widths use the core VT scalar tables and
 four-column tabs. Complex emoji clusters, bidi and terminal-specific
 widths can still disagree with cursor placement. Vertical movement uses
 scalar columns. The terminal supports common ANSI sequences and ESC w
-for M-w. It has no graphical IME, system clipboard, split windows, mode
-hooks, live profile reload, review screen, autosave or crash recovery.
+for M-w. It has no graphical IME, system clipboard, mode
+hooks, live profile reload or review screen.
 The Scheme prefix uses single-character suffixes. The terminal supplies
 one copy for duplicate and prompts for a comment prefix.
 
@@ -192,10 +192,43 @@ With Python 3 available, `core.chez-tty` sends PTY input, verifies saved
 bytes and checks terminal restoration. Set `EMACS_CHEZ_TTY_BENCH=1` and
 run `ctest --test-dir out/chez-only -V -R '^core.chez-tty$'` to include
 the input benchmark. On Apple Silicon, after ten warmups, 100 single-byte
-appends measured 0.030 / 0.054 ms p50 / p95 on a 16-character line and
-0.033 / 0.045 ms on a million-character line. This measures the PTY write
+appends measured 0.031 / 0.038 ms p50 / p95 on a 16-character line and
+0.033 / 0.047 ms on a million-character line. This measures the PTY write
 through receipt of the final cursor-show sequence at 90 by 12 cells.
-Terminal emulator rendering and physical display latency are excluded.
+These short bursts exclude draft writes, terminal rendering and display latency.
+
+### Recovering standalone sessions
+
+Both tty and gui write plaintext UTF-8 drafts under ~/.chez-editor by
+default. Set CHEZ_EDITOR_STATE to an absolute private directory with
+an existing parent, or to off to disable both drafts and session locking.
+Use off before opening sensitive files if local plaintext copies are
+unacceptable. Each path gets a private directory and an advisory lock.
+Another standalone session using the same state root and path will refuse
+to open it. Empty directories can remain after exit.
+
+After a crash, start either host with the same paths. A pending draft
+stops startup and prints its location. To load pending drafts as unsaved
+edits, use the following command or substitute gui for tty.
+
+```sh
+tools/chez/run tty --recover notes.txt second.txt
+```
+
+Recovery adds one undo step per recovered buffer. Save each separately.
+A changed disk version blocks restoration. Move the reported .draft file
+to a separate path and open it alongside the disk file to compare.
+Saving, returning to the saved revision at a checkpoint, or explicitly
+discarding edits clears corresponding drafts.
+
+Checks run on idle events at least 400 ms apart, or after about three
+seconds of continuous input. Only changed revisions are serialized.
+Writes are synchronous and per file. Large drafts can pause input.
+An interruption can lose recent edits or leave a partial set of drafts
+and temporary siblings. Modal dialogs and ongoing IME composition can
+delay checkpoints. History, selection and layout are not persisted.
+The PTY test kills subprocesses and checks recovery, including an empty
+replacement, a new file, competing opens and external changes.
 
 ### Line-oriented host
 

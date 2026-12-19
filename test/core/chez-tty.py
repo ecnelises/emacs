@@ -37,7 +37,7 @@ class Screen:
 
 
 @contextlib.contextmanager
-def editor(*paths):
+def editor(*paths, crash=False):
     master, slave = pty.openpty()
     try:
         tty = Screen(master)
@@ -48,6 +48,10 @@ def editor(*paths):
             try:
                 tty.expect(b"C-x C-s save")
                 yield tty
+                if crash:
+                    child.kill()
+                    child.wait(timeout=2)
+                    return
                 tty.expect(b"\x1b[?1049l")
                 assert child.wait(timeout=2) == 0
                 restored = termios.tcgetattr(slave)
@@ -68,6 +72,7 @@ save = b"\x18\x13"
 quit_keys = b"\x18\x03"
 prefix = b"\x03,"
 with tempfile.TemporaryDirectory() as tmp:
+    os.environ["CHEZ_EDITOR_STATE"] = str(Path(tmp, "state"))
     a, b = Path(tmp, "a.txt"), Path(tmp, "b.txt")
     a.write_bytes(b"red  \r\nend")
     a.chmod(0o640)
@@ -159,6 +164,58 @@ with tempfile.TemporaryDirectory() as tmp:
         tty.send(quit_keys)
     assert a.read_bytes() == b"left  right"
     assert b.read_bytes() == "中中!".encode()
+
+    state = Path(os.environ["CHEZ_EDITOR_STATE"])
+
+    def drafts():
+        return sorted(state.glob("*/*.draft"))
+
+    def wait_for_drafts(contents):
+        deadline = time.monotonic() + 3
+        while sorted(p.read_bytes() for p in drafts()) != sorted(contents):
+            if time.monotonic() > deadline:
+                raise AssertionError(drafts())
+            time.sleep(.03)
+
+    def refused(marker, *args):
+        r = subprocess.run([*sys.argv[1:], *args], capture_output=True, timeout=3)
+        assert r.returncode and marker in r.stderr, r.stderr
+
+    a.write_bytes(b"abc")
+    b.write_bytes(b"abc")
+    with editor(a, b, crash=True) as tty:
+        refused(b"Already open", a)
+        tty.send(prefix + b"ra\r" + "中".encode() + b"\ryes\r")
+        tty.expect(b"2 matches")
+        wait_for_drafts(["中bc".encode()] * 2)
+    assert a.read_bytes() == b.read_bytes() == b"abc"
+    assert all(p.stat().st_mode & 0o077 == 0 for p in drafts())
+    refused(b"--recover", a)
+    a.write_bytes(b"outside")
+    refused(b"Disk version changed", "--recover", a)
+    assert a.read_bytes() == b"outside" and len(drafts()) == 2
+    a.write_bytes(b"abc")
+    with editor("--recover", a, b) as tty:
+        tty.send(save + b"\x18b\x1f")
+        tty.expect(b"Saved")
+        wait_for_drafts([])
+        tty.send(quit_keys)
+    assert a.read_bytes() == "中bc".encode() and b.read_bytes() == b"abc"
+
+    with editor(b, crash=True) as tty:
+        tty.send(b"\x18h\x7f")
+        wait_for_drafts([b""])
+    with editor("--recover", b) as tty:
+        tty.send(save + quit_keys)
+    assert b.read_bytes() == b"" and not drafts()
+
+    missing = Path(tmp, "not-created")
+    with editor(missing, crash=True) as tty:
+        tty.send(b"scratch")
+        wait_for_drafts([b"scratch"])
+    with editor("--recover", missing) as tty:
+        tty.send(quit_keys + b"yes\r")
+    assert not missing.exists() and not drafts()
 
     if os.environ.get("EMACS_CHEZ_TTY_BENCH"):
         for length in (16, 1000000):
