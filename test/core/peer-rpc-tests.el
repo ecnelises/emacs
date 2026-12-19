@@ -20,11 +20,11 @@
                 "    return json.loads(sys.stdin.buffer.readline())\n"
                 body)))
 
-(defun cf-rpc-test-call (body &optional during buffers)
+(defun cf-rpc-test-call (body &optional during buffers resources)
   (let* (results
          (callback (lambda (result) (push result results)))
          (proc (if buffers
-                   (cf-emacs-peer-run-many (cf-rpc-command body) buffers callback)
+                   (cf-emacs-peer-run-many (cf-rpc-command body) buffers callback resources)
                  (cf-emacs-peer-run (cf-rpc-command body) callback))))
     (unwind-protect
         (progn
@@ -385,5 +385,40 @@ ask(2,'submit',0)"
             (while (< (length received) 65540) (accept-process-output proc 0.05)))
           (should (string-suffix-p "next" received)))
       (delete-process proc))))
+
+(ert-deftest cf-rpc-navigation-commit ()
+  (require 'cf-emacs-peer)
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((win (selected-window))
+             (grant (cf-emacs-peer-resources :window win :navigate t))
+             (read-only (cf-emacs-peer-resources :window win))
+             (script "ask(0,'hello',2)
+def batch(i,*rows):
+    return [row[4] for row in ask(i,'batch',rows)[1]]
+bad=['error','invalid']
+assert batch(1,[0,'navigate',0,3,1],[1,'navigate',0,3])==[bad,bad]
+assert batch(2,[0,'line-at',0,2],[1,'copy-range',0,'file',0,1,0])==[[1,2,2,4],bad]
+assert batch(3,[0,'navigate',0,2,2],[1,'copy-range',0,'buffer',0,1,4])==[None,None]
+assert batch(4,[0,'line',0],[1,'read',1,0,5])==[['error','closed'],'中\\n😀a中']
+assert batch(5,[1,'discard',1])==[None]
+"))
+        (insert "中\n😀a")
+        (set-window-buffer win (current-buffer))
+        (goto-char 1)
+        (set-window-start win 1 t)
+        (dolist (fail '(t nil))
+          (let ((reply (cf-rpc-test-call
+                        (concat script (if fail "sys.exit(7)" "")) nil
+                        (make-vector 2 (current-buffer)) (vector grant read-only))))
+            (if fail
+                (progn
+                  (should (eq 'error (car reply)))
+                  (should (= (point) 1))
+                  (should (= (window-start win) 1)))
+              (should (equal [:navigated :discarded] reply))
+              (should (= (point) 3))
+              (should (= (window-start win) 3)))
+            (should (equal "中\n😀a" (buffer-string)))))))))
 
 ;;; peer-rpc-tests.el ends here

@@ -27,6 +27,15 @@
     (pcase request
       (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
       (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
+      (`[,_ "copy-range" ,_ ,source ,start ,end ,at]
+       (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
+       (cf-emacs-peer-copy-range peer rev source start end at))
+      ((or `[,_ "navigate" ,_ ,offset] `[,_ "navigate" ,_ ,offset ,_])
+       (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
+       (let ((start (and (= (length request) 5) (aref request 4))))
+         (cf-emacs-peer--navigation peer rev offset start)
+         ;; Seal only.  Wait for the final acknowledgement or clean exit.
+         (aset (cf-emacs-rpc--channel-sealed channel) slot (cons offset start))))
       (`[,_ "submit" ,_ ,edits]
        (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
        ;; A validation failure must leave the slot open at its old revision.
@@ -150,10 +159,15 @@
     (if (cf-emacs-rpc--channel-multi channel)
         (cl-map 'vector
                 (lambda (peer state)
-                  (if (eq state 'discard) :discarded
-                    (condition-case err
-                        (funcall review peer (cf-emacs-peer-revision peer))
-                      (error err))))
+                  (condition-case err
+                      (pcase state
+                        ('discard :discarded)
+                        ('submit (funcall review peer (cf-emacs-peer-revision peer)))
+                        (`(,offset . ,start)
+                         (cf-emacs-peer-navigate peer (cf-emacs-peer-revision peer)
+                                                 offset start))
+                        (_ (error "Unsealed peer slot")))
+                    (error err)))
                 peers (cf-emacs-rpc--channel-sealed channel))
       (let ((peer (aref peers 0)))
         (funcall review peer (cf-emacs-peer-revision peer))))))
@@ -176,6 +190,7 @@
                                 (unless (buffer-live-p review) (user-error "Review closed"))
                                 (pop-to-buffer review)))))
                   ((eq result 0) (insert "No changes"))
+                  ((eq result :navigated) (insert "Window updated"))
                   ((eq result :discarded) (insert "Discarded"))
                   (t (insert (error-message-string result))))
                  (insert "\n"))
@@ -234,7 +249,8 @@ alternative branches.  Interactively compare two branches of this buffer.
 The program can read all accessible text in every supplied buffer.
 RESOURCES, if given, is a parallel vector of nil or grants from
 `cf-emacs-peer-resources'.  The child can read all granted data.
-CALLBACK receives a vector of reviews, zeros, :discarded or errors in
+NAVIGATE grants allow one window movement after a clean exit.
+CALLBACK receives reviews, zeros, :navigated, :discarded or errors in
 buffer order, or a single error on transport failure.  Without CALLBACK
 display a summary.  Return the process as in `cf-emacs-peer-run'."
   (interactive (list (split-string-and-unquote (read-string "Trusted v2 peer program: "))
@@ -251,14 +267,19 @@ display a summary.  Return the process as in `cf-emacs-peer-run'."
                    (seq-every-p (lambda (r) (or (null r) (cf-emacs-peer-resources-p r)))
                                 resources)))
     (user-error "Expected one resource entry per peer"))
-  (let ((peers (make-vector (length buffers) nil)) opened)
+  (let ((peers (make-vector (length buffers) nil)) windows opened)
     (unwind-protect
         (progn
           (dotimes (slot (length peers))
-            (aset peers slot
-                  (cf-emacs-peer-open
-                   (if multi (format "%s #%d" name slot) name) (aref buffers slot)
-                   (and resources (aref resources slot)))))
+            (let ((grant (and resources (aref resources slot))))
+              (when (and grant (cf-emacs-peer-resources-navigate grant))
+                (let ((window (cf-emacs-peer-resources-window grant)))
+                  (when (memq window windows) (user-error "Duplicate navigation window"))
+                  (push window windows)))
+              (aset peers slot
+                    (cf-emacs-peer-open
+                     (if multi (format "%s #%d" name slot) name) (aref buffers slot)
+                     grant))))
           (setq opened
                 (cf-emacs-rpc--channel-create
                  :peers peers :multi multi :callback callback

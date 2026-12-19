@@ -5177,7 +5177,9 @@ run **M-x cf-emacs-chez-start** on `tools/chez/editor.ss`, then use
 or `duplicate-line`. Press `a` in the review to accept it. Run
 **M-x cf-emacs-chez-stop** to cancel a command or end the session.
 Each worker handles one command at a time. With several workers the
-interactive commands prompt for the process.
+interactive commands prompt for the process. See
+[Scheme editor operations](#scheme-editor-operations) for window
+navigation, file insertion and process output.
 
 To bind a key in an init file, replace the script path below. Set
 `cf-emacs-chez-program` to the local executable if needed. CMake's
@@ -5211,8 +5213,8 @@ Use a separate process for each trust boundary. No code runs in Chez
 unless the host launches a script.
 
 A worker script imports `(cf peer)` and registers named handlers.
-Here is the complete example from `tools/chez/editor.ss`. Keep the
-`cf` directory next to the script.
+Here is a two-command subset of `tools/chez/editor.ss`. Keep the
+entire `cf` directory next to the script, including `editor.sls`.
 
 ```scheme
 (import (chezscheme))
@@ -5224,13 +5226,14 @@ Here is the complete example from `tools/chez/editor.ss`. Keep the
 ```
 
 A handler receives a vector of views with the same operations as
-[the v2 client](#chez-peer-client). Submit or discard every slot and
+[the v2 client](#chez-peer-client). Seal every slot and
 return normally. The return value is ignored. Old views expire when
 the handler returns. `trim-line` pages backwards across long suffixes.
-`duplicate-line` accepts up to 8192 characters including the line ending.
-It preserves LF or CRLF and inserts LF before a copy of an unterminated
-last line. Longer lines raise a command error. Existing `peer-connect`
-scripts and snapshot scripts need no changes.
+`duplicate-line` uses indexed line bounds and a host-side copy, so the
+8192-character read limit no longer limits line length. It preserves
+LF or CRLF and inserts LF before a copy of an unterminated last line.
+Existing `peer-connect` and snapshot scripts need no changes. Restart
+a resident worker after updating its Scheme libraries.
 
 The startup and command deadlines are each `cf-emacs-chez-timeout`
 seconds (default 15), enforced by the editor event loop. Idle workers
@@ -5274,6 +5277,94 @@ interval. This does not measure redisplay or user input latency.
 | Fresh process per call | 40.831 | 42.563 |
 | Resident worker | 0.185 | 0.272 |
 
+#### Scheme editor operations
+
+With `tools/chez/editor.ss` running, choose the command according to
+the data you want to share. A grant applies to one call only.
+
+| Invocation | Command | Effect |
+| --- | --- | --- |
+| `M-x cf-emacs-chez-call` | `trim-line` or `duplicate-line` | Review edits to the line at point |
+| `C-u M-x cf-emacs-chez-call` | `page-forward` or `page-backward` | Allow point and start changes in the selected window |
+| `M-x cf-emacs-chez-call-with-resource` | `insert-file`, then choose `file` | Review insertion of a local file at the original point |
+| `M-x cf-emacs-chez-call-with-resource` | `insert-output`, then choose `process` | Review insertion of the accessible output buffer |
+
+For paging, the Scheme handler uses the captured window point and
+body height. It advances by at least one logical line with two lines
+of overlap where possible and places point at the target line's start.
+Wrapping and variable line heights can change how many rows fit.
+Redisplay may adjust the requested start to keep point visible.
+
+The file reader runs asynchronously. The branch and insertion point
+are captured before the read. The command deadline includes reading.
+A changed source rejects the result before dispatch. A failed read or
+`cf-emacs-cancel-file-read` leaves the worker available. Stopping the
+worker also cancels its pending reader. The process option captures
+the accessible text once, including any earlier commands in the buffer.
+In either case the trusted script may retain data it reads.
+
+From Elisp, these calls illustrate separate invocations on an idle
+worker. Use the callback argument to chain commands.
+
+```elisp
+(cf-emacs-chez-call
+ my-chez-worker "page-forward" nil nil
+ (vector (cf-emacs-peer-resources :window (selected-window) :navigate t)))
+
+(cf-emacs-chez-call-with-resource my-chez-worker "insert-file" "~/notes.txt")
+```
+
+The `(cf editor)` library builds on `(cf peer)`. `editor-request` raises
+on a slot error and returns the next view. Use that view for subsequent
+operations. `editor-query` returns the value of a read-only request.
+The following handler copies the current line before itself within the
+private branch. The host sends only metadata for the line and the copy.
+
+```scheme
+(import (cf peer) (cf editor))
+(define (copy-before view)
+  (let-values (((line count start end) (buffer-line-at view (peer-cursor view))))
+    (editor-request (buffer-copy! view 'buffer start end start) 'submit)))
+(peer-serve (cons "copy-before" (lambda (views) (vector-for-each copy-before views))))
+```
+
+| Operation after slot and revision routing | Scheme call | Result |
+| --- | --- | --- |
+| `line-at` with offset | `(buffer-line-at view offset)` | Four values for line number, line count, start and end |
+| `line-range` with line number | `(buffer-line-range view line)` | Start and exclusive end |
+| `copy-range` with source, start, end and destination | `(buffer-copy! view 'buffer a b at)` | New branch view |
+| `navigate` with point and optional start | `(window-navigate! view point start)` | Sealed slot pending completion |
+
+All four operations use zero-based character offsets or line numbers
+and consume no text budget. The line queries return JSON arrays.
+LF belongs to the preceding line. EOF is valid. A trailing LF leaves
+a final empty line. `copy-range` uses the current branch (`"buffer"`)
+or an explicitly granted `"file"` or `"process"` snapshot. The source
+range is frozen before insertion even when the destination overlaps it.
+`(insert-resource! view 'file)` and `(insert-resource! view 'process)`
+copy the whole granted text to the virtual cursor. These operations
+still require submission and manual review. Elisp can use
+`(cf-emacs-peer-copy-range peer revision source a b at)` with the
+wire source name. Large net edits stay as Rope fragments in reviews.
+
+`:window` alone grants a snapshot. Add `:navigate t` to authorize one
+live movement. A given window can have at most one such grant per
+invocation. A private edit revokes navigation on that branch. The
+optional start must begin a logical line at or before point.
+`navigate` seals a slot without changing the live window until
+`done` or a clean one-shot exit. At completion the source text,
+restriction, selected window, target buffer, point, start, scroll
+offsets and body dimensions must still match. Success returns
+`:navigated` for that slot. Stale slots report errors independently.
+The direct Elisp operation
+`(cf-emacs-peer-navigate peer revision offset start)` checks and
+consumes its grant immediately. Neither path selects another window.
+
+`cf-chez-worker-million-character-line` measures both directions after
+startup. Duplicating a line of 1,000,000 Han characters and CRLF
+used 136 bytes to Chez and 132 bytes back in a local terminal run.
+These are protocol bytes only. The test accepts and undoes the edit.
+
 #### Read-only peer resources
 
 Load `(require 'cf-emacs-peer)`. Pass a `cf-emacs-peer-resources` object
@@ -5296,7 +5387,7 @@ as Scheme. The result shapes below use wire notation.
 
 | Operation | Result |
 | --- | --- |
-| `services` | Array of granted names in window, process, file order |
+| `services` | Array of granted names in window, process, file, navigate order |
 | `window` | `[start,point,bodyWidth,bodyHeight,hscroll]` in branch offsets, columns and rows |
 | `process` | `[status,exitOrSignal,outputSize]` with null for missing fields |
 | `file` | `[characters,logicalLines]` counting a final empty line |
@@ -5308,7 +5399,7 @@ and point are clamped to accessible text. Supply a process object via
 can be shared. This can include earlier commands and unrelated text.
 For `:file`, call `(cf-emacs-file-snapshot-async path callback)` and pass
 the returned snapshot from the callback after checking for errors.
-The reader accepts regular local UTF-8 files with visit-style BOM and
+The reader accepts local UTF-8 and BOM-marked UTF-16 files with visit-style
 newline detection. Cancel the reader with `cf-emacs-cancel-file-read`.
 
 These grants limit editor requests. A trusted child retains its normal
@@ -5342,16 +5433,16 @@ Replies are `[id,[[slot,revision,cursor,characterCount,value],...]]`
 in request order. The value follows v1 on success. An operation error
 returns `["error","stale"]` for a revision mismatch or
 `["error","invalid"]` for an invalid operation, leaving that slot
-unchanged. Other slots can advance in the same round. After `submit`
-or `discard` the slot is sealed. Further operations on it report
+unchanged. Other slots can advance in the same round. After `submit`,
+`navigate` or `discard` the slot is sealed. Further operations on it report
 `["error","closed"]` with null metadata while other slots remain open.
 
 Seal every slot, read the final reply and exit zero. Invalid framing,
 a duplicate or unknown slot, an unfinished round of submissions or a
 failed process discards all results. On clean completion, freshness is
 checked separately for each source. The callback receives a vector in
-host order containing review buffers, 0 for no changes, `:discarded`
-or per-source errors. A transport failure yields one error object.
+host order containing review buffers, 0 for no changes, `:discarded`,
+`:navigated` or per-source errors. A transport failure yields one error object.
 Without a callback the host displays a summary. Each review requires
 its own application. There is no cross-buffer atomic commit or network
 listener.

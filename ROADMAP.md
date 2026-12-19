@@ -223,9 +223,12 @@ and live heap size in sustained sessions with frequent edits.
 external process across reviewed edits. Each call gets fresh buffer
 branches and optional window, process and file snapshots. Startup,
 cancellation, handler errors and process death have integration tests.
-Keep Chez external. Next, extend the shared Elisp and Scheme contracts
-beyond read-only resources while preserving explicit host grants, stale
-checks and transaction boundaries. No LLVM compiler rewrite.
+[Scheme editor operations](EVOLUTION.md#scheme-editor-operations) now
+cover indexed line queries, host-side range copies and explicitly
+granted window navigation. File and process output insertions use
+frozen snapshots and require review. Keep Chez external. Next, extend
+reviewed transactions across multiple buffers with shared freshness
+checks, rollback and grouped undo. No LLVM compiler rewrite.
 
 ## 6 · P2 · Agent editing
 

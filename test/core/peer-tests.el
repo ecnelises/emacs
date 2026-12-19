@@ -150,4 +150,119 @@
       (should (equal 0 (cf-emacs-peer-review peer 2)))
       (cf-emacs-peer-close peer))))
 
+(ert-deftest cf-peer-window-navigation ()
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "前中\n😀abc後")
+      (narrow-to-region 2 8)
+      (let* ((win (selected-window))
+             (grant (cf-emacs-peer-resources :window win :navigate t)))
+        (set-window-buffer win (current-buffer))
+        (set-window-start win 2 t)
+        (goto-char 3)
+        (should-error (cf-emacs-peer-open "missing" nil (cf-emacs-peer-resources :navigate t)))
+        (let ((peer (cf-emacs-peer-open "navigation" nil grant)))
+          (unwind-protect
+              (progn
+                (should (equal ["window" "navigate"] (cf-emacs-peer-query peer 0 "services")))
+                (should (equal [0 2 0 2] (cf-emacs-peer-query peer 0 "line-at" 1)))
+                (should (equal [1 2 2 6] (cf-emacs-peer-query peer 0 "line-at" 6)))
+                (should (equal [2 6] (cf-emacs-peer-query peer 0 "line-range" 1)))
+                (should-error (cf-emacs-peer-query peer 0 "line-range" 2))
+                (should-error (cf-emacs-peer-query peer 0 "line-at" 7))
+                (should-error (cf-emacs-peer-navigate peer 0 1 2))
+                (should-error (cf-emacs-peer-navigate peer 0 2 1))
+                (should-error (cf-emacs-peer-navigate peer 0 7))
+                (should (= (point) 3))
+                (cf-emacs-peer-move peer 0 4)
+                (should-error (cf-emacs-peer-navigate peer 0 3))
+                (should (eq :navigated (cf-emacs-peer-navigate peer 1 3 2)))
+                (should (= (window-start win) 4))
+                (should (= (point) 5))
+                (should (= (cf-emacs-peer-cursor peer) 4))
+                (should-error (cf-emacs-peer-navigate peer 1 0))
+                (should (equal ["window"] (cf-emacs-peer-query peer 1 "services"))))
+            (cf-emacs-peer-close peer)))
+        (let ((peer (cf-emacs-peer-open "edited" nil grant)))
+          (cf-emacs-peer-edit peer 0 [[0 0 "a\n"]])
+          (should (equal [1 3 2 4] (cf-emacs-peer-query peer 1 "line-at" 2)))
+          (should-error (cf-emacs-peer-navigate peer 1 2))
+          (cf-emacs-peer-close peer))))))
+
+(ert-deftest cf-peer-window-staleness ()
+  (dolist (action '(select scroll horizontal switch resize close narrow edit move))
+    (save-window-excursion
+      (delete-other-windows)
+      (with-temp-buffer
+        (insert "one\ntwo\nthree\n")
+        (let* ((window (split-window-below))
+               (grant (cf-emacs-peer-resources :window window :navigate t)))
+          (set-window-buffer window (current-buffer))
+          (set-window-start window 1 t)
+          (set-window-point window 2)
+          (let ((peer (cf-emacs-peer-open "target" nil grant)))
+            (unwind-protect
+                (progn
+                  (pcase action
+                    ('select (select-window window))
+                    ('scroll (set-window-start window 5 t))
+                    ('horizontal (set-window-hscroll window 3))
+                    ('switch (set-window-buffer window (window-buffer (selected-window))))
+                    ('resize (window-resize window 1))
+                    ('close (delete-window window))
+                    ('narrow (narrow-to-region 1 6))
+                    ('edit (insert "new"))
+                    ('move (set-window-point window 4)))
+                  (let ((before (and (window-live-p window) (window-point window))))
+                    (should-error (cf-emacs-peer-navigate peer 0 5))
+                    (when before (should (= before (window-point window))))))
+              (cf-emacs-peer-close peer))))))))
+
+(ert-deftest cf-peer-copy-range ()
+  (with-temp-buffer
+    (insert "Z😀中ab後")
+    (narrow-to-region 2 6)
+    (let ((peer (cf-emacs-peer-open "overlap")))
+      (unwind-protect
+          (progn
+            (dolist (source '("file" "process" "other"))
+              (should-error (cf-emacs-peer-copy-range peer 0 source 0 1 0)))
+            (should-error (cf-emacs-peer-copy-range peer 0 "buffer" 0 5 0))
+            (should-error (cf-emacs-peer-copy-range peer 0 "buffer" 1 0 0))
+            (should-error (cf-emacs-peer-copy-range peer 0 "buffer" 0 1 5))
+            (should (= 1 (cf-emacs-peer-copy-range peer 0 "buffer" 0 3 1)))
+            (should-error (cf-emacs-peer-copy-range peer 0 "buffer" 0 1 0))
+            (should (equal "😀😀中a中ab" (cf-emacs-snapshot-text (cf-emacs-peer-snapshot peer))))
+            (should (= 2 (cf-emacs-peer-copy-range peer 1 "buffer" 4 7 7)))
+            (should (equal "😀😀中a中ab中ab" (cf-emacs-snapshot-text (cf-emacs-peer-snapshot peer))))
+            (should (equal "😀中ab" (buffer-string))))
+        (cf-emacs-peer-close peer)))))
+
+(ert-deftest cf-peer-large-fragment-review ()
+  (with-temp-buffer
+    (let ((text (make-string 300000 ?漢)))
+      (insert text)
+      (let* ((peer (cf-emacs-peer-open "copy"))
+             (before (nth 4 (memory-use-counts))) review)
+        (unwind-protect
+            (progn
+              (cf-emacs-peer-copy-range peer 0 "buffer" 0 300000 0)
+              (setq review (cf-emacs-peer-review peer 1))
+              (should (< (- (nth 4 (memory-use-counts)) before) 100000))
+              (with-current-buffer review
+                (should (= 300000 (internal--snapshot-length
+                                   (aref (aref cf-emacs-review--edits 0) 2)))))
+              ;; Restore the original text using only the copied run.
+              (cf-emacs-peer-edit peer 1 [[300000 600000 ""]])
+              (should (equal 0 (cf-emacs-peer-review peer 2)))
+              (cf-emacs-peer-edit peer 2 [[299999 300000 "字"]])
+              (let ((changed (cf-emacs-peer-review peer 3)))
+                (unwind-protect
+                    (with-current-buffer changed
+                      (should (equal "漢字" (cf-emacs-snapshot-text
+                                             (cf-emacs-review-snapshot) 299998 300000))))
+                  (kill-buffer changed))))
+          (when (buffer-live-p review) (kill-buffer review))
+          (cf-emacs-peer-close peer))))))
+
 ;;; peer-tests.el ends here

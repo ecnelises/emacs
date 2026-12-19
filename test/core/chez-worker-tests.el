@@ -53,7 +53,8 @@
   (should (cf-emacs-capability-p 'chez-worker))
   (cf-worker-test-with proc cf-worker-test-example
     (let ((names (cf-emacs-chez-commands proc)))
-      (should (equal names ["trim-line" "duplicate-line"]))
+      (should (equal names ["trim-line" "duplicate-line" "page-forward" "page-backward"
+                             "insert-file" "insert-output"]))
       (aset (aref names 0) 0 ?x)
       (should-error (cf-emacs-chez-call proc "xrim-line") :type 'user-error))
     (with-temp-buffer
@@ -122,9 +123,8 @@
         (should (equal (concat text "\n" text)
                        (cf-worker-test-preview (cf-worker-test-call proc "duplicate-line"))))
         (insert "x")
-        (let ((failure (cf-worker-test-call proc "duplicate-line")))
-          (should (eq 'error (car failure)))
-          (should (string-match-p "8192" (error-message-string failure))))
+        (should (equal (concat text "x\n" text "x")
+                       (cf-worker-test-preview (cf-worker-test-call proc "duplicate-line"))))
         (insert (make-string 17000 ?\s))
         (should (equal (concat text "x")
                        (cf-worker-test-preview (cf-worker-test-call proc "trim-line"))))))))
@@ -248,5 +248,186 @@
             (should-not (process-live-p proc)))
         (when (and proc (process-live-p proc)) (cf-emacs-chez-stop proc))
         (delete-file script)))))
+
+(ert-deftest cf-chez-worker-window-pages ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (save-window-excursion
+      (with-temp-buffer
+        (let* ((win (selected-window))
+               (grants (vector (cf-emacs-peer-resources :window win :navigate t)))
+               (step (max 1 (- (window-body-height win) 2))))
+          (insert "前")
+          (dotimes (_ (* 4 step)) (insert "😀中\r\n"))
+          (narrow-to-region 2 (point-max))
+          (set-window-buffer win (current-buffer))
+          (goto-char (point-min))
+          (set-window-start win (point-min) t)
+          (let ((tick (buffer-chars-modified-tick)))
+            (should (eq 'error (car (cf-worker-test-call proc "page-forward"))))
+            (should (eq 'error (car (cf-worker-test-call
+                                     proc "page-forward" nil
+                                     (vector (cf-emacs-peer-resources :window win))))))
+            (should (= (point-min) (point)))
+            (should-error (cf-emacs-chez-call proc "page-forward"
+                                              (make-vector 2 (current-buffer)) nil
+                                              (make-vector 2 (aref grants 0)))
+                          :type 'user-error)
+            (should (equal [:navigated] (cf-worker-test-call proc "page-forward" nil grants)))
+            (should (= (point) (+ (point-min) (* 4 step))))
+            (should (= (point) (window-start win)))
+            (should (equal [:navigated] (cf-worker-test-call proc "page-backward" nil grants)))
+            (should (= (point-min) (point)))
+            (should (= tick (buffer-chars-modified-tick)))
+            (should (equal [(error "Stale peer window")]
+                           (cf-worker-test-call proc "page-forward" nil grants
+                                                (lambda () (forward-char 1)))))
+            (should (= (1+ (point-min)) (point)))
+            (should (equal [(error "Stale buffer snapshot")]
+                           (cf-worker-test-call proc "page-forward" nil grants
+                                                (lambda () (insert "x")))))))))))
+
+(ert-deftest cf-chez-worker-navigation-completion ()
+  (cf-worker-test-with proc cf-worker-test-fixture
+    (save-window-excursion
+      (with-temp-buffer
+        (insert "one\ntwo")
+        (let* ((win (split-window-below))
+               (grants (vector (cf-emacs-peer-resources :window win :navigate t)))
+               (selected (selected-window))
+               failure)
+          (set-window-buffer win (current-buffer))
+          (set-window-point win 1)
+          (should (equal [:navigated] (cf-worker-test-call proc "navigate" nil grants)))
+          (should (= 5 (window-point win)))
+          (should (eq selected (selected-window)))
+          (should (= (point-max) (point)))
+          (set-window-point win 1)
+          (should (eq 'error (car (cf-worker-test-call proc "navigate-fail" nil grants))))
+          (should (= 1 (window-point win)))
+          (cf-emacs-chez-call proc "navigate-hang" nil (lambda (r) (setq failure r)) grants)
+          (let ((channel (cf-emacs-chez--worker-channel (cf-emacs-chez--worker proc))))
+            (cf-worker-test-wait (cf-emacs-rpc--channel-submitted channel)))
+          (should (= 1 (window-point win)))
+          (cf-emacs-chez-stop proc)
+          (should (equal '(error "Chez worker cancelled") failure))
+          (should (= 1 (window-point win))))))))
+
+(ert-deftest cf-chez-worker-resource-insert ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "ab")
+      (goto-char 2)
+      (let* ((path (make-temp-file "chez-input-"))
+             (text (concat (make-string 200000 ?中) "😀\n"))
+             (log (generate-new-buffer " *chez-output*"))
+             (job (make-process :name "chez-log" :buffer log :command '("printf" "ok")
+                                :connection-type 'pipe :noquery t :sentinel #'ignore))
+             file review)
+        (unwind-protect
+            (progn
+              (let ((coding-system-for-write 'utf-8-with-signature-dos))
+                (write-region text nil path nil 'silent))
+              (cf-emacs-file-snapshot-async path (lambda (result) (setq file result)))
+              (cf-worker-test-wait (and file (not (process-live-p job))))
+              (should (cf-emacs--snapshot-p file))
+              (write-region "changed" nil path nil 'silent)
+              (should (eq 'error (car (cf-worker-test-call proc "insert-file"))))
+              (setq review (aref (cf-worker-test-call
+                                  proc "insert-file" nil
+                                  (vector (cf-emacs-peer-resources :file file))) 0))
+              (should (equal "ab" (buffer-string)))
+              (with-current-buffer review
+                (should (= (length text)
+                           (internal--snapshot-length (aref (aref cf-emacs-review--edits 0) 2))))
+                (should (= 1 (cf-emacs-review-apply))))
+              (should (equal (concat "a" text "b") (buffer-string)))
+              (undo-only 1)
+              (should (equal "ab" (buffer-string)))
+              (goto-char 2)
+              (let (answer)
+                (cf-emacs-chez-call-with-resource proc "insert-output" job
+                                                  (lambda (r) (setq answer r)))
+                (kill-buffer log)
+                (cf-worker-test-wait answer)
+                (should (equal "aokb" (cf-worker-test-preview answer))))
+              (should (eq 'error (car (cf-worker-test-call proc "insert-output")))))
+          (when (process-live-p job) (delete-process job))
+          (when (buffer-live-p log) (kill-buffer log))
+          (when (buffer-live-p review) (kill-buffer review))
+          (delete-file path))))))
+
+(ert-deftest cf-chez-worker-file-lifecycle ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (let* ((worker (cf-emacs-chez--worker proc))
+             (file (make-temp-file "chez-local-" nil nil "中😀"))
+             results
+             (callback (lambda (value) (push value results))))
+        (unwind-protect
+            (progn
+              (insert "ab")
+              (goto-char 2)
+              (cf-emacs-chez-call-with-resource proc "insert-file" file callback)
+              (should-error (cf-emacs-chez-call proc "trim-line") :type 'user-error)
+              (insert "x")
+              (cf-worker-test-wait results)
+              (should (equal results '((error "Stale buffer snapshot"))))
+              (should (= 1 (cf-emacs-chez--worker-sequence worker)))
+              (setq results nil)
+              (goto-char 2)
+              (cf-emacs-chez-call-with-resource proc "insert-file" file callback)
+              (goto-char (point-max))
+              (cf-worker-test-wait results)
+              (should (equal "a中😀xb" (cf-worker-test-preview (car results))))
+              (should-not (cf-emacs-chez--worker-reader worker))
+              (setq results nil)
+              (cf-emacs-chez-call-with-resource proc "insert-file" file callback)
+              (cf-emacs-cancel-file-read (cf-emacs-chez--worker-reader worker))
+              (cf-worker-test-wait results)
+              (should (equal results '((error "File read cancelled"))))
+              (should (equal [0] (cf-worker-test-call proc "trim-line")))
+              (setq results nil)
+              (cf-emacs-chez-call-with-resource proc "insert-file" file callback)
+              (let ((reader (cf-emacs-chez--worker-reader worker)))
+                (cf-emacs-chez-stop proc)
+                (accept-process-output nil 0.02)
+                (should (equal results '((error "Chez worker cancelled"))))
+                (should-not (process-live-p reader))
+                (should-not (cf-emacs-chez--worker-channel worker))
+                (should-not (cf-emacs-chez--worker-reader worker))))
+          (delete-file file))))))
+
+(ert-deftest cf-chez-worker-million-character-line ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert (make-string 1000000 ?漢) "\r\n")
+      (goto-char 1)
+      (let ((send (symbol-function 'internal--process-send-frame))
+            (filter (process-filter proc))
+            (out 0) (in 0) review)
+        (unwind-protect
+            (progn
+              (set-process-filter proc (lambda (p bytes)
+                                         (cl-incf in (string-bytes bytes))
+                                         (funcall filter p bytes)))
+              (cl-letf (((symbol-function 'internal--process-send-frame)
+                         (lambda (p bytes)
+                           (when (eq p proc) (cl-incf out (string-bytes bytes)))
+                           (funcall send p bytes))))
+                (setq review (aref (cf-worker-test-call proc "duplicate-line") 0)))
+              (message "Duplicate line transport: %d bytes to Chez, %d back" out in)
+              (should (< 0 out 1024))
+              (should (< 0 in 1024))
+              (should (= (buffer-size) 1000002))
+              (with-current-buffer review
+                (should (= 1 (cf-emacs-review-apply))))
+              (should (= (buffer-size) 2000004))
+              (should (equal "漢\r\n漢" (buffer-substring 1000000 1000004)))
+              (undo-only 1)
+              (should (= (buffer-size) 1000002)))
+          (when (process-live-p proc) (set-process-filter proc filter))
+          (when (buffer-live-p review) (kill-buffer review)))))))
 
 ;;; chez-worker-tests.el ends here

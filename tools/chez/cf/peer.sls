@@ -202,7 +202,8 @@
                (op (vector-ref row 1)))
           (unless (and (eq? exchange (peer-exchange view))
                        (not (memv slot seen)) (peer-revision view)
-                       (memq op '(read line move edit submit discard utf16-position utf16-at
+                       (memq op '(read line line-at line-range move edit copy-range submit discard
+                                  navigate utf16-position utf16-at
                                   services window process process-read file file-read)))
             (error 'peer-round "invalid peer operation" slot op))
           (set! seen (cons slot seen))

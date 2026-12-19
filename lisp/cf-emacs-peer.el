@@ -11,15 +11,22 @@
 (require 'cf-emacs-refactoring)
 (require 'cf-emacs-review)
 
+(declare-function internal--snapshot-slice "editfns.c" (storage start end))
+(declare-function internal--snapshot-match-block "editfns.c" (storage block before after))
+
 (cl-defstruct (cf-emacs-peer-resources (:constructor cf-emacs-peer-resources))
   "Host grants captured at peer open.
 WINDOW must display the source.  PROCESS grants its status and the entire
 accessible text of its output buffer.  FILE is a detached snapshot as
-returned by `cf-emacs-file-snapshot-async'.  All fields are optional."
-  window process file)
+returned by `cf-emacs-file-snapshot-async'.  NAVIGATE set to t allows
+one point and optional start change in WINDOW.  All fields are optional."
+  window process file navigate)
+
+(cl-defstruct (cf-emacs-peer--target (:constructor cf-emacs-peer--target-create))
+  window selected point start vscroll)
 
 (cl-defstruct (cf-emacs-peer--state (:constructor cf-emacs-peer--state-create))
-  snapshot (revision 0) cursor pieces window)
+  snapshot (revision 0) cursor pieces window target)
 
 (cl-defstruct (cf-emacs-peer (:constructor cf-emacs-peer--create)
                             (:conc-name cf-emacs-peer--) (:copier nil))
@@ -43,8 +50,12 @@ Optional RESOURCES are explicit grants from `cf-emacs-peer-resources'."
     (user-error "Expected a peer name"))
   (with-current-buffer (or buffer (current-buffer))
     (let* ((window (and resources (cf-emacs-peer-resources-window resources)))
+           (navigate (and resources (cf-emacs-peer-resources-navigate resources)))
            (process (and resources (cf-emacs-peer-resources-process resources)))
            (file (and resources (cf-emacs-peer-resources-file resources))))
+      (when (and navigate (not (and (eq navigate t) (window-live-p window)
+                                    (not (window-minibuffer-p window)))))
+        (user-error "Navigation requires a live non-minibuffer window"))
       (when (and file (not (and (cf-emacs--snapshot-p file)
                                 (null (cf-emacs--snapshot-buffer file)))))
         (user-error "Expected a detached file snapshot"))
@@ -65,6 +76,11 @@ Optional RESOURCES are explicit grants from `cf-emacs-peer-resources'."
                               (if output (cf-emacs--snapshot-size output) :null)))
          :state (cf-emacs-peer--state-create
                  :snapshot (cf-emacs-snapshot-branch base []) :window view
+                 :target (and navigate
+                              (cf-emacs-peer--target-create
+                               :window window :selected (selected-window)
+                               :point (window-point window) :start (window-start window)
+                               :vscroll (window-vscroll window t)))
                  :cursor (- (point) (point-min))
                  :pieces (when (> size 0) (list (cons 0 size)))))))))
 
@@ -120,7 +136,8 @@ Reviews already opened retain their frozen proposals."
       ('("services")
        (cl-map 'vector #'copy-sequence
                (append (when window '("window"))
-                       (when status '("process")) (when file '("file")))))
+                       (when status '("process")) (when file '("file"))
+                       (when (cf-emacs-peer--state-target state) '("navigate")))))
       ('("window") (if window (copy-sequence window) (user-error "No window grant")))
       ('("process")
        (unless status (user-error "No process grant"))
@@ -130,6 +147,17 @@ Reviews already opened retain their frozen proposals."
       (`("process-read" ,a ,b) (cf-emacs-peer--read (cf-emacs-peer--output peer) a b budget))
       (`("file-read" ,a ,b) (cf-emacs-peer--read file a b budget))
       (`("read" ,a ,b) (cf-emacs-peer--read snapshot a b budget))
+      (`("line-at" ,offset)
+       (unless (and (natnump offset) (<= offset (cf-emacs--snapshot-size snapshot)))
+         (user-error "Invalid peer character offset"))
+       (let* ((line (cf-emacs-snapshot-line-at snapshot offset))
+              (range (cf-emacs-snapshot-line-range snapshot line)))
+         (vector line (cf-emacs-snapshot-line-count snapshot) (car range) (cdr range))))
+      (`("line-range" ,line)
+       (unless (and (natnump line) (< line (cf-emacs-snapshot-line-count snapshot)))
+         (user-error "Invalid peer line number"))
+       (let ((range (cf-emacs-snapshot-line-range snapshot line)))
+         (vector (car range) (cdr range))))
       ((or '("line") `("line" ,_))
        (let* ((line (cf-emacs-snapshot-line-at snapshot (cf-emacs-peer--state-cursor state)))
               (range (cf-emacs-snapshot-line-range snapshot line))
@@ -175,6 +203,49 @@ with zero-based start and exclusive end.  See EVOLUTION.md for shapes."
           (cf-emacs-peer--state-revision next) (1+ revision))
     (cf-emacs-peer--publish peer state next)))
 
+(defun cf-emacs-peer--navigation (peer revision offset start)
+  "Validate a navigation request without touching the live window."
+  (let* ((state (cf-emacs-peer--expect peer revision))
+         (target (cf-emacs-peer--state-target state))
+         (snapshot (cf-emacs-peer--state-snapshot state)))
+    (unless target (user-error "No navigation grant"))
+    (unless (and (natnump offset) (<= offset (cf-emacs--snapshot-size snapshot))
+                 (or (null start)
+                     (and (natnump start) (<= start offset)
+                          (= start (car (cf-emacs-snapshot-line-range
+                                         snapshot (cf-emacs-snapshot-line-at snapshot start)))))))
+      (user-error "Invalid peer navigation range"))
+    target))
+
+(defun cf-emacs-peer-navigate (peer revision offset &optional start)
+  "Move the granted window's point to OFFSET and optionally show START.
+Both offsets count characters from the accessible start.  START must
+begin a logical line at or before OFFSET.  Never select the window.
+Consume the grant on success and return :navigated.  The virtual cursor
+and branch revision are independent of this one live operation."
+  (let* ((target (cf-emacs-peer--navigation peer revision offset start))
+         (window (cf-emacs-peer--target-window target))
+         (state (cf-emacs-peer--head peer))
+         (base (cf-emacs-peer--base peer))
+         (source (cf-emacs--snapshot-buffer base)))
+    (unless (cf-emacs-snapshot-current-p base) (error "Stale buffer snapshot"))
+    (with-current-buffer source
+      ;; Compare the raw markers too.  Narrowing can clamp two distinct
+      ;; positions to the same offset in the public view.
+      (unless (and (window-live-p window) (eq (window-buffer window) source)
+                   (eq (selected-window) (cf-emacs-peer--target-selected target))
+                   (= (window-point window) (cf-emacs-peer--target-point target))
+                   (= (window-start window) (cf-emacs-peer--target-start target))
+                   (= (window-vscroll window t) (cf-emacs-peer--target-vscroll target))
+                   (equal (cf-emacs-peer--window window) (cf-emacs-peer--state-window state)))
+        (error "Stale peer window"))
+      (let ((inhibit-quit t))
+        (setf (cf-emacs-peer--state-target state) nil)
+        (set-window-point window (+ (point-min) offset))
+        ;; NOFORCE lets redisplay keep point visible on wrapped lines.
+        (when start (set-window-start window (+ (point-min) start) t))))
+    :navigated))
+
 (defun cf-emacs-peer--splice (pieces size batch)
   "Transform PIECES covering SIZE characters by descending BATCH.
 A piece is (BASE-OFFSET . LENGTH), with nil offset for new text.
@@ -204,7 +275,7 @@ pieces of the previous version."
       (pcase-dolist (`[,start ,end ,text] (reverse batch))
         (advance start t)
         (advance end nil)
-        (emit nil (length text)))
+        (emit nil (cf-emacs--replacement-length text)))
       (advance size t)
       (nreverse result))))
 
@@ -218,7 +289,7 @@ pieces of the previous version."
          (cursor (cf-emacs-peer--state-cursor state))
          (revision (cf-emacs-peer--state-revision state)))
     (pcase-dolist (`[,start ,end ,text] batch)
-      (cl-flet ((after (pos) (+ start (length text) (max 0 (- pos end)))))
+      (cl-flet ((after (pos) (+ start (cf-emacs--replacement-length text) (max 0 (- pos end)))))
         (when (>= cursor start) (setq cursor (after cursor)))
         (when window
           ;; Left affinity for the visible start, right affinity for point.
@@ -229,6 +300,8 @@ pieces of the previous version."
     (cf-emacs-peer--publish
      peer state
      (cf-emacs-peer--state-create
+      ;; A live window has no coordinates in a privately edited branch.
+      :target (and (null batch) (cf-emacs-peer--state-target state))
       :revision (1+ revision) :cursor cursor :window window
       :snapshot (if batch (cf-emacs--branch-batch snapshot batch) snapshot)
       :pieces (cf-emacs-peer--splice (cf-emacs-peer--state-pieces state) size batch)))))
@@ -241,6 +314,24 @@ of a replacement covering it."
   (let* ((state (cf-emacs-peer--expect peer revision))
          (size (cf-emacs--snapshot-size (cf-emacs-peer--state-snapshot state))))
     (cf-emacs-peer--edit peer state (internal--snapshot-prepare-edits edits size))))
+
+(defun cf-emacs-peer-copy-range (peer revision source start end at)
+  "Insert SOURCE's [START, END) at AT in PEER's private branch.
+SOURCE is \"buffer\" for the current branch, \"file\" or \"process\" for
+a granted snapshot.  Read the range before insertion, even if it
+overlaps AT.  Offsets count characters.  Return the new revision."
+  (let* ((state (cf-emacs-peer--expect peer revision))
+         (branch (cf-emacs-peer--state-snapshot state))
+         (input (pcase source
+                  ("buffer" branch)
+                  ("file" (cf-emacs-peer--file peer))
+                  ("process" (cf-emacs-peer--output peer)))))
+    (unless (and input (natnump start) (natnump end) (natnump at)
+                 (<= start end (cf-emacs--snapshot-size input))
+                 (<= at (cf-emacs--snapshot-size branch)))
+      (user-error "Invalid peer copy range or missing resource"))
+    (let ((fragment (internal--snapshot-slice (cf-emacs--snapshot-storage input) start end)))
+      (cf-emacs-peer-edit peer revision (vector (vector at at fragment))))))
 
 (defun cf-emacs-peer-chez (peer revision script callback &optional line-only)
   "Run trusted local Chez SCRIPT on PEER at REVISION, returning a process.
@@ -279,9 +370,21 @@ edit or cursor move invalidates the result, even if text is unchanged."
                            (list (cons (cf-emacs--snapshot-size base) 0))))
       (when-let* ((offset (car piece)))
         (when (or (< old offset) (< start pos))
-          (let ((text (cf-emacs-snapshot-text snapshot start pos)))
-            (unless (and (= (- offset old) (length text))
-                         (equal text (cf-emacs-snapshot-text base old offset)))
+          ;; Keep large net changes as detached slices through preview
+          ;; and commit.  Detect reversions without flattening either side.
+          (let* ((size (- pos start))
+                 (large (> size 256))
+                 (text (if large
+                           (internal--snapshot-slice
+                            (cf-emacs--snapshot-storage snapshot) start pos)
+                         (cf-emacs-snapshot-text snapshot start pos))))
+            (unless (and (= (- offset old) size)
+                         (if large
+                             (= size (aref (internal--snapshot-match-block
+                                            (internal--snapshot-slice
+                                             (cf-emacs--snapshot-storage base) old offset)
+                                            text 0 0) 0))
+                           (equal text (cf-emacs-snapshot-text base old offset))))
               (push (vector old offset text) changes))))
         (setq old (+ offset (cdr piece))
               start (+ pos (cdr piece))))

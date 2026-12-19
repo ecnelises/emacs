@@ -26,6 +26,7 @@
 
 (autoload 'cf-emacs-chez-start "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-call "cf-emacs-chez" nil t)
+(autoload 'cf-emacs-chez-call-with-resource "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-stop "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-commands "cf-emacs-chez")
 

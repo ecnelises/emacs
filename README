@@ -88,6 +88,12 @@ or duplicate-line in a text buffer.  Press a in the review to apply
 the proposal.  M-x cf-emacs-chez-stop cancels the current command and
 ends the session.  A script can retain data between calls.
 
+C-u M-x cf-emacs-chez-call permits page-forward or page-backward
+to move point in the selected window for one call.  To review a
+file or process output insertion, use M-x cf-emacs-chez-call-with-resource
+and choose insert-file or insert-output.  This shares the file contents
+or the entire accessible process buffer with the trusted worker.
+
 The Chez library (cf snapshot) offers fold-snapshot-chunks and
 fold-snapshot-lines for streaming input.  The trim and whitespace
 scripts scan chunks, and normalization keeps one logical line at a

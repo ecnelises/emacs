@@ -16,6 +16,7 @@
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
+(declare-function internal--snapshot-length "editfns.c" (storage))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
 (declare-function internal--snapshot-prepare-edits "editfns.c" (edits size &optional immediate))
@@ -83,6 +84,10 @@ may have changed or been killed.  The result supports reading, indexed
 lines and further branches.  It has no source buffer to commit to."
   (cf-emacs--branch-batch
    snapshot (internal--snapshot-prepare-edits edits (cf-emacs--snapshot-size snapshot) t)))
+
+(defun cf-emacs--replacement-length (text)
+  "Count characters in a replacement string or frozen fragment."
+  (if (stringp text) (length text) (internal--snapshot-length text)))
 
 (defun cf-emacs-snapshot-fragment (snapshot)
   "Return immutable replacement text sharing the contents of SNAPSHOT.

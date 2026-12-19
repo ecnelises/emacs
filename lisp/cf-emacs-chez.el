@@ -14,7 +14,7 @@
 A timeout stops the worker.  Idle workers have no deadline.")
 
 (cl-defstruct (cf-emacs-chez--worker (:constructor cf-emacs-chez--create))
-  stderr commands channel timer (sequence 1))
+  stderr commands channel timer reader (sequence 1))
 
 (defun cf-emacs-chez--worker (process)
   (or (and (processp process) (process-get process 'cf-chez-worker))
@@ -38,11 +38,16 @@ A timeout stops the worker.  Idle workers have no deadline.")
 
 (defun cf-emacs-chez--complete (process worker result)
   "Release the current invocation before running arbitrary callback code."
-  (let ((channel (cf-emacs-chez--worker-channel worker)))
+  (let ((channel (cf-emacs-chez--worker-channel worker))
+        (reader (cf-emacs-chez--worker-reader worker)))
     (when-let* ((timer (cf-emacs-chez--worker-timer worker)))
       (cancel-timer timer))
     (setf (cf-emacs-chez--worker-timer worker) nil
-          (cf-emacs-chez--worker-channel worker) nil)
+          (cf-emacs-chez--worker-channel worker) nil
+          (cf-emacs-chez--worker-reader worker) nil)
+    ;; A reader's sentinel may run synchronously during cancellation.
+    (when (and reader (process-live-p reader))
+      (cf-emacs-cancel-file-read reader))
     (when channel
       ;; A final acknowledgement ends the deadline.  Opening a review
       ;; can run mode hooks and dispatch timers, including another call.
@@ -65,6 +70,7 @@ A timeout stops the worker.  Idle workers have no deadline.")
                    (let ((item (aref result 0)))
                      (cond ((bufferp item) (display-buffer item))
                            ((eq item 0) (message "No changes"))
+                           ((eq item :navigated) nil)
                            ((eq item :discarded) (message "Discarded"))
                            (t (message "%s" (error-message-string item))))))
                   (t (cf-emacs-rpc--show-reviews result)))
@@ -119,6 +125,8 @@ Previously opened reviews remain usable."
          (channel (or (cf-emacs-chez--worker-channel worker)
                       (error "Unexpected output from idle Chez worker")))
          (ready (cf-emacs-chez--worker-commands worker)))
+    (when (cf-emacs-chez--worker-reader worker)
+      (error "Unexpected Chez output before file delivery"))
     (when (and ready (not (internal--process-snapshot-sent-p process)))
       (error "Chez worker did not wait for the previous reply"))
     (when-let* ((frame (cf-emacs-rpc--frame channel chunk)))
@@ -190,17 +198,33 @@ between calls.  Use `cf-emacs-chez-stop' to end the session."
           process)
       (unless process (when stderr (delete-process stderr))))))
 
-(defun cf-emacs-chez-call (process command &optional buffers callback resources)
-  "Run COMMAND on an idle Chez PROCESS.  Return PROCESS.
-BUFFERS defaults to a vector containing the current buffer.  Unsaved
-accessible text can be read by the worker.  CALLBACK and RESOURCES are
-as in `cf-emacs-peer-run-many'.  Reviews require explicit acceptance.
-Each invocation has new snapshots and grants.  To cancel the active
-command, use `cf-emacs-chez-stop'."
-  (interactive
-   (let ((proc (cf-emacs-chez--choose t)))
-     (list proc (completing-read "Chez command: " (append (cf-emacs-chez-commands proc) nil)
-                                 nil t))))
+(defun cf-emacs-chez--send (process command channel)
+  (condition-case err
+      (cf-emacs-rpc--send process (vector (cf-emacs-rpc--channel-sequence channel)
+                                          command (cf-emacs-rpc--views channel)))
+    ((error quit) (cf-emacs-chez--shutdown process err))))
+
+(defun cf-emacs-chez--read (process worker command channel file)
+  "Hold the original branch while reading FILE, before sending any views."
+  (let ((peer (aref (cf-emacs-rpc--channel-peers channel) 0)))
+    (condition-case err
+        (setf (cf-emacs-chez--worker-reader worker)
+              (cf-emacs-file-snapshot-async
+               file
+               (lambda (result)
+                 (when (eq channel (cf-emacs-chez--worker-channel worker))
+                   (setf (cf-emacs-chez--worker-reader worker) nil)
+                   (cond
+                    ((not (cf-emacs--snapshot-p result))
+                     (cf-emacs-chez--complete process worker result))
+                    ((not (cf-emacs-snapshot-current-p (cf-emacs-peer--base peer)))
+                     (cf-emacs-chez--complete process worker '(error "Stale buffer snapshot")))
+                    (t
+                     (setf (cf-emacs-peer--file peer) result)
+                     (cf-emacs-chez--send process command channel)))))))
+      ((error quit) (cf-emacs-chez--complete process worker err)))))
+
+(defun cf-emacs-chez--begin (process command buffers callback resources file)
   (let ((worker (cf-emacs-chez--worker process)))
     (when (cf-emacs-chez--worker-channel worker) (user-error "Chez worker is busy"))
     (unless (and (stringp command)
@@ -213,10 +237,52 @@ command, use `cf-emacs-chez-stop'."
       (setf (cf-emacs-rpc--channel-sequence channel) id)
       (process-put (cf-emacs-chez--worker-stderr worker) 'diagnostics nil)
       (cf-emacs-chez--arm process worker channel)
-      (condition-case err
-          (cf-emacs-rpc--send process (vector id command (cf-emacs-rpc--views channel)))
-        ((error quit) (cf-emacs-chez--shutdown process err)))
+      (if file
+          (cf-emacs-chez--read process worker command channel file)
+        (cf-emacs-chez--send process command channel))
       process)))
+
+(defun cf-emacs-chez-call-with-resource (process command input &optional callback)
+  "Run COMMAND on PROCESS with the current buffer and one extra INPUT.
+A local file name grants an asynchronously decoded snapshot.  A process
+object grants its status and the entire accessible output buffer.
+The worker may retain this data.  Point and source text are captured
+before reading a file.  Return PROCESS as in `cf-emacs-chez-call'."
+  (interactive
+   (let* ((proc (cf-emacs-chez--choose t))
+          (name (completing-read "Chez command: " (append (cf-emacs-chez-commands proc) nil)
+                                 nil t))
+          (kind (completing-read "Share with Chez: " '("file" "process") nil t)))
+     (list proc name
+           (if (equal kind "file")
+               (read-file-name "Share local file contents: " nil nil t)
+             (read-process-name "Share entire accessible output of process")))))
+  (cond
+   ((processp input)
+    (cf-emacs-chez-call process command nil callback
+                        (vector (cf-emacs-peer-resources :process input))))
+   ((stringp input)
+    (cf-emacs-chez--begin process command nil callback nil input))
+   (t (user-error "Expected a local file name or process"))))
+
+(defun cf-emacs-chez-call (process command &optional buffers callback resources)
+  "Run COMMAND on an idle Chez PROCESS.  Return PROCESS.
+BUFFERS defaults to a vector containing the current buffer.  Unsaved
+accessible text can be read by the worker.  CALLBACK and RESOURCES are
+as in `cf-emacs-peer-run-many'.  Reviews require explicit acceptance.
+Each invocation has new snapshots and grants.  Interactively, a prefix
+argument permits navigation in the selected window for this call only.
+To cancel the active command, use `cf-emacs-chez-stop'."
+  (interactive
+   (let* ((navigate current-prefix-arg)
+          (proc (cf-emacs-chez--choose t))
+          (name (completing-read (if navigate "Chez command (allow navigation): "
+                                   "Chez command: ")
+                                 (append (cf-emacs-chez-commands proc) nil) nil t)))
+     (list proc name nil nil
+           (when navigate
+             (vector (cf-emacs-peer-resources :window (selected-window) :navigate t))))))
+  (cf-emacs-chez--begin process command buffers callback resources nil))
 
 (provide 'cf-emacs-chez)
 ;;; cf-emacs-chez.el ends here

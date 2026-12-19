@@ -11,7 +11,6 @@
 (require 'cf-emacs-check)
 (require 'diff-mode)
 
-(declare-function internal--snapshot-length "editfns.c" (storage))
 (declare-function internal--snapshot-load "editfns.c" (fragment))
 
 (defvar-local cf-emacs-review--inspection-only nil)
@@ -170,10 +169,6 @@ This remains available for inspection even when the proposal is stale."
   "Read a frozen selection from a proposal."
   (setq-local header-line-format " Frozen preview    q Return to review"))
 
-(defun cf-emacs-review--length (text)
-  "Count characters in a replacement string or frozen fragment."
-  (if (stringp text) (length text) (internal--snapshot-length text)))
-
 (defun cf-emacs-review-preview ()
   "Show the full candidate at the current edit in a read-only buffer.
 Each preview freezes the current selection.  Use q to return to review."
@@ -190,7 +185,7 @@ Each preview freezes the current selection.  Use q to return to review."
           (dotimes (i index)
             (when (aref cf-emacs-review--selected i)
               (pcase-let ((`[,a ,b ,text] (aref cf-emacs-review--edits i)))
-                (cl-incf offset (+ (- a b) (cf-emacs-review--length text))))))
+                (cl-incf offset (+ (- a b) (cf-emacs--replacement-length text))))))
           (with-current-buffer preview
             (buffer-disable-undo)
             (internal--snapshot-load (cf-emacs--snapshot-storage candidate))
@@ -317,7 +312,7 @@ the quotes so they cannot be mistaken for literal replacement text."
 
 (defun cf-emacs-review--insert (snapshot index edit conflict selected &optional full)
   (pcase-let* ((`[,a ,b ,text] edit)
-               (size (cf-emacs-review--length text))
+               (size (cf-emacs--replacement-length text))
                (replacement (if (stringp text) text
                               (cf-emacs--snapshot-create :size size :storage text)))
                (start (point))

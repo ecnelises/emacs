@@ -22,7 +22,7 @@ Use the rope's provenance so repeated text retains the peer's offsets."
   (when (> (length batch) 512) (user-error "Too many peer edits to merge"))
   (let ((shift 0) runs)
     (pcase-dolist (`[,start ,end ,text] (reverse batch))
-      (let* ((from (+ start shift)) (to (+ from (length text))))
+      (let* ((from (+ start shift)) (to (+ from (cf-emacs--replacement-length text))))
         (push (cons 'local (vector start end from to)) runs)
         (setq shift (- to end))))
     runs))
