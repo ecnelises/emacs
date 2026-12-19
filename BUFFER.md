@@ -7909,9 +7909,57 @@ doubles a one MiB string of FF bytes seven times with self-insertion.
 Rope versions can share the payload. Timings exclude construction.
 
 Some encoding conversions and inserts from raw buffers can still
-request writable storage. Interior typing
-can still fragment byte leaves. Elisp and Scheme need no changes.
-Use `core-test-use-raw-binary` to exercise the unindexed writer.
+request writable storage. Use `core-test-use-raw-binary` to exercise
+the unindexed writer.
+
+### Interior binary typing
+
+A literal insertion of up to 1 KiB records its end in the new binary
+version. A second insertion there can promote the short leaf to an
+8 KiB append block. Later writes reserve unused bytes atomically and
+update the leaf entry and directory summaries. A competing writer
+that loses the reservation takes the ordinary splice path. Moving
+to EOF cannot extend an interior block of the same length. Each
+published root retains its own suffix positions and UTF-8 checkpoints.
+
+The tradeoff is spare space for short runs. Two consecutive one-byte
+writes can reserve a full block. Scattered edits and inserts from
+other versions can still fragment leaves. Elisp, Scheme and native
+callers need no changes.
+
+Build `buffer_bench` with the same driver on both revisions. Each
+process inserts 20,000 single bytes at a moving cursor 17 bytes past
+the midpoint, keeping the initial and latest versions. It then reads
+the inserted range and both adjacent bytes 20 times. Input construction
+and verification are outside the timed sections.
+
+```sh
+cmake --build --preset core --target buffer_bench
+for mib in 1 100 1024; do
+  out/core/buffer_bench "$mib" binary-typing
+done
+```
+
+macOS arm64, three processes per build in old/new, new/old, old/new
+order. The baseline is `292bd2df51c`. Times are medians. Charged bytes
+sum the builders' allocation estimates across versions.
+
+| Input | All writes, ms | One range read, µs | Cumulative charge, bytes |
+| --- | ---: | ---: | ---: |
+| 1 MiB | 20.738 → 1.543 | 68.358 → 0.325 | 96,573,606 → 8,364,585 |
+| 100 MiB | 25.472 → 1.603 | 63.812 → 0.315 | 122,754,630 → 8,376,777 |
+| 1 GiB | 29.740 → 1.519 | 61.969 → 0.340 | 136,811,990 → 8,390,249 |
+
+At all sizes the inserted range occupied three leaves instead of
+20,000. Payload copies increased from 20,000 to 20,003 bytes. A separate
+1 MiB run with `/usr/bin/time -l` in the same order measured median
+whole-process peak RSS of 7.02 MiB before and 4.11 MiB after. This
+includes input generation. Neither measurement isolates live undo memory.
+
+The concurrent reader test races Unicode and opaque byte insertions
+from a shared interior cursor. A separate check keeps 19 versions
+across two block rollovers and verifies their bytes, lines, scalar
+and UTF-16 coordinates in reverse order.
 
 ## Binary transposition and substitution
 

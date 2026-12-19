@@ -3255,6 +3255,26 @@
       (should (equal (buffer-string) (unibyte-string 255)))
       (should (internal--buffer-view-deferred-p t)))))
 
+(ert-deftest core-snapshot-binary-interior-undo ()
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((prefix (make-string 65539 ?a))
+          (suffix (make-string 65533 ?z))
+          (bytes (unibyte-string 0 255 27)))
+      (insert prefix suffix)
+      (goto-char (1+ (length prefix)))
+      (buffer-enable-undo)
+      (let ((edge (copy-marker (point) t)))
+        (dotimes (_ 6000) (insert bytes))
+        (garbage-collect)
+        (should (= edge (point) (+ 18001 (length prefix))))
+        (should (equal (buffer-string)
+                       (concat prefix (apply #'concat (make-list 6000 bytes)) suffix)))
+        (primitive-undo 1 buffer-undo-list)
+        (should (= edge (1+ (length prefix))))
+        (should (equal (buffer-string) (concat prefix suffix)))
+        (should (internal--buffer-view-deferred-p t))))))
+
 (ert-deftest core-snapshot-fresh-binary-view ()
   (ert-with-temp-file path
     (with-temp-buffer

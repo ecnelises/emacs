@@ -80,6 +80,10 @@ reject invalid scalar input. The editor has removed its physical gap.
 [Raw staging](BUFFER.md#byte-positions-in-raw-storage) uses one contiguous
 allocation. The session profiler records whole-view copies by reason.
 The 100 MiB and 1 GiB scattered edit and search probes saw none.
+[Interior binary typing](BUFFER.md#interior-binary-typing) now packs
+20,000 consecutive single-byte writes into three leaves in the core
+benchmark. Scattered writes and retained undo histories need separate
+memory measurements.
 
 1. Keep contiguous access scoped and explicit. Check `insdel.c`, search, regexp, syntax, Font Lock,
    Tree-sitter, redisplay, coding and file I/O with materialization counts.

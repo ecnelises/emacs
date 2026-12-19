@@ -507,8 +507,108 @@ binary_append_branches ()
   std::jthread ascii (write, 'x'), binary (write, 255);
 }
 
+// Race two writers at the same interior byte boundary. The old suffix
+// must move in each branch's index without moving in the original.
+static void
+binary_interior_branches ()
+{
+  size_t cost;
+  auto insert = [] (const RopeRef &base, size_t at, std::string_view bytes) {
+    size_t allocated;
+    RopeRef next (emacs_rope_binary_edit (
+      base.get (), at, at, reinterpret_cast<const unsigned char *> (bytes.data ()),
+      bytes.size (), nullptr, 0, &allocated));
+    check (next.get () && allocated);
+    return next;
+  };
+  auto verify = [] (const RopeRef &root, const std::string &expected) {
+    std::string actual (expected.size (), ' ');
+    check (emacs_rope_end (root.get ()).byte == expected.size ());
+    check (emacs_rope_copy (root.get (), 0, actual.size (),
+                            reinterpret_cast<unsigned char *> (actual.data ())));
+    check (actual == expected);
+  };
+  // A full checkpoint per insertion, with directory pages on both sides.
+  // Keep every version alive until two append blocks have filled.
+  {
+    constexpr size_t at = 66 * EMACS_ROPE_BLOCK_BYTES + 7;
+    std::string initial (2 * at, 'a');
+    initial.back () = '\n';
+    std::vector<RopeRef> versions;
+    versions.emplace_back (emacs_rope_from_utf8 (
+      reinterpret_cast<const unsigned char *> (initial.data ()), initial.size (), &cost));
+    check (versions.back ().get ());
+    std::string chunk = "🙂\n" + std::string (1019, 'x');
+    for (size_t i = 0; i < 18; ++i)
+      versions.push_back (insert (versions.back (), at + i * chunk.size (), chunk));
+    for (size_t i = versions.size (); i-- > 0; )
+      {
+        auto root = versions.back ().get ();
+        size_t bytes = at + i * chunk.size (), chars = at + i * 1021;
+        size_t offset, units;
+        check (emacs_rope_binary_utf8_p (root));
+        check (emacs_rope_byte_offset (root, chars, &offset) && offset == bytes);
+        check (emacs_rope_utf16_offset (root, chars, &units) && units == chars + i);
+        check (emacs_rope_line_feeds (root) == i + 1);
+        check (emacs_rope_line_statistics (root).longest == (i ? at + 1018 : 2 * at - 1));
+        std::string expected;
+        for (size_t j = 0; j < i; ++j)
+          expected += chunk;
+        verify (versions.back (), initial.substr (0, at) + expected + initial.substr (at));
+        versions.pop_back ();
+      }
+  }
+
+  const unsigned char text[] = "Lxy";
+  RopeRef original (emacs_rope_from_utf8 (text, 3, &cost));
+  auto shared = insert (insert (original, 1, "a"), 2, "b");
+  // The final leaf and the growing interior leaf both have length two.
+  auto moved = insert (shared, 5, "!");
+  verify (moved, "Labxy!");
+  verify (shared, "Labxy");
+
+  std::barrier start (2);
+  auto branch = [&] (std::string_view value, bool valid) {
+    auto root = shared;
+    std::string expected = "Lab";
+    start.arrive_and_wait ();
+    for (size_t i = 0; i < 20000; ++i)
+      {
+        root = insert (root, expected.size (), value);
+        expected += value;
+        if (i % 1024 == 0)
+          verify (shared, "Labxy");
+      }
+    check (emacs_rope_binary_utf8_p (root.get ()) == valid);
+    size_t leaves = 0;
+    for (size_t pos = 1; pos < expected.size (); ++leaves)
+      {
+        size_t n;
+        check (emacs_rope_span (root.get (), pos, &n) && n);
+        pos += n;
+      }
+    // Allow a short initial leaf for the writer losing the first claim.
+    check (leaves <= (valid ? 14 : 6));
+    if (valid)
+      {
+        size_t units, offset;
+        check (emacs_rope_line_feeds (root.get ()) == 20000);
+        check (emacs_rope_byte_offset (root.get (), 40003, &offset)
+               && offset == expected.size ());
+        check (emacs_rope_utf16_offset (root.get (), 40005, &units)
+               && units == 60005);
+      }
+    verify (root, expected + "xy");
+    verify (shared, "Labxy");
+    verify (original, "Lxy");
+  };
+  std::jthread unicode (branch, "🙂\n", true);
+  std::jthread opaque (branch, std::string_view ("\xff\0", 2), false);
+}
+
 int main ()
 {
+  binary_interior_branches ();
   binary_append_branches ();
   handoff ();
   directory_branches ();

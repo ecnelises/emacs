@@ -166,6 +166,56 @@ split_bench (size_t mib)
   return 0;
 }
 
+// Keep only the baseline and the latest version. Count physical runs in
+// the inserted range separately from the untouched sides of the file.
+static int
+binary_typing_bench (size_t size)
+{
+  constexpr size_t count = 20000, reads = 20;
+  size_t at = size / 2 + 17, cost, copied = 0, charged = 0;
+  std::vector<unsigned char> input (size, 'a'), output (count + 2);
+  RopeRef original (emacs_rope_from_utf8 (input.data (), size, &cost));
+  if (!original.get ())
+    return 1;
+  auto current = original;
+  auto start = Clock::now ();
+  for (size_t i = 0; i < count; ++i)
+    {
+      unsigned char value = i;
+      RopeRef next (emacs_rope_binary_edit (current.get (), at + i, at + i,
+                                            &value, 1, nullptr, 0, &cost));
+      if (!next.get ())
+        return 1;
+      charged += cost;
+      copied += emacs_rope_copied (next.get ());
+      current = std::move (next);
+    }
+  double edits = us (start);
+  start = Clock::now ();
+  for (size_t i = 0; i < reads; ++i)
+    if (!emacs_rope_copy (current.get (), at - 1, at + count + 1, output.data ()))
+      return 1;
+  double elapsed = us (start);
+  size_t leaves = 0;
+  for (size_t pos = at; pos < at + count; ++leaves)
+    {
+      size_t available;
+      if (!emacs_rope_span (current.get (), pos, &available) || !available)
+        return 1;
+      pos += available;
+    }
+  if (output.front () != 'a' || output.back () != 'a'
+      || emacs_rope_end (current.get ()).byte != size + count)
+    return 1;
+  for (size_t i = 0; i < count; ++i)
+    if (output[i + 1] != static_cast<unsigned char> (i))
+      return 1;
+  std::printf ("%zu MiB binary writes=%zu leaves=%zu copied=%zu charged=%zu "
+               "edit_ms=%.3f read_us=%.3f\n", size >> 20, count, leaves,
+               copied, charged, edits / 1000, elapsed / reads);
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -178,6 +228,8 @@ main (int argc, char **argv)
   if (count < 0 || count > 100000)
     return 2;
   size_t size = size_t (mib) << 20;
+  if (argc == 3 && std::string_view (argv[2]) == "binary-typing")
+    return binary_typing_bench (size);
   if (argc == 3 && std::string_view (argv[2]) == "index")
     return index_bench (size);
   if (argc == 3 && std::string_view (argv[2]) == "limit")

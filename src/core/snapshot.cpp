@@ -1800,8 +1800,11 @@ struct emacs_rope
   // A byte splice can bisect a scalar or introduce malformed UTF-8.
   // Such a directory is private to byte readers until decoded again.
   bool binary_only = false;
-  AppendBlock *extension = nullptr; // Owned by the last leaf's data pointer.
   bool local = false;
+  AppendBlock *extension = nullptr; // Owned by the growing leaf's data pointer.
+  // Only consecutive literal insertions may promote a short interior
+  // leaf.  A random edit at an existing boundary must not copy its prefix.
+  size_t binary_cursor = 0;
 
   void append (const Leaf &leaf) { index.append (leaf); }
 
@@ -2888,8 +2891,8 @@ append_range (emacs_rope &result, const emacs_rope &source,
   return true;
 }
 
-// Repeated small EOF writes can extend the last allocation without
-// copying the old prefix.  Delay reserving space for one-off strings.
+// Extend a single leaf without copying its published prefix.  Moving
+// to another leaf ends the run, even when its length is identical.
 static bool
 claim_tail (const emacs_rope &source, emacs_rope &result, const Leaf &leaf,
             size_t bytes, std::shared_ptr<const unsigned char[]> &data,
@@ -2899,7 +2902,7 @@ claim_tail (const emacs_rope &source, emacs_rope &result, const Leaf &leaf,
   if (auto *block = source.extension)
     {
       size_t expected = leaf.size;
-      if (end > AppendBlock::capacity
+      if (leaf.data.get () != block->data || end > AppendBlock::capacity
           || !block->used.compare_exchange_strong (expected, end,
                                                     std::memory_order_relaxed))
         return false;
@@ -2908,7 +2911,7 @@ claim_tail (const emacs_rope &source, emacs_rope &result, const Leaf &leaf,
     }
   else
     {
-      if (leaf.size < minimum || leaf.size >= stride)
+      if (leaf.size < minimum || leaf.size > stride)
         return false;
       auto fresh = std::make_shared_for_overwrite<AppendBlock> ();
       fresh->used.store (end, std::memory_order_relaxed);
@@ -3175,30 +3178,44 @@ try
 
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
-    if (data && size && size <= stride && first == last
-        && first == base->index.bytes () && first)
+    if (data && size && size <= stride && first == last)
+      result->binary_cursor = first + size;
+    if (result->binary_cursor && first
+        && (first == base->index.bytes () || first == base->binary_cursor))
       {
         const auto &index = base->index;
-        auto tail = index[index.size () - 1];
-        const Leaf &leaf = tail.leaf;
+        bool eof = first == index.bytes ();
+        size_t slot = eof ? index.size () - 1 : index.locate (first - 1);
+        auto entry = index[slot];
+        const Leaf &leaf = entry.leaf;
         std::shared_ptr<const unsigned char[]> owner;
-        if (claim_tail (*base, *result, leaf, size, owner, 1))
+        if (entry.end == first && claim_tail (*base, *result, leaf, size, owner, 1))
           {
             size_t n = leaf.size + size;
             std::memcpy (result->extension->data + leaf.size, data, size);
             result->copied += size;
+            // Promotion seals the new block into the directory once.
+            // Subsequent writes replace just the growing leaf's entry.
             if (!base->extension)
-              result->index.retain (index, 0, index.size () - 1);
+              result->index.retain (index, 0, slot);
+            bool interior = base->extension && !eof;
+            Leaf updated;
             if (base->binary_only
-                || !result->index_leaf (owner, n, &leaf, base->extension ? &index : nullptr))
+                || !result->index_leaf (owner, n, &leaf,
+                                       base->extension && eof ? &index : nullptr,
+                                       interior ? &updated : nullptr))
               {
                 result->binary_only = true;
-                Leaf extended {std::move (owner), {}, n, n, {}, uint32_t (n), 0, true};
-                if (base->extension)
-                  result->index.extend (index, leaf, std::move (extended), {});
-                else
-                  result->append (extended);
+                updated = {std::move (owner), {}, n, n, {}, uint32_t (n), 0, true};
+                if (!base->extension)
+                  result->append (updated);
+                else if (eof)
+                  result->index.extend (index, leaf, std::move (updated), {});
               }
+            if (interior)
+              result->index.rewrite (index, slot, leaf, std::move (updated));
+            else if (!base->extension && !eof)
+              result->index.retain (index, slot + 1, index.size ());
             *allocated = result->allocation ();
             return result.release ();
           }
