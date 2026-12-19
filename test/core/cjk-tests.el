@@ -323,6 +323,63 @@
             (should (equal (take 2 match) '(2 5)))))
         (should (internal--buffer-view-deferred-p t))))))
 
+(ert-deftest core-cjk-graphic-composition-runs ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let* ((auto-composition-mode t)
+             (auto-composition-function 'auto-compose-chars)
+             (composition-function-table (make-char-table nil))
+             (prefix (make-string 10921 ?中)))
+        (aset composition-function-table ?a (list ["a[bc]" 0 font-shape-gstring]))
+        ;; The third pair crosses the first 32 KiB leaf boundary.
+        (insert prefix "abababacab")
+        (internal--buffer-snapshot)
+        (let* ((start (1+ (length prefix)))
+               (at (lambda (i) (nth 2 (find-composition (+ start i 1)))))
+               (ab (funcall at 0)))
+          (should (integerp (aref ab 1)))
+          (should (equal (cdr (append (aref ab 0) nil)) '(?a ?b)))
+          (should (equal (funcall at 4) ab))
+          (should (equal (cdr (append (aref (funcall at 6) 0) nil)) '(?a ?c)))
+          (should (equal (funcall at 8) ab))
+          (let ((overlay (make-overlay (+ start 4) (+ start 6))))
+            (overlay-put overlay 'face '(:height 2.0))
+            (should-not (eq (aref (aref (funcall at 4) 0) 0)
+                            (aref (aref ab 0) 0)))
+            (delete-overlay overlay))
+          (should (equal (funcall at 4) ab))
+          (put-text-property (+ start 4) (+ start 6) 'face '(:height 1.5))
+          (should-not (eq (aref (aref (funcall at 4) 0) 0)
+                          (aref (aref ab 0) 0)))
+          (should (internal--buffer-view-deferred-p t)))))))
+
+(ert-deftest core-cjk-graphic-composition-callback-boundary ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "abab#Q9ab")
+      (internal--buffer-snapshot)
+      (let* ((auto-composition-mode t)
+             (auto-composition-function 'auto-compose-chars)
+             (composition-function-table (make-char-table nil))
+             (calls 0)
+             (shaper (lambda (glyphs _direction)
+                       ;; Later text now requires a different font.
+                       (overlay-put (make-overlay 8 10) 'face '(:height 2.0))
+                       (cl-incf calls)
+                       (garbage-collect)
+                       glyphs)))
+        (aset composition-function-table ?a (list ["ab" 0 font-shape-gstring]))
+        (aset composition-function-table ?# (list (vector "#Q9" 0 shaper)))
+        (let* ((first (nth 2 (find-composition 2)))
+               (last (nth 2 (find-composition 9))))
+          (should (= calls 1))
+          (should-not (eq (aref (aref first 0) 0) (aref (aref last 0) 0)))
+          (should (internal--buffer-view-deferred-p t)))))))
+
 (ert-deftest core-cjk-pair-callbacks ()
   (save-window-excursion
     (with-temp-buffer

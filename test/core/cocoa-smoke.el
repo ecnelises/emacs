@@ -2552,6 +2552,8 @@
                           core-cjk-column-runs core-cjk-indentation-runs
                           core-cjk-composition-gc core-cjk-long-composition-prefix
                           core-cjk-graphic-prepared-shaper
+                          core-cjk-graphic-composition-runs
+                          core-cjk-graphic-composition-callback-boundary
                           core-cjk-composition-saves-match-data
                           core-cjk-redisplay-revisions
                           core-newline-absolute-display core-newline-message-spans

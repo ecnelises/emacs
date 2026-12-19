@@ -82,10 +82,12 @@
                   (error "Long-line macro changed buffer or rebuilt a raw view"))
                 (princ (format "%.3f ms %S\n" ms sample))))))))))
 
-(defun core-benchmark-composition-queries ()
-  "Measure point queries with a live string match and count shaping calls."
+(defun core-benchmark-composition-queries (&optional buffer-match)
+  "Time point queries and count shaping calls during warmup.
+With BUFFER-MATCH save a live buffer match instead of string offsets."
   (require 'cl-lib)
-  (dolist (sample '("中文👋🏽文字" "中文é文字" "中文👋文字" "中文👍🏾文字" "中文👨‍👩‍👧文字"))
+  (dolist (sample '("中文👋🏽文字" "中文é文字" "中文👋文字" "中文👍🏾文字" "中文👨‍👩‍👧文字"
+                    "👋🏽文👋🏻字"))
     (save-window-excursion
       (with-temp-buffer
         (switch-to-buffer (current-buffer))
@@ -102,13 +104,18 @@
                    (apply fn args))))
             (find-composition pos))
           (garbage-collect)
-          (string-match "text" "a text")
+          (if buffer-match
+              (search-backward "尾")
+            (string-match "text" "a text"))
           (let ((start (current-time))
                 (before (car (memory-use-counts))))
             (dotimes (_ 100) (find-composition pos))
             (let ((elapsed (float-time (time-since start)))
                   (conses (- (car (memory-use-counts)) before)))
-              (unless (and (equal (match-data) '(2 6))
+              (unless (and (equal (match-data t)
+                                  (if buffer-match
+                                      (list pos (1+ pos) (current-buffer))
+                                    '(2 6)))
                            (internal--buffer-view-deferred-p t))
                 (error "Composition changed match data or materialized the buffer"))
               (princ (format "Query %s %.3f ms %d conses %d warmup calls\n"

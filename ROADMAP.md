@@ -124,8 +124,10 @@ also skips provably unmatched triggers. The
 [interactive terminal probe](EVOLUTION.md#long-line-composition-in-an-interactive-terminal)
 covers native modifier pairs and varied Han text.
 [Prepared glyph strings](EVOLUTION.md#reusing-prepared-glyph-strings)
-reduce duplicate dispatch and terminal shaping. Profile per-candidate
-font selection and cache hits on Cocoa, especially joined sequences.
+reduce duplicate dispatch and terminal shaping.
+[Graphical point queries](EVOLUTION.md#graphical-composition-during-point-queries)
+reuse short cached runs in plain buffers. Measure styled text and
+bound reuse at changes to font selection or overlay coverage.
 Keep batch and interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.

@@ -7613,6 +7613,55 @@ changed little. The large reduction applies to batch editing of
 repeated pairs. It does not establish graphical latency or a further
 speedup for the interactive terminal's native UTF-8 emoji path.
 
+### Graphical composition during point queries
+
+In a plain graphical buffer, one forward scan can borrow a previously
+cached glyph string after a full font-range match of at most eight
+characters. Each candidate must still match its own rule. Compare the
+trigger, length and actual scalars, including joiners and selectors,
+through a run reader. A two-character variant with the same base can
+reuse the selected font only if the base participates in selection,
+the driver covers the suffix and the separate glyph-cache lookup hits.
+A hit also gives the next byte position. The scan drops its borrowed
+result before resolving another font or calling a shaper.
+
+No result survives the query. Strings, directional searches and
+redisplay iterators use ordinary font resolution. Syntax-dependent
+matching can call Lisp, so preserve match data before such a regexp.
+Otherwise defer the save until font selection or shaping can run Lisp.
+This avoids building markers for every hit when a buffer match is live.
+
+Use the same updated driver on 8b6c2feb564 and this change. Run these
+forms in a dedicated graphical Cocoa process with `-Q --no-splash`,
+loading `test/core/composition-benchmark.el` first.
+
+```elisp
+(core-benchmark-composition-queries)
+(core-benchmark-composition-queries t)
+;; In a separate fresh process
+(core-benchmark-composition)
+```
+
+Median milliseconds, three macOS arm64 processes per version in
+ABBAAB order. The query probe repeats a sample 320 times, warms the
+cache and times 100 lookups. The two columns use a live string or
+buffer match. The editing macro runs 400 commands in a 65,536-character
+line and checks the final text, point and absence of whole-view copies.
+
+| Sample | String match | Buffer match | Editing |
+| --- | ---: | ---: | ---: |
+| 中文👋🏽文字 | 16.262 → 3.924 | 17.013 → 2.974 | 1315.035 → 423.894 |
+| 👋🏽文👋🏻字 | 28.417 → 6.859 | 31.891 → 7.061 | — |
+| 中文👨‍👩‍👧文字 | 24.508 → 9.868 | 25.589 → 9.988 | — |
+| 中文é文字 | 10.667 → 4.745 | 12.305 → 4.782 | — |
+| 中文👋文字 | 0.934 → 0.951 | 0.970 → 0.918 | 81.802 → 83.100 |
+| Varied Han and Latin | — | — | 34.918 → 35.824 |
+
+For alternating modifiers the live buffer match allocated 128,719 →
+919 conses. Unmatched emoji and varied Han controls saw small editing
+slowdowns. These are command and query timings. They do not establish
+visible input latency. No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

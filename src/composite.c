@@ -1030,6 +1030,71 @@ default_terminal_shaper_p (void)
   return SUBRP (fn) && XSUBR (fn) == &Scompose_gstring_for_terminal.s;
 }
 
+/* Borrow one existing glyph-cache hit for the current forward scan.
+   It must be forgotten before calling a shaper or resolving another
+   font.  Never retain a mutable work string.  */
+struct composition_hit
+{
+  Lisp_Object glyphs;
+  int trigger;
+  struct text_reader *reader;
+  ptrdiff_t resume_byte;
+};
+
+#ifdef HAVE_WINDOW_SYSTEM
+static bool
+plain_composition_buffer_p (struct window *w)
+{
+  return (BUFFERP (w->contents) && current_buffer == XBUFFER (w->contents)
+          && !buffer_intervals (current_buffer) && !buffer_has_overlays ()
+          && !parse_sexp_lookup_properties
+          && NILP (Vface_remapping_alist) && EQ (Vfont_log, Qt));
+}
+
+/* The regexp has already matched at this position.  Recheck the
+   complete scalar sequence, including selectors and joiners, even
+   when a single rule matches several different sequences.  */
+static bool
+composition_hit_p (struct composition_hit *hit, int trigger,
+                   ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t len)
+{
+  if (NILP (hit->glyphs) || trigger != hit->trigger
+      || len != LGSTRING_CHAR_LEN (hit->glyphs))
+    return false;
+  int base = text_reader_next (hit->reader, &pos, &byte);
+  if (base != XFIXNAT (LGSTRING_CHAR (hit->glyphs, 0)))
+    return false;
+  for (ptrdiff_t i = 1; i < len; i++)
+    {
+      int c = text_reader_next (hit->reader, &pos, &byte);
+      if (c == XFIXNAT (LGSTRING_CHAR (hit->glyphs, i)))
+        continue;
+
+      /* For a two-character variant, font_range selects the font by
+         trigger or base, unless the base is itself ignored.  Require
+         coverage and a separate cache hit for the new suffix.  */
+      if (len != 2 || CHAR_VARIATION_SELECTOR_P (base)
+          || EQ (CHAR_TABLE_REF (Vunicode_category_table, base),
+                 make_fixnum (UNICODE_CATEGORY_Cf)))
+        return false;
+      Lisp_Object object = LGSTRING_FONT (hit->glyphs);
+      struct font *font = XFONT_OBJECT (object);
+      if (font->driver->encode_char (font, c) == FONT_INVALID_CODE)
+        return false;
+      Lisp_Object header = AREF (gstring_work_headers, 1);
+      ASET (header, 0, object);
+      ASET (header, 1, make_fixnum (base));
+      ASET (header, 2, make_fixnum (c));
+      Lisp_Object alternate = composition_gstring_lookup_cache (header);
+      if (NILP (alternate) || NILP (LGSTRING_ID (alternate)))
+        return false;
+      hit->glyphs = alternate;
+    }
+  hit->resume_byte = byte;
+  return true;
+}
+#endif
+
 /* Try to compose the characters at CHARPOS according to composition
    rule RULE ([PATTERN PREV-CHARS FUNC]).  LIMIT limits the characters
    to compose.  STRING, if not nil, is a target string.  WIN is a
@@ -1043,7 +1108,7 @@ static Lisp_Object
 autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
 	       ptrdiff_t limit, struct window *win, struct face *face,
 	       Lisp_Object string, Lisp_Object direction, int ch,
-               bool matched_pair)
+               bool matched_pair, struct composition_hit *hit)
 {
   specpdl_ref count = SPECPDL_INDEX ();
   Lisp_Object pos = make_fixnum (charpos);
@@ -1052,7 +1117,18 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   Lisp_Object re, font_object, lgstring;
   ptrdiff_t len;
 
-  record_unwind_save_match_data ();
+  /* fast_looking_at itself preserves match data.  Syntax properties
+     can invoke Lisp during a regexp, so protect that case up front
+     and discard any borrowed result before running it.  */
+  bool protect_regexp = parse_sexp_lookup_properties && !matched_pair;
+  if (hit)
+    {
+      hit->resume_byte = 0;
+      if (protect_regexp)
+        hit->glyphs = Qnil;
+    }
+  if (protect_regexp)
+    record_unwind_save_match_data ();
   re = AREF (rule, 0);
   if (matched_pair)
     len = 2;
@@ -1070,13 +1146,30 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
     }
   if (len <= 0)
     return unbind_to (count, Qnil);
+#ifdef HAVE_WINDOW_SYSTEM
+  if (hit)
+    {
+      if (composition_hit_p (hit, ch, charpos, bytepos, len))
+        return hit->glyphs;
+      hit->glyphs = Qnil;
+      if (len > 8 || !plain_composition_buffer_p (win))
+        hit = NULL;
+    }
+#endif
+  if (!protect_regexp)
+    record_unwind_save_match_data ();
   to = limit = charpos + len;
   font_object = win->frame;
 #ifdef HAVE_WINDOW_SYSTEM
   struct frame *f = XFRAME (font_object);
   if (FRAME_WINDOW_P (f))
     {
+      struct buffer *source = current_buffer;
+      modiff_count tick = MODIFF;
       font_object = font_range (charpos, bytepos, &to, win, face, string, ch);
+      if (hit && (source != current_buffer || tick != MODIFF || to != limit
+                  || !plain_composition_buffer_p (win)))
+        hit = NULL;
       if (! FONT_OBJECT_P (font_object)
 	  || (! NILP (re)
 	      && to < limit
@@ -1089,6 +1182,11 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   lgstring = composition_get_gstring_at (pos, make_fixnum (to), font_object,
                                          string, FONT_OBJECT_P (font_object)
                                          ? -1 : bytepos);
+  if (hit && !NILP (LGSTRING_ID (lgstring)))
+    {
+      hit->glyphs = lgstring;
+      hit->trigger = ch;
+    }
   if (NILP (LGSTRING_ID (lgstring)))
     {
 #ifdef EMACS_CORE
@@ -1503,7 +1601,7 @@ composition_reseat_it (struct composition_it *cmp_it, ptrdiff_t charpos,
 	      if (XFIXNAT (AREF (elt, 1)) != cmp_it->lookback)
 		goto no_composition;
 	      lgstring = autocmp_chars (elt, charpos, bytepos, endpos,
-					w, face, string, direction, cmp_it->ch, false);
+					w, face, string, direction, cmp_it->ch, false, NULL);
 	      if (composition_gstring_p (lgstring))
 		break;
 	      lgstring = Qnil;
@@ -1551,7 +1649,7 @@ composition_reseat_it (struct composition_it *cmp_it, ptrdiff_t charpos,
 	  else
 	    direction = QR2L;
 	  lgstring = autocmp_chars (elt, cpos, bpos, charpos + 1, w, face,
-				    string, direction, cmp_it->ch, false);
+				    string, direction, cmp_it->ch, false, NULL);
 	  if (! composition_gstring_p (lgstring)
 	      || cpos + LGSTRING_CHAR_LEN (lgstring) - 1 != charpos)
 	    /* Composition failed or didn't cover the current
@@ -2098,6 +2196,10 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
     search_forward:
       /* Now search forward. */
       *gstring = Qnil;
+      struct composition_hit hit = { .glyphs = Qnil, .reader = &reader };
+      struct composition_hit *reuse
+        = (NILP (string) && limit == pos && FRAME_WINDOW_P (XFRAME (w->frame))
+           ? &hit : NULL);
       prev = cur;	/* remember the start of searching position. */
       while (cur.pos < fore_check_limit)
 	{
@@ -2121,8 +2223,8 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 		  for (check = cur; check_pos < check.pos; )
 		    composition_previous (&reader, string, &check.pos,
                                           &check.pos_byte);
-                  /* An exact pair still needs the ordinary font, cache
-                     and Lisp decisions.  Only the regexp work is known.  */
+                  /* A complete class match determines the regexp length.
+                     Font selection and shaping are handled separately.  */
                   bool matched_pair = false;
                   if (NILP (string) && check_pos == cur.pos && cur.pos + 1 < tail
                       && c >= 0x80 && !NILP (BVAR (current_buffer,
@@ -2137,9 +2239,11 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
                     }
                   struct buffer *source = current_buffer;
                   modiff_count tick = MODIFF;
-		  *gstring = autocmp_chars (elt, check.pos, check.pos_byte,
-					    tail, w, NULL, string, Qnil, c, matched_pair);
-		  reader = storage_reader_for (current_buffer);
+                  *gstring = autocmp_chars (elt, check.pos, check.pos_byte,
+                                            tail, w, NULL, string, Qnil, c,
+                                            matched_pair, reuse);
+                  if (!hit.resume_byte)
+                    reader = storage_reader_for (current_buffer);
                   if (!NILP (*gstring))
                     {
 		      /* We found a candidate of a target composition.  */
@@ -2153,8 +2257,14 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
                       /* Resume from the known start only if shaping did
                          not change the buffer.  The reader was refreshed
                          after the callback, including on unchanged text.  */
-                      if (NILP (string) && source == current_buffer && tick == MODIFF
-                          && *end <= ZV && *end - check.pos <= 8)
+                      if (hit.resume_byte)
+                        {
+                          cur.pos = *end;
+                          cur.pos_byte = hit.resume_byte;
+                        }
+                      else if (NILP (string) && source == current_buffer
+                               && tick == MODIFF && *end <= ZV
+                               && *end - check.pos <= 8)
                         {
                           cur = check;
                           while (cur.pos < *end)
