@@ -15,6 +15,9 @@ Lisp calls.  See ROADMAP.md for the current checkpoint, acceptance
 criteria and remaining work.  EVOLUTION.md covers the implementation,
 measurements and extension migration.
 
+For opt-in Scheme editing, load tools/chez/daily.el.  See
+tools/chez/DAILY.md for shortcuts, migration and measurements.
+
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
 Lisp bytecode and dump when upgrading.  Windows support and DOS
 line endings remain separate from the retired port.
