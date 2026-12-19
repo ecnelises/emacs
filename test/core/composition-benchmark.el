@@ -82,9 +82,10 @@
                   (error "Long-line macro changed buffer or rebuilt a raw view"))
                 (princ (format "%.3f ms %S\n" ms sample))))))))))
 
-(defun core-benchmark-composition-queries (&optional buffer-match)
+(defun core-benchmark-composition-queries (&optional buffer-match styled)
   "Time point queries and count shaping calls during warmup.
-With BUFFER-MATCH save a live buffer match instead of string offsets."
+With BUFFER-MATCH save a live buffer match instead of string offsets.
+With STYLED add a face property and an overlapping face overlay."
   (require 'cl-lib)
   (dolist (sample '("中文👋🏽文字" "中文é文字" "中文👋文字" "中文👍🏾文字" "中文👨‍👩‍👧文字"
                     "👋🏽文👋🏻字"))
@@ -92,6 +93,11 @@ With BUFFER-MATCH save a live buffer match instead of string offsets."
       (with-temp-buffer
         (switch-to-buffer (current-buffer))
         (insert (apply #'concat (make-list 320 sample)) "尾")
+        (when styled
+          (let ((quarter (* 80 (length sample))))
+            (put-text-property 1 (1+ (* 2 quarter)) 'face '(:height 1.25))
+            (overlay-put (make-overlay (1+ quarter) (1+ (* 3 quarter)))
+                         'face '(:height 1.5))))
         (internal--buffer-snapshot)
         (let ((pos (1- (point-max)))
               (gc-cons-threshold most-positive-fixnum)

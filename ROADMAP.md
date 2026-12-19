@@ -126,8 +126,10 @@ covers native modifier pairs and varied Han text.
 [Prepared glyph strings](EVOLUTION.md#reusing-prepared-glyph-strings)
 reduce duplicate dispatch and terminal shaping.
 [Graphical point queries](EVOLUTION.md#graphical-composition-during-point-queries)
-reuse short cached runs in plain buffers. Measure styled text and
-bound reuse at changes to font selection or overlay coverage.
+reuse short cached runs in plain buffers and
+[styled text](EVOLUTION.md#composition-across-styled-runs).
+Measure fragmented font-lock intervals and face remapping. Track
+unmatched triggers alongside the repeated sequences that benefit.
 Keep batch and interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.

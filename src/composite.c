@@ -1038,17 +1038,31 @@ struct composition_hit
   Lisp_Object glyphs;
   int trigger;
   struct text_reader *reader;
-  ptrdiff_t resume_byte;
+  ptrdiff_t first, limit, resume_byte;
 };
 
 #ifdef HAVE_WINDOW_SYSTEM
 static bool
-plain_composition_buffer_p (struct window *w)
+composition_window_p (struct window *w)
 {
   return (BUFFERP (w->contents) && current_buffer == XBUFFER (w->contents)
-          && !buffer_intervals (current_buffer) && !buffer_has_overlays ()
-          && !parse_sexp_lookup_properties
           && NILP (Vface_remapping_alist) && EQ (Vfont_log, Qt));
+}
+
+/* Only reuse the result inside one interval with a constant set of
+   overlays.  Never hold interval or overlay pointers across callbacks.
+   Lookback can reach behind the previous candidate, so bound both ends.  */
+static ptrdiff_t
+composition_style_limit (ptrdiff_t pos)
+{
+  ptrdiff_t limit = buffer_has_overlays () ? next_overlay_change (pos) : ZV;
+  INTERVAL tree = buffer_intervals (current_buffer);
+  if (tree)
+    {
+      INTERVAL i = find_interval (tree, pos);
+      limit = min (limit, i->position + LENGTH (i));
+    }
+  return limit;
 }
 
 /* The regexp has already matched at this position.  Recheck the
@@ -1058,7 +1072,8 @@ static bool
 composition_hit_p (struct composition_hit *hit, int trigger,
                    ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t len)
 {
-  if (NILP (hit->glyphs) || trigger != hit->trigger
+  if (NILP (hit->glyphs) || pos < hit->first || len > hit->limit - pos
+      || trigger != hit->trigger
       || len != LGSTRING_CHAR_LEN (hit->glyphs))
     return false;
   int base = text_reader_next (hit->reader, &pos, &byte);
@@ -1152,7 +1167,7 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
       if (composition_hit_p (hit, ch, charpos, bytepos, len))
         return hit->glyphs;
       hit->glyphs = Qnil;
-      if (len > 8 || !plain_composition_buffer_p (win))
+      if (len > 8 || protect_regexp || !composition_window_p (win))
         hit = NULL;
     }
 #endif
@@ -1165,10 +1180,10 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   if (FRAME_WINDOW_P (f))
     {
       struct buffer *source = current_buffer;
-      modiff_count tick = MODIFF;
+      modiff_count tick = MODIFF, overlays = OVERLAY_MODIFF;
       font_object = font_range (charpos, bytepos, &to, win, face, string, ch);
       if (hit && (source != current_buffer || tick != MODIFF || to != limit
-                  || !plain_composition_buffer_p (win)))
+                  || overlays != OVERLAY_MODIFF || !composition_window_p (win)))
         hit = NULL;
       if (! FONT_OBJECT_P (font_object)
 	  || (! NILP (re)
@@ -1182,11 +1197,18 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
   lgstring = composition_get_gstring_at (pos, make_fixnum (to), font_object,
                                          string, FONT_OBJECT_P (font_object)
                                          ? -1 : bytepos);
+#ifdef HAVE_WINDOW_SYSTEM
   if (hit && !NILP (LGSTRING_ID (lgstring)))
     {
-      hit->glyphs = lgstring;
-      hit->trigger = ch;
+      hit->first = charpos;
+      hit->limit = composition_style_limit (charpos);
+      if (to <= hit->limit)
+        {
+          hit->glyphs = lgstring;
+          hit->trigger = ch;
+        }
     }
+#endif
   if (NILP (LGSTRING_ID (lgstring)))
     {
 #ifdef EMACS_CORE

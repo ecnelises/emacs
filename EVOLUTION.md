@@ -7662,6 +7662,42 @@ For alternating modifiers the live buffer match allocated 128,719 →
 slowdowns. These are command and query timings. They do not establish
 visible input latency. No Elisp or Scheme migration is required.
 
+### Composition across styled runs
+
+A graphical point query can now borrow a glyph string within a single
+text property interval and a constant set of overlays. Bound reuse
+from the original candidate up to the earliest interval end, overlay
+change or accessible buffer end. Check the whole candidate against
+both bounds because a rule can look back. If font selection changes
+the buffer or overlay tick, discard the candidate. No interval pointer
+survives font selection or a shaping callback. Face remapping, font
+logging and potentially Lisp-calling syntax lookups still use the
+ordinary path.
+
+Repeat the preceding Cocoa query probe against `0b7a08f2da3` with
+a face property over the first half and a face overlay over the middle
+half. Each quarter contains 80 copies of the sample.
+
+```elisp
+(core-benchmark-composition-queries nil t)
+(core-benchmark-composition-queries t t)
+```
+
+Median milliseconds per 100 warmed queries in three fresh processes
+per version, ABBAAB order. Cons counts use a live buffer match.
+
+| Sample | String match | Buffer match | Conses |
+| --- | ---: | ---: | ---: |
+| 中文👋🏽文字 | 24.037 → 4.129 | 23.834 → 3.260 | 432,719 → 6,119 |
+| 👋🏽文👋🏻字 | 43.237 → 9.640 | 45.740 → 9.648 | 864,719 → 6,119 |
+| 中文👨‍👩‍👧文字 | 31.448 → 9.829 | 32.941 → 9.907 | 432,719 → 6,119 |
+| 中文é文字 | 17.809 → 4.826 | 18.892 → 4.976 | 432,719 → 6,119 |
+| 中文👋文字 | 0.930 → 0.900 | 0.872 → 0.930 | 419 → 419 |
+
+The unmatched control was slightly slower with a buffer match.
+Frequent property changes limit reuse. These results cover warm
+queries in long runs. No Elisp or Scheme migration is required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

@@ -2553,6 +2553,7 @@
                           core-cjk-composition-gc core-cjk-long-composition-prefix
                           core-cjk-graphic-prepared-shaper
                           core-cjk-graphic-composition-runs
+                          core-cjk-graphic-composition-styles
                           core-cjk-graphic-composition-callback-boundary
                           core-cjk-composition-saves-match-data
                           core-cjk-redisplay-revisions
