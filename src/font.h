@@ -1012,7 +1012,7 @@ extern struct font_driver const nsfont_driver;
 extern void syms_of_nsfont (void);
 extern void syms_of_macfont (void);
 #ifdef NS_IMPL_COCOA
-extern Lisp_Object macfont_sip_font (struct frame *, struct face *, int);
+extern Lisp_Object macfont_ideograph_font (struct frame *, struct face *, int);
 #endif
 #endif	/* HAVE_NS */
 #if defined (USE_CAIRO) || defined (USE_BE_CAIRO)

@@ -5668,7 +5668,7 @@ wait_process_io (intmax_t time_limit, int nsecs, int read_kbd, bool do_display,
   bool no_avail;
   int xerrno;
   Lisp_Object proc;
-  struct timespec timeout, end_time, timer_delay;
+  struct timespec timeout, end_time = invalid_timespec (), timer_delay;
   struct timespec got_output_end_time = invalid_timespec ();
   enum { MINIMUM = -1, TIMEOUT, FOREVER } wait;
   int got_some_output = -1;
@@ -5785,8 +5785,14 @@ wait_process_io (intmax_t time_limit, int nsecs, int read_kbd, bool do_display,
       }
 #endif /* GETADDRINFO_A or GNUTLS */
 
-      /* Compute time from now till when time limit is up.  */
-      /* Exit if already run out.  */
+      /* After the first read we poll for leftovers with MINIMUM.
+         A continuously readable PTY can keep that poll ready forever.
+         Keep the original deadline for timed waits, even while draining.
+         Untimed polls and the final child-exit drain stay unchanged.  */
+      if (wait == MINIMUM && wait_proc && got_some_output > 0
+          && timespec_valid_p (end_time)
+          && timespec_cmp (monotonic_coarse_timespec (), end_time) >= 0)
+        break;
       if (wait == TIMEOUT)
 	{
 	  struct timespec now = monotonic_coarse_timespec ();

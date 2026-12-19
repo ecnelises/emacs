@@ -315,6 +315,12 @@
           (garbage-collect)
           (read-event nil nil 0.1)
           (should (equal calls (list (list opposite opposite))))
+          ;; AppKit can deliver the application change before the window
+          ;; inherits it, especially immediately after a zoom transition.
+          (let ((deadline (+ (float-time) 1)))
+            (while (and (not (eq opposite (ns-effective-appearance window)))
+                        (< (float-time) deadline))
+              (read-event nil nil 0.02)))
           (should (eq opposite (ns-effective-appearance window)))
           (should (eq initial (ns-effective-appearance pinned)))
           (set-frame-parameter pinned 'ns-appearance opposite)
@@ -2562,7 +2568,8 @@
                           native-terminal-screen native-terminal-copy-and-resume
                           native-terminal-reflow native-terminal-replies
                           native-terminal-scroll-deltas native-terminal-mouse-cells
-                          native-terminal-grid native-terminal-mouse-pty
+                          native-terminal-grid native-terminal-direct-rows
+                          native-terminal-mouse-pty
                           native-terminal-project-sessions
                           native-terminal-flood-exit
                           native-terminal-local-pty native-terminal-window

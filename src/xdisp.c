@@ -5931,6 +5931,23 @@ handle_display_prop (struct it *it)
   propval = get_char_property_and_overlay (make_fixnum (position->charpos),
 					   Qdisplay, object, &overlay);
 
+#ifdef EMACS_CORE
+  /* A live graphical PTY has one stable anchor per row.  Resolve its
+     published string here so normal shaping, damage and cursor handling
+     see the same snapshot without modifying buffer text or properties.  */
+  if (it->terminal_grid && EQ (propval, Qnative_terminal_row)
+      && !STRINGP (it->string) && VECTORP (Vnative_terminal_grid))
+    {
+      ptrdiff_t row = (bufpos - BEG) / 2;
+      if (row >= 0 && row < ASIZE (Vnative_terminal_grid))
+        {
+          Lisp_Object text = AREF (Vnative_terminal_grid, row);
+          if (STRINGP (text))
+            propval = text;
+        }
+    }
+#endif
+
   /* Rest of the code must have OBJECT be either a string or a buffer.  */
   Lisp_Object objwin = object;
   if (!STRINGP (it->string))
@@ -33843,17 +33860,26 @@ DEFUN ("internal--vt-grid-size", Finternal__vt_grid_size, Sinternal__vt_grid_siz
 static bool
 layout_terminal_grid (struct it *it, int *offset)
 {
-  if (it->area != TEXT_AREA || !BUFFERP (it->object) || !FRAME_FONT (it->f))
+  if (it->area != TEXT_AREA || !FRAME_FONT (it->f))
     return false;
-  ptrdiff_t pos = IT_CHARPOS (*it);
-  if (pos < BEGV || pos >= ZV)
-    return false;
-  if (pos < it->grid_beg || pos >= it->grid_end)
+  ptrdiff_t pos, start;
+  if (STRINGP (it->object) && it->string_from_display_prop_p
+      && VECTORP (Vnative_terminal_grid))
+    start = pos = IT_STRING_CHARPOS (*it);
+  else if (BUFFERP (it->object))
     {
-      it->grid_beg = find_newline_no_quit (pos, -1, -1, NULL);
-      it->grid_end = find_newline_no_quit (pos, -1, 1, NULL);
+      pos = IT_CHARPOS (*it);
+      if (pos < BEGV || pos >= ZV)
+        return false;
+      if (pos < it->grid_beg || pos >= it->grid_end)
+        {
+          it->grid_beg = find_newline_no_quit (pos, -1, -1, NULL);
+          it->grid_end = find_newline_no_quit (pos, -1, 1, NULL);
+        }
+      start = pos - it->grid_beg;
     }
-  ptrdiff_t start = pos - it->grid_beg;
+  else
+    return false;
   ptrdiff_t end = start + (it->what == IT_COMPOSITION ? it->cmp_it.nchars : 1);
   if (start < 0 || end <= start || end > 5120)
     return false;
@@ -34766,7 +34792,9 @@ gui_produce_glyphs (struct it *it)
     }
 #endif
 #ifdef EMACS_CORE
-  if (it->terminal_grid && it->area == TEXT_AREA && BUFFERP (it->object)
+  if (it->terminal_grid && it->area == TEXT_AREA
+      && (BUFFERP (it->object) || (it->string_from_display_prop_p
+                                 && VECTORP (Vnative_terminal_grid)))
       && FRAME_FONT (it->f))
     {
       struct font *base = FRAME_FONT (it->f);
@@ -38657,6 +38685,7 @@ void
 syms_of_xdisp (void)
 {
 #ifdef EMACS_CORE
+  DEFSYM (Qnative_terminal_row, "native-terminal-row");
   DEFSYM (Qnative_terminal_cells, "native-terminal-cells");
   DEFVAR_LISP ("native-terminal--grid", Vnative_terminal_grid,
                doc: /* Non-nil in buffers displaying live PTY cells.  */);

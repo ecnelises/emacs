@@ -3,6 +3,7 @@
 (require 'ert)
 (require 'project)
 (require 'native-terminal)
+(declare-function core-cocoa-text-pixels "cocoa-input" (&optional full))
 
 (ert-deftest native-terminal-screen ()
   (should-error (internal--vt-size nil 1 25))
@@ -60,6 +61,30 @@
   (native-terminal-test--wait proc (lambda () (not (process-live-p proc))))
   (while (accept-process-output proc 0.01)))
 
+(ert-deftest native-terminal-timed-drain ()
+  ;; Force several reads from one write.  The first callback exhausts
+  ;; the caller's time budget while the pipe remains readable.
+  (let* ((read-process-output-max 64)
+         (data "")
+         (proc (make-process
+                :name "terminal-drain" :connection-type 'pipe :noquery t
+                :command '("/bin/sh" "-c" "printf '%1024s' x; read line")
+                :filter (lambda (_ bytes)
+                          (when (zerop (length data))
+                            (let ((end (+ (float-time) 0.025)))
+                              (while (< (float-time) end))))
+                          (setq data (concat data bytes))))))
+    (unwind-protect
+        (progn
+          (let ((deadline (+ (float-time) 3)))
+            (while (and (zerop (length data)) (< (float-time) deadline))
+              (accept-process-output proc 0.005 nil t)))
+          (should (< 0 (length data) 1024))
+          (process-send-string proc "done\n")
+          (native-terminal-test--exit proc)
+          (should (equal data (format "%1024s" "x"))))
+      (when (process-live-p proc) (delete-process proc)))))
+
 (ert-deftest native-terminal-flood-exit ()
   (save-window-excursion
     (let* ((buffer (native-terminal "/bin/sh"))
@@ -115,7 +140,7 @@
           (progn
             (execute-kbd-macro "printf 'KEY-%s' OK\r")
             (native-terminal-test--wait
-             proc (lambda () (string-match-p "KEY-OK" (buffer-string))))
+             proc (lambda () (string-match-p "KEY-OK" (native-terminal-screen-string))))
             (split-window-below)
             (window--adjust-process-windows)
             (should (< (cdr native-terminal--size) (cdr initial)))
@@ -178,25 +203,84 @@
             (kill-buffer buffer)))))))
 
 (ert-deftest native-terminal-scroll-deltas ()
-  (with-temp-buffer
-    (native-terminal-mode)
-    (setq native-terminal--screen (internal--vt-size nil 12 6))
-    (native-terminal--paint t)
-    (let ((rng (cl-make-random-state 77))
-          (ops ["\e[S" "\e[T" "\e[2S" "\e[3T" "\e[9S" "\e[6H\r\n"
-                "\e[2;5r" "\e[r" "\e[H\eM" "\e[2L" "\e[M"
-                "\e[?1049h" "\e[?1049l" "\e[31m" "\e[0m" "界é" "🖐🏽"]))
-      (dotimes (i 250)
-        (dotimes (_ (1+ (% i 6)))
-          (internal--vt-feed native-terminal--screen
-                             (encode-coding-string (aref ops (cl-random (length ops) rng))
-                                                   'utf-8)))
-        (internal--vt-feed native-terminal--screen (number-to-string i))
+  (dolist (direct '(nil t))
+    (with-temp-buffer
+      (native-terminal-mode)
+      (setq native-terminal--direct direct
+            native-terminal--screen (internal--vt-size nil 12 6))
+      (native-terminal--paint t)
+      (let ((rng (cl-make-random-state 77))
+            (ops ["\e[S" "\e[T" "\e[2S" "\e[3T" "\e[9S" "\e[6H\r\n"
+                  "\e[2;5r" "\e[r" "\e[H\eM" "\e[2L" "\e[M"
+                  "\e[?1049h" "\e[?1049l" "\e[31m" "\e[0m" "界é" "🖐🏽"]))
+        (dotimes (i 250)
+          (dotimes (_ (1+ (% i 6)))
+            (internal--vt-feed native-terminal--screen
+                               (encode-coding-string (aref ops (cl-random (length ops) rng))
+                                                     'utf-8)))
+          (internal--vt-feed native-terminal--screen (number-to-string i))
+          (native-terminal--paint)
+          (let ((text (native-terminal-screen-string)) (cursor (point)))
+            (native-terminal--paint t)
+            (should (equal-including-properties (native-terminal-screen-string) text))
+            (should (= cursor (point)))))))))
+
+(ert-deftest native-terminal-direct-rows ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (native-terminal-mode)
+      (setq native-terminal--direct t
+            native-terminal--screen (internal--vt-size nil 28 5))
+      (internal--vt-feed native-terminal--screen
+                         (encode-coding-string
+                          "aaaaaaZ\r\na界é👋🏽Z\r\n\e[31;1mstyled\e[0mZ\r\nlast" 'utf-8))
+      (native-terminal--paint t)
+      (redisplay t)
+      (let* ((tick (buffer-modified-tick))
+             (old (aref native-terminal--grid 1))
+             (pixels (lambda () (secure-hash 'sha256 (core-cocoa-text-pixels))))
+             (original (funcall pixels))
+             (index (lambda (x y)
+                      (cdr (posn-string (posn-at-x-y x y)))))
+             (x 0))
+        (should (= (buffer-size) 9))
+        (while (and (< x 200) (< (or (funcall index x 2) 0) 6))
+          (setq x (1+ x)))
+        (should (< x 200))
+        (dotimes (i 3)
+          (let* ((y (+ 2 (cdr (posn-x-y (posn-at-point (1+ (* i 2)))))))
+                 (hit (posn-at-x-y (1+ x) y)))
+            (should (equal (native-terminal--cell hit) (cons 7 (1+ i))))))
+        ;; Move the cursor alone, including a move within the same row.
+        (internal--vt-feed native-terminal--screen "\e[4;1H")
         (native-terminal--paint)
-        (let ((text (buffer-string)) (cursor (point)))
-          (native-terminal--paint t)
-          (should (equal-including-properties (buffer-string) text))
-          (should (= cursor (point))))))))
+        (redisplay t)
+        (should-not (equal original (funcall pixels)))
+        (internal--vt-feed native-terminal--screen "\e[4;5H")
+        (native-terminal--paint)
+        (redisplay t)
+        (should (equal original (funcall pixels)))
+        (internal--vt-feed native-terminal--screen "\e[S")
+        (native-terminal--paint)
+        (garbage-collect)
+        (redisplay t)
+        (should (eq old (aref native-terminal--grid 0)))
+        (should (= tick (buffer-modified-tick)))
+        (let ((text (native-terminal-screen-string))
+              (update (funcall pixels)))
+          (should (string-prefix-p "a界é👋🏽Z" text))
+          (redraw-frame)
+          (redisplay t)
+          (should (equal update (funcall pixels)))
+          (native-terminal-copy)
+          (should (search-backward "styled" nil t))
+          (native-terminal-resume)
+          (redisplay t)
+          (should (equal-including-properties text (native-terminal-screen-string)))
+          (should (equal update (funcall pixels))))))))
 
 (ert-deftest native-terminal-grid ()
   (skip-unless (display-graphic-p))
@@ -281,8 +365,11 @@
     (let* ((buffer (native-terminal "/bin/sh"))
            (proc (get-buffer-process buffer))
            (expected "\e[<0;2;1M\e[<32;4;1M\e[<0;4;1m\e[<65;1;1M")
-           (first (list (selected-window) 2 '(10 . 0) 0))
-           (last (list (selected-window) 4 '(30 . 0) 0)))
+           (at (lambda (index)
+                 (if (vectorp native-terminal--grid)
+                     (list (selected-window) 1 '(0 . 0) 0
+                           (cons (aref native-terminal--grid 0) index) 1)
+                   (list (selected-window) (1+ index) '(0 . 0) 0)))))
       (unwind-protect
           (progn
             (native-terminal--send
@@ -295,9 +382,11 @@
             (native-terminal-copy)
             (should-not (eq (key-binding [wheel-down]) 'native-terminal-mouse))
             (native-terminal-resume)
-            (let ((unread-command-events
-                   (list (list 'mouse-movement last) (list 'mouse-movement last)
-                         (list 'drag-mouse-1 first last))))
+            (let* ((first (funcall at 1))
+                   (last (funcall at 3))
+                   (unread-command-events
+                    (list (list 'mouse-movement last) (list 'mouse-movement last)
+                          (list 'drag-mouse-1 first last))))
               (native-terminal-mouse (list 'down-mouse-1 first)))
             (native-terminal-mouse (list 'wheel-down (list (selected-window) 1 '(0 . 0) 0)))
             (native-terminal-test--wait proc (lambda () (not native-terminal--mouse)))

@@ -886,6 +886,14 @@ See the documentation of `create-fontset-from-fontset-spec' for the format.")
   (when (eq system-type 'darwin)
     (set-fontset-font "fontset-default" '(#x20000 . #x2ffff)
                       (font-spec :type 'mac-ct :registry "unicode-sip"))
+    ;; Resolve Han through the user's Core Text cascade without scanning
+    ;; the legacy registry list on the first ideograph.
+    (dolist (range '((#x3000 . #x303f) (#x3400 . #x4dbf)
+                     (#x4e00 . #x9fff) (#xff01 . #xff60)))
+      (set-fontset-font "fontset-default" range
+                        (font-spec :type 'mac-ct :registry "unicode-bmp")))
+    (set-fontset-font "fontset-default" 'emoji
+                      (font-spec :family "Apple Color Emoji"))
     ;; Avoid the first KSC registry scan for precomposed Hangul.
     ;; Leave Jamo composition and the generic fallback list alone.
     (set-fontset-font "fontset-default" '(#xac00 . #xd7a3)

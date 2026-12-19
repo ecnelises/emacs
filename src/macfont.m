@@ -2966,11 +2966,11 @@ macfont_has_char (Lisp_Object font, int c)
   return result;
 }
 
-/* Resolve a supplementary ideograph using the actual scalar.  Return
+/* Resolve an ideograph using the actual scalar.  Return
    t for a missing glyph and nil to retry ordinary fontset matching.
    Keep the base face traits and the editor's exact size selection.  */
 Lisp_Object
-macfont_sip_font (struct frame *f, struct face *face, int c)
+macfont_ideograph_font (struct frame *f, struct face *face, int c)
 {
   struct font *base = face->ascii_face->font;
   if (!base || base->driver != &macfont_driver || !NILP (Vface_ignored_fonts))
@@ -3011,7 +3011,8 @@ macfont_sip_font (struct frame *f, struct face *face, int c)
   /* Catalog list keys always have nil size.  Keep these entities
      separate even if a caller supplies the same PostScript name.  */
   ASET (spec, FONT_SIZE_INDEX, make_fixnum (0));
-  ASET (spec, FONT_REGISTRY_INDEX, intern ("unicode-sip"));
+  ASET (spec, FONT_REGISTRY_INDEX,
+        intern (c > 0xffff ? "unicode-sip" : "unicode-bmp"));
   font_put_extra (spec, QCcore_text_name, cfstring_to_lisp_nodecode (name));
   CFRelease (name);
   Lisp_Object cache = font_get_cache (f, &macfont_driver);

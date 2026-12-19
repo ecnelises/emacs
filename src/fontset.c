@@ -567,9 +567,10 @@ fontset_find_font (Lisp_Object fontset, int c, struct face *face,
 #ifdef NS_IMPL_COCOA
   /* Only the single native default rule delegates to Core Text.
      Keep explicit family lists and user-defined fontsets in order.
-     The realized group can cover a whole plane.  Never install the
-     chosen font or a negative result for more than this scalar.  */
-  if (!fallback && c >= 0x20000 && c <= 0x2ffff && face
+     The default BMP ranges are declared in ns-win.el.  Keep missing
+     glyphs scalar-local even when a group covers an entire plane.  */
+  bool bmp = c >= 0 && c <= 0xffff;
+  if (!fallback && (bmp || (c >= 0x20000 && c <= 0x2ffff)) && face
       && EQ (FONTSET_BASE (fontset), Vdefault_fontset)
       && ASIZE (vec) == 1 && !NILP (AREF (vec, 0)))
     {
@@ -577,13 +578,14 @@ fontset_find_font (Lisp_Object fontset, int c, struct face *face,
       Lisp_Object spec = RFONT_DEF_SPEC (rfont_def);
       if (EQ (AREF (spec, FONT_TYPE_INDEX), Qmac_ct)
           && NILP (AREF (spec, FONT_FAMILY_INDEX))
-          && EQ (AREF (spec, FONT_REGISTRY_INDEX), intern ("unicode-sip")))
+          && EQ (AREF (spec, FONT_REGISTRY_INDEX),
+                 intern (bmp ? "unicode-bmp" : "unicode-sip")))
         {
           if (!NILP (RFONT_DEF_OBJECT (rfont_def))
               && font_has_char (f, RFONT_DEF_OBJECT (rfont_def), c))
             return rfont_def;
           ++font_selection_generation;
-          Lisp_Object font = macfont_sip_font (f, face, c);
+          Lisp_Object font = macfont_ideograph_font (f, face, c);
           if (EQ (font, Qt))
             {
               FONTSET_SET (fontset, make_fixnum (c), Qt);
@@ -591,6 +593,13 @@ fontset_find_font (Lisp_Object fontset, int c, struct face *face,
             }
           if (!NILP (font))
             {
+              /* Reuse the first BMP face for covered characters in this
+                 group.  Exceptions and SIP results stay scalar-local.  */
+              if (bmp && NILP (RFONT_DEF_OBJECT (rfont_def)))
+                {
+                  RFONT_DEF_SET_OBJECT (rfont_def, font);
+                  return rfont_def;
+                }
               Lisp_Object def = RFONT_DEF_FONT_DEF (rfont_def);
               RFONT_DEF_NEW (rfont_def, def);
               RFONT_DEF_SET_OBJECT (rfont_def, font);

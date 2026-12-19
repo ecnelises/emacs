@@ -54,9 +54,10 @@
                    (= (1- rows) (count-matches "build OK 你好" 1 (point-max))))
         (error "Scroll replay changed the screen")))))
 
-(defun core-native-terminal-flood ()
+(defun core-native-terminal-flood (&optional cold)
   "Measure scheduled edit to redisplay return during 100000 PTY lines.
-Run in a fresh graphical editor.  This excludes physical input and scanout."
+Run in a fresh graphical editor.  COLD skips the initial mixed-script edit.
+This excludes physical input and scanout."
   (unless (display-graphic-p) (error "Requires a graphical frame"))
   (save-window-excursion
     (delete-other-windows)
@@ -68,9 +69,10 @@ Run in a fresh graphical editor.  This excludes physical input and scanout."
              (period 0.008) (missed 0) times)
         (unwind-protect
             (progn
-              (insert "edit中\n")
-              (redisplay t)
-              (erase-buffer)
+              (unless cold
+                (insert "edit中\n")
+                (redisplay t)
+                (erase-buffer))
               (redisplay t)
               (with-current-buffer terminal
                 (native-terminal--send
@@ -110,3 +112,23 @@ Run in a fresh graphical editor.  This excludes physical input and scanout."
                          (car (last times)))))
           (when (process-live-p proc) (delete-process proc))
           (kill-buffer terminal))))))
+
+(defun core-native-terminal-first-paint ()
+  "Time the first mixed-script PTY row in a fresh graphical editor."
+  (unless (display-graphic-p) (error "Requires a graphical frame"))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (native-terminal-mode)
+      (setq native-terminal--direct t
+            native-terminal--screen (internal--vt-size nil 60 12))
+      (native-terminal--paint t)
+      (redisplay t)
+      (dolist (text '("中" "文" "。" "，" "👋" "你好"))
+        (let ((bytes (encode-coding-string text 'utf-8))
+              (start (float-time)))
+          (internal--vt-feed native-terminal--screen bytes)
+          (native-terminal--paint)
+          (redisplay t)
+          (princ (format "%s %.2f ms\n" text (* 1000 (- (float-time) start)))
+                 'external-debugging-output))))))

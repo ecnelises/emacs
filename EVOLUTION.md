@@ -5293,11 +5293,10 @@ The graphical test compares mixed Han, combining, emoji, bold and
 proportional runs to an ASCII reference row. It checks hit testing,
 pending output across GC, incremental versus full redraw pixels and
 resuming from copy mode. Separate runs checked the default font and
-Menlo at 12.5 and 17. The view still materializes buffer text and uses
-the existing glyph matrix. Ink can overhang a cell and the child's
+Menlo at 12.5 and 17. Ink can overhang a cell and the child's
 emoji width policy can differ. TTY rendering uses the host terminal.
 
-**Concurrent output.** Load `test/core/native-terminal-benchmark.el` in
+**Earlier buffer-backed baseline at `68e0467d69d`.** Load `test/core/native-terminal-benchmark.el` in
 a fresh graphical editor with `-Q`. Run `(core-native-terminal-flood)`
 five times per backend. The lower window runs a local shell printing
 100,000 mixed UTF-8 lines. The upper window warms up with one edit,
@@ -5313,9 +5312,49 @@ the filter and the last row published by the sentinel.
 | Metal requested (`EMACS_COCOA_METAL=1`) | 1.55 ms | 6.16 ms | 9.81 ms | 2 |
 
 Each run sampled 30–43 edits. An earlier cold Metal run reached 269 ms.
-The warm-up excludes first use and the source of that stall remains
-unresolved. These short samples do not establish backend rankings,
+The warm-up excludes first use. These short samples do not establish backend rankings,
 physical input latency, visible presentation time or sustained 120 Hz.
+
+**Direct row presentation.** A graphical PTY publishes an owned vector
+of row strings. Redisplay resolves each stable anchor to its current
+string and shapes it through the existing glyph matrix. Scrolling
+reuses unchanged strings. Moving the cursor refreshes the cursor
+property without changing an older matrix's text. The live buffer
+contains one space per row and separating newlines. Its modification
+tick stays constant through output and scrolling at the same height.
+This still uses Lisp strings and requests a window update on publication.
+The compositor can reuse pixels through ordinary glyph damage.
+
+Use `(native-terminal-screen-string)` instead of `(buffer-string)` to
+read the published screen from Lisp. Point now identifies the anchor
+of the cursor row in a live graphical session. Mouse events supply the
+scalar index through `posn-string`. Use `C-c C-j` for text selection,
+search and scrollback, then `C-c C-k` to resume. Copy mode, exited
+sessions and TTY sessions still expose ordinary buffer text. Exiting
+while copying keeps the frozen snapshot until resume.
+
+**Cold runs.** In separate fresh graphical processes with `-Q`, load
+`test/core/native-terminal-benchmark.el` and run
+`(core-native-terminal-first-paint)` or `(core-native-terminal-flood t)`.
+The first test displays an empty grid, then times UTF-8 feed through
+redisplay return. The second skips the mixed-script warm-up. Before
+the font change a separate ordinary-buffer probe took 245–271 ms on
+the first 中 in four processes. The same probe took 6.77 and 6.99 ms
+with native fallback. The table shows one direct-grid probe and three
+separate 100,000-line floods per backend on macOS arm64.
+
+| Backend | First 中 | First 👋 | Median run P95 for edits | Worst edit | Missed slots |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cocoa | 7.67 ms | 5.09 ms | 7.52 ms | 10.82 ms | 4 |
+| Metal requested | 7.52 ms | 4.74 ms | 5.99 ms | 8.07 ms | 1 |
+
+Timed `accept-process-output` calls for a specific process now retain
+their deadline when polling for leftover bytes. A busy PTY could
+previously keep this loop running after the first read until the pipe
+went idle. Subsequent calls can read the remaining data. A filter
+already executing can still exceed the deadline. Exit handling drains
+the final bytes before invoking the sentinel. The measurements exclude
+physical input, display presentation and startup of the application.
 
 ### Native terminal design and remaining work
 
@@ -8311,7 +8350,16 @@ now asks Core Text for the actual scalar in the ASCII face's cascade.
 A LastResort response leaves the glyph missing. Each realized fontset
 records success or failure for that scalar alone. Explicit family lists,
 other drivers and configurations with ignored fonts keep ordinary
-selection. The native cascade rule applies only to plane 2.
+selection.
+
+To avoid a cold catalog scan, Cocoa also uses the native cascade
+for U+3000–303F, U+3400–4DBF, U+4E00–9FFF and U+FF01–FF60. These
+BMP groups reuse the first face where it covers the requested scalar.
+Exceptions remain local to a scalar. The default emoji script now uses
+Apple Color Emoji. Regional forms follow the system cascade. For a
+specific preference, use e.g. `(set-fontset-font t 'han "PingFang SC")`
+after frame creation. Other scripts or missing fonts can still incur
+a full catalog search.
 
 The driver cache owns the returned Core Text font until entity release.
 The opened size has its own coverage and glyph cache. Name lookup can

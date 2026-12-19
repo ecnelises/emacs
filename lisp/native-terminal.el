@@ -17,6 +17,8 @@
 (defvar-local native-terminal--root nil)
 (defvar-local native-terminal--screen nil)
 (defvar-local native-terminal--owner nil)
+(defvar-local native-terminal--direct nil)
+(defvar-local native-terminal--cursor-row nil)
 (defvar-local native-terminal--size nil)
 (defvar-local native-terminal--timer nil)
 (defvar-local native-terminal--application nil)
@@ -57,6 +59,7 @@
 (defun native-terminal--cell (position)
   "Convert a text POSITION on the painted screen to one-based PTY coordinates."
   (let* ((window (posn-window position))
+         (hit (posn-string position))
          (pt (posn-point position)))
     (when (and (window-live-p window) (eq (window-buffer window) (current-buffer))
                (not (posn-area position)) (integerp pt)
@@ -64,8 +67,9 @@
                (not (eq (char-after pt) ?\n)))
       (save-excursion
         (goto-char pt)
-        (let* ((index (- pt (line-beginning-position)))
-               (cells (get-text-property pt 'native-terminal-cells))
+        (let* ((index (if hit (cdr hit) (- pt (line-beginning-position))))
+               (cells (if hit (get-text-property index 'native-terminal-cells (car hit))
+                        (get-text-property pt 'native-terminal-cells)))
                (dx (car-safe (posn-object-x-y position)))
                (width (car-safe (posn-object-width-height position)))
                (col index))
@@ -139,6 +143,58 @@
 (defvar native-terminal--mouse-bindings
   (list (cons 'native-terminal--mouse native-terminal--mouse-map)))
 
+(defun native-terminal-screen-string ()
+  "Return the displayed screen as text, including padding and faces.
+In copy mode return the frozen searchable text including history."
+  (if (vectorp native-terminal--grid)
+      (let ((text (mapconcat #'identity native-terminal--grid "\n")))
+        (remove-list-of-text-properties 0 (length text) '(cursor) text)
+        text)
+    (buffer-string)))
+
+(defun native-terminal--row (state i row)
+  "Prepare the owned string for changed ROW at index I in STATE."
+  (let ((text (car row)))
+    (when-let* ((maps (aref state 11)) (cells (aref maps i)))
+      (put-text-property 0 (length text) 'native-terminal-cells cells text))
+    (dolist (span (cdr row))
+      (put-text-property (nth 0 span) (nth 1 span) 'face
+                         (native-terminal--face (nth 2 span)) text))
+    text))
+
+(defun native-terminal--publish (state)
+  "Publish STATE to redisplay.  Only geometry changes need new anchors."
+  (let* ((rows (aref state 0))
+         (count (length rows))
+         (shift (aref state 8))
+         (cursor (aref state 1))
+         (next (make-vector count nil)))
+    (dotimes (i count)
+      (let ((row (aref rows i)))
+        (aset next i
+              (cond
+               (row (native-terminal--row state i row))
+               ((eq (+ i shift) native-terminal--cursor-row)
+                (let ((text (copy-sequence (aref native-terminal--grid (+ i shift)))))
+                  (remove-list-of-text-properties 0 (length text) '(cursor) text)
+                  text))
+               (t (aref native-terminal--grid (+ i shift)))))))
+    ;; The cursor row is always freshly owned.  Never change a string
+    ;; retained by an older glyph matrix.
+    (let* ((text (aref next cursor))
+           (x (min (aref state 2) (1- (length text)))))
+      (put-text-property x (1+ x) 'cursor 0 text))
+    (unless (and (vectorp native-terminal--grid)
+                 (= count (length native-terminal--grid)))
+      (erase-buffer)
+      (insert (mapconcat #'identity
+                         (make-list count (propertize " " 'display 'native-terminal-row))
+                         "\n")))
+    (setq native-terminal--grid next native-terminal--cursor-row cursor)
+    (goto-char (1+ (* cursor 2)))
+    (force-window-update (current-buffer))
+    (point)))
+
 (defun native-terminal--paint (&optional full)
   (when native-terminal--timer
     (cancel-timer native-terminal--timer)
@@ -150,28 +206,25 @@
          (previous 0)
          (target nil))
     (with-silent-modifications
-      (if full (erase-buffer) (native-terminal--shift (aref state 8)))
-      (goto-char (point-min))
-      (dotimes (i (length rows))
-        (let ((row (aref rows i)))
-          (when row
-            (unless full
-              (forward-line (- i previous))
-              (setq previous i)
-              (delete-region (point) (line-end-position)))
-            (let ((text (car row)))
-              (when-let* ((maps (aref state 11)) (cells (aref maps i)))
-                (put-text-property 0 (length text) 'native-terminal-cells cells text))
-              (dolist (span (cdr row))
-                (put-text-property (nth 0 span) (nth 1 span) 'face
-                                   (native-terminal--face (nth 2 span)) text))
-              (when (= i (aref state 1))
-                (setq target (+ (point) (aref state 2))))
-              (insert text)))
-          (when (and full (< (1+ i) (length rows))
-                     (not (and (aref state 7) (aref (aref state 7) i))))
-            (insert "\n"))))
-      (goto-char target))
+      (if (and native-terminal--direct (not native-terminal--copy))
+          (setq target (native-terminal--publish state))
+        (if full (erase-buffer) (native-terminal--shift (aref state 8)))
+        (goto-char (point-min))
+        (dotimes (i (length rows))
+          (let ((row (aref rows i)))
+            (when row
+              (unless full
+                (forward-line (- i previous))
+                (setq previous i)
+                (delete-region (point) (line-end-position)))
+              (let ((text (native-terminal--row state i row)))
+                (when (= i (aref state 1))
+                  (setq target (+ (point) (aref state 2))))
+                (insert text)))
+            (when (and full (< (1+ i) (length rows))
+                       (not (and (aref state 7) (aref (aref state 7) i))))
+              (insert "\n"))))
+        (goto-char target)))
     (setq native-terminal--application (aref state 4)
           native-terminal--paste (aref state 5)
           native-terminal--mouse (and (not native-terminal--copy)
@@ -207,7 +260,12 @@
   (when (and (buffer-live-p (process-buffer process)) (not (process-live-p process)))
     (with-current-buffer (process-buffer process)
       (when native-terminal--screen
-        (unless native-terminal--copy (native-terminal--paint))
+        ;; Leave searchable plain buffer text when the PTY stops.
+        (let ((rebuild native-terminal--direct))
+          (setq native-terminal--direct nil)
+          (unless native-terminal--copy
+            (setq native-terminal--grid t)
+            (native-terminal--paint rebuild)))
         (setq native-terminal--mouse nil
               mode-line-process (format " [%s %d]" (process-status process)
                                         (process-exit-status process)))
@@ -372,6 +430,7 @@ use the current directory.  Respect the user's display rules."
           (native-terminal-mode)
           (setq native-terminal--root root
                 native-terminal--owner (selected-window)
+                native-terminal--direct (display-graphic-p)
                 native-terminal--size (native-terminal--dimensions native-terminal--owner)
                 native-terminal--screen (internal--vt-size nil (car native-terminal--size)
                                                           (cdr native-terminal--size)))

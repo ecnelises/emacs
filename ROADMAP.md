@@ -156,16 +156,15 @@ EAT comparison are in place. Project sessions, primary screen reflow,
 search across soft wraps, DEC graphics, bounded device replies,
 button and wheel reporting and [incremental scrolling](EVOLUTION.md#native-terminal-scrolling)
 are available. The [graphical grid](EVOLUTION.md#native-terminal-grid)
-shares published column boundaries with mouse hits. Flood tests cover
-PTY exit and concurrent editing through redisplay return. EAT remains
-available.
+presents published row strings directly and shares column boundaries
+with mouse hits. Cocoa uses native Han fallback on first display.
+Flood tests cover timed reads, PTY exit and concurrent edits through
+redisplay return. Use `native-terminal-screen-string` for live text.
 
 1. Check malformed streams, input backpressure and saved cursor behavior
-   on resize. Investigate first-use stalls and measure input through
-   visible presentation during sustained output.
-2. Move beyond buffer-backed grid geometry to direct row presentation.
-   Check overhanging ink, IME input, physical mouse and trackpad events
-   and copy mode alongside the existing fractional grid checks.
+   on resize. Measure input through visible presentation under load.
+2. Check overhanging ink, IME input, accessibility of live rows,
+   physical mouse and trackpad events and mixed GUI/TTY views.
 3. Compare real shells, Vim and tmux against EAT on Cocoa and TTY.
    Verify Metal separately. Publish results and keybinding migration
    before considering a default switch. Keep EAT available meanwhile.
