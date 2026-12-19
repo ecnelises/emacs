@@ -3087,6 +3087,22 @@ measured -0.18% (noise). This compares enabled and disabled in each
 build. Daily sessions, GUI frame percentiles and the overall 1% target
 remain unverified. Keep Cocoa as default pending representative data.
 
+### Async JSON-RPC dispatch
+
+When the synchronous control stack is empty, a reply can run its
+callback directly. Nested requests retain the existing ordering and
+timer path. Event hooks still run before delivery, including local
+hooks when the log size is zero. The built-in logger now checks the
+limit before unpacking event fields.
+
+With the same terminal executable, load either the 7409f10f9d9 or
+updated `jsonrpc.elc` before `test/core/jank-rpc-bench.el`. In ABBAAB
+order the three process medians were 3.881 → 3.374 µs per request
+with recording off and 3.945 → 3.408 µs with recording on. A burst
+of 4,096 pending requests and replies took 16.107 → 14.220 ms.
+This benchmark disables log output and stubs transport. It excludes
+network latency, JSON parsing, garbage collection and GUI redisplay.
+
 ### Shared snapshot API
 
 After loading `cf-emacs-refactoring`, the capability `buffer-snapshot`

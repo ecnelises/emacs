@@ -308,6 +308,11 @@ circumvent that.")
 This function will destructure the message and call the appropriate
 dispatcher in CONN.")
 
+(defsubst jsonrpc--run-pending (cont result error)
+  "Deliver RESULT or ERROR to the pending request CONT."
+  (if error (funcall (jsonrpc--pending-error cont) error)
+    (funcall (jsonrpc--pending-success cont) result)))
+
 (defun jsonrpc--receive (conn foreign-message)
   (cl-destructuring-bind (&rest whole &key method id error params result _jsonrpc)
       (jsonrpc-convert-from-endpoint conn foreign-message)
@@ -370,7 +375,11 @@ dispatcher in CONN.")
                     (cdr (car scontrol))))
              (;; A remote response that can continue now
               response-p
-              (jsonrpc--continue conn `(:local ,id) cont result error))
+              ;; Async calls outside a synchronous request have no
+              ;; control frame to pop and no queued replies to drain.
+              (if scontrol
+                  (jsonrpc--continue conn `(:local ,id) cont result error)
+                (jsonrpc--run-pending cont result error)))
              (;; A remote request
               (and method id)
               (let* ((debug-on-error (and debug-on-error
@@ -980,8 +989,7 @@ Return the removed `jsonrpc--pending' vector or nil."
          else do (later (jsonrpc--pending-success acont) ares))))
      (cont
       ;; Else, just run the normal one, with plain funcall.
-      (if error (funcall (jsonrpc--pending-error cont) error)
-        (funcall (jsonrpc--pending-success cont) result)))
+      (jsonrpc--run-pending cont result error))
      (t
       ;; For clarity.  This happens if the `jsonrpc-request' was
       ;; canceled
@@ -1094,11 +1102,7 @@ TIMEOUT is nil)."
                      (apply #'format format args)
                      :warning)))
 
-(cl-defun jsonrpc--event (connection
-                          origin
-                          &rest plist
-                          &key _kind _json _message _foreign-message _log-text
-                          &allow-other-keys)
+(defun jsonrpc--event (connection origin &rest plist)
   (with-current-buffer (jsonrpc-events-buffer connection)
     (run-hook-wrapped 'jsonrpc-event-hook
                       (lambda (fn)
@@ -1151,18 +1155,18 @@ Unlisted keys may appear in the plist.
 Do not use this hook to write JSON-RPC protocols, use other parts
 of the API instead.")
 
-(cl-defun jsonrpc--log-event (connection origin
-                                         &key _kind message
-                                         foreign-message log-text json
-                                         type ((:id ref-id))
-                                         &allow-other-keys)
+(defun jsonrpc--log-event (connection origin &rest event)
   "Log a JSONRPC-related event.  Installed in `jsonrpc-event-hook'."
   (let* ((props (slot-value connection '-events-buffer-config))
-         (max (plist-get props :size))
-         (format (plist-get props :format)))
+         (max (plist-get props :size)))
     (when (or (null max) (cl-plusp max))
-      (cl-destructuring-bind (&key method id error &allow-other-keys) message
+      (cl-destructuring-bind (&key method id error &allow-other-keys)
+          (plist-get event :message)
         (let* ((inhibit-read-only t)
+               (type (plist-get event :type))
+               (ref-id (plist-get event :id))
+               (log-text (plist-get event :log-text))
+               (foreign-message (plist-get event :foreign-message))
                (depth (length
                        (jsonrpc--scontrol connection)))
                (preamble (format "[jsonrpc] %s[%s]%s "
@@ -1182,8 +1186,8 @@ of the API instead.")
                                            (or method "")
                                            (if id (format "[%s]" id) "")))))
                (msg
-                (pcase format
-                  ('full  (format "%s%s\n" preamble (or json log-text)))
+                (pcase (plist-get props :format)
+                  ('full  (format "%s%s\n" preamble (or (plist-get event :json) log-text)))
                   ('short (format "%s%s\n" preamble (or log-text "")))
                   (_
                    (format "%s%s" preamble

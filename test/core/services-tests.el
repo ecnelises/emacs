@@ -292,6 +292,33 @@
       (when (buffer-live-p (jsonrpc--events-buffer conn))
         (kill-buffer (jsonrpc--events-buffer conn))))))
 
+(ert-deftest cf-jsonrpc-async-reply-events ()
+  (require 'jsonrpc)
+  (let* ((conn (make-instance 'jsonrpc-connection :name "cf-async-events"
+                              :events-buffer-config '(:size 0)))
+         (buffer (jsonrpc-events-buffer conn))
+         seen)
+    (unwind-protect
+        (cl-letf (((symbol-function 'jsonrpc-connection-send) #'ignore))
+          (with-current-buffer buffer
+            (add-hook 'jsonrpc-event-hook
+                      (lambda (connection origin &rest event)
+                        (push (list (eq connection conn) origin
+                                    (plist-get event :kind)
+                                    (plist-get (plist-get event :message) :method)
+                                    (plist-get event :json)) seen)
+                        nil)
+                      nil t))
+          (let ((id (car (jsonrpc-async-request
+                          conn :lookup nil :timeout nil
+                          :success-fn (lambda (result) (push result seen))))))
+            (jsonrpc-connection-receive
+             conn (list :id id :result 7 :jsonrpc-json "raw")))
+          (should (equal seen '(7 (t server reply "lookup" "raw"))))
+          (should (zerop (buffer-size buffer)))
+          (should (zerop (jsonrpc-continuation-count conn))))
+      (kill-buffer buffer))))
+
 (ert-deftest cf-jank-jsonrpc-report ()
   (let* ((events '([10 0 2 jsonrpc-reply 0 120000000 0 0]
                    [11 9 8 lsp 120000000 3000000 3000000 0]
