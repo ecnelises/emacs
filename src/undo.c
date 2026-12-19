@@ -388,8 +388,7 @@ record_checked_translation (ptrdiff_t beg, ptrdiff_t end, Lisp_Object result)
       buffer_copy_bytes (current_buffer, first, last, data);
       part->rope = emacs_rope_storage_copy (
         source, 0, Z - BEG, (struct emacs_utf8_chunk) {data, last - first},
-        (struct emacs_utf8_chunk) {NULL, 0}, false, end - beg, last - first,
-        &allocated);
+        false, end - beg, last - first, &allocated);
     }
   else
     part->rope = emacs_rope_storage_replace_range (

@@ -423,7 +423,7 @@ mixed_storage (void)
       memset (bytes + pad, 255, sizeof bytes - pad);
       struct emacs_utf8_chunk raw = {bytes, sizeof bytes};
       struct emacs_rope *r = emacs_rope_storage_copy (
-        NULL, 0, 0, raw, (struct emacs_utf8_chunk) {0}, true,
+        NULL, 0, 0, raw, true,
         sizeof bytes, 2 * sizeof bytes - pad, &n);
       CHECK (r);
       for (size_t i = 0; i <= sizeof bytes; ++i)
@@ -438,22 +438,23 @@ mixed_storage (void)
     }
   unsigned char binary[] = {128, 255, 0, 191, 192};
   unsigned char escaped[] = {'a', 192, 128, 193, 191, 0, 192, 191, 193, 128};
-  for (size_t split = 0; split <= sizeof binary; ++split)
+  for (size_t offset = 0; offset <= sizeof binary; ++offset)
     {
-      struct emacs_utf8_chunk left = {binary, split};
-      struct emacs_utf8_chunk right = {binary + split, sizeof binary - split};
+      unsigned char padded[2 * sizeof binary];
+      memcpy (padded + offset, binary, sizeof binary);
+      struct emacs_utf8_chunk input = {padded + offset, sizeof binary};
       struct emacs_rope *copy = emacs_rope_storage_copy (
-        base, 1, 1, left, right, true, 5, 9, &n);
+        base, 1, 1, input, true, 5, 9, &n);
       CHECK (copy && emacs_rope_has_byte8 (copy));
       CHECK (matches (copy, escaped, sizeof escaped));
       emacs_rope_release (copy);
-      copy = emacs_rope_storage_copy (NULL, 0, 0, left, right, true, 5, 9, &n);
+      copy = emacs_rope_storage_copy (NULL, 0, 0, input, true, 5, 9, &n);
       CHECK (copy && emacs_rope_has_byte8 (copy));
       CHECK (matches (copy, escaped + 1, sizeof escaped - 1));
       emacs_rope_release (copy);
-      CHECK (!emacs_rope_storage_copy (NULL, 0, 1, left, right, true, 5, 9, &n));
-      CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, true, 5, 8, &n));
-      CHECK (!emacs_rope_storage_copy (base, 1, 1, left, right, false, 5, 5, &n));
+      CHECK (!emacs_rope_storage_copy (NULL, 0, 1, input, true, 5, 9, &n));
+      CHECK (!emacs_rope_storage_copy (base, 1, 1, input, true, 5, 8, &n));
+      CHECK (!emacs_rope_storage_copy (base, 1, 1, input, false, 5, 5, &n));
     }
   emacs_rope_release (dense);
   emacs_rope_release (source);
@@ -521,7 +522,7 @@ encode_blocks (void)
     0, 13, 0, 10, 0, 13, 0, 10, 0, 13, 0xd8, 0x3d, 0xde, 0
   };
   size_t allocated, end = sizeof text - 1;
-  struct emacs_rope *r = emacs_rope_capture (NULL, 9, text, end, NULL, 0, &allocated);
+  struct emacs_rope *r = emacs_rope_capture (NULL, 9, text, end, &allocated);
   CHECK (r);
   struct emacs_unicode_output format = { .eol = EMACS_UTF8_CRLF };
   unsigned char bytes[64];
@@ -1290,8 +1291,8 @@ fragments (void)
   static const unsigned char emoji[] = "\xf0\x9f\x98\x80";
   static const unsigned char expected[] = "a\xe4\xb8\xad"
     "\xf0\x9f\x98\x80\xf0\x9f\x98\x80" "b";
-  struct emacs_rope *a = emacs_rope_capture (NULL, 3, text, 5, NULL, 0, &allocated);
-  struct emacs_rope *b = emacs_rope_capture (NULL, 1, emoji, 4, NULL, 0, &allocated);
+  struct emacs_rope *a = emacs_rope_capture (NULL, 3, text, 5, &allocated);
+  struct emacs_rope *b = emacs_rope_capture (NULL, 1, emoji, 4, &allocated);
   CHECK (a && b);
   const unsigned char *begin, *end;
   const unsigned char *middle = emacs_rope_scalar (a, 1, &begin, &end);
@@ -1360,42 +1361,38 @@ versions (void)
   memcpy (changed + pos + 4, original + pos, size - pos);
 
   size_t allocated, n, m;
-  struct emacs_rope *a = emacs_rope_capture (NULL, size, original, size,
-                                             NULL, 0, &allocated);
+  struct emacs_rope *a = emacs_rope_capture (NULL, size, original, size, &allocated);
   CHECK (a && allocated >= size && emacs_rope_copied (a) == size);
-  struct emacs_rope *b = emacs_rope_capture (a, size + 1, changed, pos,
-                                             changed + pos, size + 4 - pos, &allocated);
+  struct emacs_rope *b = emacs_rope_capture (a, size + 1, changed, size + 4, &allocated);
   CHECK (b && allocated < size / 2 && emacs_rope_copied (b) == 32768 + 4);
   CHECK (!emacs_rope_local (b));
   struct emacs_rope_change insert = {pos, 0, 4}, remove = {pos, 4, 0};
-  struct emacs_rope *local = emacs_rope_splice (a, size + 1, changed, pos,
-                                                changed + pos, size + 4 - pos,
+  struct emacs_rope *local = emacs_rope_splice (a, size + 1, changed, size + 4,
                                                 &insert, 1, &allocated);
   CHECK (local && emacs_rope_local (local) && matches (local, changed, size + 4));
   CHECK (emacs_rope_copied (local) == 32768 + 4);
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (local, 21, &m));
   struct emacs_rope *restored = emacs_rope_splice (local, size, original, size,
-                                                   NULL, 0, &remove, 1, &allocated);
+                                                   &remove, 1, &allocated);
   emacs_rope_release (local);
   CHECK (restored && matches (restored, original, size));
   emacs_rope_release (restored);
-  CHECK (!emacs_rope_splice (a, size, original, size, NULL, 0, &insert, 1, &allocated));
+  CHECK (!emacs_rope_splice (a, size, original, size, &insert, 1, &allocated));
   /* An invalid insertion must not escape even within a single leaf.  */
   changed[pos] = 0x80;
   insert.start = pos;
-  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, &insert, 1,
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, &insert, 1,
                               &allocated));
   changed[pos] = 0xf0;
   insert.start = SIZE_MAX;
-  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, NULL, 0, &insert, 1,
+  CHECK (!emacs_rope_splice (a, size + 1, changed, size + 4, &insert, 1,
                               &allocated));
   CHECK (emacs_rope_span (a, 21, &n) == emacs_rope_span (b, 21, &m));
   CHECK (emacs_rope_span (a, size - 7, &n) == emacs_rope_span (b, size - 3, &m));
   CHECK (n == m && m == 7);
   CHECK (matches (a, original, size) && matches (b, changed, size + 4));
-  CHECK (!emacs_rope_capture (b, size, changed, size + 4, NULL, 0, &allocated));
-  CHECK (!emacs_rope_capture (b, size + 1, changed, pos + 1,
-                              changed + pos + 1, size + 3 - pos, &allocated));
+  CHECK (!emacs_rope_capture (b, size, changed, size + 4, &allocated));
+  CHECK (!emacs_rope_capture (b, size + 1, changed, pos + 1, &allocated));
   /* Inserting text at both ends must preserve all interior leaves,
      including a leaf containing a supplementary scalar.  */
   const unsigned char marker[] = {0, 'x'};
@@ -1444,8 +1441,7 @@ versions (void)
   memcpy (scattered + 1, original, size);
   scattered[size + 1] = 'y';
   struct emacs_rope_change shifts[] = {{0, 0, 1}, {size + 1, 0, 1}};
-  struct emacs_rope *r = emacs_rope_recapture (a, size + 2, scattered, pos,
-                                               scattered + pos, size + 2 - pos,
+  struct emacs_rope *r = emacs_rope_recapture (a, size + 2, scattered, size + 2,
                                                shifts, 2, &allocated);
   CHECK (r && matches (r, scattered, size + 2) && emacs_rope_copied (r) == 2);
   CHECK (emacs_rope_span (a, pos, &n) == emacs_rope_span (r, pos + 1, &m));
@@ -1454,22 +1450,21 @@ versions (void)
      scalar must never be hidden by a stale hint.  */
   scattered[pos] = 'z';
   shifts[0].inserted = SIZE_MAX;
-  r = emacs_rope_recapture (a, size + 2, scattered, size + 2, NULL, 0,
+  r = emacs_rope_recapture (a, size + 2, scattered, size + 2,
                             shifts, 2, &allocated);
   CHECK (r && matches (r, scattered, size + 2));
   emacs_rope_release (r);
   shifts[0].inserted = 1;
   scattered[pos] = 0x80;
-  CHECK (!emacs_rope_recapture (a, size + 2, scattered, size + 2, NULL, 0,
+  CHECK (!emacs_rope_recapture (a, size + 2, scattered, size + 2,
                                 shifts, 2, &allocated));
   CHECK (!allocated);
   emacs_rope_release (a);
-  struct emacs_rope *c = emacs_rope_capture (b, size, original, 12,
-                                             original + 12, size - 12, &allocated);
+  struct emacs_rope *c = emacs_rope_capture (b, size, original, size, &allocated);
   CHECK (c && matches (b, changed, size + 4));
   emacs_rope_release (b);
   CHECK (matches (c, original, size));
-  struct emacs_rope *d = emacs_rope_capture (c, 0, NULL, 0, NULL, 0, &allocated);
+  struct emacs_rope *d = emacs_rope_capture (c, 0, NULL, 0, &allocated);
   CHECK (d && matches (d, NULL, 0));
   emacs_rope_release (d);
   emacs_rope_release (c);
@@ -1493,7 +1488,7 @@ byte_offsets (void)
       memcpy (data + n, samples[k], k + 1);
       n += k + 1;
     }
-  struct emacs_rope *rope = emacs_rope_capture (NULL, count, data, n, NULL, 0,
+  struct emacs_rope *rope = emacs_rope_capture (NULL, count, data, n,
                                                 &allocated);
   CHECK (rope);
   /* Include a shared boundary, a skipped interior and a final insertion.
@@ -1604,8 +1599,7 @@ lines (void)
   emacs_rope_release (dense);
   CHECK (!emacs_rope_line_statistics (NULL).lines);
   size_t allocated, line;
-  struct emacs_rope *a = emacs_rope_capture (NULL, end + 3, text, page,
-                                             text + page, sizeof text - page,
+  struct emacs_rope *a = emacs_rope_capture (NULL, end + 3, text, sizeof text,
                                              &allocated);
   CHECK (a && emacs_rope_line_feeds (a) == 3);
   CHECK (matches (a, text, sizeof text));
@@ -1851,7 +1845,7 @@ pages (void)
   for (size_t i = 0; i < size; ++i)
     text[i] = i % 127;
   size_t allocated, n, m;
-  struct emacs_rope *a = emacs_rope_capture (NULL, size, text, size, NULL, 0,
+  struct emacs_rope *a = emacs_rope_capture (NULL, size, text, size,
                                              &allocated);
   CHECK (a && !emacs_rope_shared_pages (a));
   const unsigned char emoji[] = {0xf0, 0x9f, 0x98, 0x80};
@@ -1861,8 +1855,7 @@ pages (void)
   /* Insert at the end first, then at the beginning.  Only the directory
      offsets of the middle page change, by different byte and scalar deltas.  */
   struct emacs_rope_change changes[] = {{size, 0, 1}, {0, 0, 4}};
-  struct emacs_rope *b = emacs_rope_splice (a, size + 2, edited, mid,
-                                          edited + mid, size + 5 - mid,
+  struct emacs_rope *b = emacs_rope_splice (a, size + 2, edited, size + 5,
                                           changes, 2, &allocated);
   CHECK (b && emacs_rope_local (b) && emacs_rope_shared_pages (b) == 1);
   CHECK (emacs_rope_line_feeds (b) == emacs_rope_line_feeds (a) + 1);
@@ -1871,7 +1864,7 @@ pages (void)
   CHECK (n == m);
   CHECK (matches (a, text, size));
   struct emacs_rope *verified
-    = emacs_rope_recapture (a, size + 2, edited, mid, edited + mid, size + 5 - mid,
+    = emacs_rope_recapture (a, size + 2, edited, size + 5,
                             changes, 2, &allocated);
   CHECK (verified && emacs_rope_shared_pages (verified) == 3);
   emacs_rope_release (a);
@@ -1901,7 +1894,7 @@ pages (void)
   emacs_rope_release (b);
   CHECK (matches (c, text, size));
   changes[1].removed = SIZE_MAX;
-  CHECK (!emacs_rope_splice (c, size, text, size, NULL, 0, changes, 2, &allocated));
+  CHECK (!emacs_rope_splice (c, size, text, size, changes, 2, &allocated));
   CHECK (!allocated);
   emacs_rope_release (c);
   return 0;
@@ -1963,13 +1956,13 @@ staging (void)
   memcpy (expected + cross, "\xf0\xa0\x80\x80", 4);
   memcpy (area + 3, expected, n);
   area[n + 2] = 0xff;
-  CHECK (!emacs_rope_take_mapping (area, size, 0, 3, n, SIZE_MAX, &allocated)
+  CHECK (!emacs_rope_take_mapping (area, size, 3, n, SIZE_MAX, &allocated)
          && !allocated);
   area[n + 2] = expected[n - 1];
-  CHECK (!emacs_rope_take_mapping (area, size, 0, 3, n, n, &allocated) && !allocated);
-  CHECK (!emacs_rope_take_mapping (area, size, 0, size, n, SIZE_MAX, &allocated));
+  CHECK (!emacs_rope_take_mapping (area, size, 3, n, n, &allocated) && !allocated);
+  CHECK (!emacs_rope_take_mapping (area, size, size, n, SIZE_MAX, &allocated));
   CHECK (!memcmp (area + 3, expected, n));
-  struct emacs_rope *root = emacs_rope_take_mapping (area, size, 0, 3, n,
+  struct emacs_rope *root = emacs_rope_take_mapping (area, size, 3, n,
                                                     SIZE_MAX, &allocated);
   CHECK (root && allocated >= size && !emacs_rope_copied (root));
   size_t available;
@@ -1981,43 +1974,46 @@ staging (void)
   struct emacs_rope *seam = emacs_rope_slice (root, pos, pos + 1, &allocated);
   CHECK (seam);
 
-  /* A wide gap leaves a whole window unused.  A failed second run
-     must not unmap the already indexed prefix.  */
-  size_t gap = 3 * 1024 * 1024;
-  unsigned char *split = mmap (NULL, gap + size, PROT_READ | PROT_WRITE,
-                               MAP_PRIVATE | MAP_ANON, -1, 0);
-  CHECK (split != MAP_FAILED);
-  memcpy (split, expected, cross);
-  memcpy (split + gap + cross, expected + cross, n - cross);
-  split[gap + n - 1] = 0xff;
-  CHECK (!emacs_rope_take_mapping (split, gap + size, cross, gap, n - cross,
-                                   SIZE_MAX, &allocated) && !allocated);
-  CHECK (!memcmp (split, expected, cross));
-  split[gap + n - 1] = expected[n - 1];
-  CHECK (!emacs_rope_take_mapping (split, gap + size, cross + 1, gap,
-                                   n - cross - 1, SIZE_MAX, &allocated));
-  struct emacs_rope *joined = emacs_rope_take_mapping (split, gap + size, cross,
-                                                       gap, n - cross, SIZE_MAX,
-                                                       &allocated);
-  CHECK (joined && allocated < gap + size && !emacs_rope_copied (joined));
-  CHECK (matches (joined, expected, n));
-  CHECK (emacs_rope_span (joined, cross - 1, &available) == split + cross - 1
-         && available == 1);
-  CHECK (emacs_rope_span (joined, cross, &available) == split + gap + cross);
-  emacs_rope_release (joined);
+  /* A short payload inside a large reservation owns only its pages.
+     Late rejection leaves both padding regions accessible to the caller.  */
+  size_t reserve = 3 * window, offset = window + page - 2;
+  unsigned char *padded = mmap (NULL, reserve, PROT_READ | PROT_WRITE,
+                                MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (padded != MAP_FAILED);
+  padded[0] = padded[reserve - 1] = 42;
+  memcpy (padded + offset, expected + cross, 4);
+  CHECK (!emacs_rope_take_mapping (padded, reserve, offset, 3, 1, &allocated));
+  CHECK (!emacs_rope_take_mapping (padded, reserve, SIZE_MAX, 4, 1, &allocated));
+  CHECK (!emacs_rope_take_mapping (padded, reserve, offset, SIZE_MAX, 1, &allocated));
+  CHECK (!emacs_rope_take_mapping (padded, reserve, offset, 0, 0, &allocated));
+  CHECK (padded[0] == 42 && padded[reserve - 1] == 42);
+  struct emacs_rope *tiny = emacs_rope_take_mapping (padded, reserve, offset,
+                                                     4, 1, &allocated);
+  CHECK (tiny && allocated >= 2 * page && allocated < window);
+  size_t two_pages = allocated;
+  unsigned char *one = mmap (NULL, page, PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANON, -1, 0);
+  CHECK (one != MAP_FAILED);
+  memcpy (one, expected + cross, 4);
+  struct emacs_rope *single = emacs_rope_take_mapping (one, page, 0, 4, 1, &allocated);
+  CHECK (single && allocated + page == two_pages);
+  emacs_rope_release (single);
+  CHECK (emacs_rope_span (tiny, 0, &available) == padded + offset && available == 4);
+  CHECK (matches (tiny, expected + cross, 4) && !emacs_rope_copied (tiny));
+  emacs_rope_release (tiny);
 
   unsigned char *raw = mmap (NULL, size, PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANON, -1, 0);
   CHECK (raw != MAP_FAILED);
-  raw[0] = 'x';
+  raw[3] = 'x';
   raw[4] = 0xc1;
   raw[5] = 0xbf;
-  CHECK (!emacs_rope_take_mapping (raw, size, 1, 3, 2, 2, &allocated)
+  CHECK (!emacs_rope_take_mapping (raw, size, 3, 3, 2, &allocated)
          && !allocated);
-  CHECK (!emacs_rope_storage_take_mapping (raw, size, 1, 3, 2, 3, &allocated)
+  CHECK (!emacs_rope_storage_take_mapping (raw, size, 3, 3, 3, &allocated)
          && !allocated);
   struct emacs_rope *mixed
-    = emacs_rope_storage_take_mapping (raw, size, 1, 3, 2, 2, &allocated);
+    = emacs_rope_storage_take_mapping (raw, size, 3, 3, 2, &allocated);
   CHECK (mixed && emacs_rope_has_byte8 (mixed) && !emacs_rope_copied (mixed));
   CHECK (!emacs_rope_slice (mixed, 0, 2, &allocated));
   emacs_rope_release (mixed);
@@ -2054,8 +2050,7 @@ staging (void)
                               MAP_PRIVATE | MAP_ANON, -1, 0);
   CHECK (dest != MAP_FAILED);
   struct emacs_rope *owned = emacs_rope_capture
-    (NULL, emacs_rope_end (root).character, expected, cross, expected + cross,
-     n - cross, &allocated);
+    (NULL, emacs_rope_end (root).character, expected, n, &allocated);
   CHECK (owned && allocated >= n && emacs_rope_copied (owned) == n);
   CHECK (emacs_rope_materialize (owned, 0, n, dest));
   CHECK (!memcmp (expected, dest, n));
@@ -2101,7 +2096,7 @@ mapping (void)
   memset (text, 'x', size);
   text[block] = 'y';
   size_t allocated, n, m;
-  struct emacs_rope *base = emacs_rope_capture (NULL, size, text, size, NULL, 0,
+  struct emacs_rope *base = emacs_rope_capture (NULL, size, text, size,
                                                 &allocated);
   CHECK (base);
   struct emacs_utf8_chunk output = {(const unsigned char *) "\xff", 1};
@@ -2337,7 +2332,7 @@ substitution (void)
   text[0] = text[1] = text[n - 2] = text[n - 1] = 'a';
   size_t allocated, first, after;
   const unsigned char a[] = "a", lf[] = "\n", bad[] = {0xff};
-  struct emacs_rope *base = emacs_rope_capture (NULL, n, text, n, NULL, 0, &allocated);
+  struct emacs_rope *base = emacs_rope_capture (NULL, n, text, n, &allocated);
   CHECK (base && emacs_rope_find_scalar (base, 2, n, a, 1) == n - 2);
   CHECK (emacs_rope_find_scalar_run (base, 1, n, text + 2, 1, &after) == 2
          && after == n - 2);
@@ -2377,8 +2372,7 @@ escape_counts (void)
     memcpy (data + 10 * i, "a\300\200\301\277𠀀\n", 10);
   size_t alloc;
   struct emacs_rope *root = emacs_rope_storage_copy (
-    NULL, 0, 0, (struct emacs_utf8_chunk) {data, bytes},
-    (struct emacs_utf8_chunk) {0}, false, chars, bytes, &alloc);
+    NULL, 0, 0, (struct emacs_utf8_chunk) {data, bytes}, false, chars, bytes, &alloc);
   free (data);
   CHECK (root);
   struct emacs_unicode_output utf8 = {0};
@@ -2432,9 +2426,9 @@ binary_export (void)
   memcpy (input + chars / 2 + 3, "\344\270\255", 3);
   input[bytes - 1] = 255;
   forced[mask - 1] = 1u << ((bytes - 1) % 8);
-  struct emacs_utf8_chunk left = {input, 256}, right = {input + 256, bytes - 256};
+  struct emacs_utf8_chunk chunk = {input, bytes};
   struct emacs_rope *root = emacs_rope_storage_decode_binary (
-    left, right, forced, mask, &allocated);
+    chunk, forced, mask, &allocated);
   CHECK (root && emacs_rope_end (root).character == chars);
   memset (raw, 255, mask);
   struct emacs_rope *binary = emacs_rope_storage_export_binary (
@@ -2542,8 +2536,7 @@ strict_sample (void)
 static int
 binary_decode (void)
 {
-  /* Split a four-byte scalar across the middle of the input.
-     Every split must retain stray, surrogate and truncated bytes.  */
+  /* Preserve stray, surrogate and truncated bytes at every alignment.  */
   unsigned char input[128], output[128], raw[16] = {0};
   memset (input, 'a', sizeof input);
   memcpy (input + 63, "\360\240\200\200\377\355\240\200\303\251", 10);
@@ -2554,12 +2547,13 @@ binary_decode (void)
     {
       if (forced)
         raw[71 / 8] = 1u << (71 % 8);
-      for (size_t split = 0; split <= sizeof input; ++split)
+      for (size_t offset = 0; offset < 64; ++offset)
         {
-          struct emacs_utf8_chunk left = {input, split};
-          struct emacs_utf8_chunk right = {input + split, sizeof input - split};
+          unsigned char padded[sizeof input + 64];
+          memcpy (padded + offset, input, sizeof input);
+          struct emacs_utf8_chunk chunk = {padded + offset, sizeof input};
           struct emacs_rope *root = emacs_rope_storage_decode_binary (
-            left, right, raw, sizeof raw, &allocated);
+            chunk, raw, sizeof raw, &allocated);
           CHECK (root && emacs_rope_has_byte8 (root));
           CHECK (emacs_rope_end (root).character == 124 + forced);
           for (size_t i = 0; i <= sizeof input; ++i)
@@ -2575,8 +2569,8 @@ binary_decode (void)
           emacs_rope_release (root);
         }
     }
-  struct emacs_utf8_chunk all = {input, sizeof input}, empty = {0};
-  CHECK (!emacs_rope_storage_decode_binary (all, empty, raw, 15, &allocated));
+  struct emacs_utf8_chunk all = {input, sizeof input};
+  CHECK (!emacs_rope_storage_decode_binary (all, raw, 15, &allocated));
   CHECK (emacs_decode_position (NULL, 0) == SIZE_MAX);
   return 0;
 }
@@ -2693,13 +2687,12 @@ vector_boundaries (void)
           CHECK (!emacs_utf8_valid (text, start + k));
         size_t n = start + width, allocated, units;
         CHECK (emacs_utf8_measure (text, n, &count) && count == start + 1);
-        struct emacs_rope *r = emacs_rope_capture (NULL, start + 1, text, n,
-                                                   NULL, 0, &allocated);
+        struct emacs_rope *r = emacs_rope_capture (NULL, start + 1, text, n, &allocated);
         CHECK (r && matches (r, text, n));
         CHECK (emacs_rope_utf16_offset (r, start + 1, &units)
                && units == start + 1 + (width == 4));
         emacs_rope_release (r);
-        CHECK (!emacs_rope_capture (NULL, start, text, n, NULL, 0, &allocated));
+        CHECK (!emacs_rope_capture (NULL, start, text, n, &allocated));
         for (size_t k = 1; k < width; ++k)
           {
             text[start + k] = 'x';
@@ -3336,18 +3329,20 @@ main (void)
           emacs_rope_release (raw);
         }
     }
-  for (size_t gap = 0; gap <= sizeof text; ++gap)
+  for (size_t end = 0; end <= sizeof text; ++end)
     {
-      bool boundary = gap == sizeof text || (text[gap] & 0xc0) != 0x80;
-      struct emacs_rope *rope = emacs_rope_capture (NULL, 6, text, gap, text + gap,
-                                                     sizeof text - gap, &allocated);
+      size_t chars = 0;
+      for (size_t i = 0; i < end; ++i)
+        chars += (text[i] & 0xc0) != 0x80;
+      bool boundary = end == sizeof text || (text[end] & 0xc0) != 0x80;
+      struct emacs_rope *rope = emacs_rope_capture (NULL, chars, text, end, &allocated);
       CHECK ((rope != NULL) == boundary);
       if (rope)
-        CHECK (matches (rope, text, sizeof text));
+        CHECK (matches (rope, text, end));
       emacs_rope_release (rope);
     }
-  CHECK (!emacs_rope_capture (NULL, 5, text, sizeof text, NULL, 0, &allocated));
-  CHECK (!emacs_rope_capture (NULL, 1, NULL, 1, NULL, 0, &allocated));
+  CHECK (!emacs_rope_capture (NULL, 5, text, sizeof text, &allocated));
+  CHECK (!emacs_rope_capture (NULL, 1, NULL, 1, &allocated));
   const unsigned char invalid[][4] = {
     {0x80}, {0xc0, 0x80}, {0xc1, 0xbf}, {0xe0, 0x9f, 0xbf}, {0xed, 0xa0, 0x80},
     {0xf0, 0x8f, 0xbf, 0xbf}, {0xf4, 0x90, 0x80, 0x80}, {0xf5, 0x80, 0x80, 0x80},
@@ -3358,7 +3353,7 @@ main (void)
       {
         CHECK (!emacs_rope_from_utf8 (invalid[i], n, &allocated));
         CHECK (!allocated);
-        CHECK (!emacs_rope_capture (NULL, 1, invalid[i], n, NULL, 0, &allocated));
+        CHECK (!emacs_rope_capture (NULL, 1, invalid[i], n, &allocated));
         CHECK (!allocated);
       }
   /* Apply from right to left.  Inserts sharing an offset keep their

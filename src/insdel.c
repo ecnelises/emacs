@@ -578,7 +578,6 @@ build_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
       /* Index the initial input in full leaves without planning a splice.  */
       struct emacs_utf8_chunk input = {data, bytes};
       next->rope = emacs_rope_storage_copy (NULL, 0, 0, input,
-                                            (struct emacs_utf8_chunk) {0},
                                             false, chars, bytes, &allocated);
     }
   else
@@ -1239,7 +1238,6 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
     }
   next->rope = emacs_rope_storage_copy (
     buffer_storage_rope (current_buffer), from - BEG, to - BEG, input,
-    (struct emacs_utf8_chunk) {0},
     NILP (BVAR (buf, enable_multibyte_characters)), chars, outgoing, &allocated);
   if (!next->rope)
     {
@@ -2275,11 +2273,12 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
   struct Lisp_Snapshot *next
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
   const struct emacs_rope *base = whole ? NULL : XSNAPSHOT (root)->rope;
-  const struct emacs_rope *source = NULL;
+  const struct emacs_rope *source = NULL, *binary = NULL;
   size_t start = 0, allocated;
-  if (input.buffer)
+  if (input.buffer && input.chars)
     {
       source = buffer_storage_rope (input.buffer);
+      binary = buffer_binary_rope (input.buffer);
       start = input.start - BEG;
     }
   else if (input.chars && PSEUDOVECTORP (input.text, PVEC_SNAPSHOT))
@@ -2290,35 +2289,20 @@ recover_replaced_range (ptrdiff_t from, ptrdiff_t from_byte,
       ? emacs_rope_slice (source, start, start + input.chars, &allocated)
       : emacs_rope_storage_replace_range (base, first, last, source, start,
                                           start + input.chars, &allocated);
-  else if (input.buffer && input.chars)
-    {
-      /* An unindexed source can alias the destination.  Consume both
-         physical runs before the old layout is released.  */
-      struct text_reader reader = storage_reader_for (input.buffer);
-      const unsigned char *left = text_reader_at (&reader, input.byte);
-      ptrdiff_t n = min (reader.end - input.byte, input.bytes);
-      const unsigned char *right = n == input.bytes ? NULL
-        : text_reader_at (&reader, input.byte + n);
-      if (whole)
-        next->rope = emacs_rope_capture (NULL, input.chars, left, n, right,
-                                         input.bytes - n, &allocated);
-      else
-        {
-          struct emacs_rope_piece pieces[] = {
-            {NULL, 0, first}, {left, 0, n}, {right, 0, input.bytes - n},
-            {NULL, last, XSNAPSHOT (root)->characters}
-          };
-          next->rope = emacs_rope_compose (base, pieces, ARRAYELTS (pieces),
-                                           &allocated);
-        }
-    }
+  else if (binary)
+    /* Even an ASCII selection can span arbitrarily many binary leaves.  */
+    next->rope = emacs_rope_storage_escape_range (
+      base, first, last, binary, input.byte - BEG_BYTE,
+      input.chars, input.bytes, &allocated);
   else
     {
-      const unsigned char *data = input.chars ? SDATA (input.text) : NULL;
+      /* Consume borrowed bytes before releasing an aliased layout.  */
+      const unsigned char *data = !input.chars ? NULL
+        : input.buffer ? buffer_unindexed_run (input.buffer, input.byte, NULL, NULL)
+        : SDATA (input.text);
       struct emacs_rope_edit_range edit = {first, last, data, input.bytes, input.chars};
       if (whole)
-        next->rope = emacs_rope_capture (NULL, input.chars, data, input.bytes,
-                                         NULL, 0, &allocated);
+        next->rope = emacs_rope_capture (NULL, input.chars, data, input.bytes, &allocated);
       else if (first == last && !input.chars)
         next->rope = emacs_rope_edit (base, NULL, 0, NULL, &allocated);
       else

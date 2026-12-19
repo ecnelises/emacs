@@ -7160,7 +7160,7 @@ freeze_decoded_stage (struct coding_system *coding, struct decoded_stage *stage,
       if (mapped)
         {
           part->rope = emacs_rope_storage_take_mapping
-            (stage->bytes, stage->mapped, coding->produced, 0, 0,
+            (stage->bytes, stage->mapped, 0, coding->produced,
              coding->produced_char, &allocated);
           if (part->rope)
             {
@@ -7171,9 +7171,8 @@ freeze_decoded_stage (struct coding_system *coding, struct decoded_stage *stage,
       else
 #endif
         part->rope = emacs_rope_storage_copy (
-          NULL, 0, 0, (struct emacs_utf8_chunk) { stage->bytes, coding->produced },
-          (struct emacs_utf8_chunk) {0}, false, coding->produced_char,
-          coding->produced, &allocated);
+          NULL, 0, 0, (struct emacs_utf8_chunk) {stage->bytes, coding->produced},
+          false, coding->produced_char, coding->produced, &allocated);
       if (part->rope)
         return detached_snapshot (part, allocated);
       if (allocated == SIZE_MAX)
@@ -7926,7 +7925,7 @@ publish_file_utf8 (struct file_decode_input *input, ptrdiff_t start,
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (input->mapped)
     {
-      part->rope = emacs_rope_take_mapping (input->data, input->mapped, 0,
+      part->rope = emacs_rope_take_mapping (input->data, input->mapped,
                                             start, bytes, SIZE_MAX, &allocated);
       if (part->rope)
         *input = (struct file_decode_input) {0};

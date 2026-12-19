@@ -2788,7 +2788,7 @@ take_buffer_mapping (size_t bytes, size_t characters, size_t *allocated, bool st
   eassert (text->raw.mapped_bytes);
   struct emacs_rope *root
     = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
-      (text->raw.beg, text->raw.mapped_bytes, bytes, 0, 0, characters, allocated);
+      (text->raw.beg, text->raw.mapped_bytes, 0, bytes, characters, allocated);
   if (root)
     text->raw = (struct buffer_raw_view) {0};
   return root;
@@ -2919,8 +2919,7 @@ capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count
     ? current_buffer->text->raw.beg + (BEGV_BYTE - BEG_BYTE) : NULL;
   if (local)
     {
-      root = emacs_rope_splice (previous, chars, data, bytes,
-                               NULL, 0, history->changes,
+      root = emacs_rope_splice (previous, chars, data, bytes, history->changes,
                                change_count, allocated);
       if (!root && *allocated == SIZE_MAX)
         memory_full (bytes);
@@ -2938,13 +2937,12 @@ capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count
     {
       *allocated = 0;
       if (previous || !full)
-        root = emacs_rope_recapture (previous, chars, data, bytes, NULL, 0,
+        root = emacs_rope_recapture (previous, chars, data, bytes,
                                     change_count ? history->changes : NULL,
                                     change_count, allocated);
       if (!root && full && *allocated != SIZE_MAX)
         root = emacs_rope_storage_copy (
-          NULL, 0, 0, (struct emacs_utf8_chunk) {data, bytes},
-          (struct emacs_utf8_chunk) {0}, false, chars, bytes,
+          NULL, 0, 0, (struct emacs_utf8_chunk) {data, bytes}, false, chars, bytes,
           allocated);
     }
   return root;
@@ -3096,8 +3094,7 @@ index_switch_input (bool escape)
   if (bytes > BUF_BYTES_MAX - BEG_BYTE)
     buffer_overflow ();
   size_t allocated;
-  s->rope = emacs_rope_storage_copy (NULL, 0, 0, input,
-                                     (struct emacs_utf8_chunk) {0}, escape,
+  s->rope = emacs_rope_storage_copy (NULL, 0, 0, input, escape,
                                      Z - BEG, bytes, &allocated);
   if (!s->rope)
     {
@@ -3310,7 +3307,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
               source, bits, size, &allocated);
           else
             s->rope = emacs_rope_storage_decode_binary (
-              raw_input (), (struct emacs_utf8_chunk) {0}, bits, size, &allocated);
+              raw_input (), bits, size, &allocated);
           if (!s->rope)
             memory_full (bytes);
           map->root = s->rope;

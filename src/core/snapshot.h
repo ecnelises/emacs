@@ -122,17 +122,17 @@ struct emacs_rope *emacs_rope_from_utf8 (const unsigned char *data,
                                         size_t bytes, size_t *allocated);
 #if defined __APPLE__ || defined __linux__
 /* Transfer an exclusive private anonymous mapping on success only.
-   BASE and SIZE must be page aligned.  LEFT and RIGHT count UTF-8
-   bytes before and after GAP unused bytes.  Each run must end at a
-   character boundary.  SIZE_MAX skips the character count check.
+   BASE and SIZE must be page aligned.  OFFSET and BYTES select a single
+   nonempty range.  Unused full pages are released on success.
+   SIZE_MAX skips the character count check.
    On failure the caller still owns the complete, unmodified mapping.  */
 struct emacs_rope *emacs_rope_take_mapping (unsigned char *base, size_t size,
-                                           size_t left, size_t gap, size_t right,
+                                           size_t offset, size_t bytes,
                                            size_t characters, size_t *allocated);
 /* Internal editor bytes may also contain byte8 escapes.  Never use
    this variant to validate an external file or a public snapshot.  */
 struct emacs_rope *emacs_rope_storage_take_mapping (
-  unsigned char *base, size_t size, size_t left, size_t gap, size_t right,
+  unsigned char *base, size_t size, size_t offset, size_t bytes,
   size_t characters, size_t *allocated);
 /* Transfer a contiguous private mapping as opaque bytes.  Ownership
    stays with the caller on failure.  Padding after BYTES is not text.  */
@@ -141,13 +141,12 @@ struct emacs_rope *emacs_rope_binary_take_mapping (
 #endif
 struct emacs_rope *emacs_rope_capture (const struct emacs_rope *previous,
                                       size_t characters,
-                                      const unsigned char *left, size_t left_size,
-                                      const unsigned char *right, size_t right_size,
+                                      const unsigned char *data, size_t bytes,
                                       size_t *allocated);
 /* Byte changes are hints in chronological order, relative to the
    accessible start at the time of each change.  The caller need not
    retain replaced text.  Recapture checks every reused leaf against
-   the gap, even if a hint predicts a matching offset.  */
+   the input, even if a hint predicts a matching offset.  */
 struct emacs_rope_change
 {
   size_t start, removed, inserted;
@@ -155,8 +154,7 @@ struct emacs_rope_change
 
 struct emacs_rope *emacs_rope_recapture (const struct emacs_rope *previous,
                                         size_t characters,
-                                        const unsigned char *left, size_t left_size,
-                                        const unsigned char *right, size_t right_size,
+                                        const unsigned char *data, size_t bytes,
                                         const struct emacs_rope_change *changes,
                                         size_t change_count, size_t *allocated);
 /* For exact chronological splices only.  The caller guarantees that
@@ -164,8 +162,7 @@ struct emacs_rope *emacs_rope_recapture (const struct emacs_rope *previous,
    leaves and seams and retain unaffected index pages.  */
 struct emacs_rope *emacs_rope_splice (const struct emacs_rope *previous,
                                      size_t characters,
-                                     const unsigned char *left, size_t left_size,
-                                     const unsigned char *right, size_t right_size,
+                                     const unsigned char *data, size_t bytes,
                                      const struct emacs_rope_change *changes,
                                      size_t count, size_t *allocated);
 /* Concatenate half-open ranges.  With LITERAL, offsets are bytes in
@@ -206,7 +203,7 @@ struct emacs_rope *emacs_rope_storage_export_binary (
 
 /* RAW optionally marks forced escapes, low bit first, one bit per input byte.  */
 struct emacs_rope *emacs_rope_storage_decode_binary (
-  struct emacs_utf8_chunk left, struct emacs_utf8_chunk right,
+  struct emacs_utf8_chunk input,
   const unsigned char *raw, size_t raw_size,
   size_t *allocated);
 struct emacs_rope *emacs_rope_storage_decode_view (
@@ -574,12 +571,12 @@ struct emacs_rope *emacs_rope_replace_range (const struct emacs_rope *base,
 struct emacs_rope *emacs_rope_storage_replace_range (
   const struct emacs_rope *base, size_t first, size_t last,
   const struct emacs_rope *input, size_t start, size_t end, size_t *allocated);
-/* Copy two borrowed runs into private storage.  A null BASE denotes
+/* Copy a borrowed range into private storage.  A null BASE denotes
    an empty destination with FIRST and LAST both zero.  For binary sources
    expand high bytes to escapes.  CHARS and BYTES describe the output.  */
 struct emacs_rope *emacs_rope_storage_copy (
   const struct emacs_rope *base, size_t first, size_t last,
-  struct emacs_utf8_chunk left, struct emacs_utf8_chunk right,
+  struct emacs_utf8_chunk input,
   bool binary, size_t chars, size_t bytes, size_t *allocated);
 /* Replace [FIRST,LAST) in storage with COUNT individually escaped
    octets from a binary version, starting at byte OFFSET.  */

@@ -2214,7 +2214,7 @@ The resulting storage is detached from any buffer.  */)
   size_t allocated;
   s->rope = VECTORP (text)
     ? emacs_rope_insert (NULL, 0, parts, count, &allocated)
-    : emacs_rope_capture (NULL, chars, SDATA (text), bytes, NULL, 0, &allocated);
+    : emacs_rope_capture (NULL, chars, SDATA (text), bytes, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)

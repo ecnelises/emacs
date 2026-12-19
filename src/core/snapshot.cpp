@@ -409,39 +409,27 @@ namespace {
 using Bytes = std::span<const unsigned char>;
 constexpr size_t block = EMACS_ROPE_BLOCK_BYTES;
 
-// Borrow both gap-buffer spans only while the editor is stopped in capture.
-struct Gap
+// Borrow a contiguous source only for the duration of capture.
+struct Contiguous
 {
-  Bytes left, right;
+  Bytes bytes;
+  unsigned char at (size_t pos) const { return bytes[pos]; }
 
-  unsigned char at (size_t pos) const
+  void transfer (size_t pos, size_t size, auto op) const
   {
-    return pos < left.size () ? left[pos] : right[pos - left.size ()];
+    op (0, bytes.data () + pos, size);
   }
 
-  // A run can cross the gap, including when the new gap moved into a
-  // previously shared leaf.  The caller guarantees the full run fits.
-  bool transfer (size_t pos, size_t size, auto op) const
+  bool matches (size_t pos, Bytes leaf) const
   {
-    size_t first = pos < left.size () ? std::min (size, left.size () - pos) : 0;
-    if (first && !op (0, left.data () + pos, first))
-      return false;
-    return first == size || op (first, right.data () + (pos + first - left.size ()),
-                                size - first);
-  }
-
-  bool matches (size_t pos, Bytes bytes) const
-  {
-    return transfer (pos, bytes.size (), [&] (size_t i, auto data, size_t n) {
-      return std::memcmp (data, bytes.data () + i, n) == 0;
-    });
+    return std::memcmp (bytes.data () + pos, leaf.data (), leaf.size ()) == 0;
   }
 };
 
 #if defined __APPLE__ || defined __linux__
 // Keep a short slice from pinning the entire input.  A leaf straddling
 // a window boundary holds both owners, never overlapping mappings.
-struct Mapping : Gap
+struct Mapping : Contiguous
 {
   static constexpr size_t window = 1024 * 1024;
   struct Window
@@ -462,7 +450,7 @@ struct Mapping : Gap
   {
     size_t first = (offset + pos) / window;
     size_t last = (offset + pos + n - 1) / window;
-    auto data = left.data () + pos;
+    auto data = bytes.data () + pos;
     if (first == last)
       return {windows[first], data};
     return {std::make_shared<std::pair<Owner, Owner>> (windows[first], windows[last]),
@@ -1909,8 +1897,8 @@ struct emacs_rope
     return true;
   }
 
-  template<typename Source = Gap>
-  bool fill (Source gap, size_t pos, size_t end)
+  template<typename Source = Contiguous>
+  bool fill (Source input, size_t pos, size_t end)
   {
 #ifdef __APPLE__
     Mapping::Owner window;
@@ -1925,16 +1913,16 @@ struct emacs_rope
         if (n < remaining)
           {
             size_t boundary = n;
-            while ((gap.at (pos + n) & 0xc0) == 0x80)
+            while ((input.at (pos + n) & 0xc0) == 0x80)
               {
                 if (boundary - n == 3)
                   return false;
                 --n;
               }
           }
-        if constexpr (requires { gap.freeze (pos, n); })
+        if constexpr (requires { input.freeze (pos, n); })
           {
-            if (!index_leaf (gap.freeze (pos, n), n))
+            if (!index_leaf (input.freeze (pos, n), n))
               return false;
             pos += n;
             continue;
@@ -1973,7 +1961,7 @@ struct emacs_rope
         else
 #endif
           data.reset (new unsigned char[n]);
-        gap.transfer (pos, n, [&] (size_t i, auto source, size_t count) {
+        input.transfer (pos, n, [&] (size_t i, auto source, size_t count) {
           std::memcpy (data.get () + i, source, count);
           return true;
         });
@@ -2500,53 +2488,53 @@ emacs_rope_from_utf8 (const unsigned char *data, size_t bytes, size_t *allocated
 enum class MappingKind { unicode, storage, binary };
 
 static emacs_rope *
-take_mapping (unsigned char *base, size_t size, size_t left, size_t gap,
-              size_t right, size_t characters, size_t *allocated, MappingKind kind)
+take_mapping (unsigned char *base, size_t size, size_t offset, size_t bytes,
+              size_t characters, size_t *allocated, MappingKind kind)
 try
   {
     *allocated = 0;
     size_t page = getpagesize ();
-    if (!base || (!left && !right) || size > PTRDIFF_MAX || left > size
-        || gap > size - left || right > size - left - gap
+    if (!base || !bytes || size > PTRDIFF_MAX || offset > size || bytes > size - offset
         || uintptr_t (base) % page || size % page || Mapping::window % page)
       return nullptr;
-    std::vector<Mapping::Owner> windows;
-    for (size_t pos = 0; pos < size; pos += Mapping::window)
-      windows.push_back (std::make_shared<Mapping::Window> ());
-    // A leaf cannot span the physical gap.  Both runs share the same
-    // window owners even when the split lies inside a single page.
-    Mapping prefix {{{base, left}, {}}, windows, 0};
-    Mapping suffix {{{base + left + gap, right}, {}}, windows, left + gap};
+    // Only pages intersecting the payload need owners.  Defer trimming
+    // both ends until validation and every allocation have succeeded.
+    size_t first = offset - offset % page;
+    size_t end = (offset + bytes + page - 1) / page * page;
+    size_t count = 1 + (end - first - 1) / Mapping::window;
+    std::vector<Mapping::Owner> windows (count);
+    for (auto &owner : windows)
+      owner = std::make_shared<Mapping::Window> ();
+    Mapping input {{{base + offset, bytes}}, windows, offset - first};
     auto result = std::make_unique<emacs_rope> ();
     if (kind == MappingKind::binary)
       {
         result->binary_only = result->local = true;
-        for (size_t at = 0; at < left; at += block)
+        for (size_t at = 0; at < bytes; at += block)
           {
-            size_t n = std::min (left - at, block);
-            result->append ({prefix.freeze (at, n), {}, n, n, {}, uint32_t (n), 0, true});
+            size_t n = std::min (bytes - at, block);
+            result->append ({input.freeze (at, n), {}, n, n, {}, uint32_t (n), 0, true});
           }
       }
     else
       {
         result->allow_byte8 = kind == MappingKind::storage;
-        if (!result->fill (prefix, 0, left) || !result->fill (suffix, 0, right)
+        if (!result->fill (input, 0, bytes)
             || (characters != SIZE_MAX && characters != result->index.characters ()))
           return nullptr;
       }
-    size_t retained = 0;
-    // No owner may release a page until all allocation and checks succeed.
     size_t cost = result->allocation ();
-    size_t pos = 0;
+    size_t pos = first;
     for (auto &owner : windows)
       {
         owner->base = base + pos;
-        owner->size = std::min (size - pos, Mapping::window);
-        if (owner.use_count () > 1)
-          retained += owner->size + sizeof (Mapping::Window);
+        owner->size = std::min (end - pos, Mapping::window);
         pos += owner->size;
       }
-    *allocated = cost + retained;
+    if ((first && munmap (base, first) != 0)
+        || (end < size && munmap (base + end, size - end) != 0))
+      std::abort ();
+    *allocated = cost + (end - first) + count * sizeof (Mapping::Window);
     return result.release ();
   }
 catch (...)
@@ -2556,26 +2544,24 @@ catch (...)
   }
 
 emacs_rope *
-emacs_rope_take_mapping (unsigned char *base, size_t size, size_t left,
-                         size_t gap, size_t right, size_t characters,
-                         size_t *allocated)
+emacs_rope_take_mapping (unsigned char *base, size_t size, size_t offset,
+                         size_t bytes, size_t characters, size_t *allocated)
 {
-  return take_mapping (base, size, left, gap, right, characters, allocated, MappingKind::unicode);
+  return take_mapping (base, size, offset, bytes, characters, allocated, MappingKind::unicode);
 }
 
 emacs_rope *
-emacs_rope_storage_take_mapping (unsigned char *base, size_t size, size_t left,
-                                 size_t gap, size_t right, size_t characters,
-                                 size_t *allocated)
+emacs_rope_storage_take_mapping (unsigned char *base, size_t size, size_t offset,
+                                 size_t bytes, size_t characters, size_t *allocated)
 {
-  return take_mapping (base, size, left, gap, right, characters, allocated, MappingKind::storage);
+  return take_mapping (base, size, offset, bytes, characters, allocated, MappingKind::storage);
 }
 
 emacs_rope *
 emacs_rope_binary_take_mapping (unsigned char *base, size_t size, size_t bytes,
                                 size_t *allocated)
 {
-  return take_mapping (base, size, bytes, 0, 0, bytes, allocated, MappingKind::binary);
+  return take_mapping (base, size, 0, bytes, bytes, allocated, MappingKind::binary);
 }
 #endif
 
@@ -2621,12 +2607,10 @@ catch (...)
 
 emacs_rope *
 emacs_rope_capture (const emacs_rope *previous, size_t characters,
-                    const unsigned char *left, size_t left_size,
-                    const unsigned char *right, size_t right_size,
+                    const unsigned char *data, size_t bytes,
                     size_t *allocated)
 {
-  return emacs_rope_recapture (previous, characters, left, left_size, right,
-                               right_size, nullptr, 0, allocated);
+  return emacs_rope_recapture (previous, characters, data, bytes, nullptr, 0, allocated);
 }
 
 // Translate a leaf start through edits in successive coordinate spaces.
@@ -2649,20 +2633,17 @@ relocate (size_t &pos, std::span<const emacs_rope_change> changes)
 
 emacs_rope *
 emacs_rope_recapture (const emacs_rope *previous, size_t characters,
-                      const unsigned char *left, size_t left_size,
-                      const unsigned char *right, size_t right_size,
+                      const unsigned char *data, size_t bytes,
                       const emacs_rope_change *changes, size_t change_count,
                       size_t *allocated)
 try
   {
     *allocated = 0;
     if (emacs_rope_has_byte8 (previous) || (change_count && !changes)
-        || (left_size && !left) || (right_size && !right)
-        || right_size > SIZE_MAX - left_size
-        || (right_size && (right[0] & 0xc0) == 0x80))
+        || (bytes && !data) || bytes > PTRDIFF_MAX)
       return nullptr;
-    Gap gap {{left, left_size}, {right, right_size}};
-    size_t begin = 0, end = left_size + right_size;
+    Contiguous input {{data, bytes}};
+    size_t begin = 0, end = bytes;
     size_t count = previous ? previous->index.size () : 0;
     size_t prefix = 0, suffix = count;
     // Compare exact bytes, since arbitrary editor changes may have
@@ -2670,7 +2651,7 @@ try
     while (prefix < count)
       {
         const auto &leaf = previous->index[prefix].leaf;
-        if (leaf.size > end - begin || !gap.matches (begin, leaf.bytes ()))
+        if (leaf.size > end - begin || !input.matches (begin, leaf.bytes ()))
           break;
         begin += leaf.size;
         ++prefix;
@@ -2681,7 +2662,7 @@ try
     while (suffix > prefix)
       {
         const auto &leaf = previous->index[suffix - 1].leaf;
-        if (leaf.size > end - begin || !gap.matches (end - leaf.size, leaf.bytes ()))
+        if (leaf.size > end - begin || !input.matches (end - leaf.size, leaf.bytes ()))
           break;
         end -= leaf.size;
         --suffix;
@@ -2709,21 +2690,21 @@ try
         size_t pos = entry.end - leaf.size;
         bool hit = (leaf.size >= block / 4 && relocate (pos, {changes, change_count})
                     && pos >= begin && pos <= end && leaf.size <= end - pos
-                    && gap.matches (pos, leaf.bytes ()));
+                    && input.matches (pos, leaf.bytes ()));
         if (!hit || pos != begin)
           {
             result->index.retain (previous->index, run, i);
             run = hit ? i : i + 1;
             if (!hit)
               continue;
-            if (!result->fill (gap, begin, pos))
+            if (!result->fill (input, begin, pos))
               return nullptr;
           }
         begin = pos + leaf.size;
       }
     if (run < interior_end)
       result->index.retain (previous->index, run, interior_end);
-    if (!result->fill (gap, begin, end))
+    if (!result->fill (input, begin, end))
       return nullptr;
     if (suffix < count)
       result->index.retain (previous->index, suffix, count);
@@ -2812,24 +2793,22 @@ emacs_rope_changes_within (const emacs_rope *base,
 
 emacs_rope *
 emacs_rope_splice (const emacs_rope *previous, size_t characters,
-                        const unsigned char *left, size_t left_size,
-                        const unsigned char *right, size_t right_size,
+                        const unsigned char *data, size_t bytes,
                         const emacs_rope_change *changes, size_t count,
                         size_t *allocated)
 try
   {
     *allocated = 0;
-    if (!previous || previous->index.mixed () || !changes || !count || (left_size && !left)
-        || (right_size && !right) || right_size > SIZE_MAX - left_size
-        || (right_size && (right[0] & 0xc0) == 0x80))
+    if (!previous || previous->index.mixed () || !changes || !count
+        || (bytes && !data) || bytes > PTRDIFF_MAX)
       return nullptr;
     const auto &entries = previous->index;
-    size_t original = entries.bytes (), total = left_size + right_size;
+    size_t original = entries.bytes (), total = bytes;
     std::vector<Run> runs;
     if (!map_runs (runs, original, total, {changes, count}))
       return nullptr;
 
-    Gap gap {{left, left_size}, {right, right_size}};
+    Contiguous input {{data, bytes}};
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
     result->index.reserve (total / block);
@@ -2846,12 +2825,12 @@ try
           continue;
         size_t begin = first ? entries[first - 1].end : 0;
         size_t pos = run.current + (begin - run.source);
-        if (!result->fill (gap, written, pos))
+        if (!result->fill (input, written, pos))
           return nullptr;
         result->index.retain (entries, first, last);
         written = pos + (entries[last - 1].end - begin);
       }
-    if (!result->fill (gap, written, total) || result->index.characters () != characters
+    if (!result->fill (input, written, total) || result->index.characters () != characters
         || result->index.bytes () != total)
       return nullptr;
     *allocated = result->allocation ();
@@ -2995,7 +2974,7 @@ try
             unsigned char bridge[4];
             if (width > index.bytes () - pos
                 || !emacs_rope_copy (source, pos, pos + width, bridge)
-                || !result->fill (Gap {{bridge, width}, {}}, 0, width))
+                || !result->fill ({{bridge, width}}, 0, width))
               return nullptr;
             pos += width;
           }
@@ -3346,7 +3325,7 @@ try
           {
             if ((!output.data && output.size)
                 || !append_range (*result, *source, retained, start)
-                || !result->fill ({{output.data, output.size}, {}}, 0, output.size))
+                || !result->fill ({{output.data, output.size}}, 0, output.size))
               return nullptr;
             retained = stop;
           }
@@ -3841,7 +3820,7 @@ try
         if (literal)
           {
             Bytes bytes {literal + start, end - start};
-            if (!result->fill ({bytes, {}}, 0, bytes.size ()))
+            if (!result->fill ({bytes}, 0, bytes.size ()))
               return nullptr;
           }
         else if (end > source->index.characters ()
@@ -4650,16 +4629,15 @@ forced_escape (const unsigned char *raw, size_t first, size_t end)
 // prefix must never swallow the start of the next valid scalar.
 template<bool view>
 static emacs_rope *
-decode_binary (const emacs_rope *source, emacs_utf8_chunk left, emacs_utf8_chunk right,
+decode_binary (const emacs_rope *source, emacs_utf8_chunk input,
                const unsigned char *raw, size_t raw_size,
                size_t *allocated)
 try
   {
     *allocated = 0;
-    if ((left.size && !left.data) || (right.size && !right.data)
-        || right.size > SIZE_MAX / 2 || left.size > SIZE_MAX / 2 - right.size)
+    if (input.size && !input.data)
       return nullptr;
-    size_t bytes = view ? source->index.bytes () : left.size + right.size;
+    size_t bytes = view ? source->index.bytes () : input.size;
     if (bytes > SIZE_MAX / 2
         || raw_size != (raw ? (bytes + 7) / 8 : 0))
       return nullptr;
@@ -4711,7 +4689,7 @@ try
             if constexpr (view)
               p = leaf + (pos - begin);
             else
-              p = pos < left.size ? left.data + pos : right.data + (pos - left.size);
+              p = input.data + pos;
             unsigned char lead = *p;
             size_t n = lead < 0x80 ? 1 : lead < 0xc2 || lead > 0xf4 ? 0
               : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
@@ -4734,13 +4712,6 @@ try
                               return nullptr;
                             p = bridge;
                           }
-                      }
-                    else if (pos < left.size && n > left.size - pos)
-                      {
-                        size_t a = left.size - pos;
-                        std::memcpy (bridge, p, a);
-                        std::memcpy (bridge + a, right.data, n - a);
-                        p = bridge;
                       }
                     if (!emacs_utf8_valid (p, n))
                       n = 0;
@@ -4771,11 +4742,11 @@ catch (...)
   }
 
 emacs_rope *
-emacs_rope_storage_decode_binary (emacs_utf8_chunk left, emacs_utf8_chunk right,
+emacs_rope_storage_decode_binary (emacs_utf8_chunk input,
                                    const unsigned char *raw, size_t raw_size,
                                    size_t *allocated)
 {
-  return decode_binary<false> (nullptr, left, right, raw, raw_size, allocated);
+  return decode_binary<false> (nullptr, input, raw, raw_size, allocated);
 }
 
 emacs_rope *
@@ -4783,7 +4754,7 @@ emacs_rope_storage_decode_view (const emacs_rope *source, const unsigned char *r
                                size_t raw_size, size_t *allocated)
 {
   *allocated = 0;
-  return source ? decode_binary<true> (source, {}, {}, raw, raw_size, allocated) : nullptr;
+  return source ? decode_binary<true> (source, {}, raw, raw_size, allocated) : nullptr;
 }
 
 emacs_rope *
@@ -4897,16 +4868,15 @@ catch (...)
 
 emacs_rope *
 emacs_rope_storage_copy (const emacs_rope *base, size_t first, size_t last,
-                         emacs_utf8_chunk left, emacs_utf8_chunk right,
+                         emacs_utf8_chunk input,
                          bool binary, size_t chars, size_t bytes, size_t *allocated)
 try
   {
     *allocated = 0;
     size_t existing = base ? base->index.characters () : 0;
     if (first > last || last > existing
-        || (left.size && !left.data) || (right.size && !right.data)
-        || left.size > SIZE_MAX - right.size || chars > bytes
-        || (binary ? chars : bytes) != left.size + right.size
+        || (input.size && !input.data) || chars > bytes || bytes > PTRDIFF_MAX
+        || (binary ? chars : bytes) != input.size
         || (base && bytes > SIZE_MAX - base->index.bytes ()))
       return nullptr;
     auto result = std::make_unique<emacs_rope> ();
@@ -4914,24 +4884,23 @@ try
     if (first && !append_range (*result, *base, 0, first))
       return nullptr;
     size_t prefix = result->index.bytes ();
-    Gap runs {{left.data, left.size}, {right.data, right.size}};
+    Bytes run {input.data, input.size};
     if (!binary || chars == bytes)
       {
-        if (!result->fill (runs, 0, bytes))
+        if (!result->fill ({run}, 0, bytes))
           return nullptr;
       }
     else
-      for (auto run : {runs.left, runs.right})
-        while (!run.empty ())
-          {
-            Bytes part = run.first (std::min (run.size (), block / 2));
-            size_t high = std::count_if (part.begin (), part.end (),
-                                         [] (unsigned char c) { return c >= 0x80; });
-            if (part.size () + high > bytes - (result->index.bytes () - prefix)
-                || !append_escaped_block (*result, part, part.size () + high))
-              return nullptr;
-            run = run.subspan (part.size ());
-          }
+      while (!run.empty ())
+        {
+          Bytes part = run.first (std::min (run.size (), block / 2));
+          size_t high = std::count_if (part.begin (), part.end (),
+                                       [] (unsigned char c) { return c >= 0x80; });
+          if (part.size () + high > bytes - (result->index.bytes () - prefix)
+              || !append_escaped_block (*result, part, part.size () + high))
+            return nullptr;
+          run = run.subspan (part.size ());
+        }
     if (result->index.bytes () - prefix != bytes
         || result->index.characters () - first != chars
         || (last < existing && !append_range (*result, *base, last, existing)))
@@ -5141,7 +5110,7 @@ struct Editor
 
   bool flush ()
   {
-    if (!result.fill ({pending, {}}, 0, pending.size ()))
+    if (!result.fill ({pending}, 0, pending.size ()))
       return false;
     pending.clear ();
     return true;
@@ -5152,7 +5121,7 @@ struct Editor
     if (bytes.empty ())
       return true;
     if (bytes.size () > block)
-      return flush () && result.fill ({bytes, {}}, 0, bytes.size ());
+      return flush () && result.fill ({bytes}, 0, bytes.size ());
     pending.insert (pending.end (), bytes.begin (), bytes.end ());
     return pending.size () < block || flush ();
   }

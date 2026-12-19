@@ -105,8 +105,7 @@ index_bench (size_t size)
           validate[i] = us (start);
           size_t allocated;
           start = Clock::now ();
-          auto root = emacs_rope_capture (nullptr, chars, data, text.size (),
-                                          nullptr, 0, &allocated);
+          auto root = emacs_rope_capture (nullptr, chars, data, text.size (), &allocated);
           capture[i] = us (start);
           if (!root)
             return 1;

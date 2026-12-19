@@ -1530,12 +1530,18 @@ syllable itself. String-mode replacements keep their existing behavior.
 ### Snapshot storage and transport
 
 The CMake editor uses a persistent rope with a paged index for snapshots.
-When a complete edit history is available, the C adapter in `editfns.c`
-tries a splice first. On macOS and Linux a full capture of at least
-1 MiB can transfer both sides of an unpinned private mapping to C++.
-A capture can retain the split until the next edit. Partial captures and pinned storage
-can lend `emacs_rope_recapture` two spans for the duration of the call.
-See [split captures](BUFFER.md#taking-both-sides-of-a-gap).
+With an exact edit history, the editor tries a splice first. On macOS
+and Linux, a full capture of at least 1 MiB can transfer a private
+mapping to C++. A partial capture borrows the accessible range for
+the duration of the call. See [mapping ownership](BUFFER.md#decoder-mapping-ownership).
+
+Native callers of `emacs_rope_capture`, `emacs_rope_recapture` and
+`emacs_rope_splice` pass one data pointer and byte count. Remove the
+second pointer and count. Pass a single `emacs_utf8_chunk` to
+`emacs_rope_storage_copy` and `emacs_rope_storage_decode_binary`.
+Use `emacs_rope_from_chunks` for disjoint UTF-8 input. Rebuild native
+clients against `src/core/snapshot.h` and relink the editor. Elisp and
+Scheme calls are unchanged.
 
 A root indexes immutable UTF-8 leaves by their
 cumulative byte and character counts. Each leaf holds up to 32 KiB and
@@ -1626,10 +1632,11 @@ Snapshots retain their bytes across edits, undo, growth and buffer death.
 
 Native users of `emacs_rope_from_staging` should use `emacs_rope_from_utf8`
 to keep ownership, or `emacs_rope_take_mapping` to transfer an exclusive
-anonymous mapping on success. Native callers now pass three byte counts
-after the mapping size (prefix, gap, suffix). For a contiguous run at
-an offset, pass `0, offset, bytes`. Rebuild the editor and dump together
-because the Linux buffer layout changed. Elisp and Scheme need no changes.
+anonymous mapping on success. Both `emacs_rope_take_mapping`
+and `emacs_rope_storage_take_mapping` now take `offset, bytes` after
+the mapping size. Replace `0, offset, bytes` with `offset, bytes` and
+`bytes, 0, 0` with `0, bytes`. Only pages intersecting that range stay
+mapped on success. On failure the caller retains the entire mapping.
 See [decoder ownership and benchmarks](BUFFER.md#decoder-mapping-ownership).
 
 Ordinary synchronous saves now read from the same version as redisplay.
@@ -1896,7 +1903,7 @@ The same core plans edits from right to left with `emacs_plan_edit`.
 It checks range order, Unicode scalar counts and intermediate character
 limits before the first mutation. Insertions at the same offset retain
 their input order. The C adapter freezes the replacement strings and
-vectors. The gap buffer still enforces the actual byte limit at insertion.
+vectors. The editor still enforces the byte limit at insertion.
 Builds without the core use the Elisp range and text validator.
 
 For Elisp and Chez snapshot batches, `emacs_rope_edit` reads the frozen

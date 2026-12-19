@@ -8338,6 +8338,30 @@
       (should (equal "漢𠀀bbc" (internal--snapshot-copy-text
                                (internal--buffer-snapshot)))))))
 
+(ert-deftest core-snapshot-replace-range-binary-leaves ()
+  "Recover an unindexed destination from a slice crossing many binary leaves."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (let ((source (current-buffer))
+          (part (mapconcat (lambda (c) (make-string 32771 c)) "abcde" "")))
+      (insert (unibyte-string 255))
+      (dotimes (i 5)
+        (insert (substring part (* i 32771) (* (1+ i) 32771))))
+      (insert (unibyte-string 128))
+      (should (internal--buffer-view-deferred-p t))
+      (with-temp-buffer
+        (core-test-use-raw-text)
+        (insert "old")
+        (buffer-enable-undo)
+        (replace-region-contents 1 4 (vector source 2 (+ 2 (length part))) 0)
+        (should (internal--buffer-view-deferred-p))
+        (should (equal (buffer-string) part))
+        (core-snapshot--published part)
+        (undo-boundary)
+        (undo-only 1)
+        (should (equal (buffer-string) "old")))
+      (should (internal--buffer-view-deferred-p t)))))
+
 (ert-deftest core-snapshot-replace-range-convert ()
   (with-temp-buffer
     (set-buffer-multibyte nil)

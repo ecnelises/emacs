@@ -2870,10 +2870,10 @@ copied. That build still copied bytes into the Linux writable view.
 
 The conversion path in `buffer_range_bytes` borrows scalar-aligned runs
 from the same reader as search. It clips each run to the requested end.
-A unibyte destination or a multibyte destination without a current root
-can still stage its own writes in the gap. Neither needs a writable copy
-of a rooted source. The reader also handles the two spans of an unindexed
-source when sizing and writing a conversion.
+An unindexed destination can stage its own writes without requesting
+a writable copy of the source. During replacement recovery, a binary
+Rope can supply any number of leaves. Only unindexed text is borrowed
+as a single contiguous range.
 
 ```sh
 for mib in 1 16 100 500; do
@@ -6159,13 +6159,12 @@ two points in the same process, excluding the peak during detection.
 
 ### Switching between binary and Unicode text
 
-For `set-buffer-multibyte` with flag `t`, the base buffer first aligns
-the split to a scalar boundary. The Rope builder validates UTF-8 and
-constructs the byte and character index in one pass. Eligible private
-mappings transfer to the new root. Smaller buffers use two borrowed
-runs during capture. The new root supplies the document length and
+For `set-buffer-multibyte` with flag `t`, the Rope builder validates
+UTF-8 and constructs the byte and character index in one pass.
+Eligible private mappings transfer to the new root. Smaller raw
+buffers lend one range during capture. The new root supplies the document length and
 the position map for point, markers, properties and overlays. An
-invalid suffix leaves both original runs available for byte escaping.
+invalid suffix leaves the original bytes available for byte escaping.
 Flag `to` continues to escape every high byte individually.
 
 Switching to binary mode can retain a deferred root. A complete
@@ -6305,7 +6304,7 @@ out/terminal/editor/src/emacs -Q --batch -l lisp/arc-mode.el \
   -l test/core/transaction-benchmark.el -f core-benchmark-ar-member
 ```
 
-### Taking both sides of a gap
+### Capturing a contiguous raw mapping
 
 A full capture of at least 1 MiB in the default macOS and Linux editor
 can take the private mapping of a raw multibyte buffer. This covers
@@ -6314,15 +6313,13 @@ removing invalid bytes. A successful incremental splice still takes
 precedence so unchanged leaves can stay shared with the previous
 version. The editor can release the raw layout after that splice too.
 
-The Rope indexes the prefix and suffix separately. No leaf crosses the
-physical gap. Both runs share the window owners described below, so
-even a gap shorter than a page needs no boundary copy. A window wholly
-inside the gap is unmapped on success. Checking the suffix or the total
-character count can still fail after the prefix has been indexed. In
-that case the editor retains both runs. Narrowed captures leave the rest of the source accessible.
+The editor passes the logical byte length and zero offset. The file
+decoder can skip an initial signature by passing a nonzero offset.
+A narrowed capture leaves inaccessible bytes in the source. The split
+layout used for the historical measurements below has been retired.
 
 Run the following once per size and binary. The benchmark constructs
-a raw buffer of U+20000 characters with its gap in the middle. Timing
+a raw buffer of U+20000 characters and edits its midpoint. Timing
 covers only the first full snapshot. Peak RSS includes setup and all
 three trials. The table compares ARM64 macOS Terminal medians with
 `e8142a93755`. The Rope copy counter fell from the full text size to
@@ -6357,9 +6354,11 @@ when supplied and finishes the index before accepting ownership.
 Failure leaves every byte with the caller for ordinary decoding.
 On success the reader clears its writable pointer. Leaves reference the original addresses,
 with one shared owner per disjoint 1 MiB window. A leaf spanning a
-seam holds both owners. Unused windows are unmapped immediately and
-each remaining window is released with its last reference. GC charges
-the retained windows and index. Small runs use owned copies.
+seam holds both owners. Window creation starts at the page containing
+the first selected byte. Once validation and index allocation succeed,
+the transfer releases unused whole pages at both ends, including padding
+inside the final window. Each remaining window is released with its last
+reference. GC charges the retained pages, window owners and index. Small runs use owned copies.
 
 On ARM64 macOS Terminal, `(core-benchmark-buffer-load MIB t)` gave
 these medians for automatic detection plus first snapshot across three
