@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Only loaded by the opt-in standalone AppKit integration test.
+#import <Cocoa/Cocoa.h>
+
+static void
+key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
+{
+  NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                           modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
+                            windowNumber:w.windowNumber context:nil characters:s
+             charactersIgnoringModifiers:s isARepeat:NO keyCode:code];
+  [NSApp postEvent:e atStart:NO];
+}
+
+void
+cf_gui_test (const char *scratch)
+{
+  @autoreleasepool
+    {
+      NSString *path = [NSString stringWithUTF8String:scratch];
+      __block unsigned prompts = 0;
+      NSTimer *modal = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+        NSWindow *panel = NSApp.modalWindow;
+        if (!panel)
+          return;
+        // Find, replace from, replace to, approve, cancel close, discard.
+        unsigned n = prompts++;
+        if (n < 3)
+          {
+            NSTextView *editor = (NSTextView *)panel.firstResponder;
+            if (![editor isKindOfClass:NSTextView.class] || !editor.isFieldEditor)
+              exit (4);
+            [editor insertText:n == 2 ? @"λ" : @"x" replacementRange:NSMakeRange (0, 0)];
+            [panel makeFirstResponder:nil];
+          }
+        if (n > 5)
+          exit (5);
+        [NSApp stopModalWithCode:(n == 3 || n == 5)
+          ? NSAlertSecondButtonReturn : NSAlertFirstButtonReturn];
+      }];
+      [NSRunLoop.mainRunLoop addTimer:modal forMode:NSModalPanelRunLoopMode];
+      [NSTimer scheduledTimerWithTimeInterval:0.16 repeats:YES block:^(NSTimer *timer) {
+        static int step, attempts;
+        NSWindow *w = NSApp.keyWindow;
+        NSTextView *v = (NSTextView *)w.firstResponder;
+        if (++attempts > 70)
+          {
+            NSLog (@"GUI test timeout at step %d prompts %d window %@ responder %@", step, prompts, w, v);
+            exit (3);
+          }
+        if (![v isKindOfClass:NSTextView.class])
+          return;
+        const NSEventModifierFlags cmd = NSEventModifierFlagCommand;
+#define CHECK(expr) do { if (!(expr)) { NSLog (@"Step %d failed: %s, text=%@, selection=%@", \
+  step - 1, #expr, v.string, NSStringFromRange (v.selectedRange)); exit (2); } } while (0)
+        switch (step++)
+          {
+          case 0:
+            CHECK ([v.string isEqualToString:@"😀中"]);
+            v.selectedRange = NSMakeRange (2, 0);
+            break;
+          case 1: key (w, @"x", 7, 0); break;
+          case 2:
+            CHECK ([v.string isEqualToString:@"😀x中"] && w.documentEdited);
+            [v setMarkedText:@"ni" selectedRange:NSMakeRange (2, 0)
+               replacementRange:NSMakeRange (NSNotFound, 0)];
+            break;
+          case 3:
+            CHECK (v.hasMarkedText);
+            [v insertText:@"你" replacementRange:NSMakeRange (NSNotFound, 0)];
+            break;
+          case 4:
+            CHECK ([v.string isEqualToString:@"😀x你中"] && !v.hasMarkedText);
+            key (w, @"z", 6, cmd); break;
+          case 5:
+            CHECK ([v.string isEqualToString:@"😀x中"] && v.selectedRange.location == 3);
+            key (w, @"Z", 6, cmd | NSEventModifierFlagShift); break;
+          case 6:
+            CHECK ([v.string isEqualToString:@"😀x你中"]);
+            key (w, @"d", 2, cmd); break;
+          case 7:
+            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"]);
+            key (w, @"s", 1, cmd); break;
+          case 8:
+            CHECK (!w.documentEdited);
+            key (w, @"]", 30, cmd); break;
+          case 9:
+            CHECK ([v.string isEqualToString:@"other"]);
+            v.selectedRange = NSMakeRange (0, 5);
+            break;
+          case 10: key (w, @"x", 7, 0); break;
+          case 11:
+            CHECK ([v.string isEqualToString:@"x"]);
+            key (w, @"s", 1, cmd); break;
+          case 12:
+            CHECK (!w.documentEdited);
+            key (w, @"f", 3, cmd); break;
+          case 13:
+            CHECK (prompts == 1 && NSEqualRanges (v.selectedRange, NSMakeRange (0, 1)));
+            key (w, @"r", 15, cmd); break;
+          case 14:
+            CHECK (prompts == 4 && [v.string isEqualToString:@"λ"] && w.documentEdited);
+            key (w, @"]", 30, cmd); break;
+          case 15:
+            CHECK ([v.string isEqualToString:@"😀λ你中\n😀λ你中"] && w.documentEdited);
+            key (w, @"z", 6, cmd); break;
+          case 16:
+            CHECK ([v.string isEqualToString:@"😀x你中\n😀x你中"] && !w.documentEdited);
+            key (w, @"]", 30, cmd); break;
+          case 17:
+            CHECK ([v.string isEqualToString:@"x"] && !w.documentEdited);
+            CHECK ([@"external" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+            [v insertText:@"local" replacementRange:NSMakeRange (0, 1)];
+            break;
+          case 18: key (w, @"s", 1, cmd); break;
+          case 19:
+            CHECK (w.documentEdited && [v.string isEqualToString:@"local"]);
+            key (w, @"w", 13, cmd); break;
+          case 20:
+            CHECK (prompts == 5 && w.documentEdited && [v.string isEqualToString:@"local"]);
+            key (w, @"q", 12, cmd); break;
+          }
+      }];
+    }
+}

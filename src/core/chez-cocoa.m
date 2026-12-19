@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Main-thread adapter. No Scheme callback or borrowed bytevector
+// survives an FFI call. Scheme pulls edits after AppKit dispatch.
+#import <Cocoa/Cocoa.h>
+
+@interface CFEditingWindow : NSObject
+  <NSApplicationDelegate, NSWindowDelegate, NSTextStorageDelegate>
+@property NSWindow *window;
+@property NSTextView *view;
+@property NSTextField *status;
+@property NSMenu *commands;
+@property int action;
+@property BOOL syncing;
+@property NSUInteger prefix, suffix, baseLength;
+@property NSRange lastSelection;
+@property NSData *payload;
+@end
+
+static CFEditingWindow *host;
+
+@implementation CFEditingWindow
+- (BOOL)windowShouldClose:(NSWindow *)sender
+{
+  self.action = 1;
+  return NO;
+}
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
+{
+  self.action = 1;
+  return NSTerminateCancel;
+}
+- (void)request:(NSMenuItem *)sender
+{
+  self.action = (int)sender.tag;
+}
+- (void)textStorage:(NSTextStorage *)storage
+  didProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta
+{
+  if (self.syncing || !(mask & NSTextStorageEditedCharacters))
+    return;
+  // The shortest untouched prefix and suffix bound all splices in
+  // an event, including repeated replacements during composition.
+  self.prefix = MIN (self.prefix, range.location);
+  self.suffix = MIN (self.suffix, storage.length - NSMaxRange (range));
+}
+- (void)acknowledge
+{
+  self.baseLength = self.view.string.length;
+  self.prefix = self.suffix = NSNotFound;
+  self.lastSelection = self.view.selectedRange;
+  self.payload = nil;
+}
+@end
+
+static NSMenu *
+submenu (NSString *title)
+{
+  NSMenuItem *item = [NSApp.mainMenu addItemWithTitle:title action:nil keyEquivalent:@""];
+  item.submenu = [[NSMenu alloc] initWithTitle:title];
+  return item.submenu;
+}
+
+static void
+command (NSMenu *menu, NSString *title, NSString *key, NSInteger tag)
+{
+  NSMenuItem *item = [menu addItemWithTitle:title action:@selector(request:) keyEquivalent:key];
+  item.target = host;
+  item.tag = tag;
+}
+
+int
+cf_gui_open (void)
+{
+  @autoreleasepool
+    {
+      if (host || !NSThread.isMainThread)
+        return 0;
+      [NSApplication sharedApplication];
+      host = [CFEditingWindow new];
+      NSApp.delegate = host;
+      [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+      NSApp.mainMenu = [NSMenu new];
+      NSMenu *app = submenu (@"Chez");
+      [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@"h"];
+      command (app, @"Quit", @"q", 1);
+      NSMenu *file = submenu (@"File");
+      command (file, @"Save", @"s", 2);
+      command (file, @"Next Buffer", @"]", 3);
+      command (file, @"Close", @"w", 1);
+      NSMenu *edit = submenu (@"Edit");
+      command (edit, @"Undo", @"z", 4);
+      command (edit, @"Redo", @"z", 5);
+      [edit itemWithTag:5].keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+      [edit addItem:NSMenuItem.separatorItem];
+      [edit addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+      [edit addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+      [edit addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+      [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+      host.commands = submenu (@"Scheme");
+      [NSApp finishLaunching];
+
+      NSUInteger style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+        | NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
+      NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect (0, 0, 860, 600)
+                                                    styleMask:style
+                                                      backing:NSBackingStoreBuffered defer:NO];
+      host.window = window;
+      window.releasedWhenClosed = NO;
+      window.delegate = host;
+      window.contentMinSize = NSMakeSize (360, 180);
+      [window center];
+      NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect (0, 28, 860, 572)];
+      scroll.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+      scroll.hasVerticalScroller = YES;
+      scroll.borderType = NSNoBorder;
+      NSTextView *v = [[NSTextView alloc] initWithFrame:(NSRect){NSZeroPoint, scroll.contentSize}];
+      host.view = v;
+      v.richText = NO;
+      v.allowsUndo = NO;
+      v.importsGraphics = NO;
+      v.automaticQuoteSubstitutionEnabled = NO;
+      v.automaticDashSubstitutionEnabled = NO;
+      v.automaticSpellingCorrectionEnabled = NO;
+      v.automaticTextReplacementEnabled = NO;
+      v.continuousSpellCheckingEnabled = NO;
+      v.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
+      v.textContainerInset = NSMakeSize (14, 14);
+      v.verticallyResizable = YES;
+      v.horizontallyResizable = NO;
+      v.autoresizingMask = NSViewWidthSizable;
+      v.maxSize = NSMakeSize (CGFLOAT_MAX, CGFLOAT_MAX);
+      v.textContainer.containerSize = NSMakeSize (scroll.contentSize.width, CGFLOAT_MAX);
+      v.textContainer.widthTracksTextView = YES;
+      scroll.documentView = v;
+      [window.contentView addSubview:scroll];
+      host.status = [NSTextField labelWithString:@""];
+      host.status.frame = NSMakeRect (14, 5, 830, 18);
+      host.status.autoresizingMask = NSViewWidthSizable | NSViewMaxYMargin;
+      host.status.font = [NSFont systemFontOfSize:12];
+      host.status.textColor = NSColor.secondaryLabelColor;
+      host.status.lineBreakMode = NSLineBreakByTruncatingTail;
+      [window.contentView addSubview:host.status];
+      v.textStorage.delegate = host;
+      [host acknowledge];
+      [window makeFirstResponder:v];
+      [window makeKeyAndOrderFront:nil];
+      [NSApp activateIgnoringOtherApps:YES];
+      return 1;
+    }
+}
+
+void
+cf_gui_command (const char *title, const char *key, int tag)
+{
+  @autoreleasepool
+    {
+      command (host.commands, [NSString stringWithUTF8String:title],
+               [NSString stringWithUTF8String:key], tag);
+    }
+}
+
+void
+cf_gui_close (void)
+{
+  @autoreleasepool
+    {
+      host.window.delegate = nil;
+      [host.window close];
+      NSApp.delegate = nil;
+      host = nil;
+    }
+}
+
+void
+cf_gui_status (const char *path, const char *status, int dirty)
+{
+  @autoreleasepool
+    {
+      host.window.title = [NSString stringWithUTF8String:path].lastPathComponent;
+      host.window.documentEdited = dirty;
+      host.status.stringValue = [NSString stringWithUTF8String:status];
+    }
+}
+
+// Normal typing stays local. Resynchronize after commands or switches.
+int
+cf_gui_show (const void *bytes, size_t length, NSUInteger a, NSUInteger b)
+{
+  @autoreleasepool
+    {
+      NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+      if (!s || b < a || b > s.length)
+        return 0;
+      host.syncing = YES;
+      if (![host.view.string isEqualToString:s])
+        host.view.string = s;
+      host.view.selectedRange = NSMakeRange (a, b - a);
+      [host.view scrollRangeToVisible:host.view.selectedRange];
+      host.syncing = NO;
+      [host acknowledge];
+      return 1;
+    }
+}
+
+// 6 = committed replacement, 7 = selection only. Publish these before
+// requests so Save and buffer switching see all committed input.
+int
+cf_gui_next (unsigned char *result)
+{
+  for (;;)
+    @autoreleasepool
+      {
+        NSTextView *v = host.view;
+        if (host.action && v.hasMarkedText)
+          [v unmarkText];
+        if (!v.hasMarkedText)
+          {
+            NSRange sel = v.selectedRange;
+            BOOL edit = host.prefix != NSNotFound;
+            if (edit || !NSEqualRanges (sel, host.lastSelection))
+              {
+                NSUInteger a = edit ? host.prefix : 0;
+                NSUInteger b = edit ? host.baseLength - host.suffix : 0;
+                if (edit)
+                  {
+                    NSRange range = NSMakeRange (a, v.string.length - host.suffix - a);
+                    NSString *s = [v.string substringWithRange:range];
+                    host.payload = [s dataUsingEncoding:NSUTF8StringEncoding];
+                    if (!host.payload)
+                      return -1;
+                  }
+                uint64_t fields[] = {a, b, sel.location, NSMaxRange (sel), host.payload.length};
+                memcpy (result, fields, sizeof fields);
+                return edit ? 6 : 7;
+              }
+            if (host.action)
+              {
+                int action = host.action;
+                host.action = 0;
+                return action;
+              }
+          }
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                                               inMode:NSDefaultRunLoopMode dequeue:YES];
+        // Some input sources report lower-case key equivalents even
+        // with Shift held. Dispatch the workspace history explicitly.
+        if (event.type == NSEventTypeKeyDown && event.window == host.window
+            && host.window.firstResponder == v && !v.hasMarkedText
+            && (event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl
+                                       | NSEventModifierFlagOption)) == NSEventModifierFlagCommand
+            && [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"z"])
+          host.action = event.modifierFlags & NSEventModifierFlagShift ? 5 : 4;
+        else if (event)
+          [NSApp sendEvent:event];
+        [NSApp updateWindows];
+      }
+}
+
+void cf_gui_ack (void) { @autoreleasepool { [host acknowledge]; } }
+int
+cf_gui_payload (unsigned char *out, size_t len)
+{
+  if (host.payload.length != len)
+    return 0;
+  if (len)
+    memcpy (out, host.payload.bytes, len);
+  return 1;
+}
+
+int
+cf_gui_ask (const char *title, int confirm)
+{
+  @autoreleasepool
+    {
+      NSAlert *alert = [NSAlert new];
+      alert.messageText = [NSString stringWithUTF8String:title];
+      NSTextField *field = nil;
+      if (!confirm)
+        {
+          field = [[NSTextField alloc] initWithFrame:NSMakeRect (0, 0, 320, 24)];
+          alert.accessoryView = field;
+          alert.window.initialFirstResponder = field;
+        }
+      [alert addButtonWithTitle:confirm ? @"Cancel" : @"OK"];
+      [alert addButtonWithTitle:confirm ? @"Continue" : @"Cancel"];
+      NSModalResponse answer = [alert runModal];
+      [alert.window orderOut:nil];
+      [host.window makeKeyAndOrderFront:nil];
+      [host.window makeFirstResponder:host.view];
+      if (confirm)
+        return answer == NSAlertSecondButtonReturn ? 0 : -1;
+      if (answer != NSAlertFirstButtonReturn)
+        return -1;
+      host.payload = [field.stringValue dataUsingEncoding:NSUTF8StringEncoding];
+      return (int)host.payload.length;
+    }
+}

@@ -32,6 +32,12 @@ target_include_directories(emacs_core PUBLIC src/core PRIVATE "${CMAKE_CURRENT_B
 if(UNIX)
   add_library(chez_text MODULE src/core/chez-text.cpp src/core/chez-tty.cpp)
   target_link_libraries(chez_text PRIVATE emacs_core)
+  if(APPLE)
+    enable_language(OBJC)
+    add_library(chez_cocoa MODULE src/core/chez-cocoa.m)
+    target_compile_options(chez_cocoa PRIVATE -fobjc-arc)
+    target_link_libraries(chez_cocoa PRIVATE "-framework Cocoa")
+  endif()
   add_executable(emacs-remote lib-src/emacs-remote.cpp)
   target_link_libraries(emacs-remote PRIVATE emacs_core)
   target_compile_definitions(emacs-remote PRIVATE _FILE_OFFSET_BITS=64)
@@ -49,6 +55,16 @@ if(BUILD_TESTING)
       "${PROJECT_SOURCE_DIR}/test/core/chez-native.ss" "$<TARGET_FILE:chez_text>"
       "${PROJECT_SOURCE_DIR}/tools/chez/init.ss")
     set_tests_properties(core.chez-native PROPERTIES TIMEOUT 15)
+    if(TARGET chez_cocoa)
+      add_library(chez_gui_probe MODULE EXCLUDE_FROM_ALL test/core/chez-gui.m)
+      target_compile_options(chez_gui_probe PRIVATE -fobjc-arc)
+      target_link_libraries(chez_gui_probe PRIVATE "-framework Cocoa")
+      add_custom_target(check-chez-gui
+        COMMAND /bin/sh "${PROJECT_SOURCE_DIR}/test/core/chez-gui.sh"
+          "${EMACS_CHEZ_EXECUTABLE}" "${PROJECT_SOURCE_DIR}"
+          "$<TARGET_FILE:chez_gui_probe>" "$<TARGET_FILE:chez_text>"
+        DEPENDS chez_gui_probe chez_text chez_cocoa USES_TERMINAL VERBATIM)
+    endif()
     find_program(CHEZ_TEST_PYTHON python3)
     if(CHEZ_TEST_PYTHON)
       add_test(NAME core.chez-tty COMMAND "${CHEZ_TEST_PYTHON}"
