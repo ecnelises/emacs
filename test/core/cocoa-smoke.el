@@ -1216,14 +1216,16 @@
     (with-temp-buffer
       (switch-to-buffer (current-buffer))
       (setq-local cursor-type '(bar . 3) mode-line-format nil)
-      (insert "    cursor\n"
-              (propertize "            " 'face '(:underline "black" :overline "red"
-                                                    :strike-through "blue"))
-              "\n" (propertize " " 'display '(space :width 12)
-                                'face '(:background "black")) "\n")
-      (goto-char 2)
+      ;; Measure a change from an empty frame.  Redrawing identical
+      ;; pixels can be coalesced and leave only a cursor submission.
       (redisplay t)
       (let ((before (core-cocoa-drain-atlas)))
+        (insert "    cursor\n"
+                (propertize "            " 'face '(:underline "black" :overline "red"
+                                                      :strike-through "blue"))
+                "\n" (propertize " " 'display '(space :width 12)
+                                  'face '(:background "black")) "\n")
+        (goto-char 2)
         (redraw-frame)
         (redisplay t)
         (let* ((after (core-cocoa-drain-atlas before))

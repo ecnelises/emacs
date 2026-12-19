@@ -78,7 +78,10 @@
   (let* ((project-dir (file-name-as-directory (make-temp-file "cf-format-" t)))
          (default-directory project-dir)
          (file (expand-file-name "sample.c"))
-         (eglot-sync-connect 8)
+         ;; A numeric sync interval can return on unrelated process
+         ;; output.  Wait for initialize itself, with the same deadline.
+         (eglot-sync-connect t)
+         (eglot-connect-timeout 8)
          (eglot-server-programs '((c-mode . ("clangd" "--background-index=false"
                                              "--clang-tidy=false"))))
          source server review)
