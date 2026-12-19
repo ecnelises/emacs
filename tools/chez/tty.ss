@@ -4,22 +4,7 @@
 (define root (path-parent (car (command-line))))
 (library-directories (cons root (library-directories)))
 (load-shared-object (cadr (command-line)))
-(import (cf native) (cf tty) (cf daily) (cf peer) (cf editor))
-
-(define (load-text path)
-  (and (file-exists? path)
-       (begin
-         (unless (file-regular? path) (error 'tty "expected a regular file" path))
-         (let ((port (open-file-input-port path)))
-           (dynamic-wind void
-             (lambda ()
-               (let ((bytes (get-bytevector-all port)))
-                 (if (eof-object? bytes) ""
-                     (let ((s (utf8->string bytes)))
-                       (unless (bytevector=? (string->utf8 s) bytes)
-                         (error 'tty "file is not UTF-8" path))
-                       s))))
-             (lambda () (close-port port)))))))
+(import (cf native) (cf files) (cf tty) (cf daily) (cf peer) (cf editor))
 
 (define paths (list->vector (cddr (command-line))))
 (unless (<= 1 (vector-length paths) 16) (error 'tty "give 1–16 file paths"))
@@ -151,7 +136,7 @@
               (else (loop s))))))
   (define (save!)
     (let ((s (text slot)))
-      (tty-save (vector-ref paths slot) (vector-ref original slot) s)
+      (save-text (vector-ref paths slot) (vector-ref original slot) s)
       (vector-set! original slot s)
       (vector-set! stamps slot (view 'stamp slot))
       (set! message "Saved")))

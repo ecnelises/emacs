@@ -120,7 +120,7 @@ cf_tty_read (unsigned char *buf, int capacity, int timeout)
 // Write a sibling temporary file. Check the expected bytes immediately
 // before publication. A new file uses link for exclusive creation.
 int
-cf_tty_save (const char *path, int exists, const char *old, size_t old_len,
+cf_file_save (const char *path, int exists, const char *old, size_t old_len,
              const char *text, size_t len) noexcept
 try
   {

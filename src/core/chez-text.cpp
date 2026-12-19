@@ -46,6 +46,18 @@ uint64_t cf_text_stamp (Draft *d) noexcept { return d->stamp; }
 size_t cf_text_size (Draft *d) noexcept { return d->buffer.snapshot ().text ().characters (); }
 size_t cf_text_point (Draft *d) noexcept { return d->view.positions ().point.charpos; }
 
+// AppKit NSRange uses UTF-16 code units. Never round a split surrogate.
+ptrdiff_t
+cf_text_convert (Draft *d, size_t at, int to_utf16) noexcept
+try
+  {
+    auto text = d->buffer.snapshot ();
+    auto result = to_utf16 ? text.text ().utf16_offset (at)
+                           : text.text ().character_at_utf16 (at);
+    return result && *result <= PTRDIFF_MAX ? ptrdiff_t (*result) : -1;
+  }
+catch (...) { return -1; }
+
 int
 cf_text_move (Draft *d, size_t at) noexcept
 try { d->view.move (at); return 1; }

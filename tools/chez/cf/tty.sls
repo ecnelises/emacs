@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf tty)
-  (export with-terminal tty-size tty-key tty-width tty-save)
+  (export with-terminal tty-size tty-key tty-width)
   (import (chezscheme))
 
   (define start (foreign-procedure "cf_tty_begin" () int))
@@ -8,17 +8,6 @@
   (define tty-size (foreign-procedure "cf_tty_size" () unsigned))
   (define tty-width (foreign-procedure "cf_tty_width" (unsigned) int))
   (define receive (foreign-procedure "cf_tty_read" (u8* int int) int))
-  (define save (foreign-procedure "cf_tty_save" (string int u8* size_t u8* size_t) int))
-
-  (define (tty-save path previous text)
-    (let ((old (string->utf8 (or previous ""))) (data (string->utf8 text)))
-      (case (save path (if previous 1 0) old (bytevector-length old)
-                  data (bytevector-length data))
-        ((1) (void))
-        ((0) (error 'save "file changed on disk"))
-        ((-2) (error 'save "need a writable, owned regular file with one link"))
-        (else (error 'save "cannot write file")))))
-
   (define data (make-bytevector 8192))
   (define index 0)
   (define limit 0)
