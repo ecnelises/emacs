@@ -121,6 +121,22 @@ scales and measure atlas misses on long mixed-script sessions.
    default. Check ghosting, tearing, alignment and cursor flicker by eye.
    Repeat terminal scenarios in real emulators and multiplexers.
 
+### 2.4 · Native terminal mode
+
+Plan an [embedded terminal emulator](EVOLUTION.md#native-terminal-mode-proposal)
+alongside the existing TTY backend. The long-term goal is to run shells
+and full-screen programs inside Emacs without an EAT dependency.
+
+1. Record an EAT baseline. Build a headless C++23 screen and replay
+   tests for split input, Unicode cells, scroll regions, alternate
+   screens and resize. Connect one local PTY to one session.
+2. Present immutable row updates through the display scene. Check
+   fractional grids, IME input, mouse reporting, search, copy mode
+   and sustained output while editing in another window.
+3. Compare real shells, Vim and tmux against EAT on Cocoa and TTY.
+   Verify Metal separately. Publish results and keybinding migration
+   before considering a default switch. Keep EAT available meanwhile.
+
 ## 3 · P1 · Native macOS editing
 
 [Appearance, toolbar, text ranges](EVOLUTION.md#cocoa-appearance),

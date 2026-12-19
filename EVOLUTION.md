@@ -5087,6 +5087,57 @@ process tests or reports a skip if Chez is absent from PATH. To select
 an executable at configure time, pass `-DEMACS_CHEZ_EXECUTABLE=/path/to/chez`.
 This CMake setting affects tests only. An invalid explicit path fails the test.
 
+### Native terminal mode proposal
+
+The existing TTY backend draws Emacs in an external terminal. An
+embedded emulator hosts a child program inside an Emacs window.
+Today `lisp/term.el` installs `term-emulate-terminal` as a process
+filter. The proposed `native-terminal-mode` is a separate opt-in
+mode. It has no implementation or configuration requirement yet.
+
+**Session ownership.** Reuse PTY creation, resizing and process
+lifecycle in `src/process.c`. Deliver raw byte chunks in order to a
+per-session C++23 parser. Preserve partial UTF-8 and escape sequences
+across reads. Bound control strings, scrollback and queued input.
+Apply backpressure when the parser falls behind. Coalesce paints
+without losing input bytes. Keep Lisp callbacks outside C++ scopes
+that own resources. Treat output as untrusted and leave clipboard
+writes and external actions disabled by default.
+
+**Screen and history.** The session owns cursor state, attributes,
+tab stops, scroll regions, primary and alternate grids and a bounded
+history of logical lines with soft-wrap metadata. A wide glyph owns
+its continuation cell. Overwriting either half repairs the pair.
+Only the controlling view resizes the PTY. Other views can inspect
+history without changing the child's dimensions. Copy mode pins a
+read-only snapshot for Emacs search and selection while output
+continues. Materialize requested text ranges on demand.
+
+**Drawing.** Publish immutable changed rows, scroll operations and
+cursor damage. For column `c`, logical cell width `w` and backing scale
+`s`, compute the boundary from the shared row origin as
+`round((origin + c * w) * s) / s`. Use adjacent boundaries for drawing,
+selection and mouse hit testing. At 17 pt IBM Plex Mono, 80 cells span
+816 pt. A two-column fallback glyph gets two cells regardless of its
+font advance. Check box drawing, combining marks and emoji against
+the child program's width conventions. Preserve ordinary proportional
+layout elsewhere in the same frame.
+
+**Interaction.** Elisp owns commands, keymaps, session selection and
+the escape into copy mode. Encode committed IME text, keys, paste
+and mouse events according to the child's active modes. The existing
+`ttykey` decoder handles the opposite direction. Advertise only tested
+capabilities. Keep process replies, mode changes and input ordered.
+
+**Acceptance.** Replay identical synthetic streams in one chunk and
+at every split point. Compare screen contents, cursor, history and
+replies. Exercise shell prompts, progress updates, Vim, nested tmux,
+resize and process exit. Compare against EAT with the same font, grid,
+history budget and workload. Report throughput, peak memory, GC pauses,
+input-to-display P50/P95/P99 and redraw area, including typing in a
+second editor window during a flood. Keep benchmarks free of private
+session content. No EAT hooks or bindings change in this phase.
+
 ### Terminal cell layout
 
 The terminal and GUI iterators share the logical tab origin, including
