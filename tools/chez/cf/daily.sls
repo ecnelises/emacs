@@ -1,0 +1,162 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+(library (cf daily)
+  (export daily-commands daily-bindings command)
+  (import (chezscheme) (cf peer) (cf editor) (cf lines))
+
+  ;; Input: active mark or null, followed by command parameters.
+  ;; Output: #(point mark-or-empty-vector count), or #() to leave markers alone.
+  (define (finish v p m)
+    (editor-request v 'submit)
+    (vector p (or m '#()) 0))
+
+  (define (single fn)
+    (lambda (views args)
+        (unless (= 1 (vector-length views)) (error 'single "expected one buffer"))
+        (let ((v (vector-ref views 0)))
+          (fn v (peer-cursor v) (vector-ref args 0) args))))
+
+  (define (bounds v p m)
+    (if m (values (min p m) (max p m))
+        (let-values (((i n a b) (buffer-line-at v p))) (values a b))))
+
+  (define (duplicate v p m args)
+    (let-values (((a b) (bounds v p m)))
+      (let* ((last? (and (not m) (= b (peer-size v))
+                         (or (= a b) (not (equal? "\n" (editor-query v 'read (- b 1) b))))))
+             (at (if last? (+ b 1) b))
+             (width (- at a))
+             (count (vector-ref args 1)))
+        (unless (<= 1 count 100) (error 'duplicate "expected 1 to 100 copies"))
+        (let loop ((i 0) (next v))
+          (if (= i count)
+              (finish next (+ p (* width count)) (and m (+ m (* width count))))
+              (let ((base (if last? (editor-request next 'edit (vector (vector b b "\n"))) next)))
+                (loop (+ i 1) (if (= a b) base (buffer-copy! base 'buffer a b at)))))))))
+
+  (define (goto v p m args)
+    (let-values (((a b) (buffer-line-range v (- (vector-ref args 1) 1))))
+      (finish v a #f)))
+
+  (define (select-line v p m args)
+    (let-values (((i n a b) (buffer-line-at v p))) (finish v b a)))
+
+  (define (transform fn)
+    (lambda (v p m args)
+      (let-values (((a b) (bounds v p m)))
+        (when (> (- b a) 8192) (error 'transform "select at most 8192 characters"))
+        (let* ((s (editor-query v 'read a b)) (new (fn s))
+               (end (+ a (string-length new))))
+          (editor-request v 'submit (vector (vector a b new)))
+          (if m (if (< p m) (vector a end 0) (vector end a 0))
+              (vector (+ a (string-length (fn (substring s 0 (- p a))))) '#() 0))))))
+
+  ;; Apply the highest offsets first, preserving original coordinates across
+  ;; batches.  Limit both row count and worst-case JSON expansion.
+  (define (publish v descending width)
+    (let ((limit (min 512 (quotient 60000 (+ 48 (* 6 width))))))
+      (when (zero? limit) (error 'publish "replacement too long"))
+      (let loop ((v v) (xs descending) (batch '()) (n 0))
+        (cond ((null? xs)
+               (if (null? batch) (editor-request v 'submit)
+                   (editor-request v 'submit (list->vector batch))))
+              ((= n limit)
+               (loop (editor-request v 'edit (list->vector batch)) xs '() 0))
+              (else (loop v (cdr xs) (cons (car xs) batch) (+ n 1)))))))
+
+  ;; KMP state survives RPC chunk boundaries.  Matches never overlap.
+  (define (replace-all views args)
+    (let* ((needle (vector-ref args 1)) (to (vector-ref args 2))
+           (len (string-length needle)) (table (make-vector len 0)) (hits 0))
+      (define (advance k ch)
+        (cond ((char=? ch (string-ref needle k)) (+ k 1))
+              ((zero? k) 0)
+              (else (advance (vector-ref table (- k 1)) ch))))
+      (define (scan v)
+        (let ((k 0))
+          (define (step edits offset s)
+            (do ((i 0 (+ i 1))) ((= i (string-length s)) edits)
+              (set! k (advance k (string-ref s i)))
+              (when (= k len)
+                (let ((end (+ offset i 1)))
+                  (set! hits (+ hits 1))
+                  (unless (string=? needle to)
+                    (set! edits (cons (vector (- end len) end to) edits)))
+                  (set! k 0)))))
+          (publish v (buffer-fold-chunks v step '()) (string-length to))))
+      (when (zero? len) (error 'replace "empty search"))
+      (do ((i 1 (+ i 1))) ((= i len))
+        (vector-set! table i (advance (vector-ref table (- i 1)) (string-ref needle i))))
+      (vector-for-each scan views)
+      (vector hits)))
+
+  ;; Toggle a common line prefix at each nonblank line's indentation.
+  (define (comment v p m args)
+    (let* ((prefix (vector-ref args 1)) (w (string-length prefix))
+           (lo (min p (or m p))) (hi (max p (or m p))))
+      (define (indent i end)
+        (if (= i end) i
+            (let* ((stop (min end (+ i 256))) (s (editor-query v 'read i stop)))
+              (let loop ((j 0))
+                (cond ((= (+ i j) stop) (indent stop end))
+                      ((memv (string-ref s j) '(#\space #\tab #\return #\newline))
+                       (loop (+ j 1)))
+                      (else (+ i j)))))))
+      (when (zero? w) (error 'comment "missing line prefix"))
+      (let-values (((line n start end) (buffer-line-at v lo)))
+        (let loop ((a start) (b end) (rows '()) (remove? #t))
+          (let* ((i (indent a b))
+                 (marked (and (<= (+ i w) b)
+                              (string=? prefix (editor-query v 'read i (+ i w)))))
+                 (all (and remove? (or (= i b) marked)))
+                 (next (if (= i b) rows (cons (cons i b) rows))))
+            (if (< b hi)
+                (let-values (((j count c d) (buffer-line-at v b))) (loop c d next all))
+                (let ((edits
+                       (map (lambda (row)
+                              (let* ((x (car row)) (y (+ x w)))
+                                (if all
+                                    (vector x (if (and (< y (cdr row))
+                                                       (string=? " " (editor-query v 'read y (+ y 1))))
+                                                  (+ y 1) y) "")
+                                    (vector x x (string-append prefix " ")))))
+                            next)))
+                  (define (adjust pos)
+                    (fold-left (lambda (z e)
+                                 (let ((a (vector-ref e 0)) (b (vector-ref e 1)))
+                                   (if (< z a) z
+                                       (+ a (string-length (vector-ref e 2)) (max 0 (- z b))))))
+                               pos edits))
+                  (publish v edits (+ w 1))
+                  (vector (adjust p) (if m (adjust m) '#()) 0))))))))
+
+  (define (command name doc keys args handler)
+    (cons (vector name doc keys args) handler))
+
+  (define (daily-bindings prefix)
+    (vector (vector (string-append prefix " z") "group-undo")
+            (vector (string-append prefix " R") "reload")
+            (vector (string-append prefix " h") "help")))
+
+  (define (daily-commands prefix)
+    (define (keys suffix . others)
+      (list->vector (cons (string-append prefix " " suffix) others)))
+    (define (one name doc keys args fn)
+      (command name doc keys args (single fn)))
+    (list
+     (one "duplicate" "Duplicate the selection or line. Prefix chooses 1–100 copies."
+          (keys "d" "s-d") '#("count") duplicate)
+     (one "goto-line" "Go to a one-based accessible line."
+          (keys "g" "s-l") '#(#("number" "Line: ")) goto)
+     (one "select-line" "Select this logical line including its terminator."
+          (keys "l") '#() select-line)
+     (one "comment" "Toggle the mode's line comment prefix."
+          (keys "/" "s-/") '#("comment") comment)
+     (one "upcase" "Uppercase the selection or line."
+          (keys "u") '#() (transform string-upcase))
+     (one "downcase" "Lowercase the selection or line."
+          (keys "c") '#() (transform string-downcase))
+     (command "trim" "Trim trailing whitespace throughout the accessible buffer."
+              (keys "t") '#() (lambda (views args) (trim-buffers views) '#()))
+     (command "replace" "Review literal replacement across buffers. Prefix applies now."
+              (keys "r") '#(#("selection" "Replace literal: ") #("string" "With: ") "review")
+              replace-all))))

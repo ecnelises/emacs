@@ -1,0 +1,31 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;; Standalone user profile. Keep C-c e available for Workbench's terminal.
+(import (chezscheme))
+(library-directories (cons (path-parent (car (command-line))) (library-directories)))
+(import (cf peer) (cf daily) (cf editor))
+
+(define prefix "C-c ,")
+(define settings
+  '#(#("use-dialog-box" 0) #("use-short-answers" 1)
+     #("mouse-yank-at-point" 1) #("save-interprogram-paste-before-kill" 1)
+     #("set-mark-command-repeat-pop" 1) #("inhibit-startup-screen" 1)
+     #("indent-tabs-mode" 0) #("scroll-conservatively" 8)))
+
+(define bindings
+  (vector-append
+   (daily-bindings prefix)
+   '#(#("s-s" "save") #("s-o" "open") #("s-z" "undo") #("s-Z" "redo")
+      #("s-x" "cut") #("s-c" "copy") #("s-v" "paste") #("s-a" "select-all")
+      #("C-x C-b" "buffers") #("C-x C-j" "directory"))))
+
+(define (insert-text views args)
+  (let* ((view (vector-ref views 0)) (point (peer-cursor view))
+         (mark (or (vector-ref args 0) point)) (text (vector-ref args 1))
+         (start (min point mark)))
+    (editor-request view 'submit (vector (vector start (max point mark) text)))
+    (vector (+ start (string-length text)) '#() 0)))
+
+(profile-serve settings bindings
+  (cons (command "insert-text" "Insert text or replace the selection."
+                 '#("C-c , i") '#(#("string" "Insert: ")) insert-text)
+        (daily-commands prefix)))

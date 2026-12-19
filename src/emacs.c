@@ -312,6 +312,7 @@ Initialization options:\n\
 --no-site-lisp, -nsl        do not add site-lisp directories to load-path\n\
 --no-splash                 do not display a splash screen on startup\n\
 --no-window-system, -nw     do not communicate with X, ignoring $DISPLAY\n\
+--scheme-init=FILE          use a trusted Scheme profile instead of user Lisp\n\
 --init-directory=DIR        use DIR when looking for the Emacs init files.\n\
 ",
     "\
@@ -2629,6 +2630,7 @@ static const struct standard_args standard_args[] =
   { "-x", 0, 55, 0 },
   { "-q", "--no-init-file", 50, 0 },
   { "-no-init-file", 0, 50, 0 },
+  { "-scheme-init", "--scheme-init", 30, 1 },
   { "-init-directory", "--init-directory", 30, 1 },
   { "-no-x-resources", "--no-x-resources", 40, 0 },
   { "-no-site-file", "--no-site-file", 40, 0 },

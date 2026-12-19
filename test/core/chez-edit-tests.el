@@ -15,6 +15,7 @@
            (insert ,text)
            (goto-char 1)
            (buffer-enable-undo)
+           (chez-edit-reload)
            (chez-edit-mode 1)
            ,@body)
        (chez-edit-stop))))
@@ -149,3 +150,37 @@
       (should (equal "abc" (buffer-string)))
       (chez-edit-duplicate 1)
       (should (equal "abc\nabc" (buffer-string))))))
+
+(ert-deftest cf-chez-profile-install-reload-unload ()
+  (let* ((chez-edit-script (expand-file-name "init.ss" (file-name-directory chez-test-script)))
+         (old (default-value 'scroll-conservatively))
+         (invalid (make-temp-file "chez-bad-" nil ".ss")))
+    (unwind-protect
+        (progn
+          (chez-edit-reload)
+          (should (= 8 (default-value 'scroll-conservatively)))
+          (should (commandp 'chez-edit-insert-text))
+          (should (string-match-p "Insert text" (documentation 'chez-edit-insert-text)))
+          (should-not (lookup-key chez-edit-mode-map (kbd "C-c e")))
+          (with-temp-file invalid
+            (insert "(import (chezscheme))\n(library-directories (cons "
+                    (prin1-to-string (file-name-directory chez-test-script))
+                    " (library-directories)))\n(import (cf peer) (cf daily))\n"
+                    "(profile-serve '#() '#(#(\"C-c , d\" \"save\")) (daily-commands \"C-c ,\"))"))
+          (let ((prior chez-edit--worker) (chez-edit-script invalid))
+            (should-error (chez-edit-reload))
+            (should (eq prior chez-edit--worker)))
+          (save-window-excursion
+            (with-temp-buffer
+              (switch-to-buffer (current-buffer))
+              (buffer-enable-undo)
+              (chez-edit-mode 1)
+              (execute-kbd-macro (vconcat (kbd "C-c , i") "hello\r"))
+              (should (equal "hello" (buffer-string)))))
+          (let ((chez-edit-script chez-test-script))
+            (chez-edit-reload)
+            (should-not (fboundp 'chez-edit-insert-text))
+            (should (= old (default-value 'scroll-conservatively)))))
+      (delete-file invalid)
+      (chez-edit-unload))
+    (should-not (fboundp 'chez-edit-duplicate))))

@@ -1,6 +1,6 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf peer)
-  (export peer-connect peer-serve editor-command peer-round peer-slot peer-revision peer-cursor
+  (export peer-connect peer-serve profile-serve editor-command peer-round peer-slot peer-revision peer-cursor
           peer-size peer-value peer-error peer-same-session?)
   (import (chezscheme) (only (cf snapshot) write-json-string))
 
@@ -153,7 +153,15 @@
   ;; A resident handler may retain Scheme data but its views expire when
   ;; it returns.  A single sequence spans calls, including failed ones.
   (define (peer-serve first . more)
-    (let ((commands (cons first more))
+    (serve #f (cons first more)))
+
+  ;; A profile is distinct from the legacy M-x installer.  Only the
+  ;; explicit profile loader can publish its keys and preferences.
+  (define (profile-serve settings bindings commands)
+    (serve (vector settings bindings) commands))
+
+  (define (serve profile entries)
+    (let ((commands entries)
           (input (standard-input-port))
           (output (standard-output-port))
           (buffer (make-bytevector 65536))
@@ -193,8 +201,11 @@
                          (error 'peer-serve "expected (name . procedure)" entry))
                        (cons name (cdr entry))))
                    commands))
-        (send-frame output (vector 0 "ready" (if (exists vector? names) 2 1)
-                                   (list->vector names))))
+        (send-frame output
+                    (if profile
+                        (vector 0 "ready" 3 (list->vector names) profile)
+                        (vector 0 "ready" (if (exists vector? names) 2 1)
+                                (list->vector names)))))
       (let loop ()
         (let ((call (parse-reply (read-frame input buffer))))
           (unless (and (vector? call) (or (= 3 (vector-length call))

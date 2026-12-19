@@ -312,6 +312,8 @@ see `tty-setup-hook'.")
 Currently this applies to: `emacs-startup-hook', `term-setup-hook',
 and `window-setup-hook'.")
 
+(declare-function chez-edit-initialize "cf-emacs-chez-edit" (file))
+
 (defvar early-init-file nil
   "File name, including directory, of user's early init file.
 See `user-init-file'.  The only difference is that
@@ -1260,7 +1262,7 @@ unconditionally."
 (defun command-line ()
   "A subroutine of `normal-top-level'.
 Amongst another things, it parses the command-line arguments."
- (let (xdg-dir startup-init-directory)
+ (let (xdg-dir startup-init-directory scheme-profile)
   (setq before-init-time (current-time)
 	after-init-time nil
         command-line-default-directory default-directory)
@@ -1343,7 +1345,7 @@ please check its value")
                          ("--user") ("--iconic") ("--icon-type") ("--quick")
 			 ("--no-blinking-cursor") ("--basic-display")
                          ("--dump-file") ("--temacs") ("--seccomp")
-                         ("--init-directory" "--no-comp-spawn")))
+                         ("--scheme-init") ("--init-directory" "--no-comp-spawn")))
              (argi (pop args))
              (orig-argi argi)
              argval)
@@ -1391,6 +1393,13 @@ please check its value")
 	  (push '(vertical-scroll-bars . nil) initial-frame-alist))
 	 ((member argi '("-q" "-no-init-file"))
 	  (setq init-file-user nil))
+         ((equal argi "-scheme-init")
+          (when scheme-profile (error "Multiple Scheme profiles"))
+          (let ((file (or argval (pop args))))
+            (unless (and file (> (length file) 0))
+              (error "Missing --scheme-init file"))
+            (setq scheme-profile (expand-file-name file command-line-default-directory)
+                  argval nil)))
 	 ((member argi '("-init-directory"))
 	  (setq user-emacs-directory (or argval (pop args))
                 user-emacs-directory (if (stringp user-emacs-directory)
@@ -1446,6 +1455,11 @@ please check its value")
             ;; case there are dependencies between them.
             (reverse custom-delayed-init-variables))))
   (setq custom-delayed-init-variables t)
+
+  ;; Decide once, independently of option ordering.  Keep user-init-file
+  ;; nil so Customize never writes Lisp into a Scheme source.
+  (when scheme-profile
+    (setq init-file-user nil site-run-file nil))
 
   ;; Warn for invalid user name.
   (when init-file-user
@@ -1646,6 +1660,10 @@ please check its value")
         "init.el"
         startup-init-directory))
      t)
+
+    (when scheme-profile
+      (require 'cf-emacs-chez-edit)
+      (funcall #'chez-edit-initialize scheme-profile))
 
     ;; Amend `native-comp-eln-load-path' again, since the early-init
     ;; file may have altered `user-emacs-directory' and/or changed the
