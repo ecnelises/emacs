@@ -82,8 +82,9 @@ allocation. The session profiler records whole-view copies by reason.
 The 100 MiB and 1 GiB scattered edit and search probes saw none.
 [Interior binary typing](BUFFER.md#interior-binary-typing) now packs
 20,000 consecutive single-byte writes into three leaves in the core
-benchmark. Scattered writes and retained undo histories need separate
-memory measurements.
+benchmark. [Scattered insertions followed by backspace](BUFFER.md#scattered-binary-edits)
+restore the original leaf count. Permanent scattered overwrites still
+fragment the directory. Measure live memory with retained undo histories.
 
 1. Keep contiguous access scoped and explicit. Check `insdel.c`, search, regexp, syntax, Font Lock,
    Tree-sitter, redisplay, coding and file I/O with materialization counts.

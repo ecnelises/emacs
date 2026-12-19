@@ -1802,9 +1802,21 @@ struct emacs_rope
   bool binary_only = false;
   bool local = false;
   AppendBlock *extension = nullptr; // Owned by the growing leaf's data pointer.
-  // Only consecutive literal insertions may promote a short interior
-  // leaf.  A random edit at an existing boundary must not copy its prefix.
-  size_t binary_cursor = 0;
+  // An insertion keeps every original byte alive anyway. Hold just its
+  // sealed directory, never a prior handle or a chain of typing groups.
+  struct BinaryRun
+  {
+    Index before;
+    size_t at;
+    bool opaque;
+
+    BinaryRun (const emacs_rope &base, size_t offset)
+      : at (offset), opaque (base.binary_only)
+    {
+      before.share (base.index);
+    }
+  };
+  std::shared_ptr<const BinaryRun> binary_run;
 
   void append (const Leaf &leaf) { index.append (leaf); }
 
@@ -3009,21 +3021,35 @@ share_binary (emacs_rope &result, const emacs_rope &source, size_t a, size_t b)
   if (a == b)
     return;
   const auto &index = source.index;
-  size_t i = index.locate (a), j = index.locate (b);
-  auto edge = [&] (size_t slot, size_t begin, size_t end) {
-    auto entry = index[slot];
+  size_t i = a ? index.locate (a) : 0;
+  size_t j = index.locate (b);
+  auto edge = [&] (Index::View entry, size_t begin, size_t end) {
     const auto &leaf = entry.leaf;
     size_t skip = begin - (entry.end - leaf.size);
-    append_binary_leaf (result, {leaf.data, leaf.data.get () + skip}, end - begin);
+    size_t n = end - begin;
+    // Byte endpoints need not be scalar boundaries. Only aligned
+    // uniform text can reuse its checkpoints without revalidation.
+    size_t width = leaf.uniform_width ();
+    if (!result.binary_only && !leaf.opaque && !leaf.lines.feeds
+        && width && !(skip % width) && !(n % width))
+      result.retain_edge (leaf, skip, n);
+    else
+      append_binary_leaf (result, {leaf.data, leaf.data.get () + skip}, n);
   };
   if (i == j)
     {
-      edge (i, a, b);
+      edge (index[i], a, b);
       return;
     }
-  auto head = index[i];
-  if (a > head.end - head.leaf.size)
-    edge (i++, a, head.end);
+  if (a)
+    {
+      auto head = index[i];
+      if (a > head.end - head.leaf.size)
+        {
+          edge (head, a, head.end);
+          ++i;
+        }
+    }
   if (i < j)
     {
       result.binary_only |= source.binary_only;
@@ -3034,7 +3060,7 @@ share_binary (emacs_rope &result, const emacs_rope &source, size_t a, size_t b)
       auto tail = index[j];
       size_t start = tail.end - tail.leaf.size;
       if (start < b)
-        edge (j, start, b);
+        edge (tail, start, b);
     }
 }
 
@@ -3178,10 +3204,32 @@ try
 
     auto result = std::make_unique<emacs_rope> ();
     result->local = true;
-    if (data && size && size <= stride && first == last)
-      result->binary_cursor = first + size;
-    if (result->binary_cursor && first
-        && (first == base->index.bytes () || first == base->binary_cursor))
+    size_t length = base->index.bytes ();
+    const auto &run = base->binary_run;
+    size_t cursor = run ? run->at + (length - run->before.bytes ()) : 0;
+    if (run && !size && first >= run->at && last == cursor)
+      {
+        if (first == run->at)
+          {
+            result->index.share (run->before);
+            result->binary_only = run->opaque;
+            *allocated = sizeof *result;
+            return result.release ();
+          }
+        result->binary_run = run;
+      }
+    bool insert = data && size && size <= stride && first == last;
+    if (insert && first < length)
+      {
+        if (run && first == cursor)
+          result->binary_run = run;
+        else
+          {
+            result->binary_run = std::make_shared<const emacs_rope::BinaryRun> (*base, first);
+            result->extra_bytes += sizeof (emacs_rope::BinaryRun);
+          }
+      }
+    if (insert && first && (first == length || first == cursor))
       {
         const auto &index = base->index;
         bool eof = first == index.bytes ();

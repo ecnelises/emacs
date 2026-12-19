@@ -7961,6 +7961,35 @@ from a shared interior cursor. A separate check keeps 19 versions
 across two block rollovers and verifies their bytes, lines, scalar
 and UTF-16 coordinates in reverse order.
 
+## Scattered binary edits
+
+An interior literal insertion of at most one checkpoint keeps a shared
+copy of the original directory and its text validity flag. Consecutive
+writes and partial backspaces at the new cursor share that same record.
+Deleting the rest of the run restores the directory directly, even if
+the insertion split a UTF-8 scalar. Moving the edit elsewhere discards
+the record. No predecessor handle or chain of records is retained.
+The extra shared pointer replaces a cursor word in each root. A live
+run also retains the original directory paths touched by the insertion.
+
+Run `out/core/buffer_bench 100 binary-backspace` and repeat with
+`binary-overwrite`. Each uses 20,000 dispersed byte positions, drops
+the previous handle after each edit and checks every final byte outside
+the timer. The backspace case includes both insertion and deletion.
+These are medians in ms from three runs each with the same driver
+against 7409f10f9d9 and the new core, in ABBAAB order.
+
+| Size | Insert and delete | Final leaves | Permanent overwrite | Final leaves |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB | 79.194 → 18.554 | 20,032 → 32 | 48.810 → 46.243 | 40,031 → 40,031 |
+| 100 MiB | 89.637 → 32.129 | 23,200 → 3,200 | 55.428 → 49.918 | 43,199 → 43,199 |
+
+All cases copied 20,000 payload bytes. The 100 MiB backspace case
+reduced cumulative allocation charges from 292,733,724 to 136,474,512
+bytes. Permanent edits still fragment the tree. Their charges increased
+from 158,445,250 to 158,565,360 bytes. These counters do not measure
+RSS or retained undo memory.
+
 ## Binary transposition and substitution
 
 For a unibyte Rope, `transpose-regions` joins five byte ranges from

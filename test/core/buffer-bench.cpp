@@ -216,6 +216,60 @@ binary_typing_bench (size_t size)
   return 0;
 }
 
+// Distribute edits across the entire document, including leaf interiors.
+// A backspace pair restores the original bytes at every step.
+static int
+binary_scatter_bench (size_t size, bool erase)
+{
+  constexpr size_t count = 20000;
+  std::vector<unsigned char> expected (size, 'a');
+  size_t cost, charged = 0, copied = 0;
+  RopeRef current (emacs_rope_from_utf8 (expected.data (), size, &cost));
+  if (!current)
+    return 1;
+  auto start = Clock::now ();
+  for (size_t i = 0; i < count; ++i)
+    {
+      size_t pos = (i * 2654435761ULL + 17) % size;
+      unsigned char value = i;
+      RopeRef next (emacs_rope_binary_edit (current.get (), pos, pos + !erase,
+                                            &value, 1, nullptr, 0, &cost));
+      if (!next)
+        return 1;
+      charged += cost;
+      copied += emacs_rope_copied (next.get ());
+      current = std::move (next);
+      if (erase)
+        {
+          current = RopeRef (emacs_rope_binary_edit (current.get (), pos, pos + 1,
+                                                     nullptr, 0, nullptr, 0, &cost));
+          if (!current)
+            return 1;
+          charged += cost;
+          copied += emacs_rope_copied (current.get ());
+        }
+      else
+        expected[pos] = value;
+    }
+  double edits = us (start);
+  if (emacs_rope_end (current.get ()).byte != size)
+    return 1;
+  size_t leaves = 0;
+  for (size_t pos = 0; pos < size; ++leaves)
+    {
+      size_t n;
+      auto data = emacs_rope_span (current.get (), pos, &n);
+      if (!data || !n || n > size - pos
+          || !std::equal (data, data + n, expected.data () + pos))
+        return 1;
+      pos += n;
+    }
+  std::printf ("%zu MiB %s edits=%zu leaves=%zu copied=%zu charged=%zu ms=%.3f\n",
+               size >> 20, erase ? "backspace" : "overwrite", count, leaves,
+               copied, charged, edits / 1000);
+  return 0;
+}
+
 int
 main (int argc, char **argv)
 {
@@ -228,6 +282,10 @@ main (int argc, char **argv)
   if (count < 0 || count > 100000)
     return 2;
   size_t size = size_t (mib) << 20;
+  if (argc == 3 && std::string_view (argv[2]) == "binary-backspace")
+    return binary_scatter_bench (size, true);
+  if (argc == 3 && std::string_view (argv[2]) == "binary-overwrite")
+    return binary_scatter_bench (size, false);
   if (argc == 3 && std::string_view (argv[2]) == "binary-typing")
     return binary_typing_bench (size);
   if (argc == 3 && std::string_view (argv[2]) == "index")

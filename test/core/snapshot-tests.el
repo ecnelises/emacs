@@ -3275,6 +3275,21 @@
         (should (equal (buffer-string) (concat prefix suffix)))
         (should (internal--buffer-view-deferred-p t))))))
 
+(ert-deftest core-snapshot-binary-backspace-across-scalars ()
+  (with-temp-buffer
+    (let ((original (make-string 65536 ?🙂)))
+      (insert original)
+      (set-buffer-multibyte nil)
+      (dotimes (i 512)
+        (goto-char (+ 3 (* 4 (% (* i 40503) 65536))))
+        (insert (unibyte-string 255 0))
+        (insert "ab")
+        (delete-char -1)
+        (delete-char -3))
+      (should (internal--buffer-view-deferred-p t))
+      (set-buffer-multibyte t)
+      (should (equal original (buffer-string))))))
+
 (ert-deftest core-snapshot-fresh-binary-view ()
   (ert-with-temp-file path
     (with-temp-buffer

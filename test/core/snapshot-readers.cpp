@@ -528,6 +528,35 @@ binary_interior_branches ()
                             reinterpret_cast<unsigned char *> (actual.data ())));
     check (actual == expected);
   };
+  // Split a scalar, backspace in stages and recover the sealed text
+  // directory even after the original handle has gone away.
+  {
+    auto erase = [&] (const RopeRef &root, size_t first, size_t last) {
+      RopeRef next (emacs_rope_binary_edit (root.get (), first, last, nullptr,
+                                            0, nullptr, 0, &cost));
+      check (next.get () && !emacs_rope_copied (next.get ()));
+      return next;
+    };
+    std::string text = "A🙂B";
+    RopeRef root (emacs_rope_from_utf8 (
+      reinterpret_cast<const unsigned char *> (text.data ()), text.size (), &cost));
+    size_t n;
+    auto data = emacs_rope_span (root.get (), 0, &n);
+    check (n == text.size ());
+    root = insert (root, 3, "ab");
+    auto typed = insert (root, 5, "cd");
+    check (!emacs_rope_binary_utf8_p (typed.get ()));
+    auto restored = erase (erase (typed, 6, 7), 3, 6);
+    verify (restored, text);
+    check (emacs_rope_binary_utf8_p (restored.get ()));
+    check (emacs_rope_span (restored.get (), 0, &n) == data && n == text.size ());
+    verify (typed, text.substr (0, 3) + "abcd" + text.substr (3));
+    auto moved = insert (typed, text.size () + 4, "!");
+    verify (erase (moved, 3, 7), text + "!");
+    auto opaque = erase (insert (root, 0, "X"), 0, 1);
+    verify (opaque, text.substr (0, 3) + "ab" + text.substr (3));
+    check (!emacs_rope_binary_utf8_p (opaque.get ()));
+  }
   // A full checkpoint per insertion, with directory pages on both sides.
   // Keep every version alive until two append blocks have filled.
   {
