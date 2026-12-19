@@ -31,10 +31,8 @@
 
 (define-coding-system 'in-is13194-devanagari
   "8-bit encoding for ASCII (MSB=0) and IS13194-Devanagari (MSB=1)."
-  :coding-type 'iso-2022
+  :coding-type 'raw-text
   :mnemonic ?D
-  :designation [ascii indian-is13194 nil nil]
-  :charset-list '(ascii indian-is13194)
   :post-read-conversion 'in-is13194-post-read-conversion
   :pre-write-conversion 'in-is13194-pre-write-conversion)
 

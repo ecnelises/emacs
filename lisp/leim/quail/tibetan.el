@@ -1,4 +1,4 @@
-;;; tibetan.el --- Quail package for inputting Tibetan characters -*-coding: utf-8-emacs; lexical-binding: t; -*-
+;;; tibetan.el --- Quail package for inputting Tibetan characters -*-coding: utf-8; lexical-binding: t; -*-
 
 ;; Copyright (C) 1997, 2001-2026 Free Software Foundation, Inc.
 ;; Copyright (C) 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005,
@@ -33,12 +33,7 @@
 
 ;;; Commentary:
 
-;; Note: This file includes several codepoints outside of the Unicode
-;; 0..#x10FFFF range, which are characters that were not unified into
-;; Unicode.  Therefore, this file is encoded in utf-8-emacs, because
-;; UTF-8 cannot encode such codepoints.  We include these codepoints
-;; literally in the file to have them displayed by suitable fonts,
-;; which makes maintenance easier.
+;; Legacy charset identifiers are escaped in Lisp literals.
 
 ;;; Code:
 
@@ -440,7 +435,7 @@
        vowel sign for `a'.
     2. Tsheg is assigned to SPC key.  You can input a space
        by typing `>'.
-    4. To avoid the default stacking ���� and to obtain གཡ,
+    4. To avoid the default stacking \x19013b and to obtain གཡ,
        type `E' instead of `v' (=ཡ).
     3. There are many characters that are not supported in the
        current implementation (especially special signs).

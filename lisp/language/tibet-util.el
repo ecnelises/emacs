@@ -1,4 +1,4 @@
-;;; tibet-util.el --- utilities for Tibetan   -*- coding: utf-8-emacs; lexical-binding: t; -*-
+;;; tibet-util.el --- utilities for Tibetan   -*- coding: utf-8; lexical-binding: t; -*-
 
 ;; Copyright (C) 1997, 2001-2026 Free Software Foundation, Inc.
 ;; Copyright (C) 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004,
@@ -32,12 +32,7 @@
 
 ;;; Commentary:
 
-;; Note: This file includes several codepoints outside of the Unicode
-;; 0..#x10FFFF range, which are characters that were not unified into
-;; Unicode.  Therefore, this file is encoded in utf-8-emacs, because
-;; UTF-8 cannot encode such codepoints.  We include these codepoints
-;; literally in the file to have them displayed by suitable fonts,
-;; which makes maintenance easier.
+;; Legacy charset identifiers are escaped in Lisp literals.
 
 ;;; Code:
 
@@ -173,7 +168,7 @@ The returned string has no composition information."
     ;; If 'a follows a consonant, turn it into the subjoined form.
     ;; * Disabled by Tomabechi 2000/06/09 *
     ;; Because in Unicode, འ may follow directly a consonant without
-    ;; any intervening vowel, as in མཁ����འ་=མ ཁ འ not མ ཁ ���� འ
+    ;; any intervening vowel, as in མཁ\x19008eའ་=མ ཁ འ not མ ཁ \x19008e འ
     ;;(if (and (= char ?འ)
     ;;	     (aref (char-category-set (car last)) ?0))
     ;;	(setq char ?ཱ)) ;; modified for new font by Tomabechi 1999/12/10
@@ -195,7 +190,7 @@ The returned string has no composition information."
 
      ;; Compose lower vowel sign vertically under.
      ((aref (char-category-set char) ?3)
-      (if (or (eq char ?����) ;; `����' and `཰' should not visible when composed.
+      (if (or (eq char ?\x19008e) ;; `\x19008e' and `཰' should not visible when composed.
 	      (eq char #xF70))
 	  (setq rule nil)
 	(setq rule stack-under)))
@@ -203,7 +198,7 @@ The returned string has no composition information."
      ;; consonant other than w, ', y, r.
      ((and (= (car last) ?ར)
 	   (not (memq char '(?ྭ ?ཱ ?ྱ ?ྲ))))
-      (setcar last ?����) ;; modified for newfont by Tomabechi 1999/12/10
+      (setcar last ?\x190001) ;; modified for newfont by Tomabechi 1999/12/10
       (setq rule stack-under))
      ;; Transform initial base consonant if followed by a subjoined
      ;; consonant but 'a.
@@ -379,7 +374,7 @@ See also docstring of the function `tibetan-compose-region'."
 ;;;
 
 (defvar tibetan-canonicalize-for-unicode-alist
-  '(("����" . "")	;; remove vowel a
+  '(("\x19008e" . "")	;; remove vowel a
     ("ཱི" . "ཱི") ;; decompose vowels whose use is ``discouraged'' in Unicode 3.0
     ("ཱུ" . "ཱུ")
     ("ྲྀ" . "ྲྀ")
@@ -390,7 +385,7 @@ See also docstring of the function `tibetan-compose-region'."
   "Rules for canonicalizing Tibetan vowels for Unicode.")
 
 (defvar tibetan-canonicalize-for-unicode-regexp
-  "[����ཱཱིུྲྀཷླྀཹཱྀ]"
+  "[\x19008eཱཱིུྲྀཷླྀཹཱྀ]"
   "Regexp for Tibetan vowels to be canonicalized in Unicode.")
 
 (defun tibetan-canonicalize-for-unicode-region (from to)

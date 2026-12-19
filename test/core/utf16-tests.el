@@ -19,7 +19,7 @@
 (ert-deftest core-utf16-boundaries ()
   (should (cf-emacs-capability-p 'buffer-utf16))
   (with-temp-buffer
-    (insert "X😀中e\u0301\0" (string #x10ffff #x110000 #x3fff80) "Y")
+    (insert "X😀中e\u0301\0" (string #x10ffff #xd7ff #xe000 #x3fff80) "Y")
     (narrow-to-region 2 (1- (point-max)))
     (cl-loop for gap from (point-min) to (point-max) do
              (goto-char gap)
@@ -45,8 +45,14 @@
     (insert (make-string 768 ?😀))
     (should (= 1536 (buffer-utf16-offset (point-max))))
     (undo-boundary)
-    ;; Equal-width edits in the byte stream can change UTF-16 lengths.
-    (subst-char-in-region 2 45 ?😀 #x110000)
+    ;; A non-scalar must not invalidate the index or record undo.
+    (let ((undo buffer-undo-list))
+      (should-error (subst-char-in-region 2 45 ?😀 #x110000))
+      (should (eq undo buffer-undo-list))
+      (should (= 1536 (buffer-utf16-offset (point-max)))))
+    ;; Replace supplementary scalars by BMP text and check the new prefix.
+    (translate-region-internal 2 45 (make-translation-table '((?😀 . ?漢))))
+    (should (= (- 1536 43) (buffer-utf16-offset (point-max))))
     (core-utf16-check (point-max))
     (undo-boundary)
     (undo-only 1)

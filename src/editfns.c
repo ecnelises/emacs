@@ -1270,6 +1270,38 @@ DEFUN ("emacs-pid", Femacs_pid, Semacs_pid, 0, 0, 0,
 }
 
 
+static void
+check_indexed_character (int c)
+{
+  if (!unicode_scalar_p (c) && !CHAR_BYTE8_P (c))
+    error ("Invalid Unicode scalar U+%04X", c);
+}
+
+/* Reject a bad later argument before an earlier one has moved markers
+   or run hooks.  The splice itself still checks the current destination
+   after hooks.  Leave the first string to that check to avoid scanning
+   a single large insertion twice.  */
+static void
+check_insert_tail (ptrdiff_t nargs, Lisp_Object *args)
+{
+  for (ptrdiff_t i = 1; i < nargs; ++i)
+    {
+      Lisp_Object arg = args[i];
+      if (CHARACTERP (arg))
+        check_indexed_character (XFIXNAT (arg));
+      else if (!STRINGP (arg))
+        wrong_type_argument (Qchar_or_string_p, arg);
+      else if (STRING_MULTIBYTE (arg) && SCHARS (arg) != SBYTES (arg)
+               && !emacs_utf8_valid (SDATA (arg), SBYTES (arg)))
+        {
+          /* The public UTF-8 validator also rejects legal byte escapes.  */
+          ptrdiff_t pos = 0, byte = 0;
+          while (byte < SBYTES (arg))
+            check_indexed_character (fetch_string_char_advance (arg, &pos, &byte));
+        }
+    }
+}
+
 /* Insert NARGS Lisp objects in the array ARGS by calling INSERT_FUNC
    (if a type of object is Lisp_Int) or INSERT_FROM_STRING_FUNC (if a
    type of object is Lisp_String).  INHERIT is passed to
@@ -1285,6 +1317,9 @@ general_insert_function (void (*insert_func)
 {
   ptrdiff_t argnum;
   Lisp_Object val;
+
+  if (nargs > 1 && initialized && buffer_storage_rope (current_buffer))
+    check_insert_tail (nargs, args);
 
   for (argnum = 0; argnum < nargs; argnum++)
     {
@@ -1331,6 +1366,8 @@ Any other markers at the point of insertion remain before the text.
 
 If the current buffer is multibyte, unibyte strings are converted
 to multibyte for insertion (see `string-make-multibyte').
+Indexed text accepts Unicode scalar values and raw byte escapes.
+Surrogates and other extended character codes signal an error.
 If the current buffer is unibyte, multibyte strings are converted
 to unibyte for insertion (see `string-make-unibyte').
 
@@ -3852,6 +3889,9 @@ matching range before any of the replacements become visible.  */)
 
   if (multibyte_p)
     {
+      if (buffer_storage_rope (target) && !CHAR_BYTE8_P (toc)
+          && !unicode_scalar_p (toc))
+        error ("Invalid Unicode scalar U+%04X", toc);
       len = CHAR_STRING (fromc, fromstr);
       if (CHAR_STRING (toc, tostr) != len)
 	error ("Characters in `subst-char-in-region' have different byte-lengths");
@@ -4293,6 +4333,10 @@ It returns the number of characters changed.  */)
         }
       else if (CHARACTERP (val) && XFIXNUM (val) != ch)
         {
+          int mapped = XFIXNUM (val);
+          if (multibyte && !unicode_scalar_p (mapped) && !CHAR_BYTE8_P (mapped)
+              && buffer_storage_rope (target))
+            error ("Invalid Unicode scalar U+%04X", mapped);
           unsigned char buf[MAX_MULTIBYTE_LENGTH];
           int width;
           if (!multibyte && STRINGP (table))

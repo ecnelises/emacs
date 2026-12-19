@@ -35,6 +35,10 @@ cmake-compile-first:
 	ANCIENT=yes $(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
 	$(MAKE) -C ../lisp compile-first EMACS="$(bootstrap_exe)"
 
+# The host rule only creates missing loaddefs.  A changed bootstrap
+# registry must also retire removed commands in existing editor dumps.
+$(lispsource)/loaddefs.el: $(lispsource)/ldefs-boot.el
+
 cmake-lisp.stamp: $(abs_top_builddir)/src/lisp.mk $(lisp) \
   $(lispsource)/international/charprop.el $(lispsource)/loaddefs.elc $(charsets)
 	@touch $@

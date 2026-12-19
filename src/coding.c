@@ -395,10 +395,6 @@ enum iso_code_class_type
 #define CODING_UTF_16_ENDIAN(coding)	\
   ((coding)->spec.utf_16.endian)
 
-#define CODING_UTF_16_SURROGATE(coding)	\
-  ((coding)->spec.utf_16.surrogate)
-
-
 /* CCL section */
 #define CODING_CCL_DECODER(coding)	\
   AREF (CODING_ID_ATTRS ((coding)->id), coding_attr_ccl_decoder)
@@ -1124,6 +1120,10 @@ decode_coding_utf_8 (struct coding_system *coding,
   int *charbuf_end = coding->charbuf + coding->charbuf_size;
   ptrdiff_t consumed_chars = 0, consumed_chars_base = 0;
   bool multibytep = coding->src_multibyte;
+  /* Only the internal string codec accepts extended Emacs characters.
+     Ordinary UTF-8 preserves malformed input as individual bytes.  */
+  bool extended = EQ (CODING_ATTR_BASE_NAME (CODING_ID_ATTRS (coding->id)),
+                      Qutf_8_emacs);
   enum utf_bom_type bom = CODING_UTF_8_BOM (coding);
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
@@ -1244,11 +1244,13 @@ decode_coding_utf_8 (struct coding_system *coding,
 		    {
 		    c = (((c1 & 0x7) << 18) | ((c2 & 0x3F) << 12)
 			 | ((c3 & 0x3F) << 6) | (c4 & 0x3F));
-		    if (c < 0x10000)
+		    if (c < 0x10000 || (!extended && c > MAX_UNICODE_CHAR))
 		      goto invalid_code;
 		    }
 		  else
 		    {
+		      if (!extended)
+			goto invalid_code;
 		      DECODE_BYTE (c5);
 		      if (c5 < 0 || ! UTF_8_EXTRA_OCTET_P (c5))
 			goto invalid_code;
@@ -1420,12 +1422,11 @@ decode_coding_utf_16 (struct coding_system *coding,
 {
   ptrdiff_t src = coding->consumed, src_end = coding->src_bytes, src_base;
   int *charbuf = coding->charbuf + coding->charbuf_used;
-  /* We may produce at most 3 chars in one loop.  */
-  int *charbuf_end = coding->charbuf + coding->charbuf_size - 2;
+  /* An invalid unit can produce two byte characters.  */
+  int *charbuf_end = coding->charbuf + coding->charbuf_size - 1;
   ptrdiff_t consumed_chars = 0, consumed_chars_base = 0;
   enum utf_bom_type bom = CODING_UTF_16_BOM (coding);
   enum utf_16_endian_type endian = CODING_UTF_16_ENDIAN (coding);
-  int surrogate = CODING_UTF_16_SURROGATE (coding);
   bool eol_dos
     = !inhibit_eol_conversion && EQ (CODING_ID_EOL_TYPE (coding->id), Qdos);
 
@@ -1481,39 +1482,43 @@ decode_coding_utf_16 (struct coding_system *coding,
       c = (endian == utf_16_big_endian
 	   ? ((c1 << 8) | c2) : ((c2 << 8) | c1));
 
-      if (surrogate)
-	{
-	  if (! UTF_16_LOW_SURROGATE_P (c))
-	    {
-	      if (endian == utf_16_big_endian)
-		c1 = surrogate >> 8, c2 = surrogate & 0xFF;
-	      else
-		c1 = surrogate & 0xFF, c2 = surrogate >> 8;
-	      *charbuf++ = c1;
-	      *charbuf++ = c2;
-	      if (UTF_16_HIGH_SURROGATE_P (c))
-		CODING_UTF_16_SURROGATE (coding) = surrogate = c;
-	      else
-		*charbuf++ = c;
-	    }
-	  else
-	    {
-	      c = ((surrogate - 0xD800) << 10) | (c - 0xDC00);
-	      CODING_UTF_16_SURROGATE (coding) = surrogate = 0;
-	      *charbuf++ = 0x10000 + c;
-	    }
-	}
-      else
-	{
-	  if (UTF_16_HIGH_SURROGATE_P (c))
-	    CODING_UTF_16_SURROGATE (coding) = surrogate = c;
-	  else
-	    {
-	      if (eol_dos && hold_final_cr (coding, c, src_end - src, 2))
-                goto no_more_source;
-              *charbuf++ = c;
-	    }
-	}
+      if (UTF_16_HIGH_SURROGATE_P (c))
+        {
+          /* Commit both units together.  On a split pair leave the high
+             unit in the caller's pending input, like a split UTF-8 lead.
+             Lookahead cannot consume the next independent character.  */
+          ptrdiff_t look = src;
+          int a = look < src_end ? input_next (input, &look, true) : -1;
+          int b = a >= 0 && look < src_end ? input_next (input, &look, true) : -1;
+          if (a >= 0 && b >= 0)
+            {
+              int low = endian == utf_16_big_endian ? (a << 8) | b : (b << 8) | a;
+              if (UTF_16_LOW_SURROGATE_P (low))
+                {
+                  *charbuf++ = surrogates_to_codepoint (low, c);
+                  consumed_chars += 2;
+                  src = look;
+                  continue;
+                }
+            }
+          else if (look == src_end && !(coding->mode & CODING_MODE_LAST_BLOCK))
+            {
+              record_conversion_result (coding, CODING_RESULT_INSUFFICIENT_SRC);
+              goto no_more_source;
+            }
+        }
+      else if (!UTF_16_LOW_SURROGATE_P (c))
+        {
+          if (eol_dos && hold_final_cr (coding, c, src_end - src, 2))
+            goto no_more_source;
+          *charbuf++ = c;
+          continue;
+        }
+
+      /* Expose an unpaired unit in its original byte order, including
+         a terminal high surrogate.  Never emit a non-scalar character.  */
+      *charbuf++ = ASCII_CHAR_P (c1) ? c1 : BYTE8_TO_CHAR (c1);
+      *charbuf++ = ASCII_CHAR_P (c2) ? c2 : BYTE8_TO_CHAR (c2);
     }
 
  no_more_source:
@@ -2752,7 +2757,13 @@ detect_coding_iso_2022 (struct coding_system *coding,
       Lisp_Object attrs, val;
 
       if (this->id < 0)
-	continue;
+        {
+          /* The ISO detector reports several categories together.  An
+             unregistered category must never contribute a negative ID.  */
+          rejected |= 1 << i;
+          this->max_charset_id = -1;
+          continue;
+        }
       attrs = CODING_ID_ATTRS (this->id);
       if (CODING_ISO_FLAGS (this) & CODING_ISO_FLAG_FULL_SUPPORT
 	  && ! EQ (CODING_ATTR_CHARSET_LIST (attrs), Viso_2022_charset_list))
@@ -5443,7 +5454,6 @@ setup_coding_system (Lisp_Object coding_system, struct coding_system *coding)
       val = AREF (attrs, coding_attr_utf_16_endian);
       CODING_UTF_16_ENDIAN (coding) = (EQ (val, Qbig) ? utf_16_big_endian
 				       : utf_16_little_endian);
-      CODING_UTF_16_SURROGATE (coding) = 0;
       coding->detector = detect_coding_utf_16;
       coding->decoder = decode_coding_utf_16;
       coding->encoder = encode_coding_utf_16;
@@ -8216,7 +8226,6 @@ coding_can_read_utf16 (struct coding_system *coding)
 {
   Lisp_Object attrs = CODING_ID_ATTRS (coding->id);
   return (coding->decoder == decode_coding_utf_16
-          && !CODING_UTF_16_SURROGATE (coding)
           && !CODING_FOR_UNIBYTE (coding)
           && NILP (CODING_ATTR_POST_READ (attrs))
           && NILP (get_translation_table (attrs, false, NULL)));
@@ -9826,7 +9835,8 @@ detect_coding_input (struct detection_input input, ptrdiff_t src_chars,
 	      if (detect_info.found & (1 << category))
 		{
 		  id = coding_categories[category].id;
-		  val = Fcons (make_fixnum (id), val);
+                  if (id >= 0)
+                    val = Fcons (make_fixnum (id), val);
 		}
 	    }
 	  detect_info.found |= found;

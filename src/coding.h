@@ -378,7 +378,6 @@ struct utf_16_spec
 {
   enum utf_bom_type bom;
   enum utf_16_endian_type endian;
-  int surrogate;
 };
 
 struct coding_detection_info

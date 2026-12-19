@@ -2424,10 +2424,11 @@ print_object (Lisp_Object obj, Lisp_Object printcharfun, bool escapeflag)
 		  need_nonhex = false;
 		}
 	      else if (multibyte
-		       && ! ASCII_CHAR_P (c) && print_escape_multibyte)
+		       && ! ASCII_CHAR_P (c)
+                       && (print_escape_multibyte || !unicode_scalar_p (c)))
 		{
-		  /* When requested, print multibyte chars using
-		     hex escapes.  */
+                  /* Lisp strings can hold extended codes that cannot
+                     be inserted literally into the compiler output.  */
 		  char outbuf[sizeof "\\x" + INT_STRLEN_BOUND (c)];
 		  int len = sprintf (outbuf, "\\x%04x", c + 0u);
 		  strout (outbuf, len, len, printcharfun);

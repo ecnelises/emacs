@@ -51,6 +51,12 @@ enum { MAX_CHAR = 0x3FFFFF };
 /* Maximum Unicode character code.  */
 enum { MAX_UNICODE_CHAR = 0x10FFFF };
 
+INLINE bool
+unicode_scalar_p (int c)
+{
+  return (unsigned) c <= MAX_UNICODE_CHAR && !(c >= 0xd800 && c <= 0xdfff);
+}
+
 /* Maximum N-byte character codes.  */
 enum { MAX_1_BYTE_CHAR = 0x7F };
 enum { MAX_2_BYTE_CHAR = 0x7FF };

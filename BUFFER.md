@@ -11,18 +11,21 @@ the C++ buffer use the same leaf, index and edit implementation in
 
 The editor has one publication rule for splices. A complete candidate
 supplies its own lengths and replaces the previous raw view. With no
-candidate, the writer stages bytes in a raw view. In both cases the
-editor updates point, markers, undo and change hooks. Decoders insert
+candidate, only an unindexed writer or bootstrap can stage a raw splice.
+In both cases the editor updates point, markers, undo and change hooks. Decoders insert
 at the view's point and leave it before the inserted text. Case maps,
 translations, substitutions and transpositions have no second copy
 step. Reacquire native pointers after publishing a version.
 
 The private mapped allocator for large raw views is independent of
 Rope ownership. [Binary views](#editing-binary-views) share the directory.
-Fresh unibyte buffers start on that same directory. Non-Unicode Emacs
-characters and unindexed input can still use raw writers. A request for a legacy address can still
-materialize the whole buffer. The editor no longer selects a different
-publication path based on its allocator or byte-combining debug flags.
+Fresh unibyte buffers start on that same directory. A request for a
+legacy address can still materialize the whole buffer. Once initialized,
+`prepare_unindexed_write` and `reserve_unindexed_splice` reject a live
+text or binary root before reserving writable space. Conversion failure
+cannot silently demote an indexed document through these entry points.
+The editor no longer selects a different publication path based on
+its allocator or byte-combining debug flags.
 
 For a regression check run the Terminal editor with
 `-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-direct-splice 100)'`.
@@ -426,6 +429,30 @@ For 2,000 raw fallback pairs they were 8.66 ms and 4.55 ms. Sample
 counts differ across paths. The indexed result shows no speedup.
 The editor test also checks narrowing, insertion affinity, split
 surrogate rejection and retention of the deferred view.
+
+## Indexed character writes
+
+A multibyte root accepts Unicode scalars and Emacs byte escapes.
+Only a scalar-only accessible range can be exported as a Unicode
+snapshot. Binary views use byte coordinates. Earlier measurements of
+fallback writes below describe the builds measured at the time.
+
+The four variadic Elisp insertion primitives check arguments after the
+first before publishing a prefix into indexed text. ASCII and unibyte
+strings need no scan. Other tail strings use the core UTF-8 validator,
+then check individual characters if byte escapes are possible. This
+adds a pass over multibyte tails. A single large string still goes
+directly to the splice. Hooks can change the destination or arguments,
+so the writer must still validate at publication. Use a snapshot
+transaction when the whole operation must roll back on hook failure.
+
+The ordinary UTF-8 decoder exposes invalid octets individually. The
+streaming UTF-16 decoder consumes a surrogate pair together, retaining
+partial input between reads. An isolated unit yields its original two
+bytes in wire order. ASCII bytes become ordinary characters, so saving
+this decoded text as UTF-16 cannot guarantee a byte-for-byte copy.
+Use binary I/O for that. Strict asynchronous file visits can reject
+malformed input. See [migration](EVOLUTION.md#extension-migration).
 
 ## Live views
 
@@ -934,9 +961,8 @@ mapping. It validates changed runs and shares untouched pages, just
 like the Unicode mapper. Only the private variant accepts byte escapes.
 The undo comparison reads the same immutable input as the mapper.
 The incremental path acquires a new storage reader after each change
-so an after-change function can observe intermediate text. Pinned
-mixed input and characters outside Unicode and byte escapes can still
-require the writable layout.
+so an after-change function can observe intermediate text.
+Pinned unindexed input can still require the writable layout.
 
 On this Mac, three trials per row translated two 汉 characters around
 an ASCII interior with one escaped 255 at its midpoint. Profiling and
@@ -2731,9 +2757,9 @@ core call. Multibyte input is validated across the split. Binary input
 expands high bytes into escapes in blocks of at most 16 KiB. The core
 checks the character and storage byte counts before publication.
 Staged conversions can use the same path for a multibyte destination.
-Pinned writable layouts, unindexed destinations and Emacs characters
-outside Unicode and byte escapes can still require the raw writer.
-Binary destinations still use contiguous storage.
+Unindexed destinations can still require the raw writer.
+See [binary copies](#copying-characters-into-binary-rope-buffers)
+for the current binary destination path.
 
 When two views share text, insertion can split an interval inside the
 source range or move it before the copy. The editor captures the selected

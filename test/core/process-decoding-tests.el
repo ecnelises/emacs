@@ -62,6 +62,15 @@
           (core-process-check-blocks
            coding custom (mapcar #'unibyte-string (string-to-list bytes)) text))))))
 
+(ert-deftest core-process-malformed-utf16 ()
+  (dolist (custom '(nil t))
+    (let ((high (unibyte-string #xd8 0)))
+      (dolist (tail (list "" (unibyte-string 0 ?A 0 ?B)))
+        (core-process-check-blocks
+         'utf-16be-unix custom
+         (mapcar #'unibyte-string (string-to-list (concat high tail)))
+         (concat (string-to-multibyte high) (if (zerop (length tail)) "" "AB")))))))
+
 (ert-deftest core-process-incomplete-eof ()
   (dolist (custom '(nil t))
     (let ((bytes (unibyte-string ?a #xf0 #xa0)))

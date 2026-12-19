@@ -4790,10 +4790,22 @@ buffer_unindexed_run (struct buffer *b, ptrdiff_t byte,
   return base + (byte - BEG_BYTE) + (left ? 0 : BUF_GAP_SIZE (b));
 }
 
+/* A failed text conversion must never turn an indexed document into
+   a writable contiguous copy.  Dump construction still stages raw text
+   before private versions can be published.  */
+static void
+require_unindexed_storage (void)
+{
+  if (initialized && (buffer_storage_rope (current_buffer)
+                      || buffer_binary_rope (current_buffer)))
+    error ("Indexed text requires Unicode scalar values or raw byte escapes");
+}
+
 void
 prepare_unindexed_write (void)
 {
   check_buffer_writer ();
+  require_unindexed_storage ();
   materialize_buffer_view (current_buffer);
 }
 
@@ -5146,6 +5158,7 @@ detach_dumped_text (void)
 void
 reserve_unindexed_splice (struct buffer_splice edit)
 {
+  require_unindexed_storage ();
   prepare_edit_space (edit.from_byte, edit.to_byte, edit.bytes);
 }
 

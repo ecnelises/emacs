@@ -19114,10 +19114,6 @@ for more information.
 "
 
 (fn FROM TO)")
-(autoload 'indian-2-column-to-ucs-region "ind-util"
-"Convert old Emacs Devanagari characters to UCS.
-
-(fn FROM TO)" t)
 (register-definition-prefixes "ind-util" '("combinatorial" "indian-" "is13194-"))
 
 

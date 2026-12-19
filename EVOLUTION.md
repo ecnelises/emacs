@@ -2046,6 +2046,25 @@ Lisp_Object has the same representation as a native pointer.
 
 ## Extension migration
 
+Indexed multibyte buffers reject lone surrogates and extended Emacs
+characters outside Unicode except raw byte escapes. `characterp` alone
+does not guarantee insertability. Decode valid UTF-16 pairs together.
+For arbitrary octets use a unibyte buffer or insert
+`(decode-coding-string bytes 'no-conversion)`. Keep private identifiers
+as integers or escaped Lisp literals such as `"\x110000"`. Use `prin1`
+to serialize those strings, since literal insertion can fail.
+The internal `utf-8-emacs` string codec still handles extended codes.
+Use Unicode text for public snapshots and Chez edits. The Scheme wire
+format and character offsets are unchanged.
+
+Remove bindings to `indian-2-column-to-ucs-region` and references to
+its private conversion tables. Convert old two-column Emacs data to
+Unicode with the old editor before upgrading. For actual ISCII
+Devanagari bytes use `(decode-coding-string bytes 'devanagari)` and
+`(encode-coding-string text 'devanagari)`. Rebuild each preset so
+changes to `ldefs-boot.el` refresh the generated autoloads and dump.
+
+
 The public module ABI and existing hook signatures are unchanged.
 Rebuild the editor, portable dump and bundled Lisp together after the
 buffer layout change. Private `cf-emacs--snapshot-cache` and the private
