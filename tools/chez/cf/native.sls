@@ -191,6 +191,33 @@
       (define (selection)
         (ready)
         (values (point (vector-ref (car current) focus)) (vector-ref (cdr current) focus)))
+      ;; Opening is not an edit. Give every undo and redo frame its own
+      ;; cursor over the same initial rope, publishing only after allocation.
+      (define (append-buffer! s)
+        (when (>= count 16) (error 'native "Workspace limit is 16 buffers"))
+        (let* ((frames (list->vector (cons current (append past future))))
+               (base (check (create s))) (added #f))
+          (dynamic-wind
+            void
+            (lambda ()
+              (set! added (allocate frames (lambda (_) (branch base))))
+              (let ((expanded
+                     (vector-map
+                       (lambda (frame d)
+                         (cons (vector-append (car frame) (vector d))
+                               (vector-append (cdr frame) '#(#f))))
+                       frames added)))
+                (vector-for-each
+                  (lambda (frame next)
+                    (set-car! frame (car next))
+                    (set-cdr! frame (cdr next)))
+                  frames expanded)
+                (set! added #f)
+                (set! count (+ count 1))
+                (- count 1)))
+            (lambda ()
+              (release base)
+              (when added (vector-for-each release added))))))
       ;; Look up the live draft on every query. Do not expose a foreign
       ;; address to the front end, even across undo and buffer switches.
       (define (view op . args)
@@ -207,6 +234,7 @@
                                          (vector (vector 0 (size d) s)))
                          (vector (string-length s) '#() 0))))
                args))
+            ((append) (append-buffer! (car args)))
             ((commands) (set! handlers (car args)))
             ((stamp) (stamp (vector-ref (car current) (car args))))
             ((size) (size d))
