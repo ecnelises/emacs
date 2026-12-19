@@ -925,12 +925,17 @@ post_key (emacs_env *env, ptrdiff_t nargs, emacs_value *args, void *data)
       }
   if (!window)
     return env->intern (env, "nil");
+  // Optional ASCII code and Command flag for isolated shortcut tests.
+  unichar ch = nargs ? env->extract_integer (env, args[0]) : 'a';
+  NSString *text = [NSString stringWithCharacters:&ch length:1];
+  NSEventModifierFlags flags = nargs > 1 && env->is_not_nil (env, args[1])
+    ? NSEventModifierFlagCommand : 0;
   NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown
-                                  location:NSZeroPoint modifierFlags:0
+                                  location:NSZeroPoint modifierFlags:flags
                                  timestamp:[[NSProcessInfo processInfo] systemUptime]
                               windowNumber:[window windowNumber] context:nil
-                                characters:@"a" charactersIgnoringModifiers:@"a"
-                                 isARepeat:NO keyCode:0];
+                                characters:text charactersIgnoringModifiers:text
+                                 isARepeat:NO keyCode:(ch == 'd' ? 2 : ch == '/' ? 44 : ch == 'l' ? 37 : 0)];
   [NSApp postEvent:key atStart:NO];
   return env->intern (env, "t");
 }
@@ -945,7 +950,7 @@ emacs_module_init (struct emacs_runtime *runtime)
   };
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-post-key");
-  args[1] = env->make_function (env, 0, 0, post_key,
+  args[1] = env->make_function (env, 0, 2, post_key,
                                 "Queue a local key event in the isolated test window.", NULL);
   env->funcall (env, env->intern (env, "fset"), 2, args);
   args[0] = env->intern (env, "core-cocoa-set-appearance");
