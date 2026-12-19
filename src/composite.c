@@ -981,6 +981,55 @@ static Lisp_Object composition_get_gstring_at (Lisp_Object, Lisp_Object,
                                                Lisp_Object, Lisp_Object,
                                                ptrdiff_t);
 
+/* A freshly filled terminal string already maps each spacing glyph
+   to its own character.  Both the normal terminal algorithm and its
+   unsupported-charset fallback leave that layout unchanged.  */
+static bool
+terminal_spacing_glyphs_p (Lisp_Object gstring)
+{
+  for (ptrdiff_t i = 0; i < LGSTRING_CHAR_LEN (gstring); ++i)
+    if (LGLYPH_WIDTH (LGSTRING_GLYPH (gstring, i)) <= 0)
+      return false;
+  return true;
+}
+
+DEFUN ("compose-gstring-for-terminal", Fcompose_gstring_for_terminal,
+       Scompose_gstring_for_terminal, 2, 2, 0,
+       doc: /* Compose glyph-string GSTRING for terminal display.
+Non-spacing characters combine with their base character or a
+prepended space.  DIRECTION is ignored on terminals.  */)
+  (Lisp_Object gstring, Lisp_Object direction)
+{
+  /* A direct caller can supply an already modified glyph string.  */
+  return calln (Qcomposition__shape_terminal, gstring, direction);
+}
+
+DEFUN ("auto-compose-chars", Fauto_compose_chars, Sauto_compose_chars, 6, 6, 0,
+       doc: /* Compose characters from FROM to TO using FUNC.
+FUNC receives the glyph string and DIRECTION.  A graphical FONT-OBJECT
+selects FUNC, otherwise use `compose-gstring-for-terminal'.
+STRING supplies the text, or nil for the current buffer.
+This is the default value of `auto-composition-function'.  */)
+  (Lisp_Object func, Lisp_Object from, Lisp_Object to, Lisp_Object font_object,
+   Lisp_Object string, Lisp_Object direction)
+{
+  Lisp_Object gstring = calln (Qcomposition_get_gstring, from, to, font_object,
+                               string);
+  if (!NILP (Faref (gstring, make_fixnum (1))))
+    return gstring;
+  return calln (FONT_OBJECT_P (font_object) ? func : Qcompose_gstring_for_terminal,
+                gstring, direction);
+}
+
+static bool default_composition_builder_p (void);
+
+static bool
+default_terminal_shaper_p (void)
+{
+  Lisp_Object fn = Fsymbol_function (Qcompose_gstring_for_terminal);
+  return SUBRP (fn) && XSUBR (fn) == &Scompose_gstring_for_terminal.s;
+}
+
 /* Try to compose the characters at CHARPOS according to composition
    rule RULE ([PATTERN PREV-CHARS FUNC]).  LIMIT limits the characters
    to compose.  STRING, if not nil, is a target string.  WIN is a
@@ -1046,13 +1095,23 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
       if (utf8_terminal_p (XFRAME (win->frame)) && shape_tty_emoji (lgstring))
         return unbind_to (count, lgstring);
 #endif
-      /* Save point as marker before calling out to lisp.  */
+      /* The default dispatcher would rebuild the glyph string we just
+         filled.  Reuse it only if neither entry point has been replaced
+         or advised.  All custom callbacks still receive six arguments.  */
+      bool prepared = default_composition_builder_p ();
+      Lisp_Object shaper = FONT_OBJECT_P (font_object)
+        ? AREF (rule, 2) : Qcompose_gstring_for_terminal;
+      if (prepared && !FONT_OBJECT_P (font_object)
+          && default_terminal_shaper_p () && EQ (lgstring, gstring_work)
+          && terminal_spacing_glyphs_p (lgstring))
+        return unbind_to (count, lgstring);
       if (NILP (string))
-	record_unwind_protect (restore_point_unwind,
-			       build_marker (current_buffer, pt, pt_byte));
-      lgstring = safe_calln (Vauto_composition_function, AREF (rule, 2),
-			    pos, make_fixnum (to), font_object, string,
-			    direction);
+        record_unwind_protect (restore_point_unwind,
+                               build_marker (current_buffer, pt, pt_byte));
+      lgstring = prepared
+        ? safe_calln (shaper, lgstring, direction)
+        : safe_calln (Vauto_composition_function, AREF (rule, 2),
+                      pos, make_fixnum (to), font_object, string, direction);
     }
   return unbind_to (count, lgstring);
 }
@@ -1697,16 +1756,25 @@ composition_pair (Lisp_Object rules, const unsigned char *p, int width, int next
   return s != end ? PAIR_UNKNOWN : matches ? PAIR_MATCH : PAIR_MISS;
 }
 
-/* The prefix scan runs no Lisp.  Remember one verified native pair
+/* The prefix scan runs no Lisp.  Remember one verified terminal pair
    until the scan ends, including its exact rule list.  */
-struct native_pair
+struct terminal_pair
 {
   int base, tail;
   Lisp_Object rules;
 };
 
+#ifdef EMACS_CORE
+static bool
+terminal_spacing_char_p (int c)
+{
+  Lisp_Object width = CHAR_TABLE_REF (Vchar_width_table, c);
+  return FIXNUMP (width) && XFIXNUM (width) > 0;
+}
+#endif
+
 static enum pair_result
-composition_prefix_pair (struct native_pair *cached, struct window *w,
+composition_prefix_pair (struct terminal_pair *cached, struct window *w,
                          Lisp_Object rules, const unsigned char *p, int width,
                          int c, int next)
 {
@@ -1718,11 +1786,18 @@ composition_prefix_pair (struct native_pair *cached, struct window *w,
   if (result != PAIR_MATCH)
     return result;
 #ifdef EMACS_CORE
+  struct frame *frame = XFRAME (w->frame);
+  if (FRAME_WINDOW_P (frame) || !char_composable_p (c) || !char_composable_p (next))
+    return PAIR_UNKNOWN;
   unsigned pair[] = { c, next };
-  if (utf8_terminal_p (XFRAME (w->frame)) && char_composable_p (c)
-      && char_composable_p (next) && emacs_tty_emoji_length (pair, 2) == 2)
+  bool native = (utf8_terminal_p (frame)
+                 && emacs_tty_emoji_length (pair, 2) == 2);
+  /* A default terminal pair of spacing characters needs no callback
+     either.  Consult the live width table, including buffer overrides.  */
+  if (native || (default_composition_builder_p () && default_terminal_shaper_p ()
+                 && terminal_spacing_char_p (c) && terminal_spacing_char_p (next)))
     {
-      *cached = (struct native_pair) { c, next, rules };
+      *cached = (struct terminal_pair) { c, next, rules };
       return PAIR_MATCH;
     }
 #endif
@@ -1768,7 +1843,7 @@ composition_scan_rules (struct composition_rules *scan, int c)
 }
 
 /* Check the live table, including inherited rules, on each point query.
-   No Lisp runs during this scan.  Only native terminal pairs can be
+   No Lisp runs during this scan.  Only verified terminal pairs can be
    consumed without calling the shaper.  A pair may straddle two runs.  */
 static ptrdiff_t
 composition_rewind_limit (struct text_reader *reader, ptrdiff_t head,
@@ -1776,7 +1851,7 @@ composition_rewind_limit (struct text_reader *reader, ptrdiff_t head,
 {
   ptrdiff_t pos = head, last_pair = -1;
   struct composition_rules scan = { .table = Vcomposition_function_table };
-  struct native_pair cached = { -1, -1, Qnil };
+  struct terminal_pair cached = { -1, -1, Qnil };
   for (ptrdiff_t byte = CHAR_TO_BYTE (head); byte < end; )
     {
       const unsigned char *p = text_reader_at (reader, byte);
@@ -2275,6 +2350,17 @@ composition_get_gstring_at (Lisp_Object from, Lisp_Object to, Lisp_Object font_o
 }
 
 
+static bool
+default_composition_builder_p (void)
+{
+  if (!EQ (Vauto_composition_function, Qauto_compose_chars))
+    return false;
+  Lisp_Object dispatch = Fsymbol_function (Qauto_compose_chars);
+  Lisp_Object build = Fsymbol_function (Qcomposition_get_gstring);
+  return (SUBRP (dispatch) && XSUBR (dispatch) == &Sauto_compose_chars.s
+          && SUBRP (build) && XSUBR (build) == &Scomposition_get_gstring.s);
+}
+
 /* Emacs Lisp APIs.  */
 
 DEFUN ("compose-region-internal", Fcompose_region_internal,
@@ -2506,6 +2592,10 @@ The default value is the function `compose-chars-after'.  */);
   Vcompose_chars_after_function = intern_c_string ("compose-chars-after");
 
   DEFSYM (Qauto_composed, "auto-composed");
+  DEFSYM (Qauto_compose_chars, "auto-compose-chars");
+  DEFSYM (Qcomposition_get_gstring, "composition-get-gstring");
+  DEFSYM (Qcompose_gstring_for_terminal, "compose-gstring-for-terminal");
+  DEFSYM (Qcomposition__shape_terminal, "composition--shape-terminal");
 
   DEFVAR_LISP ("auto-composition-mode", Vauto_composition_mode,
 	       doc: /* Non-nil if Auto-Composition mode is enabled.
@@ -2588,6 +2678,8 @@ This list is auto-generated, you should not need to modify it.  */);
   defsubr (&Scompose_string_internal);
   defsubr (&Sfind_composition_internal);
   defsubr (&Scomposition_get_gstring);
+  defsubr (&Sauto_compose_chars);
+  defsubr (&Scompose_gstring_for_terminal);
   defsubr (&Sclear_composition_cache);
   defsubr (&Scomposition_sort_rules);
 }

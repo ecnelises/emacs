@@ -2052,6 +2052,15 @@ Lisp_Object has the same representation as a native pointer.
 
 ## Extension migration
 
+Rebuild both editors, dumps and `lisp/composite.elc` together for
+[prepared glyph strings](#reusing-prepared-glyph-strings).
+`auto-compose-chars` and `compose-gstring-for-terminal` are now built-in
+functions with their existing signatures. Keep calling or advising the
+public names. Use `functionp` instead of assuming their definitions
+are byte-code objects. For a custom dispatcher, set the buffer-local
+`auto-composition-function` to a six-argument function. Scheme bindings
+are unchanged.
+
 Indexed multibyte buffers reject lone surrogates and extended Emacs
 characters outside Unicode except raw byte escapes. `characterp` alone
 does not guarantee insertability. Decode valid UTF-16 pairs together.
@@ -7557,6 +7566,52 @@ processes per version in ABBAAB order. For 中文👋🏽文字, Cocoa took
 17.239 → 16.699 ms. The unmatched 👋 control took 0.903 → 0.960 ms.
 The warmup ran one shaping callback for a matching sample on Cocoa
 and 320 in batch. No Elisp or Scheme migration is required.
+
+### Reusing prepared glyph strings
+
+On a cache miss the editor already has a filled glyph string before
+it calls the default six-argument dispatcher. The default path now
+passes that object directly to the two-argument shaper. Graphical
+font selection still runs per candidate. Point and match data remain
+protected across Lisp calls. A custom dispatcher receives all six
+arguments. Replacing or advising the dispatcher or glyph builder
+restores the full dispatch path.
+
+On a terminal, fresh glyphs with positive widths already have the
+individual spans produced by both the ordinary and unsupported-charset
+paths. The default shaper can leave them alone. During a point query,
+the restricted pair scan can also skip earlier matches of this kind.
+It checks the live width table and the terminal shaper binding before
+doing so. A zero width, leading combining mark or custom terminal
+shaper still needs the normal dispatch. Native UTF-8 emoji handling
+keeps its existing precedence. No callback result is shared between
+queries.
+
+Compare 475be4c9933 with this change using the two drivers below.
+Cocoa ran the query driver in a graphical frame. The figures are
+median milliseconds from three macOS arm64 processes per version in
+ABBAAB order. The callback counter wraps the dispatcher during warmup
+only. Timed queries use the original binding.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+  -f core-benchmark-composition-queries -f core-benchmark-composition
+```
+
+| Repeated sample | Batch, 100 queries | Cocoa, 100 queries | Batch, 400 commands |
+| --- | ---: | ---: | ---: |
+| 中文👋🏽文字 | 17.917 → 2.333 | 16.960 → 16.722 | 1169.602 → 37.631 |
+| 中文👍🏾文字 | 16.281 → 0.583 | 15.900 → 15.769 | — |
+| 中文é文字 | 16.627 → 13.168 | 10.962 → 10.849 | — |
+| 中文👨‍👩‍👧文字 | 31.024 → 25.920 | 24.707 → 24.775 | — |
+| 中文👋文字 | 0.989 → 0.992 | 0.928 → 0.996 | 77.259 → 77.318 |
+| Chinese, Latin and digits | — | — | 27.176 → 25.982 |
+| Varied Han and Latin | — | — | 26.515 → 26.826 |
+
+Cocoa already reused shaped glyphs for these samples. Its timings
+changed little. The large reduction applies to batch editing of
+repeated pairs. It does not establish graphical latency or a further
+speedup for the interactive terminal's native UTF-8 emoji path.
 
 ### GC pause accounting and block sweeping
 

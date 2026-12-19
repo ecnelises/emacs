@@ -122,9 +122,11 @@ skips trigger-free prefixes during automatic composition.
 [Pair filtering](EVOLUTION.md#filtering-unmatched-composition-pairs)
 also skips provably unmatched triggers. The
 [interactive terminal probe](EVOLUTION.md#long-line-composition-in-an-interactive-terminal)
-covers native modifier pairs and varied Han text. Profile remaining
-Lisp callbacks and graphical shaping on long lines. Keep batch and
-interactive measurements separate, including first-use costs.
+covers native modifier pairs and varied Han text.
+[Prepared glyph strings](EVOLUTION.md#reusing-prepared-glyph-strings)
+reduce duplicate dispatch and terminal shaping. Profile per-candidate
+font selection and cache hits on Cocoa, especially joined sequences.
+Keep batch and interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.
    Share scene semantics across backends. Keep live Lisp objects off

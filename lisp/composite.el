@@ -795,7 +795,7 @@ All non-spacing characters have this function in
          (vector "[1-9][0-9]\u2044[0-9]+" 2 'font-shape-gstring)
          (vector "[1-9]\u2044[0-9]+" 1 'font-shape-gstring))))
 
-(defun compose-gstring-for-terminal (gstring _direction)
+(defun composition--shape-terminal (gstring _direction)
   "Compose glyph-string GSTRING for terminal display.
 Non-spacing characters are composed with the preceding base
 character.  If the preceding character is not a base character,
@@ -881,29 +881,6 @@ and the second is a glyph for a variation selector."
 (let ((elt '([".." 1 compose-gstring-for-variation-glyph])))
   (set-char-table-range composition-function-table '(#xFE00 . #xFE0D) elt)
   (set-char-table-range composition-function-table '(#xE0100 . #xE01EF) elt))
-
-(defun auto-compose-chars (func from to font-object string direction)
-  "Compose the characters at FROM by FUNC.
-FUNC is called with two arguments: GSTRING, which is built for
-characters in the region FROM (inclusive) and TO (exclusive);
-and DIRECTION, which is the bidi directionality of the characters.
-
-If the character are composed on a graphic display, FONT-OBJECT
-is a font to use.  Otherwise, FONT-OBJECT is nil, and the function
-`compose-gstring-for-terminal' is used instead of FUNC.
-
-If STRING is non-nil, it is a string, and FROM and TO are indices
-into the string.  In that case, compose characters in the string.
-
-The value is a gstring containing information for shaping the characters.
-
-This function is the default value of `auto-composition-function' (which see)."
-  (let ((gstring (composition-get-gstring from to font-object string)))
-    (if (lgstring-shaped-p gstring)
-	gstring
-      (or (fontp font-object 'font-object)
-	  (setq func 'compose-gstring-for-terminal))
-      (funcall func gstring direction))))
 
 (put 'auto-composition-mode 'permanent-local t)
 

@@ -250,6 +250,79 @@
           (find-composition 2)
           (should (equal (match-data t) (list 4 8 (current-buffer)))))))))
 
+(ert-deftest core-cjk-terminal-shaper-dispatch ()
+  (skip-unless (not (display-graphic-p)))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (let ((auto-composition-mode t)
+            (auto-composition-function 'auto-compose-chars)
+            (composition-function-table (make-char-table nil)))
+        (insert (apply #'concat (make-list 64 "界丁")))
+        (internal--buffer-snapshot)
+        (aset composition-function-table ?界 (list ["\\(?:界[丁一]\\)" 0 ignore]))
+        (let ((g (nth 2 (find-composition 128))))
+          (should (= (aref (aref g 2) 1) 0))
+          (should (= (aref (aref g 3) 0) 1)))
+        ;; Rebinding any dispatch stage must restore every callback.
+        (dolist (name '(auto-compose-chars composition-get-gstring
+                        compose-gstring-for-terminal))
+          (let ((fn (symbol-function name)) (calls 0))
+            (cl-letf (((symbol-function name)
+                       (lambda (&rest args)
+                         (cl-incf calls)
+                         (apply fn args))))
+              (should (equal (take 2 (find-composition 128)) '(127 129)))
+              (should (= calls 64)))))
+        ;; Changing the second width turns the same text into one cluster.
+        (let ((char-width-table (copy-sequence char-width-table)))
+          (aset char-width-table ?丁 0)
+          (let ((g (nth 2 (find-composition 128))))
+            (should (= (aref (aref g 2) 1) 1))
+            (should (= (aref (aref g 3) 0) 0))))
+        (should (internal--buffer-view-deferred-p t))))))
+
+(ert-deftest core-cjk-default-shaper-api ()
+  ;; Explicit terminal composition accepts string indices and nil direction.
+  (let ((g (auto-compose-chars #'ignore 0 2 nil "é" nil)))
+    (should (= (aref (aref g 2) 1) 1))
+    (should (= (aref (aref g 3) 0) 0)))
+  (let ((g (auto-compose-chars #'ignore 0 1 nil "́" nil)))
+    (should (= (aref (aref g 2) 2) ?\s))
+    (should (= (aref (aref g 3) 2) #x301))))
+
+(ert-deftest core-cjk-graphic-prepared-shaper ()
+  (skip-unless (display-graphic-p))
+  (save-window-excursion
+    (with-temp-buffer
+      (switch-to-buffer (current-buffer))
+      (insert "qaZ42")
+      (internal--buffer-snapshot)
+      (goto-char 1)
+      (let* ((auto-composition-mode t)
+             (auto-composition-function 'auto-compose-chars)
+             (composition-function-table (make-char-table nil))
+             (calls 0)
+             (shaper (lambda (glyphs direction)
+                       (when (and (null direction)
+                                  (fontp (aref (aref glyphs 0) 0) 'font-object)
+                                  (equal (cdr (append (aref glyphs 0) nil))
+                                         '(?a ?Z ?4)))
+                         (cl-incf calls))
+                       (goto-char (point-max))
+                       (string-match "inner" "inner")
+                       (garbage-collect)
+                       glyphs)))
+        (aset composition-function-table ?a (list (vector "aZ4" 0 shaper)))
+        (save-match-data
+          (string-match "outer" "xouter")
+          (let ((match (find-composition 3)))
+            (should (= calls 1))
+            (should (= (point) 1))
+            (should (equal (match-data) '(1 6)))
+            (should (equal (take 2 match) '(2 5)))))
+        (should (internal--buffer-view-deferred-p t))))))
+
 (ert-deftest core-cjk-pair-callbacks ()
   (save-window-excursion
     (with-temp-buffer
