@@ -94,4 +94,27 @@
       (unless (equal (buffer-string) (make-string 65536 ?界))
         (error "History failed to restore original CJK buffer")))))
 
+(defun core-benchmark-gc-churn (rounds)
+  "Fill and release the same holes before each collection."
+  (let* ((gc-cons-threshold most-positive-fixnum)
+         (jank-profiler-enabled t)
+         (size 65539)
+         (cells (make-vector size nil)))
+    (dotimes (i size) (aset cells i (cons i (+ i 0.25))))
+    (dotimes (i size) (unless (zerop (% i 8)) (aset cells i nil)))
+    (dotimes (_ 3) (garbage-collect))
+    (jank-profiler-reset)
+    (dotimes (round rounds)
+      (dotimes (i size)
+        (unless (zerop (% i 8))
+          (aset cells i (cons i (+ i 0.5)))))
+      (dotimes (i size)
+        (let ((cell (aref cells i)) (live (zerop (% i 8))))
+          (unless (and (eq (car cell) i)
+                       (= (cdr cell) (+ i (if live 0.25 0.5))))
+            (error "Damaged cell %d on round %d" i round))
+          (unless live (aset cells i nil))))
+      (garbage-collect))
+    (core-gc--report 'churn rounds '(gc-mark gc-sweep gc-sweep-conses gc-sweep-floats))))
+
 ;;; gc-benchmark.el ends here

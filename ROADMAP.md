@@ -182,8 +182,10 @@ and Clang checks cover selected interfaces. Extend root, barrier and
 lifetime checks through signals, QUIT, exceptions and nonlocal exits.
 [GC pause accounting](EVOLUTION.md#gc-pause-accounting-and-block-sweeping)
 now includes undo compaction and separates mark roots and sweep blocks.
-Profile sparse free-list rebuilding and application workloads next.
-The one-in-eight survival probe still regresses in median sweep time.
+[Free-list reuse](EVOLUTION.md#reusing-free-lists-across-collections)
+reduced the median sweep for stable sparse blocks. Repeated allocation
+in the same holes still requires rebuilding. Compare allocation cost
+and live heap size in sustained sessions with frequent edits.
 Keep [Chez](EVOLUTION.md#chez-scripts) external until Elisp and Scheme
 share buffer, window, process, filesystem and transaction contracts with
 tested startup, cancellation and error semantics. No LLVM compiler rewrite.

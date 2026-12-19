@@ -84,6 +84,33 @@
       (should (eq slots (cdr (aref shared 4095))))
       (should (eq shared (aref (aref shared 4096) 0))))))
 
+(ert-deftest alloc-tests-free-run-invalidation ()
+  ;; Reoccupy a free block and drop those objects before the next GC.
+  ;; Its mark bits can be unchanged even though its links were overwritten.
+  (let* ((n 32771) (roots (make-vector n nil))
+         (gc-cons-threshold most-positive-fixnum))
+    (dotimes (i n) (aset roots i (cons i (+ i 0.25))))
+    (dotimes (i n) (unless (zerop (% i 8)) (aset roots i nil)))
+    (dotimes (_ 3) (garbage-collect))
+    (dotimes (round 3)
+      (dotimes (i n)
+        (unless (aref roots i)
+          (aset roots i (cons i (+ i 0.5)))))
+      (dotimes (i n)
+        (let ((cell (aref roots i)) (live (zerop (% i 8))))
+          (unless (and (eq (car cell) i)
+                       (= (cdr cell) (+ i (if live 0.25 0.5))))
+            (ert-fail (list round i cell)))
+          (unless live (aset roots i nil))))
+      (garbage-collect))
+    ;; Change marks without first taking any of the cached holes.
+    (dotimes (i n) (when (= (% i 16) 8) (aset roots i nil)))
+    (dotimes (_ 2) (garbage-collect))
+    (dotimes (i n)
+      (when (zerop (% i 16))
+        (unless (= (cdr (aref roots i)) (+ i 0.25))
+          (ert-fail (list 'lost-root i)))))))
+
 (ert-deftest finalizer-object-type ()
   (should (equal (type-of (make-finalizer #'ignore)) 'finalizer)))
 

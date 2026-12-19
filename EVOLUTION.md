@@ -7481,6 +7481,45 @@ one-in-eight case regressed in median sweep and P95 mark time. The undo
 probe restores and checks the entire original buffer. The older binary
 has no pause event. Adding independent percentiles would misstate it.
 
+### Reusing free lists across collections
+
+A complete cons or float block retains its previous mark bitmap and
+the head, tail and length of its local free list. When every bit still
+matches, the sweep reconnects the tail to the preceding list and clears
+the marks. Comparing only the population count would miss changes in
+which objects survived. A pop or explicit cons release invalidates the
+cached links even if the next collection sees exactly the old bitmap.
+A partially allocated block always takes the ordinary sweep path.
+
+Each block reserves another bit per cell plus the three indices and
+padding. This slightly reduces the number of objects per fixed-size
+block. No Lisp objects are retained by these indices. The conservative
+root checks, block release threshold and free-list order are unchanged.
+No Elisp or Scheme migration is required.
+
+Compare aebfdaa9b69 with this change using the same updated driver.
+Each process runs both probes in order. These macOS arm64 Terminal
+measurements are medians of three process percentiles in ABBAAB order.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  --eval '(progn (core-benchmark-gc-blocks 60) (core-benchmark-gc-churn 20))'
+```
+
+| Live pairs | Sweep P50 ms | Sweep P95 ms | GC pause P95 ms |
+| --- | ---: | ---: | ---: |
+| All | 0.296 → 0.025 | 0.318 → 0.041 | 5.978 → 5.982 |
+| Every second | 0.423 → 0.023 | 0.463 → 0.029 | 4.073 → 3.716 |
+| Every eighth | 0.950 → 0.027 | 1.115 → 0.038 | 4.667 → 3.623 |
+| Refill and drop | 0.849 → 0.846 | 0.950 → 0.921 | 4.404 → 4.252 |
+
+The last row keeps every eighth entry of a 65,539-slot vector, fills
+the holes with fresh conses and floats, verifies all values and drops
+the temporary references before each GC. Its median sweep time barely
+changed. Even when the measured graph is fully live, other blocks in
+the process can contain reusable holes. These figures include the
+entire editor heap. They exclude the time spent allocating the graph.
+
 ### Reducing GC mark stack traffic
 
 The collector skips runs of fixnums and nil in array entries while

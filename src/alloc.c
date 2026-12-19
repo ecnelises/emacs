@@ -2380,11 +2380,18 @@ pin_string (Lisp_Object string)
    by GC are put on a free list to be reallocated before allocating
    any new float cells from the latest float_block.  */
 
-#define FLOAT_BLOCK_SIZE					\
-  (((BLOCK_BYTES - sizeof (struct float_block *)		\
-     /* The compiler might add padding at the end.  */		\
-     - (sizeof (struct Lisp_Float) - sizeof (bits_word))) * CHAR_BIT) \
-   / (sizeof (struct Lisp_Float) * CHAR_BIT + 1))
+/* Only complete blocks may reuse their internal free-list links.
+   A pop invalidates the run even if the cell dies before the next GC.
+   Comparing every mark bit also covers conservative float roots.  */
+struct free_run
+{
+  uint16_t head, tail, count;
+};
+
+#define FLOAT_BLOCK_SIZE \
+  (((BLOCK_BYTES - sizeof (struct float_block *) - sizeof (struct free_run) \
+     - 2 * sizeof (bits_word)) * CHAR_BIT) \
+   / (sizeof (struct Lisp_Float) * CHAR_BIT + 2))
 
 #define GETMARKBIT(block,n)				\
   (((block)->gcmarkbits[(n) / BITS_PER_BITS_WORD]	\
@@ -2407,8 +2414,11 @@ struct float_block
   /* Place `floats' at the beginning, to ease up FLOAT_INDEX's job.  */
   struct Lisp_Float floats[FLOAT_BLOCK_SIZE];
   bits_word gcmarkbits[1 + FLOAT_BLOCK_SIZE / BITS_PER_BITS_WORD];
+  bits_word previous[1 + FLOAT_BLOCK_SIZE / BITS_PER_BITS_WORD];
+  struct free_run run;
   struct float_block *next;
 };
+static_assert (sizeof (struct float_block) <= BLOCK_BYTES);
 
 #define XFLOAT_MARKED_P(fptr) \
   GETMARKBIT (FLOAT_BLOCK (fptr), FLOAT_INDEX (fptr))
@@ -2457,6 +2467,7 @@ make_float (double float_value)
     {
       XSETFLOAT (val, float_free_list);
       ASAN_UNPOISON_FLOAT (float_free_list);
+      FLOAT_BLOCK (float_free_list)->run.count = 0;
       float_free_list = float_free_list->u.chain;
     }
   else
@@ -2467,6 +2478,7 @@ make_float (double float_value)
 	    = lisp_align_malloc (sizeof *new, MEM_TYPE_FLOAT);
 	  new->next = float_block;
 	  memset (new->gcmarkbits, 0, sizeof new->gcmarkbits);
+	  new->run.count = 0;
 	  ASAN_POISON_FLOAT_BLOCK (new);
 	  float_block = new;
 	  float_block_index = 0;
@@ -2494,11 +2506,10 @@ make_float (double float_value)
    GC are put on a free list to be reallocated before allocating
    any new cons cells from the latest cons_block.  */
 
-#define CONS_BLOCK_SIZE						\
-  (((BLOCK_BYTES - sizeof (struct cons_block *)			\
-     /* The compiler might add padding at the end.  */		\
-     - (sizeof (struct Lisp_Cons) - sizeof (bits_word))) * CHAR_BIT)	\
-   / (sizeof (struct Lisp_Cons) * CHAR_BIT + 1))
+#define CONS_BLOCK_SIZE \
+  (((BLOCK_BYTES - sizeof (struct cons_block *) - sizeof (struct free_run) \
+     - 2 * sizeof (bits_word)) * CHAR_BIT) \
+   / (sizeof (struct Lisp_Cons) * CHAR_BIT + 2))
 
 #define CONS_BLOCK(fptr) \
   (eassert (!pdumper_object_p (fptr)),                                  \
@@ -2512,8 +2523,11 @@ struct cons_block
   /* Place `conses' at the beginning, to ease up CONS_INDEX's job.  */
   struct Lisp_Cons conses[CONS_BLOCK_SIZE];
   bits_word gcmarkbits[1 + CONS_BLOCK_SIZE / BITS_PER_BITS_WORD];
+  bits_word previous[1 + CONS_BLOCK_SIZE / BITS_PER_BITS_WORD];
+  struct free_run run;
   struct cons_block *next;
 };
+static_assert (sizeof (struct cons_block) <= BLOCK_BYTES);
 
 #define XCONS_MARKED_P(fptr) \
   GETMARKBIT (CONS_BLOCK (fptr), CONS_INDEX (fptr))
@@ -2556,6 +2570,7 @@ static struct Lisp_Cons *cons_free_list;
 void
 free_cons (struct Lisp_Cons *ptr)
 {
+  CONS_BLOCK (ptr)->run.count = 0;
   ptr->u.s.u.chain = cons_free_list;
   ptr->u.s.car = dead_object ();
   cons_free_list = ptr;
@@ -2573,6 +2588,7 @@ DEFUN ("cons", Fcons, Scons, 2, 2, 0,
   if (cons_free_list)
     {
       ASAN_UNPOISON_CONS (cons_free_list);
+      CONS_BLOCK (cons_free_list)->run.count = 0;
       XSETCONS (val, cons_free_list);
       cons_free_list = cons_free_list->u.s.u.chain;
     }
@@ -2583,6 +2599,7 @@ DEFUN ("cons", Fcons, Scons, 2, 2, 0,
 	  struct cons_block *new
 	    = lisp_align_malloc (sizeof *new, MEM_TYPE_CONS);
 	  memset (new->gcmarkbits, 0, sizeof new->gcmarkbits);
+	  new->run.count = 0;
 	  ASAN_POISON_CONS_BLOCK (new);
 	  new->next = cons_block;
 	  cons_block = new;
@@ -6822,6 +6839,23 @@ take_dead_slots (bits_word *marks, int remaining)
   return dead;
 }
 
+/* Never compare the partial head block.  Its allocation frontier can
+   advance without touching a free list or changing any mark bit.  */
+static inline bool
+reuse_free_run (struct free_run *run, bool full, bits_word *marks,
+                bits_word *previous, size_t bytes)
+{
+  if (!full)
+    return false;
+  if (run->count && !memcmp (previous, marks, bytes))
+    {
+      memset (marks, 0, bytes);
+      return true;
+    }
+  memcpy (previous, marks, bytes);
+  return false;
+}
+
 NO_INLINE /* For better stack traces */
 static void
 sweep_conses (void)
@@ -6835,20 +6869,40 @@ sweep_conses (void)
   for (struct cons_block *cblk; (cblk = *cprev); )
     {
       int this_free = 0;
-      for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
+      struct free_run *run = &cblk->run;
+      if (reuse_free_run (run, lim == CONS_BLOCK_SIZE, cblk->gcmarkbits,
+                          cblk->previous, sizeof cblk->gcmarkbits))
         {
-          bits_word dead = take_dead_slots (&cblk->gcmarkbits[start / BITS_PER_BITS_WORD],
-                                            lim - start);
-          for (; dead; dead &= dead - 1)
+          struct Lisp_Cons *tail = &cblk->conses[run->tail];
+          ASAN_UNPOISON_CONS (tail);
+          tail->u.s.u.chain = cons_free_list;
+          cons_free_list = &cblk->conses[run->head];
+          ASAN_POISON_CONS (tail);
+          this_free = run->count;
+        }
+      else
+        {
+          for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
             {
-              struct Lisp_Cons *cell = &cblk->conses[start + stdc_trailing_zeros (dead)];
-              ASAN_UNPOISON_CONS (cell);
-              cell->u.s.u.chain = cons_free_list;
-              cell->u.s.car = dead_object ();
-              cons_free_list = cell;
-              ASAN_POISON_CONS (cell);
-              this_free++;
+              int word = start / BITS_PER_BITS_WORD;
+              bits_word dead = take_dead_slots (&cblk->gcmarkbits[word], lim - start);
+              for (; dead; dead &= dead - 1)
+                {
+                  int slot = start + stdc_trailing_zeros (dead);
+                  struct Lisp_Cons *cell = &cblk->conses[slot];
+                  ASAN_UNPOISON_CONS (cell);
+                  cell->u.s.u.chain = cons_free_list;
+                  cell->u.s.car = dead_object ();
+                  if (!this_free)
+                    run->tail = slot;
+                  cons_free_list = cell;
+                  ASAN_POISON_CONS (cell);
+                  this_free++;
+                }
             }
+          run->count = lim == CONS_BLOCK_SIZE ? this_free : 0;
+          if (run->count)
+            run->head = cons_free_list - cblk->conses;
         }
       num_used += lim - this_free;
       lim = CONS_BLOCK_SIZE;
@@ -6886,19 +6940,39 @@ sweep_floats (void)
   for (struct float_block *fblk; (fblk = *fprev); )
     {
       int this_free = 0;
-      ASAN_UNPOISON_FLOAT_BLOCK (fblk);
-      for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
+      struct free_run *run = &fblk->run;
+      if (reuse_free_run (run, lim == FLOAT_BLOCK_SIZE, fblk->gcmarkbits,
+                          fblk->previous, sizeof fblk->gcmarkbits))
         {
-          bits_word dead = take_dead_slots (&fblk->gcmarkbits[start / BITS_PER_BITS_WORD],
-                                            lim - start);
-          for (; dead; dead &= dead - 1)
+          struct Lisp_Float *tail = &fblk->floats[run->tail];
+          ASAN_UNPOISON_FLOAT (tail);
+          tail->u.chain = float_free_list;
+          float_free_list = &fblk->floats[run->head];
+          ASAN_POISON_FLOAT (tail);
+          this_free = run->count;
+        }
+      else
+        {
+          ASAN_UNPOISON_FLOAT_BLOCK (fblk);
+          for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
             {
-              struct Lisp_Float *cell = &fblk->floats[start + stdc_trailing_zeros (dead)];
-              cell->u.chain = float_free_list;
-              float_free_list = cell;
-              ASAN_POISON_FLOAT (cell);
-              this_free++;
+              int word = start / BITS_PER_BITS_WORD;
+              bits_word dead = take_dead_slots (&fblk->gcmarkbits[word], lim - start);
+              for (; dead; dead &= dead - 1)
+                {
+                  int slot = start + stdc_trailing_zeros (dead);
+                  struct Lisp_Float *cell = &fblk->floats[slot];
+                  cell->u.chain = float_free_list;
+                  if (!this_free)
+                    run->tail = slot;
+                  float_free_list = cell;
+                  ASAN_POISON_FLOAT (cell);
+                  this_free++;
+                }
             }
+          run->count = lim == FLOAT_BLOCK_SIZE ? this_free : 0;
+          if (run->count)
+            run->head = float_free_list - fblk->floats;
         }
       num_used += lim - this_free;
       lim = FLOAT_BLOCK_SIZE;

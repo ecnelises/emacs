@@ -325,7 +325,14 @@ if(BUILD_TESTING)
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/alloc-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/fns-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/eval-tests.el"
-    --eval "(ert-run-tests-batch-and-exit '(member alloc-tests-sparse-mark-stack alloc-tests-repeated-roots-and-block-reuse fns-tests-weak-key-removal fns-tests-weak-value-removal fns-tests-weak-and-removal fns-tests-weak-or-removal fns-tests-sort-gc eval-tests-byte-code-being-evaluated-is-protected-from-gc))")
+    --eval [=[(ert-run-tests-batch-and-exit
+               '(member alloc-tests-sparse-mark-stack
+                        alloc-tests-repeated-roots-and-block-reuse
+                        alloc-tests-free-run-invalidation
+                        fns-tests-weak-key-removal fns-tests-weak-value-removal
+                        fns-tests-weak-and-removal fns-tests-weak-or-removal
+                        fns-tests-sort-gc
+                        eval-tests-byte-code-being-evaluated-is-protected-from-gc))]=])
   add_test(NAME editor.hexl COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/hexl-tests.el"
     -f ert-run-tests-batch-and-exit)
