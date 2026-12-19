@@ -184,3 +184,32 @@
       (delete-file invalid)
       (chez-edit-unload))
     (should-not (fboundp 'chez-edit-duplicate))))
+
+(ert-deftest cf-chez-daily-move-lines ()
+  (chez-test-edit "a\r\n中\nbb\nz"
+    (should-error (chez-edit-move-up))
+    (goto-char 4)
+    (set-mark 9)
+    (chez-edit-move-up)
+    (should (equal (buffer-string) "中\nbb\r\na\nz"))
+    (should (equal (list (point) (mark)) '(1 7)))
+    (chez-edit-move-down)
+    (should (equal (buffer-string) "a\r\n中\nbb\nz"))
+    (should (equal (list (point) (mark)) '(4 9)))
+    (deactivate-mark)
+    (goto-char (point-max))
+    (chez-edit-move-up)
+    (should (equal (buffer-string) "a\r\n中\nz\nbb"))
+    (should (= (point) 7))))
+
+(ert-deftest cf-chez-daily-interactive-identity ()
+  (save-window-excursion
+    (chez-test-edit "a\nb"
+      (switch-to-buffer (current-buffer))
+      (let (seen)
+        (add-hook 'post-command-hook (lambda () (push this-command seen)) nil t)
+        (execute-kbd-macro (kbd "C-c e g 2 RET"))
+        (should (= 3 (point)))
+        (should (eq (car seen) 'chez-edit-goto-line)))
+      (should-error (chez-edit--dispatch "duplicate" [] nil))
+      (should (equal (buffer-string) "a\nb")))))

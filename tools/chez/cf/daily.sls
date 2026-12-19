@@ -40,6 +40,34 @@
   (define (select-line v p m args)
     (let-values (((i n a b) (buffer-line-at v p))) (finish v b a)))
 
+  ;; Swap original content slices right-to-left. Leave the separator and
+  ;; the final terminator at their respective boundaries, including CRLF.
+  (define (move-block up?)
+    (lambda (v p m args)
+      (define (content-end start end terminated?)
+        (cond ((not terminated?) end)
+              ((and (>= (- end start) 2)
+                    (string=? (editor-query v 'read (- end 2) end) "\r\n"))
+               (- end 2))
+              (else (- end 1))))
+      (let*-values (((lo hi) (bounds v p m))
+                    ((first n start _) (buffer-line-at v lo))
+                    ((last count _ end) (buffer-line-at v (max lo (- hi 1)))))
+        (when (if up? (= first 0) (= (+ last 1) n))
+          (error 'move-block "at buffer boundary"))
+        (let*-values (((x y) (buffer-line-range v (if up? (- first 1) (+ last 1))))
+                      ((a mid b) (if up? (values x start end) (values start end y)))
+                      ((left) (content-end a mid #t))
+                      ((right) (content-end mid b (< (+ last (if up? 1 2)) n)))
+                      ((delta) (if up? (- a mid) (+ (- right mid) (- mid left))))
+                      ((draft) (buffer-replace-from! v mid right v a left))
+                      ((next) (buffer-replace-from! draft a left v mid right)))
+          (define (map-pos z)
+            (if (and m (= z end) (if up? (< right b) #t))
+                (if up? (+ a (- right mid) (- mid left)) b)
+                (min b (+ z delta))))
+          (finish next (map-pos p) (and m (map-pos m)))))))
+
   (define (transform fn)
     (lambda (v p m args)
       (let-values (((a b) (bounds v p m)))
@@ -147,6 +175,10 @@
           (keys "d" "s-d") '#("count") duplicate)
      (one "goto-line" "Go to a one-based accessible line."
           (keys "g" "s-l") '#(#("number" "Line: ")) goto)
+     (one "move-up" "Move the current or selected lines up."
+          (keys "p") '#() (move-block #t))
+     (one "move-down" "Move the current or selected lines down."
+          (keys "n") '#() (move-block #f))
      (one "select-line" "Select this logical line including its terminator."
           (keys "l") '#() select-line)
      (one "comment" "Toggle the mode's line comment prefix."

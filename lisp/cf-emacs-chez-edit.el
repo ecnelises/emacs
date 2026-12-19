@@ -40,9 +40,30 @@
                   (when (use-region-p)
                     (buffer-substring-no-properties (region-beginning) (region-end)))))))
 
+(defun chez-edit--arguments (args)
+  ;; Run minibuffers before command execution so nested command loops
+  ;; cannot replace this-command or consume the original prefix.
+  (let ((prefix current-prefix-arg) values)
+    (seq-doseq (spec args)
+      (pcase spec
+        ("comment" nil)
+        ("review"
+         (push (cf-emacs-chez--read-buffers) values)
+         (push prefix values))
+        (_ (push (let ((current-prefix-arg prefix)) (chez-edit--prompt spec)) values))))
+    (nreverse values)))
+
 (defun chez-edit--dispatch (name args values)
-  (let ((asking (eq (car values) :interactive))
-        (prefix current-prefix-arg) params buffers review)
+  (when chez-edit--busy (user-error "Scheme command in progress"))
+  (unless (process-live-p chez-edit--worker) (chez-edit-reload))
+  ;; A reload during the minibuffer, or after a worker crash, may
+  ;; have changed arity or made a formerly single-buffer call multi.
+  (let* ((worker (cf-emacs-chez--worker chez-edit--worker))
+         (specs (car (cf-emacs-chez--worker-profile worker)))
+         (spec (seq-find (lambda (s) (equal (aref s 0) name)) specs)))
+    (unless (and spec (equal args (aref spec 3)))
+      (user-error "Scheme declaration changed; invoke the command again")))
+  (let (params buffers review)
     (seq-doseq (spec args)
       (pcase spec
         ("comment"
@@ -54,23 +75,22 @@
              (user-error "Set chez-edit-line-prefix for this mode"))
            (push token params)))
         ("review"
-         (setq buffers (if asking (cf-emacs-chez--read-buffers) (pop values))
-               review (not (if asking prefix (pop values))))
+         (setq buffers (pop values) review (not (pop values)))
          (unless (and (vectorp buffers) (> (length buffers) 0))
            (user-error "Select participating buffers")))
         (_
-         (let ((value (if asking (chez-edit--prompt spec) (pop values))))
+         (let ((value (pop values)))
            (unless (if (or (equal spec "count") (equal (aref spec 0) "number"))
                        (natnump value) (stringp value))
              (user-error "Invalid parameter for %s" name))
            (push value params)))))
-    (when (and values (not asking)) (user-error "Too many parameters for %s" name))
+    (when values (user-error "Too many parameters for %s" name))
     (chez-edit--run name (vconcat (nreverse params)) buffers review)))
 
 (defun chez-edit--make-command (name doc args)
   (lambda (&rest values)
     (:documentation doc)
-    (interactive (list :interactive))
+    (interactive (chez-edit--arguments args))
     (chez-edit--dispatch name args values)))
 
 (defun chez-edit--bind (map key symbol)
@@ -125,17 +145,28 @@
     (list map commands settings)))
 
 (defun chez-edit--publish (map commands settings)
-  (pcase-dolist (`(,sym . ,fn) chez-edit--installed)
-    (when (eq (symbol-function sym) fn) (fmakunbound sym)))
-  (pcase-dolist (`(,sym . ,fn) commands) (fset sym fn))
-  (pcase-dolist (`(,sym ,old ,set) chez-edit--defaults)
-    (when (equal (default-value sym) set) (set-default sym old)))
-  (setq chez-edit--defaults nil)
-  (pcase-dolist (`(,sym . ,value) settings)
-    (push (list sym (default-value sym) value) chez-edit--defaults)
-    (set-default sym value))
-  (setcdr chez-edit-mode-map (cdr map))
-  (setq chez-edit--installed commands))
+  ;; Setting watchers may signal. Keep old commands and bindings until
+  ;; all preferences succeed, and undo partial changes in reverse order.
+  (let (before defaults done)
+    (cl-labels ((change (sym value)
+                  (push (cons sym (default-value sym)) before)
+                  (set-default sym value)))
+      (unwind-protect
+          (progn
+            (pcase-dolist (`(,sym ,old ,set) chez-edit--defaults)
+              (when (equal (default-value sym) set) (change sym old)))
+            (pcase-dolist (`(,sym . ,value) settings)
+              (push (list sym (default-value sym) value) defaults)
+              (change sym value))
+            (setq done t))
+        (unless done
+          (pcase-dolist (`(,sym . ,value) before)
+            (ignore-errors (set-default sym value))))))
+    (pcase-dolist (`(,sym . ,fn) chez-edit--installed)
+      (when (eq (symbol-function sym) fn) (fmakunbound sym)))
+    (pcase-dolist (`(,sym . ,fn) commands) (fset sym fn))
+    (setcdr chez-edit-mode-map (cdr map))
+    (setq chez-edit--installed commands chez-edit--defaults defaults)))
 
 (defun chez-edit-help ()
   "List live Scheme commands, keys and documentation."
@@ -162,7 +193,7 @@
   (when chez-edit--busy (user-error "Scheme command in progress"))
   (unless (and chez-edit-script (file-name-absolute-p chez-edit-script)
                (not (file-remote-p chez-edit-script)) (file-readable-p chez-edit-script))
-    (user-error "Set chez-edit-script to your trusted local daily.ss"))
+    (user-error "Set chez-edit-script to a trusted local Scheme profile"))
   (let ((chez-edit--busy t) candidate reply)
     (unwind-protect
         (progn
@@ -186,8 +217,6 @@
 
 (defun chez-edit--run (command &optional params buffers review)
   "Run COMMAND synchronously, validating the complete result before commit."
-  (when chez-edit--busy (user-error "Scheme command in progress"))
-  (unless (process-live-p chez-edit--worker) (chez-edit-reload))
   (let* ((chez-edit--busy t)
          (origin (current-buffer))
          (cursor (point))
