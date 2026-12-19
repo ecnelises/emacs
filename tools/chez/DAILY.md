@@ -90,6 +90,7 @@ Open additional files from the File menu or with ⌘O.
 | --- | --- |
 | ⌘O | Open a path or visit a new file |
 | ⌘2 / ⌘0 / ⌘1 | Split above and below / focus the other pane / keep only this pane |
+| ⌘B | Choose an open buffer from a list with unsaved markers |
 | ⌘] | Cycle through open buffers |
 | ⌘S | Save the displayed buffer using the same guarded writer as the terminal |
 | ⌘Z / ⌘⇧Z | Undo / redo one workspace group |
@@ -127,9 +128,11 @@ cmake --build out/chez-only --target check-chez-gui
 
 This launches a temporary window and posts local AppKit key events.
 It exercises input after emoji, simulated marked text and commit, grouped
-undo and redo, duplication, selection replacement, save, switching,
-find, multi-buffer replacement, focus after prompts, external file
-conflict and cancellation of close. The test injects marked text directly
+undo and redo, duplication, selection replacement, save, live opening,
+splitting, the buffer picker, profile reload, find, multi-buffer replacement,
+focus after prompts, external file conflict, cancelling and confirming
+a single-buffer close. Events can target the test process's visible
+window even when the app has no system keyboard focus. The test injects marked text directly
 through NSTextInputClient. It does not operate a system IME candidate
 window or measure physical keyboard latency. A local run logged an
 IMKCFRunLoopWakeUpReliable port warning during the simulation. Verify
@@ -154,6 +157,7 @@ still starts full Emacs with a Scheme user profile.
 | M-w / C-w / C-k / C-y | Copy / cut / kill to end of line / yank from one shared internal clipboard |
 | C-x C-f | Open a path or visit a new file |
 | C-x 2 / C-x o / C-x 1 | Split above and below / focus the other pane / keep only this pane |
+| C-x C-b | List buffers. Move with arrows or C-p / C-n, select with RET, cancel with C-g |
 | C-x b | Cycle to the next buffer |
 | C-_ or C-x u / C-x r | Grouped undo / redo across the workspace |
 | C-c , R | Reload the Scheme profile without losing edits |
@@ -211,10 +215,15 @@ With Python 3 available, `core.chez-tty` sends PTY input, verifies saved
 bytes and checks terminal restoration. Set `EMACS_CHEZ_TTY_BENCH=1` and
 run `ctest --test-dir out/chez-only -V -R '^core.chez-tty$'` to include
 the input benchmark. On Apple Silicon, after ten warmups, 100 single-byte
-appends measured 0.025 / 0.035 ms p50 / p95 on a 16-character line and
-0.026 / 0.036 ms on a million-character line with reload support. The
-preceding draft checkpoint build measured 0.031 / 0.038 and 0.033 / 0.047 ms
-respectively. Runs vary with system load. This measures the PTY write
+appends gave these p50 / p95 timings in milliseconds.
+
+| Standalone build | 16 characters | 1,000,000 characters |
+| --- | --- | --- |
+| Draft checkpoints | 0.031 / 0.038 | 0.033 / 0.047 |
+| Profile reload | 0.025 / 0.035 | 0.026 / 0.036 |
+| Live buffer management | 0.032 / 0.043 | 0.028 / 0.030 |
+
+Runs vary with system load. This measures the PTY write
 through receipt of the final cursor-show sequence at 90 by 12 cells.
 These short bursts exclude draft writes, terminal rendering and display latency.
 

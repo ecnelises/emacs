@@ -12,6 +12,20 @@ key (NSWindow *w, NSString *s, int code, NSEventModifierFlags flags)
   [NSApp postEvent:e atStart:NO];
 }
 
+static NSPopUpButton *
+buffer_picker (NSView *root)
+{
+  if ([root isKindOfClass:NSPopUpButton.class])
+    return (NSPopUpButton *)root;
+  for (NSView *child in root.subviews)
+    {
+      NSPopUpButton *picker = buffer_picker (child);
+      if (picker)
+        return picker;
+    }
+  return nil;
+}
+
 void
 cf_gui_test (const char *scratch)
 {
@@ -23,6 +37,16 @@ cf_gui_test (const char *scratch)
         NSWindow *panel = NSApp.modalWindow;
         if (!panel)
           return;
+        NSPopUpButton *picker = buffer_picker (panel.contentView);
+        if (picker)
+          {
+            if (picker.indexOfSelectedItem != 1 || picker.numberOfItems != 2
+                || ![picker.itemTitles.firstObject hasPrefix:@"1 * "])
+              exit (6);
+            [picker selectItemAtIndex:0];
+            [NSApp stopModalWithCode:NSAlertFirstButtonReturn];
+            return;
+          }
         // Open, find, replace from, replace to, approve, cancel close, discard buffer.
         int n = (int)prompts++ - 1;
         if (n < 3)
@@ -128,7 +152,7 @@ cf_gui_test (const char *scratch)
           case 18:
             CHECK (v != first && [first.string isEqualToString:@"😀λ你中\n😀λ你中"]);
             CHECK (prompts == 5 && [v.string isEqualToString:@"λ"] && w.documentEdited);
-            key (w, @"]", 30, cmd); break;
+            key (w, @"b", 11, cmd); break;
           case 19:
             CHECK ([v.string isEqualToString:@"😀λ你中\n😀λ你中"] && w.documentEdited);
             key (w, @"z", 6, cmd); break;

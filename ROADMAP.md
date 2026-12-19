@@ -245,6 +245,9 @@ workspace and applies scalar-aligned rope differences to NSTextStorage.
 `core.chez-native`, `core.chez-tty` and the opt-in macOS `check-chez-gui`
 target run with `EMACS_BUILD_EDITOR=OFF`. Both hosts support two distinct
 buffers in a split view and [recoverable drafts](tools/chez/DAILY.md#recovering-standalone-sessions).
+Open, select and close files during a session. New buffers join existing
+history without dropping redo. Closing removes only the closed document
+from each undo group. Both hosts can reload command declarations in place.
 
 Keep the runtime available until all of these have a working replacement.
 

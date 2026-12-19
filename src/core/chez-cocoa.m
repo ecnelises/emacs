@@ -11,6 +11,7 @@
 @property NSSplitView *split;
 @property NSTextField *status;
 @property NSMenu *commands;
+@property NSPopUpButton *buffers;
 @property int action;
 @property BOOL syncing;
 @property NSUInteger prefix, suffix, baseLength;
@@ -163,6 +164,7 @@ cf_gui_open (void)
       NSMenu *file = submenu (@"File");
       command (file, @"Open Path…", @"o", 14);
       command (file, @"Save", @"s", 2);
+      command (file, @"Switch Buffer…", @"b", 16);
       command (file, @"Next Buffer", @"]", 3);
       command (file, @"Reload Scheme Profile", @"R", 13);
       command (file, @"Close Buffer", @"w", 15);
@@ -369,15 +371,35 @@ cf_gui_payload (unsigned char *out, size_t len)
   return 1;
 }
 
+void
+cf_gui_buffer_item (const char *label, int index)
+{
+  @autoreleasepool
+    {
+      if (!index)
+        host.buffers = [[NSPopUpButton alloc] initWithFrame:NSMakeRect (0, 0, 420, 28)
+                                                 pullsDown:NO];
+      [host.buffers addItemWithTitle:[NSString stringWithUTF8String:label]];
+    }
+}
+
+// 0 prompts for text, 1 confirms, 2 + slot selects an open buffer.
 int
-cf_gui_ask (const char *title, int confirm)
+cf_gui_ask (const char *title, int mode)
 {
   @autoreleasepool
     {
       NSAlert *alert = [NSAlert new];
       alert.messageText = [NSString stringWithUTF8String:title];
       NSTextField *field = nil;
-      if (!confirm)
+      BOOL confirm = mode == 1;
+      if (mode >= 2)
+        {
+          [host.buffers selectItemAtIndex:mode - 2];
+          alert.accessoryView = host.buffers;
+          alert.window.initialFirstResponder = host.buffers;
+        }
+      else if (!confirm)
         {
           field = [[NSTextField alloc] initWithFrame:NSMakeRect (0, 0, 320, 24)];
           alert.accessoryView = field;
@@ -389,6 +411,12 @@ cf_gui_ask (const char *title, int confirm)
       [alert.window orderOut:nil];
       [host.window makeKeyAndOrderFront:nil];
       [host.window makeFirstResponder:host.view];
+      if (mode >= 2)
+        {
+          int index = (int)host.buffers.indexOfSelectedItem;
+          host.buffers = nil;
+          return answer == NSAlertFirstButtonReturn ? index : -1;
+        }
       if (confirm)
         return answer == NSAlertSecondButtonReturn ? 0 : -1;
       if (answer != NSAlertFirstButtonReturn)
