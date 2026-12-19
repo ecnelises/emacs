@@ -1622,6 +1622,39 @@ struct position_record
   ptrdiff_t pos, pos_byte;
 };
 
+/* A point query need only rewind as far as the first possible trigger.
+   Check the live table on every query, including inherited rules.
+   No Lisp composition function runs here.  Bound comparisons to one
+   scalar-aligned buffer run at a time.  */
+static ptrdiff_t
+composition_first_trigger (struct text_reader *reader, ptrdiff_t head,
+                           ptrdiff_t end)
+{
+  ptrdiff_t pos = head;
+  for (ptrdiff_t byte = CHAR_TO_BYTE (head); byte < end; )
+    {
+      const unsigned char *p = text_reader_at (reader, byte);
+      ptrdiff_t stop = min (reader->end, end);
+      const unsigned char *limit = p + (stop - byte);
+      while (p < limit)
+        {
+          int c = STRING_CHAR (p);
+          if (CONSP (CHAR_TABLE_REF (Vcomposition_function_table, c)))
+            return pos;
+          int width = BYTES_BY_CHAR_HEAD (*p);
+          /* Equal overlapping spans one scalar apart prove the whole
+             block consists of the same trigger-free character.  */
+          int chunk = 64 * width;
+          int count = (limit - p >= chunk && p[width - 1] == p[2 * width - 1]
+                       && !memcmp (p, p + width, chunk - width)) ? 64 : 1;
+          p += count * width;
+          pos += count;
+        }
+      byte = stop;
+    }
+  return pos;
+}
+
 /* Similar to find_composition, but find an automatic composition instead.
 
    This function looks for automatic composition at or near position
@@ -1765,6 +1798,7 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
      buffer (string), then search compositions forward.  In case (1)
      and (3) we repeat this process until a composition is found.  */
 
+  ptrdiff_t rewind_limit = head;
   while (1)
     {
       c = cur.pos == tail ? 0
@@ -1786,10 +1820,17 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 	    goto search_forward;
 	}
 
+      /* HEAD still bounds lookback.  A rule may start before its
+         trigger, even in another leaf.  Only skip trigger-free text
+         for a point query, never for a directional search.  */
+      if (NILP (string) && limit == pos && cur.pos == pos && pos - head >= 64
+          && !NILP (BVAR (current_buffer, enable_multibyte_characters)))
+        rewind_limit = composition_first_trigger (&reader, head, cur.pos_byte);
+
       /* Rewind back to the position where we can safely search
 	 forward for compositions.  It is assured that the character
 	 at cur.pos is composable.  */
-      while (head < cur.pos)
+      while (rewind_limit < cur.pos)
 	{
 	  prev = cur;
 	  c = STRING_CHAR (composition_previous (
@@ -1861,7 +1902,7 @@ find_automatic_composition (ptrdiff_t pos, ptrdiff_t limit, ptrdiff_t backlim,
 	return 0;
       if (! NILP (*gstring))
 	return 1;
-      if (prev.pos == head)
+      if (prev.pos == rewind_limit)
 	return 0;
       cur = prev;
       composition_previous (&reader, string, &cur.pos, &cur.pos_byte);

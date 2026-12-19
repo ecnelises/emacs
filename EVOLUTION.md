@@ -7376,6 +7376,57 @@ snapshot suite reached its 20-second limit during concurrent testing
 and passed alone in 18.77 seconds. The full serial ASan rerun passed
 all 44 tests, including the snapshot suite in 18.29 seconds.
 
+### Long-line point adjustment
+
+Automatic composition used to rewind across a whole composable line
+and scan forward again after each edit. For multibyte buffer point
+queries at least 64 characters from the search boundary, the editor
+now looks for the first possible rule trigger in the prefix. It can
+stop rewinding there. The original boundary still limits lookback,
+so a rule can reach into the preceding leaf. This is a linear scan.
+It checks the current character table, including parent rules, on
+every query. It skips groups of 64 identical scalars only after
+checking their bytes within one storage run. The buffer stores no
+cached rule result. Strings and directional searches are unchanged.
+
+Use the same driver on 0b276db4da7 and the updated editor. The first
+probe inserts a Han character and an emoji at the middle of a
+65,536-character line and backspaces twice, 100 times. It checks the
+final text, point, command count and absence of whole-view copies.
+The table shows median wall time from three Terminal processes per
+version in ABBAAB order on macOS arm64 with recording on.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+  -f core-benchmark-composition
+out/terminal/editor/src/emacs -Q --batch -l test/core/composition-benchmark.el \
+  --eval '(core-benchmark-composition-typing 5)'
+```
+
+| Repeated line sample | Before, ms per 400 commands | After, ms per 400 commands |
+| --- | ---: | ---: |
+| Single Han character | 147.614 | 5.430 |
+| Eight distinct Han characters | 137.989 | 56.930 |
+| Chinese, Latin and digits | 126.807 | 46.868 |
+| English text | 69.978 | 19.700 |
+| English, emoji and Chinese | 194.831 | 194.153 |
+
+A rule near the start of the last sample leaves most of the rewind
+intact. The single-character case benefits especially from comparing
+identical spans. These probes exclude physical input, IME and display.
+
+The second probe enables undo and uses a 512 KiB GC threshold with
+the percentage set to zero. Five alternating pairs of 20,000 commands
+on the single-Han line took median 340.489 ms off and 350.891 ms on.
+Each run collected 45 times. The median recorded GC P95 upper bound
+was 3.932 ms. No recorded GC reached 8.33 ms. This short trial does
+not establish the daily recording overhead target.
+
+The CJK regression exercises mutable inherited triggers, cross-leaf
+lookback, narrowing, a long match and GC inside the composition
+callback on both raw and indexed buffers. No Elisp or Scheme changes
+are required.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

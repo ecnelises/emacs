@@ -163,6 +163,39 @@
         (should (= (cadr (compute-motion 1 '(0 . 0) 5 nil 40 nil nil)) 5))
         (should (> calls 0))))))
 
+(ert-deftest core-cjk-long-composition-prefix ()
+  (save-window-excursion
+    (dolist (layout '(raw rope))
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (when (eq layout 'raw) (core-test-use-raw-text))
+        ;; X ends the first 32 KiB run.  Z looks back across the seam.
+        (insert (make-string 10922 ?中) "aXYZ" (make-string 100 ?b))
+        (when (eq layout 'rope) (internal--buffer-snapshot))
+        (let* ((auto-composition-mode t)
+               (parent (make-char-table nil))
+               (composition-function-table (make-char-table nil))
+               (auto-composition-function
+                (lambda (_fn from to font string _direction)
+                  (garbage-collect)
+                  (composition-get-gstring from to font string))))
+          (set-char-table-parent composition-function-table parent)
+          (should-not (find-composition 10925))
+          (aset parent ?Z (list ["XYZ" 2 ignore]))
+          (dolist (pos '(10924 10925 10926))
+            (should (equal (take 2 (find-composition pos)) '(10924 10927))))
+          (save-restriction
+            (narrow-to-region 10925 (point-max))
+            (should-not (find-composition 10926)))
+          ;; Change the trigger without editing the buffer.  A match
+          ;; starting far before point must still cover the entire run.
+          (aset parent ?Z nil)
+          (should-not (find-composition 10925))
+          (aset composition-function-table ?X (list ["XYZb+" 0 ignore]))
+          (should (equal (take 2 (find-composition 11016)) '(10924 11027)))
+          (when (eq layout 'rope)
+            (should (internal--buffer-view-deferred-p t))))))))
+
 (ert-deftest core-cjk-bidi-line-boundaries ()
   (dolist (layout '(raw rope mixed))
     (with-temp-buffer

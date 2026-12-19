@@ -1,0 +1,77 @@
+;;; composition-benchmark.el --- Long-line input probes -*- lexical-binding: t; -*-
+;; SPDX-License-Identifier: GPL-3.0-or-later
+
+(require 'cf-emacs-refactoring)
+
+(defun core-composition--typing (enabled repeats)
+  (let ((gc-cons-threshold 524288)
+        (gc-cons-percentage 0.0)
+        (jank-profiler-enabled enabled))
+    (save-window-excursion
+      (with-temp-buffer
+        (switch-to-buffer (current-buffer))
+        (insert (make-string 65536 ?中))
+        (goto-char 32769)
+        (buffer-enable-undo)
+        (garbage-collect)
+        (jank-profiler-reset)
+        (let ((before gcs-done)
+              (start (current-time)))
+          (execute-kbd-macro [?字 ?🙂 127 127] repeats)
+          (let* ((ms (* 1000 (float-time (time-since start))))
+                 (collections (- gcs-done before))
+                 (jank-profiler-enabled nil)
+                 (rows (plist-get (jank-profiler-session) :by-kind))
+                 (pause (alist-get 'gc-pause rows)))
+            (unless (and (equal (buffer-string) (make-string 65536 ?中))
+                         (= (point) 32769) (> collections 0)
+                         (not (assq 'rope-materialize rows))
+                         (or (not enabled)
+                             (and (= (* 4 repeats) (plist-get (alist-get 'command rows) :count))
+                                  (= collections (plist-get (alist-get 'gc-mark rows) :count)))))
+              (error "Unexpected typing trace or buffer contents"))
+            (list ms collections (plist-get pause :p95-upper)
+                  (plist-get pause :ge8330us))))))))
+
+(defun core-benchmark-composition-typing (pairs)
+  "Alternate recording on and off for PAIRS of CJK editing macros."
+  (core-composition--typing nil 500)
+  (core-composition--typing t 500)
+  (dotimes (i pairs)
+    (let* ((first (zerop (% i 2)))
+           (a (core-composition--typing first 5000))
+           (b (core-composition--typing (not first) 5000))
+           (on (if first a b))
+           (off (if first b a)))
+      (princ (format "20k commands off=%.3f on=%.3f ms GCs=%d/%d P95-upper=%s ge8330us=%s\n"
+                     (car off) (car on) (cadr off) (cadr on)
+                     (nth 2 on) (nth 3 on))))))
+
+(defun core-benchmark-composition ()
+  "Time point adjustment on long lines with and without rule triggers."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t))
+    (dolist (sample '("中" "天地玄黄宇宙洪荒" "这是一次混合文字输入。ABC 123 "
+                      "the quick brown fox jumps over the lazy dog " "Hello 👋 中文 "))
+      (save-window-excursion
+        (with-temp-buffer
+          (switch-to-buffer (current-buffer))
+          (let ((text (substring (apply #'concat
+                                       (make-list (1+ (/ 65536 (length sample))) sample))
+                                 0 65536)))
+            (insert text)
+            (goto-char 32769)
+            (buffer-enable-undo)
+            (garbage-collect)
+            (jank-profiler-reset)
+            (let ((start (current-time)))
+              (execute-kbd-macro [?字 ?🙂 127 127] 100)
+              (let* ((ms (* 1000 (float-time (time-since start))))
+                     (rows (plist-get (jank-profiler-session) :by-kind)))
+                (unless (and (= 400 (plist-get (alist-get 'command rows) :count))
+                             (not (assq 'rope-materialize rows))
+                             (equal text (buffer-string)) (= (point) 32769))
+                  (error "Long-line macro changed buffer or rebuilt a raw view"))
+                (princ (format "%.3f ms %S\n" ms sample))))))))))
+
+;;; composition-benchmark.el ends here
