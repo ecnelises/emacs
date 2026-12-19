@@ -10,7 +10,7 @@ enum { GAP_BYTES_DFL = 2000, GAP_BYTES_MIN = 20 };
 static void grow_buffer_gap (struct buffer *, ptrdiff_t);
 static void move_buffer_split (struct buffer *, ptrdiff_t);
 static void discard_buffer_view (struct buffer *);
-static void materialize_buffer_view (struct buffer *);
+static void materialize_buffer_view (struct buffer *, enum jank_view_reason);
 
 #define BUF_GPT_BYTE(b) ((b)->text->raw.split_byte)
 #define BUF_GAP_SIZE(b) ((b)->text->raw.spare)

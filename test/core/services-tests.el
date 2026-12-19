@@ -559,6 +559,40 @@
                      '(:completed 0 :retained 0 :evicted 0 :depth-drops 0 :by-kind nil)))
       (should (= (plist-get row :count) 1)))))
 
+(ert-deftest cf-jank-raw-views ()
+  (let ((jank-profiler-enabled t))
+    (jank-profiler-reset)
+    (dolist (text '("a中" "🙂中"))
+      (with-temp-buffer
+        (insert text)
+        (should (internal--buffer-view-deferred-p))
+        (save-restriction
+          (narrow-to-region 1 2)
+          (internal--materialize-buffer-view)
+          ;; An already populated view costs no additional copy.
+          (internal--materialize-buffer-view))))
+    (let ((jank-profiler-enabled nil))
+      (with-temp-buffer
+        (insert "ignored")
+        (internal--materialize-buffer-view)))
+    (dotimes (_ 4100) (jank-profiler-call 'benchmark #'ignore))
+    (let* ((session (jank-profiler-session))
+           (row (alist-get 'rope-materialize (plist-get session :by-kind))))
+      (should (= 2 (plist-get row :count)))
+      (should (equal '((explicit 2 11 7)) (plist-get row :copies)))
+      (with-temp-buffer
+        (cf-emacs--insert-jank-session session)
+        (should (string-match-p "explicit +2 copies +11 bytes +largest 7 bytes"
+                                (buffer-string)))))
+    (jank-profiler-reset)
+    (with-temp-buffer
+      (insert "a")
+      (internal--materialize-buffer-view))
+    (should (equal '((explicit 1 1 1))
+                   (plist-get (alist-get 'rope-materialize
+                                         (plist-get (jank-profiler-session) :by-kind))
+                              :copies)))))
+
 (ert-deftest cf-jank-input-session ()
   (let ((jank-profiler-enabled t)
         (overriding-terminal-local-map (make-sparse-keymap)))

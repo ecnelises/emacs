@@ -27,6 +27,27 @@ cannot silently demote an indexed document through these entry points.
 The editor no longer selects a different publication path based on
 its allocator or byte-combining debug flags.
 
+The [session profiler](EVOLUTION.md#continuous-latency-events-cmake-editor)
+attributes full raw copies to the request in `buffer.c`. The reasons
+are `swap`, `partial-snapshot`, `explicit`, `index-conversion`,
+`multibyte-switch`, `unindexed-write`, `gap-growth` and `edit-reserve`.
+The last path can allocate a split layout directly. Both runs count
+as one document copy. These counters do not measure internal leaf copies
+or retained memory.
+
+On macOS arm64, both sizes below stayed deferred with zero recorded
+whole-document copies. Each run replaces 4,096 scattered ASCII characters
+with Han characters, checks byte coordinates and searches forward by
+regexp and backward by literal string. Measurement starts after loading
+and publishing the initial root.
+
+```sh
+for mib in 100 1024; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/raw-view-benchmark.el \
+    --eval "(core-benchmark-raw-views $mib)"
+done
+```
+
 For a regression check run the Terminal editor with
 `-Q --batch -l test/core/transaction-benchmark.el --eval '(core-benchmark-direct-splice 100)'`.
 Three alternating macOS arm64 processes per build each measured the

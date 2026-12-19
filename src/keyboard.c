@@ -1413,6 +1413,42 @@ jank_scope (enum jank_kind kind)
     record_unwind_protect_intmax (jank_end, token);
 }
 
+/* Updated only for recorded copies on the editor thread.  Keep these
+   totals outside the event ring so eviction cannot hide large copies.  */
+static struct { uint64_t count, bytes, largest; } view_copies[JANK_VIEW_COUNT];
+
+void
+jank_view_copy (enum jank_view_reason reason, uint64_t bytes)
+{
+  ++view_copies[reason].count;
+  view_copies[reason].bytes += bytes;
+  if (bytes > view_copies[reason].largest)
+    view_copies[reason].largest = bytes;
+}
+
+static Lisp_Object
+jank_view_rows (void)
+{
+  static const char *const names[] = {
+    [JANK_VIEW_SWAP] = "swap",
+    [JANK_VIEW_PARTIAL] = "partial-snapshot",
+    [JANK_VIEW_EXPLICIT] = "explicit",
+    [JANK_VIEW_INDEX] = "index-conversion",
+    [JANK_VIEW_SWITCH] = "multibyte-switch",
+    [JANK_VIEW_WRITE] = "unindexed-write",
+    [JANK_VIEW_GROW] = "gap-growth",
+    [JANK_VIEW_RESERVE] = "edit-reserve"
+  };
+  static_assert (ARRAYELTS (names) == JANK_VIEW_COUNT);
+  Lisp_Object rows = Qnil;
+  for (int i = JANK_VIEW_COUNT; i-- > 0; )
+    if (view_copies[i].count)
+      rows = Fcons (list4 (intern (names[i]), make_uint (view_copies[i].count),
+                           make_uint (view_copies[i].bytes),
+                           make_uint (view_copies[i].largest)), rows);
+  return rows;
+}
+
 DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
        0, 0, "", doc: /* Discard recorded and in-flight latency events and session totals.  */)
   (void)
@@ -1420,14 +1456,16 @@ DEFUN ("jank-profiler-reset", Fjank_profiler_reset, Sjank_profiler_reset,
   if (!main_thread_p (current_thread))
     error ("Profiler requires the main thread");
   jank_clear ();
+  memset (view_copies, 0, sizeof view_copies);
   return Qnil;
 }
 
 DEFUN ("internal--jank-session", Finternal__jank_session, Sinternal__jank_session,
        0, 0, 0,
-       doc: /* Return [RETAINED DEPTH-DROPS ROWS] since the last profiler reset.
+       doc: /* Return [RETAINED DEPTH-DROPS ROWS COPIES] since the last profiler reset.
 Each row holds kind, count, main-thread self time, peak, peak event and
 input IDs, four threshold counts and three percentile upper bounds.
+COPIES lists (REASON COUNT TOTAL-BYTES LARGEST-BYTES) for raw views.
 All durations are in nanoseconds.  */)
   (void)
 {
@@ -1451,7 +1489,7 @@ All durations are in nanoseconds.  */)
       rows = Fcons (row, rows);
     }
   Lisp_Object result = CALLN (Fvector, make_fixnum (jank_size ()),
-                              make_uint (jank_depth_drops ()), rows);
+                              make_uint (jank_depth_drops ()), rows, jank_view_rows ());
   return unbind_to (depth, result);
 }
 

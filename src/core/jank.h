@@ -26,6 +26,13 @@ enum jank_kind
   JANK_DISPATCH, JANK_LSP, JANK_EGLOT, JANK_MAGIT,
   JANK_RPC, JANK_BENCHMARK, JANK_COUNT
 };
+/* Identify the request that rebuilt a whole raw buffer view.  */
+enum jank_view_reason
+{
+  JANK_VIEW_SWAP, JANK_VIEW_PARTIAL, JANK_VIEW_EXPLICIT, JANK_VIEW_INDEX,
+  JANK_VIEW_SWITCH, JANK_VIEW_WRITE, JANK_VIEW_GROW, JANK_VIEW_RESERVE,
+  JANK_VIEW_COUNT
+};
 struct jank_event
 {
   uint64_t id, parent, input, start, duration, exclusive, frame;
@@ -34,6 +41,7 @@ struct jank_event
 
 #ifdef EMACS_CORE
 extern intmax_t jank_begin (enum jank_kind);
+extern void jank_view_copy (enum jank_view_reason, uint64_t);
 extern void jank_end (intmax_t);
 extern void jank_scope (enum jank_kind);
 #else

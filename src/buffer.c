@@ -2526,7 +2526,7 @@ snapshot_for_swap (struct buffer *from)
     {
       /* A stale or partial root cannot travel with the layout.  */
       if (BUF_Z (from) != BEG)
-        materialize_buffer_view (from);
+        materialize_buffer_view (from, JANK_VIEW_SWAP);
       return Qnil;
     }
   struct Lisp_Snapshot *s
@@ -2807,7 +2807,7 @@ install_buffer_snapshot (Lisp_Object result, ptrdiff_t origin)
      capture must leave the rest of the old text available.  */
   bool complete = origin == BEG_BYTE && s->bytes == BUF_Z_BYTE (owner) - BEG_BYTE;
   if (!complete)
-    materialize_buffer_view (owner);
+    materialize_buffer_view (owner, JANK_VIEW_PARTIAL);
   owner->snapshot_restriction_ = Qnil;
   owner->snapshot_mixed_ = Qnil;
   owner->snapshot_root_ = result;
@@ -2979,7 +2979,7 @@ storage fixture in an empty base buffer.  Return nil.  */)
   check_buffer_writer ();
   if (!NILP (unindex) && (Z != BEG || current_buffer->base_buffer))
     error ("Expected an empty base buffer");
-  materialize_buffer_view (current_buffer);
+  materialize_buffer_view (current_buffer, JANK_VIEW_EXPLICIT);
   if (!NILP (unindex))
     publish_buffer_root (current_buffer, Qnil);
   return Qnil;
@@ -3117,7 +3117,7 @@ index_switch_input (bool escape)
         memory_full (bytes);
       return detached_snapshot (s, allocated);
     }
-  materialize_buffer_view (current_buffer);
+  materialize_buffer_view (current_buffer, JANK_VIEW_INDEX);
   struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
   struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
   ptrdiff_t a = escape ? count_size_as_multibyte (left.data, left.size) : left.size;
@@ -3312,7 +3312,7 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
       strict = detached_snapshot (s, 0);
     }
   if (!byte_switch && !borrow && !buffer_binary_rope (current_buffer) && Z != BEG)
-    materialize_buffer_view (current_buffer);
+    materialize_buffer_view (current_buffer, JANK_VIEW_SWITCH);
   /* If the cached position is for this buffer, clear it out.  */
   clear_charpos_cache (current_buffer);
 
@@ -4806,7 +4806,7 @@ prepare_unindexed_write (void)
 {
   check_buffer_writer ();
   require_unindexed_storage ();
-  materialize_buffer_view (current_buffer);
+  materialize_buffer_view (current_buffer, JANK_VIEW_WRITE);
 }
 
 /* Neither allocate nor expose a mutable pointer to the caller.  */
@@ -4868,7 +4868,8 @@ buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
 /* Publish the allocation and both physical bounds together.  Callers
    restoring a Rope for an insertion can request the final layout.  */
 static void
-allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap)
+allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap,
+                      enum jank_view_reason reason)
 {
   eassert (!b->text->raw.beg && BUFFER_LIVE_P (b) && gap >= 0);
   block_input ();
@@ -4906,6 +4907,8 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap)
               && !emacs_rope_materialize (rope, split, bytes, beg + split + gap)))
         emacs_abort ();
       jank_end (token);
+      if (token)
+        jank_view_copy (reason, bytes);
     }
   if (gap)
     beg[split] = 0;
@@ -4920,10 +4923,10 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap)
 }
 
 static void
-materialize_buffer_view (struct buffer *b)
+materialize_buffer_view (struct buffer *b, enum jank_view_reason reason)
 {
   if (!b->text->raw.beg && BUFFER_LIVE_P (b))
-    allocate_buffer_view (b, BUF_Z_BYTE (b), 0);
+    allocate_buffer_view (b, BUF_Z_BYTE (b), 0, reason);
 }
 
 /* Move an existing split without inventing intermediate document
@@ -4973,7 +4976,7 @@ grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
   eassert (delta >= 0);
   block_input ();
   void *p;
-  materialize_buffer_view (b);
+  materialize_buffer_view (b, JANK_VIEW_GROW);
   unsigned char *old_beg = buffer_view_address (b);
   ptrdiff_t old_nbytes =
     BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
@@ -5107,7 +5110,7 @@ prepare_edit_space (ptrdiff_t from_byte, ptrdiff_t to_byte, ptrdiff_t bytes)
 #endif
       ptrdiff_t reserve = GAP_SIZE + growth;
       discard_buffer_view (current_buffer);
-      allocate_buffer_view (current_buffer, from_byte, reserve);
+      allocate_buffer_view (current_buffer, from_byte, reserve, JANK_VIEW_RESERVE);
       return;
     }
   if (GPT_BYTE < from_byte)

@@ -158,10 +158,11 @@ are in milliseconds.  Percentiles bound the nearest rank from above
 with less than 6.25 percent relative error.  Threshold counts and
 peaks are exact.  :ge8330us and :ge16670us count durations at or above
 8.33 and 16.67 ms respectively.  Peak IDs may refer to events no
-longer retained."
+longer retained.  The rope-materialize row includes :copies, a list
+of (REASON COUNT TOTAL-BYTES LARGEST-BYTES) for whole raw views."
   (let ((jank-profiler-enabled nil)
         (completed 0) rows)
-    (pcase-let ((`[,retained ,dropped ,stats] (internal--jank-session)))
+    (pcase-let ((`[,retained ,dropped ,stats ,copies] (internal--jank-session)))
       (pcase-dolist (`[,kind ,count ,main ,peak ,id ,input ,a ,b ,c ,d ,p50 ,p95 ,p99 ,fast ,slow]
                      stats)
         (cl-incf completed count)
@@ -171,6 +172,8 @@ longer retained."
                     :p50-upper (/ p50 1e6) :p95-upper (/ p95 1e6)
                     :p99-upper (/ p99 1e6) :ge8330us fast :ge16670us slow)
               rows))
+      (when copies
+        (setf (plist-get (alist-get 'rope-materialize rows) :copies) copies))
       (list :completed completed :retained retained :evicted (- completed retained)
             :depth-drops dropped
             :by-kind (sort rows (lambda (a b)
@@ -535,6 +538,10 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                             (plist-get row :ge8) (plist-get row :ge16)
                             (plist-get row :ge33) (plist-get row :ge100)))))))
     (let ((stats (plist-get session :by-kind)))
+      (pcase-dolist (`(,reason ,count ,total ,largest)
+                     (plist-get (alist-get 'rope-materialize stats) :copies))
+        (insert (format "Rope raw view    %s    %d copies    %d bytes    largest %d bytes\n"
+                        reason count total largest)))
       (when (or (assq 'treesit-submit stats) (assq 'treesit-sync stats))
         (let ((ts (jank-profiler-treesit-session session)))
           (insert (format "Tree-sitter    %d synchronous parses    %.3f ms main thread\n"

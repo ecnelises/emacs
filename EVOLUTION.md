@@ -2563,6 +2563,24 @@ after a long session with the following expression.
 (alist-get 'command (plist-get (jank-profiler-session) :by-kind))
 ```
 
+For a breakdown of whole-buffer copies, run `M-x cf-emacs-jank-report`
+or inspect the session directly.
+
+```elisp
+(plist-get (alist-get 'rope-materialize
+                      (plist-get (jank-profiler-session) :by-kind))
+           :copies)
+```
+
+Each entry gives `(REASON COUNT TOTAL-BYTES LARGEST-BYTES)`. A copy
+includes the full document even under narrowing. Spare capacity, empty
+allocations, reuse of an existing view and range reads are excluded.
+Only recorded copies contribute. No text, buffer names or paths are
+stored. The eight-slot event format and Scheme API are unchanged.
+Rebuild the editor and recompile `cf-emacs-refactoring.el` together.
+Private callers matching `internal--jank-session` vectors must accept
+a fourth field for the copy list. Public callers can ignore `:copies`.
+
 The session lasts from startup or `jank-profiler-reset` to the next
 reset or process exit. Only enabled periods contribute. Counts, peaks,
 main-thread self totals and the six inclusive thresholds are exact for
