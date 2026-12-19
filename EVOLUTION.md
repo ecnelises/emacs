@@ -1966,10 +1966,78 @@ stack, including on signal and throw. Public module ABI is unchanged.
 CTest exercises sort callbacks during GC, nested module calls holding
 1,537 strings per environment, and a throw through the module boundary.
 These tests check liveness with the current collector. They do not prove
-that relocation is safe. C stacks and parts of bytecode frames remain
-conservatively scanned. Static roots include read-only and synthesized
+that relocation is safe. Native C stacks remain conservatively scanned.
+Bytecode frames use [explicit ranges](#segmented-bytecode-stacks-and-precise-roots). Static roots include read-only and synthesized
 values. Interior pointers, overlapping root ranges, global module
 references and heap edges need separate treatment before relocation.
+
+### Segmented bytecode stacks and precise roots
+
+Each interpreter thread starts with no bytecode storage. The first
+activation allocates at least 2,048 words. A frame always fits within
+one segment, so growing the stack preserves addresses held in backtraces,
+handlers and callbacks. Returning or unwinding releases nested segments
+and oversized initial segments. An idle thread retains at most one
+ordinary segment (16,408 allocated bytes on this arm64 build). The
+previous allocation requested 4 MiB for each thread. These numbers
+describe allocator requests. Physical page residency can differ.
+
+The logical overflow budget still counts 512 Ki words, including the
+original four-word charge per frame and bottom sentinel. Check the
+depth before computing addresses. One segment can have unused space
+and the new frame metadata takes six words on arm64. Total storage
+can therefore exceed the logical budget. Signal and throw run cleanup
+with the old frames in place before restoring the target activation.
+
+Both dispatch loops publish the initialized operand range at each
+`CASE` entry. Keep a new instruction in this category unless it cannot
+collect, signal, call Lisp or release the interpreter lock. `LEAF` skips
+publication. Branches publish at the loop poll before GC and QUIT.
+The entry boundary protects outgoing argument arrays even when the
+instruction has already decremented the execution stack pointer.
+`visit_bytecode_roots` presents the function and operand slots separately
+to the same range visitor used for dynamic bindings. No unused bytecode
+capacity is conservatively scanned. Raw C stack and register roots,
+interior pointers and overlapping backtrace ranges still preclude moving
+objects safely.
+
+After `(garbage-collect)`, evaluate `(gc-thread-root-stats)` for the
+last collection across interpreter threads. The plist reports visits
+rather than unique objects. `:vm-live-slots` excludes function objects,
+which are counted by `:vm-frames`. `:vm-capacity` excludes headers.
+`:c-stack-bytes` measures the main native stack span of each thread.
+Neither individual object addresses nor values are recorded.
+Rebuild editors and dumps together. Existing Elisp, bytecode files,
+module ABI and Scheme scripts need no changes.
+
+`editor.vm-roots` covers parked threads, rest arguments, reentry,
+condition handlers, throws, GC during cleanup and loop polls, weak
+references and recovery from logical overflow. With 128 temporary
+weak keys passed to a call, the previous interpreter kept 128 alive
+after the call and two collections. The new one retained zero in the
+same Terminal probe. The test allows incidental native stack references.
+
+Run the same benchmark file with the editor at `0400b8fa48f` and the
+new editor. Each process warms each stack shape with five collections,
+then records 80 pauses. The table gives medians of three process
+percentiles per version in ABBAAB order on macOS arm64.
+
+```sh
+out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+  --eval '(core-benchmark-gc-vm 80)'
+```
+
+| Slots per recursive frame | Thread mark P50 ms | Thread mark P95 ms | GC pause P50 ms | GC pause P95 ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 0.027 → 0.011 | 0.035 → 0.014 | 2.803 → 2.773 | 3.042 → 2.880 |
+| 4,096 | 1.049 → 0.013 | 1.095 → 0.017 | 3.935 → 2.757 | 4.219 → 2.864 |
+
+Both shapes had 114 frames and 581 initialized operand slots. The
+sparse case declared 454,706 slots across all frames. It deliberately
+exaggerates unused space. A five-million-iteration arithmetic loop
+took 18.329 → 18.176 ms (median of seven warmed runs per process).
+These samples do not establish a general dispatch speedup or a change
+in everyday editing latency.
 
 ### Borrowed C roots
 

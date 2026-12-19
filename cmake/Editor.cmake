@@ -325,6 +325,9 @@ if(BUILD_TESTING)
   add_test(NAME editor.reader COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/lread-tests.el"
     --eval "(ert-run-tests-batch-and-exit '(member lread-marker-stream-lifetime lread-region-callback-roots))")
+  add_test(NAME editor.vm-roots COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/vm-roots-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.gc COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/alloc-tests.el"
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/fns-tests.el"

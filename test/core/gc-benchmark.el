@@ -1,5 +1,7 @@
 ;;; gc-benchmark.el --- Compare full collection pauses -*- lexical-binding: t; -*-
 
+(require 'cl-lib)
+
 (defun core-gc--report (label rounds kinds)
   (let* ((events (jank-profiler-events))
          (recorded (mapcar (lambda (e) (aref e 3)) events)))
@@ -116,5 +118,41 @@
           (unless live (aset cells i nil))))
       (garbage-collect))
     (core-gc--report 'churn rounds '(gc-mark gc-sweep gc-sweep-conses gc-sweep-floats))))
+
+(declare-function core-gc--deep nil (n rounds))
+
+(defun core-benchmark-gc-vm (rounds)
+  "Compare equal live stacks with compact and sparse frame capacities."
+  (require 'bytecomp)
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t)
+        (f (byte-compile
+            '(lambda (n count)
+               (if (zerop n)
+                   (progn
+                     (dotimes (_ 5) (garbage-collect))
+                     (jank-profiler-reset)
+                     (dotimes (_ count) (garbage-collect)))
+                 (core-gc--deep (1- n) count))))))
+    (dolist (depth '(16 4096))
+      (cl-letf (((symbol-function 'core-gc--deep)
+                 (make-byte-code (aref f 0) (aref f 1) (aref f 2) depth)))
+        (core-gc--deep 110 rounds)
+        (when (fboundp 'gc-thread-root-stats)
+          (princ (format "%d %S\n" depth (gc-thread-root-stats))))
+        (core-gc--report depth rounds '(gc-mark-threads gc-mark))))
+    ;; Also measure the dispatch path without intentional collections.
+    (let ((loop (byte-compile
+                 '(lambda ()
+                    (let ((n 0))
+                      (dotimes (i 5000000) (setq n (+ n i)))
+                      n))))
+          times)
+      (funcall loop)
+      (dotimes (_ 7)
+        (let ((start (current-time)))
+          (unless (= (funcall loop) 12499997500000) (error "Bad sum"))
+          (push (* 1000 (float-time (time-since start))) times)))
+      (princ (format "loop ms %.3f\n" (nth 3 (sort times #'<)))))))
 
 ;;; gc-benchmark.el ends here

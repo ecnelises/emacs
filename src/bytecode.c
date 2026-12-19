@@ -325,101 +325,131 @@ bcall0 (Lisp_Object f)
   calln (f);
 }
 
-/* The bytecode stack size in bytes.
-   This is a fairly generous amount, but:
-   - if users need more, we could allocate more, or just reserve the address
-     space and allocate on demand
-   - if threads are used more, then it might be a good idea to reduce the
-     per-thread overhead in time and space
-   - for maximum flexibility but a small runtime penalty, we could allocate
-     the stack in smaller chunks as needed
-*/
-#define BC_STACK_SIZE (512 * 1024 * sizeof (Lisp_Object))
+/* Frames never move: backtraces, handlers and nested C calls can borrow
+   pointers into the operand stack.  Retain the original logical limit,
+   including four words per activation and the old bottom sentinel.  */
+enum { BC_STACK_WORDS = 512 * 1024, BC_FRAME_COST = 4,
+       BC_SEGMENT_WORDS = 2048 };
 
-/* Bytecode interpreter stack:
-
-           |--------------|         --
-           |fun           |           |                   ^ stack growth
-           |saved_pc      |           |                   | direction
-           |saved_top    -------      |
-     fp--->|saved_fp     ----   |     | current frame
-           |--------------|  |  |     | (called from bytecode in this example)
-           |   (free)     |  |  |     |
-     top-->| ...stack...  |  |  |     |
-           : ...          :  |  |     |
-           |incoming args |  |  |     |
-           |--------------|  |  |   --
-           |fun           |  |  |     |
-           |saved_pc      |  |  |     |
-           |saved_top     |  |  |     |
-           |saved_fp      |<-   |     | previous frame
-           |--------------|     |     |
-           |   (free)     |     |     |
-           | ...stack...  |<----      |
-           : ...          :           |
-           |incoming args |           |
-           |--------------|         --
-           :              :
-*/
-
-/* bytecode stack frame header (footer, actually) */
-struct bc_frame {
-  struct bc_frame *saved_fp;        /* previous frame pointer,
-                                       NULL if bottommost frame */
-
-  /* In a frame called directly from C, the following two members are NULL.  */
-  Lisp_Object *saved_top;           /* previous stack pointer */
-  const unsigned char *saved_pc;    /* previous program counter */
-
-  Lisp_Object fun;                  /* current function object */
-
-  Lisp_Object next_stack[];	    /* data stack of next frame */
+struct bc_frame
+{
+  struct bc_frame *saved_fp;
+  /* Both NULL on entry from C.  */
+  Lisp_Object *saved_top;
+  const unsigned char *saved_pc;
+  Lisp_Object fun;
+  Lisp_Object *base;
+  /* Exclusive limit at instruction entry.  Include operands popped into
+     outgoing C argument arrays until that instruction completes.  */
+  Lisp_Object *live_end;
+  Lisp_Object next_stack[];
 };
+
+struct bc_segment
+{
+  struct bc_segment *prev;
+  struct bc_frame *caller;
+  ptrdiff_t words;
+  Lisp_Object data[];
+};
+
+enum { BC_HEADER_WORDS = sizeof (struct bc_frame) / sizeof (Lisp_Object) };
+verify (BC_HEADER_WORDS * sizeof (Lisp_Object) == sizeof (struct bc_frame));
+verify (alignof (Lisp_Object) >= alignof (struct bc_frame));
 
 void
 init_bc_thread (struct bc_thread_state *bc)
 {
-  bc->stack = xmalloc (BC_STACK_SIZE);
-  bc->stack_end = bc->stack + BC_STACK_SIZE;
-  /* Put a dummy header at the bottom to indicate the first free location.  */
-  bc->fp = (struct bc_frame *)bc->stack;
-  memset (bc->fp, 0, sizeof *bc->fp);
+  *bc = (struct bc_thread_state) { .used = BC_FRAME_COST };
+}
+
+static void
+release_segment (struct bc_thread_state *bc)
+{
+  struct bc_segment *seg = bc->segment;
+  bc->segment = seg->prev;
+  xfree (seg);
 }
 
 void
 free_bc_thread (struct bc_thread_state *bc)
 {
-  xfree (bc->stack);
+  while (bc->segment)
+    release_segment (bc);
+  init_bc_thread (bc);
+}
+
+/* Reserve a whole frame at once.  Check the depth before doing pointer
+   arithmetic.  One spare word accommodates the empty-stack TOP.  */
+static inline struct bc_frame *
+reserve_frame (struct bc_thread_state *bc, EMACS_INT depth)
+{
+  if (depth < 0 || depth > BC_STACK_WORDS - bc->used - BC_FRAME_COST)
+    error ("Bytecode stack overflow");
+
+  struct bc_segment *seg = bc->segment;
+  ptrdiff_t need = depth + BC_HEADER_WORDS;
+  Lisp_Object *base = bc->fp ? bc->fp->next_stack : NULL;
+  if (seg && !base)
+    base = seg->data + 1;
+  if (!seg || need > seg->data + seg->words - base)
+    {
+      ptrdiff_t words = max (BC_SEGMENT_WORDS, need + 1);
+      seg = xmalloc (sizeof *seg + words * sizeof (Lisp_Object));
+      seg->prev = bc->segment;
+      seg->caller = bc->fp;
+      seg->words = words;
+      bc->segment = seg;
+      base = seg->data + 1;
+    }
+
+  struct bc_frame *fp = (struct bc_frame *) (base + depth);
+  fp->base = fp->live_end = base;
+  fp->saved_fp = bc->fp;
+  bc->used += depth + BC_FRAME_COST;
+  return fp;
+}
+
+/* Drop oversized and nested segments as soon as their last frame goes
+   away.  Keep at most one small segment for the next call from C.  */
+static inline void
+pop_frame (struct bc_thread_state *bc)
+{
+  struct bc_frame *fp = bc->fp;
+  bc->used -= ((Lisp_Object *) fp - fp->base) + BC_FRAME_COST;
+  bc->fp = fp->saved_fp;
+  struct bc_segment *seg = bc->segment;
+  if (bc->fp == seg->caller && (seg->prev || seg->words > BC_SEGMENT_WORDS))
+    release_segment (bc);
+}
+
+/* Called only after unwind handlers have finished using outgoing args.  */
+void
+set_act_rec (struct thread_state *th, struct bc_frame *target)
+{
+  while (th->bc.fp != target)
+    pop_frame (&th->bc);
 }
 
 void
-mark_bytecode (struct bc_thread_state *bc)
+visit_bytecode_roots (struct bc_thread_state *bc, gc_slot_visitor visit,
+                      struct bc_root_stats *stats)
 {
-  struct bc_frame *fp = bc->fp;
-  Lisp_Object *top = NULL;     /* stack pointer of topmost frame not known */
-  for (;;)
+  for (struct bc_segment *s = bc->segment; s; s = s->prev)
     {
-      struct bc_frame *next_fp = fp->saved_fp;
-      /* Only the dummy frame at the bottom has saved_fp = NULL.  */
-      if (!next_fp)
-	break;
-      mark_object (fp->fun);
-      Lisp_Object *frame_base = next_fp->next_stack;
-      if (top)
-	{
-	  /* The stack pointer of a frame is known: mark the part of the stack
-	     above it conservatively.  This includes any outgoing arguments.  */
-	  mark_memory (top + 1, fp);
-	  /* Mark the rest of the stack precisely.  */
-	  mark_objects (frame_base, top + 1 - frame_base);
-	}
-      else
-	{
-	  /* The stack pointer is unknown -- mark everything conservatively.  */
-	  mark_memory (frame_base, fp);
-	}
-      top = fp->saved_top;
-      fp = next_fp;
+      stats->segments++;
+      stats->bytes += sizeof *s + s->words * sizeof (Lisp_Object);
+    }
+  for (struct bc_frame *fp = bc->fp; fp; fp = fp->saved_fp)
+    {
+      eassert (fp->live_end >= fp->base
+               && fp->live_end <= (Lisp_Object *) fp);
+      ptrdiff_t live = fp->live_end - fp->base;
+      stats->frames++;
+      stats->capacity += (Lisp_Object *) fp - fp->base;
+      stats->live += live;
+      visit (&fp->fun, 1);
+      visit (fp->base, live);
     }
 }
 
@@ -446,7 +476,7 @@ static bool
 valid_sp (struct bc_thread_state *bc, Lisp_Object *sp)
 {
   struct bc_frame *fp = bc->fp;
-  return sp < (Lisp_Object *)fp && sp + 1 >= fp->saved_fp->next_stack;
+  return sp < (Lisp_Object *)fp && sp + 1 >= fp->base;
 }
 
 /* GCC seems to have difficulty putting important variables in
@@ -508,11 +538,8 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
   Lisp_Object *vectorp = XVECTOR (vector)->contents;
 
   EMACS_INT max_stack = XFIXNAT (maxdepth);
-  Lisp_Object *frame_base = bc->fp->next_stack;
-  struct bc_frame *fp = (struct bc_frame *)(frame_base + max_stack);
-
-  if ((char *)fp->next_stack > bc->stack_end)
-    error ("Bytecode stack overflow");
+  struct bc_frame *fp = reserve_frame (bc, max_stack);
+  Lisp_Object *frame_base = fp->base;
 
   /* Save the function object so that the bytecode and vector are
      held from removal by the GC. */
@@ -521,7 +548,6 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
      directly from outside, these will be NULL.  */
   fp->saved_top = top;
   fp->saved_pc = pc;
-  fp->saved_fp = bc->fp;
   bc->fp = fp;
 
   top = frame_base - 1;
@@ -539,9 +565,12 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
     Fsignal (Qwrong_number_of_arguments,
 	     list2 (Fcons (make_fixnum (mandatory), make_fixnum (nonrest)),
 		    make_fixnum (nargs)));
+  if (nonrest < 0 || nonrest + rest > max_stack)
+    error ("Bytecode arguments exceed stack depth");
   ptrdiff_t pushedargs = min (nonrest, nargs);
   for (ptrdiff_t i = 0; i < pushedargs; i++, args++)
     PUSH (*args);
+  fp->live_end = top + 1;
   if (nonrest < nargs)
     PUSH (Flist (nargs - nonrest, args));
   else
@@ -572,9 +601,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	 Threading provides a performance boost.  These macros are how
 	 we allow the code to be compiled both ways.  */
 #ifdef BYTE_CODE_THREADED
-      /* The CASE macro introduces an instruction's body.  It is
-	 either a label or a case label.  */
-#define CASE(OP) insn_ ## OP
+#define LABEL(OP) insn_ ## OP
       /* NEXT is invoked at the end of an instruction to go to the
 	 next instruction.  It is either a computed goto, or a
 	 plain break.  */
@@ -590,10 +617,10 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	 completely filled.  */
 #define CASE_DEFAULT
       /* This introduces an instruction that is known to call abort.  */
-#define CASE_ABORT CASE (Bstack_ref): CASE (default)
+#define CASE_ABORT LABEL (Bstack_ref): LABEL (default)
 #else
       /* See above for the meaning of the various defines.  */
-#define CASE(OP) case OP
+#define LABEL(OP) case OP
 #define NEXT break
 #define FIRST switch (op)
 #define CASE_DEFAULT case 255: default:
@@ -616,24 +643,32 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 #endif
 
 
+      /* Publish initialized operands before an instruction can enter C,
+         signal, run Lisp, collect or yield the interpreter lock.  LEAF
+         is only for local operations with no such path.  LABEL aliases
+         a subsequent case without executing any code.  Taken branches
+         publish separately at the backedge poll.  */
+#define CASE(OP) LABEL (OP): fp->live_end = top + 1;
+#define LEAF(OP) LABEL (OP):
+
       FIRST
 	{
-	CASE (Bvarref7):
+	CASE (Bvarref7)
 	  arg = FETCH2;
 	  goto varref;
 
-	CASE (Bvarref):
-	CASE (Bvarref1):
-	CASE (Bvarref2):
-	CASE (Bvarref3):
-	CASE (Bvarref4):
-	CASE (Bvarref5):
+	LABEL (Bvarref):
+	LABEL (Bvarref1):
+	LABEL (Bvarref2):
+	LABEL (Bvarref3):
+	LABEL (Bvarref4):
+	CASE (Bvarref5)
 	  arg = op - Bvarref;
 	  goto varref;
 
 	/* This seems to be the most frequently executed byte-code
 	   among the Bvarref's, so avoid a goto here.  */
-	CASE (Bvarref6):
+	CASE (Bvarref6)
 	  arg = FETCH;
 	varref:
 	  {
@@ -646,7 +681,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bgotoifnil):
+	LEAF (Bgotoifnil)
 	  {
 	    Lisp_Object v1 = POP;
 	    arg = FETCH2;
@@ -655,7 +690,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bcar):
+	CASE (Bcar)
 	  if (CONSP (TOP))
 	    TOP = XCAR (TOP);
 	  else if (!NILP (TOP))
@@ -665,21 +700,21 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    }
 	  NEXT;
 
-	CASE (Beq):
+	CASE (Beq)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = EQ (v1, TOP) ? Qt : Qnil;
 	    NEXT;
 	  }
 
-	CASE (Bmemq):
+	CASE (Bmemq)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fmemq (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bcdr):
+	CASE (Bcdr)
 	  {
 	    if (CONSP (TOP))
 	      TOP = XCDR (TOP);
@@ -691,20 +726,20 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bvarset):
-	CASE (Bvarset1):
-	CASE (Bvarset2):
-	CASE (Bvarset3):
-	CASE (Bvarset4):
-	CASE (Bvarset5):
+	LABEL (Bvarset):
+	LABEL (Bvarset1):
+	LABEL (Bvarset2):
+	LABEL (Bvarset3):
+	LABEL (Bvarset4):
+	CASE (Bvarset5)
 	  arg = op - Bvarset;
 	  goto varset;
 
-	CASE (Bvarset7):
+	CASE (Bvarset7)
 	  arg = FETCH2;
 	  goto varset;
 
-	CASE (Bvarset6):
+	CASE (Bvarset6)
 	  arg = FETCH;
 	varset:
 	  {
@@ -718,7 +753,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	  }
 	  NEXT;
 
-	CASE (Bdup):
+	LEAF (Bdup)
 	  {
 	    Lisp_Object v1 = TOP;
 	    PUSH (v1);
@@ -727,40 +762,40 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 
 	/* ------------------ */
 
-	CASE (Bvarbind6):
+	CASE (Bvarbind6)
 	  arg = FETCH;
 	  goto varbind;
 
-	CASE (Bvarbind7):
+	CASE (Bvarbind7)
 	  arg = FETCH2;
 	  goto varbind;
 
-	CASE (Bvarbind):
-	CASE (Bvarbind1):
-	CASE (Bvarbind2):
-	CASE (Bvarbind3):
-	CASE (Bvarbind4):
-	CASE (Bvarbind5):
+	LABEL (Bvarbind):
+	LABEL (Bvarbind1):
+	LABEL (Bvarbind2):
+	LABEL (Bvarbind3):
+	LABEL (Bvarbind4):
+	CASE (Bvarbind5)
 	  arg = op - Bvarbind;
 	varbind:
 	  /* Specbind can signal and thus GC.  */
 	  specbind (vectorp[arg], POP);
 	  NEXT;
 
-	CASE (Bcall6):
+	CASE (Bcall6)
 	  arg = FETCH;
 	  goto docall;
 
-	CASE (Bcall7):
+	CASE (Bcall7)
 	  arg = FETCH2;
 	  goto docall;
 
-	CASE (Bcall):
-	CASE (Bcall1):
-	CASE (Bcall2):
-	CASE (Bcall3):
-	CASE (Bcall4):
-	CASE (Bcall5):
+	LABEL (Bcall):
+	LABEL (Bcall1):
+	LABEL (Bcall2):
+	LABEL (Bcall3):
+	LABEL (Bcall4):
+	CASE (Bcall5)
 	  arg = op - Bcall;
 	docall:
 	  {
@@ -832,26 +867,26 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bunbind6):
+	CASE (Bunbind6)
 	  arg = FETCH;
 	  goto dounbind;
 
-	CASE (Bunbind7):
+	CASE (Bunbind7)
 	  arg = FETCH2;
 	  goto dounbind;
 
-	CASE (Bunbind):
-	CASE (Bunbind1):
-	CASE (Bunbind2):
-	CASE (Bunbind3):
-	CASE (Bunbind4):
-	CASE (Bunbind5):
+	LABEL (Bunbind):
+	LABEL (Bunbind1):
+	LABEL (Bunbind2):
+	LABEL (Bunbind3):
+	LABEL (Bunbind4):
+	CASE (Bunbind5)
 	  arg = op - Bunbind;
 	dounbind:
 	  unbind_to (specpdl_ref_add (SPECPDL_INDEX (), -arg), Qnil);
 	  NEXT;
 
-	CASE (Bgoto):
+	LEAF (Bgoto)
 	  arg = FETCH2;
 	op_branch:
 	  {
@@ -862,6 +897,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    if (!quitcounter)
 	      {
 		quitcounter = 1;
+                fp->live_end = top + 1;
 		maybe_gc ();
 		maybe_quit ();
 	      }
@@ -869,27 +905,27 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bgotoifnonnil):
+	LEAF (Bgotoifnonnil)
 	  arg = FETCH2;
 	  if (!NILP (POP))
 	    goto op_branch;
 	  NEXT;
 
-	CASE (Bgotoifnilelsepop):
+	LEAF (Bgotoifnilelsepop)
 	  arg = FETCH2;
 	  if (NILP (TOP))
 	    goto op_branch;
 	  DISCARD (1);
 	  NEXT;
 
-	CASE (Bgotoifnonnilelsepop):
+	LEAF (Bgotoifnonnilelsepop)
 	  arg = FETCH2;
 	  if (!NILP (TOP))
 	    goto op_branch;
 	  DISCARD (1);
 	  NEXT;
 
-	CASE (Breturn):
+	CASE (Breturn)
 	  {
 	    Lisp_Object *saved_top = bc->fp->saved_top;
 	    if (saved_top)
@@ -903,8 +939,8 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 
 		top = saved_top;
 		pc = bc->fp->saved_pc;
-		struct bc_frame *fp = bc->fp->saved_fp;
-		bc->fp = fp;
+		pop_frame (bc);
+		fp = bc->fp;
 
 		Lisp_Object fun = fp->fun;
 		Lisp_Object bytestr = AREF (fun, CLOSURE_CODE);
@@ -925,24 +961,24 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	      goto exit;
 	  }
 
-	CASE (Bdiscard):
+	LEAF (Bdiscard)
 	  DISCARD (1);
 	  NEXT;
 
-	CASE (Bconstant2):
+	LEAF (Bconstant2)
 	  PUSH (vectorp[FETCH2]);
 	  NEXT;
 
-	CASE (Bsave_excursion):
+	CASE (Bsave_excursion)
 	  record_unwind_protect_excursion ();
 	  NEXT;
 
-	CASE (Bsave_current_buffer_OBSOLETE): /* Obsolete since 20.  */
-	CASE (Bsave_current_buffer):
+	CASE (Bsave_current_buffer_OBSOLETE) /* Obsolete since 20.  */
+	CASE (Bsave_current_buffer)
 	  record_unwind_current_buffer ();
 	  NEXT;
 
-	CASE (Bsave_window_excursion): /* Obsolete since 24.1.  */
+	CASE (Bsave_window_excursion) /* Obsolete since 24.1.  */
 	  {
 	    specpdl_ref count1 = SPECPDL_INDEX ();
 	    record_unwind_protect (restore_window_configuration,
@@ -952,22 +988,22 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bsave_restriction):
+	CASE (Bsave_restriction)
 	  record_unwind_protect (save_restriction_restore,
 				 save_restriction_save ());
 	  NEXT;
 
-	CASE (Bcatch):		/* Obsolete since 25.  */
+	CASE (Bcatch)		/* Obsolete since 25.  */
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = internal_catch (TOP, eval_sub, v1);
 	    NEXT;
 	  }
 
-	CASE (Bpushcatch):	/* New in 24.4.  */
+	CASE (Bpushcatch)	/* New in 24.4.  */
 	  type = CATCHER;
 	  goto pushhandler;
-	CASE (Bpushconditioncase): /* New in 24.4.  */
+	CASE (Bpushconditioncase) /* New in 24.4.  */
 	  type = CONDITION_CASE;
 	pushhandler:
 	  {
@@ -985,7 +1021,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 		top = c->bytecode_top;
 		arg = c->bytecode_dest;
 		bc = &current_thread->bc;
-		struct bc_frame *fp = bc->fp;
+		fp = bc->fp;
 
 		Lisp_Object fun = fp->fun;
 		Lisp_Object bytestr = AREF (fun, CLOSURE_CODE);
@@ -1006,11 +1042,11 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bpophandler):	/* New in 24.4.  */
+	CASE (Bpophandler)	/* New in 24.4.  */
 	  handlerlist = handlerlist->next;
 	  NEXT;
 
-	CASE (Bunwind_protect):	/* FIXME: avoid closure for lexbind.  */
+	CASE (Bunwind_protect)	/* FIXME: avoid closure for lexbind.  */
 	  {
 	    Lisp_Object handler = POP;
 	    /* Support for a function here is new in 24.4.  */
@@ -1019,20 +1055,20 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bcondition_case):		/* Obsolete since 25.  */
+	CASE (Bcondition_case)		/* Obsolete since 25.  */
 	  {
 	    Lisp_Object handlers = POP, body = POP;
 	    TOP = internal_lisp_condition_case (TOP, body, handlers);
 	    NEXT;
 	  }
 
-	CASE (Btemp_output_buffer_setup): /* Obsolete since 24.1.  */
+	CASE (Btemp_output_buffer_setup) /* Obsolete since 24.1.  */
 	  CHECK_STRING (TOP);
 	  temp_output_buffer_setup (SSDATA (TOP));
 	  TOP = Vstandard_output;
 	  NEXT;
 
-	CASE (Btemp_output_buffer_show): /* Obsolete since 24.1.  */
+	CASE (Btemp_output_buffer_show) /* Obsolete since 24.1.  */
 	  {
 	    Lisp_Object v1 = POP;
 	    temp_output_buffer_show (TOP);
@@ -1042,7 +1078,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bnth):
+	CASE (Bnth)
 	  {
 	    Lisp_Object v2 = POP, v1 = TOP;
 	    if (RANGED_FIXNUMP (0, v1, SMALL_LIST_LEN_MAX))
@@ -1064,55 +1100,55 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bsymbolp):
+	LEAF (Bsymbolp)
 	  TOP = SYMBOLP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Bconsp):
+	LEAF (Bconsp)
 	  TOP = CONSP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Bstringp):
+	LEAF (Bstringp)
 	  TOP = STRINGP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Blistp):
+	LEAF (Blistp)
 	  TOP = CONSP (TOP) || NILP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Bnot):
+	LEAF (Bnot)
 	  TOP = NILP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Bcons):
+	CASE (Bcons)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fcons (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Blist1):
+	CASE (Blist1)
 	  TOP = list1 (TOP);
 	  NEXT;
 
-	CASE (Blist2):
+	CASE (Blist2)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = list2 (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Blist3):
+	CASE (Blist3)
 	  DISCARD (2);
 	  TOP = list3 (TOP, top[1], top[2]);
 	  NEXT;
 
-	CASE (Blist4):
+	CASE (Blist4)
 	  DISCARD (3);
 	  TOP = list4 (TOP, top[1], top[2], top[3]);
 	  NEXT;
 
-	CASE (BlistN):
+	CASE (BlistN)
 	  {
 	    ptrdiff_t n = FETCH;
 	    DISCARD (n - 1);
@@ -1120,11 +1156,11 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Blength):
+	CASE (Blength)
 	  TOP = Flength (TOP);
 	  NEXT;
 
-	CASE (Baref):
+	CASE (Baref)
 	  {
 	    Lisp_Object idxval = POP;
 	    Lisp_Object arrayval = TOP;
@@ -1151,7 +1187,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Baset):
+	CASE (Baset)
 	  {
 	    Lisp_Object newelt = POP;
 	    Lisp_Object idxval = POP;
@@ -1182,58 +1218,58 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bsymbol_value):
+	CASE (Bsymbol_value)
 	  TOP = Fsymbol_value (TOP);
 	  NEXT;
 
-	CASE (Bsymbol_function):
+	CASE (Bsymbol_function)
 	  TOP = Fsymbol_function (TOP);
 	  NEXT;
 
-	CASE (Bset):
+	CASE (Bset)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fset (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bfset):
+	CASE (Bfset)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Ffset (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bget):
+	CASE (Bget)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fget (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bsubstring):
+	CASE (Bsubstring)
 	  {
 	    Lisp_Object v2 = POP, v1 = POP;
 	    TOP = Fsubstring (TOP, v1, v2);
 	    NEXT;
 	  }
 
-	CASE (Bconcat2):
+	CASE (Bconcat2)
 	  DISCARD (1);
 	  TOP = Fconcat (2, &TOP);
 	  NEXT;
 
-	CASE (Bconcat3):
+	CASE (Bconcat3)
 	  DISCARD (2);
 	  TOP = Fconcat (3, &TOP);
 	  NEXT;
 
-	CASE (Bconcat4):
+	CASE (Bconcat4)
 	  DISCARD (3);
 	  TOP = Fconcat (4, &TOP);
 	  NEXT;
 
-	CASE (BconcatN):
+	CASE (BconcatN)
 	  {
 	    ptrdiff_t n = FETCH;
 	    DISCARD (n - 1);
@@ -1241,19 +1277,19 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bsub1):
+	CASE (Bsub1)
 	  TOP = (FIXNUMP (TOP) && XFIXNUM (TOP) != MOST_NEGATIVE_FIXNUM
 		 ? make_fixnum (XFIXNUM (TOP) - 1)
 		 : Fsub1 (TOP));
 	  NEXT;
 
-	CASE (Badd1):
+	CASE (Badd1)
 	  TOP = (FIXNUMP (TOP) && XFIXNUM (TOP) != MOST_POSITIVE_FIXNUM
 		 ? make_fixnum (XFIXNUM (TOP) + 1)
 		 : Fadd1 (TOP));
 	  NEXT;
 
-	CASE (Beqlsign):
+	CASE (Beqlsign)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1264,7 +1300,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bgtr):
+	CASE (Bgtr)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1275,7 +1311,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Blss):
+	CASE (Blss)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1286,7 +1322,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bleq):
+	CASE (Bleq)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1297,7 +1333,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bgeq):
+	CASE (Bgeq)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1308,7 +1344,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bdiff):
+	CASE (Bdiff)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1322,13 +1358,13 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bnegate):
+	CASE (Bnegate)
 	  TOP = (FIXNUMP (TOP) && XFIXNUM (TOP) != MOST_NEGATIVE_FIXNUM
 		 ? make_fixnum (- XFIXNUM (TOP))
 		 : Fminus (1, &TOP));
 	  NEXT;
 
-	CASE (Bplus):
+	CASE (Bplus)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1342,7 +1378,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bmax):
+	CASE (Bmax)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1356,7 +1392,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bmin):
+	CASE (Bmin)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1370,7 +1406,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bmult):
+	CASE (Bmult)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1384,7 +1420,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bquo):
+	CASE (Bquo)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1398,7 +1434,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Brem):
+	CASE (Brem)
 	  {
 	    Lisp_Object v2 = POP;
 	    Lisp_Object v1 = TOP;
@@ -1409,19 +1445,19 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bpoint):
+	CASE (Bpoint)
 	  PUSH (make_fixed_natnum (PT));
 	  NEXT;
 
-	CASE (Bgoto_char):
+	CASE (Bgoto_char)
 	  TOP = Fgoto_char (TOP);
 	  NEXT;
 
-	CASE (Binsert):
+	CASE (Binsert)
 	  TOP = Finsert (1, &TOP);
 	  NEXT;
 
-	CASE (BinsertN):
+	CASE (BinsertN)
 	  {
 	    ptrdiff_t n = FETCH;
 	    DISCARD (n - 1);
@@ -1429,173 +1465,173 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bpoint_max):
+	CASE (Bpoint_max)
 	  PUSH (make_fixed_natnum (ZV));
 	  NEXT;
 
-	CASE (Bpoint_min):
+	CASE (Bpoint_min)
 	  PUSH (make_fixed_natnum (BEGV));
 	  NEXT;
 
-	CASE (Bchar_after):
+	CASE (Bchar_after)
 	  TOP = Fchar_after (TOP);
 	  NEXT;
 
-	CASE (Bfollowing_char):
+	CASE (Bfollowing_char)
 	  PUSH (Ffollowing_char ());
 	  NEXT;
 
-	CASE (Bpreceding_char):
+	CASE (Bpreceding_char)
 	  PUSH (Fprevious_char ());
 	  NEXT;
 
-	CASE (Bcurrent_column):
+	CASE (Bcurrent_column)
 	  PUSH (make_fixed_natnum (current_column ()));
 	  NEXT;
 
-	CASE (Bindent_to):
+	CASE (Bindent_to)
 	  TOP = Findent_to (TOP, Qnil);
 	  NEXT;
 
-	CASE (Beolp):
+	CASE (Beolp)
 	  PUSH (Feolp ());
 	  NEXT;
 
-	CASE (Beobp):
+	CASE (Beobp)
 	  PUSH (Feobp ());
 	  NEXT;
 
-	CASE (Bbolp):
+	CASE (Bbolp)
 	  PUSH (Fbolp ());
 	  NEXT;
 
-	CASE (Bbobp):
+	CASE (Bbobp)
 	  PUSH (Fbobp ());
 	  NEXT;
 
-	CASE (Bcurrent_buffer):
+	CASE (Bcurrent_buffer)
 	  PUSH (Fcurrent_buffer ());
 	  NEXT;
 
-	CASE (Bset_buffer):
+	CASE (Bset_buffer)
 	  TOP = Fset_buffer (TOP);
 	  NEXT;
 
-	CASE (Binteractive_p):	/* Obsolete since 24.1.  */
+	CASE (Binteractive_p)	/* Obsolete since 24.1.  */
 	  PUSH (call0 (Qinteractive_p));
 	  NEXT;
 
-	CASE (Bforward_char):
+	CASE (Bforward_char)
 	  TOP = Fforward_char (TOP);
 	  NEXT;
 
-	CASE (Bforward_word):
+	CASE (Bforward_word)
 	  TOP = Fforward_word (TOP);
 	  NEXT;
 
-	CASE (Bskip_chars_forward):
+	CASE (Bskip_chars_forward)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fskip_chars_forward (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bskip_chars_backward):
+	CASE (Bskip_chars_backward)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fskip_chars_backward (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bforward_line):
+	CASE (Bforward_line)
 	  TOP = Fforward_line (TOP);
 	  NEXT;
 
-	CASE (Bchar_syntax):
+	CASE (Bchar_syntax)
 	  TOP = Fchar_syntax (TOP);
 	  NEXT;
 
-	CASE (Bbuffer_substring):
+	CASE (Bbuffer_substring)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fbuffer_substring (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bdelete_region):
+	CASE (Bdelete_region)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fdelete_region (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bnarrow_to_region):
+	CASE (Bnarrow_to_region)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fnarrow_to_region (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bwiden):
+	CASE (Bwiden)
 	  PUSH (Fwiden ());
 	  NEXT;
 
-	CASE (Bend_of_line):
+	CASE (Bend_of_line)
 	  TOP = Fend_of_line (TOP);
 	  NEXT;
 
-	CASE (Bset_marker):
+	CASE (Bset_marker)
 	  {
 	    Lisp_Object v2 = POP, v1 = POP;
 	    TOP = Fset_marker (TOP, v1, v2);
 	    NEXT;
 	  }
 
-	CASE (Bmatch_beginning):
+	CASE (Bmatch_beginning)
 	  TOP = Fmatch_beginning (TOP);
 	  NEXT;
 
-	CASE (Bmatch_end):
+	CASE (Bmatch_end)
 	  TOP = Fmatch_end (TOP);
 	  NEXT;
 
-	CASE (Bupcase):
+	CASE (Bupcase)
 	  TOP = Fupcase (TOP);
 	  NEXT;
 
-	CASE (Bdowncase):
+	CASE (Bdowncase)
 	  TOP = Fdowncase (TOP);
 	  NEXT;
 
-	CASE (Bstringeqlsign):
+	CASE (Bstringeqlsign)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fstring_equal (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bstringlss):
+	CASE (Bstringlss)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fstring_lessp (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bequal):
+	CASE (Bequal)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fequal (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bnthcdr):
+	CASE (Bnthcdr)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fnthcdr (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Belt):
+	CASE (Belt)
 	  {
 	    Lisp_Object v2 = POP, v1 = TOP;
 	    if (CONSP (v1) && RANGED_FIXNUMP (0, v2, SMALL_LIST_LEN_MAX))
@@ -1618,25 +1654,25 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bmember):
+	CASE (Bmember)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fmember (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bassq):
+	CASE (Bassq)
 	  {
 	    Lisp_Object v1 = POP;
 	    TOP = Fassq (TOP, v1);
 	    NEXT;
 	  }
 
-	CASE (Bnreverse):
+	CASE (Bnreverse)
 	  TOP = Fnreverse (TOP);
 	  NEXT;
 
-	CASE (Bsetcar):
+	CASE (Bsetcar)
 	  {
 	    Lisp_Object newval = POP;
 	    Lisp_Object cell = TOP;
@@ -1650,7 +1686,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bsetcdr):
+	CASE (Bsetcdr)
 	  {
 	    Lisp_Object newval = POP;
 	    Lisp_Object cell = TOP;
@@ -1664,71 +1700,72 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-	CASE (Bcar_safe):
+	LEAF (Bcar_safe)
 	  TOP = CAR_SAFE (TOP);
 	  NEXT;
 
-	CASE (Bcdr_safe):
+	LEAF (Bcdr_safe)
 	  TOP = CDR_SAFE (TOP);
 	  NEXT;
 
-	CASE (Bnconc):
+	CASE (Bnconc)
 	  DISCARD (1);
 	  TOP = Fnconc (2, &TOP);
 	  NEXT;
 
-	CASE (Bnumberp):
+	LEAF (Bnumberp)
 	  TOP = NUMBERP (TOP) ? Qt : Qnil;
 	  NEXT;
 
-	CASE (Bintegerp):
+	LEAF (Bintegerp)
 	  TOP = INTEGERP (TOP) ? Qt : Qnil;
 	  NEXT;
 
 	CASE_ABORT:
+          fp->live_end = top + 1;
 	  /* Actually this is Bstack_ref with offset 0, but we use Bdup
 	     for that instead.  */
-	  /* CASE (Bstack_ref): */
+	  /* LEAF (Bstack_ref) */
 	  error ("Invalid byte opcode: op=%d, ptr=%"pD"d",
 		 pc[-1], pc - 1 - bytestr_data);
 
 	  /* Handy byte-codes for lexical binding.  */
-	CASE (Bstack_ref1):
-	CASE (Bstack_ref2):
-	CASE (Bstack_ref3):
-	CASE (Bstack_ref4):
-	CASE (Bstack_ref5):
+	LEAF (Bstack_ref1)
+	LEAF (Bstack_ref2)
+	LEAF (Bstack_ref3)
+	LEAF (Bstack_ref4)
+	LEAF (Bstack_ref5)
 	  {
 	    Lisp_Object v1 = top[Bstack_ref - op];
 	    PUSH (v1);
 	    NEXT;
 	  }
-	CASE (Bstack_ref6):
+	LEAF (Bstack_ref6)
 	  {
 	    Lisp_Object v1 = top[- FETCH];
 	    PUSH (v1);
 	    NEXT;
 	  }
-	CASE (Bstack_ref7):
+	LEAF (Bstack_ref7)
 	  {
 	    Lisp_Object v1 = top[- FETCH2];
 	    PUSH (v1);
 	    NEXT;
 	  }
-	CASE (Bstack_set):
+	LEAF (Bstack_set)
 	  /* stack-set-0 = discard; stack-set-1 = discard-1-preserve-tos.  */
 	  {
 	    Lisp_Object *ptr = top - FETCH;
 	    *ptr = POP;
 	    NEXT;
 	  }
-	CASE (Bstack_set2):
+	LEAF (Bstack_set2)
 	  {
 	    Lisp_Object *ptr = top - FETCH2;
 	    *ptr = POP;
 	    NEXT;
 	  }
-	CASE (BdiscardN):
+	LEAF (BdiscardN)
 	  {
 	    ptrdiff_t n = FETCH;
 	    if (n & 0x80)
@@ -1740,7 +1777,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 	    NEXT;
 	  }
 
-        CASE (Bswitch):
+        CASE (Bswitch)
           {
             /* TODO: Perhaps introduce another byte-code for switch when the
 	       number of cases is less, which uses a simple vector for linear
@@ -1783,7 +1820,7 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
           NEXT;
 
 	CASE_DEFAULT
-	CASE (Bconstant):
+	LEAF (Bconstant)
 	  if (BYTE_CODE_SAFE
 	      && ! (Bconstant <= op && op < Bconstant + const_length))
 	    emacs_abort ();
@@ -1794,9 +1831,8 @@ exec_byte_code (Lisp_Object fun, ptrdiff_t args_template,
 
  exit:
 
-  bc->fp = bc->fp->saved_fp;
-
   Lisp_Object result = TOP;
+  pop_frame (bc);
   return result;
 }
 

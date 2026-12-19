@@ -50,9 +50,13 @@ INLINE_HEADER_BEGIN
 struct bc_thread_state {
   struct bc_frame *fp;   /* current frame pointer */
 
-  /* start and end of allocated bytecode stack */
-  char *stack;
-  char *stack_end;
+  struct bc_segment *segment;
+  ptrdiff_t used;        /* logical words, independent of allocation */
+};
+
+struct bc_root_stats
+{
+  uintmax_t segments, bytes, frames, capacity, live;
 };
 
 struct thread_state

@@ -4487,7 +4487,6 @@ extern void mark_object (Lisp_Object);
 extern void mark_objects (Lisp_Object *, ptrdiff_t);
 extern void mark_c_stack (char const *, char const *);
 extern void flush_stack_call_func1 (void (*func) (void *arg), void *arg);
-extern void mark_memory (void const *start, void const *end);
 
 /* Force callee-saved registers and register windows onto the stack,
    so that conservative garbage collection can see their values.  */
@@ -5275,7 +5274,8 @@ extern Lisp_Object exec_byte_code (Lisp_Object, ptrdiff_t,
 extern Lisp_Object get_byte_code_arity (Lisp_Object);
 extern void init_bc_thread (struct bc_thread_state *bc);
 extern void free_bc_thread (struct bc_thread_state *bc);
-extern void mark_bytecode (struct bc_thread_state *bc);
+extern void visit_bytecode_roots (struct bc_thread_state *, gc_slot_visitor,
+                                  struct bc_root_stats *);
 
 INLINE struct bc_frame *
 get_act_rec (struct thread_state *th)
@@ -5283,11 +5283,7 @@ get_act_rec (struct thread_state *th)
   return th->bc.fp;
 }
 
-INLINE void
-set_act_rec (struct thread_state *th, struct bc_frame *act_rec)
-{
-  th->bc.fp = act_rec;
-}
+extern void set_act_rec (struct thread_state *, struct bc_frame *);
 
 /* Defined in macros.c.  */
 extern void init_macros (void);

@@ -665,21 +665,68 @@ thread_select (select_func *func, int max_fds, fd_set *rfds,
 
 
 
+/* The collector owns the interpreter lock.  Count ranges while visiting
+   them, without allocating, traversing the graph twice or retaining slots.
+   A backtrace and a bytecode frame may describe the same argument.  */
+struct thread_root_stats
+{
+  struct bc_root_stats bc;
+  uintmax_t threads, dynamic, handlers, c_bytes;
+};
+
+static struct thread_root_stats last_roots;
+
+static void
+mark_dynamic_slots (Lisp_Object *slots, ptrdiff_t n)
+{
+  last_roots.dynamic += n;
+  mark_objects (slots, n);
+}
+
+DEFUN ("gc-thread-root-stats", Fgc_thread_root_stats, Sgc_thread_root_stats,
+       0, 0, 0,
+       doc: /* Return thread root counts from the last GC, without collecting.
+The plist includes :threads, :dynamic-slots (bindings, backtraces and
+registered ranges), :handlers, :c-stack-bytes (conservative stack spans),
+:vm-frames, :vm-live-slots (initialized operands at instruction entry),
+:vm-capacity (declared operand slots), :vm-segments and :vm-bytes
+(allocated segment storage including headers and unused space).
+Each frame also roots its function.  Counts include overlapping ranges
+and do not measure distinct objects or resident memory.  */)
+  (void)
+{
+  struct thread_root_stats s = last_roots;
+  return CALLN (Flist, intern (":threads"), make_uint (s.threads),
+                intern (":dynamic-slots"), make_uint (s.dynamic),
+                intern (":handlers"), make_uint (s.handlers),
+                intern (":c-stack-bytes"), make_uint (s.c_bytes),
+                intern (":vm-frames"), make_uint (s.bc.frames),
+                intern (":vm-live-slots"), make_uint (s.bc.live),
+                intern (":vm-capacity"), make_uint (s.bc.capacity),
+                intern (":vm-segments"), make_uint (s.bc.segments),
+                intern (":vm-bytes"), make_uint (s.bc.bytes));
+}
+
 static void
 mark_one_thread (struct thread_state *thread)
 {
   /* Get the stack top now, before traversing dynamic roots.  */
   void const *stack_top = thread->stack_top;
 
-  visit_specpdl_roots (thread->m_specpdl, thread->m_specpdl_ptr, mark_objects);
+  last_roots.threads++;
+  uintptr_t a = (uintptr_t) thread->m_stack_bottom, b = (uintptr_t) stack_top;
+  last_roots.c_bytes += a < b ? b - a : a - b;
+
+  visit_specpdl_roots (thread->m_specpdl, thread->m_specpdl_ptr, mark_dynamic_slots);
 
   mark_c_stack (thread->m_stack_bottom, stack_top);
 
   for (struct handler *handler = thread->m_handlerlist;
        handler; handler = handler->next)
     {
-      mark_object (handler->tag_or_ch);
-      mark_object (handler->val);
+      last_roots.handlers++;
+      mark_objects (&handler->tag_or_ch, 1);
+      mark_objects (&handler->val, 1);
     }
 
   if (thread->m_current_buffer)
@@ -689,7 +736,7 @@ mark_one_thread (struct thread_state *thread)
       mark_object (tem);
     }
 
-  mark_bytecode (&thread->bc);
+  visit_bytecode_roots (&thread->bc, mark_objects, &last_roots.bc);
 
   /* No need to mark Lisp_Object members like m_last_thing_searched,
      as mark_threads_callback does that by calling mark_object.  */
@@ -713,6 +760,7 @@ mark_threads_callback (void *ignore)
 void
 mark_threads (void)
 {
+  last_roots = (struct thread_root_stats) { 0 };
   flush_stack_call_func (mark_threads_callback, NULL);
 }
 
@@ -1335,6 +1383,7 @@ init_threads (void)
 void
 syms_of_threads (void)
 {
+  defsubr (&Sgc_thread_root_stats);
 #ifndef THREADS_ENABLED
   if (0)
 #endif

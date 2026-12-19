@@ -196,9 +196,14 @@ without waiting for network responses.
 
 ## 5 · P2 · Runtime and Chez
 
-The conservative collector remains active. [Roots and handle tests](EVOLUTION.md#dynamic-roots)
-and Clang checks cover selected interfaces. Extend root, barrier and
-lifetime checks through signals, QUIT, exceptions and nonlocal exits.
+The nonmoving collector uses [precise bytecode roots](EVOLUTION.md#segmented-bytecode-stacks-and-precise-roots)
+on per-thread segmented stacks. Native C stacks and registers still
+require conservative scanning. Use `gc-thread-root-stats` after a
+collection to compare live VM slots, capacity and native stack spans.
+[Roots and handle tests](EVOLUTION.md#dynamic-roots) and Clang checks
+cover selected interfaces. Next, audit heap edges and overlapping root
+ranges, then check write barriers and lifetime across signals, QUIT,
+exceptions and nonlocal exits.
 [GC pause accounting](EVOLUTION.md#gc-pause-accounting-and-block-sweeping)
 now includes undo compaction and separates mark roots and sweep blocks.
 [Free-list reuse](EVOLUTION.md#reusing-free-lists-across-collections)
