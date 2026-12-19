@@ -6,15 +6,12 @@ and [remaining work](#remaining-stages) on `qcf/evolution-31`.
 
 ## Current priority
 
-Migrate buffer storage to the C++23 core. [Buffer architecture](BUFFER.md)
-defines the single-writer and snapshot contracts, the first migrated
-consumer and the 1, 16, 100 and 500 MiB baselines. The local snapshot cache
-now follows shared text ownership across base and indirect views.
-The C++ writer and local editor share native point and restriction
-state, the marker chain and relocation code. Lisp retains marker
-identities and garbage collection. Keep GUI, TUI, Elisp and external Chez working
-during the transition. The longer-term
-Chez engine migration also needs startup and extension compatibility tests.
+Use the [roadmap](ROADMAP.md) for priorities and acceptance criteria.
+Measure interactive stalls before choosing the next optimization.
+Continue [Rope migration](BUFFER.md) and display work in parallel.
+Keep Terminal and default Cocoa usable, Metal opt-in and Chez external.
+The measurements below describe individual changes and their original
+test environments.
 
 ### Interactive editing defaults
 
@@ -8361,40 +8358,7 @@ remains unmeasured.
 
 ## Remaining stages
 
-Develop on `qcf/evolution-31`. Implement features independently here.
-Migrate bundled Lisp alongside core changes. Document replacements for
-retired interfaces so external packages can adapt. Expose
-shared buffer, window, process and I/O services through a language-neutral
-API for Elisp and Chez Scheme. GUI and terminal clients are equal targets.
-There is no planned LLVM JIT port. Keep LLVM for Clang GC analysis.
-
-1. Maintain the CMake and C++23 core, precise root slots, HandleScope and
-   Clang audit. Migrate remaining host probes, headers and Lisp generation
-   and verify each platform before retiring its old build.
-2. Collect representative latency distributions with the profiler. Prioritize
-   Cocoa IME and UTF-16 ranges, appearance, zoom, toolbar, kqueue and coding
-   correctness. Follow with asynchronous file dialogs, read-only accessibility
-   and trackpad gesture and momentum accumulation.
-3. In parallel with stage 2, run real Chez programs out of process on
-   immutable snapshots. Reject stale proposals and commit valid edits in
-   one undo step. This can ship with the existing gap buffer and collector.
-4. Extend local UTF-8 visits and saves beyond signature and EOL handling.
-   Keep buffer identity, cancellation and stale results explicit. Bound
-   memory use and measure latency including synchronous metadata checks.
-   Continue migrating editing operations from the gap buffer.
-5. Build an ordered C++ display scene with fractional GUI metrics (including
-   half-point monospace sizes) and terminal cells. Test CoreText glyph caches,
-   damage based on actual writes and independent in-flight resources.
-   Profile terminal composition layout and check zero-width payloads
-   against real terminal emulators.
-   Remove reference raster dependencies for antialiased waves, diagonal
-   bevel joins and partially clipped patterns. Compare full redraws and
-   latency with Cocoa before switching.
-6. Test reviewed saves, draft recovery and idle notifications over SSH
-   between physical machines, including a native Linux editor.
-   Compare parallel SSH startup on physical hosts with the
-   loopback forwarding results above.
-   Compare peer round-trip costs on physical links with the simulated
-   delays. Keep the local server, remote agent and clients separate.
-7. Explore in-process Chez interoperability and shared object lifetimes.
-   Benchmark cons sweep changes and audit nonlocal exits before moving GC.
+[ROADMAP.md](ROADMAP.md) tracks Goals 0–6, the current validation
+matrix and the next acceptance tests. See also the
+[remaining storage work](BUFFER.md#next-boundaries) and
+[extension migration](#extension-migration).

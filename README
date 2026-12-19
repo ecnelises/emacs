@@ -11,7 +11,9 @@ Emacs 31 development fork (qcf/evolution-31)
 This branch builds Emacs with CMake and a C++23 core.  The editor
 still runs Emacs Lisp and uses the conservative garbage collector.
 The optional Clang plugin checks selected pointer lifetimes across
-Lisp calls.  See EVOLUTION.md for the checks and their limits.
+Lisp calls.  See ROADMAP.md for the current checkpoint, acceptance
+criteria and remaining work.  EVOLUTION.md covers the implementation,
+measurements and extension migration.
 
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
 Lisp bytecode and dump when upgrading.  Windows support and DOS
@@ -52,10 +54,12 @@ Buffer storage
 
 The C++23 Buffer API owns the versioned text of remote page drafts.
 The same persistent Rope owns indexed Unicode text in the editor.
-Every complete splice publishes its successor directly.  A split hint
-allows legacy callers to request a writable view.  Binary buffers
-still use a gap.  See BUFFER.md for ownership, transaction rules
-and performance measurements.  On Unix, run the
+Fresh binary buffers also use Rope storage.  Indexed multibyte edits
+accept Unicode scalars and escaped bytes.  Use a unibyte buffer for
+arbitrary binary data.  Bootstrap and unindexed text still have raw
+storage, and legacy address requests can materialize an entire view.
+See BUFFER.md for ownership, transactions and measurements.
+On Unix, run the
 standalone benchmark with enough space for a 500 MiB temporary file.
 
     cmake --preset core
@@ -548,11 +552,15 @@ buffer for Unicode text.  Existing Elisp and Chez calls still work.
 
 For edits submitted through cf-emacs-apply-edits
 or Chez, the editor builds a complete Rope version before running
-modification hooks.  It copies each replacement from that version
-into the gap and publishes the root after all hooks succeed.  A hook
+modification hooks.  It applies replacements from right to left.
+Indexed Unicode buffers can publish these edits directly.  A hook
 that changes the text or accessible bounds aborts the batch.
-See EVOLUTION.md for the API, Scheme library and roadmap.
-M-x cf-emacs-jank-report shows slow commands and their hook timings.
+See EVOLUTION.md for the API and Scheme library.
+
+Load cf-emacs-refactoring and run M-x cf-emacs-jank-report for
+session timings and recent stalls.  Recording is enabled by default
+in memory.  Use (jank-profiler-export) for recent NDJSON events or
+supply a filename explicitly to save them.
 
 Cocoa input methods and Eglot share UTF-16 position conversion.
 With a current full Rope, navigation, byte positions and UTF-16 queries

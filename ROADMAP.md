@@ -1,0 +1,191 @@
+# Emacs 31 fork roadmap
+
+Checkpoint at `28dd16d1501` on `qcf/evolution-31`. Use Terminal or
+default Cocoa for daily trials. Leave `EMACS_COCOA_METAL` unset for
+Cocoa. Keep the [development bundle](EVOLUTION.md#build-and-test) in
+its build tree. Rebuild both editors and their dumps when upgrading.
+Read the [Elisp migration notes](EVOLUTION.md#extension-migration)
+before opening legacy data.
+
+Start with Goal 0. Use the results to prioritize independent storage
+and display changes. Rank Goals 3 and 4 by observed editing delays.
+The sections below describe work still required for acceptance.
+
+## 0 · P0 · Measure interactive latency
+
+The [profiler](EVOLUTION.md#continuous-latency-events-cmake-editor)
+records nested spans, self time and input and frame IDs. It retains
+4,096 events and session aggregates in memory. It covers keyboard,
+command hooks, redisplay, layout, shaping, drawing, Metal, GC, process
+callbacks, timers, waits, file I/O, codecs and Rope materialization.
+Allocation coverage includes requests through `lisp_malloc` of at least
+64 KiB. Blocking calls have partial coverage. Load the service library
+before testing Eglot, JSON-RPC, Magit refresh and peer dispatch.
+
+```elisp
+(require 'cf-emacs-refactoring)
+(when (cf-emacs-capability-p 'jank-profiler)
+  (jank-profiler-reset))
+;; Edit normally. Evaluate these separately before quitting.
+(jank-profiler-session)
+(jank-profiler-input-session)
+(jank-profiler-frame)
+(jank-profiler-summary)
+(jank-profiler-events)
+(jank-profiler-export)
+```
+
+Use `M-x cf-emacs-jank-report` during a session. Session percentiles
+are upper bounds. The retained summary gives exact P50/P95/P99 and
+cumulative 8/16/33/100 ms counts. Export returns recent NDJSON.
+Only an explicit filename writes it. The recorder omits edited text,
+paths, command names and key values. Reset and exit discard history.
+
+**Next check.** Compare matched sessions with recording on and off
+for CJK typing, scrolling, Eglot, Magit and remote saves. Alternate
+order and record workload, backend, refresh rate and sample counts.
+Rank slow inputs by main-thread self time and detached waits separately.
+Only timed Metal feedback establishes first display here. Report
+coalesced, skipped, expired and pending inputs alongside timed samples.
+Collect daily distributions before claiming under 1% overhead.
+
+### Paired recording cost
+
+macOS arm64 Terminal, three fresh processes per script. Each number
+is a median of paired on/off ratios within a process. Negative estimates
+are consistent with noise. These synthetic trials exclude daily GUI
+work and network latency.
+
+| Workload | Run 1 | Run 2 | Run 3 | Median |
+| --- | ---: | ---: | ---: | ---: |
+| Keyboard macro, 20 pairs × 20,000 commands | −0.174% | 0.532% | −0.312% | −0.174% |
+| Local JSON-RPC, 21 pairs × 10,000 requests | 1.07% | 1.76% | 0.61% | 1.07% |
+
+```sh
+for run in 1 2 3; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-bench.el
+  out/terminal/editor/src/emacs -Q --batch -l test/core/jank-rpc-bench.el
+done
+```
+
+## 1 · P0 · Finish Rope storage
+
+[Indexed text and binary versions](BUFFER.md#ownership-and-coordinates)
+share persistent storage. The writer publishes immutable versions.
+Full-root retention is constant time. Restricted snapshots can require
+additional indexing. Character, byte, UTF-16 and newline queries,
+markers, undo, redo branches and revision-checked parser reads already
+use this machinery. [Indexed writes](BUFFER.md#indexed-character-writes)
+now reject invalid scalar input without falling back to a writable gap.
+
+1. Trace each remaining raw view in `buffer.c`, including conversions,
+   bootstrap and address requests. Keep contiguous access scoped and
+   explicit. Check `insdel.c`, search, regexp, syntax, Font Lock,
+   Tree-sitter, redisplay, coding and file I/O with materialization counts.
+2. Require zero whole-document materializations for ordinary edits,
+   searches and scrolling. Measure copied bytes, retained memory and
+   index scaling on fragmented 100 MiB and GiB inputs. Verify logarithmic
+   lookups and constant-time snapshot acquisition where promised.
+3. Compare randomized edits against a reference across Unicode, byte
+   escapes, narrowing, indirect views, markers, overlays and undo.
+   Exercise stale workers, cancellation and writer ownership under
+   ASan and TSan before retiring the remaining raw storage.
+
+## 2 · P0 · Display and Metal
+
+[Cocoa](EVOLUTION.md#ordered-cocoa-drawing) uses ordered drawing plans.
+[Metal](EVOLUTION.md#experimental-metal-presentation) has asynchronous
+presentation, scroll copies, atlas glyphs, decorations and tile reuse.
+Both Metal modes retain a CPU reference image. The [terminal](EVOLUTION.md#terminal-cell-layout)
+has Unicode cells, incremental output, scrolling, RGB, opt-in Kitty
+disambiguation and synchronized output.
+
+1. Separate snapshot layout, immutable scene and damage tracking.
+   Share scene semantics across backends. Keep live Lisp objects off
+   rendering workers. Measure invalidated rows and full redraws per key.
+2. Finish CoreText shaping and atlas coverage for CJK, emoji, ligatures,
+   selections, cursor and clipped decorations. Eliminate routine full
+   CPU copies. Recheck resource reuse and scroll reversal against Cocoa.
+3. Compare visible, matched Cocoa and Metal runs. Require scroll P95
+   below 8.33 ms at 120 Hz and 16.67 ms at 60 Hz, no full-window redraw
+   for ordinary input and a real editing advantage before changing the
+   default. Check ghosting, tearing, alignment and cursor flicker by eye.
+   Repeat terminal scenarios in real emulators and multiplexers.
+
+## 3 · P1 · Native macOS editing
+
+[Appearance, toolbar, text ranges](EVOLUTION.md#cocoa-appearance),
+read-only accessibility, fractional metrics, trackpad scrolling and
+asynchronous file operations have working paths. Test Chinese writing
+and programming and Japanese composition across replacements, candidate
+placement, split views, zoom and Retina display changes. Verify VoiceOver,
+accent and accessibility preferences, gestures, momentum, file watches,
+cancellation and save conflicts with real applications and devices.
+
+## 4 · P1 · Remote development
+
+[Page sessions](EVOLUTION.md#paged-utf-8-file-access) support bounded
+UTF-8 reads, literal search, capability negotiation, caching, watches,
+draft recovery and reviewed range saves. SSH requires a deployed helper.
+Both Linux architectures have cross-build instructions. Earlier ARM64
+guest results do not establish physical-host behavior.
+
+Automate deployment and version negotiation. Extend multiplexed services
+to directory operations, ripgrep, Git, builds, tests, LSP and diagnostics.
+Integrate Dired, Magit and Eglot with optional TRAMP. On physical x86_64
+and ARM64 Linux hosts test concurrent clients, interrupted saves, stale
+caches and reconnects at 30–150 ms RTT. Input and scroll must continue
+without waiting for network responses.
+
+## 5 · P2 · Runtime and Chez
+
+The conservative collector remains active. [Roots and handle tests](EVOLUTION.md#dynamic-roots)
+and Clang checks cover selected interfaces. Extend root, barrier and
+lifetime checks through signals, QUIT, exceptions and nonlocal exits.
+Use measured mark and sweep pauses to choose further collector work.
+Keep [Chez](EVOLUTION.md#chez-scripts) external until Elisp and Scheme
+share buffer, window, process, filesystem and transaction contracts with
+tested startup, cancellation and error semantics. No LLVM compiler rewrite.
+
+## 6 · P2 · Agent editing
+
+[Reviewed proposals](EVOLUTION.md#reviewing-proposals), detached branches,
+peer RPC and [grouped Eglot rename undo](EVOLUTION.md#reviewing-symbol-renames)
+provide starting points. Generalize version checks, diff review, conflict
+handling and one-step rollback to concurrent multi-file proposals.
+Test overlapping human and agent edits, stale diagnostics and partial
+failures. Expose syntax, symbols, diagnostics and test results through
+the same editor services before adding local or remote MCP adapters.
+
+## Checkpoint verification
+
+On macOS arm64, configure, build and test each preset separately.
+For both Tree-sitter tests set [the grammar variables](EVOLUTION.md#interactive-defaults-and-scanner-coverage)
+before running CTest. The GUI targets require a graphical login.
+
+```sh
+for preset in core terminal cocoa; do
+  cmake --preset "$preset" &&
+    cmake --build --preset "$preset" &&
+    ctest --preset "$preset" || exit 1
+done
+cmake --build --preset cocoa --target check-cocoa-gui
+cmake --build --preset cocoa --target check-cocoa-metal
+```
+
+| Check | Result |
+| --- | --- |
+| Core / Terminal / Cocoa CTest | 19/19, 55/55, 58/58 with eight grammars |
+| Default Cocoa GUI | 215/215 |
+| Metal verification | 232/232 on rerun. First run timed out in `core-cocoa-metal-wave-replay` waiting for atlas progress. Cause unresolved. |
+
+Each editor's batch suite skipped four individual ERT cases for file
+panels, visit windows, save tick watches and mode-line formatting.
+This checkpoint did not rerun Linux, sanitizer suites, GiB workloads
+or sustained visible frame benchmarks.
+
+Keep stages independently committed with migration notes and reproducible
+before/after measurements for optimizations. Prefer C++23, Objective-C++
+on macOS and CMake entry points. Keep ownership explicit. Never carry
+RAII objects across unhandled Lisp nonlocal exits. Implement experiments
+against the current architecture on this branch.
