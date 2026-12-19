@@ -1038,7 +1038,8 @@ struct composition_hit
   Lisp_Object glyphs;
   int trigger;
   struct text_reader *reader;
-  ptrdiff_t first, limit, resume_byte;
+  ptrdiff_t first, limit, overlay_limit, resume_byte;
+  Lisp_Object face, charset;
 };
 
 #ifdef HAVE_WINDOW_SYSTEM
@@ -1046,23 +1047,52 @@ static bool
 composition_window_p (struct window *w)
 {
   return (BUFFERP (w->contents) && current_buffer == XBUFFER (w->contents)
-          && NILP (Vface_remapping_alist) && EQ (Vfont_log, Qt));
+          && EQ (Vfont_log, Qt));
 }
 
-/* Only reuse the result inside one interval with a constant set of
-   overlays.  Never hold interval or overlay pointers across callbacks.
-   Lookback can reach behind the previous candidate, so bound both ends.  */
-static ptrdiff_t
-composition_style_limit (ptrdiff_t pos)
+/* font_range uses the face at the start and can consult the charset
+   at a later character.  Ignore unrelated properties, but check all
+   intervals touched by a candidate.  Never scan beyond it eagerly.
+   A gap may have another style, so advance FIRST as well as LIMIT.
+   Overlay changes remain hard boundaries, including window overlays.  */
+static bool
+composition_style_p (struct composition_hit *hit, ptrdiff_t pos,
+                     ptrdiff_t end, bool initial)
 {
-  ptrdiff_t limit = buffer_has_overlays () ? next_overlay_change (pos) : ZV;
+  if (initial)
+    hit->overlay_limit = buffer_has_overlays () ? next_overlay_change (pos) : ZV;
+  if (pos < (initial ? BEGV : hit->first) || end > hit->overlay_limit)
+    return false;
+  if (!initial && end <= hit->limit)
+    return true;
+
+  hit->first = pos;
+  hit->limit = hit->overlay_limit;
   INTERVAL tree = buffer_intervals (current_buffer);
-  if (tree)
+  if (!tree)
+    return true;
+
+  INTERVAL i = find_interval (tree, pos);
+  for (;;)
     {
-      INTERVAL i = find_interval (tree, pos);
-      limit = min (limit, i->position + LENGTH (i));
+      Lisp_Object face = textget (i->plist, Qface);
+      Lisp_Object charset = textget (i->plist, Qcharset);
+      if (initial)
+        {
+          hit->face = face;
+          hit->charset = charset;
+          initial = false;
+        }
+      else if (!EQ (face, hit->face) || !EQ (charset, hit->charset))
+        return false;
+      ptrdiff_t next = i->position + LENGTH (i);
+      if (next >= end)
+        {
+          hit->limit = min (next, hit->overlay_limit);
+          return true;
+        }
+      i = next_interval (i);
     }
-  return limit;
 }
 
 /* The regexp has already matched at this position.  Recheck the
@@ -1072,9 +1102,10 @@ static bool
 composition_hit_p (struct composition_hit *hit, int trigger,
                    ptrdiff_t pos, ptrdiff_t byte, ptrdiff_t len)
 {
-  if (NILP (hit->glyphs) || pos < hit->first || len > hit->limit - pos
+  if (NILP (hit->glyphs)
       || trigger != hit->trigger
-      || len != LGSTRING_CHAR_LEN (hit->glyphs))
+      || len != LGSTRING_CHAR_LEN (hit->glyphs)
+      || !composition_style_p (hit, pos, pos + len, false))
     return false;
   int base = text_reader_next (hit->reader, &pos, &byte);
   if (base != XFIXNAT (LGSTRING_CHAR (hit->glyphs, 0)))
@@ -1181,8 +1212,10 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
     {
       struct buffer *source = current_buffer;
       modiff_count tick = MODIFF, overlays = OVERLAY_MODIFF;
+      uintmax_t calls = face_height_function_calls;
       font_object = font_range (charpos, bytepos, &to, win, face, string, ch);
       if (hit && (source != current_buffer || tick != MODIFF || to != limit
+                  || calls != face_height_function_calls
                   || overlays != OVERLAY_MODIFF || !composition_window_p (win)))
         hit = NULL;
       if (! FONT_OBJECT_P (font_object)
@@ -1198,15 +1231,11 @@ autocmp_chars (Lisp_Object rule, ptrdiff_t charpos, ptrdiff_t bytepos,
                                          string, FONT_OBJECT_P (font_object)
                                          ? -1 : bytepos);
 #ifdef HAVE_WINDOW_SYSTEM
-  if (hit && !NILP (LGSTRING_ID (lgstring)))
+  if (hit && !NILP (LGSTRING_ID (lgstring))
+      && composition_style_p (hit, charpos, to, true))
     {
-      hit->first = charpos;
-      hit->limit = composition_style_limit (charpos);
-      if (to <= hit->limit)
-        {
-          hit->glyphs = lgstring;
-          hit->trigger = ch;
-        }
+      hit->glyphs = lgstring;
+      hit->trigger = ch;
     }
 #endif
   if (NILP (LGSTRING_ID (lgstring)))

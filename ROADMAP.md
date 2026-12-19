@@ -127,9 +127,10 @@ covers native modifier pairs and varied Han text.
 reduce duplicate dispatch and terminal shaping.
 [Graphical point queries](EVOLUTION.md#graphical-composition-during-point-queries)
 reuse short cached runs in plain buffers and
-[styled text](EVOLUTION.md#composition-across-styled-runs).
-Measure fragmented font-lock intervals and face remapping. Track
-unmatched triggers alongside the repeated sequences that benefit.
+[styled text](EVOLUTION.md#composition-across-styled-runs), including
+[fragmented properties and static remapping](EVOLUTION.md#fragmented-properties-and-face-remapping).
+Measure real font-lock runs with frequent face changes. Track unmatched
+triggers alongside repeated sequences and preserve dynamic height calls.
 Keep batch and interactive measurements separate, including first-use costs.
 
 1. Separate snapshot layout, immutable scene and damage tracking.

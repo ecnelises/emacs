@@ -7698,6 +7698,48 @@ The unmatched control was slightly slower with a buffer match.
 Frequent property changes limit reuse. These results cover warm
 queries in long runs. No Elisp or Scheme migration is required.
 
+### Fragmented properties and face remapping
+
+Point queries can reuse a warm glyph string across unrelated property
+changes. Only inspect the intervals touched by the next candidate,
+including any inside the sequence. Compare the effective `face` and
+`charset` properties by identity through `textget`, so category and
+alias lookups still apply. Move both bounds when crossing a gap. Keep
+the original overlay boundary and never retain an interval pointer.
+
+Static face remapping is eligible within one scan. A function-valued
+height can return a different result at each position, even for one
+unchanged face. Count height calls around font resolution, including
+nested calls, and decline reuse if any ran. On the previous build a
+query across 40 identical pairs invoked the height function only twice.
+The graphical regression requires at least one call per pair for both
+text and remapped faces. No Elisp or Scheme changes are needed.
+
+Compare with `0abff7a1df2` using the preceding Cocoa protocol and a
+live buffer match. The fragmented case assigns a distinct metadata
+value to every character over a single scaled face. The remapped case
+scales the default face by the same factor of 1.25.
+
+```elisp
+(core-benchmark-composition-queries t 'fragmented)
+(core-benchmark-composition-queries t 'remapped)
+```
+
+Median milliseconds per 100 warmed queries, three fresh macOS arm64
+processes per build in ABBAAB order.
+
+| Sample | Fragmented | Remapped |
+| --- | ---: | ---: |
+| 中文👋🏽文字 | 26.682 → 5.549 | 24.872 → 3.082 |
+| 👋🏽文👋🏻字 | 48.330 → 10.444 | 47.911 → 7.013 |
+| 中文👨‍👩‍👧文字 | 34.126 → 12.475 | 33.958 → 9.862 |
+| 中文é文字 | 19.869 → 6.344 | 20.444 → 4.788 |
+| 中文👋文字 | 0.969 → 0.971 | 0.983 → 0.902 |
+
+Alternating modifiers allocated 896,719 → 2,119 conses in both
+cases. Actual changes to the selected face or charset still require
+font lookup. These timings do not measure visible input latency.
+
 ### GC pause accounting and block sweeping
 
 `M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper

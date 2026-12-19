@@ -345,6 +345,10 @@ static int clear_font_table_count;
 
 bool face_change;
 
+/* A height function can return a different value for each lookup.
+   Count calls, including nested ones, so font selection can detect it.  */
+uintmax_t face_height_function_calls;
+
 /* True means don't display bold text if a face's foreground
    and background colors are the inverse of the default colors of the
    display.   This is a kluge to suppress `bold black' foreground text
@@ -2265,6 +2269,7 @@ merge_face_heights (Lisp_Object from, Lisp_Object to, Lisp_Object invalid)
     {
       /* Call function with current height as argument.
 	 From is the new height.  */
+      ++face_height_function_calls;
       result = safe_calln (from, to);
 
       /* Ensure that if TO was absolute, so is the result.  */
