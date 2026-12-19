@@ -325,6 +325,9 @@ if(BUILD_TESTING)
   add_test(NAME editor.reader COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/src/lread-tests.el"
     --eval "(ert-run-tests-batch-and-exit '(member lread-marker-stream-lifetime lread-region-callback-roots))")
+  add_test(NAME editor.gc-incremental COMMAND "${editor_dir}/src/emacs" -Q --batch
+    -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/gc-incremental-tests.el"
+    -f ert-run-tests-batch-and-exit)
   add_test(NAME editor.gc-barrier COMMAND "${editor_dir}/src/emacs" -Q --batch
     -l "${CMAKE_CURRENT_SOURCE_DIR}/test/core/gc-barrier-tests.el"
     -f ert-run-tests-batch-and-exit)

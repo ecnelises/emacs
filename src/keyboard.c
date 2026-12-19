@@ -1319,6 +1319,7 @@ jank_symbol (enum jank_kind kind)
     case JANK_LAYOUT: return Qlayout;
     case JANK_MARK: return Qgc_mark;
     case JANK_SWEEP: return Qgc_sweep;
+    case JANK_GC_SLICE: return Qgc_slice;
     case JANK_GC_PAUSE: return Qgc_pause;
     case JANK_MARK_STATIC: return Qgc_mark_static;
     case JANK_MARK_THREADS: return Qgc_mark_threads;
@@ -3590,9 +3591,16 @@ read_char (int commandflag, Lisp_Object map,
 	    }
 	}
 
-      /* If there is still no input available, ask for GC.  */
-      if (!detect_input_pending_run_timers (0))
-	maybe_gc ();
+      /* Avoid parking an automatic cycle while waiting for the next
+         key.  Recheck input and timers between slices.  */
+      do
+        {
+          if (detect_input_pending_run_timers (0))
+            break;
+          maybe_gc ();
+        }
+      while (gc_incremental_auto_pending && !garbage_collection_inhibited
+             && !gc_in_progress);
     }
 
   /* Notify the caller if an autosave hook, or a timer, sentinel or
@@ -14289,6 +14297,7 @@ This is effective only in `noninteractive' sessions.  */);
   DEFSYM (Qlayout, "layout");
   DEFSYM (Qgc_mark, "gc-mark");
   DEFSYM (Qgc_sweep, "gc-sweep");
+  DEFSYM (Qgc_slice, "gc-slice");
   DEFSYM (Qgc_pause, "gc-pause");
   DEFSYM (Qgc_mark_static, "gc-mark-static");
   DEFSYM (Qgc_mark_threads, "gc-mark-threads");

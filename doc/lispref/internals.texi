@@ -426,9 +426,43 @@ the amount of space in use.  (Garbage collection can also occur
 spontaneously if you use more than @code{gc-cons-threshold} bytes of
 Lisp data since the previous garbage collection.)
 
-@code{garbage-collect} returns the same list as shown above for
-@code{garbage-collect-heapsize}.
+If incremental marking is in progress, this command finishes the
+collection synchronously.  @code{garbage-collect} returns the same list
+as shown above for @code{garbage-collect-heapsize}.
 @end deffn
+
+@cindex incremental garbage collection
+@defvar gc-incremental-enabled
+When this variable is non-@code{nil}, automatic garbage collection can
+mark cons cells and floats in slices between which Lisp code runs.
+The default is @code{t} in interactive sessions and @code{nil} in batch
+mode.  Final root tracing, weak table processing and sweeping still pause
+Lisp.  Objects that become unreachable after marking can survive until
+the next collection, delaying weak entry removal and finalization.
+@end defvar
+
+@defvar gc-mark-step-budget
+This sets the number of work units per marking step.  The default is
+16384.  For incremental slices, Emacs clamps the budget to the range
+1 through 65536 and counts cons cells and root entries.  The budget
+does not bound elapsed time or the duration of the final pause.
+@end defvar
+
+@defun gc-incremental-step
+Start or advance a collection even when automatic incremental marking
+is disabled.  This function returns @code{t} if another step is needed
+and @code{nil} after finishing the collection.  If collection is
+inhibited, it does nothing and returns @code{nil}.  All threads share
+the current collection.  Allocation pressure or a call to
+@code{garbage-collect} can finish it between steps.
+@end defun
+
+@defun gc-incremental-stats
+Return a property list describing the current or last incremental
+collection.  The @code{:active} property indicates whether a collection
+is in progress.  The @code{:steps} property counts slices, and
+@code{:seconds} gives their total duration, excluding the final pause.
+@end defun
 
 @defopt garbage-collection-messages
 If this variable is non-@code{nil}, Emacs displays a message at the
@@ -539,7 +573,9 @@ done so far in this Emacs session.
 @defvar gc-elapsed
 This variable contains the total number of seconds of elapsed time
 during garbage collection so far in this Emacs session, as a
-floating-point number.
+floating-point number.  Each completed incremental collection includes
+the time spent in its marking slices and excludes the time spent running
+Lisp between them.
 @end defvar
 
 @defun memory-report

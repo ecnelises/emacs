@@ -398,6 +398,7 @@ static bool vector_marked_p (struct Lisp_Vector const *);
 static bool vectorlike_marked_p (union vectorlike_header const *);
 static void set_vectorlike_marked (union vectorlike_header *);
 static bool interval_marked_p (INTERVAL);
+static bool cons_marked_p (struct Lisp_Cons const *);
 static void set_interval_marked (INTERVAL);
 
 /* When scanning the C stack for live Lisp objects, Emacs keeps track of
@@ -2551,6 +2552,9 @@ static void forget_watched_cons (struct Lisp_Cons *);
 void
 free_cons (struct Lisp_Cons *ptr)
 {
+  /* A queued cell must keep its identity through final remark.  */
+  if (gc_incremental_active && cons_marked_p (ptr))
+    return;
   if (gc_barrier_active)
     forget_watched_cons (ptr);
   CONS_BLOCK (ptr)->run.count = 0;
@@ -5726,16 +5730,6 @@ watch_gc_cons_percentage (Lisp_Object symbol, Lisp_Object newval,
   return Qnil;
 }
 
-/* It may be time to collect garbage.  Recalculate consing_until_gc,
-   since it might depend on current usage, and do the garbage
-   collection if the recalculation says so.  */
-void
-maybe_garbage_collect (void)
-{
-  if (bump_consing_until_gc (gc_cons_threshold, Vgc_cons_percentage) < 0)
-    garbage_collect ();
-}
-
 static inline bool mark_stack_empty_p (void);
 
 /* Work units are slots examined, including skipped runs, tail calls and
@@ -5755,7 +5749,8 @@ DEFUN ("gc-mark-stats", Fgc_mark_stats, Sgc_mark_stats, 0, 0, 0,
 :budget is the step limit in work units, :work the total and :steps
 the number of full and partial steps.  :resumes counts boundaries with
 pending work, :peak-stack the maximum number of pending entries.
-All steps run while Lisp is paused.  See `gc-mark-step-budget'.  */)
+These counters cover final tracing only.  See `gc-incremental-stats'
+for the slices that can interleave with Lisp.  */)
   (void)
 {
   struct mark_progress m = last_mark;
@@ -5801,6 +5796,342 @@ symbol_edges (struct Lisp_Symbol *p)
 {
   return (struct gc_symbol_edges) { p->u.s.function, p->u.s.plist,
     p->u.s.redirect == SYMBOL_PLAINVAL ? SYMBOL_VAL (p) : Qunbound };
+}
+
+/* Incremental tracing of the cons heap.  Unlike vector and string
+   headers, cons mark bits are out of line, invisible to the mutator.
+   The queue owns only stable cells, never slots in a stack, obarray,
+   hash table, interval tree or glyph matrix.  A marked cell is grey
+   until SCANNED passes it.  The collector cannot sweep during a cycle
+   without first closing the queue in finish_incremental_mark.  */
+
+enum { INC_CAPACITY = 524288, INC_FRONTIER = 262144, INC_DIRTY = 4096 };
+struct incremental_queue
+{
+  struct Lisp_Cons *cells[INC_CAPACITY];
+  Lisp_Object frontier[INC_FRONTIER];
+  struct Lisp_Cons *dirty[INC_DIRTY];
+};
+
+struct incremental_stats
+{
+  ptrdiff_t count, scanned, deferred, dirty, revisited, floats;
+  uintmax_t steps, work;
+  ptrdiff_t vm_slots;
+  double seconds, longest;
+  bool automatic, limited, rescan;
+};
+
+static struct incremental_queue *inc_queue;
+static struct incremental_stats inc, last_inc;
+static ptrdiff_t inc_static, inc_bucket;
+static Lisp_Object inc_obarray;
+static struct Lisp_Symbol *inc_symbol;
+bool gc_incremental_active, gc_incremental_auto_pending;
+
+/* The insertion barrier records owners, not borrowed fields.  The
+   setters also accept stack cells: never inspect the block bitmap for
+   those.  If the log fills, the whole marked queue is the remembered
+   set.  No allocation or Lisp callbacks on this path.  */
+void
+gc_dirty_cons (struct Lisp_Cons *cell)
+{
+  if (inc.rescan || (inc.dirty && inc_queue->dirty[inc.dirty - 1] == cell))
+    return;
+  if (!pdumper_object_p (cell))
+    {
+      struct mem_node *m = mem_find (cell);
+      if (m == MEM_NIL || m->type != MEM_TYPE_CONS)
+        return;
+    }
+  if (!cons_marked_p (cell))
+    return;
+  if (inc.dirty == INC_DIRTY)
+    inc.rescan = true;
+  else
+    inc_queue->dirty[inc.dirty++] = cell;
+}
+
+/* Return true for an edge that needs final tracing.  No unmarked cell
+   may be dropped when the queue fills.  Callers reserve three places
+   before processing a symbol or cell.  */
+static inline bool
+incremental_edge (Lisp_Object obj)
+{
+  if (CONSP (obj))
+    {
+      struct Lisp_Cons *cell = XCONS (obj);
+      if (!cons_marked_p (cell))
+        {
+          eassert (inc.count < INC_CAPACITY);
+          inc_queue->cells[inc.count++] = cell;
+          set_cons_marked (cell);
+        }
+      return false;
+    }
+  /* Floats are immutable leaves with out-of-line mark bits.  Dumped
+     floats have no mark bit and survive unconditionally.  */
+  if (FLOATP (obj))
+    {
+      struct Lisp_Float *f = XFLOAT (obj);
+      if (f && !pdumper_object_p (f) && !XFLOAT_MARKED_P (f))
+        {
+          XFLOAT_MARK (f);
+          inc.floats++;
+        }
+      return false;
+    }
+  return !(FIXNUMP (obj)
+           || (BARE_SYMBOL_P (obj) && c_symbol_p (XBARE_SYMBOL (obj))));
+}
+
+static void
+incremental_vm_slots (Lisp_Object *slots, ptrdiff_t n)
+{
+  inc.vm_slots += n;
+  for (ptrdiff_t i = 0; i < n; i++)
+    {
+      Lisp_Object obj = slots[i];
+      /* Never queue C stack temporaries passed as outgoing arguments.  */
+      if (CONSP (obj) && !pdumper_object_p (XCONS (obj)))
+        {
+          struct mem_node *m = mem_find (XCONS (obj));
+          if (m == MEM_NIL || m->type != MEM_TYPE_CONS)
+            continue;
+        }
+      incremental_edge (obj);
+    }
+}
+
+/* The obarray is a source of strong roots, not a saved iterator.
+   Reacquire its storage on each visit.  Rehashing, rebinding or
+   uninterning can change the sample.  Final root tracing is exhaustive.  */
+static bool
+incremental_seed (void)
+{
+  if (inc_static < staticidx)
+    {
+      incremental_edge (*staticvec[inc_static++]);
+      return true;
+    }
+  if (inc_symbol)
+    {
+      struct gc_symbol_edges edges = symbol_edges (inc_symbol);
+      inc_symbol = inc_symbol->u.s.next;
+      incremental_edge (edges.value);
+      incremental_edge (edges.function);
+      incremental_edge (edges.plist);
+      return true;
+    }
+  if (OBARRAYP (inc_obarray))
+    {
+      struct Lisp_Obarray *o = XOBARRAY (inc_obarray);
+      if (inc_bucket < obarray_size (o))
+        {
+          Lisp_Object head = o->buckets[inc_bucket++];
+          if (BARE_SYMBOL_P (head))
+            inc_symbol = XBARE_SYMBOL (head);
+          return true;
+        }
+    }
+  return false;
+}
+
+static bool
+start_incremental_mark (bool automatic)
+{
+  eassert (!gc_incremental_active && !gc_in_progress);
+  /* Failure to reserve the optional workspace must not prevent GC.  */
+  if (!inc_queue)
+    {
+      inc_queue = malloc (sizeof *inc_queue);
+      if (!inc_queue)
+        return false;
+    }
+  inc = (struct incremental_stats) { .automatic = automatic };
+#ifdef HAVE_NATIVE_COMP
+  /* Existing .eln files can store into conses without calling the C
+     setters.  Do not trust the write log on such builds.  */
+  inc.rescan = true;
+#endif
+  inc_static = inc_bucket = 0;
+  inc_symbol = NULL;
+  inc_obarray = Vobarray;
+  gc_incremental_active = true;
+  gc_incremental_auto_pending = automatic;
+  return true;
+}
+
+/* Run one slice under the interpreter lock.  Return false when the
+   caller should finish synchronously.  No slot addresses or unwind
+   records survive this call.  */
+static bool
+incremental_slice (void)
+{
+  ptrdiff_t budget = min (max (gc_mark_step_budget, 1), 65536);
+  intmax_t token = jank_begin (JANK_GC_SLICE);
+  struct timespec start = current_timespec ();
+  bool pending = true;
+  block_input ();
+  if (inc.steps++ == 0)
+    {
+      ptrdiff_t used = seed_bytecode_roots (&current_thread->bc,
+                                            incremental_vm_slots,
+                                            min (budget / 4, 256));
+      budget -= used;
+      inc.work += used;
+    }
+  for (ptrdiff_t i = 0; i < budget; i++)
+    {
+      if (inc.count > INC_CAPACITY - 3 || inc.deferred > INC_FRONTIER - 2)
+        {
+          inc.limited = true;
+          pending = false;
+          break;
+        }
+      if (inc.scanned < inc.count)
+        {
+          ptrdiff_t index = inc.scanned++;
+          struct gc_pair_edges pair = pair_edges (inc_queue->cells[index]);
+          /* Store values only.  The owners can be mutated and their old
+             targets can become floating garbage until the next cycle.  */
+          if (incremental_edge (pair.car))
+            inc_queue->frontier[inc.deferred++] = pair.car;
+          if (incremental_edge (pair.cdr))
+            inc_queue->frontier[inc.deferred++] = pair.cdr;
+        }
+      else if (!incremental_seed ())
+        {
+          pending = false;
+          break;
+        }
+      inc.work++;
+    }
+  double seconds = timespectod (timespec_sub (current_timespec (), start));
+  inc.seconds += seconds;
+  inc.longest = max (inc.longest, seconds);
+  jank_end (token);
+  unblock_input ();
+  return pending;
+}
+
+/* The ordinary marker skips marked conses.  Publish both fields of
+   each unscanned or remembered owner using synchronous ranges.  */
+static void
+remark_pairs (struct Lisp_Cons **cells, ptrdiff_t count)
+{
+  /* The frontier has already been drained or discarded.  Reuse its
+     storage instead of enlarging the conservatively scanned GC frame
+     with stale Lisp references, even on synchronous collections.  */
+  Lisp_Object *batch = inc_queue->frontier;
+  inc.revisited += count;
+  while (count)
+    {
+      ptrdiff_t n = min (count, INC_FRONTIER / 2);
+      for (ptrdiff_t i = 0; i < n; i++)
+        {
+          struct gc_pair_edges pair = pair_edges (*cells++);
+          batch[2 * i] = pair.car;
+          batch[2 * i + 1] = pair.cdr;
+        }
+      mark_objects (batch, 2 * n);
+      count -= n;
+    }
+}
+
+/* Keep the barrier enabled during preparation, including undo
+   compaction.  Close all frontiers before weak processing or sweep.  */
+static double
+finish_incremental_mark (void)
+{
+  gc_incremental_active = gc_incremental_auto_pending = false;
+  inc_obarray = Qnil;
+  inc_symbol = NULL;
+  if (inc.rescan)
+    remark_pairs (inc_queue->cells, inc.count);
+  else
+    {
+      mark_objects (inc_queue->frontier, inc.deferred);
+      remark_pairs (inc_queue->cells + inc.scanned, inc.count - inc.scanned);
+      remark_pairs (inc_queue->dirty, inc.dirty);
+    }
+  last_inc = inc;
+  return inc.seconds;
+}
+
+void
+maybe_garbage_collect (void)
+{
+  if (garbage_collection_inhibited || gc_in_progress)
+    return;
+  if (!gc_incremental_active)
+    {
+      if (bump_consing_until_gc (gc_cons_threshold, Vgc_cons_percentage) >= 0)
+        return;
+      if (!gc_incremental_enabled || !initialized || !NILP (Vmemory_full)
+          || !start_incremental_mark (true))
+        {
+          garbage_collect ();
+          return;
+        }
+    }
+  if (!gc_incremental_enabled || !inc.automatic || !NILP (Vmemory_full)
+      || inc.steps >= 256 || consing_until_gc < -8 * 1024 * 1024
+      || !incremental_slice ())
+    garbage_collect ();
+}
+
+DEFUN ("gc-incremental-step", Fgc_incremental_step, Sgc_incremental_step,
+       0, 0, 0,
+       doc: /* Start or advance a collection, returning t while work remains.
+Each call traces up to `gc-mark-step-budget' cons cells or root entries
+(capped at 65536).  Lisp can run between calls.  The last call completes
+root tracing, weak processing, sweep and hooks, and returns nil.
+An explicit `garbage-collect' or allocation pressure can finish it early.
+When collection is inhibited, do nothing and return nil.  */)
+  (void)
+{
+  if (garbage_collection_inhibited || gc_in_progress)
+    return Qnil;
+  if (NILP (Vmemory_full)
+      && (gc_incremental_active || start_incremental_mark (false))
+      && incremental_slice ())
+    return Qt;
+  garbage_collect ();
+  return Qnil;
+}
+
+DEFUN ("gc-incremental-stats", Fgc_incremental_stats, Sgc_incremental_stats,
+       0, 0, 0,
+       doc: /* Return the current or most recent incremental collection.
+:marked counts pairs marked before the final pause.  :scanned counts
+those expanded between safepoints.  :revisited counts pending or dirty
+pair visits at closure.  :work includes root enumeration, including
+:vm-slots sampled from the current bytecode stack.  :deferred
+counts edges to other types.  :floats counts newly marked floats.
+:rescan means all marked pairs were revisited instead of relying on
+the dirty log.
+:seconds and :max-step-seconds exclude the final pause.  :limited
+means the queue filled.  An ordinary synchronous GC leaves this report
+unchanged.  */)
+  (void)
+{
+  bool active = gc_incremental_active;
+  struct incremental_stats s = active ? inc : last_inc;
+  return CALLN (Flist, intern (":active"), active ? Qt : Qnil,
+                intern (":automatic"), s.automatic ? Qt : Qnil,
+                intern (":steps"), make_uint (s.steps),
+                intern (":work"), make_uint (s.work),
+                intern (":marked"), make_int (s.count),
+                intern (":floats"), make_int (s.floats),
+                intern (":vm-slots"), make_int (s.vm_slots),
+                intern (":scanned"), make_int (s.scanned),
+                intern (":revisited"), make_int (s.revisited),
+                intern (":deferred"), make_int (s.deferred),
+                intern (":rescan"), s.rescan ? Qt : Qnil,
+                intern (":seconds"), make_float (s.seconds),
+                intern (":max-step-seconds"), make_float (s.longest),
+                intern (":limited"), s.limited ? Qt : Qnil);
 }
 
 /* Optional write barrier verifier.  Like weak keys, owner handles are
@@ -6048,6 +6379,15 @@ Transient changes and missed writes on otherwise dirty owners are invisible.  */
                 intern (":slots"), make_int (s.slots));
 }
 
+/* Restore scheduling if collection preparation exits nonlocally.
+   Once closure has run the cycle is no longer active.  */
+static void
+resume_automatic_mark (void)
+{
+  if (gc_incremental_active && inc.automatic)
+    gc_incremental_auto_pending = true;
+}
+
 /* Subroutine of Fgarbage_collect that does most of the work.  */
 void
 garbage_collect (void)
@@ -6081,8 +6421,13 @@ garbage_collect (void)
 
   start = current_timespec ();
 
-  /* In case user calls debug_print during GC,
-     don't let that cause a recursive GC.  */
+  /* Suppress both automatic triggers during message handling.  Keep
+     the write barrier active until final remark.  */
+  if (gc_incremental_auto_pending)
+    {
+      record_unwind_protect_void (resume_automatic_mark);
+      gc_incremental_auto_pending = false;
+    }
   consing_until_gc = HI_THRESHOLD;
 
   /* Save what's currently displayed in the echo area.  Don't do that
@@ -6135,6 +6480,8 @@ garbage_collect (void)
   ptrdiff_t budget = min (max (gc_mark_step_budget, 1), PTRDIFF_MAX);
   progress = (struct mark_progress) { .budget = budget, .left = budget };
   intmax_t mark_token = jank_begin (JANK_MARK);
+  double incremental_seconds = gc_incremental_active
+    ? finish_incremental_mark () : 0;
 
   /* Mark all the special slots that serve as the roots of accessibility.  */
 
@@ -6263,6 +6610,8 @@ garbage_collect (void)
       static struct timespec gc_elapsed;
       gc_elapsed = timespec_add (gc_elapsed,
 				 timespec_sub (current_timespec (), start));
+      if (incremental_seconds)
+        gc_elapsed = timespec_add (gc_elapsed, dtotimespec (incremental_seconds));
       Vgc_elapsed = make_float (timespectod (gc_elapsed));
     }
 
@@ -7841,6 +8190,7 @@ init_alloc_once_for_pdumper (void)
 void
 init_alloc (void)
 {
+  gc_incremental_enabled = !noninteractive;
   Vgc_elapsed = make_float (0.0);
   gcs_done = 0;
 }
@@ -7848,18 +8198,25 @@ init_alloc (void)
 void
 syms_of_alloc (void)
 {
+  DEFVAR_BOOL ("gc-incremental-enabled", gc_incremental_enabled,
+               doc: /* If non-nil, trace conses and floats across automatic GC safepoints.
+Enabled in interactive sessions by default.  Batch jobs default to
+synchronous collection.  Explicit `garbage-collect' always completes
+the collection synchronously.  See `gc-incremental-stats'.  */);
   DEFVAR_INT ("gc-mark-step-budget", gc_mark_step_budget,
               doc: /* Maximum work units per internal GC mark step.
 Each scanned slot, glyph, symbol-chain link or tree node costs one
 unit.  Values below one mean one.  The default is 16384.
-This is not a time limit.  Lisp stays paused until collection completes.
+The incremental phase counts conses and root entries instead.  This is
+not a time limit.  Final tracing and sweep still pause Lisp.
 Use `gc-mark-stats' to inspect the last collection.  */);
   DEFVAR_INT ("gc-cons-threshold", gc_cons_threshold,
 	      doc: /* Number of bytes of consing between garbage collections.
 Garbage collection can happen automatically once this many bytes have been
 allocated since the last garbage collection.  All data types count.
 
-Garbage collection happens automatically only when `eval' is called.
+Automatic collection runs at interpreter and input safepoints.
+See `gc-incremental-enabled' for incremental scheduling.
 
 By binding this temporarily to a large number, you can effectively
 prevent garbage collection during a part of the program.  But be
@@ -7982,6 +8339,8 @@ N should be nonnegative.  */);
   defsubr (&Smake_symbol);
   defsubr (&Smake_marker);
   defsubr (&Smake_finalizer);
+  defsubr (&Sgc_incremental_step);
+  defsubr (&Sgc_incremental_stats);
   defsubr (&Sgc_mark_stats);
   defsubr (&Sgc_barrier_watch);
   defsubr (&Sgc_barrier_stats);

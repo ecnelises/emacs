@@ -453,6 +453,27 @@ visit_bytecode_roots (struct bc_thread_state *bc, gc_slot_visitor visit,
     }
 }
 
+/* Seed an incremental collection from the youngest live operands.
+   A frame and each borrowed slot cost one unit.  Do not retain the
+   segment, frame or range after the visitor returns: Lisp may unwind
+   before the next slice.  Final tracing still visits every thread.  */
+ptrdiff_t
+seed_bytecode_roots (struct bc_thread_state *bc, gc_slot_visitor visit,
+                     ptrdiff_t budget)
+{
+  ptrdiff_t left = budget;
+  for (struct bc_frame *fp = bc->fp; fp && left; fp = fp->saved_fp)
+    {
+      --left;
+      eassert (fp->live_end >= fp->base
+               && fp->live_end <= (Lisp_Object *) fp);
+      ptrdiff_t n = min (left, fp->live_end - fp->base);
+      visit (fp->live_end - n, n);
+      left -= n;
+    }
+  return budget - left;
+}
+
 DEFUN ("internal-stack-stats", Finternal_stack_stats, Sinternal_stack_stats,
        0, 0, 0,
        doc: /* internal */)

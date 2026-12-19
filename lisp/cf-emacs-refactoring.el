@@ -538,6 +538,10 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                             (plist-get row :ge8) (plist-get row :ge16)
                             (plist-get row :ge33) (plist-get row :ge100)))))))
     (let ((stats (plist-get session :by-kind)))
+      (when-let* ((slice (alist-get 'gc-slice stats)))
+        (insert (format "GC slices    %d    P95 upper %.3f ms    peak %.3f ms\n"
+                        (plist-get slice :count) (plist-get slice :p95-upper)
+                        (plist-get slice :peak-ms))))
       (when-let* ((gc (alist-get 'gc-pause stats)))
         (insert (format "GC pauses    %d    P95 upper %.3f ms    peak %.3f ms\n"
                         (plist-get gc :count) (plist-get gc :p95-upper)

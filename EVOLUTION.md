@@ -2016,9 +2016,9 @@ char-table top-level slots, variable aliases and buffer-local binding
 slots are also supported. An old watch now survives a switch to an
 alias or local binding. Forwarded symbols retire. Weak tables cannot
 be watched. For changes inside a plist or a value cell, watch the
-cons itself. The audit is off by default. Full
-stop-the-world marking still determines liveness. CTest editor.gc-barrier
-covers bytecode, callbacks, throws, cycles, growth, free-list reuse and
+cons itself. The audit is off by default. The production cons write
+barrier runs independently during incremental marking. CTest
+`editor.gc-barrier` covers bytecode, callbacks, throws, cycles, growth, free-list reuse and
 weak lifetimes.
 
 To compare sparse and full tables with the same 1,024 live cycles, run
@@ -2040,6 +2040,110 @@ after five warmups per capacity. Process order was ABBAAB.
 This isolates unused trailing capacity. Scattered high entries can
 still require a long scan. These numbers do not predict interactive
 latency or the cost of enabling the verifier.
+
+### Incremental collection
+
+Interactive sessions enable incremental tracing by default. Batch
+sessions retain synchronous automatic collections. No Elisp or Scheme
+migration is required. Use `(setq gc-incremental-enabled nil)` to
+select synchronous automatic GC. An active cycle finishes at the next
+eligible safepoint after disabling automatic incremental tracing.
+`garbage-collect` always finishes synchronously unless GC is inhibited.
+
+The collector is nonmoving and runs under the interpreter lock. It
+returns to Lisp between mark slices. The first slice samples up to
+256 units of the youngest live bytecode frames. It borrows slots only
+during the visitor call. Subsequent work follows cons edges, static
+roots and bindings in the current obarray. The obarray cursor looks
+up the bucket array again after every yield. A rehash can change what
+the cursor sees. The final pause visits all roots again, including the
+native stacks, parked threads and all live VM frames.
+
+Conses and immutable floats use their actual out-of-line GC marks
+throughout the cycle. The collector marks a pair when it queues it.
+A write to a marked pair remembers the owner for a rescan of both
+current fields. Explicit recycling of a queued cell waits for sweep.
+Edges to other heap types are copied into a separate work array.
+No vector or string header is marked while Lisp can run. Old targets
+that lose their last reference during a cycle may survive until the
+next collection. This can delay weak entry removal and finalizers.
+
+The final pause traces deferred values, unfinished pairs and changed
+owners. Ordinary marking skips pairs already processed. It then closes
+the remaining graph, processes weak tables and finalizers, and sweeps.
+One cycle increments `gcs-done` and runs the post-GC hook once.
+`gc-elapsed` includes the slices. There is no hard time bound on the
+final pause. The collector does not run concurrently on another core.
+
+The incremental phase uses `gc-mark-step-budget` (1 to 65,536 work
+units per slice). Automatic cycles advance at interpreter safepoints
+and recheck input and timers between idle slices. They finish early
+under memory pressure, after 256 slices or when allocation exceeds
+the threshold by more than 8 MiB. Limits are checked at safepoints.
+The reusable workspace reserves about 6 MiB on 64-bit builds on first
+use. If allocation fails, collection runs synchronously. At most
+524,288 pairs and 262,144 deferred edges fit. Approaching either
+limit triggers early closure. Overflow of the 4,096-entry write log
+triggers a rescan of every marked pair. Builds with native compilation
+always use this conservative rescan because existing compiled code
+can write cons fields directly.
+
+Use `XSETCAR` and `XSETCDR` for published pairs in C. Raw initialization
+is safe before publication. Never save an operand slot, hash storage,
+glyph pointer or text interval across a slice. A forced collection
+must close the active queue before any storage can be reused.
+
+```elisp
+(let ((gc-cons-threshold most-positive-fixnum)
+      (gc-mark-step-budget 4096))
+  (unwind-protect
+      (progn
+        (while (gc-incremental-step)
+          ;; Ordinary Lisp runs here between slices.
+          (ignore (buffer-size)))
+        (gc-incremental-stats))
+    (when (plist-get (gc-incremental-stats) :active)
+      (garbage-collect))))
+```
+
+The manual step API shares one cycle across threads. Allocation
+pressure or an explicit collection can finish a manual cycle. The
+stats report the active or last incremental cycle. `:marked` and
+`:scanned` count pairs, `:floats` counts float marks, `:revisited`
+counts closure visits and `:limited` and `:rescan` expose fallbacks.
+`M-x cf-emacs-jank-report` separates main-thread `gc-slice` samples
+from `gc-pause` (the synchronous finish). `gc-mark-stats` describes
+the internal work of final marking.
+
+CTest `editor.gc-incremental` covers automatic bytecode scheduling,
+VM unwind, cross-thread stores, quit, forced completion, obarray
+replacement, weak references and all three workspace limits.
+
+Compare pause cost and total traced time on a globally rooted
+300,000-pair chain with one mutation per collection. Run from the
+repository root with no other builds or tests running.
+
+```sh
+for mode in nil t t nil nil t; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+    --eval "(core-benchmark-gc-incremental 50 $mode 300000)"
+done
+```
+
+Local terminal results in ms, median of three processes per mode after
+five warmups per process. This exercises the manual step API with the
+default budget and disabled audit. Total time sums GC slice and final
+pause samples, excluding Lisp work between them.
+
+| Mode | Final pause P95 | Slice P95 | Mean total per cycle |
+|---|---:|---:|---:|
+| Synchronous | 3.383 | — | 3.196 |
+| Incremental | 2.282 | 0.117 | 4.267 |
+
+The shorter final pause costs additional total collector time on this
+workload. Results depend on how much of the reachable graph consists
+of pairs. A vector-heavy heap, frequent writes or reaching the queue
+limits can erase the gain. These timings do not measure input latency.
 
 ### Budgeted mark steps
 
@@ -2069,10 +2173,9 @@ The last completed mark reports its effective `:budget`, total `:work`,
 full and partial `:steps`, boundaries with pending work (`:resumes`)
 and maximum pending entries (`:peak-stack`). No clock reads occur in
 the inner loop. Cache enumeration, the weak-table pass and sweep still
-have unbounded work outside individual steps. The collector keeps
-Lisp paused throughout. Letting Lisp run would first require stable
-handles for borrowed arrays and native trees, complete mutation
-coverage and a protocol for revisiting roots before weak closure.
+have unbounded work outside individual steps. Lisp stays paused while
+this final mark stack holds borrowed ranges. The incremental phase
+uses a separate queue of stable objects.
 
 The GC tests exercise a 20,000-level string property graph, distinct
 positioned symbols, large trailing holes, overlay trees, callbacks

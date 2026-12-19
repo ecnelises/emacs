@@ -171,4 +171,48 @@
             (unless (and (eq (car p) i) (eq (cdr p) h))
               (error "Lost hash entry %d" i))))))))
 
+(defvar core-gc--chain nil)
+
+(defun core-benchmark-gc-incremental (rounds incremental size)
+  "Compare final pauses and total GC time on SIZE globally rooted pairs.
+Use 50 ROUNDS or fewer so the profiler ring retains every event."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (gc-mark-step-budget 16384)
+        (jank-profiler-enabled t)
+        (core-gc--chain (make-list size 1)))
+    (dotimes (_ 5)
+      (if incremental (while (gc-incremental-step)) (garbage-collect)))
+    (jank-profiler-reset)
+    (let ((expected 0))
+      (dotimes (i rounds)
+        (if incremental
+            (progn
+              (when (gc-incremental-step)
+                (setcar core-gc--chain (vector i))
+                (while (gc-incremental-step)))
+              (cl-incf expected (plist-get (gc-incremental-stats) :steps)))
+          (setcar core-gc--chain (vector i))
+          (garbage-collect))
+        (unless (= (aref (car core-gc--chain) 0) i) (error "Lost update")))
+      (unless (= (length core-gc--chain) size) (error "Damaged chain"))
+      (let ((slice-sum 0.0) slices pauses totals)
+        (dolist (event (jank-profiler-events))
+          (let ((ms (/ (aref event 5) 1e6)))
+            (pcase (aref event 3)
+              ('gc-slice (push ms slices) (cl-incf slice-sum ms))
+              ('gc-pause
+               (push ms pauses)
+               (push (+ ms slice-sum) totals)
+               (setq slice-sum 0.0)))))
+        (unless (and (= (length pauses) rounds) (= (length slices) expected))
+          (error "Incomplete GC trace, reduce ROUNDS"))
+        (let ((p95 (lambda (xs)
+                     (if xs (nth (1- (ceiling (* 95 (length xs)) 100))
+                                 (sort xs #'<))
+                       0.0))))
+          (princ (format "%s %d pause-p95=%.3f slice-p95=%.3f total-mean=%.3f ms\n"
+                         (if incremental 'incremental 'synchronous) size
+                         (funcall p95 pauses) (funcall p95 slices)
+                         (/ (apply #'+ totals) rounds))))))))
+
 ;;; gc-benchmark.el ends here

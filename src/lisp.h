@@ -1517,6 +1517,17 @@ gc_note_write (void const *owner)
     gc_record_write (owner);
 }
 
+extern bool gc_incremental_active, gc_incremental_auto_pending;
+extern void gc_dirty_cons (struct Lisp_Cons *);
+
+INLINE void
+gc_note_cons_write (struct Lisp_Cons *cell)
+{
+  if (gc_incremental_active)
+    gc_dirty_cons (cell);
+  gc_note_write (cell);
+}
+
 /* Use these to set the fields of a cons cell.
 
    Note that both arguments may refer to the same object, so 'n'
@@ -1525,13 +1536,13 @@ INLINE void
 XSETCAR (Lisp_Object c, Lisp_Object n)
 {
   *xcar_addr (c) = n;
-  gc_note_write (XCONS (c));
+  gc_note_cons_write (XCONS (c));
 }
 INLINE void
 XSETCDR (Lisp_Object c, Lisp_Object n)
 {
   *xcdr_addr (c) = n;
-  gc_note_write (XCONS (c));
+  gc_note_cons_write (XCONS (c));
 }
 
 /* Take the car or cdr of something whose type is not known.  */
@@ -5311,6 +5322,8 @@ extern Lisp_Object exec_byte_code (Lisp_Object, ptrdiff_t,
 extern Lisp_Object get_byte_code_arity (Lisp_Object);
 extern void init_bc_thread (struct bc_thread_state *bc);
 extern void free_bc_thread (struct bc_thread_state *bc);
+extern ptrdiff_t seed_bytecode_roots (struct bc_thread_state *, gc_slot_visitor,
+                                      ptrdiff_t);
 extern void visit_bytecode_roots (struct bc_thread_state *, gc_slot_visitor,
                                   struct bc_root_stats *);
 
@@ -5995,7 +6008,7 @@ struct for_each_tail_internal
 INLINE void
 maybe_gc (void)
 {
-  if (consing_until_gc < 0)
+  if (consing_until_gc < 0 || gc_incremental_auto_pending)
     maybe_garbage_collect ();
 }
 
