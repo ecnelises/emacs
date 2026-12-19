@@ -1,5 +1,56 @@
 ;;; gc-benchmark.el --- Compare full collection pauses -*- lexical-binding: t; -*-
 
+(defun core-gc--report (label rounds kinds)
+  (let* ((events (jank-profiler-events))
+         (recorded (mapcar (lambda (e) (aref e 3)) events)))
+    ;; Older editors expose only the two parent phases.
+    (when (memq 'gc-pause recorded)
+      (push 'gc-pause kinds))
+    (unless (memq 'gc-mark-static recorded)
+      (setq kinds '(gc-mark gc-sweep)))
+    (dolist (kind kinds)
+      (let (times)
+        (dolist (event events)
+          (when (eq kind (aref event 3))
+            (push (/ (aref event 5) 1e6) times)))
+        (unless (= (length times) rounds)
+          (error "Incomplete GC trace for %s, expected %d, got %d"
+                 kind rounds (length times)))
+        (setq times (sort times #'<))
+        (princ (format "%s %s ms p50=%.3f p95=%.3f p99=%.3f\n"
+                       label kind
+                       (nth (1- (ceiling (* 50 rounds) 100)) times)
+                       (nth (1- (ceiling (* 95 rounds) 100)) times)
+                       (nth (1- (ceiling (* 99 rounds) 100)) times)))))))
+
+(defun core-benchmark-gc-blocks (rounds)
+  "Measure dense and interleaved live slots over ROUNDS collections."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (jank-profiler-enabled t)
+        (size 250003))
+    (dolist (step '(1 2 8))
+      (let ((cells (make-vector size nil))
+            (numbers (make-vector size nil)))
+        (dotimes (i size)
+          (aset cells i (cons i cells))
+          (aset numbers i (+ i 0.25)))
+        (dotimes (i size)
+          (unless (zerop (% i step))
+            (aset cells i nil)
+            (aset numbers i nil)))
+        (dotimes (_ 5) (garbage-collect))
+        (jank-profiler-reset)
+        (dotimes (_ rounds) (garbage-collect))
+        (core-gc--report (format "1/%d" step) rounds
+                         '(gc-mark gc-mark-static gc-mark-threads gc-sweep
+                           gc-sweep-conses gc-sweep-floats gc-sweep-vectors))
+        (dotimes (i size)
+          (when (zerop (% i step))
+            (unless (and (eq i (car (aref cells i)))
+                         (eq cells (cdr (aref cells i)))
+                         (= (+ i 0.25) (aref numbers i)))
+              (error "Damaged slot %d with stride %d" i step))))))))
+
 (defun core-benchmark-gc (rounds)
   "Report mark and sweep percentiles over ROUNDS forced collections per graph."
   (let ((gc-cons-threshold most-positive-fixnum)
@@ -14,23 +65,33 @@
         (dotimes (_ 5) (garbage-collect))
         (jank-profiler-reset)
         (dotimes (_ rounds) (garbage-collect))
-        (let ((events (jank-profiler-events)))
-          (dolist (kind '(gc-mark gc-sweep))
-            (let (times)
-              (dolist (event events)
-                (when (eq kind (aref event 3))
-                  (push (/ (aref event 5) 1e6) times)))
-              (unless (= (length times) rounds) (error "Incomplete GC trace"))
-              (setq times (sort times #'<))
-              (princ (format "%d %s ms p50=%.3f p95=%.3f p99=%.3f\n"
-                             size kind
-                             (nth (1- (ceiling (* 50 rounds) 100)) times)
-                             (nth (1- (ceiling (* 95 rounds) 100)) times)
-                             (nth (1- (ceiling (* 99 rounds) 100)) times))))))
+        (core-gc--report size rounds '(gc-mark gc-sweep))
         (dotimes (i (/ size 4))
           (let* ((offset (* i 4)) (cell (aref graph (+ offset 2))))
             (unless (and (eq i (car cell)) (eq graph (cdr cell))
                          (eq cell (aref graph (+ offset 3))))
               (error "Broken live graph at %d" offset))))))))
+
+(defun core-benchmark-gc-history (rounds)
+  "Measure collection with a live undo history and check its contents."
+  (let ((gc-cons-threshold most-positive-fixnum)
+        (undo-limit most-positive-fixnum)
+        (undo-strong-limit most-positive-fixnum)
+        (undo-outer-limit nil)
+        (jank-profiler-enabled t))
+    (with-temp-buffer
+      (insert (make-string 65536 ?界))
+      (goto-char 32769)
+      (buffer-enable-undo)
+      (dotimes (_ 10000)
+        (insert "字🙂")
+        (undo-boundary))
+      (dotimes (_ 5) (garbage-collect))
+      (jank-profiler-reset)
+      (dotimes (_ rounds) (garbage-collect))
+      (core-gc--report 'history rounds '(gc-mark gc-mark-undo gc-sweep))
+      (primitive-undo 10001 buffer-undo-list)
+      (unless (equal (buffer-string) (make-string 65536 ?界))
+        (error "History failed to restore original CJK buffer")))))
 
 ;;; gc-benchmark.el ends here

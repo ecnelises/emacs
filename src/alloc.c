@@ -2395,10 +2395,6 @@ pin_string (Lisp_Object string)
   ((block)->gcmarkbits[(n) / BITS_PER_BITS_WORD]	\
    |= (bits_word) 1 << ((n) % BITS_PER_BITS_WORD))
 
-#define UNSETMARKBIT(block,n)				\
-  ((block)->gcmarkbits[(n) / BITS_PER_BITS_WORD]	\
-   &= ~((bits_word) 1 << ((n) % BITS_PER_BITS_WORD)))
-
 #define FLOAT_BLOCK(fptr) \
   (eassert (!pdumper_object_p (fptr)),                                  \
    ((struct float_block *) (((uintptr_t) (fptr)) & ~(BLOCK_ALIGN - 1))))
@@ -2419,9 +2415,6 @@ struct float_block
 
 #define XFLOAT_MARK(fptr) \
   SETMARKBIT (FLOAT_BLOCK (fptr), FLOAT_INDEX (fptr))
-
-#define XFLOAT_UNMARK(fptr) \
-  UNSETMARKBIT (FLOAT_BLOCK (fptr), FLOAT_INDEX (fptr))
 
 #if GC_ASAN_POISON_OBJECTS
 # define ASAN_POISON_FLOAT_BLOCK(fblk)         \
@@ -2527,9 +2520,6 @@ struct cons_block
 
 #define XMARK_CONS(fptr) \
   SETMARKBIT (CONS_BLOCK (fptr), CONS_INDEX (fptr))
-
-#define XUNMARK_CONS(fptr) \
-  UNSETMARKBIT (CONS_BLOCK (fptr), CONS_INDEX (fptr))
 
 /* Minimum number of bytes of consing since GC before next GC,
    when memory is full.  */
@@ -5766,6 +5756,8 @@ garbage_collect (void)
 
   /* Record this function, so it appears on the profiler's backtraces.  */
   record_in_backtrace (QAutomatic_GC, 0, 0);
+  /* Compaction may quit.  Close on unwind, before finalizers and hooks.  */
+  jank_scope (JANK_GC_PAUSE);
 
   /* Don't keep undo information around forever.
      Do this early on, so it is no problem if the user quits.  */
@@ -5834,12 +5826,16 @@ garbage_collect (void)
   /* Mark all the special slots that serve as the roots of accessibility.  */
 
   struct gc_root_visitor visitor = { .visit = mark_object_root_visitor };
+  intmax_t mark_static_token = jank_begin (JANK_MARK_STATIC);
   visit_static_gc_roots (visitor);
+  jank_end (mark_static_token);
 
   mark_lread ();
   mark_terminals ();
   mark_kboards ();
+  intmax_t mark_threads_token = jank_begin (JANK_MARK_THREADS);
   mark_threads ();
+  jank_end (mark_threads_token);
   mark_composite ();
   mark_profiler ();
 #ifdef HAVE_PGTK
@@ -5881,6 +5877,7 @@ garbage_collect (void)
 
   compact_font_caches ();
 
+  intmax_t mark_undo_token = jank_begin (JANK_MARK_UNDO);
   FOR_EACH_LIVE_BUFFER (tail, buffer)
     {
       struct buffer *nextb = XBUFFER (buffer);
@@ -5890,6 +5887,7 @@ garbage_collect (void)
 	 in the undo_list any more, we can finally mark the list.  */
       mark_object (BVAR (nextb, undo_list));
     }
+  jank_end (mark_undo_token);
 
   /* Now pre-sweep finalizers.  Here, we add any unmarked finalizers
      to doomed_finalizers so we can run their associated functions
@@ -5902,7 +5900,9 @@ garbage_collect (void)
   mark_finalizer_list (&doomed_finalizers);
 
   /* Must happen after all other marking and before gc_sweep.  */
+  intmax_t mark_weak_token = jank_begin (JANK_MARK_WEAK);
   mark_and_sweep_weak_table_contents ();
+  jank_end (mark_weak_token);
   eassert (weak_hash_tables == NULL);
 
   eassert (mark_stack_empty_p ());
@@ -6343,20 +6343,21 @@ mark_stack_pop (void)
       --mark_stk.sp;
       return e->u.value;
     }
-  /* Array of values: pop them left to right, which seems to be slightly
-     faster than right to left.  */
-  /* Skip runs of immediate values and nil without dispatching each
-     slot.  Qnil is visited directly as a built-in symbol by
-     visit_static_gc_roots.  Leave the final slot to the usual pop.  */
-  while (e->n > 1 && (FIXNUMP (*e->u.values) || NILP (*e->u.values)))
+  /* Skip immediates and nil (a built-in root).  Adjacent references
+     to the same object need one visit.  Commit the remaining range
+     before traversal, which can grow and relocate the mark stack.  */
+  Lisp_Object *p = e->u.values;
+  Lisp_Object *last = p + (e->n - 1);
+  while (p < last && (FIXNUMP (*p) || NILP (*p) || EQ (*p, p[1])))
+    ++p;
+  if (p == last)
+    --mark_stk.sp;
+  else
     {
-      e->u.values++;
-      e->n--;
+      e->u.values = p + 1;
+      e->n = last - p;
     }
-  e->n--;
-  if (e->n == 0)
-    --mark_stk.sp;		/* last value consumed */
-  return (++e->u.values)[-1];
+  return *p;
 }
 
 NO_INLINE static void
@@ -6807,6 +6808,20 @@ survives_gc_p (Lisp_Object obj)
 
 
 
+/* Consume one word of marks.  Ignore slots past the allocation frontier
+   in the newest block, including the unused tail of a full block.
+   Extracting low bits first preserves free-list order.  */
+static inline bits_word
+take_dead_slots (bits_word *marks, int remaining)
+{
+  bits_word valid = BITS_WORD_MAX;
+  if (remaining < BITS_PER_BITS_WORD)
+    valid >>= BITS_PER_BITS_WORD - remaining;
+  bits_word dead = valid & ~*marks;
+  *marks = 0;
+  return dead;
+}
+
 NO_INLINE /* For better stack traces */
 static void
 sweep_conses (void)
@@ -6819,52 +6834,23 @@ sweep_conses (void)
 
   for (struct cons_block *cblk; (cblk = *cprev); )
     {
-      int i = 0;
       int this_free = 0;
-      int ilim = (lim + BITS_PER_BITS_WORD - 1) / BITS_PER_BITS_WORD;
-
-      /* Scan the mark bits an int at a time.  */
-      for (i = 0; i < ilim; i++)
+      for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
         {
-          if (cblk->gcmarkbits[i] == BITS_WORD_MAX)
+          bits_word dead = take_dead_slots (&cblk->gcmarkbits[start / BITS_PER_BITS_WORD],
+                                            lim - start);
+          for (; dead; dead &= dead - 1)
             {
-              /* Fast path - all cons cells for this int are marked.  */
-              cblk->gcmarkbits[i] = 0;
-              num_used += BITS_PER_BITS_WORD;
-            }
-          else
-            {
-              /* Some cons cells for this int are not marked.
-                 Find which ones, and free them.  */
-              int start, pos, stop;
-
-              start = i * BITS_PER_BITS_WORD;
-              stop = lim - start;
-              if (stop > BITS_PER_BITS_WORD)
-                stop = BITS_PER_BITS_WORD;
-              stop += start;
-
-              for (pos = start; pos < stop; pos++)
-                {
-		  struct Lisp_Cons *acons = &cblk->conses[pos];
-		  if (!XCONS_MARKED_P (acons))
-                    {
-		      ASAN_UNPOISON_CONS (&cblk->conses[pos]);
-                      this_free++;
-                      cblk->conses[pos].u.s.u.chain = cons_free_list;
-                      cons_free_list = &cblk->conses[pos];
-                      cons_free_list->u.s.car = dead_object ();
-		      ASAN_POISON_CONS (&cblk->conses[pos]);
-		    }
-                  else
-                    {
-                      num_used++;
-		      XUNMARK_CONS (acons);
-                    }
-                }
+              struct Lisp_Cons *cell = &cblk->conses[start + stdc_trailing_zeros (dead)];
+              ASAN_UNPOISON_CONS (cell);
+              cell->u.s.u.chain = cons_free_list;
+              cell->u.s.car = dead_object ();
+              cons_free_list = cell;
+              ASAN_POISON_CONS (cell);
+              this_free++;
             }
         }
-
+      num_used += lim - this_free;
       lim = CONS_BLOCK_SIZE;
       /* If this block contains only free conses and we have already
          seen more than two blocks worth of free conses then deallocate
@@ -6901,22 +6887,20 @@ sweep_floats (void)
     {
       int this_free = 0;
       ASAN_UNPOISON_FLOAT_BLOCK (fblk);
-      for (int i = 0; i < lim; i++)
-	{
-	  struct Lisp_Float *afloat = &fblk->floats[i];
-	  if (!XFLOAT_MARKED_P (afloat))
-	    {
-	      this_free++;
-	      fblk->floats[i].u.chain = float_free_list;
-	      ASAN_POISON_FLOAT (&fblk->floats[i]);
-	      float_free_list = &fblk->floats[i];
-	    }
-	  else
-	    {
-	      num_used++;
-	      XFLOAT_UNMARK (afloat);
-	    }
-	}
+      for (int start = 0; start < lim; start += BITS_PER_BITS_WORD)
+        {
+          bits_word dead = take_dead_slots (&fblk->gcmarkbits[start / BITS_PER_BITS_WORD],
+                                            lim - start);
+          for (; dead; dead &= dead - 1)
+            {
+              struct Lisp_Float *cell = &fblk->floats[start + stdc_trailing_zeros (dead)];
+              cell->u.chain = float_free_list;
+              float_free_list = cell;
+              ASAN_POISON_FLOAT (cell);
+              this_free++;
+            }
+        }
+      num_used += lim - this_free;
       lim = FLOAT_BLOCK_SIZE;
       /* If this block contains only free floats and we have already
          seen more than two blocks worth of free floats then deallocate
@@ -7100,12 +7084,18 @@ gc_sweep (void)
 {
   sweep_strings ();
   check_string_bytes (!noninteractive);
+  intmax_t sweep_conses_token = jank_begin (JANK_SWEEP_CONSES);
   sweep_conses ();
+  jank_end (sweep_conses_token);
+  intmax_t sweep_floats_token = jank_begin (JANK_SWEEP_FLOATS);
   sweep_floats ();
+  jank_end (sweep_floats_token);
   sweep_intervals ();
   sweep_symbols ();
   sweep_buffers ();
+  intmax_t sweep_vectors_token = jank_begin (JANK_SWEEP_VECTORS);
   sweep_vectors ();
+  jank_end (sweep_vectors_token);
   pdumper_clear_marks ();
   check_string_bytes (!noninteractive);
 }

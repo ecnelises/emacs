@@ -7376,6 +7376,60 @@ snapshot suite reached its 20-second limit during concurrent testing
 and passed alone in 18.77 seconds. The full serial ASan rerun passed
 all 44 tests, including the snapshot suite in 18.29 seconds.
 
+### GC pause accounting and block sweeping
+
+`M-x cf-emacs-jank-report` shows main-thread GC pause count, P95 upper
+bound, peak and counts reaching 8.33 and 16.67 ms. The `gc-pause` scope
+starts before undo compaction and closes on unwind before finalizers,
+image pruning and post-GC hooks. A quit during compaction can therefore
+produce a partial pause with no mark or sweep. The profiler never calls
+Lisp to record a phase during collection.
+
+The existing `gc-mark` and `gc-sweep` events still report inclusive
+durations. Their self times now exclude child work. Use the parent IDs
+in `jank-profiler-events` or `(jank-profiler-breakdown 'gc-pause)` to
+attribute time without double counting. Static roots, threads, undo
+lists and weak tables have separate mark events. The static phase
+includes traversal of everything first reached through those roots.
+Sweeping has separate cons, float and vector events. Other work remains
+in the parent self times. One ordinary collection now uses ten event
+slots instead of two. Session aggregates survive ring eviction.
+
+The marker coalesces adjacent identical references within one array
+entry. It commits the remaining range before following a reference
+that could grow the mark stack. Cons and float blocks consume one
+bitmap word at a time, mask off unallocated tail slots and link dead
+slots in the original order. No Elisp or Scheme changes are required.
+Consumers matching profiler event lists exactly should accept the new
+nested events.
+
+Run the same script on 06cd88ddb22 and this version. Each command
+starts a fresh process. The following macOS arm64 times are medians of
+three process percentiles in ABBAAB order, with five warmups per graph.
+
+```sh
+for probe in core-benchmark-gc core-benchmark-gc-blocks core-benchmark-gc-history; do
+  out/terminal/editor/src/emacs -Q --batch -l test/core/gc-benchmark.el \
+    --eval "($probe 100)"
+done
+```
+
+| Workload | Mark P95 ms | Sweep P50 ms | Sweep P95 ms | New pause P95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| No extra slots | 3.248 → 3.178 | 0.023 → 0.018 | 0.030 → 0.022 | 3.199 |
+| Million slots with shared cycles | 5.404 → 4.575 | 0.694 → 0.590 | 0.776 → 0.642 | 5.170 |
+| All pairs live | 6.148 → 6.105 | 0.958 → 0.324 | 1.040 → 0.374 | 6.426 |
+| Every second pair live | 4.541 → 4.257 | 0.699 → 0.472 | 0.762 → 0.532 | 4.723 |
+| Every eighth pair live | 3.749 → 4.103 | 0.887 → 1.021 | 1.385 → 1.135 | 5.127 |
+| 10,000 CJK undo groups | 3.277 → 3.319 | 0.069 → 0.034 | 0.082 → 0.042 | 3.363 |
+
+The block probe allocates 250,003 conses and as many floats before
+dropping selected references. It validates the surviving cycles and
+numbers. Sparse blocks still spend time rebuilding free lists. The
+one-in-eight case regressed in median sweep and P95 mark time. The undo
+probe restores and checks the entire original buffer. The older binary
+has no pause event. Adding independent percentiles would misstate it.
+
 ### Reducing GC mark stack traffic
 
 The collector skips runs of fixnums and nil in array entries while

@@ -538,6 +538,12 @@ For timestamped Cocoa keys :queue-ms includes time before dispatch and
                             (plist-get row :ge8) (plist-get row :ge16)
                             (plist-get row :ge33) (plist-get row :ge100)))))))
     (let ((stats (plist-get session :by-kind)))
+      (when-let* ((gc (alist-get 'gc-pause stats)))
+        (insert (format "GC pauses    %d    P95 upper %.3f ms    peak %.3f ms\n"
+                        (plist-get gc :count) (plist-get gc :p95-upper)
+                        (plist-get gc :peak-ms)))
+        (insert (format "  ≥8.33 ms %d    ≥16.67 ms %d\n"
+                        (plist-get gc :ge8330us) (plist-get gc :ge16670us))))
       (pcase-dolist (`(,reason ,count ,total ,largest)
                      (plist-get (alist-get 'rope-materialize stats) :copies))
         (insert (format "Rope raw view    %s    %d copies    %d bytes    largest %d bytes\n"

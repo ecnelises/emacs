@@ -175,7 +175,10 @@ without waiting for network responses.
 The conservative collector remains active. [Roots and handle tests](EVOLUTION.md#dynamic-roots)
 and Clang checks cover selected interfaces. Extend root, barrier and
 lifetime checks through signals, QUIT, exceptions and nonlocal exits.
-Use measured mark and sweep pauses to choose further collector work.
+[GC pause accounting](EVOLUTION.md#gc-pause-accounting-and-block-sweeping)
+now includes undo compaction and separates mark roots and sweep blocks.
+Profile sparse free-list rebuilding and application workloads next.
+The one-in-eight survival probe still regresses in median sweep time.
 Keep [Chez](EVOLUTION.md#chez-scripts) external until Elisp and Scheme
 share buffer, window, process, filesystem and transaction contracts with
 tested startup, cancellation and error semantics. No LLVM compiler rewrite.
