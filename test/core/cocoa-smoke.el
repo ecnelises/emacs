@@ -1441,6 +1441,10 @@
       (dotimes (i 6)
         (set-frame-size nil (+ 91 i) 32)
         (redisplay t)
+        ;; A resize can replace the presenter asynchronously, resetting
+        ;; its offer count.  Settle the new surface before the second
+        ;; setup offer.  Keep the three measured edits back-to-back.
+        (core-cocoa-drain-atlas)
         (insert "中")
         (redisplay t)
         (let ((a (core-cocoa-drain-atlas)))
