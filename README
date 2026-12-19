@@ -15,8 +15,10 @@ Lisp calls.  See ROADMAP.md for the current checkpoint, acceptance
 criteria and remaining work.  EVOLUTION.md covers the implementation,
 measurements and extension migration.
 
-For opt-in Scheme editing, load tools/chez/daily.el.  See
-tools/chez/DAILY.md for shortcuts, migration and measurements.
+Use tools/chez/run terminal or tools/chez/run cocoa for a Scheme
+user profile.  The separate tools/chez/run native command runs the
+same editing handlers directly on the C++ core without Emacs Lisp.
+See tools/chez/DAILY.md for builds, migration and limitations.
 
 This fork has retired the DJGPP MS-DOS port.  Rebuild the editor,
 Lisp bytecode and dump when upgrading.  Windows support and DOS

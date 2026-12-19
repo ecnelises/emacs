@@ -1,9 +1,118 @@
-# Daily Scheme editing v1
+# Scheme editing and migration
+
+## Start with a Scheme user profile
+
+From this checkout run one of the following commands. Substitute your own
+file. The launcher uses the local Chez 10.4.1 build, or Chez on PATH.
+Set `EMACS_CHEZ` to override the executable.
+
+```sh
+tools/chez/run terminal notes.txt
+tools/chez/run cocoa notes.txt
+```
+
+These launch the Terminal and Release Cocoa builds with
+`--scheme-init=/absolute/path/to/tools/chez/init.ss`. Specify another
+trusted file directly with that option to use your own profile. The
+script has full user permissions. For a profile outside this directory
+set its Scheme library directory to the absolute path of `tools/chez`.
+
+This replaces site startup, early-init.el, init.el and automatic user
+package setup for that invocation. Only the shortcuts and preferences
+declared in [init.ss](init.ss) migrate. Workbench themes, completion,
+EAT, project functions and other user packages remain available in
+a normal startup without the option. No configuration files are changed.
+Emacs still boots a Lisp dump, runs the existing command loop, and uses
+host functions for prompts, modes, undo, review, file I/O and display.
+
+Use **C-c , h** for live help. Substitute **C-c ,** for **C-c e** in
+the shortcut table below. This leaves the Workbench EAT prefix free.
+**C-c , i** prompts for text and replaces the selection or inserts at
+point. **C-c , p** and **C-c , n** move selected lines up and down.
+**C-c , R** reloads the profile. **M-x chez-edit-unload** removes its
+commands and bindings, restores owned preferences and stops the worker.
+Restart normally to restore personal Lisp initialization.
+
+### Declare a new command
+
+Add an entry to the commands passed to `profile-serve` in `init.ss`.
+For example, this gives the existing insertion handler a second name
+and prompt. Reload to install it, remove the entry and reload to retire it.
+
+```scheme
+(command "insert-note" "Insert a note at point."
+         '#("C-c , j") '#(#("string" "Note: ")) insert-text)
+```
+
+The editor derives `M-x chez-edit-insert-note`, help and the keymap.
+Profile protocol 3 carries settings, named host bindings and declarations.
+The host validates duplicate names, key conflicts, parameter types and
+allowed settings before switching workers. The existing v1/v2 worker
+interfaces remain available. General argument types include `"count"`,
+`"comment"`, a pair vector of `"string"`, `"selection"` or `"number"`
+and a prompt, and a final `"review"` for a multi-buffer transaction.
+The latter requests the participants and takes a prefix for direct
+application. Host actions and settings have explicit allowlists in
+`lisp/cf-emacs-chez-edit.el`.
+
+## Run the C++ text core without Emacs Lisp
+
+Build only the native Chez module and run the integration test. This
+path requires Chez, CMake and C++23. The build reads repository Unicode
+data. It does not bootstrap Emacs or load an Elisp evaluator or dump.
+
+```sh
+cmake -S . -B out/chez-only -DEMACS_BUILD_EDITOR=OFF \
+  -DEMACS_CHEZ_EXECUTABLE="$PWD/out/local/chezscheme/10.4.1/bin/chez"
+cmake --build out/chez-only --target chez_text
+ctest --test-dir out/chez-only -R '^core.chez-native$'
+tools/chez/run native one.txt two.txt
+```
+
+Start with zero to sixteen UTF-8 files. Omit file arguments for one empty buffer.
+The prompt shows the zero-based buffer slot, point and mark. Enter
+one command per line. Example with two files containing `alpha` follows.
+
+```scheme
+(trim)
+(duplicate 1)
+(replace "alpha" "beta")
+(show 1)
+(undo)
+(redo)
+(switch 1)
+(goto-line 1)
+(insert-text "Title: ")
+(show)
+(write-new "two-edited.txt")
+(write-new "one-edited.txt" 0)
+(quit)
+```
+
+Use `(help)` for Scheme command names. Supply arguments explicitly,
+including a literal prefix for `(comment "//")`. Replacement applies
+to all open buffers immediately in memory. Save individual outputs
+under unused names. Existing files are never overwritten. EOF and
+`(quit)` discard unsaved edits. The line host has no live preview,
+automatic recovery, graphical windows, keymap or input method.
+
+[cf/native.sls](cf/native.sls) invokes the same handlers in process.
+Each command forks private C++ buffers from shared snapshots. Every
+slot must submit and the result must validate before publication.
+The workspace keeps 64 grouped undo frames. Stale views and operations
+after session teardown are rejected. Run on one writer thread and use
+`call-with-editor` to scope all native handles. The independent adapter
+implements range reads, line queries, point, edits, copies, original
+source slices and submission. Window, file and process grants remain
+specific to the Emacs host.
+
+## Add Scheme to an existing Lisp session
 
 Run this fork and use `M-x load-file` on the checkout's `tools/chez/daily.el`.
 It loads trusted local code, starts one shared worker, and enables shortcuts
-in text and programming modes. The mode line shows **Chez**. A trusted
-worker has the same OS permissions as the editor. Pick a checkout you own.
+in text and programming modes. The mode line shows **Chez**. This
+compatibility profile shadows Workbench EAT on C-c e in those buffers.
+A trusted worker has the same OS permissions as the editor. Pick a checkout you own.
 
 For persistent use load it **after** Workbench sets up its macOS keys.
 
@@ -74,27 +183,29 @@ keeps matching ranges in memory. Large or dense edits may take time.
 Commands wait for completion so subsequent keys see the committed text.
 C-g during the wait cancels the worker. The next command starts fresh.
 `cf-emacs-chez-timeout` defaults to 15 seconds. Failed commands are never
-replayed. A failed reload retains the previous worker. Reload checks
-command names only, so run tests after changing handler semantics.
+replayed. A failed reload retains the previous worker. Reload validates
+declarations. Run tests after changing handler semantics.
 
 Existing one-argument `peer-serve` handlers and the separate
 `tools/chez/load.el` command installer still work. Daily commands use
-two-argument handlers in `daily.ss`. Views carry zero-based character
+two-argument handlers in `cf/daily.sls`. Views carry zero-based character
 offsets from the accessible start. Argument zero is the active mark or
-#f. Remaining arguments come from the Lisp interactive wrapper. Submit
+`#f`. Remaining arguments come from the Lisp interactive wrapper. Submit
 each private branch once. Return `#(point mark 0)` using final offsets
 and `#()` for an inactive mark, an empty vector for normal marker behavior,
-or `#(matches)` for replacement. Add a wrapper, required command name
-and binding in `cf-emacs-chez-edit.el` for a new shortcut. Reload Lisp
-for wrapper changes. C-c e R reloads Scheme and resets its state.
+or `#(matches)` for replacement. Add a declaration in Scheme for a new shortcut.
+C-c e R reloads Scheme and resets its state.
 
 ## Verification on Apple Silicon
 
 The Terminal and Release Cocoa builds each passed CTest groups
+`core.buffer`, `core.snapshot`, `core.chez-native`, `editor.scheme-init`,
 `editor.bytecode`, `editor.snapshot`, `editor.snapshot-edits`,
 `editor.snapshot-io`, `editor.peer`, `editor.peer-pipe`, `editor.workspace`,
 `editor.services` and `editor.chez`. Set `EMACS_TEST_CHEZ` to the executable
-when running CTest without a configured Chez. The daily ERT workflow
+when running the legacy integration suite without a configured Chez.
+Configure `EMACS_CHEZ_EXECUTABLE` to register the two new Chez tests.
+The daily ERT workflow
 uses real minibuffer input via keyboard macros, applies a two-buffer
 review, and reverses it.
 
@@ -104,13 +215,16 @@ and absolute paths. On the terminal load `tools/chez/daily.el` and
 ten seconds. On Cocoa also load `libcocoa_input_probe.so` first. It queues
 local AppKit key events automatically. The test checks text and point
 after each command and exits zero on success. Verified with PTY input
-and with Workbench's macOS key mode enabled in Cocoa. These tests do
-not measure physical keyboard latency or subjective responsiveness.
+and with Workbench's macOS key mode enabled in Cocoa on v1. For
+the Scheme startup test omit daily.el, use `--scheme-init` with init.ss,
+and substitute C-c , for C-c e. Both builds passed with temporary
+early-init.el and init.el files that would exit immediately if loaded.
+These tests do not measure physical latency or subjective responsiveness.
 
-Run the following from the checkout, substituting either build directory.
+Run the following from the checkout, substituting terminal or cocoa.
 
 ```sh
-out/terminal/editor/src/emacs -Q --batch -l tools/chez/daily.el \
+tools/chez/run terminal --batch \
   -l test/core/chez-daily-bench.el -f chez-daily-bench
 ```
 
@@ -119,6 +233,6 @@ dispatch and commit, excluding buffer setup, prompts and redisplay.
 
 | Workload | Samples | Terminal | Release Cocoa |
 | --- | ---: | ---: | ---: |
-| Reload | 10 | 41.658 / 44.848 | 46.547 / 50.810 |
-| Duplicate a short Unicode line | 200 | 0.123 / 0.167 | 0.142 / 0.177 |
-| Replace one match after 100,000 characters | 30 | 1.186 / 4.291 | 1.157 / 1.235 |
+| Reload | 10 | 53.773 / 56.954 | 52.786 / 56.603 |
+| Duplicate a short Unicode line | 200 | 0.142 / 0.194 | 0.144 / 0.182 |
+| Replace one match after 100,000 characters | 30 | 1.235 / 5.159 | 1.243 / 5.632 |

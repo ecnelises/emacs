@@ -230,31 +230,30 @@ frozen snapshots and require review. [Chez buffer transactions](EVOLUTION.md#che
 now share preflight, rollback and grouped undo with reviewed Eglot
 renames. Scheme declarations can publish interactive editing commands.
 
-### Proposed next goal · Daily editing in Scheme
+### Scheme profiles and Elisp retirement
 
-Deliver a small command set that can replace existing personal bindings
-for a normal editing session. Keep Chez external. Keep the host responsible
-for input, buffer identity, undo and redisplay. Put command behavior in
-Scheme and avoid adding a new Elisp wrapper for each command.
+[Scheme profiles](tools/chez/DAILY.md) now own daily command declarations,
+interactive argument specifications, key choices and selected preferences.
+`--scheme-init` skips personal Lisp startup. The regular editor still
+needs its Lisp dump. The independent `chez_text` module supports direct
+Scheme command execution, shared rope branches and grouped history.
+`core.chez-native` runs even with `EMACS_BUILD_EDITOR=OFF`.
 
-1. Extend command declarations with prompts, prefix counts, point,
-   active region and a way to return point and mark after a successful
-   edit. Reject stale selections and leave point alone on failure.
-2. Implement duplicate line or region, move selected lines up or down,
-   and literal replacement across selected buffers with a single review.
-   Handle reversed regions, Unicode, narrowing, CRLF and missing final LF.
-3. Provide an opt-in keymap, help, reload and recovery after worker exit.
-   A failed reload must leave the prior commands usable. Never replay
-   pending edits. Keep a way to disable the bindings in one step.
-4. Test real key dispatch, undo, cancellation, intervening typing and
-   worker failure in Terminal and Cocoa. Measure cold start separately
-   from warm input-to-redisplay latency against the current commands.
-   Record median and p95 for short and large buffers, then fix the
-   largest observed delay and retest.
+Keep the runtime available until all of these have a working replacement.
 
-Stop after a reproducible editing session and regression checks.
-Defer embedding Chez, replacing the Elisp runtime, package management,
-project-wide disk writes and compiler changes.
+1. Drive real terminal and Cocoa key events, input methods, minibuffer
+   prompts and redisplay from a native command loop. Today
+   `src/keyboard.c` still invokes `command-execute` and evaluates
+   `Vtop_level`. The independent host reads one command per line.
+2. Replace buffer and window identity, narrowing, hooks, file conflict
+   detection, atomic saves and crash recovery in the independent host.
+   Require equivalent failures and undo traces across both hosts.
+3. Port or explicitly replace required major modes and Workbench services.
+   The profile skips package activation, Org, Consult, Eglot, EAT and
+   other personal integrations.
+4. Build and run both front ends without loadup, a portable dump or
+   the Elisp evaluator. Check startup through save and reopen, IME,
+   long sessions, process failures and input-to-display latency.
 
 ## 6 · P2 · Agent editing
 
