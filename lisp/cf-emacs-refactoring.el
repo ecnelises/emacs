@@ -24,6 +24,10 @@
 (autoload 'cf-emacs-peer-run "cf-emacs-peer-rpc" nil t)
 (autoload 'cf-emacs-peer-run-many "cf-emacs-peer-rpc" nil t)
 
+(autoload 'cf-emacs-workspace-edit "cf-emacs-workspace")
+(autoload 'cf-emacs-workspace-undo "cf-emacs-workspace" nil t)
+(autoload 'cf-emacs-chez-transaction "cf-emacs-chez" nil t)
+(autoload 'cf-emacs-chez-load "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-start "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-call "cf-emacs-chez" nil t)
 (autoload 'cf-emacs-chez-call-with-resource "cf-emacs-chez" nil t)

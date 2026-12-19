@@ -226,9 +226,35 @@ cancellation, handler errors and process death have integration tests.
 [Scheme editor operations](EVOLUTION.md#scheme-editor-operations) now
 cover indexed line queries, host-side range copies and explicitly
 granted window navigation. File and process output insertions use
-frozen snapshots and require review. Keep Chez external. Next, extend
-reviewed transactions across multiple buffers with shared freshness
-checks, rollback and grouped undo. No LLVM compiler rewrite.
+frozen snapshots and require review. [Chez buffer transactions](EVOLUTION.md#chez-buffer-transactions)
+now share preflight, rollback and grouped undo with reviewed Eglot
+renames. Scheme declarations can publish interactive editing commands.
+
+### Proposed next goal · Daily editing in Scheme
+
+Deliver a small command set that can replace existing personal bindings
+for a normal editing session. Keep Chez external. Keep the host responsible
+for input, buffer identity, undo and redisplay. Put command behavior in
+Scheme and avoid adding a new Elisp wrapper for each command.
+
+1. Extend command declarations with prompts, prefix counts, point,
+   active region and a way to return point and mark after a successful
+   edit. Reject stale selections and leave point alone on failure.
+2. Implement duplicate line or region, move selected lines up or down,
+   and literal replacement across selected buffers with a single review.
+   Handle reversed regions, Unicode, narrowing, CRLF and missing final LF.
+3. Provide an opt-in keymap, help, reload and recovery after worker exit.
+   A failed reload must leave the prior commands usable. Never replay
+   pending edits. Keep a way to disable the bindings in one step.
+4. Test real key dispatch, undo, cancellation, intervening typing and
+   worker failure in Terminal and Cocoa. Measure cold start separately
+   from warm input-to-redisplay latency against the current commands.
+   Record median and p95 for short and large buffers, then fix the
+   largest observed delay and retest.
+
+Stop after a reproducible editing session and regression checks.
+Defer embedding Chez, replacing the Elisp runtime, package management,
+project-wide disk writes and compiler changes.
 
 ## 6 · P2 · Agent editing
 

@@ -3575,13 +3575,16 @@ edit in any participant invalidates the whole group. Closing a target,
 disconnecting it or applying another rename that touches it also drops
 the record. Unrelated groups in disjoint buffers remain independent.
 
-The record stores only the replaced strings, reverse ranges and document
-identities. Ranges account for length changes, adjacent deletions and
-multiple insertions at a single position. The command rechecks every
+The [workspace undo record](#chez-buffer-transactions) retains post-edit
+snapshots, reverse ranges, original text and document identities.
+`M-x cf-emacs-workspace-undo` runs the same Eglot identity checks.
+Ranges account for length changes, adjacent deletions and multiple
+insertions at a single position. The command rechecks every
 document's identity, character tick and version before reversing anything.
 If a buffer is temporarily read-only or narrowed, restore write access or
-widen it and retry. A failed transaction with a hook error can invalidate
-the group even when its text is rolled back.
+widen it and retry. After rollback the editor discards pending incremental
+LSP changes and requests full synchronization at the next flush. Undo
+can be retried if all texts, bounds and document identities survived.
 
 The server determines the set of references. Check the summary before
 applying. In a two-file C project Apple clangd 21 reported two edits in
@@ -5242,18 +5245,21 @@ proposals for the call and reports one error. The worker can serve the
 next call. Scheme state and external effects are not rolled back.
 Cancellation, exit before completion, a deadline or a protocol error
 closes the worker and releases its pending branches. No call is replayed.
-Reviews completed earlier remain available. Source freshness is checked
-separately for each submitted slot.
+Reviews completed earlier remain available. Ordinary calls check each
+submitted slot separately. [Transactions](#chez-buffer-transactions)
+check all source versions together.
 
 The worker uses LF-terminated UTF-8 JSON arrays up to 65536 bytes
 including LF. Keep stdout for the protocol. The worker announces
 `[0,"ready",1,names]` with 1 to 128 distinct names of 1 to 64 ASCII
-letters, digits, underscores or hyphens. The host sends
+letters, digits, underscores or hyphens. Scripts declaring interactive
+commands announce `[0,"ready",2,specs]`. Each specification is a plain
+name or a pair `[name,"buffer"]` or `[name,"buffers"]`. The host sends
 `[id,name,views]` with the initial v2 rows. The first id is 1. Each
 `[id,"batch",requests]` receives a v2 `[id,rows]` response and advances
 the id. A terminal `[id,"done"]` or `[id,"error",message]` consumes
 one more id without a reply. The next call continues the sequence.
-A submission only seals its slot. Only `done` publishes reviews.
+A submission only seals its slot. Only `done` publishes reviews or commits.
 
 CTest `editor.chez` runs both single-use and resident scripts. To compare
 the same trim handler through both transports, run from the checkout
@@ -5276,6 +5282,91 @@ interval. This does not measure redisplay or user input latency.
 |---|---:|---:|
 | Fresh process per call | 40.831 | 42.563 |
 | Resident worker | 0.185 | 0.272 |
+
+#### Chez buffer transactions
+
+Open this fork and run **M-x load-file** on `tools/chez/load.el`, or
+pass `-l tools/chez/load.el` from the checkout. This starts the trusted
+`editor.ss` worker using `cf-emacs-chez-program`, the checkout's local
+Chez 10.4.1 if present, or interpreter discovery on PATH. The worker
+can see unsaved accessible text and retain it between calls. Use
+**M-x cf-emacs-chez-stop** to unload its commands and end the session.
+
+| Command | Effect |
+| --- | --- |
+| `chez-trim-line` | Remove trailing tabs and spaces on the current line |
+| `chez-duplicate-line` | Copy the line at point, preserving LF or CRLF |
+| `chez-trim-buffers` | Clean trailing tabs and spaces throughout each selected accessible range |
+| `chez-rotate-lines` | Move each line's content to the next buffer's point line, with the last going to the first |
+
+The current buffer comes first. For multi-buffer commands add buffers
+one at a time and finish with an empty RET. Select up to 16 distinct
+text stores. Rotation needs at least two and preserves destination
+line endings. Commands apply immediately. **C-u** requests a summary
+first. Use **RET** to inspect a changed buffer, **v** to preview, **q**
+to return, then **a** in the summary to apply all or **q** to discard.
+No individual hunk can be accepted independently. No files are saved.
+
+To publish commands from another trusted worker, use
+**M-x cf-emacs-chez-load** on its script. Replace plain command entries
+with declarations like these after importing `(cf peer)` and `(cf lines)`.
+
+```scheme
+(peer-serve (editor-command "duplicate-line" 'buffer duplicate-lines)
+            (editor-command "trim-buffers" 'buffers trim-buffers)
+            (editor-command "rotate-lines" 'buffers rotate-lines))
+```
+
+The loader installs `chez-NAME` symbols after a successful handshake.
+For instance, `(keymap-global-set "C-c z" #'chez-trim-buffers)` binds
+a command. Reloading the same script replaces its idle worker only
+after checking every name. An unrelated binding is never overwritten.
+Plain `(cons name handler)` entries remain callable by name. Starting
+a worker with `cf-emacs-chez-start` alone installs no commands.
+
+From Elisp, `(cf-emacs-chez-transaction worker "trim-buffers"
+(vector first second) callback)` asks for one review. Pass a final
+non-nil argument to apply directly. The callback receives a review
+buffer, a changed-buffer count (zero for no net changes), or a failure
+condition. Interactive **M-x cf-emacs-chez-transaction** defaults to
+review and takes **C-u** for direct application. This interface grants
+no file, process or window operations. Existing per-slot callers of
+`cf-emacs-chez-call` keep their original result vectors.
+
+Every slot must submit, even unchanged sources. A discarded slot,
+a failed operation even if ignored by Scheme, or a missing final
+acknowledgement cancels all proposals. Use
+`(buffer-replace-from! target a b source start end)` from `(cf editor)`
+to replace a range in a private branch with a slice of another input.
+The transaction-only row is
+`[slot,"replace-from",revision,sourceSlot,start,end,a,b]`. The source
+is the original revision-zero view from this invocation, even after
+its own branch changes. Ranges are zero-based half-open character
+offsets. Large text stays in the editor. For streaming transforms,
+`(buffer-fold-chunks view step seed)` calls `step` with state, offset
+and up to 8192 characters. The trim handler sends rightmost edits
+first in batches of at most 512 ranges.
+
+Elisp can also call `cf-emacs-workspace-edit` with a list of
+`(snapshot . edits)` pairs using ascending edit vectors. An empty
+vector registers a read dependency. Review is the default, a non-nil
+second argument commits immediately. The editor checks character ticks
+and accessible bounds of every input before writing, reserves their
+base buffers against nested transactions and checks the resulting
+versions before accepting the combined change group. A changed target
+requires writable text and enabled undo. Ordinary errors and quits
+roll back text changes in the group. Hooks may observe intermediate
+edits. This does not roll back external effects, buffer destruction or
+hooks that replace undo history.
+
+Run **M-x cf-emacs-workspace-undo** in any changed buffer to reverse
+the group. Unchanged inputs do not join the inverse. Only the latest
+group per changed buffer is retained. Editing, local undo, changing
+major mode, closing a participant or a successful overlapping commit
+invalidates that group. Disjoint groups coexist. An inverse is itself
+an atomic text edit. After failure, retry requires exact text and
+bounds checks against the committed snapshots. The same mechanism
+backs [reviewed Eglot renames](#reviewing-symbol-renames).
 
 #### Scheme editor operations
 
@@ -5444,8 +5535,9 @@ checked separately for each source. The callback receives a vector in
 host order containing review buffers, 0 for no changes, `:discarded`,
 `:navigated` or per-source errors. A transport failure yields one error object.
 Without a callback the host displays a summary. Each review requires
-its own application. There is no cross-buffer atomic commit or network
-listener.
+its own application. For atomic application use a resident
+[Chez buffer transaction](#chez-buffer-transactions). Neither interface
+opens a network listener.
 
 ### Checking a candidate before applying it
 

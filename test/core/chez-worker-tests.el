@@ -53,7 +53,8 @@
   (should (cf-emacs-capability-p 'chez-worker))
   (cf-worker-test-with proc cf-worker-test-example
     (let ((names (cf-emacs-chez-commands proc)))
-      (should (equal names ["trim-line" "duplicate-line" "page-forward" "page-backward"
+      (should (equal names ["trim-line" "duplicate-line" "trim-buffers" "rotate-lines"
+                             "page-forward" "page-backward"
                              "insert-file" "insert-output"]))
       (aset (aref names 0) 0 ?x)
       (should-error (cf-emacs-chez-call proc "xrim-line") :type 'user-error))
@@ -429,5 +430,187 @@
               (should (= (buffer-size) 1000002)))
           (when (process-live-p proc) (set-process-filter proc filter))
           (when (buffer-live-p review) (kill-buffer review)))))))
+
+(defun cf-worker-test-transaction (proc name buffers &optional direct during)
+  (let (results)
+    (should (eq proc (cf-emacs-chez-transaction
+                      proc name buffers (lambda (value) (push value results)) direct)))
+    (when during (funcall during))
+    (cf-worker-test-wait results)
+    (should (= (length results) 1))
+    (car results)))
+
+(ert-deftest cf-chez-transaction-rotate-review ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "a\r\nx")
+      (goto-char 1)
+      (let ((a (current-buffer)))
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert "b😀\ny")
+          (goto-char 2)
+          (let ((b (current-buffer)))
+            (with-temp-buffer
+              (buffer-enable-undo)
+              (insert "尾")
+              (let* ((buffers (vector a b (current-buffer)))
+                     (summary (cf-worker-test-transaction proc "rotate-lines" buffers))
+                     detail)
+                (unwind-protect
+                    (progn
+                      (should (equal "尾" (buffer-string)))
+                      (with-current-buffer summary
+                        (should (derived-mode-p 'cf-emacs-workspace-mode))
+                        (cl-letf (((symbol-function 'pop-to-buffer-same-window)
+                                   (lambda (x &rest _) (setq detail x))))
+                          (cf-emacs-workspace-inspect))
+                        (with-current-buffer detail
+                          (should-error (cf-emacs-review-toggle) :type 'user-error)
+                          (should-error (cf-emacs-review-apply) :type 'user-error))
+                        (should (= 3 (cf-emacs-workspace-apply))))
+                      (should (equal "b😀" (buffer-string)))
+                      (should (equal "尾\r\nx" (with-current-buffer a (buffer-string))))
+                      (should (equal "a\ny" (with-current-buffer b (buffer-string))))
+                      (with-current-buffer b (should (= 3 (cf-emacs-workspace-undo))))
+                      (should (equal "尾" (buffer-string)))
+                      (should (equal "a\r\nx" (with-current-buffer a (buffer-string))))
+                      (should (equal "b😀\ny" (with-current-buffer b (buffer-string)))))
+                  (when (buffer-live-p summary) (kill-buffer summary))
+                  (when (buffer-live-p detail) (kill-buffer detail)))))))))))
+
+(ert-deftest cf-chez-transaction-rotate-large ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert-char ?漢 1000000)
+      (let ((a (current-buffer)))
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert "z")
+          (let ((send (symbol-function 'internal--process-send-frame)) (bytes 0))
+            (cl-letf (((symbol-function 'internal--process-send-frame)
+                       (lambda (p data)
+                         (when (eq p proc) (cl-incf bytes (string-bytes data)))
+                         (funcall send p data))))
+              (should (= 2 (cf-worker-test-transaction
+                            proc "rotate-lines" (vector a (current-buffer)) t))))
+            (message "Rotate million-character line: %d bytes to Chez" bytes)
+            (should (< 0 bytes 1024)))
+          (should (= (buffer-size) 1000000))
+          (should (= ?漢 (char-after 1)))
+          (should (equal "z" (with-current-buffer a (buffer-string))))
+          (should (= 2 (cf-emacs-workspace-undo)))
+          (should (equal "z" (buffer-string)))
+          (should (= 1000000 (buffer-size a))))))))
+
+(ert-deftest cf-chez-transaction-trim-buffers ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert-char ?中 8191)
+      (insert "  \t\r\n" (apply #'concat (make-list 1100 "z \n")))
+      (let ((a (current-buffer)) (original (buffer-string)))
+        (with-temp-buffer
+          (buffer-enable-undo)
+          (insert "前\t\r尾 ")
+          (let ((buffers (vector a (current-buffer))))
+            (should (= 2 (cf-worker-test-transaction proc "trim-buffers" buffers t)))
+            (should (equal "前\r尾" (buffer-string)))
+            (should (equal (with-current-buffer a (buffer-string))
+                           (concat (make-string 8191 ?中) "\r\n"
+                                   (apply #'concat (make-list 1100 "z\n")))))
+            (should (zerop (cf-worker-test-transaction proc "trim-buffers" buffers t)))
+            (should (= 2 (cf-emacs-workspace-undo)))
+            (should (equal "前\t\r尾 " (buffer-string)))
+            (should (equal original (with-current-buffer a (buffer-string))))))))))
+
+(ert-deftest cf-chez-transaction-all-versions ()
+  (cf-worker-test-with proc cf-worker-test-example
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "edit ")
+      (let ((a (current-buffer)))
+        (with-temp-buffer
+          (insert "dependency")
+          (let ((buffers (vector a (current-buffer))))
+            (should-error (cf-emacs-chez-transaction proc "trim-line" (vector a a))
+                          :type 'user-error)
+            (should (eq 'user-error (car (cf-worker-test-transaction
+                                         proc "trim-line" buffers t (lambda () (insert "!"))))))
+            (let ((review (cf-worker-test-transaction proc "trim-line" buffers)))
+              (insert "!")
+              (unwind-protect
+                  (with-current-buffer review
+                    (should-error (cf-emacs-workspace-apply) :type 'user-error))
+                (kill-buffer review)))
+            (should (equal "edit " (with-current-buffer a (buffer-string))))
+            (should (= 1 (cf-worker-test-transaction proc "trim-line" buffers t)))
+            (should (equal "edit" (with-current-buffer a (buffer-string))))))))))
+
+(ert-deftest cf-chez-transaction-rejected-even-if-submitted ()
+  (cf-worker-test-with proc cf-worker-test-fixture
+    (with-temp-buffer
+      (buffer-enable-undo)
+      (insert "original")
+      (let ((buffers (vector (current-buffer))))
+        (dolist (name '("remember" "reject-submit" "fail"))
+          (should (eq 'error (car (cf-worker-test-transaction proc name buffers t))))
+          (should (equal "original" (buffer-string))))
+        (should (= 1 (cf-worker-test-transaction proc "count" buffers t)))
+        (should (= 1 (cf-emacs-workspace-undo)))
+        (should (equal "original" (buffer-string)))))))
+
+(ert-deftest cf-chez-load-interactive-commands ()
+  (let (workers result summary)
+    (cl-labels ((start ()
+                  (setq result nil)
+                  (push (cf-emacs-chez-load cf-worker-test-example
+                                            (lambda (_ reply) (setq result reply)))
+                        workers)
+                  (cf-worker-test-wait result)
+                  result))
+      (unwind-protect
+          (progn
+            (should (equal (start) [chez-trim-line chez-duplicate-line
+                                    chez-trim-buffers chez-rotate-lines]))
+            (should (commandp 'chez-duplicate-line))
+            (should-not (fboundp 'chez-page-forward))
+            (with-temp-buffer
+              (buffer-enable-undo)
+              (insert "a  ")
+              (call-interactively 'chez-trim-line)
+              (cf-worker-test-wait cf-emacs-workspace--history)
+              (should (equal "a" (buffer-string)))
+              (let ((current-prefix-arg '(4)))
+                (cl-letf (((symbol-function 'display-buffer)
+                           (lambda (buf &rest _) (setq summary buf))))
+                  (call-interactively 'chez-duplicate-line)
+                  (cf-worker-test-wait summary)))
+              (should (equal "a" (buffer-string)))
+              (with-current-buffer summary (should (= 1 (cf-emacs-workspace-apply))))
+              (should (equal "a\na" (buffer-string)))
+              (let ((a (current-buffer)))
+                (with-temp-buffer
+                  (buffer-enable-undo)
+                  (insert "b")
+                  (let ((answers (list (buffer-name a) "")))
+                    (cl-letf (((symbol-function 'read-buffer) (lambda (&rest _) (pop answers))))
+                      (call-interactively 'chez-rotate-lines)))
+                  (cf-worker-test-wait cf-emacs-workspace--history)
+                  (should (equal "a" (buffer-string)))
+                  (should (= 2 (cf-emacs-workspace-undo))))))
+            (should (vectorp (start)))
+            (should-not (process-live-p (cadr workers)))
+            (cl-letf (((symbol-function 'chez-trim-line) #'ignore))
+              (should (eq 'user-error (car (start))))
+              (should (process-live-p (cadr workers)))
+              (should (eq #'ignore (symbol-function 'chez-trim-line)))
+              (should (commandp 'chez-rotate-lines))))
+        (dolist (p workers) (when (process-live-p p) (cf-emacs-chez-stop p)))
+        (when (buffer-live-p summary) (kill-buffer summary)))
+      (should-not (fboundp 'chez-trim-line))
+      (should-not (fboundp 'chez-rotate-lines)))))
 
 ;;; chez-worker-tests.el ends here

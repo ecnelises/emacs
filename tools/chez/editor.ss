@@ -9,8 +9,10 @@
      (lambda (view) (editor-request (insert-resource! view source) 'submit))
      views)))
 
-(peer-serve (cons "trim-line" trim-lines)
-            (cons "duplicate-line" duplicate-lines)
+(peer-serve (editor-command "trim-line" 'buffer trim-lines)
+            (editor-command "duplicate-line" 'buffer duplicate-lines)
+            (editor-command "trim-buffers" 'buffers trim-buffers)
+            (editor-command "rotate-lines" 'buffers rotate-lines)
             (cons "page-forward" page-forward)
             (cons "page-backward" page-backward)
             (cons "insert-file" (insert-from 'file))

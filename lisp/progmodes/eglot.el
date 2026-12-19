@@ -2619,7 +2619,7 @@ If it is activated, also signal textDocument/didOpen."
     ["Review rename" eglot-rename-review
      :active (eglot-server-capable :renameProvider)]
     ["Undo reviewed rename" eglot-rename-undo
-     :active (bound-and-true-p cf-emacs-rename--undo)]
+     :active (eq (bound-and-true-p cf-emacs-workspace--kind) 'eglot-rename)]
     ["Format buffer" eglot-format-buffer
      :active (eglot-server-capable :documentFormattingProvider)]
     ["Review formatting" eglot-format-review
@@ -3069,6 +3069,14 @@ buffer."
   (and (cl-call-next-method) (not (cl-minusp eglot--docver)) (not eglot--recent-changes)))
 
 (defvar-local eglot--change-idle-timer nil "Idle timer for didChange signals.")
+
+(defun eglot--workspace-rolled-back ()
+  "Discard incremental changes after silent workspace cancellation."
+  (when (>= eglot--docver 0)
+    (cl-incf eglot--docver)
+    (setq eglot--recent-changes :emacs-messup)))
+
+(add-hook 'cf-emacs-workspace-rollback-hook #'eglot--workspace-rolled-back)
 
 (defun eglot--before-change (beg end)
   "Hook onto `before-change-functions' with BEG and END."

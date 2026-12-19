@@ -41,5 +41,7 @@
       (narrow-to-region 1 2)
       (should (= 7 (car (memory-report--buffer-data (current-buffer)))))
       (should (= (point-max) 2)))
-    (dolist (command '(eglot-format-review eglot-rename-review eglot-rename-undo))
+    (dolist (command '(eglot-format-review eglot-rename-review eglot-rename-undo
+                       cf-emacs-workspace-edit cf-emacs-workspace-undo
+                       cf-emacs-chez-load cf-emacs-chez-transaction))
       (should (byte-code-function-p (symbol-function command))))))

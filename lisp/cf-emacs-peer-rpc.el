@@ -12,7 +12,8 @@
 (declare-function internal--process-send-frame "process.c" (process frame))
 
 (cl-defstruct (cf-emacs-rpc--channel (:constructor cf-emacs-rpc--channel-create))
-  peers multi sealed stderr callback reviewer (sequence 0) chunks (bytes 0) submitted done)
+  peers multi sealed stderr callback reviewer (sequence 0) chunks (bytes 0) submitted done
+  transaction rejected)
 
 (defun cf-emacs-rpc--reply (peer id value)
   (vector id (cf-emacs-peer-revision peer) (cf-emacs-peer-cursor peer)
@@ -27,6 +28,16 @@
     (pcase request
       (`[,_ "move" ,_ ,offset] (cf-emacs-peer-move peer rev offset))
       (`[,_ "edit" ,_ ,edits] (cf-emacs-peer-edit peer rev edits))
+      (`[,_ "replace-from" ,_ ,source ,lo ,hi ,a ,b]
+       ;; Read another slot's original root, never its partially edited
+       ;; branch.  This makes simultaneous swaps independent of row order.
+       (let ((peers (cf-emacs-rpc--channel-peers channel)))
+         (unless (and (cf-emacs-rpc--channel-transaction channel)
+                      (natnump source) (< source (length peers)))
+           (error "Invalid transaction source"))
+         (let* ((input (cf-emacs-peer--base (aref peers source)))
+                (fragment (internal--snapshot-slice (cf-emacs--snapshot-storage input) lo hi)))
+           (cf-emacs-peer-edit peer rev (vector (vector a b fragment))))))
       (`[,_ "copy-range" ,_ ,source ,start ,end ,at]
        (unless (cf-emacs-rpc--channel-multi channel) (error "Invalid peer operation"))
        (cf-emacs-peer-copy-range peer rev source start end at))
@@ -119,6 +130,15 @@
               (error "Expected peer batch"))
             (vector id (cf-emacs-rpc--batch channel (aref request 2))))
            (t (cf-emacs-rpc--operation channel 0 request 8192))))
+    ;; A handler may ignore a failed row and later submit all slots.
+    ;; Never commit the successful subset of a failed transaction.
+    (when (and (cf-emacs-rpc--channel-transaction channel)
+               (seq-some (lambda (row)
+                           (let ((value (aref row 4)))
+                             (and (vectorp value) (= (length value) 2)
+                                  (equal "error" (aref value 0)))))
+                         (aref reply 1)))
+      (setf (cf-emacs-rpc--channel-rejected channel) t))
     (setf (cf-emacs-rpc--channel-submitted channel)
           (seq-every-p #'identity (cf-emacs-rpc--channel-sealed channel)))
     (cl-incf (cf-emacs-rpc--channel-sequence channel))
@@ -257,7 +277,7 @@ display a summary.  Return the process as in `cf-emacs-peer-run'."
                      (vector (current-buffer) (current-buffer))))
   (cf-emacs-rpc--start command buffers callback t nil resources))
 
-(defun cf-emacs-rpc--open (name buffers callback multi reviewer resources)
+(defun cf-emacs-rpc--open (name buffers callback multi reviewer resources &optional transaction)
   "Open fresh branches for one invocation, releasing partial grants on error."
   (unless (and (vectorp buffers) (<= 1 (length buffers) 16)
                (seq-every-p #'buffer-live-p buffers))
@@ -280,9 +300,12 @@ display a summary.  Return the process as in `cf-emacs-peer-run'."
                     (cf-emacs-peer-open
                      (if multi (format "%s #%d" name slot) name) (aref buffers slot)
                      grant))))
+          (when transaction
+            (cf-emacs--workspace-check
+             (mapcar (lambda (peer) (list (cf-emacs-peer--base peer))) peers)))
           (setq opened
                 (cf-emacs-rpc--channel-create
-                 :peers peers :multi multi :callback callback
+                 :peers peers :multi multi :callback callback :transaction transaction
                  :reviewer (or reviewer #'cf-emacs-peer-review)
                  :sealed (make-vector (length buffers) nil))))
       (unless opened

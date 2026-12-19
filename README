@@ -82,7 +82,17 @@ The script removes trailing whitespace in one undo step.  The second
 example, tools/chez/normalize.ss, normalizes changed lines to Unicode
 NFC.  Only run trusted local scripts.  They receive unsaved text too.
 
-To reuse one Chez process, run M-x cf-emacs-chez-start on
+For direct Scheme commands, use M-x load-file on tools/chez/load.el
+in this checkout.  Run M-x chez-trim-line or M-x chez-duplicate-line.
+M-x chez-trim-buffers cleans trailing spaces and tabs in the current
+buffer and any others you select.  M-x chez-rotate-lines rotates the
+lines at point in selection order.  Finish buffer selection with RET.
+These commands apply immediately.  Use C-u first for review, then
+press RET to inspect a buffer, a to apply all, or q to discard.
+M-x cf-emacs-workspace-undo reverses the last group from any changed
+buffer.  Ordinary undo is local.  No command saves the files.
+
+For separate reviews, run M-x cf-emacs-chez-start on
 tools/chez/editor.ss.  Use M-x cf-emacs-chez-call to choose trim-line
 or duplicate-line in a text buffer.  Press a in the review to apply
 the proposal.  M-x cf-emacs-chez-stop cancels the current command and

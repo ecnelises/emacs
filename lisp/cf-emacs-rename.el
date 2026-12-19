@@ -8,16 +8,13 @@
 ;;; Code:
 
 (require 'cf-emacs-eglot)
+(require 'cf-emacs-workspace)
 
 (cl-defstruct cf-emacs-rename--doc buffer uri file version tick)
 (defvar-local cf-emacs-rename--server nil)
 (defvar-local cf-emacs-rename--origin nil)
 (defvar-local cf-emacs-rename--proposals nil)
 (defvar-local cf-emacs-rename--tick nil)
-(defvar-local cf-emacs-rename--undo-tick nil)
-(defvar-local cf-emacs-rename--undo nil
-  "Shared (SERVER . ENTRIES) for the last reviewed rename in this buffer.
-Each entry holds the post-rename document identity and inverse edits.")
 
 (defun cf-emacs-rename--capture ()
   (make-cf-emacs-rename--doc
@@ -119,108 +116,49 @@ Each entry holds the post-rename document identity and inverse edits.")
             header-line-format " Rename    n/p Move    d Detail    v Preview    q Return"))
     (pop-to-buffer-same-window detail)))
 
-(defun cf-emacs-rename--commit (server proposals)
-  "Commit PROPOSALS and resynchronize SERVER after any rollback."
-  (let ((inhibit-read-only nil) done)
-    ;; Fail ordinary preflight checks before touching Eglot state so the
-    ;; same transaction can be retried after removing a read-only flag.
-    (pcase-dolist (`(,doc ,_ ,_) proposals)
-      (cf-emacs-rename--check server doc)
-      (with-current-buffer (cf-emacs-rename--doc-buffer doc)
-        (barf-if-buffer-read-only)
-        (when (eq buffer-undo-list t) (user-error "Undo disabled"))))
-    (unwind-protect
-        (progn
-          (cf-emacs--apply-workspace
-           (mapcar (pcase-lambda (`(,_ ,snapshot ,batch)) (cons snapshot batch)) proposals))
-          (setq done t))
-      ;; Rollback suppresses modification hooks.  Force full sync before
-      ;; the next request instead of sending partial incremental changes.
-      (unless done
-        (pcase-dolist (`(,doc ,_ ,_) proposals)
-          (when (buffer-live-p (cf-emacs-rename--doc-buffer doc))
-            (with-current-buffer (cf-emacs-rename--doc-buffer doc)
-              (when (eq server (eglot-current-server))
-                (cl-incf eglot--docver)
-                (setq eglot--recent-changes :emacs-messup)))))))))
+(defun cf-emacs-rename--server-changed ()
+  "Drop grouped renames when a participant changes its Eglot connection."
+  (when (eq cf-emacs-workspace--kind 'eglot-rename)
+    (cf-emacs-workspace--invalidate)))
 
-(defun cf-emacs-rename--inverse (proposal)
-  "Return the document and descending edits that reverse PROPOSAL.
-Read original text before any change hooks run.  Ascending traversal
-accounts for shifts and preserves ordering for adjacent deletions."
-  (pcase-let ((`(,doc ,snapshot ,batch) proposal)
-              (shift 0) (inverse nil))
-    (pcase-dolist (`[,a ,b ,text] (reverse batch))
-      (let ((start (+ a shift)))
-        (push (vector start (+ start (length text))
-                      (cf-emacs-snapshot-text snapshot a b))
-              inverse)
-        (cl-incf shift (+ (- a b) (length text)))))
-    (cons (copy-cf-emacs-rename--doc doc) inverse)))
+(add-hook 'eglot-managed-mode-hook #'cf-emacs-rename--server-changed)
 
-(defun cf-emacs-rename--invalidate (&rest _)
-  "Drop the shared inverse on text changes, closure or a change of server."
-  (cf-emacs-rename--forget cf-emacs-rename--undo))
-
-(defun cf-emacs-rename--text-changed (&rest _)
-  "Ignore fontification that does not change the character tick."
-  (unless (eq cf-emacs-rename--undo-tick (buffer-chars-modified-tick))
-    (cf-emacs-rename--invalidate)))
-
-(defun cf-emacs-rename--forget (record)
-  "Release RECORD in all participants, preserving newer renames."
-  (dolist (entry (cdr record))
-    (let ((buffer (cf-emacs-rename--doc-buffer (car entry))))
-      (when (and (buffer-live-p buffer)
-                 (eq record (buffer-local-value 'cf-emacs-rename--undo buffer)))
-        (with-current-buffer buffer
-          (setq cf-emacs-rename--undo nil cf-emacs-rename--undo-tick nil)
-          (remove-hook 'after-change-functions #'cf-emacs-rename--text-changed t)
-          (remove-hook 'kill-buffer-hook #'cf-emacs-rename--invalidate t)
-          (remove-hook 'eglot-managed-mode-hook #'cf-emacs-rename--invalidate t))))))
+(defun cf-emacs-rename--refresh (doc)
+  "Update only the version and tick of DOC, preserving its identity."
+  (with-current-buffer (cf-emacs-rename--doc-buffer doc)
+    (setf (cf-emacs-rename--doc-version doc) eglot--docver
+          (cf-emacs-rename--doc-tick doc) (buffer-chars-modified-tick))))
 
 (defun cf-emacs-rename-apply ()
   "Apply all documents together, without writing files."
   (interactive)
   (unless (eq cf-emacs-rename--tick (buffer-chars-modified-tick))
     (user-error "Rename summary changed"))
-  (let* ((server cf-emacs-rename--server)
-         (proposals cf-emacs-rename--proposals)
-         (record (cons server (mapcar #'cf-emacs-rename--inverse proposals))))
+  (let ((server cf-emacs-rename--server)
+        (proposals cf-emacs-rename--proposals)
+        docs)
     (when cf-emacs-rename--origin (cf-emacs-rename--check server cf-emacs-rename--origin))
-    (cf-emacs-rename--commit server proposals)
-    (dolist (entry (cdr record))
-      (let ((doc (car entry)))
-        (with-current-buffer (cf-emacs-rename--doc-buffer doc)
-          (cf-emacs-rename--forget cf-emacs-rename--undo)
-          (setf (cf-emacs-rename--doc-version doc) eglot--docver
-                (cf-emacs-rename--doc-tick doc) (buffer-chars-modified-tick))
-          (setq cf-emacs-rename--undo record
-                cf-emacs-rename--undo-tick (buffer-chars-modified-tick))
-          (add-hook 'after-change-functions #'cf-emacs-rename--text-changed nil t)
-          (add-hook 'kill-buffer-hook #'cf-emacs-rename--invalidate nil t)
-          (add-hook 'eglot-managed-mode-hook #'cf-emacs-rename--invalidate nil t))))
+    (pcase-dolist (`(,doc ,_ ,_) proposals)
+      (cf-emacs-rename--check server doc)
+      (push (copy-cf-emacs-rename--doc doc) docs))
+    (cf-emacs-workspace--commit
+     (mapcar (pcase-lambda (`(,_ ,snapshot ,batch)) (cons snapshot batch)) proposals)
+     'eglot-rename
+     (lambda (&optional rolled-back)
+       (dolist (doc docs)
+         (when rolled-back (cf-emacs-rename--refresh doc))
+         (cf-emacs-rename--check server doc))))
+    (mapc #'cf-emacs-rename--refresh docs)
     (kill-buffer (current-buffer))
     (message "Renamed in %d buffers.  M-x eglot-rename-undo reverses the group."
              (length proposals))))
 
 (defun eglot-rename-undo ()
-  "Reverse the last reviewed rename from any participating buffer.
-All targets must still match their post-rename versions.  Apply inverse
-text edits as one group, without saving or rewinding ordinary undo lists."
+  "Reverse the last reviewed rename from any participating buffer."
   (interactive)
-  (let* ((record (or cf-emacs-rename--undo (user-error "No reviewed rename to undo")))
-         (server (car record))
-         proposals)
-    (pcase-dolist (`(,doc . ,batch) (cdr record))
-      (cf-emacs-rename--check server doc)
-      (with-current-buffer (cf-emacs-rename--doc-buffer doc)
-        (unless (eq record cf-emacs-rename--undo)
-          (user-error "Rename history changed"))
-        (push (list doc (cf-emacs-buffer-snapshot) batch) proposals)))
-    (cf-emacs-rename--commit server (nreverse proposals))
-    (cf-emacs-rename--forget record)
-    (message "Reversed rename in %d buffers" (length (cdr record)))))
+  (unless (eq cf-emacs-workspace--kind 'eglot-rename)
+    (user-error "No reviewed rename to undo"))
+  (cf-emacs-workspace-undo))
 
 (defun eglot-rename-review (newname)
   "Request a review of renaming the symbol at point to NEWNAME.

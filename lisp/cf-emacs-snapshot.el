@@ -16,6 +16,7 @@
 (declare-function internal--buffer-snapshot "editfns.c" (&optional storage))
 (declare-function internal--snapshot-line "editfns.c" (storage &optional line text))
 (declare-function internal--snapshot-utf16 "editfns.c" (storage offset &optional reverse))
+(declare-function internal--snapshot-slice "editfns.c" (storage start end))
 (declare-function internal--snapshot-length "editfns.c" (storage))
 (declare-function internal--snapshot-line-at "editfns.c" (storage offset))
 (declare-function internal--snapshot-copy-text "editfns.c" (storage &optional start end))
@@ -304,49 +305,90 @@ to discard the result and callback.  Cancellation leaves COMPUTE running."
                                (funcall deliver))))))
       timer)))
 
-(defun cf-emacs--apply-workspace (proposals)
-  "Commit validated (SNAPSHOT . BATCH) pairs together, one undo per buffer.
-Batches must be private, descending and nonempty.  Reserve every base
-buffer before any hook can launch another snapshot transaction."
-  (internal--check-buffer-writer)
-  (let ((cf-emacs--committing cf-emacs--committing)
-        (undo-outer-limit nil)
-        (undo-limit most-positive-fixnum)
-        (undo-strong-limit most-positive-fixnum)
-        group finished committed)
-    (pcase-dolist (`(,snapshot . ,_) proposals)
+(defun cf-emacs--inverse-batch (snapshot batch)
+  "Build descending edits that reverse BATCH, before any hooks run.
+Compute destinations from left to right so adjacent deletions restore
+in order.  Retain large deletions as immutable Rope slices."
+  (let ((shift 0) inverse)
+    (pcase-dolist (`[,a ,b ,text] (reverse batch))
+      (let* ((start (+ a shift))
+             (end (+ start (cf-emacs--replacement-length text))))
+        (push (vector start end
+                      (if (> (- b a) 256)
+                          (internal--snapshot-slice (cf-emacs--snapshot-storage snapshot) a b)
+                        (cf-emacs-snapshot-text snapshot a b)))
+              inverse)
+        (setq shift (- end b))))
+    inverse))
+
+(defun cf-emacs--workspace-check (proposals &optional writing)
+  "Check all versions and return the reserved base buffers.
+Nil batches are read dependencies.  Check writability only for actual
+changes, immediately before WRITING."
+  (let (bases)
+    (pcase-dolist (`(,snapshot . ,batch) proposals)
       (unless (cf-emacs-snapshot-current-p snapshot)
-        (error "Stale workspace snapshot"))
+        (user-error "Stale workspace snapshot"))
       (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
-        (barf-if-buffer-read-only)
-        (when (eq buffer-undo-list t) (error "Undo disabled"))
         (let ((base (or (buffer-base-buffer) (current-buffer))))
-          (when (memq base cf-emacs--committing)
-            (error "Duplicate or busy workspace buffer"))
-          (push base cf-emacs--committing))
-        (setq group (nconc (prepare-change-group) group))))
+          (when (or (memq base bases) (memq base cf-emacs--committing))
+            (user-error "Duplicate or busy workspace buffer"))
+          (push base bases))
+        (when (and writing batch)
+          (barf-if-buffer-read-only)
+          (when (eq buffer-undo-list t) (user-error "Undo disabled")))))
+    bases))
+
+(defvar cf-emacs-workspace-rollback-hook nil
+  "Hook run in each surviving participant after a workspace rollback.")
+
+(defun cf-emacs--apply-workspace (proposals)
+  "Commit validated (SNAPSHOT . BATCH) pairs together.
+Return fresh snapshots for changed buffers in input order.  Reserve
+every base, including read dependencies, before the first edit."
+  (internal--check-buffer-writer)
+  (let* ((inhibit-read-only nil)
+         (bases (cf-emacs--workspace-check proposals t))
+         (cf-emacs--committing (append bases cf-emacs--committing))
+         (undo-outer-limit nil)
+         (undo-limit most-positive-fixnum)
+         (undo-strong-limit most-positive-fixnum)
+         group finished committed guards)
+    (pcase-dolist (`(,snapshot . ,_) proposals)
+      (setq group (nconc (prepare-change-group (cf-emacs--snapshot-buffer snapshot)) group)))
     (unwind-protect
         (progn
           (activate-change-group group)
           (pcase-dolist (`(,snapshot . ,batch) proposals)
             (unless (cf-emacs-snapshot-current-p snapshot)
               (error "Workspace changed during commit"))
-            (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
-              (undo-boundary)
-              (cf-emacs--commit-batch (cf-emacs--snapshot-begin snapshot)
-                                      batch (cf-emacs--snapshot-storage snapshot))
-              (undo-boundary)
-              (push (cons (current-buffer) (buffer-chars-modified-tick)) committed)))
-          ;; A later document's hooks can change an earlier document.
-          (pcase-dolist (`(,buffer . ,tick) committed)
-            (unless (= tick (buffer-chars-modified-tick buffer))
-              (error "Workspace changed during commit")))
-          (setq finished t))
-      (if finished
-          (accept-change-group group)
-        (let ((inhibit-modification-hooks t)
-              (inhibit-read-only t))
-          (cancel-change-group group))))))
+            (if (null batch)
+                (push snapshot guards)
+              (with-current-buffer (cf-emacs--snapshot-buffer snapshot)
+                (barf-if-buffer-read-only)
+                (when (eq buffer-undo-list t) (error "Undo disabled during commit"))
+                (undo-boundary)
+                (cf-emacs--commit-batch (cf-emacs--snapshot-begin snapshot)
+                                        batch (cf-emacs--snapshot-storage snapshot))
+                (undo-boundary)
+                (push (cf-emacs-buffer-snapshot) committed))))
+          ;; A later hook may have edited or narrowed an earlier target.
+          (unless (and (seq-every-p #'cf-emacs-snapshot-current-p committed)
+                       (seq-every-p #'cf-emacs-snapshot-current-p guards))
+            (error "Workspace changed during commit"))
+          (setq finished t)
+          (nreverse committed))
+      (let ((inhibit-quit t))
+        (if finished
+            (accept-change-group group)
+          (let ((inhibit-modification-hooks t)
+                (inhibit-read-only t))
+            ;; A killed target must not strand changes in other buffers.
+            (let ((live (seq-filter (lambda (entry) (buffer-live-p (car entry))) group)))
+              (cancel-change-group live)
+              (dolist (entry live)
+                (with-current-buffer (car entry)
+                  (run-hooks 'cf-emacs-workspace-rollback-hook))))))))))
 
 (defun cf-emacs--apply-batch (snapshot batch)
   "Commit a validated vector or private descending BATCH to SNAPSHOT."

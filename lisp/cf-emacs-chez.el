@@ -8,13 +8,14 @@
 
 ;;; Code:
 (require 'cf-emacs-peer-rpc)
+(require 'cf-emacs-workspace)
 
 (defvar cf-emacs-chez-timeout 15
   "Seconds allowed for startup and for each resident Chez command.
 A timeout stops the worker.  Idle workers have no deadline.")
 
 (cl-defstruct (cf-emacs-chez--worker (:constructor cf-emacs-chez--create))
-  stderr commands channel timer reader (sequence 1))
+  stderr commands bindings installed channel timer reader (sequence 1))
 
 (defun cf-emacs-chez--worker (process)
   (or (and (processp process) (process-get process 'cf-chez-worker))
@@ -36,6 +37,54 @@ A timeout stops the worker.  Idle workers have no deadline.")
           ((null (cdr choices)) (cdar choices))
           (t (cdr (assoc (completing-read "Chez worker: " choices nil t) choices))))))
 
+(defun cf-emacs-chez--transaction-result (channel)
+  "Resolve all submitted branches at one version boundary."
+  (unless (and (not (cf-emacs-rpc--channel-rejected channel))
+               (seq-every-p (lambda (state) (eq state 'submit))
+                            (cf-emacs-rpc--channel-sealed channel)))
+    (error "Chez transaction requires a successful submission from every slot"))
+  (let* ((transaction (cf-emacs-rpc--channel-transaction channel))
+         (proposals
+          (mapcar (lambda (peer)
+                    (let ((base (cf-emacs-peer--base peer)))
+                      (cons base (cf-emacs-peer--changes base (cf-emacs-peer--head peer)))))
+                  (cf-emacs-rpc--channel-peers channel))))
+    (if (eq (car transaction) 'apply)
+        (cf-emacs-workspace--commit proposals)
+      (cf-emacs-workspace--review proposals (cdr transaction)))))
+
+(defun cf-emacs-chez--read-buffers ()
+  "Choose additional buffers in slot order, starting with the current one."
+  (let ((chosen (list (current-buffer))) name)
+    (while (and (< (length chosen) 16)
+                (not (string-empty-p
+                      (setq name (read-buffer
+                                  (format "Share buffer %d (RET to finish): "
+                                          (1+ (length chosen))) nil nil)))))
+      (let ((buffer (get-buffer name)))
+        (unless buffer (user-error "No such buffer"))
+        (when (memq buffer chosen) (user-error "Buffer already selected"))
+        (push buffer chosen)))
+    (vconcat (nreverse chosen))))
+
+(defun cf-emacs-chez-transaction (process command buffers &optional callback direct)
+  "Run COMMAND on BUFFERS as one transaction on resident Chez PROCESS.
+BUFFERS is a vector of 1 to 16 live buffers with distinct text stores.
+The script may read unsaved accessible text in every slot.  All slots
+must submit, even if unchanged.  One rejected operation aborts the group.
+CALLBACK receives a review buffer, 0 for no changes, or an error.
+With prefix DIRECT, commit immediately and return the number of changed
+buffers to CALLBACK.  No files are saved.  Return PROCESS.
+Use `cf-emacs-workspace-undo' in any changed buffer for grouped undo."
+  (interactive
+   (let ((direct current-prefix-arg) (proc (cf-emacs-chez--choose t)))
+     (list proc (completing-read (if direct "Apply Chez command: " "Review Chez command: ")
+                                 (append (cf-emacs-chez-commands proc) nil) nil t)
+           (cf-emacs-chez--read-buffers) nil direct)))
+  (unless buffers (user-error "Specify the participating buffers"))
+  (cf-emacs-chez--begin process command buffers callback nil nil
+                        (cons (if direct 'apply 'review) command)))
+
 (defun cf-emacs-chez--complete (process worker result)
   "Release the current invocation before running arbitrary callback code."
   (let ((channel (cf-emacs-chez--worker-channel worker))
@@ -54,7 +103,9 @@ A timeout stops the worker.  Idle workers have no deadline.")
       (unwind-protect
           (when (eq result :done)
             (setq result (condition-case err
-                             (cf-emacs-rpc--reviews channel)
+                             (if (cf-emacs-rpc--channel-transaction channel)
+                                 (cf-emacs-chez--transaction-result channel)
+                               (cf-emacs-rpc--reviews channel))
                            ((error quit) err))))
         (mapc #'cf-emacs-peer-close (cf-emacs-rpc--channel-peers channel)))
       (let ((callback (cf-emacs-rpc--channel-callback channel)))
@@ -62,6 +113,11 @@ A timeout stops the worker.  Idle workers have no deadline.")
         ;; Its errors do not belong to that new command's transport.
         (condition-case err
             (cond (callback (funcall callback result))
+                  ((bufferp result) (display-buffer result '(nil (inhibit-same-window . t))))
+                  ((eq result 0) (message "No changes"))
+                  ((integerp result)
+                   (message "Updated %d buffers.  M-x cf-emacs-workspace-undo reverses the group"
+                            result))
                   ((not (vectorp result)) (message "%s" (error-message-string result)))
                   ((null (cf-emacs-rpc--channel-peers channel))
                    (message "%s ready.  M-x cf-emacs-chez-call for %s"
@@ -78,6 +134,9 @@ A timeout stops the worker.  Idle workers have no deadline.")
 
 (defun cf-emacs-chez--shutdown (process failure)
   (when-let* ((worker (process-get process 'cf-chez-worker)))
+    (pcase-dolist (`(,symbol . ,fn) (cf-emacs-chez--worker-installed worker))
+      (when (eq (symbol-function symbol) fn) (fmakunbound symbol)))
+    (process-put process 'cf-chez-loaded nil)
     (process-put process 'cf-chez-worker nil)
     (set-process-filter process #'ignore)
     (set-process-sentinel process #'ignore)
@@ -107,18 +166,80 @@ Previously opened reviews remain usable."
 
 (defun cf-emacs-chez--ready (process worker frame)
   (unless (and (= (length frame) 4) (eql (aref frame 0) 0)
-               (equal (aref frame 1) "ready") (eql (aref frame 2) 1))
+               (equal (aref frame 1) "ready") (memq (aref frame 2) '(1 2)))
     (error "Unexpected Chez worker handshake"))
-  (let ((names (aref frame 3)) (case-fold-search nil))
-    (unless (and (vectorp names) (<= 1 (length names) 128)
-                 (seq-every-p (lambda (name)
-                                (and (stringp name) (<= (length name) 64)
-                                     (string-match-p "\\`[a-zA-Z0-9_-]+\\'" name)))
-                              names)
-                 (= (length names) (length (delete-dups (append names nil)))))
+  (let ((specs (aref frame 3)) (case-fold-search nil) names bindings)
+    (unless (and (vectorp specs) (<= 1 (length specs) 128))
       (error "Invalid Chez command list"))
-    (setf (cf-emacs-chez--worker-commands worker) names)
+    (seq-doseq (spec specs)
+      (let ((name spec))
+        (when (and (eq (aref frame 2) 2) (vectorp spec) (= (length spec) 2)
+                   (member (aref spec 1) '("buffer" "buffers")))
+          (setq name (aref spec 0))
+          (push (cons name (aref spec 1)) bindings))
+        (unless (and (stringp name) (<= 1 (length name) 64)
+                     (string-match-p "\\`[a-zA-Z0-9_-]+\\'" name)
+                     (not (member name names)))
+          (error "Invalid or duplicate Chez command"))
+        (push name names)))
+    (setf (cf-emacs-chez--worker-commands worker) (vconcat (nreverse names))
+          (cf-emacs-chez--worker-bindings worker) (nreverse bindings))
     (cf-emacs-chez--complete process worker (cf-emacs-chez-commands process))))
+
+(defun cf-emacs-chez--command (process name scope)
+  (lambda (&optional review)
+    "Run a trusted Scheme editing command.  With a prefix, review first."
+    (interactive "P")
+    (cf-emacs-chez-transaction
+     process name (if (equal scope "buffers") (cf-emacs-chez--read-buffers)
+                    (vector (current-buffer)))
+     nil (not review))))
+
+(defun cf-emacs-chez--install (process path)
+  "Check all names before replacing an idle installation of PATH."
+  (let* ((worker (cf-emacs-chez--worker process))
+         (prior (seq-find (lambda (p) (equal path (process-get p 'cf-chez-loaded)))
+                          (process-list)))
+         (old (and prior (cf-emacs-chez--worker prior)))
+         installed)
+    (when (and old (cf-emacs-chez--worker-channel old))
+      (user-error "Previous Chez worker is busy"))
+    (pcase-dolist (`(,name . ,scope) (cf-emacs-chez--worker-bindings worker))
+      (let ((symbol (intern (concat "chez-" name))))
+        (when (and (fboundp symbol)
+                   (not (and old (eq (symbol-function symbol)
+                                     (alist-get symbol (cf-emacs-chez--worker-installed old))))))
+          (user-error "Command already defined: %s" symbol))
+        (push (cons symbol (cf-emacs-chez--command process name scope)) installed)))
+    (unless installed (user-error "No editor-command declarations in Chez script"))
+    (let ((inhibit-quit t))
+      (when prior (cf-emacs-chez-stop prior))
+      (process-put process 'cf-chez-loaded path)
+      (setf (cf-emacs-chez--worker-installed worker) installed)
+      (pcase-dolist (`(,symbol . ,fn) installed) (fset symbol fn)))
+    (vconcat (mapcar #'car (reverse installed)))))
+
+(defun cf-emacs-chez-load (script &optional callback)
+  "Load trusted local SCRIPT and expose its editor commands as chez-NAME.
+These commands apply immediately unless invoked with a prefix argument.
+Reloading the same file replaces its idle worker after successful startup.
+Return the process.  CALLBACK receives it and a vector of installed
+command symbols or an error.  Stopping the worker removes its bindings."
+  (interactive "fTrusted Chez commands: ")
+  (cf-emacs-chez--check-options callback)
+  (let ((path (expand-file-name script)))
+    (cf-emacs-chez-start
+     path
+     (lambda (proc reply)
+       (let ((result
+              (if (not (vectorp reply)) reply
+                (condition-case err
+                    (cf-emacs-chez--install proc path)
+                  ((error quit) (cf-emacs-chez-stop proc) err)))))
+         (cond (callback (funcall callback proc result))
+               ((vectorp result)
+                (message "Loaded %s" (mapconcat #'symbol-name result ", ")))
+               (t (message "%s" (error-message-string result)))))))))
 
 (defun cf-emacs-chez--receive (process chunk)
   (let* ((worker (cf-emacs-chez--worker process))
@@ -224,7 +345,7 @@ between calls.  Use `cf-emacs-chez-stop' to end the session."
                      (cf-emacs-chez--send process command channel)))))))
       ((error quit) (cf-emacs-chez--complete process worker err)))))
 
-(defun cf-emacs-chez--begin (process command buffers callback resources file)
+(defun cf-emacs-chez--begin (process command buffers callback resources file &optional transaction)
   (let ((worker (cf-emacs-chez--worker process)))
     (when (cf-emacs-chez--worker-channel worker) (user-error "Chez worker is busy"))
     (unless (and (stringp command)
@@ -232,7 +353,7 @@ between calls.  Use `cf-emacs-chez-stop' to end the session."
       (user-error "Unknown Chez command"))
     (cf-emacs-chez--check-options callback)
     (let* ((channel (cf-emacs-rpc--open command (or buffers (vector (current-buffer)))
-                                        callback t nil resources))
+                                        callback t nil resources transaction))
            (id (cf-emacs-chez--worker-sequence worker)))
       (setf (cf-emacs-rpc--channel-sequence channel) id)
       (process-put (cf-emacs-chez--worker-stderr worker) 'diagnostics nil)

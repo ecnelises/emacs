@@ -51,4 +51,7 @@
             (cons "expired" expired) (cons "services" services)
             (cons "fail" fail) (cons "hang" hang) (cons "crash" crash)
             (cons "incomplete" (lambda (views) #f))
+            (cons "reject-submit" (lambda (views)
+                                    (one views 'read 0 99999)
+                                    (submit views)))
             (cons "replay" replay))

@@ -1,7 +1,7 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (library (cf peer)
-  (export peer-connect peer-serve peer-round peer-slot peer-revision peer-cursor
-          peer-size peer-value peer-error)
+  (export peer-connect peer-serve editor-command peer-round peer-slot peer-revision peer-cursor
+          peer-size peer-value peer-error peer-same-session?)
   (import (chezscheme) (only (cf snapshot) write-json-string))
 
   ;; Peer v2 frames contain arrays, strings, unsigned integers and null.
@@ -98,6 +98,9 @@
   (define-record-type peer
     (fields exchange slot revision cursor size value))
 
+  (define (peer-same-session? a b)
+    (eq? (peer-exchange a) (peer-exchange b)))
+
   (define (peer-error peer)
     (let ((v (peer-value peer)))
       (and (vector? v) (= 2 (vector-length v))
@@ -141,6 +144,12 @@
           (views exchange rows)))
       (exchange "hello" 2)))
 
+  ;; Only explicitly declared editing handlers are candidates for M-x.
+  (define (editor-command name scope handler)
+    (unless (and (string? name) (memq scope '(buffer buffers)) (procedure? handler))
+      (error 'editor-command "expected a name, buffer or buffers, and a handler"))
+    (cons (vector name (symbol->string scope)) handler))
+
   ;; A resident handler may retain Scheme data but its views expire when
   ;; it returns.  A single sequence spans calls, including failed ones.
   (define (peer-serve first . more)
@@ -173,12 +182,17 @@
                 (when pending? (error 'peer-serve "incomplete exchange"))
                 (vector id "done")))
             (lambda () (set! active? #f)))))
-      (for-each
-       (lambda (entry)
-         (unless (and (pair? entry) (string? (car entry)) (procedure? (cdr entry)))
-           (error 'peer-serve "expected (name . procedure)" entry)))
-       commands)
-      (send-frame output (vector 0 "ready" 1 (list->vector (map car commands))))
+      (let ((names (map car commands)))
+        (set! commands
+              (map (lambda (entry)
+                     (let ((name (if (vector? (car entry)) (vector-ref (car entry) 0)
+                                     (car entry))))
+                       (unless (and (string? name) (procedure? (cdr entry)))
+                         (error 'peer-serve "expected (name . procedure)" entry))
+                       (cons name (cdr entry))))
+                   commands))
+        (send-frame output (vector 0 "ready" (if (exists vector? names) 2 1)
+                                   (list->vector names))))
       (let loop ()
         (let ((call (parse-reply (read-frame input buffer))))
           (unless (and (vector? call) (= 3 (vector-length call))
@@ -202,7 +216,7 @@
                (op (vector-ref row 1)))
           (unless (and (eq? exchange (peer-exchange view))
                        (not (memv slot seen)) (peer-revision view)
-                       (memq op '(read line line-at line-range move edit copy-range submit discard
+                       (memq op '(read line line-at line-range move edit copy-range replace-from submit discard
                                   navigate utf16-position utf16-at
                                   services window process process-read file file-read)))
             (error 'peer-round "invalid peer operation" slot op))

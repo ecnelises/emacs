@@ -235,7 +235,7 @@
                   (when (buffer-live-p review) (kill-buffer review)))))))))))
 
 (ert-deftest cf-eglot-rename-undo ()
-  (dolist (scenario '(success stale local-undo disconnected closed silent hook superseded))
+  (dolist (scenario '(success workspace stale local-undo disconnected closed silent hook superseded))
     (cf-test-with-rename-buffer
       (let ((first (current-buffer))
             (one (cf-test-rename-doc "one")))
@@ -260,9 +260,16 @@
                    'server (cf-emacs-rename--prepare 'server docs reply) "long")
                 (cf-emacs-rename-apply))
               (should (equal changed (buffer-string)))
-              (should (eq cf-emacs-rename--undo
-                          (buffer-local-value 'cf-emacs-rename--undo first)))
+              (should (eq cf-emacs-workspace--history
+                          (buffer-local-value 'cf-emacs-workspace--history first)))
               (pcase scenario
+                ('workspace
+                 (let ((eglot--docver 9))
+                   (with-current-buffer first
+                     (should-error (cf-emacs-workspace-undo) :type 'user-error)))
+                 (should (= 2 (cf-emacs-workspace-undo)))
+                 (should (equal "old😀" (with-current-buffer first (buffer-string))))
+                 (should (equal "old😀" (buffer-string))))
                 ('success
                  (let ((buffer-read-only t))
                    (with-current-buffer first (should-error (eglot-rename-undo))))
@@ -278,36 +285,39 @@
                  (with-current-buffer first
                    (setq buffer-file-name nil)
                    (kill-buffer first))
-                 (should-not cf-emacs-rename--undo)
+                 (should-not cf-emacs-workspace--history)
                  (should (equal changed (buffer-string))))
                 ('silent
                  (let ((inhibit-modification-hooks t)) (insert "!"))
-                 (should cf-emacs-rename--undo)
+                 (should cf-emacs-workspace--history)
                  (with-current-buffer first
                    (should-error (eglot-rename-undo) :type 'user-error)
                    (should (equal changed (buffer-string)))))
                 ('disconnected
                  (run-hooks 'eglot-managed-mode-hook)
-                 (should-not cf-emacs-rename--undo)
-                 (should-not (buffer-local-value 'cf-emacs-rename--undo first)))
+                 (should-not cf-emacs-workspace--history)
+                 (should-not (buffer-local-value 'cf-emacs-workspace--history first)))
                 ((or 'stale 'local-undo)
                  (if (eq scenario 'stale) (insert "!") (undo-only 1))
                  (with-current-buffer first
-                   (should-not cf-emacs-rename--undo)
+                   (should-not cf-emacs-workspace--history)
                    (should-error (eglot-rename-undo) :type 'user-error)
                    (should (equal changed (buffer-string))))
                  (should (equal (if (eq scenario 'stale) (concat changed "!") "old😀")
                                 (buffer-string))))
                 ('hook
-                 (let (seen)
-                   (add-hook 'before-change-functions
-                             (lambda (&rest _)
-                               (setq seen (with-current-buffer first (buffer-string)))
-                               (error "Cannot undo second buffer")) nil t)
+                 (let* (seen
+                        (fail (lambda (&rest _)
+                                (setq seen (with-current-buffer first (buffer-string)))
+                                (error "Cannot undo second buffer"))))
+                   (add-hook 'before-change-functions fail nil t)
                    (should-error (eglot-rename-undo))
+                   (remove-hook 'before-change-functions fail t)
                    (should (equal seen "old😀"))
                    (should (equal changed (buffer-string)))
-                   (should (equal changed (with-current-buffer first (buffer-string))))))
+                   (should (equal changed (with-current-buffer first (buffer-string))))
+                   (should (= 2 (eglot-rename-undo)))
+                   (should (equal "old😀" (buffer-string)))))
                 ('superseded
                  (puthash "file:///two" (cf-emacs-rename--capture) docs)
                  (with-current-buffer
@@ -319,6 +329,6 @@
                       "Z")
                    (cf-emacs-rename-apply))
                  (with-current-buffer first
-                   (should-not cf-emacs-rename--undo))
+                   (should-not cf-emacs-workspace--history))
                  (eglot-rename-undo)
                  (should (equal changed (buffer-string))))))))))))
