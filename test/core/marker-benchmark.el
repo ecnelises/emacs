@@ -1,11 +1,11 @@
 ;;; marker-benchmark.el --- Random mixed-script coordinates -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (dolist (raw '(nil t))
   (with-temp-buffer
-    (when raw (core-test-use-gap))
+    (when raw (core-test-use-raw-text))
     (insert (apply #'concat (make-list 32768 "a中😀か\n")))
     (goto-char 81921)
     (insert "a中😀か\n")

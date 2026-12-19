@@ -43,7 +43,6 @@ along with GNU Emacs.  If not, see <https://www.gnu.org/licenses/>.  */
 #include "commands.h"
 #include "character.h"
 #include "buffer.h"
-#include "buffer-layout.h"
 #include "snapshot-history.h"
 #include "text-reader.h"
 #include "region-cache.h"
@@ -1813,14 +1812,18 @@ No argument or nil as argument means do this for the current buffer.  */)
   return Qnil;
 }
 
+enum { RAW_RESERVE_DEFAULT = 2000, RAW_RESERVE_MIN = 20 };
+static void discard_buffer_view (struct buffer *);
+static void materialize_buffer_view (struct buffer *, enum jank_view_reason);
+
 /* GC visits the base buffer even when an indirect view made the edit.
    Keep both the current buffer and the logical coordinates unchanged.  */
 static void
-compact_buffer_gap (struct buffer *b)
+compact_raw_view (struct buffer *b)
 {
-  ptrdiff_t keep = clip_to_bounds (GAP_BYTES_MIN, BUF_Z_BYTE (b) / 10,
-                                   GAP_BYTES_DFL);
-  ptrdiff_t remove = BUF_GAP_SIZE (b) - keep;
+  ptrdiff_t keep = clip_to_bounds (RAW_RESERVE_MIN, BUF_Z_BYTE (b) / 10,
+                                   RAW_RESERVE_DEFAULT);
+  ptrdiff_t remove = b->text->raw.spare - keep;
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
   if (remove < 512 * 1024 || remove < bytes / 2)
     return;
@@ -1838,16 +1841,13 @@ compact_buffer_gap (struct buffer *b)
   if (bytes >= 2 * BUFFER_VIEW_DEFER_THRESHOLD)
     {
       keep = min (bytes / 10, BUFFER_VIEW_DEFER_THRESHOLD);
-      remove = BUF_GAP_SIZE (b) - keep;
+      remove = b->text->raw.spare - keep;
       if (remove < bytes / 2)
         return;
     }
   block_input ();
-  /* Move only the suffix and its terminator.  A failed optional shrink
-     leaves the old allocation usable with the smaller logical gap.  */
-  unsigned char *end = BUF_GAP_END_ADDR (b);
-  memmove (end - remove, end, BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) + 1);
-  BUF_GAP_SIZE (b) = keep;
+  /* A failed optional shrink leaves the original allocation usable.  */
+  b->text->raw.spare = keep;
   size_t size = bytes + keep + 1;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (b->text->raw.mapped_bytes)
@@ -1868,7 +1868,7 @@ compact_buffer_gap (struct buffer *b)
   unblock_input ();
 }
 
-/* Truncate undo list and shrink the gap of BUFFER.  */
+/* Truncate undo list and trim spare capacity in BUFFER.  */
 
 void
 compact_buffer (struct buffer *buffer)
@@ -1888,7 +1888,7 @@ compact_buffer (struct buffer *buffer)
       if (!EQ (BVAR(buffer, undo_list), Qt))
 	truncate_undo_list (buffer);
 
-      compact_buffer_gap (buffer);
+      compact_raw_view (buffer);
       BUF_COMPACT (buffer) = BUF_MODIFF (buffer);
     }
 }
@@ -2779,17 +2779,16 @@ buffer_decoded_position (const struct binary_position_map *map, ptrdiff_t pos)
 }
 
 #ifdef HAVE_MAPPED_BUFFER_VIEW
-/* Transfer the complete private layout only after both runs validate.
+/* Transfer the complete private layout only after validation.
    Callers must publish the returned root before requesting raw bytes.  */
 static struct emacs_rope *
-take_buffer_mapping (size_t left, size_t gap, size_t right,
-                     size_t characters, size_t *allocated, bool storage)
+take_buffer_mapping (size_t bytes, size_t characters, size_t *allocated, bool storage)
 {
   struct buffer_text *text = current_buffer->text;
   eassert (text->raw.mapped_bytes);
   struct emacs_rope *root
     = (storage ? emacs_rope_storage_take_mapping : emacs_rope_take_mapping)
-      (text->raw.beg, text->raw.mapped_bytes, left, gap, right, characters, allocated);
+      (text->raw.beg, text->raw.mapped_bytes, bytes, 0, 0, characters, allocated);
   if (root)
     text->raw = (struct buffer_raw_view) {0};
   return root;
@@ -2860,8 +2859,7 @@ initialize_empty_snapshot (struct buffer *b)
     b->snapshot_binary_ = make_empty_buffer_root ();
 }
 
-/* A new version has no physical split.  An eventual address request
-   materializes a single run unless a raw writer first reserves space.  */
+/* A published version supersedes the temporary writable allocation.  */
 void
 publish_buffer_splice (Lisp_Object root)
 {
@@ -2907,7 +2905,7 @@ publish_buffer_root (struct buffer *owner, Lisp_Object root)
 }
 
 /* The caller has already tried the published root and its restrictions.
-   Borrow only the accessible raw runs, even for a zero-length view.  */
+   Borrow only the accessible raw bytes, even for a zero-length view.  */
 struct emacs_rope *
 capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count,
                           bool local, size_t *allocated)
@@ -2916,17 +2914,13 @@ capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count
   ptrdiff_t chars = ZV - BEGV, bytes = ZV_BYTE - BEGV_BYTE;
   if (bytes && !current_buffer->text->raw.beg)
     error ("Missing source for unindexed capture");
-  ptrdiff_t split = clip_to_bounds (BEGV_BYTE, GPT_BYTE, ZV_BYTE);
   struct emacs_rope *root = NULL;
-  const unsigned char *left = BEGV_BYTE < split
-    ? buffer_unindexed_run (current_buffer, BEGV_BYTE, NULL, NULL) : NULL;
-  const unsigned char *right = split < ZV_BYTE
-    ? buffer_unindexed_run (current_buffer, split, NULL, NULL) : NULL;
-  size_t left_size = split - BEGV_BYTE, right_size = ZV_BYTE - split;
+  const unsigned char *data = bytes
+    ? current_buffer->text->raw.beg + (BEGV_BYTE - BEG_BYTE) : NULL;
   if (local)
     {
-      root = emacs_rope_splice (previous, chars, left, left_size,
-                               right, right_size, history->changes,
+      root = emacs_rope_splice (previous, chars, data, bytes,
+                               NULL, 0, history->changes,
                                change_count, allocated);
       if (!root && *allocated == SIZE_MAX)
         memory_full (bytes);
@@ -2937,22 +2931,20 @@ capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (!root && full && bytes >= BUFFER_VIEW_DEFER_THRESHOLD
       && current_buffer->text->raw.mapped_bytes)
-    root = take_buffer_mapping (left_size, GAP_SIZE, right_size, chars,
-                               allocated, true);
+    root = take_buffer_mapping (bytes, chars, allocated, true);
   else
 #endif
   if (!root)
     {
       *allocated = 0;
       if (previous || !full)
-        root = emacs_rope_recapture (previous, chars, left, left_size,
-                                    right, right_size,
+        root = emacs_rope_recapture (previous, chars, data, bytes, NULL, 0,
                                     change_count ? history->changes : NULL,
                                     change_count, allocated);
       if (!root && full && *allocated != SIZE_MAX)
         root = emacs_rope_storage_copy (
-          NULL, 0, 0, (struct emacs_utf8_chunk) {left, left_size},
-          (struct emacs_utf8_chunk) {right, right_size}, false, chars, bytes,
+          NULL, 0, 0, (struct emacs_utf8_chunk) {data, bytes},
+          (struct emacs_utf8_chunk) {0}, false, chars, bytes,
           allocated);
     }
   return root;
@@ -2960,13 +2952,11 @@ capture_unindexed_buffer (const struct emacs_rope *previous, size_t change_count
 
 DEFUN ("internal--buffer-raw-layout", Finternal_buffer_raw_layout,
        Sinternal_buffer_raw_layout, 0, 0, 0,
-       doc: /* Return (SPLIT . RESERVED-BYTES) for storage diagnostics.
-Without raw storage return (FULL-BUFFER-END . 0) without allocating it.  */)
+       doc: /* Return (FULL-BUFFER-END . RESERVED-BYTES) for storage diagnostics.
+Spare capacity follows the text and is zero without a raw allocation.  */)
   (void)
 {
-  ptrdiff_t split = !current_buffer->text->raw.beg || GPT_BYTE == Z_BYTE
-    ? Z : BYTE_TO_CHAR (GPT_BYTE);
-  return Fcons (make_fixnum (split), make_fixnum (GAP_SIZE));
+  return Fcons (make_fixnum (Z), make_fixnum (current_buffer->text->raw.spare));
 }
 
 DEFUN ("internal--materialize-buffer-view", Finternal__materialize_buffer_view,
@@ -2999,79 +2989,61 @@ With MIXED non-nil, also accept escaped bytes and binary views.  */)
   return !current_buffer->text->raw.beg && root ? Qt : Qnil;
 }
 
-/* Moving the split can quit.  Finish preparation before changing
-   properties.  Equal byte widths leave the middle in place.  */
-void
-prepare_unindexed_transposition (struct emacs_transposition bytes)
+static unsigned char *
+raw_address (ptrdiff_t byte)
 {
-  prepare_unindexed_write ();
-  size_t split = GPT_BYTE;
-  if (split <= bytes.a || split >= bytes.d)
-    return;
-  if (bytes.b - bytes.a == bytes.d - bytes.c
-      && bytes.b <= split && split <= bytes.c)
-    return;
-  if (split - bytes.a < bytes.d - split)
-    move_buffer_split (current_buffer, bytes.a);
-  else
-    move_buffer_split (current_buffer, bytes.d);
+  eassert (current_buffer->text->raw.beg && BEG_BYTE <= byte && byte <= Z_BYTE);
+  return current_buffer->text->raw.beg + (byte - BEG_BYTE);
 }
 
 void
 transpose_unindexed_bytes (struct emacs_transposition bytes)
 {
-  size_t n = bytes.b - bytes.a, m = bytes.d - bytes.c;
-  unsigned char *a = buffer_writable_at (current_buffer, bytes.a);
-  /* Unequal runs have been made contiguous.  An empty trailing
-     range can start exactly at the split, on its near side.  */
-  unsigned char *b = n == m ? buffer_writable_at (current_buffer, bytes.c)
-    : a + (bytes.c - bytes.a);
-  emacs_exchange_bytes (a, n, b, m);
+  emacs_exchange_bytes (raw_address (bytes.a), bytes.b - bytes.a,
+                        raw_address (bytes.c), bytes.d - bytes.c);
 }
 
-/* The split is a character boundary and each replacement preserves
-   the encoded width.  Resolve each run once, including dense binary fills.  */
 void
 fill_unindexed_bytes (ptrdiff_t byte, ptrdiff_t end,
                       const unsigned char *data, int width)
 {
   eassert (width > 0 && BEGV_BYTE <= byte && end <= ZV_BYTE);
-  while (byte < end)
-    {
-      ptrdiff_t stop = byte < GPT_BYTE ? min (end, GPT_BYTE) : end;
-      unsigned char *dest = buffer_writable_at (current_buffer, byte);
-      eassert ((stop - byte) % width == 0);
-      if (width == 1)
-        memset (dest, *data, stop - byte);
-      else
-        for (ptrdiff_t i = 0; i < stop - byte; i += width)
-          memcpy (dest + i, data, width);
-      byte = stop;
-    }
+  if (byte >= end)
+    return;
+  eassert ((end - byte) % width == 0);
+  unsigned char *dest = raw_address (byte);
+  if (width == 1)
+    memset (dest, *data, end - byte);
+  else
+    for (ptrdiff_t i = 0; i < end - byte; i += width)
+      memcpy (dest + i, data, width);
 }
 
-/* Strict decoding can adopt a mapping.  On failure both input runs
-   remain available for the lossless decoder.  */
+static struct emacs_utf8_chunk
+raw_input (void)
+{
+  return (struct emacs_utf8_chunk) {raw_address (BEG_BYTE), Z_BYTE - BEG_BYTE};
+}
+
+/* A failed strict decode leaves the allocation available for recovery.  */
 static Lisp_Object
 prepare_utf8_buffer (void)
 {
   struct Lisp_Snapshot *s
     = ALLOCATE_ZEROED_PSEUDOVECTOR (struct Lisp_Snapshot, source, PVEC_SNAPSHOT);
-  size_t left = GPT_BYTE - BEG_BYTE, right = Z_BYTE - GPT_BYTE, allocated;
+  struct emacs_utf8_chunk input = raw_input ();
+  size_t allocated;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (current_buffer->text->raw.mapped_bytes
-      && left + right >= BUFFER_VIEW_DEFER_THRESHOLD)
-    s->rope = take_buffer_mapping (left, GAP_SIZE, right, SIZE_MAX, &allocated, false);
+      && input.size >= BUFFER_VIEW_DEFER_THRESHOLD)
+    s->rope = take_buffer_mapping (input.size, SIZE_MAX, &allocated, false);
   else
 #endif
-    {
-      struct emacs_utf8_chunk runs[] = {{BEG_ADDR, left}, {GAP_END_ADDR, right}};
-      s->rope = emacs_rope_from_chunks (runs, 2, left + right, &allocated);
-    }
+    s->rope = emacs_rope_from_chunks (&input, 1, input.size, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
-        memory_full (left + right);
+        memory_full (input.size);
       return Qnil;
     }
   return detached_snapshot (s, allocated);
@@ -3118,19 +3090,19 @@ index_switch_input (bool escape)
       return detached_snapshot (s, allocated);
     }
   materialize_buffer_view (current_buffer, JANK_VIEW_INDEX);
-  struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
-  struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
-  ptrdiff_t a = escape ? count_size_as_multibyte (left.data, left.size) : left.size;
-  ptrdiff_t b = escape ? count_size_as_multibyte (right.data, right.size) : right.size;
-  if (a > BUF_BYTES_MAX - BEG_BYTE - b)
+  struct emacs_utf8_chunk input = raw_input ();
+  ptrdiff_t bytes = escape ? count_size_as_multibyte (input.data, input.size)
+                           : input.size;
+  if (bytes > BUF_BYTES_MAX - BEG_BYTE)
     buffer_overflow ();
   size_t allocated;
-  s->rope = emacs_rope_storage_copy (NULL, 0, 0, left, right, escape,
-                                     Z - BEG, a + b, &allocated);
+  s->rope = emacs_rope_storage_copy (NULL, 0, 0, input,
+                                     (struct emacs_utf8_chunk) {0}, escape,
+                                     Z - BEG, bytes, &allocated);
   if (!s->rope)
     {
       if (allocated == SIZE_MAX)
-        memory_full (a + b);
+        memory_full (bytes);
       error ("Cannot convert non-Unicode characters to binary");
     }
   return detached_snapshot (s, allocated);
@@ -3321,27 +3293,6 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
 
   if (EQ (flag, Qt) && Z != BEG && NILP (strict))
     {
-      /* Only a retained physical layout needs an aligned split.
-         Both copying decoders accept scalars spanning the two runs.  */
-      bool align = false;
-#ifdef HAVE_MAPPED_BUFFER_VIEW
-      align = NILP (raw) && current_buffer->text->raw.mapped_bytes
-        && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD;
-#endif
-      if (align && GPT_BYTE > BEG_BYTE && GPT_BYTE < Z_BYTE
-          && !CHAR_HEAD_P (*GAP_END_ADDR))
-        {
-          unsigned char *q = GPT_ADDR - 1;
-          while (!CHAR_HEAD_P (*q) && q > BEG_ADDR
-                 && GPT_ADDR - q < MAX_MULTIBYTE_LENGTH)
-            --q;
-          if (LEADING_CODE_P (*q))
-            {
-              ptrdiff_t split = GPT_BYTE - (GPT_ADDR - q);
-              move_buffer_split (current_buffer, split);
-            }
-        }
-
       if (NILP (raw) && !buffer_binary_rope (current_buffer))
         strict = prepare_utf8_buffer ();
       if (NILP (strict))
@@ -3358,12 +3309,8 @@ set_buffer_multibyte_1 (Lisp_Object flag, Lisp_Object raw)
             s->rope = emacs_rope_storage_decode_view (
               source, bits, size, &allocated);
           else
-            {
-              struct emacs_utf8_chunk left = {BEG_ADDR, GPT_BYTE - BEG_BYTE};
-              struct emacs_utf8_chunk right = {GAP_END_ADDR, Z_BYTE - GPT_BYTE};
-              s->rope = emacs_rope_storage_decode_binary (
-                left, right, bits, size, &allocated);
-            }
+            s->rope = emacs_rope_storage_decode_binary (
+              raw_input (), (struct emacs_utf8_chunk) {0}, bits, size, &allocated);
           if (!s->rope)
             memory_full (bytes);
           map->root = s->rope;
@@ -4782,12 +4729,11 @@ buffer_unindexed_run (struct buffer *b, ptrdiff_t byte,
       return s->leaf_data + (byte - s->leaf_start);
     }
   eassert (base && byte >= BEG_BYTE && byte < BUF_Z_BYTE (b));
-  bool left = byte < BUF_GPT_BYTE (b);
   if (first)
-    *first = left ? BEG_BYTE : BUF_GPT_BYTE (b);
+    *first = BEG_BYTE;
   if (last)
-    *last = left ? BUF_GPT_BYTE (b) : BUF_Z_BYTE (b);
-  return base + (byte - BEG_BYTE) + (left ? 0 : BUF_GAP_SIZE (b));
+    *last = BUF_Z_BYTE (b);
+  return base + (byte - BEG_BYTE);
 }
 
 /* A failed text conversion must never turn an indexed document into
@@ -4816,12 +4762,8 @@ overwrite_unindexed_bytes (ptrdiff_t byte, const unsigned char *source,
 {
   eassert (current_buffer->text->raw.beg && BEGV_BYTE <= byte && byte <= ZV_BYTE
            && size >= 0 && size <= ZV_BYTE - byte);
-  ptrdiff_t left = clip_to_bounds (0, GPT_BYTE - byte, size);
-  unsigned char *dest = current_buffer->text->raw.beg + (byte - BEG_BYTE);
-  if (left)
-    memcpy (dest, source, left);
-  if (size > left)
-    memcpy (dest + left + GAP_SIZE, source + left, size - left);
+  if (size)
+    memcpy (raw_address (byte), source, size);
 }
 
 /* Resolve the owner after the caller allocates DEST.  A window or
@@ -4844,12 +4786,7 @@ buffer_copy_bytes (struct buffer *b, ptrdiff_t first, ptrdiff_t last, void *dest
         emacs_abort ();
       return;
     }
-  ptrdiff_t split = clip_to_bounds (first, BUF_GPT_BYTE (b), last);
-  if (first < split)
-    memcpy (dest, buffer_unindexed_run (b, first, NULL, NULL), split - first);
-  if (split < last)
-    memcpy ((unsigned char *) dest + (split - first),
-            buffer_unindexed_run (b, split, NULL, NULL), last - split);
+  memcpy (dest, b->text->raw.beg + (first - BEG_BYTE), last - first);
 }
 
 /* Cache only on the immutable version that owns the returned bytes.
@@ -4865,13 +4802,12 @@ buffer_cache_leaf (struct Lisp_Snapshot *s, ptrdiff_t byte)
   s->leaf_end = BEG_BYTE + last;
 }
 
-/* Publish the allocation and both physical bounds together.  Callers
-   restoring a Rope for an insertion can request the final layout.  */
+/* Keep a single terminator immediately after the logical text.  */
 static void
-allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap,
+allocate_buffer_view (struct buffer *b, ptrdiff_t spare,
                       enum jank_view_reason reason)
 {
-  eassert (!b->text->raw.beg && BUFFER_LIVE_P (b) && gap >= 0);
+  eassert (!b->text->raw.beg && BUFFER_LIVE_P (b) && spare >= 0);
   block_input ();
   struct buffer *owner = b->base_buffer ? b->base_buffer : b;
   Lisp_Object root = BVAR (owner, snapshot_binary);
@@ -4880,12 +4816,10 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap,
   if (NILP (root))
     root = BVAR (owner, snapshot_root);
   ptrdiff_t bytes = BUF_Z_BYTE (b) - BEG_BYTE;
-  ptrdiff_t split = byte - BEG_BYTE;
-  if (split < 0 || split > bytes
-      || (bytes && (NILP (root) || XSNAPSHOT (root)->bytes != bytes)))
+  if (bytes && (NILP (root) || XSNAPSHOT (root)->bytes != bytes))
     emacs_abort ();
-  ptrdiff_t size = bytes + gap + 1;
-  struct buffer_raw_view view = {.split_byte = byte, .spare = gap};
+  ptrdiff_t size = bytes + spare + 1;
+  struct buffer_raw_view view = {.spare = spare};
   unsigned char *beg;
 #ifdef HAVE_MAPPED_BUFFER_VIEW
   if (size >= BUFFER_VIEW_DEFER_THRESHOLD)
@@ -4902,17 +4836,13 @@ allocate_buffer_view (struct buffer *b, ptrdiff_t byte, ptrdiff_t gap,
     {
       const struct emacs_rope *rope = XSNAPSHOT (root)->rope;
       intmax_t token = jank_begin (JANK_MATERIALIZE);
-      if ((split && !emacs_rope_materialize (rope, 0, split, beg))
-          || (split < bytes
-              && !emacs_rope_materialize (rope, split, bytes, beg + split + gap)))
+      if (!emacs_rope_materialize (rope, 0, bytes, beg))
         emacs_abort ();
       jank_end (token);
       if (token)
         jank_view_copy (reason, bytes);
     }
-  if (gap)
-    beg[split] = 0;
-  beg[bytes + gap] = 0;
+  beg[bytes] = 0;
   view.beg = beg;
   b->text->raw = view;
   /* Raw writers can now change these bytes directly.  Retain the
@@ -4926,60 +4856,19 @@ static void
 materialize_buffer_view (struct buffer *b, enum jank_view_reason reason)
 {
   if (!b->text->raw.beg && BUFFER_LIVE_P (b))
-    allocate_buffer_view (b, BUF_Z_BYTE (b), 0, reason);
+    allocate_buffer_view (b, 0, reason);
 }
 
-/* Move an existing split without inventing intermediate document
-   lengths.  Binary buffers can check for quit at any byte.  Unindexed
-   multibyte text must stop only at the supplied character boundary.  */
+/* A zero increment detaches cold dump storage before a raw write.  */
 static void
-move_buffer_split (struct buffer *b, ptrdiff_t byte)
+grow_raw_view (struct buffer *b, ptrdiff_t delta)
 {
-  eassert (byte == buf_charpos_to_bytepos (b, buf_bytepos_to_charpos (b, byte)));
-  if (BUF_GPT_BYTE (b) == byte)
-    return;
-  maybe_quit ();
-  ptrdiff_t split = BUF_GPT_BYTE (b);
-  ptrdiff_t gap = BUF_GAP_SIZE (b);
-  unsigned char *base = b->text->raw.beg;
-  if (base && gap)
-    {
-      bool binary = NILP (BVAR (b, enable_multibyte_characters));
-      while (split != byte)
-        {
-          ptrdiff_t step = byte - split;
-          if (binary)
-            step = clip_to_bounds (-1024 * 1024, step, 1024 * 1024);
-          unsigned char *p = base + (split - BEG_BYTE);
-          if (step < 0)
-            memmove (p + step + gap, p + step, -step);
-          else
-            memmove (p, p + gap, step);
-          split += step;
-          if (split != byte && QUITP)
-            {
-              byte = split;
-              break;
-            }
-        }
-      base[byte - BEG_BYTE] = 0;
-    }
-  BUF_GPT_BYTE (b) = byte;
-  maybe_quit ();
-}
-
-/* A zero increment detaches dumped text before a raw write.  Growth
-   moves the suffix once without a temporary second gap or quit binding.  */
-static void
-grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
-{
-  eassert (delta >= 0);
+  eassert (delta >= 0 && b->text->raw.beg);
   block_input ();
   void *p;
-  materialize_buffer_view (b, JANK_VIEW_GROW);
-  unsigned char *old_beg = buffer_view_address (b);
+  unsigned char *old_beg = b->text->raw.beg;
   ptrdiff_t old_nbytes =
-    BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + BUF_GAP_SIZE (b) + 1;
+    BUF_Z_BYTE (b) - BUF_BEG_BYTE (b) + b->text->raw.spare + 1;
   ptrdiff_t new_nbytes = old_nbytes + delta;
 
   if (pdumper_object_p (old_beg))
@@ -5011,13 +4900,7 @@ grow_buffer_gap (struct buffer *b, ptrdiff_t delta)
     memcpy (p, old_beg, old_nbytes);
 
   b->text->raw.beg = p;
-  if (delta)
-    {
-      unsigned char *end = BUF_GAP_END_ADDR (b);
-      memmove (end + delta, end, BUF_Z_BYTE (b) - BUF_GPT_BYTE (b) + 1);
-      BUF_GAP_SIZE (b) += delta;
-      *BUF_GPT_ADDR (b) = 0;
-    }
+  b->text->raw.spare += delta;
   unblock_input ();
 }
 
@@ -5055,78 +4938,30 @@ discard_buffer_view (struct buffer *b)
     }
 }
 
-/* Keep proportional slack for repeated growth, but allow a final
-   insertion close to the maximum even when the slack would not fit.  */
-static ptrdiff_t
-gap_growth (ptrdiff_t requested)
+/* Reserve capacity without moving logical text.  Undo and property
+   preparation can still read the original bytes until staging begins.  */
+void
+reserve_unindexed_splice (struct buffer_splice edit)
 {
-  ptrdiff_t room = BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE;
-  if (requested > room)
-    buffer_overflow ();
-  ptrdiff_t growth = min (room, max (requested, (Z - BEG) / 64));
-  growth += min (GAP_BYTES_DFL, room - growth);
-#ifdef __APPLE__
-  /* When this raw UTF-8 allocation passes to the Rope, the two runs
-     should have matching page offsets in a future contiguous view.
-     Binary buffers do not need this padding for ordinary writes.  */
-  if (Z_BYTE - BEG_BYTE + GAP_SIZE + requested >= BUFFER_VIEW_DEFER_THRESHOLD
-      && !NILP (BVAR (current_buffer, enable_multibyte_characters))
-      && (!current_buffer_rope () || Z == BEG))
-    {
-      ptrdiff_t page = getpagesize ();
-      ptrdiff_t pad = (page - (growth - requested) % page) % page;
-      if (pad <= room - growth)
-        growth += pad;
-    }
-#endif
-  return growth;
-}
-
-/* Reserve the net insertion while the old text and its complete root
-   still agree.  A gap anywhere in the deleted interval can absorb it.
-   Neither temporary decoder storage nor raw allocator calls use this.  */
-static void
-prepare_edit_space (ptrdiff_t from_byte, ptrdiff_t to_byte, ptrdiff_t bytes)
-{
-  ptrdiff_t extra = bytes - (to_byte - from_byte) - GAP_SIZE;
-  if (!current_buffer->text->raw.beg || current_buffer_rope ()
-      || (Z == BEG && bytes >= BUFFER_VIEW_DEFER_THRESHOLD))
-    {
-      maybe_quit ();
-      /* Reserve a small first binary write without allocating an
-         intermediate layout for just the anchor.  */
-      ptrdiff_t growth = extra <= 0 ? 0
-        : Z == BEG && !GAP_SIZE && extra <= GAP_BYTES_MIN ? GAP_BYTES_MIN
-        : gap_growth (extra);
-#ifdef __APPLE__
-      /* Keep both sides page-aligned when restoring a large Rope.  */
-      if (growth && Z_BYTE - BEG_BYTE >= BUFFER_VIEW_DEFER_THRESHOLD)
-        {
-          ptrdiff_t page = getpagesize ();
-          ptrdiff_t pad = (page - (GAP_SIZE + growth) % page) % page;
-          if (pad <= BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - GAP_SIZE - growth)
-            growth += pad;
-        }
-#endif
-      ptrdiff_t reserve = GAP_SIZE + growth;
-      discard_buffer_view (current_buffer);
-      allocate_buffer_view (current_buffer, from_byte, reserve, JANK_VIEW_RESERVE);
-      return;
-    }
-  if (GPT_BYTE < from_byte)
-    move_buffer_split (current_buffer, from_byte);
-  else if (GPT_BYTE > to_byte)
-    move_buffer_split (current_buffer, to_byte);
+  require_unindexed_storage ();
+  struct buffer_raw_view *view = &current_buffer->text->raw;
+  ptrdiff_t extra = edit.bytes - (edit.to_byte - edit.from_byte) - view->spare;
+  ptrdiff_t growth = 0;
   if (extra > 0)
-    grow_buffer_gap (current_buffer, gap_growth (extra));
-}
-
-/* Only allocated spare space needs an interior sentinel.  */
-static inline void
-anchor_edit_gap (void)
-{
-  if (GAP_SIZE)
-    current_buffer->text->raw.beg[GPT_BYTE - BEG_BYTE] = 0;
+    {
+      ptrdiff_t room = BUF_BYTES_MAX - (Z_BYTE - BEG_BYTE) - view->spare;
+      if (extra > room)
+        buffer_overflow ();
+      growth = min (room, max (extra, (Z - BEG) / 64));
+      growth += min (RAW_RESERVE_DEFAULT, room - growth);
+      if (Z == BEG && !view->spare && extra <= RAW_RESERVE_MIN)
+        growth = RAW_RESERVE_MIN;
+    }
+  maybe_quit ();
+  if (!view->beg)
+    allocate_buffer_view (current_buffer, growth, JANK_VIEW_RESERVE);
+  else if (growth || pdumper_object_p (view->beg))
+    grow_raw_view (current_buffer, growth);
 }
 
 /* A conversion or an unindexed destination still needs only the requested
@@ -5154,27 +4989,28 @@ void
 detach_dumped_text (void)
 {
   if (pdumper_object_p (current_buffer->text->raw.beg))
-    grow_buffer_gap (current_buffer, 0);
+    grow_raw_view (current_buffer, 0);
   eassert (!pdumper_object_p (current_buffer->text->raw.beg));
 }
 
-void
-reserve_unindexed_splice (struct buffer_splice edit)
+/* Move the suffix once, including its terminator.  Growth must precede
+   the write.  Shrinkage waits until publication so a shared source can
+   still read any part of the old interval.  No callbacks during staging.  */
+static void
+move_raw_suffix (ptrdiff_t from, ptrdiff_t to, ptrdiff_t end)
 {
-  require_unindexed_storage ();
-  prepare_edit_space (edit.from_byte, edit.to_byte, edit.bytes);
+  unsigned char *base = current_buffer->text->raw.beg;
+  memmove (base + (to - BEG_BYTE), base + (from - BEG_BYTE), end - from + 1);
 }
 
-/* The split is inside the old interval.  The interval plus its spare
-   space forms one contiguous destination, even for a replacement.
-   The old logical end and split remain unchanged until publication.  */
 static unsigned char *
 splice_destination (struct buffer_splice edit)
 {
-  eassert (current_buffer->text->raw.beg
-           && edit.from_byte <= GPT_BYTE && GPT_BYTE <= edit.to_byte
-           && edit.bytes <= edit.to_byte - edit.from_byte + GAP_SIZE);
-  return current_buffer->text->raw.beg + (edit.from_byte - BEG_BYTE);
+  ptrdiff_t end = edit.from_byte + edit.bytes;
+  eassert (end - edit.to_byte <= current_buffer->text->raw.spare);
+  if (end > edit.to_byte)
+    move_raw_suffix (edit.to_byte, end, Z_BYTE);
+  return raw_address (edit.from_byte);
 }
 
 void
@@ -5228,7 +5064,8 @@ stage_encoded_splice (struct buffer_splice edit, const struct emacs_rope *source
   if (!emacs_rope_storage_encode_exact (source, start, end, format, replacement,
                                         splice_destination (edit), edit.bytes))
     {
-      anchor_edit_gap ();
+      move_raw_suffix (edit.from_byte + edit.bytes, edit.from_byte,
+                       Z_BYTE + edit.bytes);
       error ("Inconsistent encoded region size");
     }
 }
@@ -5254,33 +5091,32 @@ stage_splice_buffer (struct buffer_splice edit, struct buffer *source,
       return;
     }
 
-  /* Shared views have identical encodings.  Resolve both runs after
-     reservation, since it can move the split or the entire allocation.
-     Copy the right run first on a rightward move so that the left
-     write cannot destroy unread bytes beyond the split.  */
+  /* Only a growing replacement relocated source bytes at or after TO.
+     Consume the overlapping prefix before copying the relocated suffix.  */
   eassert (multi == !NILP (BVAR (source, enable_multibyte_characters))
            && last - first == edit.bytes);
-  ptrdiff_t left = clip_to_bounds (first, GPT_BYTE, last) - first;
-  ptrdiff_t right = edit.bytes - left;
-  unsigned char *base = current_buffer->text->raw.beg + (first - BEG_BYTE);
-  if (right && edit.from_byte > first)
-    memmove (dest + left, base + left + GAP_SIZE, right);
-  if (left)
-    memmove (dest, base, left);
-  if (right && edit.from_byte <= first)
-    memmove (dest + left, base + left + GAP_SIZE, right);
+  ptrdiff_t growth = edit.bytes - (edit.to_byte - edit.from_byte);
+  unsigned char *base = raw_address (first);
+  if (growth <= 0 || last <= edit.to_byte)
+    memmove (dest, base, edit.bytes);
+  else
+    {
+      ptrdiff_t prefix = max (0, edit.to_byte - first);
+      memmove (dest, base, prefix);
+      memcpy (dest + prefix, base + prefix + growth, edit.bytes - prefix);
+    }
 }
 
 void
 publish_unindexed_splice (struct buffer_splice edit)
 {
   ptrdiff_t growth = edit.bytes - (edit.to_byte - edit.from_byte);
-  eassert (GAP_SIZE >= growth);
-  GAP_SIZE -= growth;
+  eassert (current_buffer->text->raw.spare >= growth);
+  if (growth < 0)
+    move_raw_suffix (edit.to_byte, edit.from_byte + edit.bytes, Z_BYTE);
+  current_buffer->text->raw.spare -= growth;
   Z += edit.chars - (edit.to - edit.from);
   Z_BYTE += growth;
-  GPT_BYTE = edit.from_byte + edit.bytes;
-  anchor_edit_gap ();
 }
 
 void

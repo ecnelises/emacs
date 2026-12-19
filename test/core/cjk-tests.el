@@ -2,8 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'ert)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (ert-deftest core-cjk-charset-translation ()
   (let ((table (make-translation-table '((?a . ?漢) (?字 . ?𠀀))))
@@ -87,7 +87,7 @@
   ;; The combining mark starts at byte offset 32768 in the full text.
   (dolist (root '(nil t))
     (with-temp-buffer
-      (unless root (core-test-use-gap))
+      (unless root (core-test-use-raw-text))
       (let ((sample "か\u3099𠀀한中"))
         (insert (make-string 32765 ?a) sample (make-string 40000 ?b))
         (goto-char 32767)
@@ -167,7 +167,7 @@
   (dolist (layout '(raw rope mixed))
     (with-temp-buffer
       (setq-local bidi-paragraph-direction nil cache-long-scans nil)
-      (when (eq layout 'raw) (core-test-use-gap))
+      (when (eq layout 'raw) (core-test-use-raw-text))
       (insert "xאבג\n\t \n中𠀀\n\f\nאב\n \f \nabc\n\f\f\nאבג\n")
       (when (eq layout 'mixed) (insert (byte-to-string 255)))
       (insert "א\n\n\t\f \nA\n ")

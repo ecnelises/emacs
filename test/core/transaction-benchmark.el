@@ -3,8 +3,8 @@
 
 (require 'cf-emacs-snapshot)
 (require 'cl-lib)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (defun core-benchmark-retain-root (mib count)
   "Keep COUNT pairs of detached branches and full slices of MIB MiB alive."
@@ -136,7 +136,7 @@
                        op (nth 4 (sort times #'<)) retained))))))
 
 (defun core-benchmark-unibyte-case ()
-  "Measure binary case conversion across an interior storage split."
+  "Measure binary case conversion after an interior edit."
   (let* ((unit (unibyte-string ?a ?B ?c ?_ ?x 255 0 ?\s))
          (text (apply #'concat (make-list 4096
                                           (apply #'concat (make-list 128 unit)))))
@@ -145,7 +145,7 @@
       (let (times)
         (dotimes (_ 9)
           (with-temp-buffer
-            (core-test-use-binary-gap)
+            (core-test-use-raw-binary)
             (insert text)
             (goto-char 2000001)
             (insert "x")
@@ -298,7 +298,7 @@
   (let ((block (make-string (ash 1 18) ?𠀀)))
     (dotimes (_ 3)
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (dotimes (_ mib) (insert block))
         (insert (byte-to-string 255))
         (goto-char (1+ (/ (buffer-size) 2)))
@@ -315,28 +315,28 @@
             (princ (format "%d MiB 10 captures %.3f ms private=%S\n"
                            mib ms (internal--buffer-view-deferred-p t)))))))))
 
-(defun core-benchmark-gap-capture (mib)
-  "Time the first full snapshot of MIB MiB of raw text split at midpoint."
+(defun core-benchmark-raw-capture (mib)
+  "Time the first full snapshot of MIB MiB of raw text after a midpoint edit."
   (let ((block (make-string (ash 1 18) ?𠀀)))
     (dotimes (_ 3)
       (garbage-collect)
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (dotimes (_ mib) (insert block))
         (goto-char (1+ (/ (buffer-size) 2)))
         (insert "x")
         (delete-char -1)
         (garbage-collect)
-        (let* ((split (car (internal--buffer-raw-layout)))
+        (let* ((midpoint (point))
                (start (current-time))
                (root (internal--buffer-snapshot))
                (ms (* 1000 (float-time (time-since start)))))
           (unless (and (= (buffer-size) (ash mib 18))
-                       (= split (point))
+                       (= midpoint (point))
                        (internal--buffer-view-deferred-p)
-                       (equal (internal--snapshot-copy-text root (- split 2) split)
+                       (equal (internal--snapshot-copy-text root (- midpoint 2) midpoint)
                               "𠀀𠀀"))
-            (error "Invalid split capture"))
+            (error "Invalid raw capture"))
           (let* ((layout (internal--buffer-raw-layout))
                  (restore (current-time)))
             (internal--materialize-buffer-view)
@@ -365,7 +365,7 @@
               ('binary (set-buffer-multibyte nil) (insert "a\0b")
                        (unless (= (buffer-size) 3) (error "Bad binary insert"))))))
         (push (* 1000 (float-time (time-since start))) samples)))
-    (princ (format "%d %s median %.3f ms initial gap bytes %d\n"
+    (princ (format "%d %s median %.3f ms initial spare bytes %d\n"
                    count action (nth 2 (sort samples #'<)) capacity))))
 
 (defun core-benchmark-temporary (mib)
@@ -628,7 +628,7 @@
         (gc-cons-threshold most-positive-fixnum)
         samples)
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (insert "!" body "?")
       (goto-char 8194)
       (insert "x")
@@ -1471,7 +1471,7 @@ Default to one position near the midpoint."
                      (ash 1 doublings) sites (nth 10 samples) (nth 19 samples) peak (- gcs-done collections))))))
 
 (defun core-benchmark-overlapping-replacement (mib)
-  "Replace MIB MiB from the same binary buffer across the split."
+  "Replace MIB MiB from the same binary buffer across the last edit."
   (let* ((part (ash mib 18))
          (a (make-string part ?a)) (b (make-string part ?b))
          (c (make-string part ?c)) (d (make-string part ?d))
@@ -1483,7 +1483,7 @@ Default to one position near the midpoint."
         (dotimes (_ 7)
           (garbage-collect)
           (with-temp-buffer
-            (core-test-use-binary-gap)
+            (core-test-use-raw-binary)
             (insert a b c d e)
             (goto-char (1+ (* 2 part)))
             (insert "!")
@@ -1509,7 +1509,7 @@ Default to one position near the midpoint."
         times)
     (dotimes (_ 9)
       (with-temp-buffer
-        (if binary-view (set-buffer-multibyte nil) (core-test-use-binary-gap))
+        (if binary-view (set-buffer-multibyte nil) (core-test-use-raw-binary))
         (insert input)
         (goto-char 1000001)
         (insert "x")
@@ -1529,7 +1529,7 @@ Default to one position near the midpoint."
            (expected (concat b middle a)) samples)
       (dotimes (_ 7)
         (with-temp-buffer
-          (if binary-view (set-buffer-multibyte nil) (core-test-use-binary-gap))
+          (if binary-view (set-buffer-multibyte nil) (core-test-use-raw-binary))
           (insert a middle b)
           (goto-char (+ 1 (length a) (/ (length middle) 2)))
           (insert "x")
@@ -1546,7 +1546,7 @@ Default to one position near the midpoint."
   "Exchange unequal ends of MIB (default 4) MiB of Han with 32 fixed markers."
   (dotimes (_ 3)
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (let* ((n (ash (or mib 4) 18)) (step (/ n 64)) marks)
         (insert "漢" (make-string n ?𠀀) "ab한")
         (goto-char (/ n 2))
@@ -2651,7 +2651,7 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
   (dotimes (_ 3)
     (garbage-collect)
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (insert "𠀁" (make-string (1- (ash mib 18)) ?𠀀))
       (goto-char (1+ (/ (buffer-size) 2)))
       (let ((old (internal--buffer-snapshot)))
@@ -2717,7 +2717,7 @@ With TRANSPOSE, swap two four-byte scalars at opposite ends instead."
         (goto-char (1+ (/ (buffer-size) 2)))
         (unless (and (internal--buffer-view-deferred-p)
                      (< (cdr (internal--buffer-raw-layout)) (string-bytes body)))
-          (error "Expected deferred text with a small gap"))
+          (error "Expected deferred text with little reserved capacity"))
         (let* ((start (current-time))
                (_insert (insert body))
                (grown (current-time))
@@ -3313,7 +3313,7 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
                (proc (make-process :name "count" :command '("wc" "-c")
                                    :coding (cons 'utf-8-unix coding) :connection-type 'pipe
                                    :buffer output :sentinel #'ignore :noquery t))
-               (gap (car (internal--buffer-raw-layout)))
+               (layout (internal--buffer-raw-layout))
                (start (current-time)))
           (unwind-protect
               (progn
@@ -3326,13 +3326,13 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
                                   (with-current-buffer output
                                     (string-to-number (string-trim (buffer-string))))))
                     (error "Incomplete transfer"))
-                  (princ (format "%d MiB %.3f ms moved %s\n"
-                                 mib (* 1000 elapsed) (/= gap (car (internal--buffer-raw-layout)))))))
+                  (princ (format "%d MiB %.3f ms layout changed %s\n"
+                                 mib (* 1000 elapsed) (not (equal layout (internal--buffer-raw-layout)))))))
             (delete-process proc)
             (kill-buffer output)))))))
 
 (defun core-benchmark-detect (mib)
-  "Measure detection with a late CRLF and the gap between CR and LF."
+  "Measure detection with a late CRLF and an edit between CR and LF."
   (let ((block (make-string 1048576 ?a)))
     (with-temp-buffer
       (dotimes (_ (/ (1- mib) 2)) (insert block))
@@ -3346,21 +3346,21 @@ With ESCAPED, send one fresh sample containing raw bytes per process."
           (insert "x")
           (delete-char -1)
           (garbage-collect)
-          (let* ((gap (car (internal--buffer-raw-layout)))
+          (let* ((layout (internal--buffer-raw-layout))
                  (start (current-time))
                  (result (detect-coding-region 1 (point-max) t))
                  (elapsed (float-time (time-since start))))
             (unless (and (= (buffer-size) (* mib 1048576))
                          (eq result 'undecided-dos))
               (error "Detection failed %S" result))
-            (princ (format "%d MiB %.3f ms moved %s\n"
-                           mib (* 1000 elapsed) (/= gap (car (internal--buffer-raw-layout)))))))))))
+            (princ (format "%d MiB %.3f ms layout changed %s\n"
+                           mib (* 1000 elapsed) (not (equal layout (internal--buffer-raw-layout)))))))))))
 
 (defun core-benchmark-detect-mixed ()
-  "Compare indexed text, a gap buffer and raw UTF-8 near 16 MiB."
-  (dolist (kind '(gap indexed raw))
+  "Compare indexed text, unindexed text and raw UTF-8 near 16 MiB."
+  (dolist (kind '(unindexed indexed raw))
     (with-temp-buffer
-      (when (eq kind 'gap) (core-test-use-gap))
+      (when (eq kind 'unindexed) (core-test-use-raw-text))
       (let ((block (mapconcat #'identity (make-list 1024 "漢字かな한𠀀ABC\n") "")))
         (when (eq kind 'raw)
           (set-buffer-multibyte nil)

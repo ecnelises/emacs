@@ -2326,7 +2326,7 @@
     (save-window-excursion
       (with-temp-buffer
         (switch-to-buffer (current-buffer))
-        (when raw (core-test-use-gap))
+        (when raw (core-test-use-raw-text))
         (insert "X😀\n中e\u0301\nY")
         (unless raw (internal--buffer-snapshot))
         (goto-char 4)

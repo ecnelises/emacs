@@ -2818,7 +2818,6 @@ dump_buffer (struct dump_context *ctx, const struct buffer *in_buffer)
       out->own_text.raw = (struct buffer_raw_view) {0};
       if (BUFFER_LIVE_P (buffer) && BUF_Z_BYTE (buffer) != BEG_BYTE)
         {
-          out->own_text.raw.split_byte = buffer->own_text.z_byte;
           dump_field_fixup_later (ctx, out, buffer, &buffer->own_text.raw.beg);
           dump_remember_cold_op (ctx, COLD_OP_BUFFER,
                                  make_lisp_ptr ((void *) in_buffer,

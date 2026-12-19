@@ -1436,7 +1436,6 @@ jank_view_rows (void)
     [JANK_VIEW_INDEX] = "index-conversion",
     [JANK_VIEW_SWITCH] = "multibyte-switch",
     [JANK_VIEW_WRITE] = "unindexed-write",
-    [JANK_VIEW_GROW] = "gap-growth",
     [JANK_VIEW_RESERVE] = "edit-reserve"
   };
   static_assert (ARRAYELTS (names) == JANK_VIEW_COUNT);

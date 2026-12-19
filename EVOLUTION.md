@@ -104,8 +104,11 @@ Scheme offsets have not changed.
 Memory reports now count logical text bytes without widening. Shared
 pages may contribute to several buffers and spare raw capacity is
 excluded. This remains an estimate of ownership. Only storage tests
-and benchmarks inspect the split and spare capacity together through
-`internal--buffer-raw-layout`. Native raw views still exist.
+and benchmarks use `internal--buffer-raw-layout`. Its first value now
+always gives the unrestricted end, including under narrowing. Its second
+value counts spare bytes at the tail. Use `point` or change hooks for
+edit positions. Rebuild the editor and dump together. The physical split
+field and `buffer-layout.h` have been removed. See [raw storage](BUFFER.md#byte-positions-in-raw-storage).
 
 ### Retiring the MS-DOS host
 
@@ -226,7 +229,7 @@ terminal editor also built natively in an ARM64 Linux guest with GCC
 14.2, musl and CMake 3.31.7. On Windows only the portable preset is
 offered and it has not been verified there.
 The full editor depends on Unix host configuration. The current
-editor uses Rope storage, a compatibility gap, Elisp and conservative
+editor uses Rope storage, contiguous raw staging, Elisp and conservative
 GC. The C++ handle tests simulate relocation. The collector does not
 relocate objects.
 
@@ -474,7 +477,7 @@ Line motion uses the full Rope's LF index when available. For other
 buffers, search.c now uses one loop over cached and unknown intervals
 in either direction. It clips cache boundaries to the requested range,
 including when an indirect view shares its base buffer's cache. The
-reader supplies contiguous runs and owns the physical gap boundaries.
+reader supplies one contiguous raw range or successive Rope leaves.
 The forward C++ scanner in src/core/newline.h returns byte and LF counts.
 Reverse scans use memrchr. Both discard borrowed bytes before updating
 the cache or checking for quit.
@@ -1648,8 +1651,8 @@ one-based positions in buffers and zero-based indices in strings.
 
 On the default macOS and Linux builds, edits to nonempty text with a
 full current root now invalidate the writable layout even for a single
-insertion at the gap. The editor can move the split, grow capacity and
-compact after deletion without copying the prefix or suffix. The old
+insertion. Indexed edits publish a new version without growing the
+raw allocation. The old
 16 KiB reserve and the routines for shifting the allocation base and
 restoring crossed ranges have been removed. Staged decoder input and
 pinned raw readers still need real bytes. See the
@@ -1706,11 +1709,10 @@ targets retain the scalar decoder. No Elisp or Scheme migration is
 required. See [UTF-16 decoding measurements](BUFFER.md#batched-utf-16-input).
 
 GC can discard a large layout using the full Rope. For unindexed or
-binary buffers it can shrink a populated layout by moving the suffix
-once. Compaction takes the owner explicitly and never changes the
-current buffer. Native code should use `move_buffer_split` with the
-target buffer for raw layout movement. The global `make_gap` and
-`make_gap_1` entry points have been removed. On macOS and Linux,
+binary buffers it can trim spare tail capacity without moving a suffix.
+Compaction takes the owner explicitly and never changes the current
+buffer. Native readers use `text_reader` or `buffer_copy_bytes`.
+The functions `move_buffer_split`, `make_gap` and `make_gap_1` are gone. On macOS and Linux,
 raw views reaching 1 MiB switch to anonymous mappings. Their allocation
 size follows shared text across buffer swaps and is cleared in the dump.
 Rebuild the editor and its dump together. Elisp code should compute

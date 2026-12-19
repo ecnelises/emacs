@@ -6,8 +6,8 @@
 (require 'ert)
 (require 'ert-x)
 (require 'cf-emacs-refactoring)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (ert-deftest core-snapshot-worker-write-barrier ()
   (skip-unless (featurep 'threads))
@@ -230,7 +230,7 @@
     (with-temp-buffer
       (pcase kind
         ('binary (set-buffer-multibyte nil))
-        ('raw (core-test-use-gap)))
+        ('raw (core-test-use-raw-text)))
       (let* ((unit (pcase kind
                      ('binary (unibyte-string 0 255 128 65))
                      ('escaped (concat "中" (unibyte-string 255) "😀"))
@@ -1709,7 +1709,7 @@
 (ert-deftest core-snapshot-sharing ()
   (let (storage)
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (insert "a中😀b")
       (narrow-to-region 2 4)
       (setq storage (cf-emacs--snapshot-storage (cf-emacs-buffer-snapshot)))
@@ -1740,7 +1740,7 @@
 
 (ert-deftest core-snapshot-versions ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     ;; The first 32 KiB boundary falls inside the emoji.
     (insert (make-string 32767 ?a) "😀" (make-string 120000 ?中) "end")
     (let* ((original (buffer-string))
@@ -1827,30 +1827,28 @@
     (should (= (char-after) ?a))
     (core-snapshot--published "中ab")))
 
-(ert-deftest core-snapshot-transpose-byte-split ()
-  ;; The same physical byte boundary has a different character position
-  ;; after exchanging four ASCII bytes with one supplementary character.
+(ert-deftest core-snapshot-transpose-equal-bytes ()
+  ;; Exchanging equal byte lengths can still change marker positions.
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (insert "𠀀xyabcd")
     (goto-char 3)
     (insert "!")
     (delete-char -1)
     (buffer-enable-undo)
     (let ((middle (copy-marker 3)))
-      (should (= 3 (car (internal--buffer-raw-layout))))
+      (should (= 8 (car (internal--buffer-raw-layout))))
       (transpose-regions 1 2 4 8)
       (should (equal (buffer-string) "abcdxy𠀀"))
-      (should (= 6 (marker-position middle)
-                 (car (internal--buffer-raw-layout))))
+      (should (= 6 (marker-position middle)))
       (save-restriction
         (narrow-to-region 1 3)
-        (should (= 6 (car (internal--buffer-raw-layout)))))
+        (should (= 8 (car (internal--buffer-raw-layout)))))
       (undo-boundary)
       (undo-only 1)
       (should (equal (buffer-string) "𠀀xyabcd"))
-      (should (= 3 (marker-position middle)
-                 (car (internal--buffer-raw-layout)))))))
+      (should (= 3 (marker-position middle)))
+      (should (= 8 (car (internal--buffer-raw-layout)))))))
 
 (ert-deftest core-snapshot-transpose-binary-view ()
   (dolist (fixed '(nil t))
@@ -1926,10 +1924,10 @@
         (should-not (assq 'rope-materialize (jank-profiler-summary)))))))
 
 (ert-deftest core-snapshot-transpose-unindexed ()
-  ;; The empty trailing range is on the near side of the physical split.
+  ;; The empty trailing range ends at the narrowed boundary.
   (dolist (binary '(nil t))
     (with-temp-buffer
-      (if binary (core-test-use-binary-gap) (core-test-use-gap))
+      (if binary (core-test-use-raw-binary) (core-test-use-raw-text))
       (let* ((left (if binary (unibyte-string 0 255) "𠀀é"))
              (middle (make-string 9001 ?x))
              (right (if binary (unibyte-string 128 1) "é𠀀")))
@@ -1939,7 +1937,8 @@
         (insert "!")
         (delete-char -1)
         (let ((split (internal--buffer-raw-layout)))
-          (should (= 4000 (car split)))
+          (should (= 4000 (point)))
+          (should (= (1+ (point-max)) (car split)))
           (transpose-regions 2 4 (- (point-max) 2) (point-max))
           (should (equal split (internal--buffer-raw-layout)))
           (should (equal (buffer-string) (concat right middle left))))
@@ -1957,14 +1956,15 @@
 
 (ert-deftest core-snapshot-transpose-runs ()
   (dolist (fixed '(nil t))
-    (dolist (gap '(1 2 3 4 5 6 7 8 9))
+    (dolist (position '(1 2 3 4 5 6 7 8 9))
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (insert "前𠀀xyかな한後")
-        (goto-char gap)
+        (goto-char position)
         (insert "x")
         (delete-char -1)
-        (should (= gap (car (internal--buffer-raw-layout))))
+        (should (= position (point)))
+        (should (= (point-max) (car (internal--buffer-raw-layout))))
         (let* ((old (internal--buffer-snapshot))
                (marks (mapcar #'copy-marker (number-sequence 1 9)))
                (expected "前かな한xy𠀀後")
@@ -1976,7 +1976,7 @@
           (transpose-regions 2 3 5 8 fixed)
           (should (internal--buffer-view-deferred-p))
           (should (equal (internal--buffer-raw-layout) (cons (point-max) 0)))
-          (should (= (point) (nth (1- gap) mapped)))
+          (should (= (point) (nth (1- position) mapped)))
           (should (equal (mapcar #'marker-position marks) mapped))
           (dolist (m marks)
             (goto-char m)
@@ -2465,7 +2465,7 @@
 (ert-deftest core-snapshot-mapped-indirect-conversion ()
   (skip-unless (memq system-type '(darwin gnu/linux)))
   (with-temp-buffer
-    (core-test-use-binary-gap)
+    (core-test-use-raw-binary)
     (let* ((prefix (concat "が漢" (make-string 131072 ?𠀀)))
            (text (concat prefix (make-string 131072 ?𠀀) "한"))
            (at (1+ (length prefix))))
@@ -2540,7 +2540,7 @@
         (unwind-protect
             (progn
               (with-current-buffer source
-                (when (eq kind 'split) (core-test-use-gap))
+                (when (eq kind 'split) (core-test-use-raw-text))
                 (insert "[😀字]")
                 (goto-char 3)
                 (insert "x")
@@ -2608,7 +2608,7 @@
       (internal--buffer-snapshot)
       (core-snapshot--published "前字abX後")))
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (insert (byte-to-string 254))
     (replace-region-contents 1 2 (byte-to-string 255) 0)
     (should-not (internal--buffer-snapshot))
@@ -2843,7 +2843,7 @@
 (ert-deftest core-snapshot-private-raw-capture ()
   (dolist (n '(10 262144))
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (let* ((prefix (make-string n ?𠀀))
              (text (concat prefix (byte-to-string 255) "end")))
         (insert text)
@@ -2866,18 +2866,19 @@
                        (internal--snapshot-copy-text
                         (internal--buffer-snapshot))))))))
 
-(ert-deftest core-snapshot-mapped-gap ()
+(ert-deftest core-snapshot-mapped-raw ()
   (skip-unless (memq system-type '(darwin gnu/linux)))
   (let* ((body (make-string 262144 ?𠀀))
          (text (concat "前が" body "한漢後")))
     (dolist (pos (list 1 3 4 131072 (- (length text) 2) (1+ (length text))))
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (insert text)
         (goto-char pos)
         (insert "x")
         (delete-char -1)
-        (should (= pos (car (internal--buffer-raw-layout))))
+        (should (= pos (point)))
+        (should (= (point-max) (car (internal--buffer-raw-layout))))
         (save-restriction
           (narrow-to-region 2 (1- (point-max)))
           (let ((partial (internal--buffer-snapshot)))
@@ -2911,7 +2912,7 @@
                (expected (concat "前" right middle "あ後"))
                (end (1- (length expected)))
                (fixed (not seed)))
-          (unless (eq seed t) (core-test-use-gap))
+          (unless (eq seed t) (core-test-use-raw-text))
           (insert text)
           (goto-char 4)
           (insert "x")
@@ -3352,7 +3353,7 @@
   ;; nearest known coordinate is the physical split.
   (dolist (raw '(nil t))
     (with-temp-buffer
-      (when raw (core-test-use-gap))
+      (when raw (core-test-use-raw-text))
       (let* ((row "a中😀か\n")
              (text (apply #'concat (make-list 4096 row)))
              (middle (1+ (/ (length text) 2))))
@@ -3535,7 +3536,7 @@
     (dolist (replace '(nil t))
       (dolist (offset '(0 1 32768 40003))
         (with-temp-buffer
-          (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+          (if binary (set-buffer-multibyte nil) (core-test-use-raw-text))
           (let* ((source (current-buffer))
                  (edge (byte-to-string 255))
                  (body (concat (make-string 32767 ?a)
@@ -3602,8 +3603,8 @@
                              tail ">")))
       (with-temp-buffer
         (pcase kind
-          ('binary (core-test-use-binary-gap))
-          ('raw (core-test-use-gap)))
+          ('binary (core-test-use-raw-binary))
+          ('raw (core-test-use-raw-text)))
         (insert "[" body "]")
         (goto-char 32770)
         (insert "!")
@@ -3656,7 +3657,7 @@
                  reference)
             (dolist (raw '(t nil))
               (with-temp-buffer
-                (if raw (core-test-use-binary-gap) (set-buffer-multibyte nil))
+                (if raw (core-test-use-raw-binary) (set-buffer-multibyte nil))
                 (insert "abcdefgh")
                 (goto-char pos)
                 (if copy (insert-buffer-substring source start end)
@@ -3684,7 +3685,7 @@
                 (end (+ 2 (length part))))
             (should (internal--buffer-view-deferred-p))
             (with-temp-buffer
-              (if binary (set-buffer-multibyte nil) (core-test-use-gap))
+              (if binary (set-buffer-multibyte nil) (core-test-use-raw-text))
               (insert (if replace "<old>" "<>"))
               (goto-char 2)
               (if replace
@@ -4243,7 +4244,7 @@
             reference)
         (dolist (flat '(t nil))
           (with-temp-buffer
-            (when flat (core-test-use-gap))
+            (when flat (core-test-use-raw-text))
             (insert (concat "!" body "?"))
             (narrow-to-region 2 (1- (point-max)))
             (jank-profiler-reset)
@@ -4269,7 +4270,7 @@
            (jank-profiler-enabled t))
       (dolist (flat '(t nil))
         (with-temp-buffer
-          (when flat (core-test-use-gap))
+          (when flat (core-test-use-raw-text))
           (insert (concat "前" body "後"))
           (narrow-to-region 2 (1- (point-max)))
           (buffer-enable-undo)
@@ -4330,7 +4331,7 @@
         (set-buffer-multibyte nil)
         (let ((target (current-buffer)))
           (with-temp-buffer
-            (when flat (core-test-use-gap))
+            (when flat (core-test-use-raw-text))
             (insert body)
             (decode-coding-region 1 (point-max) 'raw-text-dos target)))
         (if flat
@@ -4364,7 +4365,7 @@
       (dolist (body (list "" "abc\r\n" "が漢한𠀀" (make-string 32768 ?a)
                           (concat (make-string 65537 ?a) "漢𠀀\r\n")))
         (let ((expected (with-temp-buffer
-                          (core-test-use-gap)
+                          (core-test-use-raw-text)
                           (insert body)
                           (decode-coding-region 1 (point-max) coding t))))
           (dolist (offset '(3 32766))
@@ -4416,7 +4417,7 @@
               (set-buffer-multibyte nil)
               (let ((target (if (eq kind 'binary) (current-buffer) t)))
                 (with-temp-buffer
-                  (when flat (core-test-use-gap))
+                  (when flat (core-test-use-raw-text))
                   (insert (concat "!" body "?"))
                   (narrow-to-region 2 (1- (point-max)))
                   (jank-profiler-reset)
@@ -4629,7 +4630,7 @@
         (let (reference)
           (dolist (flat '(t nil))
             (with-temp-buffer
-              (when flat (core-test-use-gap))
+              (when flat (core-test-use-raw-text))
               (insert "𠀀前\n" body "\n後𠀀")
               (let ((old (unless flat (internal--buffer-snapshot))))
                 (narrow-to-region 4 (- (point-max) 3))
@@ -4662,7 +4663,7 @@
       (let (reference)
         (dolist (raw '(t nil))
           (with-temp-buffer
-            (when raw (core-test-use-gap))
+            (when raw (core-test-use-raw-text))
             (insert "前" body "後")
             (buffer-enable-undo)
             (let* ((end (1- (point-max)))
@@ -4815,7 +4816,7 @@
 (ert-deftest core-snapshot-encode-pre-write-raw ()
   (dolist (multi '(nil t))
     (with-temp-buffer
-      (if multi (core-test-use-gap) (set-buffer-multibyte nil))
+      (if multi (core-test-use-raw-text) (set-buffer-multibyte nil))
       (insert "abc")
       (buffer-enable-undo)
       (let ((codec (core-snapshot--pre-write-codec))
@@ -5001,7 +5002,7 @@
         (let (reference)
           (dolist (gap '(t nil))
             (with-temp-buffer
-              (when gap (core-test-use-gap))
+              (when gap (core-test-use-raw-text))
               (insert (concat "[" prefix tail "\n]"))
               (narrow-to-region 2 (- (point-max) 2))
               (goto-char 3)
@@ -5031,7 +5032,7 @@
                   reference)
               (dolist (flat '(t nil))
                 (with-temp-buffer
-                  (when flat (core-test-use-gap))
+                  (when flat (core-test-use-raw-text))
                   (insert "前" (propertize body 'test-source t) "後")
                   (narrow-to-region 2 (1- (point-max)))
                   (buffer-enable-undo)
@@ -5066,7 +5067,7 @@
       (let (reference)
         (dolist (raw '(t nil))
           (with-temp-buffer
-            (when raw (core-test-use-gap))
+            (when raw (core-test-use-raw-text))
             (insert "前" body "後")
             (let ((mark (copy-marker (1- (point-max)) t)))
               (narrow-to-region 2 (1- (point-max)))
@@ -5562,7 +5563,7 @@
         (write-region bytes nil path nil 'silent)
         ;; String decoders can select a different EOL subtype.
         (with-temp-buffer
-          (core-test-use-gap)
+          (core-test-use-raw-text)
           (insert "甲前後乙")
           (should-not (internal--snapshot-restrict (internal--snapshot-root)))
           (goto-char 3)
@@ -5607,7 +5608,7 @@
         (write-region text nil path nil 'silent)
         (dolist (initial '("" "前後"))
           (with-temp-buffer
-            (core-test-use-gap)
+            (core-test-use-raw-text)
             (insert initial)
             (goto-char (if (zerop (length initial)) 1 2))
             (buffer-enable-undo)
@@ -5636,7 +5637,7 @@
 
 (ert-deftest core-snapshot-unindexed-mixed-transition ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (let ((text (string ?中 (unibyte-char-to-multibyte 195)
                         (unibyte-char-to-multibyte 169) ?𠀀)))
       (insert text)
@@ -5655,7 +5656,7 @@
   (dolist (c '(#xd800 #xdfff #x110000 #x200000))
     (with-temp-buffer
       ;; Explicit legacy fixtures can still contain non-scalar values.
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (insert (string ?a c ?b))
       (buffer-enable-undo)
       (let ((tick (buffer-chars-modified-tick)))
@@ -5674,7 +5675,7 @@
         (let ((other (current-buffer)))
           (insert "untouched")
           (with-temp-buffer
-            (core-test-use-gap)
+            (core-test-use-raw-text)
             (buffer-enable-undo)
             (let* ((target (current-buffer))
                    (watcher
@@ -5760,7 +5761,7 @@
         (let ((text (make-string size ?𠀀)) (called 0))
           (write-region text nil path nil 'silent)
           (with-temp-buffer
-            (core-test-use-gap)
+            (core-test-use-raw-text)
             (buffer-enable-undo)
             (cl-letf (((symbol-function 'core-test-convert)
                        (lambda (n)
@@ -6451,10 +6452,10 @@
                           (if selective "前中\nあ文끝後" "前中\rあ文끝後")
                           'utf-8-unix))))))))
 
-(ert-deftest core-snapshot-write-unibyte-split ()
+(ert-deftest core-snapshot-write-unibyte-raw ()
   (ert-with-temp-file path
     (with-temp-buffer
-      (core-test-use-binary-gap)
+      (core-test-use-raw-binary)
       (let ((bytes (unibyte-string 0 255 #xf0 #xa0 #x80 #x80 10 255)))
         (insert bytes)
         (dolist (coding '(no-conversion utf-8-unix utf-8-dos utf-16be-unix))
@@ -6465,7 +6466,8 @@
               (insert "a")
               (delete-char -1)
               (write-region (point-min) (point-max) path nil 'silent)
-              (should (= (car (internal--buffer-raw-layout)) (+ 4 i)))
+              (should (= (point) (+ 4 i)))
+              (should (= (point-max) (car (internal--buffer-raw-layout))))
               (should (equal expected (core-snapshot--file-bytes path))))))))))
 
 (ert-deftest core-snapshot-write-indirect ()
@@ -7378,10 +7380,10 @@
           (undo-only 1)
           (should (equal (buffer-string) "ab")))))))
 
-(ert-deftest core-snapshot-substitute-unindexed-split ()
+(ert-deftest core-snapshot-substitute-unindexed-raw ()
   (dolist (binary '(nil t))
     (with-temp-buffer
-      (if binary (core-test-use-binary-gap) (core-test-use-gap))
+      (if binary (core-test-use-raw-binary) (core-test-use-raw-text))
       (let* ((from (if binary ?a ?𠀀))
              (to (if binary 0 ?𠀁))
              (before (make-string 16384 from)))
@@ -7391,7 +7393,8 @@
         (insert "!")
         (delete-char -1)
         (let ((split (internal--buffer-raw-layout)))
-          (should (= 8113 (car split)))
+          (should (= 8113 (point)))
+          (should (= (1+ (point-max)) (car split)))
           (subst-char-in-region (point-min) (point-max) from to t)
           (should (equal split (internal--buffer-raw-layout))))
         (widen)
@@ -7661,7 +7664,7 @@
 (ert-deftest core-snapshot-substitute-fontifier-abort ()
   (dolist (mode '(root raw binary))
     (with-temp-buffer
-      (pcase mode ('raw (core-test-use-gap)) ('binary (set-buffer-multibyte nil)))
+      (pcase mode ('raw (core-test-use-raw-text)) ('binary (set-buffer-multibyte nil)))
       (insert "zzxxzzz")
       (goto-char 6)
       (insert "!")
@@ -7845,7 +7848,7 @@
 (ert-deftest core-snapshot-skip-runs ()
   (dolist (root '(nil t))
     (with-temp-buffer
-      (unless root (core-test-use-gap))
+      (unless root (core-test-use-raw-text))
       (let ((text (concat (make-string 20000 ?𠀀) "かな서울"
                           (make-string 75000 ?a) "中😀")))
         (insert "前" text "後")
@@ -8023,7 +8026,7 @@
 (ert-deftest core-snapshot-regexp-backreferences ()
   (dolist (live '(nil t))
     (with-temp-buffer
-      (unless live (core-test-use-gap))
+      (unless live (core-test-use-raw-text))
       (let* ((unit (concat "a" (make-string 30000 ?𠀀) "かな한"))
              (text (concat unit ":" unit))
              (pattern "\\`\\([^:]+\\):\\1\\'"))
@@ -8094,7 +8097,7 @@
 (ert-deftest core-snapshot-regexp-syntax-promote ()
   (dolist (direction '(match forward backward))
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (let ((half (make-string 40000 ?𠀀))
             (case-fold-search nil)
             (pattern "^始\\([^:]+\\):\\s-\\1終$")
@@ -8138,7 +8141,7 @@
 (ert-deftest core-snapshot-literal-search ()
   (dolist (live '(nil t))
     (with-temp-buffer
-      (unless live (core-test-use-gap))
+      (unless live (core-test-use-raw-text))
       (let* ((prefix (make-string 32766 ?x))
              (pattern "漢𠀀.かな한")
              (long (concat pattern (make-string 70000 ?y) pattern))
@@ -8270,13 +8273,14 @@
 (ert-deftest core-snapshot-overlap-differential ()
   "Shared source and target must behave like an independent source copy."
   (let ((state (cl-make-random-state 831732)))
-    (dolist (kind '(binary raw indexed))
+    (dolist (kind '(binary raw-binary raw indexed))
       (dotimes (trial 200)
         (with-temp-buffer
           (pcase kind
             ('binary (set-buffer-multibyte nil))
-            ('raw (core-test-use-gap)))
-          (let* ((unit (if (eq kind 'binary) (unibyte-string 255 0 127 65 192)
+            ('raw-binary (core-test-use-raw-binary))
+            ('raw (core-test-use-raw-text)))
+          (let* ((unit (if (memq kind '(binary raw-binary)) (unibyte-string 255 0 127 65 192)
                          "a中𠀀é\n"))
                  (input (apply #'concat (make-list (if (< trial 100) 37 1193) unit)))
                  (n (length input))
@@ -8324,7 +8328,7 @@
 (ert-deftest core-snapshot-replace-range-alias ()
   (dolist (live '(nil t))
     (with-temp-buffer
-      (unless live (core-test-use-gap))
+      (unless live (core-test-use-raw-text))
       (insert "a" (propertize "漢𠀀" 'face 'bold) "bc")
       (when live (internal--buffer-snapshot))
       (replace-region-contents 1 4 (vector (current-buffer) 2 5) 0)
@@ -8895,7 +8899,7 @@
           results)
       (dolist (gap '(t nil))
         (with-temp-buffer
-          (when gap (core-test-use-gap))
+          (when gap (core-test-use-raw-text))
           (let ((tab (copy-case-table (standard-case-table))))
             (aset (case-table-get-table tab 'up) ?a ?Q)
             (aset (case-table-get-table tab 'up) ?i ?İ)
@@ -9813,7 +9817,7 @@
   (dolist (gap '(1 4 8))
     (dolist (kind '(insert delete replace grow))
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (let* ((text "前𠀀か\u3099한字後")
                (part (pcase kind ('grow (make-string 40000 ?漢))
                             ('delete "") (_ "中文")))
@@ -9849,7 +9853,7 @@
     (ert-with-temp-file path
       (write-region "𠀀かな한" nil path nil 'silent)
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (insert "前後")
         (should-not (internal--buffer-view-deferred-p))
         (internal--buffer-snapshot)
@@ -10143,7 +10147,7 @@
 
 (ert-deftest core-snapshot-swap-partial ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (insert "前あ後")
     (narrow-to-region 2 3)
     (let ((source (current-buffer)) (partial (internal--buffer-snapshot)))
@@ -10334,7 +10338,7 @@
 
 (ert-deftest core-snapshot-ordinary-undo ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (buffer-enable-undo)
     (insert "<" (apply #'concat (make-list 24000 "a中😀bcd")) ">")
     (narrow-to-region 2 (1- (point-max)))
@@ -10430,7 +10434,7 @@
 
 (ert-deftest core-snapshot-restricted-splices ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (insert "前缀" (make-string 120000 ?文) "后缀")
     (narrow-to-region 3 (- (point-max) 2))
     (let ((root (internal--buffer-snapshot)))
@@ -10464,7 +10468,7 @@
 
 (ert-deftest core-snapshot-indirect-restrictions ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (insert "甲" (make-string 120000 ?文) "乙")
     (narrow-to-region 1 (1- (point-max)))
     (let ((root (internal--buffer-snapshot))
@@ -11325,7 +11329,7 @@
   ;; move and GC with another buffer current.
   (dolist (size '(600000 1200000 3200000 6600000))
     (with-temp-buffer
-      (core-test-use-binary-gap)
+      (core-test-use-raw-binary)
       (let* ((head (unibyte-string 0 254 10))
              (body (make-string size 97))
              (suffix (if (= size 1200000) 1800000 (/ size 3)))

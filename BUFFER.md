@@ -1,5 +1,10 @@
 # Buffer storage migration
 
+The editor no longer stores a Gap Buffer. Indexed text and binary edits
+publish Rope versions. Bootstrap and unindexed writers use a [contiguous
+raw allocation](#byte-positions-in-raw-storage). Earlier measurements
+below describe their original implementations, including split layouts.
+
 The first consumer of [the C++23 API](src/core/buffer.hpp) is the editable
 range in `emacs-remote`. Its only published text is a persistent rope.
 The local editor publishes full Unicode versions without carrying
@@ -19,8 +24,8 @@ step. Reacquire native pointers after publishing a version.
 
 The private mapped allocator for large raw views is independent of
 Rope ownership. [Binary views](#editing-binary-views) share the directory.
-Fresh unibyte buffers start on that same directory. A request for a
-legacy address can still materialize the whole buffer. Once initialized,
+Fresh unibyte buffers start on that same directory. An explicit raw view request
+can still materialize the whole buffer. Once initialized,
 `prepare_unindexed_write` and `reserve_unindexed_splice` reject a live
 text or binary root before reserving writable space. Conversion failure
 cannot silently demote an indexed document through these entry points.
@@ -30,9 +35,9 @@ its allocator or byte-combining debug flags.
 The [session profiler](EVOLUTION.md#continuous-latency-events-cmake-editor)
 attributes full raw copies to the request in `buffer.c`. The reasons
 are `swap`, `partial-snapshot`, `explicit`, `index-conversion`,
-`multibyte-switch`, `unindexed-write`, `gap-growth` and `edit-reserve`.
-The last path can allocate a split layout directly. Both runs count
-as one document copy. These counters do not measure internal leaf copies
+`multibyte-switch`, `unindexed-write` and `edit-reserve`.
+Growth of an existing allocation cannot request another view.
+These counters do not measure internal leaf copies
 or retained memory.
 
 On macOS arm64, both sizes below stayed deferred with zero recorded
@@ -1947,22 +1952,11 @@ undo from 0.030 to 0.041 µs across three processes.
 
 ### Deferred writable view
 
-On the default macOS and Linux builds, a null `buffer_text::beg`
-means that live nonempty text is owned by the published full root.
-The old validity flag and the payload-sized reservation are gone.
-The base and indirect buffers share this state. A rooted splice can
-drop an existing malloc allocation or private mapping before changing
-the split. Its original version remains readable if preparation fails.
-A completed splice bounds the logical spare capacity at 2000 bytes
-when there is no allocation. Deleting all text needs no payload.
-
-`buffer_view_address` allocates only when a caller asks for a pointer.
-It copies the prefix and suffix around the current split and writes
-the gap and end sentinels before exposing the allocation. Empty text
-needs only the gap and terminator. A raw request can now fail during
-allocation. Changing multibyteness and partial capture can require
-this path. Pinned raw readers still require physical storage. File input
-owns a separate allocation whose pages can transfer to the Rope.
+A null `buffer_text::raw.beg` on live nonempty text means the published
+root owns the bytes. Base and indirect buffers share this state. A raw
+request allocates the payload plus a terminator and optional tail reserve.
+Changing multibyteness and partial capture can require this path. File
+input owns a separate allocation whose pages can transfer to the Rope.
 
 #### Raw address boundary
 
@@ -1970,7 +1964,7 @@ The public editor header no longer exposes split positions, writable
 addresses, pointer subtraction or gap growth. Native readers should
 use `buffer_read_at` for one scalar, `text_reader` for runs, and
 `buffer_copy_bytes` for an independent range. Reacquire pointers after
-callbacks. Only `buffer.c` includes `buffer-layout.h`. The unindexed reader borrows an
+callbacks. The private `buffer-layout.h` has been removed. The unindexed reader borrows an
 existing allocation. It cannot trigger materialization. No Elisp or
 Scheme changes are required.
 
@@ -3221,11 +3215,10 @@ Once the editor is initialized, hook suppression no longer selects a
 storage backend. Multibyte temporary buffers start with the same empty
 root as other buffers. The first Unicode insertion can publish its own
 version without allocating the writable layout. Restoring multibyte
-mode can build the index while validating the UTF-8 input. Raw bytes
-and nonempty unibyte text still use the compatibility layout.
+mode can build the index while validating the UTF-8 input. Binary buffers also start with an indexed root.
 
 Tests and benchmarks that explicitly need the fallback use
-`core-test-use-gap` from `test/core/gap-fixture.el`. The fixture requests
+`core-test-use-raw-text` from `test/core/raw-fixture.el`. The fixture requests
 a writable address and drops the empty root explicitly. This exercises
 the unindexed reader until the next capture, including newline caches, CJK columns,
 regexp search, partial snapshots and indirect restrictions.
@@ -6307,7 +6300,7 @@ source explicitly for the ar comparison.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval "(progn (core-benchmark-gap-capture 16) (core-benchmark-mixed-recapture 16) (mapc #'core-benchmark-byte-switch '(1024 16384)))"
+  --eval "(progn (core-benchmark-raw-capture 16) (core-benchmark-mixed-recapture 16) (mapc #'core-benchmark-byte-switch '(1024 16384)))"
 out/terminal/editor/src/emacs -Q --batch -l lisp/arc-mode.el \
   -l test/core/transaction-benchmark.el -f core-benchmark-ar-member
 ```
@@ -6337,7 +6330,7 @@ zero in every row. Validation and indexing still scan the text.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval '(core-benchmark-gap-capture 100)'
+  --eval '(core-benchmark-raw-capture 100)'
 ```
 
 | MiB | Previous ms | Transfer ms | Previous peak MiB | Transfer peak MiB |
@@ -7019,7 +7012,7 @@ using the same benchmark file. Repeat in reverse order.
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
   -f core-benchmark-unindexed-transpose -f core-benchmark-unindexed-fill \
-  --eval '(core-benchmark-gap-capture 64)'
+  --eval '(core-benchmark-raw-capture 64)'
 ```
 
 Each transposition row shows the two seven-trial medians in milliseconds.
@@ -7697,62 +7690,42 @@ editor. No production process API changed.
 
 ## Byte positions in raw storage
 
-The raw writer no longer stores a character position for its split.
-Reservation, movement and transposition use byte boundaries. Point,
-markers and interval updates still use logical character coordinates.
-The storage diagnostic `internal--buffer-raw-layout` derives the
-character position on demand and returns the same pair as before.
-Elisp and Scheme callers need no changes. Rebuild the editor and its
-portable dump together because the layout of `buffer_text` changed.
+A raw allocation holds text, one zero terminator and unused tail capacity.
+Reservation can relocate the allocation while preserving the original
+text for undo. Staging a growing replacement moves the suffix right,
+including the terminator. With an aliased source, copy the overlapping
+prefix before reading the relocated suffix. Shrinking replacements move
+the suffix left at publication, after consuming the old source. Deletion
+uses the same publication step. No callback can run mid-move.
 
-In `core-snapshot-transpose-byte-split`, exchanging the first scalar of
-`𠀀xyabcd` with the final four ASCII characters leaves the split between
-x and y. The previous character-count check moved it to an outer edge.
-The split can now stay at byte position 6 while its character position
-changes from 3 to 6 and back on undo. Run the test with
-`ctest --test-dir out/terminal -R '^editor.snapshot-edits$'`.
-
-Raw binary and unindexed writers still use two physical runs separated
-by reserved space. Operations requiring mutable addresses can still
-restore a full byte view.
+An interior size change in unindexed storage costs linear time in the
+remaining suffix. Ordinary indexed edits do not use this path. The
+portable Rope APIs still accept disjoint input chunks from other callers.
 
 ## Raw allocation lifetime
 
-The shared text owns a single `buffer_raw_view`. Its pointer, mapping
-size, byte split and spare capacity are cleared together on release or
-transfer to a Rope. Publishing a full Unicode snapshot drops the old
-layout even on the first capture. Partial captures keep inaccessible
-text intact. An empty buffer may still hold staged decoder input.
+The shared text owns a single `buffer_raw_view`. Its pointer, mapping size
+and spare capacity are cleared together on release or transfer to a Rope.
+A full nonempty capture drops the allocation. Partial captures preserve
+inaccessible text. Empty buffers can still hold staged decoder input.
 
-Ordinary restoration builds one contiguous run. A raw splice requests
-the split and capacity at allocation time so it can write directly into
-the reserved space. The allocator publishes the bounds only after
-copying the old bytes and setting the sentinels. Binary writes and
-unindexed input still require a mutable view.
-
-Rebuild the editor and dump together. Internal Elisp tests that need
-the old split must call `internal--buffer-raw-layout` before capture.
-A deferred view reports the unrestricted end and zero spare bytes.
-Use `internal--buffer-view-deferred-p` to distinguish this from a live
-contiguous allocation. Public Elisp and Scheme APIs are unchanged.
+Rebuild the editor and dump together. The private diagnostic
+`internal--buffer-raw-layout` returns the unrestricted end and spare
+bytes. Use point or change hook positions to locate edits. A deferred
+view reports zero spare bytes. Use `internal--buffer-view-deferred-p`
+to distinguish it from an exact-size allocation.
 
 Run the same benchmark script against both Terminal binaries.
 
 ```sh
 out/terminal/editor/src/emacs -Q --batch -l test/core/transaction-benchmark.el \
-  --eval '(core-benchmark-gap-capture 16)'
+  --eval '(core-benchmark-raw-capture 16)'
 ```
 
-On macOS the 16 MiB midpoint capture copied zero payload bytes in
-all trials. At `9d9a9a2d26b`, the diagnostic reported (2097153 . 2000).
-The new result is (4194305 . 0). Median capture time over three trials
-was 6.624 ms before and 6.625 ms after. Median explicit restoration was
-0.063 ms before and 0.058 ms after. A version without page padding
-took 0.437 ms to restore. Large raw multibyte growth on macOS now
-rounds the spare space after the edit to a page boundary when possible.
-This lets both mapped runs use page copies after the split disappears.
-Later changes can still break alignment. The benchmark verifies the
-entire restored string outside the timed interval.
+On macOS arm64, three 16 MiB captures after a midpoint edit copied zero
+payload bytes. Median capture took 9.176 ms and explicit restoration
+took 0.057 ms. The benchmark verifies the full restored text outside the
+timed interval.
 
 ## Coordinate lookup in published versions
 
@@ -7939,7 +7912,7 @@ Rope versions can share the payload. Timings exclude construction.
 Some encoding conversions and inserts from raw buffers can still
 request writable storage. Interior typing
 can still fragment byte leaves. Elisp and Scheme need no changes.
-Tests requiring an actual physical split use `core-test-use-binary-gap`.
+Use `core-test-use-raw-binary` to exercise the unindexed writer.
 
 ## Binary transposition and substitution
 

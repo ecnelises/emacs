@@ -3,8 +3,8 @@
 
 (require 'cf-emacs-refactoring)
 (require 'cl-lib)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 (require 'ert)
 (require 'ert-x)
 
@@ -199,7 +199,7 @@
           (with-temp-buffer
             (pcase kind
               ('binary (set-buffer-multibyte nil))
-              ('raw (core-test-use-gap)))
+              ('raw (core-test-use-raw-text)))
             (insert "[" edge "x" edge "]")
             (goto-char 90000)
             (insert "!")
@@ -253,7 +253,7 @@
                ranges)
           (dolist (gap '(t nil))
             (with-temp-buffer
-              (when gap (core-test-use-gap))
+              (when gap (core-test-use-raw-text))
               (insert "[" old "]")
               (narrow-to-region 2 (1- (point-max)))
               (push (internal--region-changes new) ranges)
@@ -263,7 +263,7 @@
 
 (defun core-mixed-exchange--run (gap fixed)
   (with-temp-buffer
-    (when gap (core-test-use-gap))
+    (when gap (core-test-use-raw-text))
     (let* ((jank-profiler-enabled t)
            (first (propertize (concat "漢" (byte-to-string 255)) 'face 'bold))
            (middle (make-string 9000 ?𠀀))
@@ -315,7 +315,7 @@
           (aset table a b)
           (dolist (gap '(t nil))
             (with-temp-buffer
-              (when gap (core-test-use-gap))
+              (when gap (core-test-use-raw-text))
               (insert s)
               (goto-char pt)
               (let ((m (copy-marker pos)))
@@ -768,7 +768,7 @@
         (write-region bytes nil path nil 'silent)
         (dolist (gap '(t nil))
           (with-temp-buffer
-            (when gap (core-test-use-gap))
+            (when gap (core-test-use-raw-text))
             (insert original)
             (narrow-to-region 2 4)
             (goto-char 3)
@@ -1082,7 +1082,7 @@
         (with-temp-buffer
           (pcase kind
             ('binary (set-buffer-multibyte nil))
-            ('flat (core-test-use-gap)))
+            ('flat (core-test-use-raw-text)))
           (insert "[" (propertize raw 'face 'bold) "]")
           (goto-char 16385)
           (insert "x")
@@ -1250,7 +1250,7 @@
       (let (reference)
         (dolist (flat '(t nil))
           (with-temp-buffer
-            (when flat (core-test-use-gap))
+            (when flat (core-test-use-raw-text))
             (insert "前" (propertize body 'test-source t) "後")
             (narrow-to-region 2 (1- (point-max)))
             (goto-char (point-max))

@@ -76,11 +76,12 @@ Full-root retention is constant time. Restricted snapshots can require
 additional indexing. Character, byte, UTF-16 and newline queries,
 markers, undo, redo branches and revision-checked parser reads already
 use this machinery. [Indexed writes](BUFFER.md#indexed-character-writes)
-now reject invalid scalar input without falling back to a writable gap.
+reject invalid scalar input. The editor has removed its physical gap.
+[Raw staging](BUFFER.md#byte-positions-in-raw-storage) uses one contiguous
+allocation. The session profiler records whole-view copies by reason.
+The 100 MiB and 1 GiB scattered edit and search probes saw none.
 
-1. Trace each remaining raw view in `buffer.c`, including conversions,
-   bootstrap and address requests. Keep contiguous access scoped and
-   explicit. Check `insdel.c`, search, regexp, syntax, Font Lock,
+1. Keep contiguous access scoped and explicit. Check `insdel.c`, search, regexp, syntax, Font Lock,
    Tree-sitter, redisplay, coding and file I/O with materialization counts.
 2. Require zero whole-document materializations for ordinary edits,
    searches and scrolling. Measure copied bytes, retained memory and

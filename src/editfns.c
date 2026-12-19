@@ -2417,7 +2417,7 @@ Return (CHARACTER-COUNT . DETACHED-STORAGE) for the new root.  */)
 }
 
 /* Copy only after allocating the destination.  No Lisp calls may
-   intervene while the destination points into the gap or a string.  */
+   intervene while the destination points into raw storage or a string.  */
 static void
 copy_snapshot_range (const struct Lisp_Snapshot *s, unsigned char *dest,
                      size_t start, size_t end)
@@ -3131,7 +3131,7 @@ static bool compareseq_early_abort (struct context *);
 #include "diffseq.h"
 
 /* Avoid rescanning variable-width text on each diagonal of a bounded
-   draft comparison.  Byte positions are logical and can cross the gap.  */
+   draft comparison.  Byte positions are logical and can cross leaf boundaries.  */
 static void
 copy_diff_chars (struct diff_cursor *cursor, ptrdiff_t start, ptrdiff_t size, int *out)
 {
@@ -6264,7 +6264,7 @@ ring.  */)
   struct emacs_transposition chars = {start1, end1, start2, end2};
   struct emacs_transposition bytes = {start1_byte, end1_byte, start2_byte, end2_byte};
   if (!next)
-    prepare_unindexed_transposition (bytes);
+    prepare_unindexed_write ();
 
   mark_text_modified (start1, end2);
   record_transposition (start1, end1, start2, end2, !NILP (leave_markers));

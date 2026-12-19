@@ -1,8 +1,8 @@
 ;;; newline-tests.el --- Editor integration tests -*- lexical-binding: t; -*-
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 (require 'ert)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 ;; Use the same grammar as the native lifetime test under CTest.
 (when-let* ((grammar (getenv "EMACS_TEST_JSON_GRAMMAR"))
@@ -512,7 +512,7 @@
         expected)
     (dolist (gap '(t nil))
       (with-temp-buffer
-        (when gap (core-test-use-gap))
+        (when gap (core-test-use-raw-text))
         (insert (byte-to-string 254) "[\"" (make-string 20000 ?𠀀) "\",\n123]尾")
         (narrow-to-region 2 (1- (point-max)))
         (goto-char 8193)
@@ -540,7 +540,7 @@
 (ert-deftest core-newline-motion ()
   (dolist (cache '(nil t))
     (with-temp-buffer
-      (core-test-use-gap)
+      (core-test-use-raw-text)
       (setq-local cache-long-scans cache)
       (insert "X甲\n\nβ\0\r\n尾Y")
       (narrow-to-region 2 (1- (point-max)))
@@ -562,7 +562,7 @@
 
 (ert-deftest core-newline-cache-after-edit ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (setq-local cache-long-scans t)
     (insert (make-string 32768 ?中) "\n\n")
     (goto-char (point-min))
@@ -575,7 +575,7 @@
 
 (ert-deftest core-newline-indirect-cache ()
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (setq-local cache-long-scans t)
     (insert "前\n甲\n\nかな\n한글\n後")
     (goto-char 1)
@@ -604,7 +604,7 @@
 (ert-deftest core-newline-absolute-display ()
   (dolist (root '(nil t))
     (with-temp-buffer
-      (unless root (core-test-use-gap))
+      (unless root (core-test-use-raw-text))
       (insert (make-string 100 ?\n) "甲\r\nかな\r한\n")
       (goto-char 63)
       (insert "x")
@@ -622,7 +622,7 @@
   (skip-unless (fboundp 'treesit--linecol-at))
   (dolist (root '(nil t))
     (with-temp-buffer
-      (unless root (core-test-use-gap))
+      (unless root (core-test-use-raw-text))
       (insert (make-string 32767 ?a) "\n𠀀\rかな\n한\n")
       (when root (internal--buffer-snapshot))
       (let ((last (point-max))

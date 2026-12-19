@@ -2,13 +2,13 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (defun core-benchmark-line-motion ()
   "Time repeated long jumps before and after publishing a full root."
   (with-temp-buffer
-    (core-test-use-gap)
+    (core-test-use-raw-text)
     (setq-local cache-long-scans nil)
     (insert (apply #'concat (make-list 200000 "前😀abc\n\n中x\ny\n")))
     (dolist (backend '(gap rope))

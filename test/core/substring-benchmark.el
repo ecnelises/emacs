@@ -2,8 +2,8 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 (require 'cf-emacs-snapshot)
-(require 'core-gap-fixture
-         (expand-file-name "gap-fixture" (file-name-directory load-file-name)))
+(require 'core-raw-fixture
+         (expand-file-name "raw-fixture" (file-name-directory load-file-name)))
 
 (defun core-benchmark-substrings ()
   "Time 1000 scattered 32-character reads in a fresh buffer per trial."
@@ -11,7 +11,7 @@
     (dotimes (_ 3)
       (dolist (backend '(gap rope))
         (with-temp-buffer
-          (when (eq backend 'gap) (core-test-use-gap))
+          (when (eq backend 'gap) (core-test-use-raw-text))
           (insert text)
           (when (eq backend 'rope) (cf-emacs-buffer-snapshot))
           (let ((start (current-time)) (sum 0))
@@ -58,7 +58,7 @@ With RAW, start without an index."
   (let ((half (make-string (* (or mib 16) 131072) ?𠀀))
         (case-fold-search nil))
     (with-temp-buffer
-      (when raw (core-test-use-gap))
+      (when raw (core-test-use-raw-text))
       (insert "始" half ":" half "終")
       (unless raw (internal--buffer-snapshot))
       (dotimes (_ 3)
@@ -86,7 +86,7 @@ With RAW, start without an index."
         (case-fold-search nil))
     (dotimes (_ 3)
       (with-temp-buffer
-        (core-test-use-gap)
+        (core-test-use-raw-text)
         (insert "始" half ": " half "終")
         (goto-char 1)
         (setq-local parse-sexp-lookup-properties t

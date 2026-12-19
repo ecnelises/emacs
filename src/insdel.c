@@ -1228,23 +1228,18 @@ live_buffer_edit (struct Lisp_Snapshot *next, ptrdiff_t from, ptrdiff_t to,
       return finish_storage_edit (next, allocated);
     }
 
-  /* Borrow both runs only after hooks and allocation.  No pointer into
-     the source survives this call, including when the buffers alias.  */
-  struct emacs_utf8_chunk left = {0}, right = {0};
+  /* Published sources were handled above.  The remaining allocation
+     is contiguous even when an indirect view supplied the range.  */
+  struct emacs_utf8_chunk input = {0};
   if (first < last)
     {
-      left.data = text_reader_at (&reader, first);
-      left.size = min (reader.end, last) - first;
-      if (last > reader.end)
-        {
-          ptrdiff_t split = reader.end;
-          right.data = text_reader_at (&reader, split);
-          right.size = last - split;
-          eassert (last <= reader.end);
-        }
+      input.data = text_reader_at (&reader, first);
+      eassert (last <= reader.end);
+      input.size = last - first;
     }
   next->rope = emacs_rope_storage_copy (
-    buffer_storage_rope (current_buffer), from - BEG, to - BEG, left, right,
+    buffer_storage_rope (current_buffer), from - BEG, to - BEG, input,
+    (struct emacs_utf8_chunk) {0},
     NILP (BVAR (buf, enable_multibyte_characters)), chars, outgoing, &allocated);
   if (!next->rope)
     {

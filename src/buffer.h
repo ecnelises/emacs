@@ -175,7 +175,7 @@ struct ts_linecol
   ptrdiff_t col;
 };
 
-/* Only a live raw allocation has a split or spare bytes.  A zero
+/* A raw view stores contiguous bytes followed by spare capacity.  A zero
    initializer represents the absence of a writable view.  */
 struct buffer_raw_view
   {
@@ -184,7 +184,6 @@ struct buffer_raw_view
     /* Page-rounded allocation size, zero for malloc and dumped text.  */
     size_t mapped_bytes;
 #endif
-    ptrdiff_t split_byte;
     ptrdiff_t spare;
   };
 
@@ -1678,7 +1677,7 @@ next_char_len (ptrdiff_t pos_byte)
 INLINE int
 buf_prev_char_len (struct buffer *buf, ptrdiff_t pos_byte)
 {
-  /* At a leaf or gap boundary the final byte belongs to the preceding
+  /* At a leaf boundary the final byte belongs to the preceding
      run.  Its character head is guaranteed to be in that same run.  */
   return raw_prev_char_len (buffer_read_at (buf, pos_byte - 1) + 1);
 }
